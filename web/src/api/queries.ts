@@ -44,6 +44,12 @@ export const queryKeys = {
   usageRequests: ["usage.requests"],
   /** GET /api/v1/usage/history. The query adds the span. */
   usageHistory: ["usage.history"],
+  /** GET /api/v1/hub/search. The query adds the search. Sent only when the user searches. */
+  hubSearch: ["hub.search"],
+  /** GET /api/v1/hub/repo. The query adds the repo ID. */
+  hubRepo: ["hub.repo"],
+  /** GET /api/v1/hub/card. The query adds the repo ID. */
+  hubCard: ["hub.card"],
   /** GET /api/v1/bench: the run that measures and the saved runs. The Bench page reads it again each second while a run measures. */
   bench: ["bench"],
   /** GET /api/v1/bench/{id}. The query adds the run ID. */

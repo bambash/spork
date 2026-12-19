@@ -144,9 +144,9 @@ describe("App", () => {
 
   const notBuilt = routes.filter((route) => !route.element);
 
-  test("has pages that are not built yet", () => {
-    // When the last page is built, the shared page and these tests can go.
-    expect(notBuilt.length).toBeGreaterThan(0);
+  test("has no page that is not built yet", () => {
+    // Every page has an element now, so the shared "not built yet" page shows for no route.
+    expect(notBuilt).toEqual([]);
   });
 
   test.each(notBuilt.map((route) => [route.path, route] as const))(
@@ -179,12 +179,16 @@ describe("App", () => {
   });
 
   test("shows the literal twins with plain speech", () => {
+    const unbuilt = notBuilt[0];
+    if (!unbuilt) {
+      return;
+    }
     window.history.replaceState(null, "", "/?plain=1");
-    renderAt("/discover");
+    renderAt(unbuilt.path);
     const main = screen.getByRole("main");
-    expect(within(main).getByText("Catalog")).toBeInTheDocument();
+    expect(within(main).getByText(translate(unbuilt.strapline, true))).toBeInTheDocument();
     expect(within(main).getByText("Not built yet")).toBeInTheDocument();
-    expect(screen.queryByText("The menu")).not.toBeInTheDocument();
+    expect(screen.queryByText(translate(unbuilt.strapline, false))).not.toBeInTheDocument();
     expect(screen.queryByText("Not on the menu yet")).not.toBeInTheDocument();
   });
 
