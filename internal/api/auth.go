@@ -1,0 +1,350 @@
+package api
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+
+	"spork/internal/api/apitypes"
+	"spork/internal/api/proof"
+	"spork/internal/config"
+	"spork/internal/store"
+)
+
+const (
+	// tokenBytes is the number of random bytes in the admin token, in a
+	// login code and in a session token.
+	tokenBytes = 32
+	// tokenFileMode lets only the owner read the admin token.
+	tokenFileMode = 0o600
+	// maxTokenFile is more than a token file ever holds.
+	maxTokenFile = 4096
+
+	// nonceLife is the time for which a login code works.
+	nonceLife = 60 * time.Second
+	// maxNonces is the largest number of login codes that wait to be used.
+	maxNonces = 32
+)
+
+// credential says how a request proved who sends it.
+type credential int
+
+const (
+	noCredential credential = iota
+	// byToken is the admin token.
+	byToken
+	// bySession is the session token of a workbench.
+	bySession
+)
+
+// caller says who sends a request: how the request proved it, and for a
+// session token, which session it is.
+type caller struct {
+	how     credential
+	session sessionID
+}
+
+// callerKey is the key of the caller in the context of a request.
+type callerKey struct{}
+
+// callerOf returns who sends the request. Only a request that came through
+// dispatch has a caller, and only on a route that is not open.
+func callerOf(r *http.Request) caller {
+	who, _ := r.Context().Value(callerKey{}).(caller)
+	return who
+}
+
+// authenticator checks the admin token and the session tokens, answers the
+// challenges of the ping route, and keeps the login codes.
+//
+// It does not keep the admin token. It keeps a digest for the comparison and
+// the key of the server proof, which is derived from the token. Both are
+// held by functions and are in no field: a formatter or a logger that gets
+// hold of the server can print every field, and it cannot look into a
+// function.
+type authenticator struct {
+	now  func() time.Time
+	rand io.Reader
+
+	// tokenMatches compares a token with the admin token in constant time.
+	tokenMatches func(token string) bool
+	// prove answers a challenge of the ping route for the host of the
+	// request. It returns false for a value that is not a challenge.
+	prove func(challenge, host string) (proof string, ok bool)
+	// sessions holds the sessions of the workbenches.
+	sessions *sessionList
+
+	mu sync.Mutex
+	// nonces holds the login codes that wait to be used, oldest first.
+	nonces []nonce
+}
+
+// nonce is one login code that waits to be used. The digest stands in for
+// the code, so the code itself is nowhere in the memory of the daemon.
+type nonce struct {
+	digest  [sha256.Size]byte
+	expires time.Time
+}
+
+// newAuthenticator reads the admin token from the token file of the layout,
+// or creates the file. It then reads the session file.
+//
+// The sessions of an earlier daemon end when endSessions is true, and when
+// this daemon makes a new admin token: the holder of a session got it from a
+// holder of the old token.
+func newAuthenticator(layout config.Layout, endSessions bool, now func() time.Time, random io.Reader, log *slog.Logger) (*authenticator, error) {
+	tokenFile := layout.AdminTokenFile()
+	token, err := loadToken(tokenFile)
+	newToken := false
+	switch {
+	case err == nil:
+	case errors.Is(err, fs.ErrNotExist):
+		newToken = true
+	case errors.Is(err, errUnusableToken):
+		// The reason names no part of the token.
+		log.Warn("the admin token file is not usable, so Spork writes a new token; every session has to sign in again",
+			slog.String("reason", err.Error()))
+		newToken = true
+	default:
+		return nil, err
+	}
+	// endAll is the reason why every session ends, or empty.
+	endAll := ""
+	switch {
+	case newToken:
+		endAll = "the admin token is new"
+	case endSessions:
+		endAll = "the daemon asked for it"
+	}
+
+	// The clock of the sessions and the login codes is the clock on the
+	// wall. Round takes the monotonic reading off a time: that reading
+	// stands still while the machine sleeps, and a login code must not
+	// outlive a night in a closed laptop.
+	wall := func() time.Time { return now().Round(0) }
+	// The sessions end before the new token is written. A daemon that
+	// stops between the two steps starts again without a token file, and
+	// ends the sessions again.
+	sessions, err := loadSessions(filepath.Join(layout.RunDir(), sessionsFileName), endAll, wall, random, log)
+	if err != nil {
+		return nil, err
+	}
+	if newToken {
+		if token, err = createToken(tokenFile, random); err != nil {
+			return nil, err
+		}
+	}
+	key, err := proof.ServerKey(token)
+	if err != nil {
+		return nil, err
+	}
+	// The comparison uses digests, so its time does not depend on the
+	// length of the candidate either.
+	digest := sha256.Sum256([]byte(token))
+	return &authenticator{
+		now:  wall,
+		rand: random,
+		tokenMatches: func(candidate string) bool {
+			sum := sha256.Sum256([]byte(candidate))
+			return subtle.ConstantTimeCompare(sum[:], digest[:]) == 1
+		},
+		prove:    key.Prove,
+		sessions: sessions,
+	}, nil
+}
+
+// errUnusableToken marks a token file that exists and must be replaced. Its
+// wrappers say why, and never quote the file.
+var errUnusableToken = errors.New("the admin token file is not usable")
+
+// loadToken reads the admin token from its file. The error is
+// fs.ErrNotExist when there is no file, and errUnusableToken when the file
+// does not hold a token of the right form or is open to other users.
+func loadToken(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", fmt.Errorf("read the admin token file: %w", err)
+	}
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil {
+		return "", fmt.Errorf("read the admin token file: %w", err)
+	}
+	// A folder cannot be replaced by a new token file, so this is not
+	// errUnusableToken.
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("read the admin token file: %s is not a file", path)
+	}
+	// Windows has no file modes. There the file has the access rules of its
+	// folder.
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
+		return "", fmt.Errorf("%w: other users of the machine can read it (mode %o)", errUnusableToken, info.Mode().Perm())
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxTokenFile+1))
+	if err != nil {
+		return "", fmt.Errorf("read the admin token file: %w", err)
+	}
+	if len(data) > maxTokenFile {
+		return "", fmt.Errorf("%w: it is larger than a token", errUnusableToken)
+	}
+	token := strings.TrimSpace(string(data))
+	// The decoder of package base64 skips line breaks, and a token with a
+	// line break fits in no header. The length of the text rules it out.
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(token)
+	if err != nil || len(raw) != tokenBytes || len(token) != base64.RawURLEncoding.EncodedLen(tokenBytes) {
+		return "", fmt.Errorf("%w: it does not hold %d bytes in base64url", errUnusableToken, tokenBytes)
+	}
+	return token, nil
+}
+
+// createToken makes a new admin token and writes it to the token file, in
+// place of any old file.
+func createToken(path string, random io.Reader) (string, error) {
+	token, err := randomText(random)
+	if err != nil {
+		return "", fmt.Errorf("make the admin token: %w", err)
+	}
+	if err := store.WriteFileAtomic(path, []byte(token+"\n"), tokenFileMode); err != nil {
+		return "", fmt.Errorf("write the admin token file: %w", err)
+	}
+	return token, nil
+}
+
+// randomText returns tokenBytes random bytes in base64url without padding.
+func randomText(random io.Reader) (string, error) {
+	raw := make([]byte, tokenBytes)
+	if _, err := io.ReadFull(random, raw); err != nil {
+		return "", fmt.Errorf("read random bytes: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(raw), nil
+}
+
+// identify returns who sends the request.
+//
+// The Authorization header with the Bearer scheme is the only place for a
+// credential. The server reads no token from an address and no cookie. A
+// browser adds the header to no request by itself, so a request that a page
+// of another site makes the browser send carries no credential at all.
+func (a *authenticator) identify(r *http.Request) caller {
+	token, ok := bearerToken(r.Header.Get("Authorization"))
+	if !ok {
+		return caller{}
+	}
+	if a.tokenMatches(token) {
+		return caller{how: byToken}
+	}
+	if id, ok := a.sessions.use(token); ok {
+		return caller{how: bySession, session: id}
+	}
+	return caller{}
+}
+
+// bearerToken returns the token of an Authorization header with the Bearer
+// scheme.
+func bearerToken(header string) (string, bool) {
+	scheme, token, ok := strings.Cut(header, " ")
+	if !ok || !strings.EqualFold(scheme, "Bearer") {
+		return "", false
+	}
+	return strings.TrimLeft(token, " "), true
+}
+
+// stillSignedIn reports whether the caller of a request that runs for a long
+// time may go on. The admin token does not end. A session can: its workbench
+// signs out, another sign-in pushes it out, or its time runs out.
+func (a *authenticator) stillSignedIn(who caller) bool {
+	return who.how != bySession || a.sessions.alive(who.session)
+}
+
+// newNonce makes a login code and keeps it until it is used or expires.
+// When maxNonces codes wait already, the oldest one makes room: the newest
+// request is the one that somebody waits for.
+func (a *authenticator) newNonce() (code string, expires time.Time, err error) {
+	code, err = randomText(a.rand)
+	if err != nil {
+		return "", time.Time{}, fmt.Errorf("make a login code: %w", err)
+	}
+	now := a.now()
+	expires = now.Add(nonceLife)
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	kept := a.nonces[:0]
+	for _, n := range a.nonces {
+		if now.Before(n.expires) {
+			kept = append(kept, n)
+		}
+	}
+	if len(kept) >= maxNonces {
+		kept = append(kept[:0], kept[len(kept)-maxNonces+1:]...)
+	}
+	kept = append(kept, nonce{digest: sha256.Sum256([]byte(code)), expires: expires})
+	a.nonces = kept
+	return code, expires, nil
+}
+
+// useNonce reports whether code is a login code that waits and has not
+// expired. The code is gone afterwards, so it works once.
+func (a *authenticator) useNonce(code string) bool {
+	digest := sha256.Sum256([]byte(code))
+	now := a.now()
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for i, n := range a.nonces {
+		if subtle.ConstantTimeCompare(digest[:], n.digest[:]) == 1 {
+			a.nonces = append(a.nonces[:i], a.nonces[i+1:]...)
+			return now.Before(n.expires)
+		}
+	}
+	return false
+}
+
+// authorize checks that the request may call a route with the given access,
+// and returns who sends it. When the request may not call the route,
+// authorize writes the answer and returns false.
+func (s *Server) authorize(w http.ResponseWriter, r *http.Request, need access) (caller, bool) {
+	if need == open {
+		return caller{}, true
+	}
+	who := s.auth.identify(r)
+	if who.how == noCredential {
+		refuseCredentials(w, apitypes.CodeUnauthorized,
+			"This request has no valid sign-in. Run 'spork open' to open the workbench signed in. "+
+				"A program sends the admin token as a bearer token.")
+		return caller{}, false
+	}
+	if need == tokenOnly && who.how != byToken {
+		refuseCredentials(w, apitypes.CodeUnauthorized,
+			"This route takes the admin token only, as a bearer token. A session of the workbench does not open it.")
+		return caller{}, false
+	}
+	return who, true
+}
+
+// withCaller returns the request with the caller in its context, for the
+// handler of the route.
+func withCaller(r *http.Request, who caller) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), callerKey{}, who))
+}
+
+// refuseCredentials answers a request whose credentials do not open its
+// route, or that has none.
+func refuseCredentials(w http.ResponseWriter, code, message string) {
+	w.Header().Set("WWW-Authenticate", "Bearer")
+	WriteError(w, http.StatusUnauthorized, code, message)
+}

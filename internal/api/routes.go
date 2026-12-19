@@ -1,0 +1,135 @@
+package api
+
+import (
+	"net/http"
+	"strings"
+
+	"spork/internal/api/apitypes"
+)
+
+// routes registers every route of the control plane, one line for each
+// route. Add the routes of a service as one block, and keep the list flat.
+//
+// The second argument says who may call the route:
+//
+//	open       anybody. Only for a route that tells nothing and changes
+//	           nothing without a secret of its own.
+//	session    a caller with the admin token or with the session token of
+//	           a workbench.
+//	tokenOnly  a caller with the admin token. Not the workbench.
+//
+// A GET route must not change anything. A client may send a GET request
+// twice, and an old browser lets any page send one to an open route.
+func (s *Server) routes() {
+	s.route("GET /api/v1/ping", open, s.handlePing)
+	s.route("GET /api/v1/meta", session, s.handleMeta)
+	s.route("GET /api/v1/events", session, s.handleEvents)
+
+	s.route("POST /api/v1/auth/nonce", tokenOnly, s.handleNonce)
+	// The session route is open because the login code is its secret.
+	s.route("POST /api/v1/auth/session", open, s.handleSession)
+	s.route("POST /api/v1/auth/logout", session, s.handleLogout)
+
+	s.route("POST /api/v1/daemon/stop", session, s.handleDaemonStop)
+}
+
+// access says who may call a route.
+type access int
+
+const (
+	// session is the zero value, so a path without a route needs a session
+	// as well.
+	session access = iota
+	tokenOnly
+	open
+)
+
+// route registers one route. The pattern names the method and a path under
+// /api/: the checks on the origin and on the body cover only that tree. Any
+// other pattern is a mistake in routes.go, and the server does not start
+// with it.
+func (s *Server) route(pattern string, who access, handler http.HandlerFunc) {
+	method, path, ok := strings.Cut(pattern, " ")
+	if !ok || method == "" || !isAPIPath(path) {
+		panic("api: the route " + pattern + " must name a method and a path under /api/")
+	}
+	s.mux.HandleFunc(pattern, handler)
+	s.access[pattern] = who
+}
+
+// isAPIPath reports whether the path belongs to the API and not to the
+// workbench files.
+func isAPIPath(path string) bool {
+	return path == "/api" || strings.HasPrefix(path, "/api/")
+}
+
+// dispatch authenticates the request for its route and runs the route. The
+// handler of the route finds the caller with callerOf.
+func (s *Server) dispatch(w http.ResponseWriter, r *http.Request) {
+	// The pattern is empty when no route takes the request. The map then
+	// gives the zero value, which is session.
+	fallback, pattern := s.mux.Handler(r)
+	who, ok := s.authorize(w, r, s.access[pattern])
+	if !ok {
+		return
+	}
+	if pattern == "" {
+		s.noRoute(w, r, fallback)
+		return
+	}
+	s.mux.ServeHTTP(w, withCaller(r, who))
+}
+
+// noRoute answers a request that no route takes, in the error shape: 405
+// when the path has a route for another method, 404 otherwise. The fallback
+// is the handler that the mux gives for the request. It would answer the
+// same in plain text, so it runs against a writer that only keeps the status
+// and the headers.
+func (s *Server) noRoute(w http.ResponseWriter, r *http.Request, fallback http.Handler) {
+	probe := &probeWriter{header: make(http.Header)}
+	fallback.ServeHTTP(probe, r)
+	if probe.status == http.StatusMethodNotAllowed {
+		if allow := probe.header.Get("Allow"); allow != "" {
+			w.Header().Set("Allow", allow)
+		}
+		WriteError(w, http.StatusMethodNotAllowed, apitypes.CodeMethodNotAllowed,
+			"This route does not take the method "+r.Method+".")
+		return
+	}
+	WriteError(w, http.StatusNotFound, apitypes.CodeNotFound, "The admin API has no such route.")
+}
+
+// probeWriter keeps the status and the headers of an answer and drops the
+// body.
+type probeWriter struct {
+	header http.Header
+	status int
+}
+
+// Header returns the headers that the probed handler sets.
+func (p *probeWriter) Header() http.Header { return p.header }
+
+// WriteHeader keeps the first status.
+func (p *probeWriter) WriteHeader(status int) {
+	if p.status == 0 {
+		p.status = status
+	}
+}
+
+// Write drops the bytes. A write without a status is a 200, as for every
+// ResponseWriter.
+func (p *probeWriter) Write(b []byte) (int, error) {
+	if p.status == 0 {
+		p.status = http.StatusOK
+	}
+	return len(b), nil
+}
+
+// serveStatic serves a path outside the API: a file of the workbench.
+func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request) {
+	if s.static == nil {
+		WriteError(w, http.StatusNotFound, apitypes.CodeNotFound, "This server does not hold the workbench.")
+		return
+	}
+	s.static.ServeHTTP(w, r)
+}

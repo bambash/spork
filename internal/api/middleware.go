@@ -1,0 +1,375 @@
+package api
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"runtime/debug"
+	"strings"
+
+	"spork/internal/api/apitypes"
+	"spork/internal/httpguard"
+)
+
+// maxBodyBytes is the largest request body that the API reads: one mebibyte.
+const maxBodyBytes = 1 << 20
+
+// maxLoggedPath is the longest path that the request log holds. A path can
+// be as long as the request line allows, and anybody on the machine can send
+// one.
+const maxLoggedPath = 256
+
+// apiContentSecurityPolicy is the content security policy of every answer
+// of the API. An answer of the API is never a document. So nothing may load
+// or run when a browser shows one, and no page may show one in a frame.
+const apiContentSecurityPolicy = "default-src 'none'; frame-ancestors 'none'"
+
+// documentContentSecurityPolicy is the content security policy of every
+// answer outside the API, unless the static handler sets its own: the files
+// of the workbench and the page for an unknown address.
+//
+// The text must equal the policy that the static handler of package webui
+// sets for the document. The workbench is tested in a browser against that
+// text. No test of this package runs a browser, so a policy that differs
+// here could break the workbench and no test would fail. Change the two
+// texts together.
+const documentContentSecurityPolicy = "default-src 'self'; " +
+	"script-src 'self'; " +
+	"style-src 'self' 'unsafe-inline'; " +
+	"img-src 'self' data: blob:; " +
+	"font-src 'self'; " +
+	"connect-src 'self'; " +
+	"frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+
+// setAnswerHeaders puts the security headers on an answer, before any
+// handler runs. A handler that sets one of them itself replaces the value:
+// the static handler knows what its files need, and a route can choose its
+// own Cache-Control.
+func setAnswerHeaders(h http.Header, api bool) {
+	// The browser must take the content type as it is and not guess one.
+	h.Set("X-Content-Type-Options", "nosniff")
+	// No address of the workbench reaches another site.
+	h.Set("Referrer-Policy", "no-referrer")
+	// This header is not a part of CORS. It tells the browser to keep the
+	// answer away from the pages of other origins, which could otherwise
+	// load a file of the workbench as a script or an image.
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
+	// Browsers that do not know frame-ancestors know this header.
+	h.Set("X-Frame-Options", "DENY")
+	if !api {
+		h.Set("Content-Security-Policy", documentContentSecurityPolicy)
+		return
+	}
+	h.Set("Content-Security-Policy", apiContentSecurityPolicy)
+	// An answer of the API is the state of the daemon at one moment, and it
+	// can hold a session token. No cache may keep it.
+	h.Set("Cache-Control", "no-store")
+}
+
+// secureAnswers puts the security headers on every answer: the answers of
+// the API, the files of the workbench and every error. It runs before every
+// step that can write an answer.
+func secureAnswers(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		setAnswerHeaders(w.Header(), isAPIPath(r.URL.Path))
+		next.ServeHTTP(w, r)
+	})
+}
+
+// tracker records what a handler answered, for the request log and for the
+// panic recovery.
+type tracker struct {
+	http.ResponseWriter
+	// status is zero until the handler writes the header.
+	status int
+	// code is the code of the error answer, when the handler wrote one.
+	code string
+	// err is the reason why an answer could not be written as intended.
+	err error
+}
+
+// WriteHeader keeps the first status and passes it on.
+func (t *tracker) WriteHeader(status int) {
+	if t.status == 0 {
+		t.status = status
+	}
+	t.ResponseWriter.WriteHeader(status)
+}
+
+// Write passes the bytes on. A write without a status is a 200, as for
+// every ResponseWriter.
+func (t *tracker) Write(b []byte) (int, error) {
+	if t.status == 0 {
+		t.status = http.StatusOK
+	}
+	return t.ResponseWriter.Write(b)
+}
+
+// Unwrap gives the real writer to http.ResponseController, which the event
+// stream uses to flush and to set deadlines.
+func (t *tracker) Unwrap() http.ResponseWriter { return t.ResponseWriter }
+
+// trackerOf finds the tracker of the request behind w, or returns nil.
+func trackerOf(w http.ResponseWriter) *tracker {
+	for {
+		switch v := w.(type) {
+		case *tracker:
+			return v
+		case interface{ Unwrap() http.ResponseWriter }:
+			w = v.Unwrap()
+		default:
+			return nil
+		}
+	}
+}
+
+// noteError keeps the reason of a failed answer for the request log.
+func noteError(w http.ResponseWriter, err error) {
+	if t := trackerOf(w); t != nil && t.err == nil {
+		t.err = err
+	}
+}
+
+// recoverPanics turns a panic of a handler into a 500 answer in the error
+// shape, and logs the stack. When the answer has started already, it can
+// only log.
+func (s *Server) recoverPanics(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t := &tracker{ResponseWriter: w}
+		defer func() {
+			v := recover()
+			if v == nil {
+				return
+			}
+			// The net/http server uses this value to drop a connection
+			// without a log entry. Pass it on.
+			if err, ok := v.(error); ok && errors.Is(err, http.ErrAbortHandler) {
+				panic(v)
+			}
+			s.log.LogAttrs(r.Context(), slog.LevelError, "panic in a request handler",
+				slog.String("method", r.Method),
+				slog.String("path", loggedPath(r)),
+				slog.String("panic", fmt.Sprint(v)),
+				slog.String("stack", string(debug.Stack())),
+			)
+			if t.status == 0 {
+				WriteError(t, http.StatusInternalServerError, apitypes.CodeInternalError,
+					"Spork hit an internal error while it worked on this request. The daemon log has the details.")
+			}
+		}()
+		next.ServeHTTP(t, r)
+	})
+}
+
+// logRequests writes one log record for each request: the method, the path,
+// the status and the duration.
+//
+// It never logs a body, a header or a query string. So no route may put a
+// secret in its path.
+func (s *Server) logRequests(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t := trackerOf(w)
+		if t == nil {
+			t = &tracker{ResponseWriter: w}
+			w = t
+		}
+		start := s.now()
+		finished := false
+		defer func() {
+			status := t.status
+			if status == 0 {
+				// A handler that writes nothing answers 200. A handler
+				// that panics gets its 500 from recoverPanics, after this
+				// function has run.
+				status = http.StatusOK
+				if !finished {
+					status = http.StatusInternalServerError
+				}
+			}
+			attrs := []slog.Attr{
+				slog.String("method", r.Method),
+				slog.String("path", loggedPath(r)),
+				slog.Int("status", status),
+				slog.Duration("duration", s.now().Sub(start)),
+			}
+			if t.code != "" {
+				attrs = append(attrs, slog.String("code", t.code))
+			}
+			if t.err != nil {
+				attrs = append(attrs, slog.String("error", t.err.Error()))
+			}
+			s.log.LogAttrs(r.Context(), requestLevel(r, status, t.code), "request", attrs...)
+		}()
+		next.ServeHTTP(w, r)
+		finished = true
+	})
+}
+
+// requestLevel chooses the level of a request record. A failure of the
+// daemon is an error; a service that this daemon does not have is not a
+// failure. A file of the workbench is noise.
+//
+// A request with a foreign host or origin is noise as well. Any web page
+// that is open in a browser of the machine can send such requests without
+// end, and a record above the debug level for each one would fill the log
+// of the daemon.
+func requestLevel(r *http.Request, status int, code string) slog.Level {
+	switch {
+	case status >= http.StatusInternalServerError && status != http.StatusServiceUnavailable:
+		return slog.LevelError
+	case code == apitypes.CodeForbiddenHost, code == apitypes.CodeForbiddenOrigin:
+		return slog.LevelDebug
+	case isAPIPath(r.URL.Path):
+		return slog.LevelInfo
+	default:
+		return slog.LevelDebug
+	}
+}
+
+// loggedPath returns the path of the request for the log, without the query
+// string and cut to maxLoggedPath.
+func loggedPath(r *http.Request) string {
+	path := r.URL.Path
+	if len(path) > maxLoggedPath {
+		path = path[:maxLoggedPath] + "..."
+	}
+	return path
+}
+
+// checkHost refuses a request whose Host header does not name this server.
+//
+// This stops DNS rebinding: a web page makes its own name resolve to
+// 127.0.0.1, and the browser then treats this server as a part of that page.
+// The browser still sends the name of the page in the Host header.
+//
+// The server has one host: 127.0.0.1 with the control port, which is the
+// one address that the control listener binds. The names localhost and
+// [::1] are not hosts of the server. They can lead a browser to another
+// program: one that listens on the IPv6 loopback address with the same
+// port. Such a program could serve its own page under the name, and pass
+// the requests of that page on to this server. So the server gives no proof,
+// no session and no answer of the API under any other host.
+//
+// A person can still type localhost. A request for a page under that name
+// is sent on to the one address, so the browser ends at the real origin.
+func (s *Server) checkHost(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if httpguard.AllowedHost(r.Host, s.hosts) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if location, ok := s.sendOn(r); ok {
+			h := w.Header()
+			h.Set("Location", location)
+			// A browser must ask again each time, so the answer never
+			// outlives the daemon that gave it.
+			h.Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusTemporaryRedirect)
+			return
+		}
+		WriteError(w, http.StatusForbidden, apitypes.CodeForbiddenHost,
+			"Spork does not answer under this address. Open "+s.origin+" on the machine that runs Spork.")
+	})
+}
+
+// sendOn returns the address at the origin of the server for a request that
+// asks for a page of the workbench under an alias of the server. It returns
+// false for every other request. Only a request that reads gets the address,
+// and no request of the API.
+//
+// The address holds the path and the query of the request as they came, so
+// the browser opens the same page. A browser keeps the fragment of an
+// address by itself, and with it a login code.
+func (s *Server) sendOn(r *http.Request) (location string, ok bool) {
+	if !httpguard.AllowedHost(r.Host, s.aliases) {
+		return "", false
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return "", false
+	}
+	if isAPIPath(r.URL.Path) {
+		return "", false
+	}
+	// The address of a page starts with a slash. Anything else could change
+	// the host of the new address.
+	target := r.URL.RequestURI()
+	if !strings.HasPrefix(target, "/") {
+		return "", false
+	}
+	return s.origin + target, true
+}
+
+// checkOrigin refuses a request of the API that a page of another origin
+// sends. Another origin is another site, and also another port of this
+// machine.
+//
+// The Origin header, when there is one, must be the one origin of this
+// server. The Sec-Fetch-Site header, which a browser adds and a page cannot
+// change, must not say that the request crosses an origin. A request with
+// neither header comes from a program that is not a browser, and
+// authentication decides about it.
+//
+// A page of another origin has no credential to send: the browser adds no
+// Authorization header by itself, and the API reads no cookie. These checks
+// are the second line. They also keep such a page away from the routes that
+// need no sign-in.
+//
+// A preflight gets 405 and no CORS header, so a browser sends no request
+// that needs one.
+func (s *Server) checkOrigin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodOptions {
+			WriteError(w, http.StatusMethodNotAllowed, apitypes.CodeMethodNotAllowed,
+				"The admin API does not answer OPTIONS requests. It allows no requests from other origins.")
+			return
+		}
+		if origin := r.Header.Get("Origin"); origin != "" && !httpguard.AllowedOrigin(origin, s.origins) {
+			s.refuseOrigin(w)
+			return
+		}
+		if httpguard.CrossOriginFetch(r.Header.Get("Sec-Fetch-Site")) {
+			s.refuseOrigin(w)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// refuseOrigin answers a request that comes from a page of another origin.
+func (s *Server) refuseOrigin(w http.ResponseWriter) {
+	WriteError(w, http.StatusForbidden, apitypes.CodeForbiddenOrigin,
+		"The admin API takes requests only from the workbench at "+s.origin+
+			" and from programs on this machine that have the admin token.")
+}
+
+// checkBody refuses a body that is not JSON or is too large, before a
+// handler reads it.
+//
+// The content type must be application/json when the request has a body.
+// It must not be anything else when the request has no body either: an HTML
+// form always names its type, also when it is empty. A page of another site
+// can send a form without a preflight, but it cannot send JSON.
+func (s *Server) checkBody(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The length is -1 when the client does not announce it.
+		hasBody := r.ContentLength != 0
+		if contentType := r.Header.Get("Content-Type"); hasBody || contentType != "" {
+			if !httpguard.JSONContentType(contentType) {
+				WriteError(w, http.StatusUnsupportedMediaType, apitypes.CodeUnsupportedMediaType,
+					"The admin API takes JSON only. Send the body with the content type application/json.")
+				return
+			}
+		}
+		if r.ContentLength > maxBodyBytes {
+			writeTooLarge(w)
+			return
+		}
+		if hasBody {
+			// A handler that reads the body without DecodeJSON gets the
+			// same limit.
+			r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+		}
+		next.ServeHTTP(w, r)
+	})
+}

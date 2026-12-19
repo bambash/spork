@@ -1,0 +1,287 @@
+// Package api is the control plane of the daemon: the admin API under
+// /api/v1, the sign-in of the workbench, the event stream, and the checks
+// that stand in front of them and of the workbench files.
+//
+// Loopback is not private. Every browser tab on the machine can send a
+// request to 127.0.0.1, a web page can point a DNS name at 127.0.0.1, and
+// other users of the machine can connect. So a request passes these steps,
+// outermost first:
+//
+//  1. Panic recovery, the security headers and the request log.
+//  2. The Host check, for every path. It stops DNS rebinding. The server
+//     has one host, 127.0.0.1 with the control port, and one origin.
+//  3. For /api/: the Origin and Sec-Fetch-Site checks, which stop a page of
+//     another origin, also one on another port of this machine.
+//  4. The body check: JSON only, and one mebibyte at most. A form of
+//     another site cannot send JSON without a preflight, and the API
+//     refuses every preflight.
+//  5. Authentication: a bearer token, which is the admin token or the
+//     session token of a workbench. Only the routes that routes.go marks as
+//     open do without.
+//
+// The API sets and reads no cookie. A browser sends a cookie to every port
+// of a host, so another server on the loopback address would receive it. A
+// workbench keeps its session token in the storage of its origin, which is
+// one port, and sends it in the Authorization header. A browser adds that
+// header to no request by itself, so a request that another site forges
+// carries no credential.
+//
+// A token must also not go to another program that has taken the port. So
+// the ping route proves that this server knows a secret before a caller
+// sends that secret: the admin token to the Go client, and a session to the
+// workbench. Package proof defines the proofs.
+//
+// No answer carries a CORS header. Every answer carries the security
+// headers. An answer of the API carries a content security policy that
+// lets nothing load or run. Every other answer carries the policy of the
+// workbench, unless the static handler sets its own.
+//
+// The package starts no listener. The daemon serves Server.Handler on a
+// loopback listener. The handler works with any timeouts of the http.Server:
+// the event stream sets its own deadlines.
+//
+// The http.Server must keep a connection open between two requests, which
+// is its default. The Go client asks for the proof on a new connection and
+// then sends its request over the same connection. It reads a server that
+// closes the connection after the proof as a daemon that shuts down.
+package api
+
+import (
+	"crypto/rand"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"path/filepath"
+	"reflect"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"spork/internal/api/apitypes"
+	"spork/internal/config"
+	"spork/internal/events"
+	"spork/internal/version"
+)
+
+// Options is what New needs to build a Server.
+type Options struct {
+	// Layout gives the paths of the admin token file and of the session
+	// file. The folders of the layout must exist: call Layout.Ensure first.
+	Layout config.Layout
+	// ControlPort is the TCP port that the control listener is bound to, on
+	// the address 127.0.0.1. The Host and Origin checks accept that address
+	// with this port, and nothing else.
+	ControlPort int
+	// EndSessions makes New end every session of the workbench that an
+	// earlier daemon left. The daemon sets it when the daemon before it did
+	// not stop cleanly: a program that took the port in between may hold a
+	// session token.
+	EndSessions bool
+	// GatewayPort is the TCP port of the gateway. The API only reports it.
+	GatewayPort int
+	// Version is the identity of this build.
+	Version version.Info
+	// Demo says that the daemon runs in demo mode. The API only reports it.
+	Demo bool
+	// Logger takes the request log and the warnings. Nil means
+	// slog.Default.
+	Logger *slog.Logger
+	// Static serves the workbench: webui.Handler(). With nil, every path
+	// outside the API answers 404.
+	Static http.Handler
+	// Events is the hub that the event stream reads. With nil, the route of
+	// the event stream answers with the code not_available, and
+	// Meta.Features does not name "events".
+	Events *events.Hub
+	// Now is the clock. Nil means time.Now. A test passes its own clock.
+	Now func() time.Time
+	// Rand gives the random bytes of the admin token, of the login codes
+	// and of the session tokens. Nil means crypto/rand.Reader. A test
+	// passes its own source.
+	Rand io.Reader
+	// Services are the services that the routes call.
+	Services Services
+}
+
+// Services holds the services that the routes call, one field for each
+// service. A field is an interface that this package defines, and the daemon
+// sets it to the real service.
+//
+// A field that is nil means that this daemon does not have the service. Its
+// routes answer 503 with the code not_available, and Meta.Features does not
+// name it. Leave the field nil for that: an interface that holds a nil
+// pointer counts as a service.
+//
+// The feature tag of a field is the name of the service in Meta.Features.
+// Every field needs one.
+type Services struct {
+	// Daemon is the daemon process itself.
+	Daemon Daemon `feature:"daemon"`
+}
+
+// Daemon is what the API asks of the daemon process.
+type Daemon interface {
+	// RequestStop asks the daemon to shut down. It returns at once, and the
+	// daemon stops later. The answer to the caller is on its way before the
+	// API calls it.
+	RequestStop()
+}
+
+// features returns the value of Meta.Features: the names of the services
+// that are set, in the order of the fields, and then the event stream when
+// the server has a hub. The result is never nil, so it is a list in JSON.
+func features(services Services, hasEvents bool) []string {
+	out := []string{}
+	v := reflect.ValueOf(services)
+	for i := range v.NumField() {
+		if !v.Field(i).IsNil() {
+			out = append(out, v.Type().Field(i).Tag.Get("feature"))
+		}
+	}
+	if hasEvents {
+		out = append(out, eventsFeature)
+	}
+	return out
+}
+
+// Server is the control plane. New builds it, Handler serves it, and Close
+// ends its event streams.
+type Server struct {
+	log      *slog.Logger
+	now      func() time.Time
+	static   http.Handler
+	hub      *events.Hub
+	services Services
+	meta     apitypes.Meta
+	// hosts and origins are what the Host and Origin checks accept: the one
+	// address that the control listener binds, and the origin of its pages.
+	hosts   []string
+	origins []string
+	// origin is the one origin of the server, such as
+	// "http://127.0.0.1:7776".
+	origin string
+	// aliases are the hosts that a person may type in place of the host of
+	// the server: localhost with the control port. A request for a page
+	// under an alias is sent on to the origin. Nothing else is answered
+	// under an alias.
+	aliases []string
+
+	auth *authenticator
+
+	mux     *http.ServeMux
+	access  map[string]access
+	handler http.Handler
+
+	closeOnce sync.Once
+	closed    chan struct{}
+	// streams is the number of event streams that run on this server.
+	streams atomic.Int64
+
+	// The settings of the event stream. Tests replace them.
+	heartbeat   time.Duration
+	eventBuffer int
+	newTicker   func(time.Duration) (ticks <-chan time.Time, stop func())
+}
+
+// New builds the control plane. It reads the admin token from the token
+// file of the layout, and creates the file when there is none. It reads the
+// sessions of the workbenches from the session file, so a session survives
+// a restart of the daemon.
+//
+// A token file that does not hold a token of the right form is replaced by
+// a new token, and so is a token file that other users of the machine can
+// read. A new token ends every session, and so does Options.EndSessions.
+// New fails when it must end the sessions and can neither replace nor
+// remove the session file.
+func New(opts Options) (*Server, error) {
+	if !filepath.IsAbs(opts.Layout.Home) {
+		return nil, fmt.Errorf("build the admin API: the home directory %q is not a full path", opts.Layout.Home)
+	}
+	if opts.ControlPort < 1 || opts.ControlPort > 65535 {
+		return nil, fmt.Errorf("build the admin API: the control port %d is not a port from 1 to 65535", opts.ControlPort)
+	}
+	log := opts.Logger
+	if log == nil {
+		log = slog.Default()
+	}
+	now := opts.Now
+	if now == nil {
+		now = time.Now
+	}
+	random := opts.Rand
+	if random == nil {
+		random = rand.Reader
+	}
+
+	auth, err := newAuthenticator(opts.Layout, opts.EndSessions, now, random, log)
+	if err != nil {
+		return nil, fmt.Errorf("build the admin API: %w", err)
+	}
+	// The control listener binds this one address. A name such as localhost
+	// can lead to another program, so it is no host of the server.
+	host := "127.0.0.1:" + strconv.Itoa(opts.ControlPort)
+
+	s := &Server{
+		log:      log,
+		now:      now,
+		static:   opts.Static,
+		hub:      opts.Events,
+		services: opts.Services,
+		meta: apitypes.Meta{
+			Version:     opts.Version.Version,
+			Commit:      opts.Version.Commit,
+			Demo:        opts.Demo,
+			ControlPort: opts.ControlPort,
+			GatewayPort: opts.GatewayPort,
+			Home:        opts.Layout.Home,
+			Features:    features(opts.Services, opts.Events != nil),
+		},
+		hosts:       []string{host},
+		origins:     []string{"http://" + host},
+		origin:      "http://" + host,
+		aliases:     []string{"localhost:" + strconv.Itoa(opts.ControlPort)},
+		auth:        auth,
+		mux:         http.NewServeMux(),
+		access:      make(map[string]access),
+		closed:      make(chan struct{}),
+		heartbeat:   heartbeatInterval,
+		eventBuffer: eventQueueSize,
+		newTicker:   systemTicker,
+	}
+	s.routes()
+
+	api := s.checkOrigin(s.checkBody(http.HandlerFunc(s.dispatch)))
+	root := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isAPIPath(r.URL.Path) {
+			api.ServeHTTP(w, r)
+			return
+		}
+		s.serveStatic(w, r)
+	})
+	s.handler = s.recoverPanics(secureAnswers(s.logRequests(s.checkHost(root))))
+	return s, nil
+}
+
+// Handler returns the whole handler of the control listener: the admin API
+// and the workbench files, behind the security checks.
+func (s *Server) Handler() http.Handler {
+	return s.handler
+}
+
+// Close ends every event stream, and every later one at its start. The
+// other routes keep working.
+//
+// An event stream never ends by itself, and http.Server.Shutdown waits for
+// it. So the daemon calls Close before Shutdown, or registers it with
+// http.Server.RegisterOnShutdown. Close can be called more than once.
+func (s *Server) Close() {
+	s.closeOnce.Do(func() { close(s.closed) })
+}
+
+// systemTicker is the ticker of the heartbeat outside of tests.
+func systemTicker(d time.Duration) (<-chan time.Time, func()) {
+	t := time.NewTicker(d)
+	return t.C, t.Stop
+}

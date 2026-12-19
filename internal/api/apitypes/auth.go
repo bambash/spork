@@ -1,0 +1,48 @@
+package apitypes
+
+import "time"
+
+// LoginCodeParameter is the name of the login code in the fragment of the
+// login address, as in http://127.0.0.1:7776/#code=abc. A browser sends the
+// fragment of an address to no server, so the code is in no request line, no
+// Referer header and no log.
+const LoginCodeParameter = "code"
+
+// NonceResponse is the answer of POST /api/v1/auth/nonce: a login code that
+// signs one workbench in, once.
+type NonceResponse struct {
+	// Nonce is the login code. It works once, and only until ExpiresAt.
+	Nonce string `json:"nonce"`
+	// LoginURL is the address to open in the browser. It holds the nonce in
+	// its fragment, under the name LoginCodeParameter.
+	LoginURL string `json:"login_url"`
+	// ExpiresAt is the time at which the nonce stops working.
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// SessionRequest is the body of POST /api/v1/auth/session. The workbench
+// trades the login code of its address for a session.
+type SessionRequest struct {
+	// Code is the login code.
+	Code string `json:"code"`
+}
+
+// SessionResponse is the answer of POST /api/v1/auth/session.
+type SessionResponse struct {
+	// Token is the session token. The workbench sends it with every request
+	// as a bearer token, and keeps it in the storage of its own origin. The
+	// daemon shows it this one time and keeps only a digest.
+	Token string `json:"token"`
+	// ExpiresAt is the time at which the session ends at the latest: 90
+	// days after the sign-in. The session ends earlier when nothing uses it
+	// for 30 days, and when it is signed out.
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// LogoutRequest is the body of POST /api/v1/auth/logout. The body can be
+// left out: the route then ends the session whose token made the call.
+type LogoutRequest struct {
+	// All ends every session. Only a call with the admin token may ask for
+	// it.
+	All bool `json:"all"`
+}
