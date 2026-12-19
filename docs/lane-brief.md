@@ -87,8 +87,9 @@ Do not run the full `go test ./...` more than once, at the end.
 ### 4. Deliver
 
 - Commit with a Conventional Commit message. The scope is the package. The body says why.
-  The last line of the body is `Fixes #<n>`. Then a blank line and the trailer
-  `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>`.
+  The last line of the body is `Fixes #<n>`. Then a blank line and the `Co-Authored-By`
+  trailer that your own session gives you for commits. It names the model that did the
+  work. If your session gives none, use the trailer in your prompt.
 - Stage explicit paths. Never `git add -A` or `git add .`.
 - Before you push: `git fetch origin && git rebase origin/main`. If the rebase brought in
   changes to Go files, run the checks again.
