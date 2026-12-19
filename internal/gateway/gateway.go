@@ -85,6 +85,14 @@ type Options struct {
 	// listener on every address (0.0.0.0) admits each of them with the
 	// port, as Serve finds them. Nil means SystemAddrs.
 	Addrs func() ([]netip.Addr, error)
+	// Keys holds the API keys. Nil turns the key check off: every request
+	// passes it. The daemon always sets it.
+	Keys *Keys
+	// RequireKey makes every request of the public listener but the health
+	// route need a key, also while no key exists. The daemon sets it for a
+	// host that other machines can reach, so a key file that was removed
+	// opens nothing.
+	RequireKey bool
 }
 
 // Gateway routes the requests of OpenAI and Anthropic clients to the ready
@@ -92,13 +100,15 @@ type Options struct {
 type Gateway struct {
 	targets Targets
 	// demand is Targets as a *Demand, or nil.
-	demand    *Demand
-	log       *slog.Logger
-	limit     int64
-	clock     Clock
-	addrs     func() ([]netip.Addr, error)
-	proxy     *httputil.ReverseProxy
-	transport interface{ CloseIdleConnections() }
+	demand     *Demand
+	log        *slog.Logger
+	limit      int64
+	clock      Clock
+	addrs      func() ([]netip.Addr, error)
+	keys       *Keys
+	requireKey bool
+	proxy      *httputil.ReverseProxy
+	transport  interface{ CloseIdleConnections() }
 
 	// held is what the public handler accepts as its own address. It is
 	// empty, and so refuses every Host, until Serve sets it.
@@ -119,12 +129,17 @@ func New(opts Options) (*Gateway, error) {
 	if opts.BodyLimit < 0 {
 		return nil, errors.New("build the gateway: the body limit must not be negative")
 	}
+	if opts.RequireKey && opts.Keys == nil {
+		return nil, errors.New("build the gateway: RequireKey needs Keys")
+	}
 	g := &Gateway{
-		targets: opts.Targets,
-		log:     opts.Logger,
-		limit:   opts.BodyLimit,
-		clock:   opts.Clock,
-		addrs:   opts.Addrs,
+		targets:    opts.Targets,
+		log:        opts.Logger,
+		limit:      opts.BodyLimit,
+		clock:      opts.Clock,
+		addrs:      opts.Addrs,
+		keys:       opts.Keys,
+		requireKey: opts.RequireKey,
 	}
 	g.demand, _ = opts.Targets.(*Demand)
 	if g.log == nil {
@@ -150,9 +165,11 @@ func (g *Gateway) Handler() http.Handler {
 }
 
 // Internal returns the same routing for a caller inside the daemon, such as
-// the control API. It skips the checks that belong to the public listener:
-// the caller made them already. It still removes the credentials of the
-// request and adds the key of the engine.
+// the control API. It skips the checks that belong to the public listener,
+// the API key check included: the caller made them already. The workbench
+// Chat uses it behind the session of the control API, so it needs no key of
+// its own. It still removes the credentials of the request and adds the key
+// of the engine.
 //
 // The request path is the path of the engine contract, such as
 // /v1/chat/completions.

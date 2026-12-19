@@ -88,6 +88,16 @@ func TestWireForm(t *testing.T) {
 			`{"host":"0.0.0.0","port":7775,"lan":true,"bound_addr":"0.0.0.0:7775","client_urls":["http://127.0.0.1:7775/v1","http://192.0.2.10:7775/v1"]}`,
 		},
 		{
+			"the API keys of the gateway",
+			GatewayKeyList{Keys: []GatewayKey{{ID: "a1b2c3d4e5f6", Name: "ci-runner", Scope: GatewayScopeInference, CreatedAt: at}}},
+			`{"keys":[{"id":"a1b2c3d4e5f6","name":"ci-runner","scope":"inference","created_at":"2031-03-04T05:06:07Z","last_used_at":null}]}`,
+		},
+		{
+			"a new API key with its value",
+			GatewayKeyCreated{Key: GatewayKey{ID: "a1b2c3d4e5f6", Name: "ci-runner", Scope: GatewayScopeInferenceModels, CreatedAt: at, LastUsedAt: &at}, Value: "example-value-not-a-key"},
+			`{"key":{"id":"a1b2c3d4e5f6","name":"ci-runner","scope":"inference+models","created_at":"2031-03-04T05:06:07Z","last_used_at":"2031-03-04T05:06:07Z"},"value":"example-value-not-a-key"}`,
+		},
+		{
 			"the model folders",
 			ModelFolders{Dir: "/models/main", ExtraDirs: []string{"/models/more"}},
 			`{"dir":"/models/main","extra_dirs":["/models/more"]}`,

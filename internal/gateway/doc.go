@@ -29,6 +29,15 @@
 // address of the machine at the time of the bind, with the port. It admits
 // no host name.
 //
+// API keys guard the public listener. A key is "spork_" and 32 random bytes;
+// the store keeps a salted SHA-256 of it, never the key. A request sends it
+// as Authorization: Bearer or as x-api-key. While no key exists, a request
+// on loopback needs none; once a key exists, every request but /health
+// needs one. On an address that other machines reach every request but
+// /health needs a key, also while none exists. A key of the scope inference
+// reaches a loaded model; listing the models and loading one on demand
+// need the scope inference+models. The internal handler needs no key.
+//
 // When Options.Targets is a *Demand, a request whose model field names a
 // servable model that is not loaded loads it first. The fleet has one
 // place, so the load stops the model that runs, but only after the gateway

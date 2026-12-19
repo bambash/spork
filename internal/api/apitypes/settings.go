@@ -20,10 +20,16 @@ type GatewaySettings struct {
 	// address there is one for 127.0.0.1 and one for each address of the
 	// machine. The list is empty when the gateway listens on nothing.
 	ClientURLs []string `json:"client_urls"`
+	// LANFallback says that Host is an address that other machines can
+	// reach, but no API key existed when the daemon started, so the gateway
+	// listens on 127.0.0.1. Create a key and save the address again.
+	LANFallback bool `json:"lan_fallback,omitempty"`
 }
 
 // GatewaySettingsRequest is the body of PUT /api/v1/settings/gateway. The
-// daemon sets gateway.lan from the host.
+// daemon sets gateway.lan from the host. A host that other machines can
+// reach needs an API key: without one the answer is 400 with the code
+// key_required and the field host.
 type GatewaySettingsRequest struct {
 	// Host is the IP address to bind: 127.0.0.1 for this machine only,
 	// 0.0.0.0 for every address of the machine, or one address of the

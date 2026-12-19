@@ -39,6 +39,12 @@ type servedGateway struct {
 	// addr is the address of the first listener as host:port. It is empty
 	// when the gateway serves on nothing.
 	addr string
+	// lan says that host is an address that other machines can reach.
+	lan bool
+	// fallback says that the config names an address that other machines
+	// can reach, but no API key existed at the start, so this gateway holds
+	// 127.0.0.1 instead.
+	fallback bool
 
 	stopOnce sync.Once
 	stopErr  error
@@ -68,7 +74,10 @@ type gatewayHost struct {
 	// the check of the gateway port against it.
 	controlPort int
 	targets     gateway.Targets
-	log         *slog.Logger
+	// keys holds the API keys. Every gateway of this host checks them, and
+	// the LAN rule counts them.
+	keys *gateway.Keys
+	log  *slog.Logger
 	// addrs returns the addresses of the machine, for the client URLs of a
 	// bind on every address. The gateway reads the same function for its
 	// Host check.
@@ -89,12 +98,14 @@ type gatewayHost struct {
 }
 
 var _ api.GatewaySettings = (*gatewayHost)(nil)
+var _ api.GatewayKeys = (*gatewayHost)(nil)
 
-func newGatewayHost(w *wiring, targets gateway.Targets) *gatewayHost {
+func newGatewayHost(w *wiring, targets gateway.Targets, keys *gateway.Keys) *gatewayHost {
 	return &gatewayHost{
 		layout:      w.layout,
 		controlPort: w.controlPort,
 		targets:     targets,
+		keys:        keys,
 		log:         w.log,
 		addrs:       gateway.SystemAddrs,
 		listen: func(host string, port int, lan bool) ([]net.Listener, error) {
@@ -111,7 +122,10 @@ func (h *gatewayHost) bind(host string, port int, lan bool) (*servedGateway, err
 	if err != nil {
 		return nil, err
 	}
-	gw, err := gateway.New(gateway.Options{Targets: h.targets, Logger: h.log, Addrs: h.addrs})
+	gw, err := gateway.New(gateway.Options{
+		Targets: h.targets, Logger: h.log, Addrs: h.addrs,
+		Keys: h.keys, RequireKey: lanFor(host),
+	})
 	if err != nil {
 		for _, l := range listeners {
 			_ = l.Close()
@@ -119,9 +133,49 @@ func (h *gatewayHost) bind(host string, port int, lan bool) (*servedGateway, err
 		return nil, fmt.Errorf("build the gateway: %w", err)
 	}
 	addr := listeners[0].Addr().String()
-	s := &servedGateway{gw: gw, served: make(chan error, 1), host: host, port: portOf(addr), addr: addr}
+	s := &servedGateway{gw: gw, served: make(chan error, 1), host: host, port: portOf(addr), addr: addr, lan: lanFor(host)}
 	go func() { s.served <- gw.Serve(listeners) }()
 	return s, nil
+}
+
+// bindAtStart binds the gateway of the daemon's start. A host that other
+// machines can reach needs an API key. Without one, the gateway binds
+// 127.0.0.1 with the same port, the log says why, and the settings report
+// lan_fallback, so the start does not fail. A key file that cannot be read
+// counts as no key.
+func (h *gatewayHost) bindAtStart(ctx context.Context, saved config.Gateway) (*servedGateway, error) {
+	host, lan, fallback := saved.Host, saved.LAN, false
+	if lanFor(host) {
+		if err := h.needKey(); err != nil {
+			h.log.WarnContext(ctx, "gateway.host is an address that other machines can reach, but no API key exists, "+
+				"so the gateway listens on 127.0.0.1. Create a key, then save the address again",
+				"host", host, "reason", err)
+			host, lan, fallback = "127.0.0.1", false, true
+		}
+	}
+	s, err := h.bind(host, saved.Port, lan)
+	if err != nil {
+		return nil, err
+	}
+	s.fallback = fallback
+	return s, nil
+}
+
+// needKey returns an error with the code key_required when no API key
+// exists.
+func (h *gatewayHost) needKey() error {
+	n, err := h.keys.Count()
+	if err != nil {
+		return fmt.Errorf("read the API keys: %w", err)
+	}
+	if n == 0 {
+		return &gateway.Error{
+			Code: gateway.CodeKeyRequired,
+			Message: "An address that other machines can reach needs an API key, and no key exists. " +
+				"Create a key first, then save the address again.",
+		}
+	}
+	return nil
 }
 
 // retire stops an old gateway within rebindGrace. A request that runs
@@ -165,7 +219,9 @@ func (h *gatewayHost) GatewaySettings(context.Context) (apitypes.GatewaySettings
 
 // ApplyGateway checks the new host and port, binds them, and saves them.
 // The order matters: the config file is written only after a bind that
-// worked, so a daemon never saves an address that it could not bind.
+// worked, so a daemon never saves an address that it could not bind. An
+// address that other machines can reach is refused with the code key_required
+// while no API key exists, before any bind.
 func (h *gatewayHost) ApplyGateway(ctx context.Context, req apitypes.GatewaySettingsRequest) (apitypes.GatewaySettings, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -182,6 +238,11 @@ func (h *gatewayHost) ApplyGateway(ctx context.Context, req apitypes.GatewaySett
 	want.Gateway.Host, want.Gateway.Port, want.Gateway.LAN = host, req.Port, lanFor(host)
 	if err := gatewayProblems(want, h.controlPort); err != nil {
 		return apitypes.GatewaySettings{}, err
+	}
+	if want.Gateway.LAN {
+		if err := h.needKey(); err != nil {
+			return apitypes.GatewaySettings{}, err
+		}
 	}
 	cur := h.cur.Load()
 	if cur.addr != "" && cur.host == want.Gateway.Host && cur.port == want.Gateway.Port {
@@ -253,6 +314,7 @@ func (h *gatewayHost) settingsOf(saved config.Gateway) apitypes.GatewaySettings 
 	if s := h.cur.Load(); s != nil && s.addr != "" {
 		out.BoundAddr = s.addr
 		out.ClientURLs = h.clientURLs(s)
+		out.LANFallback = s.fallback
 	}
 	return out
 }
@@ -295,6 +357,62 @@ func (h *gatewayHost) updateRunFile(ctx context.Context) {
 	}
 }
 
+// ListKeys returns the API keys, oldest first, without their values.
+func (h *gatewayHost) ListKeys(context.Context) ([]apitypes.GatewayKey, error) {
+	list, err := h.keys.List()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]apitypes.GatewayKey, 0, len(list))
+	for _, k := range list {
+		out = append(out, wireKey(k))
+	}
+	return out, nil
+}
+
+// CreateKey makes an API key. The log names the key by its ID and name.
+func (h *gatewayHost) CreateKey(ctx context.Context, req apitypes.GatewayKeyCreateRequest) (apitypes.GatewayKeyCreated, error) {
+	info, value, err := h.keys.Create(req.Name, gateway.Scope(req.Scope))
+	if err != nil {
+		return apitypes.GatewayKeyCreated{}, err
+	}
+	h.log.InfoContext(ctx, "an API key was created", "key", info.ID, "name", info.Name, "scope", string(info.Scope))
+	return apitypes.GatewayKeyCreated{Key: wireKey(info), Value: value}, nil
+}
+
+// RevokeKey removes an API key. It keeps the last key while gateway.host in
+// the config file, or the host that the gateway holds now, is an address
+// that other machines can reach. It holds mu, so a change of the address
+// and a revoke do not cross.
+func (h *gatewayHost) RevokeKey(ctx context.Context, id string) (apitypes.GatewayKey, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	cfg, err := config.Load(h.layout.ConfigFile())
+	if err != nil {
+		return apitypes.GatewayKey{}, fmt.Errorf("read the config file: %w", err)
+	}
+	keepLast := lanFor(cfg.Gateway.Host)
+	if s := h.cur.Load(); s != nil && s.lan {
+		keepLast = true
+	}
+	info, err := h.keys.Revoke(id, keepLast)
+	if err != nil {
+		return apitypes.GatewayKey{}, err
+	}
+	h.log.InfoContext(ctx, "an API key was revoked", "key", info.ID, "name", info.Name)
+	return wireKey(info), nil
+}
+
+// wireKey is the wire form of a key. It has no value.
+func wireKey(k gateway.KeyInfo) apitypes.GatewayKey {
+	out := apitypes.GatewayKey{ID: k.ID, Name: k.Name, Scope: string(k.Scope), CreatedAt: k.Created.UTC()}
+	if !k.LastUsed.IsZero() {
+		used := k.LastUsed.UTC()
+		out.LastUsedAt = &used
+	}
+	return out
+}
+
 // gatewayProblems checks a config with a new gateway address. It runs
 // Validate on the config as the file will hold it, and again with the port
 // that the control listener holds now, which a command-line flag or a test
@@ -319,10 +437,10 @@ func gatewayProblems(cfg config.Config, controlPort int) error {
 
 // lanFor returns the value of gateway.lan for a host: true for an IP
 // address that is not loopback. A text that is no IP address gets false,
-// and Validate refuses it.
+// and Validate refuses it. It is gateway.IsLANHost; the command line uses
+// that one.
 func lanFor(host string) bool {
-	addr, err := netip.ParseAddr(host)
-	return err == nil && !addr.Unmap().IsLoopback()
+	return gateway.IsLANHost(host)
 }
 
 // hasCode reports whether err is a *gateway.Error with the code.

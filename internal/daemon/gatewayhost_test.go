@@ -75,6 +75,7 @@ func newTestHost(t *testing.T, s *scriptedListen) *gatewayHost {
 	h := &gatewayHost{
 		layout:  layout,
 		targets: noTargets{},
+		keys:    gateway.NewKeys(gateway.KeysOptions{Dir: layout.StateDir(), Logger: slog.New(slog.DiscardHandler)}),
 		log:     slog.New(slog.DiscardHandler),
 		addrs:   func() ([]netip.Addr, error) { return []netip.Addr{netip.MustParseAddr("192.0.2.10")}, nil },
 		listen:  s.listen,
@@ -87,6 +88,17 @@ func newTestHost(t *testing.T, s *scriptedListen) *gatewayHost {
 	h.cur.Store(first)
 	t.Cleanup(func() { _ = h.shutdown(context.Background()) })
 	return h
+}
+
+// createKey makes an API key in the store of the host, so that an address
+// that other machines reach can be saved. It returns the ID.
+func createKey(t *testing.T, h *gatewayHost) string {
+	t.Helper()
+	info, _, err := h.keys.Create("test-runner", gateway.ScopeInference)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.ID
 }
 
 // dials reports whether a TCP connection opens to addr.
@@ -165,6 +177,7 @@ func TestLanFor(t *testing.T) {
 func TestAnOverlappingAddressOnTheSamePortIsBoundAfterTheOldListenerCloses(t *testing.T) {
 	s := &scriptedListen{fail: map[int]error{2: inUseErr()}}
 	h := newTestHost(t, s)
+	createKey(t, h)
 	old := h.cur.Load()
 	got, err := h.ApplyGateway(context.Background(), apitypes.GatewaySettingsRequest{Host: "0.0.0.0", Port: old.port})
 	if err != nil {
@@ -197,6 +210,7 @@ func TestAnOverlappingAddressOnTheSamePortIsBoundAfterTheOldListenerCloses(t *te
 func TestAFailedOverlappingBindBindsTheOldAddressAgain(t *testing.T) {
 	s := &scriptedListen{fail: map[int]error{2: inUseErr(), 3: inUseErr()}}
 	h := newTestHost(t, s)
+	createKey(t, h)
 	old := h.cur.Load()
 	_, err := h.ApplyGateway(context.Background(), apitypes.GatewaySettingsRequest{Host: "0.0.0.0", Port: old.port})
 	if got := codeOf(err); got != "port_in_use" {
@@ -218,6 +232,7 @@ func TestAFailedOverlappingBindBindsTheOldAddressAgain(t *testing.T) {
 func TestWhenNoBindWorksTheGatewayListensOnNothingAndTheChatStillWorks(t *testing.T) {
 	s := &scriptedListen{fail: map[int]error{2: inUseErr(), 3: inUseErr(), 4: inUseErr()}}
 	h := newTestHost(t, s)
+	createKey(t, h)
 	old := h.cur.Load()
 	ctx := context.Background()
 	_, err := h.ApplyGateway(ctx, apitypes.GatewaySettingsRequest{Host: "0.0.0.0", Port: old.port})
@@ -527,5 +542,122 @@ func TestSavedGatewaySettingsAreBoundAtTheNextStart(t *testing.T) {
 	again := start(t, next)
 	if want := "127.0.0.1:" + strconv.Itoa(newPort); again.info.GatewayAddr != want {
 		t.Errorf("gateway at the next start = %q, want %q", again.info.GatewayAddr, want)
+	}
+}
+
+func TestALANAddressWithoutAKeyIsRefusedBeforeAnyBind(t *testing.T) {
+	s := &scriptedListen{}
+	h := newTestHost(t, s)
+	ctx := context.Background()
+	for _, host := range []string{"0.0.0.0", "192.0.2.10"} {
+		_, err := h.ApplyGateway(ctx, apitypes.GatewaySettingsRequest{Host: host, Port: 7750})
+		if got := codeOf(err); got != "key_required" {
+			t.Errorf("save of %s: code %q (error %v), want key_required", host, got, err)
+		}
+	}
+	if got := strings.Join(s.called(), ","); got != "127.0.0.1:7775" {
+		t.Errorf("binds = %s, want only the first gateway", got)
+	}
+	if _, err := os.Stat(h.layout.ConfigFile()); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the config file was written after a refused save: %v", err)
+	}
+	if _, err := h.ApplyGateway(ctx, apitypes.GatewaySettingsRequest{Host: "127.0.0.1", Port: 7750}); err != nil {
+		t.Errorf("save of 127.0.0.1: %v", err)
+	}
+}
+
+func TestAStartWithALANAddressAndNoKeyBindsLoopback(t *testing.T) {
+	s := &scriptedListen{}
+	h := newTestHost(t, s)
+	got, err := h.bindAtStart(context.Background(), config.Gateway{Host: "0.0.0.0", Port: 7790, LAN: true})
+	if err != nil {
+		t.Fatalf("bindAtStart: %v", err)
+	}
+	t.Cleanup(func() { _ = got.stop(context.Background()) })
+	calls := s.called()
+	if calls[len(calls)-1] != "127.0.0.1:7790" {
+		t.Errorf("last bind = %s, want 127.0.0.1:7790", calls[len(calls)-1])
+	}
+	if !got.fallback || got.lan {
+		t.Errorf("fallback = %v, lan = %v; want fallback and no LAN", got.fallback, got.lan)
+	}
+	old := h.cur.Swap(got)
+	h.retire(old)
+	settings := h.settingsOf(config.Gateway{Host: "0.0.0.0", Port: 7790, LAN: true})
+	if !settings.LANFallback || settings.Host != "0.0.0.0" {
+		t.Errorf("settings = %+v, want the saved host and lan_fallback", settings)
+	}
+}
+
+func TestAStartWithALANAddressAndAKeyBindsIt(t *testing.T) {
+	s := &scriptedListen{}
+	h := newTestHost(t, s)
+	createKey(t, h)
+	got, err := h.bindAtStart(context.Background(), config.Gateway{Host: "0.0.0.0", Port: 7791, LAN: true})
+	if err != nil {
+		t.Fatalf("bindAtStart: %v", err)
+	}
+	t.Cleanup(func() { _ = got.stop(context.Background()) })
+	calls := s.called()
+	if calls[len(calls)-1] != "0.0.0.0:7791" {
+		t.Errorf("last bind = %s, want 0.0.0.0:7791", calls[len(calls)-1])
+	}
+	if got.fallback || !got.lan {
+		t.Errorf("fallback = %v, lan = %v; want no fallback and LAN", got.fallback, got.lan)
+	}
+}
+
+func TestTheLastKeyIsKeptWhileTheSavedAddressIsALANAddress(t *testing.T) {
+	h := newTestHost(t, &scriptedListen{})
+	cfg := config.Default()
+	cfg.Gateway.Host, cfg.Gateway.LAN = "0.0.0.0", true
+	if err := config.Save(h.layout.ConfigFile(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	id := createKey(t, h)
+	if _, err := h.RevokeKey(ctx, id); codeOf(err) != "key_last_on_lan" {
+		t.Fatalf("revoke of the last key: %v, want key_last_on_lan", err)
+	}
+	createKey(t, h)
+	got, err := h.RevokeKey(ctx, id)
+	if err != nil || got.ID != id {
+		t.Fatalf("revoke with another key left: %+v, %v", got, err)
+	}
+}
+
+func TestCreateKeyAnswersTheValueOnceAndTheListNeverHasIt(t *testing.T) {
+	h := newTestHost(t, &scriptedListen{})
+	ctx := context.Background()
+	created, err := h.CreateKey(ctx, apitypes.GatewayKeyCreateRequest{Name: "ci-runner", Scope: "inference+models"})
+	if err != nil {
+		t.Fatalf("CreateKey: %v", err)
+	}
+	if !strings.HasPrefix(created.Value, gateway.KeyPrefix) {
+		t.Fatalf("value %q does not start with the prefix", created.Value)
+	}
+	list, err := h.ListKeys(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].Name != "ci-runner" || list[0].Scope != "inference+models" || list[0].LastUsedAt != nil {
+		t.Fatalf("list = %+v, want the one key with no last use", list)
+	}
+	raw, err := json.Marshal(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), created.Value) {
+		t.Fatalf("the list holds the value of the key: %s", raw)
+	}
+}
+
+func TestTheChatNeedsNoKeyWhenKeysExist(t *testing.T) {
+	h := newTestHost(t, &scriptedListen{})
+	createKey(t, h)
+	rec := httptest.NewRecorder()
+	h.Internal().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/models", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("the chat route answered %d, want 200", rec.Code)
 	}
 }

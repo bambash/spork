@@ -22,6 +22,24 @@ const (
 	CodePortInUse Code = "port_in_use"
 )
 
+// The codes of the errors of the API keys, and of the LAN rule.
+const (
+	// CodeKeyRequired means that the gateway host is an address that other
+	// machines can reach, and no API key exists. Create a key first.
+	CodeKeyRequired Code = "key_required"
+	// CodeKeyNameInvalid means that the name of a new key is empty, longer
+	// than 64 characters, or holds a control character.
+	CodeKeyNameInvalid Code = "key_name_invalid"
+	// CodeKeyScopeInvalid means that the scope of a new key is not
+	// inference or inference+models.
+	CodeKeyScopeInvalid Code = "key_scope_invalid"
+	// CodeKeyNotFound means that no key has the ID.
+	CodeKeyNotFound Code = "key_not_found"
+	// CodeKeyLastOnLAN means that the revoke would remove the last key while
+	// the gateway host is an address that other machines can reach.
+	CodeKeyLastOnLAN Code = "key_last_on_lan"
+)
+
 // Error is an error of this package with a stable code. The message is for
 // people and says what to do next.
 type Error struct {
@@ -53,6 +71,10 @@ const (
 	codeModelLoading       = "model_loading"
 	codeModelBusy          = "model_busy"
 	codeLoadFailed         = "model_load_failed"
+	codeInvalidKey         = "invalid_api_key"
+	codeKeyScope           = "key_scope"
+	codeKeysUnreadable     = "keys_unreadable"
+	codeHeadersTooMany     = "headers_too_many"
 )
 
 // problem is an answer that the gateway makes itself.
@@ -166,6 +188,8 @@ func openAIType(status int) string {
 
 func anthropicType(status int) string {
 	switch status {
+	case http.StatusUnauthorized:
+		return "authentication_error"
 	case http.StatusForbidden:
 		return "permission_error"
 	case http.StatusNotFound:

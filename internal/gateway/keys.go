@@ -1,0 +1,418 @@
+package gateway
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"spork/internal/store"
+)
+
+// KeyPrefix starts every API key, so that a scanner for leaked secrets can
+// find one. The rest is 32 random bytes in unpadded base64url.
+const KeyPrefix = "spork_"
+
+// Scope says which routes of the gateway a key reaches.
+type Scope string
+
+const (
+	// ScopeInference reaches the routes that send a request to a loaded
+	// model.
+	ScopeInference Scope = "inference"
+	// ScopeInferenceModels reaches the inference routes, the model list,
+	// and the load of a model on demand.
+	ScopeInferenceModels Scope = "inference+models"
+)
+
+// The files of the key store in the state folder. Both are owner only.
+const (
+	keysFileName = "keys.json"
+	usedFileName = "keys-used.json"
+	keysVersion  = 1
+	maxKeyName   = 64
+	// usedEvery is how often the last use of a key is written: at most once
+	// a minute for each key, so a busy client does not write a file for
+	// every request.
+	usedEvery = time.Minute
+)
+
+// KeyInfo is what Spork shows of a key. It never holds the value.
+type KeyInfo struct {
+	ID      string
+	Name    string
+	Scope   Scope
+	Created time.Time
+	// LastUsed is the zero time for a key that no request has used.
+	LastUsed time.Time
+}
+
+// KeyVerdict is the result of a check of a key.
+type KeyVerdict int
+
+const (
+	// KeyNone means that no key exists, so the check has nothing to compare.
+	KeyNone KeyVerdict = iota
+	// KeyMatched means that a key has the value.
+	KeyMatched
+	// KeyRefused means that keys exist and none has the value.
+	KeyRefused
+)
+
+// storedKey is one key in keys.json. Hash is the SHA-256 of Salt followed by
+// the value of the key, both in hex. The value itself is not stored.
+type storedKey struct {
+	ID      string    `json:"id"`
+	Name    string    `json:"name"`
+	Scope   Scope     `json:"scope"`
+	Created time.Time `json:"created"`
+	Salt    string    `json:"salt"`
+	Hash    string    `json:"hash"`
+}
+
+type keysFile struct {
+	Version int         `json:"version"`
+	Keys    []storedKey `json:"keys"`
+}
+
+// KeysOptions is what NewKeys needs.
+type KeysOptions struct {
+	// Dir is the folder of keys.json and keys-used.json: the state folder
+	// of the home. It must exist before a key is created.
+	Dir string
+	// Now is the clock. Nil means time.Now.
+	Now func() time.Time
+	// Rand gives the random bytes of the IDs, the salts and the values. Nil
+	// means crypto/rand.Reader.
+	Rand io.Reader
+	// Logger takes the warnings. Nil means slog.Default.
+	Logger *slog.Logger
+}
+
+// Keys is the store of the API keys of the gateway. The daemon and the
+// command line each open one on the same folder. Every method looks at the
+// modification time and the size of keys.json first and reads the file
+// again when either changed, so a key that the command line creates or
+// revokes counts at the next request of the daemon. Only the daemon writes
+// keys-used.json. Keys is safe for concurrent use.
+type Keys struct {
+	path     string
+	usedPath string
+	now      func() time.Time
+	rand     io.Reader
+	log      *slog.Logger
+
+	mu sync.Mutex
+	// loaded says that keys holds the content of the file with the stamp.
+	loaded  bool
+	modTime time.Time
+	size    int64
+	keys    []storedKey
+	// used holds the last use of each key. It is read once, at its first
+	// use.
+	used map[string]time.Time
+}
+
+// NewKeys opens the key store in a folder. It reads nothing yet.
+func NewKeys(opts KeysOptions) *Keys {
+	k := &Keys{
+		path:     filepath.Join(opts.Dir, keysFileName),
+		usedPath: filepath.Join(opts.Dir, usedFileName),
+		now:      opts.Now,
+		rand:     opts.Rand,
+		log:      opts.Logger,
+	}
+	if k.now == nil {
+		k.now = time.Now
+	}
+	if k.rand == nil {
+		k.rand = rand.Reader
+	}
+	if k.log == nil {
+		k.log = slog.Default()
+	}
+	return k
+}
+
+// IsLANHost reports whether a gateway host is an address that other
+// machines can reach: an IP address that is not loopback. A text that is
+// not an IP address gives false; the config rules refuse it.
+func IsLANHost(host string) bool {
+	addr, err := netip.ParseAddr(host)
+	return err == nil && !addr.Unmap().IsLoopback()
+}
+
+// Count returns the number of keys.
+func (k *Keys) Count() (int, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if err := k.refresh(); err != nil {
+		return 0, err
+	}
+	return len(k.keys), nil
+}
+
+// List returns the keys in the order of their creation.
+func (k *Keys) List() ([]KeyInfo, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if err := k.refresh(); err != nil {
+		return nil, err
+	}
+	k.loadUsed()
+	out := make([]KeyInfo, 0, len(k.keys))
+	for _, s := range k.keys {
+		out = append(out, k.infoOf(s))
+	}
+	return out, nil
+}
+
+// Check finds the key whose value is value, and notes its use. It hashes
+// the value with the salt of every key and compares in constant time, and
+// it does not stop at the first match, so the time does not say which key
+// matched.
+func (k *Keys) Check(value string) (KeyInfo, KeyVerdict, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if err := k.refresh(); err != nil {
+		return KeyInfo{}, KeyRefused, err
+	}
+	if len(k.keys) == 0 {
+		return KeyInfo{}, KeyNone, nil
+	}
+	found := -1
+	for i := range k.keys {
+		if k.keys[i].matches(value) && found < 0 {
+			found = i
+		}
+	}
+	if found < 0 {
+		return KeyInfo{}, KeyRefused, nil
+	}
+	s := k.keys[found]
+	k.touch(s.ID)
+	return k.infoOf(s), KeyMatched, nil
+}
+
+// Create makes a key and returns it with its value. The value is in this
+// answer only: Spork keeps a salted hash of it. An empty scope means
+// ScopeInference. A bad name or scope is an *Error with the code
+// key_name_invalid or key_scope_invalid.
+func (k *Keys) Create(name string, scope Scope) (KeyInfo, string, error) {
+	name = strings.TrimSpace(name)
+	if n := utf8.RuneCountInString(name); n == 0 || n > maxKeyName || strings.ContainsFunc(name, unicode.IsControl) {
+		return KeyInfo{}, "", &Error{Code: CodeKeyNameInvalid,
+			Message: "The name of a key must have 1 to 64 characters and no control characters."}
+	}
+	if scope == "" {
+		scope = ScopeInference
+	}
+	if scope != ScopeInference && scope != ScopeInferenceModels {
+		return KeyInfo{}, "", &Error{Code: CodeKeyScopeInvalid,
+			Message: "The scope of a key must be inference or inference+models."}
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if err := k.refresh(); err != nil {
+		return KeyInfo{}, "", err
+	}
+	id, err := k.newID()
+	if err != nil {
+		return KeyInfo{}, "", err
+	}
+	secret, err := k.random(32)
+	if err != nil {
+		return KeyInfo{}, "", err
+	}
+	salt, err := k.random(16)
+	if err != nil {
+		return KeyInfo{}, "", err
+	}
+	value := KeyPrefix + base64.RawURLEncoding.EncodeToString(secret)
+	sum := hashOf(salt, value)
+	s := storedKey{
+		ID: id, Name: name, Scope: scope, Created: k.now().UTC(),
+		Salt: hex.EncodeToString(salt), Hash: hex.EncodeToString(sum[:]),
+	}
+	if err := k.save(append(slices.Clone(k.keys), s)); err != nil {
+		return KeyInfo{}, "", err
+	}
+	return k.infoOf(s), value, nil
+}
+
+// Revoke removes a key. Requests with it are refused from the next check
+// on. With keepLast, the last key is not removed: the gateway host is then
+// an address that other machines can reach, which needs a key. An unknown
+// ID is an *Error with the code key_not_found; the last key with keepLast
+// is one with the code key_last_on_lan.
+func (k *Keys) Revoke(id string, keepLast bool) (KeyInfo, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if err := k.refresh(); err != nil {
+		return KeyInfo{}, err
+	}
+	i := slices.IndexFunc(k.keys, func(s storedKey) bool { return s.ID == id })
+	if i < 0 {
+		return KeyInfo{}, &Error{Code: CodeKeyNotFound,
+			Message: "No API key has this ID. List the keys to see their IDs."}
+	}
+	if keepLast && len(k.keys) == 1 {
+		return KeyInfo{}, &Error{Code: CodeKeyLastOnLAN,
+			Message: "This is the last API key, and the gateway address is one that other machines can reach, which needs a key. " +
+				"Set the gateway to this machine only first, or create another key."}
+	}
+	gone := k.keys[i]
+	if err := k.save(slices.Delete(slices.Clone(k.keys), i, i+1)); err != nil {
+		return KeyInfo{}, err
+	}
+	return k.infoOf(gone), nil
+}
+
+// refresh reads keys.json again when its modification time or its size
+// changed since the last read. A file that does not exist holds no key. mu
+// is held.
+func (k *Keys) refresh() error {
+	info, err := os.Stat(k.path)
+	if errors.Is(err, fs.ErrNotExist) {
+		k.keys, k.loaded, k.modTime, k.size = nil, true, time.Time{}, -1
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read the key file: %w", err)
+	}
+	if k.loaded && info.ModTime().Equal(k.modTime) && info.Size() == k.size {
+		return nil
+	}
+	var f keysFile
+	if err := store.ReadJSON(k.path, &f); err != nil {
+		return fmt.Errorf("read the key file: %w", err)
+	}
+	if f.Version != keysVersion {
+		return fmt.Errorf("read the key file: version %d is not known", f.Version)
+	}
+	k.keys, k.loaded, k.modTime, k.size = f.Keys, true, info.ModTime(), info.Size()
+	return nil
+}
+
+// save writes the keys. The next method call reads the file back, so the
+// stamp is always the one of the content in memory. mu is held.
+func (k *Keys) save(keys []storedKey) error {
+	if keys == nil {
+		keys = []storedKey{}
+	}
+	if err := store.WriteJSON(k.path, keysFile{Version: keysVersion, Keys: keys}, 0o600); err != nil {
+		return fmt.Errorf("save the key file: %w", err)
+	}
+	k.keys, k.loaded = keys, false
+	return nil
+}
+
+// loadUsed reads keys-used.json once. A file that cannot be read gives no
+// last use. mu is held.
+func (k *Keys) loadUsed() {
+	if k.used != nil {
+		return
+	}
+	used := map[string]time.Time{}
+	if err := store.ReadJSON(k.usedPath, &used); err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			k.log.Warn("the last use of the API keys could not be read", "error", err)
+		}
+		used = map[string]time.Time{}
+	}
+	k.used = used
+}
+
+// touch notes the use of a key, and writes it at most once a minute for
+// each key. It keeps only the IDs of keys that exist. mu is held.
+func (k *Keys) touch(id string) {
+	k.loadUsed()
+	now := k.now().UTC()
+	if last, ok := k.used[id]; ok && now.Sub(last) < usedEvery {
+		return
+	}
+	k.used[id] = now
+	kept := make(map[string]time.Time, len(k.keys))
+	for _, s := range k.keys {
+		if t, ok := k.used[s.ID]; ok {
+			kept[s.ID] = t
+		}
+	}
+	k.used = kept
+	if err := store.WriteJSON(k.usedPath, kept, 0o600); err != nil {
+		k.log.Warn("the last use of an API key could not be saved", "key", id, "error", err)
+	}
+}
+
+func (k *Keys) infoOf(s storedKey) KeyInfo {
+	info := KeyInfo{ID: s.ID, Name: s.Name, Scope: s.Scope, Created: s.Created}
+	if k.used != nil {
+		info.LastUsed = k.used[s.ID]
+	}
+	return info
+}
+
+// newID returns an ID that no key has. mu is held.
+func (k *Keys) newID() (string, error) {
+	for range 5 {
+		b, err := k.random(6)
+		if err != nil {
+			return "", err
+		}
+		id := hex.EncodeToString(b)
+		if !slices.ContainsFunc(k.keys, func(s storedKey) bool { return s.ID == id }) {
+			return id, nil
+		}
+	}
+	return "", errors.New("make a key ID: every try gave an ID that exists")
+}
+
+func (k *Keys) random(n int) ([]byte, error) {
+	b := make([]byte, n)
+	if _, err := io.ReadFull(k.rand, b); err != nil {
+		return nil, fmt.Errorf("read random bytes for a key: %w", err)
+	}
+	return b, nil
+}
+
+// matches reports whether value is the key. A stored key that is damaged
+// matches nothing.
+func (s storedKey) matches(value string) bool {
+	salt, err := hex.DecodeString(s.Salt)
+	if err != nil {
+		return false
+	}
+	want, err := hex.DecodeString(s.Hash)
+	if err != nil || len(want) != sha256.Size {
+		return false
+	}
+	got := hashOf(salt, value)
+	return subtle.ConstantTimeCompare(got[:], want) == 1
+}
+
+// hashOf is the SHA-256 of the salt followed by the value. A key holds 256
+// random bits, so a fast hash is enough: no guess of the input is feasible
+// at any speed of the hash.
+func hashOf(salt []byte, value string) [sha256.Size]byte {
+	h := sha256.New()
+	h.Write(salt)
+	h.Write([]byte(value))
+	var out [sha256.Size]byte
+	copy(out[:], h.Sum(nil))
+	return out
+}
