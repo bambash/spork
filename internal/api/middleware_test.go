@@ -567,6 +567,7 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 	s.srv.services.Engines = &stubEngines{out: apitypes.EnginesResponse{Engines: []apitypes.Engine{}}}
 	s.srv.services.EngineFolders = &stubEngineFolders{out: apitypes.EngineFolders{Dirs: []string{}}}
 	s.srv.services.Bench = &fakeBench{list: apitypes.BenchListResponse{Results: []apitypes.BenchSummary{}}}
+	s.srv.services.Hub = &fakeHub{}
 	first, second := s.signIn(), s.signIn()
 	at := withHost(s.host)
 	asWorkbench := func(r *http.Request) {
@@ -630,6 +631,9 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 		request(http.MethodPost, "/api/v1/bench", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/bench/b-20260101-000000-0a0b0c0d", at, withBearer(s.token)),
 		request(http.MethodPost, "/api/v1/bench/b-20260101-000000-0a0b0c0d/cancel", at, withBearer(s.token)),
+		request(http.MethodGet, "/api/v1/hub/search?q=heron", at, withBearer(s.token)),
+		request(http.MethodGet, "/api/v1/hub/repo?repo=mapleworks/heron-7b", at, withBearer(s.token)),
+		request(http.MethodGet, "/api/v1/hub/card?repo=mapleworks/heron-7b", at, withBearer(s.token)),
 
 		request(http.MethodGet, "/api/v1/nothing", at, withBearer(s.token)),
 		request(http.MethodDelete, "/api/v1/meta", at, withBearer(s.token)),

@@ -152,6 +152,9 @@ type Services struct {
 	// Bench runs the benchmarks of the loaded model and keeps their
 	// results.
 	Bench Bench `feature:"bench"`
+	// Hub searches the Hugging Face Hub and reads the detail and the model
+	// card of a repo. It sends a request only when a caller asks.
+	Hub Hub `feature:"hub"`
 }
 
 // Daemon is what the API asks of the daemon process.

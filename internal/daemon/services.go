@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"time"
 
 	"spork/internal/api"
 	"spork/internal/api/apitypes"
@@ -20,8 +21,10 @@ import (
 	"spork/internal/engine"
 	"spork/internal/engine/fake"
 	"spork/internal/events"
+	"spork/internal/fetch"
 	"spork/internal/fleet"
 	"spork/internal/gateway"
+	hubclient "spork/internal/hub"
 	"spork/internal/machine"
 	"spork/internal/proc"
 	"spork/internal/telemetry"
@@ -242,6 +245,26 @@ func buildServices(ctx context.Context, w *wiring) error {
 	}
 	w.onShutdown("bench", benchSvc.Close)
 	w.services.Bench = benchSvc
+
+	// The Hugging Face Hub client. It sends a request only when the
+	// workbench searches or opens a repo: nothing at the start and nothing
+	// in the background. Demo mode has none, so it never reaches the
+	// network.
+	if !w.demo {
+		hubClient, err := hubclient.New(hubclient.Options{
+			Fetch: fetch.New(fetch.Options{
+				UserAgent:   "spork/" + w.version.Version,
+				Logger:      w.log,
+				ReadTimeout: 20 * time.Second,
+			}),
+			Token:  hubclient.SystemToken,
+			Logger: w.log,
+		})
+		if err != nil {
+			return fmt.Errorf("build the Hub client: %w", err)
+		}
+		w.services.Hub = hubClient
+	}
 
 	// Add a new service above this line.
 
