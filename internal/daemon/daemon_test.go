@@ -39,6 +39,11 @@ func zero() *int {
 // ports that the system chooses. No test uses the default ports.
 func testOptions(t *testing.T) Options {
 	t.Helper()
+	// The integrations take the home folder of the user at start. The test
+	// gives them a temporary folder, so no test reads the real profile.
+	profile := t.TempDir()
+	t.Setenv("USERPROFILE", profile)
+	t.Setenv("HOME", profile)
 	return Options{
 		Layout:      config.Layout{Home: filepath.Join(t.TempDir(), "home")},
 		Config:      config.Default(),
@@ -243,7 +248,7 @@ func TestRunServesUntilTheContextEnds(t *testing.T) {
 		t.Fatalf("Meta: %v", err)
 	}
 	if meta.ControlPort != addr.port || meta.Version != "1.2.3-test" || meta.GatewayPort != gw.port ||
-		strings.Join(meta.Features, ",") != "daemon,machine,fleet,chat,vitals,gateway_settings,doctor,model_folders,gateway_keys,usage,engines,engine_folders,bench,hub,events" {
+		strings.Join(meta.Features, ",") != "daemon,machine,fleet,chat,vitals,gateway_settings,doctor,model_folders,gateway_keys,usage,engines,engine_folders,bench,hub,integrations,events" {
 		t.Errorf("meta = %+v, want port %d, the gateway port %d, the version and the features of the daemon", meta, addr.port, gw.port)
 	}
 	c.Close()

@@ -48,6 +48,8 @@ export const queryKeys = {
   bench: ["bench"],
   /** GET /api/v1/bench/{id}. The query adds the run ID. */
   benchRun: ["bench.run"],
+  /** GET /api/v1/integrations. Never holds a key value. */
+  integrations: ["integrations"],
 } as const satisfies Record<string, QueryKey>;
 
 /**

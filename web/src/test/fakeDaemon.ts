@@ -27,7 +27,52 @@ import {
   type Vitals,
 } from "../api/types.gen";
 import type { DoctorFinding, DoctorFix, DoctorReport } from "../api/types.gen";
+import type { Integration, IntegrationList, IntegrationTestResult } from "../api/types.gen";
 import { markSecret } from "./fetchLog";
+
+/** One integration of the fake daemon. Invented values. */
+export function fakeIntegration(overrides: Partial<Integration> = {}): Integration {
+  return {
+    id: "claude-code",
+    title: "Claude Code",
+    state: "ready",
+    reason: "",
+    file: { path: "/home/example/.claude/settings.json", exists: true, format: "json" },
+    docs_url: "https://code.claude.com/docs/en/env-vars",
+    docs_checked: "2026-12-19",
+    snippet: '{\n  "env": {\n    "ANTHROPIC_AUTH_TOKEN": "<your Spork API key>"\n  }\n}\n',
+    key_in_file: true,
+    key_variable: "",
+    launch_command: "",
+    key_name: "",
+    backup: "",
+    applied_at: null,
+    ...overrides,
+  };
+}
+
+/** The diff that a preview of the fake daemon shows. The key is masked. */
+export const FAKE_DIFF =
+  '--- /home/example/.claude/settings.json\n+++ /home/example/.claude/settings.json\n@@ -1,3 +1,4 @@\n {\n   "theme": "dark",\n+  "env": { "ANTHROPIC_AUTH_TOKEN": "spork_********" }\n }\n';
+
+/** The list of the fake integrations: Claude Code, and a tool that is not installed. Invented values. */
+export function fakeIntegrationList(): IntegrationList {
+  return {
+    integrations: [
+      fakeIntegration(),
+      fakeIntegration({
+        id: "example-tool",
+        title: "Example Tool",
+        state: "not_found",
+        reason: "Spork did not find Example Tool on this machine. Install it, or copy the settings below by hand.",
+        key_in_file: false,
+        key_variable: "SPORK_API_KEY",
+      }),
+    ],
+    gateway_url: "http://127.0.0.1:7775",
+    read_only: false,
+  };
+}
 
 const subtle = globalThis.crypto.subtle;
 
@@ -413,6 +458,24 @@ export class FakeDaemon {
   doctorReads = 0;
   /** The number of fresh runs: reads with fresh=true. */
   doctorRuns = 0;
+  /** "off" answers every integration route with 503 not_available, as a daemon without the integrations. */
+  integrationService: "on" | "off" = "on";
+  /** The list that GET /api/v1/integrations sends. An apply or an undo changes the integration in it. */
+  integrationList: IntegrationList = fakeIntegrationList();
+  /** The token of the last preview of each integration. */
+  readonly integrationTokens = new Map<string, string>();
+  /** The bodies of the applies, as the daemon received them. */
+  readonly integrationApplies: unknown[] = [];
+  /** Set to refuse the next apply, undo or test with this error. It is cleared after one use. */
+  refuseIntegration: { status: number; code: string; message: string } | null = null;
+  /** The answer of a test. */
+  integrationTest: IntegrationTestResult = {
+    ok: true,
+    model: "example-model-7b",
+    status: 200,
+    seconds: 0.4,
+    message: "The gateway answered with the model example-model-7b.",
+  };
   /** What a preview of every fix calls the current and the proposed value. Invented values. */
   fixValues: { current: string; proposed: string } = { current: "off", proposed: "on" };
   /** Set to refuse the next applies with this error, after the token is taken. */
@@ -616,8 +679,106 @@ export class FakeDaemon {
     if (url.pathname === "/api/v1/bench" || url.pathname.startsWith("/api/v1/bench/")) {
       return this.#bench(route);
     }
+    if (url.pathname === "/api/v1/integrations" || url.pathname.startsWith("/api/v1/integrations/")) {
+      return this.#integrations(route, init.body);
+    }
     return error(404, "not_found", "The admin API has no such route.");
   };
+
+  // The integration routes, as internal/api/integrations.go answers them.
+  #integrations(route: string, body: BodyInit | null | undefined): Response {
+    if (this.integrationService === "off") {
+      return error(503, "not_available", "This Spork runs without the service that this route needs: integrations.", {
+        feature: "integrations",
+      });
+    }
+    if (route === "GET /api/v1/integrations") {
+      return json(200, this.integrationList);
+    }
+    const match = /^POST \/api\/v1\/integrations\/([^/]+)\/(preview|apply|undo|test)$/.exec(route);
+    if (!match) {
+      return error(404, "not_found", "The admin API has no such route.");
+    }
+    const id = decodeURIComponent(match[1] ?? "");
+    const integration = this.integrationList.integrations.find((item) => item.id === id);
+    if (!integration) {
+      return error(404, "integration_not_found", `Spork has no integration with the ID ${id}.`);
+    }
+    const step = match[2];
+    if (step === "preview") {
+      const token = randomText();
+      this.integrationTokens.set(id, token);
+      return json(200, {
+        integration,
+        diff: FAKE_DIFF,
+        notes: ["Spork keeps a copy of the file beside it before the change."],
+        token,
+        expires_at: "2026-01-01T12:05:00Z",
+      });
+    }
+    if (step === "apply") {
+      const parsed = parseBody(body);
+      this.integrationApplies.push(parsed);
+      const token = this.integrationTokens.get(id);
+      if (token === undefined || parsed.token !== token) {
+        return error(
+          400,
+          "integration_token_invalid",
+          "The token does not belong to the last preview of this integration. Preview the change again, then apply it with the new token.",
+        );
+      }
+      this.integrationTokens.delete(id);
+      const refused = this.#takeRefusal();
+      if (refused) {
+        return refused;
+      }
+      const applied = this.#setIntegration(id, {
+        state: "applied",
+        key_name: "Claude Code",
+        backup: `${integration.file.path}.spork-backup-20260101T120000Z`,
+        applied_at: "2026-01-01T12:00:00Z",
+      });
+      return json(200, { integration: applied, notes: [] });
+    }
+    if (step === "undo") {
+      const refused = this.#takeRefusal();
+      if (refused) {
+        return refused;
+      }
+      if (integration.state !== "applied" && integration.state !== "changed") {
+        return error(409, "integration_not_applied", `Spork has not set up ${integration.title}, so there is nothing to undo.`);
+      }
+      const undone = this.#setIntegration(id, { state: "ready", key_name: "", backup: "", applied_at: null });
+      return json(200, { integration: undone, notes: [] });
+    }
+    return this.#takeRefusal() ?? json(200, this.integrationTest);
+  }
+
+  // The error that the next integration call answers with, if one is set. It is used once.
+  #takeRefusal(): Response | null {
+    if (this.refuseIntegration === null) {
+      return null;
+    }
+    const { status, code, message } = this.refuseIntegration;
+    this.refuseIntegration = null;
+    return error(status, code, message);
+  }
+
+  // Changes one integration of the list, and returns it.
+  #setIntegration(id: string, change: Partial<Integration>): Integration {
+    let changed: Integration | undefined;
+    this.integrationList = {
+      ...this.integrationList,
+      integrations: this.integrationList.integrations.map((item) => {
+        if (item.id !== id) {
+          return item;
+        }
+        changed = { ...item, ...change };
+        return changed;
+      }),
+    };
+    return changed ?? fakeIntegration();
+  }
 
   // The doctor routes, as internal/api/doctor.go answers them. A fix is any
   // fix that a finding of the report offers. A wrong token leaves the right

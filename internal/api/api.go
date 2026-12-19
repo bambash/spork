@@ -155,6 +155,9 @@ type Services struct {
 	// Hub searches the Hugging Face Hub and reads the detail and the model
 	// card of a repo. It sends a request only when a caller asks.
 	Hub Hub `feature:"hub"`
+	// Integrations points other programs at the gateway: preview, apply,
+	// undo and test of a change to their settings files.
+	Integrations Integrations `feature:"integrations"`
 }
 
 // Daemon is what the API asks of the daemon process.
