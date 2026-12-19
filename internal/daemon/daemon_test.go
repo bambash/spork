@@ -438,6 +438,11 @@ func TestSessionsLiveThroughACleanStopAndEndAfterAStaleRunFile(t *testing.T) {
 	if third.info == stale || third.info.PID != os.Getpid() {
 		t.Errorf("run file = %+v, want the file of the new daemon", third.info)
 	}
+	// The daemon writes the run file first and the log line after it, and
+	// start returns as soon as it reads the run file.
+	for deadline := time.Now().Add(waitLimit); !strings.Contains(logged.String(), "did not stop cleanly") && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
 	if !strings.Contains(logged.String(), "did not stop cleanly") {
 		t.Errorf("the log does not say that the run file was stale:\n%s", logged.String())
 	}
