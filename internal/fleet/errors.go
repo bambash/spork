@@ -144,3 +144,20 @@ func errLaunchRefused(err error, key engine.Secret) *Error {
 		Err: err,
 	}
 }
+
+// errPinned is the error of a swap whose instance to replace serves a
+// pinned model.
+func errPinned(instanceID, modelID string) *Error {
+	return &Error{
+		Code: apitypes.CodeModelPinned,
+		Message: "The loaded model is pinned, so Spork keeps it loaded and does not load another model in its place. " +
+			"Unpin it or unload it on the Serve page, and ask again.",
+		Detail: map[string]any{"instance": instanceID, "model": modelID},
+	}
+}
+
+// errInvalidPolicy is the error of a policy with a value out of range.
+// field names the field of the policy at fault.
+func errInvalidPolicy(field, message string) *Error {
+	return &Error{Code: apitypes.CodeInvalidRequest, Message: message, Detail: map[string]any{"field": field}}
+}

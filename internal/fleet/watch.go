@@ -70,9 +70,10 @@ func (m *Manager) watch(in *instance) {
 	why := m.awaitReady(in)
 	switch why {
 	case causeReady:
-		// After ready, the watcher only waits: for the process to end, for
-		// a stop, or for the end of the Manager.
-		<-in.wakeCtx.Done()
+		// After ready, the watcher waits: for the process to end, for a
+		// stop, for the end of the Manager, or for the idle time of the
+		// policy (see serve).
+		m.serve(in)
 	case causeLoadFailed:
 		_ = m.clock.Sleep(in.wakeCtx, failedLoadWait)
 	case causeWoken, causeTimeout:

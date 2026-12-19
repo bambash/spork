@@ -741,6 +741,24 @@ export const table = {
   "bench.table.compare": "Medians of the two results by case",
   "bench.col.first": "{metric}, first",
   "bench.col.second": "{metric}, second",
+  "serve.rules.title": "When Spork unloads a model",
+  "serve.rules.idle": "Unload when idle",
+  "serve.rules.idleHint":
+    "Spork unloads the running model when no request has reached it for this time. A pinned model stays loaded.",
+  "serve.rules.never": "Never",
+  "serve.rules.after": "After {minutes}\u00a0minutes",
+  "serve.rules.pin": "Keep {model} loaded",
+  "serve.rules.pinHint":
+    "Spork never unloads a pinned model for being idle, and never to load another model on demand. You can still unload it here.",
+  "serve.rules.pinned": "Pinned. Spork keeps this model loaded.",
+  "serve.rules.unloadsAfter": "Unloads after {minutes}\u00a0minutes idle.",
+  "serve.rules.lastUsed": "Last used at {time}.",
+  "serve.rules.notUsed": "No request has reached it yet.",
+  "serve.rules.failed": "The unload rules could not be read.",
+  "serve.rules.saveFailed": "The change was not saved.",
+  "serve.unloaded.idle": "Spork unloaded {model} at {time} because no request reached it for the idle time.",
+  "serve.unloaded.swap": "Spork unloaded {model} at {time} to load another model on demand.",
+  "serve.unloaded.other": "Spork unloaded {model} at {time}.",
 } as const satisfies Record<string, Entry>;
 
 /** A key of the string table. */

@@ -51,8 +51,8 @@ func TestSwapStopsTheInstanceToReplace(t *testing.T) {
 	if got.Model != otherModel || got.ID == started.ID {
 		t.Errorf("Swap = %+v, want a new instance of %s", got, otherModel)
 	}
-	if old := h.get(started.ID); old.State != apitypes.InstanceStopped || old.Failure != nil {
-		t.Errorf("the old instance = %+v, want it stopped with no failure", old)
+	if old := h.get(started.ID); old.State != apitypes.InstanceStopped || old.Failure != nil || old.StopReason != apitypes.StopReasonSwap {
+		t.Errorf("the old instance = %+v, want it stopped with no failure and the reason swap", old)
 	}
 	if n := len(h.procs.stops()); n != 1 {
 		t.Errorf("%d stops, want 1", n)
@@ -100,5 +100,35 @@ func TestServableGivesTheServedNames(t *testing.T) {
 	}
 	if len(got) != len(fake.DemoModels()) || got[0].Ref.ID != demoModel || got[0].Ref.Name == "" {
 		t.Errorf("Servable = %+v, want the demo models with their served names", got)
+	}
+}
+
+func TestSwapNeverEvictsAPinnedModel(t *testing.T) {
+	h := newHarness(t)
+	h.setPolicy(0, demoModel)
+	ready := h.readyDemo()
+	_, err := h.m.Swap(t.Context(), otherModel, ready.ID)
+	pinned := wantCode(t, err, apitypes.CodeModelPinned)
+	if pinned.Detail["instance"] != ready.ID || pinned.Detail["model"] != demoModel {
+		t.Errorf("detail = %v, want the instance %s and the model %s", pinned.Detail, ready.ID, demoModel)
+	}
+	if got := h.get(ready.ID); got.State != apitypes.InstanceReady {
+		t.Errorf("the pinned instance is %s, want ready", got.State)
+	}
+	if n := len(h.procs.stops()); n != 0 {
+		t.Errorf("%d stops, want none", n)
+	}
+}
+
+func TestSwapNeverEvictsAnInstanceWithARequestInFlight(t *testing.T) {
+	h := newHarness(t, func(d *Deps) { d.InFlight = func(string) int { return 1 } })
+	ready := h.readyDemo()
+	_, err := h.m.Swap(t.Context(), otherModel, ready.ID)
+	wantCode(t, err, apitypes.CodeBusy)
+	if got := h.get(ready.ID); got.State != apitypes.InstanceReady {
+		t.Errorf("the busy instance is %s, want ready", got.State)
+	}
+	if n := len(h.procs.stops()); n != 0 {
+		t.Errorf("%d stops, want none", n)
 	}
 }

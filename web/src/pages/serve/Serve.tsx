@@ -12,6 +12,8 @@ import {
   FailureStopFailed,
   type Instance,
   type Model,
+  StopReasonIdle,
+  StopReasonSwap,
 } from "../../api/types.gen";
 import { useT, type Translate } from "../../strings";
 import { Badge } from "../../ui/Badge";
@@ -27,8 +29,10 @@ import { Table, TBody, TD, TH, THead, TR } from "../../ui/Table";
 import {
   canUnload,
   currentInstance,
+  formatClockTime,
   isActive,
   isNotAvailable,
+  lastAutoUnload,
   useFleet,
   useInstanceLog,
   useLoadModel,
@@ -41,6 +45,7 @@ import { LaunchDetails } from "./LaunchDetails";
 import styles from "./Serve.module.css";
 import { SettingsPanel } from "./SettingsPanel";
 import { browserStorage, fieldErrors, readLastSettings, writeLastSettings, type StartOptions } from "./settings";
+import { UnloadRules } from "./UnloadRules";
 
 /**
  * The text of an error for a person. The message of these errors is a fixed
@@ -110,6 +115,19 @@ function EngineLog({ lines, reading, failed, onReload }: EngineLogProps) {
   );
 }
 
+// The line that says what Spork unloaded by itself, and why.
+function unloadedText(t: Translate, instance: Instance): string {
+  const vars = { model: instance.model_name, time: formatClockTime(instance.stopped_at) ?? "" };
+  switch (instance.stop_reason) {
+    case StopReasonIdle:
+      return t("serve.unloaded.idle", vars);
+    case StopReasonSwap:
+      return t("serve.unloaded.swap", vars);
+    default:
+      return t("serve.unloaded.other", vars);
+  }
+}
+
 /** The page that loads a model, shows the running one, and unloads it. */
 export function Serve() {
   const t = useT();
@@ -128,6 +146,7 @@ export function Serve() {
   const focusEmpty = useRef(false);
 
   const current = fleet.data ? currentInstance(fleet.data.instances) : null;
+  const unloaded = fleet.data ? lastAutoUnload(fleet.data.instances) : null;
   const anyActive = fleet.data?.instances.some(isActive) ?? false;
   const fleetOff = fleet.isError && isNotAvailable(fleet.error);
   const modelsOff = fleetOff || (models.isError && isNotAvailable(models.error));
@@ -396,7 +415,9 @@ export function Serve() {
   return (
     <div className={styles.serve}>
       <Section title={t("serve.instance.title")}>
+        {unloaded !== null ? <p className={styles.quiet}>{unloadedText(t, unloaded)}</p> : null}
         {running}
+        {fleet.isSuccess ? <UnloadRules instance={current !== null && isActive(current) ? current : null} /> : null}
       </Section>
       <Section title={t("serve.models.title")}>{modelList}</Section>
     </div>

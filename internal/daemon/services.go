@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"spork/internal/api"
@@ -80,8 +81,11 @@ type wiring struct {
 	// usage takes the record of each finished gateway request. The usage
 	// block sets it before the gateway block reads it.
 	usage gateway.Observer
-	api   *api.Server
-	stops []namedStop
+	// demand gives the fleet the requests in flight of the gateway. The
+	// fleet block sets it, and the gateway block fills it.
+	demand *demandRef
+	api    *api.Server
+	stops  []namedStop
 }
 
 // namedStop is the shutdown of one service.
@@ -133,7 +137,9 @@ func buildServices(ctx context.Context, w *wiring) error {
 		return machine.FoldersFrom(w.layout, w.cfg.Models)
 	}))
 
-	// The fleet.
+	// The fleet. It asks the load on demand of the gateway, which the
+	// gateway block builds later, for the requests in flight.
+	w.demand = &demandRef{}
 	fleetMgr, err := buildFleet(w)
 	if err != nil {
 		return err
@@ -163,7 +169,9 @@ func buildServices(ctx context.Context, w *wiring) error {
 	}
 	w.onShutdown("usage recorder", recorder.Close)
 	w.services.Usage = recorder
-	w.usage = usageObserver{rec: recorder, instances: fleetMgr}
+	// The usage recorder and the fleet both learn of each finished gateway
+	// request: the fleet counts idle unload from it.
+	w.usage = observers{usageObserver{rec: recorder, instances: fleetMgr}, fleetUse{fleet: fleetMgr}}
 	// The engines, and the engine folders, which the workbench changes
 	// while the daemon runs. Demo mode has no engine folders. Leave the
 	// field nil then: an interface that holds a nil pointer counts as a
@@ -379,6 +387,7 @@ func buildFleet(w *wiring) (*fleet.Manager, error) {
 		Ports:       w.cfg.Engines,
 		Self:        self,
 		Logger:      w.log,
+		InFlight:    w.demand.InFlight,
 		StopOnClose: true,
 	})
 	if err != nil {
@@ -405,6 +414,7 @@ func buildGateway(ctx context.Context, w *wiring, fleetMgr *fleet.Manager) error
 	if err != nil {
 		return fmt.Errorf("build the load on demand of the gateway: %w", err)
 	}
+	w.demand.store(demand)
 	keys := gateway.NewKeys(gateway.KeysOptions{Dir: w.layout.StateDir(), Now: w.clock.Now, Logger: w.log})
 	host := newGatewayHost(w, demand, keys)
 	host.observer = w.usage
@@ -480,6 +490,46 @@ func (d demandFleet) Ready(id string) (bool, error) { return d.fleet.Ready(id) }
 type instanceFinder interface {
 	Get(id string) (apitypes.Instance, bool)
 }
+
+// demandRef holds the load on demand of the gateway once the gateway block
+// has built it. The fleet is built first and asks it for the requests in
+// flight.
+type demandRef struct {
+	demand atomic.Pointer[gateway.Demand]
+}
+
+// store keeps the load on demand.
+func (r *demandRef) store(d *gateway.Demand) { r.demand.Store(d) }
+
+// InFlight returns the number of gateway requests that the instance answers
+// now. It is 0 before the gateway is built.
+func (r *demandRef) InFlight(instanceID string) int {
+	if r == nil {
+		return 0
+	}
+	if d := r.demand.Load(); d != nil {
+		return d.InFlight(instanceID)
+	}
+	return 0
+}
+
+// observers passes each finished gateway request to every observer, in
+// order.
+type observers []gateway.Observer
+
+// Observe passes the record on.
+func (o observers) Observe(f gateway.Finished) {
+	for _, each := range o {
+		each.Observe(f)
+	}
+}
+
+// fleetUse tells the fleet that a gateway request of an instance has ended,
+// so idle unload counts from that time.
+type fleetUse struct{ fleet *fleet.Manager }
+
+// Observe records the use of the instance.
+func (u fleetUse) Observe(f gateway.Finished) { u.fleet.Touch(f.InstanceID) }
 
 // usageObserver adapts the usage recorder to the observer of the gateway.
 // It names the model and the engine of a request by its instance.

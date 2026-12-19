@@ -94,6 +94,10 @@ type Deps struct {
 	Environ func() []string
 	// Logger takes the messages of the fleet. Nil means slog.Default.
 	Logger *slog.Logger
+	// InFlight returns the number of gateway requests that an instance
+	// answers now. Idle unload and Swap leave an instance alone while it
+	// answers one. Nil means that no request is ever in flight.
+	InFlight func(instanceID string) int
 	// StopOnClose makes Close stop the instance that runs. The daemon sets
 	// it in demo mode.
 	StopOnClose bool
@@ -151,6 +155,7 @@ type Manager struct {
 	environ     func() []string
 	log         *slog.Logger
 	stopOnClose bool
+	inFlight    func(instanceID string) int
 
 	// ctx ends when the Manager closes. The watchers run under it.
 	ctx    context.Context
@@ -179,6 +184,12 @@ type Manager struct {
 	// begins while the Manager closes must be over by then. It is zero when
 	// that context has no deadline.
 	closeBy time.Time
+	// policy is the idle time and the pinned models. policyCtx ends when the
+	// policy changes, and endPolicyCtx ends it: a watcher that waits on it
+	// looks at the policy again.
+	policy       apitypes.FleetPolicy
+	policyCtx    context.Context
+	endPolicyCtx context.CancelFunc
 	// outbox holds the events that wait to be published, oldest first.
 	// flushing is true while a goroutine publishes them.
 	outbox   []queued
@@ -298,6 +309,7 @@ func New(deps Deps) (*Manager, error) {
 		environ:     deps.Environ,
 		log:         deps.Logger,
 		stopOnClose: deps.StopOnClose,
+		inFlight:    deps.InFlight,
 	}
 	if m.clock == nil {
 		m.clock = systemClock{}
@@ -314,9 +326,14 @@ func New(deps Deps) (*Manager, error) {
 	if m.log == nil {
 		m.log = slog.Default()
 	}
+	if m.inFlight == nil {
+		m.inFlight = func(string) int { return 0 }
+	}
 	// The watchers outlive every call that starts one, so no context of a
 	// caller covers them.
 	m.ctx, m.cancel = context.WithCancel(context.Background())
+	m.policy = apitypes.FleetPolicy{Pinned: []string{}}
+	m.policyCtx, m.endPolicyCtx = context.WithCancel(m.ctx)
 	m.restore()
 	return m, nil
 }
@@ -668,6 +685,7 @@ func cloneSnapshot(snap apitypes.Instance) apitypes.Instance {
 	snap.Progress = clonePtr(snap.Progress)
 	snap.ReadyAt = clonePtr(snap.ReadyAt)
 	snap.StoppedAt = clonePtr(snap.StoppedAt)
+	snap.LastUsedAt = clonePtr(snap.LastUsedAt)
 	snap.LoadSeconds = clonePtr(snap.LoadSeconds)
 	snap.Settings = maps.Clone(snap.Settings)
 	if snap.Failure != nil {

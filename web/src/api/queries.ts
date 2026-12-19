@@ -7,7 +7,7 @@
 import { QueryClient, type QueryKey } from "@tanstack/react-query";
 
 import type { EventStream } from "./events";
-import { TopicFleetInstance } from "./types.gen";
+import { TopicFleetInstance, TopicFleetPolicy } from "./types.gen";
 
 /** The keys of the queries. A page lane adds its own here. */
 export const queryKeys = {
@@ -21,6 +21,8 @@ export const queryKeys = {
   fleet: ["fleet"],
   /** GET /api/v1/fleet/instances/{id}/log. The query adds the instance ID. */
   fleetLog: ["fleet.log"],
+  /** GET /api/v1/fleet/policy: the idle time and the pinned models. */
+  fleetPolicy: ["fleet.policy"],
   /** GET /api/v1/settings/gateway. */
   gatewaySettings: ["settings.gateway"],
   /** GET /api/v1/gateway/keys. It never holds the value of a key. */
@@ -59,6 +61,8 @@ export const queryKeys = {
 export const topicQueries: Readonly<Record<string, readonly QueryKey[]>> = {
   // Every change of an instance: its state, its progress, its end.
   [TopicFleetInstance]: [queryKeys.fleet, queryKeys.fleetLog],
+  // A change of the idle time or of the pinned models.
+  [TopicFleetPolicy]: [queryKeys.fleetPolicy],
 };
 
 /**

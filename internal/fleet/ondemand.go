@@ -23,16 +23,20 @@ func (m *Manager) Servable(ctx context.Context) ([]ModelEntry, error) {
 //
 // When an instance of the model has not ended and is not stopping, Swap
 // starts nothing and returns that instance. When an instance of another
-// model has not ended, Swap stops it and waits for its end first, but only
-// when its ID is replace: the caller has made sure that no request still
-// needs it. Any other instance makes Swap fail with the code busy, so a load
-// that somebody started in the workbench is never cut.
+// model has not ended, Swap evicts it: it stops it with the stop reason swap
+// and waits for its end first. It evicts only the instance whose ID is
+// replace, so a load that somebody started in the workbench is never cut;
+// any other instance makes Swap fail with the code busy. It never evicts an
+// instance of a pinned model (code model_pinned) or one that answers a
+// gateway request (code busy). The fleet holds one instance at a time, so
+// the instance to evict is the least recently used one there is.
 func (m *Manager) Swap(ctx context.Context, modelID, replace string) (apitypes.Instance, error) {
 	m.mu.Lock()
 	var active apitypes.Instance
-	found := false
+	found, pinned := false, false
 	if in := m.activeLocked(); in != nil {
 		active, found = cloneSnapshot(in.snap), true
+		pinned = m.pinnedLocked(in.snap.Model)
 	}
 	m.mu.Unlock()
 	if found {
@@ -41,8 +45,12 @@ func (m *Manager) Swap(ctx context.Context, modelID, replace string) (apitypes.I
 			return active, nil
 		case replace == "" || active.ID != replace:
 			return apitypes.Instance{}, errBusy(active.ID)
+		case pinned:
+			return apitypes.Instance{}, errPinned(active.ID, active.Model)
+		case m.inFlight(active.ID) > 0:
+			return apitypes.Instance{}, errBusy(active.ID)
 		}
-		if err := m.Stop(ctx, active.ID); err != nil {
+		if err := m.stopFor(ctx, active.ID, apitypes.StopReasonSwap); err != nil {
 			return apitypes.Instance{}, err
 		}
 	}

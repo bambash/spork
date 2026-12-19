@@ -496,7 +496,7 @@ classified reason and the log tail.
   whole GPU is exclusive. Memory used by processes Spork did not start is counted.
 - **Eviction**: least recently used first, never a pinned model, never a model with a
   request in flight.
-- **Idle unload**: per model, off by default for a pinned model.
+- **Idle unload**: one idle time for every model, off until the user sets it on the Serve page. A request in flight counts as a use. A pinned model is never unloaded for idleness and never evicted; a person can still unload it. The fleet names the reason of a stop that it made by itself.
 - **Re-attach** after a daemon restart, by process ID, creation time and executable name.
   Until this is built, the fleet stops its engines when the daemon stops (section 2.1).
 - A failed start is classified (out of memory, missing library, bad setting, port in
@@ -644,3 +644,4 @@ edit old rows; supersede them.
 | D35 | 2026-12-19 | Until the fleet can attach to an engine again, the daemon stops its engines when it stops. D6 stays the goal. | An engine that outlives a daemon which cannot find it again holds memory that no part of Spork can show or free. The next daemon would have to stop it anyway. |
 | D36 | 2026-12-19 | The gateway may bind an address that other machines reach with `gateway.lan` true and no API key, until keys exist. The workbench sets `gateway.lan` from the address that the user chooses. | The owner wants other machines to reach the served model now, and keys are a feature of their own. The Settings page says in plain words that every machine on the network can then use the loaded model, and that Windows may ask whether Spork may use the network. |
 | D37 | 2026-12-19 | Replaces D36. The gateway binds an address that other machines reach only while at least one API key exists. A save of such an address without a key is refused; a start with one falls back to `127.0.0.1` and reports it; the last key cannot be revoked while the address is such an address. | Keys exist now, so the open LAN of D36 is no longer needed. A start must not fail for a setting that the user can fix in the workbench, so it falls back to loopback rather than to no gateway. |
+| D38 | 2026-12-19 | The idle time and the pinned models are the policy of the fleet. The fleet state file keeps them, and the workbench changes them with PUT /api/v1/fleet/policy, not in the config file. | The fleet applies a change at once while it runs; the daemon reads the config file at start only. Pins are state about models, and the idle time belongs beside them. |

@@ -29,6 +29,16 @@
 // settings into its log, so the fleet masks the key in every log line that
 // it gives out.
 //
+// # Idle unload and pins
+//
+// The policy of the fleet holds one idle time for every model and the list
+// of pinned models, and the state file keeps it. The watcher of a ready
+// instance stops it once it has answered no gateway request for the idle
+// time; a request in flight counts as a use. A pinned model is never
+// stopped for idleness, and Swap never evicts it. A person can still stop
+// it. An instance that the fleet stopped by itself names the reason in its
+// snapshot.
+//
 // # Locks
 //
 // One mutex guards the table of instances. It is never held across a call to

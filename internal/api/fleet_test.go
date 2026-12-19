@@ -45,6 +45,10 @@ type stubFleet struct {
 	settingsAsked []string
 	settingsOut   fleet.ModelSettings
 	settingsErr   error
+
+	policy    apitypes.FleetPolicy
+	policySet []apitypes.FleetPolicy
+	policyErr error
 }
 
 // logCall is one call of LogTail.
@@ -93,6 +97,22 @@ func (s *stubFleet) LogTail(id string, lines int) ([]string, error) {
 	return s.logOut, s.logErr
 }
 
+func (s *stubFleet) Policy() apitypes.FleetPolicy {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.policy
+}
+
+func (s *stubFleet) SetPolicy(p apitypes.FleetPolicy) (apitypes.FleetPolicy, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.policySet = append(s.policySet, p)
+	if s.policyErr != nil {
+		return apitypes.FleetPolicy{}, s.policyErr
+	}
+	return p, nil
+}
+
 // newFleetHarness builds a server whose fleet is the stub.
 func newFleetHarness(t *testing.T) (*harness, *stubFleet) {
 	t.Helper()
@@ -128,7 +148,7 @@ func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
 	return out
 }
 
-// The six routes of the fleet, with a request that each one takes.
+// The routes of the fleet, with a request that each one takes.
 func fleetRequests() map[string]func(...func(*http.Request)) *http.Request {
 	build := func(method, path, body string) func(...func(*http.Request)) *http.Request {
 		return func(changes ...func(*http.Request)) *http.Request {
@@ -145,6 +165,8 @@ func fleetRequests() map[string]func(...func(*http.Request)) *http.Request {
 		"a start":                 build(http.MethodPost, "/api/v1/fleet/instances", `{"model":"demo-mirepoix-9b"}`),
 		"a stop":                  build(http.MethodDelete, "/api/v1/fleet/instances/i-abcd2345", ""),
 		"the log of a run":        build(http.MethodGet, "/api/v1/fleet/instances/i-abcd2345/log", ""),
+		"the policy":              build(http.MethodGet, "/api/v1/fleet/policy", ""),
+		"a change of the policy":  build(http.MethodPut, "/api/v1/fleet/policy", `{"idle_unload_minutes":15,"pinned":[]}`),
 	}
 }
 
@@ -168,9 +190,9 @@ func TestFleetRoutesNeedASignIn(t *testing.T) {
 			wantError(t, h.serve(build()), http.StatusUnauthorized, apitypes.CodeUnauthorized)
 		})
 	}
-	if len(stub.started) != 0 || len(stub.stopped) != 0 || len(stub.logAsked) != 0 || len(stub.settingsAsked) != 0 {
-		t.Errorf("the fleet was called without a sign-in: %d starts, %d stops, %d log reads, %d settings reads",
-			len(stub.started), len(stub.stopped), len(stub.logAsked), len(stub.settingsAsked))
+	if len(stub.started) != 0 || len(stub.stopped) != 0 || len(stub.logAsked) != 0 || len(stub.settingsAsked) != 0 || len(stub.policySet) != 0 {
+		t.Errorf("the fleet was called without a sign-in: %d starts, %d stops, %d log reads, %d settings reads, %d policy changes",
+			len(stub.started), len(stub.stopped), len(stub.logAsked), len(stub.settingsAsked), len(stub.policySet))
 	}
 }
 
@@ -375,6 +397,7 @@ func TestInstanceStartPassesTheErrorOfTheFleet(t *testing.T) {
 	}{
 		{apitypes.CodeBusy, http.StatusConflict, map[string]any{"instance": "i-abcd2345"}, map[string]any{"instance": "i-abcd2345"}},
 		{apitypes.CodeBusy, http.StatusConflict, nil, map[string]any{}},
+		{apitypes.CodeModelPinned, http.StatusConflict, map[string]any{"instance": "i-abcd2345", "model": "demo-mirepoix-9b"}, map[string]any{"instance": "i-abcd2345", "model": "demo-mirepoix-9b"}},
 		{apitypes.CodeModelNotFound, http.StatusNotFound, map[string]any{"model": "nothing"}, map[string]any{"model": "nothing"}},
 		{apitypes.CodeEngineUnknown, http.StatusUnprocessableEntity, map[string]any{"engine": "basalt"}, map[string]any{"engine": "basalt"}},
 		{
@@ -549,5 +572,62 @@ func TestInstanceLogErrors(t *testing.T) {
 	got := wantError(t, rec, http.StatusInternalServerError, apitypes.CodeInternalError)
 	if strings.Contains(got.Message, "pretend disk") {
 		t.Errorf("the message tells the cause: %q", got.Message)
+	}
+}
+
+func TestFleetPolicy(t *testing.T) {
+	h, stub := newFleetHarness(t)
+	stub.policy = apitypes.FleetPolicy{IdleUnloadMinutes: 15, Pinned: []string{"demo-mirepoix-9b"}}
+	rec := h.serve(request(http.MethodGet, "/api/v1/fleet/policy", withBearer(h.token)))
+	wantStatus(t, rec, http.StatusOK)
+	if got := decode[apitypes.FleetPolicy](t, rec); !reflect.DeepEqual(got, stub.policy) {
+		t.Errorf("policy = %+v, want %+v", got, stub.policy)
+	}
+}
+
+func TestFleetPolicyIsAListAlsoWhenNothingIsPinned(t *testing.T) {
+	h, _ := newFleetHarness(t)
+	rec := h.serve(request(http.MethodGet, "/api/v1/fleet/policy", withBearer(h.token)))
+	wantStatus(t, rec, http.StatusOK)
+	if got, want := strings.TrimSpace(rec.Body.String()), `{"idle_unload_minutes":0,"pinned":[]}`; got != want {
+		t.Errorf("body = %s, want %s", got, want)
+	}
+}
+
+func TestFleetPolicyPut(t *testing.T) {
+	h, stub := newFleetHarness(t)
+	rec := h.serve(request(http.MethodPut, "/api/v1/fleet/policy", withBearer(h.token),
+		withJSON(`{"idle_unload_minutes":30,"pinned":["demo-mirepoix-9b"]}`)))
+	wantStatus(t, rec, http.StatusOK)
+	want := apitypes.FleetPolicy{IdleUnloadMinutes: 30, Pinned: []string{"demo-mirepoix-9b"}}
+	if len(stub.policySet) != 1 || !reflect.DeepEqual(stub.policySet[0], want) {
+		t.Errorf("the fleet got %+v, want one change to %+v", stub.policySet, want)
+	}
+	if got := decode[apitypes.FleetPolicy](t, rec); !reflect.DeepEqual(got, want) {
+		t.Errorf("answer = %+v, want %+v", got, want)
+	}
+}
+
+func TestFleetPolicyPutPassesTheErrorOfTheFleet(t *testing.T) {
+	h, stub := newFleetHarness(t)
+	stub.policyErr = &fleet.Error{
+		Code:    apitypes.CodeInvalidRequest,
+		Message: "The idle time must be a whole number of minutes from 0 to 1440. 0 turns idle unload off.",
+		Detail:  map[string]any{"field": "idle_unload_minutes"},
+	}
+	rec := h.serve(request(http.MethodPut, "/api/v1/fleet/policy", withBearer(h.token),
+		withJSON(`{"idle_unload_minutes":5000,"pinned":[]}`)))
+	got := wantError(t, rec, http.StatusBadRequest, apitypes.CodeInvalidRequest)
+	if got.Detail["field"] != "idle_unload_minutes" {
+		t.Errorf("detail = %v, want the field idle_unload_minutes", got.Detail)
+	}
+}
+
+func TestFleetPolicyPutRefusesAFieldItDoesNotKnow(t *testing.T) {
+	h, stub := newFleetHarness(t)
+	rec := h.serve(request(http.MethodPut, "/api/v1/fleet/policy", withBearer(h.token), withJSON(`{"idle_minutes":5}`)))
+	wantStatus(t, rec, http.StatusBadRequest)
+	if len(stub.policySet) != 0 {
+		t.Errorf("the fleet got %d changes, want none", len(stub.policySet))
 	}
 }
