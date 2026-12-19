@@ -1,7 +1,7 @@
 // A stand-in for the daemon in tests: the routes that the workbench uses
 // today, with sessions, login codes, the session proof, the event stream,
 // the fleet (models, instances and the unload rules), the vitals, the chat
-// route, the doctor, the usage and the bench. It answers as internal/api does,
+// route, the doctor, the usage, the bench and the Hub. It answers as internal/api does,
 // and it can act as a daemon that is gone or as another program on the port.
 // The fleet and the chat answer with the fake engine: their values are invented.
 
@@ -17,6 +17,9 @@ import {
   type Engine,
   type FleetPolicy,
   type EngineFolders,
+  type HubCard,
+  type HubRepo,
+  type HubRepoSummary,
   type Instance,
   type Meta,
   type Model,
@@ -214,6 +217,42 @@ export function fakeUsageHour(overrides: Partial<UsageHour> = {}): UsageHour {
     cached_tokens: 240, output_tokens: 120, seconds: 9.6, ...overrides,
   };
 }
+
+/** A search result of the fake Hub. Invented values. */
+export const fakeHubResult: HubRepoSummary = {
+  id: "mapleworks/heron-7b-gguf", formats: ["gguf"], task: "text-generation", downloads: 12_345, likes: 67,
+};
+
+const fakeProjector = { path: "mmproj-F16.gguf", size_bytes: 629_145_600, sha256: "c".repeat(64), role: "projector" } as const;
+
+/** A repo of the fake Hub: one GGUF file, a split set, and a projector. Invented values. */
+export const fakeHubRepo: HubRepo = {
+  id: "mapleworks/heron-7b-gguf", revision: "main", commit: "0123456789abcdef0123456789abcdef01234567",
+  license: "apache-2.0", gated: false, token_present: false, task: "text-generation", downloads: 12_345, likes: 67,
+  file_count: 5, skipped_files: 0,
+  choices: [
+    {
+      id: "gguf:heron-7b-Q4_K_M.gguf", kind: "gguf", label: "Q4_K_M", quant: "Q4_K_M",
+      size_bytes: 4_402_341_478 + 629_145_600, complete: true,
+      files: [
+        { path: "heron-7b-Q4_K_M.gguf", size_bytes: 4_402_341_478, sha256: "a".repeat(64), role: "weights" },
+        fakeProjector,
+      ],
+    },
+    {
+      id: "gguf:Q8_0/heron-7b-Q8_0-00001-of-00002.gguf", kind: "gguf", label: "Q8_0", quant: "Q8_0",
+      size_bytes: 2 * 3_758_096_384 + 629_145_600, complete: true,
+      files: [
+        { path: "Q8_0/heron-7b-Q8_0-00001-of-00002.gguf", size_bytes: 3_758_096_384, sha256: "b".repeat(64), role: "weights" },
+        { path: "Q8_0/heron-7b-Q8_0-00002-of-00002.gguf", size_bytes: 3_758_096_384, sha256: "d".repeat(64), role: "weights" },
+        fakeProjector,
+      ],
+    },
+  ],
+};
+
+/** The model card of the fake Hub. Invented text. */
+export const fakeHubCard: HubCard = { present: true, text: "# Heron 7B\n\nA small model for **tests**." };
 
 /** Returns one event of a chat stream, as an engine sends it. */
 export function chatEvent(chunk: unknown): string {
@@ -440,6 +479,18 @@ export class FakeDaemon {
   readonly usageHistoryQueries: URLSearchParams[] = [];
   /** The number of clears. */
   usageClears = 0;
+  /** "off" answers every Hub route with 503 not_available. */
+  hubService: "on" | "off" = "on";
+  /** The results of every search. */
+  hubResults: HubRepoSummary[] = [fakeHubResult];
+  /** The repo that the repo route sends, whatever the ID. */
+  hubRepo: HubRepo = fakeHubRepo;
+  /** The card that the card route sends. */
+  hubCard: HubCard = fakeHubCard;
+  /** Set to refuse every Hub request with this error. */
+  refuseHub: { status: number; code: string; message: string; detail?: Record<string, unknown> } | null = null;
+  /** Each Hub request: its path and its query. */
+  readonly hubRequests: { readonly path: string; readonly query: URLSearchParams }[] = [];
   /** Set to refuse the next starts with this error. */
   refuseStart: { status: number; code: string; message: string; detail?: Record<string, unknown> } | null = null;
   /** The bodies of the start requests, parsed. */
@@ -658,6 +709,12 @@ export class FakeDaemon {
           this.usageHours = [];
           return new Response(null, { status: 204 });
         });
+      case "GET /api/v1/hub/search":
+        return this.#hub(url, () => json(200, { token_present: this.hubRepo.token_present, results: this.hubResults }));
+      case "GET /api/v1/hub/repo":
+        return this.#hub(url, () => json(200, this.hubRepo));
+      case "GET /api/v1/hub/card":
+        return this.#hub(url, () => json(200, this.hubCard));
     }
     const settings = /^GET \/api\/v1\/models\/([^/]+)\/settings$/.exec(route);
     if (settings) {
@@ -870,6 +927,22 @@ export class FakeDaemon {
       return error(503, "not_available", "This Spork runs without the service that this route needs: usage.", {
         feature: "usage",
       });
+    }
+    return answer();
+  }
+
+  // A route of the Hub records the request, then answers 503 when this
+  // daemon has no Hub client, or with the refusal that a test set.
+  #hub(url: URL, answer: () => Response): Response {
+    this.hubRequests.push({ path: url.pathname, query: url.searchParams });
+    if (this.hubService === "off") {
+      return error(503, "not_available", "This Spork runs without the service that this route needs: hub.", {
+        feature: "hub",
+      });
+    }
+    if (this.refuseHub) {
+      const { status, code, message, detail } = this.refuseHub;
+      return error(status, code, message, detail ?? {});
     }
     return answer();
   }

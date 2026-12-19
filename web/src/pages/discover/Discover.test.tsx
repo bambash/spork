@@ -1,0 +1,179 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, test } from "vitest";
+import { Router } from "wouter";
+import { memoryLocation } from "wouter/memory-location";
+
+import { ApiProvider } from "../../api/provider";
+import { PrefsProvider } from "../../app/prefs";
+import { signedInApi, type TestApi } from "../../test/api";
+import { FakeDaemon, fakeHubRepo, fakeMeta } from "../../test/fakeDaemon";
+import { Discover } from "./Discover";
+
+let current: TestApi | null = null;
+
+afterEach(() => {
+  current?.api.stop();
+  current = null;
+});
+
+/** A daemon whose meta lists the Hub client, as a daemon with the Hub does. */
+function hubDaemon(): FakeDaemon {
+  const daemon = new FakeDaemon();
+  daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "hub"] };
+  return daemon;
+}
+
+/** Renders the Discover page signed in to a fake daemon. */
+async function renderDiscover(daemon = hubDaemon()) {
+  current = await signedInApi(daemon);
+  const { hook } = memoryLocation({ path: "/discover" });
+  return render(
+    <Router hook={hook}>
+      <PrefsProvider>
+        <ApiProvider api={current.api}>
+          <Discover />
+        </ApiProvider>
+      </PrefsProvider>
+    </Router>,
+  );
+}
+
+/** Types a search, presses Search, and waits for the one result of the fake Hub. */
+async function searchOnce(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: "Search" }));
+  await screen.findByRole("button", { name: "mapleworks/heron-7b-gguf" });
+}
+
+describe("Discover page", () => {
+  test("asks the Hub nothing until the user searches", async () => {
+    const daemon = hubDaemon();
+    await renderDiscover(daemon);
+    expect(screen.getByRole("search", { name: "Search the Hub" })).toBeInTheDocument();
+    expect(screen.getByText("No search yet")).toBeInTheDocument();
+    expect(daemon.hubRequests).toEqual([]);
+  });
+
+  test("searches with the text and the filters, and lists the results", async () => {
+    const daemon = hubDaemon();
+    await renderDiscover(daemon);
+    const user = userEvent.setup();
+
+    await user.type(screen.getByLabelText("Search text"), "  heron ");
+    await user.click(screen.getByRole("radio", { name: "GGUF" }));
+    await user.selectOptions(screen.getByLabelText("Task"), "Text generation");
+    await searchOnce(user);
+
+    const results = screen.getByRole("table", { name: "Repos on the Hugging Face Hub" });
+    expect(within(results).getByRole("button", { name: "mapleworks/heron-7b-gguf" })).toBeInTheDocument();
+    expect(within(results).getByText("GGUF", { selector: "span" })).toBeInTheDocument();
+    expect(within(results).getByText("12,345")).toBeInTheDocument();
+
+    expect(daemon.hubRequests).toHaveLength(1);
+    const [request] = daemon.hubRequests;
+    expect(request?.path).toBe("/api/v1/hub/search");
+    expect(request?.query.get("q")).toBe("heron");
+    expect(request?.query.get("format")).toBe("gguf");
+    expect(request?.query.get("task")).toBe("text-generation");
+    expect(request?.query.get("sort")).toBe("downloads");
+  });
+
+  test("opens a repo and shows its choices with their sizes, and no download control", async () => {
+    await renderDiscover();
+    const user = userEvent.setup();
+    await searchOnce(user);
+    await user.click(screen.getByRole("button", { name: "mapleworks/heron-7b-gguf" }));
+
+    const choices = await screen.findByRole("table", { name: "What this repo offers to download" });
+    const text = (node: HTMLElement) => (node.textContent ?? "").replaceAll("\u00a0", " ");
+    expect(text(choices)).toContain("Q4_K_M");
+    expect(text(choices)).toContain("Q8_0");
+    expect(text(choices)).toContain("4.7 GB");
+    expect(text(choices)).toContain("7.6 GB");
+    expect(screen.getAllByText("mmproj-F16.gguf")).toHaveLength(2);
+    expect(screen.getByText("apache-2.0")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Downloads come in a later version of Spork. Each choice lists its files and its size.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /download/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Heron 7B", level: 3 })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Back to the results" })).toHaveFocus();
+  });
+
+  test("draws the model card without script, pictures or links", async () => {
+    const daemon = hubDaemon();
+    daemon.hubCard = {
+      present: true,
+      text: [
+        "<script>alert(1)</script>",
+        "![A heron](https://example.com/heron.png)",
+        "[the notes](https://example.com/notes)",
+      ].join("\n\n"),
+    };
+    await renderDiscover(daemon);
+    const user = userEvent.setup();
+    await searchOnce(user);
+    await user.click(screen.getByRole("button", { name: "mapleworks/heron-7b-gguf" }));
+
+    const card = await screen.findByRole("region", { name: "Model card" });
+    await within(card).findByText("A heron");
+    expect(card.querySelector("script, img, a, iframe")).toBeNull();
+    expect(within(card).getByText("A heron")).toBeInTheDocument();
+    expect(within(card).getByText("(https://example.com/notes)")).toBeInTheDocument();
+  });
+
+  test("says when a gated repo has no token", async () => {
+    const daemon = hubDaemon();
+    daemon.hubRepo = { ...fakeHubRepo, gated: true, token_present: false };
+    await renderDiscover(daemon);
+    const user = userEvent.setup();
+    await searchOnce(user);
+    await user.click(screen.getByRole("button", { name: "mapleworks/heron-7b-gguf" }));
+
+    expect(await screen.findByText("This repo is gated, and Spork found no Hub token")).toBeInTheDocument();
+  });
+
+  test("shows the message of the daemon when the search fails", async () => {
+    const daemon = hubDaemon();
+    daemon.refuseHub = { status: 429, code: "hub_rate_limited", message: "The Hub asks Spork to wait a while." };
+    await renderDiscover(daemon);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Search" }));
+
+    expect(await screen.findByText("The search did not work.")).toBeInTheDocument();
+    expect(screen.getByText("The Hub asks Spork to wait a while.")).toBeInTheDocument();
+  });
+
+  test("says when a search finds nothing", async () => {
+    const daemon = hubDaemon();
+    daemon.hubResults = [];
+    await renderDiscover(daemon);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Search" }));
+
+    expect(await screen.findByText("No repo matches")).toBeInTheDocument();
+  });
+
+  test("goes back to the results without a new search", async () => {
+    const daemon = hubDaemon();
+    await renderDiscover(daemon);
+    const user = userEvent.setup();
+    await searchOnce(user);
+    await user.click(screen.getByRole("button", { name: "mapleworks/heron-7b-gguf" }));
+    await user.click(await screen.findByRole("button", { name: "Back to the results" }));
+
+    expect(screen.getByRole("table", { name: "Repos on the Hugging Face Hub" })).toBeInTheDocument();
+    expect(daemon.hubRequests.filter((request) => request.path === "/api/v1/hub/search")).toHaveLength(1);
+  });
+
+  test("says that the Hub is not available without the Hub client", async () => {
+    const daemon = new FakeDaemon();
+    await renderDiscover(daemon);
+
+    expect(await screen.findByText("Hub search is not available")).toBeInTheDocument();
+    expect(screen.queryByRole("search", { name: "Search the Hub" })).not.toBeInTheDocument();
+    expect(daemon.hubRequests).toEqual([]);
+  });
+});

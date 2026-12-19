@@ -1,0 +1,130 @@
+.discover {
+  display: grid;
+  gap: var(--space-6);
+  max-width: var(--content-max);
+}
+
+.form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  align-items: end;
+}
+
+.hint {
+  max-width: var(--measure);
+  margin: var(--space-3) 0 0;
+  color: var(--ink-2);
+}
+
+.status {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  margin: 0;
+  color: var(--ink-2);
+}
+
+.badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: var(--space-4);
+  margin: 0 0 var(--space-4);
+}
+
+.fact {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.fact dt {
+  color: var(--ink-2);
+}
+
+.fact dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.path {
+  font-family: var(--font-mono);
+  font-size: var(--text-small);
+  overflow-wrap: anywhere;
+}
+
+/* The model card. A line break inside a paragraph stays, as the card wrote it. */
+.card {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  max-width: var(--measure);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.card p {
+  margin: 0;
+}
+
+.cardHeading {
+  margin: 0;
+  font: var(--type-heading);
+}
+
+.cardList {
+  margin: 0;
+  padding-left: var(--space-5);
+}
+
+.cardQuote {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding-left: var(--space-4);
+  border-left: var(--line) solid var(--rule-strong);
+  color: var(--ink-2);
+}
+
+.cardCode {
+  margin: 0;
+  padding: var(--space-3);
+  overflow-x: auto;
+  border-radius: var(--radius-control);
+  background: var(--press);
+  font-family: var(--font-mono);
+  font-size: var(--text-small);
+  white-space: pre;
+}
+
+.cardInlineCode {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-control);
+  background: var(--press);
+  font-family: var(--font-mono);
+  font-size: var(--text-small);
+}
+
+.cardRule {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-top: var(--line) solid var(--rule);
+}
+
+.cardAddress {
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-small);
+}
