@@ -61,6 +61,7 @@ a check on a real RTX Spark before it is merged.
 | 22 | Web UI: Home vitals and the memory plate | 5, 14 | |
 | 23 | Web UI: Doctor page and the grade card | 5, 18 | |
 | 82 | Config: owner-only access to the home folder on Windows | 2, 12 | HW |
+| 87 | Proc: check a process identity without opening the process | 7, 12 | HW |
 
 ### M2 Engines
 
@@ -91,6 +92,7 @@ a check on a real RTX Spark before it is merged.
 | 41 | Models: storage management and safe delete | 36 | |
 | 42 | Web UI: Models page | 5, 36, 37 | |
 | 43 | Web UI: Discover page and downloads | 5, 38, 40 | |
+| 91 | Models: detect a GGUF file that is cut inside its tensor data | 35 | |
 
 ### M4 Serve
 
@@ -119,6 +121,7 @@ a check on a real RTX Spark before it is merged.
 | 59 | Advisor: classify engine failures into next steps | 45 | |
 | 60 | Web UI: notices, empty states and error states | 51 | |
 | 61 | Web UI: accessibility, keyboard and layout pass | 56, 60 | Sup |
+| 92 | Web UI: one content security policy, tightened and checked in a browser | 4, 5 | |
 
 ### M6 Desktop
 
@@ -151,6 +154,7 @@ a check on a real RTX Spark before it is merged.
 | 76 | CI: tagged release pipeline and winget manifest | 65 | |
 | 77 | Docs: device matrix and community verification | 73 | |
 | 78 | v0.1.0 release checklist | 73 to 77 | Sup, owner |
+| 95 | Workbench: a session that another page at the same address cannot copy | 4, 5, 62 | |
 
 ## Order of work
 
@@ -170,19 +174,19 @@ Issues 8 and 9 work this way: they start with issue 3, not after it.
 | 2 | 4, 12, 35 | The API is a library that needs only config; the other two are leaf packages. |
 | 3 | 3, 8, 9, 24 | The daemon serves the API, so it comes after it. Fleet and gateway add their daemon block when it lands. |
 | 4 | 5 (second half), 18 | The workbench client and the Doctor framework sit on the daemon and the API. |
-| 5 | 13, 25, 82 | |
+| 5 | 13, 25, 82, 87 | |
 | 6 | 10, 14, 15, 16 | M0 closes when 10 lands. |
 | 7 | 17, 19, 20, 21, 22, 23 | M1 closes. |
-| 8 | 26, 28, 30, 32, 36, 37 | Adapters are independent of each other. |
+| 8 | 26, 28, 30, 32, 36, 37, 91 | Adapters are independent of each other. |
 | 9 | 27, 29, 31, 33, 34, 38, 39 | M2 closes. |
 | 10 | 40, 41, 42, 43, 44 | M3 closes. |
 | 11 | 45, 47, 50, 52 | |
 | 12 | 46, 49, 51, 54 | |
 | 13 | 48, 53, 55 | M4 closes with the live proof. |
-| 14 | 56 to 61, 62 | |
+| 14 | 56 to 61, 62, 92 | |
 | 15 | 63 to 66, 67 | |
 | 16 | 68 to 72 | |
-| 17 | 73 to 78 | |
+| 17 | 73 to 78, 95 | |
 
 ## Files that many issues touch
 
