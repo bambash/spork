@@ -35,6 +35,7 @@ func (s *Server) routes() {
 	s.route("GET /api/v1/machine", session, s.handleMachine)
 
 	s.route("GET /api/v1/models", session, s.handleModels)
+	s.route("GET /api/v1/models/{id}/settings", session, s.handleModelSettings)
 	s.route("GET /api/v1/fleet", session, s.handleFleet)
 	s.route("POST /api/v1/fleet/instances", session, s.handleInstanceStart)
 	s.route("DELETE /api/v1/fleet/instances/{id}", session, s.handleInstanceStop)

@@ -207,6 +207,11 @@ func (m *Manager) restored(saved savedInstance) *instance {
 	if in.snap.Failure != nil && in.snap.Failure.LogTail == nil {
 		in.snap.Failure.LogTail = []string{}
 	}
+	// A record of an earlier version has no settings. The wire never has a
+	// null object.
+	if in.snap.Settings == nil {
+		in.snap.Settings = map[string]any{}
+	}
 	// Nothing watches a restored instance, so nothing waits to be woken.
 	in.wakeCtx, in.wake = context.WithCancel(context.Background())
 	in.wake()

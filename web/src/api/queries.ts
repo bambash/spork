@@ -15,6 +15,8 @@ export const queryKeys = {
   meta: ["meta"],
   /** GET /api/v1/models. */
   models: ["models"],
+  /** GET /api/v1/models/{id}/settings. The query adds the model ID. */
+  modelSettings: ["models.settings"],
   /** GET /api/v1/fleet. */
   fleet: ["fleet"],
   /** GET /api/v1/fleet/instances/{id}/log. The query adds the instance ID. */

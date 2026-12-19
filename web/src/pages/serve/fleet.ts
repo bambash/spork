@@ -20,9 +20,11 @@ import {
   type FleetResponse,
   type Instance,
   type InstanceLogResponse,
+  type ModelSettingsResponse,
   type ModelsResponse,
   type StartInstanceRequest,
 } from "../../api/types.gen";
+import type { StartOptions } from "./settings";
 
 /** The number of lines of the engine log that a page asks for. */
 export const LOG_LINES = 40;
@@ -100,6 +102,18 @@ export function useModels(): UseQueryResult<ModelsResponse> {
   });
 }
 
+/** Reads GET /api/v1/models/{id}/settings while signed in and while id is not null. The first read for an engine waits for the daemon to find its copy. */
+export function useModelSettings(id: string | null): UseQueryResult<ModelSettingsResponse> {
+  const client = useApiClient();
+  const state = useSessionState();
+  return useQuery({
+    queryKey: [...queryKeys.modelSettings, id ?? ""],
+    queryFn: ({ signal }) =>
+      client.request<ModelSettingsResponse>("GET", `/models/${encodeURIComponent(id ?? "")}/settings`, { signal }),
+    enabled: state.kind === "signedIn" && id !== null,
+  });
+}
+
 /** Reads GET /api/v1/fleet while signed in. */
 export function useFleet(): UseQueryResult<FleetResponse> {
   const client = useApiClient();
@@ -126,14 +140,20 @@ export function useInstanceLog(id: string | null): UseQueryResult<InstanceLogRes
   });
 }
 
-/** POST /api/v1/fleet/instances. The variable is the model ID. */
-export function useLoadModel(): UseMutationResult<Instance, unknown, string> {
+/** The variables of a load: the model ID, and the launch settings that differ from the defaults. */
+export interface LoadRequest {
+  readonly model: string;
+  readonly options?: StartOptions;
+}
+
+/** POST /api/v1/fleet/instances. A load without options sends the model alone. */
+export function useLoadModel(): UseMutationResult<Instance, unknown, LoadRequest> {
   const client = useApiClient();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (model: string) =>
+    mutationFn: ({ model, options }: LoadRequest) =>
       client.request<Instance>("POST", "/fleet/instances", {
-        body: { model } satisfies Pick<StartInstanceRequest, "model">,
+        body: (options === undefined ? { model } : { model, options }) satisfies Partial<StartInstanceRequest>,
       }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.fleet }),
   });

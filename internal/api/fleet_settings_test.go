@@ -1,0 +1,243 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"spork/internal/api/apitypes"
+	"spork/internal/engine"
+	"spork/internal/engine/fake"
+	"spork/internal/fleet"
+)
+
+// fakeEngineSettings returns the settings of the demo model with the copy of
+// the fake engine that the tests of the daemon use.
+func fakeEngineSettings(t *testing.T) fleet.ModelSettings {
+	t.Helper()
+	adapter := fake.New(fake.AdapterOptions{})
+	installation := adapter.BuiltIn()
+	capabilities, err := adapter.Capabilities(context.Background(), installation)
+	if err != nil {
+		t.Fatalf("read the capabilities of the fake engine: %v", err)
+	}
+	return fleet.ModelSettings{
+		Model:         "demo-mirepoix-9b",
+		Engine:        engine.Fake,
+		EngineName:    adapter.Name(),
+		ContextLength: 32768,
+		Schema:        adapter.Schema(capabilities),
+	}
+}
+
+func TestModelSettings(t *testing.T) {
+	h, stub := newFleetHarness(t)
+	stub.settingsOut = fakeEngineSettings(t)
+
+	rec := h.serve(request(http.MethodGet, "/api/v1/models/demo-mirepoix-9b/settings", withBearer(h.token)))
+	wantStatus(t, rec, http.StatusOK)
+	if !slices.Equal(stub.settingsAsked, []string{"demo-mirepoix-9b"}) {
+		t.Errorf("settings asked = %v, want the one model", stub.settingsAsked)
+	}
+
+	var got apitypes.ModelSettingsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode the answer: %v", err)
+	}
+	if got.Engine != "fake" || got.EngineName != "Fake engine" || got.ContextKey != "context" || got.ContextLength != 32768 {
+		t.Errorf("answer = %+v, want the fake engine with the key context", got)
+	}
+	wantKeys := []string{"context", "load-time", "speed", "fail", "crash-after", "max-lifetime"}
+	keys := make([]string, 0, len(got.Settings))
+	for _, st := range got.Settings {
+		keys = append(keys, st.Key)
+	}
+	if !slices.Equal(keys, wantKeys) {
+		t.Fatalf("keys = %v, want %v", keys, wantKeys)
+	}
+
+	first := got.Settings[0]
+	if first.Label != "Context" || first.Type != apitypes.SettingInt || first.Group != apitypes.SettingGroupSimple ||
+		first.Unit != "tokens" || first.Min == nil || *first.Min != 256 || first.Max == nil || *first.Max != 1048576 ||
+		first.Default != nil || first.Choices == nil || len(first.Choices) != 0 {
+		t.Errorf("context setting = %+v, want an int in the simple group from 256 to 1048576 tokens with no default", first)
+	}
+	var fail apitypes.Setting
+	for _, st := range got.Settings {
+		if st.Key == "fail" {
+			fail = st
+		}
+	}
+	if fail.Type != apitypes.SettingChoice || !slices.Contains(fail.Choices, "none") || fail.Default != "none" {
+		t.Errorf("fail setting = %+v, want a choice with none as its default", fail)
+	}
+	for _, text := range []string{`"choices":[]`, `"default":null`} {
+		if !strings.Contains(rec.Body.String(), text) {
+			t.Errorf("body does not hold %s: %s", text, rec.Body.String())
+		}
+	}
+}
+
+func TestModelSettingsPassesTheErrorOfTheFleet(t *testing.T) {
+	tests := []struct {
+		name   string
+		err    error
+		status int
+		code   string
+	}{
+		{"no model", &fleet.Error{Code: apitypes.CodeModelNotFound, Message: "no model"}, http.StatusNotFound, apitypes.CodeModelNotFound},
+		{"no engine", &fleet.Error{Code: apitypes.CodeEngineUnknown, Message: "no engine"}, http.StatusUnprocessableEntity, apitypes.CodeEngineUnknown},
+		{"a failure", errors.New("disk"), http.StatusInternalServerError, apitypes.CodeInternalError},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, stub := newFleetHarness(t)
+			stub.settingsErr = tt.err
+			rec := h.serve(request(http.MethodGet, "/api/v1/models/demo-mirepoix-9b/settings", withBearer(h.token)))
+			wantError(t, rec, tt.status, tt.code)
+		})
+	}
+}
+
+func TestInstanceStartRefusesAValueThatDoesNotFit(t *testing.T) {
+	tests := []struct {
+		name, body, key string
+	}{
+		{"a context below the least", `{"model":"demo-mirepoix-9b","options":{"context":64}}`, "context"},
+		{"a number that is text", `{"model":"demo-mirepoix-9b","options":{"load-time":"soon"}}`, "load-time"},
+		{"a list", `{"model":"demo-mirepoix-9b","options":{"speed":[1,2]}}`, "speed"},
+		{"a choice out of the list", `{"model":"demo-mirepoix-9b","options":{"fail":"explode"}}`, "fail"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, stub := newFleetHarness(t)
+			stub.settingsOut = fakeEngineSettings(t)
+			rec := h.serve(request(http.MethodPost, "/api/v1/fleet/instances", withBearer(h.token), withJSON(tt.body)))
+			got := wantError(t, rec, http.StatusBadRequest, apitypes.CodeOptionValueInvalid)
+			if got.Detail["key"] != tt.key {
+				t.Errorf("detail key = %v, want %q", got.Detail["key"], tt.key)
+			}
+			problems, ok := got.Detail["problems"].([]any)
+			if !ok || len(problems) == 0 {
+				t.Fatalf("problems = %v, want a list", got.Detail["problems"])
+			}
+			if first, _ := problems[0].(map[string]any); first["code"] != apitypes.CodeOptionValueInvalid {
+				t.Errorf("first problem = %v, want code %q", first, apitypes.CodeOptionValueInvalid)
+			}
+			if len(stub.started) != 0 {
+				t.Errorf("the fleet got %d starts, want none", len(stub.started))
+			}
+		})
+	}
+}
+
+func TestInstanceStartReportsEveryValueThatDoesNotFit(t *testing.T) {
+	h, stub := newFleetHarness(t)
+	stub.settingsOut = fakeEngineSettings(t)
+	rec := h.serve(request(http.MethodPost, "/api/v1/fleet/instances", withBearer(h.token),
+		withJSON(`{"model":"demo-mirepoix-9b","options":{"context":64,"speed":0}}`)))
+	got := wantError(t, rec, http.StatusBadRequest, apitypes.CodeOptionValueInvalid)
+
+	problems, ok := got.Detail["problems"].([]any)
+	if !ok || len(problems) != 2 {
+		t.Fatalf("problems = %v, want two", got.Detail["problems"])
+	}
+	first, _ := problems[0].(map[string]any)
+	second, _ := problems[1].(map[string]any)
+	if first["key"] != "context" || second["key"] != "speed" {
+		t.Errorf("keys = %v and %v, want context and speed", first["key"], second["key"])
+	}
+	for _, p := range []map[string]any{first, second} {
+		if msg, _ := p["message"].(string); msg == "" || !strings.Contains(got.Message, msg) {
+			t.Errorf("message %q does not hold the problem %q", got.Message, msg)
+		}
+	}
+}
+
+func TestInstanceStartLeavesOtherOptionsToTheFleet(t *testing.T) {
+	h, stub := newFleetHarness(t)
+	stub.settingsOut = fakeEngineSettings(t)
+	stub.startOut = stubInstance(apitypes.InstanceStarting)
+	rec := h.serve(request(http.MethodPost, "/api/v1/fleet/instances", withBearer(h.token),
+		withJSON(`{"model":"demo-mirepoix-9b","options":{"vision":true,"load-time":0.5}}`)))
+	wantStatus(t, rec, http.StatusAccepted)
+	if len(stub.started) != 1 {
+		t.Fatalf("the fleet got %d starts, want 1", len(stub.started))
+	}
+	if got := stub.started[0].Options["vision"]; got != true {
+		t.Errorf("option vision = %v, want it passed to the fleet", got)
+	}
+}
+
+func TestInstanceStartWithSettingsThatCannotBeRead(t *testing.T) {
+	tests := []struct {
+		name   string
+		err    error
+		status int
+		code   string
+	}{
+		{"no model", &fleet.Error{Code: apitypes.CodeModelNotFound, Message: "no model"}, http.StatusNotFound, apitypes.CodeModelNotFound},
+		{"a failure", errors.New("disk"), http.StatusInternalServerError, apitypes.CodeInternalError},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, stub := newFleetHarness(t)
+			stub.settingsErr = tt.err
+			rec := h.serve(request(http.MethodPost, "/api/v1/fleet/instances", withBearer(h.token),
+				withJSON(`{"model":"demo-mirepoix-9b","options":{"load-time":0.5}}`)))
+			wantError(t, rec, tt.status, tt.code)
+			if len(stub.started) != 0 {
+				t.Errorf("the fleet got %d starts, want none", len(stub.started))
+			}
+		})
+	}
+}
+
+func TestSettingLabel(t *testing.T) {
+	tests := map[string]string{
+		"context":     "Context",
+		"max-context": "Max context",
+		"ctx-size":    "Ctx size",
+		"":            "",
+	}
+	for key, want := range tests {
+		if got := settingLabel(key); got != want {
+			t.Errorf("settingLabel(%q) = %q, want %q", key, got, want)
+		}
+	}
+}
+
+func TestIsContextKey(t *testing.T) {
+	for _, key := range []string{"context", "max-context", "ctx-size", "max-model-len"} {
+		if !isContextKey(key) {
+			t.Errorf("isContextKey(%q) = false, want true", key)
+		}
+	}
+	for _, key := range []string{"parallel", "contexts"} {
+		if isContextKey(key) {
+			t.Errorf("isContextKey(%q) = true, want false", key)
+		}
+	}
+}
+
+func TestTheWireConstantsMatchTheEngine(t *testing.T) {
+	pairs := []struct{ wire, engine string }{
+		{apitypes.SettingBool, string(engine.TypeBool)},
+		{apitypes.SettingInt, string(engine.TypeInt)},
+		{apitypes.SettingFloat, string(engine.TypeFloat)},
+		{apitypes.SettingString, string(engine.TypeString)},
+		{apitypes.SettingChoice, string(engine.TypeChoice)},
+		{apitypes.SettingGroupSimple, string(engine.GroupSimple)},
+		{apitypes.SettingGroupAdvanced, string(engine.GroupAdvanced)},
+		{apitypes.CodeOptionValueInvalid, string(engine.CodeOptionValueInvalid)},
+	}
+	for _, p := range pairs {
+		if p.wire != p.engine {
+			t.Errorf("wire constant %q, want the engine's %q", p.wire, p.engine)
+		}
+	}
+}

@@ -146,6 +146,7 @@ func savedRecord(t *testing.T, layout config.Layout, id string, state apitypes.I
 			ID: id, Engine: "fake", EngineName: "Fake engine", Model: demoModel, ModelName: "Mirepoix 9B",
 			ServedName: "mirepoix-9b", State: state, Port: testPortMin, PID: pid,
 			StartedAt: testStart().Add(-time.Hour), ReadyTimeoutSeconds: 14, ContextLength: 32768,
+			Settings: map[string]any{},
 		},
 		Process:   proc.Identity{PID: pid, Created: int64(pid) + 5000},
 		FromStart: true,

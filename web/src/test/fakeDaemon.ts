@@ -6,7 +6,14 @@
 // their values are invented.
 
 import { base64url, fromBase64url, proofMessage, sessionDigest, sessionId, sessionKey } from "../api/proof";
-import { TopicFleetInstance, type ChatChunk, type Instance, type Meta, type Model } from "../api/types.gen";
+import {
+  TopicFleetInstance,
+  type ChatChunk,
+  type Instance,
+  type Meta,
+  type Model,
+  type ModelSettingsResponse,
+} from "../api/types.gen";
 import { markSecret } from "./fetchLog";
 
 const subtle = globalThis.crypto.subtle;
@@ -71,6 +78,23 @@ export const fakeModel: Model = {
   size_bytes: 734_003_200, context_length: 8192, vision: false, demo: true,
 };
 
+/** The launch settings of the demo model: one setting of each type. Invented values. */
+export const fakeModelSettings: ModelSettingsResponse = {
+  model: "demo-chat", engine: "fake", engine_name: "Fake engine", context_length: 8192, context_key: "context",
+  settings: [
+    { key: "context", label: "Context", help: "The context length.", type: "int", group: "simple", unit: "tokens",
+      min: 256, max: 1_048_576, choices: [], default: null },
+    { key: "load-time", label: "Load time", help: "How long the pretend load takes.", type: "float", group: "simple",
+      unit: "s", min: 0, max: 3600, choices: [], default: 2 },
+    { key: "warm-start", label: "Warm start", help: "Starts with a warm cache.", type: "bool", group: "simple",
+      unit: "", min: null, max: null, choices: [], default: null },
+    { key: "fail", label: "Fail", help: "The failure to inject.", type: "choice", group: "advanced", unit: "",
+      min: null, max: null, choices: ["none", "load", "crash"], default: "none" },
+    { key: "chat-template", label: "Chat template", help: "The name of a chat template.", type: "string",
+      group: "advanced", unit: "", min: null, max: null, choices: [], default: null },
+  ],
+};
+
 /** Returns an instance of the fake daemon in the given state. Invented values. */
 export function fakeInstance(overrides: Partial<Instance> = {}): Instance {
   return {
@@ -78,7 +102,7 @@ export function fakeInstance(overrides: Partial<Instance> = {}): Instance {
     model_name: "Demo Chat 1B", served_name: "demo-chat", state: "starting", progress: null,
     detail: "", port: 41001, pid: 4242, started_at: "2026-01-01T00:00:00Z", ready_at: null,
     stopped_at: null, load_seconds: null, ready_timeout_seconds: 300, context_length: 8192,
-    failure: null, ...overrides,
+    failure: null, settings: {}, command_line: "", ...overrides,
   };
 }
 
@@ -157,6 +181,8 @@ export class FakeDaemon {
   /** "off" answers the chat route with 503 not_available. */
   chatService: "on" | "off" = "on";
   models: Model[] = [fakeModel];
+  /** The launch settings that the settings route sends for every model. */
+  modelSettings: ModelSettingsResponse = fakeModelSettings;
   /** The instances, newest first. */
   instances: Instance[] = [];
   /** The lines of the engine log that the log route sends. */
@@ -290,6 +316,15 @@ export class FakeDaemon {
       case "POST /api/v1/chat/completions":
         return this.#chat(init.body);
     }
+    const settings = /^GET \/api\/v1\/models\/([^/]+)\/settings$/.exec(route);
+    if (settings) {
+      const id = decodeURIComponent(settings[1] ?? "");
+      return this.#fleet(() =>
+        this.models.some((model) => model.id === id)
+          ? json(200, { ...this.modelSettings, model: id })
+          : error(404, "model_not_found", "There is no such model."),
+      );
+    }
     const instance = /^(GET|DELETE) \/api\/v1\/fleet\/instances\/([^/]+)(\/log)?$/.exec(route);
     if (instance) {
       const [, method = "", id = "", log] = instance;
@@ -331,6 +366,7 @@ export class FakeDaemon {
       model_name: model.name,
       served_name: model.id,
       state: "starting",
+      settings: typeof parsed.options === "object" && parsed.options !== null ? (parsed.options as Instance["settings"]) : {},
     });
     this.instances.unshift(instance);
     this.publish(TopicFleetInstance, instance);

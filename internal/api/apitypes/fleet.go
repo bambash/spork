@@ -90,6 +90,16 @@ type Instance struct {
 	// FailureDaemonRestarted, FailureEndedWhileAway and FailureStopFailed.
 	// It is null otherwise.
 	Failure *InstanceFailure `json:"failure" tstype:"InstanceFailure | null,required"`
+	// Settings are the launch settings of the start whose value differs
+	// from the default of the engine, by option name. A value is a string,
+	// a number or a boolean. The settings that Spork sets itself are not in
+	// it. It is empty for a start with the defaults.
+	Settings map[string]any `json:"settings" tstype:"{ [key: string]: string | number | boolean },required"`
+	// CommandLine is the program and the arguments that the engine was
+	// started with, for people to read. Every secret is masked, and the
+	// engine key never travels as an argument. It is empty when it is not
+	// known.
+	CommandLine string `json:"command_line"`
 }
 
 // InstanceFailure says why an instance ended.
@@ -173,7 +183,9 @@ type StartInstanceRequest struct {
 	Model string `json:"model"`
 	// Options are the launch settings: the option names of the engine and
 	// their values. A value is a string, a number or a boolean. The field
-	// can be left out.
+	// can be left out. Each option whose key the settings route lists is
+	// checked against its setting before anything starts. A value that does
+	// not fit gets the code CodeOptionValueInvalid.
 	Options map[string]any `json:"options"`
 }
 
@@ -222,6 +234,73 @@ type LaunchProblem struct {
 	Message string `json:"message"`
 }
 
+// Setting is one launch setting of an engine, as the answer of
+// GET /api/v1/models/{id}/settings gives it.
+type Setting struct {
+	// Key is the option name, as the engine spells it without the dashes in
+	// front. It is the key in StartInstanceRequest.Options.
+	Key string `json:"key"`
+	// Label is the name of the setting that people read.
+	Label string `json:"label"`
+	// Help says what the setting does, in the words of the engine adapter.
+	Help string `json:"help"`
+	// Type is the type of the value: one of the Setting constants.
+	Type string `json:"type"`
+	// Group is SettingGroupSimple or SettingGroupAdvanced.
+	Group string `json:"group"`
+	// Unit is the unit of a number, such as "tokens". It is empty when the
+	// number has none.
+	Unit string `json:"unit"`
+	// Min and Max limit a number. Both ends are allowed values. Each is
+	// null when the number has no such limit.
+	Min *float64 `json:"min" tstype:"number | null,required"`
+	Max *float64 `json:"max" tstype:"number | null,required"`
+	// Choices are the allowed values of a choice. The list is empty for
+	// every other type.
+	Choices []string `json:"choices"`
+	// Default is the value that the engine uses when the start sets none.
+	// It is null when the engine has no fixed default. A switch with no
+	// default is off.
+	Default any `json:"default" tstype:"string | number | boolean | null,required"`
+}
+
+// The types of a Setting.
+const (
+	SettingBool   = "bool"
+	SettingInt    = "int"
+	SettingFloat  = "float"
+	SettingString = "string"
+	SettingChoice = "choice"
+)
+
+// The groups of a Setting.
+const (
+	// SettingGroupSimple holds the settings that most users change.
+	SettingGroupSimple = "simple"
+	// SettingGroupAdvanced holds the settings that stay one step away.
+	SettingGroupAdvanced = "advanced"
+)
+
+// ModelSettingsResponse is the answer of GET /api/v1/models/{id}/settings:
+// the launch settings of the engine of the model, as the copy of the engine
+// on this machine offers them.
+type ModelSettingsResponse struct {
+	// Model is the ID of the model.
+	Model string `json:"model"`
+	// Engine is the ID of the engine that serves the model.
+	Engine string `json:"engine"`
+	// EngineName is the name of the engine that people read.
+	EngineName string `json:"engine_name"`
+	// ContextLength is the context length that the model states, in tokens,
+	// or 0 when it is not known.
+	ContextLength int `json:"context_length"`
+	// ContextKey is the key of the setting that sets the context size, or
+	// empty when the engine has none.
+	ContextKey string `json:"context_key"`
+	// Settings are the settings, in the order of the engine adapter.
+	Settings []Setting `json:"settings"`
+}
+
 // The codes of the fleet routes.
 const (
 	// CodeBusy: another instance starts, loads, serves or stops, and this
@@ -249,4 +328,10 @@ const (
 	// CodeNoFreePort: every port of the engine port range is in use. The
 	// status is 503.
 	CodeNoFreePort = "no_free_port"
+	// CodeOptionValueInvalid: a launch setting of a start has a value that
+	// does not fit its setting. It is the code of the engine contract for
+	// this case. The detail names the setting as "key" and holds every
+	// problem as a LaunchProblem in the list "problems". Nothing was
+	// started. The status is 400.
+	CodeOptionValueInvalid = "option_value_invalid"
 )
