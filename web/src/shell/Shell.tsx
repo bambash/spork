@@ -23,6 +23,8 @@ export interface ShellProps {
   readonly notice?: ReactNode;
   /** The compact tickets of the loaded models, for the pass. */
   readonly tickets?: readonly ReactElement[];
+  /** True while a reply streams in this window. It lights the pilot light of the pass. */
+  readonly generating?: boolean;
   /** The version of the daemon, for the foot of the rail. */
   readonly version?: string | null | undefined;
   /** Signs this browser out. The rail shows the control when it is given. */
@@ -37,7 +39,7 @@ export interface ShellProps {
  * percent zoom. The navigation then opens from a button in the masthead, as a
  * drawer.
  */
-export function Shell({ children, status, notice, tickets, version, onSignOut }: ShellProps) {
+export function Shell({ children, status, notice, tickets, generating = false, version, onSignOut }: ShellProps) {
   const t = useT();
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -81,7 +83,7 @@ export function Shell({ children, status, notice, tickets, version, onSignOut }:
           >
             <span className={styles.navButtonText}>{t("rail.open")}</span>
           </Button>
-          <Pass>{tickets}</Pass>
+          <Pass generating={generating}>{tickets}</Pass>
           {/* One live region that stays, so a screen reader hears the line
               when it comes. */}
           <div className={status ? styles.status : "visually-hidden"} role="status">

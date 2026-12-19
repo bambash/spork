@@ -4,7 +4,7 @@ import { ApiError } from "../../api/errors";
 import { signedInApi, type TestApi } from "../../test/api";
 import { chatEnd, chatEvent, ChatStream, FakeDaemon, textChunk } from "../../test/fakeDaemon";
 import { settleUntil } from "../../test/sessionEnv";
-import { chatRequest, readChunk, speedOf, streamChat, type ChatOutcome } from "./chatStream";
+import { chatRequest, readChunk, speedOf, splitThinking, streamChat, type ChatOutcome } from "./chatStream";
 
 let current: TestApi | null = null;
 
@@ -13,21 +13,42 @@ afterEach(() => {
   current = null;
 });
 
+/** Returns a chunk with new thinking, in the field that the engine uses. */
+function thinkingChunk(text: string, field: "reasoning_content" | "reasoning" = "reasoning_content") {
+  return { id: "chat-1", model: "demo-chat", choices: [{ index: 0, delta: { [field]: text }, finish_reason: null }], usage: null };
+}
+
 describe("readChunk", () => {
   test("reads a text chunk, a finish chunk and a usage chunk", () => {
-    expect(readChunk(textChunk("Hi"))).toEqual({ content: "Hi", finishReason: null, completionTokens: null, fault: null });
+    expect(readChunk(textChunk("Hi"))).toEqual({
+      content: "Hi",
+      reasoning: null,
+      finishReason: null,
+      completionTokens: null,
+      fault: null,
+    });
     expect(readChunk({ choices: [{ index: 0, delta: {}, finish_reason: "length" }] })).toEqual({
       content: null,
+      reasoning: null,
       finishReason: "length",
       completionTokens: null,
       fault: null,
     });
     expect(readChunk({ choices: [], usage: { prompt_tokens: 5, completion_tokens: 9, total_tokens: 14 } })).toEqual({
       content: null,
+      reasoning: null,
       finishReason: null,
       completionTokens: 9,
       fault: null,
     });
+  });
+
+  test("reads the thinking from reasoning_content, or else from reasoning", () => {
+    expect(readChunk(thinkingChunk("a", "reasoning_content")).reasoning).toBe("a");
+    expect(readChunk(thinkingChunk("b", "reasoning")).reasoning).toBe("b");
+    expect(readChunk({ choices: [{ delta: { reasoning_content: "a", reasoning: "a" } }] }).reasoning).toBe("a");
+    expect(readChunk({ choices: [{ delta: { reasoning_content: "", reasoning: "b" } }] }).reasoning).toBe("b");
+    expect(readChunk({ choices: [{ delta: { reasoning: 7 } }] }).reasoning).toBeNull();
   });
 
   test("reads an error of the engine, with an empty code when it has none", () => {
@@ -38,7 +59,13 @@ describe("readChunk", () => {
   test.each([null, [], { choices: "x" }, { usage: { completion_tokens: "9" } }, "text", 7])(
     "counts every field of the wrong type as missing: %j",
     (value) => {
-      expect(readChunk(value)).toEqual({ content: null, finishReason: null, completionTokens: null, fault: null });
+      expect(readChunk(value)).toEqual({
+        content: null,
+        reasoning: null,
+        finishReason: null,
+        completionTokens: null,
+        fault: null,
+      });
     },
   );
 });
@@ -62,6 +89,20 @@ describe("chatRequest", () => {
       stream: true,
       stream_options: { include_usage: true },
     });
+  });
+});
+
+describe("splitThinking", () => {
+  test.each([
+    ["Hi there.", "", "Hi there."],
+    ["<think>Plan.</think>Hi.", "Plan.", "Hi."],
+    ["\n<think>\nPlan.\n</think>\n\nHi.", "Plan.", "Hi."],
+    ["<think>Still planning", "Still planning", ""],
+    ["<thi", "", ""],
+    ["", "", ""],
+    ["Hi <think>x</think>", "", "Hi <think>x</think>"],
+  ])("splits %j", (text, thinking, reply) => {
+    expect(splitThinking(text)).toEqual({ thinking, reply });
   });
 });
 
@@ -98,6 +139,38 @@ describe("streamChat", () => {
 
     await expect(pending).resolves.toEqual({ kind: "done", finishReason: "stop", speed: 25 });
     expect(texts).toEqual(["A", "B"]);
+  });
+
+  test("passes the thinking of both field names to onThinking, and counts it in the speed", async () => {
+    const daemon = new FakeDaemon();
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const { client } = await setup(daemon);
+    const thinking: string[] = [];
+    const texts: string[] = [];
+    let clock = 0;
+    const pending = streamChat({
+      client,
+      request: chatRequest("demo-chat", [{ role: "user", content: "Hi" }]),
+      signal: new AbortController().signal,
+      onText: (text) => texts.push(text),
+      onThinking: (text) => thinking.push(text),
+      now: () => clock,
+    });
+
+    await settleUntil(() => daemon.chats.length === 1);
+    stream.send(chatEvent(thinkingChunk("A", "reasoning_content")));
+    await settleUntil(() => thinking.length === 1);
+    stream.send(chatEvent(thinkingChunk("B", "reasoning")));
+    await settleUntil(() => thinking.length === 2);
+    clock = 2000;
+    stream.send(chatEvent(textChunk("C")));
+    await settleUntil(() => texts.length === 1);
+    stream.send(chatEnd(51));
+
+    await expect(pending).resolves.toEqual({ kind: "done", finishReason: "stop", speed: 25 });
+    expect(thinking).toEqual(["A", "B"]);
+    expect(texts).toEqual(["C"]);
   });
 
   test("takes a stream that ends without [DONE] as cut", async () => {

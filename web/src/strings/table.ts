@@ -244,15 +244,21 @@ export const table = {
   "chat.log.label": "Conversation",
   "chat.you": "You",
   "chat.input.label": "Message",
-  "chat.input.hint": "Enter sends the message. Escape stops a reply.",
+  "chat.input.hint": "Enter sends the message. Shift+Enter starts a new line. Escape stops a reply.",
   "chat.waiting": "Waiting for the reply",
-  "chat.speed": "{speed} for this reply",
+  "chat.speed": "{speed} for this reply, measured from its first token",
   "chat.length": "The reply reached its length limit.",
   "chat.stopped": "Stopped. The text above is what the model wrote before the stop.",
   "chat.cut.title": "The reply was cut off.",
   "chat.cut.body":
     "The connection ended before the reply was complete. The text above is what arrived. Send the message again to retry.",
   "chat.failed.title": "The model did not reply.",
+  "chat.thinking.live": "Thinking",
+  "chat.thinking.done": "Thinking before the reply",
+  "chat.unanswered": "Not answered. This message is left out of what the model sees next.",
+  "chat.reply.table": "Table from the reply",
+  "action.sendAgain": "Send again",
+  "action.copyCode": "Copy code",
 
   // The Settings page: the gateway.
   "settings.gateway.title": "Gateway",

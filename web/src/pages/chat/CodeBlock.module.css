@@ -1,0 +1,41 @@
+/* A code block of a reply: a bar with the language and the copy button,
+   then the code. Long lines scroll inside the block. */
+.block {
+  display: grid;
+  min-width: 0;
+  margin: 0;
+  border: var(--line) solid var(--rule-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+
+.bar {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+  border-bottom: var(--line) solid var(--rule);
+}
+
+.language {
+  color: var(--ink-2);
+  font: var(--type-data);
+}
+
+.pre {
+  margin: 0;
+  padding: var(--space-3);
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: var(--text-small);
+  line-height: var(--leading-small);
+  white-space: pre;
+}
+
+.note {
+  margin: 0;
+  padding: 0 var(--space-3) var(--space-2);
+  color: var(--ink-2);
+  font: var(--type-small);
+}

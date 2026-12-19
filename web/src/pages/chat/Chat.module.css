@@ -60,3 +60,35 @@
   gap: var(--space-3);
   align-items: end;
 }
+
+/* The thinking of the model: open while it thinks, closed when the reply
+   starts. */
+.thinking {
+  padding-left: var(--space-3);
+  border-left: var(--line) solid var(--rule-strong);
+  color: var(--ink-2);
+  font: var(--type-small);
+}
+
+.thinking > summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.thinking > summary svg {
+  margin-right: var(--space-2);
+  vertical-align: middle;
+}
+
+.thought {
+  margin: var(--space-2) 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.unanswered {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+}

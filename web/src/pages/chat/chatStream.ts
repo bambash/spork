@@ -21,6 +21,12 @@ export type ChatOutcome =
 /** What one chunk says, read with care: the data comes from an engine. */
 export interface ChunkReading {
   readonly content: string | null;
+  /**
+   * The new part of the thinking. Engines put it in delta.reasoning_content
+   * or in delta.reasoning. When a chunk has both, reasoning_content wins, so
+   * the same text never counts twice.
+   */
+  readonly reasoning: string | null;
   readonly finishReason: string | null;
   readonly completionTokens: number | null;
   readonly fault: { readonly message: string; readonly code: string } | null;
@@ -36,7 +42,7 @@ function fieldOf(value: unknown, key: string): unknown {
 
 /** Reads one parsed chunk. Any field of the wrong type counts as missing. */
 export function readChunk(value: unknown): ChunkReading {
-  const empty: ChunkReading = { content: null, finishReason: null, completionTokens: null, fault: null };
+  const empty: ChunkReading = { content: null, reasoning: null, finishReason: null, completionTokens: null, fault: null };
   if (typeof value !== "object" || value === null) {
     return empty;
   }
@@ -48,12 +54,21 @@ export function readChunk(value: unknown): ChunkReading {
   }
   const choices = fieldOf(value, "choices");
   const choice: unknown = Array.isArray(choices) ? choices[0] : undefined;
-  const content = fieldOf(fieldOf(choice, "delta"), "content");
+  const delta = fieldOf(choice, "delta");
+  const content = fieldOf(delta, "content");
+  const reasoningContent = fieldOf(delta, "reasoning_content");
+  const reasoning = fieldOf(delta, "reasoning");
   const finish = fieldOf(choice, "finish_reason");
   const usage = fieldOf(value, "usage");
   const tokens = fieldOf(usage, "completion_tokens");
   return {
     content: typeof content === "string" ? content : null,
+    reasoning:
+      typeof reasoningContent === "string" && reasoningContent !== ""
+        ? reasoningContent
+        : typeof reasoning === "string"
+          ? reasoning
+          : null,
     finishReason: typeof finish === "string" ? finish : null,
     completionTokens: typeof tokens === "number" && Number.isFinite(tokens) && tokens >= 0 ? tokens : null,
     fault: null,
@@ -62,8 +77,9 @@ export function readChunk(value: unknown): ChunkReading {
 
 /**
  * The speed of generation: the tokens after the first, over the time from
- * the first to the last chunk with text. Null when the reply is too short
- * to measure.
+ * the first to the last chunk with thinking or text. The token count is the
+ * engine's completion_tokens, which counts the thinking too. Null when the
+ * engine gives no count, or when the reply is too short to measure.
  */
 export function speedOf(tokens: number | null, first: number | null, last: number | null): number | null {
   if (tokens === null || tokens < 2 || first === null || last === null || last <= first) {
@@ -77,6 +93,37 @@ export function chatRequest(model: string, messages: readonly ChatMessage[]): Ch
   return { model, messages: [...messages], stream: true, stream_options: { include_usage: true } };
 }
 
+const THINK_OPEN = "<think>";
+const THINK_CLOSE = "</think>";
+
+/** A reply split into the thinking and the text of the reply. */
+export interface ReplyParts {
+  readonly thinking: string;
+  readonly reply: string;
+}
+
+/**
+ * Splits a reply whose text starts with a <think> block into the thinking and
+ * the reply. Some engines send the thinking of a model in the text itself.
+ * While the block is open, all the text so far is thinking. A text that can
+ * still become the opening tag counts as neither, so the tag never shows.
+ */
+export function splitThinking(text: string): ReplyParts {
+  const start = text.trimStart();
+  if (start.length < THINK_OPEN.length) {
+    return start !== "" && THINK_OPEN.startsWith(start) ? { thinking: "", reply: "" } : { thinking: "", reply: text };
+  }
+  if (!start.startsWith(THINK_OPEN)) {
+    return { thinking: "", reply: text };
+  }
+  const body = start.slice(THINK_OPEN.length);
+  const end = body.indexOf(THINK_CLOSE);
+  if (end === -1) {
+    return { thinking: body.trim(), reply: "" };
+  }
+  return { thinking: body.slice(0, end).trim(), reply: body.slice(end + THINK_CLOSE.length).trimStart() };
+}
+
 /** Options of one streamed reply. */
 export interface StreamChatOptions {
   readonly client: ApiClient;
@@ -84,13 +131,15 @@ export interface StreamChatOptions {
   readonly signal: AbortSignal;
   /** Called with each new piece of the reply. */
   readonly onText: (text: string) => void;
+  /** Called with each new piece of the thinking, when the engine sends it in its own field. */
+  readonly onThinking?: (text: string) => void;
   /** The clock in milliseconds. Tests give their own. */
   readonly now: () => number;
 }
 
 /** Sends the request and reads the streamed reply. It never throws. */
 export async function streamChat(options: StreamChatOptions): Promise<ChatOutcome> {
-  const { client, request, signal, onText, now } = options;
+  const { client, request, signal, onText, onThinking, now } = options;
   let response: Response;
   try {
     response = await client.postStream("/chat/completions", request, signal);
@@ -134,6 +183,14 @@ export async function streamChat(options: StreamChatOptions): Promise<ChatOutcom
     if (reading.fault) {
       fault = new ApiError(200, reading.fault.code, reading.fault.message, {});
       return;
+    }
+    // The clock starts at the first token of either kind: the engine's count
+    // of completion tokens holds the thinking too.
+    if (reading.reasoning !== null && reading.reasoning !== "") {
+      const at = now();
+      first ??= at;
+      last = at;
+      onThinking?.(reading.reasoning);
     }
     if (reading.content !== null && reading.content !== "") {
       const at = now();
