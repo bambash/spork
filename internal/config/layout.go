@@ -66,26 +66,52 @@ func (l Layout) CacheDir() string { return filepath.Join(l.Home, "cache") }
 func (l Layout) HistoryDir() string { return filepath.Join(l.Home, "history") }
 
 // Ensure creates the home directory and every folder under it that does not
-// exist yet, with mode 0700. It leaves a folder that exists as it is.
+// exist yet, with mode 0700. It leaves a folder that exists as it is, with
+// one exception on Windows, below.
 //
 // Windows has no folder modes: a new folder gets the access rules of its
-// parent. Under %LOCALAPPDATA% those rules admit the owner only. Under a
-// home that the user chose, they are the rules of the folder the user chose.
+// parent. Ensure therefore sets access lists there. After Ensure, the run
+// folder, which holds the admin token, admits the owner only (the current
+// user, the system account and the administrators group) and passes that on to
+// what is inside it. Ensure refuses a run folder that is a link of any kind,
+// that another account owns, or that holds an entry that another account can
+// open. It never changes the list of a folder that it refuses. When the run
+// folder exists and only its list is too wide, Ensure sets the list. The home
+// folder gets the same access list when Ensure creates it and it is not under
+// the user's profile, which admits the owner only already. A home folder that
+// exists is never changed, whatever its rules are. On a volume that keeps no
+// access lists Ensure refuses the home: nothing there can be private.
 //
 // Ensure refuses a Home that is not a full path, because the folders would
 // land in the working directory of the process. That error is a Problem with
 // the code CodeHomeNotResolved. A folder that cannot be created is a Problem
-// with the code CodeHomeUnwritable.
-func (l Layout) Ensure() error {
+// with the code CodeHomeUnwritable. A run folder that cannot be made owner
+// only, or that sits on a volume with no access lists, is a Problem with the
+// code CodeHomeUnprotected.
+func (l Layout) Ensure() error { return l.ensure(systemFolderOps()) }
+
+func (l Layout) ensure(ops folderOps) error {
 	if !filepath.IsAbs(l.Home) {
 		return Problem{
 			Code:    CodeHomeNotResolved,
 			Message: fmt.Sprintf("The home directory %s is not a full path, so Spork cannot create its folders. Give the folder with its drive or its root.", quote(l.Home)),
 		}
 	}
+	if err := l.makeHome(ops); err != nil {
+		var p Problem
+		if errors.As(err, &p) {
+			return err
+		}
+		return uncreatable(l.Home, err)
+	}
+	if err := l.makeRun(ops); err != nil {
+		var p Problem
+		if errors.As(err, &p) {
+			return err
+		}
+		return uncreatable(l.RunDir(), err)
+	}
 	dirs := []string{
-		l.Home,
-		l.RunDir(),
 		l.StateDir(),
 		l.RecipesDir(),
 		l.EnginesDir(),
@@ -95,7 +121,7 @@ func (l Layout) Ensure() error {
 		l.HistoryDir(),
 	}
 	for _, dir := range dirs {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
+		if err := ops.mkdirAll(dir, 0o700); err != nil {
 			return uncreatable(dir, err)
 		}
 	}

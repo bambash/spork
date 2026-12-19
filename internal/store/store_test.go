@@ -581,3 +581,123 @@ func TestReadJSONNamesTheBrokenFile(t *testing.T) {
 		t.Errorf("error %q does not name the file", err)
 	}
 }
+
+func TestOwnerOnlyMode(t *testing.T) {
+	tests := []struct {
+		perm os.FileMode
+		want bool
+	}{
+		{0o600, true},
+		{0o400, true},
+		{0o700, true},
+		{0o644, false},
+		{0o640, false},
+		{0o604, false},
+		{0o660, false},
+		{0o666, false},
+	}
+	for _, tt := range tests {
+		if got := ownerOnlyMode(tt.perm); got != tt.want {
+			t.Errorf("ownerOnlyMode(%#o) = %v, want %v", tt.perm, got, tt.want)
+		}
+	}
+}
+
+// The write asks for an owner-only temporary file exactly when the mode
+// admits no group and no others.
+func TestWriteFileAtomicChoosesTheTemporaryFile(t *testing.T) {
+	for _, tt := range []struct {
+		perm os.FileMode
+		want bool
+	}{{0o600, true}, {0o644, false}} {
+		dir := t.TempDir()
+		ops := fakeOps(nil)
+		var asked []bool
+		ops.createTemp = func(d, base string, ownerOnly bool) (*os.File, error) {
+			asked = append(asked, ownerOnly)
+			if d != dir || base != "secret" {
+				t.Errorf("createTemp(%q, %q), want the folder and the base name of the target", filepath.Base(d), base)
+			}
+			return os.CreateTemp(d, tempPattern(base))
+		}
+		if err := writeFileAtomic(ops, filepath.Join(dir, "secret"), []byte("x"), tt.perm); err != nil {
+			t.Fatal(err)
+		}
+		if len(asked) != 1 || asked[0] != tt.want {
+			t.Errorf("perm %#o: createTemp asked for ownerOnly = %v, want [%v]", tt.perm, asked, tt.want)
+		}
+		wantOnlyFile(t, dir, "secret")
+	}
+}
+
+func TestWriteFileAtomicReportsATemporaryFileThatCannotBeCreated(t *testing.T) {
+	dir := t.TempDir()
+	ops := fakeOps(nil)
+	ops.createTemp = func(string, string, bool) (*os.File, error) { return nil, errBoom }
+	err := writeFileAtomic(ops, filepath.Join(dir, "secret"), []byte("x"), 0o600)
+	if !errors.Is(err, errBoom) {
+		t.Fatalf("error = %v, want one that wraps the cause", err)
+	}
+	if names := fileNames(t, dir); len(names) != 0 {
+		t.Errorf("folder holds %q, want nothing", names)
+	}
+}
+
+func TestCreateUnique(t *testing.T) {
+	dir := t.TempDir()
+	numbers := []uint32{7, 7, 4294967295}
+	next := func() uint32 { n := numbers[0]; numbers = numbers[1:]; return n }
+	taken := map[string]bool{}
+	create := func(path string) (*os.File, error) {
+		if taken[path] {
+			return nil, &fs.PathError{Op: "open", Path: path, Err: fs.ErrExist}
+		}
+		taken[path] = true
+		return os.Create(path)
+	}
+
+	first, err := createUnique(dir, "state.json", next, create)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Close()
+	// The second call draws 7 again, finds the name taken, and draws again.
+	second, err := createUnique(dir, "state.json", next, create)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second.Close()
+
+	names := fileNames(t, dir)
+	want := []string{"state.json.spork-4294967295.tmp", "state.json.spork-7.tmp"}
+	if strings.Join(names, ",") != strings.Join(want, ",") {
+		t.Errorf("folder holds %q, want %q", names, want)
+	}
+	for _, name := range names {
+		if !isTempName(name) {
+			t.Errorf("isTempName(%q) = false, want true", name)
+		}
+	}
+}
+
+func TestCreateUniqueStopsOnAnotherError(t *testing.T) {
+	calls := 0
+	_, err := createUnique(t.TempDir(), "a", func() uint32 { return 1 }, func(string) (*os.File, error) {
+		calls++
+		return nil, errBoom
+	})
+	if !errors.Is(err, errBoom) || calls != 1 {
+		t.Errorf("error = %v after %d calls, want the cause after 1", err, calls)
+	}
+}
+
+func TestCreateUniqueGivesUp(t *testing.T) {
+	calls := 0
+	_, err := createUnique(t.TempDir(), "a", func() uint32 { return 1 }, func(string) (*os.File, error) {
+		calls++
+		return nil, fs.ErrExist
+	})
+	if !errors.Is(err, fs.ErrExist) || calls != maxTempTries {
+		t.Errorf("error = %v after %d calls, want fs.ErrExist after %d", err, calls, maxTempTries)
+	}
+}

@@ -5,10 +5,13 @@ package store
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -29,7 +32,7 @@ const (
 
 // tempPattern is the os.CreateTemp pattern for the temporary file of a
 // target with the given base name. os.CreateTemp puts a decimal number in
-// place of the star.
+// place of the star. createUnique makes the same name form.
 func tempPattern(base string) string {
 	return base + tempMark + "*" + tempSuffix
 }
@@ -58,19 +61,50 @@ func isTempName(name string) bool {
 	return true
 }
 
+// ownerOnlyMode reports whether a mode gives no right to the group and to
+// others. A write with such a mode makes a file that only its owner can open.
+func ownerOnlyMode(perm os.FileMode) bool {
+	return perm&0o077 == 0
+}
+
+// maxTempTries is how many random names createUnique tries before it gives
+// up. A name that exists is rare: the number has 32 bits.
+const maxTempTries = 10000
+
+// createUnique creates a new file in dir whose name has the form that
+// tempPattern gives, with a random number in place of the star. It tries
+// another number when create says that the name exists, as os.CreateTemp
+// does. create must fail for a name that exists and must not open it.
+func createUnique(dir, base string, next func() uint32, create func(path string) (*os.File, error)) (*os.File, error) {
+	for range maxTempTries {
+		name := base + tempMark + strconv.FormatUint(uint64(next()), 10) + tempSuffix
+		f, err := create(filepath.Join(dir, name))
+		if errors.Is(err, fs.ErrExist) {
+			continue
+		}
+		return f, err
+	}
+	return nil, &fs.PathError{Op: "createtemp", Path: filepath.Join(dir, base+tempMark+"*"+tempSuffix), Err: fs.ErrExist}
+}
+
 // fileOps holds the steps that depend on the system or on time. Tests
 // replace them to fail a step, to count the waits or to set the clock.
 type fileOps struct {
-	write  func(f *os.File, data []byte) error
-	rename func(oldpath, newpath string) error
-	held   func(err error) bool
-	sleep  func(d time.Duration)
-	now    func() time.Time
-	remove func(path string) error
+	// createTemp creates the temporary file of a write, in dir, with a name
+	// of the form that tempPattern gives. With ownerOnly true, no account but
+	// the owner can open the file at any time after it exists.
+	createTemp func(dir, base string, ownerOnly bool) (*os.File, error)
+	write      func(f *os.File, data []byte) error
+	rename     func(oldpath, newpath string) error
+	held       func(err error) bool
+	sleep      func(d time.Duration)
+	now        func() time.Time
+	remove     func(path string) error
 }
 
 func systemOps() fileOps {
 	return fileOps{
+		createTemp: createTempFile,
 		write: func(f *os.File, data []byte) error {
 			_, err := f.Write(data)
 			return err
@@ -95,15 +129,22 @@ func systemOps() fileOps {
 // for a moment, and so does any program that reads path at that time.
 //
 // The file gets the mode perm exactly; the umask does not apply. Windows has
-// no file modes, so there the file gets the access rules of its folder. When
-// path is a symbolic link, the link is replaced and not its target.
+// no file modes. There, a perm with no bit for the group and for others, such
+// as 0o600, makes the file owner only: the temporary file is created with an
+// access list that admits the current user, the system account and the
+// administrators group, and no other account, so the content is never in a
+// file that others can open. The rename keeps that list, also when it
+// replaces a file that had another one. A perm that admits others gives the
+// file the access rules of its folder. A volume that keeps no access lists
+// admits every account in both cases. When path is a symbolic link, the link
+// is replaced and not its target.
 func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	return writeFileAtomic(systemOps(), path, data, perm)
 }
 
 func writeFileAtomic(ops fileOps, path string, data []byte, perm os.FileMode) (err error) {
 	dir := filepath.Dir(path)
-	f, err := os.CreateTemp(dir, tempPattern(filepath.Base(path)))
+	f, err := ops.createTemp(dir, filepath.Base(path), ownerOnlyMode(perm))
 	if err != nil {
 		return fmt.Errorf("create a temporary file for %s: %w", path, err)
 	}
@@ -236,7 +277,8 @@ func ReadJSON(path string, v any) error {
 }
 
 // WriteJSON writes v to path as indented JSON with a final newline, through
-// WriteFileAtomic.
+// WriteFileAtomic. The mode perm has the meaning that it has there: a perm
+// such as 0o600 makes the file owner only on Windows.
 func WriteJSON(path string, v any, perm os.FileMode) error {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
