@@ -273,6 +273,10 @@ type fakeProcs struct {
 	asked int
 	// The errors that a test makes the table return.
 	startErr, stopErr, waitErr error
+	// listErr is the error of Processes.
+	listErr error
+	// deaf makes every pretend engine give no answer to the adapter.
+	deaf bool
 	// startGate and stopGate make a start and a stop wait until the test
 	// closes the channel.
 	startGate, stopGate chan struct{}
@@ -292,8 +296,11 @@ type stopCall struct {
 
 // fakeProc is one pretend process.
 type fakeProc struct {
-	id     proc.Identity
-	spec   proc.Spec
+	id   proc.Identity
+	spec proc.Spec
+	// name is the program name in Processes. Empty means the file name of
+	// the program of the spec.
+	name   string
 	engine *fake.Server
 	listen *httptest.Server
 	// exitAt is when the process ends by itself, with exitCode, when exits
@@ -454,6 +461,37 @@ func (p *fakeProcs) Alive(id proc.Identity) bool {
 	return fp != nil && !fp.ended
 }
 
+// Processes lists the pretend processes that run, with the file name of
+// their program, as the process table of the system does.
+func (p *fakeProcs) Processes() ([]proc.Info, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.listErr != nil {
+		return nil, p.listErr
+	}
+	var out []proc.Info
+	for _, fp := range p.procs {
+		if fp.ended {
+			continue
+		}
+		name := fp.name
+		if name == "" && fp.spec.Program != "" {
+			name = filepath.Base(fp.spec.Program)
+		}
+		out = append(out, proc.Info{ID: fp.id, Name: name})
+	}
+	return out, nil
+}
+
+// rename gives a pretend process another program name in Processes.
+func (p *fakeProcs) rename(id proc.Identity, name string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if fp := p.procs[id]; fp != nil {
+		fp.name = name
+	}
+}
+
 // Do sends a question of the adapter to the pretend engine that was started
 // for the port of the question. No engine on the port means no answer, as
 // for a port on which nothing listens.
@@ -462,7 +500,7 @@ func (p *fakeProcs) Do(req *http.Request) (*http.Response, error) {
 	p.mu.Lock()
 	p.asked++
 	target := ""
-	if fp := p.byPort[port]; fp != nil && !fp.ended && fp.listen != nil {
+	if fp := p.byPort[port]; fp != nil && !fp.ended && fp.listen != nil && !p.deaf {
 		target = fp.listen.URL
 	}
 	p.mu.Unlock()

@@ -50,6 +50,13 @@ type savedInstance struct {
 	// started. A stop asks only such a process to end, so a later daemon
 	// needs this fact (proc.StopOptions).
 	FromStart bool `json:"from_start"`
+	// Program is the file name of the program of the engine process. A
+	// later daemon takes the engine over only while the process with the
+	// saved identity runs this program. A record of an earlier version has
+	// none.
+	Program string `json:"program,omitempty"`
+	// Root is the folder of the engine copy that the instance runs from.
+	Root string `json:"root,omitempty"`
 	// Stop is the stop rule of the plan.
 	Stop engine.StopRule `json:"stop"`
 	// LogFile is the log of the engine process.
@@ -112,6 +119,8 @@ func (in *instance) saved() savedInstance {
 		Instance:  cloneSnapshot(in.snap),
 		Process:   in.identity,
 		FromStart: in.fromStart,
+		Program:   in.program,
+		Root:      in.root,
 		Stop:      in.stopRule,
 		LogFile:   in.logFile,
 		Dir:       in.dir,
@@ -121,13 +130,10 @@ func (in *instance) saved() savedInstance {
 	}
 }
 
-// restore reads the state file into the list. It runs in New, before any
-// other goroutine uses the Manager.
-//
-// This version of the fleet cannot take over an engine that an earlier
-// daemon started. So restore ends every instance that the file names as
-// running. The step that attaches a running engine to the new daemon
-// replaces this one.
+// restore reads the state file into the list, takes over the ready engines
+// of an earlier daemon and starts their watchers. It runs in New, before any
+// other goroutine uses the Manager. An instance that the file names as
+// running and that the fleet does not take over ends: see takeOver.
 func (m *Manager) restore() {
 	var state stateFile
 	err := store.ReadJSON(m.statePath(), &state)
@@ -149,7 +155,7 @@ func (m *Manager) restore() {
 
 	changed := false
 	seen := make(map[string]bool, len(state.Instances))
-	var list []*instance
+	var list, attached []*instance
 	for _, saved := range state.Instances {
 		if saved.Instance.ID == "" || seen[saved.Instance.ID] {
 			changed = true
@@ -159,8 +165,11 @@ func (m *Manager) restore() {
 		in := m.restored(saved)
 		switch {
 		case isActive(in.snap.State):
-			m.endRestored(in)
-			changed = true
+			if m.takeOver(in) {
+				attached = append(attached, in)
+			} else {
+				changed = true
+			}
 		case in.stopErr != nil:
 			m.confirmRestored(in)
 			changed = changed || in.stopErr == nil
@@ -173,6 +182,12 @@ func (m *Manager) restore() {
 	changed = changed || len(m.list) != len(list)
 	m.mu.Unlock()
 	m.sweep(m.list)
+	// A watcher starts once the list holds its instance: a watcher that sees
+	// its engine end changes the list.
+	for _, in := range attached {
+		m.work.Add(1)
+		go m.watch(in)
+	}
 	if !changed {
 		return
 	}
@@ -206,6 +221,8 @@ func (m *Manager) restored(saved savedInstance) *instance {
 		engineID:  engine.ID(saved.Instance.Engine),
 		identity:  saved.Process,
 		fromStart: saved.FromStart,
+		program:   saved.Program,
+		root:      saved.Root,
 		stopRule:  saved.Stop,
 		logFile:   saved.LogFile,
 		dir:       saved.Dir,
@@ -231,9 +248,11 @@ func (m *Manager) restored(saved savedInstance) *instance {
 	return in
 }
 
-// endRestored ends an instance that an earlier daemon left as running, and
-// marks it as stopped with the reason.
-func (m *Manager) endRestored(in *instance) {
+// endRestored ends an instance that an earlier daemon left as running and
+// that the fleet does not take over, and marks it as stopped with the
+// reason. why says in a few words why the fleet does not take the engine
+// over.
+func (m *Manager) endRestored(in *instance, why string) {
 	log := m.log.With("instance", in.id, "pid", in.identity.PID)
 	failure := &apitypes.InstanceFailure{Class: string(engine.ExitUnknown), LogTail: []string{}}
 	gone := true
@@ -255,8 +274,7 @@ func (m *Manager) endRestored(in *instance) {
 		switch {
 		case err == nil:
 			failure.Code = apitypes.FailureDaemonRestarted
-			failure.Message = "The Spork daemon started again and stopped this engine. " +
-				"This version of Spork cannot take over an engine that an earlier daemon started."
+			failure.Message = "The Spork daemon started again and stopped this engine, because it could not take it over: " + why + "."
 			log.Info("stopped an engine of the daemon before this one")
 		case errors.Is(err, proc.ErrIdentityMismatch):
 			// The process ID belongs to another process now, so the engine

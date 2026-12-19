@@ -42,11 +42,13 @@ type wiring struct {
 	layout config.Layout
 	// cfg holds the settings with the port overrides of the command line.
 	// A port of 0 means that the system chooses it, as in tests.
-	cfg     config.Config
-	demo    bool
-	version version.Info
-	log     *slog.Logger
-	clock   clock
+	cfg  config.Config
+	demo bool
+	// stopEngines is Options.StopEngines.
+	stopEngines bool
+	version     version.Info
+	log         *slog.Logger
+	clock       clock
 	// controlPort is the port that the control listener is bound to.
 	controlPort int
 	// endSessions says that the daemon before this one did not stop
@@ -399,7 +401,7 @@ func buildFleet(w *wiring) (*fleet.Manager, error) {
 		Self:        self,
 		Logger:      w.log,
 		InFlight:    w.demand.InFlight,
-		StopOnClose: true,
+		StopOnClose: w.stopEngines,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("build the fleet: %w", err)
@@ -669,8 +671,10 @@ func (b benchInstances) engineVersion(instanceID string, id engine.ID) string {
 // shutdownServices runs the registered shutdowns in reverse order, and
 // joins their errors.
 //
-// The fleet stops its engines when it closes, because this version cannot
-// attach to an engine again after a restart.
+// The gateway shuts down before the fleet: its requests in flight get the
+// time that ctx has left, and then their connections close. The fleet leaves
+// a ready engine running, and the next daemon takes it over; with
+// Options.StopEngines it stops every engine.
 func (w *wiring) shutdownServices(ctx context.Context) error {
 	var errs []error
 	for i := len(w.stops) - 1; i >= 0; i-- {

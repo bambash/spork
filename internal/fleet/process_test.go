@@ -140,6 +140,14 @@ type realHarness struct {
 
 func newRealHarness(t *testing.T, layout config.Layout, stopOnClose bool) *realHarness {
 	t.Helper()
+	return newRealHarnessOnPort(t, layout, stopOnClose, freePort(t))
+}
+
+// newRealHarnessOnPort is newRealHarness with the engine port range set to
+// port. A fleet that takes over an engine needs the range of the fleet that
+// started it, because a record outside the range is not taken over.
+func newRealHarnessOnPort(t *testing.T, layout config.Layout, stopOnClose bool, port int) *realHarness {
+	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatalf("find the test program: %v", err)
@@ -147,7 +155,6 @@ func newRealHarness(t *testing.T, layout config.Layout, stopOnClose bool) *realH
 	logs := &logBuffer{}
 	h := &realHarness{t: t, layout: layout, procs: newRealProcs(t, logs), events: &recorder{}, logs: logs}
 	adapter := fake.New(fake.AdapterOptions{Executable: self, MaxLifetime: realLifetime})
-	port := freePort(t)
 	m, err := New(Deps{
 		Engines:     mustRegistry(t, adapter),
 		Models:      demoModels(t),
@@ -392,31 +399,44 @@ func TestARealEngineThatCrashesAfterReady(t *testing.T) {
 		apitypes.InstanceStarting, apitypes.InstanceLoading, apitypes.InstanceReady, apitypes.InstanceFailed)
 }
 
-// Close leaves the engine running, and a second fleet on the same home,
-// as a daemon that starts again, finds it, stops it and marks it.
-func TestANewFleetStopsTheRealEngineOfTheFleetBefore(t *testing.T) {
+// Close leaves a ready engine running, and a second fleet on the same home,
+// as a daemon that starts again, takes it over. A stop in the second fleet
+// ends the engine.
+func TestANewFleetTakesOverTheRealEngineOfTheFleetBefore(t *testing.T) {
 	layout := newLayout(t)
 	first := newRealHarness(t, layout, false)
 	ready := first.start(map[string]any{"load-time": 0.3}, apitypes.InstanceReady)
 	id := first.procs.lastID(t)
+	key := readKey(t, layout, ready.ID)
 
 	first.close()
 	if !first.procs.Alive(id) {
-		t.Fatal("Close ended the engine, and StopOnClose is not set")
+		t.Fatal("Close ended a ready engine, and StopOnClose is not set")
 	}
 
-	second := newRealHarness(t, layout, false)
-	second.wantGone(id)
+	// The second fleet keeps the port range of the first one: the record of
+	// the engine has a port in that range.
+	second := newRealHarnessOnPort(t, layout, false, first.m.ports.PortMin)
 	got, ok := second.m.Get(ready.ID)
-	if !ok {
-		t.Fatalf("the new fleet does not show the instance of the fleet before")
+	if !ok || got.State != apitypes.InstanceReady || got.PID != id.PID || got.Failure != nil {
+		t.Fatalf("the instance in the new fleet = %+v, want it ready with the process %d\nthe log:\n%s", got, id.PID, second.logs.String())
 	}
-	if got.State != apitypes.InstanceStopped || got.Failure == nil || got.Failure.Code != apitypes.FailureDaemonRestarted {
-		t.Errorf("the instance = %s with the failure %+v, want stopped with the code %s",
-			got.State, got.Failure, apitypes.FailureDaemonRestarted)
+	serving := second.m.Serving()
+	if len(serving) != 1 || serving[0].InstanceID != ready.ID || serving[0].Endpoint.Key.Reveal() != key {
+		t.Fatalf("Serving = %d entries, want the instance of the fleet before with its key", len(serving))
+	}
+	if err := second.m.Stop(t.Context(), ready.ID); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	second.wantGone(id)
+	if got := second.ended(ready.ID); got.State != apitypes.InstanceStopped || got.Failure != nil {
+		t.Errorf("the instance after the stop = %s with the failure %+v, want stopped with none", got.State, got.Failure)
 	}
 	if _, err := os.Stat(filepath.Join(layout.InstancesDir(), ready.ID)); !os.IsNotExist(err) {
-		t.Errorf("the instance folder with the key file is still there: %v", err)
+		t.Errorf("the instance folder with the key files is still there: %v", err)
+	}
+	if strings.Contains(first.logs.String()+second.logs.String(), key) {
+		t.Error("the log of a fleet holds the engine key")
 	}
 }
 

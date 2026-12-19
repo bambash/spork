@@ -23,11 +23,27 @@
 // # The engine key
 //
 // Every start makes a new key. The key lives in an engine.Secret in the
-// memory of the daemon, and in the files that the plan of the adapter
-// writes into the instance folder. It is in no argument, no log of Spork, no
-// event, no snapshot and not in the state file. An engine can print its own
+// memory of the daemon, in the files that the plan of the adapter writes
+// into the instance folder, and in the key file of the fleet there, which
+// admits the owner only. A daemon that starts again reads that file to reach
+// a ready engine: an adapter can give the key to its engine by the
+// environment alone. The key is in no argument, no log of Spork, no event,
+// no snapshot and not in the state file. An engine can print its own
 // settings into its log, so the fleet masks the key in every log line that
 // it gives out.
+//
+// # Take-over
+//
+// A ready engine outlives the daemon. A daemon that starts takes it over
+// when the record of the state file is of a ready instance, the process with
+// the saved process ID and creation time runs the saved program, the adapter
+// exists, the key file reads, and the engine answers as ready on the saved
+// port. The question to the port comes after the identity check, so the
+// fleet sends nothing to a port that it has not proven to be held by its
+// engine. A process whose identity is not proven is left alone. A proven
+// engine that fails a later check is stopped, and so is an engine that had
+// not finished its load. Close leaves a ready engine running and stops an
+// engine that is still loading.
 //
 // # Idle unload and pins
 //
