@@ -166,6 +166,7 @@ export const fakeModelSettings: ModelSettingsResponse = {
 export const fakeEngine: Engine = {
   id: "fake", name: "Fake engine", formats: ["fake"], state: "working",
   folder: "/opt/sample/spork", program: "/opt/sample/spork/spork", version: "0.9.0", problem: "",
+  installations: [],
 };
 
 /** Returns an instance of the fake daemon in the given state. Invented values. */

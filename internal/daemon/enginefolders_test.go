@@ -8,11 +8,14 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"spork/internal/api/apitypes"
 	"spork/internal/config"
 	"spork/internal/engine"
+	"spork/internal/enginemgr"
+	"spork/internal/fleet"
 )
 
 // newTestEngineFolderSettings returns engine folder settings on a temporary
@@ -27,7 +30,11 @@ func newTestEngineFolderSettings(t *testing.T, engines ...engine.Engine) (*engin
 func TestEngineFolderSettingsSaveAndUseTheNewFolders(t *testing.T) {
 	ctx := t.Context()
 	first, second := t.TempDir(), t.TempDir()
-	e := listed(engine.Basalt, "Basalt", engine.FormatBasaltPack, map[string]engine.Installation{second: okCopy(second)})
+	// The first folder holds a copy that cannot run, so the card shows the second.
+	broken := okCopy(first)
+	broken.Health = engine.HealthBroken
+	broken.Problems = []engine.Problem{{Code: "python_env_missing", Message: "The Python environment is missing."}}
+	e := listed(engine.Basalt, "Basalt", engine.FormatBasaltPack, map[string]engine.Installation{first: broken, second: okCopy(second)})
 	s, layout := newTestEngineFolderSettings(t, e)
 	list := newEngineList([]engine.Engine{e}, s.installs)
 
@@ -56,8 +63,8 @@ func TestEngineFolderSettingsSaveAndUseTheNewFolders(t *testing.T) {
 		t.Fatalf("ApplyEngineFolders without the second folder: %v", err)
 	}
 	engines, err = list.Engines(ctx)
-	if err != nil || engines.Engines[0].State != apitypes.EngineStateNotFound {
-		t.Errorf("Engines = %+v, %v; want no copy", engines, err)
+	if err != nil || engines.Engines[0].Folder != first || len(engines.Engines[0].Installations) != 1 {
+		t.Errorf("Engines = %+v, %v; want only the copy in the first folder", engines, err)
 	}
 	if _, err := s.ApplyEngineFolders(ctx, apitypes.EngineFoldersRequest{}); err != nil {
 		t.Fatalf("ApplyEngineFolders with no folder: %v", err)
@@ -102,7 +109,9 @@ func TestEngineFolderSettingsRefuseABadFolder(t *testing.T) {
 }
 
 func TestEngineFolderSettingsKeepASavedFolderThatIsGone(t *testing.T) {
-	s, layout := newTestEngineFolderSettings(t)
+	other := t.TempDir()
+	s, layout := newTestEngineFolderSettings(t, listed(engine.Basalt, "Basalt", engine.FormatBasaltPack,
+		map[string]engine.Installation{other: okCopy(other)}))
 	ctx := t.Context()
 	gone := filepath.Join(t.TempDir(), "gone")
 	cfg := config.Default()
@@ -110,7 +119,6 @@ func TestEngineFolderSettingsKeepASavedFolderThatIsGone(t *testing.T) {
 	if err := config.Save(layout.ConfigFile(), cfg); err != nil {
 		t.Fatal(err)
 	}
-	other := t.TempDir()
 	if _, err := s.ApplyEngineFolders(ctx, apitypes.EngineFoldersRequest{Dirs: []string{gone, other}}); err != nil {
 		t.Fatalf("a folder that was saved before was checked again: %v", err)
 	}
@@ -119,5 +127,170 @@ func TestEngineFolderSettingsKeepASavedFolderThatIsGone(t *testing.T) {
 	}
 	if !slices.Equal(s.installs.dirs, []string{other}) {
 		t.Errorf("the install source looks in %q, want %q", s.installs.dirs, []string{other})
+	}
+}
+
+func TestEngineFolderSettingsRefuseAFolderWithoutAnEngine(t *testing.T) {
+	ctx := t.Context()
+	s, layout := newTestEngineFolderSettings(t, listed(engine.Basalt, "Basalt", engine.FormatBasaltPack, nil))
+	_, err := s.ApplyEngineFolders(ctx, apitypes.EngineFoldersRequest{Dirs: []string{t.TempDir()}})
+	var p config.Problem
+	if !errors.As(err, &p) || p.Code != apitypes.CodeNotAnEngine || p.Key != "engines.dirs" ||
+		!strings.Contains(p.Message, "Basalt: no copy here") {
+		t.Fatalf("error = %v, want a not_an_engine problem of engines.dirs with the reason of Basalt", err)
+	}
+	if _, statErr := os.Stat(layout.ConfigFile()); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Errorf("the config file was written: %v", statErr)
+	}
+	if len(s.installs.dirs) != 0 || len(s.installs.records.Records()) != 0 {
+		t.Errorf("dirs = %q, records = %+v; want nothing kept", s.installs.dirs, s.installs.records.Records())
+	}
+}
+
+func TestEngineFolderSettingsRecordTheAdoptedCopy(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	e := listed(engine.Basalt, "Basalt", engine.FormatBasaltPack, map[string]engine.Installation{dir: okCopy(dir)})
+	s, _ := newTestEngineFolderSettings(t, e)
+	if _, err := s.ApplyEngineFolders(ctx, apitypes.EngineFoldersRequest{Dirs: []string{dir}}); err != nil {
+		t.Fatalf("ApplyEngineFolders: %v", err)
+	}
+	r, ok := s.installs.records.Get(enginemgr.RecordID(engine.Basalt, dir))
+	if !ok || !r.Adopted || r.Health != engine.HealthOK || r.Version != "0.8.0" || r.Added.IsZero() {
+		t.Errorf("record = %+v, %v; want an adopted ok copy of version 0.8.0 with its added time", r, ok)
+	}
+	if want := []string{dir}; !slices.Equal(e.probes(), want) {
+		t.Errorf("probed = %q, want %q", e.probes(), want)
+	}
+	if _, err := newEngineList([]engine.Engine{e}, s.installs).Engines(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{dir}; !slices.Equal(e.probes(), want) {
+		t.Errorf("a list after the adoption probed again: %q", e.probes())
+	}
+}
+
+func TestRemoveCopyTakesTheFolderOutAndDeletesNothing(t *testing.T) {
+	ctx := t.Context()
+	keep, gone := t.TempDir(), t.TempDir()
+	programFile := filepath.Join(gone, "engine-program")
+	writeFile(t, programFile, []byte("example"))
+	e := listed(engine.Basalt, "Basalt", engine.FormatBasaltPack,
+		map[string]engine.Installation{keep: okCopy(keep), gone: okCopy(gone)})
+	s, layout := newTestEngineFolderSettings(t, e)
+	if _, err := s.ApplyEngineFolders(ctx, apitypes.EngineFoldersRequest{Dirs: []string{keep, gone}}); err != nil {
+		t.Fatal(err)
+	}
+	goneID := enginemgr.RecordID(engine.Basalt, gone)
+	if err := s.installs.setDefault(engine.Basalt, goneID); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.removeCopy(ctx, engine.Basalt, goneID, func() []fleet.Use { return nil }); err != nil {
+		t.Fatalf("removeCopy: %v", err)
+	}
+	cfg, err := config.Load(layout.ConfigFile())
+	if err != nil || !slices.Equal(cfg.Engines.Dirs, []string{keep}) {
+		t.Errorf("saved dirs = %q, %v; want %q", cfg.Engines.Dirs, err, []string{keep})
+	}
+	if !slices.Equal(s.installs.dirs, []string{keep}) {
+		t.Errorf("install source dirs = %q, want %q", s.installs.dirs, []string{keep})
+	}
+	if _, ok := s.installs.records.Get(goneID); ok {
+		t.Error("the record of the removed copy is kept")
+	}
+	if d := s.installs.records.Default(engine.Basalt); d != "" {
+		t.Errorf("default = %q, want none", d)
+	}
+	if _, err := os.Stat(programFile); err != nil {
+		t.Errorf("a file of the removed copy is gone: %v", err)
+	}
+
+	err = s.removeCopy(ctx, engine.Basalt, goneID, func() []fleet.Use { return nil })
+	var coded *enginemgr.Error
+	if !errors.As(err, &coded) || coded.Code != apitypes.CodeEngineCopyNotFound {
+		t.Errorf("a second removal = %v, want engine_copy_not_found", err)
+	}
+}
+
+func TestRemoveCopyRefusesACopyInUse(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	s, layout := newTestEngineFolderSettings(t, listed(engine.Basalt, "Basalt", engine.FormatBasaltPack,
+		map[string]engine.Installation{dir: okCopy(dir)}))
+	if _, err := s.ApplyEngineFolders(ctx, apitypes.EngineFoldersRequest{Dirs: []string{dir}}); err != nil {
+		t.Fatal(err)
+	}
+	id := enginemgr.RecordID(engine.Basalt, dir)
+	uses := []fleet.Use{{InstanceID: "i-abcd2345", Engine: engine.Basalt, Root: dir}}
+
+	err := s.removeCopy(ctx, engine.Basalt, id, func() []fleet.Use { return uses })
+	var coded *enginemgr.Error
+	if !errors.As(err, &coded) || coded.Code != apitypes.CodeEngineCopyInUse || !strings.Contains(coded.Message, "i-abcd2345") {
+		t.Fatalf("removeCopy = %v, want engine_copy_in_use naming the instance", err)
+	}
+	cfg, err := config.Load(layout.ConfigFile())
+	if err != nil || !slices.Equal(cfg.Engines.Dirs, []string{dir}) {
+		t.Errorf("saved dirs = %q, %v; want the folder kept", cfg.Engines.Dirs, err)
+	}
+	if _, ok := s.installs.records.Get(id); !ok {
+		t.Error("the record of the copy in use is gone")
+	}
+}
+
+func TestRemoveCopyRefusesAnInstanceOfAnotherEngineUnderTheFolder(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	basalt := listed(engine.Basalt, "Basalt", engine.FormatBasaltPack, map[string]engine.Installation{dir: okCopy(dir)})
+	llamaCopy := okCopy(dir)
+	llamaCopy.Engine = engine.LlamaCpp
+	llama := listed(engine.LlamaCpp, "llama.cpp", engine.FormatGGUF, map[string]engine.Installation{dir: llamaCopy})
+	s, layout := newTestEngineFolderSettings(t, basalt, llama)
+	cfg := config.Default()
+	cfg.Engines.Dirs = []string{dir}
+	if err := config.Save(layout.ConfigFile(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	s.installs.setDirs([]string{dir})
+	// Only the Basalt copy is recorded: the list asks for Basalt alone.
+	if _, err := newEngineList([]engine.Engine{basalt}, s.installs).Engines(ctx); err != nil {
+		t.Fatal(err)
+	}
+	id := enginemgr.RecordID(engine.Basalt, dir)
+	uses := []fleet.Use{{InstanceID: "i-abcd2345", Engine: engine.LlamaCpp, Root: filepath.Join(dir, "bin")}}
+
+	err := s.removeCopy(ctx, engine.Basalt, id, func() []fleet.Use { return uses })
+	var coded *enginemgr.Error
+	if !errors.As(err, &coded) || coded.Code != apitypes.CodeEngineCopyInUse {
+		t.Fatalf("removeCopy = %v, want engine_copy_in_use for an instance of another engine under the folder", err)
+	}
+	saved, err := config.Load(layout.ConfigFile())
+	if err != nil || !slices.Equal(saved.Engines.Dirs, []string{dir}) {
+		t.Errorf("saved dirs = %q, %v; want the folder kept", saved.Engines.Dirs, err)
+	}
+}
+
+func TestUnderFolder(t *testing.T) {
+	tests := []struct {
+		name string
+		dir  string
+		path string
+		want bool
+	}{
+		{"the folder itself", "/a/engines", "/a/engines", true},
+		{"a folder under it", "/a/engines", "/a/engines/copy/bin", true},
+		{"a sibling with the same letters", "/a/engines", "/a/engines2", false},
+		{"a parent", "/a/engines", "/a", false},
+		{"a path that goes up out of the folder", "/a/engines", "/a/engines/../other", false},
+		{"two dots", "/a/engines", "..", false},
+		{"an empty path", "/a/engines", "", false},
+		{"an empty folder", "", "/a/engines", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := underFolder(tt.dir, tt.path); got != tt.want {
+				t.Errorf("underFolder(%q, %q) = %v, want %v", tt.dir, tt.path, got, tt.want)
+			}
+		})
 	}
 }

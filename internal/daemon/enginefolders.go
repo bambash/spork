@@ -8,11 +8,15 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 
 	"spork/internal/api"
 	"spork/internal/api/apitypes"
 	"spork/internal/config"
+	"spork/internal/engine"
+	"spork/internal/enginemgr"
+	"spork/internal/fleet"
 )
 
 // keyEnginesDirs is the key of the engine folders in the config file.
@@ -47,10 +51,12 @@ func (f *engineFolderSettings) EngineFolders(context.Context) (apitypes.EngineFo
 	return engineFoldersOf(cfg.Engines), nil
 }
 
-// ApplyEngineFolders checks the folders, saves them, and gives them to the
-// install source. The order matters: the install source changes only after
-// a save that worked, so the daemon never probes a folder that the config
-// file does not hold.
+// ApplyEngineFolders checks the folders, probes each new folder with every
+// engine and records the copies found, saves the folders, and gives them to
+// the install source. A new folder in which no engine finds a copy is
+// refused, and nothing changes. The order matters: the install source
+// changes only after a save that worked, so the daemon never probes at a
+// start a folder that the config file does not hold.
 func (f *engineFolderSettings) ApplyEngineFolders(ctx context.Context, req apitypes.EngineFoldersRequest) (apitypes.EngineFolders, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -63,12 +69,105 @@ func (f *engineFolderSettings) ApplyEngineFolders(ctx context.Context, req apity
 	if err := engineFolderProblems(want, cfg.Engines.Dirs); err != nil {
 		return apitypes.EngineFolders{}, err
 	}
+	if err := f.installs.adopt(ctx, newFolders(want.Engines.Dirs, cfg.Engines.Dirs)); err != nil {
+		return apitypes.EngineFolders{}, err
+	}
 	if err := config.Save(f.layout.ConfigFile(), want); err != nil {
 		return apitypes.EngineFolders{}, fmt.Errorf("save the engine folders: %w", err)
 	}
 	f.installs.setDirs(want.Engines.Dirs)
 	f.log.InfoContext(ctx, "the engine folders changed", "folders", len(want.Engines.Dirs))
 	return engineFoldersOf(want.Engines), nil
+}
+
+// removeCopy takes the copy with the ID out of Spork. It removes the folder
+// of the copy from engines.dirs, and with it the record of every copy in
+// that folder. It deletes nothing on the disk: every copy is adopted, and
+// Spork never deletes an adopted copy. The removal is refused with the code
+// engine_copy_in_use while an instance of any engine runs from that folder
+// or from a folder under it. uses names the copies that the instances run.
+// A start that begins right after the check can still run from the folder;
+// the engine then runs until it is unloaded.
+func (f *engineFolderSettings) removeCopy(ctx context.Context, id engine.ID, copyID string, uses func() []fleet.Use) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r, inFolder, ok := f.installs.copyFolder(id, copyID)
+	if !ok {
+		return copyNotFound(id, copyID)
+	}
+	if use, busy := usedBy(uses(), r.Dir, inFolder); busy {
+		return &enginemgr.Error{Code: apitypes.CodeEngineCopyInUse, Message: fmt.Sprintf(
+			"The instance %s runs a copy in the folder %s. Stop the instance, then remove the copy.", use.InstanceID, r.Dir)}
+	}
+	cfg, err := config.Load(f.layout.ConfigFile())
+	if err != nil {
+		return fmt.Errorf("read the config file: %w", err)
+	}
+	want := cfg
+	want.Engines.Dirs = withoutFolder(cfg.Engines.Dirs, r.Dir)
+	if err := config.Save(f.layout.ConfigFile(), want); err != nil {
+		return fmt.Errorf("save the engine folders: %w", err)
+	}
+	f.installs.setDirs(want.Engines.Dirs)
+	f.log.InfoContext(ctx, "an engine copy left Spork; its folder stays on the disk", "engine", id, "folder", r.Dir)
+	return nil
+}
+
+// newFolders returns the folders of want, cleaned, that saved does not
+// hold.
+func newFolders(want, saved []string) []string {
+	known := cleanFolders(saved)
+	var out []string
+	for _, dir := range cleanFolders(want) {
+		if !slices.ContainsFunc(known, func(k string) bool { return sameFolder(k, dir) }) {
+			out = append(out, dir)
+		}
+	}
+	return out
+}
+
+// withoutFolder returns the folders without the entries that name dir. The
+// other entries keep their text. The result is never nil.
+func withoutFolder(dirs []string, dir string) []string {
+	out := make([]string, 0, len(dirs))
+	for _, d := range dirs {
+		clean := strings.TrimSpace(d)
+		if clean != "" && filepath.IsAbs(clean) && sameFolder(filepath.Clean(clean), dir) {
+			continue
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// usedBy returns the use of an instance that runs from the folder dir or
+// from a folder under it, whatever the engine of the instance. It also
+// returns the use of an instance of the same engine that runs one of the
+// copies, by its root or its folder.
+func usedBy(uses []fleet.Use, dir string, copies []enginemgr.Record) (fleet.Use, bool) {
+	for _, use := range uses {
+		if underFolder(dir, use.Root) {
+			return use, true
+		}
+	}
+	for _, use := range uses {
+		root := filepath.Clean(use.Root)
+		for _, r := range copies {
+			if use.Engine == r.Engine && (sameFolder(root, filepath.Clean(r.Root)) || sameFolder(root, r.Dir)) {
+				return use, true
+			}
+		}
+	}
+	return fleet.Use{}, false
+}
+
+// underFolder reports whether path is dir or lies under it. It compares by path components, with the case rule of the system.
+func underFolder(dir, path string) bool {
+	if dir == "" || path == "" {
+		return false
+	}
+	rel, err := filepath.Rel(filepath.Clean(dir), filepath.Clean(path))
+	return err == nil && (rel == "." || filepath.IsLocal(rel))
 }
 
 // engineFolderProblems checks engines.dirs of want. saved holds the folders

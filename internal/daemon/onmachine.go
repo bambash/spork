@@ -28,6 +28,9 @@ type machineDeps struct {
 	engines []engine.Engine
 	// engineDirs are the folders of engines.dirs.
 	engineDirs []string
+	// recordsFile is the record file of the engine copies. Empty keeps the
+	// record in memory only.
+	recordsFile string
 	// modelDirs are the model folders to scan.
 	modelDirs []string
 	// getenv returns an environment variable, as os.Getenv does. An adapter
@@ -39,29 +42,32 @@ type machineDeps struct {
 // newMachineSources returns the sources of the settings: the adapters of
 // Basalt, llama.cpp and vLLM, the folders of engines.dirs, and the folders of
 // models.dir and models.extra_dirs. An adapter runs a program of a copy only
-// at the first start of a model of its engine, and at a list of the engines
-// (foundInstalls.listCopy).
-func newMachineSources(cfg config.Config, log *slog.Logger, getenv func(string) string) *machineSources {
+// at the first start of a model of its engine, at the first list of the
+// engines for a folder that the record of the engine copies does not hold
+// (foundInstalls.listCopies), at the adoption of a folder, and at a check on
+// demand.
+func newMachineSources(cfg config.Config, recordsFile string, log *slog.Logger, getenv func(string) string) *machineSources {
 	return newMachineSourcesWith(machineDeps{
 		engines: []engine.Engine{
 			basalt.New(basalt.Options{Logger: log}),
 			llamacpp.New(llamacpp.Deps{Logger: log}),
 			vllm.New(vllm.Options{Logger: log}),
 		},
-		engineDirs: cfg.Engines.Dirs,
-		modelDirs:  modelFolders(cfg.Models),
-		getenv:     getenv,
-		log:        log,
+		engineDirs:  cfg.Engines.Dirs,
+		recordsFile: recordsFile,
+		modelDirs:   modelFolders(cfg.Models),
+		getenv:      getenv,
+		log:         log,
 	})
 }
 
-// newMachineSourcesWith builds the sources. It reads nothing from the disk:
-// the copies are found at the first start, and the folders are scanned at
-// each list.
+// newMachineSourcesWith builds the sources. It reads the record file of the
+// engine copies and runs nothing: the copies are found at the first start,
+// and the folders are scanned at each list.
 func newMachineSourcesWith(d machineDeps) *machineSources {
 	return &machineSources{
 		engines:  slices.Clone(d.engines),
-		installs: newFoundInstalls(d.engines, d.engineDirs, d.getenv, d.log),
+		installs: newFoundInstallsWith(d.engines, d.engineDirs, d.getenv, d.log, d.recordsFile),
 		models:   newModelLibrary(d.modelDirs, d.log),
 	}
 }

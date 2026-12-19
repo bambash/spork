@@ -10,6 +10,7 @@ import (
 
 	"spork/internal/api/apitypes"
 	"spork/internal/engine"
+	"spork/internal/enginemgr"
 )
 
 // listedEngine is a probeEngine with the name and the formats that the
@@ -35,6 +36,16 @@ func (f failingEngine) Probe(context.Context, string) (engine.Installation, erro
 
 func listed(id engine.ID, name string, format engine.Format, copies map[string]engine.Installation) listedEngine {
 	return listedEngine{probeEngine: &probeEngine{id: id, copies: copies}, name: name, formats: []engine.Format{format}}
+}
+
+// withoutCopies returns the engines without their copies, for a test of
+// the card fields.
+func withoutCopies(in apitypes.EnginesResponse) apitypes.EnginesResponse {
+	out := apitypes.EnginesResponse{Engines: slices.Clone(in.Engines)}
+	for i := range out.Engines {
+		out.Engines[i].Installations = nil
+	}
+	return out
 }
 
 func TestEngineListShowsEachState(t *testing.T) {
@@ -66,7 +77,7 @@ func TestEngineListShowsEachState(t *testing.T) {
 			Folder: d2, Program: broken.Executable, Problem: "The program did not answer."},
 		{ID: "vllm", Name: "vLLM", Formats: []string{"safetensors"}, State: apitypes.EngineStateNotFound},
 	}}
-	if !reflect.DeepEqual(got, want) {
+	if !reflect.DeepEqual(withoutCopies(got), want) {
 		t.Errorf("engines = %+v\nwant %+v", got, want)
 	}
 }
@@ -158,7 +169,7 @@ func TestEngineListShowsAProbeThatFails(t *testing.T) {
 		ID: "llamacpp", Name: "llama.cpp", Formats: []string{"gguf"}, State: apitypes.EngineStateFailed,
 		Folder: d1, Problem: "Spork could not probe the copy in this folder: access is denied",
 	}
-	if !reflect.DeepEqual(got.Engines[0], want) {
+	if !reflect.DeepEqual(withoutCopies(got).Engines[0], want) {
 		t.Errorf("engine = %+v, want %+v", got.Engines[0], want)
 	}
 }
@@ -187,10 +198,94 @@ func TestEngineListInDemoMode(t *testing.T) {
 		ID: "fake", Name: "Fake engine", Formats: []string{"fake"}, State: apitypes.EngineStateWorking,
 		Folder: "/opt/sample", Program: "/opt/sample/spork", Version: "0.9.0",
 	}
-	if len(got.Engines) != 1 || !reflect.DeepEqual(got.Engines[0], want) {
+	if len(got.Engines) != 1 || !reflect.DeepEqual(withoutCopies(got).Engines[0], want) {
 		t.Errorf("engines = %+v, want %+v", got.Engines, want)
+	}
+	wantCopies := []apitypes.EngineInstallation{{ID: "builtin", Folder: "/opt/sample", Program: "/opt/sample/spork",
+		Version: "0.9.0", Health: "ok", Problems: []apitypes.EngineProblem{}, Default: true}}
+	if !reflect.DeepEqual(got.Engines[0].Installations, wantCopies) {
+		t.Errorf("installations = %+v, want %+v", got.Engines[0].Installations, wantCopies)
 	}
 	if len(e.probes()) != 0 {
 		t.Errorf("demo mode probed %q", e.probes())
+	}
+}
+
+func TestEngineListProbesARecordedCopyOnce(t *testing.T) {
+	d1 := t.TempDir()
+	e := listed(engine.Basalt, "Basalt", engine.FormatBasaltPack, map[string]engine.Installation{d1: okCopy(d1)})
+	f := newFoundInstalls([]engine.Engine{e}, []string{d1}, noEnv, testLogger(&syncBuffer{}))
+	for range 2 {
+		got, err := newEngineList([]engine.Engine{e}, f).Engines(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := len(got.Engines[0].Installations); n != 1 {
+			t.Fatalf("installations = %d, want 1", n)
+		}
+	}
+	if want := []string{d1}; !slices.Equal(e.probes(), want) {
+		t.Errorf("probed = %q, want %q: a recorded copy is not probed again by a list", e.probes(), want)
+	}
+}
+
+func TestEngineListShowsEachCopyAndTheDefault(t *testing.T) {
+	d1, d2 := t.TempDir(), t.TempDir()
+	broken := okCopy(d1)
+	broken.Health = engine.HealthBroken
+	broken.Problems = []engine.Problem{{Code: "python_env_missing", Message: "The Python environment is missing."}}
+	e := listed(engine.Basalt, "Basalt", engine.FormatBasaltPack,
+		map[string]engine.Installation{d1: broken, d2: okCopy(d2)})
+	f := newFoundInstalls([]engine.Engine{e}, []string{d1, d2}, noEnv, testLogger(&syncBuffer{}))
+	ctx := context.Background()
+
+	got, err := newEngineList([]engine.Engine{e}, f).Engines(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copies := got.Engines[0].Installations
+	id1, id2 := enginemgr.RecordID(engine.Basalt, d1), enginemgr.RecordID(engine.Basalt, d2)
+	if len(copies) != 2 || copies[0].ID != id1 || copies[1].ID != id2 {
+		t.Fatalf("installations = %+v, want the copies in folder order", copies)
+	}
+	if copies[0].Health != "broken" || copies[1].Health != "ok" || copies[0].Problems[0].Code != "python_env_missing" {
+		t.Errorf("installations = %+v, want a broken copy with its problem, then an ok copy", copies)
+	}
+	if !copies[0].Adopted || !copies[1].Adopted || copies[0].AddedAt == nil || copies[1].Default || copies[0].Default {
+		t.Errorf("installations = %+v, want adopted copies with a time and no default", copies)
+	}
+	if got.Engines[0].Folder != d2 {
+		t.Errorf("card folder = %q, want %q: the card shows the copy that can run", got.Engines[0].Folder, d2)
+	}
+
+	if err := f.setDefault(engine.Basalt, id2); err != nil {
+		t.Fatal(err)
+	}
+	got, err = newEngineList([]engine.Engine{e}, f).Engines(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if copies := got.Engines[0].Installations; copies[0].Default || !copies[1].Default {
+		t.Errorf("after the default moved, installations = %+v", copies)
+	}
+}
+
+func TestEngineListProbesAnEmptyFolderOnce(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	basalt := listed(engine.Basalt, "Basalt", engine.FormatBasaltPack, map[string]engine.Installation{dir: okCopy(dir)})
+	llama := listed(engine.LlamaCpp, "llama.cpp", engine.FormatGGUF, nil)
+	engines := []engine.Engine{basalt, llama}
+	f := newFoundInstalls(engines, []string{dir}, noEnv, testLogger(&syncBuffer{}))
+	list := newEngineList(engines, f)
+	if _, err := list.Engines(ctx); err != nil {
+		t.Fatal(err)
+	}
+	before := len(basalt.probes()) + len(llama.probes())
+	if _, err := list.Engines(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if after := len(basalt.probes()) + len(llama.probes()); after != before {
+		t.Errorf("the second list made %d probe calls, want none", after-before)
 	}
 }
