@@ -49,6 +49,8 @@ const (
 // modelLibrary lists the models of the model folders: Basalt packs, GGUF
 // files and safetensors checkpoints. It satisfies fleet.ModelSource.
 //
+// The folders can change while the daemon runs: see setDirs.
+//
 // It scans the folders at each List and each Resolve, never through a link.
 // A pack or a GGUF file is found in a model folder, in a direct subfolder,
 // or in a subfolder of one, as in <publisher>/<repository>/<file>.gguf. A
@@ -57,6 +59,8 @@ const (
 // that checkpoint and no model of its own. A model is read again only when
 // its stamp has changed.
 type modelLibrary struct {
+	// dirs are the model folders, cleaned. mu guards them: setDirs changes
+	// them while the daemon runs, and a scan reads them under mu.
 	dirs []string
 	log  *slog.Logger
 	// limit is the cap of folder entries for one scan. Tests lower it.
@@ -127,6 +131,19 @@ func newModelLibrary(dirs []string, log *slog.Logger) *modelLibrary {
 		files:          make(map[string]record),
 		problems:       make(map[string]string),
 	}
+}
+
+// setDirs makes the library scan the given folders from the next List or
+// Resolve on. It waits for a scan that runs, so one scan reads one list of
+// folders from its start to its end. The models of a folder that is no
+// longer scanned leave the cache at the next scan. The logged problems
+// start again, so a folder that is no longer scanned is not reported as
+// readable again.
+func (l *modelLibrary) setDirs(dirs []string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.dirs = cleanFolders(dirs)
+	l.problems = make(map[string]string)
 }
 
 // List returns the models of the model folders, in the order to show them.

@@ -40,3 +40,43 @@ const (
 	GatewayFieldHost = "host"
 	GatewayFieldPort = "port"
 )
+
+// ModelFolders is the answer of GET and PUT /api/v1/settings/models: the
+// folders that the model library scans, as the config file holds them.
+type ModelFolders struct {
+	// Dir is models.dir: the main model folder, which Spork manages. It is
+	// empty until the user chooses one.
+	Dir string `json:"dir"`
+	// ExtraDirs is models.extra_dirs: the other folders that Spork reads
+	// models from.
+	ExtraDirs []string `json:"extra_dirs"`
+}
+
+// ModelFoldersRequest is the body of PUT /api/v1/settings/models. It holds
+// the whole list: a folder that it leaves out is removed. The library scans
+// the new folders at the next list of the models.
+type ModelFoldersRequest struct {
+	// Dir is the main model folder as a full path, or empty for none.
+	Dir string `json:"dir"`
+	// ExtraDirs are the other model folders as full paths.
+	ExtraDirs []string `json:"extra_dirs"`
+}
+
+// The codes of PUT /api/v1/settings/models, beside the codes of the config
+// rules for a folder, such as path_not_absolute and invalid_path.
+const (
+	// CodeFolderNotFound: a folder that the request adds does not exist, or
+	// it is a file. The status is 400.
+	CodeFolderNotFound = "folder_not_found"
+	// CodeFolderRepeated: the request names one folder twice. The status is
+	// 400.
+	CodeFolderRepeated = "folder_repeated"
+)
+
+// The values of the detail "field" of an error of PUT
+// /api/v1/settings/models. Each names the field of the request that the
+// error is about.
+const (
+	ModelFoldersFieldDir       = "dir"
+	ModelFoldersFieldExtraDirs = "extra_dirs"
+)

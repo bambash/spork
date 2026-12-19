@@ -136,6 +136,9 @@ type Services struct {
 	GatewaySettings GatewaySettings `feature:"gateway_settings"`
 	// Doctor runs the health checks and applies and undoes their fixes.
 	Doctor Doctor `feature:"doctor"`
+	// ModelFolders reads and changes the folders that the model library
+	// scans, while the daemon runs.
+	ModelFolders ModelFolders `feature:"model_folders"`
 }
 
 // Daemon is what the API asks of the daemon process.

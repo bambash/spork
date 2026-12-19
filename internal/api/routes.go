@@ -46,6 +46,8 @@ func (s *Server) routes() {
 
 	s.route("GET /api/v1/settings/gateway", session, s.handleGatewaySettings)
 	s.route("PUT /api/v1/settings/gateway", session, s.handleGatewaySettingsPut)
+	s.route("GET /api/v1/settings/models", session, s.handleModelFolders)
+	s.route("PUT /api/v1/settings/models", session, s.handleModelFoldersPut)
 
 	s.route("GET /api/v1/doctor", session, s.handleDoctor)
 	s.route("POST /api/v1/doctor/fixes/{id}/preview", session, s.handleDoctorPreview)

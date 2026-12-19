@@ -351,6 +351,7 @@ func (m *Manager) Models(ctx context.Context) ([]apitypes.Model, error) {
 			ContextLength: e.Ref.ContextLength,
 			Vision:        e.Ref.Vision,
 			Demo:          e.Demo,
+			Path:          e.Ref.Path,
 		})
 	}
 	return out, nil

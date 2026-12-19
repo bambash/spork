@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -449,5 +450,38 @@ func TestModelLibraryGivesOneNameInEachFormatItsOwnID(t *testing.T) {
 		if m.Ref.Name != "same" || !strings.HasPrefix(m.Ref.ID, wantPrefixes[i]) {
 			t.Errorf("model %d: name %q, ID %q, want the name same and the prefix %q", i, m.Ref.Name, m.Ref.ID, wantPrefixes[i])
 		}
+	}
+}
+
+// The folders change while lists run. Run with -race on Linux.
+func TestModelLibrarySetDirsDuringScans(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	writeTestPack(t, filepath.Join(a, "tern-9b.basalt"), nil)
+	writeTestPack(t, filepath.Join(b, "plover-3b.basalt"), nil)
+	l := newModelLibrary([]string{a}, testLogger(&syncBuffer{}))
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for range 20 {
+				if _, err := l.List(context.Background()); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		})
+	}
+	for i := range 20 {
+		if i%2 == 0 {
+			l.setDirs([]string{b})
+		} else {
+			l.setDirs([]string{a, b})
+		}
+	}
+	wg.Wait()
+
+	l.setDirs([]string{b, "relative", b})
+	got, err := l.List(context.Background())
+	if err != nil || len(got) != 1 || got[0].Title != "plover-3b" {
+		t.Errorf("List after setDirs = %+v, %v; want the model of the new folder only", got, err)
 	}
 }

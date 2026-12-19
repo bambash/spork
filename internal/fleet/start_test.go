@@ -685,6 +685,23 @@ func TestModels(t *testing.T) {
 	}
 }
 
+func TestModelsGiveThePath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tern-9b.gguf")
+	source, err := NewStaticModels([]ModelEntry{{
+		Engine: engine.Fake,
+		Ref:    engine.ModelRef{ID: "gguf-tern-9b-0a1b2c3d", Name: "tern-9b", Format: engine.FormatGGUF, Path: path},
+		Title:  "Tern 9B",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t, func(d *Deps) { d.Models = source })
+	got, err := h.m.Models(t.Context())
+	if err != nil || len(got) != 1 || got[0].Path != path {
+		t.Errorf("Models = %+v, %v; want one model with the path %s", got, err, path)
+	}
+}
+
 func TestANewFleetIsEmpty(t *testing.T) {
 	h := newHarness(t)
 	if list := h.m.List(); list == nil || len(list) != 0 {
