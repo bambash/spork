@@ -6,7 +6,7 @@ import (
 )
 
 // The signature of every exported function of the power, session, memory,
-// device, disk, runtime and listener bindings.
+// device, disk, runtime, listener, TCP table and file size bindings.
 //
 // This file has no build constraint, so it compiles against the Windows code
 // and against the code for other systems. When a function is missing on one
@@ -43,4 +43,6 @@ var (
 	_ func() (VCRuntime, error)                                            = VCRuntimeARM64
 	_ func() (WebView2Runtime, error)                                      = WebView2
 	_ func(string, string, syscall.RawConn) error                          = ControlExclusive
+	_ func() ([]TCPListener, error)                                        = TCPListeners
+	_ func(string) (uint64, error)                                         = FileSizeOnDisk
 )
