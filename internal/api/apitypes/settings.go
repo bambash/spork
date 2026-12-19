@@ -86,3 +86,51 @@ const (
 	ModelFoldersFieldDir       = "dir"
 	ModelFoldersFieldExtraDirs = "extra_dirs"
 )
+
+// ControlSettings is the answer of GET and PUT /api/v1/settings/control: the
+// workbench address in the config file, and where the control listener
+// listens now. A change takes effect at the next start of the daemon.
+type ControlSettings struct {
+	// Host is control.host in the config file: 127.0.0.1 or 0.0.0.0.
+	Host string `json:"host"`
+	// Port is control.port in the config file.
+	Port int `json:"port"`
+	// LAN is control.lan in the config file. A save sets it: true when Host
+	// is not a loopback address.
+	LAN bool `json:"lan"`
+	// BoundAddr is where the control listener listens now, as host:port,
+	// such as 127.0.0.1:7776 or 0.0.0.0:7776.
+	BoundAddr string `json:"bound_addr"`
+	// WorkbenchURLs are the addresses at which a browser opens the
+	// workbench now: http://127.0.0.1:<port>/, and on every address one for
+	// each IPv4 address of the machine.
+	WorkbenchURLs []string `json:"workbench_urls"`
+	// LANFallback says that the config file names every address, but no
+	// workbench password was set when the daemon started, so the listener
+	// holds 127.0.0.1. Set a password and start Spork again.
+	LANFallback bool `json:"lan_fallback,omitempty"`
+	// PasswordSet says that a workbench password is set.
+	PasswordSet bool `json:"password_set"`
+	// CanChange says that the caller may change the address and the
+	// password: the admin token, or a session that was made on this machine.
+	CanChange bool `json:"can_change"`
+}
+
+// ControlSettingsRequest is the body of PUT /api/v1/settings/control. The
+// daemon sets control.lan from the host. Only the admin token and a session
+// of this machine may send it; a session of the network gets 403 with the
+// code local_session_required.
+type ControlSettingsRequest struct {
+	// Host is 127.0.0.1 for this machine only, or 0.0.0.0 for every IPv4
+	// address of the machine.
+	Host string `json:"host"`
+	// Port is the TCP port, from 1 to 65535.
+	Port int `json:"port"`
+}
+
+// The values of the detail "field" of an error of PUT
+// /api/v1/settings/control.
+const (
+	ControlFieldHost = "host"
+	ControlFieldPort = "port"
+)

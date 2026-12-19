@@ -110,6 +110,7 @@ The table is in layer order: entry points first, leaf packages last.
 | `internal/daemon` | Wires the services, owns the listeners, single instance, shutdown. |
 | `internal/api` | Control-plane HTTP handlers, security middleware, the event stream. |
 | `internal/api/client` | The Go client for the admin API, and the run file that locates the daemon. Used by the CLI and the tray. |
+| `internal/api/password` | The workbench password: its rules, the record of its file, the hash and the check. It imports `store` and nothing else from Spork. |
 | `internal/integrations` | Agent and client setup. |
 | `internal/bench` | Benchmarks and results. |
 | `internal/gateway` | The data-plane proxy, keys, load on demand, the request log. |
@@ -168,6 +169,7 @@ run\daemon.json        process ID and creation time, ports, start time of the ru
 run\daemon.lock        held by the running daemon, so a second one does not start
 run\admin.token        admin API token (readable by the user only)
 run\sessions.json      the workbench sessions, as digests (readable by the user only)
+run\password.json      the workbench password as a salted PBKDF2 hash, when one is set (readable by the user only)
 run\instances\<id>\    files of one engine start: its key files (owner only), a rendered config
 state\*.json           fleet, installations, jobs, doctor journal, integrations journal (integrations-journal.json: one entry for each applied change, with the SHA-256 of what Spork wrote; no key value), API keys as salted hashes (keys.json, readable by the user only) and their last use (keys-used.json)
 <file>.spork-backup-<UTC time>   a copy beside a settings file of another program, made before Spork changes that file on an applied integration (owner only); Undo puts it back and removes it
@@ -200,11 +202,16 @@ retention. There is no database (decision D7).
   the workbench to the gateway and gives the answer of the gateway, so its errors have
   the shape of the OpenAI API, which a chat client reads. A daemon without a gateway
   answers that route with `not_available` in the shape above.
-- The control listener binds `127.0.0.1` with the control port, and nothing else. The
-  `Host` allow-list names only addresses that the daemon itself holds, so it holds that
-  one address. Another program can hold `[::1]` with the same port, and the name
-  `localhost` can lead a browser there. So Spork gives no answer under `localhost`: a
-  page load is sent on to `127.0.0.1`, and every other request is refused.
+- The control listener binds `127.0.0.1` with the control port. With `control.host` set to `0.0.0.0`,
+  `control.lan` true and a workbench password set, it binds every IPv4 address of the machine instead. Without
+  a password it binds `127.0.0.1`, logs why, and the settings answer reports `lan_fallback`. `control.host` takes a loopback
+  address or `0.0.0.0` only, because the command line reaches the daemon at `127.0.0.1`, which the run file
+  names in both cases. A change of the address takes effect at the next start of the daemon. The `Host`
+  allow-list names only addresses that the daemon itself holds: `127.0.0.1` with the port, and on every address
+  also each IPv4 address of the machine and the host name of the machine, each with the port. The daemon reads
+  the addresses at request time and keeps them for 5 seconds. Another program can hold `[::1]` with the same
+  port, and the name `localhost` can lead a browser there. So Spork gives no answer under `localhost`: a page
+  load is sent on to `127.0.0.1`, and every other request is refused.
 - The control listener and the gateway ask Windows for exclusive use of each address and
   port that they bind. Microsoft documents, and the reference machine showed, that
   Windows then refuses every other bind of that address and port. Microsoft documents
@@ -228,8 +235,8 @@ retention. There is no database (decision D7).
   amount in MB has none. A size that cannot be right shows as no number at all.
 - The `meta` route lists the services that this daemon has. A route of a service that
   the daemon does not have answers 503 with the code `not_available`.
-- Every route under `/api/v1` needs a bearer token, except the ping and the exchange of a
-  one-time code. Those two still pass the request checks of section 7.1. The only
+- Every route under `/api/v1` needs a bearer token, except the ping, the exchange of a
+  one-time code and the sign-in with the password. Those three still pass the request checks of section 7.1. The only
   credential is the `Authorization: Bearer` header: the server reads no token from an
   address or from a cookie. The files of the workbench are open, behind the `Host` check:
   they hold no data.
@@ -243,6 +250,24 @@ retention. There is no database (decision D7).
   a code works once, and for 60 seconds. The workbench trades the code for a session
   token and keeps the token in the browser storage of its own origin. There is no cookie
   (decision D30). A session token is 32 random bytes.
+- A device on the network signs in with the workbench password. `POST /api/v1/auth/password` trades the
+  password for a session token, as the exchange of a one-time code does. A wrong password and a sign-in while
+  no password is set get the same answer after the same work. The route takes at most 5 wrong passwords in a
+  minute, for all callers together, and then answers `too_many_tries` with `retry_after` until the minute
+  ends. One hash runs at a time. The ping field `password_sign_in` says whether password sign-in is on, so a
+  workbench shows the password field only then.
+- Spork keeps the password as PBKDF2-HMAC-SHA-256 with a random 16-byte salt and 600,000 iterations in
+  `run\password.json`, beside the admin token and under the same access rules. The record names the algorithm
+  and the count, so a later Spork can raise the count. `spork password set` and `PUT /api/v1/auth/password` set
+  it; `spork password clear` and `DELETE /api/v1/auth/password` clear it. It is in no log, no error and no answer.
+- A session records where it was made: on this machine (a request from a loopback address or from an address
+  of the machine) or on the network. Only the admin token and a session of this machine may change the
+  workbench address or set or clear the password; a session of the network gets `local_session_required`.
+  Setting or clearing the password ends every session of the network, also when the command line does it
+  while the daemon runs: such a session keeps a stamp of the password that it was made under.
+- The connection is plain HTTP. On the network, anybody who can watch the network can read the password and
+  everything on the page. A workbench must show this warning wherever it offers the password sign-in or the
+  address.
 - The daemon keeps the list of sessions as digests. Signing out ends a session. A session
   ends 30 days after its last use, and at the latest 90 days after it was made. A session
   survives a clean restart of the daemon. A daemon that starts after a daemon that did
@@ -533,7 +558,7 @@ classified reason and the log tail.
 | Another user on the same machine | The admin API needs a token. The token file, the session list and the key files are readable by the owner only. The control listener and the gateway hold their addresses with exclusive use, so no other program shares an address with Spork while Spork runs. The workbench keeps its session in browser storage, which is scoped to the port, and not in a cookie, which is not |
 | Another program that takes Spork's port after Spork has stopped | The command line and the tray prove every connection before they send the admin token. The workbench asks for a proof after a page load, after a failed request and when the event stream breaks. Every session ends when the daemon did not stop cleanly, and each one 30 days after its last use |
 | A script injected into the workbench | The workbench shows model cards, logs, file names and model output as text: no raw HTML, and no HTML from Markdown. As a second line, the content security policy allows scripts from the workbench's own origin only, no inline script, and no connection to another origin |
-| A machine on the network | The control listener is loopback only. The gateway binds the LAN only with `gateway.lan` and at least one API key, and then every request but the health check needs a key (D37) |
+| A machine on the network | The control listener binds the network only with `control.host` = `0.0.0.0`, `control.lan` true and a workbench password (D40). It then answers only under the addresses and the host name of the machine. A device signs in with the password, with at most 5 wrong tries a minute. A session made on the network cannot change the workbench address or the password. The gateway binds the LAN only with `gateway.lan` and at least one API key, and then every request but the health check needs a key (D37) |
 | A secret in a process list or a log | Keys travel by environment or by file. Logs and errors are scrubbed |
 | A tampered download | Signature or SHA-256 before anything is unpacked or run |
 | A request that makes an engine read local files | Engines are told to treat gateway traffic as remote |
@@ -553,6 +578,15 @@ classified reason and the log tail.
 - A page that looks like the workbench at another address, such as `localhost` with
   Spork's port over IPv6. It holds no session and gets none. The address of the
   workbench is `127.0.0.1`.
+- Anybody who can watch the network while the workbench is used from another device. The connection is not
+  encrypted: the password, the session token and everything on the page can be read, and the session token
+  works until it ends. Use the workbench from another device only on a network you trust. The firewall of the
+  machine must allow the control port for another device to reach it; Spork changes no firewall rule.
+- Anybody on the network who spends the 5 tries of a minute, so that the owner cannot sign in with the
+  password in that minute. `spork open` on the machine still signs in.
+- A caller counts as on this machine when its connection comes from a loopback address or from an address of
+  this machine. A proxy or a tunnel that runs on this machine in front of the workbench makes every caller
+  behind it such a caller. Do not put one in front of the workbench.
 
 ### 7.3 Secrets
 
@@ -651,3 +685,4 @@ edit old rows; supersede them.
 | D37 | 2026-12-19 | Replaces D36. The gateway binds an address that other machines reach only while at least one API key exists. A save of such an address without a key is refused; a start with one falls back to `127.0.0.1` and reports it; the last key cannot be revoked while the address is such an address. | Keys exist now, so the open LAN of D36 is no longer needed. A start must not fail for a setting that the user can fix in the workbench, so it falls back to loopback rather than to no gateway. |
 | D38 | 2026-12-19 | The idle time and the pinned models are the policy of the fleet. The fleet state file keeps them, and the workbench changes them with PUT /api/v1/fleet/policy, not in the config file. | The fleet applies a change at once while it runs; the daemon reads the config file at start only. Pins are state about models, and the idle time belongs beside them. |
 | D39 | 2026-12-19 | Replaces D35. A daemon that stops leaves a ready engine running, and the next daemon takes it over (section 6.2). An engine that is still loading is stopped. `spork stop --engines` unloads every model first. The fleet keeps the engine key in a file of its own in the instance folder, for the owner only. | A rebuild or an update of Spork must not cost a model load (D6). An adapter can give the key to its engine by the environment alone, so the next daemon needs a copy that it can read. A key file is already how two engines get their key, and the folder and the file admit the owner only. |
+| D40 | 2026-12-19 | Replaces the loopback-only rule of D3 for the control listener. The control listener may bind every IPv4 address with `control.host` = `0.0.0.0`, `control.lan` true and a workbench password; a start without a password falls back to `127.0.0.1` and reports it. A device on the network signs in with the password. A session made on the network cannot change the workbench address or the password, and setting or clearing the password ends every such session. There is no TLS. | The owner wants the workbench on other devices without a command on the machine. A password is the least that keeps the admin surface from every device on the network, and a slow salted hash makes a copied file slow to crack. A session made on the network is limited so that a password read off the network cannot lock the owner out. TLS needs a certificate that a browser trusts on a local address, which is a feature of its own. |

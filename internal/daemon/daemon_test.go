@@ -116,10 +116,16 @@ type running struct {
 // cancelled at the end of the test, if the test did not end it.
 func start(t *testing.T, opts Options) *running {
 	t.Helper()
+	return startWith(t, opts, realSystem())
+}
+
+// startWith is start with the system of the test.
+func startWith(t *testing.T, opts Options, sys system) *running {
+	t.Helper()
 	before, _ := client.ReadRunInfo(opts.Layout)
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &running{opts: opts, cancel: cancel, done: make(chan error, 1)}
-	go func() { r.done <- Run(ctx, opts) }()
+	go func() { r.done <- run(ctx, opts, sys) }()
 	t.Cleanup(func() {
 		cancel()
 		select {

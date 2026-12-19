@@ -209,9 +209,8 @@ func TestNearKeys(t *testing.T) {
 		{"engines.port_mim", []string{"engines.port_min"}},
 		// Two keys are one slip away.
 		{"engines.port_mix", []string{"engines.port_min", "engines.port_max"}},
-		// The name is right and the section is not. Another key is two slips
-		// away, and both are offered.
-		{"control.host", []string{"control.port", "gateway.host"}},
+		// The name is right and the section does not exist: every key with the name.
+		{"listen.host", []string{"control.host", "gateway.host"}},
 		{"ui.lid_policy", []string{"power.lid_policy"}},
 		{".port", []string{"control.port", "gateway.port"}},
 		// A name or a section without the other half.

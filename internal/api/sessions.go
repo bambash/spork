@@ -69,6 +69,14 @@ type sessionEntry struct {
 	// saved is the last use that a save wrote or tried to write. A save that
 	// fails is not tried again for every request.
 	saved time.Time
+	// network says that the session was made by a request from another
+	// machine. Such a session cannot change the workbench address or the
+	// password.
+	network bool
+	// stamp is the stamp of the workbench password when a session of the
+	// network was made. Setting or clearing the password changes the stamp,
+	// and that ends the session. It is empty for a session of this machine.
+	stamp string
 }
 
 // newSessionEntry builds the session whose token has the given digest.
@@ -100,6 +108,14 @@ func (e *sessionEntry) expires() time.Time {
 	return limit
 }
 
+// ended reports whether the session has ended at the time now: its time
+// ran out, or it was made from another machine under another password than
+// the one that is set now. A change of the password by the command line
+// ends the sessions of the network this way too.
+func (e *sessionEntry) ended(now time.Time, stamp string) bool {
+	return !now.Before(e.expires()) || (e.network && e.stamp != stamp)
+}
+
 // sessionFile is the content of the session file.
 type sessionFile struct {
 	Version  int             `json:"version"`
@@ -114,6 +130,11 @@ type sessionRecord struct {
 	LastUsedAt time.Time `json:"last_used_at"`
 	// ExpiresAt is the time at which the session ends when nothing uses it.
 	ExpiresAt time.Time `json:"expires_at"`
+	// Network says that the session was made from another machine.
+	Network bool `json:"network,omitempty"`
+	// PasswordStamp is the stamp of the workbench password when a session of
+	// the network was made.
+	PasswordStamp string `json:"password_stamp,omitempty"`
 }
 
 // sessionList holds the sessions of the workbenches and keeps them in the
@@ -133,6 +154,9 @@ type sessionList struct {
 	now  func() time.Time
 	rand io.Reader
 	log  *slog.Logger
+	// stamp returns the stamp of the workbench password that is set now, or
+	// an empty text. Nil means that no password is set.
+	stamp func() string
 
 	// saveMu puts the writes of the session file in one order. A goroutine
 	// takes it before mu, and never the other way round.
@@ -257,6 +281,7 @@ func (r sessionRecord) entry() (sessionEntry, bool) {
 		return sessionEntry{}, false
 	}
 	entry.saved = r.LastUsedAt
+	entry.network, entry.stamp = r.Network, r.PasswordStamp
 	return entry, true
 }
 
@@ -272,22 +297,40 @@ func dropLeastRecentlyUsed(list []sessionEntry) []sessionEntry {
 	return slices.Delete(list, oldest, oldest+1)
 }
 
-// dropExpiredLocked takes the sessions out of the list that have ended, and
+// currentStamp returns the stamp of the password now. The caller holds
+// neither mu nor any lock of the password.
+func (l *sessionList) currentStamp() string {
+	if l.stamp == nil {
+		return ""
+	}
+	return l.stamp()
+}
+
+// dropEndedLocked takes the sessions out of the list that have ended, and
 // reports whether there was one. A session that has ended is gone: it does
 // not come back when the clock of the machine is set back. The caller holds
 // mu, and saves the list when the answer is true.
-func (l *sessionList) dropExpiredLocked(now time.Time) bool {
+func (l *sessionList) dropEndedLocked(now time.Time, stamp string) bool {
 	before := len(l.list)
-	l.list = slices.DeleteFunc(l.list, func(entry sessionEntry) bool { return !now.Before(entry.expires()) })
+	l.list = slices.DeleteFunc(l.list, func(entry sessionEntry) bool { return entry.ended(now, stamp) })
 	return len(l.list) != before
 }
 
-// create starts a session. It returns the session token, which the list does
-// not keep, and the time at which the session ends at the latest.
+// create starts a session of this machine. It is createFor(false).
+func (l *sessionList) create() (token string, limit time.Time, err error) {
+	return l.createFor(false, "")
+}
+
+// createFor starts a session. It returns the session token, which the list
+// does not keep, and the time at which the session ends at the latest.
+// network says that the request came from another machine. A session of the
+// network keeps stamp, the stamp of the password that the caller checked. The
+// function does not read the password itself: a caller that read the stamp
+// before a change of the password gets a session that ends at once.
 //
 // When maxSessions sessions exist already, the one whose last use is the
 // oldest ends: the newest sign-in is the one that somebody waits for.
-func (l *sessionList) create() (token string, limit time.Time, err error) {
+func (l *sessionList) createFor(network bool, stamp string) (token string, limit time.Time, err error) {
 	token, err = randomText(l.rand)
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("make a session token: %w", err)
@@ -297,9 +340,14 @@ func (l *sessionList) create() (token string, limit time.Time, err error) {
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("make a session: %w", err)
 	}
+	entry.network = network
+	if network {
+		entry.stamp = stamp
+	}
 
+	current := l.currentStamp()
 	l.mu.Lock()
-	l.dropExpiredLocked(now)
+	l.dropEndedLocked(now, current)
 	for len(l.list) >= maxSessions {
 		l.list = dropLeastRecentlyUsed(l.list)
 	}
@@ -323,10 +371,11 @@ func (l *sessionList) create() (token string, limit time.Time, err error) {
 func (l *sessionList) use(token string) (sessionID, bool) {
 	digest := proof.SessionDigest(token)
 	now := l.now()
+	stamp := l.currentStamp()
 
 	l.mu.Lock()
 	// A session that has ended leaves the session file as well.
-	saveIsDue := l.dropExpiredLocked(now)
+	saveIsDue := l.dropEndedLocked(now, stamp)
 	var id sessionID
 	found := false
 	for i := range l.list {
@@ -359,11 +408,12 @@ func (l *sessionList) use(token string) (sessionID, bool) {
 // count as a use.
 func (l *sessionList) alive(id sessionID) bool {
 	now := l.now()
+	stamp := l.currentStamp()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for i := range l.list {
 		if l.list[i].id == id {
-			return now.Before(l.list[i].expires())
+			return !l.list[i].ended(now, stamp)
 		}
 	}
 	return false
@@ -375,10 +425,11 @@ func (l *sessionList) alive(id sessionID) bool {
 // the caller has shown no token.
 func (l *sessionList) prove(id sessionID, challenge, host string) (string, bool) {
 	now := l.now()
+	stamp := l.currentStamp()
 	l.mu.Lock()
 	var prove func(challenge, host string) (string, bool)
 	for i := range l.list {
-		if l.list[i].id == id && now.Before(l.list[i].expires()) {
+		if l.list[i].id == id && !l.list[i].ended(now, stamp) {
 			prove = l.list[i].prove
 			break
 		}
@@ -408,6 +459,34 @@ func (l *sessionList) endAll() error {
 	return l.save()
 }
 
+// network reports whether the session with the ID was made from another
+// machine. A session that the list does not hold counts as one of the
+// network, so a session that ends in between gets the stricter answer.
+func (l *sessionList) network(id sessionID) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for i := range l.list {
+		if l.list[i].id == id {
+			return l.list[i].network
+		}
+	}
+	return true
+}
+
+// endNetwork ends every session that was made from another machine. The
+// error is as for end.
+func (l *sessionList) endNetwork() error {
+	l.mu.Lock()
+	before := len(l.list)
+	l.list = slices.DeleteFunc(l.list, func(entry sessionEntry) bool { return entry.network })
+	changed := len(l.list) != before
+	l.mu.Unlock()
+	if !changed {
+		return nil
+	}
+	return l.save()
+}
+
 // save writes the list to the session file, through a temporary file, so a
 // reader never finds a part of it.
 //
@@ -417,6 +496,7 @@ func (l *sessionList) endAll() error {
 func (l *sessionList) save() error {
 	l.saveMu.Lock()
 	defer l.saveMu.Unlock()
+	stamp := l.currentStamp()
 
 	l.mu.Lock()
 	now := l.now()
@@ -426,15 +506,17 @@ func (l *sessionList) save() error {
 	}
 	for i := range l.list {
 		entry := &l.list[i]
-		if !now.Before(entry.expires()) {
+		if entry.ended(now, stamp) {
 			continue
 		}
 		entry.saved = entry.lastUsed
 		file.Sessions = append(file.Sessions, sessionRecord{
-			Digest:     entry.digestHex(),
-			CreatedAt:  entry.created.UTC(),
-			LastUsedAt: entry.lastUsed.UTC(),
-			ExpiresAt:  entry.expires().UTC(),
+			Digest:        entry.digestHex(),
+			CreatedAt:     entry.created.UTC(),
+			LastUsedAt:    entry.lastUsed.UTC(),
+			ExpiresAt:     entry.expires().UTC(),
+			Network:       entry.network,
+			PasswordStamp: entry.stamp,
 		})
 	}
 	l.mu.Unlock()

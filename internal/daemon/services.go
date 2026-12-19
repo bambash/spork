@@ -54,6 +54,8 @@ type wiring struct {
 	clock       clock
 	// controlPort is the port that the control listener is bound to.
 	controlPort int
+	// controlBind is where the control listener is bound.
+	controlBind controlBind
 	// endSessions says that the daemon before this one did not stop
 	// cleanly, so the control API ends every workbench session.
 	endSessions bool
@@ -411,17 +413,20 @@ func buildServices(ctx context.Context, w *wiring) error {
 
 	// The control API.
 	server, err := api.New(api.Options{
-		Layout:      w.layout,
-		ControlPort: w.controlPort,
-		EndSessions: w.endSessions,
-		GatewayPort: portOf(w.gatewayAddr),
-		Version:     w.version,
-		Demo:        w.demo,
-		Logger:      w.log,
-		Static:      webui.Handler(),
-		Events:      w.hub,
-		Now:         w.clock.Now,
-		Services:    w.services,
+		Layout:          w.layout,
+		ControlPort:     w.controlPort,
+		ControlHost:     w.controlBind.host,
+		ControlFallback: w.controlBind.fallback,
+		Addrs:           gateway.SystemAddrs,
+		EndSessions:     w.endSessions,
+		GatewayPort:     portOf(w.gatewayAddr),
+		Version:         w.version,
+		Demo:            w.demo,
+		Logger:          w.log,
+		Static:          webui.Handler(),
+		Events:          w.hub,
+		Now:             w.clock.Now,
+		Services:        w.services,
 	})
 	if err != nil {
 		return fmt.Errorf("build the control API: %w", err)

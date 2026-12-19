@@ -243,9 +243,11 @@ func loggedPath(r *http.Request) string {
 // 127.0.0.1, and the browser then treats this server as a part of that page.
 // The browser still sends the name of the page in the Host header.
 //
-// The server has one host: 127.0.0.1 with the control port, which is the
-// one address that the control listener binds. The names localhost and
-// [::1] are not hosts of the server. They can lead a browser to another
+// On loopback the server has one host: 127.0.0.1 with the control port,
+// which is the one address that the control listener binds. On every
+// address it also has each IPv4 address of the machine and the host name of
+// the machine, each with the port (hostRules). The names localhost and
+// [::1] are never hosts of the server. They can lead a browser to another
 // program: one that listens on the IPv6 loopback address with the same
 // port. Such a program could serve its own page under the name, and pass
 // the requests of that page on to this server. So the server gives no proof,
@@ -255,7 +257,7 @@ func loggedPath(r *http.Request) string {
 // is sent on to the one address, so the browser ends at the real origin.
 func (s *Server) checkHost(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if httpguard.AllowedHost(r.Host, s.hosts) {
+		if s.hosts.allowedHost(r.Host) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -304,7 +306,7 @@ func (s *Server) sendOn(r *http.Request) (location string, ok bool) {
 // sends. Another origin is another site, and also another port of this
 // machine.
 //
-// The Origin header, when there is one, must be the one origin of this
+// The Origin header, when there is one, must be an origin of this
 // server. The Sec-Fetch-Site header, which a browser adds and a page cannot
 // change, must not say that the request crosses an origin. A request with
 // neither header comes from a program that is not a browser, and
@@ -324,7 +326,7 @@ func (s *Server) checkOrigin(next http.Handler) http.Handler {
 				"The admin API does not answer OPTIONS requests. It allows no requests from other origins.")
 			return
 		}
-		if origin := r.Header.Get("Origin"); origin != "" && !httpguard.AllowedOrigin(origin, s.origins) {
+		if origin := r.Header.Get("Origin"); origin != "" && !s.hosts.allowedOrigin(origin) {
 			s.refuseOrigin(w)
 			return
 		}

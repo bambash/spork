@@ -27,10 +27,19 @@ type Config struct {
 }
 
 // Control is the control listener, which serves the workbench and the admin
-// API. It binds loopback only, so it has no host setting.
+// API.
 type Control struct {
+	// Host is the IP address that the control listener binds: 127.0.0.1 for
+	// this machine only, or 0.0.0.0 for every IPv4 address of the machine.
+	// Any loopback address binds 127.0.0.1. The command line always reaches
+	// the daemon at 127.0.0.1, so no other address is taken.
+	Host string `toml:"host" json:"host"`
 	// Port is the TCP port of the control listener.
 	Port int `toml:"port" json:"port"`
+	// LAN allows a Host that other machines can reach. It does not change
+	// Host. The daemon binds such a Host only while a workbench password is
+	// set, and holds 127.0.0.1 otherwise.
+	LAN bool `toml:"lan" json:"lan"`
 }
 
 // Gateway is the listener that serves the OpenAI and Anthropic APIs.
@@ -133,7 +142,7 @@ type History struct {
 // folder, so the user chooses the folder at first run.
 func Default() Config {
 	return Config{
-		Control: Control{Port: 7776},
+		Control: Control{Host: "127.0.0.1", Port: 7776, LAN: false},
 		Gateway: Gateway{Host: "127.0.0.1", Port: 7775, LAN: false, LoadOnDemand: true},
 		Models:  Models{Dir: "", ExtraDirs: []string{}},
 		Engines: Engines{PortMin: 7781, PortMax: 7799, Dirs: []string{}},

@@ -23,6 +23,7 @@ func TestEveryCallIsUnsupported(t *testing.T) {
 		"FreeConsole":      FreeConsole,
 		"AttachConsole":    func() error { return AttachConsole(1) },
 		"SendConsoleBreak": func() error { return SendConsoleBreak(1) },
+		"ConsoleEchoOff":   func() error { _, err := ConsoleEchoOff(1); return err },
 	}
 	for name, call := range calls {
 		if err := call(); !errors.Is(err, ErrUnsupported) {

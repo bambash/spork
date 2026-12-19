@@ -81,6 +81,19 @@ func (c Config) validate(goos string) []Problem {
 
 		// The rules that the description of one setting cannot hold.
 		switch d.Key {
+		case "control.host":
+			// The control listener holds 127.0.0.1 or every IPv4 address. A
+			// single address of the network is refused: the listener would not
+			// hold 127.0.0.1, and the command line reaches the daemon there
+			// only.
+			addr, err := netip.ParseAddr(c.Control.Host)
+			switch {
+			case err != nil || !addr.Is4() || (!addr.IsLoopback() && !addr.IsUnspecified()):
+				add(CodeInvalidHost, d.Key, "control.host is %s. Use 127.0.0.1 to serve this machine only, or 0.0.0.0 to serve every network address of this machine.", quote(c.Control.Host))
+			case addr.IsUnspecified() && !c.Control.LAN:
+				add(CodeLANRequiredForHost, d.Key, "control.host is 0.0.0.0, which other machines can reach, and control.lan is false. Set control.lan to true first, or use 127.0.0.1.")
+			}
+
 		case "control.port":
 			listener(d.Key, c.Control.Port)
 

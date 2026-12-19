@@ -70,6 +70,50 @@ export interface LogoutRequest {
    */
   all: boolean;
 }
+/**
+ * PasswordRequest is the body of POST /api/v1/auth/password, which signs a
+ * workbench in with the workbench password, and of PUT
+ * /api/v1/auth/password, which sets the password.
+ */
+export interface PasswordRequest {
+  /**
+   * Password is the workbench password, at most 256 bytes. A new password
+   * has at least 12 characters and no control character.
+   */
+  password: string;
+}
+/**
+ * PasswordField is the value of the detail "field" of an error about the
+ * password of a request.
+ */
+export const PasswordField = "password";
+/**
+ * RetryAfterDetail is the name of the detail of CodeTooManyTries: the whole
+ * number of seconds until the route takes a try again.
+ */
+export const RetryAfterDetail = "retry_after";
+/**
+ * CodePasswordRefused: the password is wrong, or no workbench password
+ * is set. The answer does not say which. The status is 401.
+ */
+export const CodePasswordRefused = "password_refused";
+/**
+ * CodeTooManyTries: the wrong passwords of the last minute are spent, for
+ * every caller together. The detail retry_after and the Retry-After
+ * header hold the seconds until a try is taken again. The status is 429.
+ */
+export const CodeTooManyTries = "too_many_tries";
+/**
+ * CodePasswordInvalid: a new password breaks a rule. The message names
+ * the rule. The status is 400.
+ */
+export const CodePasswordInvalid = "password_invalid";
+/**
+ * CodeLocalSessionRequired: a session that was made from another machine
+ * asked to change the workbench address or the password. Only the admin
+ * token and a session of this machine may. The status is 403.
+ */
+export const CodeLocalSessionRequired = "local_session_required";
 
 //////////
 // source: bench.go
@@ -3792,7 +3836,8 @@ export const PingChallengeParameter = "challenge";
 export const PingSessionParameter = "session";
 /**
  * Ping is the answer of GET /api/v1/ping. It says that the program on this
- * port is Spork, and nothing about the daemon: the route needs no sign-in.
+ * port is Spork, and whether password sign-in is on, and nothing else about
+ * the daemon: the route needs no sign-in.
  * A caller that sends a challenge gets a proof that the daemon knows a
  * secret, before the caller sends that secret. The comment of the Go package
  * spork/internal/api/proof defines the challenge, the proofs and the public
@@ -3820,6 +3865,12 @@ export interface Ping {
    * before it sends its session token.
    */
   session_proof?: string;
+  /**
+   * PasswordSignIn says that a workbench password is set, so a workbench
+   * can sign in with POST /api/v1/auth/password. The sign-in page shows the
+   * password field only then.
+   */
+  password_sign_in?: boolean;
 }
 /**
  * Meta is the answer of GET /api/v1/meta: what this daemon is and what it
@@ -3984,6 +4035,79 @@ export const ModelFoldersFieldDir = "dir";
  * error is about.
  */
 export const ModelFoldersFieldExtraDirs = "extra_dirs";
+/**
+ * ControlSettings is the answer of GET and PUT /api/v1/settings/control: the
+ * workbench address in the config file, and where the control listener
+ * listens now. A change takes effect at the next start of the daemon.
+ */
+export interface ControlSettings {
+  /**
+   * Host is control.host in the config file: 127.0.0.1 or 0.0.0.0.
+   */
+  host: string;
+  /**
+   * Port is control.port in the config file.
+   */
+  port: number /* int */;
+  /**
+   * LAN is control.lan in the config file. A save sets it: true when Host
+   * is not a loopback address.
+   */
+  lan: boolean;
+  /**
+   * BoundAddr is where the control listener listens now, as host:port,
+   * such as 127.0.0.1:7776 or 0.0.0.0:7776.
+   */
+  bound_addr: string;
+  /**
+   * WorkbenchURLs are the addresses at which a browser opens the
+   * workbench now: http://127.0.0.1:<port>/, and on every address one for
+   * each IPv4 address of the machine.
+   */
+  workbench_urls: string[];
+  /**
+   * LANFallback says that the config file names every address, but no
+   * workbench password was set when the daemon started, so the listener
+   * holds 127.0.0.1. Set a password and start Spork again.
+   */
+  lan_fallback?: boolean;
+  /**
+   * PasswordSet says that a workbench password is set.
+   */
+  password_set: boolean;
+  /**
+   * CanChange says that the caller may change the address and the
+   * password: the admin token, or a session that was made on this machine.
+   */
+  can_change: boolean;
+}
+/**
+ * ControlSettingsRequest is the body of PUT /api/v1/settings/control. The
+ * daemon sets control.lan from the host. Only the admin token and a session
+ * of this machine may send it; a session of the network gets 403 with the
+ * code local_session_required.
+ */
+export interface ControlSettingsRequest {
+  /**
+   * Host is 127.0.0.1 for this machine only, or 0.0.0.0 for every IPv4
+   * address of the machine.
+   */
+  host: string;
+  /**
+   * Port is the TCP port, from 1 to 65535.
+   */
+  port: number /* int */;
+}
+/**
+ * The values of the detail "field" of an error of PUT
+ * /api/v1/settings/control.
+ */
+export const ControlFieldHost = "host";
+/**
+ * The values of the detail "field" of an error of PUT
+ * /api/v1/settings/control.
+ */
+export const ControlFieldPort = "port";
 
 //////////
 // source: usage.go

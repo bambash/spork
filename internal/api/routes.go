@@ -29,6 +29,10 @@ func (s *Server) routes() {
 	// The session route is open because the login code is its secret.
 	s.route("POST /api/v1/auth/session", open, s.handleSession)
 	s.route("POST /api/v1/auth/logout", session, s.handleLogout)
+	// The password route is open because the password is its secret.
+	s.route("POST /api/v1/auth/password", open, s.handlePasswordSignIn)
+	s.route("PUT /api/v1/auth/password", session, s.handlePasswordSet)
+	s.route("DELETE /api/v1/auth/password", session, s.handlePasswordClear)
 
 	s.route("POST /api/v1/daemon/stop", session, s.handleDaemonStop)
 
@@ -59,6 +63,8 @@ func (s *Server) routes() {
 	s.route("PUT /api/v1/settings/models", session, s.handleModelFoldersPut)
 	s.route("GET /api/v1/settings/engines", session, s.handleEngineFolders)
 	s.route("PUT /api/v1/settings/engines", session, s.handleEngineFoldersPut)
+	s.route("GET /api/v1/settings/control", session, s.handleControlSettings)
+	s.route("PUT /api/v1/settings/control", session, s.handleControlSettingsPut)
 
 	s.route("GET /api/v1/doctor", session, s.handleDoctor)
 	s.route("POST /api/v1/doctor/fixes/{id}/preview", session, s.handleDoctorPreview)

@@ -76,7 +76,9 @@ func TestDescribeGivesTheDocumentedLimits(t *testing.T) {
 	}
 	const none = -1
 	want := map[string]entry{
+		"control.host":           {TypeString, false, nil, none, none},
 		"control.port":           {TypeInt, false, nil, 1, 65535},
+		"control.lan":            {TypeBool, false, nil, none, none},
 		"gateway.host":           {TypeString, false, nil, none, none},
 		"gateway.port":           {TypeInt, false, nil, 1, 65535},
 		"gateway.lan":            {TypeBool, false, nil, none, none},

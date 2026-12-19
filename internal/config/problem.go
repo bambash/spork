@@ -88,10 +88,11 @@ const (
 	// CodeInvalidChoice: a setting with a fixed list of values has another
 	// value.
 	CodeInvalidChoice = "invalid_choice"
-	// CodeInvalidHost: the gateway host is not an IP address.
+	// CodeInvalidHost: the gateway host is not an IP address, or the control
+	// host is not a loopback IPv4 address or 0.0.0.0.
 	CodeInvalidHost = "invalid_host"
-	// CodeLANRequiredForHost: the gateway host is not loopback and the LAN
-	// switch is off.
+	// CodeLANRequiredForHost: the gateway host or the control host is an
+	// address that other machines can reach, and its LAN switch is off.
 	CodeLANRequiredForHost = "lan_required_for_host"
 	// CodePathNotAbsolute: a models folder is not a full path.
 	CodePathNotAbsolute = "path_not_absolute"

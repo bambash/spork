@@ -47,4 +47,5 @@ var (
 	_ func() ([]TCPListener, error)                                        = TCPListeners
 	_ func(string) (uint64, error)                                         = FileSizeOnDisk
 	_ func() ([]NetAdapter, error)                                         = NetAdapters
+	_ func(uintptr) (func() error, error)                                  = ConsoleEchoOff
 )

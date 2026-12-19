@@ -1,0 +1,157 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"testing"
+
+	"spork/internal/api/apitypes"
+	"spork/internal/config"
+)
+
+// controlSettingsOfServer reads GET /api/v1/settings/control with the bearer
+// token of the caller.
+func controlSettingsOfServer(t *testing.T, h *harness, changes ...func(*http.Request)) apitypes.ControlSettings {
+	t.Helper()
+	rec := h.serve(request(http.MethodGet, "/api/v1/settings/control", changes...))
+	wantStatus(t, rec, http.StatusOK)
+	var got apitypes.ControlSettings
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func TestControlSettingsOnLoopback(t *testing.T) {
+	h := newHarness(t)
+	got := controlSettingsOfServer(t, h, withBearer(h.token))
+	want := apitypes.ControlSettings{
+		Host:          "127.0.0.1",
+		Port:          7776,
+		LAN:           false,
+		BoundAddr:     "127.0.0.1:7776",
+		WorkbenchURLs: []string{"http://127.0.0.1:7776/"},
+		PasswordSet:   false,
+		CanChange:     true,
+	}
+	if !equalSettings(got, want) {
+		t.Errorf("settings = %+v, want %+v", got, want)
+	}
+}
+
+func TestControlSettingsOnEveryAddress(t *testing.T) {
+	m := newNetworkMachine()
+	h := newHarness(t, onEveryAddress(m))
+	fastPasswords(h)
+
+	got := controlSettingsOfServer(t, h, withBearer(h.token))
+	if got.BoundAddr != "0.0.0.0:7776" {
+		t.Errorf("bound_addr = %q, want 0.0.0.0:7776", got.BoundAddr)
+	}
+	wantURLs := []string{"http://127.0.0.1:7776/", "http://192.0.2.10:7776/", "http://198.51.100.7:7776/"}
+	if !equalStrings(got.WorkbenchURLs, wantURLs) {
+		t.Errorf("workbench_urls = %q, want %q", got.WorkbenchURLs, wantURLs)
+	}
+
+	network := h.signInFrom(testRemote)
+	if got := controlSettingsOfServer(t, h, withBearer(network), withRemote(testRemote)); got.CanChange {
+		t.Error("can_change is true for a session of the network")
+	}
+
+	setPassword(t, h, testPassword)
+	if got := controlSettingsOfServer(t, h, withBearer(h.token)); !got.PasswordSet {
+		t.Error("password_set is false after the password was set")
+	}
+}
+
+func TestControlSettingsReportTheFallback(t *testing.T) {
+	h := newHarness(t, func(o *Options) { o.ControlFallback = true })
+	if got := controlSettingsOfServer(t, h, withBearer(h.token)); !got.LANFallback {
+		t.Error("lan_fallback is false, want true")
+	}
+}
+
+func TestControlSettingsPutSavesForTheNextStart(t *testing.T) {
+	h := newHarness(t)
+	put := func(body string) apitypes.ControlSettings {
+		t.Helper()
+		rec := h.serve(request(http.MethodPut, "/api/v1/settings/control", withBearer(h.token), withJSON(body)))
+		wantStatus(t, rec, http.StatusOK)
+		var got apitypes.ControlSettings
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	got := put(`{"host":"0.0.0.0","port":7780}`)
+	if got.Host != "0.0.0.0" || !got.LAN || got.Port != 7780 {
+		t.Errorf("answer = %+v, want host 0.0.0.0, lan true, port 7780", got)
+	}
+	if got.BoundAddr != "127.0.0.1:7776" {
+		t.Errorf("bound_addr = %q, want the address that runs now", got.BoundAddr)
+	}
+	saved, err := config.Load(h.layout.ConfigFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Control.Host != "0.0.0.0" || saved.Control.Port != 7780 || !saved.Control.LAN {
+		t.Errorf("config file holds %+v, want 0.0.0.0, 7780, lan", saved.Control)
+	}
+
+	if again := put(`{"host":"127.0.0.1","port":7776}`); again.LAN {
+		t.Error("lan is true after the save of a loopback host")
+	}
+}
+
+func TestControlSettingsPutRefusesWhatTheRulesRefuse(t *testing.T) {
+	tests := []struct {
+		name  string
+		body  string
+		code  string
+		field string
+	}{
+		{"a host of the network", `{"host":"192.0.2.10","port":7780}`, config.CodeInvalidHost, apitypes.ControlFieldHost},
+		{"a name", `{"host":"localhost","port":7780}`, config.CodeInvalidHost, apitypes.ControlFieldHost},
+		{"port 0", `{"host":"127.0.0.1","port":0}`, config.CodePortOutOfRange, apitypes.ControlFieldPort},
+		{"port 80", `{"host":"127.0.0.1","port":80}`, config.CodePortHTTPDefault, apitypes.ControlFieldPort},
+		{"the gateway port", `{"host":"127.0.0.1","port":7775}`, config.CodePortsEqual, apitypes.ControlFieldPort},
+		{"a port of the engines", `{"host":"127.0.0.1","port":7790}`, config.CodePortRangeInvalid, apitypes.ControlFieldPort},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t)
+			rec := h.serve(request(http.MethodPut, "/api/v1/settings/control", withBearer(h.token), withJSON(tt.body)))
+			info := wantError(t, rec, http.StatusBadRequest, tt.code)
+			if info.Detail["field"] != tt.field {
+				t.Errorf("field = %v, want %q", info.Detail["field"], tt.field)
+			}
+			cfg, err := config.Load(h.layout.ConfigFile())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.Control != config.Default().Control {
+				t.Errorf("the config file changed: %+v", cfg.Control)
+			}
+		})
+	}
+}
+
+// equalSettings compares two answers of the settings route field by field.
+func equalSettings(a, b apitypes.ControlSettings) bool {
+	return a.Host == b.Host && a.Port == b.Port && a.LAN == b.LAN && a.BoundAddr == b.BoundAddr &&
+		equalStrings(a.WorkbenchURLs, b.WorkbenchURLs) && a.LANFallback == b.LANFallback &&
+		a.PasswordSet == b.PasswordSet && a.CanChange == b.CanChange
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}

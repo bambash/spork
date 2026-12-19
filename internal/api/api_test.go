@@ -454,6 +454,7 @@ func TestNewChecksItsOptions(t *testing.T) {
 		{"no home", func(o *Options) { o.Layout = config.Layout{} }, "not a full path"},
 		{"no control port", func(o *Options) { o.ControlPort = 0 }, "control port"},
 		{"a control port that is too large", func(o *Options) { o.ControlPort = 70000 }, "control port"},
+		{"a control host that is not one of the two", func(o *Options) { o.ControlHost = "192.0.2.10" }, "control host"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -703,16 +704,19 @@ func TestHeadWorksLikeGetWithoutABody(t *testing.T) {
 func TestEveryRouteHasItsAccessLevel(t *testing.T) {
 	h := newHarness(t)
 	want := map[string]access{
-		"GET /api/v1/ping":           open,
-		"GET /api/v1/meta":           session,
-		"GET /api/v1/events":         session,
-		"POST /api/v1/auth/nonce":    tokenOnly,
-		"POST /api/v1/auth/session":  open,
-		"POST /api/v1/auth/logout":   session,
-		"POST /api/v1/daemon/stop":   session,
-		"GET /api/v1/machine":        session,
-		"GET /api/v1/vitals":         session,
-		"GET /api/v1/vitals/history": session,
+		"GET /api/v1/ping":             open,
+		"GET /api/v1/meta":             session,
+		"GET /api/v1/events":           session,
+		"POST /api/v1/auth/nonce":      tokenOnly,
+		"POST /api/v1/auth/session":    open,
+		"POST /api/v1/auth/logout":     session,
+		"POST /api/v1/auth/password":   open,
+		"PUT /api/v1/auth/password":    session,
+		"DELETE /api/v1/auth/password": session,
+		"POST /api/v1/daemon/stop":     session,
+		"GET /api/v1/machine":          session,
+		"GET /api/v1/vitals":           session,
+		"GET /api/v1/vitals/history":   session,
 
 		"GET /api/v1/models":                                     session,
 		"GET /api/v1/models/{id}/settings":                       session,
@@ -736,6 +740,8 @@ func TestEveryRouteHasItsAccessLevel(t *testing.T) {
 		"DELETE /api/v1/engines/{engine}/installations/{id}":     session,
 		"GET /api/v1/settings/engines":                           session,
 		"PUT /api/v1/settings/engines":                           session,
+		"GET /api/v1/settings/control":                           session,
+		"PUT /api/v1/settings/control":                           session,
 
 		"GET /api/v1/doctor":                     session,
 		"POST /api/v1/doctor/fixes/{id}/preview": session,
