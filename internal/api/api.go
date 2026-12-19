@@ -164,6 +164,9 @@ type Services struct {
 	// ModelDelete previews and runs the delete of a model of the managed
 	// models folder.
 	ModelDelete ModelDelete `feature:"model_delete"`
+	// ModelStorage measures the space of the models of the model folders,
+	// and gives the last use of each model.
+	ModelStorage ModelStorage `feature:"model_storage"`
 }
 
 // Daemon is what the API asks of the daemon process.

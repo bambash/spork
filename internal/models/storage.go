@@ -1,6 +1,9 @@
-// Package models deletes the models of the managed models folder. The
-// format readers of the model files are its subpackages basaltpack,
-// checkpoint and gguf.
+// Package models measures and deletes the models of the model folders, and
+// keeps the record of the last use of each model. The format readers of the
+// model files are its subpackages basaltpack, checkpoint and gguf.
+//
+// A measure (SizeMeter) reads folder entries and sizes only. It opens no
+// file and never follows a link or another reparse point.
 //
 // A delete has two steps. PlanDelete lists every path of a model and checks
 // each one. Delete removes the paths of a plan. Both work through an os.Root

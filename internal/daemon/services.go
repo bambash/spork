@@ -379,6 +379,17 @@ func buildServices(ctx context.Context, w *wiring) error {
 		w.services.ModelDelete = deleter
 	}
 
+	// The storage view of the model folders, and the record of the last use
+	// of each model in the state folder. The record learns of each instance
+	// that becomes ready or ends from the events of the fleet. Demo mode has
+	// no model library, so it has neither: the route answers not_available.
+	if w.library != nil {
+		uses := startModelUse(w, fleetMgr)
+		w.services.ModelStorage = newModelStorage(modelStorageDeps{
+			Layout: w.layout, Library: w.library, Fleet: fleetMgr, Uses: uses, Now: w.clock.Now,
+		})
+	}
+
 	// Add a new service above this line.
 
 	// The control API.
