@@ -1,0 +1,188 @@
+package daemon
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"spork/internal/api/apitypes"
+	"spork/internal/engine"
+	"spork/internal/gateway"
+	"spork/internal/gateway/gatewaytest"
+	"spork/internal/usage"
+)
+
+// usageMarker is a text in the prompt of each request. It must not reach
+// the request log, the history files or the API.
+const usageMarker = "PROMPT-MARKER-QUINCE"
+
+// usageCredential is a caller's credential. It must not reach them either.
+const usageCredential = "Bearer CALLER-CREDENTIAL-USAGE"
+
+// fixedClock is a clock that does not move.
+type fixedClock struct{ at time.Time }
+
+func (c fixedClock) Now() time.Time { return c.at }
+
+func (c fixedClock) Sleep(ctx context.Context, _ time.Duration) error { return ctx.Err() }
+
+// usageTargets lists one ready instance.
+type usageTargets struct{ list []gateway.Target }
+
+func (u usageTargets) Targets() []gateway.Target { return u.list }
+
+// usageInstances names the instance of each request.
+type usageInstances struct{}
+
+func (usageInstances) Get(id string) (apitypes.Instance, bool) {
+	return apitypes.Instance{ID: id, ServedName: "mirepoix-9b", Engine: "fake"}, true
+}
+
+// quinceBody is a request with the marker prompt. The stream of a chat asks
+// for its usage object.
+func quinceBody(stream, includeUsage bool) string {
+	body := map[string]any{
+		"model":      "mirepoix-9b",
+		"stream":     stream,
+		"max_tokens": 20,
+		"messages":   []map[string]string{{"role": "user", "content": "tell me a story " + usageMarker}},
+	}
+	if includeUsage {
+		body["stream_options"] = map[string]bool{"include_usage": true}
+	}
+	b, _ := json.Marshal(body)
+	return string(b)
+}
+
+// TestUsageKeepsNoTextOfARequest is the privacy check end to end: a prompt
+// and a credential go in, and a reply goes out. None of the three may be in
+// the request log, the history files or the API.
+func TestUsageKeepsNoTextOfARequest(t *testing.T) {
+	now := time.Date(2031, 3, 4, 5, 0, 0, 0, time.UTC)
+	clock := fixedClock{at: now}
+
+	engineSrv := gatewaytest.NewEngine(t, "mirepoix-9b", gatewaytest.Key)
+	engineSrv.Clock.Free()
+
+	dir := t.TempDir()
+	rec, err := usage.New(usage.Options{
+		Dir:           dir,
+		Enabled:       true,
+		RetentionDays: 400,
+		Now:           func() time.Time { return now },
+		Logger:        slog.New(slog.DiscardHandler),
+	})
+	if err != nil {
+		t.Fatalf("build the recorder: %v", err)
+	}
+
+	targets := usageTargets{list: []gateway.Target{{
+		InstanceID: "inst-1",
+		ModelID:    "lib/mirepoix-9b",
+		Names:      []string{"mirepoix-9b"},
+		Endpoint:   engine.Endpoint{BaseURL: engineSrv.Server.URL, Key: engine.NewSecret(gatewaytest.Key)},
+	}}}
+	logs := &bytes.Buffer{}
+	gw, err := gateway.New(gateway.Options{
+		Targets:  targets,
+		Observer: usageObserver{rec: rec, instances: usageInstances{}},
+		Clock:    clock,
+		Logger:   slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+	})
+	if err != nil {
+		t.Fatalf("build the gateway: %v", err)
+	}
+	t.Cleanup(func() { _ = gw.Shutdown(context.Background()) })
+
+	requests := []struct {
+		path string
+		body string
+	}{
+		{"/v1/chat/completions", quinceBody(false, false)},
+		{"/v1/chat/completions", quinceBody(true, true)},
+		{"/v1/messages", quinceBody(false, false)},
+		{"/v1/messages", quinceBody(true, false)},
+	}
+	var content string
+	for i, r := range requests {
+		req := httptest.NewRequest(http.MethodPost, "http://workbench.invalid"+r.path, strings.NewReader(r.body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", usageCredential)
+		rw := httptest.NewRecorder()
+		gw.Internal().ServeHTTP(rw, req)
+		if rw.Code != http.StatusOK {
+			t.Fatalf("request %d: status = %d: %s", i, rw.Code, rw.Body)
+		}
+		if i == 0 {
+			var reply struct {
+				Choices []struct {
+					Message struct {
+						Content string `json:"content"`
+					} `json:"message"`
+				} `json:"choices"`
+			}
+			if err := json.Unmarshal(rw.Body.Bytes(), &reply); err != nil || len(reply.Choices) == 0 {
+				t.Fatalf("decode the reply: %v", err)
+			}
+			content = reply.Choices[0].Message.Content
+		}
+	}
+	if len(content) < 10 {
+		t.Fatalf("the reply has %d characters, want at least 10 for the check", len(content))
+	}
+	if err := rec.Close(context.Background()); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	var text strings.Builder
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) == 0 {
+		t.Fatal("no history file was written")
+	}
+	for _, e := range entries {
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text.Write(data)
+	}
+	logJSON, err := json.Marshal(rec.Requests())
+	if err != nil {
+		t.Fatal(err)
+	}
+	history, err := rec.History(now.Add(-time.Hour), now.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	historyJSON, err := json.Marshal(history)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text.Write(logJSON)
+	text.Write(historyJSON)
+	text.WriteString(logs.String())
+
+	all := text.String()
+	for _, secret := range []string{usageMarker, "CALLER-CREDENTIAL-USAGE", gatewaytest.Key, content} {
+		if strings.Contains(all, secret) {
+			t.Errorf("the history, the log or the API holds %q", secret)
+		}
+	}
+	if !strings.Contains(all, `"model":"mirepoix-9b"`) {
+		t.Error("the scan did not read the model name, so the check proves nothing")
+	}
+	if n := len(rec.Requests().Requests); n != 4 {
+		t.Errorf("requests in the log = %d, want 4", n)
+	}
+}

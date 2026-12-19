@@ -56,6 +56,10 @@ func (s *Server) routes() {
 	s.route("POST /api/v1/doctor/fixes/{id}/preview", session, s.handleDoctorPreview)
 	s.route("POST /api/v1/doctor/fixes/{id}/apply", session, s.handleDoctorApply)
 	s.route("POST /api/v1/doctor/fixes/{id}/undo", session, s.handleDoctorUndo)
+
+	s.route("GET /api/v1/usage/requests", session, s.handleUsageRequests)
+	s.route("GET /api/v1/usage/history", session, s.handleUsageHistory)
+	s.route("POST /api/v1/usage/clear", session, s.handleUsageClear)
 }
 
 // access says who may call a route.

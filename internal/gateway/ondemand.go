@@ -444,6 +444,7 @@ func (d *Demand) unretire(instanceID string) {
 // LoadWait, then gets the retry answer.
 func (g *Gateway) serveLoad(w http.ResponseWriter, r *http.Request, c *call, route string, body []byte, name string, m Model) {
 	d := g.demand
+	g.loadBegins(w)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	// A server timeout must not end the wait.
@@ -499,6 +500,7 @@ func (g *Gateway) serveLoad(w http.ResponseWriter, r *http.Request, c *call, rou
 // forwardLoaded sends the request to the instance that the load made
 // ready.
 func (g *Gateway) forwardLoaded(w http.ResponseWriter, r *http.Request, c *call, route string, body []byte, name string, stream bool) {
+	g.loadEnds(w)
 	t, p := g.pick(name, true)
 	if p != nil || !g.demand.acquire(t.InstanceID) {
 		// Another swap took the model away before this request reached it.

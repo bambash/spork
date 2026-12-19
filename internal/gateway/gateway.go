@@ -93,6 +93,10 @@ type Options struct {
 	// host that other machines can reach, so a key file that was removed
 	// opens nothing.
 	RequireKey bool
+	// Observer, when not nil, takes one record for each request that the
+	// gateway passed to an engine, when its reply has ended. The record
+	// holds counts and times, never a text of the request or the reply.
+	Observer Observer
 }
 
 // Gateway routes the requests of OpenAI and Anthropic clients to the ready
@@ -109,6 +113,7 @@ type Gateway struct {
 	requireKey bool
 	proxy      *httputil.ReverseProxy
 	transport  interface{ CloseIdleConnections() }
+	observer   Observer
 
 	// held is what the public handler accepts as its own address. It is
 	// empty, and so refuses every Host, until Serve sets it.
@@ -140,6 +145,7 @@ func New(opts Options) (*Gateway, error) {
 		addrs:      opts.Addrs,
 		keys:       opts.Keys,
 		requireKey: opts.RequireKey,
+		observer:   opts.Observer,
 	}
 	g.demand, _ = opts.Targets.(*Demand)
 	if g.log == nil {

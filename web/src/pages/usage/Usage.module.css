@@ -1,0 +1,81 @@
+.usage {
+  display: grid;
+  gap: var(--space-6);
+  max-width: var(--content-max);
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  align-items: end;
+  justify-content: space-between;
+}
+
+.quiet {
+  margin: 0;
+  color: var(--ink-2);
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.hint {
+  max-width: var(--measure);
+  margin: var(--space-3) 0 0;
+  color: var(--ink-2);
+}
+
+.totals {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: var(--space-4);
+  margin: 0;
+}
+
+.total {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.total dt {
+  color: var(--ink-2);
+}
+
+.total dd {
+  margin: 0;
+  font: var(--type-data);
+  font-variant-numeric: tabular-nums;
+}
+
+.share {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 10rem;
+}
+
+/* Drawn like print: an ink edge, a hatched part for the prompt tokens and a
+   solid part for the output tokens, so the bar reads in greyscale. */
+.track {
+  display: flex;
+  flex: 1;
+  height: 0.75rem;
+  border: var(--line) solid var(--rule-heavy);
+  border-radius: 1px;
+  background: var(--surface);
+}
+
+.prompt {
+  background: var(--fill-hatch);
+}
+
+.output {
+  background: var(--ink);
+}
+
+.percent {
+  color: var(--ink-2);
+  font: var(--type-data);
+  font-variant-numeric: tabular-nums;
+}

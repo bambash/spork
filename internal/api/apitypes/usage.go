@@ -1,0 +1,109 @@
+package apitypes
+
+import "time"
+
+// The names of the query parameters of the usage history route.
+const (
+	// UsageFromParameter is the start of the span, in RFC 3339.
+	UsageFromParameter = "from"
+	// UsageToParameter is the end of the span, in RFC 3339.
+	UsageToParameter = "to"
+)
+
+// UsageAPI is the API of a request: one of the UsageAPI constants.
+type UsageAPI string
+
+// The APIs of a request.
+const (
+	// UsageAPIOpenAIChat is POST /v1/chat/completions.
+	UsageAPIOpenAIChat UsageAPI = "openai_chat"
+	// UsageAPIOpenAICompletions is POST /v1/completions.
+	UsageAPIOpenAICompletions UsageAPI = "openai_completions"
+	// UsageAPIAnthropicMessages is POST /v1/messages.
+	UsageAPIAnthropicMessages UsageAPI = "anthropic_messages"
+	// UsageAPIOther is every other route of the gateway, such as the
+	// embeddings.
+	UsageAPIOther UsageAPI = "other"
+)
+
+// UsageRequest is one entry of the request log: a request that the gateway
+// passed to a model. It holds counts, times and names. It never holds a
+// text of the prompt or of the reply, a header or a key.
+type UsageRequest struct {
+	// At is when the gateway received the request.
+	At time.Time `json:"at"`
+	// Model is the served name of the model that answered.
+	Model string `json:"model"`
+	// Engine is the ID of the engine that served the model, such as "fake".
+	Engine string `json:"engine"`
+	// API is the API of the request.
+	API UsageAPI `json:"api"`
+	// Status is the HTTP status of the reply. A reply that broke off is 502.
+	Status int `json:"status"`
+	// PromptTokens counts the tokens of the prompt, the cached ones included.
+	// It is null when the reply had no usage object.
+	PromptTokens *int64 `json:"prompt_tokens" tstype:"number | null,required"`
+	// CachedTokens counts the prompt tokens that came from the cache of the
+	// engine. It is null when the reply had no usage object.
+	CachedTokens *int64 `json:"cached_tokens" tstype:"number | null,required"`
+	// OutputTokens counts the tokens of the reply. It is null when the reply
+	// had no usage object.
+	OutputTokens *int64 `json:"output_tokens" tstype:"number | null,required"`
+	// LoadWaitSeconds is the time that the request waited for its model to
+	// load. It is null when the request did not wait for a load.
+	LoadWaitSeconds *float64 `json:"load_wait_seconds" tstype:"number | null,required"`
+	// FirstTokenSeconds is the time from the start of the request to the
+	// first byte of a streamed reply. It is null for a reply that was not a
+	// stream: its first byte comes with the whole reply.
+	FirstTokenSeconds *float64 `json:"first_token_seconds" tstype:"number | null,required"`
+	// TotalSeconds is the time from the start of the request to the end of
+	// the reply.
+	TotalSeconds float64 `json:"total_seconds"`
+	// DecodeTokensPerSecond is the output tokens after the first, over the
+	// time from the first byte to the end of a streamed reply, as the
+	// gateway measured it. It is null when it cannot be known.
+	DecodeTokensPerSecond *float64 `json:"decode_tokens_per_second" tstype:"number | null,required"`
+	// KeyName is the name of the gateway key of the request. It is empty for
+	// a request without a key.
+	KeyName string `json:"key_name"`
+}
+
+// UsageRequestsResponse is the answer of GET /api/v1/usage/requests.
+type UsageRequestsResponse struct {
+	// Requests holds the last requests, newest first.
+	Requests []UsageRequest `json:"requests"`
+	// Capacity is how many requests the log keeps.
+	Capacity int `json:"capacity"`
+}
+
+// UsageHour is the totals of one model in one hour.
+type UsageHour struct {
+	// Hour is the start of the hour, in UTC.
+	Hour time.Time `json:"hour"`
+	// Model is the served name of the model.
+	Model string `json:"model"`
+	// Requests counts the requests.
+	Requests int64 `json:"requests"`
+	// Errors counts the requests whose status was 400 or higher.
+	Errors int64 `json:"errors"`
+	// PromptTokens counts the prompt tokens, the cached ones included.
+	PromptTokens int64 `json:"prompt_tokens"`
+	// CachedTokens counts the prompt tokens that came from the cache.
+	CachedTokens int64 `json:"cached_tokens"`
+	// OutputTokens counts the tokens of the replies.
+	OutputTokens int64 `json:"output_tokens"`
+	// Seconds is the sum of the total times of the requests.
+	Seconds float64 `json:"seconds"`
+}
+
+// UsageHistoryResponse is the answer of GET /api/v1/usage/history.
+type UsageHistoryResponse struct {
+	// Enabled says whether the history is on (the setting history.enabled).
+	// When it is off, Hours is empty.
+	Enabled bool `json:"enabled"`
+	// RetentionDays is how many days of history are kept.
+	RetentionDays int `json:"retention_days"`
+	// Hours holds the totals of each model in each hour of the span, oldest
+	// first, and by model within an hour.
+	Hours []UsageHour `json:"hours"`
+}

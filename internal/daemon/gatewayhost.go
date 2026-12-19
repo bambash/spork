@@ -78,6 +78,9 @@ type gatewayHost struct {
 	// the LAN rule counts them.
 	keys *gateway.Keys
 	log  *slog.Logger
+	// observer takes the record of each finished gateway request. Nil
+	// records nothing.
+	observer gateway.Observer
 	// addrs returns the addresses of the machine, for the client URLs of a
 	// bind on every address. The gateway reads the same function for its
 	// Host check.
@@ -124,7 +127,7 @@ func (h *gatewayHost) bind(host string, port int, lan bool) (*servedGateway, err
 	}
 	gw, err := gateway.New(gateway.Options{
 		Targets: h.targets, Logger: h.log, Addrs: h.addrs,
-		Keys: h.keys, RequireKey: lanFor(host),
+		Keys: h.keys, RequireKey: lanFor(host), Observer: h.observer,
 	})
 	if err != nil {
 		for _, l := range listeners {

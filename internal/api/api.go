@@ -141,6 +141,8 @@ type Services struct {
 	ModelFolders ModelFolders `feature:"model_folders"`
 	// GatewayKeys lists, creates and revokes the API keys of the gateway.
 	GatewayKeys GatewayKeys `feature:"gateway_keys"`
+	// Usage holds the request log and the usage history.
+	Usage Usage `feature:"usage"`
 }
 
 // Daemon is what the API asks of the daemon process.

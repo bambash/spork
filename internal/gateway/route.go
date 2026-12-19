@@ -96,7 +96,8 @@ func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 // loopback listener first.
 func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, public bool) {
 	start := g.clock.Now()
-	rec := &recorder{ResponseWriter: w}
+	tp := g.tapFor(w)
+	rec := &recorder{ResponseWriter: tp.writerOr(w)}
 	c := &call{}
 	finished := false
 	defer func() {
@@ -110,6 +111,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, public bool) {
 			}
 		}
 		g.logRequest(r, c, status, g.clock.Now().Sub(start), rec.bytes)
+		g.observe(r, c, tp, status, start)
 	}()
 	g.handle(rec, r, c, public)
 	finished = true

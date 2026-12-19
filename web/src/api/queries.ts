@@ -32,6 +32,10 @@ export const queryKeys = {
    * so the topic has no row in topicQueries.
    */
   vitalsHistory: ["vitals.history"],
+  /** GET /api/v1/usage/requests. The Usage page reads it again on a timer while it is shown. */
+  usageRequests: ["usage.requests"],
+  /** GET /api/v1/usage/history. The query adds the span. */
+  usageHistory: ["usage.history"],
 } as const satisfies Record<string, QueryKey>;
 
 /**

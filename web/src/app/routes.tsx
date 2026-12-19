@@ -13,6 +13,7 @@ import { Home } from "../pages/Home";
 import { Models } from "../pages/models/Models";
 import { Serve } from "../pages/serve/Serve";
 import { Settings } from "../pages/settings/Settings";
+import { Usage } from "../pages/usage/Usage";
 import type { StringKey } from "../strings";
 
 // The gallery is a reference for contributors. It loads only when it is opened.
@@ -109,6 +110,7 @@ export const routes: readonly RouteEntry[] = [
     title: "nav.usage",
     strapline: "page.usage.strapline",
     summary: "page.usage.summary",
+    element: <Usage />,
   },
   {
     id: "integrations",

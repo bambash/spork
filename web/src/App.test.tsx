@@ -229,7 +229,7 @@ describe("App", () => {
 
   test("goes back to Home from a page that is not built yet", async () => {
     const user = userEvent.setup();
-    renderAt("/usage");
+    renderAt("/integrations");
     await user.click(within(screen.getByRole("main")).getByRole("link", { name: "Back to Home" }));
     expect(pageTitle()).toHaveTextContent("Home");
     expect(pageTitle()).toHaveFocus();

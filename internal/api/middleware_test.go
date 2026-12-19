@@ -558,6 +558,7 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 	s.srv.services.Fleet = &stubFleet{}
 	s.srv.services.Vitals = &fakeVitals{}
 	s.srv.services.Doctor = &fakeDoctor{}
+	s.srv.services.Usage = &fakeUsage{}
 	s.srv.services.GatewaySettings = &stubGatewaySettings{
 		out: apitypes.GatewaySettings{Host: "127.0.0.1", Port: 7775, BoundAddr: "127.0.0.1:7775", ClientURLs: []string{}},
 	}
@@ -609,6 +610,9 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 		request(http.MethodPost, "/api/v1/doctor/fixes/example-fix/preview", at, withBearer(s.token)),
 		request(http.MethodPost, "/api/v1/doctor/fixes/example-fix/apply", at, withBearer(s.token), withJSON(`{"token":"example-token"}`)),
 		request(http.MethodPost, "/api/v1/doctor/fixes/example-fix/undo", at, withBearer(s.token)),
+		request(http.MethodGet, "/api/v1/usage/requests", at, withBearer(s.token)),
+		request(http.MethodGet, "/api/v1/usage/history", at, withBearer(s.token)),
+		request(http.MethodPost, "/api/v1/usage/clear", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/settings/gateway", at, withBearer(s.token)),
 		request(http.MethodPut, "/api/v1/settings/gateway", at, withBearer(s.token), withJSON(`{"host":"127.0.0.1","port":7775}`)),
 		request(http.MethodGet, "/api/v1/gateway/keys", at, withBearer(s.token)),
