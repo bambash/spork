@@ -554,3 +554,23 @@ func TestUpstreamOfNeedsALoopbackIPLiteral(t *testing.T) {
 		}
 	}
 }
+
+func TestNetworkOf(t *testing.T) {
+	tests := []struct {
+		address, want string
+	}{
+		{"127.0.0.1:7775", "tcp4"},
+		{"0.0.0.0:7775", "tcp4"},
+		{"192.0.2.10:0", "tcp4"},
+		{"[::1]:7775", "tcp6"},
+		{"[::]:7775", "tcp6"},
+		{"[::ffff:192.0.2.10]:7775", "tcp4"},
+		{"localhost:7775", "tcp"},
+		{"no port", "tcp"},
+	}
+	for _, tt := range tests {
+		if got := networkOf(tt.address); got != tt.want {
+			t.Errorf("networkOf(%q) = %q, want %q", tt.address, got, tt.want)
+		}
+	}
+}
