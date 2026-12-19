@@ -22,3 +22,9 @@
 .command[open] summary {
   margin-bottom: var(--space-2);
 }
+
+.leftOut {
+  margin: 0;
+  padding-left: var(--space-4);
+  overflow-wrap: anywhere;
+}

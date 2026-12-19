@@ -21,6 +21,7 @@ import {
   type FleetResponse,
   type Instance,
   type InstanceLogResponse,
+  type ModelSettingsRequest,
   type ModelSettingsResponse,
   type ModelsResponse,
   type StartInstanceRequest,
@@ -157,6 +158,36 @@ export function useLoadModel(): UseMutationResult<Instance, unknown, LoadRequest
         body: (options === undefined ? { model } : { model, options }) satisfies Partial<StartInstanceRequest>,
       }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.fleet }),
+  });
+}
+
+/** The variables of a save of the launch settings of a model. */
+export interface SaveSettingsRequest {
+  readonly model: string;
+  readonly options: StartOptions;
+}
+
+/** PUT /api/v1/models/{id}/settings. The answer replaces the settings of the model in the cache. */
+export function useSaveModelSettings(): UseMutationResult<ModelSettingsResponse, unknown, SaveSettingsRequest> {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ model, options }: SaveSettingsRequest) =>
+      client.request<ModelSettingsResponse>("PUT", `/models/${encodeURIComponent(model)}/settings`, {
+        body: { options } satisfies ModelSettingsRequest,
+      }),
+    onSuccess: (answer) => queryClient.setQueryData([...queryKeys.modelSettings, answer.model], answer),
+  });
+}
+
+/** DELETE /api/v1/models/{id}/settings. The variable is the model ID. The answer replaces the settings of the model in the cache. */
+export function useClearModelSettings(): UseMutationResult<ModelSettingsResponse, unknown, string> {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (model: string) =>
+      client.request<ModelSettingsResponse>("DELETE", `/models/${encodeURIComponent(model)}/settings`),
+    onSuccess: (answer) => queryClient.setQueryData([...queryKeys.modelSettings, answer.model], answer),
   });
 }
 

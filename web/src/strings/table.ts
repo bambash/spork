@@ -1100,6 +1100,28 @@ export const table = {
   "settings.password.localOnly":
     "This browser signed in from another device. Only a workbench that signed in on the machine that runs Spork can set or clear the password.",
   "gate.password.busy": "Spork is checking another password. Try again in a moment.",
+
+  // The saved launch settings of a model, on the Serve page.
+  "serve.settings.save": "Save as the settings of this model",
+  "serve.settings.saved": "The settings are saved. Load in the list uses them.",
+  "serve.settings.clear": "Clear saved settings",
+  "serve.settings.cleared": "The saved settings are cleared.",
+  "serve.settings.saveFailed": "The settings were not saved.",
+  "serve.settings.savedProblems": "Some saved settings are left out, because the engine no longer takes them.",
+  "serve.settings.plan.title": "This load uses",
+  "serve.settings.listLoad": "Load in the list uses the saved settings of the model.",
+  "serve.settings.source.form": "changed here",
+  "serve.launch.from": "{value}, {source}",
+  "serve.launch.source.request": "set for this load",
+  "serve.launch.source.saved": "saved setting",
+  "serve.launch.source.defaultContext": "full context of the model",
+  "serve.launch.leftOut": "Saved settings that this load left out",
+  "serve.settings.emptyFull": "Empty: the full context of the model, {value}.",
+  "serve.settings.emptyDefault": "Empty: the default of the engine, {value}.",
+  "serve.settings.emptyEngine": "Empty: the engine decides.",
+  "serve.settings.problem": "{key}: {message}",
+  "serve.settings.noOptions":
+    "The form names no setting, so the load uses the saved settings of the model. To load without them, clear the saved settings first.",
 } as const satisfies Record<string, Entry>;
 
 /** A key of the string table. */

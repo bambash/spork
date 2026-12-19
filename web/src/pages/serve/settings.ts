@@ -1,12 +1,15 @@
 // The launch settings of the Serve page: the fields of the panel, the
-// settings that a load sends, the refusals of the daemon by field, and the
-// values of the last load of each model in the browser.
+// settings that a load sends and where each comes from, and the refusals of
+// the daemon by field.
 
 import { ApiError } from "../../api/errors";
 import {
   SettingBool,
   SettingFloat,
   SettingInt,
+  SettingSourceDefaultContext,
+  SettingSourceRequest,
+  SettingSourceSaved,
   type ModelSettingsResponse,
   type Setting,
 } from "../../api/types.gen";
@@ -25,9 +28,6 @@ export type DraftValue = string | boolean;
 /** The fields of the panel, by option name. */
 export type Draft = Record<string, DraftValue>;
 
-/** The key in the local storage of the workbench's origin that holds the last launch settings of each model. */
-export const LAST_SETTINGS_KEY = "spork.launchSettings";
-
 const numberFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 6 });
 
 /** Returns a number with a comma between thousands and all its decimals, up to six. */
@@ -45,53 +45,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Returns the local storage of the page, or null when the browser refuses it. */
-export function browserStorage(): Storage | null {
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
-
-function readAll(storage: Storage): Record<string, unknown> {
-  const all: unknown = JSON.parse(storage.getItem(LAST_SETTINGS_KEY) ?? "{}");
-  return isRecord(all) ? all : {};
-}
-
-/** Returns the launch settings of the last load of a model. A stored text that cannot be read gives none. */
-export function readLastSettings(storage: Storage | null, model: string): StartOptions {
-  if (storage === null) {
-    return {};
-  }
-  try {
-    const entry = readAll(storage)[model];
-    const out: StartOptions = {};
-    if (isRecord(entry)) {
-      for (const [key, value] of Object.entries(entry)) {
-        if (isValue(value)) {
-          out[key] = value;
-        }
-      }
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
-
-/** Keeps the launch settings of a load of a model, beside those of the other models. */
-export function writeLastSettings(storage: Storage | null, model: string, options: StartOptions): void {
-  if (storage === null) {
-    return;
-  }
-  try {
-    storage.setItem(LAST_SETTINGS_KEY, JSON.stringify({ ...readAll(storage), [model]: options }));
-  } catch {
-    // A full or closed storage keeps nothing: the next panel shows the defaults.
-  }
-}
-
 function draftOf(setting: Setting, value: unknown): DraftValue {
   if (setting.type === SettingBool) {
     return value === true;
@@ -99,11 +52,19 @@ function draftOf(setting: Setting, value: unknown): DraftValue {
   return typeof value === "string" || typeof value === "number" ? String(value) : "";
 }
 
-/** Returns the first fields of the panel: the last value of each setting, or its default. */
-export function initialDraft(settings: readonly Setting[], last: StartOptions): Draft {
+/**
+ * Returns the first fields of the panel: the saved value of each setting, or
+ * its default. The context field starts empty unless a context is saved: an
+ * empty field lets the daemon choose the full context of the model.
+ */
+export function initialDraft(settings: readonly Setting[], saved: StartOptions, contextKey = ""): Draft {
   const draft: Draft = {};
   for (const setting of settings) {
-    draft[setting.key] = draftOf(setting, setting.key in last ? last[setting.key] : setting.default);
+    if (setting.key === contextKey && !(setting.key in saved)) {
+      draft[setting.key] = "";
+      continue;
+    }
+    draft[setting.key] = draftOf(setting, setting.key in saved ? saved[setting.key] : setting.default);
   }
   return draft;
 }
@@ -115,11 +76,13 @@ export interface ReadDraft {
 }
 
 /**
- * Reads the fields into the settings of a start. A field that is empty, or
- * that equals the default of its setting, is left out: the engine then uses
- * its default.
+ * Reads the fields into the settings of a start. A field that is empty is
+ * left out: the engine then uses its default. A field that equals the
+ * default of its setting is left out too, except the field of the key
+ * `keep`: the context length, which the daemon would otherwise set to the
+ * full context of the model.
  */
-export function optionsOf(settings: readonly Setting[], draft: Draft): ReadDraft {
+export function optionsOf(settings: readonly Setting[], draft: Draft, keep = ""): ReadDraft {
   const options: StartOptions = {};
   const notNumbers: string[] = [];
   for (const setting of settings) {
@@ -144,7 +107,7 @@ export function optionsOf(settings: readonly Setting[], draft: Draft): ReadDraft
       }
       value = number;
     }
-    if (value !== setting.default) {
+    if (value !== setting.default || setting.key === keep) {
       options[setting.key] = value;
     }
   }
@@ -229,5 +192,125 @@ export function hintOf(t: Translate, settings: ModelSettingsResponse, setting: S
       }),
     );
   }
+  if (setting.key === settings.context_key) {
+    parts.push(emptyText(t, settings, setting));
+  }
   return parts.join(" ");
+}
+
+/**
+ * Returns what an empty field of the setting leads to: the full context of
+ * the model, or the default of the engine. It returns null when the engine
+ * decides. A saved context makes the full context of the model not apply.
+ */
+function emptyValueOf(settings: ModelSettingsResponse, setting: Setting): { value: SettingValue; full: boolean } | null {
+  const full = settings.effective.find(
+    (entry) => entry.key === setting.key && entry.source === SettingSourceDefaultContext,
+  );
+  if (full !== undefined && !(setting.key in settings.saved) && isValue(full.value)) {
+    return { value: full.value, full: true };
+  }
+  if (setting.default !== null) {
+    return { value: setting.default, full: false };
+  }
+  return null;
+}
+
+function emptyText(t: Translate, settings: ModelSettingsResponse, setting: Setting): string {
+  const empty = emptyValueOf(settings, setting);
+  if (empty === null) {
+    return t("serve.settings.emptyEngine");
+  }
+  return t(empty.full ? "serve.settings.emptyFull" : "serve.settings.emptyDefault", {
+    value: valueText(t, empty.value, setting.unit),
+  });
+}
+
+/** Returns the text that an empty context field shows as its placeholder, or undefined for any other setting. */
+export function placeholderOf(t: Translate, settings: ModelSettingsResponse, setting: Setting): string | undefined {
+  if (setting.key !== settings.context_key) {
+    return undefined;
+  }
+  const empty = emptyValueOf(settings, setting);
+  return empty === null ? undefined : valueText(t, empty.value, setting.unit);
+}
+
+/** The source of a value that the panel sends and that differs from the saved value. */
+export const SOURCE_FORM = "form";
+
+/** One value that a load sends, with where it comes from: a SettingSource constant or SOURCE_FORM. */
+export interface PlannedValue {
+  readonly key: string;
+  readonly value: SettingValue;
+  readonly source: string;
+}
+
+/** Returns the saved launch settings of a model as a start takes them. */
+export function savedOptions(settings: ModelSettingsResponse): StartOptions {
+  const out: StartOptions = {};
+  for (const [key, value] of Object.entries(settings.saved)) {
+    if (isValue(value)) {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+/**
+ * Returns the values that a load from the panel sends, each with where it
+ * comes from. It follows the rule of the daemon: a load with no values gets
+ * what the settings route calls effective; a load with values sends those,
+ * and the daemon adds the full context of the model when they hold no
+ * context length and the effective settings show that it would.
+ */
+export function plannedValues(settings: ModelSettingsResponse, options: StartOptions): PlannedValue[] {
+  if (Object.keys(options).length === 0) {
+    const out: PlannedValue[] = [];
+    for (const entry of settings.effective) {
+      if (isValue(entry.value)) {
+        out.push({ key: entry.key, value: entry.value, source: entry.source });
+      }
+    }
+    return out;
+  }
+  const saved = savedOptions(settings);
+  const out: PlannedValue[] = [];
+  for (const setting of settings.settings) {
+    const value = options[setting.key];
+    if (value === undefined) {
+      continue;
+    }
+    out.push({ key: setting.key, value, source: saved[setting.key] === value ? SettingSourceSaved : SOURCE_FORM });
+  }
+  const key = settings.context_key;
+  if (key !== "" && !(key in options)) {
+    const full = settings.effective.find((entry) => entry.key === key && entry.source === SettingSourceDefaultContext);
+    if (full !== undefined && isValue(full.value)) {
+      out.push({ key, value: full.value, source: SettingSourceDefaultContext });
+    }
+  }
+  return out;
+}
+
+/** Returns where a value of a load comes from, for people, or null for a source that the workbench does not know. */
+export function sourceLabel(t: Translate, source: string): string | null {
+  switch (source) {
+    case SettingSourceRequest:
+      return t("serve.launch.source.request");
+    case SettingSourceSaved:
+      return t("serve.launch.source.saved");
+    case SettingSourceDefaultContext:
+      return t("serve.launch.source.defaultContext");
+    case SOURCE_FORM:
+      return t("serve.settings.source.form");
+    default:
+      return null;
+  }
+}
+
+/** Returns a value of a setting with where it comes from, for people. */
+export function sourcedText(t: Translate, value: unknown, unit: string, source: string | undefined): string {
+  const text = valueText(t, value, unit);
+  const label = source === undefined ? null : sourceLabel(t, source);
+  return label === null ? text : t("serve.launch.from", { value: text, source: label });
 }

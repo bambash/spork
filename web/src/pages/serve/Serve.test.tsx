@@ -159,7 +159,7 @@ describe("Serve", () => {
     expect(within(alert).getByText("The engine refused a launch setting.")).toBeInTheDocument();
   });
 
-  test("loads a model with settings and fills them in again", async () => {
+  test("loads with the values of the panel and saves nothing", async () => {
     const daemon = new FakeDaemon();
     const user = userEvent.setup();
     await renderServe(daemon);
@@ -171,6 +171,26 @@ describe("Serve", () => {
     await user.click(within(dialog).getByRole("button", { name: "Load" }));
 
     await waitFor(() => expect(daemon.starts).toEqual([{ model: "demo-chat", options: { context: 4096 } }]));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(daemon.settingsSaves).toEqual([]);
+    await user.click(screen.getByRole("button", { name: "Load Demo Chat 1B with settings" }));
+    expect(await screen.findByRole("textbox", { name: "Context" })).toHaveValue("");
+  });
+
+  test("saves the settings of a model, and the next panel shows them", async () => {
+    const daemon = new FakeDaemon();
+    const user = userEvent.setup();
+    await renderServe(daemon);
+    await user.click(await screen.findByRole("button", { name: "Load Demo Chat 1B with settings" }));
+    const dialog = await screen.findByRole("dialog", { name: "Launch settings for Demo Chat 1B" });
+    const context = within(dialog).getByRole("textbox", { name: "Context" });
+    await user.clear(context);
+    await user.type(context, "4096");
+    await user.click(within(dialog).getByRole("button", { name: "Save as the settings of this model" }));
+    await waitFor(() => expect(daemon.settingsSaves).toEqual([{ model: "demo-chat", options: { context: 4096 } }]));
+    expect(daemon.starts).toEqual([]);
+
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     await user.click(screen.getByRole("button", { name: "Load Demo Chat 1B with settings" }));
     expect(await screen.findByRole("textbox", { name: "Context" })).toHaveValue("4096");
