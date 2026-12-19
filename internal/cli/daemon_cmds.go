@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
@@ -80,6 +81,8 @@ type daemonClient interface {
 	Meta(ctx context.Context) (apitypes.Meta, error)
 	Nonce(ctx context.Context) (apitypes.NonceResponse, error)
 	StopDaemon(ctx context.Context) error
+	// Do sends one request to the admin API, as client.Client.Do does.
+	Do(ctx context.Context, method, path string, in, out any) error
 	Close()
 }
 
@@ -587,18 +590,20 @@ func newStopCmd(deps *daemonDeps) *cobra.Command {
 	if deps == nil {
 		deps = defaultDaemonDeps()
 	}
-	return &cobra.Command{
+	var engines bool
+	cmd := &cobra.Command{
 		Use:   "stop",
 		Short: "Stop the Spork daemon",
 		Long: "Ask the Spork daemon to stop, and wait until it has stopped.\n" +
-			"Loaded models keep running: the next daemon finds them again." + exitCodesHelp,
+			"A loaded model keeps running: the next daemon takes it over. A model that\n" +
+			"is still loading is stopped. With --engines, every model is unloaded first." + exitCodesHelp,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			layout, err := resolveLayout()
 			if err != nil {
 				return err
 			}
-			result, err := deps.stop(cmd, layout)
+			result, err := deps.stop(cmd, layout, engines)
 			if err != nil {
 				return err
 			}
@@ -608,6 +613,8 @@ func newStopCmd(deps *daemonDeps) *cobra.Command {
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&engines, "engines", false, "unload every model first, so no engine keeps running")
+	return cmd
 }
 
 // stopResult is what stop found and did.
@@ -621,8 +628,10 @@ const (
 )
 
 // stop asks the daemon to stop and waits until its run file is gone, or
-// until the process that the run file names has ended. It says what it did.
-func (d *daemonDeps) stop(cmd *cobra.Command, layout config.Layout) (stopResult, error) {
+// until the process that the run file names has ended. With engines, it
+// first asks the daemon to stop every instance: the daemon waits for a stop
+// that is under way before it ends. It says what it did.
+func (d *daemonDeps) stop(cmd *cobra.Command, layout config.Layout, engines bool) (stopResult, error) {
 	ctx := cmd.Context()
 	out := cmd.OutOrStdout()
 	p, err := d.probe(ctx, layout)
@@ -638,6 +647,11 @@ func (d *daemonDeps) stop(cmd *cobra.Command, layout config.Layout) (stopResult,
 		return 0, busyError(p)
 	}
 	defer p.client.Close()
+	if engines {
+		if err := unloadAll(ctx, p.client, out); err != nil {
+			return 0, err
+		}
+	}
 	callCtx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	// A daemon that shuts down already counts as not running. It is then
@@ -673,6 +687,30 @@ func (d *daemonDeps) stop(cmd *cobra.Command, layout config.Layout) (stopResult,
 	}
 }
 
+// unloadAll asks the daemon to stop every instance that has not ended. It
+// does not wait for the engines to end.
+func unloadAll(ctx context.Context, c daemonClient, out io.Writer) error {
+	callCtx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	var fleet apitypes.FleetResponse
+	if err := c.Do(callCtx, http.MethodGet, "/api/v1/fleet", nil, &fleet); err != nil {
+		if noAnswer(err) {
+			return noAnswerError(err)
+		}
+		return fmt.Errorf("list the loaded models: %w", err)
+	}
+	for _, in := range fleet.Instances {
+		if in.State == apitypes.InstanceStopped || in.State == apitypes.InstanceFailed {
+			continue
+		}
+		if err := c.Do(callCtx, http.MethodDelete, "/api/v1/fleet/instances/"+url.PathEscape(in.ID), nil, nil); err != nil {
+			return fmt.Errorf("unload %s: %w", in.ModelName, err)
+		}
+		fmt.Fprintf(out, "Unloading %s.\n", in.ModelName)
+	}
+	return nil
+}
+
 func newRestartCmd(deps *daemonDeps) *cobra.Command {
 	if deps == nil {
 		deps = defaultDaemonDeps()
@@ -689,7 +727,7 @@ func newRestartCmd(deps *daemonDeps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if _, err := deps.stop(cmd, layout); err != nil {
+			if _, err := deps.stop(cmd, layout, false); err != nil {
 				return err
 			}
 			return deps.startCmd(cmd, layout, demo)

@@ -56,6 +56,10 @@ type Processes interface {
 	// Alive reports whether the process runs. It reports true when the
 	// system cannot say.
 	Alive(id proc.Identity) bool
+	// Processes lists the processes that run, with the file name of each
+	// program. The fleet reads it once at start, to check that a saved
+	// engine process still runs the saved program.
+	Processes() ([]proc.Info, error)
 }
 
 // Deps is what New needs to build a Manager.
@@ -98,8 +102,11 @@ type Deps struct {
 	// answers now. Idle unload and Swap leave an instance alone while it
 	// answers one. Nil means that no request is ever in flight.
 	InFlight func(instanceID string) int
-	// StopOnClose makes Close stop the instance that runs. The daemon sets
-	// it in demo mode.
+	// StopOnClose makes Close stop every instance that has not ended, a
+	// ready one too. Without it Close stops only an instance whose model is
+	// not ready yet, and leaves a ready engine running for the next daemon
+	// to take over. Tests of the daemon set it, so that no engine outlives
+	// a test.
 	StopOnClose bool
 }
 
@@ -249,18 +256,24 @@ type instance struct {
 	Endpoint engine.Endpoint
 
 	identity proc.Identity
+	// program is the file name of the program of the engine process.
+	program string
 	// fromStart says that identity is a root that Procs.Start made.
 	fromStart    bool
 	stopRule     engine.StopRule
 	readyTimeout time.Duration
 	logFile      string
 	// dir is the instance folder, and files are the files of the plan in
-	// it.
+	// it and the key file of the fleet.
 	dir   string
 	files []string
-	// restored is true for an instance that was read from the state file.
-	// It has no key and no watcher.
+	// restored is true for an instance that was read from the state file
+	// and that the fleet did not take over. It has no key and no watcher.
 	restored bool
+	// attached is true for an instance whose engine the fleet took over at
+	// its start, and attachedAt is when. Such an engine is ready already.
+	attached   bool
+	attachedAt time.Time
 
 	// wakeCtx ends when the watcher must stop its wait: the process has
 	// ended, somebody asked for the stop, or the Manager closes. wake ends
@@ -275,8 +288,10 @@ type instance struct {
 // New builds the fleet and reads the state file of the home directory.
 //
 // An instance that the state file names as running belongs to an earlier
-// daemon. This Manager cannot take it over, so New ends it: see restore.
-// That can take as long as the engine takes to stop.
+// daemon. New takes a ready engine over when it can prove that the engine is
+// its own and serves, and ends the other ones: see takeOver. That can take
+// as long as an engine takes to stop, and probeLimit for the question to a
+// ready engine.
 func New(deps Deps) (*Manager, error) {
 	switch {
 	case deps.Engines == nil:
@@ -439,9 +454,9 @@ func (m *Manager) InUse() []Use {
 // LogTail returns the last lines of the engine log of an instance, oldest
 // first, with the engine key masked. The result is never nil.
 //
-// For an instance of an earlier run of the daemon, LogTail gives only the
-// lines that its failure kept. The key of that engine is gone, so nothing
-// can mask a line that is read now.
+// For an instance of an earlier run of the daemon that the fleet did not
+// take over, LogTail gives only the lines that its failure kept. The key of
+// that engine is gone, so nothing can mask a line that is read now.
 func (m *Manager) LogTail(id string, lines int) ([]string, error) {
 	m.mu.Lock()
 	in := m.findLocked(id)
@@ -479,6 +494,11 @@ func (m *Manager) LogTail(id string, lines int) ([]string, error) {
 // watchers return. It waits for a stop that is under way, and for the
 // watchers, until ctx ends. Close can be called more than once.
 //
+// Close leaves a ready engine running: the next daemon takes it over (see
+// takeOver), so a restart of the daemon or an update of Spork does not
+// unload a model. An engine that has not finished its load cannot be taken
+// over, so Close stops it. With StopOnClose, Close stops every engine.
+//
 // A stop that begins while the Manager closes gets the grace time of its
 // stop rule, cut to the time that ctx has left less closeReserve. When ctx
 // ends before a stop is over, Close cuts the stop short: the watcher ends
@@ -501,13 +521,11 @@ func (m *Manager) Close(ctx context.Context) error {
 		if !isActive(in.snap.State) {
 			continue
 		}
-		// Without StopOnClose, Close leaves the engine process alone: an
-		// engine is meant to outlive the daemon, so that a restart of the
-		// daemon or an update of Spork does not unload a model. This
-		// version cannot attach to it again. The next daemon finds the
-		// engine by the identity in the state file and stops it (see
-		// restore). Until re-attach exists, the daemon sets StopOnClose.
-		if m.stopOnClose && !in.stopAsked {
+		// A ready engine outlives the daemon, and the next daemon takes it
+		// over. An engine that has not finished its load cannot be taken
+		// over, so it stops here.
+		keep := in.snap.State == apitypes.InstanceReady && !m.stopOnClose
+		if !keep && !in.stopAsked {
 			m.markStopLocked(in, now)
 			marked = true
 		}

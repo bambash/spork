@@ -51,6 +51,8 @@ func testOptions(t *testing.T) Options {
 		GatewayPort: zero(),
 		Version:     version.Info{Version: "1.2.3-test"},
 		Vitals:      &telemetry.Readers{},
+		// No engine outlives a test. The restart test turns this off.
+		StopEngines: true,
 	}
 }
 

@@ -380,3 +380,48 @@ func TestDemoLoadsAModelOnDemand(t *testing.T) {
 		t.Errorf("fleet = %+v, want one instance of %s in the state ready", fleet.Instances, model.ID)
 	}
 }
+
+// Acceptance: a daemon restart keeps the demo model serving. The first
+// daemon stops and leaves the ready engine running. The second one takes it
+// over, and its gateway answers from that engine. Load on demand is off, so
+// the answer cannot come from a new load.
+func TestDemoKeepsTheModelServingAcrossARestart(t *testing.T) {
+	opts := testOptions(t)
+	opts.Demo = true
+	opts.StopEngines = false
+	opts.Config.Gateway.LoadOnDemand = false
+	port := freePort(t)
+	opts.Config.Engines.PortMin, opts.Config.Engines.PortMax = port, port
+
+	first := start(t, opts)
+	ready := startReady(t, newControl(t, first))
+	if err := first.stop(t); err != nil {
+		t.Fatalf("the first daemon: Run returned %v", err)
+	}
+	if !processExists(ready.PID) {
+		t.Fatal("the engine ended with the daemon")
+	}
+
+	second := start(t, opts)
+	b := newControl(t, second)
+	var list apitypes.FleetResponse
+	b.json(http.MethodGet, "/api/v1/fleet", "", http.StatusOK, &list)
+	if len(list.Instances) != 1 || list.Instances[0].ID != ready.ID ||
+		list.Instances[0].State != apitypes.InstanceReady || list.Instances[0].PID != ready.PID {
+		t.Fatalf("the fleet of the second daemon = %+v, want the instance %s ready", list.Instances, ready.ID)
+	}
+	body := fmt.Sprintf(`{"model":%q,"stream":false,"max_tokens":8,"messages":[{"role":"user","content":"hello"}]}`, ready.ServedName)
+	if status, out := chat(t, "http://"+second.info.GatewayAddr+"/v1/chat/completions", "", body); status != http.StatusOK {
+		t.Fatalf("chat through the second daemon: status = %d: %s", status, out)
+	}
+
+	// A stop in the second daemon ends the engine.
+	b.json(http.MethodDelete, "/api/v1/fleet/instances/"+ready.ID, "", http.StatusAccepted, nil)
+	deadline := time.Now().Add(30 * time.Second)
+	for processExists(ready.PID) {
+		if time.Now().After(deadline) {
+			t.Fatal("the engine still runs after the stop of the instance")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}

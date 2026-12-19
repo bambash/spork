@@ -134,6 +134,12 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (apitypes.Instanc
 	if err := plan.WriteFiles(dir); err != nil {
 		return apitypes.Instance{}, refusedOr(err, key, "write the files of the plan")
 	}
+	// The fleet keeps its own copy of the key, for the owner only, so a
+	// daemon that starts again can reach the engine once it is ready.
+	fleetKey, err := writeFleetKey(dir, key)
+	if err != nil {
+		return apitypes.Instance{}, maskedError{doing: "keep the engine key", err: err, key: key}
+	}
 
 	started := m.clock.Now()
 	in := &instance{
@@ -142,6 +148,7 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (apitypes.Instanc
 		engineID:     model.Engine,
 		adapter:      adapter,
 		root:         installation.Root,
+		program:      filepath.Base(plan.Executable),
 		Key:          key,
 		Endpoint:     engine.NewEndpoint(engineHost, port, key),
 		fromStart:    true,
@@ -156,6 +163,7 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (apitypes.Instanc
 	for _, f := range plan.Files {
 		in.files = append(in.files, f.Path)
 	}
+	in.files = append(in.files, fleetKey)
 	in.wakeCtx, in.wake = context.WithCancel(m.ctx)
 	undo = append(undo, in.wake)
 

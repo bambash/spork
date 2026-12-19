@@ -91,11 +91,10 @@ spork.exe <command>  (the CLI, talks to the daemon over the admin API)
   `spork-app.exe` is the tray icon and the window.
 - The daemon runs in the user's session, not as a service. No part of Spork needs
   administrator rights. A Doctor fix that needs them says so and asks first.
-- Engine processes are children of the daemon and are meant to **outlive it**: a daemon
-  restart or a Spork update must not unload a model, and the daemon finds its engines
-  again by process ID and creation time. This is not built yet. Until the fleet can
-  attach to an engine again (section 6.2), the daemon stops its engines when it stops,
-  and a daemon that starts stops an engine that the daemon before it left running.
+- Engine processes are children of the daemon and **outlive it**: a daemon restart or a
+  Spork update must not unload a model. A daemon that stops leaves a ready engine
+  running and stops an engine that is still loading. The next daemon takes a ready
+  engine over (section 6.2). `spork stop --engines` unloads every model first.
 - Every engine listens on loopback only. The gateway is the only door for other
   machines.
 
@@ -169,7 +168,7 @@ run\daemon.json        process ID and creation time, ports, start time of the ru
 run\daemon.lock        held by the running daemon, so a second one does not start
 run\admin.token        admin API token (readable by the user only)
 run\sessions.json      the workbench sessions, as digests (readable by the user only)
-run\instances\<id>\    files of one engine start: its key file, a rendered config
+run\instances\<id>\    files of one engine start: its key files (owner only), a rendered config
 state\*.json           fleet, installations, jobs, doctor journal, integrations journal (integrations-journal.json: one entry for each applied change, with the SHA-256 of what Spork wrote; no key value), API keys as salted hashes (keys.json, readable by the user only) and their last use (keys-used.json)
 <file>.spork-backup-<UTC time>   a copy beside a settings file of another program, made before Spork changes that file on an applied integration (owner only); Undo puts it back and removes it
 recipes\*.toml         launch settings per model
@@ -499,8 +498,12 @@ classified reason and the log tail.
 - **Eviction**: least recently used first, never a pinned model, never a model with a
   request in flight.
 - **Idle unload**: one idle time for every model, off until the user sets it on the Serve page. A request in flight counts as a use. A pinned model is never unloaded for idleness and never evicted; a person can still unload it. The fleet names the reason of a stop that it made by itself.
-- **Re-attach** after a daemon restart, by process ID, creation time and executable name.
-  Until this is built, the fleet stops its engines when the daemon stops (section 2.1).
+- **Re-attach** after a daemon restart: a ready engine is taken over when its process ID,
+  creation time and program name match the state file, its adapter exists, the fleet's
+  own key file reads, and the engine answers as ready on its port. The question to the
+  port comes after the identity check. A process whose identity does not match is left
+  alone; a proven engine that fails a later check is stopped. Idle unload counts from
+  the take-over at the earliest.
 - A failed start is classified (out of memory, missing library, bad setting, port in
   use, crash) and the user gets the next step, not only the log.
 
@@ -647,3 +650,4 @@ edit old rows; supersede them.
 | D36 | 2026-12-19 | The gateway may bind an address that other machines reach with `gateway.lan` true and no API key, until keys exist. The workbench sets `gateway.lan` from the address that the user chooses. | The owner wants other machines to reach the served model now, and keys are a feature of their own. The Settings page says in plain words that every machine on the network can then use the loaded model, and that Windows may ask whether Spork may use the network. |
 | D37 | 2026-12-19 | Replaces D36. The gateway binds an address that other machines reach only while at least one API key exists. A save of such an address without a key is refused; a start with one falls back to `127.0.0.1` and reports it; the last key cannot be revoked while the address is such an address. | Keys exist now, so the open LAN of D36 is no longer needed. A start must not fail for a setting that the user can fix in the workbench, so it falls back to loopback rather than to no gateway. |
 | D38 | 2026-12-19 | The idle time and the pinned models are the policy of the fleet. The fleet state file keeps them, and the workbench changes them with PUT /api/v1/fleet/policy, not in the config file. | The fleet applies a change at once while it runs; the daemon reads the config file at start only. Pins are state about models, and the idle time belongs beside them. |
+| D39 | 2026-12-19 | Replaces D35. A daemon that stops leaves a ready engine running, and the next daemon takes it over (section 6.2). An engine that is still loading is stopped. `spork stop --engines` unloads every model first. The fleet keeps the engine key in a file of its own in the instance folder, for the owner only. | A rebuild or an update of Spork must not cost a model load (D6). An adapter can give the key to its engine by the environment alone, so the next daemon needs a copy that it can read. A key file is already how two engines get their key, and the folder and the file admit the owner only. |

@@ -64,9 +64,9 @@ func (m *Manager) serve(in *instance) {
 // policy has no idle time, the model is pinned, a stop is asked for, or the
 // Manager closes.
 //
-// The idle time counts from the end of the last request, or from the time
-// the instance became ready. A request in flight is a use now. The caller
-// holds the mutex.
+// The idle time counts from the newest of: the end of the last request, the
+// time the instance became ready, and the time the fleet took the engine
+// over. A request in flight is a use now. The caller holds the mutex.
 func (m *Manager) idleLeftLocked(in *instance, now time.Time, busy bool) (time.Duration, context.Context) {
 	limit := time.Duration(m.policy.IdleUnloadMinutes) * time.Minute
 	switch {
@@ -81,6 +81,10 @@ func (m *Manager) idleLeftLocked(in *instance, now time.Time, busy bool) (time.D
 	}
 	if used := in.snap.LastUsedAt; used != nil && used.After(last) {
 		last = *used
+	}
+	// A model is not unloaded the moment the daemon is back.
+	if in.attachedAt.After(last) {
+		last = in.attachedAt
 	}
 	return max(limit-now.Sub(last), 0), m.policyCtx
 }

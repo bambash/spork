@@ -320,6 +320,11 @@ type fakeClient struct {
 	meta                       apitypes.Meta
 	nonce                      apitypes.NonceResponse
 	onStop                     func()
+	// fleet is the answer of GET /api/v1/fleet.
+	fleet apitypes.FleetResponse
+	// calls holds each request of Do as "METHOD path", and "stop" for
+	// StopDaemon, in order.
+	calls []string
 }
 
 func (f *fakeClient) Ping(context.Context) error { return f.metaErr }
@@ -332,12 +337,51 @@ func (f *fakeClient) Nonce(context.Context) (apitypes.NonceResponse, error) {
 }
 
 func (f *fakeClient) StopDaemon(context.Context) error {
+	f.calls = append(f.calls, "stop")
 	if f.onStop != nil {
 		f.onStop()
 	}
 	return f.stopErr
 }
 func (f *fakeClient) Close() {}
+
+func (f *fakeClient) Do(_ context.Context, method, path string, _, out any) error {
+	f.calls = append(f.calls, method+" "+path)
+	if res, ok := out.(*apitypes.FleetResponse); ok && method == http.MethodGet && path == "/api/v1/fleet" {
+		*res = f.fleet
+	}
+	return nil
+}
+
+func TestStopWithEnginesUnloadsEveryModelFirst(t *testing.T) {
+	layout := daemonHome(t)
+	writeStaleRun(t, layout, "127.0.0.1:41234")
+	c := &fakeClient{fleet: apitypes.FleetResponse{Instances: []apitypes.Instance{
+		{ID: "i-readyaaa", ModelName: "Pretend Model", State: apitypes.InstanceReady},
+		{ID: "i-endedaaa", ModelName: "Old Model", State: apitypes.InstanceStopped},
+	}}}
+	c.onStop = func() { _ = os.Remove(layout.DaemonFile()) }
+	deps := fakeDeps(t, c)
+
+	code, out, errOut := runDaemonCmd(t, deps, "stop", "--engines")
+	if code != ExitOK || !strings.Contains(out, "Unloading Pretend Model.") || !strings.Contains(out, "Spork stopped.") {
+		t.Errorf("stop --engines: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	want := []string{"GET /api/v1/fleet", "DELETE /api/v1/fleet/instances/i-readyaaa", "stop"}
+	if !slices.Equal(c.calls, want) {
+		t.Errorf("calls = %q, want %q", c.calls, want)
+	}
+
+	// Without the flag, the models stay loaded.
+	writeStaleRun(t, layout, "127.0.0.1:41234")
+	c.calls = nil
+	if code, out, errOut := runDaemonCmd(t, deps, "stop"); code != ExitOK {
+		t.Errorf("stop: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if !slices.Equal(c.calls, []string{"stop"}) {
+		t.Errorf("calls = %q, want only the stop", c.calls)
+	}
+}
 
 // fakeDeps returns dependencies that talk to c, start no process, open no
 // browser, and run on a clock that moves only when a command sleeps.

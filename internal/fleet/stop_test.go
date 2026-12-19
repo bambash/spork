@@ -428,56 +428,85 @@ func TestTheFleetKeepsTheLastTenInstancesThatEnded(t *testing.T) {
 	}
 }
 
-// Engines outlive the daemon. So a fleet that closes leaves the engine
-// process alone, and the state file still names it.
-func TestCloseLeavesTheEngineRunning(t *testing.T) {
-	all := []apitypes.InstanceState{apitypes.InstanceStarting, apitypes.InstanceLoading, apitypes.InstanceReady}
-	for i, state := range all {
+// A ready engine outlives the daemon, and the next daemon takes it over. So
+// a fleet that closes leaves the ready engine alone, and the state file
+// still names it.
+func TestCloseLeavesTheReadyEngineRunning(t *testing.T) {
+	state := apitypes.InstanceReady
+	h := newHarness(t)
+	started := h.start(nil)
+	h.untilState(started.ID, state)
+	key := h.keyOf(started.ID)
+	before := []apitypes.InstanceState{apitypes.InstanceStarting, apitypes.InstanceLoading, apitypes.InstanceReady}
+	h.wantStates(started.ID, before...)
+
+	h.close()
+
+	if n := len(h.procs.stops()); n != 0 {
+		t.Errorf("Close stopped %d processes, want none", n)
+	}
+	if h.procs.running() != 1 {
+		t.Error("the engine process ended with the fleet")
+	}
+	if h.keyOf(started.ID) != key {
+		t.Error("the key file changed when the fleet closed")
+	}
+	saved := h.savedState().Instances
+	if len(saved) != 1 || saved[0].Instance.State != state || saved[0].Process != (proc.Identity{PID: 40001, Created: 7001}) {
+		t.Errorf("the state file = %+v, want the instance in the state %s with its process", saved, state)
+	}
+	if got := h.events.states(started.ID); !reflect.DeepEqual(got, before) {
+		t.Errorf("Close published events: the states went from %v to %v", before, got)
+	}
+	if _, asleep := h.clock.state(); asleep != 0 {
+		t.Errorf("%d goroutines still sleep after Close", asleep)
+	}
+
+	// A closed fleet takes no start and no stop.
+	if _, err := h.m.Start(t.Context(), StartRequest{Model: demoModel}); !errors.Is(err, ErrClosed) {
+		t.Errorf("Start after Close = %v, want ErrClosed", err)
+	}
+	if _, err := h.m.RequestStop(started.ID); !errors.Is(err, ErrClosed) {
+		t.Errorf("RequestStop after Close = %v, want ErrClosed", err)
+	}
+	if err := h.m.Stop(t.Context(), started.ID); !errors.Is(err, ErrClosed) {
+		t.Errorf("Stop after Close = %v, want ErrClosed", err)
+	}
+	if got := h.get(started.ID).State; got != state {
+		t.Errorf("state after Close = %s, want %s", got, state)
+	}
+	// Close can be called again.
+	h.close()
+}
+
+// An engine that has not finished its load cannot be taken over by the next
+// daemon, so Close stops it.
+func TestCloseStopsAnEngineThatIsNotReady(t *testing.T) {
+	for _, state := range []apitypes.InstanceState{apitypes.InstanceStarting, apitypes.InstanceLoading} {
 		t.Run(string(state), func(t *testing.T) {
 			h := newHarness(t)
 			started := h.start(nil)
 			h.untilState(started.ID, state)
-			key := h.keyOf(started.ID)
-			before := all[:i+1]
-			h.wantStates(started.ID, before...)
 
 			h.close()
 
-			if n := len(h.procs.stops()); n != 0 {
-				t.Errorf("Close stopped %d processes, want none", n)
+			stops := h.procs.stops()
+			wantOpts := proc.StopOptions{Grace: 5 * time.Second, Helper: []string{h.self, stopHelperCommand}, FromStart: true}
+			if len(stops) != 1 || !reflect.DeepEqual(stops[0].opts, wantOpts) {
+				t.Errorf("stops = %+v, want one stop with the options %+v", stops, wantOpts)
 			}
-			if h.procs.running() != 1 {
-				t.Error("the engine process ended with the fleet")
+			if h.procs.running() != 0 {
+				t.Error("the engine process still runs after Close")
 			}
-			if h.keyOf(started.ID) != key {
-				t.Error("the key file changed when the fleet closed")
+			if got := h.get(started.ID); got.State != apitypes.InstanceStopped || got.Failure != nil {
+				t.Errorf("the instance = %+v, want it stopped with no failure", got)
 			}
-			saved := h.savedState().Instances
-			if len(saved) != 1 || saved[0].Instance.State != state || saved[0].Process != (proc.Identity{PID: 40001, Created: 7001}) {
-				t.Errorf("the state file = %+v, want the instance in the state %s with its process", saved, state)
+			if saved := h.savedState().Instances; len(saved) != 1 || saved[0].Instance.State != apitypes.InstanceStopped {
+				t.Errorf("the state file = %+v, want the stopped instance", saved)
 			}
-			if got := h.events.states(started.ID); !reflect.DeepEqual(got, before) {
-				t.Errorf("Close published events: the states went from %v to %v", before, got)
+			if names := h.instanceFolders(); len(names) != 0 {
+				t.Errorf("the folder of the instances holds %q after Close, want nothing", names)
 			}
-			if _, asleep := h.clock.state(); asleep != 0 {
-				t.Errorf("%d goroutines still sleep after Close", asleep)
-			}
-
-			// A closed fleet takes no start and no stop.
-			if _, err := h.m.Start(t.Context(), StartRequest{Model: demoModel}); !errors.Is(err, ErrClosed) {
-				t.Errorf("Start after Close = %v, want ErrClosed", err)
-			}
-			if _, err := h.m.RequestStop(started.ID); !errors.Is(err, ErrClosed) {
-				t.Errorf("RequestStop after Close = %v, want ErrClosed", err)
-			}
-			if err := h.m.Stop(t.Context(), started.ID); !errors.Is(err, ErrClosed) {
-				t.Errorf("Stop after Close = %v, want ErrClosed", err)
-			}
-			if got := h.get(started.ID).State; got != state {
-				t.Errorf("state after Close = %s, want %s", got, state)
-			}
-			// Close can be called again.
-			h.close()
 		})
 	}
 }

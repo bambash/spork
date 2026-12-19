@@ -67,7 +67,12 @@ func (m *Manager) watch(in *instance) {
 		m.awaitExit(in, exited)
 	}()
 
-	why := m.awaitReady(in)
+	// An engine that the fleet took over is ready already, and its load
+	// time was over long ago.
+	why := causeReady
+	if !in.attached {
+		why = m.awaitReady(in)
+	}
 	switch why {
 	case causeReady:
 		// After ready, the watcher waits: for the process to end, for a

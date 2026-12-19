@@ -132,6 +132,10 @@ func (p *recordingProcs) Wait(ctx context.Context, id proc.Identity) (int, bool,
 }
 
 // Alive reports whether the process runs.
+// Processes lists no process: these tests never start a fleet on a state
+// file with a running engine.
+func (p *recordingProcs) Processes() ([]proc.Info, error) { return nil, nil }
+
 func (p *recordingProcs) Alive(id proc.Identity) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()

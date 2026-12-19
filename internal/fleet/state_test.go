@@ -30,10 +30,12 @@ func TestTheStateFileNamesTheProcessAndHoldsNoKey(t *testing.T) {
 			Instance:  started,
 			Process:   proc.Identity{PID: 40001, Created: 7001},
 			FromStart: true,
+			Program:   filepath.Base(h.self),
+			Root:      filepath.Dir(h.self),
 			Stop:      engine.StopRule{Grace: 5 * time.Second},
 			LogFile:   filepath.Join(h.layout.LogsDir(), proc.LogName(demoModel, testStart())),
 			Dir:       dir,
-			Files:     []string{filepath.Join(dir, engine.KeyFileName)},
+			Files:     []string{filepath.Join(dir, engine.KeyFileName), filepath.Join(dir, fleetKeyFileName)},
 		}},
 	}
 	if got := h.savedState(); !reflect.DeepEqual(got, want) {
@@ -592,54 +594,5 @@ func TestANewFleetRemovesNoFileOutsideTheInstanceFolders(t *testing.T) {
 	}
 	if !strings.Contains(h.logs.String(), "level=WARN") {
 		t.Errorf("the log holds no warning about the paths:\n%s", h.logs.String())
-	}
-}
-
-// A fleet that closes leaves the engine running. The next fleet on the same
-// home directory finds the process by the saved identity, stops it and says
-// so.
-func TestARestartStopsTheEngineThatTheFleetLeftRunning(t *testing.T) {
-	first := newHarness(t)
-	started := first.start(nil)
-	first.untilState(started.ID, apitypes.InstanceReady)
-	key := first.keyOf(started.ID)
-
-	second := first.restart()
-	if first.procs.running() != 0 {
-		t.Error("the engine of the first fleet still runs")
-	}
-	got := second.get(started.ID)
-	if got.State != apitypes.InstanceStopped {
-		t.Fatalf("state = %s, want stopped", got.State)
-	}
-	wantFailure(t, got, apitypes.FailureDaemonRestarted, engine.ExitUnknown)
-	stops := second.procs.stops()
-	wantOpts := proc.StopOptions{Grace: 5 * time.Second, Helper: []string{second.self, stopHelperCommand}, FromStart: true}
-	if len(stops) != 1 || stops[0].id != (proc.Identity{PID: 40001, Created: 7001}) || !reflect.DeepEqual(stops[0].opts, wantOpts) {
-		t.Errorf("stops = %+v, want one stop of the saved identity with %+v", stops, wantOpts)
-	}
-	if names := second.instanceFolders(); len(names) != 0 {
-		t.Errorf("the folder of the instances holds %q, want nothing", names)
-	}
-	// The times of the load are kept.
-	if got.ReadyAt == nil || got.LoadSeconds == nil {
-		t.Errorf("the instance lost the times of its load: %+v", got)
-	}
-	for what, text := range map[string]string{"the state file": second.stateText(), "the log": first.logs.String() + second.logs.String()} {
-		if strings.Contains(text, key) {
-			t.Errorf("%s holds the key", what)
-		}
-	}
-
-	// The new fleet starts the next model.
-	next := second.start(nil)
-	if list := second.m.List(); len(list) != 2 || list[0].ID != next.ID || list[1].ID != started.ID {
-		t.Errorf("List = %+v, want the new instance and then the old one", list)
-	}
-	// A third fleet finds the instance of the second one, and the first
-	// instance as it was left.
-	third := second.restart()
-	if list := third.m.List(); len(list) != 2 || list[0].State != apitypes.InstanceStopped || !reflect.DeepEqual(list[1], got) {
-		t.Errorf("List of the third fleet = %+v, want both instances stopped", list)
 	}
 }

@@ -76,6 +76,11 @@ type Options struct {
 	// sampler. Tests use it, so that no test reads the machine or runs the
 	// NVIDIA tool.
 	Vitals *telemetry.Readers
+	// StopEngines makes the shutdown of the daemon stop every engine, a
+	// ready one too. Without it a ready engine outlives the daemon, and the
+	// next daemon takes it over. Tests set it, so that no engine outlives a
+	// test.
+	StopEngines bool
 }
 
 // system is what Run takes from the machine. Tests replace it.
@@ -156,6 +161,7 @@ func run(ctx context.Context, opts Options, sys system) error {
 		layout:      layout,
 		cfg:         cfg,
 		demo:        opts.Demo,
+		stopEngines: opts.StopEngines,
 		version:     opts.Version,
 		log:         log,
 		clock:       sys.clock,
