@@ -35,7 +35,7 @@ func doctorStatus(code string) (int, bool) {
 		return http.StatusNotFound, true
 	case apitypes.CodeFixTokenInvalid:
 		return http.StatusBadRequest, true
-	case apitypes.CodeFixNotApplied:
+	case apitypes.CodeFixNotApplied, apitypes.CodeFixRefused:
 		return http.StatusConflict, true
 	}
 	return 0, false

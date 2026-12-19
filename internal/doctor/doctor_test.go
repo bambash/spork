@@ -35,6 +35,7 @@ type memoryFix struct {
 	mu       sync.Mutex
 	value    string
 	failNext bool
+	applies  int
 }
 
 func (m *memoryFix) get() string {
@@ -46,17 +47,18 @@ func (m *memoryFix) get() string {
 func (m *memoryFix) fix() *Fix {
 	return &Fix{
 		ID: "example-fix", Change: "Sets the example value to on.", Proposed: "on",
-		Read: func(context.Context) (string, error) { return m.get(), nil },
-		Apply: func(context.Context) error {
+		Read: func(context.Context, string) (string, error) { return m.get(), nil },
+		Apply: func(context.Context, string) error {
 			m.mu.Lock()
 			defer m.mu.Unlock()
+			m.applies++
 			if m.failNext {
 				return errors.New("example failure")
 			}
 			m.value = "on"
 			return nil
 		},
-		Restore: func(_ context.Context, previous string) error {
+		Restore: func(_ context.Context, _, previous string) error {
 			m.mu.Lock()
 			defer m.mu.Unlock()
 			m.value = previous
@@ -323,6 +325,11 @@ func TestRegistryHasTheBuiltInChecks(t *testing.T) {
 		{"memory.share", GroupMemory},
 		{"memory.pagefile", GroupMemory},
 		{"memory.headroom", GroupMemory},
+		{"power.sleep", GroupPower},
+		{"power.lid", GroupPower},
+		{"power.mode", GroupPower},
+		{"power.states", GroupPower},
+		{"power.uptime", GroupPower},
 		{"runtime.vcredist", GroupRuntimes},
 		{"runtime.webview2", GroupRuntimes},
 		{"home-writable", GroupSpork},
@@ -337,7 +344,7 @@ func TestRegistryHasTheBuiltInChecks(t *testing.T) {
 			t.Errorf("check %d = %s in %s, want %s in %s", i, checks[i].ID, checks[i].Group, w.id, w.group)
 		}
 	}
-	for _, g := range []string{GroupMachine, GroupMemory, GroupRuntimes} {
+	for _, g := range []string{GroupMachine, GroupMemory, GroupRuntimes, GroupPower} {
 		if groupTitle(g) == g {
 			t.Errorf("the group %s has no title", g)
 		}

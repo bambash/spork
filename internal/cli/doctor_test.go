@@ -42,9 +42,9 @@ func (v *exampleValue) set(s string) {
 func exampleChecks(v *exampleValue) []doctor.Check {
 	fix := &doctor.Fix{
 		ID: "example-fix", Change: "Sets the example value to on.", Proposed: "on",
-		Read:    func(context.Context) (string, error) { return v.get(), nil },
-		Apply:   func(context.Context) error { v.set("on"); return nil },
-		Restore: func(_ context.Context, previous string) error { v.set(previous); return nil },
+		Read:    func(context.Context, string) (string, error) { return v.get(), nil },
+		Apply:   func(context.Context, string) error { v.set("on"); return nil },
+		Restore: func(_ context.Context, _, previous string) error { v.set(previous); return nil },
 	}
 	return []doctor.Check{
 		{ID: "example-ok", Title: "The example passes", Group: doctor.GroupSpork,

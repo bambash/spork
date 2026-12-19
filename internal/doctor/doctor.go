@@ -48,6 +48,9 @@ const (
 	// GroupRuntimes holds the checks of the runtimes that engines and the
 	// app window need.
 	GroupRuntimes = "runtimes"
+	// GroupPower holds the checks of the power plan, the power mode and
+	// the sleep states.
+	GroupPower = "power"
 )
 
 // groupTitle returns the title of a group for people.
@@ -61,6 +64,8 @@ func groupTitle(id string) string {
 		return "Memory"
 	case GroupRuntimes:
 		return "Runtimes"
+	case GroupPower:
+		return "Power"
 	}
 	return id
 }
@@ -90,6 +95,10 @@ type Deps struct {
 	// WebView2 reads the versions of the WebView2 runtime that its
 	// installer recorded. Nil means that its check cannot tell.
 	WebView2 func() (winsys.WebView2Runtime, error)
+	// Power reads the power settings of Windows, and the power fixes write
+	// through it. Nil means that the power checks cannot tell and offer no
+	// fix.
+	Power PowerStore
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
 	// Rand gives the bytes of the preview tokens. Nil means
@@ -150,17 +159,34 @@ type Fix struct {
 	NeedsAdmin bool
 	// Proposed is the value that Apply sets, as text for the preview.
 	Proposed string
-	// Read returns the value as it is now. It must not change anything.
-	Read func(ctx context.Context) (string, error)
-	// Apply sets the value to Proposed.
-	Apply func(ctx context.Context) error
-	// Restore sets the value back to previous, a value that Read returned.
-	Restore func(ctx context.Context, previous string) error
+	// Target returns what the fix changes, as text, such as the GUID of the
+	// active power scheme. Preview and Apply call it once and pass the
+	// result to Read and Apply; Apply records it in the journal, and Undo
+	// passes the recorded target to Read and Restore, so the undo changes
+	// what the apply changed. Nil means one fixed target, the empty text.
+	Target func(ctx context.Context) (string, error)
+	// Read returns the value of the target as it is now, in words that the
+	// preview shows and Restore can read back. It must not change anything.
+	Read func(ctx context.Context, target string) (string, error)
+	// Apply sets the value of the target to Proposed. It returns an *Error
+	// with the code fix_refused for a reason that the user can act on.
+	Apply func(ctx context.Context, target string) error
+	// Restore sets the value of the target back to previous, a value that
+	// Read returned.
+	Restore func(ctx context.Context, target, previous string) error
 }
 
 // wire returns the fix as the API shows it.
 func (f *Fix) wire(applied bool) apitypes.DoctorFix {
 	return apitypes.DoctorFix{ID: f.ID, Change: f.Change, NeedsAdmin: f.NeedsAdmin, Applied: applied}
+}
+
+// target returns the target of the fix, or the empty text without Target.
+func (f *Fix) target(ctx context.Context) (string, error) {
+	if f.Target == nil {
+		return "", nil
+	}
+	return f.Target(ctx)
 }
 
 // Error is an error of the doctor that a caller can correct. Code is one of
@@ -185,6 +211,11 @@ func Registry(deps Deps) []Check {
 		memoryShare(profile),
 		memoryPagefile(profile),
 		memoryHeadroom(deps.Memory),
+		powerSleep(deps.Power, deps.Config.Power.SleepGuard),
+		powerLid(deps.Power),
+		powerMode(deps.Power),
+		powerStates(deps.Power),
+		powerUptime(deps.Power),
 		runtimeVCRedist(profile, deps.VCRuntime),
 		runtimeWebView2(deps.WebView2),
 		homeWritable(deps.Layout),
@@ -218,6 +249,10 @@ type Doctor struct {
 type preview struct {
 	token   string
 	expires time.Time
+	// target and current are what the preview read. Apply compares them
+	// with the state at the apply, and refuses a change.
+	target  string
+	current string
 }
 
 // New builds a Doctor with the checks of Registry.

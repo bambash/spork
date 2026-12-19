@@ -12,7 +12,9 @@ var procGetPwrCapabilities = powrprof.NewProc("GetPwrCapabilities")
 // them, in the order of the Windows header. Each member up to BatteryScale
 // has one byte.
 type systemPowerCapabilities struct {
-	_                [5]byte // PowerButtonPresent, SleepButtonPresent, LidPresent, SystemS1, SystemS2
+	_                [2]byte // PowerButtonPresent, SleepButtonPresent
+	lidPresent       byte
+	_                [2]byte // SystemS1, SystemS2
 	systemS3         byte
 	systemS4         byte
 	_                byte // SystemS5
@@ -23,9 +25,11 @@ type systemPowerCapabilities struct {
 	_    [11]byte
 	aoAc byte
 	// DiskSpinDown, HiberFileType, AoAcConnectivitySupported, spare3 (6
-	// bytes), SystemBatteriesPresent, BatteriesAreShortTerm
-	_ [11]byte
-	_ [3][2]uint32 // BatteryScale: three pairs of Granularity and Capacity
+	// bytes)
+	_                [9]byte
+	batteriesPresent byte
+	_                byte         // BatteriesAreShortTerm
+	_                [3][2]uint32 // BatteryScale: three pairs of Granularity and Capacity
 	// AcOnLineWake, SoftLidWake, RtcWake, MinDeviceWakeState,
 	// DefaultLowLatencyWake
 	_ [5]uint32
@@ -37,6 +41,8 @@ var (
 	_ [unsafe.Sizeof(systemPowerCapabilities{}) - 76]struct{}
 	_ [76 - unsafe.Sizeof(systemPowerCapabilities{})]struct{}
 
+	_ [unsafe.Offsetof(systemPowerCapabilities{}.lidPresent) - 2]struct{}
+	_ [2 - unsafe.Offsetof(systemPowerCapabilities{}.lidPresent)]struct{}
 	_ [unsafe.Offsetof(systemPowerCapabilities{}.systemS3) - 5]struct{}
 	_ [5 - unsafe.Offsetof(systemPowerCapabilities{}.systemS3)]struct{}
 	_ [unsafe.Offsetof(systemPowerCapabilities{}.systemS4) - 6]struct{}
@@ -45,6 +51,8 @@ var (
 	_ [8 - unsafe.Offsetof(systemPowerCapabilities{}.hiberFilePresent)]struct{}
 	_ [unsafe.Offsetof(systemPowerCapabilities{}.aoAc) - 20]struct{}
 	_ [20 - unsafe.Offsetof(systemPowerCapabilities{}.aoAc)]struct{}
+	_ [unsafe.Offsetof(systemPowerCapabilities{}.batteriesPresent) - 30]struct{}
+	_ [30 - unsafe.Offsetof(systemPowerCapabilities{}.batteriesPresent)]struct{}
 )
 
 // SystemPowerCapabilities returns the sleep states of the machine.
@@ -60,9 +68,11 @@ func SystemPowerCapabilities() (PowerCapabilities, error) {
 		return PowerCapabilities{}, fmt.Errorf("read power capabilities: GetPwrCapabilities: %w", lastError(callErr))
 	}
 	return PowerCapabilities{
-		ModernStandby:   capabilities.aoAc != 0,
-		SleepS3:         capabilities.systemS3 != 0,
-		HibernateS4:     capabilities.systemS4 != 0,
-		HibernationFile: capabilities.hiberFilePresent != 0,
+		ModernStandby:    capabilities.aoAc != 0,
+		SleepS3:          capabilities.systemS3 != 0,
+		HibernateS4:      capabilities.systemS4 != 0,
+		HibernationFile:  capabilities.hiberFilePresent != 0,
+		LidPresent:       capabilities.lidPresent != 0,
+		BatteriesPresent: capabilities.batteriesPresent != 0,
 	}, nil
 }

@@ -210,7 +210,9 @@ func buildServices(ctx context.Context, w *wiring) error {
 	// fine. The gateway port is read from the gateway host, because a bind
 	// of the gateway can change it while the daemon runs. The machine checks
 	// read the profile of the machine service and the memory reader of the
-	// vitals, so they see the same facts as the workbench.
+	// vitals, so they see the same facts as the workbench. The power checks
+	// read the power plan through doctor.SystemPower; only an explicit apply
+	// or undo of a power fix writes through it.
 	doc, err := doctor.New(doctor.Deps{
 		Layout: w.layout,
 		Config: w.cfg,
@@ -221,6 +223,7 @@ func buildServices(ctx context.Context, w *wiring) error {
 		Memory:    vitalsReaders.Memory,
 		VCRuntime: winsys.VCRuntimeARM64,
 		WebView2:  winsys.WebView2,
+		Power:     doctor.SystemPower(),
 		Now:       w.clock.Now,
 		Logger:    w.log,
 	})

@@ -64,8 +64,10 @@ func runPowerWrite(write powerWrite) error {
 //
 // The write stores the value in the scheme. Then it asks Windows which scheme
 // is active. When that is the given scheme, the write makes it active again,
-// because Windows uses a new value only from then on. The write never makes
-// another scheme active.
+// because Windows uses a new value only from then on. The write makes no
+// other scheme active, with one exception: a user who chooses another scheme
+// between the read of the active scheme and the activation gets the written
+// scheme back.
 //
 // The error tells the caller whether it has something to undo:
 //   - No error: the scheme holds the value and Windows uses it.

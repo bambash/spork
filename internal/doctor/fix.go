@@ -31,7 +31,11 @@ func (d *Doctor) Preview(ctx context.Context, id string) (apitypes.DoctorFixPrev
 	if err != nil {
 		return apitypes.DoctorFixPreview{}, err
 	}
-	current, err := f.Read(ctx)
+	target, err := f.target(ctx)
+	if err != nil {
+		return apitypes.DoctorFixPreview{}, fmt.Errorf("find what the fix %s changes: %w", id, err)
+	}
+	current, err := f.Read(ctx, target)
 	if err != nil {
 		return apitypes.DoctorFixPreview{}, fmt.Errorf("read the value of the fix %s: %w", id, err)
 	}
@@ -43,7 +47,7 @@ func (d *Doctor) Preview(ctx context.Context, id string) (apitypes.DoctorFixPrev
 	expires := d.now().Add(PreviewLifetime)
 	applied := d.appliedFixes()[id]
 	d.mu.Lock()
-	d.previews[id] = preview{token: token, expires: expires}
+	d.previews[id] = preview{token: token, expires: expires, target: target, current: current}
 	d.mu.Unlock()
 	return apitypes.DoctorFixPreview{
 		Fix: f.wire(applied), Current: current, Proposed: f.Proposed, Token: token, ExpiresAt: expires.UTC(),
@@ -51,32 +55,52 @@ func (d *Doctor) Preview(ctx context.Context, id string) (apitypes.DoctorFixPrev
 }
 
 // Apply applies a fix. The token must be the token of the last preview of
-// the fix, and not older than PreviewLifetime; it works once. Apply records
-// the value before the change in the undo journal, then changes it. When
-// the change fails, the entry is removed again.
+// the fix, and not older than PreviewLifetime; it works once. When the value
+// is already the one that the fix sets, Apply writes nothing and changes no
+// journal entry. Otherwise it records the target and the value before the
+// change in the undo journal, then changes it. When the change fails, the
+// journal is put back.
 func (d *Doctor) Apply(ctx context.Context, id, token string) (apitypes.DoctorFixResult, error) {
 	f, err := d.fix(id)
 	if err != nil {
 		return apitypes.DoctorFixResult{}, err
 	}
-	if err := d.takeToken(id, token); err != nil {
+	pv, err := d.takeToken(id, token)
+	if err != nil {
 		return apitypes.DoctorFixResult{}, err
 	}
 	d.fixMu.Lock()
 	defer d.fixMu.Unlock()
-	previous, err := f.Read(ctx)
+	target, err := f.target(ctx)
+	if err != nil {
+		return apitypes.DoctorFixResult{}, fmt.Errorf("find what the fix %s changes: %w", id, err)
+	}
+	previous, err := f.Read(ctx, target)
 	if err != nil {
 		return apitypes.DoctorFixResult{}, fmt.Errorf("read the value of the fix %s: %w", id, err)
+	}
+	// The preview showed one target and one value. When either changed, the
+	// apply would write into a state that the user has not seen.
+	if target != pv.target || previous != pv.current {
+		return apitypes.DoctorFixResult{}, &Error{Code: apitypes.CodeFixRefused, Message: fmt.Sprintf(
+			"The setting of the fix %s changed since the preview, so Spork wrote nothing. Preview the fix again, then apply it with the new token.", id)}
 	}
 	old, had, err := d.journal.find(id)
 	if err != nil {
 		return apitypes.DoctorFixResult{}, fmt.Errorf("read the undo journal for the fix %s: %w", id, err)
 	}
-	entry := journalEntry{Fix: id, Previous: previous, Value: f.Proposed, AppliedAt: d.now().UTC()}
+	if had && old.Target != target {
+		return apitypes.DoctorFixResult{}, &Error{Code: apitypes.CodeFixRefused, Message: fmt.Sprintf(
+			"Spork applied the fix %s before to another target, such as another power plan. Undo it first, then apply it again.", id)}
+	}
+	if previous == f.Proposed {
+		return apitypes.DoctorFixResult{Fix: f.wire(had), Previous: previous, Value: f.Proposed}, nil
+	}
+	entry := journalEntry{Fix: id, Target: target, Previous: previous, Value: f.Proposed, AppliedAt: d.now().UTC()}
 	if err := d.journal.record(entry); err != nil {
 		return apitypes.DoctorFixResult{}, fmt.Errorf("record the fix %s in the undo journal: %w", id, err)
 	}
-	if err := f.Apply(ctx); err != nil {
+	if err := f.Apply(ctx, target); err != nil {
 		// Put the journal back as it was before this call. A fix that was
 		// applied before keeps its first entry, so its undo still works.
 		var rerr error
@@ -94,26 +118,29 @@ func (d *Doctor) Apply(ctx context.Context, id, token string) (apitypes.DoctorFi
 	return apitypes.DoctorFixResult{Fix: f.wire(true), Previous: previous, Value: f.Proposed}, nil
 }
 
-// takeToken checks the token of a fix and ends it.
-func (d *Doctor) takeToken(id, token string) error {
+// takeToken checks the token of a fix and ends it. It returns the preview
+// that the token belongs to.
+func (d *Doctor) takeToken(id, token string) (preview, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	p, ok := d.previews[id]
 	if !ok || token == "" || subtle.ConstantTimeCompare([]byte(p.token), []byte(token)) != 1 {
-		return &Error{Code: apitypes.CodeFixTokenInvalid,
+		return preview{}, &Error{Code: apitypes.CodeFixTokenInvalid,
 			Message: "The token does not belong to the last preview of this fix. Preview the fix again, then apply it with the new token."}
 	}
 	delete(d.previews, id)
 	if !d.now().Before(p.expires) {
-		return &Error{Code: apitypes.CodeFixTokenInvalid,
+		return preview{}, &Error{Code: apitypes.CodeFixTokenInvalid,
 			Message: fmt.Sprintf("The preview of this fix is older than %s. Preview the fix again.", PreviewLifetime)}
 	}
-	return nil
+	return p, nil
 }
 
-// Undo puts back the value that the journal recorded for a fix, and removes
-// the entry. A fix that is not in the journal is an *Error with the code
-// fix_not_applied.
+// Undo puts back the value that the journal recorded for a fix, on the
+// recorded target, and removes the entry. A fix that is not in the journal
+// is an *Error with the code fix_not_applied. When the value is no longer the
+// one that the fix set, something else changed it: Undo changes nothing,
+// drops the entry, and returns an *Error with the code fix_refused.
 func (d *Doctor) Undo(ctx context.Context, id string) (apitypes.DoctorFixResult, error) {
 	f, err := d.fix(id)
 	if err != nil {
@@ -129,7 +156,20 @@ func (d *Doctor) Undo(ctx context.Context, id string) (apitypes.DoctorFixResult,
 		return apitypes.DoctorFixResult{}, &Error{Code: apitypes.CodeFixNotApplied,
 			Message: fmt.Sprintf("The fix %s is not applied, so there is nothing to undo.", id)}
 	}
-	if err := f.Restore(ctx, entry.Previous); err != nil {
+	current, err := f.Read(ctx, entry.Target)
+	if err != nil {
+		return apitypes.DoctorFixResult{}, fmt.Errorf("read the value of the fix %s: %w", id, err)
+	}
+	if current != entry.Value {
+		if err := d.journal.remove(id); err != nil {
+			d.log.Warn("the doctor cannot remove a fix from the undo journal", "fix", id, "error", err)
+		}
+		d.forgetLast()
+		return apitypes.DoctorFixResult{}, &Error{Code: apitypes.CodeFixRefused, Message: fmt.Sprintf(
+			"The value is %s now, not %s as Spork set it, so something else changed it. Spork leaves it as it is and forgets the fix. The value before the fix was %s.",
+			current, entry.Value, entry.Previous)}
+	}
+	if err := f.Restore(ctx, entry.Target, entry.Previous); err != nil {
 		return apitypes.DoctorFixResult{}, fmt.Errorf("undo the fix %s: %w", id, err)
 	}
 	if err := d.journal.remove(id); err != nil {

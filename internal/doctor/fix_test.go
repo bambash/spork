@@ -243,11 +243,72 @@ func TestFailedSecondApplyKeepsTheFirstUndoEntry(t *testing.T) {
 	if len(entries) != 1 || entries[0].Previous != "off" {
 		t.Fatalf("journal after the failed apply = %+v, want one entry with previous off", entries)
 	}
+	// Undo refuses a value that Spork did not write, so put back the value
+	// of the first apply before the undo.
+	m.mu.Lock()
+	m.value = "on"
+	m.mu.Unlock()
 	if _, err := d.Undo(ctx, "example-fix"); err != nil {
 		t.Fatalf("undo after the failed apply: %v", err)
 	}
 	if m.get() != "off" {
 		t.Errorf("value after undo = %q, want off", m.get())
+	}
+}
+
+func TestSecondApplyIsANoOp(t *testing.T) {
+	deps := testDeps(t)
+	m := &memoryFix{value: "off"}
+	d := newFixDoctor(t, deps, m)
+	ctx := context.Background()
+	p, err := d.Preview(ctx, "example-fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Apply(ctx, "example-fix", p.Token); err != nil {
+		t.Fatal(err)
+	}
+	p, err = d.Preview(ctx, "example-fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := d.Apply(ctx, "example-fix", p.Token)
+	if err != nil {
+		t.Fatalf("second apply: %v", err)
+	}
+	if m.applies != 1 {
+		t.Errorf("the fix ran %d times, want 1: the second apply must write nothing", m.applies)
+	}
+	if entries := journalOnDisk(t, deps.Layout.Home); len(entries) != 1 {
+		t.Errorf("journal = %+v, want one entry", entries)
+	}
+	if !res.Fix.Applied || res.Previous != "on" {
+		t.Errorf("second apply result = %+v, want applied, previous on", res)
+	}
+}
+
+func TestUndoRefusesWhenTheValueChanged(t *testing.T) {
+	deps := testDeps(t)
+	m := &memoryFix{value: "off"}
+	d := newFixDoctor(t, deps, m)
+	ctx := context.Background()
+	p, err := d.Preview(ctx, "example-fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Apply(ctx, "example-fix", p.Token); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	m.value = "half"
+	m.mu.Unlock()
+	_, err = d.Undo(ctx, "example-fix")
+	wantCode(t, err, apitypes.CodeFixRefused)
+	if m.get() != "half" {
+		t.Errorf("value after refused undo = %q, want half", m.get())
+	}
+	if entries := journalOnDisk(t, deps.Layout.Home); len(entries) != 0 {
+		t.Errorf("journal = %+v, want no entry after the refused undo", entries)
 	}
 }
 
