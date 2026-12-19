@@ -1,7 +1,8 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
 
-import { HubChoiceCheckpoint, HubFileProjector, type HubCard, type HubRepo } from "../../api/types.gen";
+import { useMeta } from "../../api/provider";
+import { HubChoiceCheckpoint, HubFileProjector, type HubCard, type HubChoice, type HubRepo } from "../../api/types.gen";
 import { useT, type StringKey } from "../../strings";
 import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
@@ -13,6 +14,7 @@ import { Spinner } from "../../ui/Spinner";
 import { Table, TBody, TD, TH, THead, TR } from "../../ui/Table";
 import { messageOf } from "../serve/Serve";
 import { kindKey, useHubCard, useHubRepo } from "./discoverData";
+import { DOWNLOADS_FEATURE, downloadRequest, inList, useAddDownload, useHubDownloads } from "./downloadData";
 import { ModelCard } from "./ModelCard";
 import styles from "./Discover.module.css";
 
@@ -22,14 +24,16 @@ export interface RepoViewProps {
   readonly repo: string;
   /** Goes back to the results of the search. */
   readonly onBack: () => void;
+  /** What the view shows after the model card: the download list. */
+  readonly after?: ReactNode;
 }
 
 /**
  * One repo: its facts, the choices of a download with their files and
- * sizes, and its model card. A download action comes with the download
- * manager, so the view offers none.
+ * sizes, and its model card. With the download manager each choice has a
+ * Download button, and `after` shows the download list.
  */
-export function RepoView({ repo, onBack }: RepoViewProps) {
+export function RepoView({ repo, onBack, after }: RepoViewProps) {
   const t = useT();
   const back = useRef<HTMLButtonElement>(null);
   const detail = useHubRepo(repo);
@@ -75,6 +79,7 @@ export function RepoView({ repo, onBack }: RepoViewProps) {
           </Section>
         </>
       ) : null}
+      {after}
     </div>
   );
 }
@@ -114,14 +119,28 @@ function RepoFacts({ repo }: { readonly repo: HubRepo }) {
   );
 }
 
-/** The choices of a download, each with its files and its size. */
+/** The choices of a download, each with its files and its size, and its Download button with the download manager. */
 function Choices({ repo }: { readonly repo: HubRepo }) {
   const t = useT();
+  const meta = useMeta();
+  const downloads = meta.data?.features.includes(DOWNLOADS_FEATURE) ?? false;
+  const list = useHubDownloads(downloads);
+  const add = useAddDownload();
   if (repo.choices.length === 0) {
     return <EmptyState title={t("discover.choices.empty")} />;
   }
   return (
     <>
+      {add.isError ? (
+        <Notice kind="failure" live title={t("downloads.addFailed")}>
+          {messageOf(t, add.error)}
+        </Notice>
+      ) : null}
+      {add.isSuccess ? (
+        <Notice kind="success" live title={t("downloads.added.title")}>
+          {t("downloads.added.body")}
+        </Notice>
+      ) : null}
       <Table caption={t("discover.choices.caption")}>
         <THead>
           <TR>
@@ -129,6 +148,7 @@ function Choices({ repo }: { readonly repo: HubRepo }) {
             <TH>{t("discover.col.choice")}</TH>
             <TH>{t("discover.col.files")}</TH>
             <TH numeric>{t("discover.col.size")}</TH>
+            {downloads ? <TH>{t("discover.col.download")}</TH> : null}
           </TR>
         </THead>
         <TBody>
@@ -160,11 +180,48 @@ function Choices({ repo }: { readonly repo: HubRepo }) {
                 </ul>
               </TD>
               <TD numeric>{sizeText(t, choice.size_bytes) ?? t("reading.none")}</TD>
+              {downloads ? (
+                <TD>
+                  <DownloadButton
+                    choice={choice}
+                    listed={inList(list.data, repo, choice.id)}
+                    busy={add.isPending && add.variables?.choice === choice.id}
+                    onDownload={() => add.mutate(downloadRequest(repo, choice.id))}
+                  />
+                </TD>
+              ) : null}
             </TR>
           ))}
         </TBody>
       </Table>
-      <p className={styles.hint}>{t("discover.choices.later")}</p>
+      <p className={styles.hint}>{t(downloads ? "discover.choices.folder" : "discover.choices.noDownloads")}</p>
+    </>
+  );
+}
+
+/** Props of the Download button of a choice. */
+interface DownloadButtonProps {
+  readonly choice: HubChoice;
+  /** The choice is in the download list and has not finished or been cancelled. */
+  readonly listed: boolean;
+  readonly busy: boolean;
+  readonly onDownload: () => void;
+}
+
+/** The Download button of a choice, turned off with its reason when the choice cannot download now. */
+function DownloadButton({ choice, listed, busy, onDownload }: DownloadButtonProps) {
+  const t = useT();
+  const reason = !choice.complete
+    ? t("discover.download.incomplete")
+    : listed
+      ? t("discover.download.inList")
+      : null;
+  return (
+    <>
+      <Button size="small" disabled={reason !== null} busy={busy} onClick={onDownload}>
+        {t("action.download")}
+      </Button>
+      {reason === null ? null : <span className={styles.hint}> {reason}</span>}
     </>
   );
 }

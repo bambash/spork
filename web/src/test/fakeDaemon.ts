@@ -18,6 +18,7 @@ import {
   type FleetPolicy,
   type EngineFolders,
   type HubCard,
+  type HubDownload,
   type HubRepo,
   type HubRepoSummary,
   type Instance,
@@ -253,6 +254,17 @@ export const fakeHubRepo: HubRepo = {
 
 /** The model card of the fake Hub. Invented text. */
 export const fakeHubCard: HubCard = { present: true, text: "# Heron 7B\n\nA small model for **tests**." };
+
+/** A download of the fake Hub. Invented values. */
+export function fakeDownload(overrides: Partial<HubDownload> = {}): HubDownload {
+  return {
+    id: "d-0a0b0c0d", repo: "mapleworks/heron-7b-gguf", revision: "main", commit: fakeHubRepo.commit,
+    choice: "gguf:heron-7b-Q4_K_M.gguf", kind: "gguf", label: "Q4_K_M",
+    folder: "/models/main/mapleworks--heron-7b-gguf--Q4_K_M", state: "queued",
+    total_bytes: 4_402_341_478 + 629_145_600, done_bytes: 0, bytes_per_second: 0, files: [],
+    failure: null, created_at: "2026-01-01T00:00:00Z", ended_at: null, ...overrides,
+  };
+}
 
 /** Returns one event of a chat stream, as an engine sends it. */
 export function chatEvent(chunk: unknown): string {
@@ -491,6 +503,12 @@ export class FakeDaemon {
   refuseHub: { status: number; code: string; message: string; detail?: Record<string, unknown> } | null = null;
   /** Each Hub request: its path and its query. */
   readonly hubRequests: { readonly path: string; readonly query: URLSearchParams }[] = [];
+  /** The downloads that the download routes send. An action changes the download in it. */
+  hubDownloads: HubDownload[] = [];
+  /** Each request to a download route: its method and path, and its body parsed. */
+  readonly downloadRequests: { readonly route: string; readonly body: unknown }[] = [];
+  /** Set to refuse the next download request with this error. It is cleared after one use. */
+  refuseDownload: { status: number; code: string; message: string } | null = null;
   /** Set to refuse the next starts with this error. */
   refuseStart: { status: number; code: string; message: string; detail?: Record<string, unknown> } | null = null;
   /** The bodies of the start requests, parsed. */
@@ -739,6 +757,9 @@ export class FakeDaemon {
     if (url.pathname === "/api/v1/integrations" || url.pathname.startsWith("/api/v1/integrations/")) {
       return this.#integrations(route, init.body);
     }
+    if (url.pathname === "/api/v1/hub/downloads" || url.pathname.startsWith("/api/v1/hub/downloads/")) {
+      return this.#downloads(route, init.body);
+    }
     return error(404, "not_found", "The admin API has no such route.");
   };
 
@@ -929,6 +950,42 @@ export class FakeDaemon {
       });
     }
     return answer();
+  }
+
+  // The download routes, as internal/api/hub.go answers them. A page asks
+  // them only when the meta names "downloads".
+  #downloads(route: string, body: BodyInit | null | undefined): Response {
+    const parsed: unknown = typeof body === "string" ? JSON.parse(body) : null;
+    this.downloadRequests.push({ route, body: parsed });
+    if (this.refuseDownload) {
+      const { status, code, message } = this.refuseDownload;
+      this.refuseDownload = null;
+      return error(status, code, message);
+    }
+    if (route === "GET /api/v1/hub/downloads") {
+      return json(200, { downloads: this.hubDownloads });
+    }
+    if (route === "POST /api/v1/hub/downloads") {
+      const request = parsed as { repo: string; revision: string; choice: string };
+      const choice = this.hubRepo.choices.find((item) => item.id === request.choice);
+      const job = fakeDownload({
+        id: `d-${String(this.hubDownloads.length + 1).padStart(8, "0")}`,
+        repo: request.repo, commit: request.revision, choice: request.choice,
+        kind: choice?.kind ?? "gguf", label: choice?.label ?? "", total_bytes: choice?.size_bytes ?? 0,
+      });
+      this.hubDownloads = [...this.hubDownloads, job];
+      return json(202, job);
+    }
+    const match = /^POST \/api\/v1\/hub\/downloads\/([^/]+)\/(pause|resume|retry|cancel)$/.exec(route);
+    const id = decodeURIComponent(match?.[1] ?? "");
+    const job = this.hubDownloads.find((item) => item.id === id);
+    if (!match || !job) {
+      return error(404, "hub_download_not_found", "Spork has no download with this ID.");
+    }
+    const states = { pause: "paused", resume: "queued", retry: "queued", cancel: "cancelled" } as const;
+    const changed: HubDownload = { ...job, state: states[match[2] as keyof typeof states] };
+    this.hubDownloads = this.hubDownloads.map((item) => (item.id === job.id ? changed : item));
+    return json(200, changed);
   }
 
   // A route of the Hub records the request, then answers 503 when this

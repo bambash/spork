@@ -29,13 +29,15 @@ import {
   useHubSearch,
   type SearchInput,
 } from "./discoverData";
+import { Downloads } from "./Downloads";
 import { RepoView } from "./RepoView";
 import styles from "./Discover.module.css";
 
 /**
- * The Discover page: a search of the Hugging Face Hub, and the detail of a
- * repo with its choices and its model card. It sends nothing until the user
- * presses Search.
+ * The Discover page: a search of the Hugging Face Hub, the detail of a repo
+ * with its choices and its model card, and the download list. It asks the
+ * Hub nothing until the user presses Search. With the download manager it
+ * reads the download list of the daemon at once.
  */
 export function Discover() {
   const t = useT();
@@ -58,7 +60,7 @@ export function Discover() {
     );
   }
   if (repo !== null) {
-    return <RepoView repo={repo} onBack={() => setRepo(null)} />;
+    return <RepoView repo={repo} onBack={() => setRepo(null)} after={<Downloads />} />;
   }
 
   const onSubmit = (event: FormEvent<HTMLFormElement>): void => {
@@ -103,6 +105,7 @@ export function Discover() {
       <Section title={t("discover.results.title")}>
         <Results submitted={submitted !== null} search={search} onOpen={setRepo} />
       </Section>
+      <Downloads />
     </div>
   );
 }
