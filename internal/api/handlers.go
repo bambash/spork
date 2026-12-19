@@ -36,9 +36,14 @@ func writeFailure(w http.ResponseWriter, err error, message string) {
 // error, so the answer tells a workbench only what it can check.
 //
 // Each proof covers the host of the request. The Host check has passed, so
-// the host is the one address of this server.
+// the host is a host of this server. A browser that opens the workbench
+// under two hosts has two origins and two sessions, and each page checks
+// the proof for its own host.
+//
+// It also says whether a workbench password is set, so the sign-in page
+// shows the password field only then.
 func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
-	ping := apitypes.Ping{App: apitypes.AppName}
+	ping := apitypes.Ping{App: apitypes.AppName, PasswordSignIn: s.auth.passwords.isSet()}
 	query := r.URL.Query()
 	if challenge, asked := query[apitypes.PingChallengeParameter]; asked {
 		proof, ok := s.auth.prove(challenge[0], r.Host)
@@ -104,7 +109,8 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 			"This login code does not work. A code works once, and for 60 seconds. Run 'spork open' again.")
 		return
 	}
-	token, limit, err := s.auth.sessions.create()
+	// A session records whether it was made from another machine.
+	token, limit, err := s.auth.sessions.createFor(!s.hosts.fromThisMachine(r.RemoteAddr), s.auth.passwords.storedStamp())
 	if err != nil {
 		writeFailure(w, err, "Spork could not start a session.")
 		return

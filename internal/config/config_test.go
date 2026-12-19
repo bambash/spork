@@ -10,7 +10,9 @@ import (
 // A list is written as Get writes it: one entry on each line.
 func documented() [][2]string {
 	return [][2]string{
+		{"control.host", "127.0.0.1"},
 		{"control.port", "7776"},
+		{"control.lan", "false"},
 		{"gateway.host", "127.0.0.1"},
 		{"gateway.port", "7775"},
 		{"gateway.lan", "false"},

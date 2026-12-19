@@ -42,6 +42,10 @@ func (l Layout) AdminTokenFile() string { return filepath.Join(l.RunDir(), "admi
 // tokens.
 func (l Layout) SessionsFile() string { return filepath.Join(l.RunDir(), "sessions.json") }
 
+// WorkbenchPasswordFile holds the workbench password as a salted hash, when
+// one is set. It has the access rules of the admin token file.
+func (l Layout) WorkbenchPasswordFile() string { return filepath.Join(l.RunDir(), "password.json") }
+
 // StateDir holds the JSON state files: fleet, installations, jobs and the
 // Doctor journal.
 func (l Layout) StateDir() string { return filepath.Join(l.Home, "state") }

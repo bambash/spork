@@ -1,7 +1,7 @@
 // Package daemon is the Spork daemon process: it takes the home folder for
 // itself, builds the services in a fixed order, serves the control API on
-// loopback, writes the run file that the command line reads, and shuts down
-// cleanly.
+// 127.0.0.1 or, with a workbench password, on every IPv4 address, writes the
+// run file that the command line reads, and shuts down cleanly.
 //
 // One daemon runs per home folder. It holds an exclusive lock on
 // run/daemon.lock for its whole life, and the system frees the lock when the
@@ -18,12 +18,16 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/netip"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
 	"spork/internal/api/client"
+	"spork/internal/api/password"
 	"spork/internal/config"
 	"spork/internal/proc"
 	"spork/internal/store"
@@ -32,10 +36,14 @@ import (
 )
 
 const (
-	// controlHost is the one address of the control listener. Never
-	// localhost and never [::1]: the API answers under 127.0.0.1 only
-	// (design 2.4).
-	controlHost = "127.0.0.1"
+	// controlDialHost is the address at which the command line and the
+	// tray reach the control listener, and the address of the run file. The
+	// listener holds it on loopback and on every address. Never localhost
+	// and never [::1] (design 2.4).
+	controlDialHost = "127.0.0.1"
+	// controlEveryAddress is the host of the control listener on every IPv4
+	// address of the machine.
+	controlEveryAddress = "0.0.0.0"
 	// shutdownGrace is the time of the whole shutdown: the requests finish
 	// in it, and then the services shut down in what is left. The run file
 	// goes after both, so "spork stop" sees it go within its own wait.
@@ -92,6 +100,9 @@ type system struct {
 	alive func(proc.Identity) bool
 	// ensure makes the folders of the layout.
 	ensure func(config.Layout) error
+	// listen binds the control listener. Tests replace it, so that no test
+	// binds an address that other machines reach.
+	listen func(ctx context.Context, clk clock, host string, port int, setting string) (net.Listener, error)
 }
 
 func realSystem() system {
@@ -101,6 +112,7 @@ func realSystem() system {
 		self:   procs.Self,
 		alive:  procs.Alive,
 		ensure: config.Layout.Ensure,
+		listen: listenExclusive,
 	}
 }
 
@@ -149,7 +161,12 @@ func run(ctx context.Context, opts Options, sys system) error {
 	// must still see it if this one fails before it ends the sessions.
 	stale, old := staleRunFile(layout)
 
-	ln, err := listenExclusive(ctx, sys.clock, controlHost, cfg.Control.Port, "control.port")
+	bind := controlBindFor(cfg.Control, password.IsSet(layout.WorkbenchPasswordFile()))
+	if bind.fallback {
+		log.WarnContext(ctx, "control.host names every address, but no workbench password is set, so the workbench listens on 127.0.0.1 only. "+
+			"Set a password with 'spork password set', then start Spork again", "host", cfg.Control.Host)
+	}
+	ln, err := sys.listen(ctx, sys.clock, bind.host, cfg.Control.Port, "control.port")
 	if err != nil {
 		return err
 	}
@@ -166,6 +183,7 @@ func run(ctx context.Context, opts Options, sys system) error {
 		log:         log,
 		clock:       sys.clock,
 		controlPort: portOf(ln.Addr().String()),
+		controlBind: bind,
 		endSessions: stale,
 		daemon:      newStopper(),
 		procs:       proc.New(log),
@@ -190,8 +208,9 @@ func run(ctx context.Context, opts Options, sys system) error {
 	go func() { served <- srv.Serve(ln) }()
 
 	info := client.RunInfo{
-		StartedAt:   sys.clock.Now().UTC(),
-		ControlAddr: ln.Addr().String(),
+		StartedAt: sys.clock.Now().UTC(),
+		// The command line reaches the daemon at 127.0.0.1 in both modes.
+		ControlAddr: net.JoinHostPort(controlDialHost, strconv.Itoa(portOf(ln.Addr().String()))),
 		GatewayAddr: w.gatewayAddr,
 		Version:     opts.Version.Version,
 	}
@@ -209,7 +228,7 @@ func run(ctx context.Context, opts Options, sys system) error {
 				"old_pid", old.PID, "old_control_addr", old.ControlAddr)
 		}
 		log.InfoContext(ctx, "the daemon is running",
-			"control", "http://"+info.ControlAddr, "pid", info.PID, "version", info.Version, "demo", opts.Demo)
+			"control", "http://"+info.ControlAddr, "listens", bind.host, "pid", info.PID, "version", info.Version, "demo", opts.Demo)
 		select {
 		case <-ctx.Done():
 			log.InfoContext(ctx, "the daemon is stopping", "reason", "signal or cancel")
@@ -300,6 +319,31 @@ func effectiveConfig(opts Options) (config.Config, error) {
 		Message: "Spork cannot start with these settings: " + strings.Join(messages, " "),
 		Detail:  map[string]any{"problems": messages},
 	}
+}
+
+// controlBind is where the control listener binds.
+type controlBind struct {
+	// host is controlDialHost, or controlEveryAddress.
+	host string
+	// fallback says that the settings name every address, but no workbench
+	// password was set at the start, so the listener holds 127.0.0.1.
+	fallback bool
+}
+
+// controlBindFor returns where the control listener binds. Every address
+// needs control.host 0.0.0.0, control.lan, and a workbench password: no
+// machine of the network may reach a workbench that nobody can sign in to
+// from there. Validate has refused every other host than a loopback address
+// and 0.0.0.0. A loopback host binds 127.0.0.1.
+func controlBindFor(c config.Control, hasPassword bool) controlBind {
+	addr, err := netip.ParseAddr(c.Host)
+	if err != nil || !addr.IsUnspecified() || !c.LAN {
+		return controlBind{host: controlDialHost}
+	}
+	if !hasPassword {
+		return controlBind{host: controlDialHost, fallback: true}
+	}
+	return controlBind{host: controlEveryAddress}
 }
 
 // removeStaleTemp removes the temporary files that a crash left in the

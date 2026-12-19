@@ -8,8 +8,10 @@
 // outermost first:
 //
 //  1. Panic recovery, the security headers and the request log.
-//  2. The Host check, for every path. It stops DNS rebinding. The server
-//     has one host, 127.0.0.1 with the control port, and one origin.
+//  2. The Host check, for every path. It stops DNS rebinding. On loopback
+//     the server has one host, 127.0.0.1 with the control port, and one
+//     origin. On every address it also has each IPv4 address of the machine
+//     and the host name of the machine, each with the port (hosts.go).
 //  3. For /api/: the Origin and Sec-Fetch-Site checks, which stop a page of
 //     another origin, also one on another port of this machine.
 //  4. The body check: JSON only, and one mebibyte at most. A form of
@@ -36,8 +38,9 @@
 // lets nothing load or run. Every other answer carries the policy of the
 // workbench, unless the static handler sets its own.
 //
-// The package starts no listener. The daemon serves Server.Handler on a
-// loopback listener. The handler works with any timeouts of the http.Server:
+// The package starts no listener. The daemon serves Server.Handler on
+// 127.0.0.1, or on every IPv4 address when Options.ControlHost says so. The
+// handler works with any timeouts of the http.Server:
 // the event stream sets its own deadlines.
 //
 // The http.Server must keep a connection open between two requests, which
@@ -52,6 +55,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/netip"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strconv"
@@ -62,6 +67,7 @@ import (
 	"spork/internal/api/apitypes"
 	"spork/internal/config"
 	"spork/internal/events"
+	"spork/internal/gateway"
 	"spork/internal/version"
 )
 
@@ -70,10 +76,24 @@ type Options struct {
 	// Layout gives the paths of the admin token file and of the session
 	// file. The folders of the layout must exist: call Layout.Ensure first.
 	Layout config.Layout
-	// ControlPort is the TCP port that the control listener is bound to, on
-	// the address 127.0.0.1. The Host and Origin checks accept that address
-	// with this port, and nothing else.
+	// ControlPort is the TCP port that the control listener is bound to.
 	ControlPort int
+	// ControlHost is the address that the control listener binds:
+	// 127.0.0.1, or 0.0.0.0 for every IPv4 address of the machine. Empty
+	// means 127.0.0.1. On every address the Host and Origin checks also take
+	// each IPv4 address of the machine and its host name, and a session
+	// records whether it was made from another machine.
+	ControlHost string
+	// ControlFallback says that the config file names every address, but no
+	// workbench password was set at the start, so the listener holds
+	// 127.0.0.1. The settings of the workbench address report it.
+	ControlFallback bool
+	// Addrs returns the addresses of the machine, for the checks on every
+	// address. Nil means gateway.SystemAddrs. A test passes its own.
+	Addrs func() ([]netip.Addr, error)
+	// HostName returns the host name of the machine, for the checks on
+	// every address. Nil means os.Hostname. A test passes its own.
+	HostName func() (string, error)
 	// EndSessions makes New end every session of the workbench that an
 	// earlier daemon left. The daemon sets it when the daemon before it did
 	// not stop cleanly: a program that took the port in between may hold a
@@ -209,10 +229,9 @@ type Server struct {
 	hub      *events.Hub
 	services Services
 	meta     apitypes.Meta
-	// hosts and origins are what the Host and Origin checks accept: the one
-	// address that the control listener binds, and the origin of its pages.
-	hosts   []string
-	origins []string
+	// hosts are what the Host and Origin checks accept, and they tell a
+	// request of this machine from one of the network.
+	hosts *hostRules
 	// origin is the one origin of the server, such as
 	// "http://127.0.0.1:7776".
 	origin string
@@ -221,6 +240,17 @@ type Server struct {
 	// under an alias is sent on to the origin. Nothing else is answered
 	// under an alias.
 	aliases []string
+
+	// configFile is the config file, which the settings of the workbench
+	// address read and write.
+	configFile string
+	// controlHost and controlPort are where the control listener is bound.
+	controlHost string
+	controlPort int
+	// controlFallback is Options.ControlFallback.
+	controlFallback bool
+	// controlMu lets one save of the workbench address run at a time.
+	controlMu sync.Mutex
 
 	auth *authenticator
 
@@ -256,6 +286,13 @@ func New(opts Options) (*Server, error) {
 	if opts.ControlPort < 1 || opts.ControlPort > 65535 {
 		return nil, fmt.Errorf("build the admin API: the control port %d is not a port from 1 to 65535", opts.ControlPort)
 	}
+	controlHost := opts.ControlHost
+	if controlHost == "" {
+		controlHost = "127.0.0.1"
+	}
+	if controlHost != "127.0.0.1" && controlHost != "0.0.0.0" {
+		return nil, fmt.Errorf("build the admin API: the control host %q is not 127.0.0.1 or 0.0.0.0", opts.ControlHost)
+	}
 	log := opts.Logger
 	if log == nil {
 		log = slog.Default()
@@ -267,6 +304,14 @@ func New(opts Options) (*Server, error) {
 	random := opts.Rand
 	if random == nil {
 		random = rand.Reader
+	}
+	addrs := opts.Addrs
+	if addrs == nil {
+		addrs = gateway.SystemAddrs
+	}
+	hostName := opts.HostName
+	if hostName == nil {
+		hostName = os.Hostname
 	}
 
 	auth, err := newAuthenticator(opts.Layout, opts.EndSessions, now, random, log)
@@ -292,17 +337,20 @@ func New(opts Options) (*Server, error) {
 			Home:        opts.Layout.Home,
 			Features:    features(opts.Services, opts.Events != nil),
 		},
-		hosts:       []string{host},
-		origins:     []string{"http://" + host},
-		origin:      "http://" + host,
-		aliases:     []string{"localhost:" + strconv.Itoa(opts.ControlPort)},
-		auth:        auth,
-		mux:         http.NewServeMux(),
-		access:      make(map[string]access),
-		closed:      make(chan struct{}),
-		heartbeat:   heartbeatInterval,
-		eventBuffer: eventQueueSize,
-		newTicker:   systemTicker,
+		hosts:           newHostRules(opts.ControlPort, controlHost == "0.0.0.0", addrs, hostName, now, log),
+		configFile:      opts.Layout.ConfigFile(),
+		controlHost:     controlHost,
+		controlPort:     opts.ControlPort,
+		controlFallback: opts.ControlFallback,
+		origin:          "http://" + host,
+		aliases:         []string{"localhost:" + strconv.Itoa(opts.ControlPort)},
+		auth:            auth,
+		mux:             http.NewServeMux(),
+		access:          make(map[string]access),
+		closed:          make(chan struct{}),
+		heartbeat:       heartbeatInterval,
+		eventBuffer:     eventQueueSize,
+		newTicker:       systemTicker,
 	}
 	s.routes()
 

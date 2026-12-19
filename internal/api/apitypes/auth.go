@@ -46,3 +46,39 @@ type LogoutRequest struct {
 	// it.
 	All bool `json:"all"`
 }
+
+// PasswordRequest is the body of POST /api/v1/auth/password, which signs a
+// workbench in with the workbench password, and of PUT
+// /api/v1/auth/password, which sets the password.
+type PasswordRequest struct {
+	// Password is the workbench password, at most 256 bytes. A new password
+	// has at least 12 characters and no control character.
+	Password string `json:"password"`
+}
+
+// PasswordField is the value of the detail "field" of an error about the
+// password of a request.
+const PasswordField = "password"
+
+// RetryAfterDetail is the name of the detail of CodeTooManyTries: the whole
+// number of seconds until the route takes a try again.
+const RetryAfterDetail = "retry_after"
+
+// The codes of the password routes and of the routes that only a workbench
+// of this machine may call.
+const (
+	// CodePasswordRefused: the password is wrong, or no workbench password
+	// is set. The answer does not say which. The status is 401.
+	CodePasswordRefused = "password_refused"
+	// CodeTooManyTries: the wrong passwords of the last minute are spent, for
+	// every caller together. The detail retry_after and the Retry-After
+	// header hold the seconds until a try is taken again. The status is 429.
+	CodeTooManyTries = "too_many_tries"
+	// CodePasswordInvalid: a new password breaks a rule. The message names
+	// the rule. The status is 400.
+	CodePasswordInvalid = "password_invalid"
+	// CodeLocalSessionRequired: a session that was made from another machine
+	// asked to change the workbench address or the password. Only the admin
+	// token and a session of this machine may. The status is 403.
+	CodeLocalSessionRequired = "local_session_required"
+)

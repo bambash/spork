@@ -25,6 +25,7 @@ func TestLayoutPaths(t *testing.T) {
 		{"DaemonLock", l.DaemonLock(), []string{"run", "daemon.lock"}},
 		{"AdminTokenFile", l.AdminTokenFile(), []string{"run", "admin.token"}},
 		{"SessionsFile", l.SessionsFile(), []string{"run", "sessions.json"}},
+		{"WorkbenchPasswordFile", l.WorkbenchPasswordFile(), []string{"run", "password.json"}},
 		{"StateDir", l.StateDir(), []string{"state"}},
 		{"RecipesDir", l.RecipesDir(), []string{"recipes"}},
 		{"EnginesDir", l.EnginesDir(), []string{"engines"}},

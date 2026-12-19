@@ -61,7 +61,9 @@ func wantNoHome(t *testing.T, home string) {
 	}
 }
 
-const defaultSettings = `control.port = 7776
+const defaultSettings = `control.host = 127.0.0.1
+control.port = 7776
+control.lan = false
 gateway.host = 127.0.0.1
 gateway.port = 7775
 gateway.lan = false
@@ -286,6 +288,8 @@ func TestConfigSetBadValueChangesNothing(t *testing.T) {
 		{"a key that does not exist", []string{"gatway.port", "9001"}, []string{"Did you mean gateway.port?", "[unknown_key]"}},
 		{"a host without the LAN switch", []string{"gateway.host", "0.0.0.0"}, []string{"not changed", "gateway.lan", "[lan_required_for_host]"}},
 		{"a host that is not an address", []string{"gateway.host", "localhost"}, []string{"[invalid_host]"}},
+		{"a control host without its switch", []string{"control.host", "0.0.0.0"}, []string{"not changed", "control.lan", "[lan_required_for_host]"}},
+		{"a control host of the network", []string{"control.host", "192.168.7.20"}, []string{"[invalid_host]"}},
 		{"a choice that does not exist", []string{"ui.theme", "dark"}, []string{"system, linen, cast-iron", "[invalid_choice]"}},
 		{"the port of the other listener", []string{"control.port", "7775"}, []string{"both 7775", "[ports_equal]"}},
 		{"a port inside the engine range", []string{"control.port", "7785"}, []string{"[port_range_invalid]"}},

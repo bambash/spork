@@ -54,6 +54,9 @@ const (
 type caller struct {
 	how     credential
 	session sessionID
+	// network says that the session was made by a request from another
+	// machine. It is false for the admin token.
+	network bool
 }
 
 // callerKey is the key of the caller in the context of a request.
@@ -85,6 +88,9 @@ type authenticator struct {
 	prove func(challenge, host string) (proof string, ok bool)
 	// sessions holds the sessions of the workbenches.
 	sessions *sessionList
+	// passwords checks the workbench password, limits the wrong tries, and
+	// gives the session list the stamp of the password.
+	passwords *passwordGate
 
 	mu sync.Mutex
 	// nonces holds the login codes that wait to be used, oldest first.
@@ -141,6 +147,8 @@ func newAuthenticator(layout config.Layout, endSessions bool, now func() time.Ti
 	if err != nil {
 		return nil, err
 	}
+	passwords := newPasswordGate(layout.WorkbenchPasswordFile(), wall)
+	sessions.stamp = passwords.stamp
 	if newToken {
 		if token, err = createToken(tokenFile, random); err != nil {
 			return nil, err
@@ -160,8 +168,9 @@ func newAuthenticator(layout config.Layout, endSessions bool, now func() time.Ti
 			sum := sha256.Sum256([]byte(candidate))
 			return subtle.ConstantTimeCompare(sum[:], digest[:]) == 1
 		},
-		prove:    key.Prove,
-		sessions: sessions,
+		prove:     key.Prove,
+		sessions:  sessions,
+		passwords: passwords,
 	}, nil
 }
 
@@ -247,7 +256,7 @@ func (a *authenticator) identify(r *http.Request) caller {
 		return caller{how: byToken}
 	}
 	if id, ok := a.sessions.use(token); ok {
-		return caller{how: bySession, session: id}
+		return caller{how: bySession, session: id, network: a.sessions.network(id)}
 	}
 	return caller{}
 }
@@ -346,4 +355,21 @@ func withCaller(r *http.Request, who caller) *http.Request {
 func refuseCredentials(w http.ResponseWriter, code, message string) {
 	w.Header().Set("WWW-Authenticate", "Bearer")
 	WriteError(w, http.StatusUnauthorized, code, message)
+}
+
+// requireLocal refuses a session that was made from another machine, and
+// returns false after it wrote the answer. The admin token and a session of
+// this machine pass. The what argument completes the sentence "can ...".
+//
+// The answer is 403 and not 401: a 401 tells the workbench that its session
+// has ended, and this one has not.
+func requireLocal(w http.ResponseWriter, r *http.Request, what string) bool {
+	who := callerOf(r)
+	if who.how == bySession && who.network {
+		WriteError(w, http.StatusForbidden, apitypes.CodeLocalSessionRequired,
+			"Only a workbench that was signed in on the machine that runs Spork can "+what+
+				". Sign in there, or use the command line there.")
+		return false
+	}
+	return true
 }

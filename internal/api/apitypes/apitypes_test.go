@@ -53,6 +53,22 @@ func TestWireForm(t *testing.T) {
 			`{"app":"spork","proof":"oSI7C_Ae5nlfwGCmnlQRsXVps9KER0wZSfSquO25qO8","session_proof":"qA2IeCV_mU1k42vi5Edf7lCIOLbLWQYHOfEroXAZ_Bo"}`,
 		},
 		{
+			"the ping of a daemon with a workbench password",
+			Ping{App: AppName, PasswordSignIn: true},
+			`{"app":"spork","password_sign_in":true}`,
+		},
+		{
+			"a password",
+			PasswordRequest{Password: "example-not-a-password"},
+			`{"password":"example-not-a-password"}`,
+		},
+		{
+			"the workbench address on every address",
+			ControlSettings{Host: "0.0.0.0", Port: 7776, LAN: true, BoundAddr: "0.0.0.0:7776",
+				WorkbenchURLs: []string{"http://127.0.0.1:7776/", "http://192.0.2.10:7776/"}, PasswordSet: true, CanChange: true},
+			`{"host":"0.0.0.0","port":7776,"lan":true,"bound_addr":"0.0.0.0:7776","workbench_urls":["http://127.0.0.1:7776/","http://192.0.2.10:7776/"],"password_set":true,"can_change":true}`,
+		},
+		{
 			"the meta",
 			Meta{Version: "1.2.3", Commit: "0123456789abcdef", Demo: true, ControlPort: 7776, GatewayPort: 7775, Home: "/home/of/spork", Features: []string{"daemon"}},
 			`{"version":"1.2.3","commit":"0123456789abcdef","demo":true,"control_port":7776,"gateway_port":7775,"home":"/home/of/spork","features":["daemon"]}`,

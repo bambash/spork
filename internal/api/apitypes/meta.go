@@ -14,7 +14,8 @@ const PingChallengeParameter = "challenge"
 const PingSessionParameter = "session"
 
 // Ping is the answer of GET /api/v1/ping. It says that the program on this
-// port is Spork, and nothing about the daemon: the route needs no sign-in.
+// port is Spork, and whether password sign-in is on, and nothing else about
+// the daemon: the route needs no sign-in.
 //
 // A caller that sends a challenge gets a proof that the daemon knows a
 // secret, before the caller sends that secret. The comment of the Go package
@@ -36,6 +37,10 @@ type Ping struct {
 	// a key that is derived from the session. The workbench checks it
 	// before it sends its session token.
 	SessionProof string `json:"session_proof,omitempty"`
+	// PasswordSignIn says that a workbench password is set, so a workbench
+	// can sign in with POST /api/v1/auth/password. The sign-in page shows the
+	// password field only then.
+	PasswordSignIn bool `json:"password_sign_in,omitempty"`
 }
 
 // Meta is the answer of GET /api/v1/meta: what this daemon is and what it

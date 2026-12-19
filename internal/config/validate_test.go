@@ -155,6 +155,46 @@ func TestValidate(t *testing.T) {
 			name:   "the engine range ends just below the listeners",
 			change: func(c *Config) { c.Engines.PortMin, c.Engines.PortMax = 7700, 7774 },
 		},
+		// The control host and its LAN switch.
+		{
+			name:   "the control listener on every address with its switch",
+			change: func(c *Config) { c.Control.Host, c.Control.LAN = "0.0.0.0", true },
+		},
+		{
+			name:   "the control listener on every address without its switch",
+			change: func(c *Config) { c.Control.Host = "0.0.0.0" },
+			want:   []found{{CodeLANRequiredForHost, "control.host"}},
+			says:   []string{"control.host is 0.0.0.0", "control.lan"},
+		},
+		{
+			name:   "another loopback address for the control listener",
+			change: func(c *Config) { c.Control.Host = "127.0.0.2" },
+		},
+		{
+			name:   "the control switch alone",
+			change: func(c *Config) { c.Control.LAN = true },
+		},
+		{
+			name:   "one address of the network for the control listener",
+			change: func(c *Config) { c.Control.Host, c.Control.LAN = "192.168.7.20", true },
+			want:   []found{{CodeInvalidHost, "control.host"}},
+			says:   []string{`control.host is "192.168.7.20"`, "0.0.0.0"},
+		},
+		{
+			name:   "a name for the control listener",
+			change: func(c *Config) { c.Control.Host = "localhost" },
+			want:   []found{{CodeInvalidHost, "control.host"}},
+		},
+		{
+			name:   "an IPv6 address for the control listener",
+			change: func(c *Config) { c.Control.Host, c.Control.LAN = "::", true },
+			want:   []found{{CodeInvalidHost, "control.host"}},
+		},
+		{
+			name:   "no control host",
+			change: func(c *Config) { c.Control.Host = "" },
+			want:   []found{{CodeInvalidHost, "control.host"}},
+		},
 		// The gateway host and the LAN switch.
 		{
 			name:   "every address without the LAN switch",

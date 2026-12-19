@@ -32,11 +32,14 @@ const (
 // The function has nothing of the control listener in it, so the gateway
 // can bind by the same rule.
 func listenExclusive(ctx context.Context, clk clock, host string, port int, setting string) (net.Listener, error) {
+	// tcp4: with "tcp", Go answers 0.0.0.0 with one socket for both
+	// families, and that socket also takes IPv6 connections of the network.
+	// The control listener and its Host check are IPv4 only.
 	lc := net.ListenConfig{Control: winsys.ControlExclusive}
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
 	deadline := clk.Now().Add(bindRetryLimit)
 	for {
-		ln, err := lc.Listen(ctx, "tcp", addr)
+		ln, err := lc.Listen(ctx, "tcp4", addr)
 		if err == nil {
 			return ln, nil
 		}
