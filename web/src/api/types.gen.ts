@@ -2062,6 +2062,257 @@ export const CodeHubAnswerTooLarge = "hub_answer_too_large";
 export const CodeHubBadAnswer = "hub_bad_answer";
 
 //////////
+// source: integrations.go
+
+/**
+ * IntegrationState says where the setup of one tool stands.
+ */
+export type IntegrationState = string;
+/**
+ * IntegrationReady: Spork found the tool and can change its settings
+ * file after a preview.
+ */
+export const IntegrationReady: IntegrationState = "ready";
+/**
+ * IntegrationApplied: the settings file holds what Spork wrote. Test and
+ * Undo work.
+ */
+export const IntegrationApplied: IntegrationState = "applied";
+/**
+ * IntegrationChanged: Spork changed the file, and the file changed after
+ * that. Undo refuses; a new preview and apply work.
+ */
+export const IntegrationChanged: IntegrationState = "changed";
+/**
+ * IntegrationNotFound: Spork did not find the tool. The snippet works.
+ */
+export const IntegrationNotFound: IntegrationState = "not_found";
+/**
+ * IntegrationManual: Spork does not change the file. Reason says why.
+ * The snippet works.
+ */
+export const IntegrationManual: IntegrationState = "manual";
+/**
+ * IntegrationList is the answer of GET /api/v1/integrations.
+ */
+export interface IntegrationList {
+  /**
+   * Integrations are the tools, in the order of the page.
+   */
+  integrations: Integration[];
+  /**
+   * GatewayURL is the gateway address that the integrations write, such
+   * as http://127.0.0.1:7775. It is empty while the gateway does not
+   * listen.
+   */
+  gateway_url: string;
+  /**
+   * ReadOnly says that this daemon changes no file of another program and
+   * sends no test: demo mode.
+   */
+  read_only: boolean;
+}
+/**
+ * Integration is one tool that Spork can point at the gateway.
+ */
+export interface Integration {
+  /**
+   * ID names the integration in the routes, such as "claude-code".
+   */
+  id: string;
+  /**
+   * Title names the tool for people.
+   */
+  title: string;
+  /**
+   * State is one of the IntegrationState values.
+   */
+  state: IntegrationState;
+  /**
+   * Reason says in one sentence why the state is not_found, manual or
+   * changed. It is empty otherwise.
+   */
+  reason: string;
+  /**
+   * File is the settings file that Spork changes.
+   */
+  file: IntegrationFile;
+  /**
+   * DocsURL is the documentation page that the integration follows.
+   */
+  docs_url: string;
+  /**
+   * DocsChecked is the date on which the integration was checked against
+   * that page, as YYYY-MM-DD.
+   */
+  docs_checked: string;
+  /**
+   * Snippet is the text that a user copies into the file by hand. It holds
+   * a placeholder in place of a key.
+   */
+  snippet: string;
+  /**
+   * KeyInFile says that the settings file holds the API key.
+   */
+  key_in_file: boolean;
+  /**
+   * KeyVariable names the environment variable from which the tool reads
+   * its key, or is empty when the key is in the file.
+   */
+  key_variable: string;
+  /**
+   * LaunchCommand is the command that starts the tool with Spork, or empty.
+   */
+  launch_command: string;
+  /**
+   * KeyName is the name of the API key that the last apply created, or
+   * empty.
+   */
+  key_name: string;
+  /**
+   * Backup is the copy of the file from before the last apply, or empty.
+   */
+  backup: string;
+  /**
+   * AppliedAt is the time of the last apply, or null.
+   */
+  applied_at: string /* RFC 3339 */ | null;
+}
+/**
+ * IntegrationFile is a settings file of a tool.
+ */
+export interface IntegrationFile {
+  /**
+   * Path is the full path.
+   */
+  path: string;
+  /**
+   * Exists says that the file is there now.
+   */
+  exists: boolean;
+  /**
+   * Format is "json", "jsonc" or "toml".
+   */
+  format: string;
+}
+/**
+ * IntegrationPreview is the answer of a preview. Nothing has changed yet.
+ */
+export interface IntegrationPreview {
+  /**
+   * Integration is the integration as it is now.
+   */
+  integration: Integration;
+  /**
+   * Diff is the change as a unified diff. The API key shows masked.
+   */
+  diff: string;
+  /**
+   * Notes are sentences that the user reads before the apply.
+   */
+  notes: string[];
+  /**
+   * Token confirms the apply. It works once, until ExpiresAt.
+   */
+  token: string;
+  /**
+   * ExpiresAt is the end of the token.
+   */
+  expires_at: string /* RFC 3339 */;
+}
+/**
+ * IntegrationApplyRequest is the body of POST
+ * /api/v1/integrations/{id}/apply.
+ */
+export interface IntegrationApplyRequest {
+  /**
+   * Token is the token of the last preview of the integration.
+   */
+  token: string;
+}
+/**
+ * IntegrationResult is the answer of an apply or an undo.
+ */
+export interface IntegrationResult {
+  /**
+   * Integration is the integration after the change.
+   */
+  integration: Integration;
+  /**
+   * Notes are sentences about the change, such as a key that could not be
+   * revoked.
+   */
+  notes: string[];
+}
+/**
+ * IntegrationTestResult is the answer of a test. A test that ran and
+ * failed is an answer with OK false, not an error.
+ */
+export interface IntegrationTestResult {
+  /**
+   * OK says that the gateway answered the request with 200.
+   */
+  ok: boolean;
+  /**
+   * Model is the model that the request named.
+   */
+  model: string;
+  /**
+   * Status is the HTTP status of the answer, or 0 when none came.
+   */
+  status: number /* int */;
+  /**
+   * Seconds is the time of the request.
+   */
+  seconds: number /* float64 */;
+  /**
+   * Message says what happened, for people. It never holds a key.
+   */
+  message: string;
+}
+/**
+ * CodeIntegrationNotFound: Spork has no integration with this ID. The
+ * status is 404.
+ */
+export const CodeIntegrationNotFound = "integration_not_found";
+/**
+ * CodeIntegrationTokenInvalid: the token is missing, wrong, used or too
+ * old, or the file, the gateway address or the loaded model changed
+ * after the preview. The status is 400.
+ */
+export const CodeIntegrationTokenInvalid = "integration_token_invalid";
+/**
+ * CodeIntegrationNotApplied: Spork has not set up the tool, so there is
+ * nothing to undo or to test. The status is 409.
+ */
+export const CodeIntegrationNotApplied = "integration_not_applied";
+/**
+ * CodeIntegrationFileChanged: the file changed after Spork wrote it, so
+ * undo does not put the old file back. The status is 409.
+ */
+export const CodeIntegrationFileChanged = "integration_file_changed";
+/**
+ * CodeIntegrationApplied: the tool is set up already. Undo first. The
+ * status is 409.
+ */
+export const CodeIntegrationApplied = "integration_applied";
+/**
+ * CodeIntegrationCannotApply: Spork does not change this file; the
+ * message says why. The status is 409.
+ */
+export const CodeIntegrationCannotApply = "integration_cannot_apply";
+/**
+ * CodeIntegrationNoModel: no model is loaded, so Spork has no model name
+ * to write. The status is 409.
+ */
+export const CodeIntegrationNoModel = "integration_no_model";
+/**
+ * CodeIntegrationReadOnly: this daemon changes no file of another
+ * program (demo mode). The status is 409.
+ */
+export const CodeIntegrationReadOnly = "integration_read_only";
+
+//////////
 // source: machine.go
 
 /**

@@ -26,6 +26,7 @@ import (
 	"spork/internal/fleet"
 	"spork/internal/gateway"
 	hubclient "spork/internal/hub"
+	"spork/internal/integrations"
 	"spork/internal/machine"
 	"spork/internal/proc"
 	"spork/internal/telemetry"
@@ -277,6 +278,16 @@ func buildServices(ctx context.Context, w *wiring) error {
 		w.services.Hub = hubClient
 	}
 
+	// The integrations. They change a settings file of another program only
+	// on an explicit apply after a preview. Demo mode reads a pretend
+	// profile inside the home directory and refuses every change. A daemon
+	// without them still runs.
+	if svc, err := buildIntegrations(w, fleetMgr); err != nil {
+		w.log.WarnContext(ctx, "the integrations are not available", "error", err)
+	} else {
+		w.services.Integrations = svc
+	}
+
 	// Add a new service above this line.
 
 	// The control API.
@@ -434,6 +445,37 @@ func buildGateway(ctx context.Context, w *wiring, fleetMgr *fleet.Manager) error
 	w.gatewayAddr = first.addr
 	w.log.InfoContext(ctx, "the gateway listens", "address", w.gatewayAddr)
 	return nil
+}
+
+// buildIntegrations builds the integrations on the user's home folder. In
+// demo mode the home folder is a pretend profile in the home directory,
+// every tool counts as found, and no change is written.
+func buildIntegrations(w *wiring, fleetMgr *fleet.Manager) (*integrations.Service, error) {
+	if w.gwHost == nil {
+		return nil, errors.New("the gateway is not running, so the keys and the address are missing")
+	}
+	deps := integrations.Deps{
+		Layout:  w.layout,
+		Tools:   integrations.Registry(),
+		Keys:    w.gwHost,
+		Gateway: w.gwHost,
+		Models:  fleetMgr,
+		Now:     w.clock.Now,
+		Logger:  w.log,
+	}
+	if w.demo {
+		deps.Home = filepath.Join(w.layout.Home, "demo-profile")
+		deps.ReadOnly = true
+		deps.LookPath = func(string) (string, error) { return "demo", nil }
+		deps.Getenv = func(string) string { return "" }
+	} else {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, fmt.Errorf("find the home folder of the user: %w", err)
+		}
+		deps.Home = home
+	}
+	return integrations.New(deps)
 }
 
 // servingTargets adapts the fleet to the targets of the gateway.

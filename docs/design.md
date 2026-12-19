@@ -170,7 +170,8 @@ run\daemon.lock        held by the running daemon, so a second one does not star
 run\admin.token        admin API token (readable by the user only)
 run\sessions.json      the workbench sessions, as digests (readable by the user only)
 run\instances\<id>\    files of one engine start: its key file, a rendered config
-state\*.json           fleet, installations, jobs, doctor journal, API keys as salted hashes (keys.json, readable by the user only) and their last use (keys-used.json)
+state\*.json           fleet, installations, jobs, doctor journal, integrations journal (integrations-journal.json: one entry for each applied change, with the SHA-256 of what Spork wrote; no key value), API keys as salted hashes (keys.json, readable by the user only) and their last use (keys-used.json)
+<file>.spork-backup-<UTC time>   a copy beside a settings file of another program, made before Spork changes that file on an applied integration (owner only); Undo puts it back and removes it
 recipes\*.toml         launch settings per model
 engines\<engine>\<version>\   managed engine installs
 tools\uv\              the Python tool Spork manages for engines that need Python
@@ -182,7 +183,8 @@ history\               request log, usage history, benchmark results (bench\, on
 Models are **not** under the home directory by default. The user picks a models folder at
 first run. Spork can also read other folders in place: the Hugging Face cache, the LM
 Studio folder, or any folder the user adds. Spork writes only inside its home directory
-and the models folder it manages.
+and the models folder it manages. It also writes the settings file of another program,
+and only after the user applies a previewed change on the Integrations page.
 
 State files are JSON written atomically. Histories are append-only JSON lines with
 retention. There is no database (decision D7).

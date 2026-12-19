@@ -12,6 +12,7 @@ import { Chat } from "../pages/chat/Chat";
 import { Doctor } from "../pages/doctor/Doctor";
 import { Engines } from "../pages/engines/Engines";
 import { Home } from "../pages/Home";
+import { Integrations } from "../pages/integrations/Integrations";
 import { Models } from "../pages/models/Models";
 import { Serve } from "../pages/serve/Serve";
 import { Settings } from "../pages/settings/Settings";
@@ -122,6 +123,7 @@ export const routes: readonly RouteEntry[] = [
     title: "nav.integrations",
     strapline: "page.integrations.strapline",
     summary: "page.integrations.summary",
+    element: <Integrations />,
   },
   {
     id: "settings",

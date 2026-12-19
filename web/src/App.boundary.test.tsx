@@ -5,6 +5,8 @@ import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
 import { App } from "./App";
+import { routes } from "./app/routes";
+import { translate } from "./strings";
 import { signedInApi, type TestApi } from "./test/api";
 
 // Each test starts signed in, with a fake daemon behind the session.
@@ -58,10 +60,17 @@ describe("a page that fails", () => {
 
   test("does not stop the next page", async () => {
     const user = userEvent.setup();
+    // The next page is the first one that is not built yet. When every page
+    // is built, there is no such page to test.
+    const next = routes.find((route) => !route.element);
+    if (!next) {
+      return;
+    }
+    const title = translate(next.title, true);
     renderAt("/");
-    await user.click(screen.getByRole("link", { name: "Integrations" }));
+    await user.click(screen.getByRole("link", { name: title }));
     const main = screen.getByRole("main");
-    expect(within(main).getByRole("heading", { level: 1 })).toHaveTextContent("Integrations");
+    expect(within(main).getByRole("heading", { level: 1 })).toHaveTextContent(title);
     expect(within(main).queryByRole("alert")).not.toBeInTheDocument();
     expect(within(main).getByText("Not on the menu yet")).toBeInTheDocument();
   });
