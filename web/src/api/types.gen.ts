@@ -72,6 +72,383 @@ export interface LogoutRequest {
 }
 
 //////////
+// source: bench.go
+
+/**
+ * BenchState is how far a benchmark run is.
+ */
+export type BenchState = string;
+/**
+ * BenchRunning: the run measures now. At most one run is in this state.
+ */
+export const BenchRunning: BenchState = "running";
+/**
+ * BenchDone: every request of the run ended, and the results are
+ * complete.
+ */
+export const BenchDone: BenchState = "done";
+/**
+ * BenchCancelled: somebody cancelled the run, or the daemon stopped
+ * during it. The results hold the requests that ended before.
+ */
+export const BenchCancelled: BenchState = "cancelled";
+/**
+ * BenchFailed: a request failed, or the loaded model changed. Failure
+ * says why.
+ */
+export const BenchFailed: BenchState = "failed";
+/**
+ * BenchCaseKind says what a case of the benchmark suite measures.
+ */
+export type BenchCaseKind = string;
+/**
+ * BenchKindGeneration: a short prompt and a long reply. It measures the
+ * time to the first token and the decode speed.
+ */
+export const BenchKindGeneration: BenchCaseKind = "generation";
+/**
+ * BenchKindPrompt: a long prompt of a set length and a short reply. It
+ * measures the prompt speed.
+ */
+export const BenchKindPrompt: BenchCaseKind = "prompt";
+/**
+ * BenchFailureCancelled: somebody cancelled the run, or the daemon
+ * stopped during it.
+ */
+export const BenchFailureCancelled = "cancelled";
+/**
+ * BenchFailureModelChanged: before a request, the instance that the run
+ * measures was no longer the ready one. A benchmark never loads a model,
+ * so it stops.
+ */
+export const BenchFailureModelChanged = "model_changed";
+/**
+ * BenchFailureRequest: the gateway or the engine answered a request with
+ * an error, the reply broke off, or it held no token.
+ */
+export const BenchFailureRequest = "request_failed";
+/**
+ * CodeBenchBusy: a benchmark runs already. The status is 409.
+ */
+export const CodeBenchBusy = "bench_busy";
+/**
+ * CodeNoModelLoaded: no instance is ready, so there is nothing to
+ * measure. A benchmark never loads a model. The status is 409.
+ */
+export const CodeNoModelLoaded = "no_model_loaded";
+/**
+ * CodeBenchNotFound: no benchmark run has this ID. The status is 404.
+ */
+export const CodeBenchNotFound = "bench_not_found";
+/**
+ * CodeBenchNotRunning: the run has ended, so it cannot be cancelled.
+ * The status is 409.
+ */
+export const CodeBenchNotRunning = "bench_not_running";
+/**
+ * BenchRun is one benchmark run: what it measured, on what, and the
+ * results. It holds everything needed to repeat it: the suite, the settings
+ * of the requests, the model and the engine with its version, the launch
+ * settings of the instance, and the machine. It holds no prompt and no
+ * reply: the prompts are the fixed texts of the suite that Suite names, and
+ * of a reply only the counts and the times are kept.
+ */
+export interface BenchRun {
+  /**
+   * ID names the run, such as "b-20261219-153000-1a2b3c4d". It begins
+   * with the start time in UTC, so the IDs sort by time.
+   */
+  id: string;
+  /**
+   * State is how far the run is.
+   */
+  state: BenchState;
+  /**
+   * StartedAt is when the run started.
+   */
+  started_at: string /* RFC 3339 */;
+  /**
+   * EndedAt is when the run ended. It is null while the run measures.
+   */
+  ended_at: string /* RFC 3339 */ | null;
+  /**
+   * Failure says why the run was cancelled or failed. It is null
+   * otherwise.
+   */
+  failure: BenchFailure | null;
+  /**
+   * Progress says how far the run is.
+   */
+  progress: BenchProgress;
+  /**
+   * Suite names the version of the cases and of their fixed texts.
+   */
+  suite: string;
+  /**
+   * Settings are the settings of every request of the run.
+   */
+  settings: BenchSettings;
+  /**
+   * Target is the model that the run measures, as it was loaded.
+   */
+  target: BenchTarget;
+  /**
+   * Machine is the machine that the run measures on.
+   */
+  machine: BenchMachine;
+  /**
+   * Warmup is the first request, which fills the caches of the engine. It
+   * does not count in the medians. It is null until it has ended.
+   */
+  warmup: BenchSample | null;
+  /**
+   * Cases holds every case of the run in the order of the suite, with the
+   * requests that have ended.
+   */
+  cases: BenchCaseResult[];
+}
+/**
+ * BenchFailure says why a run did not finish.
+ */
+export interface BenchFailure {
+  /**
+   * Code is one of the BenchFailure codes.
+   */
+  code: string;
+  /**
+   * Message is for people.
+   */
+  message: string;
+}
+/**
+ * BenchProgress says how far a run is.
+ */
+export interface BenchProgress {
+  /**
+   * Step is the number of the request that runs now, from 1. After the
+   * end it is the number of the last request that started.
+   */
+  step: number /* int */;
+  /**
+   * Steps is the number of requests of the run, the warm-up included.
+   */
+  steps: number /* int */;
+  /**
+   * Case is the ID of the case of the request that runs now. It is empty
+   * after the end.
+   */
+  case: string;
+  /**
+   * Run is the number of the measured request of the case, from 1. It is
+   * 0 for the warm-up.
+   */
+  run: number /* int */;
+  /**
+   * Runs is the number of measured requests of each case.
+   */
+  runs: number /* int */;
+}
+/**
+ * BenchSettings are the settings of every request of a run.
+ */
+export interface BenchSettings {
+  /**
+   * Temperature is the temperature of every request.
+   */
+  temperature: number /* float64 */;
+  /**
+   * Runs is the number of measured requests of each case.
+   */
+  runs: number /* int */;
+  /**
+   * WarmupRuns is the number of warm-up requests before the measured
+   * ones.
+   */
+  warmup_runs: number /* int */;
+}
+/**
+ * BenchTarget is the instance that a run measures.
+ */
+export interface BenchTarget {
+  /**
+   * InstanceID is the ID of the instance.
+   */
+  instance_id: string;
+  /**
+   * Model is the ID of the model.
+   */
+  model: string;
+  /**
+   * ModelName is the name of the model that people read.
+   */
+  model_name: string;
+  /**
+   * ServedName is the "model" value of the requests.
+   */
+  served_name: string;
+  /**
+   * Engine is the ID of the engine.
+   */
+  engine: string;
+  /**
+   * EngineName is the name of the engine that people read.
+   */
+  engine_name: string;
+  /**
+   * EngineVersion is the version of the engine copy that the instance
+   * runs. It is empty when Spork does not know it.
+   */
+  engine_version: string;
+  /**
+   * ContextLength is the context length of the instance in tokens.
+   */
+  context_length: number /* int */;
+  /**
+   * LaunchSettings are the launch settings of the instance whose value
+   * differs from the default of the engine, as Instance.Settings gives
+   * them. It is empty for a start with the defaults.
+   */
+  launch_settings: { [key: string]: string | number | boolean };
+}
+/**
+ * BenchMachine is the machine that a run measures on. It holds no host
+ * name, no user name and no serial number. A text is empty and a size is 0
+ * when Spork could not read it.
+ */
+export interface BenchMachine {
+  /**
+   * Maker is the company that made the machine.
+   */
+  maker: string;
+  /**
+   * Product is the product name of the machine, as its firmware gives it.
+   */
+  product: string;
+  /**
+   * GPU is the name of the GPU that Spork uses.
+   */
+  gpu: string;
+  /**
+   * DriverVersion is the version of the NVIDIA driver.
+   */
+  driver_version: string;
+  /**
+   * GPUMemoryShareBytes is the memory of the GPU in bytes, as the driver
+   * reports it.
+   */
+  gpu_memory_share_bytes: number /* int64 */;
+}
+/**
+ * BenchSample is what one request measured.
+ */
+export interface BenchSample {
+  /**
+   * PromptTokens is the number of prompt tokens that the reply's usage
+   * block gives. It is 0 when the reply has no usage block.
+   */
+  prompt_tokens: number /* int */;
+  /**
+   * CachedTokens is the number of those tokens that the engine had in
+   * its cache.
+   */
+  cached_tokens: number /* int */;
+  /**
+   * OutputTokens is the number of tokens of the reply.
+   */
+  output_tokens: number /* int */;
+  /**
+   * TTFTSeconds is the time from the request to the first token.
+   */
+  ttft_seconds: number /* float64 */;
+  /**
+   * DecodeTokensPerSecond is the output tokens less one, over the time
+   * from the first token to the last. It is null for a reply of fewer
+   * than two tokens.
+   */
+  decode_tokens_per_second: number | null;
+  /**
+   * PromptTokensPerSecond is the prompt tokens that were not cached, over
+   * the time to the first token. It is null when the reply has no usage
+   * block.
+   */
+  prompt_tokens_per_second: number | null;
+}
+/**
+ * BenchMedians are the medians of the measured requests of one case. A
+ * value is null when no request gave it.
+ */
+export interface BenchMedians {
+  ttft_seconds: number | null;
+  decode_tokens_per_second: number | null;
+  prompt_tokens_per_second: number | null;
+}
+/**
+ * BenchCaseResult is one case of a run with its measured requests.
+ */
+export interface BenchCaseResult {
+  /**
+   * ID names the case, such as "conversation" or "prompt-500".
+   */
+  id: string;
+  /**
+   * Kind says what the case measures.
+   */
+  kind: BenchCaseKind;
+  /**
+   * PromptWords is the length of the text of a prompt case, in words. It
+   * is 0 for a generation case.
+   */
+  prompt_words: number /* int */;
+  /**
+   * MaxTokens is the max_tokens value of the requests of the case.
+   */
+  max_tokens: number /* int */;
+  /**
+   * Samples are the measured requests that have ended, in order.
+   */
+  samples: BenchSample[];
+  /**
+   * Median holds the medians of Samples.
+   */
+  median: BenchMedians;
+}
+/**
+ * BenchSummary is one saved run in the list.
+ */
+export interface BenchSummary {
+  id: string;
+  state: BenchState;
+  started_at: string /* RFC 3339 */;
+  target: BenchTarget;
+  machine: BenchMachine;
+  /**
+   * DecodeTokensPerSecond is the median decode speed over every measured
+   * request of the generation cases. It is null when there is none.
+   */
+  decode_tokens_per_second: number | null;
+}
+/**
+ * BenchListResponse is the answer of GET /api/v1/bench.
+ */
+export interface BenchListResponse {
+  /**
+   * Running is the run that the bench holds, or null. It measures now, or
+   * it has just ended and is being saved. A saved run is never listed in
+   * Results while it is held.
+   */
+  running: BenchRun | null;
+  /**
+   * Results are the saved runs, newest first.
+   */
+  results: BenchSummary[];
+  /**
+   * Keep is the number of runs that Spork keeps. A new run removes the
+   * oldest beyond it.
+   */
+  keep: number /* int */;
+}
+
+//////////
 // source: chat.go
 
 /**

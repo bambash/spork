@@ -566,6 +566,7 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 	s.srv.services.ModelFolders = &stubModelFolders{out: apitypes.ModelFolders{ExtraDirs: []string{}}}
 	s.srv.services.Engines = &stubEngines{out: apitypes.EnginesResponse{Engines: []apitypes.Engine{}}}
 	s.srv.services.EngineFolders = &stubEngineFolders{out: apitypes.EngineFolders{Dirs: []string{}}}
+	s.srv.services.Bench = &fakeBench{list: apitypes.BenchListResponse{Results: []apitypes.BenchSummary{}}}
 	first, second := s.signIn(), s.signIn()
 	at := withHost(s.host)
 	asWorkbench := func(r *http.Request) {
@@ -625,6 +626,10 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 		request(http.MethodGet, "/api/v1/engines", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/settings/engines", at, withBearer(s.token)),
 		request(http.MethodPut, "/api/v1/settings/engines", at, withBearer(s.token), withJSON(`{"dirs":[]}`)),
+		request(http.MethodGet, "/api/v1/bench", at, withBearer(s.token)),
+		request(http.MethodPost, "/api/v1/bench", at, withBearer(s.token)),
+		request(http.MethodGet, "/api/v1/bench/b-20260101-000000-0a0b0c0d", at, withBearer(s.token)),
+		request(http.MethodPost, "/api/v1/bench/b-20260101-000000-0a0b0c0d/cancel", at, withBearer(s.token)),
 
 		request(http.MethodGet, "/api/v1/nothing", at, withBearer(s.token)),
 		request(http.MethodDelete, "/api/v1/meta", at, withBearer(s.token)),

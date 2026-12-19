@@ -176,7 +176,7 @@ engines\<engine>\<version>\   managed engine installs
 tools\uv\              the Python tool Spork manages for engines that need Python
 logs\                  daemon log, one log per engine start, job logs (rotated)
 cache\                 release feeds, catalog, model cards
-history\               request log and usage history
+history\               request log, usage history, benchmark results (bench\, one JSON file per run)
 ```
 
 Models are **not** under the home directory by default. The user picks a models folder at

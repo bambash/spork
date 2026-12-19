@@ -277,3 +277,36 @@ func TestFoundInstallsSetDirsWhileSearchesRun(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestFoundInstallsKnownNeverSearches(t *testing.T) {
+	d1 := t.TempDir()
+	p := &probeEngine{id: engine.Basalt, copies: map[string]engine.Installation{d1: okCopy(d1)}}
+	f := newFoundInstalls([]engine.Engine{p}, []string{d1}, noEnv, testLogger(&syncBuffer{}))
+
+	// Nothing is kept yet: known answers false and runs no probe.
+	if _, ok := f.known(engine.Basalt); ok {
+		t.Fatal("known found a copy that nothing kept")
+	}
+	if got := p.probes(); len(got) != 0 {
+		t.Errorf("known probed %q, want no probe", got)
+	}
+
+	// A start keeps the copy; known returns it without another probe.
+	if _, _, err := f.Installation(context.Background(), engine.Basalt); err != nil {
+		t.Fatal(err)
+	}
+	probedBefore := len(p.probes())
+	inst, ok := f.known(engine.Basalt)
+	if !ok || inst.Root != d1 {
+		t.Fatalf("known = %+v, %v; want the copy in %s", inst, ok, d1)
+	}
+	if got := len(p.probes()); got != probedBefore {
+		t.Errorf("known probed the folders again: %d probes, want %d", got, probedBefore)
+	}
+
+	// A change of the folders forgets the kept copy.
+	f.setDirs(nil)
+	if _, ok := f.known(engine.Basalt); ok {
+		t.Error("known still found the copy after setDirs")
+	}
+}
