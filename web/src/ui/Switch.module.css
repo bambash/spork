@@ -1,0 +1,141 @@
+.root {
+  display: inline-flex;
+  gap: var(--space-3);
+  align-items: flex-start;
+}
+
+.control {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  /* Centres the track on the first line of the label. */
+  margin-top: calc((var(--leading-body) - 1.25rem) / 2);
+}
+
+/* The real checkbox covers the track and takes the clicks. */
+.input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.input:disabled {
+  cursor: not-allowed;
+}
+
+.track {
+  display: inline-flex;
+  align-items: center;
+  width: 2.25rem;
+  height: 1.25rem;
+  padding: 2px;
+  border: var(--line) solid var(--rule-strong);
+  border-radius: var(--radius-round);
+  background: var(--surface);
+  transition:
+    background-color var(--duration) var(--ease-out),
+    border-color var(--duration) var(--ease-out);
+}
+
+.thumb {
+  width: 0.875rem;
+  height: 0.875rem;
+  border-radius: var(--radius-round);
+  background: var(--ink-2);
+  transition:
+    transform var(--duration) var(--ease-out),
+    background-color var(--duration) var(--ease-out);
+}
+
+.input:is(:hover, [data-demo="hover"] *):not(:disabled) + .track {
+  border-color: var(--ink-2);
+}
+
+.input:checked + .track {
+  border-color: var(--primary);
+  background: var(--primary);
+}
+
+.input:checked + .track .thumb {
+  background: var(--on-primary);
+  transform: translateX(1rem);
+}
+
+.input:checked:is(:hover, [data-demo="hover"] *):not(:disabled) + .track {
+  border-color: var(--primary-hover);
+  background: var(--primary-hover);
+}
+
+.input:is(:focus-visible, [data-demo="focus"] *) + .track {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.input:disabled + .track {
+  border-color: var(--rule);
+  background: var(--press);
+}
+
+.input:disabled + .track .thumb {
+  background: var(--ink-3);
+}
+
+.input:disabled:checked + .track .thumb {
+  background: var(--surface);
+}
+
+.text {
+  display: grid;
+  gap: 2px;
+  /* The label gives the control its baseline, so it sits on a line of text.
+     The text stays at the top, as the only part that aligns this way. */
+  align-self: baseline;
+  min-width: 0;
+}
+
+.label {
+  cursor: pointer;
+}
+
+.root:has(.input:disabled) .label {
+  color: var(--ink-3);
+  cursor: not-allowed;
+}
+
+.hint {
+  color: var(--ink-2);
+  font: var(--type-small);
+}
+
+/* A contrast theme repaints backgrounds, and the thumb is a background. With
+   system colours the thumb shows, and "on" is filled as well as moved. */
+@media (forced-colors: active) {
+  .thumb {
+    background-color: ButtonText;
+  }
+
+  .input:checked + .track,
+  .input:checked:is(:hover, [data-demo="hover"] *):not(:disabled) + .track {
+    border-color: Highlight;
+    background-color: Highlight;
+  }
+
+  .input:checked + .track .thumb {
+    background-color: HighlightText;
+  }
+
+  .input:disabled + .track,
+  .input:disabled:checked + .track {
+    border-color: GrayText;
+    background-color: Canvas;
+  }
+
+  .input:disabled + .track .thumb,
+  .input:disabled:checked + .track .thumb {
+    background-color: GrayText;
+  }
+}

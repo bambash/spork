@@ -1,0 +1,236 @@
+/*
+ * The ticket is two layers behind the content: the edge colour, and the
+ * surface one pixel inside it. Both carry the same mask, which bites a row of
+ * half circles out of the top edge. The result is a hairline that follows the
+ * perforation.
+ */
+.ticket {
+  --notch: 3px;
+  --pitch: 10px;
+
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  gap: var(--space-2);
+  align-content: start;
+  min-width: 0;
+  padding: calc(var(--space-3) + var(--notch)) var(--space-3) var(--space-3);
+  animation: arrive var(--duration-slow) var(--ease-out);
+}
+
+.ticket::before,
+.ticket::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+}
+
+.ticket::before {
+  border-radius: 0 0 var(--radius-control) var(--radius-control);
+  background: var(--rule-strong);
+  mask: radial-gradient(
+      circle at 50% 0,
+      transparent var(--notch),
+      black calc(var(--notch) + 0.5px)
+    )
+    0 0 / var(--pitch) 100% round;
+}
+
+.ticket::after {
+  background: var(--surface);
+  clip-path: inset(
+    1px round 0 0 calc(var(--radius-control) - 1px) calc(var(--radius-control) - 1px)
+  );
+  mask: radial-gradient(
+      circle at 50% 0,
+      transparent calc(var(--notch) + 1px),
+      black calc(var(--notch) + 1.5px)
+    )
+    0 0 / var(--pitch) 100% round;
+}
+
+/* A ticket arrives from the rail above it. */
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(-0.375rem);
+  }
+}
+
+.head {
+  display: flex;
+  gap: var(--space-3);
+  align-items: baseline;
+  justify-content: space-between;
+  padding-bottom: var(--space-2);
+  border-bottom: var(--line) dashed var(--rule-strong);
+  color: var(--ink-2);
+  font: var(--type-data);
+  font-variant-numeric: tabular-nums;
+}
+
+.number {
+  color: var(--ink-2);
+  font: var(--type-data);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.body {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* A long name wraps. The names of two variants differ at the end, so the end
+   must stay in sight. */
+.title {
+  font: var(--type-subheading);
+  overflow-wrap: anywhere;
+}
+
+.detail {
+  color: var(--ink-2);
+  font: var(--type-small);
+}
+
+.foot {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+}
+
+.figure {
+  font: var(--type-data);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* The progress of a load: a thin bar, then the percentage in the data face.
+   The bar is thinner than a meter, because the ticket is not about it. */
+.progress {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  /* One line of the data face, with a number or without one. */
+  min-height: var(--leading-small);
+}
+
+.track {
+  flex: 1;
+  min-width: 0;
+  height: 0.375rem;
+  border: var(--line) solid var(--rule-strong);
+  border-radius: 1px;
+  background: var(--surface);
+}
+
+.fill {
+  height: 100%;
+  background: var(--ink);
+  transition: width var(--duration-slow) var(--ease-out);
+}
+
+/* The engine reports no value: an empty bar with a dashed edge, as on a
+   meter that is not read. It has no fill, so it claims nothing. */
+.unknown {
+  border-style: dashed;
+  background: transparent;
+}
+
+/* Room for "100%", so the bar keeps its length while the number grows. The
+   spinner of a load without a value stands in the same place. */
+.percent {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 2.25rem;
+  color: var(--ink-2);
+  font: var(--type-data);
+  font-variant-numeric: tabular-nums;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding-top: var(--space-1);
+}
+
+/* On the pass a ticket is one row. */
+.compact {
+  display: inline-flex;
+  gap: var(--space-3);
+  align-items: baseline;
+  max-width: 22rem;
+  padding: calc(var(--space-2) + var(--notch)) var(--space-3) var(--space-2);
+}
+
+/* The pass is one row high, so a long name is cut here. A name that is cut
+   takes the focus and shows in full in a tooltip, and the ticket on the page
+   shows all of it. */
+.compact .title {
+  flex: 0 1 auto;
+  min-width: 3rem;
+}
+
+.compact .state {
+  flex: none;
+  align-self: center;
+}
+
+/* In one row the bar is a line along the foot of the ticket, and the
+   percentage follows the status. The line has the colour of an edge, so the
+   ink of the fill stands out on it. */
+.compact .progress {
+  display: contents;
+}
+
+.compact .track {
+  position: absolute;
+  right: var(--space-3);
+  bottom: 0.1875rem;
+  left: var(--space-3);
+  height: var(--line-strong);
+  border: 0;
+  border-radius: 0;
+  background: var(--rule-strong);
+}
+
+.compact .unknown {
+  height: 0;
+  border-top: var(--line-strong) dashed var(--rule-strong);
+  background: transparent;
+}
+
+.compact .percent {
+  min-width: 0;
+}
+
+/* A contrast theme repaints backgrounds. The two layers of the ticket are
+   backgrounds, so they keep their drawing and take the colours of the theme:
+   the ticket then still has its edge. The fill and the line of the progress
+   are backgrounds too. */
+@media (forced-colors: active) {
+  .ticket::before,
+  .ticket::after {
+    --rule-strong: CanvasText;
+    --surface: Canvas;
+    forced-color-adjust: none;
+  }
+
+  .fill {
+    background-color: CanvasText;
+  }
+
+  .compact .track {
+    background-color: GrayText;
+  }
+
+  .compact .unknown {
+    background-color: transparent;
+  }
+}

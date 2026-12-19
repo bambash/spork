@@ -1,10 +1,125 @@
-// The placeholder workbench. The design tokens, the shell and the pages
-// replace it.
+import { Suspense, useEffect, useRef, type ReactNode } from "react";
+import { Route, Switch, useLocation } from "wouter";
+
+import { PrefsProvider } from "./app/prefs";
+import { RootBoundary } from "./app/RootBoundary";
+import { routes, type RouteEntry } from "./app/routes";
+import { NotBuiltYet } from "./pages/NotBuiltYet";
+import { NotFound } from "./pages/NotFound";
+import { PAGE_TITLE_ID, Page } from "./shell/Page";
+import { PageBoundary } from "./shell/PageBoundary";
+import { Shell } from "./shell/Shell";
+import { useT, type StringKey } from "./strings";
+
+interface TitledPageProps {
+  readonly title: StringKey;
+  readonly strapline: StringKey;
+  readonly children: ReactNode;
+}
+
+// Draws the page header and names the browser tab after the page.
+function TitledPage({ title, strapline, children }: TitledPageProps) {
+  const t = useT();
+  const pageTitle = t(title);
+  const documentTitle = t("shell.documentTitle", { page: pageTitle });
+  useEffect(() => {
+    document.title = documentTitle;
+  }, [documentTitle]);
+  return (
+    <Page title={pageTitle} strapline={t(strapline)}>
+      <PageBoundary>
+        {/* A page can load its code on demand. The header shows at once. */}
+        <Suspense fallback={null}>{children}</Suspense>
+      </PageBoundary>
+    </Page>
+  );
+}
+
+function RoutePage({ route }: { readonly route: RouteEntry }) {
+  const t = useT();
+  return (
+    <TitledPage title={route.title} strapline={route.strapline}>
+      {route.element ?? <NotBuiltYet summary={t(route.summary)} />}
+    </TitledPage>
+  );
+}
+
+/**
+ * After the user picks another page, the view starts at the top and the page
+ * title takes the focus. A screen reader then reads the new title, and the
+ * next Tab goes into the page. The first page load keeps the browser's own
+ * focus. A step through the history keeps the scroll position that the
+ * browser restores.
+ */
+function useFocusOnNavigation(): void {
+  const [location] = useLocation();
+  const previous = useRef(location);
+  const address = useRef(window.location.pathname);
+  const throughHistory = useRef(false);
+
+  useEffect(() => {
+    // The browser also fires this event for a link to a part of the same
+    // page, such as the skip link. Only a step to another page counts. The
+    // flag would else wait, and the next page would keep the old offset.
+    const onPopState = (): void => {
+      if (window.location.pathname !== address.current) {
+        throughHistory.current = true;
+      }
+    };
+    // Capture: this must run before the router's own listener renders the page.
+    window.addEventListener("popstate", onPopState, true);
+    return () => window.removeEventListener("popstate", onPopState, true);
+  }, []);
+
+  useEffect(() => {
+    if (previous.current === location) {
+      return;
+    }
+    previous.current = location;
+    address.current = window.location.pathname;
+    if (throughHistory.current) {
+      throughHistory.current = false;
+    } else {
+      window.scrollTo(0, 0);
+    }
+    document.getElementById(PAGE_TITLE_ID)?.focus({ preventScroll: true });
+  }, [location]);
+}
+
+function Workbench() {
+  useFocusOnNavigation();
+  return (
+    <Shell>
+      <Switch>
+        {routes.map((route) => (
+          <Route key={route.id} path={route.path} nest={route.nest ?? false}>
+            <RoutePage route={route} />
+          </Route>
+        ))}
+        <Route>
+          <TitledPage title="notfound.title" strapline="notfound.strapline">
+            <NotFound />
+          </TitledPage>
+        </Route>
+      </Switch>
+    </Shell>
+  );
+}
+
+/**
+ * The workbench. It uses the address of the browser. A test wraps it in a
+ * router with a location held in memory.
+ *
+ * Two boundaries catch a failure. Each page has its own, inside the shell,
+ * so the shell stays. The outer one catches a failure of the shell itself,
+ * so the window never goes blank.
+ */
 export function App() {
   return (
-    <main>
-      <h1>Spork</h1>
-      <p>The local inference workshoppe for RTX Spark.</p>
-    </main>
+    <RootBoundary>
+      <PrefsProvider>
+        <Workbench />
+      </PrefsProvider>
+    </RootBoundary>
   );
 }

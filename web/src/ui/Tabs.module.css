@@ -1,0 +1,96 @@
+.root {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+/* Tabs wrap when they do not fit. A row that scrolls sideways would hide
+   tabs and clip the focus ring. */
+.list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-5);
+  border-bottom: var(--line) solid var(--rule);
+}
+
+.tab {
+  display: inline-flex;
+  flex: none;
+  flex-direction: column;
+  /* The label stands in the middle of its room, over the rule. */
+  align-items: center;
+  /* The rule under the open tab lies on the rule of the list. */
+  margin-bottom: -1px;
+  padding: var(--space-2) 0;
+  border: 0;
+  border-bottom: var(--line-strong) solid transparent;
+  background: none;
+  color: var(--ink-2);
+  font: var(--type-label);
+  cursor: pointer;
+  transition:
+    color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out);
+}
+
+/* The open tab is heavier, and heavier text is wider. Every tab keeps the
+   room of its heavier form, so no tab moves when another one opens. The copy
+   of the label has no height, is not drawn and is not read. */
+.tab::after {
+  height: 0;
+  overflow: hidden;
+  content: attr(data-label);
+  content: attr(data-label) / "";
+  font-weight: var(--weight-strong);
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+.tab:is(:hover, [data-demo="hover"] *):not(:disabled, [aria-selected="true"]) {
+  border-bottom-color: var(--rule-strong);
+  color: var(--ink);
+}
+
+.tab[aria-selected="true"] {
+  border-bottom-color: var(--rule-heavy);
+  color: var(--ink);
+  font-weight: var(--weight-strong);
+}
+
+.tab:disabled {
+  color: var(--ink-3);
+  cursor: not-allowed;
+}
+
+.tab:focus-visible {
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+.panel {
+  min-width: 0;
+}
+
+.panel:focus-visible {
+  outline-offset: 4px;
+  border-radius: 2px;
+}
+
+/* A contrast theme paints a transparent border, so every tab would get the
+   rule of the open tab. The other tabs take the background colour, and no
+   tab lies on the rule of the list, which would leave gaps in it. */
+@media (forced-colors: active) {
+  .tab {
+    margin-bottom: 0;
+    border-bottom-color: Canvas;
+  }
+
+  .tab:is(:hover, [data-demo="hover"] *):not(:disabled, [aria-selected="true"]) {
+    border-bottom-color: GrayText;
+  }
+
+  .tab[aria-selected="true"] {
+    border-bottom-color: Highlight;
+  }
+}

@@ -1,0 +1,37 @@
+.empty {
+  display: grid;
+  gap: var(--space-1);
+  justify-items: start;
+  min-width: 0;
+}
+
+.title {
+  font: var(--type-body);
+  font-weight: var(--weight-medium);
+}
+
+.voice {
+  font: var(--type-strapline);
+}
+
+.body {
+  max-width: var(--measure);
+  color: var(--ink-2);
+  font: var(--type-body);
+}
+
+.action {
+  padding-top: var(--space-2);
+}
+
+/* A link that stands alone is one line of text high. This gives the pointer
+   more to hit, and changes nothing that shows. */
+.action a {
+  position: relative;
+}
+
+.action a::after {
+  position: absolute;
+  inset: -0.25rem 0;
+  content: "";
+}

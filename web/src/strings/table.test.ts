@@ -1,0 +1,192 @@
+import { describe, expect, test } from "vitest";
+
+import { table, translate, type Entry, type StringKey } from "./index";
+
+const entries = Object.entries(table) as [StringKey, Entry][];
+const flavoured = entries.filter(
+  (entry): entry is [StringKey, Exclude<Entry, string>] => typeof entry[1] !== "string",
+);
+
+/** Every form of an entry that a user can read. */
+function forms(entry: Entry): string[] {
+  return typeof entry === "string" ? [entry] : [entry.flavoured, entry.literal];
+}
+
+/** The string a user reads with plain speech on. */
+function literalOf(entry: Entry): string {
+  return typeof entry === "string" ? entry : entry.literal;
+}
+
+// Words that belong to the kitchen. "Serve", "recipe" and "prep" are not in
+// the list: they are the literal terms (docs/brand.md section 2).
+const kitchenWords =
+  /\b(kitchen|pantry|menu|stoves?|ovens?|chef|cook(s|ed|ing)?|taste|receipts?|dish(es)?|deliver(y|ies)|order up|86'd|table talk|front of house|house rules|mise en place|inspect(ed|ion)?|the line|the pass|plate|tickets?|linen|cast iron)\b/i;
+
+describe("the string table", () => {
+  test("has flavoured strings to check", () => {
+    expect(flavoured.length).toBeGreaterThan(10);
+  });
+
+  test.each(flavoured)("%s has a literal twin", (_key, entry) => {
+    expect(entry.flavoured.trim()).not.toBe("");
+    expect(entry.literal.trim()).not.toBe("");
+    expect(entry.literal).not.toBe(entry.flavoured);
+  });
+
+  test.each(flavoured)("%s keeps the same values in both forms", (_key, entry) => {
+    const marks = (text: string): string[] => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1] ?? "").sort();
+    expect(marks(entry.literal)).toEqual(marks(entry.flavoured));
+  });
+
+  test.each(entries)("%s is clean", (_key, entry) => {
+    for (const text of forms(entry)) {
+      expect(text).not.toBe("");
+      expect(text).toBe(text.trim());
+      expect(text).not.toMatch(/ {2}/);
+      // docs/brand.md section 2: no exclamation marks, no emoji.
+      expect(text).not.toContain("!");
+      expect(text).not.toMatch(/\p{Extended_Pictographic}/u);
+    }
+  });
+
+  test.each(entries)("%s has no kitchen word in plain speech", (_key, entry) => {
+    expect(literalOf(entry)).not.toMatch(kitchenWords);
+  });
+
+  test("keeps the labels of controls literal", () => {
+    // The two themes have names. Everything else a control says is a plain word.
+    const named = new Set<StringKey>(["prefs.theme.linen", "prefs.theme.castIron"]);
+    for (const [key, entry] of entries) {
+      const labelsAControl = /^(nav|action|prefs|rail\.(label|open)|shell|button|field)\./.test(key);
+      if (labelsAControl && !named.has(key)) {
+        expect(typeof entry, key).toBe("string");
+      }
+    }
+  });
+
+  test("keeps errors, failed pages, missing readings and the kinds of memory literal", () => {
+    const checked: StringKey[] = [];
+    for (const [key, entry] of entries) {
+      if (
+        /^(notfound|pagefail|appfail|notice|field|reading|plate\.fill)\./.test(key) ||
+        /\.(error|over\w*|\w+Partial|\w+AtMost)$/.test(key)
+      ) {
+        checked.push(key);
+        expect(typeof entry, key).toBe("string");
+        expect(literalOf(entry), key).not.toMatch(kitchenWords);
+      }
+    }
+    // The patterns above still find the strings they are written for.
+    expect(checked).toEqual(
+      expect.arrayContaining([
+        "pagefail.title",
+        "appfail.title",
+        "appfail.body",
+        "reading.none",
+        "plate.over",
+        "plate.overAtLeast",
+        "plate.usedPartial",
+        "plate.freeAtMost",
+        "plate.fill.reserved",
+        "plate.fill.locked",
+        "plate.fill.other",
+      ]),
+    );
+  });
+
+  test("names the three kinds of memory that a fill can mean", () => {
+    expect([
+      table["plate.fill.reserved"],
+      table["plate.fill.locked"],
+      table["plate.fill.other"],
+    ]).toEqual(["reserved", "locked", "held by another program"]);
+  });
+
+  test("keeps a unit beside its number: the space between them does not break", () => {
+    expect(table["amount.unit"]).toBe("{amount}\u00a0{unit}");
+    expect(translate("amount.unit", false, { amount: "19.6", unit: table["unit.gb"] })).toBe(
+      "19.6\u00a0GB",
+    );
+  });
+
+  test("puts no unit of its own into a sentence about amounts", () => {
+    // Each number arrives with its unit (docs/brand.md section 2, rule 3), so
+    // a sentence that added one would say it twice.
+    for (const key of [
+      "plate.used",
+      "plate.usedPartial",
+      "plate.over",
+      "plate.overAtLeast",
+      "meter.value",
+    ] as const) {
+      expect(table[key], key).not.toMatch(/\{unit\}|\b[MG]B\b/);
+    }
+  });
+
+  test("gives the navigation its eleven literal labels", () => {
+    const labels = [
+      "home",
+      "serve",
+      "chat",
+      "models",
+      "discover",
+      "engines",
+      "doctor",
+      "bench",
+      "usage",
+      "integrations",
+      "settings",
+    ].map((id) => table[`nav.${id}` as StringKey]);
+    expect(labels).toEqual([
+      "Home",
+      "Serve",
+      "Chat",
+      "Models",
+      "Discover",
+      "Engines",
+      "Doctor",
+      "Bench",
+      "Usage",
+      "Integrations",
+      "Settings",
+    ]);
+  });
+
+  test("names the empty pass as the brand brief does", () => {
+    expect(table["pass.empty"]).toEqual({
+      flavoured: "The kitchen is closed",
+      literal: "Nothing is loaded",
+    });
+  });
+});
+
+describe("translate", () => {
+  test("returns a literal entry in both speech modes", () => {
+    expect(translate("nav.home", false)).toBe("Home");
+    expect(translate("nav.home", true)).toBe("Home");
+  });
+
+  test("returns the flavoured string, or its twin with plain speech", () => {
+    expect(translate("pass.empty", false)).toBe("The kitchen is closed");
+    expect(translate("pass.empty", true)).toBe("Nothing is loaded");
+  });
+
+  test("fills in the values", () => {
+    expect(translate("plate.used", false, { used: "19.6 GB", limit: "96 GB" })).toBe(
+      "19.6 GB of 96 GB used",
+    );
+    expect(translate("ticket.number", false, { number: 14 })).toBe("No. 14");
+  });
+
+  test("fills in the values of a flavoured string in both forms", () => {
+    expect(translate("grade.date", false, { date: "March 14, 2026" })).toBe(
+      "Inspected March 14, 2026",
+    );
+    expect(translate("grade.date", true, { date: "March 14, 2026" })).toBe("Checked March 14, 2026");
+  });
+
+  test("leaves a mark without a value in place", () => {
+    expect(translate("grade.letter", false, {})).toBe("Grade {grade}");
+    expect(translate("grade.letter", false)).toBe("Grade {grade}");
+  });
+});

@@ -1,0 +1,44 @@
+.anchor {
+  display: inline-flex;
+}
+
+.bubble {
+  /* The distance to the control. The component sets it. */
+  --gap: 0px;
+
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: var(--z-tooltip);
+  max-width: 18rem;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-control);
+  background: var(--ink);
+  color: var(--paper);
+  font: var(--type-small);
+  /* A long name without a space, such as the name of a model, still wraps. */
+  overflow-wrap: anywhere;
+  animation: arrive var(--duration-fast) var(--ease-out);
+}
+
+/* An unseen strip fills the gap between the control and the bubble. The
+   pointer can move from one to the other, and the bubble stays. */
+.bubble::before {
+  position: absolute;
+  inset: calc(-1 * var(--gap)) 0;
+  content: "";
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+  }
+}
+
+/* A contrast theme gives the bubble the colours of the page. An edge keeps
+   it apart from what lies under it. */
+@media (forced-colors: active) {
+  .bubble {
+    border: var(--line) solid CanvasText;
+  }
+}

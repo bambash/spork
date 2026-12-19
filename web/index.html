@@ -5,6 +5,33 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
     <title>Spork</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <!-- Sets the stored theme before the first paint. It is a file because
+         the server's Content-Security-Policy forbids inline scripts. -->
+    <script vite-ignore src="/boot.js"></script>
+    <!-- The faces that every page shows at once. Loading them early keeps
+         the text from changing face after the first paint. -->
+    <link
+      rel="preload"
+      as="font"
+      type="font/woff2"
+      crossorigin
+      href="/node_modules/@fontsource-variable/atkinson-hyperlegible-next/files/atkinson-hyperlegible-next-latin-wght-normal.woff2"
+    />
+    <link
+      rel="preload"
+      as="font"
+      type="font/woff2"
+      crossorigin
+      href="/node_modules/@fontsource-variable/fraunces/files/fraunces-latin-opsz-normal.woff2"
+    />
+    <link
+      rel="preload"
+      as="font"
+      type="font/woff2"
+      crossorigin
+      href="/node_modules/@fontsource-variable/fraunces/files/fraunces-latin-wght-italic.woff2"
+    />
   </head>
   <body>
     <div id="root"></div>

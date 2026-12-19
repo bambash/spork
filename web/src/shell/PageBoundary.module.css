@@ -1,0 +1,5 @@
+/* The message of an error can hold a long address without a space. */
+.detail {
+  font: var(--type-data);
+  overflow-wrap: anywhere;
+}

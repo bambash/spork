@@ -1,0 +1,489 @@
+.gallery {
+  display: grid;
+  gap: var(--space-7);
+  min-width: 0;
+}
+
+.gallery code {
+  font: var(--type-data);
+}
+
+/* The first lines of the page: what the reader looks at, then the index. */
+.top {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.sample {
+  max-width: var(--measure);
+  font: var(--type-lead);
+}
+
+/* The index: the sections as one line of links, like the foot of a menu. */
+.index ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-4);
+  font: var(--type-small);
+}
+
+.index a {
+  display: inline-block;
+  /* A line of the index is 24 pixels high, so each link is easy to hit. */
+  padding-block: 0.1875rem;
+  color: var(--slate);
+  text-underline-offset: 0.2em;
+}
+
+.index a:hover {
+  color: var(--ink);
+}
+
+.group {
+  display: grid;
+  gap: var(--space-3);
+  align-content: start;
+  min-width: 0;
+}
+
+/* A wide piece, such as a table or the pass, scrolls inside its own box. It
+   must not make the gallery wider than the page. */
+.group > *,
+.specimen > * {
+  min-width: 0;
+}
+
+.group + .group {
+  padding-top: var(--space-4);
+}
+
+.groupTitle {
+  font: var(--type-subheading);
+}
+
+.note {
+  max-width: var(--measure);
+  color: var(--ink-2);
+  font: var(--type-small);
+}
+
+.muted {
+  color: var(--ink-2);
+  font: var(--type-small);
+}
+
+.specimens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-5) var(--space-6);
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.specimen {
+  display: grid;
+  gap: var(--space-2);
+  align-content: start;
+  min-width: 0;
+  margin: 0;
+}
+
+.wide {
+  flex: 1 1 100%;
+}
+
+.field {
+  flex: 0 1 16rem;
+  width: 16rem;
+}
+
+.caption {
+  color: var(--ink-2);
+  font: var(--type-micro);
+}
+
+.stage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-4);
+  align-items: center;
+  min-width: 0;
+}
+
+.field .stage,
+.wide .stage {
+  display: grid;
+}
+
+.field .stage > *,
+.wide .stage > * {
+  min-width: 0;
+}
+
+/* The state matrix. */
+.matrixScroll {
+  max-width: 100%;
+  /* Room for the focus rings at the edges. */
+  margin: calc(-1 * var(--space-1));
+  padding: var(--space-1);
+  /* Positioned, so the box also clips the hidden label of a busy button. */
+  position: relative;
+  overflow-x: auto;
+}
+
+.matrix {
+  border-collapse: collapse;
+}
+
+.matrix th {
+  padding: var(--space-2) var(--space-5) var(--space-2) 0;
+  color: var(--ink-2);
+  font: var(--type-micro);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.matrix td {
+  padding: var(--space-2) var(--space-5) var(--space-2) 0;
+}
+
+/* Colour. */
+/* The name gives the cell its baseline, so it sits on the line of the row. */
+.tokenName {
+  display: flex;
+  gap: var(--space-3);
+  align-items: baseline;
+  font-weight: var(--weight-regular);
+}
+
+.swatch {
+  flex: none;
+  align-self: center;
+  width: 2.5rem;
+  height: 1.25rem;
+  border: var(--line) solid var(--rule-strong);
+  border-radius: 2px;
+}
+
+.gallery td.wrap {
+  min-width: 14rem;
+  white-space: normal;
+}
+
+/* A cell of the state tables holds a control, which is taller than a line of
+   text. */
+.matrix :is(td, th) {
+  vertical-align: middle;
+}
+
+.fills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-6);
+}
+
+.fill {
+  display: inline-flex;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.fillSwatch {
+  width: 4rem;
+  height: 1.25rem;
+  border: var(--line) solid var(--rule-heavy);
+  border-radius: 1px;
+  background-color: var(--surface);
+}
+
+.ratio {
+  display: inline-flex;
+  gap: 0.375rem;
+  align-items: baseline;
+}
+
+.ratio > svg {
+  flex: none;
+  align-self: center;
+}
+
+.ratioPass {
+  color: var(--basil);
+}
+
+.ratioFail {
+  color: var(--beet);
+}
+
+/* Type. */
+.faces {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.faceDisplay {
+  font: 500 2rem / 1.2 var(--font-display);
+}
+
+.faceDisplay em {
+  font-weight: 400;
+}
+
+.faceText {
+  font: var(--type-lead);
+}
+
+.weightMedium {
+  font-weight: var(--weight-medium);
+}
+
+.weightStrong {
+  font-weight: var(--weight-strong);
+}
+
+.faceMono {
+  font: var(--type-data);
+  font-size: var(--text-body);
+  line-height: var(--leading-body);
+}
+
+/* Lines of text with controls on them. */
+.lines {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-4);
+  align-items: baseline;
+  overflow: hidden;
+}
+
+/* An empty box has its baseline at its own edge. On a line of text it comes
+   to rest on the baseline of the line, and it draws a hairline from there. */
+.lineRule {
+  position: relative;
+  width: 0;
+  height: 0;
+  margin-right: calc(-1 * var(--space-4));
+}
+
+.lineRule::after {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  border-top: var(--line) solid var(--rule-strong);
+  content: "";
+}
+
+.lineData {
+  font: var(--type-data);
+}
+
+.typeScale {
+  display: grid;
+}
+
+.typeRow {
+  display: grid;
+  grid-template-columns: minmax(0, 17rem) minmax(0, 1fr);
+  gap: var(--space-2) var(--space-5);
+  align-items: baseline;
+  padding: var(--space-3) 0;
+  border-bottom: var(--line) solid var(--rule);
+}
+
+.typeMeta {
+  display: grid;
+  gap: 2px;
+}
+
+.typeSample {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Measures. */
+.spaces {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.spaceRow {
+  display: grid;
+  grid-template-columns: 6rem 4rem minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.spaceBar {
+  height: 0.75rem;
+  background: var(--ink);
+}
+
+.shapes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4) var(--space-6);
+}
+
+.shape {
+  display: inline-flex;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.radius {
+  width: 2.5rem;
+  height: 2.5rem;
+  border: var(--line) solid var(--rule-heavy);
+  background: var(--surface);
+}
+
+.lineSample {
+  width: 2.5rem;
+  border-top: 0 solid var(--rule-heavy);
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: var(--space-5) var(--space-6);
+  padding-top: var(--space-4);
+}
+
+/* Side by side, the groups need no room between them. */
+.columns .group + .group {
+  padding-top: 0;
+}
+
+.values {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.valueRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-3);
+  align-items: baseline;
+  justify-content: space-between;
+  padding: var(--space-1) 0;
+  border-bottom: var(--line) solid var(--rule);
+}
+
+.valueRow dd {
+  color: var(--ink-2);
+  font: var(--type-data);
+}
+
+/* The mark and the icons. */
+.onPass,
+.onInk,
+.lockup {
+  display: inline-flex;
+  gap: var(--space-3);
+  align-items: center;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-control);
+}
+
+.onPass {
+  background: var(--pass);
+}
+
+.onInk {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.lockup {
+  gap: var(--space-2);
+  padding: 0;
+}
+
+.enlarged {
+  display: inline-flex;
+  border: var(--line) solid var(--rule);
+  background: var(--surface);
+}
+
+.icons {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+  gap: var(--space-3) var(--space-4);
+}
+
+.icon {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  min-width: 0;
+}
+
+.iconSizes {
+  display: inline-flex;
+  flex: none;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+/* Surfaces. */
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 22rem));
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.leaders {
+  max-width: 26rem;
+}
+
+.notices {
+  display: grid;
+  gap: var(--space-3);
+  justify-items: start;
+  max-width: 44rem;
+}
+
+.notices > div {
+  justify-self: stretch;
+}
+
+/* The pass, as it sits in the masthead. */
+.band {
+  display: flex;
+  align-items: center;
+  height: var(--pass-height);
+  border-bottom: var(--line-heavy) solid var(--rule-heavy);
+  background: var(--pass);
+}
+
+.tickets {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: var(--space-5) var(--space-4);
+  align-items: start;
+}
+
+.plates {
+  max-width: 46rem;
+}
+
+.meters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: var(--space-5) var(--space-6);
+  max-width: 54rem;
+}
+
+@media (max-width: 40rem) {
+  .typeRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

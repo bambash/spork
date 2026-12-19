@@ -1,0 +1,13 @@
+/* The box may get narrower than its text. The line inside it is then cut. */
+.box {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.line {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
