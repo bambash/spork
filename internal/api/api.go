@@ -170,6 +170,9 @@ type Services struct {
 	// EngineCopies makes a copy of an engine the default, checks a copy
 	// again, and takes a copy out of Spork.
 	EngineCopies EngineCopies `feature:"engine_copies"`
+	// Catalog gives the catalog of the models that Spork knows to run, with
+	// the source of every claim. It is data inside the binary.
+	Catalog Catalog `feature:"catalog"`
 }
 
 // Daemon is what the API asks of the daemon process.

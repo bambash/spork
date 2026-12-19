@@ -449,6 +449,218 @@ export interface BenchListResponse {
 }
 
 //////////
+// source: catalog.go
+
+/**
+ * Catalog is the answer of GET /api/v1/catalog: the models that Spork knows
+ * to run, how fast they ran and where, and the source of every claim. It is
+ * also the form of the catalog file that ships inside Spork.
+ */
+export interface Catalog {
+  /**
+   * SchemaVersion is the version of this form. Spork reads only the
+   * version that it was built with.
+   */
+  schema_version: number /* int */;
+  /**
+   * Version is the version of the content, 1 or more. A newer catalog has
+   * a higher version.
+   */
+  version: number /* int */;
+  /**
+   * Families are the model families, at most 64.
+   */
+  families: CatalogFamily[];
+}
+/**
+ * CatalogFamily is one model with all its variants.
+ */
+export interface CatalogFamily {
+  /**
+   * ID names the family, such as "heron-7b": lower-case letters, digits,
+   * "-" and ".". It is unique in the catalog.
+   */
+  id: string;
+  /**
+   * Name is the name that people read.
+   */
+  name: string;
+  /**
+   * GoodAt says what the model is good at. It is empty when the catalog
+   * makes no such claim.
+   */
+  good_at: string;
+  /**
+   * GoodAtProvenance is the source of GoodAt. It is null when GoodAt is
+   * empty.
+   */
+  good_at_provenance: CatalogProvenance | null;
+  /**
+   * Variants are the variants of the family, 1 to 16.
+   */
+  variants: CatalogVariant[];
+}
+/**
+ * CatalogVariant is a family in one format and one quantisation, verified
+ * with one engine.
+ */
+export interface CatalogVariant {
+  /**
+   * ID names the variant. It is unique in the catalog, among the families
+   * too.
+   */
+  id: string;
+  /**
+   * Format is the format of the files, as in Model.Format: "basalt_pack",
+   * "gguf" or "safetensors". It is the format that Engine serves.
+   */
+  format: string;
+  /**
+   * Quant is the quantisation, such as "Q4_K_M", or empty.
+   */
+  quant: string;
+  /**
+   * Engine is the ID of the engine that the variant was verified with, as
+   * in Model.Engine.
+   */
+  engine: string;
+  /**
+   * EngineProvenance is the source of the claim that the variant runs on
+   * Engine.
+   */
+  engine_provenance: CatalogProvenance;
+  /**
+   * Download is where the files come from, in the terms of
+   * HubDownloadRequest. It is null when the catalog records no source:
+   * the workbench then offers no download.
+   */
+  download: CatalogDownload | null;
+  /**
+   * Measurements are the speeds that were measured, each on one machine
+   * with one engine. At most 8.
+   */
+  measurements: CatalogMeasurement[];
+  /**
+   * Note is a caveat that a reader of the speeds needs, such as a model
+   * that is larger than the memory of the machine. It is empty when the
+   * catalog has none.
+   */
+  note: string;
+  /**
+   * NoteProvenance is the source of Note. It is null when Note is empty.
+   */
+  note_provenance: CatalogProvenance | null;
+}
+/**
+ * CatalogDownload is the source of a variant: one choice of one repo of the
+ * Hub at one commit.
+ */
+export interface CatalogDownload {
+  /**
+   * Repo is the repo ID: owner/name.
+   */
+  repo: string;
+  /**
+   * Revision is the commit, as 40 lower-case hexadecimal digits. A branch
+   * or a tag can move, so the catalog pins a commit.
+   */
+  revision: string;
+  /**
+   * Choice is the ID of the choice in the repo, as in HubChoice.ID.
+   */
+  choice: string;
+  /**
+   * SizeBytes is the sum of the sizes of the files of the choice.
+   */
+  size_bytes: number /* int64 */;
+  /**
+   * Provenance is the source of the claim that this choice is the
+   * variant.
+   */
+  provenance: CatalogProvenance;
+}
+/**
+ * CatalogMeasurement is one set of speeds of a variant, measured on one
+ * machine with one engine.
+ */
+export interface CatalogMeasurement {
+  /**
+   * Device is the product name of the machine that the speeds were
+   * measured on.
+   */
+  device: string;
+  /**
+   * Engine is the ID of the engine that served the variant. It serves the
+   * format of the variant.
+   */
+  engine: string;
+  /**
+   * EngineVersion is the version of the engine, or empty when it was not
+   * recorded.
+   */
+  engine_version: string;
+  /**
+   * Provenance is the source of the speeds.
+   */
+  provenance: CatalogProvenance;
+  /**
+   * Speeds are the speeds, 1 to 8, at most one for each workload.
+   */
+  speeds: CatalogSpeed[];
+}
+/**
+ * CatalogWorkload is the kind of work that a speed was measured on.
+ */
+export type CatalogWorkload = string;
+/**
+ * CatalogWorkloadConversation is the decode speed of a conversation.
+ */
+export const CatalogWorkloadConversation: CatalogWorkload = "conversation";
+/**
+ * CatalogWorkloadStructured is the decode speed of a structured task.
+ */
+export const CatalogWorkloadStructured: CatalogWorkload = "structured";
+/**
+ * CatalogWorkloadProse is the decode speed of prose.
+ */
+export const CatalogWorkloadProse: CatalogWorkload = "prose";
+/**
+ * CatalogWorkloadPrompt is the speed of prompt processing.
+ */
+export const CatalogWorkloadPrompt: CatalogWorkload = "prompt";
+/**
+ * CatalogSpeed is one measured speed.
+ */
+export interface CatalogSpeed {
+  /**
+   * Workload is the kind of work.
+   */
+  workload: CatalogWorkload;
+  /**
+   * TokensPerSecond is the speed, or the low end of a range.
+   */
+  tokens_per_second: number /* float64 */;
+  /**
+   * TokensPerSecondHigh is the high end of a range, or 0 for one value.
+   */
+  tokens_per_second_high: number /* float64 */;
+}
+/**
+ * CatalogProvenance is the source of a claim. Exactly one field is set.
+ */
+export interface CatalogProvenance {
+  /**
+   * FieldNote is the ID of a note in the field notes of Spork, such as
+   * "FN-39", or empty.
+   */
+  field_note: string;
+  /**
+   * Source is the name of another source, or empty.
+   */
+  source: string;
+}
+
+//////////
 // source: chat.go
 
 /**

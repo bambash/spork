@@ -18,6 +18,7 @@ import (
 	"spork/internal/api"
 	"spork/internal/api/apitypes"
 	"spork/internal/bench"
+	"spork/internal/catalog"
 	"spork/internal/config"
 	"spork/internal/doctor"
 	"spork/internal/engine"
@@ -395,6 +396,16 @@ func buildServices(ctx context.Context, w *wiring) error {
 			Layout: w.layout, Library: w.library, Fleet: fleetMgr, Uses: uses, Now: w.clock.Now,
 		})
 	}
+
+	// The catalog of the models that the field notes support. It is data
+	// inside the binary, so demo mode has it too. Its download sources
+	// follow the name rules of the Hub client, so each is one that the
+	// download route takes.
+	cat, err := catalog.Embedded(catalog.Names{RepoID: hubclient.ValidRepoID, FilePath: hubclient.ValidFilePath})
+	if err != nil {
+		return fmt.Errorf("read the embedded catalog: %w", err)
+	}
+	w.services.Catalog = cat
 
 	// Add a new service above this line.
 
