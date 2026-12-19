@@ -134,7 +134,7 @@ func TestPackLibraryListsThePacksOfTheModelFolders(t *testing.T) {
 	writeTestPack(t, filepath.Join(root, "plover", "deeper", "gull.basalt"), nil)
 	writeFile(t, filepath.Join(root, "notes.txt"), []byte("text"))
 
-	l := newPackLibrary([]string{root}, log)
+	l := newModelLibrary([]string{root}, log)
 	got, err := l.List(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -178,7 +178,7 @@ func TestPackLibraryIDsAreStableURLSafeAndUnique(t *testing.T) {
 	writeTestPack(t, filepath.Join(b, "same.basalt"), nil)
 	ctx := context.Background()
 
-	l := newPackLibrary([]string{a, b}, log)
+	l := newModelLibrary([]string{a, b}, log)
 	got, err := l.List(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -202,7 +202,7 @@ func TestPackLibraryIDsAreStableURLSafeAndUnique(t *testing.T) {
 		}
 	}
 
-	again, err := newPackLibrary([]string{a, b}, log).List(ctx)
+	again, err := newModelLibrary([]string{a, b}, log).List(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +260,7 @@ func TestPackLibraryLeavesOutWhatItCannotServe(t *testing.T) {
 	writeLaterPart(t, filepath.Join(root, "gull-02.basalt"))
 	writeIncompletePack(t, filepath.Join(root, "tern-01.basalt"))
 
-	got, err := newPackLibrary([]string{root}, testLogger(buf)).List(context.Background())
+	got, err := newModelLibrary([]string{root}, testLogger(buf)).List(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +292,7 @@ func TestPackLibraryLogsAFolderProblemOnce(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "absent")
 	root := t.TempDir()
 	writeTestPack(t, filepath.Join(root, "one.basalt"), nil)
-	l := newPackLibrary([]string{missing, root}, testLogger(buf))
+	l := newModelLibrary([]string{missing, root}, testLogger(buf))
 	ctx := context.Background()
 
 	for range 2 {
@@ -325,9 +325,9 @@ func TestPackLibraryReadsAPackAgainOnlyWhenItChanges(t *testing.T) {
 	writeTestPack(t, path, testMeta("Tern 9B", "tern", 4096))
 	ctx := context.Background()
 
-	l := newPackLibrary([]string{root}, testLogger(&syncBuffer{}))
+	l := newModelLibrary([]string{root}, testLogger(&syncBuffer{}))
 	calls := 0
-	l.read = func(ctx context.Context, p string) (*basaltpack.Info, error) {
+	l.readPack = func(ctx context.Context, p string) (*basaltpack.Info, error) {
 		calls++
 		return basaltpack.Read(ctx, p)
 	}
@@ -382,7 +382,7 @@ func TestPackLibraryStopsAtTheEntryLimit(t *testing.T) {
 	for _, name := range []string{"a", "b", "c", "d", "e"} {
 		writeTestPack(t, filepath.Join(root, name+".basalt"), nil)
 	}
-	l := newPackLibrary([]string{root}, testLogger(buf))
+	l := newModelLibrary([]string{root}, testLogger(buf))
 	l.limit = 3
 
 	got, err := l.List(context.Background())
@@ -421,11 +421,33 @@ func TestPackLibrarySkipsLinks(t *testing.T) {
 		t.Skipf("symbolic links are not available: %v", err)
 	}
 
-	got, err := newPackLibrary([]string{root}, testLogger(&syncBuffer{})).List(context.Background())
+	got, err := newModelLibrary([]string{root}, testLogger(&syncBuffer{})).List(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 0 {
 		t.Errorf("List through links = %+v, want none", got)
+	}
+}
+
+func TestModelLibraryGivesOneNameInEachFormatItsOwnID(t *testing.T) {
+	root := t.TempDir()
+	writeTestPack(t, filepath.Join(root, "same.basalt"), nil)
+	writeGGUF(t, filepath.Join(root, "same.gguf"), ggufModel("Same", "tern", 4096)...)
+	writeCheckpoint(t, filepath.Join(root, "same"), 4096)
+	wantPrefixes := []string{"basalt-same-", "gguf-same-", "safetensors-same-"}
+
+	got, err := newModelLibrary([]string{root}, testLogger(&syncBuffer{})).List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(wantPrefixes) {
+		t.Fatalf("List gave %d models, want %d: %+v", len(got), len(wantPrefixes), got)
+	}
+	// The titles are equal without case, so the IDs give the order.
+	for i, m := range got {
+		if m.Ref.Name != "same" || !strings.HasPrefix(m.Ref.ID, wantPrefixes[i]) {
+			t.Errorf("model %d: name %q, ID %q, want the name same and the prefix %q", i, m.Ref.Name, m.Ref.ID, wantPrefixes[i])
+		}
 	}
 }

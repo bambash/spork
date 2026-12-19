@@ -17,6 +17,8 @@ import (
 	"spork/internal/config"
 	"spork/internal/engine"
 	"spork/internal/engine/basalt"
+	"spork/internal/engine/llamacpp"
+	"spork/internal/engine/vllm"
 	"spork/internal/fleet"
 	"spork/internal/proc"
 )
@@ -193,6 +195,253 @@ func basaltFor(log *slog.Logger) *basalt.Adapter {
 	})
 }
 
+// llamaRunner answers the questions that the llama.cpp adapter asks of the
+// program.
+type llamaRunner struct{}
+
+func (llamaRunner) Run(ctx context.Context, c llamacpp.Command) (llamacpp.Output, error) {
+	if err := ctx.Err(); err != nil {
+		return llamacpp.Output{}, err
+	}
+	switch strings.Join(c.Args, " ") {
+	case "--version":
+		return llamacpp.Output{Stderr: []byte("version: 1.0.0 (build 100, commit abc1234)\n")}, nil
+	case "--help":
+		return llamacpp.Output{Stdout: []byte(testLlamaHelp())}, nil
+	}
+	return llamacpp.Output{}, fmt.Errorf("the test runner does not answer %q", c.Args)
+}
+
+// testLlamaHelp returns a short help text of llama-server. The description
+// starts at column 40, as the adapter's parser expects.
+func testLlamaHelp() string {
+	return fmt.Sprintf("%-40s%s\n%-40s%s\n%-40s%s\n",
+		"-c,    --ctx-size N", "size of the prompt context",
+		"-m,    --model FNAME", "model path",
+		"--no-webui", "turn off the web UI")
+}
+
+// writeLlamaCopy writes the files that a copy of llama.cpp has, empty.
+// Nothing runs these files: llamaRunner answers for the program.
+func writeLlamaCopy(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	for _, name := range []string{
+		"llama-server.exe", "llama-server-impl.dll", "ggml-cuda.dll",
+		"cudart64_13.dll", "cublas64_13.dll", "cublasLt64_13.dll",
+	} {
+		writeFile(t, filepath.Join(root, name), nil)
+	}
+	return root
+}
+
+// llamaFor returns the llama.cpp adapter that the tests use: it runs the
+// scripted program and sends no HTTP.
+func llamaFor(log *slog.Logger) *llamacpp.Adapter {
+	return llamacpp.New(llamacpp.Deps{
+		Runner:  llamaRunner{},
+		HTTP:    refuseDoer{},
+		Environ: func() []string { return nil },
+		Logger:  log,
+	})
+}
+
+// vllmRunner answers the help question that the vLLM adapter asks of the
+// program.
+type vllmRunner struct{}
+
+func (vllmRunner) Run(ctx context.Context, spec vllm.RunSpec) (vllm.RunResult, error) {
+	if err := ctx.Err(); err != nil {
+		return vllm.RunResult{}, err
+	}
+	if len(spec.Args) == 2 && spec.Args[0] == "serve" && strings.HasPrefix(spec.Args[1], "--help") {
+		return vllm.RunResult{Stdout: []byte(testVLLMHelp)}, nil
+	}
+	return vllm.RunResult{}, fmt.Errorf("the test runner does not answer %q", spec.Args)
+}
+
+const testVLLMHelp = "options:\n" +
+	"  --max-model-len MAX_MODEL_LEN\n" +
+	"                        Model context length.\n"
+
+// writeVLLMCopy writes the files that a copy of the vLLM port has: a Python
+// environment with the vllm and torch packages. Nothing runs these files:
+// vllmRunner answers for the program. python.exe is empty, so the probe
+// cannot read its processor and the copy is degraded, which can run.
+func writeVLLMCopy(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	home := t.TempDir()
+	venv := filepath.Join(root, ".venv")
+	site := filepath.Join(venv, "Lib", "site-packages")
+	writeFile(t, filepath.Join(venv, "Scripts", "vllm.exe"), nil)
+	writeFile(t, filepath.Join(venv, "Scripts", "python.exe"), nil)
+	writeFile(t, filepath.Join(venv, "pyvenv.cfg"), []byte("home = "+home+"\nversion = 3.13.1\n"))
+	writeFile(t, filepath.Join(site, "vllm-1.0.0.dist-info", "METADATA"), []byte("Name: vllm\nVersion: 1.0.0\n\n"))
+	writeFile(t, filepath.Join(site, "vllm", "__init__.py"), nil)
+	writeFile(t, filepath.Join(site, "torch", "lib", "cudart64_13.dll"), nil)
+	writeFile(t, filepath.Join(site, "torch", "lib", "cublas64_13.dll"), nil)
+	return root
+}
+
+// vllmFor returns the vLLM adapter that the tests use: it runs the scripted
+// program and sends no HTTP.
+func vllmFor(log *slog.Logger) *vllm.Adapter {
+	return vllm.New(vllm.Options{
+		Runner:  vllmRunner{},
+		HTTP:    refuseDoer{},
+		BaseEnv: func() []string { return nil },
+		Logger:  log,
+	})
+}
+
+// argAfter returns the argument after the flag, or an empty text when the
+// flag is not there or is the last argument.
+func argAfter(args []string, flag string) string {
+	i := slices.Index(args, flag)
+	if i < 0 || i+1 >= len(args) {
+		return ""
+	}
+	return args[i+1]
+}
+
+func TestMachineSourcesServeAGGUFModelWithLlamaCpp(t *testing.T) {
+	log := testLogger(&syncBuffer{})
+	root := writeLlamaCopy(t)
+	models := t.TempDir()
+	path := filepath.Join(models, "plover-3b.gguf")
+	writeGGUF(t, path, ggufModel("Plover 3B", "plover", 4096)...)
+
+	src := newMachineSourcesWith(machineDeps{
+		engines:    []engine.Engine{basaltFor(log), llamaFor(log)},
+		engineDirs: []string{root},
+		modelDirs:  []string{models},
+		getenv:     noEnv,
+		log:        log,
+	})
+	procs := newRecordingProcs()
+	mgr := machineFleet(t, src, procs, log)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	list, err := mgr.Models(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 {
+		t.Fatalf("models = %+v, want one", list)
+	}
+	m := list[0]
+	if m.Engine != "llamacpp" || m.Format != "gguf" || m.Name != "Plover 3B" || m.ContextLength != 4096 {
+		t.Errorf("model = %+v", m)
+	}
+	inst, err := mgr.Start(ctx, fleet.StartRequest{Model: m.ID})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if inst.ServedName != "plover-3b" {
+		t.Errorf("served name = %q, want plover-3b", inst.ServedName)
+	}
+	specs := procs.started()
+	if len(specs) != 1 {
+		t.Fatalf("started %d processes, want 1", len(specs))
+	}
+	spec := specs[0]
+	if spec.Program != filepath.Join(root, "llama-server.exe") || spec.Dir != root {
+		t.Errorf("program = %q in %q", spec.Program, spec.Dir)
+	}
+	if len(spec.Args) < 2 || spec.Args[0] != "--model" || spec.Args[1] != path {
+		t.Errorf("args = %q, want --model and the file", spec.Args)
+	}
+	if got := argAfter(spec.Args, "--alias"); got != "plover-3b" {
+		t.Errorf("--alias = %q, want plover-3b", got)
+	}
+	if err := mgr.Close(ctx); err != nil {
+		t.Errorf("Close: %v", err)
+	}
+}
+
+func TestMachineSourcesServeTheThreeFormats(t *testing.T) {
+	log := testLogger(&syncBuffer{})
+	basaltRoot, llamaRoot, vllmRoot := writeBasaltCopy(t), writeLlamaCopy(t), writeVLLMCopy(t)
+	models := t.TempDir()
+	pack := filepath.Join(models, "tern-9b.basalt")
+	writeTestPack(t, pack, testMeta("Tern 9B", "tern", 8192))
+	ggufPath := filepath.Join(models, "plover-3b.gguf")
+	writeGGUF(t, ggufPath, ggufModel("Plover 3B", "plover", 4096)...)
+	ckpt := filepath.Join(models, "gull-1b")
+	writeCheckpoint(t, ckpt, 2048)
+
+	src := newMachineSourcesWith(machineDeps{
+		engines:    []engine.Engine{basaltFor(log), llamaFor(log), vllmFor(log)},
+		engineDirs: []string{basaltRoot, llamaRoot, vllmRoot},
+		modelDirs:  []string{models},
+		getenv:     noEnv,
+		log:        log,
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	tests := []struct {
+		format, engine, name string
+		program              string
+		head                 []string
+		nameFlag             string
+	}{
+		{"basalt_pack", "basalt", "tern-9b", filepath.Join(basaltRoot, "bin", "basalt.exe"), []string{"serve", pack}, "--alias"},
+		{"gguf", "llamacpp", "plover-3b", filepath.Join(llamaRoot, "llama-server.exe"), []string{"--model", ggufPath}, "--alias"},
+		{"safetensors", "vllm", "gull-1b", filepath.Join(vllmRoot, ".venv", "Scripts", "vllm.exe"), []string{"serve", ckpt}, "--served-model-name"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.format, func(t *testing.T) {
+			// The fleet runs one instance at a time, so each format gets
+			// its own fleet over the same sources.
+			procs := newRecordingProcs()
+			mgr := machineFleet(t, src, procs, log)
+			list, err := mgr.Models(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(list) != 3 {
+				t.Fatalf("models = %+v, want three", list)
+			}
+			var model *apitypes.Model
+			for i := range list {
+				if list[i].Format == tc.format {
+					model = &list[i]
+				}
+			}
+			if model == nil || model.Engine != tc.engine {
+				t.Fatalf("models = %+v, want one of the format %s with the engine %s", list, tc.format, tc.engine)
+			}
+			inst, err := mgr.Start(ctx, fleet.StartRequest{Model: model.ID})
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			if inst.ServedName != tc.name {
+				t.Errorf("served name = %q, want %q", inst.ServedName, tc.name)
+			}
+			specs := procs.started()
+			if len(specs) != 1 {
+				t.Fatalf("started %d processes, want 1", len(specs))
+			}
+			spec := specs[0]
+			if spec.Program != tc.program {
+				t.Errorf("program = %q, want %q", spec.Program, tc.program)
+			}
+			if len(spec.Args) < len(tc.head) || !slices.Equal(spec.Args[:len(tc.head)], tc.head) {
+				t.Errorf("args = %q, want them to start with %q", spec.Args, tc.head)
+			}
+			if got := argAfter(spec.Args, tc.nameFlag); got != tc.name {
+				t.Errorf("%s = %q, want %q", tc.nameFlag, got, tc.name)
+			}
+			if err := mgr.Close(ctx); err != nil {
+				t.Errorf("Close: %v", err)
+			}
+		})
+	}
+}
+
 func TestMachineSourcesListAPackAndAStartReachesThePlan(t *testing.T) {
 	buf := &syncBuffer{}
 	log := testLogger(buf)
@@ -300,8 +549,12 @@ func TestMachineSourcesOfTheSettings(t *testing.T) {
 	cfg.Engines.Dirs = []string{c}
 
 	src := newMachineSources(cfg, testLogger(&syncBuffer{}), func(string) string { return "" })
-	if len(src.engines) != 1 || src.engines[0].ID() != engine.Basalt {
-		t.Fatalf("engines = %v, want the Basalt adapter", src.engines)
+	ids := make([]engine.ID, 0, len(src.engines))
+	for _, e := range src.engines {
+		ids = append(ids, e.ID())
+	}
+	if want := []engine.ID{engine.Basalt, engine.LlamaCpp, engine.VLLM}; !slices.Equal(ids, want) {
+		t.Fatalf("engines = %v, want %v", ids, want)
 	}
 	if want := []string{a, b}; !slices.Equal(src.models.dirs, want) {
 		t.Errorf("model folders = %q, want %q", src.models.dirs, want)
