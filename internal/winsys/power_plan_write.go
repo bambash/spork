@@ -72,8 +72,10 @@ type powerWriteCalls struct {
 //
 // Windows does not use a new value of the active scheme until that scheme is
 // made active again. run asks which scheme is active after it has stored the
-// number, and makes only that scheme active: a write never changes the scheme
-// that the user has chosen.
+// number, and makes only that scheme active. A user who chooses another
+// scheme between that read and the activation gets the written scheme back;
+// apart from that moment, a write never changes the scheme that the user has
+// chosen.
 //
 // An error that is ErrPowerValueNotApplied means that the scheme holds the
 // new number. Any other error comes from the store call, and the scheme holds

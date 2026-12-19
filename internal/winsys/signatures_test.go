@@ -27,6 +27,10 @@ var (
 	_ func(string, PowerTimeoutSetting, PowerSource, PowerTimeout) error   = WritePowerTimeout
 	_ func(string, PowerActionSetting, PowerSource, PowerAction) error     = WritePowerAction
 	_ func() (PowerCapabilities, error)                                    = SystemPowerCapabilities
+	_ func(PowerTimeoutSetting, PowerSource) (bool, error)                 = PowerTimeoutSetByPolicy
+	_ func(PowerActionSetting, PowerSource) (bool, error)                  = PowerActionSetByPolicy
+	_ func() (PowerMode, error)                                            = EffectivePowerMode
+	_ func() (time.Duration, error)                                        = Uptime
 	_ func(*Process) (PowerThrottling, error)                              = (*Process).PowerThrottling
 	_ func(*Process, PowerThrottling) error                                = (*Process).SetPowerThrottling
 	_ func(*Process) (PriorityClass, error)                                = (*Process).PriorityClass

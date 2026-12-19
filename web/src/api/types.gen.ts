@@ -843,6 +843,14 @@ export const CodeFixTokenInvalid = "fix_token_invalid";
  * there is nothing to undo. The status is 409.
  */
 export const CodeFixNotApplied = "fix_not_applied";
+/**
+ * CodeFixRefused: the fix cannot change the value now, for the reason
+ * that the message gives: a policy of the organisation sets it, Windows
+ * refuses the change without administrator rights, the value is not one
+ * that the fix changes, or the value changed after the apply, so an
+ * undo would overwrite that change. The status is 409.
+ */
+export const CodeFixRefused = "fix_refused";
 
 //////////
 // source: engines.go

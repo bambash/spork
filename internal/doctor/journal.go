@@ -34,6 +34,9 @@ type journalFile struct {
 type journalEntry struct {
 	// Fix is the ID of the fix.
 	Fix string `json:"fix"`
+	// Target is what the fix changed, such as the GUID of a power scheme,
+	// or empty for a fix with one fixed target. Undo changes this target.
+	Target string `json:"target,omitempty"`
 	// Previous is the value before the first apply. Undo puts it back.
 	Previous string `json:"previous"`
 	// Value is the value that the fix set.

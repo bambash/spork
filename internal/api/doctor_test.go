@@ -119,6 +119,7 @@ func TestDoctorErrorsKeepTheirCodes(t *testing.T) {
 		{apitypes.CodeFixTokenInvalid, http.StatusBadRequest, "apply"},
 		{apitypes.CodeFixNotFound, http.StatusNotFound, "apply"},
 		{apitypes.CodeFixNotApplied, http.StatusConflict, "apply"},
+		{apitypes.CodeFixRefused, http.StatusConflict, "apply"},
 		{apitypes.CodeCheckNotFound, http.StatusNotFound, "report"},
 	}
 	for _, tt := range tests {

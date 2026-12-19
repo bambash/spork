@@ -13,4 +13,8 @@ type PowerCapabilities struct {
 	HibernateS4 bool
 	// HibernationFile is true when the hibernation file is present.
 	HibernationFile bool
+	// LidPresent is true when the machine has a lid switch.
+	LidPresent bool
+	// BatteriesPresent is true when the machine has a system battery.
+	BatteriesPresent bool
 }
