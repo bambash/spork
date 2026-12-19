@@ -68,7 +68,7 @@ func TestPlanShape(t *testing.T) {
 	if !file.Secret.IsZero() || file.Mode != 0o600 {
 		t.Errorf("config file: secret %v mode %o", !file.Secret.IsZero(), file.Mode)
 	}
-	wantFile := configHeader + "\"engram-config\": \"{\\\"cpu_offload\\\": false}\"\n\"kv-cache-dtype\": \"fp8\"\n\"max-model-len\": 4096\n"
+	wantFile := configHeader + "\"attention-backend\": \"TRITON_ATTN\"\n\"engram-config\": \"{\\\"cpu_offload\\\": false}\"\n\"kv-cache-dtype\": \"fp8\"\n\"max-model-len\": 4096\n"
 	if file.Content != wantFile {
 		t.Errorf("config file %q, want %q", file.Content, wantFile)
 	}
@@ -114,11 +114,53 @@ func TestPlanNoOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plan.Files[0].Content != configHeader+"{}\n" {
+	if plan.Files[0].Content != configHeader+"\"attention-backend\": \"TRITON_ATTN\"\n" {
 		t.Errorf("config %q", plan.Files[0].Content)
 	}
 	if len(plan.Args) != 4+plan.ManagedArgs {
 		t.Errorf("args %q", plan.Args)
+	}
+}
+
+// TestPlanSetsTheAttentionBackend: a recipe with no attention backend gets
+// the default of the schema, which works for most models on this port
+// (field note FN-61). A recipe that names one keeps it. A build without the
+// option gets nothing. The options of the request stay as they were, so the
+// instance shows no changed setting for the default.
+func TestPlanSetsTheAttentionBackend(t *testing.T) {
+	a, req := planRequest(t)
+	st, ok := a.Schema(req.Capabilities).Lookup("attention-backend")
+	if !ok || st.Default != engine.String("TRITON_ATTN") {
+		t.Fatalf("the setting = %+v, %v, want the default TRITON_ATTN", st, ok)
+	}
+	tests := []struct {
+		name    string
+		options engine.Options
+		drop    bool
+		want    string
+	}{
+		{"no backend", engine.Options{}, false, "\"attention-backend\": \"TRITON_ATTN\"\n"},
+		{"a named backend", engine.Options{"attention-backend": engine.String("FLASHINFER")}, false, "\"attention-backend\": \"FLASHINFER\"\n"},
+		{"a build without the option", engine.Options{}, true, "{}\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a, req := planRequest(t)
+			req.Options = tt.options
+			if tt.drop {
+				req.Capabilities.Options = slices.DeleteFunc(slices.Clone(req.Capabilities.Options), func(o string) bool { return o == "attention-backend" })
+			}
+			plan, err := a.Plan(t.Context(), req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := plan.Files[0].Content; got != configHeader+tt.want {
+				t.Errorf("config %q, want %q", got, configHeader+tt.want)
+			}
+			if len(tt.options) == 0 && len(req.Options) != 0 {
+				t.Errorf("the plan changed the options of the request: %v", req.Options)
+			}
+		})
 	}
 }
 

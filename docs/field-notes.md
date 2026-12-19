@@ -74,7 +74,7 @@ another machine.
 | ID | Lesson | Evidence | What Spork does |
 |---|---|---|---|
 | FN-60 | Only one API server process works. | Measured | `api-server-count: 1` is managed. |
-| FN-61 | Most models need `attention-backend: TRITON_ATTN`. | Measured | Catalog rule. |
+| FN-61 | Most models need `attention-backend: TRITON_ATTN`. | Measured | The vLLM adapter sets it when a start names no backend. |
 | FN-62 | The FP8 linear kernel needs a module the wheel lacks. FP8-at-load and ModelOpt checkpoints need `VLLM_DISABLED_KERNELS=B12xTensorFP8ScaledMMLinearKernel`. | Measured | Catalog rule (environment). |
 | FN-63 | The n-gram embedding table must stay on the GPU. In RAM it is page-locked and the start fails. | Measured | Catalog rule. |
 | FN-64 | The port builds a disk cache of about 29 GB per checkpoint and leaves old ones behind. | Measured | Doctor check `storage.caches` finds the ones no model uses and offers to remove them. |

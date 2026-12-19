@@ -163,7 +163,9 @@ type Info struct {
 	// HasIndex reports the file model.safetensors.index.json.
 	HasIndex bool
 	// Shards lists the weight files of the model in the order of their
-	// names. With an index, they are the files that the index names.
+	// names. With an index, they are the files that the index names. A
+	// name can hold a subfolder, such as
+	// tensors/model-00001-of-00004.safetensors.
 	//
 	// Without an index, the reader chooses. A folder can hold the same
 	// weights twice, as the file model.safetensors and as the files of a
@@ -303,7 +305,8 @@ func whole(shards []Shard) bool {
 
 // Read reads the checkpoint in the folder dir. It lists the folder, reads
 // the JSON files, and reads the headers of the weight files of the model
-// that are present. It does not look into other folders.
+// that are present. It lists no other folder: it reads a file in a
+// subfolder only when the index names it as a shard.
 //
 // A folder without config.json or without weights gives ErrNotCheckpoint. A
 // shard that is missing or cut short is reported in Shards and is not an
@@ -517,7 +520,13 @@ func readShards(ctx context.Context, dir string, names []string, budget *int64) 
 			return weights{}, fmt.Errorf("read the shards: %w", err)
 		}
 		shard := Shard{Path: filepath.Join(dir, name)}
-		h, err := shard.read(ctx, budget)
+		var h *Header
+		var err error
+		// A shard below a folder that is a link counts as missing, as a shard
+		// that is not there does: the reader does not follow the link.
+		if realFolders(dir, name) {
+			h, err = shard.read(ctx, budget)
+		}
 		if err != nil {
 			return weights{}, fmt.Errorf("shard %s: %w", name, err)
 		}

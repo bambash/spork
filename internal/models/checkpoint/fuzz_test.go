@@ -387,7 +387,7 @@ func FuzzJSONFiles(f *testing.F) {
 				t.Fatalf("the index gave %d shards", len(shards))
 			}
 			for _, name := range shards {
-				if !plainFileName(name) {
+				if !localShardPath(name) {
 					t.Fatalf("the index gave the shard name %q", name)
 				}
 			}

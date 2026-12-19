@@ -204,3 +204,116 @@ func TestModelLibraryLogsABrokenCheckpointOnce(t *testing.T) {
 		t.Errorf("the problem was logged %d times, want once; log:\n%s", n, buf.String())
 	}
 }
+
+func TestModelLibraryListsACheckpointWithItsShardsInASubfolder(t *testing.T) {
+	buf := &syncBuffer{}
+	root := t.TempDir()
+	heron := filepath.Join(root, "heron-2b")
+	writeCheckpointConfig(t, heron, 4096)
+	writeFile(t, filepath.Join(heron, "model.safetensors.index.json"),
+		[]byte(`{"weight_map":{"w":"tensors/model-00001-of-00002.safetensors","v":"tensors/model-00002-of-00002.safetensors"}}`))
+	shard := safetensorsBytes(4)
+	writeFile(t, filepath.Join(heron, "tensors", "model-00001-of-00002.safetensors"), shard)
+	writeFile(t, filepath.Join(heron, "tensors", "model-00002-of-00002.safetensors"), shard)
+	writeFile(t, filepath.Join(root, "outside.safetensors"), shard)
+	for name, path := range map[string]string{"egret-1b": "../outside.safetensors", "ibis-1b": "/outside.safetensors"} {
+		dir := filepath.Join(root, name)
+		writeCheckpointConfig(t, dir, 4096)
+		writeFile(t, filepath.Join(dir, "model.safetensors.index.json"), []byte(`{"weight_map":{"w":"`+path+`"}}`))
+	}
+
+	got, err := newModelLibrary([]string{root}, testLogger(buf)).List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Ref.Path != heron {
+		t.Fatalf("List = %+v, want only %s", got, heron)
+	}
+	if want := int64(2 * len(shard)); got[0].SizeBytes != want {
+		t.Errorf("size = %d, want %d", got[0].SizeBytes, want)
+	}
+	warns := warnLines(buf)
+	for _, name := range []string{"egret-1b", "ibis-1b"} {
+		if !anyContains(warns, name) {
+			t.Errorf("no WARN line names %s, whose index points outside its folder; log:\n%s", name, buf.String())
+		}
+	}
+}
+
+func TestModelLibraryLeavesOutModelsInsideACheckpoint(t *testing.T) {
+	buf := &syncBuffer{}
+	root := t.TempDir()
+	tern := filepath.Join(root, "tern-1b")
+	size := writeCheckpoint(t, tern, 4096)
+	writeGGUF(t, filepath.Join(tern, "tern-1b-Q4_K_M.gguf"), ggufModel("Tern 1B", "tern", 4096)...)
+	writeCheckpoint(t, filepath.Join(tern, "draft"), 2048)
+	writeGGUF(t, filepath.Join(tern, "draft", "draft.gguf"), ggufModel("Draft", "tern", 2048)...)
+
+	got, err := newModelLibrary([]string{root}, testLogger(buf)).List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Ref.Path != tern || got[0].SizeBytes != size {
+		t.Fatalf("List = %+v, want only the checkpoint %s of %d bytes", got, tern, size)
+	}
+	if w := warnLines(buf); len(w) != 0 {
+		t.Errorf("WARN lines: %q", w)
+	}
+}
+
+func TestFolderStampSeesAChangeThatKeepsTheTotalSize(t *testing.T) {
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "a.json"), filepath.Join(dir, "b.json")
+	when := time.Date(2031, time.March, 4, 5, 6, 7, 0, time.UTC)
+	set := func(aText, bText string) stamp {
+		t.Helper()
+		writeFile(t, a, []byte(aText))
+		writeFile(t, b, []byte(bText))
+		for _, p := range []string{a, b, dir} {
+			if err := os.Chtimes(p, when, when); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s, ok := folderStamp(dir)
+		if !ok {
+			t.Fatal("folderStamp says the folder is no folder")
+		}
+		return s
+	}
+	first := set(`{"n":1}`, `{"n":22}`)
+	if again := set(`{"n":1}`, `{"n":22}`); !again.same(first) {
+		t.Error("the stamp changed while nothing changed")
+	}
+	if moved := set(`{"n":11}`, `{"n":2}`); moved.same(first) {
+		t.Error("the stamp did not change when two files changed their sizes in opposite directions")
+	}
+}
+
+func TestFolderStampSeesANewShardInASubfolder(t *testing.T) {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "tensors")
+	first := filepath.Join(sub, "model-00001-of-00002.safetensors")
+	writeFile(t, first, safetensorsBytes(4))
+	when := time.Date(2031, time.March, 4, 5, 6, 7, 0, time.UTC)
+	for _, p := range []string{first, sub, dir} {
+		if err := os.Chtimes(p, when, when); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, ok := folderStamp(dir)
+	if !ok {
+		t.Fatal("folderStamp says the folder is no folder")
+	}
+	writeFile(t, filepath.Join(sub, "model-00002-of-00002.safetensors"), safetensorsBytes(4))
+	later := when.Add(time.Minute)
+	if err := os.Chtimes(sub, later, later); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(dir, when, when); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := folderStamp(dir)
+	if after.same(before) {
+		t.Error("the stamp did not change when a shard was added to a subfolder")
+	}
+}

@@ -131,7 +131,7 @@ func TestPackLibraryListsThePacksOfTheModelFolders(t *testing.T) {
 	tern := filepath.Join(root, "tern-9b.basalt")
 	ternSize := writeTestPack(t, tern, testMeta("Tern 9B", "tern", 32768))
 	writeTestPack(t, filepath.Join(root, "plover", "plover-3b-NVFP4.basalt"), nil)
-	writeTestPack(t, filepath.Join(root, "plover", "deeper", "gull.basalt"), nil)
+	writeTestPack(t, filepath.Join(root, "plover", "deeper", "deepest", "gull.basalt"), nil)
 	writeFile(t, filepath.Join(root, "notes.txt"), []byte("text"))
 
 	l := newModelLibrary([]string{root}, log)
@@ -165,8 +165,8 @@ func TestPackLibraryListsThePacksOfTheModelFolders(t *testing.T) {
 		t.Errorf("tern ID = %q, want the prefix basalt-tern-9b-", tern2.Ref.ID)
 	}
 	for _, m := range got {
-		if strings.Contains(m.Ref.Path, filepath.Join("deeper", "")) {
-			t.Errorf("a model %q is below the subfolder of a subfolder", m.Ref.Path)
+		if strings.Contains(m.Ref.Path, "deepest") {
+			t.Errorf("a model %q is below the subfolder of a subfolder of a subfolder", m.Ref.Path)
 		}
 	}
 }

@@ -317,6 +317,9 @@ func (m *Manager) record(in *instance, readiness engine.Readiness) engine.State 
 // ends as stopped, also when its load failed or its time ran out first. A
 // stop can be asked for while finish runs, so the second lock section looks
 // at it again.
+//
+// A failed instance whose engine gave no detail takes its detail from the
+// end of the engine log, as failureDetail says.
 func (m *Manager) finish(in *instance, why cause, ended *exit, stopErr error) {
 	now := m.clock.Now()
 
@@ -372,6 +375,10 @@ func (m *Manager) finish(in *instance, why cause, ended *exit, stopErr error) {
 	in.snap.State = state
 	in.snap.StoppedAt = &stoppedAt
 	in.snap.Failure = failure
+	if state == apitypes.InstanceFailed && in.snap.Detail == "" && failure != nil {
+		// The engine said nothing about its end. Its log often does.
+		in.snap.Detail = failureDetail(in.Key, failure.LogTail)
+	}
 	in.stopErr = stopErr
 	m.trimLocked()
 	m.queueLocked(in, now, true)
