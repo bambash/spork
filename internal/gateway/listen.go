@@ -76,10 +76,32 @@ func ListenWith(opts ListenOptions, host string, port int) ([]net.Listener, erro
 }
 
 // bindExclusive makes one listener that holds its address with exclusive
-// use.
+// use. It names the address family in the network: with the network "tcp"
+// and the address 0.0.0.0, Go opens one socket for both families, and that
+// socket holds [::1] with the port too.
 func bindExclusive(ctx context.Context, address string) (net.Listener, error) {
 	lc := net.ListenConfig{Control: winsys.ControlExclusive}
-	return lc.Listen(ctx, "tcp", address)
+	return lc.Listen(ctx, networkOf(address), address)
+}
+
+// networkOf returns the network of a listener for an address of the form
+// host:port: "tcp6" for an IPv6 host and "tcp4" for an IPv4 host. For a
+// host that is not an IP address it returns "tcp", and the listen call
+// reports what is wrong with the address.
+func networkOf(address string) string {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return "tcp"
+	}
+	ip, err := netip.ParseAddr(host)
+	switch {
+	case err != nil:
+		return "tcp"
+	case ip.Unmap().Is4():
+		return "tcp4"
+	default:
+		return "tcp6"
+	}
 }
 
 // binder is the work of Listen, with the bind call as a field so that a
