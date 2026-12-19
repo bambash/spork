@@ -16,7 +16,67 @@ var (
 	tomlHeader = regexp.MustCompile(`^\[\[?\s*([A-Za-z0-9_\-."' ]+?)\s*\]\]?\s*(#.*)?$`)
 	// tomlKeyLine matches the start of a line key = value, up to the =.
 	tomlKeyLine = regexp.MustCompile(`^\s*([A-Za-z0-9_\-]+|"[^"\\]*")\s*=`)
+	// tomlDottedKey matches a key line whose key may hold dots. It captures
+	// the key and the text after the =.
+	tomlDottedKey = regexp.MustCompile(`^\s*((?:[A-Za-z0-9_\-]+|"[^"\\]*"|'[^']*')(?:\s*\.\s*(?:[A-Za-z0-9_\-]+|"[^"\\]*"|'[^']*'))*)\s*=(.*)$`)
 )
+
+// errTableConflict returns the error for a table that the file defines in
+// another form than a plain header.
+func errTableConflict(table string) error {
+	return fmt.Errorf("the table %s is defined in a form that Spork does not change: a header twice, an array of tables, a dotted key or an inline table", table)
+}
+
+// tableConflict reports a second definition of table: its header twice, an
+// array of tables with its name, a dotted key or an inline table outside
+// the table that holds a part of it. A key in a table under the table is
+// not checked here.
+func tableConflict(doc []byte, table string) error {
+	want := strings.Split(table, ".")
+	var ctx []string
+	headers := 0
+	for _, raw := range splitKeep(string(doc)) {
+		line := strings.TrimRight(raw, "\r\n")
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "[") {
+			m := tomlHeader.FindStringSubmatch(trimmed)
+			if m == nil {
+				// setTOML reports a header that it cannot read.
+				continue
+			}
+			name := tableName(m[1])
+			if name == table {
+				if strings.HasPrefix(trimmed, "[[") {
+					return errTableConflict(table)
+				}
+				headers++
+				if headers > 1 {
+					return errTableConflict(table)
+				}
+			}
+			ctx = strings.Split(name, ".")
+			continue
+		}
+		m := tomlDottedKey.FindStringSubmatch(line)
+		if m == nil || hasPrefixParts(ctx, want) {
+			continue
+		}
+		full := append(append([]string{}, ctx...), strings.Split(tableName(m[1]), ".")...)
+		value := strings.TrimSpace(m[2])
+		if hasPrefixParts(full, want) || (strings.HasPrefix(value, "{") && hasPrefixParts(want, full)) {
+			return errTableConflict(table)
+		}
+	}
+	return nil
+}
+
+// hasPrefixParts reports whether a starts with every part of b.
+func hasPrefixParts(a, b []string) bool {
+	return len(a) >= len(b) && slices.Equal(a[:len(b)], b)
+}
 
 // setTOML returns doc with key set to value, which is TOML text, in the
 // table ("" for the top level). It changes the value on the line of the
@@ -28,6 +88,11 @@ var (
 func setTOML(doc []byte, table, key, value string) ([]byte, error) {
 	if bytes.Contains(doc, []byte(`"""`)) || bytes.Contains(doc, []byte(`'''`)) {
 		return nil, errors.New("the file has a string of more than one line, which Spork does not change")
+	}
+	if table != "" {
+		if err := tableConflict(doc, table); err != nil {
+			return nil, err
+		}
 	}
 	nl := "\n"
 	if bytes.Contains(doc, []byte("\r\n")) {
