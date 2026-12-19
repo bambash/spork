@@ -1,5 +1,5 @@
 // The Models page as code: the filter of the list, the storage summary, the
-// model folders (the query, the save, and the field of a refusal), and the delete of a model.
+// model folders (the query, the save, and the field of a refusal), the delete of a model, and the storage view.
 
 import { useMutation, useQuery, useQueryClient, type UseMutationResult, type UseQueryResult } from "@tanstack/react-query";
 
@@ -21,6 +21,7 @@ import {
   ModelFoldersFieldDir,
   ModelFoldersFieldExtraDirs,
   type Instance,
+  type LibraryStorage,
   type Model,
   type ModelDeletePreview,
   type ModelDeleteRequest,
@@ -160,6 +161,7 @@ export function useSaveModelFolders(): UseMutationResult<ModelFolders, unknown, 
     onSuccess: (data) => {
       queryClient.setQueryData(queryKeys.modelFolders, data);
       void queryClient.invalidateQueries({ queryKey: queryKeys.models });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.libraryStorage });
     },
   });
 }
@@ -247,6 +249,26 @@ export function useDeleteModel(): UseMutationResult<ModelDeleteResult, unknown, 
       const body: ModelDeleteRequest = { token };
       return client.request<ModelDeleteResult>("POST", `/library/${encodeURIComponent(id)}/delete`, { body });
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.models }),
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.models }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.libraryStorage }),
+      ]),
+  });
+}
+
+/** Reads GET /api/v1/library/storage while signed in: the space of each model folder, its models and their last use. */
+export function useLibraryStorage(): UseQueryResult<LibraryStorage> {
+  const client = useApiClient();
+  const state = useSessionState();
+  return useQuery({
+    queryKey: queryKeys.libraryStorage,
+    queryFn: ({ signal }) => client.request<LibraryStorage>("GET", "/library/storage", { signal }),
+    enabled: state.kind === "signedIn",
+    // The page shows the last use of each model, which changes without an
+    // event that this query follows. Each visit of the page reads it again;
+    // the daemon keeps its measure for 30 seconds, so the read is cheap.
+    staleTime: 0,
+    refetchOnMount: "always",
   });
 }

@@ -15,6 +15,8 @@
 .label {
   font: var(--type-small);
   font-weight: var(--weight-strong);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* The figures give the value its baseline. An icon is centred on them. */

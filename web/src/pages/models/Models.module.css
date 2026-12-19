@@ -106,3 +106,15 @@
   font-size: var(--text-small);
   white-space: nowrap;
 }
+
+/* The storage view: one block for each model folder, under the table of formats. */
+.space {
+  display: grid;
+  gap: var(--space-5);
+  margin-top: var(--space-5);
+}
+
+.folderSpace {
+  display: grid;
+  gap: var(--space-3);
+}

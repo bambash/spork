@@ -968,6 +968,27 @@ export const table = {
   "models.delete.staysMore": "More entries stay: {count}.",
   "models.delete.others": "The download holds other models too. Spork deletes them with this one:",
   "models.delete.othersList": "Other models that Spork deletes",
+  "models.space.reading": "Measuring the model folders",
+  "models.space.failed": "Spork could not measure the model folders.",
+  "models.space.main": "Main models folder {path}",
+  "models.space.readOnly": "Read-only folder {path}",
+  "models.space.note": "Its models take {models}. {free} is free on this disk.",
+  "models.space.noteNoDisk": "Its models take {models}.",
+  "models.space.atLeast": "at least {size}",
+  "models.space.caption": "Models in {path}, largest first",
+  "models.space.col.lastUse": "Last used",
+  "models.space.neverUsed": "Not used yet",
+  "models.space.empty": "This folder holds no model.",
+  "models.space.deleteNamed": "Delete {model} from this folder",
+  "models.space.partial": "Some sizes are lower bounds",
+  "models.space.partial.body":
+    "Spork stops measuring a very large folder early. A size marked \"at least\" can be larger.",
+  "models.space.duplicates.title": "Downloaded more than once",
+  "models.space.duplicates.caption": "Models that Spork downloaded more than once from the same repo",
+  "models.space.duplicates.none":
+    "No repo was downloaded more than once. Spork compares only the downloads that it made into the main models folder.",
+  "models.space.col.repo": "Repo",
+  "models.space.col.models": "Models",
 } as const satisfies Record<string, Entry>;
 
 /** A key of the string table. */

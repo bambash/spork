@@ -21,6 +21,7 @@ import { SettingsPanel } from "../serve/SettingsPanel";
 import { browserStorage, fieldErrors, readLastSettings, writeLastSettings, type StartOptions } from "../serve/settings";
 import { DeleteDialog } from "./DeleteModel";
 import { Folders } from "./Folders";
+import { StorageView } from "./StorageView";
 import {
   ALL,
   NO_FILTER,
@@ -337,6 +338,13 @@ export function Models() {
       {list !== undefined && list.length > 0 ? (
         <Section title={t("models.storage.title")}>
           <StorageTable models={all} />
+          <StorageView
+            instances={instances}
+            onDelete={(model) => {
+              setDeleted(null);
+              setDeleting(model);
+            }}
+          />
         </Section>
       ) : null}
       <Section title={t("models.list.title")}>
