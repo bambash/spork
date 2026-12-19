@@ -38,15 +38,16 @@ func (c Config) validate(goos string) []Problem {
 		}
 	}
 
-	// Find the numbers that their limits hold before any rule runs. The
-	// rules that compare ports run only on such numbers, so one wrong number
-	// gives one problem.
+	// Find the numbers that their settings take before any rule runs. The
+	// limits must hold the number, and a listener must not be on the default
+	// port of HTTP. The rules that compare ports run only on such numbers,
+	// so one wrong number gives one problem.
 	all := describeAll()
 	values := settings(&c)
 	within := make(map[string]bool, len(all))
 	for i, d := range all {
 		if n, ok := values[i].value.Interface().(int); ok {
-			within[d.Key] = d.holds(n)
+			within[d.Key] = d.holds(n) && !onHTTPDefaultPort(d.Key, n)
 		}
 	}
 	first, last := c.Engines.PortMin, c.Engines.PortMax
@@ -61,10 +62,15 @@ func (c Config) validate(goos string) []Problem {
 
 	for i, d := range all {
 		// The choices and the limits come from the description, so Validate
-		// enforces exactly what Describe reports.
+		// enforces exactly what Describe reports. A listener on the default
+		// port of HTTP is the one number that the limits hold and Validate
+		// refuses.
 		switch v := values[i].value.Interface().(type) {
 		case int:
-			if !within[d.Key] {
+			switch {
+			case onHTTPDefaultPort(d.Key, v):
+				add(CodePortHTTPDefault, d.Key, "%s is %d. Browsers and many other clients leave port %d out of the address that they send, and Spork refuses a request whose address has no port. Use another port.", d.Key, v, v)
+			case !within[d.Key]:
 				problems = append(problems, d.outOfRange(v))
 			}
 		case string:
@@ -112,4 +118,17 @@ func (c Config) validate(goos string) []Problem {
 	}
 
 	return problems
+}
+
+// httpDefaultPort is the default port of HTTP. Browsers and many other
+// clients leave it out of the Host header and out of the Origin header of a
+// request. Each listener compares those headers with the address and the
+// port that it holds, so a listener on this port would refuse the request.
+const httpDefaultPort = 80
+
+// onHTTPDefaultPort reports whether key is the port of a listener and value
+// is the default port of HTTP. The rule is for the two listeners only: they
+// are the ports on which Spork checks those headers.
+func onHTTPDefaultPort(key string, value int) bool {
+	return value == httpDefaultPort && (key == "control.port" || key == "gateway.port")
 }
