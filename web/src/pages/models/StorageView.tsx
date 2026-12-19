@@ -8,6 +8,7 @@ import { Spinner } from "../../ui/Spinner";
 import { Table, TBody, TD, TH, THead, TR } from "../../ui/Table";
 import { isNotAvailable } from "../serve/fleet";
 import { messageOf } from "../serve/Serve";
+import { NoDeleteHint } from "./DeleteModel";
 import { formatLabel, isLoaded, useLibraryStorage } from "./library";
 import styles from "./Models.module.css";
 
@@ -15,6 +16,8 @@ import styles from "./Models.module.css";
 export interface StorageViewProps {
   /** The instances of the fleet. A loaded model cannot be deleted. */
   readonly instances: readonly Instance[];
+  /** No main models folder is set. The hint of a model that Spork cannot delete then says where to set it. */
+  readonly noMainFolder: boolean;
   /** Opens the delete dialog for a model of the main models folder. */
   readonly onDelete: (model: Model) => void;
 }
@@ -46,7 +49,12 @@ function lastUseText(t: Translate, at: string | null): string {
 }
 
 /** One model folder: the space of its disk, and its models, the largest first. */
-function FolderSpace({ folder, instances, onDelete }: { readonly folder: StorageFolder } & StorageViewProps) {
+function FolderSpace({
+  folder,
+  instances,
+  noMainFolder,
+  onDelete,
+}: { readonly folder: StorageFolder } & StorageViewProps) {
   const t = useT();
   const free = folder.free_bytes;
   const total = folder.total_bytes;
@@ -100,7 +108,9 @@ function FolderSpace({ folder, instances, onDelete }: { readonly folder: Storage
                     >
                       {t("models.delete")}
                     </Button>
-                  ) : null}
+                  ) : (
+                    <NoDeleteHint reason={noMainFolder ? "noMainFolder" : "notInMainFolder"} />
+                  )}
                 </TD>
               </TR>
             ))}
@@ -116,7 +126,7 @@ function FolderSpace({ folder, instances, onDelete }: { readonly folder: Storage
  * and the models that Spork downloaded more than once from one repo. The
  * Delete button opens the dialog of the Models page.
  */
-export function StorageView({ instances, onDelete }: StorageViewProps) {
+export function StorageView({ instances, noMainFolder, onDelete }: StorageViewProps) {
   const t = useT();
   const storage = useLibraryStorage();
   if (storage.isPending) {
@@ -156,7 +166,13 @@ export function StorageView({ instances, onDelete }: StorageViewProps) {
         </Notice>
       ) : null}
       {folders.map((folder) => (
-        <FolderSpace key={folder.path} folder={folder} instances={instances} onDelete={onDelete} />
+        <FolderSpace
+          key={folder.path}
+          folder={folder}
+          instances={instances}
+          noMainFolder={noMainFolder}
+          onDelete={onDelete}
+        />
       ))}
       <h3 className={styles.subheading}>{t("models.space.duplicates.title")}</h3>
       {duplicates.length === 0 ? (

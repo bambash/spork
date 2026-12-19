@@ -478,6 +478,13 @@ export class FakeDaemon {
     null;
   /** Set to refuse the next delete with this error. It is cleared after one use. */
   refuseDelete: { status: number; code: string; message: string; detail?: Record<string, unknown> } | null = null;
+  /**
+   * Set to take the model out of the list when refuseDelete answers its
+   * delete, as a delete that stopped part way after it removed the model file.
+   */
+  refuseDeleteDropsModel = false;
+  /** While set, a delete (not its preview) waits for this promise before it answers. */
+  deleteHold: Promise<void> | null = null;
   /** The number of delete previews. */
   deletePreviews = 0;
   /** The download that the next delete previews name, or null. */
@@ -803,6 +810,9 @@ export class FakeDaemon {
     if (deleting) {
       const id = decodeURIComponent(deleting[1] ?? "");
       const isPreview = deleting[2] !== undefined;
+      if (!isPreview && this.deleteHold !== null) {
+        await this.deleteHold;
+      }
       return this.#service(this.deleteService, "model_delete", () => this.#deleteModel(id, isPreview, init.body));
     }
     if (url.pathname === "/api/v1/hub/downloads" || url.pathname.startsWith("/api/v1/hub/downloads/")) {
@@ -867,6 +877,9 @@ export class FakeDaemon {
     const refused = this.refuseDelete;
     if (refused !== null) {
       this.refuseDelete = null;
+      if (this.refuseDeleteDropsModel) {
+        this.models = this.models.filter((entry) => entry.id !== id);
+      }
       return error(refused.status, refused.code, refused.message, refused.detail);
     }
     if (parsed["token"] !== this.#deleteTokens.get(id)) {

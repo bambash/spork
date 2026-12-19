@@ -19,18 +19,22 @@ import { isActive, isNotAvailable, useFleet, useLoadModel, useModelSettings, use
 import { messageOf } from "../serve/Serve";
 import { SettingsPanel } from "../serve/SettingsPanel";
 import { browserStorage, fieldErrors, readLastSettings, writeLastSettings, type StartOptions } from "../serve/settings";
-import { DeleteDialog } from "./DeleteModel";
+import { DeleteDialog, NoDeleteHint, RemainingPaths } from "./DeleteModel";
 import { Folders } from "./Folders";
 import { StorageView } from "./StorageView";
 import {
   ALL,
   NO_FILTER,
+  deleteRefusalKey,
   distinct,
   filterModels,
   formatLabel,
   inManagedFolder,
+  isIncompleteDelete,
   isLoaded,
+  noDeleteReason,
   storageByFormat,
+  useDeleteModel,
   useModelFolders,
   type ModelFilter,
 } from "./library";
@@ -89,8 +93,11 @@ export function Models() {
   const modelSettings = useModelSettings(settingsFor?.id ?? null);
   /** The model whose delete dialog is open. */
   const [deleting, setDeleting] = useState<Model | null>(null);
-  /** The last delete of this page that removed every path: its notice says what was freed. */
-  const [deleted, setDeleted] = useState<{ readonly name: string; readonly bytes: number } | null>(null);
+  // The page runs the delete, not the dialog: a dialog that closes while the
+  // delete runs would lose its result. The result lives as long as the page.
+  const remove = useDeleteModel();
+  /** The model of the last delete that this page started. Its result notice names it. */
+  const [target, setTarget] = useState<Model | null>(null);
   const folders = useModelFolders();
   const managedDir = folders.data?.dir ?? "";
   const instances = fleet.data?.instances ?? [];
@@ -127,6 +134,35 @@ export function Models() {
     load.reset();
     setSettingsFor(model);
   };
+
+  const onOpenDelete = (model: Model): void => {
+    // A new dialog for the model of the last delete starts without its result.
+    // A dialog for another model keeps that result on the page. A delete that
+    // runs keeps its result: the page shows it when the delete ends.
+    if (!remove.isPending && target?.id === model.id) {
+      remove.reset();
+    }
+    setDeleting(model);
+  };
+
+  const onDelete = (model: Model, token: string): void => {
+    if (remove.isPending) {
+      return;
+    }
+    setTarget(model);
+    remove.mutate(
+      { id: model.id, token },
+      {
+        // A delete that removed every path closes the dialog of its model.
+        // The dialog of another model stays open.
+        onSuccess: () => setDeleting((open) => (open !== null && open.id === model.id ? null : open)),
+      },
+    );
+  };
+
+  // The page shows the result of the last delete, except while the dialog of
+  // that model is open: the dialog shows a failure itself.
+  const resultModel = target !== null && deleting?.id !== target.id ? target : null;
 
   let body: ReactNode;
   if (off) {
@@ -296,10 +332,7 @@ export function Models() {
                           variant="quiet"
                           disabled={isLoaded(instances, model.id)}
                           aria-label={t("models.deleteNamed", { model: model.name })}
-                          onClick={() => {
-                            setDeleted(null);
-                            setDeleting(model);
-                          }}
+                          onClick={() => onOpenDelete(model)}
                         >
                           {t("models.delete")}
                         </Button>
@@ -307,6 +340,7 @@ export function Models() {
                       {inManagedFolder(model, managedDir) && isLoaded(instances, model.id) ? (
                         <span className={styles.quiet}>{t("models.delete.unloadFirst")}</span>
                       ) : null}
+                      <NoDeleteHint reason={folders.data === undefined ? null : noDeleteReason(model, managedDir)} />
                     </span>
                   </TD>
                 </TR>
@@ -340,22 +374,31 @@ export function Models() {
           <StorageTable models={all} />
           <StorageView
             instances={instances}
-            onDelete={(model) => {
-              setDeleted(null);
-              setDeleting(model);
-            }}
+            noMainFolder={folders.data !== undefined && folders.data.dir.trim() === ""}
+            onDelete={onOpenDelete}
           />
         </Section>
       ) : null}
       <Section title={t("models.list.title")}>
-        {deleted !== null ? (
+        {resultModel !== null && remove.data !== undefined ? (
           <Notice
             kind="success"
             live
-            title={t("models.delete.done", { model: deleted.name })}
-            onDismiss={() => setDeleted(null)}
+            title={t("models.delete.done", { model: resultModel.name })}
+            onDismiss={() => remove.reset()}
           >
-            {t("models.delete.done.body", { size: sizeText(t, deleted.bytes) ?? t("reading.none") })}
+            {t("models.delete.done.body", { size: sizeText(t, remove.data.freed_bytes) ?? t("reading.none") })}
+          </Notice>
+        ) : null}
+        {resultModel !== null && remove.isError ? (
+          <Notice kind="failure" live title={t(deleteRefusalKey(remove.error))} onDismiss={() => remove.reset()}>
+            <p>
+              {t(isIncompleteDelete(remove.error) ? "models.delete.partlyDeleted" : "models.delete.notDeleted", {
+                model: resultModel.name,
+              })}
+            </p>
+            <p>{messageOf(t, remove.error)}</p>
+            <RemainingPaths error={remove.error} />
           </Notice>
         ) : null}
         {body}
@@ -363,11 +406,13 @@ export function Models() {
       {deleting !== null ? (
         <DeleteDialog
           model={deleting}
+          busy={remove.isPending}
+          failed={remove.isError && target?.id === deleting.id}
+          error={remove.error}
+          known={all.some((entry) => entry.id === deleting.id)}
+          onDelete={(token) => onDelete(deleting, token)}
+          onReset={() => remove.reset()}
           onClose={() => setDeleting(null)}
-          onDeleted={(model, bytes) => {
-            setDeleting(null);
-            setDeleted({ name: model.name, bytes });
-          }}
         />
       ) : null}
       <Section title={t("models.folders.title")}>

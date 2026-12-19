@@ -118,3 +118,14 @@
   display: grid;
   gap: var(--space-3);
 }
+
+/* The reason in the place of the Delete action of a model that Spork cannot
+   delete. A table cell does not wrap its text, so the reason wraps inside a
+   width of its own. */
+.noDelete {
+  display: inline-block;
+  max-width: 16rem;
+  color: var(--ink-2);
+  font-size: var(--text-small);
+  white-space: normal;
+}
