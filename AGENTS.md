@@ -56,7 +56,7 @@ go test ./...                                # add -race on Linux
 GOOS=windows GOARCH=arm64 go vet ./...       # type-check the Windows files from Linux
 cd web && npm ci && npm run check && npm test && npm run build
 go generate ./internal/api/...               # regenerate web/src/api/types.gen.ts
-powershell -File tools/preflight.ps1         # Windows-only tests, on an RTX Spark
+powershell -ExecutionPolicy Bypass -File tools/preflight.ps1   # Windows-only tests, on an RTX Spark
 ```
 
 CI is the `Jenkinsfile` at the root. It runs on Linux. A pull request merges only when CI

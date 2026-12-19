@@ -136,6 +136,7 @@ The table is in layer order: entry points first, leaf packages last.
 | `internal/store` | Atomic files, JSON files and append-only logs. |
 | `internal/events` | In-process publish and subscribe. Services publish; the API streams it to the workbench. |
 | `internal/httpguard` | The request checks that both listeners share: the `Host` allow-list, the `Origin` and fetch-site checks, JSON-only bodies. It holds no state. |
+| `internal/api/proof` | The proof that the daemon knows a token: the keys, the message, the session digest and the public session ID. The API server and its Go client share it. It holds no state. |
 | `internal/webui` | The embedded workbench build and its file server. |
 | `internal/winsys` | Thin Win32 bindings with stubs for other systems. No policy. |
 | `internal/api/apitypes` | The wire types. TypeScript types are generated from them. |
@@ -145,8 +146,10 @@ The table is in layer order: entry points first, leaf packages last.
 Dependency rules:
 
 1. A package imports only packages **below** it in this table.
-2. `store`, `events`, `httpguard`, `webui`, `winsys`, `apitypes` and `version` import nothing
-   from Spork.
+2. `events`, `httpguard`, `api/proof`, `webui`, `winsys`, `apitypes` and `version` import
+   nothing from Spork. `store` imports `winsys` and nothing else from Spork: a file that
+   holds a secret must be private from the moment it exists, whatever the access list of
+   its folder is, and on Windows only a Win32 call can create it so.
 3. Adapters do not import each other.
 4. A package that needs something from a package above it takes an interface as a
    constructor argument, and the daemon passes the real thing. Example: the sleep guard
@@ -194,6 +197,23 @@ retention. There is no database (decision D7).
   one address. Another program can hold `[::1]` with the same port, and the name
   `localhost` can lead a browser there. So Spork gives no answer under `localhost`: a
   page load is sent on to `127.0.0.1`, and every other request is refused.
+- The control listener and the gateway ask Windows for exclusive use of each address and
+  port that they bind. Microsoft documents, and the reference machine showed, that
+  Windows then refuses every other bind of that address and port. Microsoft documents
+  that without the option the answer depends on the Windows version, on the accounts of
+  the two programs and on the options of both sockets. On the reference machine a second
+  bind by the same account was refused without the option too. Exclusive use covers the
+  one address: another program can still bind the same port on all addresses. Microsoft
+  documents that such a program gets no connection that is made to the address of
+  Spork's listener while that listener is open.
+- The daemon takes its single-instance lock before it binds, so a second daemon of the
+  same home never waits for an address. Microsoft documents that Windows can keep an
+  address with exclusive use taken after its listener has closed, until the connections
+  that the listener accepted have ended. On the reference machine a new bind succeeded
+  at once in every case that was measured, also with a connection still open and after
+  the process that held the listener was ended. For the documented case, a bind that
+  finds its address in use tries again for up to 1 second before it reports
+  `port_in_use`.
 - A size travels as a whole number of bytes, and a time as an RFC 3339 text. The workbench
   and the command line show sizes in the units of Windows: 1 MB is 2^20 bytes and 1 GB is
   2^30 bytes. An amount in GB has one decimal place, and an amount in MB has none.
@@ -252,7 +272,8 @@ retention. There is no database (decision D7).
   its port. Clients are set up with `localhost` more often than with an address, and a
   client may pick either one. No other program can then answer for that name while the
   gateway runs. The gateway does not start when another program holds one of the two. A
-  machine without IPv6 has only the first.
+  machine without IPv6 has only the first. The gateway asks for exclusive use of both and
+  binds with the same short retry as the control listener (section 2.4).
 
 ## 3. Machine layer
 
@@ -447,7 +468,7 @@ classified reason and the log tail.
 | Threat | Defence |
 |---|---|
 | A web page in the user's browser calls the admin API or the gateway | Host allow-list, Origin check, JSON-only bodies, no CORS headers. The admin API also needs a bearer token, which a browser never sends on its own |
-| Another user on the same machine | The admin API needs a token. The token file, the session list and the key files are readable by the owner only. The workbench keeps its session in browser storage, which is scoped to the port, and not in a cookie, which is not |
+| Another user on the same machine | The admin API needs a token. The token file, the session list and the key files are readable by the owner only. The control listener and the gateway hold their addresses with exclusive use, so no other program shares an address with Spork while Spork runs. The workbench keeps its session in browser storage, which is scoped to the port, and not in a cookie, which is not |
 | Another program that takes Spork's port after Spork has stopped | The command line and the tray prove every connection before they send the admin token. The workbench asks for a proof after a page load, after a failed request and when the event stream breaks. Every session ends when the daemon did not stop cleanly, and each one 30 days after its last use |
 | A script injected into the workbench | The workbench shows model cards, logs, file names and model output as text: no raw HTML, and no HTML from Markdown. As a second line, the content security policy allows scripts from the workbench's own origin only, no inline script, and no connection to another origin |
 | A machine on the network | The control listener is loopback only. The gateway needs a key before it binds the LAN |
@@ -560,3 +581,5 @@ edit old rows; supersede them.
 | D29 | 2026-12-19 | The gateway checks the `Host` and `Origin` headers and takes JSON bodies only, even when no API key is set. | A page in the user's browser can reach a loopback port. Without these checks it could run the loaded model. |
 | D30 | 2026-12-19 | The workbench session is a bearer token that the browser keeps in the storage of the workbench's origin. There is no session cookie. The daemon keeps the list of sessions. | A cookie has no port in its scope: every other server on the loopback address receives it, and a program can replay it. Browser storage is scoped to the port. A browser never sends a bearer token on its own, so a request forged by another site carries no credentials. Supersedes the session cookie of the first draft. |
 | D31 | 2026-12-19 | The daemon proves that it knows a token before a caller sends that token: the admin token to the Go client on every new connection, the session to the workbench. The run file's process identity is not used for this. | After a crash the run file can name a port that another program has taken. A live process with the right ID and creation time does not prove who holds the port, and the look at the process and the connection are two steps. Only a proof over the token ties the answer to the daemon. |
+| D32 | 2026-12-19 | The control listener and the gateway bind with exclusive use of the address and port. A bind that finds the address in use tries again for up to 1 second. | With exclusive use, a second bind of the same address and port is always refused. Without it, the answer depends on the Windows version, the accounts and the socket options. Microsoft documents that such an address can stay taken for a time after its listener closed. The reference machine freed it at once in every case that was measured, so the retry is a short guard for the documented case and not a need that was seen. |
+| D33 | 2026-12-19 | `store` may import `winsys`, and nothing else from Spork. A write with a mode that admits the owner only creates its file with an owner-only access list on Windows. | Windows ignores file modes, and a file that is made private after it was created can be opened in between. A file in a folder whose access list admits the owner only is private from the moment it exists, but that depends on the folder: the user can choose the home folder, and another tool can change the access list of a folder later. An access list that is part of the creation call does not depend on the folder. That call is a Win32 call, and `store` is where secret files are written. |

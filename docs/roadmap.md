@@ -34,13 +34,13 @@ a check on a real RTX Spark before it is merged.
 |---|---|---|---|
 | 1 | Repository bootstrap: docs, CI, module skeleton | | Sup |
 | 2 | Config: home directory, config file and defaults | 1 | |
-| 3 | Daemon: lifecycle, single instance and run file | 2, 4, 7 | |
+| 3 | Daemon: lifecycle, single instance and run file | 2, 4, 7, 12 | |
 | 4 | API: control-plane server, security and event stream | 2 | |
 | 5 | Web UI: design tokens, app shell and embedded build | 3, 4 | Sup. Two pull requests: the design system and shell need nothing; the API client and live data need 3 and 4. |
 | 6 | Engine: the engine contract and the fake engine | 1 | |
 | 7 | Proc: process start, trees, identity and log capture | 1 | HW |
-| 8 | Fleet: start, watch and stop one instance | 3, 6, 7 | |
-| 9 | Gateway: proxy to the running instance | 8 | |
+| 8 | Fleet: start, watch and stop one instance | 3, 4, 6, 7 | |
+| 9 | Gateway: proxy to the running instance | 3, 4, 6, 8, 12 | |
 | 10 | Web UI: Serve and Chat skeleton against the fake engine | 5, 9 | |
 | 11 | CI: release archive and rolling pre-release | 1 | Sup |
 
@@ -62,18 +62,19 @@ a check on a real RTX Spark before it is merged.
 | 23 | Web UI: Doctor page and the grade card | 5, 18 | |
 | 82 | Config: owner-only access to the home folder on Windows | 2, 12 | HW |
 | 87 | Proc: check a process identity without opening the process | 7, 12 | HW |
+| 99 | Daemon: name the program that holds a port when a listener cannot bind | 3, 9, 12, 87 | HW |
 
 ### M2 Engines
 
 | # | Issue | Depends on | Notes |
 |---|---|---|---|
 | 24 | Fetch: verified resumable downloads and release feeds | 2 | |
-| 25 | Engine manager: installations, channels and the registry | 3, 6 | |
-| 26 | Basalt: adapter | 25 | HW |
+| 25 | Engine manager: installations, channels and the registry | 3, 4, 6, 8 | |
+| 26 | Basalt: adapter | 3, 6, 25 | HW |
 | 27 | Basalt: managed install | 24, 26 | HW |
-| 28 | llama.cpp: adapter with capability probe | 25 | HW |
+| 28 | llama.cpp: adapter with capability probe | 3, 6, 25 | HW |
 | 29 | llama.cpp: managed install for both channels | 24, 28 | HW |
-| 30 | vLLM: adapter for the Windows Arm64 port | 25 | HW |
+| 30 | vLLM: adapter for the Windows Arm64 port | 3, 6, 25 | HW |
 | 31 | vLLM: managed install | 24, 30 | HW |
 | 32 | Engine manager: update tracking, release notes and rollback | 24, 25 | |
 | 33 | Doctor: engine health checks | 18, 25 | |
@@ -165,19 +166,25 @@ same wave starts after it.
 
 An issue that builds a library and adds one block to the daemon can start before the
 daemon lands. Its lane builds and tests the library, then rebases and adds the block.
-Issues 8 and 9 work this way: they start with issue 3, not after it.
+Issues 8, 9 and 25 work this way. The package of an adapter (issues 26, 28 and 30) needs
+only the engine contract. The last part of an adapter is its one line in the daemon's
+wiring, which waits for the daemon and the engine manager.
+
+The "Depends on" column of the tables above lists the issues that must be merged before
+the last part of an issue can merge. The wave table lists when the first part of an
+issue can start.
 
 | Wave | Issues | Why together |
 |---|---|---|
 | 0 | 1 | Everything needs the skeleton and CI. |
 | 1 | 2, 5 (first half), 6, 7, 11 | No shared files. |
-| 2 | 4, 12, 35 | The API is a library that needs only config; the other two are leaf packages. |
-| 3 | 3, 8, 9, 24 | The daemon serves the API, so it comes after it. Fleet and gateway add their daemon block when it lands. |
+| 2 | 4, 8, 12, 24, 35 | The API is a library that needs only config. The fleet's package needs only the engine contract and the process package. The others are leaf packages. |
+| 3 | 3, 9, 25, 26, 28, 30 | The daemon serves the API, so it comes after it. The fleet, the gateway and the engine manager add their daemon block when it lands. Adapters are independent of each other. An issue of an earlier milestone takes a free lane before them. |
 | 4 | 5 (second half), 18 | The workbench client and the Doctor framework sit on the daemon and the API. |
-| 5 | 13, 25, 82, 87 | |
-| 6 | 10, 14, 15, 16 | M0 closes when 10 lands. |
+| 5 | 13, 82, 87 | |
+| 6 | 10, 14, 15, 16, 99 | M0 closes when 10 lands. |
 | 7 | 17, 19, 20, 21, 22, 23 | M1 closes. |
-| 8 | 26, 28, 30, 32, 36, 37, 91 | Adapters are independent of each other. |
+| 8 | 32, 36, 37, 91 | |
 | 9 | 27, 29, 31, 33, 34, 38, 39 | M2 closes. |
 | 10 | 40, 41, 42, 43, 44 | M3 closes. |
 | 11 | 45, 47, 50, 52 | |
