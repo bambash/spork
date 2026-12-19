@@ -22,6 +22,7 @@ import {
   type HubRepo,
   type HubRepoSummary,
   type Instance,
+  type LibraryStorage,
   type Meta,
   type Model,
   type ModelDeleteDownload,
@@ -455,6 +456,12 @@ export class FakeDaemon {
   refusePolicy: { status: number; code: string; message: string; field: string } | null = null;
   /** The number of reads of the model list. A scan of the folders is a read. */
   modelReads = 0;
+  /** The answer of the storage route. Empty by default, so the storage view shows nothing. Invented values. */
+  libraryStorage: LibraryStorage = { folders: [], duplicates: [], partial: false, measured_at: "2026-01-01T00:00:00Z" };
+  /** "off" answers the storage route with 503 not_available, as a daemon in demo mode. */
+  storageService: "on" | "off" = "on";
+  /** The number of reads of the storage route. */
+  storageReads = 0;
   /** The model folders that the folder routes send. Invented paths. */
   modelFolders: ModelFolders = { dir: "/models/main", extra_dirs: ["/models/more"] };
   /** "off" answers the folder routes with 503 not_available, as a daemon without a model library. */
@@ -712,6 +719,11 @@ export class FakeDaemon {
         return this.#folders(() => json(200, this.modelFolders));
       case "PUT /api/v1/settings/models":
         return this.#folders(() => this.#saveFolders(init.body));
+      case "GET /api/v1/library/storage":
+        return this.#service(this.storageService, "model_storage", () => {
+          this.storageReads += 1;
+          return json(200, this.libraryStorage);
+        });
       case "GET /api/v1/engines":
         this.engineReads += 1;
         return this.#service(this.engineService, "engines", () => json(200, { engines: this.engines }));

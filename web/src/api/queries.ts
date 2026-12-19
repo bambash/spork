@@ -58,6 +58,8 @@ export const queryKeys = {
   benchRun: ["bench.run"],
   /** GET /api/v1/integrations. Never holds a key value. */
   integrations: ["integrations"],
+  /** GET /api/v1/library/storage. The daemon keeps a measure of the folders for 30 seconds. */
+  libraryStorage: ["library.storage"],
 } as const satisfies Record<string, QueryKey>;
 
 /**
@@ -76,7 +78,7 @@ export const topicQueries: Readonly<Record<string, readonly QueryKey[]>> = {
   // A change of a download: its state, a file, its progress while it runs.
   [TopicHubDownload]: [queryKeys.hubDownloads],
   // A download that finished: the library lists its model now.
-  [TopicHubDownloadFinished]: [queryKeys.hubDownloads, queryKeys.models],
+  [TopicHubDownloadFinished]: [queryKeys.hubDownloads, queryKeys.models, queryKeys.libraryStorage],
 };
 
 /**
