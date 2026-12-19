@@ -254,6 +254,37 @@ export const table = {
     "The connection ended before the reply was complete. The text above is what arrived. Send the message again to retry.",
   "chat.failed.title": "The model did not reply.",
 
+  // The Settings page: the gateway.
+  "settings.gateway.title": "Gateway",
+  "settings.gateway.intro":
+    "Programs that speak the OpenAI or Anthropic API reach the loaded model through the gateway. Choose the address and the port where it listens.",
+  "settings.gateway.reading": "Reading the gateway settings",
+  "settings.gateway.readFailed": "The gateway settings could not be read.",
+  "settings.gateway.notAvailable.title": "Gateway settings are not available",
+  "settings.gateway.notAvailable.body":
+    "This Spork runs without the gateway, so its address cannot be changed here.",
+  "settings.gateway.address": "Address",
+  "settings.gateway.address.local": "This machine only",
+  "settings.gateway.address.all": "Every address",
+  "settings.gateway.address.one": "One address",
+  "settings.gateway.address.hintLocal": "127.0.0.1. Only programs on this machine can connect.",
+  "settings.gateway.address.hintAll": "0.0.0.0. Every network address of this machine.",
+  "settings.gateway.ip": "IP address",
+  "settings.gateway.ip.hint":
+    "An IPv4 or IPv6 address of this machine. Clients use the IP address: a host name does not work here.",
+  "settings.gateway.ip.empty": "Type an IP address of this machine.",
+  "settings.gateway.port": "Port",
+  "settings.gateway.port.hint": "A whole number from 1 to 65535.",
+  "settings.gateway.port.notNumber": "The port must be a whole number from 1 to 65535.",
+  "settings.gateway.lan.title": "Other machines can use the loaded model",
+  "settings.gateway.lan.body":
+    "With this address, every machine that reaches this one on the network can send requests to the loaded model. The gateway has no keys yet, so it cannot tell who is calling. Clients use the IP address, not the name of this machine. Windows may ask whether Spork may use the network.",
+  "settings.gateway.saved": "Saved. The gateway listens on the new address.",
+  "settings.gateway.saveFailed": "The gateway settings were not saved.",
+  "settings.gateway.bound": "The gateway listens on {address}.",
+  "settings.gateway.clientUrl": "Base URL for clients",
+  "settings.gateway.notListening": "The gateway listens on no address now. Save an address to bind it again.",
+
   // Requests.
   "request.unknownError": "The workbench met an error it does not know. Reload the page to try again.",
 
@@ -331,6 +362,7 @@ export const table = {
   "action.send": "Send",
   "action.stop": "Stop",
   "action.newConversation": "New conversation",
+  "action.save": "Save",
 
   // Components.
   "button.busy": "Working",

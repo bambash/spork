@@ -1469,6 +1469,71 @@ export interface Meta {
 }
 
 //////////
+// source: settings.go
+
+/**
+ * GatewaySettings is the answer of GET and PUT /api/v1/settings/gateway:
+ * the gateway settings in the config file, and where the gateway listens
+ * now. The two differ when the file was changed and the daemon has not
+ * bound it yet.
+ */
+export interface GatewaySettings {
+  /**
+   * Host is gateway.host in the config file: an IP address.
+   */
+  host: string;
+  /**
+   * Port is gateway.port in the config file.
+   */
+  port: number /* int */;
+  /**
+   * LAN is gateway.lan in the config file. A save sets it: true when Host
+   * is not a loopback address.
+   */
+  lan: boolean;
+  /**
+   * BoundAddr is the address of the first gateway listener now, as
+   * host:port. It is empty when the gateway listens on nothing.
+   */
+  bound_addr: string;
+  /**
+   * ClientURLs are the base URLs that a client of the OpenAI or the
+   * Anthropic API uses, such as http://127.0.0.1:7775/v1. On every
+   * address there is one for 127.0.0.1 and one for each address of the
+   * machine. The list is empty when the gateway listens on nothing.
+   */
+  client_urls: string[];
+}
+/**
+ * GatewaySettingsRequest is the body of PUT /api/v1/settings/gateway. The
+ * daemon sets gateway.lan from the host.
+ */
+export interface GatewaySettingsRequest {
+  /**
+   * Host is the IP address to bind: 127.0.0.1 for this machine only,
+   * 0.0.0.0 for every address of the machine, or one address of the
+   * machine.
+   */
+  host: string;
+  /**
+   * Port is the TCP port, from 1 to 65535.
+   */
+  port: number /* int */;
+}
+/**
+ * The values of the detail "field" of an error of PUT
+ * /api/v1/settings/gateway. Each names the field of the request that the
+ * error is about.
+ */
+export const GatewayFieldHost = "host";
+/**
+ * The values of the detail "field" of an error of PUT
+ * /api/v1/settings/gateway. Each names the field of the request that the
+ * error is about.
+ */
+export const GatewayFieldPort = "port";
+
+//////////
 // source: vitals.go
 
 /**

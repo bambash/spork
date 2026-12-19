@@ -83,6 +83,11 @@ func TestWireForm(t *testing.T) {
 			`{"all":true}`,
 		},
 		{
+			"the gateway settings on every address",
+			GatewaySettings{Host: "0.0.0.0", Port: 7775, LAN: true, BoundAddr: "0.0.0.0:7775", ClientURLs: []string{"http://127.0.0.1:7775/v1", "http://192.0.2.10:7775/v1"}},
+			`{"host":"0.0.0.0","port":7775,"lan":true,"bound_addr":"0.0.0.0:7775","client_urls":["http://127.0.0.1:7775/v1","http://192.0.2.10:7775/v1"]}`,
+		},
+		{
 			"the hello event",
 			EventEnvelope{Topic: TopicHello, Time: at, Data: EventHello{Version: "1.2.3"}},
 			`{"topic":"hello","time":"2031-03-04T05:06:07Z","data":{"version":"1.2.3"}}`,

@@ -7,8 +7,10 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -377,13 +379,127 @@ func TestListenFailsWhenAnotherProgramHoldsTheIPv4Address(t *testing.T) {
 func TestHoldOf(t *testing.T) {
 	a, _ := net.Listen("tcp", "127.0.0.1:0")
 	defer a.Close()
-	h := holdOf([]net.Listener{a})
+	h := holdOf([]net.Listener{a}, nil)
 	port := strconv.Itoa(a.Addr().(*net.TCPAddr).Port)
 	if got, want := strings.Join(h.hosts, ","), "127.0.0.1:"+port+",localhost:"+port; got != want {
 		t.Errorf("hosts = %s, want %s", got, want)
 	}
 	if got, want := strings.Join(h.origins, ","), "http://127.0.0.1:"+port+",http://localhost:"+port; got != want {
 		t.Errorf("origins = %s, want %s", got, want)
+	}
+}
+
+// reported is a listener whose Addr is a test value, so that a listener on
+// every address can be tested without binding 0.0.0.0.
+type reported struct {
+	net.Listener
+	addr net.Addr
+}
+
+func (l reported) Addr() net.Addr { return l.addr }
+
+func TestListenWithLANBindsTheAddressThatTheHostNames(t *testing.T) {
+	cases := []struct {
+		host string
+		want []string
+	}{
+		{"0.0.0.0", []string{"0.0.0.0:7775", "[::1]:7775"}},
+		{"192.168.1.20", []string{"192.168.1.20:7775"}},
+		{"2001:db8::5", []string{"[2001:db8::5]:7775"}},
+		{"::ffff:192.168.1.20", []string{"192.168.1.20:7775"}},
+		{"127.0.0.1", []string{"127.0.0.1:7775", "[::1]:7775"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.host, func(t *testing.T) {
+			s := &scripted{}
+			b, _, _ := newBinder(s)
+			b.lan = true
+			ls, err := b.listen(context.Background(), tc.host, 7775)
+			if err != nil {
+				t.Fatalf("listen: %v", err)
+			}
+			for _, l := range ls {
+				_ = l.Close()
+			}
+			if got := strings.Join(s.calls, ","); got != strings.Join(tc.want, ",") {
+				t.Errorf("binds = %s, want %s", got, strings.Join(tc.want, ","))
+			}
+		})
+	}
+}
+
+// An address that no interface holds fails the bind with EADDRNOTAVAIL. The
+// error must have the code host_refused, so that the API answers for the
+// field of the host, and not a failure of the daemon.
+func TestListenWithLANReportsAnAddressThatIsNotOfThisMachine(t *testing.T) {
+	s := &scripted{fail: func(address string, call int) error {
+		return &net.OpError{Op: "listen", Net: "tcp", Err: os.NewSyscallError("bind", syscall.EADDRNOTAVAIL)}
+	}}
+	b, _, _ := newBinder(s)
+	b.lan = true
+	ls, err := b.listen(context.Background(), "192.0.2.10", 7775)
+	var ge *Error
+	if ls != nil || !errors.As(err, &ge) || ge.Code != CodeHostRefused {
+		t.Fatalf("listen = %v, %v; want gateway_host_refused", ls, err)
+	}
+	if want := []string{"192.0.2.10:7775"}; strings.Join(s.calls, ",") != strings.Join(want, ",") {
+		t.Errorf("binds = %v, want %v", s.calls, want)
+	}
+}
+
+func TestListenWithLANRefusesWhatIsNoIPAddress(t *testing.T) {
+	for _, host := range []string{"fe80::1%eth0", "localhost", ""} {
+		s := &scripted{}
+		b, _, _ := newBinder(s)
+		b.lan = true
+		ls, err := b.listen(context.Background(), host, 7775)
+		var ge *Error
+		if ls != nil || !errors.As(err, &ge) || ge.Code != CodeHostRefused {
+			t.Errorf("host %q: listen = %v, %v; want gateway_host_refused", host, ls, err)
+		}
+		if len(s.calls) != 0 {
+			t.Errorf("host %q: binds = %v, want none", host, s.calls)
+		}
+	}
+}
+
+// TestHoldOfOnEveryAddress checks the hosts of a listener on every address.
+// The listener reports 0.0.0.0 and holds a real loopback socket.
+func TestHoldOfOnEveryAddress(t *testing.T) {
+	real, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer real.Close()
+	p := real.Addr().(*net.TCPAddr).Port
+	every := reported{Listener: real, addr: &net.TCPAddr{IP: net.IPv4zero, Port: p}}
+	machine := []netip.Addr{netip.MustParseAddr("192.0.2.10"), netip.MustParseAddr("2001:db8::10")}
+	h := holdOf([]net.Listener{every}, machine)
+	port := strconv.Itoa(p)
+	// The listener reports IPv4 0.0.0.0, so it holds no [::1]: the second
+	// listener of a bind on every address does that.
+	want := strings.Join([]string{
+		"127.0.0.1:" + port, "192.0.2.10:" + port, "[2001:db8::10]:" + port, "localhost:" + port,
+	}, ",")
+	if got := strings.Join(h.hosts, ","); got != want {
+		t.Errorf("hosts = %s, want %s", got, want)
+	}
+	for _, host := range h.hosts {
+		if got, want := h.origins[slices.Index(h.hosts, host)], "http://"+host; got != want {
+			t.Errorf("origin of %s = %s, want %s", host, got, want)
+		}
+	}
+	only := reported{Listener: real, addr: &net.TCPAddr{IP: netip.MustParseAddr("192.0.2.10").AsSlice(), Port: p}}
+	if got, want := strings.Join(holdOf([]net.Listener{only}, nil).hosts, ","), "192.0.2.10:"+port; got != want {
+		t.Errorf("hosts of one address = %s, want %s", got, want)
+	}
+}
+
+func TestHostMessageWithoutLocalhost(t *testing.T) {
+	got := hostMessage(&held{hosts: []string{"192.0.2.10:7775"}})
+	want := "Spork does not answer under this address. Use http://192.0.2.10:7775."
+	if got != want {
+		t.Errorf("hostMessage = %q, want %q", got, want)
 	}
 }
 

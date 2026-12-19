@@ -1,0 +1,226 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"reflect"
+	"sync"
+	"testing"
+
+	"spork/internal/api/apitypes"
+	"spork/internal/config"
+	"spork/internal/gateway"
+)
+
+// stubGatewaySettings is the gateway settings service of a test. It records
+// the requests of the workbench, and gives the answers that the test sets.
+type stubGatewaySettings struct {
+	mu   sync.Mutex
+	out  apitypes.GatewaySettings
+	err  error
+	got  []apitypes.GatewaySettingsRequest
+	port int
+}
+
+var _ GatewaySettings = (*stubGatewaySettings)(nil)
+
+func (s *stubGatewaySettings) GatewaySettings(context.Context) (apitypes.GatewaySettings, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.out, s.err
+}
+
+func (s *stubGatewaySettings) ApplyGateway(_ context.Context, req apitypes.GatewaySettingsRequest) (apitypes.GatewaySettings, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.got = append(s.got, req)
+	return s.out, s.err
+}
+
+func (s *stubGatewaySettings) GatewayPort() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.port
+}
+
+// requests returns a copy of the requests that the service got.
+func (s *stubGatewaySettings) requests() []apitypes.GatewaySettingsRequest {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]apitypes.GatewaySettingsRequest(nil), s.got...)
+}
+
+// newSettingsHarness builds a server whose gateway settings service is a stub.
+func newSettingsHarness(t *testing.T) (*harness, *stubGatewaySettings) {
+	t.Helper()
+	stub := &stubGatewaySettings{
+		out: apitypes.GatewaySettings{
+			Host:       "127.0.0.1",
+			Port:       7775,
+			BoundAddr:  "127.0.0.1:7775",
+			ClientURLs: []string{"http://127.0.0.1:7775/v1"},
+		},
+		port: 4242,
+	}
+	h := newHarness(t, func(o *Options) { o.Services.GatewaySettings = stub })
+	return h, stub
+}
+
+func TestGatewaySettingsRoutesWithoutTheService(t *testing.T) {
+	h := newHarness(t)
+	for _, req := range []*http.Request{
+		request(http.MethodGet, "/api/v1/settings/gateway", withBearer(h.token), withHost(h.host)),
+		request(http.MethodPut, "/api/v1/settings/gateway", withBearer(h.token), withHost(h.host),
+			withJSON(`{"host":"127.0.0.1","port":7775}`)),
+	} {
+		rec := h.serve(req)
+		info := wantError(t, rec, http.StatusServiceUnavailable, "not_available")
+		if info.Detail["feature"] != "gateway_settings" {
+			t.Errorf("detail = %v, want the feature gateway_settings", info.Detail)
+		}
+	}
+}
+
+func TestGatewaySettingsRoutesNeedASignIn(t *testing.T) {
+	h, stub := newSettingsHarness(t)
+	for _, method := range []string{http.MethodGet, http.MethodPut} {
+		rec := h.serve(request(method, "/api/v1/settings/gateway", withHost(h.host),
+			withJSON(`{"host":"127.0.0.1","port":7775}`)))
+		wantError(t, rec, http.StatusUnauthorized, "unauthorized")
+	}
+	if got := stub.requests(); len(got) != 0 {
+		t.Errorf("the service got %v, want no request", got)
+	}
+}
+
+func TestGatewaySettingsTakeTheSessionOfAWorkbench(t *testing.T) {
+	h, _ := newSettingsHarness(t)
+	session := h.signIn()
+	rec := h.serve(request(http.MethodGet, "/api/v1/settings/gateway", withBearer(session), withHeader("Origin", testOrigin)))
+	wantStatus(t, rec, http.StatusOK)
+	rec = h.serve(request(http.MethodPut, "/api/v1/settings/gateway", withBearer(session), withHeader("Origin", testOrigin),
+		withJSON(`{"host":"127.0.0.1","port":7775}`)))
+	wantStatus(t, rec, http.StatusOK)
+}
+
+func TestGatewaySettingsGet(t *testing.T) {
+	h, stub := newSettingsHarness(t)
+	rec := h.serve(request(http.MethodGet, "/api/v1/settings/gateway", withBearer(h.token), withHost(h.host)))
+	wantStatus(t, rec, http.StatusOK)
+	if got := decode[apitypes.GatewaySettings](t, rec); !reflect.DeepEqual(got, stub.out) {
+		t.Errorf("settings = %+v, want %+v", got, stub.out)
+	}
+}
+
+func TestGatewaySettingsPutPassesTheBody(t *testing.T) {
+	h, stub := newSettingsHarness(t)
+	rec := h.serve(request(http.MethodPut, "/api/v1/settings/gateway", withBearer(h.token), withHost(h.host),
+		withJSON(`{"host":"0.0.0.0","port":7790}`)))
+	wantStatus(t, rec, http.StatusOK)
+	want := []apitypes.GatewaySettingsRequest{{Host: "0.0.0.0", Port: 7790}}
+	if got := stub.requests(); !reflect.DeepEqual(got, want) {
+		t.Errorf("the service got %v, want %v", got, want)
+	}
+
+	// The server sets the LAN switch from the host, so a body that sends it
+	// is refused.
+	rec = h.serve(request(http.MethodPut, "/api/v1/settings/gateway", withBearer(h.token), withHost(h.host),
+		withJSON(`{"host":"0.0.0.0","port":7790,"lan":true}`)))
+	wantError(t, rec, http.StatusBadRequest, "invalid_json")
+	if got := stub.requests(); len(got) != 1 {
+		t.Errorf("the service got %d requests, want 1", len(got))
+	}
+}
+
+func TestGatewaySettingsErrors(t *testing.T) {
+	tests := []struct {
+		name   string
+		err    error
+		status int
+		code   string
+		field  string
+	}{
+		{
+			"an invalid host",
+			config.Problem{Code: config.CodeInvalidHost, Key: "gateway.host", Message: "m"},
+			http.StatusBadRequest, "invalid_host", "host",
+		},
+		{
+			"a port out of range, with a host problem beside it",
+			errors.Join(
+				config.Problem{Code: config.CodePortOutOfRange, Key: "gateway.port", Message: "m"},
+				config.Problem{Code: config.CodeInvalidHost, Key: "gateway.host", Message: "m"},
+			),
+			http.StatusBadRequest, "port_out_of_range", "port",
+		},
+		{
+			"a host that needs the LAN switch",
+			config.Problem{Code: config.CodeLANRequiredForHost, Key: "gateway.host", Message: "m"},
+			http.StatusBadRequest, "lan_required_for_host", "host",
+		},
+		{
+			"a port in use",
+			&gateway.Error{Code: gateway.CodePortInUse, Message: "m"},
+			http.StatusConflict, "port_in_use", "port",
+		},
+		{
+			"a host that the gateway refuses",
+			&gateway.Error{Code: gateway.CodeHostRefused, Message: "m"},
+			http.StatusBadRequest, "gateway_host_refused", "host",
+		},
+		{
+			"an address that is not on this machine",
+			&gateway.Error{
+				Code:    gateway.CodeHostRefused,
+				Message: "The gateway host 10.9.9.9 is not an address of this machine. Set gateway.host to 127.0.0.1, to 0.0.0.0 or to an IP address that this machine has.",
+			},
+			http.StatusBadRequest, "gateway_host_refused", "host",
+		},
+		{
+			"a file that cannot be written",
+			fmt.Errorf("save: %w", config.Problem{Code: config.CodeFileUnwritable, Message: "m"}),
+			http.StatusInternalServerError, "file_unwritable", "",
+		},
+		{
+			"a failure of the daemon",
+			errors.New("boom"),
+			http.StatusInternalServerError, "internal_error", "",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, stub := newSettingsHarness(t)
+			stub.mu.Lock()
+			stub.err = tt.err
+			stub.mu.Unlock()
+			rec := h.serve(request(http.MethodPut, "/api/v1/settings/gateway", withBearer(h.token), withHost(h.host),
+				withJSON(`{"host":"127.0.0.1","port":7790}`)))
+			info := wantError(t, rec, tt.status, tt.code)
+			field, has := info.Detail["field"]
+			switch {
+			case tt.field != "" && field != tt.field:
+				t.Errorf("detail.field = %v, want %s", field, tt.field)
+			case tt.field == "" && has:
+				t.Errorf("detail.field = %v, want no field", field)
+			}
+		})
+	}
+}
+
+// The meta route reports the port that the gateway listens on now, not the
+// port of the start.
+func TestMetaReportsTheLivePortOfTheGateway(t *testing.T) {
+	h, _ := newSettingsHarness(t)
+	rec := h.serve(request(http.MethodGet, "/api/v1/meta", withBearer(h.token), withHost(h.host)))
+	wantStatus(t, rec, http.StatusOK)
+	meta := decode[apitypes.Meta](t, rec)
+	if meta.GatewayPort != 4242 {
+		t.Errorf("gateway_port = %d, want 4242", meta.GatewayPort)
+	}
+	want := []string{"daemon", "gateway_settings", "events"}
+	if !reflect.DeepEqual(meta.Features, want) {
+		t.Errorf("features = %v, want %v", meta.Features, want)
+	}
+}

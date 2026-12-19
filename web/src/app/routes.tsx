@@ -10,6 +10,7 @@ import { lazy, type ReactElement } from "react";
 import { Chat } from "../pages/chat/Chat";
 import { Home } from "../pages/Home";
 import { Serve } from "../pages/serve/Serve";
+import { Settings } from "../pages/settings/Settings";
 import type { StringKey } from "../strings";
 
 // The gallery is a reference for contributors. It loads only when it is opened.
@@ -118,6 +119,7 @@ export const routes: readonly RouteEntry[] = [
     title: "nav.settings",
     strapline: "page.settings.strapline",
     summary: "page.settings.summary",
+    element: <Settings />,
   },
   // Not in the navigation: the living reference of the design system.
   {

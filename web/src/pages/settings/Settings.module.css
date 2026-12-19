@@ -1,0 +1,32 @@
+.settings {
+  display: grid;
+  gap: var(--space-6);
+  max-width: var(--content-max);
+}
+
+.form {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.quiet {
+  margin: 0;
+  color: var(--ink-2);
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.port {
+  max-width: 12rem;
+}
+
+.actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.listening {
+  display: grid;
+  gap: var(--space-3);
+}

@@ -262,36 +262,24 @@ func buildFleet(w *wiring) (*fleet.Manager, error) {
 
 // buildGateway binds the gateway, serves it and registers its shutdown. The
 // gateway reads the ready instances of the fleet. An instance leaves
-// Serving when its stop is asked, before the engine is stopped.
+// Serving when its stop is asked, before the engine is stopped. The gateway
+// host binds the gateway again when the workbench changes its address, and
+// then updates the run file and the meta route itself.
 func buildGateway(ctx context.Context, w *wiring, fleetMgr *fleet.Manager) error {
-	listeners, err := gateway.ListenWith(gateway.ListenOptions{Clock: w.clock, Logger: w.log}, w.cfg.Gateway.Host, w.cfg.Gateway.Port)
+	host := newGatewayHost(w, servingTargets{fleetMgr})
+	first, err := host.bind(w.cfg.Gateway.Host, w.cfg.Gateway.Port, w.cfg.Gateway.LAN)
 	if err != nil {
-		var ge *gateway.Error
-		if errors.As(err, &ge) && ge.Code == gateway.CodePortInUse {
+		if hasCode(err, gateway.CodePortInUse) {
 			return portInUse(w.cfg.Gateway.Port, "gateway.port", err)
 		}
 		return fmt.Errorf("bind the gateway: %w", err)
 	}
-	gw, err := gateway.New(gateway.Options{Targets: servingTargets{fleetMgr}, Logger: w.log})
-	if err != nil {
-		for _, l := range listeners {
-			_ = l.Close()
-		}
-		return fmt.Errorf("build the gateway: %w", err)
-	}
-	served := make(chan error, 1)
-	go func() { served <- gw.Serve(listeners) }()
-	w.onShutdown("gateway", func(ctx context.Context) error {
-		err := gw.Shutdown(ctx)
-		if serveErr := <-served; err == nil {
-			err = serveErr
-		}
-		return err
-	})
-	w.services.Chat = gw.Internal()
-	// The first listener is the one on 127.0.0.1.
-	w.gatewayAddr = listeners[0].Addr().String()
-	w.log.InfoContext(ctx, "the gateway listens", "address", w.gatewayAddr, "listeners", len(listeners))
+	host.cur.Store(first)
+	w.onShutdown("gateway", host.shutdown)
+	w.services.Chat = host.Internal()
+	w.services.GatewaySettings = host
+	w.gatewayAddr = first.addr
+	w.log.InfoContext(ctx, "the gateway listens", "address", w.gatewayAddr)
 	return nil
 }
 
