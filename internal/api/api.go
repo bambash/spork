@@ -158,6 +158,9 @@ type Services struct {
 	// Integrations points other programs at the gateway: preview, apply,
 	// undo and test of a change to their settings files.
 	Integrations Integrations `feature:"integrations"`
+	// Downloads queues and runs the downloads of the Hub into the managed
+	// models folder: one at a time, with pause, resume, retry and cancel.
+	Downloads HubDownloads `feature:"downloads"`
 }
 
 // Daemon is what the API asks of the daemon process.

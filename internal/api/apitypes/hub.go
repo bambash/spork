@@ -1,5 +1,7 @@
 package apitypes
 
+import "time"
+
 // The query parameters of the Hub routes.
 const (
 	// HubQueryParameter is the search text. The daemon sends it to the Hub
@@ -203,4 +205,211 @@ const (
 	// CodeHubBadAnswer: the Hub sent an answer that Spork cannot read. The
 	// status is 502.
 	CodeHubBadAnswer = "hub_bad_answer"
+)
+
+// HubChoiceParameter is the field of a download request that names the
+// choice: the ID of one of the choices of a HubRepo.
+const HubChoiceParameter = "choice"
+
+// The topics of the download manager.
+const (
+	// TopicHubDownload is the topic of the event that the download manager
+	// sends when a download changes: its state, the state of a file, and its
+	// progress at most twice a second while it runs. Its data is a
+	// HubDownload.
+	TopicHubDownload = "hub.download"
+	// TopicHubDownloadFinished is the topic of the event that the download
+	// manager sends when a download has every file and each file passed its
+	// check. Its data is the HubDownload. The model library lists the model
+	// from then on.
+	TopicHubDownloadFinished = "hub.download.finished"
+)
+
+// HubDownloadRequest is the body of POST /api/v1/hub/downloads. It names a
+// choice only: the daemon reads the files, their sizes and their SHA-256
+// from the Hub itself.
+type HubDownloadRequest struct {
+	// Repo is the repo ID: owner/name.
+	Repo string `json:"repo"`
+	// Revision is a branch, a tag or a commit. Empty means main. The
+	// download keeps the commit that the revision names when it is added.
+	Revision string `json:"revision"`
+	// Choice is the ID of a choice of the repo at that revision.
+	Choice string `json:"choice"`
+}
+
+// HubDownloadCancelRequest is the body of POST
+// /api/v1/hub/downloads/{id}/cancel. The body can be left out.
+type HubDownloadCancelRequest struct {
+	// RemoveFiles removes the folder of the download with every file in it.
+	// Without it the files that arrived stay, and Retry goes on from them.
+	RemoveFiles bool `json:"remove_files"`
+}
+
+// HubDownloadState is how far a download is.
+type HubDownloadState string
+
+// The states of a download.
+const (
+	// HubDownloadQueued: the download waits for the one before it.
+	HubDownloadQueued HubDownloadState = "queued"
+	// HubDownloadRunning: the download runs. At most one does.
+	HubDownloadRunning HubDownloadState = "running"
+	// HubDownloadPaused: somebody paused the download. It waits for Resume.
+	HubDownloadPaused HubDownloadState = "paused"
+	// HubDownloadDone: every file is there and passed its check.
+	HubDownloadDone HubDownloadState = "done"
+	// HubDownloadFailed: the download stopped. Failure says why. The files
+	// that arrived stay, and Retry goes on from them.
+	HubDownloadFailed HubDownloadState = "failed"
+	// HubDownloadCancelled: somebody cancelled the download.
+	HubDownloadCancelled HubDownloadState = "cancelled"
+)
+
+// HubDownloadFileState is how far one file of a download is.
+type HubDownloadFileState string
+
+// The states of a file of a download.
+const (
+	// HubDownloadFileWaiting: the file is not complete yet.
+	HubDownloadFileWaiting HubDownloadFileState = "waiting"
+	// HubDownloadFileRunning: the file downloads now.
+	HubDownloadFileRunning HubDownloadFileState = "running"
+	// HubDownloadFileDone: the file is complete and passed its check.
+	HubDownloadFileDone HubDownloadFileState = "done"
+	// HubDownloadFileFailed: the file failed its check, and Spork deleted it.
+	HubDownloadFileFailed HubDownloadFileState = "failed"
+)
+
+// HubDownloadCheck says how Spork checks a downloaded file.
+type HubDownloadCheck string
+
+// The checks of a file.
+const (
+	// HubCheckSHA256: the size and the SHA-256 that the Hub states.
+	HubCheckSHA256 HubDownloadCheck = "sha256"
+	// HubCheckSize: the size only. The Hub states no SHA-256 for a small
+	// file outside its large-file storage.
+	HubCheckSize HubDownloadCheck = "size"
+)
+
+// The codes of HubDownloadFailure.
+const (
+	// HubFailureHashMismatch: a file did not have the size or the SHA-256
+	// that the Hub states. Spork deleted it and kept the other files.
+	HubFailureHashMismatch = "hash_mismatch"
+	// HubFailureNoSpace: the volume of the models folder has too little free
+	// space.
+	HubFailureNoSpace = "no_space"
+	// HubFailureFolderRefused: the folder of the download is not the plain
+	// folder that Spork made for it directly inside the models folder of
+	// now. Spork wrote nothing.
+	HubFailureFolderRefused = "folder_refused"
+	// HubFailureHubFailed: the Hub or the network failed. The files that
+	// arrived stay for a retry.
+	HubFailureHubFailed = "hub_failed"
+)
+
+// HubDownload is one download: one choice of one repo at one commit, into
+// one folder inside the models folder.
+type HubDownload struct {
+	// ID names the download, such as "d-1a2b3c4d".
+	ID string `json:"id"`
+	// Repo is the repo ID: owner/name.
+	Repo string `json:"repo"`
+	// Revision is the revision that the request named.
+	Revision string `json:"revision"`
+	// Commit is the commit that the files come from: 40 hexadecimal digits,
+	// or the revision when the Hub named no commit.
+	Commit string `json:"commit"`
+	// Choice is the ID of the choice.
+	Choice string `json:"choice"`
+	// Kind is the kind of the choice.
+	Kind HubChoiceKind `json:"kind"`
+	// Label names the choice for people. Empty for a checkpoint.
+	Label string `json:"label"`
+	// Folder is the folder that Spork made for the download inside the
+	// models folder.
+	Folder string `json:"folder"`
+	// State is how far the download is.
+	State HubDownloadState `json:"state"`
+	// TotalBytes is the sum of the sizes of the files.
+	TotalBytes int64 `json:"total_bytes"`
+	// DoneBytes is the bytes on the disk, as far as Spork knows.
+	DoneBytes int64 `json:"done_bytes"`
+	// BytesPerSecond is the speed of the last second while the download
+	// runs, and 0 otherwise.
+	BytesPerSecond float64 `json:"bytes_per_second"`
+	// Files are the files of the choice, in the order of the download.
+	Files []HubDownloadFile `json:"files"`
+	// Failure says why the download failed. It is null otherwise.
+	Failure *HubDownloadFailure `json:"failure" tstype:"HubDownloadFailure | null,required"`
+	// CreatedAt is when the download was added.
+	CreatedAt time.Time `json:"created_at"`
+	// EndedAt is when the download finished, failed or was cancelled. It is
+	// null before.
+	EndedAt *time.Time `json:"ended_at" tstype:"string /* RFC 3339 */ | null,required"`
+}
+
+// HubDownloadFile is one file of a download.
+type HubDownloadFile struct {
+	// Path is the path in the repo, and below the folder of the download.
+	Path string `json:"path"`
+	// SizeBytes is the size that the Hub states.
+	SizeBytes int64 `json:"size_bytes"`
+	// SHA256 is the SHA-256 that the Hub states, or empty for a small file.
+	SHA256 string `json:"sha256"`
+	// Check says how Spork checks the file.
+	Check HubDownloadCheck `json:"check"`
+	// State is how far the file is.
+	State HubDownloadFileState `json:"state"`
+	// DoneBytes is the bytes of the file on the disk, as far as Spork knows.
+	DoneBytes int64 `json:"done_bytes"`
+}
+
+// HubDownloadFailure says why a download failed.
+type HubDownloadFailure struct {
+	// Code is one of the HubFailure codes.
+	Code string `json:"code"`
+	// Message is for people. It never holds the token.
+	Message string `json:"message"`
+}
+
+// HubDownloadList is the answer of GET /api/v1/hub/downloads.
+type HubDownloadList struct {
+	// Downloads are the downloads in the order they were added: the ones
+	// that wait, run, are paused or failed, and the last finished and
+	// cancelled ones.
+	Downloads []HubDownload `json:"downloads"`
+}
+
+// The codes of the download routes.
+const (
+	// CodeHubDownloadNotFound: no download has this ID. The status is 404.
+	CodeHubDownloadNotFound = "hub_download_not_found"
+	// CodeHubDownloadState: the download is not in a state for this action.
+	// The status is 409.
+	CodeHubDownloadState = "hub_download_state"
+	// CodeHubChoiceNotFound: the repo has no choice with this ID at this
+	// revision. The status is 404.
+	CodeHubChoiceNotFound = "hub_choice_not_found"
+	// CodeHubChoiceIncomplete: the choice misses a part, or the Hub gives no
+	// size for a file of it. The status is 409.
+	CodeHubChoiceIncomplete = "hub_choice_incomplete"
+	// CodeHubDownloadExists: the same choice of the same repo at the same
+	// commit is in the list and has not finished. The status is 409.
+	CodeHubDownloadExists = "hub_download_exists"
+	// CodeHubQueueFull: the list holds as many unfinished downloads as it
+	// takes. The status is 409.
+	CodeHubQueueFull = "hub_queue_full"
+	// CodeHubNoModelsFolder: the user has chosen no models folder. The
+	// status is 409.
+	CodeHubNoModelsFolder = "hub_no_models_folder"
+	// CodeHubFolderRefused: the folder of the download exists already, the
+	// models folder is not a folder, or Spork did not make the folder. The
+	// status is 409.
+	CodeHubFolderRefused = "hub_folder_refused"
+	// CodeHubNoSpace: the volume of the models folder has too little free
+	// space for the download and the margin. The status is 409.
+	CodeHubNoSpace = "hub_no_space"
 )
