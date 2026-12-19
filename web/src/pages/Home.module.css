@@ -31,3 +31,8 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* A folder can be long and has no spaces to break at. */
+.path {
+  overflow-wrap: anywhere;
+}

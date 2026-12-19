@@ -6,16 +6,24 @@ import { table } from "./table";
 
 // Every component and page, as text. The gallery is left out: it is a
 // reference for contributors, and its captions and sample data are written in
-// place. Tests are left out too.
+// place. Tests and their helpers in src/test are left out too.
 const components = import.meta.glob<string>(
-  ["../**/*.tsx", "!../**/*.test.tsx", "!../pages/gallery/**"],
+  ["../**/*.tsx", "!../**/*.test.tsx", "!../pages/gallery/**", "!../test/**"],
   { query: "?raw", import: "default", eager: true },
 );
 
 // Every other module of the product: registries, helpers and hooks. The
 // string table itself is left out, and so are generated wire types.
 const modules = import.meta.glob<string>(
-  ["../**/*.ts", "!../**/*.test.ts", "!../**/*.d.ts", "!../pages/gallery/**", "!../api/**", "!./table.ts"],
+  [
+    "../**/*.ts",
+    "!../**/*.test.ts",
+    "!../**/*.d.ts",
+    "!../pages/gallery/**",
+    "!../test/**",
+    "!../api/**",
+    "!./table.ts",
+  ],
   { query: "?raw", import: "default", eager: true },
 );
 
@@ -41,6 +49,7 @@ const sources = import.meta.glob<string>(
     "!../**/*.test.{ts,tsx}",
     "!../**/*.d.ts",
     "!../pages/gallery/**",
+    "!../test/**",
     "../../vite.config.ts",
     "../../devProxy.ts",
   ],

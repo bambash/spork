@@ -1,0 +1,112 @@
+/* The frame of a page without a session: the masthead of the workbench,
+   without the rail, and one notice set like a page of a menu. */
+.frame {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  min-height: 100dvh;
+}
+
+/* The same band and the same two rules as the masthead of the shell, so the
+   page is plainly Spork's. */
+.masthead {
+  padding-bottom: var(--line-strong);
+  border-bottom: var(--line) solid var(--rule-heavy);
+  background: var(--paper);
+}
+
+.band {
+  display: flex;
+  align-items: center;
+  height: var(--pass-height);
+  /* The mark stands where it stands in the shell, so it does not move when
+     this page replaces the workbench. */
+  padding-left: var(--space-4);
+  border-bottom: var(--line-heavy) solid var(--rule-heavy);
+  background: var(--pass);
+}
+
+.brand {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-1);
+  color: var(--ink);
+}
+
+.main {
+  min-width: 0;
+  padding: var(--space-8) var(--gutter) var(--space-9);
+}
+
+.main:focus-visible {
+  outline: none;
+}
+
+.sheet {
+  display: grid;
+  gap: var(--space-5);
+  justify-items: start;
+  max-width: 46rem;
+}
+
+.sheet > * {
+  max-width: 100%;
+}
+
+.titles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  align-items: baseline;
+  min-width: 0;
+}
+
+.title {
+  font: var(--type-title);
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+.title:focus-visible {
+  outline: none;
+}
+
+.strapline {
+  color: var(--ink-2);
+  font: var(--type-strapline);
+}
+
+.lead {
+  max-width: var(--measure);
+  font: var(--type-lead);
+  text-wrap: pretty;
+}
+
+/* What to do sits under a heavy rule, as a section of a printed page. */
+.body {
+  display: grid;
+  gap: var(--space-5);
+  justify-items: start;
+  width: 100%;
+  padding-top: var(--space-5);
+  border-top: var(--line) solid var(--rule-heavy);
+}
+
+.body > * {
+  max-width: 100%;
+}
+
+.starting {
+  color: var(--ink-2);
+  font: var(--type-strapline);
+}
+
+@media (max-width: 40rem) {
+  .main {
+    padding-top: var(--space-6);
+  }
+
+  .title {
+    font-size: var(--text-title-narrow);
+  }
+}

@@ -79,6 +79,9 @@ that the pages to come will use. A test compares it with the string table
 | Folders, network, updates and appearance | House rules | Settings strapline |
 | Every token and component | Mise en place | Gallery strapline |
 | Not built yet | Not on the menu yet | A page that is not built yet |
+| Sign-in needed | Staff only | Strapline of the page for a browser without a session |
+| Used, or too old | Already picked up | Strapline of the page for a sign-in link that did not work |
+| No answer at this address | The kitchen is dark | Strapline of the page for a daemon that does not answer |
 | Serving | Service | Group heading of the rail |
 | Models and engines | Provisions | Group heading of the rail |
 | Reports | Measures | Group heading of the rail |

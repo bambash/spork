@@ -1,0 +1,16 @@
+/* The row under the command: what the page does by itself, and the button
+   that does it at once. */
+.retry {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  align-items: center;
+  color: var(--ink-2);
+  font: var(--type-body);
+}
+
+.note {
+  max-width: var(--measure);
+  color: var(--ink-2);
+  font: var(--type-body);
+}

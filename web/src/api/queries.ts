@@ -1,0 +1,73 @@
+// The query cache of the workbench (TanStack Query), and the one table that
+// links a topic of the event stream to the queries that it makes stale.
+//
+// A query key names a route and its parameters, never a secret: the cache
+// and its keys can show up in developer tools.
+
+import { QueryClient, type QueryKey } from "@tanstack/react-query";
+
+import type { EventStream } from "./events";
+
+/** The keys of the queries. A page lane adds its own here. */
+export const queryKeys = {
+  /** GET /api/v1/meta. */
+  meta: ["meta"],
+} as const satisfies Record<string, QueryKey>;
+
+/**
+ * The queries that each topic makes stale. An event of the topic marks them
+ * stale, and the ones that a page shows are read again. A service that
+ * publishes a topic adds its row here.
+ *
+ * The stream's own topics are not here: "lagged", and a "hello" after a
+ * break, mark every query stale (linkTopics).
+ */
+export const topicQueries: Readonly<Record<string, readonly QueryKey[]>> = {};
+
+/**
+ * Returns the query client of the workbench.
+ *
+ * No request is sent twice: a request that changes something must not run
+ * twice, and one that reads is read again when its topic says so. The
+ * daemon is on loopback, so the browser's idea of being online says nothing
+ * about it.
+ */
+export function createQueryClient(): QueryClient {
+  return new QueryClient({
+    defaultOptions: {
+      queries: {
+        retry: false,
+        networkMode: "always",
+        // The event stream says when data changes.
+        staleTime: Infinity,
+        refetchOnWindowFocus: false,
+        refetchOnReconnect: false,
+      },
+      mutations: {
+        retry: false,
+        networkMode: "always",
+      },
+    },
+  });
+}
+
+/** Marks queries stale when their topic has an event. Returns the removal. */
+export function linkTopics(
+  stream: Pick<EventStream, "subscribe" | "onMissed">,
+  queries: Pick<QueryClient, "invalidateQueries">,
+  table: Readonly<Record<string, readonly QueryKey[]>> = topicQueries,
+): () => void {
+  const removals = Object.entries(table).map(([topic, keys]) =>
+    stream.subscribe(topic, () => {
+      for (const queryKey of keys) {
+        void queries.invalidateQueries({ queryKey });
+      }
+    }),
+  );
+  removals.push(stream.onMissed(() => void queries.invalidateQueries()));
+  return () => {
+    for (const remove of removals) {
+      remove();
+    }
+  };
+}

@@ -2,15 +2,18 @@
 // These tests keep the record true: a value that changes in the style sheets
 // must change in the document too.
 
+import type { UserConfig } from "vite";
 import { describe, expect, test } from "vitest";
 
 import brand from "../../../docs/brand.md?raw";
-import config from "../../vite.config";
+import makeConfig from "../../vite.config";
 import { table, type Entry, type Flavoured, type StringKey } from "../strings";
 import fontsCss from "./fonts.css?raw";
 import { ICON_STROKE } from "./iconStroke";
 import tokensCss from "./tokens.css?raw";
 import { parseColorTokens, parseCustomProperties } from "./tokens";
+
+const config = makeConfig({ command: "build", mode: "production", isSsrBuild: false, isPreview: false }) as UserConfig;
 
 const tokens = parseColorTokens(tokensCss);
 const properties = parseCustomProperties(tokensCss);

@@ -1,15 +1,59 @@
-import { useT } from "../strings";
+import { useMeta, useStreamStatus } from "../api/provider";
+import type { StreamStatus } from "../api/events";
+import { useT, type StringKey } from "../strings";
+import { Status, type StatusTone } from "../ui/Badge";
 import { EmptyState } from "../ui/EmptyState";
 import { GradeCard } from "../ui/GradeCard";
+import { LeaderList } from "../ui/LeaderList";
 import { Link } from "../ui/Link";
+import { Notice } from "../ui/Notice";
 import { Plate, PlateBar } from "../ui/Plate";
 import { Section } from "../ui/Section";
 import styles from "./Home.module.css";
 
+const liveText: Readonly<Record<Exclude<StreamStatus, "off">, { tone: StatusTone; text: StringKey }>> = {
+  connecting: { tone: "waiting", text: "live.connecting" },
+  open: { tone: "good", text: "live.open" },
+  down: { tone: "waiting", text: "live.down" },
+};
+
 /**
- * Home, in its first form: the sections it will hold, each in its empty
- * state. It shows no number, because nothing has been read from the machine
- * yet. The sections fill in when the workbench gets its data.
+ * What this daemon is, from its meta route, and the state of the event
+ * stream. A value that has not arrived shows as a dash, never as a guess.
+ */
+function AboutSpork() {
+  const t = useT();
+  const meta = useMeta();
+  const stream = useStreamStatus();
+  const data = meta.data;
+  const live = stream === "off" ? null : liveText[stream];
+  return (
+    <Section title={t("home.about.title")}>
+      {meta.isError ? <Notice kind="failure" title={t("home.about.failed")} /> : null}
+      <LeaderList
+        unknownText={t("reading.none")}
+        items={[
+          { label: t("home.about.version"), value: data ? data.version : null },
+          {
+            label: t("home.about.controlPort"),
+            value: data ? String(data.control_port) : null,
+          },
+          {
+            label: t("home.about.gatewayPort"),
+            value: data ? String(data.gateway_port) : null,
+          },
+          { label: t("home.about.home"), value: data ? <span className={styles.path}>{data.home}</span> : null },
+          { label: t("home.about.live"), value: live ? <Status tone={live.tone}>{t(live.text)}</Status> : null },
+        ]}
+      />
+    </Section>
+  );
+}
+
+/**
+ * Home: what is served, the memory, what needs attention, the grade, the
+ * vitals, and what this Spork is. A section whose service does not exist yet
+ * keeps its empty state and invents no number.
  */
 export function Home() {
   const t = useT();
@@ -51,6 +95,8 @@ export function Home() {
         <Section title={t("home.vitals.title")}>
           <EmptyState title={t("home.vitals.empty")}>{t("home.vitals.hint")}</EmptyState>
         </Section>
+
+        <AboutSpork />
       </div>
     </div>
   );

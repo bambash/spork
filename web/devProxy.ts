@@ -14,13 +14,50 @@ export interface DaemonRequest {
   setHeader(name: string, value: string): unknown;
 }
 
-// The one method of the proxy that the rule calls. The full type of the
-// proxy builds on the types of Node, and this project does not install them.
+/** The answer to the browser, or its socket, when the proxy fails. */
+export interface BrowserAnswer {
+  destroy(): unknown;
+}
+
+// The methods of the proxy that the rule calls. The full type of the proxy
+// builds on the types of Node, and this project does not install them.
 interface RequestEvents {
   on(
     event: "proxyReq",
     listener: (toDaemon: DaemonRequest, fromBrowser: BrowserRequest) => void,
   ): unknown;
+  on(event: "error", listener: (error: unknown, fromBrowser: unknown, answer: BrowserAnswer) => void): unknown;
+}
+
+/**
+ * Returns the address of the daemon for the dev server, from the value of
+ * SPORK_DEV_DAEMON. The daemon answers on loopback only, over plain HTTP, so
+ * any other value is a mistake and stops the dev server.
+ */
+export function daemonAddress(value: string | undefined, fallback: string): string {
+  const text = value?.trim() ? value.trim() : fallback;
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    throw new Error("SPORK_DEV_DAEMON is not an address.");
+  }
+  if (url.protocol !== "http:" || url.hostname !== "127.0.0.1" || url.port === "" || url.pathname !== "/") {
+    throw new Error("SPORK_DEV_DAEMON must name the daemon by http, the host 127.0.0.1 and the control port, without a path.");
+  }
+  return url.origin;
+}
+
+/**
+ * Returns the host that the page names in a session proof, or null when the
+ * page must use its own host.
+ *
+ * The dev server sends the API on under the daemon's host, so the daemon
+ * proves for that host. A build is served by the daemon, and the tests have
+ * no daemon: both use the host of the page.
+ */
+export function devProofHost(command: "serve" | "build", mode: string, daemon: string): string | null {
+  return command === "serve" && mode !== "test" ? new URL(daemon).host : null;
 }
 
 function single(value: string | readonly string[] | undefined): string | undefined {
@@ -85,6 +122,12 @@ export function daemonProxy(daemon: string): ProxyOptions {
         if (origin !== null) {
           toDaemon.setHeader("origin", origin);
         }
+      });
+      // Without a daemon the proxy would answer 502 in plain text, which the
+      // page must read as an answer of another program. A build gets no
+      // answer at all in that case, and so does the page here.
+      (proxy as unknown as RequestEvents).on("error", (_error, _fromBrowser, answer) => {
+        answer.destroy();
       });
     },
   };
