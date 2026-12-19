@@ -1676,6 +1676,317 @@ export const GatewayKeyFieldName = "name";
 export const GatewayKeyFieldScope = "scope";
 
 //////////
+// source: hub.go
+
+/**
+ * HubQueryParameter is the search text. The daemon sends it to the Hub
+ * and nowhere else.
+ */
+export const HubQueryParameter = "q";
+/**
+ * HubFormatParameter is a HubFormat. Empty means every format.
+ */
+export const HubFormatParameter = "format";
+/**
+ * HubTaskParameter is the task of the models, such as
+ * "text-generation". Empty means every task.
+ */
+export const HubTaskParameter = "task";
+/**
+ * HubSortParameter is a HubSort. Empty means HubSortDownloads.
+ */
+export const HubSortParameter = "sort";
+/**
+ * HubRepoParameter is the ID of a repo: owner/name.
+ */
+export const HubRepoParameter = "repo";
+/**
+ * HubRevisionParameter is a branch, a tag or a commit of the repo. Empty
+ * means main.
+ */
+export const HubRevisionParameter = "revision";
+/**
+ * HubFormat is a format of model files that a search can keep.
+ */
+export type HubFormat = string;
+/**
+ * HubFormatAny keeps every repo.
+ */
+export const HubFormatAny: HubFormat = "";
+/**
+ * HubFormatPack keeps the repos of Basalt packs.
+ */
+export const HubFormatPack: HubFormat = "pack";
+/**
+ * HubFormatGGUF keeps the repos of GGUF files.
+ */
+export const HubFormatGGUF: HubFormat = "gguf";
+/**
+ * HubFormatSafetensors keeps the repos of safetensors checkpoints.
+ */
+export const HubFormatSafetensors: HubFormat = "safetensors";
+/**
+ * HubSort is the order of the results of a search, the largest value first.
+ */
+export type HubSort = string;
+/**
+ * HubSortDownloads orders by the downloads of the last 30 days.
+ */
+export const HubSortDownloads: HubSort = "downloads";
+/**
+ * HubSortLikes orders by the likes.
+ */
+export const HubSortLikes: HubSort = "likes";
+/**
+ * HubSortUpdated orders by the time of the last change.
+ */
+export const HubSortUpdated: HubSort = "updated";
+/**
+ * HubSortTrending orders by the trend score of the Hub.
+ */
+export const HubSortTrending: HubSort = "trending";
+/**
+ * HubSearchResponse is the answer of GET /api/v1/hub/search.
+ */
+export interface HubSearchResponse {
+  /**
+   * TokenPresent says whether Spork found a token of the Hub. The token
+   * itself never leaves the daemon.
+   */
+  token_present: boolean;
+  /**
+   * Results are the repos, in the order of the search. At most 30.
+   */
+  results: HubRepoSummary[];
+}
+/**
+ * HubRepoSummary is one result of a search.
+ */
+export interface HubRepoSummary {
+  /**
+   * ID is the repo ID: owner/name.
+   */
+  id: string;
+  /**
+   * Formats are the formats that the tags of the repo name, in the order
+   * pack, gguf, safetensors. Empty when the tags name none.
+   */
+  formats: HubFormat[];
+  /**
+   * Task is the task of the models, such as "text-generation", or empty.
+   */
+  task: string;
+  /**
+   * Downloads counts the downloads of the last 30 days.
+   */
+  downloads: number /* int64 */;
+  /**
+   * Likes counts the likes.
+   */
+  likes: number /* int64 */;
+}
+/**
+ * HubRepo is the answer of GET /api/v1/hub/repo: one repo at one revision,
+ * with its files grouped into the choices of a download.
+ */
+export interface HubRepo {
+  /**
+   * ID is the repo ID: owner/name.
+   */
+  id: string;
+  /**
+   * Revision is the revision that was asked for: a branch, a tag or a
+   * commit.
+   */
+  revision: string;
+  /**
+   * Commit is the commit that the revision named at the time of the
+   * answer, as 40 hexadecimal digits, or empty when the Hub gave none.
+   */
+  commit: string;
+  /**
+   * License is the licence that the model card names, such as
+   * "apache-2.0", or empty.
+   */
+  license: string;
+  /**
+   * Gated says that the Hub gives the files only to an account that
+   * accepted the terms of the repo.
+   */
+  gated: boolean;
+  /**
+   * TokenPresent says whether Spork found a token of the Hub.
+   */
+  token_present: boolean;
+  /**
+   * Task is the task of the models, or empty.
+   */
+  task: string;
+  /**
+   * Downloads counts the downloads of the last 30 days.
+   */
+  downloads: number /* int64 */;
+  /**
+   * Likes counts the likes.
+   */
+  likes: number /* int64 */;
+  /**
+   * FileCount counts the files of the repo that Spork accepted.
+   */
+  file_count: number /* int */;
+  /**
+   * SkippedFiles counts the files whose path Spork refused, such as a
+   * path with "..". They are in no choice.
+   */
+  skipped_files: number /* int */;
+  /**
+   * Choices are the downloads that the repo offers: the packs first, then
+   * the GGUF choices, then the checkpoint, each kind by size.
+   */
+  choices: HubChoice[];
+}
+/**
+ * HubChoiceKind is the kind of a choice.
+ */
+export type HubChoiceKind = string;
+/**
+ * HubChoicePack is one Basalt pack, with all its parts.
+ */
+export const HubChoicePack: HubChoiceKind = "pack";
+/**
+ * HubChoiceGGUF is one GGUF model file or split set, with a projector
+ * when the repo has one.
+ */
+export const HubChoiceGGUF: HubChoiceKind = "gguf";
+/**
+ * HubChoiceCheckpoint is the whole safetensors checkpoint at the top of
+ * the repo.
+ */
+export const HubChoiceCheckpoint: HubChoiceKind = "checkpoint";
+/**
+ * HubChoice is one download that a repo offers.
+ */
+export interface HubChoice {
+  /**
+   * ID is unique in the repo and stays the same between two reads of the
+   * same revision.
+   */
+  id: string;
+  /**
+   * Kind is the kind of the choice.
+   */
+  kind: HubChoiceKind;
+  /**
+   * Label names the choice for people: the quantisation of a GGUF
+   * choice, or the file name of a pack. Empty for the checkpoint.
+   */
+  label: string;
+  /**
+   * Quant is the quantisation that the file name states, such as
+   * "Q4_K_M", or empty.
+   */
+  quant: string;
+  /**
+   * SizeBytes is the sum of the sizes of the files. It is null when the
+   * Hub gave no size for a file.
+   */
+  size_bytes: number | null;
+  /**
+   * Complete is false for a split set or a pack in parts that misses a
+   * part.
+   */
+  complete: boolean;
+  /**
+   * Files are the files of the choice, in the order of their parts.
+   */
+  files: HubFile[];
+}
+/**
+ * HubFileRole says what a file of a choice is for.
+ */
+export type HubFileRole = string;
+/**
+ * HubFileWeights is a file of weights: a pack, a GGUF file or part, a
+ * safetensors shard.
+ */
+export const HubFileWeights: HubFileRole = "weights";
+/**
+ * HubFileProjector is the vision projector of a GGUF model.
+ */
+export const HubFileProjector: HubFileRole = "projector";
+/**
+ * HubFileOther is any other file of a checkpoint, such as config.json.
+ */
+export const HubFileOther: HubFileRole = "other";
+/**
+ * HubFile is one file of a choice.
+ */
+export interface HubFile {
+  /**
+   * Path is the path in the repo, with "/" between folders.
+   */
+  path: string;
+  /**
+   * SizeBytes is the size, or null when the Hub gave none.
+   */
+  size_bytes: number | null;
+  /**
+   * SHA256 is the SHA-256 that the Hub publishes for a file in large-file
+   * storage, as 64 lower-case hexadecimal digits. Empty for a small file.
+   */
+  sha256: string;
+  /**
+   * Role says what the file is for.
+   */
+  role: HubFileRole;
+}
+/**
+ * HubCard is the answer of GET /api/v1/hub/card.
+ */
+export interface HubCard {
+  /**
+   * Present is false when the repo has no model card.
+   */
+  present: boolean;
+  /**
+   * Text is the Markdown of the card without its metadata block. It is
+   * text from the internet: the workbench draws it without HTML, without
+   * images and without links that open.
+   */
+  text: string;
+}
+/**
+ * CodeHubGated: the Hub gives this repo or its model card only to an
+ * account with access. The status is 403.
+ */
+export const CodeHubGated = "hub_gated";
+/**
+ * CodeHubNotFound: the Hub has no public repo with this ID, or no such
+ * revision. The status is 404.
+ */
+export const CodeHubNotFound = "hub_not_found";
+/**
+ * CodeHubRateLimited: the Hub asks Spork to wait. The detail holds
+ * "retry_at" in RFC 3339 when the Hub named a time. The status is 429.
+ */
+export const CodeHubRateLimited = "hub_rate_limited";
+/**
+ * CodeHubOffline: Spork could not reach the Hub, the Hub did not answer
+ * in time, or it answered with a server error. The status is 502.
+ */
+export const CodeHubOffline = "hub_offline";
+/**
+ * CodeHubAnswerTooLarge: the answer of the Hub is larger than Spork
+ * reads. The status is 502.
+ */
+export const CodeHubAnswerTooLarge = "hub_answer_too_large";
+/**
+ * CodeHubBadAnswer: the Hub sent an answer that Spork cannot read. The
+ * status is 502.
+ */
+export const CodeHubBadAnswer = "hub_bad_answer";
+
+//////////
 // source: machine.go
 
 /**

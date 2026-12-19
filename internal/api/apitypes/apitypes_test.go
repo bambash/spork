@@ -200,6 +200,15 @@ func TestWireForm(t *testing.T) {
 				StreamOptions: &ChatStreamOptions{IncludeUsage: true}},
 			`{"model":"demo-chat","messages":[{"role":"user","content":"Hello"}],"stream":true,"stream_options":{"include_usage":true}}`,
 		},
+		{
+			"a choice of a Hub repo whose size is not known",
+			HubChoice{
+				ID: "gguf:heron-7b-Q4_K_M.gguf", Kind: HubChoiceGGUF, Label: "Q4_K_M", Quant: "Q4_K_M", Complete: true,
+				Files: []HubFile{{Path: "heron-7b-Q4_K_M.gguf", Role: HubFileWeights}},
+			},
+			`{"id":"gguf:heron-7b-Q4_K_M.gguf","kind":"gguf","label":"Q4_K_M","quant":"Q4_K_M","size_bytes":null,"complete":true,` +
+				`"files":[{"path":"heron-7b-Q4_K_M.gguf","size_bytes":null,"sha256":"","role":"weights"}]}`,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
