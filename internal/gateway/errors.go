@@ -1,0 +1,147 @@
+package gateway
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+)
+
+// Code is the stable, machine-readable part of an error of this package.
+type Code string
+
+// The codes of the errors that Listen returns.
+const (
+	// CodeHostRefused means that the gateway host is not a loopback IP
+	// address.
+	CodeHostRefused Code = "gateway_host_refused"
+	// CodePortInvalid means that the port is not a number from 0 to 65535.
+	CodePortInvalid Code = "gateway_port_invalid"
+	// CodePortInUse means that another program holds an address of the
+	// gateway with its port.
+	CodePortInUse Code = "port_in_use"
+)
+
+// Error is an error of this package with a stable code. The message is for
+// people and says what to do next.
+type Error struct {
+	Code    Code
+	Message string
+	// Err is the cause, when there is one.
+	Err error
+}
+
+// Error returns the message for people.
+func (e *Error) Error() string { return e.Message }
+
+// Unwrap returns the cause.
+func (e *Error) Unwrap() error { return e.Err }
+
+// The codes of the answers that the gateway makes itself. An answer of an
+// engine passes through unchanged and has no such code.
+const (
+	codeNoModelRunning     = "no_model_running"
+	codeModelNotFound      = "model_not_found"
+	codeUpstreamUnreach    = "upstream_unreachable"
+	codeBodyTooLarge       = "body_too_large"
+	codeInvalidRequest     = "invalid_request"
+	codeForbiddenOrigin    = "forbidden_origin"
+	codeForbiddenHost      = "forbidden_host"
+	codeNotFound           = "not_found"
+	codeMethodNotAllowed   = "method_not_allowed"
+	codeUnsupportedContent = "unsupported_media_type"
+)
+
+// problem is an answer that the gateway makes itself.
+type problem struct {
+	status  int
+	code    string
+	message string
+}
+
+// anthropicPrefix is the path tree whose errors have the shape of the
+// Anthropic API.
+const anthropicPrefix = "/v1/messages"
+
+func isAnthropic(path string) bool {
+	return path == anthropicPrefix || strings.HasPrefix(path, anthropicPrefix+"/")
+}
+
+// openAIError is the body of an error in the shape of the OpenAI API.
+type openAIError struct {
+	Error struct {
+		Message string  `json:"message"`
+		Type    string  `json:"type"`
+		Param   *string `json:"param"`
+		Code    string  `json:"code"`
+	} `json:"error"`
+}
+
+// anthropicError is the body of an error in the shape of the Anthropic API.
+type anthropicError struct {
+	Type  string `json:"type"`
+	Error struct {
+		Type    string `json:"type"`
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+// writeProblem answers with a problem in the shape of the API that the path
+// belongs to. The message never holds a secret, a prompt or a part of the
+// request.
+func writeProblem(w http.ResponseWriter, r *http.Request, p problem) {
+	var body any
+	if isAnthropic(r.URL.Path) {
+		var e anthropicError
+		e.Type = "error"
+		e.Error.Type = anthropicType(p.status)
+		e.Error.Message = p.message
+		body = e
+	} else {
+		var e openAIError
+		e.Error.Message = p.message
+		e.Error.Type = openAIType(p.status)
+		e.Error.Code = p.code
+		body = e
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		// Both bodies are made of strings, so this does not happen.
+		http.Error(w, p.message, p.status)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "application/json")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	if p.status == http.StatusRequestEntityTooLarge {
+		// The rest of the body is not read, so the connection cannot serve
+		// another request.
+		h.Set("Connection", "close")
+	}
+	w.WriteHeader(p.status)
+	_, _ = w.Write(append(data, '\n'))
+}
+
+func openAIType(status int) string {
+	if status >= 500 {
+		return "server_error"
+	}
+	return "invalid_request_error"
+}
+
+func anthropicType(status int) string {
+	switch status {
+	case http.StatusForbidden:
+		return "permission_error"
+	case http.StatusNotFound:
+		return "not_found_error"
+	case http.StatusRequestEntityTooLarge:
+		return "request_too_large"
+	case http.StatusServiceUnavailable:
+		return "overloaded_error"
+	}
+	if status >= 500 {
+		return "api_error"
+	}
+	return "invalid_request_error"
+}

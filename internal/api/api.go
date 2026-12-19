@@ -123,6 +123,9 @@ type Services struct {
 	Machine Machine `feature:"machine"`
 	// Fleet starts, watches and stops the engine processes.
 	Fleet Fleet `feature:"fleet"`
+	// Chat takes a chat completion for the workbench. It is the gateway's
+	// internal handler, which streams its reply and holds no key of its own.
+	Chat http.Handler `feature:"chat"`
 }
 
 // Daemon is what the API asks of the daemon process.

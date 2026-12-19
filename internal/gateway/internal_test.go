@@ -1,0 +1,440 @@
+package gateway
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"spork/internal/engine"
+	"spork/internal/engine/fake"
+)
+
+func TestFindModel(t *testing.T) {
+	tests := []struct {
+		name      string
+		body      string
+		want      string
+		named     bool
+		wantError bool
+	}{
+		{"a model", `{"model":"a"}`, "a", true, false},
+		{"the model after other fields", `{"messages":[{"model":"inner"}],"x":{"model":"deep"},"model":"a","n":1.5e3}`, "a", true, false},
+		{"only a nested model", `{"messages":[{"model":"inner"}]}`, "", false, false},
+		{"no model", `{}`, "", false, false},
+		{"another case of the key", `{"Model":"a","MODEL":"b"}`, "", false, false},
+		{"two keys, the last counts", `{"model":"a","model":"b"}`, "b", true, false},
+		{"an escaped name", `{"model":"a\u0062"}`, "ab", true, false},
+		{"spaces", " \n{ \"model\" : \"a\" }\n", "a", true, false},
+		{"a number", `{"model":1}`, "", false, true},
+		{"null", `{"model":null}`, "", false, true},
+		{"an object", `{"model":{}}`, "", false, true},
+		{"an array", `[]`, "", false, true},
+		{"empty", ``, "", false, true},
+		{"cut", `{"model":"a"`, "", false, true},
+		{"trailing", `{"model":"a"}{}`, "", false, true},
+		{"a bad value after the model", `{"model":"a","x":}`, "", false, true},
+		{"a model nested in an array", `{"model":["a"]}`, "", false, true},
+		{"depth at the limit", `{"x":` + strings.Repeat("[", maxDepth-1) + strings.Repeat("]", maxDepth-1) + `,"model":"a"}`, "a", true, false},
+		{"depth over the limit", `{"x":` + strings.Repeat("[", maxDepth) + strings.Repeat("]", maxDepth) + `,"model":"a"}`, "", false, true},
+		{"an unclosed nest", `{"x":` + strings.Repeat("[", 100000), "", false, true},
+		{"a huge number", `{"x":1e999,"model":"a"}`, "a", true, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, named, err := findModel([]byte(tt.body))
+			if (err != nil) != tt.wantError {
+				t.Fatalf("error = %v, want error: %v", err, tt.wantError)
+			}
+			if err == nil && (got != tt.want || named != tt.named) {
+				t.Errorf("findModel = %q, %v; want %q, %v", got, named, tt.want, tt.named)
+			}
+		})
+	}
+}
+
+func TestRefuseNonLoopback(t *testing.T) {
+	for address, ok := range map[string]bool{
+		"127.0.0.1:80": true, "[::1]:80": true, "127.9.9.9:1": true, "[::ffff:127.0.0.1]:80": true,
+		"192.168.1.5:80": false, "0.0.0.0:80": false, "[::]:80": false, "192.0.2.1:9": false, "[2001:db8::1]:80": false,
+		"localhost:80": false, "garbage": false,
+	} {
+		if got := refuseNonLoopback(context.Background(), "tcp", address, nil) == nil; got != ok {
+			t.Errorf("%s: allowed = %v, want %v", address, got, ok)
+		}
+	}
+}
+
+func TestErrorClassifiers(t *testing.T) {
+	bind := func(errno error) error {
+		return &net.OpError{Op: "listen", Err: os.NewSyscallError("bind", errno)}
+	}
+	if !addressInUse(bind(syscall.EADDRINUSE)) {
+		t.Error("EADDRINUSE is not read as in use")
+	}
+	if addressInUse(bind(syscall.EADDRNOTAVAIL)) || addressInUse(errors.New("other")) {
+		t.Error("another error is read as in use")
+	}
+	if !addressMissing(bind(syscall.EADDRNOTAVAIL)) || !addressMissing(bind(syscall.EAFNOSUPPORT)) {
+		t.Error("a missing address is not read as missing")
+	}
+	if addressMissing(bind(syscall.EADDRINUSE)) {
+		t.Error("in use is read as missing")
+	}
+	if runtime.GOOS == "windows" {
+		if !addressInUse(bind(wsaEADDRINUSE)) || !addressInUse(bind(wsaEACCES)) {
+			t.Error("the Winsock errors for an address in use are not read")
+		}
+		if !addressMissing(bind(wsaEADDRNOTAVAIL)) || !addressMissing(bind(wsaEAFNOSUPPORT)) {
+			t.Error("the Winsock errors for a missing address are not read")
+		}
+	}
+}
+
+// tracked is a listener that remembers that it was closed.
+type tracked struct {
+	net.Listener
+	closed bool
+}
+
+func (l *tracked) Close() error { l.closed = true; return l.Listener.Close() }
+
+// scripted is a bind function that a test controls, over real listeners.
+type scripted struct {
+	mu      sync.Mutex
+	calls   []string
+	fail    func(address string, call int) error
+	opened  []*tracked
+	perAddr map[string]int
+}
+
+func (s *scripted) bind(ctx context.Context, address string) (net.Listener, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls = append(s.calls, address)
+	if s.perAddr == nil {
+		s.perAddr = map[string]int{}
+	}
+	s.perAddr[address]++
+	if s.fail != nil {
+		if err := s.fail(address, s.perAddr[address]); err != nil {
+			return nil, err
+		}
+	}
+	real, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	l := &tracked{Listener: real}
+	s.opened = append(s.opened, l)
+	return l, nil
+}
+
+func inUse(address string) error {
+	return &net.OpError{Op: "listen", Net: "tcp", Err: os.NewSyscallError("bind", syscall.EADDRINUSE)}
+}
+
+func newBinder(s *scripted) (*binder, *fake.ManualClock, *logBuf) {
+	clock := fake.NewManualClock(time.Date(2031, 1, 1, 0, 0, 0, 0, time.UTC))
+	logs := &logBuf{}
+	return &binder{clock: clock, log: slog.New(slog.NewTextHandler(logs, nil)), bind: s.bind}, clock, logs
+}
+
+type logBuf struct {
+	mu sync.Mutex
+	sb strings.Builder
+}
+
+func (b *logBuf) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.sb.Write(p)
+}
+
+func (b *logBuf) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.sb.String()
+}
+
+func TestListenRetriesAnAddressInUseForOneSecond(t *testing.T) {
+	// The address is free on the 5th try, which is 200 ms later.
+	s := &scripted{fail: func(address string, call int) error {
+		if address == "127.0.0.1:7775" && call < 5 {
+			return inUse(address)
+		}
+		return nil
+	}}
+	b, clock, _ := newBinder(s)
+	start := clock.Now()
+	ls, err := b.listen(context.Background(), "127.0.0.1", 7775)
+	if err != nil || len(ls) != 2 {
+		t.Fatalf("listen = %v, %v; want two listeners", ls, err)
+	}
+	if got := clock.Now().Sub(start); got != 4*retryEvery {
+		t.Errorf("the gateway waited %v, want %v", got, 4*retryEvery)
+	}
+
+	// An address that stays in use gives port_in_use after one second.
+	s = &scripted{fail: func(address string, call int) error {
+		if address == "[::1]:7775" {
+			return inUse(address)
+		}
+		return nil
+	}}
+	b, clock, _ = newBinder(s)
+	start = clock.Now()
+	ls, err = b.listen(context.Background(), "::1", 7775)
+	var ge *Error
+	if ls != nil || !errors.As(err, &ge) || ge.Code != CodePortInUse {
+		t.Fatalf("listen = %v, %v; want port_in_use", ls, err)
+	}
+	if !strings.Contains(ge.Message, "[::1]:7775") {
+		t.Errorf("the message %q does not name the address", ge.Message)
+	}
+	if got := clock.Now().Sub(start); got != retryFor {
+		t.Errorf("the gateway waited %v, want %v", got, retryFor)
+	}
+	for _, l := range s.opened {
+		if !l.closed {
+			t.Error("a listener stayed open after the failure")
+		}
+	}
+}
+
+func TestListenWithoutIPv6HoldsIPv4Alone(t *testing.T) {
+	s := &scripted{fail: func(address string, call int) error {
+		if strings.HasPrefix(address, "[::1]") {
+			return &net.OpError{Op: "listen", Err: os.NewSyscallError("bind", syscall.EADDRNOTAVAIL)}
+		}
+		return nil
+	}}
+	b, _, logs := newBinder(s)
+	for _, port := range []int{7775, 0} {
+		ls, err := b.listen(context.Background(), "127.0.0.1", port)
+		if err != nil || len(ls) != 1 || ls[0].(*tracked).closed {
+			t.Fatalf("port %d: listen = %v, %v; want the IPv4 listener alone", port, ls, err)
+		}
+	}
+	if got := strings.Count(logs.String(), "no IPv6 loopback"); got != 2 {
+		t.Errorf("the log has %d notes, want one for each start", got)
+	}
+}
+
+func TestListenWithPortZeroStartsAgainWhenTheSecondAddressIsTaken(t *testing.T) {
+	v6 := 0
+	s := &scripted{fail: func(address string, _ int) error {
+		if strings.HasPrefix(address, "[::1]") {
+			if v6++; v6 <= 2 {
+				return inUse(address)
+			}
+		}
+		return nil
+	}}
+	b, _, _ := newBinder(s)
+	ls, err := b.listen(context.Background(), "::1", 0)
+	if err != nil || len(ls) != 2 {
+		t.Fatalf("listen = %v, %v", ls, err)
+	}
+	// Two IPv4 listeners were dropped on the way.
+	closed := 0
+	for _, l := range s.opened {
+		if l.closed {
+			closed++
+		}
+	}
+	if closed != 2 {
+		t.Errorf("%d listeners were closed, want 2", closed)
+	}
+
+	always := &scripted{fail: func(address string, _ int) error {
+		if strings.HasPrefix(address, "[::1]") {
+			return inUse(address)
+		}
+		return nil
+	}}
+	b, _, _ = newBinder(always)
+	_, err = b.listen(context.Background(), "127.0.0.1", 0)
+	var ge *Error
+	if !errors.As(err, &ge) || ge.Code != CodePortInUse {
+		t.Fatalf("err = %v, want port_in_use", err)
+	}
+	if len(always.opened) != anyPortTries {
+		t.Errorf("%d tries, want %d", len(always.opened), anyPortTries)
+	}
+	for _, l := range always.opened {
+		if !l.closed {
+			t.Error("a listener stayed open")
+		}
+	}
+}
+
+func TestListenRefusesWhatIsNotLoopback(t *testing.T) {
+	for _, host := range []string{
+		"0.0.0.0", "::", "192.168.1.20", "10.0.0.1", "8.8.8.8", "fe80::1", "::ffff:10.0.0.1",
+		"::1%lo", "localhost", "example.com", "", " 127.0.0.1", "127.0.0.1:7775", "[::1]",
+	} {
+		s := &scripted{}
+		b, _, _ := newBinder(s)
+		ls, err := b.listen(context.Background(), host, 7775)
+		var ge *Error
+		if ls != nil || !errors.As(err, &ge) || ge.Code != CodeHostRefused {
+			t.Errorf("host %q: listen = %v, %v; want gateway_host_refused", host, ls, err)
+		}
+		if len(s.calls) != 0 {
+			t.Errorf("host %q: the gateway tried to bind %v", host, s.calls)
+		}
+	}
+	for _, port := range []int{-1, 65536} {
+		_, err := (&binder{bind: (&scripted{}).bind}).listen(context.Background(), "127.0.0.1", port)
+		var ge *Error
+		if !errors.As(err, &ge) || ge.Code != CodePortInvalid {
+			t.Errorf("port %d: err = %v", port, err)
+		}
+	}
+}
+
+// The real thing, with the system's listeners: accepts both loopback
+// addresses, returns the IPv4 listener first, with one port.
+func TestListenOnLoopback(t *testing.T) {
+	for _, host := range []string{"127.0.0.1", "::1", "::ffff:127.0.0.1"} {
+		t.Run(host, func(t *testing.T) {
+			ls, err := ListenWith(ListenOptions{Clock: fake.NewManualClock(time.Now())}, host, 0)
+			if err != nil {
+				t.Fatalf("Listen: %v", err)
+			}
+			defer func() {
+				for _, l := range ls {
+					l.Close()
+				}
+			}()
+			if len(ls) == 0 || ls[0].Addr().String()[:10] != "127.0.0.1:" {
+				t.Fatalf("the first listener is %v, want 127.0.0.1", ls)
+			}
+			if len(ls) == 2 {
+				a, b := ls[0].Addr().(*net.TCPAddr), ls[1].Addr().(*net.TCPAddr)
+				if a.Port != b.Port || !b.IP.Equal(net.IPv6loopback) {
+					t.Errorf("addresses %v and %v: want one port on 127.0.0.1 and [::1]", a, b)
+				}
+			}
+		})
+	}
+}
+
+// When another program holds [::1] with the port, the gateway does not start
+// and holds nothing.
+func TestListenFailsWhenAnotherProgramHoldsTheIPv6Address(t *testing.T) {
+	other, err := net.Listen("tcp", "[::1]:0")
+	if err != nil {
+		t.Skipf("this machine cannot bind [::1]: %v", err)
+	}
+	defer other.Close()
+	port := other.Addr().(*net.TCPAddr).Port
+
+	clock := fake.NewManualClock(time.Now())
+	ls, err := ListenWith(ListenOptions{Clock: clock}, "127.0.0.1", port)
+	var ge *Error
+	if ls != nil || !errors.As(err, &ge) || ge.Code != CodePortInUse {
+		t.Fatalf("Listen = %v, %v; want port_in_use", ls, err)
+	}
+	if !strings.Contains(ge.Message, "[::1]:"+strconv.Itoa(port)) {
+		t.Errorf("the message %q does not name the address", ge.Message)
+	}
+	// Nothing is left on 127.0.0.1: the port can be bound again.
+	again, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
+	if err != nil {
+		t.Fatalf("the failed start left 127.0.0.1:%d held: %v", port, err)
+	}
+	again.Close()
+}
+
+// The same with 127.0.0.1 held by another program.
+func TestListenFailsWhenAnotherProgramHoldsTheIPv4Address(t *testing.T) {
+	other, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	port := other.Addr().(*net.TCPAddr).Port
+	ls, err := ListenWith(ListenOptions{Clock: fake.NewManualClock(time.Now())}, "::1", port)
+	var ge *Error
+	if ls != nil || !errors.As(err, &ge) || ge.Code != CodePortInUse {
+		t.Fatalf("Listen = %v, %v; want port_in_use", ls, err)
+	}
+}
+
+// Both listeners answer, and the Host list names only what is held.
+func TestHoldOf(t *testing.T) {
+	a, _ := net.Listen("tcp", "127.0.0.1:0")
+	defer a.Close()
+	h := holdOf([]net.Listener{a})
+	port := strconv.Itoa(a.Addr().(*net.TCPAddr).Port)
+	if got, want := strings.Join(h.hosts, ","), "127.0.0.1:"+port+",localhost:"+port; got != want {
+		t.Errorf("hosts = %s, want %s", got, want)
+	}
+	if got, want := strings.Join(h.origins, ","), "http://127.0.0.1:"+port+",http://localhost:"+port; got != want {
+		t.Errorf("origins = %s, want %s", got, want)
+	}
+}
+
+func TestRefuseUpgrade(t *testing.T) {
+	if refuseUpgrade(&http.Response{StatusCode: http.StatusSwitchingProtocols}) == nil {
+		t.Error("a 101 is not refused")
+	}
+	if refuseUpgrade(&http.Response{StatusCode: http.StatusOK}) != nil {
+		t.Error("a 200 is refused")
+	}
+}
+
+func TestFindModelRefusesDeepNestingWithItsOwnMessage(t *testing.T) {
+	_, _, err := findModel([]byte(`{"x":` + strings.Repeat("[", 1000)))
+	if !errors.Is(err, errTooDeep) {
+		t.Fatalf("err = %v, want errTooDeep", err)
+	}
+	if p := modelProblem(err); p.status != http.StatusBadRequest || !strings.Contains(p.message, "128") {
+		t.Errorf("problem = %+v", p)
+	}
+}
+
+func FuzzFindModel(f *testing.F) {
+	for _, seed := range []string{
+		`{"model":"a"}`, `{}`, `[]`, `{"model":1}`, `{"x":[[[[]]]],"model":"a"}`,
+		`{"model":"a","model":"b"}`, `{"x":` + strings.Repeat("[", 300), ``, `{"model":"a"} x`,
+	} {
+		f.Add([]byte(seed))
+	}
+	f.Fuzz(func(t *testing.T, body []byte) {
+		name, named, err := findModel(body)
+		if err != nil && (name != "" || named) {
+			t.Errorf("an error came with a result: %q, %v, %v", name, named, err)
+		}
+		if err == nil && !json.Valid(body) {
+			t.Errorf("findModel accepted a body that is not JSON: %q", body)
+		}
+	})
+}
+
+func TestUpstreamOfNeedsALoopbackIPLiteral(t *testing.T) {
+	key := engine.NewSecret("k-0123456789")
+	for url, ok := range map[string]bool{
+		"http://127.0.0.1:8123": true, "http://[::1]:8123": true, "http://127.0.0.1:8123/": true,
+		"http://localhost:8123": false, "http://127.0.0.1": false, "http://192.0.2.1:80": false,
+		"http://0.0.0.0:80": false, "https://127.0.0.1:80": false, "http://127.0.0.1:80/x": false,
+		"http://u:p@127.0.0.1:80": false, "http://example.com:80": false, "": false,
+	} {
+		_, err := upstreamOf(Target{Endpoint: engine.Endpoint{BaseURL: url, Key: key}})
+		if (err == nil) != ok {
+			t.Errorf("%q: err = %v, want usable: %v", url, err, ok)
+		}
+	}
+}

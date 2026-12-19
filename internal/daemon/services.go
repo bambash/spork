@@ -6,12 +6,18 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"os"
 	"strconv"
 	"sync"
 
 	"spork/internal/api"
 	"spork/internal/config"
+	"spork/internal/engine"
+	"spork/internal/engine/fake"
 	"spork/internal/events"
+	"spork/internal/fleet"
+	"spork/internal/gateway"
+	"spork/internal/machine"
 	"spork/internal/proc"
 	"spork/internal/version"
 	"spork/internal/webui"
@@ -94,6 +100,24 @@ func buildServices(ctx context.Context, w *wiring) error {
 	// The daemon itself, which the stop route asks to end.
 	w.services.Daemon = w.daemon
 
+	// The machine profile.
+	w.services.Machine = machine.New(machine.SystemDeps(func() machine.Folders {
+		return machine.FoldersFrom(w.layout, w.cfg.Models)
+	}))
+
+	// The fleet.
+	fleetMgr, err := buildFleet(w)
+	if err != nil {
+		return err
+	}
+	w.onShutdown("fleet", fleetMgr.Close)
+	w.services.Fleet = fleetMgr
+
+	// The gateway.
+	if err := buildGateway(ctx, w, fleetMgr); err != nil {
+		return err
+	}
+
 	// Add a new service above this line.
 
 	// The control API.
@@ -129,13 +153,125 @@ func buildServices(ctx context.Context, w *wiring) error {
 	return nil
 }
 
+// buildFleet builds the fleet. In demo mode it holds the fake engine, its
+// built-in copy and the pretend models, and the fake engine runs as this
+// program with a hidden command. Otherwise it holds no engine, no copy and
+// no model: real engines arrive with a later change.
+func buildFleet(w *wiring) (*fleet.Manager, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("find the Spork program: %w", err)
+	}
+	var (
+		engines  []engine.Engine
+		models   []fleet.ModelEntry
+		installs []fleet.Install
+	)
+	if w.demo {
+		adapter := fake.New(fake.AdapterOptions{Executable: self})
+		inst := adapter.BuiltIn()
+		caps, err := adapter.Capabilities(context.Background(), inst)
+		if err != nil {
+			return nil, fmt.Errorf("read what the fake engine can do: %w", err)
+		}
+		engines = append(engines, adapter)
+		installs = append(installs, fleet.Install{Installation: inst, Capabilities: caps})
+		for _, m := range fake.DemoModels() {
+			models = append(models, fleet.ModelEntry{
+				Engine: engine.Fake, Ref: m.Ref, Title: m.Title, SizeBytes: m.SizeBytes, Demo: true,
+			})
+		}
+	}
+	registry, err := engine.NewRegistry(engines...)
+	if err != nil {
+		return nil, fmt.Errorf("build the engine registry: %w", err)
+	}
+	source, err := fleet.NewStaticModels(models)
+	if err != nil {
+		return nil, fmt.Errorf("build the model list: %w", err)
+	}
+	copies, err := fleet.NewStaticInstalls(installs...)
+	if err != nil {
+		return nil, fmt.Errorf("build the list of engine copies: %w", err)
+	}
+	mgr, err := fleet.New(fleet.Deps{
+		Engines:     registry,
+		Models:      source,
+		Installs:    copies,
+		Procs:       w.procs,
+		Events:      w.hub,
+		Layout:      w.layout,
+		Ports:       w.cfg.Engines,
+		Self:        self,
+		Logger:      w.log,
+		StopOnClose: true,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("build the fleet: %w", err)
+	}
+	return mgr, nil
+}
+
+// buildGateway binds the gateway, serves it and registers its shutdown. The
+// gateway reads the ready instances of the fleet. An instance leaves
+// Serving when its stop is asked, before the engine is stopped.
+func buildGateway(ctx context.Context, w *wiring, fleetMgr *fleet.Manager) error {
+	listeners, err := gateway.ListenWith(gateway.ListenOptions{Clock: w.clock, Logger: w.log}, w.cfg.Gateway.Host, w.cfg.Gateway.Port)
+	if err != nil {
+		var ge *gateway.Error
+		if errors.As(err, &ge) && ge.Code == gateway.CodePortInUse {
+			return portInUse(w.cfg.Gateway.Port, "gateway.port", err)
+		}
+		return fmt.Errorf("bind the gateway: %w", err)
+	}
+	gw, err := gateway.New(gateway.Options{Targets: servingTargets{fleetMgr}, Logger: w.log})
+	if err != nil {
+		for _, l := range listeners {
+			_ = l.Close()
+		}
+		return fmt.Errorf("build the gateway: %w", err)
+	}
+	served := make(chan error, 1)
+	go func() { served <- gw.Serve(listeners) }()
+	w.onShutdown("gateway", func(ctx context.Context) error {
+		err := gw.Shutdown(ctx)
+		if serveErr := <-served; err == nil {
+			err = serveErr
+		}
+		return err
+	})
+	w.services.Chat = gw.Internal()
+	// The first listener is the one on 127.0.0.1.
+	w.gatewayAddr = listeners[0].Addr().String()
+	w.log.InfoContext(ctx, "the gateway listens", "address", w.gatewayAddr, "listeners", len(listeners))
+	return nil
+}
+
+// servingTargets adapts the fleet to the targets of the gateway.
+type servingTargets struct{ fleet *fleet.Manager }
+
+// Targets returns the ready instances. The served name comes first, then the
+// model ID.
+func (s servingTargets) Targets() []gateway.Target {
+	serving := s.fleet.Serving()
+	out := make([]gateway.Target, 0, len(serving))
+	for _, sv := range serving {
+		names := []string{sv.ServedName}
+		if sv.ModelID != "" && sv.ModelID != sv.ServedName {
+			names = append(names, sv.ModelID)
+		}
+		out = append(out, gateway.Target{
+			InstanceID: sv.InstanceID, ModelID: sv.ModelID, Names: names, Endpoint: sv.Endpoint,
+		})
+	}
+	return out
+}
+
 // shutdownServices runs the registered shutdowns in reverse order, and
 // joins their errors.
 //
-// Engine processes are left running, here and in every shutdown that a
-// service registers: engines outlive the daemon (design 2.1, decision D6). A
-// daemon restart or an update must not unload a model. The next daemon finds
-// its engines again by process ID and creation time.
+// The fleet stops its engines when it closes, because this version cannot
+// attach to an engine again after a restart.
 func (w *wiring) shutdownServices(ctx context.Context) error {
 	var errs []error
 	for i := len(w.stops) - 1; i >= 0; i-- {
