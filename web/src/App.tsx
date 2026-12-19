@@ -6,6 +6,8 @@ import { PrefsProvider } from "./app/prefs";
 import { RootBoundary } from "./app/RootBoundary";
 import { routes, type RouteEntry } from "./app/routes";
 import { SessionGate } from "./app/SessionGate";
+import { isActive, useFleet } from "./pages/serve/fleet";
+import { InstanceTicket } from "./pages/serve/InstanceTicket";
 import { NotBuiltYet } from "./pages/NotBuiltYet";
 import { NotFound } from "./pages/NotFound";
 import { PAGE_TITLE_ID, Page } from "./shell/Page";
@@ -97,6 +99,11 @@ function LiveShell({ children }: { readonly children: ReactNode }) {
   const stream = useStreamStatus();
   const signOut = useSignOut();
   const meta = useMeta().data;
+  // The loaded models hang on the pass. A fleet that cannot be read shows none.
+  const fleet = useFleet();
+  const tickets = (fleet.data?.instances ?? [])
+    .filter(isActive)
+    .map((instance) => <InstanceTicket key={instance.id} instance={instance} compact />);
   const signedIn = session.kind === "signedIn";
   // The first connection is quick on loopback, so only a break is worth a word.
   const paused = signedIn && (stream === "down" || !session.proved);
@@ -110,6 +117,7 @@ function LiveShell({ children }: { readonly children: ReactNode }) {
           </Notice>
         ) : null
       }
+      tickets={tickets}
       version={meta?.version}
       onSignOut={signedIn ? () => void signOut() : undefined}
     >

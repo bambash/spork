@@ -1,0 +1,56 @@
+import { render, screen } from "@testing-library/react";
+import { describe, expect, test } from "vitest";
+
+import { PrefsProvider } from "../../app/prefs";
+import { fakeInstance } from "../../test/fakeDaemon";
+import { InstanceTicket } from "./InstanceTicket";
+
+function renderTicket(overrides: Parameters<typeof fakeInstance>[0] = {}, compact = false) {
+  return render(
+    <PrefsProvider>
+      <InstanceTicket instance={fakeInstance(overrides)} compact={compact} />
+    </PrefsProvider>,
+  );
+}
+
+describe("InstanceTicket", () => {
+  test.each([
+    ["queued", "Queued", true],
+    ["starting", "Starting", true],
+    ["loading", "Loading", true],
+    ["ready", "Ready", false],
+    ["stopping", "Unloading", false],
+    ["stopped", "Unloaded", false],
+    ["failed", "Failed", false],
+  ])("shows the state %s as %s, with a load bar: %s", (state, word, loads) => {
+    renderTicket({ state, progress: null, ready_at: state === "ready" ? "2026-01-01T00:00:10Z" : null });
+    expect(screen.getByText(word)).toBeInTheDocument();
+    const bar = screen.queryByRole("progressbar", { name: "Loading" });
+    expect(bar !== null).toBe(loads);
+  });
+
+  test("shows the load percentage", () => {
+    renderTicket({ state: "loading", progress: 0.42 });
+    const bar = screen.getByRole("progressbar", { name: "Loading" });
+    expect(bar).toHaveAttribute("aria-valuenow", "42");
+    expect(screen.getByText("42%")).toBeInTheDocument();
+  });
+
+  test("shows a load without a value as such", () => {
+    renderTicket({ state: "loading", progress: null });
+    const bar = screen.getByRole("progressbar", { name: "Loading" });
+    expect(bar).not.toHaveAttribute("aria-valuenow");
+  });
+
+  test("shows the load time when ready", () => {
+    renderTicket({ state: "ready", progress: 1, ready_at: "2026-01-01T00:00:12Z", load_seconds: 12.4 });
+    expect(screen.getByText(/Loaded in 12\.4\s+s/)).toBeInTheDocument();
+  });
+
+  test("compact form has no heading", () => {
+    renderTicket({ state: "ready" }, true);
+    expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+    expect(screen.getByText("Demo Chat 1B")).toBeInTheDocument();
+    expect(screen.getByText("No. i-test0001")).toBeInTheDocument();
+  });
+});

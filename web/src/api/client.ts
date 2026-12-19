@@ -6,7 +6,7 @@
 // session is proved, and the client calls fetch in the same turn as the
 // gate, so no state can change between the check and the request.
 
-import type { ErrorBody } from "./types.gen";
+import { CodeUnauthorized, type ErrorBody } from "./types.gen";
 import { abortError, ApiError, isAbort, NoAnswerError, NotSignedInError, UnexpectedAnswerError } from "./errors";
 
 /** The prefix of every route of the control API. */
@@ -70,6 +70,17 @@ function isErrorBody(value: unknown): value is ErrorBody {
   );
 }
 
+/** Returns the message of an error in the shape of the OpenAI API, or null. */
+function relayedMessage(value: unknown): string | null {
+  if (typeof value !== "object" || value === null || !("error" in value)) {
+    return null;
+  }
+  const info: unknown = value.error;
+  return typeof info === "object" && info !== null && "message" in info && typeof info.message === "string"
+    ? info.message
+    : null;
+}
+
 function detailOf(body: ErrorBody): Readonly<Record<string, unknown>> {
   const { detail } = body.error;
   return typeof detail === "object" && detail !== null ? detail : {};
@@ -120,6 +131,26 @@ export class ApiClient {
     }
     await this.#read(response, true);
     throw this.#unexpected(response.status, true);
+  }
+
+  /**
+   * Sends a POST with the token and returns the answer as a stream of
+   * server-sent events, for the chat route. The route passes on the answer
+   * of an engine, so an error can come in the shape of the OpenAI API as
+   * well as in the error shape of Spork.
+   *
+   * @throws ApiError for an error answer in either shape. Its code is empty
+   *   when the answer names none.
+   * @throws UnexpectedAnswerError for any other answer.
+   * @throws NoAnswerError, NotSignedInError and the AbortError as request does.
+   */
+  async postStream(path: string, body: unknown, signal: AbortSignal): Promise<Response> {
+    const response = await this.#send("POST", path, { body, signal }, "text/event-stream");
+    const type = response.headers.get("Content-Type") ?? "";
+    if (response.status === 200 && response.body && type.startsWith("text/event-stream")) {
+      return response;
+    }
+    throw await this.#readRelayed(response);
   }
 
   async #send(method: Method, path: string, options: RequestOptions, accept: string): Promise<Response> {
@@ -222,6 +253,40 @@ export class ApiClient {
       this.#gate.refused();
     }
     throw new ApiError(response.status, value.error.code, value.error.message, detailOf(value));
+  }
+
+  // Reads an answer that is not a stream from a route that passes on the
+  // answers of an engine. Such an answer can be an engine's own, so an
+  // answer that is not JSON says nothing about the program at this address,
+  // and the proof is not asked for again.
+  async #readRelayed(response: Response): Promise<Error> {
+    let text: string;
+    try {
+      text = await response.text();
+    } catch (error) {
+      if (isAbort(error)) {
+        return abortError();
+      }
+      this.#gate.lost();
+      return new NoAnswerError();
+    }
+    let value: unknown;
+    try {
+      value = JSON.parse(text);
+    } catch {
+      return new UnexpectedAnswerError(response.status);
+    }
+    if (isErrorBody(value)) {
+      if (response.status === 401 && value.error.code === CodeUnauthorized) {
+        this.#gate.refused();
+      }
+      return new ApiError(response.status, value.error.code, value.error.message, detailOf(value));
+    }
+    const message = relayedMessage(value);
+    if (message !== null && !response.ok) {
+      return new ApiError(response.status, "", message, {});
+    }
+    return new UnexpectedAnswerError(response.status);
   }
 
   #unexpected(status: number, auth: boolean): UnexpectedAnswerError {

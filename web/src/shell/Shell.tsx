@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 import { Link } from "wouter";
 
 import { useT } from "../strings";
@@ -21,6 +21,8 @@ export interface ShellProps {
   readonly status?: ReactNode;
   /** A notice above every page, such as the one of demo mode. */
   readonly notice?: ReactNode;
+  /** The compact tickets of the loaded models, for the pass. */
+  readonly tickets?: readonly ReactElement[];
   /** The version of the daemon, for the foot of the rail. */
   readonly version?: string | null | undefined;
   /** Signs this browser out. The rail shows the control when it is given. */
@@ -35,7 +37,7 @@ export interface ShellProps {
  * percent zoom. The navigation then opens from a button in the masthead, as a
  * drawer.
  */
-export function Shell({ children, status, notice, version, onSignOut }: ShellProps) {
+export function Shell({ children, status, notice, tickets, version, onSignOut }: ShellProps) {
   const t = useT();
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -79,7 +81,7 @@ export function Shell({ children, status, notice, version, onSignOut }: ShellPro
           >
             <span className={styles.navButtonText}>{t("rail.open")}</span>
           </Button>
-          <Pass />
+          <Pass>{tickets}</Pass>
           {/* One live region that stays, so a screen reader hears the line
               when it comes. */}
           <div className={status ? styles.status : "visually-hidden"} role="status">

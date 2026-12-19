@@ -1,0 +1,62 @@
+.chat {
+  display: grid;
+  gap: var(--space-5);
+  max-width: var(--measure);
+}
+
+.partner {
+  display: flex;
+  gap: var(--space-4);
+  align-items: center;
+  justify-content: space-between;
+  color: var(--ink-2);
+}
+
+.log {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.user,
+.reply {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
+  border: var(--line) solid var(--rule);
+  border-radius: var(--radius-control);
+}
+
+.user {
+  background: var(--surface);
+}
+
+.who {
+  font: var(--type-label);
+  color: var(--ink-2);
+  margin: 0;
+}
+
+.text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.quiet {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  color: var(--ink-2);
+  font: var(--type-small);
+  margin: 0;
+}
+
+.form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-3);
+  align-items: end;
+}

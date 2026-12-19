@@ -53,6 +53,19 @@ describe("linkTopics", () => {
   });
 });
 
+describe("the fleet topic", () => {
+  test("marks the fleet and its logs stale on fleet.instance, and no other query", () => {
+    const stream = fakeStream();
+    const invalidateQueries = vi.fn(() => Promise.resolve());
+    linkTopics(stream, { invalidateQueries });
+    stream.emit("fleet.instance");
+    expect(invalidateQueries.mock.calls).toEqual([
+      [{ queryKey: ["fleet"] }],
+      [{ queryKey: ["fleet.log"] }],
+    ]);
+  });
+});
+
 describe("the query client", () => {
   test("sends no request twice and does not wait for the browser to be online", () => {
     const options = createQueryClient().getDefaultOptions();

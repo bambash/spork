@@ -7,11 +7,18 @@
 import { QueryClient, type QueryKey } from "@tanstack/react-query";
 
 import type { EventStream } from "./events";
+import { TopicFleetInstance } from "./types.gen";
 
 /** The keys of the queries. A page lane adds its own here. */
 export const queryKeys = {
   /** GET /api/v1/meta. */
   meta: ["meta"],
+  /** GET /api/v1/models. */
+  models: ["models"],
+  /** GET /api/v1/fleet. */
+  fleet: ["fleet"],
+  /** GET /api/v1/fleet/instances/{id}/log. The query adds the instance ID. */
+  fleetLog: ["fleet.log"],
 } as const satisfies Record<string, QueryKey>;
 
 /**
@@ -22,7 +29,10 @@ export const queryKeys = {
  * The stream's own topics are not here: "lagged", and a "hello" after a
  * break, mark every query stale (linkTopics).
  */
-export const topicQueries: Readonly<Record<string, readonly QueryKey[]>> = {};
+export const topicQueries: Readonly<Record<string, readonly QueryKey[]>> = {
+  // Every change of an instance: its state, its progress, its end.
+  [TopicFleetInstance]: [queryKeys.fleet, queryKeys.fleetLog],
+};
 
 /**
  * Returns the query client of the workbench.

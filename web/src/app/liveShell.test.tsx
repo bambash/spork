@@ -102,3 +102,20 @@ describe("the shell with a session", () => {
     expect(current.api.queries.getQueryCache().getAll()).toHaveLength(0);
   });
 });
+
+describe("the loaded model on the pass", () => {
+  test("hangs the loaded model on the pass and takes it down after the unload", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [];
+    await renderSignedIn(daemon);
+    const banner = screen.getByRole("banner");
+    expect(await within(banner).findByText("The kitchen is closed")).toBeInTheDocument();
+
+    await current.api.client.request("POST", "/fleet/instances", { body: { model: "demo-chat" } });
+    const ticket = await within(banner).findByRole("article", { name: "Demo Chat 1B" });
+    expect(within(ticket).getByText("Starting")).toBeInTheDocument();
+
+    daemon.updateInstance("i-test0001", { state: "stopped" });
+    await waitFor(() => expect(within(banner).getByText("The kitchen is closed")).toBeInTheDocument());
+  });
+});

@@ -72,6 +72,165 @@ export interface LogoutRequest {
 }
 
 //////////
+// source: chat.go
+
+/**
+ * ChatMessage is one message of a conversation, in the shape of the OpenAI
+ * chat API.
+ */
+export interface ChatMessage {
+  /**
+   * Role is "system", "user" or "assistant".
+   */
+  role: string;
+  /**
+   * Content is the text of the message.
+   */
+  content: string;
+}
+/**
+ * ChatStreamOptions are the stream options of a ChatRequest.
+ */
+export interface ChatStreamOptions {
+  /**
+   * IncludeUsage asks for one last chunk with the token counts.
+   */
+  include_usage: boolean;
+}
+/**
+ * ChatRequest is the body that the workbench sends to
+ * POST /api/v1/chat/completions. The route passes every field to the engine
+ * unchanged; these are the fields that the workbench sets.
+ */
+export interface ChatRequest {
+  /**
+   * Model is the served name of the instance: Instance.ServedName.
+   */
+  model: string;
+  /**
+   * Messages is the conversation, oldest first. It is never empty.
+   */
+  messages: ChatMessage[];
+  /**
+   * Stream asks for the answer as server-sent events of ChatChunk.
+   */
+  stream: boolean;
+  /**
+   * StreamOptions can be left out.
+   */
+  stream_options?: ChatStreamOptions;
+}
+/**
+ * ChatDelta is the new part of the reply in one ChatChunk.
+ */
+export interface ChatDelta {
+  /**
+   * Role is set in the first chunk only.
+   */
+  role?: string;
+  /**
+   * Content is the new text. It is missing or null in a chunk without text.
+   */
+  content?: string | null;
+}
+/**
+ * ChatChunkChoice is one entry of ChatChunk.Choices.
+ */
+export interface ChatChunkChoice {
+  /**
+   * Index is the number of the choice. The workbench asks for one.
+   */
+  index: number /* int */;
+  /**
+   * Delta is the new part of the reply.
+   */
+  delta: ChatDelta;
+  /**
+   * FinishReason is null until the last chunk of the choice: then "stop",
+   * or "length" when the reply reached its token limit.
+   */
+  finish_reason: string | null;
+}
+/**
+ * ChatUsage holds the token counts of a reply.
+ */
+export interface ChatUsage {
+  /**
+   * PromptTokens is the number of tokens of the prompt.
+   */
+  prompt_tokens: number /* int */;
+  /**
+   * CompletionTokens is the number of tokens of the reply.
+   */
+  completion_tokens: number /* int */;
+  /**
+   * TotalTokens is the sum of both.
+   */
+  total_tokens: number /* int */;
+}
+/**
+ * ChatFault is the error of an answer in the shape of the OpenAI API, of the
+ * gateway or of an engine. (Not "ChatError": the error codes of this
+ * package are Code constants, and the name stays clear of them.)
+ */
+export interface ChatFault {
+  /**
+   * Message is for people.
+   */
+  message: string;
+  /**
+   * Type is the class of the error, such as "invalid_request_error".
+   */
+  type: string;
+  /**
+   * Code is stable and for programs. An engine may send null.
+   */
+  code?: string | null;
+}
+/**
+ * ChatFaultBody is the body of an error answer of the chat route in the
+ * shape of the OpenAI API. An engine may also send it as one event in the
+ * middle of a stream.
+ */
+export interface ChatFaultBody {
+  /**
+   * Error is the error.
+   */
+  error: ChatFault;
+}
+/**
+ * ChatChunk is one event of a streamed chat answer. The stream ends with an
+ * event whose data is "[DONE]" (ChatStreamDone).
+ */
+export interface ChatChunk {
+  /**
+   * ID names the reply.
+   */
+  id: string;
+  /**
+   * Model is the served name that answered.
+   */
+  model: string;
+  /**
+   * Choices holds one entry, or none in the usage chunk.
+   */
+  choices: ChatChunkChoice[];
+  /**
+   * Usage is set in the last chunk when ChatStreamOptions.IncludeUsage
+   * was asked for. It is null or missing otherwise.
+   */
+  usage?: ChatUsage | null;
+  /**
+   * Error is set by an engine that fails in the middle of a stream.
+   */
+  error?: ChatFault;
+}
+/**
+ * ChatStreamDone is the data of the last event of a streamed chat answer.
+ */
+export const ChatStreamDone = "[DONE]";
+
+//////////
 // source: errors.go
 
 /**

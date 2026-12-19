@@ -228,6 +228,74 @@ describe("ApiClient.openStream", () => {
   });
 });
 
+describe("ApiClient.postStream", () => {
+  const stream = () =>
+    new Response("data: [DONE]\n\n", { status: 200, headers: { "Content-Type": "text/event-stream" } });
+
+  test("sends the body with the token through the gate and returns the stream", async () => {
+    const { client } = setup(async () => stream());
+    const response = await client.postStream("/chat/completions", { model: "m" }, new AbortController().signal);
+    expect(response.status).toBe(200);
+    const [call] = fetchCalls();
+    expect(call?.method).toBe("POST");
+    expect(call?.url).toBe("/api/v1/chat/completions");
+    expect(call?.headers.get("Accept")).toBe("text/event-stream");
+    expect(call?.headers.get("Content-Type")).toBe("application/json");
+    expect(call?.headers.get("Authorization")).toBe(`Bearer ${TOKEN}`);
+    expect(call?.body).toBe('{"model":"m"}');
+  });
+
+  test("waits for the proof and sends nothing before", async () => {
+    const { client, gate } = setup(async () => stream(), false);
+    const pending = client.postStream("/chat/completions", {}, new AbortController().signal);
+    expect(fetchCalls()).toHaveLength(0);
+    gate.prove();
+    await expect(pending).resolves.toBeInstanceOf(Response);
+  });
+
+  test("reads the error shape of Spork as ApiError", async () => {
+    const { client, gate } = setup(async () =>
+      json(503, { error: { code: "not_available", message: "No chat.", detail: { feature: "chat" } } }),
+    );
+    const error = await client.postStream("/chat/completions", {}, new AbortController().signal).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status: 503, code: "not_available", message: "No chat.", detail: { feature: "chat" } });
+    expect(gate.lost).not.toHaveBeenCalled();
+  });
+
+  test("ends the session on a 401 unauthorized", async () => {
+    const { client, gate } = setup(async () => json(401, { error: { code: "unauthorized", message: "No.", detail: {} } }));
+    await expect(client.postStream("/chat/completions", {}, new AbortController().signal)).rejects.toBeInstanceOf(ApiError);
+    expect(gate.refused).toHaveBeenCalled();
+  });
+
+  test("reads an OpenAI error without a code as ApiError with an empty code, and keeps the session", async () => {
+    const { client, gate } = setup(async () =>
+      json(500, { error: { message: "Engine fault.", type: "server_error", code: null } }),
+    );
+    const error = await client.postStream("/chat/completions", {}, new AbortController().signal).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ code: "", message: "Engine fault.", status: 500 });
+    expect(gate.lost).not.toHaveBeenCalled();
+    expect(gate.refused).not.toHaveBeenCalled();
+  });
+
+  test("takes an answer that is not JSON as UnexpectedAnswerError without asking for the proof again", async () => {
+    const { client, gate } = setup(async () => new Response("Bad gateway", { status: 502 }));
+    await expect(client.postStream("/chat/completions", {}, new AbortController().signal)).rejects.toBeInstanceOf(
+      UnexpectedAnswerError,
+    );
+    expect(gate.lost).not.toHaveBeenCalled();
+  });
+
+  test("takes a JSON success as UnexpectedAnswerError", async () => {
+    const { client } = setup(async () => json(200, {}));
+    await expect(client.postStream("/chat/completions", {}, new AbortController().signal)).rejects.toBeInstanceOf(
+      UnexpectedAnswerError,
+    );
+  });
+});
+
 describe("addressOf", () => {
   test("puts the path under /api/v1 with its query", () => {
     expect(addressOf("/ping", { challenge: "a b" })).toBe("/api/v1/ping?challenge=a+b");
