@@ -1,0 +1,14 @@
+# Written by Spork for one start. Change the recipe, not this file.
+"a-bool": true
+"a-bool-off": false
+"a-boolean-text": "true"
+"a-colon-text": "a: b # c"
+"a-float": 0.125
+"a-json-text": "{\"cpu_offload\": false}"
+"a-number-text": "123"
+"a-quote-text": "say \"hi\" \\ bye"
+"a-text": "plain"
+"a-trailing-text": "end "
+"a-unicode-text": "caf\xE9 \u4E2D \U0001F600"
+"an-int": -42
+"on": 1
