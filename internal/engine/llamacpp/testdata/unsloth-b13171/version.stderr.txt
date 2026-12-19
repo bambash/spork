@@ -1,0 +1,2 @@
+version: 1.1.1-dev (build 13171, commit d967bd480)
+built with Clang 22.1.8 for Windows arm64 (Compiled by the Unsloth team)
