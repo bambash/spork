@@ -989,6 +989,25 @@ export const table = {
     "No repo was downloaded more than once. Spork compares only the downloads that it made into the main models folder.",
   "models.space.col.repo": "Repo",
   "models.space.col.models": "Models",
+  "engines.copies.title": "Copies that Spork knows",
+  "engines.copies.list": "Copies of {engine}",
+  "engines.copy.health.ok": "Can run",
+  "engines.copy.health.degraded": "Can run, with a problem",
+  "engines.copy.health.broken": "Cannot run",
+  "engines.copy.default": "Default",
+  "engines.copy.makeDefault": "Make default",
+  "engines.copy.makeDefault.named": "Make the copy in {folder} the default",
+  "engines.copy.check": "Check again",
+  "engines.copy.check.named": "Check the copy in {folder} again",
+  "engines.copy.checking": "Checking the copy. This can take some seconds.",
+  "engines.copy.remove": "Remove from Spork",
+  "engines.copy.remove.named": "Remove the copy in {folder} from Spork",
+  "engines.copy.remove.title": "Remove this copy of {engine} from Spork?",
+  "engines.copy.remove.body":
+    "Spork forgets the copy in {folder} and stops looking in that folder. Every engine copy in that folder leaves Spork. Nothing on the disk is deleted: the folder and its files stay.",
+  "engines.copy.remove.keep": "Keep",
+  "engines.copy.remove.failed": "The copy was not removed.",
+  "engines.copy.actionFailed": "The copy did not change.",
 } as const satisfies Record<string, Entry>;
 
 /** A key of the string table. */

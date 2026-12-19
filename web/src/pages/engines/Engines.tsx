@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import { useMeta } from "../../api/provider";
 import { EngineStateNotFound, type Engine } from "../../api/types.gen";
 import { useT } from "../../strings";
 import { Badge, Status } from "../../ui/Badge";
@@ -13,12 +14,21 @@ import { Section } from "../../ui/Section";
 import { Spinner } from "../../ui/Spinner";
 import { isNotAvailable, useModels } from "../serve/fleet";
 import { messageOf } from "../serve/Serve";
-import { isAdvanced, modelCount, purposeKey, stateLabel, useEngines } from "./engineData";
+import { CopyList } from "./CopyList";
+import { ENGINE_COPIES_FEATURE, isAdvanced, modelCount, purposeKey, stateLabel, useEngines } from "./engineData";
 import styles from "./Engines.module.css";
 import { FolderSettings } from "./FolderSettings";
 
 /** One engine: what it is for, the copy that Spork found, and the models it would serve. */
-function EngineCard({ engine, models }: { readonly engine: Engine; readonly models: number | null }) {
+function EngineCard({
+  engine,
+  models,
+  copyActions,
+}: {
+  readonly engine: Engine;
+  readonly models: number | null;
+  readonly copyActions: boolean;
+}) {
   const t = useT();
   const state = stateLabel(engine.state);
   const found = engine.state !== EngineStateNotFound;
@@ -47,7 +57,8 @@ function EngineCard({ engine, models }: { readonly engine: Engine; readonly mode
     >
       <p className={styles.text}>{t(purposeKey(engine.id))}</p>
       <LeaderList items={facts} unknownText={t("engines.unknown")} />
-      {engine.problem !== "" ? <p className={styles.text}>{engine.problem}</p> : null}
+      {engine.problem !== "" && engine.installations.length === 0 ? <p className={styles.text}>{engine.problem}</p> : null}
+      <CopyList engine={engine} actions={copyActions} />
       {found ? null : <p className={styles.quiet}>{t("engines.notFound.hint")}</p>}
       {models === null ? null : (
         <p className={styles.quiet}>
@@ -63,6 +74,8 @@ export function Engines() {
   const t = useT();
   const engines = useEngines();
   const models = useModels();
+  const meta = useMeta();
+  const copyActions = meta.data?.features.includes(ENGINE_COPIES_FEATURE) ?? false;
   const list = models.data?.models;
 
   let body: ReactNode;
@@ -100,6 +113,7 @@ export function Engines() {
             key={engine.id}
             engine={engine}
             models={list === undefined ? null : modelCount(list, engine.id)}
+            copyActions={copyActions}
           />
         ))}
       </div>

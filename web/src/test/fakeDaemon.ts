@@ -502,6 +502,14 @@ export class FakeDaemon {
   refuseEngineFolders: { status: number; code: string; message: string; field: string } | null = null;
   /** The bodies of the saves of the engine folders, parsed. */
   readonly engineFolderSaves: unknown[] = [];
+  /** "off" answers the routes of the engine copies with 503 not_available. */
+  engineCopyService: "on" | "off" = "on";
+  /** Set to refuse the next action on an engine copy with this error. */
+  refuseCopy: { status: number; code: string; message: string } | null = null;
+  /** The actions on the engine copies, in order. */
+  readonly copyActions: { action: "default" | "check" | "remove"; engine: string; id: string }[] = [];
+  /** While set, a check waits for this promise before it answers. */
+  checkHold: Promise<void> | null = null;
   /** The lines of the engine log that the log route sends. */
   logLines: string[] = ["fake engine: listening", "fake engine: model read"];
   /** The vitals samples, oldest first. The history route sends them all, the vitals route the last. */
@@ -799,6 +807,28 @@ export class FakeDaemon {
     }
     if (url.pathname === "/api/v1/hub/downloads" || url.pathname.startsWith("/api/v1/hub/downloads/")) {
       return this.#downloads(route, init.body);
+    }
+    const engineDefault = /^POST \/api\/v1\/engines\/([^/]+)\/default$/.exec(route);
+    if (engineDefault) {
+      const engineId = decodeURIComponent(engineDefault[1] ?? "");
+      const id = parseBody(init.body)["id"];
+      return this.#service(this.engineCopyService, "engine_copies", () =>
+        this.#engineCopy("default", engineId, typeof id === "string" ? id : ""),
+      );
+    }
+    const engineCopy = /^(POST|DELETE) \/api\/v1\/engines\/([^/]+)\/installations\/([^/]+)(\/check)?$/.exec(route);
+    if (engineCopy) {
+      const [, method = "", engineId = "", copyId = "", check] = engineCopy;
+      const action = method === "POST" && check !== undefined ? "check" : method === "DELETE" && check === undefined ? "remove" : null;
+      if (action === null) {
+        return error(405, "method_not_allowed", `This route does not take the method ${method}.`);
+      }
+      if (action === "check" && this.checkHold !== null) {
+        await this.checkHold;
+      }
+      return this.#service(this.engineCopyService, "engine_copies", () =>
+        this.#engineCopy(action, decodeURIComponent(engineId), decodeURIComponent(copyId)),
+      );
     }
     return error(404, "not_found", "The admin API has no such route.");
   };
@@ -1197,6 +1227,43 @@ export class FakeDaemon {
     const dirs = Array.isArray(parsed["dirs"]) ? parsed["dirs"] : [];
     this.engineFolders = { dirs: dirs.filter((dir): dir is string => typeof dir === "string") };
     return json(200, this.engineFolders);
+  }
+
+  // The routes of the engine copies, as internal/api/engines.go answers them.
+  // A default moves the mark, a check gives the copy with a new time, and a
+  // removal takes the copy out of its engine and its folder out of the
+  // engine folders.
+  #engineCopy(action: "default" | "check" | "remove", engineId: string, copyId: string): Response {
+    this.copyActions.push({ action, engine: engineId, id: copyId });
+    const refused = this.refuseCopy;
+    if (refused !== null) {
+      this.refuseCopy = null;
+      return error(refused.status, refused.code, refused.message);
+    }
+    const target = this.engines.find((entry) => entry.id === engineId);
+    const copy = target?.installations.find((entry) => entry.id === copyId);
+    if (copy === undefined) {
+      return error(404, "engine_copy_not_found", `Spork knows no copy ${copyId} of the engine ${engineId}.`);
+    }
+    switch (action) {
+      case "default":
+        this.engines = this.engines.map((entry) =>
+          entry.id !== engineId
+            ? entry
+            : { ...entry, installations: entry.installations.map((other) => ({ ...other, default: other.id === copyId })) },
+        );
+        return new Response(null, { status: 204 });
+      case "check":
+        return json(200, { ...copy, checked_at: "2026-01-01T00:10:00Z" });
+      case "remove":
+        this.engines = this.engines.map((entry) =>
+          entry.id !== engineId
+            ? entry
+            : { ...entry, installations: entry.installations.filter((other) => other.id !== copyId) },
+        );
+        this.engineFolders = { dirs: this.engineFolders.dirs.filter((dir) => dir !== copy.folder) };
+        return new Response(null, { status: 204 });
+    }
   }
 
   #start(body: BodyInit | null | undefined): Response {

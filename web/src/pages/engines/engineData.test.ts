@@ -3,6 +3,7 @@ import { describe, expect, test } from "vitest";
 import { ApiError } from "../../api/errors";
 import type { Model } from "../../api/types.gen";
 import {
+  healthLabel,
   isAdvanced,
   isFolderRefusal,
   modelCount,
@@ -38,6 +39,13 @@ describe("the Engines page helpers", () => {
     expect(stateLabel("working")).toEqual({ key: "engines.state.working", tone: "good" });
     expect(stateLabel("failed")).toEqual({ key: "engines.state.failed", tone: "failure" });
     expect(stateLabel("not_found")).toEqual({ key: "engines.state.notFound", tone: "neutral" });
+  });
+
+  test("healthLabel gives each health its words and tone, and a broken tone for an unknown one", () => {
+    expect(healthLabel("ok")).toEqual({ key: "engines.copy.health.ok", tone: "good" });
+    expect(healthLabel("degraded")).toEqual({ key: "engines.copy.health.degraded", tone: "caution" });
+    expect(healthLabel("broken")).toEqual({ key: "engines.copy.health.broken", tone: "failure" });
+    expect(healthLabel("other")).toEqual({ key: "engines.copy.health.broken", tone: "failure" });
   });
 
   test("modelCount counts the models of one engine", () => {
