@@ -176,6 +176,8 @@ func TestStopEndsWhatIsLeftAfterTheGraceTime(t *testing.T) {
 	}
 }
 
+// No process waits for a request that never came, so Stop ends the tree at
+// once and does not sit out the grace time.
 func TestStopEndsTheTreeWhenTheRequestCannotBeSent(t *testing.T) {
 	for _, askErr := range []error{errNoHelper, errors.New("the helper failed")} {
 		t.Run(askErr.Error(), func(t *testing.T) {
@@ -185,16 +187,19 @@ func TestStopEndsTheTreeWhenTheRequestCannotBeSent(t *testing.T) {
 			sys.askErr = askErr
 			start := clk.now()
 
-			const grace = 3 * time.Second
+			const grace = time.Minute
 			if err := m.Stop(context.Background(), root, StopOptions{Grace: grace, FromStart: true}); err != nil {
 				t.Fatalf("Stop: %v", err)
+			}
+			if !slices.Equal(sys.asked, []Identity{root}) {
+				t.Errorf("asked %v, want one try to ask the root %v", sys.asked, root)
 			}
 			if got, want := sys.killedPIDs(), []int{100, 101}; !slices.Equal(got, want) {
 				t.Errorf("Stop ended the processes %v, want %v", got, want)
 			}
-			// A process can also stop for a reason of its own in this time.
-			if took := elapsed(clk, start); took < grace {
-				t.Errorf("Stop took %v, want it to wait for the grace time of %v", took, grace)
+			// Only the poll of the hard end moves the clock.
+			if took := elapsed(clk, start); took > time.Second {
+				t.Errorf("Stop took %v, want it to end the tree at once and not wait for the grace time of %v", took, grace)
 			}
 		})
 	}
