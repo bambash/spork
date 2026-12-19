@@ -99,6 +99,17 @@ type Instance struct {
 	// a number or a boolean. The settings that Spork sets itself are not in
 	// it. It is empty for a start with the defaults.
 	Settings map[string]any `json:"settings" tstype:"{ [key: string]: string | number | boolean },required"`
+	// SettingSources says where each launch setting of the start came from,
+	// by option name: one of the SettingSource constants. It names every
+	// option that the start sent, also one whose value is the default of
+	// the engine. It is empty for a start that sent none, and for an
+	// instance of an earlier version of Spork.
+	SettingSources map[string]string `json:"setting_sources"`
+	// LeftOut lists the saved launch settings that the start did not send,
+	// because the engine no longer takes their key or their value, each with
+	// its key and the reason. It is empty when the start sent every saved
+	// setting, and for a start that named its own settings.
+	LeftOut []LaunchProblem `json:"left_out"`
 	// CommandLine is the program and the arguments that the engine was
 	// started with, for people to read. Every secret is masked, and the
 	// engine key never travels as an argument. It is empty when it is not
@@ -239,6 +250,12 @@ type StartInstanceRequest struct {
 	// can be left out. Each option whose key the settings route lists is
 	// checked against its setting before anything starts. A value that does
 	// not fit gets the code CodeOptionValueInvalid.
+	//
+	// A start with no options uses the saved settings of the model
+	// (PUT /api/v1/models/{id}/settings). A start with options uses those
+	// alone. In both cases, on an engine whose cache grows with the
+	// conversation, a start whose settings hold no context length gets the
+	// full context length of the model.
 	Options map[string]any `json:"options"`
 }
 
@@ -334,9 +351,25 @@ const (
 	SettingGroupAdvanced = "advanced"
 )
 
-// ModelSettingsResponse is the answer of GET /api/v1/models/{id}/settings:
-// the launch settings of the engine of the model, as the copy of the engine
-// on this machine offers them.
+// Where a launch setting of a start comes from: the values of
+// Instance.SettingSources and EffectiveSetting.Source.
+const (
+	// SettingSourceRequest: the request of the start named the value.
+	SettingSourceRequest = "request"
+	// SettingSourceSaved: the value is a saved launch setting of the model.
+	SettingSourceSaved = "saved"
+	// SettingSourceDefaultContext: neither the request nor the saved
+	// settings named the context length, and Spork set it to the full
+	// context length of the model. Spork does so only on an engine whose
+	// cache grows with the conversation, so the full context costs no memory
+	// at the start.
+	SettingSourceDefaultContext = "default_context"
+)
+
+// ModelSettingsResponse is the answer of GET, PUT and DELETE
+// /api/v1/models/{id}/settings: the launch settings of the engine of the
+// model, as the copy of the engine on this machine offers them, with the
+// saved settings of the model and what a start with no settings sends now.
 type ModelSettingsResponse struct {
 	// Model is the ID of the model.
 	Model string `json:"model"`
@@ -352,6 +385,41 @@ type ModelSettingsResponse struct {
 	ContextKey string `json:"context_key"`
 	// Settings are the settings, in the order of the engine adapter.
 	Settings []Setting `json:"settings"`
+	// Saved are the launch settings that were saved for the model, by
+	// option name, as they were saved. A saved setting that the engine no
+	// longer takes is here too, and SavedProblems names it. It is empty
+	// when none are saved.
+	Saved map[string]any `json:"saved" tstype:"{ [key: string]: string | number | boolean },required"`
+	// SavedProblems lists the saved settings that a start leaves out,
+	// because the engine no longer takes their key or their value.
+	SavedProblems []LaunchProblem `json:"saved_problems"`
+	// Effective lists what a start that names no settings sends now, in the
+	// order of the option names, each with where it comes from.
+	Effective []EffectiveSetting `json:"effective"`
+}
+
+// EffectiveSetting is one launch setting that a start with no settings
+// sends.
+type EffectiveSetting struct {
+	// Key is the option name.
+	Key string `json:"key"`
+	// Value is the value: a string, a number or a boolean.
+	Value any `json:"value" tstype:"string | number | boolean,required"`
+	// Source is where the value comes from: SettingSourceSaved or
+	// SettingSourceDefaultContext.
+	Source string `json:"source"`
+}
+
+// ModelSettingsRequest is the body of PUT /api/v1/models/{id}/settings. The
+// options replace the saved launch settings of the model after the checks
+// of a start: the limits of StartInstanceRequest give CodeInvalidRequest,
+// and a key or a value that the engine does not take gives
+// CodeOptionValueInvalid with the key. No options clear them, as DELETE
+// does. The answer is the ModelSettingsResponse after the change.
+type ModelSettingsRequest struct {
+	// Options are the launch settings by option name. A value is a string,
+	// a number or a boolean.
+	Options map[string]any `json:"options" tstype:"{ [key: string]: string | number | boolean },required"`
 }
 
 // The codes of the fleet routes.
@@ -381,11 +449,12 @@ const (
 	// CodeNoFreePort: every port of the engine port range is in use. The
 	// status is 503.
 	CodeNoFreePort = "no_free_port"
-	// CodeOptionValueInvalid: a launch setting of a start has a value that
-	// does not fit its setting. It is the code of the engine contract for
-	// this case. The detail names the setting as "key" and holds every
-	// problem as a LaunchProblem in the list "problems". Nothing was
-	// started. The status is 400.
+	// CodeOptionValueInvalid: a launch setting of a start, or of a save of
+	// the settings of a model, has a key or a value that the engine does not
+	// take. It is the code of the engine contract for this case. The detail
+	// names the setting as "key" and holds every problem as a LaunchProblem
+	// in the list "problems". Nothing was started or saved. The status is
+	// 400.
 	CodeOptionValueInvalid = "option_value_invalid"
 	// CodeModelPinned: the loaded model is pinned, so Spork does not stop it
 	// to load another model on demand. The detail names the instance as

@@ -176,6 +176,11 @@ func (a *Adapter) Schema(caps engine.Capabilities) engine.Schema {
 			out.Settings = append(out.Settings, st)
 		}
 	}
+	// Without the option the fake engine uses the context length of the
+	// model, as vLLM does, so ContextGrows stays false.
+	if _, ok := out.Lookup(optContext); ok {
+		out.ContextKey = optContext
+	}
 	return out
 }
 

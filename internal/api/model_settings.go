@@ -1,0 +1,76 @@
+package api
+
+import (
+	"context"
+	"net/http"
+
+	"spork/internal/api/apitypes"
+	"spork/internal/fleet"
+)
+
+// modelSettingsFeature is the name of the saved launch settings in
+// Meta.Features.
+const modelSettingsFeature = "model_settings"
+
+// ModelSettings is what the API asks of the saved launch settings of the
+// models. *fleet.Manager has these methods.
+type ModelSettings interface {
+	// SaveSettings checks the options against the settings of the engine
+	// of the model, saves them as the settings of the model, and returns the
+	// settings of the model after the save. No options clear them. A key or
+	// a value that the engine does not take is an error with the code
+	// option_value_invalid and the key, and nothing changes.
+	SaveSettings(ctx context.Context, modelID string, options map[string]any) (fleet.ModelSettings, error)
+	// ClearSettings removes the saved settings of the model and returns the
+	// settings of the model after that.
+	ClearSettings(ctx context.Context, modelID string) (fleet.ModelSettings, error)
+}
+
+// handleModelSettingsPut replaces the saved launch settings of a model.
+// The options pass the limits of a start first. The answer is the settings
+// of the model as the GET route gives them after the save.
+func (s *Server) handleModelSettingsPut(w http.ResponseWriter, r *http.Request) {
+	service := s.services.ModelSettings
+	if service == nil {
+		writeNotAvailable(w, modelSettingsFeature)
+		return
+	}
+	id, ok := PathValue(w, r, "id")
+	if !ok {
+		return
+	}
+	var in apitypes.ModelSettingsRequest
+	if !DecodeJSON(w, r, &in) {
+		return
+	}
+	if !checkStartOptions(w, in.Options) {
+		return
+	}
+	settings, err := service.SaveSettings(r.Context(), id, in.Options)
+	if err != nil {
+		writeFleetError(w, err, "Spork could not save the launch settings of the model.")
+		return
+	}
+	WriteJSON(w, http.StatusOK, settingsResponse(settings))
+}
+
+// handleModelSettingsDelete clears the saved launch settings of a model.
+// The answer is the settings of the model as the GET route gives them
+// after that.
+func (s *Server) handleModelSettingsDelete(w http.ResponseWriter, r *http.Request) {
+	service := s.services.ModelSettings
+	if service == nil {
+		writeNotAvailable(w, modelSettingsFeature)
+		return
+	}
+	id, ok := PathValue(w, r, "id")
+	if !ok {
+		return
+	}
+	settings, err := service.ClearSettings(r.Context(), id)
+	if err != nil {
+		writeFleetError(w, err, "Spork could not clear the launch settings of the model.")
+		return
+	}
+	WriteJSON(w, http.StatusOK, settingsResponse(settings))
+}

@@ -44,6 +44,8 @@ func TestStartReturnsTheInstanceInTheStateStarting(t *testing.T) {
 		ReadyTimeoutSeconds: 14,
 		ContextLength:       32768,
 		Settings:            map[string]any{},
+		SettingSources:      map[string]string{},
+		LeftOut:             []apitypes.LaunchProblem{},
 		CommandLine:         engine.CommandLine(engine.LaunchPlan{Executable: specs[0].Program, Args: specs[0].Args}),
 	}
 	if !reflect.DeepEqual(got, want) {

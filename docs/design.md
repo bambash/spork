@@ -171,7 +171,7 @@ run\admin.token        admin API token (readable by the user only)
 run\sessions.json      the workbench sessions, as digests (readable by the user only)
 run\password.json      the workbench password as a salted PBKDF2 hash, when one is set (readable by the user only)
 run\instances\<id>\    files of one engine start: its key files (owner only), a rendered config
-state\*.json           fleet, installations, jobs, doctor journal, integrations journal (integrations-journal.json: one entry for each applied change, with the SHA-256 of what Spork wrote; no key value), API keys as salted hashes (keys.json, readable by the user only) and their last use (keys-used.json)
+state\*.json           fleet, the saved launch settings of each model (model-settings.json, readable by the user only), installations, jobs, doctor journal, integrations journal (integrations-journal.json: one entry for each applied change, with the SHA-256 of what Spork wrote; no key value), API keys as salted hashes (keys.json, readable by the user only) and their last use (keys-used.json)
 <file>.spork-backup-<UTC time>   a copy beside a settings file of another program, made before Spork changes that file on an applied integration (owner only); Undo puts it back and removes it
 recipes\*.toml         launch settings per model
 engines\<engine>\<version>\   managed engine installs
@@ -389,7 +389,7 @@ An engine adapter answers these questions and does nothing else:
 | Which installs of this engine are on the machine, and are they healthy? | `Probe` |
 | What can this build do? | `Capabilities` (read from the build itself: its flag table or help text, never from a version number alone) |
 | Which model formats can it serve? | `Formats` |
-| Which settings exist, which does Spork own, and which does it refuse? | `Schema`, `ManagedKeys`, `RefusedKeys` |
+| Which settings exist, which does Spork own, and which does it refuse? Which setting is the context length, and does the cache of the engine grow with the conversation? | `Schema`, `ManagedKeys`, `RefusedKeys` |
 | How do I start this model with this recipe? | `Plan` returns the executable, arguments, environment, working directory, and files to write |
 | Is it ready? | `Ready` (per engine: Basalt answers 200 before the load starts) |
 | How fast and how full is it? | `Metrics`, normalised to one schema |
@@ -511,6 +511,25 @@ A recipe is the launch settings for one model on one engine: the values a rule p
 the values the user changed, and the reason for each. Spork renders a recipe to the
 engine's own form (arguments, a config file, environment) and shows that form before the
 start.
+
+Until recipes exist, Spork keeps the launch settings that are saved for each model in
+`state\model-settings.json`: at most 512 models and 1 MiB, and the model whose settings
+changed longest ago leaves first. A save is checked against the schema of the engine, as a
+start is. When the daemon reads the file, a saved value that the engine no longer takes
+stays in the file, a start leaves it out, and the settings route reports it.
+
+Every start follows one rule, whether it comes from the workbench, the command line or the
+load on demand of the gateway:
+
+1. A start that names settings uses those, and nothing of the saved settings.
+2. A start that names none uses the saved settings of the model.
+3. When the settings then hold no context length and the model states one, Spork sets the
+   context length to the full context of the model, but only on an engine whose cache grows
+   with the conversation, so that the full context costs no memory at the start. Basalt is
+   such an engine. llama.cpp and vLLM already use the context of the model when the setting
+   is left out, and they keep their own behaviour.
+
+The instance says where each of its settings came from, and which saved values it left out.
 
 ### 6.2 Fleet
 
@@ -686,3 +705,4 @@ edit old rows; supersede them.
 | D38 | 2026-12-19 | The idle time and the pinned models are the policy of the fleet. The fleet state file keeps them, and the workbench changes them with PUT /api/v1/fleet/policy, not in the config file. | The fleet applies a change at once while it runs; the daemon reads the config file at start only. Pins are state about models, and the idle time belongs beside them. |
 | D39 | 2026-12-19 | Replaces D35. A daemon that stops leaves a ready engine running, and the next daemon takes it over (section 6.2). An engine that is still loading is stopped. `spork stop --engines` unloads every model first. The fleet keeps the engine key in a file of its own in the instance folder, for the owner only. | A rebuild or an update of Spork must not cost a model load (D6). An adapter can give the key to its engine by the environment alone, so the next daemon needs a copy that it can read. A key file is already how two engines get their key, and the folder and the file admit the owner only. |
 | D40 | 2026-12-19 | Replaces the loopback-only rule of D3 for the control listener. The control listener may bind every IPv4 address with `control.host` = `0.0.0.0`, `control.lan` true and a workbench password; a start without a password falls back to `127.0.0.1` and reports it. A device on the network signs in with the password. A session made on the network cannot change the workbench address or the password, and setting or clearing the password ends every such session. There is no TLS. | The owner wants the workbench on other devices without a command on the machine. A password is the least that keeps the admin surface from every device on the network, and a slow salted hash makes a copied file slow to crack. A session made on the network is limited so that a password read off the network cannot lock the owner out. TLS needs a certificate that a browser trusts on a local address, which is a feature of its own. |
+| D41 | 2026-12-19 | A start with no settings uses the saved settings of the model. On an engine whose cache grows with the conversation, a start whose settings hold no context length gets the full context of the model. A start with settings uses those alone. | A model that states a context of a million tokens started with the engine default of 8,192 tokens and refused a prompt of 40,000. On such an engine the full context costs no memory at the start, so the default takes nothing from the owner. An engine that may hold memory for the whole context keeps its own default until the owner decides. |

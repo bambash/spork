@@ -193,6 +193,9 @@ type Services struct {
 	// Catalog gives the catalog of the models that Spork knows to run, with
 	// the source of every claim. It is data inside the binary.
 	Catalog Catalog `feature:"catalog"`
+	// ModelSettings saves and clears the launch settings of each model. A
+	// start that names no settings uses them.
+	ModelSettings ModelSettings `feature:"model_settings"`
 }
 
 // Daemon is what the API asks of the daemon process.

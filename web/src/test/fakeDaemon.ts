@@ -147,6 +147,7 @@ export const fakeModel: Model = {
 /** The launch settings of the demo model: one setting of each type. Invented values. */
 export const fakeModelSettings: ModelSettingsResponse = {
   model: "demo-chat", engine: "fake", engine_name: "Fake engine", context_length: 8192, context_key: "context",
+  saved: {}, saved_problems: [], effective: [],
   settings: [
     { key: "context", label: "Context", help: "The context length.", type: "int", group: "simple", unit: "tokens",
       min: 256, max: 1_048_576, choices: [], default: null },
@@ -175,7 +176,8 @@ export function fakeInstance(overrides: Partial<Instance> = {}): Instance {
     model_name: "Demo Chat 1B", served_name: "demo-chat", state: "starting", progress: null,
     detail: "", port: 41001, pid: 4242, started_at: "2026-01-01T00:00:00Z", ready_at: null,
     stopped_at: null, load_seconds: null, ready_timeout_seconds: 300, context_length: 8192,
-    failure: null, settings: {}, command_line: "", last_used_at: null, stop_reason: "", ...overrides,
+    failure: null, settings: {}, setting_sources: {}, left_out: [], command_line: "", last_used_at: null,
+    stop_reason: "", ...overrides,
   };
 }
 

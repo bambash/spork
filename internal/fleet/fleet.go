@@ -163,6 +163,8 @@ type Manager struct {
 	log         *slog.Logger
 	stopOnClose bool
 	inFlight    func(instanceID string) int
+	// saved holds the launch settings that were saved for each model.
+	saved *savedSettings
 
 	// ctx ends when the Manager closes. The watchers run under it.
 	ctx    context.Context
@@ -344,6 +346,7 @@ func New(deps Deps) (*Manager, error) {
 	if m.inFlight == nil {
 		m.inFlight = func(string) int { return 0 }
 	}
+	m.saved = openSavedSettings(filepath.Join(deps.Layout.StateDir(), savedSettingsFile), m.clock.Now, m.log)
 	// The watchers outlive every call that starts one, so no context of a
 	// caller covers them.
 	m.ctx, m.cancel = context.WithCancel(context.Background())
@@ -706,6 +709,8 @@ func cloneSnapshot(snap apitypes.Instance) apitypes.Instance {
 	snap.LastUsedAt = clonePtr(snap.LastUsedAt)
 	snap.LoadSeconds = clonePtr(snap.LoadSeconds)
 	snap.Settings = maps.Clone(snap.Settings)
+	snap.SettingSources = maps.Clone(snap.SettingSources)
+	snap.LeftOut = slices.Clone(snap.LeftOut)
 	if snap.Failure != nil {
 		failure := *snap.Failure
 		failure.LogTail = append([]string{}, failure.LogTail...)

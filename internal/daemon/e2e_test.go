@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -423,5 +424,48 @@ func TestDemoKeepsTheModelServingAcrossARestart(t *testing.T) {
 			t.Fatal("the engine still runs after the stop of the instance")
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// The saved launch settings of a model outlive the daemon, and the settings
+// route reports them and what a start with no settings sends.
+func TestDemoKeepsTheSavedSettingsOfAModelAcrossARestart(t *testing.T) {
+	opts := testOptions(t)
+	opts.Demo = true
+	opts.Config.Gateway.LoadOnDemand = false
+
+	first := start(t, opts)
+	a := newControl(t, first)
+	var models apitypes.ModelsResponse
+	a.json(http.MethodGet, "/api/v1/models", "", http.StatusOK, &models)
+	if len(models.Models) == 0 {
+		t.Fatal("no demo model")
+	}
+	path := "/api/v1/models/" + models.Models[0].ID + "/settings"
+	var saved apitypes.ModelSettingsResponse
+	a.json(http.MethodPut, path, `{"options":{"load-time":0.5}}`, http.StatusOK, &saved)
+	if saved.Saved["load-time"] != 0.5 {
+		t.Fatalf("the answer of the save = %+v, want load-time 0.5", saved.Saved)
+	}
+	if err := first.stop(t); err != nil {
+		t.Fatalf("the first daemon: Run returned %v", err)
+	}
+
+	second := start(t, opts)
+	b := newControl(t, second)
+	var again apitypes.ModelSettingsResponse
+	b.json(http.MethodGet, path, "", http.StatusOK, &again)
+	if again.Saved["load-time"] != 0.5 || len(again.SavedProblems) != 0 {
+		t.Fatalf("the settings after the restart = %+v, want load-time 0.5 and no problem", again)
+	}
+	want := apitypes.EffectiveSetting{Key: "load-time", Value: 0.5, Source: apitypes.SettingSourceSaved}
+	if !slices.Contains(again.Effective, want) {
+		t.Errorf("effective = %+v, want %+v", again.Effective, want)
+	}
+	// A new value: decoding into again would keep the map of the GET above.
+	var cleared apitypes.ModelSettingsResponse
+	b.json(http.MethodDelete, path, "", http.StatusOK, &cleared)
+	if len(cleared.Saved) != 0 {
+		t.Errorf("saved after the clear = %v, want none", cleared.Saved)
 	}
 }

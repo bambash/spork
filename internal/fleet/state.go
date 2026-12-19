@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 
 	"spork/internal/api/apitypes"
 	"spork/internal/engine"
@@ -236,11 +237,18 @@ func (m *Manager) restored(saved savedInstance) *instance {
 	if in.snap.Failure != nil && in.snap.Failure.LogTail == nil {
 		in.snap.Failure.LogTail = []string{}
 	}
-	// A record of an earlier version has no settings. The wire never has a
-	// null object.
+	// A record of an earlier version has no settings and no sources. The
+	// wire never has a null object or a null list.
 	if in.snap.Settings == nil {
 		in.snap.Settings = map[string]any{}
 	}
+	if in.snap.SettingSources == nil {
+		in.snap.SettingSources = map[string]string{}
+	}
+	if in.snap.LeftOut == nil {
+		in.snap.LeftOut = []apitypes.LaunchProblem{}
+	}
+	boundRestoredSettings(&in.snap)
 	// Nothing watches a restored instance, so nothing waits to be woken.
 	in.wakeCtx, in.wake = context.WithCancel(context.Background())
 	in.wake()
@@ -377,4 +385,28 @@ func (m *Manager) sweep(list []*instance) {
 func stopFailedMessage(pid int, cause error) string {
 	return fmt.Sprintf("Spork could not confirm that the engine process %d has ended: %s. "+
 		"End the process yourself if it still runs.", pid, cause.Error())
+}
+
+// boundRestoredSettings bounds what a record of the state file says about the
+// settings of a start. A record that holds more sources than a start can send
+// keeps the first ones in sorted key order. A record that lists more left-out
+// settings than a start can send keeps the first ones in its order. Every
+// message of a left-out setting goes through boundedMessage.
+func boundRestoredSettings(snap *apitypes.Instance) {
+	if len(snap.SettingSources) > apitypes.StartOptionsMax {
+		keys := make([]string, 0, len(snap.SettingSources))
+		for key := range snap.SettingSources {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys[apitypes.StartOptionsMax:] {
+			delete(snap.SettingSources, key)
+		}
+	}
+	if len(snap.LeftOut) > apitypes.StartOptionsMax {
+		snap.LeftOut = snap.LeftOut[:apitypes.StartOptionsMax]
+	}
+	for i := range snap.LeftOut {
+		snap.LeftOut[i].Message = boundedMessage(snap.LeftOut[i].Message)
+	}
 }

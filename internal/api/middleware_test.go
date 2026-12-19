@@ -574,6 +574,7 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 	s.srv.services.ModelStorage = &fakeModelStorage{}
 	s.srv.services.EngineCopies = &stubEngineCopies{}
 	s.srv.services.Catalog = &fakeCatalog{}
+	s.srv.services.ModelSettings = &stubModelSettings{out: fakeEngineSettings(t)}
 	first, second := s.signIn(), s.signIn()
 	at := withHost(s.host)
 	asWorkbench := func(r *http.Request) {
@@ -612,6 +613,8 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 		request(http.MethodGet, "/api/v1/vitals/history", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/models", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/models/demo-mirepoix-9b/settings", at, withBearer(s.token)),
+		request(http.MethodPut, "/api/v1/models/demo-mirepoix-9b/settings", at, withBearer(s.token), withJSON(`{"options":{"load-time":0.5}}`)),
+		request(http.MethodDelete, "/api/v1/models/demo-mirepoix-9b/settings", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/fleet", at, withBearer(s.token)),
 		request(http.MethodPost, "/api/v1/fleet/instances", at, withBearer(s.token), withJSON(`{"model":"demo-mirepoix-9b"}`)),
 		request(http.MethodDelete, "/api/v1/fleet/instances/i-abcd2345", at, withBearer(s.token)),

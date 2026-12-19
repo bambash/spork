@@ -2,6 +2,7 @@ package fleet
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -10,6 +11,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"spork/internal/api/apitypes"
 	"spork/internal/config"
@@ -148,7 +150,7 @@ func savedRecord(t *testing.T, layout config.Layout, id string, state apitypes.I
 			ID: id, Engine: "fake", EngineName: "Fake engine", Model: demoModel, ModelName: "Mirepoix 9B",
 			ServedName: "mirepoix-9b", State: state, Port: testPortMin, PID: pid,
 			StartedAt: testStart().Add(-time.Hour), ReadyTimeoutSeconds: 14, ContextLength: 32768,
-			Settings: map[string]any{},
+			Settings: map[string]any{}, SettingSources: map[string]string{}, LeftOut: []apitypes.LaunchProblem{},
 		},
 		Process:   proc.Identity{PID: pid, Created: int64(pid) + 5000},
 		FromStart: true,
@@ -546,6 +548,54 @@ func TestANewFleetKeepsTenEndedInstancesOfTheStateFile(t *testing.T) {
 	}
 	if saved := h.savedState().Instances; len(saved) != keptEnded {
 		t.Errorf("the state file holds %d records, want %d", len(saved), keptEnded)
+	}
+}
+
+// A record that holds more sources and left-out settings than a start can
+// send is bounded when it loads, and a long message is cut.
+func TestANewFleetBoundsWhatARecordSaysAboutItsSettings(t *testing.T) {
+	layout := newLayout(t)
+	record := savedRecord(t, layout, "i-bounded22", apitypes.InstanceStopped, 51003)
+	at := testStart().Add(-time.Hour)
+	record.Instance.StoppedAt = &at
+	record.Instance.SettingSources = map[string]string{}
+	for i := range apitypes.StartOptionsMax + 10 {
+		record.Instance.SettingSources[fmt.Sprintf("key-%03d", i)] = apitypes.SettingSourceSaved
+	}
+	long := "The saved value does not fit: " + strings.Repeat("é", 300)
+	for i := range apitypes.StartOptionsMax + 10 {
+		record.Instance.LeftOut = append(record.Instance.LeftOut, apitypes.LaunchProblem{
+			Code: string(engine.CodeOptionValueInvalid), Key: fmt.Sprintf("left-%03d", i), Message: long,
+		})
+	}
+	writeState(t, layout, record)
+	h := newHarnessIn(t, layout)
+
+	list := h.m.List()
+	if len(list) != 1 {
+		t.Fatalf("List holds %d instances, want the one record", len(list))
+	}
+	got := list[0]
+	if len(got.SettingSources) != apitypes.StartOptionsMax {
+		t.Errorf("sources hold %d entries, want %d", len(got.SettingSources), apitypes.StartOptionsMax)
+	}
+	if _, ok := got.SettingSources["key-000"]; !ok {
+		t.Error("the first key in sorted order was dropped")
+	}
+	if _, ok := got.SettingSources[fmt.Sprintf("key-%03d", apitypes.StartOptionsMax)]; ok {
+		t.Error("a key beyond the limit was kept")
+	}
+	if len(got.LeftOut) != apitypes.StartOptionsMax {
+		t.Fatalf("left out holds %d problems, want %d", len(got.LeftOut), apitypes.StartOptionsMax)
+	}
+	if got.LeftOut[0].Key != "left-000" {
+		t.Errorf("first left-out key = %q, want the first of the file", got.LeftOut[0].Key)
+	}
+	for _, p := range got.LeftOut {
+		if len(p.Message) > leftOutMessageMax+len("…") || !utf8.ValidString(p.Message) || !strings.HasSuffix(p.Message, "…") {
+			t.Errorf("message of %q = %d bytes, want at most %d and an ellipsis, valid UTF-8", p.Key, len(p.Message), leftOutMessageMax)
+			break
+		}
 	}
 }
 

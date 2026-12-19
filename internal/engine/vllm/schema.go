@@ -172,5 +172,10 @@ func (a *Adapter) Schema(caps engine.Capabilities) engine.Schema {
 	if out.Settings == nil {
 		out.Settings = []engine.Setting{}
 	}
+	// Without the option the engine uses the context length of the model,
+	// and it sizes its cache to the GPU (FN-67). ContextGrows stays false.
+	if _, ok := out.Lookup("max-model-len"); ok {
+		out.ContextKey = "max-model-len"
+	}
 	return out
 }

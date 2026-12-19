@@ -12,8 +12,10 @@ import (
 )
 
 // handleModelSettings sends the launch settings of the engine of a model,
-// as the copy of the engine on this machine offers them. The first request
-// for an engine waits for the search for its copy, as a start does.
+// as the copy of the engine on this machine offers them, with the saved
+// settings of the model and what a start with no settings sends now. The
+// first request for an engine waits for the search for its copy, as a
+// start does.
 func (s *Server) handleModelSettings(w http.ResponseWriter, r *http.Request) {
 	service := s.services.Fleet
 	if service == nil {
@@ -33,19 +35,20 @@ func (s *Server) handleModelSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 // settingsResponse returns the wire form of the settings of the fleet. Every
-// list in it is a list, never null.
+// list and object in it is a list or an object, never null.
 func settingsResponse(in fleet.ModelSettings) apitypes.ModelSettingsResponse {
 	out := apitypes.ModelSettingsResponse{
 		Model:         in.Model,
 		Engine:        string(in.Engine),
 		EngineName:    in.EngineName,
 		ContextLength: in.ContextLength,
+		ContextKey:    in.Schema.ContextKey,
 		Settings:      make([]apitypes.Setting, 0, len(in.Schema.Settings)),
+		Saved:         make(map[string]any, len(in.Saved)),
+		SavedProblems: append([]apitypes.LaunchProblem{}, in.Effective.LeftOut...),
+		Effective:     make([]apitypes.EffectiveSetting, 0, len(in.Effective.Options)),
 	}
 	for _, st := range in.Schema.Settings {
-		if out.ContextKey == "" && isContextKey(st.Key) {
-			out.ContextKey = st.Key
-		}
 		out.Settings = append(out.Settings, apitypes.Setting{
 			Key:     st.Key,
 			Label:   settingLabel(st.Key),
@@ -59,6 +62,16 @@ func settingsResponse(in fleet.ModelSettings) apitypes.ModelSettingsResponse {
 			Default: st.Default.Any(),
 		})
 	}
+	for key, value := range in.Saved {
+		out.Saved[key] = value.Any()
+	}
+	for _, key := range in.Effective.Options.Keys() {
+		out.Effective = append(out.Effective, apitypes.EffectiveSetting{
+			Key:    key,
+			Value:  in.Effective.Options[key].Any(),
+			Source: in.Effective.Sources[key],
+		})
+	}
 	return out
 }
 
@@ -68,17 +81,6 @@ func optionalNumber(o engine.Opt[float64]) *float64 {
 		return &v
 	}
 	return nil
-}
-
-// isContextKey reports whether an option name sets the context size. The
-// schema of an engine has no mark for it, so the names are listed here, one
-// for each adapter: the fake engine, Basalt, llama.cpp and vLLM.
-func isContextKey(key string) bool {
-	switch key {
-	case "context", "max-context", "ctx-size", "max-model-len":
-		return true
-	}
-	return false
 }
 
 // settingLabel returns the name of a setting for people: its key with a
