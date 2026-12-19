@@ -6,7 +6,7 @@ import { memoryLocation } from "wouter/memory-location";
 
 import { ApiProvider } from "../../api/provider";
 import { SESSION_KEY } from "../../api/session";
-import type { GatewaySettings } from "../../api/types.gen";
+import type { GatewayKey, GatewaySettings } from "../../api/types.gen";
 import { PrefsProvider } from "../../app/prefs";
 import { testApi, type TestApi } from "../../test/api";
 import { FakeDaemon } from "../../test/fakeDaemon";
@@ -30,9 +30,14 @@ class FakeGateway {
   readonly puts: unknown[] = [];
   refusal: { status: number; code: string; message: string; field: string } | null = null;
   service: "on" | "off" = "on";
+  keys: GatewayKey[] = [];
 
   readonly fetch = async (input: string, init: RequestInit): Promise<Response> => {
     const url = new URL(input, "http://workbench.invalid");
+    if (url.pathname === "/api/v1/gateway/keys") {
+      await Promise.resolve();
+      return answer(200, { keys: this.keys });
+    }
     if (url.pathname !== "/api/v1/settings/gateway") {
       return this.daemon.fetch(input, init);
     }
@@ -112,14 +117,36 @@ describe("Settings: Gateway", () => {
   });
 
   test("warns before every address is saved, and saves 0.0.0.0", async () => {
-    const gateway = await renderSettings();
+    const gateway = new FakeGateway();
+    gateway.keys = [
+      { id: "a1b2c3d4e5f6", name: "ci-runner", scope: "inference", created_at: "2031-03-04T05:06:07Z", last_used_at: null },
+    ];
+    await renderSettings(gateway);
     const user = userEvent.setup();
+    await screen.findByText("ci-runner");
     await user.click(await screen.findByRole("radio", { name: "Every address" }));
     expect(screen.getByText("Other machines can use the loaded model")).toBeInTheDocument();
     expect(screen.getByText(/Windows may ask/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(gateway.puts).toEqual([{ host: "0.0.0.0", port: 7777 }]));
     expect(await screen.findByText("http://192.0.2.10:7777/v1")).toBeInTheDocument();
+  });
+
+  test("says to create a key first before every address is saved", async () => {
+    await renderSettings();
+    const user = userEvent.setup();
+    await screen.findByText("No key yet. Programs on this machine can use the gateway without a key.");
+    await user.click(await screen.findByRole("radio", { name: "Every address" }));
+    expect(await screen.findByText("Create an API key first")).toBeInTheDocument();
+    expect(screen.queryByText("Other machines can use the loaded model")).not.toBeInTheDocument();
+  });
+
+  test("says when the gateway fell back to this machine", async () => {
+    const gateway = new FakeGateway();
+    gateway.settings = { ...gateway.settings, host: "0.0.0.0", lan: true, lan_fallback: true };
+    await renderSettings(gateway);
+    expect(await screen.findByText("The gateway listens on this machine only")).toBeInTheDocument();
+    expect(screen.getByText(/The saved address is 0\.0\.0\.0,/)).toBeInTheDocument();
   });
 
   test("shows a port error beside the port", async () => {
