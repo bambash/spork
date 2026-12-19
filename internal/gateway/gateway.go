@@ -70,7 +70,9 @@ func (systemClock) Sleep(ctx context.Context, d time.Duration) error {
 
 // Options is what New needs to build a Gateway.
 type Options struct {
-	// Targets lists the ready instances. It is required.
+	// Targets lists the ready instances. It is required. When it is a
+	// *Demand, the gateway also loads a model on demand and counts the
+	// requests in flight of each instance.
 	Targets Targets
 	// Logger takes one line for each request. Nil means slog.Default.
 	Logger *slog.Logger
@@ -88,7 +90,9 @@ type Options struct {
 // Gateway routes the requests of OpenAI and Anthropic clients to the ready
 // instances.
 type Gateway struct {
-	targets   Targets
+	targets Targets
+	// demand is Targets as a *Demand, or nil.
+	demand    *Demand
 	log       *slog.Logger
 	limit     int64
 	clock     Clock
@@ -122,6 +126,7 @@ func New(opts Options) (*Gateway, error) {
 		clock:   opts.Clock,
 		addrs:   opts.Addrs,
 	}
+	g.demand, _ = opts.Targets.(*Demand)
 	if g.log == nil {
 		g.log = slog.Default()
 	}

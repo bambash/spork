@@ -149,6 +149,9 @@ func processExists(pid int) bool {
 // the daemon leaves no engine behind.
 func TestDemoServesAChatEndToEnd(t *testing.T) {
 	opts := testOptions(t)
+	// With load on demand, the gateway would load the stopped model again.
+	// This test checks the answer of a gateway without a model.
+	opts.Config.Gateway.LoadOnDemand = false
 	opts.Demo = true
 	port := freePort(t)
 	opts.Config.Engines.PortMin, opts.Config.Engines.PortMax = port, port
@@ -333,5 +336,47 @@ func TestDemoServesAChatEndToEnd(t *testing.T) {
 	}
 	if processExists(second.PID) {
 		t.Error("an engine process is left after the daemon stopped")
+	}
+}
+
+// TestDemoLoadsAModelOnDemand checks the load on demand of the gateway: with
+// nothing loaded, a chat request for a demo model loads it.
+func TestDemoLoadsAModelOnDemand(t *testing.T) {
+	opts := testOptions(t)
+	opts.Demo = true
+	port := freePort(t)
+	opts.Config.Engines.PortMin, opts.Config.Engines.PortMax = port, port
+	r := start(t, opts)
+
+	a := &control{t: t, base: "http://" + r.info.ControlAddr, host: r.info.ControlAddr, http: &http.Client{Transport: &http.Transport{Proxy: nil}}}
+	tokenFile, err := os.ReadFile(opts.Layout.AdminTokenFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.token = strings.TrimSpace(string(tokenFile))
+
+	var models apitypes.ModelsResponse
+	a.json(http.MethodGet, "/api/v1/models", "", http.StatusOK, &models)
+	if len(models.Models) == 0 {
+		t.Fatal("no demo models")
+	}
+	model := models.Models[0]
+
+	gateway := "http://" + r.info.GatewayAddr + "/v1/chat/completions"
+	body := fmt.Sprintf(`{"model":%q,"max_tokens":8,"messages":[{"role":"user","content":"hello"}]}`, model.ID)
+	if status, out := chat(t, gateway, "", body); status != http.StatusOK {
+		t.Fatalf("gateway with nothing loaded: status = %d, want 200: %s", status, out)
+	}
+
+	var fleet apitypes.FleetResponse
+	a.json(http.MethodGet, "/api/v1/fleet", "", http.StatusOK, &fleet)
+	ready := 0
+	for _, in := range fleet.Instances {
+		if in.Model == model.ID && in.State == apitypes.InstanceReady {
+			ready++
+		}
+	}
+	if len(fleet.Instances) != 1 || ready != 1 {
+		t.Errorf("fleet = %+v, want one instance of %s in the state ready", fleet.Instances, model.ID)
 	}
 }

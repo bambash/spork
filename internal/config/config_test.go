@@ -14,6 +14,7 @@ func documented() [][2]string {
 		{"gateway.host", "127.0.0.1"},
 		{"gateway.port", "7775"},
 		{"gateway.lan", "false"},
+		{"gateway.load_on_demand", "true"},
 		{"models.dir", ""},
 		{"models.extra_dirs", ""},
 		{"engines.port_min", "7781"},

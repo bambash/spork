@@ -22,7 +22,7 @@ type kind int
 const (
 	// kindProxy passes the request to an engine.
 	kindProxy kind = iota
-	// kindModels answers from the list of targets.
+	// kindModels answers from the list of targets and, with a Demand, the models of the fleet.
 	kindModels
 	// kindHealth answers that the gateway runs.
 	kindHealth
@@ -172,7 +172,7 @@ func (g *Gateway) handle(w http.ResponseWriter, r *http.Request, c *call, public
 	case kindHealth:
 		g.serveHealth(w)
 	case kindModels:
-		g.serveModels(w)
+		g.serveModels(w, r)
 	default:
 		g.serveProxy(w, r, c, p)
 	}
@@ -223,19 +223,32 @@ func (g *Gateway) serveHealth(w http.ResponseWriter) {
 	writeJSON(w, map[string]any{"status": "ok", "instances": len(g.targets.Targets())})
 }
 
-func (g *Gateway) serveModels(w http.ResponseWriter) {
+func (g *Gateway) serveModels(w http.ResponseWriter, r *http.Request) {
 	created := g.clock.Now().Unix()
+	targets := g.targets.Targets()
+	var data []map[string]any
+	if g.demand != nil {
+		data = g.demand.list(r.Context(), targets, created)
+	} else {
+		data = loadedEntries(targets, created)
+	}
+	sort.Slice(data, func(i, j int) bool { return data[i]["id"].(string) < data[j]["id"].(string) })
+	writeJSON(w, map[string]any{"object": "list", "data": data})
+}
+
+// loadedEntries returns an entry of the model list for each loaded model,
+// under its served name.
+func loadedEntries(targets []Target, created int64) []map[string]any {
 	seen := map[string]bool{}
 	data := []map[string]any{}
-	for _, t := range g.targets.Targets() {
+	for _, t := range targets {
 		if len(t.Names) == 0 || seen[t.Names[0]] {
 			continue
 		}
 		seen[t.Names[0]] = true
 		data = append(data, map[string]any{"id": t.Names[0], "object": "model", "created": created, "owned_by": "spork"})
 	}
-	sort.Slice(data, func(i, j int) bool { return data[i]["id"].(string) < data[j]["id"].(string) })
-	writeJSON(w, map[string]any{"object": "list", "data": data})
+	return data
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
@@ -252,6 +265,8 @@ func writeJSON(w http.ResponseWriter, v any) {
 }
 
 // serveProxy reads the body, picks the target and forwards the request.
+// With load on demand, a request that names a servable model that is not
+// loaded loads it first.
 func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, route string) {
 	body, p := g.readBody(r)
 	if p != nil {
@@ -264,12 +279,31 @@ func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, ro
 		return
 	}
 	t, p := g.pick(name, named)
-	if p != nil {
+	if p == nil {
+		if g.demand == nil {
+			c.instance = t.InstanceID
+			g.forward(w, r, c, route, body, t)
+			return
+		}
+		if g.demand.acquire(t.InstanceID) {
+			defer g.demand.release(t.InstanceID)
+			c.instance = t.InstanceID
+			g.forward(w, r, c, route, body, t)
+			return
+		}
+		// A swap is about to stop this instance.
+		p = &swapping
+	}
+	if g.demand == nil || !g.demand.enabled || !named {
 		refuse(w, r, c, *p)
 		return
 	}
-	c.instance = t.InstanceID
-	g.forward(w, r, c, route, body, t)
+	m, ok := g.demand.find(r.Context(), name)
+	if !ok {
+		refuse(w, r, c, *p)
+		return
+	}
+	g.serveLoad(w, r, c, route, body, name, m)
 }
 
 // readBody reads the body up to the limit. A body of one byte more is too

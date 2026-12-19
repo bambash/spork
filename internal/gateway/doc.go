@@ -29,6 +29,15 @@
 // address of the machine at the time of the bind, with the port. It admits
 // no host name.
 //
+// When Options.Targets is a *Demand, a request whose model field names a
+// servable model that is not loaded loads it first. The fleet has one
+// place, so the load stops the model that runs, but only after the gateway
+// requests for it have ended. A streaming request gets keep-alive comments
+// while it waits; any other request waits for a set time and then gets 503
+// with Retry-After. A client that goes away does not cancel the load. A
+// request for the loaded model, or with no model field, is routed as
+// before.
+//
 // The package starts no process and imports no service above it. The fleet
-// is a Targets value that the daemon passes in.
+// is a Targets value, or a Fleet inside a Demand, that the daemon passes in.
 package gateway

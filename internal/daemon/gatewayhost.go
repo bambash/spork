@@ -178,7 +178,8 @@ func (h *gatewayHost) ApplyGateway(ctx context.Context, req apitypes.GatewaySett
 	}
 	host := strings.TrimSpace(req.Host)
 	want := cfg
-	want.Gateway = config.Gateway{Host: host, Port: req.Port, LAN: lanFor(host)}
+	// The other gateway settings keep their saved values.
+	want.Gateway.Host, want.Gateway.Port, want.Gateway.LAN = host, req.Port, lanFor(host)
 	if err := gatewayProblems(want, h.controlPort); err != nil {
 		return apitypes.GatewaySettings{}, err
 	}

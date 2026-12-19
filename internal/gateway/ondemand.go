@@ -1,0 +1,580 @@
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"sync"
+	"time"
+)
+
+// The defaults of DemandOptions.
+const (
+	// DefaultLoadWait is how long a request that does not stream waits for
+	// a load before it gets the retry answer.
+	DefaultLoadWait = 2 * time.Minute
+	// DefaultDrainWait is how long a swap waits for the requests in flight
+	// of the model that it stops.
+	DefaultDrainWait = 30 * time.Second
+	// DefaultKeepAlive is the time between two keep-alive comments of a
+	// streaming request that waits for a load.
+	DefaultKeepAlive = 5 * time.Second
+	// DefaultPoll is the time between two questions to the fleet while a
+	// load or a drain runs.
+	DefaultPoll = 100 * time.Millisecond
+)
+
+const (
+	// loadLimit bounds one load. The fleet ends a load that takes longer
+	// than the ready timeout of its engine, so this is a guard only.
+	loadLimit = time.Hour
+	// retryAfterSeconds is the Retry-After header of a retry answer.
+	retryAfterSeconds = "10"
+	// The values of the field state in the model list.
+	stateLoaded    = "loaded"
+	stateNotLoaded = "not_loaded"
+	// keepAliveComment is a comment line of the event stream format. Every
+	// client skips it, and it keeps the connection busy.
+	keepAliveComment = ": spork is loading the model\n\n"
+)
+
+// Model is one model that the fleet can serve.
+type Model struct {
+	// ID is the ID of the model in the library.
+	ID string
+	// Name is the served name of the model. Two models can share it.
+	Name string
+	// Engine is the ID of the engine that serves the model.
+	Engine string
+	// Format is the format of the model files.
+	Format string
+	// ContextLength is the context length of the model in tokens, or 0 when
+	// it is not known.
+	ContextLength int
+}
+
+// Fleet is what load on demand asks of the fleet. The daemon adapts the
+// fleet to it, so the gateway does not import the fleet.
+type Fleet interface {
+	Targets
+	// Models returns every model that the fleet can serve.
+	Models(ctx context.Context) ([]Model, error)
+	// Swap makes the model with the ID the one that runs, and returns the ID
+	// of its instance. It does not wait for the load. When an instance of
+	// this model has not ended, Swap starts nothing and returns it. When an
+	// instance of another model has not ended, Swap stops it and waits for
+	// its end first, but only when its ID is replace. For any other
+	// instance it fails.
+	Swap(ctx context.Context, modelID, replace string) (string, error)
+	// Ready reports whether the instance is ready. It returns an error when
+	// the instance has ended or is not known: its load failed.
+	Ready(id string) (bool, error)
+}
+
+// DemandOptions is what NewDemand needs.
+type DemandOptions struct {
+	// Fleet is the fleet. It is required.
+	Fleet Fleet
+	// Enabled turns load on demand on. Off, the Demand only counts the
+	// requests in flight, and the gateway answers as it does without one.
+	Enabled bool
+	// Clock is the time source. Nil means the system clock.
+	Clock Clock
+	// Logger takes the messages of the loads. Nil means slog.Default.
+	Logger *slog.Logger
+	// LoadWait, DrainWait, KeepAlive and Poll are the times of the same
+	// names in the constants. 0 means the default.
+	LoadWait, DrainWait, KeepAlive, Poll time.Duration
+}
+
+// Demand loads a model when a request names a servable model that is not
+// loaded, and counts the gateway requests in flight of each instance.
+//
+// The daemon builds one Demand and passes it to every gateway that it
+// builds as Options.Targets, also to the gateway of a new bind, so the
+// count and the load under way are shared.
+type Demand struct {
+	fleet                                Fleet
+	enabled                              bool
+	clock                                Clock
+	log                                  *slog.Logger
+	loadWait, drainWait, keepAlive, poll time.Duration
+
+	// mu guards the fields below and the waiters of a load.
+	mu sync.Mutex
+	// inFlight counts the requests that an instance answers, by instance ID.
+	inFlight map[string]int
+	// retiring holds the instances that a swap is about to stop. No new
+	// request reaches them.
+	retiring map[string]bool
+	// current is the load under way, or nil.
+	current *load
+}
+
+// load is one load under way.
+type load struct {
+	model string
+	// done closes when the load is over. err is set before.
+	done chan struct{}
+	err  error
+	// waiters counts the requests that wait for the load. Demand.mu guards
+	// it.
+	waiters int
+}
+
+var (
+	// errInFlight is the end of a swap whose old model still answers a
+	// request after DrainWait.
+	errInFlight = errors.New("the loaded model still answers a request")
+	// errLoadTooLong is the end of a load that ran past loadLimit.
+	errLoadTooLong = errors.New("the load did not end within the limit")
+)
+
+// The answers of load on demand.
+var (
+	swapping = problem{http.StatusServiceUnavailable, codeModelBusy,
+		"Spork is about to swap the loaded model for another one. Send the request again in a moment."}
+	busyModel = problem{http.StatusServiceUnavailable, codeModelBusy,
+		"The loaded model still answers another request, so Spork cannot swap it for the model in the model field yet. Send the request again in a moment."}
+	stillLoading = problem{http.StatusServiceUnavailable, codeModelLoading,
+		"Spork is loading the model in the model field. Send the request again in a moment, or ask for a stream to wait for the load."}
+	loadFailed = problem{http.StatusServiceUnavailable, codeLoadFailed,
+		"Spork could not load the model in the model field. The Spork workbench shows why."}
+)
+
+// NewDemand builds a Demand.
+func NewDemand(opts DemandOptions) (*Demand, error) {
+	if opts.Fleet == nil {
+		return nil, errors.New("build load on demand: Fleet is required")
+	}
+	d := &Demand{
+		fleet:     opts.Fleet,
+		enabled:   opts.Enabled,
+		clock:     opts.Clock,
+		log:       opts.Logger,
+		loadWait:  opts.LoadWait,
+		drainWait: opts.DrainWait,
+		keepAlive: opts.KeepAlive,
+		poll:      opts.Poll,
+		inFlight:  map[string]int{},
+		retiring:  map[string]bool{},
+	}
+	if d.clock == nil {
+		d.clock = systemClock{}
+	}
+	if d.log == nil {
+		d.log = slog.Default()
+	}
+	if d.loadWait <= 0 {
+		d.loadWait = DefaultLoadWait
+	}
+	if d.drainWait <= 0 {
+		d.drainWait = DefaultDrainWait
+	}
+	if d.keepAlive <= 0 {
+		d.keepAlive = DefaultKeepAlive
+	}
+	if d.poll <= 0 {
+		d.poll = DefaultPoll
+	}
+	return d, nil
+}
+
+// Targets returns the ready instances of the fleet.
+func (d *Demand) Targets() []Target { return d.fleet.Targets() }
+
+// InFlight returns the number of gateway requests that the instance answers
+// now.
+func (d *Demand) InFlight(instanceID string) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.inFlight[instanceID]
+}
+
+// acquire counts a request for the instance. It returns false when a swap
+// is about to stop the instance.
+func (d *Demand) acquire(instanceID string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.retiring[instanceID] {
+		return false
+	}
+	d.inFlight[instanceID]++
+	return true
+}
+
+// release ends the count of a request that acquire counted.
+func (d *Demand) release(instanceID string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.inFlight[instanceID]--; d.inFlight[instanceID] <= 0 {
+		delete(d.inFlight, instanceID)
+	}
+}
+
+// find returns the servable model that a name in the model field names.
+func (d *Demand) find(ctx context.Context, name string) (Model, bool) {
+	models, err := d.fleet.Models(ctx)
+	if err != nil {
+		d.log.Warn("the gateway could not list the models", "error", err.Error())
+		return Model{}, false
+	}
+	return pickModel(models, name)
+}
+
+// pickModel returns the model with the ID name, or else the one model with
+// the served name name. A served name that two models share names neither:
+// the client sends the model ID then.
+func pickModel(models []Model, name string) (Model, bool) {
+	if name == "" {
+		return Model{}, false
+	}
+	var byName []Model
+	for _, m := range models {
+		if m.ID == name {
+			return m, true
+		}
+		if m.Name == name {
+			byName = append(byName, m)
+		}
+	}
+	if len(byName) == 1 {
+		return byName[0], true
+	}
+	return Model{}, false
+}
+
+// publicIDs returns the ID that the model list shows for each model, by
+// model ID: the served name when no other model has it, and the model ID
+// otherwise. The rule reads the model list only, so the ID of a model does
+// not change when it loads or stops.
+func publicIDs(models []Model) map[string]string {
+	count := map[string]int{}
+	for _, m := range models {
+		count[m.Name]++
+	}
+	out := make(map[string]string, len(models))
+	for _, m := range models {
+		if m.Name != "" && count[m.Name] == 1 {
+			out[m.ID] = m.Name
+		} else {
+			out[m.ID] = m.ID
+		}
+	}
+	return out
+}
+
+// list returns the entries of GET /v1/models: every servable model, and
+// each loaded model that the model list does not hold. With load on demand
+// off it holds the loaded models only.
+func (d *Demand) list(ctx context.Context, targets []Target, created int64) []map[string]any {
+	models, err := d.fleet.Models(ctx)
+	if err != nil {
+		d.log.Warn("the gateway could not list the models", "error", err.Error())
+		models = nil
+	}
+	loaded := map[string]bool{}
+	for _, t := range targets {
+		loaded[t.ModelID] = true
+	}
+	ids := publicIDs(models)
+	known := map[string]bool{}
+	data := []map[string]any{}
+	for _, m := range models {
+		known[m.ID] = true
+		if !d.enabled && !loaded[m.ID] {
+			continue
+		}
+		state := stateNotLoaded
+		if loaded[m.ID] {
+			state = stateLoaded
+		}
+		entry := map[string]any{
+			"id": ids[m.ID], "object": "model", "created": created, "owned_by": "spork",
+			"state": state, "engine": m.Engine, "format": m.Format,
+		}
+		if m.ContextLength > 0 {
+			entry["context_length"] = m.ContextLength
+		}
+		data = append(data, entry)
+	}
+	var others []Target
+	for _, t := range targets {
+		if !known[t.ModelID] {
+			others = append(others, t)
+		}
+	}
+	for _, entry := range loadedEntries(others, created) {
+		entry["state"] = stateLoaded
+		data = append(data, entry)
+	}
+	return data
+}
+
+// await waits until the model is loaded, or until ctx ends. A load of
+// another model that runs first is waited for, and then this model loads.
+// The load goes on when ctx ends: other requests may wait for it.
+func (d *Demand) await(ctx context.Context, modelID string) error {
+	for {
+		l := d.begin(modelID)
+		select {
+		case <-l.done:
+		case <-ctx.Done():
+			d.leave(l)
+			return ctx.Err()
+		}
+		d.leave(l)
+		if l.model == modelID {
+			return l.err
+		}
+	}
+}
+
+// begin returns the load under way, or starts a load of the model when
+// none runs. The caller waits for the load and calls leave after.
+func (d *Demand) begin(modelID string) *load {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	l := d.current
+	if l == nil {
+		l = &load{model: modelID, done: make(chan struct{})}
+		d.current = l
+		go d.run(l)
+	}
+	l.waiters++
+	return l
+}
+
+// leave ends the wait of one request for a load.
+func (d *Demand) leave(l *load) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	l.waiters--
+}
+
+// run does one load and ends it. No request owns it, so a client that goes
+// away cancels nothing.
+func (d *Demand) run(l *load) {
+	d.log.Info("the gateway loads a model on demand", "model", l.model)
+	err := d.swap(l.model)
+	if err != nil {
+		d.log.Warn("a load on demand failed", "model", l.model, "error", err.Error())
+	}
+	d.mu.Lock()
+	l.err = err
+	d.current = nil
+	d.mu.Unlock()
+	close(l.done)
+}
+
+// swap waits until the requests in flight of the model that runs have
+// ended, has the fleet swap the models, and waits until the new instance
+// is ready.
+func (d *Demand) swap(modelID string) error {
+	ctx := context.Background()
+	replace := ""
+	for _, t := range d.fleet.Targets() {
+		if t.ModelID != modelID {
+			replace = t.InstanceID
+			break
+		}
+	}
+	if replace != "" {
+		defer d.unretire(replace)
+		if err := d.drain(ctx, replace); err != nil {
+			return err
+		}
+	}
+	id, err := d.fleet.Swap(ctx, modelID, replace)
+	if err != nil {
+		return fmt.Errorf("swap the models: %w", err)
+	}
+	start := d.clock.Now()
+	for {
+		ready, err := d.fleet.Ready(id)
+		switch {
+		case err != nil:
+			return fmt.Errorf("load the model: %w", err)
+		case ready:
+			return nil
+		case d.clock.Now().Sub(start) > loadLimit:
+			return errLoadTooLong
+		}
+		if err := d.clock.Sleep(ctx, d.poll); err != nil {
+			return err
+		}
+	}
+}
+
+// drain marks the instance as retiring and waits until it answers no
+// request, up to DrainWait.
+func (d *Demand) drain(ctx context.Context, instanceID string) error {
+	d.mu.Lock()
+	d.retiring[instanceID] = true
+	d.mu.Unlock()
+	start := d.clock.Now()
+	for {
+		if d.InFlight(instanceID) == 0 {
+			return nil
+		}
+		if d.clock.Now().Sub(start) >= d.drainWait {
+			return errInFlight
+		}
+		if err := d.clock.Sleep(ctx, d.poll); err != nil {
+			return err
+		}
+	}
+}
+
+// unretire lets requests reach the instance again.
+func (d *Demand) unretire(instanceID string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	delete(d.retiring, instanceID)
+}
+
+// serveLoad loads the model, then forwards the request. A streaming request
+// gets the status 200 and a keep-alive comment at once, and one more every
+// KeepAlive until the model is ready. Any other request waits up to
+// LoadWait, then gets the retry answer.
+func (g *Gateway) serveLoad(w http.ResponseWriter, r *http.Request, c *call, route string, body []byte, name string, m Model) {
+	d := g.demand
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	// A server timeout must not end the wait.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+	result := make(chan error, 1)
+	go func() { result <- d.await(ctx, m.ID) }()
+
+	stream := wantsStream(body)
+	var limit, tick <-chan struct{}
+	if stream {
+		startStream(w)
+		if !keepAlive(w) {
+			return
+		}
+		tick = afterOn(ctx, d.clock, d.keepAlive)
+	} else {
+		limit = afterOn(ctx, d.clock, d.loadWait)
+	}
+	for {
+		select {
+		case err := <-result:
+			if r.Context().Err() != nil {
+				return
+			}
+			if err != nil {
+				p := loadFailed
+				if errors.Is(err, errInFlight) {
+					p = busyModel
+				}
+				endLoad(w, r, c, stream, p)
+				return
+			}
+			g.forwardLoaded(w, r, c, route, body, name, stream)
+			return
+		case <-limit:
+			if r.Context().Err() != nil {
+				return
+			}
+			refuse(w, r, c, stillLoading)
+			return
+		case <-tick:
+			if !keepAlive(w) {
+				return
+			}
+			tick = afterOn(ctx, d.clock, d.keepAlive)
+		case <-r.Context().Done():
+			// The load goes on for the requests that still wait for it.
+			return
+		}
+	}
+}
+
+// forwardLoaded sends the request to the instance that the load made
+// ready.
+func (g *Gateway) forwardLoaded(w http.ResponseWriter, r *http.Request, c *call, route string, body []byte, name string, stream bool) {
+	t, p := g.pick(name, true)
+	if p != nil || !g.demand.acquire(t.InstanceID) {
+		// Another swap took the model away before this request reached it.
+		endLoad(w, r, c, stream, swapping)
+		return
+	}
+	defer g.demand.release(t.InstanceID)
+	c.instance = t.InstanceID
+	if stream {
+		w = startedWriter{w}
+	}
+	g.forward(w, r, c, route, body, t)
+}
+
+// endLoad answers a request whose load did not lead to a ready model. A
+// stream has its status already, so it gets the error as its last event.
+func endLoad(w http.ResponseWriter, r *http.Request, c *call, stream bool, p problem) {
+	if !stream {
+		refuse(w, r, c, p)
+		return
+	}
+	c.code = p.code
+	writeStreamProblem(w, r, p)
+}
+
+// wantsStream reports whether the body asks for a stream: its top-level
+// field "stream" is true. The key must match exactly, as in findModel, and
+// the last of two equal keys counts.
+func wantsStream(body []byte) bool {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(body, &top); err != nil {
+		return false
+	}
+	return bytes.Equal(bytes.TrimSpace(top["stream"]), []byte("true"))
+}
+
+// startStream sends the head of a stream before the engine answers.
+func startStream(w http.ResponseWriter) {
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusOK)
+}
+
+// keepAlive writes one keep-alive comment and flushes it. It returns false
+// when the client is gone.
+func keepAlive(w http.ResponseWriter) bool {
+	if _, err := io.WriteString(w, keepAliveComment); err != nil {
+		return false
+	}
+	if err := http.NewResponseController(w).Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return false
+	}
+	return true
+}
+
+// afterOn returns a channel that closes when d has passed on the clock. It
+// closes also when ctx ends, so the caller cancels ctx when it stops
+// waiting, and the goroutine ends.
+func afterOn(ctx context.Context, c Clock, d time.Duration) <-chan struct{} {
+	ch := make(chan struct{})
+	go func() {
+		_ = c.Sleep(ctx, d)
+		close(ch)
+	}()
+	return ch
+}
+
+// startedWriter is the writer of a stream whose head is sent. It drops the
+// status of the engine, which comes too late.
+type startedWriter struct{ http.ResponseWriter }
+
+// WriteHeader drops the status: the head is sent already.
+func (s startedWriter) WriteHeader(int) {}
+
+// Unwrap gives the real writer to http.ResponseController, which flushes
+// the stream.
+func (s startedWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
