@@ -171,8 +171,8 @@ describe("the pages without a session", () => {
     expect(title()).toHaveTextContent("Your session ended");
   });
 
-  test("says when the browser has no crypto.subtle", async () => {
-    current = testApi(new FakeDaemon(), { subtle: undefined });
+  test("says when the browser gives no random numbers", async () => {
+    current = testApi(new FakeDaemon(), { fillRandom: undefined });
     current.api.start();
     render(
       <PrefsProvider>
@@ -184,7 +184,7 @@ describe("the pages without a session", () => {
       </PrefsProvider>,
     );
     expect(title()).toHaveTextContent("This browser cannot check Spork");
-    expect(screen.getByText("The Web Crypto API is missing")).toBeInTheDocument();
+    expect(screen.getByText("The browser gives no random numbers")).toBeInTheDocument();
     expect(command().text).toBe("spork open");
   });
 

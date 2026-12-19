@@ -14,3 +14,11 @@
   color: var(--ink-2);
   font: var(--type-body);
 }
+
+/* The password form above the command. */
+.signIn {
+  display: grid;
+  gap: var(--space-4);
+  max-width: var(--measure);
+  margin-block-end: var(--space-4);
+}

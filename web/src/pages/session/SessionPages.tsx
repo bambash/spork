@@ -8,6 +8,7 @@ import { Status } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import { Command } from "../../ui/Command";
 import { SessionFrame } from "./SessionFrame";
+import { SignInForm } from "./SignInForm";
 import styles from "./SessionPages.module.css";
 
 const signedOutText: Readonly<Record<Exclude<SignedOutReason, "codeRefused">, { title: StringKey; lead: StringKey }>> = {
@@ -16,12 +17,20 @@ const signedOutText: Readonly<Record<Exclude<SignedOutReason, "codeRefused">, { 
   ended: { title: "gate.signedOut.ended.title", lead: "gate.signedOut.ended.lead" },
 };
 
-/** The browser holds no session: it never had one, the user signed out, or the daemon ended it. */
-export function SignedOutPage({ reason }: { readonly reason: Exclude<SignedOutReason, "codeRefused"> }) {
+/** The browser holds no session: it never had one, the user signed out, or the daemon ended it. When the daemon takes a password, the page offers it. */
+export function SignedOutPage({
+  reason,
+  host = window.location.host,
+}: {
+  readonly reason: Exclude<SignedOutReason, "codeRefused">;
+  /** The address of the page. */
+  readonly host?: string;
+}) {
   const t = useT();
   const text = signedOutText[reason];
   return (
     <SessionFrame title={t(text.title)} strapline={t("gate.signedOut.strapline")} lead={t(text.lead)}>
+      <SignInForm host={host} />
       <Command command={t("command.open")} label={t("gate.signedOut.step")} />
     </SessionFrame>
   );
@@ -84,7 +93,7 @@ export function NotSporkPage({ host, onRetry }: RetryProps) {
   );
 }
 
-/** The browser offers no crypto.subtle to this page, so it cannot check a proof. */
+/** The browser gives this page no random numbers, so it cannot make a challenge for the proof. */
 export function UnsupportedPage() {
   const t = useT();
   return (

@@ -3,9 +3,11 @@
 // and this file follows it byte for byte. Its test holds a copy of the test
 // vectors of that package.
 //
-// Every function takes the crypto of the browser as an argument, so a test
-// can give it the crypto of Node and a browser without it can be refused
-// before anything runs.
+// It uses the SHA-256, HMAC and HKDF of sha256.ts, not crypto.subtle: a page
+// on plain HTTP at an address of the network is not a secure context, and
+// the browser offers it no crypto.subtle.
+
+import { equalBytes, hkdfSha256, hmacSha256, sha256 } from "./sha256";
 
 /** The number of random bytes in a challenge. */
 export const CHALLENGE_BYTES = 32;
@@ -21,7 +23,7 @@ const MESSAGE_SEPARATOR = "\n";
 const SESSION_KEY_INFO = "spork session proof v1";
 const SESSION_ID_PREFIX = "spork-session-id-v1\n";
 
-/** Bytes that the crypto of the browser takes as input. */
+/** Bytes as the functions return them. */
 type Bytes = Uint8Array<ArrayBuffer>;
 
 const encoder = new TextEncoder();
@@ -78,53 +80,50 @@ export function newChallenge(fill: (bytes: Bytes) => Bytes): string {
   return base64url(fill(new Uint8Array(CHALLENGE_BYTES)));
 }
 
+/**
+ * The key of the session proof. The key bytes are held by the function and
+ * are in no field, as on the Go side: a formatter can print every field, and
+ * it cannot look into a function.
+ */
+export interface SessionKey {
+  /** Returns the HMAC-SHA-256 of the message under the key. */
+  readonly mac: (message: Uint8Array) => Bytes;
+}
+
 /** Returns the digest of a session: SHA-256 over the bytes of the token text. */
-export async function sessionDigest(subtle: SubtleCrypto, token: string): Promise<Bytes> {
-  return new Uint8Array(await subtle.digest("SHA-256", utf8(token)));
+export function sessionDigest(token: string): Bytes {
+  return sha256(utf8(token));
 }
 
 /** Returns the public ID of a session: 16 bytes of SHA-256 over the prefix and the digest, in base64url. */
-export async function sessionId(subtle: SubtleCrypto, digest: Bytes): Promise<string> {
+export function sessionId(digest: Uint8Array): string {
   const prefix = utf8(SESSION_ID_PREFIX);
   const input = new Uint8Array(prefix.length + digest.length);
   input.set(prefix);
   input.set(digest, prefix.length);
-  const sum = new Uint8Array(await subtle.digest("SHA-256", input));
-  return base64url(sum.subarray(0, SESSION_ID_BYTES));
+  return base64url(sha256(input).subarray(0, SESSION_ID_BYTES));
 }
 
-/**
- * Derives the key of the session proof: HKDF-SHA-256 over the digest, with a
- * salt of zero length and the info text of the session proof. The key is an
- * HMAC-SHA-256 key that cannot be exported, so no code of the page can read
- * its bytes.
- */
-export async function sessionKey(subtle: SubtleCrypto, digest: Bytes): Promise<CryptoKey> {
-  const base = await subtle.importKey("raw", digest, "HKDF", false, ["deriveKey"]);
-  return subtle.deriveKey(
-    { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: utf8(SESSION_KEY_INFO) },
-    base,
-    { name: "HMAC", hash: "SHA-256", length: DIGEST_BYTES * 8 },
-    false,
-    ["sign", "verify"],
-  );
+/** Derives the key of the session proof: HKDF-SHA-256 over the digest, with a salt of zero length and the info text of the session proof. */
+export function sessionKey(digest: Uint8Array): SessionKey {
+  const key = hkdfSha256(digest, new Uint8Array(0), utf8(SESSION_KEY_INFO), DIGEST_BYTES);
+  return { mac: (message) => hmacSha256(key, message) };
+}
+
+/** Returns the proof under the key for the challenge and the host, in base64url. The fake daemon and the tests make proofs with it. */
+export function signProof(key: SessionKey, challenge: string, host: string): string {
+  return base64url(key.mac(proofMessage(challenge, host)));
 }
 
 /**
  * Reports whether `proof` is the proof under the key for the challenge and
  * the host. A proof that is not 32 bytes in strict base64url is wrong. The
- * crypto of the browser compares the bytes.
+ * comparison takes the same time for a right and a wrong proof.
  */
-export async function checkProof(
-  subtle: SubtleCrypto,
-  key: CryptoKey,
-  challenge: string,
-  host: string,
-  proof: string,
-): Promise<boolean> {
+export function checkProof(key: SessionKey, challenge: string, host: string, proof: string): boolean {
   const mac = fromBase64url(proof, DIGEST_BYTES);
   if (!mac || !fromBase64url(challenge, CHALLENGE_BYTES)) {
     return false;
   }
-  return subtle.verify("HMAC", key, mac, proofMessage(challenge, host));
+  return equalBytes(mac, key.mac(proofMessage(challenge, host)));
 }

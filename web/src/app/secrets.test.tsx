@@ -4,14 +4,15 @@
 // everywhere. The checks after each test also search every fetch address
 // and every console call (test-setup.ts).
 
-import { render } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test } from "vitest";
 
 import { App } from "../App";
 import { SESSION_KEY, type SessionEnv } from "../api/session";
 import { testApi, type TestApi } from "../test/api";
 import { FakeDaemon } from "../test/fakeDaemon";
-import { secrets } from "../test/fetchLog";
+import { markSecret, secrets } from "../test/fetchLog";
 import { settleUntil } from "../test/sessionEnv";
 
 let current: TestApi | null = null;
@@ -95,22 +96,36 @@ describe("no secret in a failure", () => {
     expectNoSecretShown(api);
   });
 
-  test("when the crypto fails with the secrets in its text", async () => {
-    const real = globalThis.crypto.subtle;
+  test("when the random source fails with the secrets in its text", async () => {
     const { api } = await run(
       (secret) => ({
-        subtle: new Proxy(real, {
-          get(target, name) {
-            if (name === "digest") {
-              return () => Promise.reject(new Error(`digest ${secret}`));
-            }
-            const value: unknown = Reflect.get(target, name);
-            return typeof value === "function" ? value.bind(target) : value;
-          },
-        }),
+        fillRandom: () => {
+          throw new Error(`random ${secret}`);
+        },
       }),
       (kind) => kind === "notSpork",
     );
+    expectNoSecretShown(api);
+  });
+
+  test("a refused password is shown nowhere", async () => {
+    const wrong = "a wrong invented password";
+    markSecret(wrong);
+    const daemon = new FakeDaemon();
+    daemon.password = "an invented test password";
+    current = testApi(daemon);
+    current.api.start();
+    const { api } = current;
+    render(<App api={api} />);
+    await settleUntil(() => api.session.getState().kind === "signedOut");
+    await settleUntil(() => document.querySelector('input[type="password"]') !== null);
+
+    await userEvent.type(document.querySelector<HTMLInputElement>('input[type="password"]')!, wrong);
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await settleUntil(() => document.body.textContent?.includes("This password does not work") === true);
+
+    expect(api.session.getState()).toEqual({ kind: "signedOut", reason: "none" });
+    expect(window.localStorage.getItem(SESSION_KEY)).toBeNull();
     expectNoSecretShown(api);
   });
 

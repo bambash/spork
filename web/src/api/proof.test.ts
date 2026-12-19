@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 
 import {
   base64url,
@@ -6,13 +6,12 @@ import {
   fromBase64url,
   lowerAscii,
   newChallenge,
-  proofMessage,
   sessionDigest,
   sessionId,
   sessionKey,
+  signProof,
+  type SessionKey,
 } from "./proof";
-
-const subtle = globalThis.crypto.subtle;
 
 // A copy of the vectors in internal/api/proof/proof_test.go. Change the two
 // tables together. The inputs are bytes that count up: the session token is
@@ -48,12 +47,8 @@ function counting(from: number): string {
   return base64url(Uint8Array.from({ length: 32 }, (_, i) => from + i));
 }
 
-async function vectorKey(): Promise<CryptoKey> {
-  return sessionKey(subtle, await sessionDigest(subtle, vectorSessionToken));
-}
-
-async function sign(key: CryptoKey, challenge: string, host: string): Promise<string> {
-  return base64url(new Uint8Array(await subtle.sign("HMAC", key, proofMessage(challenge, host))));
+function vectorKey(): SessionKey {
+  return sessionKey(sessionDigest(vectorSessionToken));
 }
 
 describe("the vectors of the Go package", () => {
@@ -63,60 +58,68 @@ describe("the vectors of the Go package", () => {
     expect(vectorProofs[2].challenge).toBe(counting(0x60));
   });
 
-  test("give the digest and the public ID of the session", async () => {
-    const digest = await sessionDigest(subtle, vectorSessionToken);
+  test("give the digest and the public ID of the session", () => {
+    const digest = sessionDigest(vectorSessionToken);
     expect(base64url(digest)).toBe(vectorSessionDigest);
-    expect(await sessionId(subtle, digest)).toBe(vectorSessionID);
+    expect(sessionId(digest)).toBe(vectorSessionID);
   });
 
-  test.each(vectorProofs)("give the session proof for $host and $challenge", async (vector) => {
-    const key = await vectorKey();
-    expect(await sign(key, vector.challenge, vector.host)).toBe(vector.sessionProof);
-    expect(await checkProof(subtle, key, vector.challenge, vector.host, vector.sessionProof)).toBe(true);
+  test.each(vectorProofs)("give the session proof for $host and $challenge", (vector) => {
+    const key = vectorKey();
+    expect(signProof(key, vector.challenge, vector.host)).toBe(vector.sessionProof);
+    expect(checkProof(key, vector.challenge, vector.host, vector.sessionProof)).toBe(true);
+  });
+
+  test("need no crypto.subtle: a page on plain HTTP has none", () => {
+    vi.stubGlobal("crypto", { getRandomValues: (bytes: Uint8Array) => bytes });
+    try {
+      const key = sessionKey(sessionDigest(vectorSessionToken));
+      expect(checkProof(key, vectorProofs[0].challenge, vectorProofs[0].host, vectorProofs[0].sessionProof)).toBe(
+        true,
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
 describe("checkProof", () => {
   const [first, second] = vectorProofs;
 
-  test("refuses a proof for another host", async () => {
+  test("refuses a proof for another host", () => {
     // A program on another port relays the challenge to the daemon: the
     // daemon's proof names its own host.
-    expect(await checkProof(subtle, await vectorKey(), first.challenge, second.host, first.sessionProof)).toBe(
-      false,
-    );
+    expect(checkProof(vectorKey(), first.challenge, second.host, first.sessionProof)).toBe(false);
   });
 
-  test("takes the host in any case of the letters A to Z", async () => {
+  test("takes the host in any case of the letters A to Z", () => {
     expect(lowerAscii("LOCALHOST:7776")).toBe("localhost:7776");
     expect(lowerAscii("Ä")).toBe("Ä");
-    expect(
-      await checkProof(subtle, await vectorKey(), first.challenge, "127.0.0.1:7776".toUpperCase(), first.sessionProof),
-    ).toBe(true);
+    expect(checkProof(vectorKey(), first.challenge, "127.0.0.1:7776".toUpperCase(), first.sessionProof)).toBe(true);
   });
 
-  test("refuses a wrong proof, a proof for another challenge and a missing proof", async () => {
-    const key = await vectorKey();
+  test("refuses a wrong proof, a proof for another challenge and a missing proof", () => {
+    const key = vectorKey();
     const flipped = (first.sessionProof[0] === "A" ? "B" : "A") + first.sessionProof.slice(1);
-    expect(await checkProof(subtle, key, first.challenge, first.host, flipped)).toBe(false);
-    expect(await checkProof(subtle, key, vectorProofs[2].challenge, first.host, first.sessionProof)).toBe(false);
-    expect(await checkProof(subtle, key, first.challenge, first.host, "")).toBe(false);
+    expect(checkProof(key, first.challenge, first.host, flipped)).toBe(false);
+    expect(checkProof(key, vectorProofs[2].challenge, first.host, first.sessionProof)).toBe(false);
+    expect(checkProof(key, first.challenge, first.host, "")).toBe(false);
   });
 
-  test("refuses a proof under the key of another session", async () => {
-    const other = await sessionKey(subtle, await sessionDigest(subtle, counting(0x00)));
-    expect(await checkProof(subtle, other, first.challenge, first.host, first.sessionProof)).toBe(false);
+  test("refuses a proof under the key of another session", () => {
+    const other = sessionKey(sessionDigest(counting(0x00)));
+    expect(checkProof(other, first.challenge, first.host, first.sessionProof)).toBe(false);
   });
 
-  test("refuses a proof that is not strict base64url", async () => {
-    const key = await vectorKey();
+  test("refuses a proof that is not strict base64url", () => {
+    const key = vectorKey();
     for (const proof of [
       `${first.sessionProof}=`,
       first.sessionProof.replace(/_/g, "/"),
       `${first.sessionProof.slice(0, -1)}p`,
       first.sessionProof.slice(1),
     ]) {
-      expect(await checkProof(subtle, key, first.challenge, first.host, proof), proof).toBe(false);
+      expect(checkProof(key, first.challenge, first.host, proof), proof).toBe(false);
     }
   });
 });

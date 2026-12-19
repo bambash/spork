@@ -1,0 +1,180 @@
+import { useState, type FormEvent, type ReactNode } from "react";
+
+import type { ControlSettings } from "../../api/types.gen";
+import { useT, type StringKey } from "../../strings";
+import { Button } from "../../ui/Button";
+import { Card } from "../../ui/Card";
+import { Command } from "../../ui/Command";
+import { Notice } from "../../ui/Notice";
+import { Segmented } from "../../ui/Segmented";
+import { Spinner } from "../../ui/Spinner";
+import { TextField } from "../../ui/TextField";
+import { messageOf } from "../serve/Serve";
+import { parsePort } from "./gateway";
+import styles from "./Settings.module.css";
+import {
+  controlFieldOf,
+  hostOfMode,
+  isLocalRefusal,
+  modeOfHost,
+  useControlSettings,
+  useSaveControl,
+  type WorkbenchMode,
+} from "./workbench";
+
+/** Where the workbench listens now, and the addresses to open it at. */
+function Listening({ settings }: { readonly settings: ControlSettings }) {
+  const t = useT();
+  return (
+    <div className={styles.listening}>
+      <p className={styles.quiet}>{t("settings.workbench.bound", { address: settings.bound_addr })}</p>
+      {settings.workbench_urls.map((url) => (
+        <Command key={url} command={url} label={t("settings.workbench.url")} />
+      ))}
+    </div>
+  );
+}
+
+/** The key of the saved address in words: the mode and the host that the file holds. */
+function summaryKey(saved: ControlSettings): StringKey {
+  return modeOfHost(saved.host) === "all" ? "settings.workbench.savedAll" : "settings.workbench.savedLocal";
+}
+
+/** The form. It mounts when the saved values are there. A session from another device sees the values and why it cannot change them. */
+function WorkbenchForm({ saved }: { readonly saved: ControlSettings }) {
+  const t = useT();
+  const save = useSaveControl();
+  const [mode, setMode] = useState<WorkbenchMode>(() => modeOfHost(saved.host));
+  const [portText, setPortText] = useState(() => String(saved.port));
+  const [local, setLocal] = useState<string | null>(null);
+
+  if (!saved.can_change) {
+    return (
+      <div className={styles.form}>
+        <Notice kind="info" title={t("settings.workbench.localOnly.title")}>
+          {t("settings.workbench.localOnly.body")}
+        </Notice>
+        <p className={styles.quiet}>{t(summaryKey(saved), { host: saved.host, port: String(saved.port) })}</p>
+        <Listening settings={saved} />
+      </div>
+    );
+  }
+
+  // A refusal of another device: the controls stop, and the calm notice says why.
+  const refused = save.isError && isLocalRefusal(save.error);
+
+  const onSubmit = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    if (save.isPending || refused) {
+      return;
+    }
+    save.reset();
+    const port = parsePort(portText);
+    if (port === null) {
+      setLocal(t("settings.workbench.port.notNumber"));
+      return;
+    }
+    setLocal(null);
+    // Only a change of the mode changes the host. A saved loopback host such as 127.0.0.2 stays as it is.
+    const host = mode === modeOfHost(saved.host) ? saved.host : hostOfMode(mode);
+    save.mutate({ host, port });
+  };
+
+  const field = save.isError ? controlFieldOf(save.error) : null;
+  const portError = local ?? (field === "port" ? messageOf(t, save.error) : undefined);
+
+  return (
+    <form className={styles.form} onSubmit={onSubmit} noValidate>
+      <p className={styles.quiet}>{t("settings.workbench.intro")}</p>
+      <p className={styles.quiet}>{t(summaryKey(saved), { host: saved.host, port: String(saved.port) })}</p>
+      <Segmented<WorkbenchMode>
+        label={t("settings.workbench.address")}
+        disabled={refused}
+        options={[
+          { value: "local", label: t("settings.workbench.address.local") },
+          { value: "all", label: t("settings.workbench.address.all") },
+        ]}
+        value={mode}
+        onChange={(next) => {
+          setMode(next);
+          save.reset();
+        }}
+      />
+      <TextField
+        label={t("settings.workbench.port")}
+        hint={t("settings.workbench.port.hint")}
+        error={portError}
+        mono
+        inputMode="numeric"
+        disabled={refused}
+        value={portText}
+        onChange={(event) => setPortText(event.target.value)}
+        className={styles.port}
+      />
+      {mode === "all" ? (
+        <Notice kind="caution" title={t("settings.workbench.plainHttp.title")}>
+          {t("settings.workbench.plainHttp.body")}
+        </Notice>
+      ) : null}
+      {mode === "all" && !saved.password_set ? (
+        <Notice kind="caution" title={t("settings.workbench.noPassword.title")}>
+          {t("settings.workbench.noPassword.body")}
+        </Notice>
+      ) : null}
+      <p className={styles.quiet}>{t("settings.workbench.nextStart")}</p>
+      <div className={styles.actions}>
+        <Button type="submit" variant="primary" busy={save.isPending} disabled={refused}>
+          {t("action.save")}
+        </Button>
+      </div>
+      {save.isSuccess ? <Notice kind="success" live title={t("settings.workbench.saved")} /> : null}
+      {refused ? (
+        <Notice kind="info" live title={t("settings.workbench.localOnly.title")}>
+          {t("settings.workbench.localOnly.body")}
+        </Notice>
+      ) : null}
+      {save.isError && !refused && field !== "port" ? (
+        <Notice kind="failure" live title={t("settings.workbench.saveFailed")}>
+          {messageOf(t, save.error)}
+        </Notice>
+      ) : null}
+      {saved.lan_fallback === true ? (
+        <Notice kind="caution" title={t("settings.workbench.fallback.title")}>
+          {t("settings.workbench.fallback.body")}
+        </Notice>
+      ) : null}
+      <Listening settings={saved} />
+    </form>
+  );
+}
+
+/** The Workbench address card of the Settings page. */
+export function WorkbenchCard() {
+  const t = useT();
+  const settings = useControlSettings();
+  let body: ReactNode;
+  if (settings.isError) {
+    body = (
+      <Notice
+        kind="failure"
+        title={t("settings.workbench.readFailed")}
+        actions={
+          <Button size="small" onClick={() => void settings.refetch()}>
+            {t("action.tryAgain")}
+          </Button>
+        }
+      >
+        {messageOf(t, settings.error)}
+      </Notice>
+    );
+  } else if (settings.data === undefined) {
+    body = (
+      <p className={styles.quiet}>
+        <Spinner size={16} /> {t("settings.workbench.reading")}
+      </p>
+    );
+  } else {
+    body = <WorkbenchForm saved={settings.data} />;
+  }
+  return <Card title={t("settings.workbench.title")}>{body}</Card>;
+}

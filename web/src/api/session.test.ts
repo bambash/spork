@@ -2,10 +2,12 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { PLAIN_SPEECH_KEY, THEME_KEY } from "../app/prefs";
 import { FakeDaemon } from "../test/fakeDaemon";
-import { fetchCalls } from "../test/fetchLog";
+import { fetchCalls, markSecret } from "../test/fetchLog";
 import { settle, settleUntil, testSession, type TestSession } from "../test/sessionEnv";
 import { NoAnswerError, NotSignedInError } from "./errors";
 import { SESSION_KEY, type SessionState } from "./session";
+import providerSource from "./provider.tsx?raw";
+import sessionSource from "./session.ts?raw";
 
 let running: TestSession[] = [];
 
@@ -363,14 +365,115 @@ describe("the session in storage", () => {
   });
 });
 
-describe("a browser without crypto.subtle", () => {
+describe("a browser without random numbers", () => {
   test("is told so, and the code still leaves the address", () => {
     const daemon = new FakeDaemon();
     window.history.replaceState(null, "", `/#code=${daemon.newCode()}`);
-    const t = make(daemon, { subtle: undefined });
+    const t = make(daemon, { fillRandom: undefined });
     t.session.start();
     expect(t.session.getState()).toEqual({ kind: "unsupported" });
     expect(window.location.hash).toBe("");
     expect(fetchCalls()).toHaveLength(0);
+  });
+});
+
+describe("a page on plain HTTP", () => {
+  test("signs in and proves its session where the browser has no crypto.subtle", async () => {
+    const real = globalThis.crypto;
+    vi.stubGlobal("crypto", { getRandomValues: real.getRandomValues.bind(real) });
+    try {
+      const daemon = new FakeDaemon();
+      window.localStorage.setItem(SESSION_KEY, daemon.newSession());
+      const t = make(daemon);
+      t.session.start();
+      await until(t, { kind: "signedIn", proved: true });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  test("uses no crypto.subtle in the session or in the provider", () => {
+    expect(sessionSource).not.toContain("subtle");
+    expect(providerSource).not.toContain("subtle");
+  });
+});
+
+describe("the sign-in with the password", () => {
+  const password = "an invented test password";
+
+  test("signs in with the password, and the password goes nowhere but the body", async () => {
+    markSecret(password);
+    const daemon = new FakeDaemon();
+    daemon.password = password;
+    const t = make(daemon);
+    t.session.start();
+    expect(await t.session.signInWithPassword(password)).toEqual({ kind: "signedIn" });
+    await until(t, { kind: "signedIn", proved: true });
+
+    expect(window.localStorage.getItem(SESSION_KEY)).not.toBeNull();
+    expect(daemon.passwordTries).toEqual([password]);
+    expect(fetchCalls().some((call) => call.url.includes(password))).toBe(false);
+  });
+
+  test("a wrong password gives no session and keeps the page signed out", async () => {
+    const daemon = new FakeDaemon();
+    daemon.password = password;
+    const t = make(daemon);
+    t.session.start();
+    expect(await t.session.signInWithPassword("a wrong invented password")).toEqual({ kind: "refused" });
+    expect(t.session.getState()).toEqual({ kind: "signedOut", reason: "none" });
+    expect(window.localStorage.getItem(SESSION_KEY)).toBeNull();
+  });
+
+  test("no password set is refused the same way", async () => {
+    const daemon = new FakeDaemon();
+    const t = make(daemon);
+    t.session.start();
+    expect(await t.session.signInWithPassword(password)).toEqual({ kind: "refused" });
+  });
+
+  test("too many tries tell how long to wait", async () => {
+    const daemon = new FakeDaemon();
+    daemon.password = password;
+    daemon.tooManyTries = true;
+    const t = make(daemon);
+    t.session.start();
+    expect(await t.session.signInWithPassword(password)).toEqual({ kind: "tooMany", retryAfterSeconds: 42 });
+    expect(window.localStorage.getItem(SESSION_KEY)).toBeNull();
+  });
+
+  test("a busy daemon is told as busy, not as a wrong password", async () => {
+    const daemon = new FakeDaemon();
+    daemon.password = password;
+    daemon.passwordBusy = true;
+    const t = make(daemon);
+    t.session.start();
+    expect(await t.session.signInWithPassword(password)).toEqual({ kind: "busy" });
+    expect(window.localStorage.getItem(SESSION_KEY)).toBeNull();
+  });
+
+  test.each([
+    { retryAfter: 1e9, seconds: 3600 },
+    { retryAfter: 0.2, seconds: 1 },
+    { retryAfter: "abc", seconds: 60 },
+    { retryAfter: undefined, seconds: 60 },
+  ])("keeps the wait of too many tries in 1 to 3600 seconds: $retryAfter", async ({ retryAfter, seconds }) => {
+    const daemon = new FakeDaemon();
+    daemon.password = password;
+    daemon.tooManyTries = true;
+    daemon.retryAfter = retryAfter;
+    const t = make(daemon);
+    t.session.start();
+    expect(await t.session.signInWithPassword(password)).toEqual({ kind: "tooMany", retryAfterSeconds: seconds });
+  });
+
+  test("no answer is told as no answer", async () => {
+    const daemon = new FakeDaemon();
+    daemon.password = password;
+    daemon.mode = "down";
+    const t = make(daemon);
+    t.session.start();
+    expect(await t.session.signInWithPassword(password)).toEqual({ kind: "noAnswer" });
+    expect(t.session.getState()).toEqual({ kind: "signedOut", reason: "none" });
   });
 });
