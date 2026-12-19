@@ -1,0 +1,28 @@
+// Package gateway is the data plane: the one port through which a client
+// that speaks the OpenAI API or the Anthropic API reaches a loaded model.
+//
+// The gateway reads the "model" field of a request, picks the ready
+// instance that serves that name, and passes the request on to the engine
+// of that instance. It streams the reply back as it arrives.
+//
+// These rules hold for every request, and each has a test:
+//
+//   - The credentials of the caller never reach the engine, and the key of
+//     the engine never reaches the caller, a log line or an error text.
+//   - Only the paths of the engine contract are forwarded. The gateway
+//     answers every other request itself.
+//   - A header that belongs to one connection is not forwarded, in either
+//     direction.
+//   - A stream is passed on as it arrives. It ends when either side ends.
+//   - A request body has a size limit, and a reply is never held whole.
+//   - No prompt and no reply is logged.
+//
+// Loopback is not private. The public handler checks the Host and Origin
+// headers and the content type, because any page in the browser of the
+// user can send a request to a loopback port. On loopback the gateway holds
+// both 127.0.0.1 and [::1] with its port, so no other program can answer
+// for the name localhost.
+//
+// The package starts no process and imports no service above it. The fleet
+// is a Targets value that the daemon passes in.
+package gateway

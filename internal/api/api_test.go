@@ -717,6 +717,7 @@ func TestEveryRouteHasItsAccessLevel(t *testing.T) {
 		"POST /api/v1/fleet/instances":         session,
 		"DELETE /api/v1/fleet/instances/{id}":  session,
 		"GET /api/v1/fleet/instances/{id}/log": session,
+		"POST /api/v1/chat/completions":        session,
 	}
 	if !reflect.DeepEqual(h.srv.access, want) {
 		t.Errorf("access table = %v, want %v", h.srv.access, want)

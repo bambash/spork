@@ -1,0 +1,412 @@
+package gateway
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"path"
+	"slices"
+	"sort"
+	"strconv"
+	"time"
+
+	"spork/internal/httpguard"
+)
+
+// kind says how the gateway answers a path of the allow-list.
+type kind int
+
+const (
+	// kindProxy passes the request to an engine.
+	kindProxy kind = iota
+	// kindModels answers from the list of targets.
+	kindModels
+	// kindHealth answers that the gateway runs.
+	kindHealth
+)
+
+// entry is one line of the allow-list.
+type entry struct {
+	method string
+	kind   kind
+}
+
+// allowed is the allow-list: the paths of the engine contract, each with
+// the one method that it takes. Every other request is answered by the
+// gateway itself and reaches no engine.
+var allowed = map[string]entry{
+	"/v1/chat/completions":      {http.MethodPost, kindProxy},
+	"/v1/completions":           {http.MethodPost, kindProxy},
+	"/v1/responses":             {http.MethodPost, kindProxy},
+	"/v1/embeddings":            {http.MethodPost, kindProxy},
+	"/v1/messages":              {http.MethodPost, kindProxy},
+	"/v1/messages/count_tokens": {http.MethodPost, kindProxy},
+	"/v1/models":                {http.MethodGet, kindModels},
+	"/health":                   {http.MethodGet, kindHealth},
+}
+
+// call is what one request leaves for the log.
+type call struct {
+	instance string
+	code     string
+	listed   bool
+}
+
+// recorder keeps the status and the size of an answer for the log.
+type recorder struct {
+	http.ResponseWriter
+	status int
+	bytes  int64
+}
+
+// WriteHeader keeps the first final status.
+func (r *recorder) WriteHeader(status int) {
+	if r.status == 0 && (status >= 200 || status == http.StatusSwitchingProtocols) {
+		r.status = status
+	}
+	r.ResponseWriter.WriteHeader(status)
+}
+
+// Write counts the bytes. A write without a status is a 200.
+func (r *recorder) Write(b []byte) (int, error) {
+	if r.status == 0 {
+		r.status = http.StatusOK
+	}
+	n, err := r.ResponseWriter.Write(b)
+	r.bytes += int64(n)
+	return n, err
+}
+
+// Unwrap gives the real writer to http.ResponseController, which flushes a
+// stream and sets deadlines.
+func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
+
+// serve answers one request. The public handler runs the checks of a
+// loopback listener first.
+func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, public bool) {
+	start := g.clock.Now()
+	rec := &recorder{ResponseWriter: w}
+	c := &call{}
+	finished := false
+	defer func() {
+		status := rec.status
+		if status == 0 {
+			status = http.StatusOK
+			if !finished {
+				// The proxy aborts the connection of a caller when the
+				// engine fails in the middle of a reply.
+				status = http.StatusBadGateway
+			}
+		}
+		g.logRequest(r, c, status, g.clock.Now().Sub(start), rec.bytes)
+	}()
+	g.handle(rec, r, c, public)
+	finished = true
+}
+
+// logRequest writes the one log line of a request. It holds no header, no
+// query and no body. The path is logged only when the allow-list has it, so
+// a caller cannot fill the log with a path of its own.
+func (g *Gateway) logRequest(r *http.Request, c *call, status int, took time.Duration, out int64) {
+	shown := "-"
+	if c.listed {
+		shown = r.URL.Path
+	}
+	level := slog.LevelInfo
+	switch {
+	case status >= 500 && status != http.StatusServiceUnavailable:
+		level = slog.LevelWarn
+	case !c.listed, c.code == codeForbiddenHost, c.code == codeForbiddenOrigin:
+		// Any page in the browser can send these without end.
+		level = slog.LevelDebug
+	}
+	attrs := []slog.Attr{
+		slog.String("method", r.Method),
+		slog.String("path", shown),
+		slog.String("instance", c.instance),
+		slog.Int("status", status),
+		slog.Duration("duration", took),
+		slog.Int64("bytes_out", out),
+	}
+	if c.code != "" {
+		attrs = append(attrs, slog.String("code", c.code))
+	}
+	g.log.LogAttrs(r.Context(), level, "gateway request", attrs...)
+}
+
+// refuse answers with a problem and notes its code for the log.
+func refuse(w http.ResponseWriter, r *http.Request, c *call, p problem) {
+	c.code = p.code
+	writeProblem(w, r, p)
+}
+
+func (g *Gateway) handle(w http.ResponseWriter, r *http.Request, c *call, public bool) {
+	if public {
+		if !g.checkHeaders(w, r, c) {
+			return
+		}
+	}
+
+	// The allow-list matches the exact path. A path that cleaning would
+	// change, or that carries an escaped slash, is not on the list: the
+	// engine could read it as another path.
+	p := r.URL.Path
+	ent, ok := allowed[p]
+	if !ok || r.URL.RawPath != "" || path.Clean(p) != p || r.Method == http.MethodOptions {
+		refuse(w, r, c, problem{http.StatusNotFound, codeNotFound,
+			"The gateway has no such route. It serves the OpenAI and Anthropic APIs, such as /v1/chat/completions and /v1/messages."})
+		return
+	}
+	c.listed = true
+	if r.Method != ent.method {
+		w.Header().Set("Allow", ent.method)
+		refuse(w, r, c, problem{http.StatusMethodNotAllowed, codeMethodNotAllowed,
+			"This route does not take the method " + r.Method + ". Use " + ent.method + "."})
+		return
+	}
+
+	switch ent.kind {
+	case kindHealth:
+		g.serveHealth(w)
+	case kindModels:
+		g.serveModels(w)
+	default:
+		g.serveProxy(w, r, c, p)
+	}
+}
+
+// checkHeaders makes the checks of the public listener. It answers and
+// returns false when one fails.
+func (g *Gateway) checkHeaders(w http.ResponseWriter, r *http.Request, c *call) bool {
+	h := g.held.Load()
+	var hosts, origins []string
+	if h != nil {
+		hosts, origins = h.hosts, h.origins
+	}
+	// A page can make its own name resolve to a loopback address. The
+	// browser still sends the name of the page as the host.
+	if !httpguard.AllowedHost(r.Host, hosts) {
+		refuse(w, r, c, problem{http.StatusForbidden, codeForbiddenHost, hostMessage(h)})
+		return false
+	}
+	// The gateway answers no preflight, so a browser sends no request that
+	// needs one.
+	if r.Method == http.MethodOptions {
+		refuse(w, r, c, problem{http.StatusNotFound, codeNotFound, "The gateway answers no OPTIONS requests."})
+		return false
+	}
+	// A program sends no Origin header. A page always does.
+	if origin := r.Header.Get("Origin"); origin != "" && !httpguard.AllowedOrigin(origin, origins) {
+		refuse(w, r, c, refusedOrigin)
+		return false
+	}
+	if httpguard.CrossOriginFetch(r.Header.Get("Sec-Fetch-Site")) {
+		refuse(w, r, c, refusedOrigin)
+		return false
+	}
+	// A form of another site can send no JSON without a preflight.
+	if r.Method == http.MethodPost && !httpguard.JSONContentType(r.Header.Get("Content-Type")) {
+		refuse(w, r, c, problem{http.StatusUnsupportedMediaType, codeUnsupportedContent,
+			"The gateway takes JSON only. Send the body with the content type application/json."})
+		return false
+	}
+	return true
+}
+
+var refusedOrigin = problem{http.StatusForbidden, codeForbiddenOrigin,
+	"The gateway takes no requests from web pages. Call it from a program on this machine, such as an SDK or curl."}
+
+func (g *Gateway) serveHealth(w http.ResponseWriter) {
+	writeJSON(w, map[string]any{"status": "ok", "instances": len(g.targets.Targets())})
+}
+
+func (g *Gateway) serveModels(w http.ResponseWriter) {
+	created := g.clock.Now().Unix()
+	seen := map[string]bool{}
+	data := []map[string]any{}
+	for _, t := range g.targets.Targets() {
+		if len(t.Names) == 0 || seen[t.Names[0]] {
+			continue
+		}
+		seen[t.Names[0]] = true
+		data = append(data, map[string]any{"id": t.Names[0], "object": "model", "created": created, "owned_by": "spork"})
+	}
+	sort.Slice(data, func(i, j int) bool { return data[i]["id"].(string) < data[j]["id"].(string) })
+	writeJSON(w, map[string]any{"object": "list", "data": data})
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	body, err := json.Marshal(v)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "application/json")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(append(body, '\n'))
+}
+
+// serveProxy reads the body, picks the target and forwards the request.
+func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, route string) {
+	body, p := g.readBody(r)
+	if p != nil {
+		refuse(w, r, c, *p)
+		return
+	}
+	name, named, err := findModel(body)
+	if err != nil {
+		refuse(w, r, c, modelProblem(err))
+		return
+	}
+	t, p := g.pick(name, named)
+	if p != nil {
+		refuse(w, r, c, *p)
+		return
+	}
+	c.instance = t.InstanceID
+	g.forward(w, r, c, route, body, t)
+}
+
+// readBody reads the body up to the limit. A body of one byte more is too
+// large.
+func (g *Gateway) readBody(r *http.Request) ([]byte, *problem) {
+	tooLarge := &problem{http.StatusRequestEntityTooLarge, codeBodyTooLarge,
+		"The request body is larger than the limit of " + strconv.FormatInt(g.limit, 10) +
+			" bytes. Send a shorter prompt or fewer images."}
+	if r.ContentLength > g.limit {
+		return nil, tooLarge
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, g.limit+1))
+	if err != nil {
+		return nil, &problem{http.StatusBadRequest, codeInvalidRequest, "Spork could not read the request body."}
+	}
+	if int64(len(body)) > g.limit {
+		return nil, tooLarge
+	}
+	return body, nil
+}
+
+// pick finds the target for a request. named says whether the body has a
+// model field.
+func (g *Gateway) pick(name string, named bool) (Target, *problem) {
+	targets := g.targets.Targets()
+	if len(targets) == 0 {
+		return Target{}, &problem{http.StatusServiceUnavailable, codeNoModelRunning,
+			"No model is loaded. Load one in the Spork workbench or with the spork command, then send the request again."}
+	}
+	if !named {
+		if len(targets) == 1 {
+			return targets[0], nil
+		}
+		return Target{}, &problem{http.StatusBadRequest, codeInvalidRequest,
+			"More than one model is loaded, so the request must name one in the model field. GET /v1/models lists the names."}
+	}
+	for _, t := range targets {
+		if slices.Contains(t.Names, name) {
+			return t, nil
+		}
+	}
+	return Target{}, &problem{http.StatusNotFound, codeModelNotFound,
+		"No loaded model has the name in the model field. GET /v1/models lists the names, or load the model first."}
+}
+
+var (
+	errNotJSONObject = errors.New("the request body is not a JSON object")
+	errModelNotText  = errors.New("the model field is not a text")
+)
+
+// modelProblem is the answer for a body that findModel cannot read.
+func modelProblem(err error) problem {
+	message := "The request body must be a JSON object."
+	if errors.Is(err, errTooDeep) {
+		message = "The request body nests deeper than " + strconv.Itoa(maxDepth) + " levels."
+	}
+	if errors.Is(err, errModelNotText) {
+		message = "The model field must be a text."
+	}
+	return problem{http.StatusBadRequest, codeInvalidRequest, message}
+}
+
+// findModel returns the "model" field at the top level of a JSON object.
+// The key must match exactly, and the last of two equal keys counts. The
+// decoding of a struct would also match another case, and an engine can
+// read the same body in another way.
+func findModel(body []byte) (name string, named bool, err error) {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return "", false, errNotJSONObject
+	}
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return "", false, errNotJSONObject
+		}
+		key, _ := tok.(string)
+		if key != "model" {
+			if err := skipValue(dec); err != nil {
+				if errors.Is(err, errTooDeep) {
+					return "", false, err
+				}
+				return "", false, errNotJSONObject
+			}
+			continue
+		}
+		// A value that is not a text is a delimiter, a number, a boolean or
+		// null as a token. None of them needs more reading.
+		vtok, err := dec.Token()
+		if err != nil {
+			return "", false, errNotJSONObject
+		}
+		text, isText := vtok.(string)
+		if !isText {
+			return "", false, errModelNotText
+		}
+		name, named = text, true
+	}
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') {
+		return "", false, errNotJSONObject
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return "", false, errNotJSONObject
+	}
+	return name, named, nil
+}
+
+// maxDepth is how deep a body may nest, the top-level object included. A
+// body of nested arrays costs the decoder memory for each level, so the scan
+// stops at the limit and the stack of the decoder stays small.
+const maxDepth = 128
+
+var errTooDeep = errors.New("the request body nests too deep")
+
+// skipValue reads one JSON value and drops it. The value sits inside the
+// top-level object, which is the first level.
+func skipValue(dec *json.Decoder) error {
+	depth := 0
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		if d, ok := tok.(json.Delim); ok {
+			switch d {
+			case '{', '[':
+				depth++
+				if depth+1 > maxDepth {
+					return errTooDeep
+				}
+			default:
+				depth--
+			}
+		}
+		if depth == 0 {
+			return nil
+		}
+	}
+}

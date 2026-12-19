@@ -220,8 +220,12 @@ func TestRunServesUntilTheContextEnds(t *testing.T) {
 	if d.info.PID != os.Getpid() {
 		t.Errorf("run file PID = %d, want %d", d.info.PID, os.Getpid())
 	}
-	if d.info.Version != "1.2.3-test" || d.info.StartedAt.IsZero() || d.info.GatewayAddr != "" {
-		t.Errorf("run file = %+v, want the version, a start time and no gateway", d.info)
+	if d.info.Version != "1.2.3-test" || d.info.StartedAt.IsZero() {
+		t.Errorf("run file = %+v, want the version and a start time", d.info)
+	}
+	gw, err := netipAddrPort(d.info.GatewayAddr)
+	if err != nil || gw.ip != "127.0.0.1" || gw.port == 0 || gw.port == addr.port {
+		t.Errorf("gateway address = %q, want 127.0.0.1 with a port of its own", d.info.GatewayAddr)
 	}
 	if self, err := proc.New(nil).Self(); err == nil && self.Created != d.info.Created {
 		t.Errorf("run file creation stamp = %d, want %d", d.info.Created, self.Created)
@@ -236,8 +240,9 @@ func TestRunServesUntilTheContextEnds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Meta: %v", err)
 	}
-	if meta.ControlPort != addr.port || meta.Version != "1.2.3-test" || strings.Join(meta.Features, ",") != "daemon,events" {
-		t.Errorf("meta = %+v, want port %d, the version and the features daemon and events", meta, addr.port)
+	if meta.ControlPort != addr.port || meta.Version != "1.2.3-test" || meta.GatewayPort != gw.port ||
+		strings.Join(meta.Features, ",") != "daemon,machine,fleet,chat,events" {
+		t.Errorf("meta = %+v, want port %d, the gateway port %d, the version and the features of the daemon", meta, addr.port, gw.port)
 	}
 	c.Close()
 

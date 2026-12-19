@@ -547,7 +547,11 @@ func TestForgedRequestWithOnlyACookieIsSignedOut(t *testing.T) {
 // This test walks through every route, with an answer that works and with
 // answers that are refused.
 func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
-	s := newServed(t, nil)
+	s := newServed(t, func(h *harness) {
+		h.srv.services.Chat = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, "{}")
+		})
+	})
 	// The server holds the service for the whole test, and no request is
 	// running yet.
 	s.srv.services.Machine = &fakeMachine{profile: fullProfile()}
@@ -581,6 +585,8 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 		logout(second, "", asWorkbench),
 		request(http.MethodPost, "/api/v1/daemon/stop", at, withBearer(s.token)),
 		request(http.MethodPost, "/api/v1/daemon/stop", asWorkbench, cookie),
+		request(http.MethodPost, "/api/v1/chat/completions", at, withBearer(s.token), withJSON(`{}`)),
+		request(http.MethodPost, "/api/v1/chat/completions", asWorkbench, cookie, withJSON(`{}`)),
 		request(http.MethodGet, "/api/v1/events?topics=Not-A-Topic", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/machine", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/machine", asWorkbench, withBearer(first), cookie),

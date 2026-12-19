@@ -1,0 +1,303 @@
+package daemon
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"runtime"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"spork/internal/api/apitypes"
+	"spork/internal/engine/fake"
+	"spork/internal/proc"
+)
+
+// TestMain makes the test program stand in for the Spork program, as in the
+// tests of the fleet: the fleet starts the program with the hidden command
+// of the fake engine, and with the hidden command of the stop helper.
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case fake.Command:
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			code := fake.Main(ctx, os.Args[2:], os.Stderr)
+			stop()
+			os.Exit(code)
+		case "proc-signal":
+			pid, err := strconv.Atoi(os.Args[len(os.Args)-1])
+			if err != nil || proc.SendBreak(pid) != nil {
+				os.Exit(1)
+			}
+			os.Exit(0)
+		}
+	}
+	os.Exit(m.Run())
+}
+
+// freePort returns a port that the system chose and that is free now.
+func freePort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	return ln.Addr().(*net.TCPAddr).Port
+}
+
+// control sends one request to the control API of the running daemon.
+type control struct {
+	t     *testing.T
+	base  string
+	host  string
+	token string
+	http  *http.Client
+}
+
+func (a *control) do(method, path, body, token string) (int, string) {
+	a.t.Helper()
+	var reader io.Reader
+	if body != "" {
+		reader = strings.NewReader(body)
+	}
+	req, err := http.NewRequest(method, a.base+path, reader)
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Origin", a.base)
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	resp, err := a.http.Do(req)
+	if err != nil {
+		a.t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(data)
+}
+
+func (a *control) json(method, path, body string, want int, out any) {
+	a.t.Helper()
+	status, data := a.do(method, path, body, a.token)
+	if status != want {
+		a.t.Fatalf("%s %s: status = %d, want %d: %s", method, path, status, want, data)
+	}
+	if out != nil {
+		if err := json.Unmarshal([]byte(data), out); err != nil {
+			a.t.Fatalf("%s %s: decode %q: %v", method, path, data, err)
+		}
+	}
+}
+
+// chat sends a chat request and returns the status and the body. A stream
+// is read to its end.
+func chat(t *testing.T, url, token, body string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, url, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Origin", "http://"+req.URL.Host)
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+	}
+	resp, err := (&http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{Proxy: nil}}).Do(req)
+	if err != nil {
+		t.Fatalf("POST %s: %v", url, err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read the answer of %s: %v", url, err)
+	}
+	return resp.StatusCode, string(data)
+}
+
+// processExists reports whether a process with the ID runs.
+func processExists(pid int) bool {
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return false
+	}
+	defer p.Release()
+	if runtime.GOOS == "windows" {
+		// FindProcess opens the process, so it fails for one that is gone.
+		return true
+	}
+	return p.Signal(syscall.Signal(0)) == nil
+}
+
+// The demo runs end to end: the daemon starts a demo model as a real engine
+// process, the gateway and the workbench route answer a chat from it, and
+// the daemon leaves no engine behind.
+func TestDemoServesAChatEndToEnd(t *testing.T) {
+	opts := testOptions(t)
+	opts.Demo = true
+	port := freePort(t)
+	opts.Config.Engines.PortMin, opts.Config.Engines.PortMax = port, port
+	r := start(t, opts)
+
+	a := &control{t: t, base: "http://" + r.info.ControlAddr, host: r.info.ControlAddr, http: &http.Client{Transport: &http.Transport{Proxy: nil}}}
+	tokenFile, err := os.ReadFile(opts.Layout.AdminTokenFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.token = strings.TrimSpace(string(tokenFile))
+
+	var models apitypes.ModelsResponse
+	a.json(http.MethodGet, "/api/v1/models", "", http.StatusOK, &models)
+	if len(models.Models) == 0 || !models.Models[0].Demo {
+		t.Fatalf("models = %+v, want the demo models", models)
+	}
+	model := models.Models[0]
+
+	var started apitypes.Instance
+	a.json(http.MethodPost, "/api/v1/fleet/instances", fmt.Sprintf(`{"model":%q}`, model.ID), http.StatusAccepted, &started)
+	var ready apitypes.Instance
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		var list apitypes.FleetResponse
+		a.json(http.MethodGet, "/api/v1/fleet", "", http.StatusOK, &list)
+		for _, in := range list.Instances {
+			if in.ID == started.ID {
+				ready = in
+			}
+		}
+		if ready.State == apitypes.InstanceReady {
+			break
+		}
+		if ready.State == apitypes.InstanceFailed || time.Now().After(deadline) {
+			t.Fatalf("the instance did not get ready: %+v", ready)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if ready.PID == 0 {
+		t.Fatal("the instance has no process ID")
+	}
+	pid := ready.PID
+	t.Cleanup(func() {
+		// A failed test must not leave an engine.
+		if p, err := os.FindProcess(pid); err == nil && processExists(pid) {
+			_ = p.Kill()
+		}
+	})
+
+	gateway := "http://" + r.info.GatewayAddr + "/v1/chat/completions"
+	body := func(stream bool) string {
+		return fmt.Sprintf(`{"model":%q,"stream":%v,"max_tokens":8,"messages":[{"role":"user","content":"hello"}]}`, ready.ServedName, stream)
+	}
+
+	status, out := chat(t, gateway, "", body(false))
+	var reply struct {
+		Choices []struct {
+			Message struct{ Content string } `json:"message"`
+		} `json:"choices"`
+	}
+	if status != http.StatusOK || json.Unmarshal([]byte(out), &reply) != nil || len(reply.Choices) == 0 || reply.Choices[0].Message.Content == "" {
+		t.Fatalf("gateway, plain: status = %d, body = %s", status, out)
+	}
+
+	status, out = chat(t, gateway, "", body(true))
+	if status != http.StatusOK || !strings.Contains(out, "data: ") || !strings.Contains(out, "data: [DONE]") {
+		t.Fatalf("gateway, streamed: status = %d, body = %s", status, out)
+	}
+
+	// The workbench route, with a session.
+	var nonce apitypes.NonceResponse
+	a.json(http.MethodPost, "/api/v1/auth/nonce", "", http.StatusOK, &nonce)
+	var session apitypes.SessionResponse
+	a.json(http.MethodPost, "/api/v1/auth/session", fmt.Sprintf(`{"code":%q}`, nonce.Nonce), http.StatusOK, &session)
+	workbench := a.base + "/api/v1/chat/completions"
+	for _, stream := range []bool{false, true} {
+		status, out = chat(t, workbench, session.Token, body(stream))
+		if status != http.StatusOK || len(out) < 40 {
+			t.Fatalf("workbench route, stream %v: status = %d, body = %s", stream, status, out)
+		}
+		if stream {
+			sc := bufio.NewScanner(strings.NewReader(out))
+			data := 0
+			for sc.Scan() {
+				if strings.HasPrefix(sc.Text(), "data: ") {
+					data++
+				}
+			}
+			if data < 2 {
+				t.Errorf("the workbench stream has %d events: %s", data, out)
+			}
+		}
+	}
+
+	// Stop the instance: the gateway then has no model.
+	first := started.ID
+	a.json(http.MethodDelete, "/api/v1/fleet/instances/"+started.ID, "", http.StatusAccepted, nil)
+	deadline = time.Now().Add(30 * time.Second)
+	for processExists(pid) {
+		if time.Now().After(deadline) {
+			t.Fatal("the engine process still runs after the stop of the instance")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	for {
+		var list apitypes.FleetResponse
+		a.json(http.MethodGet, "/api/v1/fleet", "", http.StatusOK, &list)
+		stopped := false
+		for _, in := range list.Instances {
+			stopped = stopped || in.ID == first && in.State == apitypes.InstanceStopped
+		}
+		if stopped {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the instance did not reach the state stopped")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if status, out = chat(t, gateway, "", body(false)); status != http.StatusServiceUnavailable {
+		t.Errorf("gateway after the stop: status = %d, want 503: %s", status, out)
+	}
+
+	// Start again and leave the instance running: the shutdown of the daemon
+	// must stop it.
+	a.json(http.MethodPost, "/api/v1/fleet/instances", fmt.Sprintf(`{"model":%q}`, model.ID), http.StatusAccepted, &started)
+	var second apitypes.Instance
+	for second.PID == 0 {
+		var list apitypes.FleetResponse
+		a.json(http.MethodGet, "/api/v1/fleet", "", http.StatusOK, &list)
+		for _, in := range list.Instances {
+			if in.ID == started.ID {
+				second = in
+			}
+		}
+		if time.Now().After(deadline.Add(60 * time.Second)) {
+			t.Fatal("the second instance has no process")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Cleanup(func() {
+		if p, err := os.FindProcess(second.PID); err == nil && processExists(second.PID) {
+			_ = p.Kill()
+		}
+	})
+	a.json(http.MethodPost, "/api/v1/daemon/stop", "", http.StatusAccepted, nil)
+	if err := r.wait(t); err != nil {
+		t.Fatalf("Run returned %v", err)
+	}
+	if processExists(second.PID) {
+		t.Error("an engine process is left after the daemon stopped")
+	}
+}

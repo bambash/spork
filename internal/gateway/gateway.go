@@ -1,0 +1,146 @@
+package gateway
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/http/httputil"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"spork/internal/engine"
+)
+
+// DefaultBodyLimit is the largest request body that the gateway reads, in
+// bytes: 64 MiB. A long prompt or an image in a data URL can be large.
+const DefaultBodyLimit = 64 << 20
+
+// Target is one ready instance that the gateway can send a request to.
+type Target struct {
+	// InstanceID identifies the instance. The log names it.
+	InstanceID string
+	// ModelID is the ID of the model that the instance serves.
+	ModelID string
+	// Names are the texts in the "model" field of a request that route to
+	// this instance: the served name first, then the model ID.
+	Names []string
+	// Endpoint is where the engine of the instance listens, and its key.
+	Endpoint engine.Endpoint
+}
+
+// Targets is what the gateway asks of the fleet. The daemon adapts the
+// fleet to it, so the gateway does not import the fleet.
+type Targets interface {
+	// Targets returns the ready instances. It is called for every request,
+	// so it must be cheap and safe for concurrent use.
+	Targets() []Target
+}
+
+// Clock is the time source of the gateway. fake.ManualClock fits it.
+type Clock interface {
+	// Now returns the current time.
+	Now() time.Time
+	// Sleep waits for d, or until ctx ends. It returns the error of ctx
+	// when ctx ended first.
+	Sleep(ctx context.Context, d time.Duration) error
+}
+
+type systemClock struct{}
+
+// Now returns the real time.
+func (systemClock) Now() time.Time { return time.Now() }
+
+// Sleep waits for d of real time, or until ctx ends.
+func (systemClock) Sleep(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Options is what New needs to build a Gateway.
+type Options struct {
+	// Targets lists the ready instances. It is required.
+	Targets Targets
+	// Logger takes one line for each request. Nil means slog.Default.
+	Logger *slog.Logger
+	// BodyLimit is the largest request body in bytes. 0 means
+	// DefaultBodyLimit.
+	BodyLimit int64
+	// Clock is the time source. Nil means the system clock.
+	Clock Clock
+}
+
+// Gateway routes the requests of OpenAI and Anthropic clients to the ready
+// instances.
+type Gateway struct {
+	targets   Targets
+	log       *slog.Logger
+	limit     int64
+	clock     Clock
+	proxy     *httputil.ReverseProxy
+	transport interface{ CloseIdleConnections() }
+
+	// held is what the public handler accepts as its own address. It is
+	// empty, and so refuses every Host, until Serve sets it.
+	held atomic.Pointer[held]
+	// warned holds the instance IDs whose bad key was logged already.
+	warned sync.Map
+
+	mu     sync.Mutex
+	srv    *http.Server
+	closed bool
+}
+
+// New builds a gateway. It listens on nothing: Listen and Serve do that.
+func New(opts Options) (*Gateway, error) {
+	if opts.Targets == nil {
+		return nil, errors.New("build the gateway: Targets is required")
+	}
+	if opts.BodyLimit < 0 {
+		return nil, errors.New("build the gateway: the body limit must not be negative")
+	}
+	g := &Gateway{
+		targets: opts.Targets,
+		log:     opts.Logger,
+		limit:   opts.BodyLimit,
+		clock:   opts.Clock,
+	}
+	if g.log == nil {
+		g.log = slog.Default()
+	}
+	if g.limit == 0 {
+		g.limit = DefaultBodyLimit
+	}
+	if g.clock == nil {
+		g.clock = systemClock{}
+	}
+	g.proxy, g.transport = g.newProxy()
+	return g, nil
+}
+
+// Handler returns the handler of the public listener. It checks the Host
+// and Origin headers and the content type before it routes a request.
+func (g *Gateway) Handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, true) })
+}
+
+// Internal returns the same routing for a caller inside the daemon, such as
+// the control API. It skips the checks that belong to the public listener:
+// the caller made them already. It still removes the credentials of the
+// request and adds the key of the engine.
+//
+// The request path is the path of the engine contract, such as
+// /v1/chat/completions.
+func (g *Gateway) Internal() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { g.serve(w, r, false) })
+}
