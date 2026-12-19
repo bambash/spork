@@ -1,0 +1,212 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { Router } from "wouter";
+import { memoryLocation } from "wouter/memory-location";
+
+import { ApiProvider } from "../../api/provider";
+import { PrefsProvider } from "../../app/prefs";
+import { translate, type Translate } from "../../strings";
+import { signedInApi, type TestApi } from "../../test/api";
+import { FakeDaemon, fakeBenchRun, fakeInstance } from "../../test/fakeDaemon";
+import { formatAmount } from "../../ui/format";
+import { Bench } from "./Bench";
+
+const literal: Translate = (key, vars) => translate(key, true, vars);
+
+/**
+ * The text of a speed, as the page writes it. The text matchers of the test
+ * library read a no-break space as a space, so the expected text does too.
+ */
+function rate(value: number): string {
+  return literal("amount.unit", { amount: formatAmount(value), unit: "tok/s" }).replace(/\u00a0/g, " ");
+}
+
+let current: TestApi | null = null;
+
+afterEach(() => {
+  current?.api.stop();
+  current = null;
+  vi.restoreAllMocks();
+});
+
+/** Renders the Bench page signed in to a fake daemon. */
+async function renderBench(daemon = new FakeDaemon()): Promise<FakeDaemon> {
+  current = await signedInApi(daemon);
+  const { hook } = memoryLocation({ path: "/bench" });
+  render(
+    <Router hook={hook}>
+      <PrefsProvider>
+        <ApiProvider api={current.api}>
+          <Bench />
+        </ApiProvider>
+      </PrefsProvider>
+    </Router>,
+  );
+  return daemon;
+}
+
+describe("the Bench page", () => {
+  test("says that nothing is loaded and links to Serve", async () => {
+    await renderBench();
+    expect(await screen.findByText("Nothing is loaded")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Load a model on the Serve page" })).toHaveAttribute("href", "/serve");
+    expect(screen.queryByRole("button", { name: "Start benchmark" })).not.toBeInTheDocument();
+  });
+
+  test("starts a run on the loaded model, shows its progress, and cancels it", async () => {
+    const user = userEvent.setup();
+    const daemon = new FakeDaemon();
+    daemon.instances = [
+      fakeInstance({ state: "ready", ready_at: "2026-01-01T00:00:05Z", load_seconds: 5 }),
+    ];
+    await renderBench(daemon);
+
+    expect(await screen.findByText(/Demo Chat 1B/)).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Start benchmark" }));
+
+    const progress = await screen.findByRole("status", { name: "Benchmark progress" });
+    expect(within(progress).getByText("Step 1 of 7: warm-up, not counted", { exact: false })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Cancel benchmark" }));
+    await waitFor(() => expect(daemon.benchRunning).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByRole("status", { name: "Benchmark progress" })).not.toBeInTheDocument(),
+    );
+    expect(await screen.findByText("This benchmark did not finish.")).toBeInTheDocument();
+    expect(screen.getByText("The benchmark was cancelled.")).toBeInTheDocument();
+  });
+
+  test("shows the last result by case with the medians and the warm-up apart", async () => {
+    const daemon = new FakeDaemon();
+    daemon.benchRuns = [fakeBenchRun()];
+    await renderBench(daemon);
+
+    const cases = await screen.findByRole("table", { name: "Results by case" });
+    const medianRow = within(cases)
+      .getAllByRole("row")
+      .find((row) => row.textContent?.includes("Median") && row.textContent.includes("Conversation turn"));
+    expect(medianRow).toBeDefined();
+    expect(medianRow).toHaveTextContent(rate(25));
+
+    const promptMedian = within(cases)
+      .getAllByRole("row")
+      .find((row) => row.textContent?.includes("Median") && row.textContent.includes("Prompt of"));
+    expect(promptMedian).toHaveTextContent("Not measured");
+
+    const warmup = screen.getByRole("table", { name: "Warm-up, not counted in the medians" });
+    expect(within(warmup).getByText(rate(20))).toBeInTheDocument();
+  });
+
+  test("names the machine and the settings with every speed", async () => {
+    const daemon = new FakeDaemon();
+    daemon.benchRuns = [fakeBenchRun()];
+    await renderBench(daemon);
+
+    const sentence = await screen.findByText(/^Measured on Example Laptop 14/);
+    expect(sentence).toHaveTextContent("Fake engine 0.0.1");
+    expect(sentence).toHaveTextContent("context 8192");
+
+    const history = screen.getByRole("table", { name: "Saved benchmarks, newest first" });
+    const row = within(history).getAllByRole("row")[1];
+    expect(row).toHaveTextContent("Example Laptop 14");
+    expect(row).toHaveTextContent("Fake engine 0.0.1");
+    expect(row).toHaveTextContent("context 8192");
+  });
+
+  test("lists the history and compares two results side by side", async () => {
+    const user = userEvent.setup();
+    const daemon = new FakeDaemon();
+    const first = fakeBenchRun();
+    const base = fakeBenchRun();
+    const second = fakeBenchRun({
+      id: "b-20260102-000000-0a0b0c0e",
+      started_at: "2026-01-02T00:00:00Z",
+      cases: base.cases.slice(0, 1).map((item) => ({
+        ...item,
+        median: { ...item.median, decode_tokens_per_second: 30 },
+      })),
+    });
+    daemon.benchRuns = [second, first];
+    await renderBench(daemon);
+
+    const history = await screen.findByRole("table", { name: "Saved benchmarks, newest first" });
+    expect(within(history).getAllByRole("row")).toHaveLength(3);
+
+    await user.selectOptions(screen.getByLabelText("First result"), first.id);
+    await user.selectOptions(screen.getByLabelText("Second result"), second.id);
+
+    const compare = await screen.findByRole("table", { name: "Medians of the two results by case" });
+    expect(within(compare).getByText(rate(25))).toBeInTheDocument();
+    expect(within(compare).getByText(rate(30))).toBeInTheDocument();
+    expect(screen.getByText(/^First: Measured on Example Laptop 14/)).toBeInTheDocument();
+    expect(screen.getByText(/^Second: Measured on Example Laptop 14/)).toBeInTheDocument();
+  });
+
+  test("says when the bench is not available", async () => {
+    const daemon = new FakeDaemon();
+    daemon.bench = "off";
+    await renderBench(daemon);
+    expect(await screen.findByText("Bench is not available")).toBeInTheDocument();
+  });
+
+  test("shows the message of a start that the daemon refused because a run holds the bench", async () => {
+    const user = userEvent.setup();
+    const daemon = new FakeDaemon();
+    daemon.instances = [fakeInstance({ state: "ready", ready_at: "2026-01-01T00:00:05Z", load_seconds: 5 })];
+    await renderBench(daemon);
+    const start = await screen.findByRole("button", { name: "Start benchmark" });
+
+    // Another run starts after this page read the list, so the daemon refuses.
+    daemon.benchRunning = fakeBenchRun({ state: "running", ended_at: null });
+    await user.click(start);
+
+    expect(await screen.findByText("The benchmark did not start.")).toBeInTheDocument();
+    expect(
+      screen.getByText("A benchmark runs already. Wait until it ends, or cancel it, and start again."),
+    ).toBeInTheDocument();
+  });
+
+  test("shows the message of a start that the daemon refused because no model is loaded", async () => {
+    const user = userEvent.setup();
+    const daemon = new FakeDaemon();
+    daemon.instances = [fakeInstance({ state: "ready", ready_at: "2026-01-01T00:00:05Z", load_seconds: 5 })];
+    await renderBench(daemon);
+    const start = await screen.findByRole("button", { name: "Start benchmark" });
+
+    // The model stops after this page read the fleet, so the daemon refuses.
+    daemon.instances = [fakeInstance({ state: "stopped" })];
+    await user.click(start);
+
+    expect(await screen.findByText("The benchmark did not start.")).toBeInTheDocument();
+    expect(screen.getByText("No model is loaded, so there is nothing to measure.")).toBeInTheDocument();
+  });
+
+  test("says that a run which has ended is being saved, and offers no cancel", async () => {
+    const daemon = new FakeDaemon();
+    daemon.benchRunning = fakeBenchRun({ state: "done" });
+    await renderBench(daemon);
+
+    expect(await screen.findByText("Saving the result")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancel benchmark" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "Benchmark progress" })).not.toBeInTheDocument();
+  });
+
+  test("shows the message of a cancel that the daemon refused because the run has ended", async () => {
+    const user = userEvent.setup();
+    const daemon = new FakeDaemon();
+    daemon.benchRunning = fakeBenchRun({
+      state: "running",
+      ended_at: null,
+      warmup: null,
+      progress: { step: 1, steps: 7, case: "conversation", run: 0, runs: 3 },
+    });
+    daemon.benchCancelRefused = true;
+    await renderBench(daemon);
+
+    await user.click(await screen.findByRole("button", { name: "Cancel benchmark" }));
+
+    expect(await screen.findByText("The benchmark was not cancelled.")).toBeInTheDocument();
+    expect(screen.getByText("This benchmark has ended, so it cannot be cancelled.")).toBeInTheDocument();
+  });
+});
