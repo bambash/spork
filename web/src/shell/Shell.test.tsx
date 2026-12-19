@@ -365,3 +365,20 @@ describe("Pass", () => {
     expect(screen.queryByRole("heading")).not.toBeInTheDocument();
   });
 });
+
+describe("Shell with tickets", () => {
+  test("hangs the tickets it is given on the pass", () => {
+    render(
+      <Router hook={memoryLocation({ path: "/" }).hook}>
+        <PrefsProvider>
+          <Shell tickets={[<Ticket key="a" compact number="1" title="Sample model" status="Ready" />]}>
+            <p>The page</p>
+          </Shell>
+        </PrefsProvider>
+      </Router>,
+    );
+    const pass = screen.getByRole("group", { name: "Now serving" });
+    expect(within(pass).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(pass).getByText("Sample model")).toBeInTheDocument();
+  });
+});

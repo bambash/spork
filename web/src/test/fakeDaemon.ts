@@ -1,10 +1,12 @@
 // A stand-in for the daemon in tests: the routes that the workbench uses
-// today, with sessions, login codes, the session proof and the event stream.
-// It answers as internal/api does, and it can act as a daemon that is gone
-// or as another program on the port.
+// today, with sessions, login codes, the session proof, the event stream,
+// the fleet (models and instances) and the chat route. It answers as
+// internal/api does, and it can act as a daemon that is gone or as another
+// program on the port. The fleet and the chat answer with the fake engine:
+// their values are invented.
 
 import { base64url, fromBase64url, proofMessage, sessionDigest, sessionId, sessionKey } from "../api/proof";
-import type { Meta } from "../api/types.gen";
+import { TopicFleetInstance, type ChatChunk, type Instance, type Meta, type Model } from "../api/types.gen";
 import { markSecret } from "./fetchLog";
 
 const subtle = globalThis.crypto.subtle;
@@ -41,17 +43,108 @@ function json(status: number, value: unknown): Response {
   });
 }
 
-function error(status: number, code: string, message: string): Response {
-  const response = json(status, { error: { code, message, detail: {} } });
+function error(status: number, code: string, message: string, detail: Record<string, unknown> = {}): Response {
+  const response = json(status, { error: { code, message, detail } });
   if (status === 401) {
     response.headers.set("WWW-Authenticate", "Bearer");
   }
   return response;
 }
 
+// The parsed JSON of a request body. A body that is not JSON reads as empty.
+function parseBody(body: BodyInit | null | undefined): Record<string, unknown> {
+  try {
+    const value: unknown = JSON.parse(typeof body === "string" ? body : "{}");
+    return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
 function randomText(): string {
   return base64url(globalThis.crypto.getRandomValues(new Uint8Array(32)));
 }
+
+/** The demo model of the fake daemon. Invented values. */
+export const fakeModel: Model = {
+  id: "demo-chat", name: "Demo Chat 1B", engine: "fake", format: "gguf",
+  size_bytes: 734_003_200, context_length: 8192, vision: false, demo: true,
+};
+
+/** Returns an instance of the fake daemon in the given state. Invented values. */
+export function fakeInstance(overrides: Partial<Instance> = {}): Instance {
+  return {
+    id: "i-test0001", engine: "fake", engine_name: "Fake engine", model: "demo-chat",
+    model_name: "Demo Chat 1B", served_name: "demo-chat", state: "starting", progress: null,
+    detail: "", port: 41001, pid: 4242, started_at: "2026-01-01T00:00:00Z", ready_at: null,
+    stopped_at: null, load_seconds: null, ready_timeout_seconds: 300, context_length: 8192,
+    failure: null, ...overrides,
+  };
+}
+
+/** Returns one event of a chat stream, as an engine sends it. */
+export function chatEvent(chunk: unknown): string {
+  return `data: ${JSON.stringify(chunk)}\n\n`;
+}
+
+/** Returns a chunk with new text. */
+export function textChunk(text: string): ChatChunk {
+  return { id: "chat-1", model: "demo-chat", choices: [{ index: 0, delta: { content: text }, finish_reason: null }], usage: null };
+}
+
+/** Returns the last chunk of a reply, then the usage chunk, then [DONE], as text. */
+export function chatEnd(completionTokens: number, finish = "stop"): string {
+  return (
+    chatEvent({ id: "chat-1", model: "demo-chat", choices: [{ index: 0, delta: {}, finish_reason: finish }], usage: null }) +
+    chatEvent({
+      id: "chat-1",
+      model: "demo-chat",
+      choices: [],
+      usage: { prompt_tokens: 5, completion_tokens: completionTokens, total_tokens: 5 + completionTokens },
+    }) +
+    "data: [DONE]\n\n"
+  );
+}
+
+/** A chat stream that a test writes to by hand. */
+export class ChatStream {
+  /** 200, Content-Type text/event-stream, body = the stream. */
+  readonly response: Response;
+  /** True once the reader cancelled the body. */
+  cancelled = false;
+  #controller: ReadableStreamDefaultController<Uint8Array> | null = null;
+  readonly #encoder = new TextEncoder();
+
+  constructor() {
+    const body = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        this.#controller = controller;
+      },
+      cancel: () => {
+        this.cancelled = true;
+      },
+    });
+    this.response = new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+  }
+
+  /** Enqueues the UTF-8 bytes of the text. */
+  send(text: string): void {
+    this.#controller?.enqueue(this.#encoder.encode(text));
+  }
+
+  /** Closes the stream. */
+  end(): void {
+    this.#controller?.close();
+  }
+
+  /** Errors the stream, as a broken connection does. */
+  cut(): void {
+    this.#controller?.error(new TypeError("network error"));
+  }
+}
+
+// The states in which an instance holds the engine.
+const ACTIVE_STATES = ["starting", "loading", "ready", "stopping"];
 
 /** The fake daemon. Give its fetch to setFetchHandler or to createApi. */
 export class FakeDaemon {
@@ -59,6 +152,25 @@ export class FakeDaemon {
   meta: Meta = fakeMeta;
   /** Set to answer the event stream with 503, as a daemon without the stream. */
   refuseStream = false;
+  /** "off" answers every fleet route with 503 not_available, as a daemon without the fleet. */
+  fleet: "on" | "off" = "on";
+  /** "off" answers the chat route with 503 not_available. */
+  chatService: "on" | "off" = "on";
+  models: Model[] = [fakeModel];
+  /** The instances, newest first. */
+  instances: Instance[] = [];
+  /** The lines of the engine log that the log route sends. */
+  logLines: string[] = ["fake engine: listening", "fake engine: model read"];
+  /** Set to refuse the next starts with this error. */
+  refuseStart: { status: number; code: string; message: string; detail?: Record<string, unknown> } | null = null;
+  /** The bodies of the start requests, parsed. */
+  readonly starts: unknown[] = [];
+  /** The bodies of the chat requests, parsed. */
+  readonly chats: unknown[] = [];
+  /** Answers a chat request. A test replaces it. The default streams a short reply. */
+  chatHandler: (body: unknown) => Response = () =>
+    new Response(chatEvent(textChunk("Hello")) + chatEvent(textChunk(" there.")) + chatEnd(2), {
+      status: 200, headers: { "Content-Type": "text/event-stream" } });
   /** The host for which the daemon proves. */
   host = FAKE_HOST;
   /** The tokens of the sessions that the daemon knows. */
@@ -81,6 +193,19 @@ export class FakeDaemon {
     markSecret(token);
     this.sessions.add(token);
     return token;
+  }
+
+  /** Changes an instance and publishes its event, as the fleet does. */
+  updateInstance(id: string, change: Partial<Instance>): Instance {
+    const index = this.instances.findIndex((instance) => instance.id === id);
+    const old = this.instances[index];
+    if (!old) {
+      throw new Error(`The fake daemon has no instance ${id}.`);
+    }
+    const updated: Instance = { ...old, ...change };
+    this.instances[index] = updated;
+    this.publish(TopicFleetInstance, updated);
+    return updated;
   }
 
   /** Writes raw text to every open stream. */
@@ -156,10 +281,90 @@ export class FakeDaemon {
           return error(503, "not_available", "This Spork runs without the service that this route needs: events.");
         }
         return this.#events(init.signal ?? undefined);
-      default:
-        return error(404, "not_found", "The admin API has no such route.");
+      case "GET /api/v1/models":
+        return this.#fleet(() => json(200, { models: this.models }));
+      case "GET /api/v1/fleet":
+        return this.#fleet(() => json(200, { instances: this.instances }));
+      case "POST /api/v1/fleet/instances":
+        return this.#fleet(() => this.#start(init.body));
+      case "POST /api/v1/chat/completions":
+        return this.#chat(init.body);
     }
+    const instance = /^(GET|DELETE) \/api\/v1\/fleet\/instances\/([^/]+)(\/log)?$/.exec(route);
+    if (instance) {
+      const [, method = "", id = "", log] = instance;
+      return this.#fleet(() => this.#instance(method, id, log !== undefined));
+    }
+    return error(404, "not_found", "The admin API has no such route.");
   };
+
+  // A route of the fleet answers 503 when this daemon has no fleet.
+  #fleet(answer: () => Response): Response {
+    if (this.fleet === "off") {
+      return error(503, "not_available", "This Spork runs without the service that this route needs: fleet.", {
+        feature: "fleet",
+      });
+    }
+    return answer();
+  }
+
+  #start(body: BodyInit | null | undefined): Response {
+    const parsed = parseBody(body);
+    this.starts.push(parsed);
+    if (this.refuseStart) {
+      const { status, code, message, detail = {} } = this.refuseStart;
+      return error(status, code, message, detail);
+    }
+    const busy = this.instances.find((instance) => ACTIVE_STATES.includes(instance.state));
+    if (busy) {
+      return error(409, "busy", "Another instance is running. Spork runs one instance at a time.", {
+        instance: busy.id,
+      });
+    }
+    const model = this.models.find((entry) => entry.id === parsed.model);
+    if (!model) {
+      return error(404, "model_not_found", "There is no such model.");
+    }
+    const instance = fakeInstance({
+      id: `i-test${String(this.starts.length).padStart(4, "0")}`,
+      model: model.id,
+      model_name: model.name,
+      served_name: model.id,
+      state: "starting",
+    });
+    this.instances.unshift(instance);
+    this.publish(TopicFleetInstance, instance);
+    return json(202, instance);
+  }
+
+  #instance(method: string, id: string, log: boolean): Response {
+    const index = this.instances.findIndex((instance) => instance.id === id);
+    const instance = this.instances[index];
+    if (!instance) {
+      return error(404, "instance_not_found", "There is no such instance.");
+    }
+    if (log) {
+      return json(200, { lines: this.logLines });
+    }
+    if (method === "DELETE") {
+      if (["starting", "loading", "ready"].includes(instance.state)) {
+        return json(202, this.updateInstance(id, { state: "stopping" }));
+      }
+      return json(200, instance);
+    }
+    return json(200, instance);
+  }
+
+  #chat(body: BodyInit | null | undefined): Response {
+    if (this.chatService === "off") {
+      return error(503, "not_available", "This Spork runs without the service that this route needs: chat.", {
+        feature: "chat",
+      });
+    }
+    const parsed = parseBody(body);
+    this.chats.push(parsed);
+    return this.chatHandler(parsed);
+  }
 
   async #ping(query: URLSearchParams): Promise<Response> {
     const challenge = query.get("challenge");

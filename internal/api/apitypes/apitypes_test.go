@@ -146,6 +146,12 @@ func TestWireForm(t *testing.T) {
 			EventEnvelope{Topic: TopicLagged, Time: at, Data: EventLagged{Dropped: 6}},
 			`{"topic":"lagged","time":"2031-03-04T05:06:07Z","data":{"dropped":6}}`,
 		},
+		{
+			"a chat request",
+			ChatRequest{Model: "demo-chat", Messages: []ChatMessage{{Role: "user", Content: "Hello"}}, Stream: true,
+				StreamOptions: &ChatStreamOptions{IncludeUsage: true}},
+			`{"model":"demo-chat","messages":[{"role":"user","content":"Hello"}],"stream":true,"stream_options":{"include_usage":true}}`,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
