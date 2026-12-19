@@ -180,11 +180,11 @@ describe("App", () => {
 
   test("shows the literal twins with plain speech", () => {
     window.history.replaceState(null, "", "/?plain=1");
-    renderAt("/models");
+    renderAt("/engines");
     const main = screen.getByRole("main");
-    expect(within(main).getByText("Models on this machine")).toBeInTheDocument();
+    expect(within(main).getByText("Inference engines on this machine")).toBeInTheDocument();
     expect(within(main).getByText("Not built yet")).toBeInTheDocument();
-    expect(screen.queryByText("The pantry")).not.toBeInTheDocument();
+    expect(screen.queryByText("The stoves")).not.toBeInTheDocument();
     expect(screen.queryByText("Not on the menu yet")).not.toBeInTheDocument();
   });
 

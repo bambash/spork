@@ -13,6 +13,7 @@ import {
   type Instance,
   type Meta,
   type Model,
+  type ModelFolders,
   type ModelSettingsResponse,
   type Vitals,
 } from "../api/types.gen";
@@ -77,7 +78,7 @@ function randomText(): string {
 /** The demo model of the fake daemon. Invented values. */
 export const fakeModel: Model = {
   id: "demo-chat", name: "Demo Chat 1B", engine: "fake", format: "gguf",
-  size_bytes: 734_003_200, context_length: 8192, vision: false, demo: true,
+  size_bytes: 734_003_200, context_length: 8192, vision: false, demo: true, path: "",
 };
 
 /** The launch settings of the demo model: one setting of each type. Invented values. */
@@ -214,6 +215,16 @@ export class FakeDaemon {
   modelSettings: ModelSettingsResponse = fakeModelSettings;
   /** The instances, newest first. */
   instances: Instance[] = [];
+  /** The number of reads of the model list. A scan of the folders is a read. */
+  modelReads = 0;
+  /** The model folders that the folder routes send. Invented paths. */
+  modelFolders: ModelFolders = { dir: "/models/main", extra_dirs: ["/models/more"] };
+  /** "off" answers the folder routes with 503 not_available, as a daemon without a model library. */
+  folderService: "on" | "off" = "on";
+  /** Set to refuse the saves of the folders with this error. */
+  refuseFolders: { status: number; code: string; message: string; field: string } | null = null;
+  /** The bodies of the saves of the folders, parsed. */
+  readonly folderSaves: unknown[] = [];
   /** The lines of the engine log that the log route sends. */
   logLines: string[] = ["fake engine: listening", "fake engine: model read"];
   /** The vitals samples, oldest first. The history route sends them all, the vitals route the last. */
@@ -347,7 +358,12 @@ export class FakeDaemon {
         }
         return this.#events(init.signal ?? undefined);
       case "GET /api/v1/models":
+        this.modelReads += 1;
         return this.#fleet(() => json(200, { models: this.models }));
+      case "GET /api/v1/settings/models":
+        return this.#folders(() => json(200, this.modelFolders));
+      case "PUT /api/v1/settings/models":
+        return this.#folders(() => this.#saveFolders(init.body));
       case "GET /api/v1/fleet":
         return this.#fleet(() => json(200, { instances: this.instances }));
       case "GET /api/v1/vitals":
@@ -385,6 +401,31 @@ export class FakeDaemon {
       });
     }
     return answer();
+  }
+
+  // A route of the model folders answers 503 when this daemon has no model library.
+  #folders(answer: () => Response): Response {
+    if (this.folderService === "off") {
+      return error(503, "not_available", "This Spork runs without the service that this route needs: model_folders.", {
+        feature: "model_folders",
+      });
+    }
+    return answer();
+  }
+
+  #saveFolders(body: BodyInit | null | undefined): Response {
+    const parsed = parseBody(body);
+    this.folderSaves.push(parsed);
+    if (this.refuseFolders) {
+      const { status, code, message, field } = this.refuseFolders;
+      return error(status, code, message, { field });
+    }
+    const extra = Array.isArray(parsed["extra_dirs"]) ? parsed["extra_dirs"] : [];
+    this.modelFolders = {
+      dir: typeof parsed["dir"] === "string" ? parsed["dir"] : "",
+      extra_dirs: extra.filter((dir): dir is string => typeof dir === "string"),
+    };
+    return json(200, this.modelFolders);
   }
 
   #start(body: BodyInit | null | undefined): Response {

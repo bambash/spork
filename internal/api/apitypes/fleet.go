@@ -161,6 +161,9 @@ type Model struct {
 	// Demo says that the model is a pretend model of the fake engine. It
 	// has no files.
 	Demo bool `json:"demo"`
+	// Path is where the model is on this machine: its file, the first file
+	// of a set, or the folder of a checkpoint. It is empty for a demo model.
+	Path string `json:"path"`
 }
 
 // ModelsResponse is the answer of GET /api/v1/models.

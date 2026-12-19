@@ -9,6 +9,7 @@ import { lazy, type ReactElement } from "react";
 
 import { Chat } from "../pages/chat/Chat";
 import { Home } from "../pages/Home";
+import { Models } from "../pages/models/Models";
 import { Serve } from "../pages/serve/Serve";
 import { Settings } from "../pages/settings/Settings";
 import type { StringKey } from "../strings";
@@ -70,6 +71,7 @@ export const routes: readonly RouteEntry[] = [
     title: "nav.models",
     strapline: "page.models.strapline",
     summary: "page.models.summary",
+    element: <Models />,
   },
   {
     id: "discover",

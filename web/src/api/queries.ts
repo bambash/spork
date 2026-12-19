@@ -23,6 +23,8 @@ export const queryKeys = {
   fleetLog: ["fleet.log"],
   /** GET /api/v1/settings/gateway. */
   gatewaySettings: ["settings.gateway"],
+  /** GET /api/v1/settings/models. */
+  modelFolders: ["settings.models"],
   /**
    * GET /api/v1/vitals/history. Home appends each vitals.sample event to it,
    * so the topic has no row in topicQueries.

@@ -53,6 +53,9 @@ type wiring struct {
 	// The blocks set these.
 	hub      *events.Hub
 	services api.Services
+	// library is the model library of the model folders. buildFleet sets
+	// it. It is nil in demo mode, which has pretend models.
+	library *modelLibrary
 	// gatewayAddr is the bound address of the gateway as host:port. The run
 	// file and the meta route report it. It is empty while the daemon has
 	// no gateway.
@@ -119,6 +122,13 @@ func buildServices(ctx context.Context, w *wiring) error {
 	}
 	w.onShutdown("fleet", fleetMgr.Close)
 	w.services.Fleet = fleetMgr
+
+	// The model folders, which the workbench changes while the daemon runs.
+	// Demo mode has none. Leave the field nil then: an interface that holds
+	// a nil pointer counts as a service.
+	if w.library != nil {
+		w.services.ModelFolders = newFolderSettings(w.layout, w.library, w.log)
+	}
 
 	// The gateway.
 	if err := buildGateway(ctx, w, fleetMgr); err != nil {
@@ -261,6 +271,7 @@ func buildFleet(w *wiring) (*fleet.Manager, error) {
 	)
 	if onMachine != nil {
 		modelSource, installSource = onMachine.models, onMachine.installs
+		w.library = onMachine.models
 	}
 	mgr, err := fleet.New(fleet.Deps{
 		Engines:     registry,

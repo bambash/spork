@@ -863,6 +863,11 @@ export interface Model {
    * has no files.
    */
   demo: boolean;
+  /**
+   * Path is where the model is on this machine: its file, the first file
+   * of a set, or the folder of a checkpoint. It is empty for a demo model.
+   */
+  path: string;
 }
 /**
  * ModelsResponse is the answer of GET /api/v1/models.
@@ -1769,6 +1774,59 @@ export const GatewayFieldHost = "host";
  * error is about.
  */
 export const GatewayFieldPort = "port";
+/**
+ * ModelFolders is the answer of GET and PUT /api/v1/settings/models: the
+ * folders that the model library scans, as the config file holds them.
+ */
+export interface ModelFolders {
+  /**
+   * Dir is models.dir: the main model folder, which Spork manages. It is
+   * empty until the user chooses one.
+   */
+  dir: string;
+  /**
+   * ExtraDirs is models.extra_dirs: the other folders that Spork reads
+   * models from.
+   */
+  extra_dirs: string[];
+}
+/**
+ * ModelFoldersRequest is the body of PUT /api/v1/settings/models. It holds
+ * the whole list: a folder that it leaves out is removed. The library scans
+ * the new folders at the next list of the models.
+ */
+export interface ModelFoldersRequest {
+  /**
+   * Dir is the main model folder as a full path, or empty for none.
+   */
+  dir: string;
+  /**
+   * ExtraDirs are the other model folders as full paths.
+   */
+  extra_dirs: string[];
+}
+/**
+ * CodeFolderNotFound: a folder that the request adds does not exist, or
+ * it is a file. The status is 400.
+ */
+export const CodeFolderNotFound = "folder_not_found";
+/**
+ * CodeFolderRepeated: the request names one folder twice. The status is
+ * 400.
+ */
+export const CodeFolderRepeated = "folder_repeated";
+/**
+ * The values of the detail "field" of an error of PUT
+ * /api/v1/settings/models. Each names the field of the request that the
+ * error is about.
+ */
+export const ModelFoldersFieldDir = "dir";
+/**
+ * The values of the detail "field" of an error of PUT
+ * /api/v1/settings/models. Each names the field of the request that the
+ * error is about.
+ */
+export const ModelFoldersFieldExtraDirs = "extra_dirs";
 
 //////////
 // source: vitals.go

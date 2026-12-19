@@ -88,6 +88,11 @@ func TestWireForm(t *testing.T) {
 			`{"host":"0.0.0.0","port":7775,"lan":true,"bound_addr":"0.0.0.0:7775","client_urls":["http://127.0.0.1:7775/v1","http://192.0.2.10:7775/v1"]}`,
 		},
 		{
+			"the model folders",
+			ModelFolders{Dir: "/models/main", ExtraDirs: []string{"/models/more"}},
+			`{"dir":"/models/main","extra_dirs":["/models/more"]}`,
+		},
+		{
 			"the hello event",
 			EventEnvelope{Topic: TopicHello, Time: at, Data: EventHello{Version: "1.2.3"}},
 			`{"topic":"hello","time":"2031-03-04T05:06:07Z","data":{"version":"1.2.3"}}`,
@@ -127,7 +132,7 @@ func TestWireForm(t *testing.T) {
 			"the models",
 			ModelsResponse{Models: []Model{{ID: "demo-mirepoix-9b", Name: "Mirepoix 9B", Engine: "fake", Format: "fake", SizeBytes: 5368709120, ContextLength: 32768, Demo: true}}},
 			`{"models":[{"id":"demo-mirepoix-9b","name":"Mirepoix 9B","engine":"fake","format":"fake",` +
-				`"size_bytes":5368709120,"context_length":32768,"vision":false,"demo":true}]}`,
+				`"size_bytes":5368709120,"context_length":32768,"vision":false,"demo":true,"path":""}]}`,
 		},
 		{
 			"an empty fleet",

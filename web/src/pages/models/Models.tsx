@@ -1,0 +1,319 @@
+import { useDeferredValue, useMemo, useState, type ReactNode } from "react";
+
+import { ApiError } from "../../api/errors";
+import { CodeBusy, type Model } from "../../api/types.gen";
+import { useT } from "../../strings";
+import { Badge } from "../../ui/Badge";
+import { Button } from "../../ui/Button";
+import { EmptyState } from "../../ui/EmptyState";
+import { formatAmount, sizeText } from "../../ui/format";
+import { IconLoad } from "../../ui/icons";
+import { Link } from "../../ui/Link";
+import { Notice } from "../../ui/Notice";
+import { Section } from "../../ui/Section";
+import { Select } from "../../ui/Select";
+import { Spinner } from "../../ui/Spinner";
+import { Table, TBody, TD, TH, THead, TR } from "../../ui/Table";
+import { TextField } from "../../ui/TextField";
+import { isActive, isNotAvailable, useFleet, useLoadModel, useModelSettings, useModels } from "../serve/fleet";
+import { messageOf } from "../serve/Serve";
+import { SettingsPanel } from "../serve/SettingsPanel";
+import { browserStorage, fieldErrors, readLastSettings, writeLastSettings, type StartOptions } from "../serve/settings";
+import { Folders } from "./Folders";
+import { ALL, NO_FILTER, distinct, filterModels, formatLabel, storageByFormat, type ModelFilter } from "./library";
+import styles from "./Models.module.css";
+
+// A load that the daemon refused because another instance runs.
+function isBusy(error: unknown): boolean {
+  return error instanceof ApiError && error.code === CodeBusy;
+}
+
+/** The number of models and their size on the disk, for each format. */
+function StorageTable({ models }: { readonly models: readonly Model[] }) {
+  const t = useT();
+  const summary = storageByFormat(models);
+  return (
+    <Table caption={t("models.storage.caption")}>
+      <THead>
+        <TR>
+          <TH>{t("models.col.format")}</TH>
+          <TH numeric>{t("models.storage.count")}</TH>
+          <TH numeric>{t("models.col.size")}</TH>
+        </TR>
+      </THead>
+      <TBody>
+        {summary.rows.map((row) => (
+          <TR key={row.format}>
+            <TD>{formatLabel(row.format)}</TD>
+            <TD numeric>{formatAmount(row.count)}</TD>
+            <TD numeric>{sizeText(t, row.bytes) ?? t("reading.none")}</TD>
+          </TR>
+        ))}
+        <TR>
+          <TH scope="row">{t("models.storage.total")}</TH>
+          <TD numeric>{formatAmount(summary.count)}</TD>
+          <TD numeric>{sizeText(t, summary.bytes) ?? t("reading.none")}</TD>
+        </TR>
+      </TBody>
+    </Table>
+  );
+}
+
+/** The Models page: every model that Spork found, its storage, and the folders that it scans. */
+export function Models() {
+  const t = useT();
+  const models = useModels();
+  const fleet = useFleet();
+  const load = useLoadModel();
+  const [filter, setFilter] = useState<ModelFilter>(NO_FILTER);
+  const search = useDeferredValue(filter.search);
+  /** The model whose Load runs now. */
+  const [loadingModel, setLoadingModel] = useState<string | null>(null);
+  /** The model that a Load of this page started: its notice points to Serve. */
+  const [started, setStarted] = useState<Model | null>(null);
+  /** The model whose settings panel is open. */
+  const [settingsFor, setSettingsFor] = useState<Model | null>(null);
+  const modelSettings = useModelSettings(settingsFor?.id ?? null);
+
+  const list = models.data?.models;
+  const all = useMemo(() => list ?? [], [list]);
+  const { format, engine } = filter;
+  const shown = useMemo(() => filterModels(all, { search, format, engine }), [all, search, format, engine]);
+  const formats = useMemo(() => distinct(all, "format"), [all]);
+  const engines = useMemo(() => distinct(all, "engine"), [all]);
+  const anyActive = fleet.data?.instances.some(isActive) ?? false;
+  const off = models.isError && isNotAvailable(models.error);
+
+  const onLoad = (model: Model, options?: StartOptions): void => {
+    if (load.isPending) {
+      return;
+    }
+    load.reset();
+    setStarted(null);
+    setLoadingModel(model.id);
+    load.mutate(options === undefined ? { model: model.id } : { model: model.id, options }, {
+      onSuccess: () => {
+        setStarted(model);
+        if (options !== undefined) {
+          writeLastSettings(browserStorage(), model.id, options);
+          setSettingsFor(null);
+        }
+      },
+      onSettled: () => setLoadingModel(null),
+    });
+  };
+
+  const onOpenSettings = (model: Model): void => {
+    load.reset();
+    setSettingsFor(model);
+  };
+
+  let body: ReactNode;
+  if (off) {
+    body = (
+      <Notice kind="info" title={t("serve.notAvailable.title")}>
+        {t("serve.notAvailable.body")}
+      </Notice>
+    );
+  } else if (models.isPending) {
+    body = (
+      <p className={styles.quiet}>
+        <Spinner size={16} /> {t("models.reading")}
+      </p>
+    );
+  } else if (models.isError) {
+    body = (
+      <Notice
+        kind="failure"
+        title={t("models.failed")}
+        actions={
+          <Button size="small" onClick={() => void models.refetch()}>
+            {t("action.tryAgain")}
+          </Button>
+        }
+      >
+        {messageOf(t, models.error)}
+      </Notice>
+    );
+  } else if (all.length === 0) {
+    body = <EmptyState title={t("models.empty")}>{t("models.emptyHint")}</EmptyState>;
+  } else {
+    body = (
+      <>
+        <div className={styles.filters}>
+          <TextField
+            type="search"
+            label={t("models.search")}
+            hint={t("models.search.hint")}
+            className={styles.search}
+            value={filter.search}
+            onChange={(event) => {
+              const value = event.target.value;
+              setFilter((old) => ({ ...old, search: value }));
+            }}
+            autoComplete="off"
+            spellCheck={false}
+          />
+          <Select
+            label={t("models.filter.format")}
+            value={filter.format}
+            options={[
+              { value: ALL, label: t("models.filter.allFormats") },
+              ...formats.map((value) => ({ value, label: formatLabel(value) })),
+            ]}
+            onChange={(event) => {
+              const value = event.target.value;
+              setFilter((old) => ({ ...old, format: value }));
+            }}
+          />
+          <Select
+            label={t("models.filter.engine")}
+            value={filter.engine}
+            options={[
+              { value: ALL, label: t("models.filter.allEngines") },
+              ...engines.map((value) => ({ value, label: value })),
+            ]}
+            onChange={(event) => {
+              const value = event.target.value;
+              setFilter((old) => ({ ...old, engine: value }));
+            }}
+          />
+        </div>
+        <p className={styles.quiet} aria-live="polite">
+          {t("models.count", { shown: formatAmount(shown.length), total: formatAmount(all.length) })}
+        </p>
+        {anyActive ? <p className={styles.quiet}>{t("serve.oneAtATime")}</p> : null}
+        {started !== null ? (
+          <Notice
+            kind="success"
+            live
+            title={t("models.loadStarted", { model: started.name })}
+            actions={<Link href="/serve">{t("action.openServe")}</Link>}
+            onDismiss={() => setStarted(null)}
+          >
+            {t("models.loadStarted.body")}
+          </Notice>
+        ) : null}
+        {load.isError && settingsFor === null ? (
+          <Notice
+            kind="failure"
+            live
+            onDismiss={() => load.reset()}
+            title={t(isBusy(load.error) ? "serve.busy.title" : "serve.failed.load")}
+          >
+            {isBusy(load.error) ? t("serve.oneAtATime") : messageOf(t, load.error)}
+          </Notice>
+        ) : null}
+        {shown.length === 0 ? (
+          <EmptyState
+            title={t("models.noMatch")}
+            action={
+              <Button size="small" onClick={() => setFilter(NO_FILTER)}>
+                {t("action.clearFilters")}
+              </Button>
+            }
+          >
+            {t("models.noMatchHint")}
+          </EmptyState>
+        ) : (
+          <Table caption={t("models.list.caption")}>
+            <THead>
+              <TR>
+                <TH>{t("models.col.name")}</TH>
+                <TH>{t("models.col.format")}</TH>
+                <TH>{t("models.col.engine")}</TH>
+                <TH numeric>{t("models.col.size")}</TH>
+                <TH numeric>{t("models.col.context")}</TH>
+                <TH>{t("models.col.path")}</TH>
+                <TH>
+                  <span className="visually-hidden">{t("models.col.action")}</span>
+                </TH>
+              </TR>
+            </THead>
+            <TBody>
+              {shown.map((model) => (
+                <TR key={model.id}>
+                  <TD>
+                    {model.name}
+                    {model.demo ? (
+                      <>
+                        {" "}
+                        <Badge>{t("serve.demo")}</Badge>
+                      </>
+                    ) : null}
+                  </TD>
+                  <TD>{formatLabel(model.format)}</TD>
+                  <TD>{model.engine}</TD>
+                  <TD numeric>{sizeText(t, model.size_bytes) ?? t("reading.none")}</TD>
+                  <TD numeric>
+                    {model.context_length > 0
+                      ? t("serve.context.tokens", { amount: formatAmount(model.context_length) })
+                      : t("reading.none")}
+                  </TD>
+                  <TD>
+                    {model.path !== "" ? (
+                      <span className={styles.path}>{model.path}</span>
+                    ) : (
+                      t("models.path.none")
+                    )}
+                  </TD>
+                  <TD>
+                    <span className={styles.actions}>
+                      <Button
+                        size="small"
+                        variant="plain"
+                        icon={<IconLoad />}
+                        busy={loadingModel === model.id}
+                        aria-label={t("serve.loadModel", { model: model.name })}
+                        onClick={() => onLoad(model)}
+                      >
+                        {t("action.load")}
+                      </Button>
+                      <Button
+                        size="small"
+                        variant="quiet"
+                        aria-label={t("serve.settings.openModel", { model: model.name })}
+                        onClick={() => onOpenSettings(model)}
+                      >
+                        {t("serve.settings.open")}
+                      </Button>
+                    </span>
+                  </TD>
+                </TR>
+              ))}
+            </TBody>
+          </Table>
+        )}
+        {settingsFor !== null ? (
+          <SettingsPanel
+            model={settingsFor}
+            settings={modelSettings.data}
+            readError={modelSettings.isError ? messageOf(t, modelSettings.error) : null}
+            last={readLastSettings(browserStorage(), settingsFor.id)}
+            busy={load.isPending}
+            problems={fieldErrors(load.error)}
+            loadMessage={
+              load.isError ? (isBusy(load.error) ? t("serve.oneAtATime") : messageOf(t, load.error)) : null
+            }
+            onLoad={(options) => onLoad(settingsFor, options)}
+            onClose={() => setSettingsFor(null)}
+          />
+        ) : null}
+      </>
+    );
+  }
+
+  return (
+    <div className={styles.models}>
+      {list !== undefined && list.length > 0 ? (
+        <Section title={t("models.storage.title")}>
+          <StorageTable models={all} />
+        </Section>
+      ) : null}
+      <Section title={t("models.list.title")}>{body}</Section>
+      <Section title={t("models.folders.title")}>
+        <Folders />
+      </Section>
+    </div>
+  );
+}
