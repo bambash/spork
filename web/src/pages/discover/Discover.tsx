@@ -29,15 +29,18 @@ import {
   useHubSearch,
   type SearchInput,
 } from "./discoverData";
+import { CatalogView } from "./Catalog";
 import { Downloads } from "./Downloads";
 import { RepoView } from "./RepoView";
 import styles from "./Discover.module.css";
 
 /**
- * The Discover page: a search of the Hugging Face Hub, the detail of a repo
- * with its choices and its model card, and the download list. It asks the
- * Hub nothing until the user presses Search. With the download manager it
- * reads the download list of the daemon at once.
+ * The Discover page: the catalog of the models that Spork knows to run, a
+ * search of the Hugging Face Hub, the detail of a repo with its choices and
+ * its model card, and the download list. It asks the Hub nothing until the
+ * user presses Search. It reads the catalog, and with the download manager
+ * the download list, at once. Without the Hub client the catalog stays, and
+ * a notice takes the place of the search.
  */
 export function Discover() {
   const t = useT();
@@ -47,21 +50,13 @@ export function Discover() {
   const [repo, setRepo] = useState<string | null>(null);
   const search = useHubSearch(submitted);
 
-  const missing =
-    (meta.data !== undefined && !meta.data.features.includes(HUB_FEATURE)) ||
-    (search.isError && isNotAvailable(search.error));
-  if (missing) {
-    return (
-      <div className={styles.discover}>
-        <Notice kind="info" title={t("discover.notAvailable.title")}>
-          {t("discover.notAvailable.body")}
-        </Notice>
-      </div>
-    );
-  }
   if (repo !== null) {
     return <RepoView repo={repo} onBack={() => setRepo(null)} after={<Downloads />} />;
   }
+
+  const hubMissing =
+    (meta.data !== undefined && !meta.data.features.includes(HUB_FEATURE)) ||
+    (search.isError && isNotAvailable(search.error));
 
   const onSubmit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
@@ -70,41 +65,50 @@ export function Discover() {
 
   return (
     <div className={styles.discover}>
-      <Section title={t("discover.search.title")}>
-        <form role="search" aria-label={t("discover.search.label")} className={styles.form} onSubmit={onSubmit}>
-          <TextField
-            label={t("discover.search.text")}
-            value={draft.text}
-            maxLength={MAX_QUERY_LENGTH}
-            onChange={(event) => setDraft({ ...draft, text: event.target.value })}
-          />
-          <Segmented
-            label={t("discover.search.format")}
-            value={draft.format}
-            options={FORMAT_FILTERS.map(([value, key]) => ({ value, label: t(key) }))}
-            onChange={(format) => setDraft({ ...draft, format })}
-          />
-          <Select
-            label={t("discover.search.task")}
-            value={draft.task}
-            options={TASKS.map(([value, key]) => ({ value, label: t(key) }))}
-            onChange={(event) => setDraft({ ...draft, task: event.target.value })}
-          />
-          <Select
-            label={t("discover.search.sort")}
-            value={draft.sort}
-            options={SORTS.map(([value, key]) => ({ value, label: t(key) }))}
-            onChange={(event) => setDraft({ ...draft, sort: toSort(event.target.value) })}
-          />
-          <Button type="submit" variant="primary">
-            {t("action.search")}
-          </Button>
-        </form>
-        <p className={styles.hint}>{t("discover.search.privacy")}</p>
-      </Section>
-      <Section title={t("discover.results.title")}>
-        <Results submitted={submitted !== null} search={search} onOpen={setRepo} />
-      </Section>
+      <CatalogView />
+      {hubMissing ? (
+        <Notice kind="info" title={t("discover.notAvailable.title")}>
+          {t("discover.notAvailable.body")}
+        </Notice>
+      ) : (
+        <>
+          <Section title={t("discover.search.title")}>
+            <form role="search" aria-label={t("discover.search.label")} className={styles.form} onSubmit={onSubmit}>
+              <TextField
+                label={t("discover.search.text")}
+                value={draft.text}
+                maxLength={MAX_QUERY_LENGTH}
+                onChange={(event) => setDraft({ ...draft, text: event.target.value })}
+              />
+              <Segmented
+                label={t("discover.search.format")}
+                value={draft.format}
+                options={FORMAT_FILTERS.map(([value, key]) => ({ value, label: t(key) }))}
+                onChange={(format) => setDraft({ ...draft, format })}
+              />
+              <Select
+                label={t("discover.search.task")}
+                value={draft.task}
+                options={TASKS.map(([value, key]) => ({ value, label: t(key) }))}
+                onChange={(event) => setDraft({ ...draft, task: event.target.value })}
+              />
+              <Select
+                label={t("discover.search.sort")}
+                value={draft.sort}
+                options={SORTS.map(([value, key]) => ({ value, label: t(key) }))}
+                onChange={(event) => setDraft({ ...draft, sort: toSort(event.target.value) })}
+              />
+              <Button type="submit" variant="primary">
+                {t("action.search")}
+              </Button>
+            </form>
+            <p className={styles.hint}>{t("discover.search.privacy")}</p>
+          </Section>
+          <Section title={t("discover.results.title")}>
+            <Results submitted={submitted !== null} search={search} onOpen={setRepo} />
+          </Section>
+        </>
+      )}
       <Downloads />
     </div>
   );

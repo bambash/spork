@@ -1,7 +1,7 @@
 // A stand-in for the daemon in tests: the routes that the workbench uses
 // today, with sessions, login codes, the session proof, the event stream,
 // the fleet (models, instances and the unload rules), the vitals, the chat
-// route, the doctor, the usage, the bench and the Hub. It answers as internal/api does,
+// route, the doctor, the usage, the bench, the Hub and the catalog. It answers as internal/api does,
 // and it can act as a daemon that is gone or as another program on the port.
 // The fleet and the chat answer with the fake engine: their values are invented.
 
@@ -13,6 +13,7 @@ import {
   type BenchRun,
   type BenchSample,
   type BenchSummary,
+  type Catalog,
   type ChatChunk,
   type Engine,
   type FleetPolicy,
@@ -271,6 +272,81 @@ export function fakeDownload(overrides: Partial<HubDownload> = {}): HubDownload 
     failure: null, created_at: "2026-01-01T00:00:00Z", ended_at: null, ...overrides,
   };
 }
+
+/**
+ * The catalog of the fake daemon: one family with a variant that has a
+ * download source (the first choice of the fake Hub repo) and a range of
+ * speeds, and a variant without a source, with a note and a measurement
+ * without an engine version. Invented values. The speeds of the first
+ * variant are not in the order of the columns, so a test sees that the page
+ * orders them.
+ */
+export const fakeCatalog: Catalog = {
+  schema_version: 1,
+  version: 1,
+  families: [
+    {
+      id: "heron-7b",
+      name: "Heron 7B",
+      good_at: "Short answers to plain questions.",
+      good_at_provenance: { field_note: "FN-90", source: "" },
+      variants: [
+        {
+          id: "heron-7b-q4-k-m",
+          format: "gguf",
+          quant: "Q4_K_M",
+          engine: "llamacpp",
+          engine_provenance: { field_note: "FN-91", source: "" },
+          download: {
+            repo: fakeHubRepo.id,
+            revision: fakeHubRepo.commit,
+            choice: "gguf:heron-7b-Q4_K_M.gguf",
+            size_bytes: 4_402_341_478 + 629_145_600,
+            provenance: { field_note: "", source: "Test bench notes" },
+          },
+          measurements: [
+            {
+              device: "Testbook 14",
+              engine: "llamacpp",
+              engine_version: "b1234",
+              provenance: { field_note: "", source: "Test bench notes" },
+              speeds: [
+                { workload: "prompt", tokens_per_second: 1500, tokens_per_second_high: 1800 },
+                { workload: "conversation", tokens_per_second: 42.5, tokens_per_second_high: 0 },
+                { workload: "structured", tokens_per_second: 80, tokens_per_second_high: 0 },
+                { workload: "prose", tokens_per_second: 38, tokens_per_second_high: 0 },
+              ],
+            },
+          ],
+          note: "",
+          note_provenance: null,
+        },
+        {
+          id: "heron-7b-nvfp4",
+          format: "basalt_pack",
+          quant: "NVFP4",
+          engine: "basalt",
+          engine_provenance: { field_note: "FN-91", source: "" },
+          download: null,
+          measurements: [
+            {
+              device: "Testbook 14",
+              engine: "basalt",
+              engine_version: "",
+              provenance: { field_note: "FN-92", source: "" },
+              speeds: [
+                { workload: "conversation", tokens_per_second: 61, tokens_per_second_high: 0 },
+                { workload: "prompt", tokens_per_second: 2400, tokens_per_second_high: 0 },
+              ],
+            },
+          ],
+          note: "Needs the newest graphics driver.",
+          note_provenance: { field_note: "FN-93", source: "" },
+        },
+      ],
+    },
+  ],
+};
 
 /** Returns one event of a chat stream, as an engine sends it. */
 export function chatEvent(chunk: unknown): string {
@@ -553,6 +629,20 @@ export class FakeDaemon {
   readonly downloadRequests: { readonly route: string; readonly body: unknown }[] = [];
   /** Set to refuse the next download request with this error. It is cleared after one use. */
   refuseDownload: { status: number; code: string; message: string } | null = null;
+  /** While set, an add of a download waits for this promise before it answers. */
+  downloadHold: Promise<void> | null = null;
+  /** "off" answers the catalog route with 503 not_available. */
+  catalogService: "on" | "off" = "on";
+  /**
+   * The catalog that the catalog route sends. A page reads it only when the
+   * meta lists "catalog", and fakeMeta does not, so the default changes no
+   * other test.
+   */
+  catalog: Catalog = fakeCatalog;
+  /** Set to refuse every catalog request with this error. */
+  refuseCatalog: { status: number; code: string; message: string } | null = null;
+  /** The number of reads of the catalog. */
+  catalogReads = 0;
   /** Set to refuse the next starts with this error. */
   refuseStart: { status: number; code: string; message: string; detail?: Record<string, unknown> } | null = null;
   /** The bodies of the start requests, parsed. */
@@ -782,6 +872,13 @@ export class FakeDaemon {
         return this.#hub(url, () => json(200, this.hubRepo));
       case "GET /api/v1/hub/card":
         return this.#hub(url, () => json(200, this.hubCard));
+      case "GET /api/v1/catalog":
+        this.catalogReads += 1;
+        if (this.refuseCatalog) {
+          const { status, code, message } = this.refuseCatalog;
+          return error(status, code, message);
+        }
+        return this.#service(this.catalogService, "catalog", () => json(200, this.catalog));
     }
     const settings = /^GET \/api\/v1\/models\/([^/]+)\/settings$/.exec(route);
     if (settings) {
@@ -1086,7 +1183,7 @@ export class FakeDaemon {
 
   // The download routes, as internal/api/hub.go answers them. A page asks
   // them only when the meta names "downloads".
-  #downloads(route: string, body: BodyInit | null | undefined): Response {
+  async #downloads(route: string, body: BodyInit | null | undefined): Promise<Response> {
     const parsed: unknown = typeof body === "string" ? JSON.parse(body) : null;
     this.downloadRequests.push({ route, body: parsed });
     if (this.refuseDownload) {
@@ -1098,6 +1195,10 @@ export class FakeDaemon {
       return json(200, { downloads: this.hubDownloads });
     }
     if (route === "POST /api/v1/hub/downloads") {
+      // The request is recorded before the hold, so a test sees it while it waits.
+      if (this.downloadHold !== null) {
+        await this.downloadHold;
+      }
       const request = parsed as { repo: string; revision: string; choice: string };
       const choice = this.hubRepo.choices.find((item) => item.id === request.choice);
       const job = fakeDownload({
