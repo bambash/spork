@@ -1,0 +1,144 @@
+package machine
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestJudge(t *testing.T) {
+	spark := func(change func(*Profile)) Profile {
+		profile := Profile{
+			Device:  &Device{Maker: "ASUS", Model: "ProArt P16 H7607BA"},
+			Windows: &Windows{Architecture: ArchARM64},
+			GPU:     ptr(referenceGPU()),
+		}
+		if change != nil {
+			change(&profile)
+		}
+		return profile
+	}
+	tests := []struct {
+		name    string
+		profile Profile
+		want    VerdictKind
+		reason  []string
+	}{
+		{name: "the confirmed device", profile: spark(nil), want: VerdictSpark, reason: []string{"tested on this device"}},
+		{name: "the confirmed device in other letters", want: VerdictSpark,
+			profile: spark(func(p *Profile) { p.Device = &Device{Maker: " asus ", Model: "PROART p16 h7607ba"} })},
+		{name: "another device", want: VerdictSparkUntested, reason: []string{"not tested", "Example Maker Example Laptop"},
+			profile: spark(func(p *Profile) { p.Device = &Device{Maker: "Example Maker", Model: "Example Laptop"} })},
+		{name: "the same maker and another model", want: VerdictSparkUntested,
+			profile: spark(func(p *Profile) { p.Device.Model = "Other Model" })},
+		{name: "a device that is not named", want: VerdictSparkUntested, reason: []string{"could not find out which device"},
+			profile: spark(func(p *Profile) {
+				p.Device = nil
+				p.DeviceAbsent = &Absent{Code: AbsentReadFailed, Message: "Example reason."}
+			})},
+		{name: "two GPUs", want: VerdictSpark, reason: []string{"lists 2 GPUs", "uses the one with the largest memory share", "NVIDIA RTX Spark N1X"},
+			profile: spark(func(p *Profile) { p.OtherGPUs = []GPU{{Index: 3, Name: "Example GPU", MemoryShareBytes: gib}} })},
+		{name: "not Windows", want: VerdictNotSpark, reason: []string{"not Windows"},
+			profile: Profile{WindowsAbsent: &Absent{Code: AbsentNotSupported, Message: "Example."}}},
+		{name: "Windows cannot be read", want: VerdictUnknown, reason: []string{"could not find out whether this is Windows on Arm", "Example reason."},
+			profile: Profile{WindowsAbsent: &Absent{Code: AbsentReadFailed, Message: "Example reason."}}},
+		{name: "Windows on x64", want: VerdictNotSpark, reason: []string{"amd64", "Arm processor"},
+			profile: spark(func(p *Profile) { p.Windows.Architecture = ArchAMD64 })},
+		{name: "Windows on another architecture", want: VerdictNotSpark, reason: []string{"0x01c4"},
+			profile: spark(func(p *Profile) { p.Windows.Architecture = "0x01c4" })},
+		{name: "no tool", want: VerdictUnknown, reason: []string{"no NVIDIA tool", "could not find out"},
+			profile: spark(func(p *Profile) {
+				p.GPU = nil
+				p.GPUAbsent = &Absent{Code: AbsentToolMissing, Message: "Example."}
+			})},
+		{name: "no GPU in the list", want: VerdictNotSpark, reason: []string{"no NVIDIA GPU with a memory share"},
+			profile: spark(func(p *Profile) {
+				p.GPU = nil
+				p.GPUAbsent = &Absent{Code: AbsentNotFound, Message: "Example."}
+			})},
+		{name: "a tool that fails", want: VerdictUnknown, reason: []string{"could not find out whether", "Example reason."},
+			profile: spark(func(p *Profile) {
+				p.GPU = nil
+				p.GPUAbsent = &Absent{Code: AbsentToolFailed, Message: "Example reason."}
+			})},
+		{name: "a profile with no reason", want: VerdictUnknown, reason: []string{"does not say why"},
+			profile: spark(func(p *Profile) { p.GPU = nil })},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := judge(tt.profile)
+			if got.Kind != tt.want {
+				t.Errorf("Kind = %q, want %q (%s)", got.Kind, tt.want, got.Reason)
+			}
+			for _, part := range tt.reason {
+				if !strings.Contains(got.Reason, part) {
+					t.Errorf("Reason = %q, want it to hold %q", got.Reason, part)
+				}
+			}
+			checkMessage(t, got.Reason)
+		})
+	}
+}
+
+// The first thing that is missing names the reason: Windows comes before the
+// architecture, and the architecture before the tool.
+func TestJudgeNamesTheFirstMissingThing(t *testing.T) {
+	profile := Profile{
+		WindowsAbsent: &Absent{Code: AbsentNotSupported},
+		GPUAbsent:     &Absent{Code: AbsentToolMissing},
+	}
+	if got := judge(profile); !strings.Contains(got.Reason, "not Windows") {
+		t.Errorf("Reason = %q, want the reason about Windows", got.Reason)
+	}
+	profile = Profile{
+		Windows:   &Windows{Architecture: ArchAMD64},
+		GPUAbsent: &Absent{Code: AbsentToolMissing},
+	}
+	if got := judge(profile); !strings.Contains(got.Reason, "architecture") {
+		t.Errorf("Reason = %q, want the reason about the architecture", got.Reason)
+	}
+}
+
+func TestTheListOfConfirmedDevices(t *testing.T) {
+	devices := confirmedDevices()
+	if len(devices) != 1 || devices[0].maker != "ASUS" || devices[0].model != "ProArt P16 H7607BA" {
+		t.Errorf("confirmedDevices = %+v, want the reference machine only", devices)
+	}
+}
+
+func TestDeviceName(t *testing.T) {
+	tests := []struct {
+		device Device
+		want   string
+	}{
+		{Device{Maker: "A", Model: "B"}, "A B"},
+		{Device{Model: "B"}, "B"},
+		{Device{Maker: "A"}, "A device without a model in its firmware"},
+		{Device{}, "device without a maker and a model in its firmware"},
+	}
+	for _, tt := range tests {
+		if got := deviceName(tt.device); got != tt.want {
+			t.Errorf("deviceName(%+v) = %q, want %q", tt.device, got, tt.want)
+		}
+	}
+}
+
+// Every kind of tool failure is "could not find out", and only a list
+// without a GPU is "no".
+func TestJudgeSeparatesUnknownFromNo(t *testing.T) {
+	for code, want := range map[AbsentCode]VerdictKind{
+		AbsentToolMissing: VerdictUnknown,
+		AbsentToolFailed:  VerdictUnknown,
+		AbsentTimedOut:    VerdictUnknown,
+		AbsentBadOutput:   VerdictUnknown,
+		AbsentReadFailed:  VerdictUnknown,
+		AbsentNotFound:    VerdictNotSpark,
+	} {
+		profile := Profile{
+			Windows:   &Windows{Architecture: ArchARM64},
+			GPUAbsent: &Absent{Code: code, Message: "Example."},
+		}
+		if got := judge(profile); got.Kind != want {
+			t.Errorf("a GPU that is missing with the code %q gives %q, want %q", code, got.Kind, want)
+		}
+	}
+}

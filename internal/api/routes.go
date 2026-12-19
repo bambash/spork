@@ -31,6 +31,8 @@ func (s *Server) routes() {
 	s.route("POST /api/v1/auth/logout", session, s.handleLogout)
 
 	s.route("POST /api/v1/daemon/stop", session, s.handleDaemonStop)
+
+	s.route("GET /api/v1/machine", session, s.handleMachine)
 }
 
 // access says who may call a route.
