@@ -1,5 +1,7 @@
 package apitypes
 
+import "time"
+
 // ModelDeletePath is one path that the delete of a model removes.
 type ModelDeletePath struct {
 	// Path is the full path on this machine.
@@ -123,3 +125,86 @@ const (
 // ModelDeleteDetailRemaining is the key of the detail of
 // CodeModelDeleteIncomplete: a list of full paths.
 const ModelDeleteDetailRemaining = "remaining"
+
+// LibraryStorage is the answer of GET /api/v1/library/storage: the space
+// that the models of each model folder take on the disk. The route reads
+// sizes only and changes nothing.
+type LibraryStorage struct {
+	// Folders are the model folders: the main models folder first, then the
+	// other folders in the order of the settings.
+	Folders []StorageFolder `json:"folders"`
+	// Duplicates are the groups of models that Spork downloaded from the
+	// same repo into two or more folders of the main models folder, such as
+	// two quantisations of one model. Spork compares only its own downloads,
+	// and it reads no model file to find a copy.
+	Duplicates []StorageDuplicate `json:"duplicates"`
+	// Partial says that the measure stopped at its limit of 200,000 files or
+	// 3 seconds, so some sizes are lower bounds. Each such model has Partial
+	// set.
+	Partial bool `json:"partial"`
+	// MeasuredAt is when Spork measured the folders. The daemon answers with
+	// the same measure for 30 seconds, while the folders and the list of
+	// models stay the same. The last use is read at each call.
+	MeasuredAt time.Time `json:"measured_at"`
+}
+
+// StorageFolder is one model folder in the storage view.
+type StorageFolder struct {
+	// Path is the folder as the settings name it, cleaned.
+	Path string `json:"path"`
+	// Managed says that the folder is the main models folder, where Spork
+	// downloads and deletes. Spork only reads the other folders.
+	Managed bool `json:"managed"`
+	// ModelBytes is the space on disk of the models of the folder.
+	ModelBytes int64 `json:"model_bytes"`
+	// FreeBytes is the free space of the disk of the folder for this user.
+	// It is null when the system does not say.
+	FreeBytes *int64 `json:"free_bytes" tstype:"number | null,required"`
+	// TotalBytes is the size of that disk for this user. It is null when the
+	// system does not say.
+	TotalBytes *int64 `json:"total_bytes" tstype:"number | null,required"`
+	// Models are the models of the folder, the largest first.
+	Models []StorageModel `json:"models"`
+}
+
+// StorageModel is one model in the storage view.
+type StorageModel struct {
+	// ID is the ID of the model.
+	ID string `json:"id"`
+	// Name is the name of the model that people read.
+	Name string `json:"name"`
+	// Format is the file format of the model, such as "gguf".
+	Format string `json:"format"`
+	// Engine is the ID of the engine that serves the model.
+	Engine string `json:"engine"`
+	// Path is the model file, the first file of a set, or the folder of a
+	// checkpoint.
+	Path string `json:"path"`
+	// SizeBytes is the space on disk of the files of the model, as Windows
+	// counts it for a compressed or a sparse file. For a Basalt pack it is
+	// the size that the header of the pack gives, so the route opens no
+	// model file.
+	SizeBytes int64 `json:"size_bytes"`
+	// Partial says that the measure stopped at its limit before it counted
+	// every file of the model, so SizeBytes is a lower bound.
+	Partial bool `json:"partial"`
+	// Deletable says that the model lies in the main models folder, so the
+	// delete routes take it. They can still refuse it, for example while it
+	// is loaded.
+	Deletable bool `json:"deletable"`
+	// LastUsedAt is the last use of the model: when an instance of it became
+	// ready, its last request, or its end. It is null when Spork has no
+	// record of a use.
+	LastUsedAt *time.Time `json:"last_used_at" tstype:"string /* RFC 3339 */ | null,required"`
+}
+
+// StorageDuplicate is a group of models that Spork downloaded from one repo
+// into two or more folders.
+type StorageDuplicate struct {
+	// Repo is the repo ID that the download records name: owner/name.
+	Repo string `json:"repo"`
+	// Models are the IDs of the models of the group, sorted.
+	Models []string `json:"models"`
+	// TotalBytes is the space on disk of the models of the group.
+	TotalBytes int64 `json:"total_bytes"`
+}

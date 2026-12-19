@@ -2808,6 +2808,137 @@ export const CodeModelDeleteIncomplete = "model_delete_incomplete";
  * CodeModelDeleteIncomplete: a list of full paths.
  */
 export const ModelDeleteDetailRemaining = "remaining";
+/**
+ * LibraryStorage is the answer of GET /api/v1/library/storage: the space
+ * that the models of each model folder take on the disk. The route reads
+ * sizes only and changes nothing.
+ */
+export interface LibraryStorage {
+  /**
+   * Folders are the model folders: the main models folder first, then the
+   * other folders in the order of the settings.
+   */
+  folders: StorageFolder[];
+  /**
+   * Duplicates are the groups of models that Spork downloaded from the
+   * same repo into two or more folders of the main models folder, such as
+   * two quantisations of one model. Spork compares only its own downloads,
+   * and it reads no model file to find a copy.
+   */
+  duplicates: StorageDuplicate[];
+  /**
+   * Partial says that the measure stopped at its limit of 200,000 files or
+   * 3 seconds, so some sizes are lower bounds. Each such model has Partial
+   * set.
+   */
+  partial: boolean;
+  /**
+   * MeasuredAt is when Spork measured the folders. The daemon answers with
+   * the same measure for 30 seconds, while the folders and the list of
+   * models stay the same. The last use is read at each call.
+   */
+  measured_at: string /* RFC 3339 */;
+}
+/**
+ * StorageFolder is one model folder in the storage view.
+ */
+export interface StorageFolder {
+  /**
+   * Path is the folder as the settings name it, cleaned.
+   */
+  path: string;
+  /**
+   * Managed says that the folder is the main models folder, where Spork
+   * downloads and deletes. Spork only reads the other folders.
+   */
+  managed: boolean;
+  /**
+   * ModelBytes is the space on disk of the models of the folder.
+   */
+  model_bytes: number /* int64 */;
+  /**
+   * FreeBytes is the free space of the disk of the folder for this user.
+   * It is null when the system does not say.
+   */
+  free_bytes: number | null;
+  /**
+   * TotalBytes is the size of that disk for this user. It is null when the
+   * system does not say.
+   */
+  total_bytes: number | null;
+  /**
+   * Models are the models of the folder, the largest first.
+   */
+  models: StorageModel[];
+}
+/**
+ * StorageModel is one model in the storage view.
+ */
+export interface StorageModel {
+  /**
+   * ID is the ID of the model.
+   */
+  id: string;
+  /**
+   * Name is the name of the model that people read.
+   */
+  name: string;
+  /**
+   * Format is the file format of the model, such as "gguf".
+   */
+  format: string;
+  /**
+   * Engine is the ID of the engine that serves the model.
+   */
+  engine: string;
+  /**
+   * Path is the model file, the first file of a set, or the folder of a
+   * checkpoint.
+   */
+  path: string;
+  /**
+   * SizeBytes is the space on disk of the files of the model, as Windows
+   * counts it for a compressed or a sparse file. For a Basalt pack it is
+   * the size that the header of the pack gives, so the route opens no
+   * model file.
+   */
+  size_bytes: number /* int64 */;
+  /**
+   * Partial says that the measure stopped at its limit before it counted
+   * every file of the model, so SizeBytes is a lower bound.
+   */
+  partial: boolean;
+  /**
+   * Deletable says that the model lies in the main models folder, so the
+   * delete routes take it. They can still refuse it, for example while it
+   * is loaded.
+   */
+  deletable: boolean;
+  /**
+   * LastUsedAt is the last use of the model: when an instance of it became
+   * ready, its last request, or its end. It is null when Spork has no
+   * record of a use.
+   */
+  last_used_at: string /* RFC 3339 */ | null;
+}
+/**
+ * StorageDuplicate is a group of models that Spork downloaded from one repo
+ * into two or more folders.
+ */
+export interface StorageDuplicate {
+  /**
+   * Repo is the repo ID that the download records name: owner/name.
+   */
+  repo: string;
+  /**
+   * Models are the IDs of the models of the group, sorted.
+   */
+  models: string[];
+  /**
+   * TotalBytes is the space on disk of the models of the group.
+   */
+  total_bytes: number /* int64 */;
+}
 
 //////////
 // source: machine.go

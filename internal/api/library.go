@@ -113,3 +113,48 @@ func (s *Server) handleModelDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	WriteJSON(w, http.StatusOK, out)
 }
+
+// modelStorageFeature is the name of the storage view in Meta.Features.
+const modelStorageFeature = "model_storage"
+
+// ModelStorage is what the API asks of the storage view of the model
+// folders. The daemon implements it.
+type ModelStorage interface {
+	// Storage returns the space on disk of the models of each model folder,
+	// the free space of its disk, the models that Spork downloaded from one
+	// repo more than once, and the last use of each model. It reads sizes
+	// only and changes nothing.
+	Storage(ctx context.Context) (apitypes.LibraryStorage, error)
+}
+
+// handleLibraryStorage answers the storage view of the model folders. Every
+// list of the answer is a list in JSON, never null.
+func (s *Server) handleLibraryStorage(w http.ResponseWriter, r *http.Request) {
+	service := s.services.ModelStorage
+	if service == nil {
+		writeNotAvailable(w, modelStorageFeature)
+		return
+	}
+	out, err := service.Storage(r.Context())
+	if err != nil {
+		writeFailure(w, err, "Spork could not measure the model folders.")
+		return
+	}
+	if out.Folders == nil {
+		out.Folders = []apitypes.StorageFolder{}
+	}
+	if out.Duplicates == nil {
+		out.Duplicates = []apitypes.StorageDuplicate{}
+	}
+	for i := range out.Folders {
+		if out.Folders[i].Models == nil {
+			out.Folders[i].Models = []apitypes.StorageModel{}
+		}
+	}
+	for i := range out.Duplicates {
+		if out.Duplicates[i].Models == nil {
+			out.Duplicates[i].Models = []string{}
+		}
+	}
+	WriteJSON(w, http.StatusOK, out)
+}

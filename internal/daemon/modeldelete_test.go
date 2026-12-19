@@ -689,3 +689,26 @@ func TestHoldsAnotherRefusesAModelInsideACheckpointOfARecord(t *testing.T) {
 		t.Error("the check removed the folder or the other model")
 	}
 }
+
+func TestHoldsAnotherRefusesAModelThatSharesAFile(t *testing.T) {
+	f := newDeleteFixture(t, nil)
+	first := filepath.Join(f.main, "tern", "tern-9b-00001-of-00002.gguf")
+	shared := filepath.Join(f.main, "tern", "tern-9b-00002-of-00002.gguf")
+	writeFile(t, first, []byte("first part"))
+	writeFile(t, shared, []byte("second part"))
+	plan, err := models.PlanDelete(f.main, models.Unit{Files: []string{first, shared}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const id = "gguf-tern-9b-0a1b2c3d"
+	other := fleet.ModelEntry{Title: "Tern 9B Copy", Ref: engine.ModelRef{
+		ID: "gguf-tern-9b-copy-1a2b3c4d", Format: engine.FormatGGUF,
+		Path:  filepath.Join(f.main, "copy", "tern-9b-copy.gguf"),
+		Extra: []engine.ModelFile{{Role: engine.RoleSplit, Path: shared}},
+	}}
+	_, err = f.d.holdsAnother(t.Context(), id, plan, []fleet.ModelEntry{other})
+	wantDeleteCode(t, err, apitypes.CodeModelHoldsAnother)
+	if !fileExists(first) || !fileExists(shared) {
+		t.Error("the check removed a file")
+	}
+}

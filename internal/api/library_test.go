@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"strings"
 	"testing"
 
 	"spork/internal/api/apitypes"
@@ -120,4 +122,48 @@ func TestModelDeleteIncompleteNamesThePathsThatRemain(t *testing.T) {
 	if !ok || len(remaining) != 1 || remaining[0] != "/models/main/tern-9b.gguf" {
 		t.Errorf("detail = %v, want the remaining path", got.Detail)
 	}
+}
+
+// fakeModelStorage answers the storage route.
+type fakeModelStorage struct {
+	out apitypes.LibraryStorage
+	err error
+}
+
+func (f *fakeModelStorage) Storage(context.Context) (apitypes.LibraryStorage, error) {
+	return f.out, f.err
+}
+
+// storageRoute is the route of the storage view.
+const storageRoute = "/api/v1/library/storage"
+
+func TestLibraryStorageWithoutTheServiceIsNotAvailable(t *testing.T) {
+	h := newHarness(t)
+	got := wantError(t, h.serve(request(http.MethodGet, storageRoute, withBearer(h.token))),
+		http.StatusServiceUnavailable, apitypes.CodeNotAvailable)
+	if got.Detail["feature"] != "model_storage" {
+		t.Errorf("detail = %v, want the feature model_storage", got.Detail)
+	}
+}
+
+func TestLibraryStorageAnswersWithListsThatAreNeverNull(t *testing.T) {
+	fake := &fakeModelStorage{out: apitypes.LibraryStorage{
+		Folders: []apitypes.StorageFolder{{Path: "/models/main", Managed: true}},
+	}}
+	h := newHarness(t, func(o *Options) { o.Services.ModelStorage = fake })
+	rec := h.serve(request(http.MethodGet, storageRoute, withBearer(h.token)))
+	wantStatus(t, rec, http.StatusOK)
+	body := rec.Body.String()
+	for _, want := range []string{`"duplicates":[]`, `"models":[]`, `"free_bytes":null`, `"path":"/models/main"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("answer %s holds no %s", body, want)
+		}
+	}
+}
+
+func TestLibraryStorageFailureIsAnInternalError(t *testing.T) {
+	fake := &fakeModelStorage{err: errors.New("example failure")}
+	h := newHarness(t, func(o *Options) { o.Services.ModelStorage = fake })
+	wantError(t, h.serve(request(http.MethodGet, storageRoute, withBearer(h.token))),
+		http.StatusInternalServerError, apitypes.CodeInternalError)
 }
