@@ -290,6 +290,48 @@ func buildServices(ctx context.Context, w *wiring) error {
 		w.services.Integrations = svc
 	}
 
+	// The downloads of the Hub. A download writes only into a new folder
+	// that it makes directly inside models.dir, as the config file holds it
+	// at that moment. At the start the manager goes on with a download that
+	// was running or waiting when the daemon stopped, and with nothing else.
+	// Demo mode has no Hub client, so it has no downloads.
+	if hubClient, ok := w.services.Hub.(*hubclient.Client); ok {
+		downloads, err := hubclient.NewDownloads(hubclient.DownloadOptions{
+			Client:    hubClient,
+			StateFile: filepath.Join(w.layout.StateDir(), "downloads.json"),
+			ModelsDir: func() string {
+				cfg, err := config.Load(w.layout.ConfigFile())
+				if err != nil || !filepath.IsAbs(cfg.Models.Dir) {
+					return ""
+				}
+				return filepath.Clean(cfg.Models.Dir)
+			},
+			Events: w.hub,
+			Now:    w.clock.Now,
+			Logger: w.log,
+		})
+		if err != nil {
+			w.log.WarnContext(ctx, "the downloads are not available", "error", err)
+		} else {
+			runCtx, endRun := context.WithCancel(ctx)
+			runDone := make(chan struct{})
+			go func() {
+				defer close(runDone)
+				downloads.Run(runCtx)
+			}()
+			w.onShutdown("downloads", func(stopCtx context.Context) error {
+				endRun()
+				select {
+				case <-runDone:
+					return nil
+				case <-stopCtx.Done():
+					return fmt.Errorf("wait for the downloads: %w", stopCtx.Err())
+				}
+			})
+			w.services.Downloads = downloads
+		}
+	}
+
 	// Add a new service above this line.
 
 	// The control API.

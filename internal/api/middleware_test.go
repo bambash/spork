@@ -569,6 +569,7 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 	s.srv.services.Bench = &fakeBench{list: apitypes.BenchListResponse{Results: []apitypes.BenchSummary{}}}
 	s.srv.services.Hub = &fakeHub{}
 	s.srv.services.Integrations = &fakeIntegrations{}
+	s.srv.services.Downloads = &fakeDownloads{}
 	first, second := s.signIn(), s.signIn()
 	at := withHost(s.host)
 	asWorkbench := func(r *http.Request) {
@@ -637,6 +638,12 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 		request(http.MethodGet, "/api/v1/hub/search?q=heron", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/hub/repo?repo=mapleworks/heron-7b", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/hub/card?repo=mapleworks/heron-7b", at, withBearer(s.token)),
+		request(http.MethodGet, "/api/v1/hub/downloads", at, withBearer(s.token)),
+		request(http.MethodPost, "/api/v1/hub/downloads", at, withBearer(s.token), withJSON(`{"repo":"mapleworks/heron-7b","revision":"","choice":"checkpoint"}`)),
+		request(http.MethodPost, "/api/v1/hub/downloads/d-0a0b0c0d/pause", at, withBearer(s.token)),
+		request(http.MethodPost, "/api/v1/hub/downloads/d-0a0b0c0d/resume", at, withBearer(s.token)),
+		request(http.MethodPost, "/api/v1/hub/downloads/d-0a0b0c0d/retry", at, withBearer(s.token)),
+		request(http.MethodPost, "/api/v1/hub/downloads/d-0a0b0c0d/cancel", at, withBearer(s.token), withJSON(`{"remove_files":true}`)),
 		request(http.MethodGet, "/api/v1/integrations", at, withBearer(s.token)),
 		request(http.MethodPost, "/api/v1/integrations/claude-code/preview", at, withBearer(s.token)),
 		request(http.MethodPost, "/api/v1/integrations/claude-code/apply", at, withBearer(s.token), withJSON(`{"token":"example-token"}`)),

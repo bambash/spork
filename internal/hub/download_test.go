@@ -1,0 +1,841 @@
+package hub
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"spork/internal/api/apitypes"
+	"spork/internal/events"
+	"spork/internal/fetch"
+	"spork/internal/store"
+)
+
+const (
+	dlRepo   = "mapleworks/heron-7b-gguf"
+	dlCommit = "0123456789abcdef0123456789abcdef01234567"
+)
+
+// repoFile is one file of the test repo: the bytes that the server sends,
+// and the SHA-256 that the Hub states for it. An empty stated SHA-256 is a
+// small file outside large-file storage. The stated size is the size of the
+// bytes.
+type repoFile struct {
+	path    string
+	content []byte
+	stated  string
+}
+
+// sumOf returns the SHA-256 of b as lower-case hexadecimal text.
+func sumOf(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// lfsFile returns a file in large-file storage whose stated SHA-256 is the
+// one of its bytes.
+func lfsFile(path string, content []byte) repoFile {
+	return repoFile{path: path, content: content, stated: sumOf(content)}
+}
+
+// downloadServer is a local Hub with one repo at dlCommit. It answers the
+// repo route, and the file routes with ranges through http.ServeContent. It
+// keeps the Range header of each request of a file and the Authorization
+// header of each file request. Change its maps under mu.
+type downloadServer struct {
+	*httptest.Server
+	mu sync.Mutex
+	// files are the bytes that the server sends, by path in the repo.
+	files map[string][]byte
+	// ranges holds the Range header of each request, by path.
+	ranges map[string][]string
+	// auth holds the Authorization header of each file request.
+	auth []string
+	// stall makes the first answer for a path send this many bytes and then
+	// wait until the client goes away.
+	stall map[string]int
+	// redirect sends the requests for a path to another address.
+	redirect map[string]string
+	// release ends every answer that waits, when the test ends.
+	release chan struct{}
+}
+
+func newDownloadServer(t *testing.T, files []repoFile) *downloadServer {
+	t.Helper()
+	s := &downloadServer{
+		files: map[string][]byte{}, ranges: map[string][]string{}, stall: map[string]int{},
+		redirect: map[string]string{}, release: make(chan struct{}),
+	}
+	type lfs struct {
+		SHA256 string `json:"sha256"`
+		Size   int    `json:"size"`
+	}
+	type sibling struct {
+		Path string `json:"rfilename"`
+		Size int    `json:"size"`
+		LFS  *lfs   `json:"lfs,omitempty"`
+	}
+	var siblings []sibling
+	for _, f := range files {
+		s.files[f.path] = f.content
+		entry := sibling{Path: f.path, Size: len(f.content)}
+		if f.stated != "" {
+			entry.LFS = &lfs{SHA256: f.stated, Size: len(f.content)}
+		}
+		siblings = append(siblings, entry)
+	}
+	answer, err := json.Marshal(map[string]any{"id": dlRepo, "sha": dlCommit, "siblings": siblings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := "/" + dlRepo + "/resolve/" + dlCommit + "/"
+	s.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/models/"+dlRepo+"/revision/main" {
+			_, _ = w.Write(answer)
+			return
+		}
+		rel, ok := strings.CutPrefix(r.URL.Path, prefix)
+		s.mu.Lock()
+		content, known := s.files[rel]
+		s.ranges[rel] = append(s.ranges[rel], r.Header.Get("Range"))
+		s.auth = append(s.auth, r.Header.Get("Authorization"))
+		stall, target := s.stall[rel], s.redirect[rel]
+		first := len(s.ranges[rel]) == 1
+		s.mu.Unlock()
+		switch {
+		case !ok || !known:
+			http.NotFound(w, r)
+		case target != "":
+			http.Redirect(w, r, target, http.StatusFound)
+		case stall > 0 && first:
+			// The first answer sends a part of the file and then waits, as a
+			// connection that a stop of the daemon cuts.
+			w.Header().Set("ETag", `"`+sumOf(content)[:16]+`"`)
+			w.Header().Set("Content-Length", strconv.Itoa(len(content)))
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(content[:stall])
+			w.(http.Flusher).Flush()
+			select {
+			case <-r.Context().Done():
+			case <-s.release:
+			}
+		default:
+			w.Header().Set("ETag", `"`+sumOf(content)[:16]+`"`)
+			http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(content))
+		}
+	}))
+	// Cleanups run last first: the waiting answers end before Close waits
+	// for them.
+	t.Cleanup(s.Close)
+	t.Cleanup(func() { close(s.release) })
+	return s
+}
+
+// rangesOf returns the Range headers of the requests of a file.
+func (s *downloadServer) rangesOf(path string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.ranges[path])
+}
+
+// plenty is a free-space reader that always finds a terabyte.
+func plenty(string) (uint64, error) { return 1 << 40, nil }
+
+// fixedDir returns a models folder function that always gives dir.
+func fixedDir(dir string) func() string { return func() string { return dir } }
+
+// newTestDownloads returns a download manager of srv with the models folder
+// of modelsDir and the list in stateFile. The token of the Hub is
+// testToken. fetch does not sleep between tries.
+func newTestDownloads(t *testing.T, srv *downloadServer, modelsDir func() string, stateFile string, pub events.Publisher) *Downloads {
+	t.Helper()
+	f := fetch.New(fetch.Options{
+		HTTPClient: srv.Client(),
+		UserAgent:  testUserAgent,
+		Sleep:      func(ctx context.Context, _ time.Duration) error { return ctx.Err() },
+		FreeSpace:  plenty,
+	})
+	c, err := New(Options{Fetch: f, BaseURL: srv.URL, Token: func() string { return testToken }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := NewDownloads(DownloadOptions{
+		Client: c, StateFile: stateFile, ModelsDir: modelsDir, Events: pub, FreeSpace: plenty,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// startRun runs d until the test ends or stop is called. stop waits until
+// Run has returned.
+func startRun(t *testing.T, d *Downloads) (stop func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		d.Run(ctx)
+	}()
+	var once sync.Once
+	stop = func() {
+		once.Do(func() {
+			cancel()
+			<-done
+		})
+	}
+	t.Cleanup(stop)
+	return stop
+}
+
+// mustAdd adds a download of the choice of dlRepo at main.
+func mustAdd(t *testing.T, d *Downloads, choice string) apitypes.HubDownload {
+	t.Helper()
+	job, err := d.Add(context.Background(), apitypes.HubDownloadRequest{Repo: dlRepo, Choice: choice})
+	if err != nil {
+		t.Fatalf("Add(%s): %v", choice, err)
+	}
+	return job
+}
+
+// jobOf returns the download with the ID from the list.
+func jobOf(t *testing.T, d *Downloads, id string) apitypes.HubDownload {
+	t.Helper()
+	list, err := d.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, job := range list.Downloads {
+		if job.ID == id {
+			return job
+		}
+	}
+	t.Fatalf("the list has no download %s", id)
+	return apitypes.HubDownload{}
+}
+
+// waitJob waits until the download with the ID is in the state.
+func waitJob(t *testing.T, d *Downloads, id string, state apitypes.HubDownloadState) apitypes.HubDownload {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		job := jobOf(t, d, id)
+		if job.State == state {
+			return job
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("download %s is %s, want %s: %+v", id, job.State, state, job)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// waitSize waits until the file at path has at least size bytes.
+func waitSize(t *testing.T, path string, size int64) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if info, err := os.Stat(path); err == nil && info.Size() >= size {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s did not reach %d bytes", path, size)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// codeOf returns the code of a coded error, or "".
+func codeOf(err error) string {
+	var coded *Error
+	if errors.As(err, &coded) {
+		return coded.Code
+	}
+	return ""
+}
+
+func TestDownloadInterruptedByADaemonRestartResumesFromTheSameByte(t *testing.T) {
+	content := bytes.Repeat([]byte("heron weights "), 4096)
+	half := len(content) / 2
+	srv := newDownloadServer(t, []repoFile{lfsFile("heron-7b-Q4_K_M.gguf", content)})
+	srv.mu.Lock()
+	srv.stall["heron-7b-Q4_K_M.gguf"] = half
+	srv.mu.Unlock()
+	root, stateFile := t.TempDir(), filepath.Join(t.TempDir(), "downloads.json")
+
+	first := newTestDownloads(t, srv, fixedDir(root), stateFile, nil)
+	job := mustAdd(t, first, "gguf:heron-7b-Q4_K_M.gguf")
+	stop := startRun(t, first)
+	dest := filepath.Join(job.Folder, "heron-7b-Q4_K_M.gguf")
+	waitSize(t, dest+".part", int64(half))
+	stop() // the daemon stops
+
+	second := newTestDownloads(t, srv, fixedDir(root), stateFile, nil)
+	if got := jobOf(t, second, job.ID); got.State != apitypes.HubDownloadQueued {
+		t.Fatalf("after the restart the download is %s, want queued", got.State)
+	}
+	startRun(t, second)
+	got := waitJob(t, second, job.ID, apitypes.HubDownloadDone)
+
+	if ranges := srv.rangesOf("heron-7b-Q4_K_M.gguf"); len(ranges) != 2 || ranges[0] != "" || ranges[1] != fmt.Sprintf("bytes=%d-", half) {
+		t.Errorf("Range headers = %q, want none and then bytes=%d-", ranges, half)
+	}
+	if b, err := os.ReadFile(dest); err != nil || !bytes.Equal(b, content) {
+		t.Errorf("the file has %d bytes (%v), want the %d bytes of the server", len(b), err, len(content))
+	}
+	if got.DoneBytes != int64(len(content)) || got.Files[0].State != apitypes.HubDownloadFileDone {
+		t.Errorf("download = %+v, want every byte done", got)
+	}
+}
+
+func TestDownloadHashMismatchFailsTheFileAndKeepsTheOthers(t *testing.T) {
+	config := []byte(`{"model_type":"heron"}`)
+	shard := bytes.Repeat([]byte("a"), 3000)
+	want := bytes.Repeat([]byte("c"), 3000)
+	files := []repoFile{
+		{path: "config.json", content: config},
+		lfsFile("model-00001-of-00002.safetensors", shard),
+		// The server sends other bytes than the Hub states.
+		{path: "model-00002-of-00002.safetensors", content: bytes.Repeat([]byte("b"), 3000), stated: sumOf(want)},
+		{path: "tokenizer.json", content: []byte(`{}`)},
+	}
+	srv := newDownloadServer(t, files)
+	bus := events.NewHub()
+	t.Cleanup(bus.Close)
+	finished := bus.Subscribe([]string{apitypes.TopicHubDownloadFinished}, 4)
+	d := newTestDownloads(t, srv, fixedDir(t.TempDir()), filepath.Join(t.TempDir(), "downloads.json"), bus)
+	job := mustAdd(t, d, "checkpoint")
+	startRun(t, d)
+	got := waitJob(t, d, job.ID, apitypes.HubDownloadFailed)
+
+	if got.Failure == nil || got.Failure.Code != apitypes.HubFailureHashMismatch {
+		t.Errorf("failure = %+v, want %s", got.Failure, apitypes.HubFailureHashMismatch)
+	}
+	wantStates := []apitypes.HubDownloadFileState{
+		apitypes.HubDownloadFileDone, apitypes.HubDownloadFileDone, apitypes.HubDownloadFileFailed, apitypes.HubDownloadFileDone,
+	}
+	for i, f := range got.Files {
+		if f.State != wantStates[i] {
+			t.Errorf("%s is %s, want %s", f.Path, f.State, wantStates[i])
+		}
+	}
+	for _, f := range []repoFile{files[0], files[1], files[3]} {
+		if b, err := os.ReadFile(filepath.Join(got.Folder, f.path)); err != nil || !bytes.Equal(b, f.content) {
+			t.Errorf("%s: %v, want the bytes of the server", f.path, err)
+		}
+	}
+	bad := filepath.Join(got.Folder, "model-00002-of-00002.safetensors")
+	for _, path := range []string{bad, bad + ".part"} {
+		if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s is there after a failed check: %v", path, err)
+		}
+	}
+	var rec sourceRecord
+	if err := store.ReadJSON(filepath.Join(got.Folder, recordName), &rec); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Job != job.ID || rec.Complete || rec.Files[0].Check != apitypes.HubCheckSize || rec.Files[1].Check != apitypes.HubCheckSHA256 {
+		t.Errorf("source record = %+v, want the download, not complete, config.json checked by size and a shard by SHA-256", rec)
+	}
+
+	// Retry gets only the file that failed, once the server sends the bytes
+	// that the Hub states.
+	srv.mu.Lock()
+	srv.files["model-00002-of-00002.safetensors"] = want
+	srv.mu.Unlock()
+	if _, err := d.Retry(context.Background(), job.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitJob(t, d, job.ID, apitypes.HubDownloadDone)
+	if n := len(srv.rangesOf("model-00001-of-00002.safetensors")); n != 1 {
+		t.Errorf("the good shard was asked for %d times, want 1", n)
+	}
+	if n := len(srv.rangesOf("model-00002-of-00002.safetensors")); n != 2 {
+		t.Errorf("the failed shard was asked for %d times, want 2", n)
+	}
+	select {
+	case ev := <-finished.Events():
+		if done, ok := ev.Data.(apitypes.HubDownload); !ok || done.ID != job.ID || done.State != apitypes.HubDownloadDone {
+			t.Errorf("finished event = %+v, want the download done", ev.Data)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("no event says that the download finished")
+	}
+}
+
+func TestDownloadIntoAFolderSporkDoesNotOwnIsRefused(t *testing.T) {
+	content := bytes.Repeat([]byte("q"), 2048)
+	files := []repoFile{lfsFile("heron-7b-Q4_K_M.gguf", content)}
+	const choice = "gguf:heron-7b-Q4_K_M.gguf"
+	const folder = "mapleworks--heron-7b-gguf--Q4_K_M"
+	stateFile := func(t *testing.T) string { return filepath.Join(t.TempDir(), "downloads.json") }
+
+	t.Run("no models folder", func(t *testing.T) {
+		srv := newDownloadServer(t, files)
+		d := newTestDownloads(t, srv, fixedDir(""), stateFile(t), nil)
+		_, err := d.Add(context.Background(), apitypes.HubDownloadRequest{Repo: dlRepo, Choice: choice})
+		if codeOf(err) != apitypes.CodeHubNoModelsFolder {
+			t.Errorf("Add: %v, want the code %s", err, apitypes.CodeHubNoModelsFolder)
+		}
+	})
+
+	t.Run("a folder that exists", func(t *testing.T) {
+		srv := newDownloadServer(t, files)
+		root := t.TempDir()
+		mine := filepath.Join(root, folder, "notes.txt")
+		if err := os.MkdirAll(filepath.Dir(mine), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(mine, []byte("mine"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		d := newTestDownloads(t, srv, fixedDir(root), stateFile(t), nil)
+		_, err := d.Add(context.Background(), apitypes.HubDownloadRequest{Repo: dlRepo, Choice: choice})
+		if codeOf(err) != apitypes.CodeHubFolderRefused {
+			t.Errorf("Add: %v, want the code %s", err, apitypes.CodeHubFolderRefused)
+		}
+		if entries, _ := os.ReadDir(filepath.Join(root, folder)); len(entries) != 1 || entries[0].Name() != "notes.txt" {
+			t.Errorf("the folder of the user holds %v, want only notes.txt", entries)
+		}
+		if list, _ := d.List(context.Background()); len(list.Downloads) != 0 {
+			t.Errorf("the list holds %d downloads, want none", len(list.Downloads))
+		}
+	})
+
+	t.Run("a folder whose record names another download", func(t *testing.T) {
+		srv := newDownloadServer(t, files)
+		d := newTestDownloads(t, srv, fixedDir(t.TempDir()), stateFile(t), nil)
+		job := mustAdd(t, d, choice)
+		if err := os.WriteFile(filepath.Join(job.Folder, recordName), []byte(`{"job":"d-00000000"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		startRun(t, d)
+		got := waitJob(t, d, job.ID, apitypes.HubDownloadFailed)
+		if got.Failure == nil || got.Failure.Code != apitypes.HubFailureFolderRefused {
+			t.Errorf("failure = %+v, want %s", got.Failure, apitypes.HubFailureFolderRefused)
+		}
+		if n := len(srv.rangesOf("heron-7b-Q4_K_M.gguf")); n != 0 {
+			t.Errorf("the server got %d requests for the file, want none", n)
+		}
+	})
+
+	t.Run("a models folder that changed", func(t *testing.T) {
+		srv := newDownloadServer(t, files)
+		var mu sync.Mutex
+		root := t.TempDir()
+		dir := func() string {
+			mu.Lock()
+			defer mu.Unlock()
+			return root
+		}
+		d := newTestDownloads(t, srv, dir, stateFile(t), nil)
+		job := mustAdd(t, d, choice)
+		mu.Lock()
+		root = t.TempDir()
+		mu.Unlock()
+		startRun(t, d)
+		got := waitJob(t, d, job.ID, apitypes.HubDownloadFailed)
+		if got.Failure == nil || got.Failure.Code != apitypes.HubFailureFolderRefused {
+			t.Errorf("failure = %+v, want %s", got.Failure, apitypes.HubFailureFolderRefused)
+		}
+		if n := len(srv.rangesOf("heron-7b-Q4_K_M.gguf")); n != 0 {
+			t.Errorf("the server got %d requests for the file, want none", n)
+		}
+	})
+
+	t.Run("a link on the way", func(t *testing.T) {
+		srv := newDownloadServer(t, []repoFile{lfsFile("Q8_0/heron-7b-Q8_0.gguf", content)})
+		d := newTestDownloads(t, srv, fixedDir(t.TempDir()), stateFile(t), nil)
+		job := mustAdd(t, d, "gguf:Q8_0/heron-7b-Q8_0.gguf")
+		elsewhere := t.TempDir()
+		if err := os.Symlink(elsewhere, filepath.Join(job.Folder, "Q8_0")); err != nil {
+			t.Skipf("this system makes no link for a test: %v", err)
+		}
+		startRun(t, d)
+		got := waitJob(t, d, job.ID, apitypes.HubDownloadFailed)
+		if got.Failure == nil || got.Failure.Code != apitypes.HubFailureFolderRefused {
+			t.Errorf("failure = %+v, want %s", got.Failure, apitypes.HubFailureFolderRefused)
+		}
+		if entries, _ := os.ReadDir(elsewhere); len(entries) != 0 {
+			t.Errorf("the target of the link holds %v, want nothing", entries)
+		}
+	})
+}
+
+func TestDownloadSendsTheTokenToTheHubOnly(t *testing.T) {
+	content := bytes.Repeat([]byte("t"), 4096)
+	var mu sync.Mutex
+	var storageAuth []string
+	storage := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		storageAuth = append(storageAuth, r.Header.Get("Authorization"))
+		mu.Unlock()
+		w.Header().Set("ETag", `"blob"`)
+		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(content))
+	}))
+	t.Cleanup(storage.Close)
+	srv := newDownloadServer(t, []repoFile{lfsFile("heron-7b-Q4_K_M.gguf", content)})
+	srv.mu.Lock()
+	srv.redirect["heron-7b-Q4_K_M.gguf"] = storage.URL + "/blobs/heron"
+	srv.mu.Unlock()
+	stateFile := filepath.Join(t.TempDir(), "downloads.json")
+	d := newTestDownloads(t, srv, fixedDir(t.TempDir()), stateFile, nil)
+	job := mustAdd(t, d, "gguf:heron-7b-Q4_K_M.gguf")
+	startRun(t, d)
+	got := waitJob(t, d, job.ID, apitypes.HubDownloadDone)
+
+	srv.mu.Lock()
+	hubAuth := slices.Clone(srv.auth)
+	srv.mu.Unlock()
+	if len(hubAuth) != 1 || hubAuth[0] != "Bearer "+testToken {
+		t.Errorf("the Hub got the Authorization headers %d times, want the token once", len(hubAuth))
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(storageAuth) != 1 || storageAuth[0] != "" {
+		t.Errorf("the storage host got %d requests, want one without Authorization", len(storageAuth))
+	}
+	for _, path := range []string{stateFile, filepath.Join(got.Folder, recordName)} {
+		if b, err := os.ReadFile(path); err != nil || bytes.Contains(b, []byte(testToken)) {
+			t.Errorf("%s holds the token, or cannot be read: %v", path, err)
+		}
+	}
+	if b, _ := json.Marshal(got); bytes.Contains(b, []byte(testToken)) {
+		t.Error("the download holds the token")
+	}
+}
+
+func TestDownloadRunsOneJobAtATimeAndPauses(t *testing.T) {
+	small := bytes.Repeat([]byte("s"), 4096)
+	large := bytes.Repeat([]byte("l"), 8192)
+	srv := newDownloadServer(t, []repoFile{lfsFile("heron-7b-Q4_K_M.gguf", small), lfsFile("heron-7b-Q8_0.gguf", large)})
+	srv.mu.Lock()
+	srv.stall["heron-7b-Q8_0.gguf"] = 1024
+	srv.mu.Unlock()
+	d := newTestDownloads(t, srv, fixedDir(t.TempDir()), filepath.Join(t.TempDir(), "downloads.json"), nil)
+	first := mustAdd(t, d, "gguf:heron-7b-Q8_0.gguf")
+	second := mustAdd(t, d, "gguf:heron-7b-Q4_K_M.gguf")
+	startRun(t, d)
+	waitSize(t, filepath.Join(first.Folder, "heron-7b-Q8_0.gguf.part"), 1024)
+	if job := jobOf(t, d, second.ID); job.State != apitypes.HubDownloadQueued {
+		t.Errorf("the second download is %s while the first runs, want queued", job.State)
+	}
+
+	if _, err := d.Pause(context.Background(), first.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitJob(t, d, second.ID, apitypes.HubDownloadDone)
+	if job := jobOf(t, d, first.ID); job.State != apitypes.HubDownloadPaused {
+		t.Errorf("the paused download is %s, want paused", job.State)
+	}
+	if _, err := d.Resume(context.Background(), first.ID); err != nil {
+		t.Fatal(err)
+	}
+	got := waitJob(t, d, first.ID, apitypes.HubDownloadDone)
+	if b, err := os.ReadFile(filepath.Join(got.Folder, "heron-7b-Q8_0.gguf")); err != nil || !bytes.Equal(b, large) {
+		t.Errorf("the resumed file: %v, want the bytes of the server", err)
+	}
+	if ranges := srv.rangesOf("heron-7b-Q8_0.gguf"); len(ranges) != 2 || ranges[1] != "bytes=1024-" {
+		t.Errorf("Range headers = %q, want a resume from byte 1024", ranges)
+	}
+}
+
+func TestDownloadCancel(t *testing.T) {
+	content := bytes.Repeat([]byte("c"), 8192)
+	for _, remove := range []bool{false, true} {
+		t.Run(fmt.Sprintf("remove files %v", remove), func(t *testing.T) {
+			srv := newDownloadServer(t, []repoFile{lfsFile("heron-7b-Q4_K_M.gguf", content)})
+			srv.mu.Lock()
+			srv.stall["heron-7b-Q4_K_M.gguf"] = 2048
+			srv.mu.Unlock()
+			d := newTestDownloads(t, srv, fixedDir(t.TempDir()), filepath.Join(t.TempDir(), "downloads.json"), nil)
+			job := mustAdd(t, d, "gguf:heron-7b-Q4_K_M.gguf")
+			startRun(t, d)
+			part := filepath.Join(job.Folder, "heron-7b-Q4_K_M.gguf.part")
+			waitSize(t, part, 2048)
+
+			got, err := d.Cancel(context.Background(), job.ID, remove)
+			if err != nil || got.State != apitypes.HubDownloadCancelled {
+				t.Fatalf("Cancel = %+v, %v, want the download cancelled", got, err)
+			}
+			_, folderErr := os.Lstat(job.Folder)
+			if remove && !errors.Is(folderErr, fs.ErrNotExist) {
+				t.Errorf("the folder stays after a cancel that removes the files: %v", folderErr)
+			}
+			if _, err := os.Lstat(part); !remove && err != nil {
+				t.Errorf("the part file is gone after a cancel that keeps the files: %v", err)
+			}
+		})
+	}
+}
+
+func TestDownloadAddRefusesWhatItCannotDownload(t *testing.T) {
+	content := bytes.Repeat([]byte("r"), 2048)
+	files := []repoFile{
+		lfsFile("heron-7b-Q4_K_M.gguf", content),
+		// The second part of this split set is missing.
+		lfsFile("heron-7b-Q8_0-00001-of-00002.gguf", content),
+	}
+	tests := []struct {
+		name, choice string
+		free         uint64
+		twice        bool
+		code         string
+	}{
+		{"no choice", "", 1 << 40, false, apitypes.CodeInvalidRequest},
+		{"an unknown choice", "gguf:nothing.gguf", 1 << 40, false, apitypes.CodeHubChoiceNotFound},
+		{"a choice that misses a part", "gguf:heron-7b-Q8_0-00001-of-00002.gguf", 1 << 40, false, apitypes.CodeHubChoiceIncomplete},
+		{"too little free space", "gguf:heron-7b-Q4_K_M.gguf", 1 << 30, false, apitypes.CodeHubNoSpace},
+		{"a choice in the list", "gguf:heron-7b-Q4_K_M.gguf", 1 << 40, true, apitypes.CodeHubDownloadExists},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := newDownloadServer(t, files)
+			root := t.TempDir()
+			d := newTestDownloads(t, srv, fixedDir(root), filepath.Join(t.TempDir(), "downloads.json"), nil)
+			d.freeSpace = func(string) (uint64, error) { return tt.free, nil }
+			if tt.twice {
+				mustAdd(t, d, tt.choice)
+			}
+			_, err := d.Add(context.Background(), apitypes.HubDownloadRequest{Repo: dlRepo, Choice: tt.choice})
+			if codeOf(err) != tt.code {
+				t.Errorf("Add: %v, want the code %s", err, tt.code)
+			}
+			if entries, _ := os.ReadDir(root); !tt.twice && len(entries) != 0 {
+				t.Errorf("Add made %d entries in the models folder, want none", len(entries))
+			}
+		})
+	}
+}
+
+func TestDownloadRestartKeepsAPausedDownloadPaused(t *testing.T) {
+	srv := newDownloadServer(t, []repoFile{lfsFile("heron-7b-Q4_K_M.gguf", bytes.Repeat([]byte("p"), 2048))})
+	root, stateFile := t.TempDir(), filepath.Join(t.TempDir(), "downloads.json")
+	d := newTestDownloads(t, srv, fixedDir(root), stateFile, nil)
+	job := mustAdd(t, d, "gguf:heron-7b-Q4_K_M.gguf")
+	if _, err := d.Pause(context.Background(), job.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	again := newTestDownloads(t, srv, fixedDir(root), stateFile, nil)
+	if got := jobOf(t, again, job.ID); got.State != apitypes.HubDownloadPaused {
+		t.Errorf("after the restart the download is %s, want paused", got.State)
+	}
+	if _, _, ok := again.next(context.Background()); ok {
+		t.Error("a paused download started after a restart")
+	}
+}
+
+func TestFolderName(t *testing.T) {
+	tests := []struct {
+		choice apitypes.HubChoice
+		want   string
+	}{
+		{apitypes.HubChoice{Kind: apitypes.HubChoiceGGUF, Label: "Q4_K_M"}, "mapleworks--heron-7b-gguf--Q4_K_M"},
+		{apitypes.HubChoice{Kind: apitypes.HubChoiceCheckpoint}, "mapleworks--heron-7b-gguf--checkpoint"},
+		{apitypes.HubChoice{Kind: apitypes.HubChoicePack, Label: "heron 7b/fast"}, "mapleworks--heron-7b-gguf--heron-7b-fast"},
+		{apitypes.HubChoice{Kind: apitypes.HubChoicePack, Label: "..."}, "mapleworks--heron-7b-gguf--model"},
+	}
+	for _, tt := range tests {
+		if got := folderName(dlRepo, tt.choice); got != tt.want {
+			t.Errorf("folderName(%+v) = %q, want %q", tt.choice, got, tt.want)
+		}
+	}
+}
+
+func TestFileDestRefusesAPathThatLeavesTheFolder(t *testing.T) {
+	folder := t.TempDir()
+	for _, rel := range []string{"../escape.gguf", "a/../../escape.gguf", "/abs.gguf", recordName, `a\b.gguf`} {
+		if _, err := fileDest(folder, rel); !errors.Is(err, errFolderRefused) {
+			t.Errorf("fileDest(%q): %v, want a refusal", rel, err)
+		}
+	}
+	dest, err := fileDest(folder, "Q8_0/heron.gguf")
+	if err != nil || dest != filepath.Join(folder, "Q8_0", "heron.gguf") {
+		t.Errorf("fileDest = %q, %v, want the file below the folder", dest, err)
+	}
+}
+
+// A state file that names a folder outside the models folder must not lose
+// that folder when the download is cancelled with its files.
+func TestCancelWithRemovalRefusesAFolderOutsideTheModelsFolder(t *testing.T) {
+	const id = "d-0a0b0c0d"
+	outside := filepath.Join(t.TempDir(), "elsewhere")
+	if err := os.Mkdir(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	payload := filepath.Join(outside, "model.gguf")
+	if err := os.WriteFile(payload, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, recordName), []byte(`{"job":"`+id+`"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	job := apitypes.HubDownload{
+		ID: id, Repo: dlRepo, Revision: "main", Commit: dlCommit, Choice: "gguf:model.gguf",
+		Kind: apitypes.HubChoiceGGUF, Folder: outside, State: apitypes.HubDownloadQueued,
+		TotalBytes: 4, CreatedAt: time.Now().UTC(),
+		Files: []apitypes.HubDownloadFile{{Path: "model.gguf", SizeBytes: 4, Check: apitypes.HubCheckSize, State: apitypes.HubDownloadFileWaiting}},
+	}
+	stateFile := filepath.Join(t.TempDir(), "downloads.json")
+	data, err := json.Marshal(downloadState{Jobs: []apitypes.HubDownload{job}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stateFile, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv := newDownloadServer(t, nil)
+	d := newTestDownloads(t, srv, fixedDir(t.TempDir()), stateFile, nil)
+
+	_, err = d.Cancel(context.Background(), id, true)
+	if codeOf(err) != apitypes.CodeHubFolderRefused {
+		t.Errorf("Cancel: %v, want the code %s", err, apitypes.CodeHubFolderRefused)
+	}
+	if b, err := os.ReadFile(payload); err != nil || string(b) != "keep" {
+		t.Errorf("the file outside the models folder: %q, %v, want it kept", b, err)
+	}
+	if _, err := os.Lstat(filepath.Join(outside, recordName)); err != nil {
+		t.Errorf("the record outside the models folder is gone: %v", err)
+	}
+}
+
+// Retry is refused while the folder of a cancelled download is removed, and
+// no run starts for the download in that time.
+func TestRetryIsRefusedWhileTheFolderIsRemoved(t *testing.T) {
+	srv := newDownloadServer(t, []repoFile{lfsFile("heron-7b-Q4_K_M.gguf", bytes.Repeat([]byte("x"), 2048))})
+	d := newTestDownloads(t, srv, fixedDir(t.TempDir()), filepath.Join(t.TempDir(), "downloads.json"), nil)
+	job := mustAdd(t, d, "gguf:heron-7b-Q4_K_M.gguf")
+	if _, err := d.Cancel(context.Background(), job.ID, false); err != nil {
+		t.Fatal(err)
+	}
+
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
+	d.beforeRemove = func() {
+		close(entered)
+		<-release
+	}
+	cancelDone := make(chan error, 1)
+	go func() {
+		_, err := d.Cancel(context.Background(), job.ID, true)
+		cancelDone <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the removal did not start")
+	}
+
+	if _, err := d.Retry(context.Background(), job.ID); codeOf(err) != apitypes.CodeHubDownloadState {
+		t.Errorf("Retry during the removal: %v, want the code %s", err, apitypes.CodeHubDownloadState)
+	}
+	if _, _, ok := d.next(context.Background()); ok {
+		t.Error("a download started while its folder is removed")
+	}
+	if got := jobOf(t, d, job.ID); got.State != apitypes.HubDownloadCancelled {
+		t.Errorf("the download is %s during the removal, want cancelled", got.State)
+	}
+	if n := len(srv.rangesOf("heron-7b-Q4_K_M.gguf")); n != 0 {
+		t.Errorf("the server got %d requests for the file, want none", n)
+	}
+
+	unblock()
+	if err := <-cancelDone; err != nil {
+		t.Fatalf("Cancel with removal: %v", err)
+	}
+	if _, err := os.Lstat(job.Folder); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the folder stays after the removal: %v", err)
+	}
+}
+
+// A Hub answer without a commit refuses the download. Spork never uses the
+// branch name as a commit.
+func TestAddRefusesAnAnswerWithoutACommit(t *testing.T) {
+	hubServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/models/"+dlRepo+"/revision/main" {
+			_, _ = w.Write([]byte(`{"id":"` + dlRepo + `","siblings":[{"rfilename":"heron-7b-Q4_K_M.gguf","size":2048}]}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(hubServer.Close)
+	f := fetch.New(fetch.Options{HTTPClient: hubServer.Client(), UserAgent: testUserAgent, FreeSpace: plenty})
+	c, err := New(Options{Fetch: f, BaseURL: hubServer.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	d, err := NewDownloads(DownloadOptions{
+		Client: c, StateFile: filepath.Join(t.TempDir(), "downloads.json"), ModelsDir: fixedDir(root), FreeSpace: plenty,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = d.Add(context.Background(), apitypes.HubDownloadRequest{Repo: dlRepo, Choice: "gguf:heron-7b-Q4_K_M.gguf"})
+	if codeOf(err) != apitypes.CodeHubBadAnswer {
+		t.Errorf("Add: %v, want the code %s", err, apitypes.CodeHubBadAnswer)
+	}
+	if entries, _ := os.ReadDir(root); len(entries) != 0 {
+		t.Errorf("Add made %d entries in the models folder, want none", len(entries))
+	}
+	if list, _ := d.List(context.Background()); len(list.Downloads) != 0 {
+		t.Errorf("the list holds %d downloads, want none", len(list.Downloads))
+	}
+}
+
+// A state file that does not parse is moved aside under a new name, and the
+// manager starts with an empty list.
+func TestAStateFileThatDoesNotParseIsMovedAside(t *testing.T) {
+	dir := t.TempDir()
+	stateFile := filepath.Join(dir, "downloads.json")
+	if err := os.WriteFile(stateFile, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	srv := newDownloadServer(t, []repoFile{lfsFile("heron-7b-Q4_K_M.gguf", bytes.Repeat([]byte("n"), 2048))})
+	root := t.TempDir()
+	d := newTestDownloads(t, srv, fixedDir(root), stateFile, nil)
+
+	if list, _ := d.List(context.Background()); len(list.Downloads) != 0 {
+		t.Errorf("the list holds %d downloads, want none", len(list.Downloads))
+	}
+	if _, err := os.Lstat(stateFile); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the state file is still at its name: %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var moved []string
+	for _, e := range entries {
+		if name := e.Name(); strings.HasPrefix(name, "downloads.json.bad-") && len(name) == len("downloads.json.bad-")+len("20060102T150405Z") {
+			moved = append(moved, name)
+		}
+	}
+	if len(moved) != 1 {
+		t.Errorf("found %d moved files, want one: %v", len(moved), moved)
+	}
+	job := mustAdd(t, d, "gguf:heron-7b-Q4_K_M.gguf")
+	if job.State != apitypes.HubDownloadQueued {
+		t.Errorf("the new download is %s, want queued", job.State)
+	}
+}

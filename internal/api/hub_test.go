@@ -170,3 +170,137 @@ func TestHubErrorsHaveTheirStatus(t *testing.T) {
 		})
 	}
 }
+
+// fakeDownloads is the download manager of the tests. It records the
+// arguments of the last call and returns the download and the error it
+// holds.
+type fakeDownloads struct {
+	mu          sync.Mutex
+	req         apitypes.HubDownloadRequest
+	id, action  string
+	removeFiles bool
+	job         apitypes.HubDownload
+	err         error
+}
+
+func (f *fakeDownloads) List(context.Context) (apitypes.HubDownloadList, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return apitypes.HubDownloadList{Downloads: []apitypes.HubDownload{}}, f.err
+}
+
+func (f *fakeDownloads) Add(_ context.Context, req apitypes.HubDownloadRequest) (apitypes.HubDownload, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.req = req
+	return f.job, f.err
+}
+
+func (f *fakeDownloads) record(action, id string) (apitypes.HubDownload, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.action, f.id = action, id
+	return f.job, f.err
+}
+
+func (f *fakeDownloads) Pause(_ context.Context, id string) (apitypes.HubDownload, error) {
+	return f.record("pause", id)
+}
+
+func (f *fakeDownloads) Resume(_ context.Context, id string) (apitypes.HubDownload, error) {
+	return f.record("resume", id)
+}
+
+func (f *fakeDownloads) Retry(_ context.Context, id string) (apitypes.HubDownload, error) {
+	return f.record("retry", id)
+}
+
+func (f *fakeDownloads) Cancel(_ context.Context, id string, removeFiles bool) (apitypes.HubDownload, error) {
+	f.mu.Lock()
+	f.removeFiles = removeFiles
+	f.mu.Unlock()
+	return f.record("cancel", id)
+}
+
+func downloadsHarness(t *testing.T, service HubDownloads) *harness {
+	t.Helper()
+	return newHarness(t, func(o *Options) { o.Services.Downloads = service })
+}
+
+func TestHubDownloadRoutesAnswerNotAvailableWithoutTheManager(t *testing.T) {
+	h := newHarness(t)
+	for _, req := range []*http.Request{
+		request(http.MethodGet, "/api/v1/hub/downloads", withBearer(h.token), withHost(h.host)),
+		request(http.MethodPost, "/api/v1/hub/downloads", withBearer(h.token), withHost(h.host),
+			withJSON(`{"repo":"mapleworks/heron-7b","revision":"","choice":"checkpoint"}`)),
+		request(http.MethodPost, "/api/v1/hub/downloads/d-0a0b0c0d/pause", withBearer(h.token), withHost(h.host)),
+		request(http.MethodPost, "/api/v1/hub/downloads/d-0a0b0c0d/resume", withBearer(h.token), withHost(h.host)),
+		request(http.MethodPost, "/api/v1/hub/downloads/d-0a0b0c0d/retry", withBearer(h.token), withHost(h.host)),
+		request(http.MethodPost, "/api/v1/hub/downloads/d-0a0b0c0d/cancel", withBearer(h.token), withHost(h.host)),
+	} {
+		rec := h.serve(req)
+		info := wantError(t, rec, http.StatusServiceUnavailable, "not_available")
+		if info.Detail["feature"] != downloadsFeature {
+			t.Errorf("%s %s: detail %v, want feature %s", req.Method, req.URL.Path, info.Detail, downloadsFeature)
+		}
+	}
+}
+
+func TestHubDownloadAddPassesTheRequest(t *testing.T) {
+	service := &fakeDownloads{job: apitypes.HubDownload{ID: "d-0a0b0c0d", State: apitypes.HubDownloadQueued}}
+	h := downloadsHarness(t, service)
+	rec := h.serve(request(http.MethodPost, "/api/v1/hub/downloads", withBearer(h.token), withHost(h.host),
+		withJSON(`{"repo":"mapleworks/heron-7b","revision":"v1","choice":"gguf:heron-7b-Q4_K_M.gguf"}`)))
+	wantStatus(t, rec, http.StatusAccepted)
+	want := apitypes.HubDownloadRequest{Repo: "mapleworks/heron-7b", Revision: "v1", Choice: "gguf:heron-7b-Q4_K_M.gguf"}
+	if service.req != want {
+		t.Errorf("request = %+v, want %+v", service.req, want)
+	}
+}
+
+func TestHubDownloadActionsPassTheID(t *testing.T) {
+	tests := []struct {
+		path, body, action string
+		remove             bool
+	}{
+		{"/api/v1/hub/downloads/d-0a0b0c0d/pause", "", "pause", false},
+		{"/api/v1/hub/downloads/d-0a0b0c0d/resume", "", "resume", false},
+		{"/api/v1/hub/downloads/d-0a0b0c0d/retry", "", "retry", false},
+		{"/api/v1/hub/downloads/d-0a0b0c0d/cancel", "", "cancel", false},
+		{"/api/v1/hub/downloads/d-0a0b0c0d/cancel", `{"remove_files":true}`, "cancel", true},
+	}
+	for _, tt := range tests {
+		service := &fakeDownloads{job: apitypes.HubDownload{ID: "d-0a0b0c0d"}}
+		h := downloadsHarness(t, service)
+		changes := []func(*http.Request){withBearer(h.token), withHost(h.host)}
+		if tt.body != "" {
+			changes = append(changes, withJSON(tt.body))
+		}
+		rec := h.serve(request(http.MethodPost, tt.path, changes...))
+		wantStatus(t, rec, http.StatusOK)
+		if service.action != tt.action || service.id != "d-0a0b0c0d" || service.removeFiles != tt.remove {
+			t.Errorf("%s %s: action %q, id %q, remove %v", tt.path, tt.body, service.action, service.id, service.removeFiles)
+		}
+	}
+}
+
+func TestHubDownloadErrorsHaveTheirStatus(t *testing.T) {
+	tests := map[string]int{
+		apitypes.CodeHubDownloadNotFound: http.StatusNotFound,
+		apitypes.CodeHubChoiceNotFound:   http.StatusNotFound,
+		apitypes.CodeHubDownloadState:    http.StatusConflict,
+		apitypes.CodeHubChoiceIncomplete: http.StatusConflict,
+		apitypes.CodeHubDownloadExists:   http.StatusConflict,
+		apitypes.CodeHubQueueFull:        http.StatusConflict,
+		apitypes.CodeHubNoModelsFolder:   http.StatusConflict,
+		apitypes.CodeHubFolderRefused:    http.StatusConflict,
+		apitypes.CodeHubNoSpace:          http.StatusConflict,
+	}
+	for code, status := range tests {
+		t.Run(code, func(t *testing.T) {
+			h := downloadsHarness(t, &fakeDownloads{err: &hub.Error{Code: code, Message: "The download cannot go on."}})
+			rec := h.serve(request(http.MethodPost, "/api/v1/hub/downloads/d-0a0b0c0d/pause", withBearer(h.token), withHost(h.host)))
+			wantError(t, rec, status, code)
+		})
+	}
+}

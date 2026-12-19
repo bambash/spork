@@ -1,9 +1,11 @@
 // Package hub is the client of the Hugging Face Hub: a search, the detail of
-// a repo with its files grouped into the choices of a download, and the
-// model card.
+// a repo with its files grouped into the choices of a download, the model
+// card, and the download manager.
 //
 // The client sends a request only when its caller asks: nothing at the start
-// and nothing in the background. Every request goes to the base address of
+// and nothing in the background. The download manager is the one exception:
+// at the start it goes on with a download that was running or waiting when
+// the daemon stopped. Every request goes to the base address of
 // Options through package fetch, which allows https only, limits the time
 // and the size of every answer, and sends the token only to the host of the
 // first address, never after a redirect to another host. The client builds
