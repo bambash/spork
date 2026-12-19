@@ -32,11 +32,15 @@ import {
   useFleet,
   useInstanceLog,
   useLoadModel,
+  useModelSettings,
   useModels,
   useUnloadInstance,
 } from "./fleet";
 import { InstanceTicket } from "./InstanceTicket";
+import { LaunchDetails } from "./LaunchDetails";
 import styles from "./Serve.module.css";
+import { SettingsPanel } from "./SettingsPanel";
+import { browserStorage, fieldErrors, readLastSettings, writeLastSettings, type StartOptions } from "./settings";
 
 /**
  * The text of an error for a person. The message of these errors is a fixed
@@ -117,6 +121,9 @@ export function Serve() {
   const [startedId, setStartedId] = useState<string | null>(null);
   /** The model whose Load runs now. */
   const [loadingModel, setLoadingModel] = useState<string | null>(null);
+  /** The model whose settings panel is open. */
+  const [settingsFor, setSettingsFor] = useState<Model | null>(null);
+  const modelSettings = useModelSettings(settingsFor?.id ?? null);
   const emptyRef = useRef<HTMLDivElement>(null);
   const focusEmpty = useRef(false);
 
@@ -135,17 +142,28 @@ export function Serve() {
     }
   }, [current]);
 
-  const onLoad = (model: Model): void => {
+  const onLoad = (model: Model, options?: StartOptions): void => {
     if (load.isPending) {
       return;
     }
     load.reset();
     unload.reset();
     setLoadingModel(model.id);
-    load.mutate(model.id, {
-      onSuccess: (instance) => setStartedId(instance.id),
+    load.mutate(options === undefined ? { model: model.id } : { model: model.id, options }, {
+      onSuccess: (instance) => {
+        setStartedId(instance.id);
+        if (options !== undefined) {
+          writeLastSettings(browserStorage(), model.id, options);
+          setSettingsFor(null);
+        }
+      },
       onSettled: () => setLoadingModel(null),
     });
+  };
+
+  const onOpenSettings = (model: Model): void => {
+    load.reset();
+    setSettingsFor(model);
   };
 
   const onUnload = (instance: Instance): void => {
@@ -207,6 +225,7 @@ export function Serve() {
           ) : null}
           {current.state === "ready" ? <Link href="/chat">{t("action.openChat")}</Link> : null}
         </InstanceTicket>
+        <LaunchDetails instance={current} />
 
         {current.state === "ready" && started ? (
           <Notice kind="success" live title={t("serve.ready.title")}>
@@ -286,7 +305,7 @@ export function Serve() {
     modelList = (
       <>
         {anyActive ? <p className={styles.quiet}>{t("serve.oneAtATime")}</p> : null}
-        {load.isError ? (
+        {load.isError && settingsFor === null ? (
           <Notice
             kind="failure"
             live
@@ -330,21 +349,46 @@ export function Serve() {
                     : t("reading.none")}
                 </TD>
                 <TD>
-                  <Button
-                    size="small"
-                    variant="plain"
-                    icon={<IconLoad />}
-                    busy={loadingModel === model.id}
-                    aria-label={t("serve.loadModel", { model: model.name })}
-                    onClick={() => onLoad(model)}
-                  >
-                    {t("action.load")}
-                  </Button>
+                  <span className={styles.actions}>
+                    <Button
+                      size="small"
+                      variant="plain"
+                      icon={<IconLoad />}
+                      busy={loadingModel === model.id}
+                      aria-label={t("serve.loadModel", { model: model.name })}
+                      onClick={() => onLoad(model)}
+                    >
+                      {t("action.load")}
+                    </Button>
+                    <Button
+                      size="small"
+                      variant="quiet"
+                      aria-label={t("serve.settings.openModel", { model: model.name })}
+                      onClick={() => onOpenSettings(model)}
+                    >
+                      {t("serve.settings.open")}
+                    </Button>
+                  </span>
                 </TD>
               </TR>
             ))}
           </TBody>
         </Table>
+        {settingsFor !== null ? (
+          <SettingsPanel
+            model={settingsFor}
+            settings={modelSettings.data}
+            readError={modelSettings.isError ? messageOf(t, modelSettings.error) : null}
+            last={readLastSettings(browserStorage(), settingsFor.id)}
+            busy={load.isPending}
+            problems={fieldErrors(load.error)}
+            loadMessage={
+              load.isError ? (isBusy(load.error) ? t("serve.oneAtATime") : messageOf(t, load.error)) : null
+            }
+            onLoad={(options) => onLoad(settingsFor, options)}
+            onClose={() => setSettingsFor(null)}
+          />
+        ) : null}
       </>
     );
   }

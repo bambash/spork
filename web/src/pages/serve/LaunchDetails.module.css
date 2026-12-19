@@ -1,0 +1,24 @@
+.launch {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.title {
+  font: var(--type-subheading);
+  margin: var(--space-4) 0 0;
+}
+
+.quiet {
+  color: var(--ink-2);
+  margin: 0;
+}
+
+.command summary {
+  cursor: pointer;
+  font: var(--type-small);
+  font-weight: var(--weight-strong);
+}
+
+.command[open] summary {
+  margin-bottom: var(--space-2);
+}

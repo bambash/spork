@@ -41,6 +41,10 @@ type stubFleet struct {
 	logAsked []logCall
 	logOut   []string
 	logErr   error
+
+	settingsAsked []string
+	settingsOut   fleet.ModelSettings
+	settingsErr   error
 }
 
 // logCall is one call of LogTail.
@@ -53,6 +57,13 @@ func (s *stubFleet) Models(context.Context) ([]apitypes.Model, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.models, s.modelsErr
+}
+
+func (s *stubFleet) Settings(_ context.Context, modelID string) (fleet.ModelSettings, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.settingsAsked = append(s.settingsAsked, modelID)
+	return s.settingsOut, s.settingsErr
 }
 
 func (s *stubFleet) List() []apitypes.Instance {
@@ -117,7 +128,7 @@ func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
 	return out
 }
 
-// The five routes of the fleet, with a request that each one takes.
+// The six routes of the fleet, with a request that each one takes.
 func fleetRequests() map[string]func(...func(*http.Request)) *http.Request {
 	build := func(method, path, body string) func(...func(*http.Request)) *http.Request {
 		return func(changes ...func(*http.Request)) *http.Request {
@@ -128,11 +139,12 @@ func fleetRequests() map[string]func(...func(*http.Request)) *http.Request {
 		}
 	}
 	return map[string]func(...func(*http.Request)) *http.Request{
-		"the models":       build(http.MethodGet, "/api/v1/models", ""),
-		"the fleet":        build(http.MethodGet, "/api/v1/fleet", ""),
-		"a start":          build(http.MethodPost, "/api/v1/fleet/instances", `{"model":"demo-mirepoix-9b"}`),
-		"a stop":           build(http.MethodDelete, "/api/v1/fleet/instances/i-abcd2345", ""),
-		"the log of a run": build(http.MethodGet, "/api/v1/fleet/instances/i-abcd2345/log", ""),
+		"the models":              build(http.MethodGet, "/api/v1/models", ""),
+		"the settings of a model": build(http.MethodGet, "/api/v1/models/demo-mirepoix-9b/settings", ""),
+		"the fleet":               build(http.MethodGet, "/api/v1/fleet", ""),
+		"a start":                 build(http.MethodPost, "/api/v1/fleet/instances", `{"model":"demo-mirepoix-9b"}`),
+		"a stop":                  build(http.MethodDelete, "/api/v1/fleet/instances/i-abcd2345", ""),
+		"the log of a run":        build(http.MethodGet, "/api/v1/fleet/instances/i-abcd2345/log", ""),
 	}
 }
 
@@ -156,9 +168,9 @@ func TestFleetRoutesNeedASignIn(t *testing.T) {
 			wantError(t, h.serve(build()), http.StatusUnauthorized, apitypes.CodeUnauthorized)
 		})
 	}
-	if len(stub.started) != 0 || len(stub.stopped) != 0 || len(stub.logAsked) != 0 {
-		t.Errorf("the fleet was called without a sign-in: %d starts, %d stops, %d log reads",
-			len(stub.started), len(stub.stopped), len(stub.logAsked))
+	if len(stub.started) != 0 || len(stub.stopped) != 0 || len(stub.logAsked) != 0 || len(stub.settingsAsked) != 0 {
+		t.Errorf("the fleet was called without a sign-in: %d starts, %d stops, %d log reads, %d settings reads",
+			len(stub.started), len(stub.stopped), len(stub.logAsked), len(stub.settingsAsked))
 	}
 }
 
@@ -289,6 +301,9 @@ func TestInstanceStartWithoutOptions(t *testing.T) {
 	wantStatus(t, rec, http.StatusAccepted)
 	if len(stub.started) != 1 || stub.started[0].Model != "demo-brioche-27b" || len(stub.started[0].Options) != 0 {
 		t.Errorf("the fleet got %+v, want one start of demo-brioche-27b with no options", stub.started)
+	}
+	if len(stub.settingsAsked) != 0 {
+		t.Errorf("a start without options read the settings %v, want no read", stub.settingsAsked)
 	}
 }
 

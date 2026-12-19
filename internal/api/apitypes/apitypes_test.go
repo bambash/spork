@@ -93,12 +93,14 @@ func TestWireForm(t *testing.T) {
 				ID: "i-k3v9x2ab", Engine: "fake", EngineName: "Fake engine", Model: "demo-mirepoix-9b",
 				ModelName: "Mirepoix 9B", ServedName: "mirepoix-9b", State: InstanceLoading, Progress: ptr(0.25),
 				Detail: "reading layers", Port: 40100, PID: 4321, StartedAt: at, ReadyTimeoutSeconds: 14, ContextLength: 32768,
+				Settings: map[string]any{"load-time": 2.5}, CommandLine: "fake-engine --load-time 2.5",
 			},
 			`{"id":"i-k3v9x2ab","engine":"fake","engine_name":"Fake engine","model":"demo-mirepoix-9b",` +
 				`"model_name":"Mirepoix 9B","served_name":"mirepoix-9b","state":"loading","progress":0.25,` +
 				`"detail":"reading layers","port":40100,"pid":4321,"started_at":"2031-03-04T05:06:07Z",` +
 				`"ready_at":null,"stopped_at":null,"load_seconds":null,"ready_timeout_seconds":14,` +
-				`"context_length":32768,"failure":null}`,
+				`"context_length":32768,"failure":null,"settings":{"load-time":2.5},` +
+				`"command_line":"fake-engine --load-time 2.5"}`,
 		},
 		{
 			"an instance whose load failed",
@@ -106,14 +108,15 @@ func TestWireForm(t *testing.T) {
 				ID: "i-k3v9x2ab", Engine: "fake", EngineName: "Fake engine", Model: "demo-mirepoix-9b",
 				ModelName: "Mirepoix 9B", ServedName: "mirepoix-9b", State: InstanceFailed, Port: 40100, PID: 4321,
 				StartedAt: at, StoppedAt: &at, ReadyTimeoutSeconds: 14, ContextLength: 32768,
-				Failure: &InstanceFailure{Class: "out_of_memory", Code: FailureEngineExited, Message: "The engine ended.", LogTail: []string{"out of memory"}},
+				Failure:  &InstanceFailure{Class: "out_of_memory", Code: FailureEngineExited, Message: "The engine ended.", LogTail: []string{"out of memory"}},
+				Settings: map[string]any{},
 			},
 			`{"id":"i-k3v9x2ab","engine":"fake","engine_name":"Fake engine","model":"demo-mirepoix-9b",` +
 				`"model_name":"Mirepoix 9B","served_name":"mirepoix-9b","state":"failed","progress":null,` +
 				`"detail":"","port":40100,"pid":4321,"started_at":"2031-03-04T05:06:07Z",` +
 				`"ready_at":null,"stopped_at":"2031-03-04T05:06:07Z","load_seconds":null,"ready_timeout_seconds":14,` +
 				`"context_length":32768,"failure":{"class":"out_of_memory","code":"engine_exited",` +
-				`"message":"The engine ended.","log_tail":["out of memory"]}}`,
+				`"message":"The engine ended.","log_tail":["out of memory"]},"settings":{},"command_line":""}`,
 		},
 		{
 			"the models",
@@ -135,6 +138,17 @@ func TestWireForm(t *testing.T) {
 			"the log of an instance",
 			InstanceLogResponse{Lines: []string{"level=INFO msg=listening"}},
 			`{"lines":["level=INFO msg=listening"]}`,
+		},
+		{
+			"the launch settings of a model",
+			ModelSettingsResponse{Model: "demo-mirepoix-9b", Engine: "fake", EngineName: "Fake engine", ContextLength: 32768, ContextKey: "context",
+				Settings: []Setting{
+					{Key: "context", Label: "Context", Help: "The context length.", Type: SettingInt, Group: SettingGroupSimple, Unit: "tokens", Min: ptr(256.0), Max: ptr(1048576.0), Choices: []string{}},
+					{Key: "fail", Label: "Fail", Help: "The failure to inject.", Type: SettingChoice, Group: SettingGroupAdvanced, Choices: []string{"none", "load"}, Default: "none"},
+				}},
+			`{"model":"demo-mirepoix-9b","engine":"fake","engine_name":"Fake engine","context_length":32768,"context_key":"context","settings":[` +
+				`{"key":"context","label":"Context","help":"The context length.","type":"int","group":"simple","unit":"tokens","min":256,"max":1048576,"choices":[],"default":null},` +
+				`{"key":"fail","label":"Fail","help":"The failure to inject.","type":"choice","group":"advanced","unit":"","min":null,"max":null,"choices":["none","load"],"default":"none"}]}`,
 		},
 		{
 			"a refused launch setting",

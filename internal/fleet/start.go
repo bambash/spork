@@ -44,24 +44,11 @@ var idEncoding = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadd
 // A step that fails undoes the steps before it. A failed Start leaves no
 // process, no key file and no instance.
 func (m *Manager) Start(ctx context.Context, req StartRequest) (apitypes.Instance, error) {
-	model, err := m.models.Resolve(ctx, req.Model)
-	switch {
-	case errors.Is(err, ErrModelNotFound):
-		return apitypes.Instance{}, errModelNotFound(req.Model, err)
-	case err != nil:
-		return apitypes.Instance{}, fmt.Errorf("resolve the model: %w", err)
-	}
-	adapter, err := m.engines.Get(model.Engine)
+	found, err := m.resolve(ctx, req.Model)
 	if err != nil {
-		return apitypes.Instance{}, errEngineUnknown(model.Engine, err)
+		return apitypes.Instance{}, err
 	}
-	installation, capabilities, err := m.installs.Installation(ctx, model.Engine)
-	switch {
-	case errors.Is(err, ErrNotInstalled):
-		return apitypes.Instance{}, errEngineUnknown(model.Engine, err)
-	case err != nil:
-		return apitypes.Instance{}, fmt.Errorf("find the copy of the engine %q: %w", model.Engine, err)
-	}
+	model, adapter, installation, capabilities := found.model, found.adapter, found.installation, found.capabilities
 
 	if err := m.reserve(); err != nil {
 		return apitypes.Instance{}, err
@@ -196,6 +183,8 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (apitypes.Instanc
 		StartedAt:           started.UTC(),
 		ReadyTimeoutSeconds: plan.ReadyTimeout.Seconds(),
 		ContextLength:       model.Ref.ContextLength,
+		Settings:            changedSettings(adapter.Schema(capabilities), options),
+		CommandLine:         shownCommand(plan, key),
 	}
 
 	// The state file names the process before anything shows the instance.

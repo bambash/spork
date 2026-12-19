@@ -18,6 +18,9 @@ const fleetFeature = "fleet"
 type Fleet interface {
 	// Models returns the models that the daemon can serve.
 	Models(ctx context.Context) ([]apitypes.Model, error)
+	// Settings returns the launch settings of the engine of a model, as the
+	// copy of the engine on the machine offers them. It starts nothing.
+	Settings(ctx context.Context, modelID string) (fleet.ModelSettings, error)
 	// List returns the instances, newest first.
 	List() []apitypes.Instance
 	// Start starts an engine for a model and returns the new instance in
@@ -116,6 +119,18 @@ func (s *Server) handleInstanceStart(w http.ResponseWriter, r *http.Request) {
 	}
 	if !checkStartOptions(w, in.Options) {
 		return
+	}
+	// A value that does not fit its setting is answered here with 400 and
+	// the key, before the fleet takes its one place for a start.
+	if len(in.Options) > 0 {
+		settings, err := service.Settings(r.Context(), in.Model)
+		if err != nil {
+			writeFleetError(w, err, "Spork could not start the engine.")
+			return
+		}
+		if !checkStartValues(w, settings.Schema, in.Options) {
+			return
+		}
 	}
 	instance, err := service.Start(r.Context(), fleet.StartRequest{Model: in.Model, Options: in.Options})
 	if err != nil {

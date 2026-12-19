@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -667,6 +668,7 @@ func cloneSnapshot(snap apitypes.Instance) apitypes.Instance {
 	snap.ReadyAt = clonePtr(snap.ReadyAt)
 	snap.StoppedAt = clonePtr(snap.StoppedAt)
 	snap.LoadSeconds = clonePtr(snap.LoadSeconds)
+	snap.Settings = maps.Clone(snap.Settings)
 	if snap.Failure != nil {
 		failure := *snap.Failure
 		failure.LogTail = append([]string{}, failure.LogTail...)

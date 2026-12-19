@@ -26,6 +26,10 @@ func TestStartReturnsTheInstanceInTheStateStarting(t *testing.T) {
 	if !regexp.MustCompile(`^i-[a-z2-7]{8}$`).MatchString(got.ID) {
 		t.Errorf("ID = %q, want i- and eight lower-case letters and digits", got.ID)
 	}
+	specs := h.procs.specs()
+	if len(specs) != 1 {
+		t.Fatalf("started %d processes, want 1", len(specs))
+	}
 	want := apitypes.Instance{
 		ID:                  got.ID,
 		Engine:              "fake",
@@ -39,6 +43,8 @@ func TestStartReturnsTheInstanceInTheStateStarting(t *testing.T) {
 		StartedAt:           testStart(),
 		ReadyTimeoutSeconds: 14,
 		ContextLength:       32768,
+		Settings:            map[string]any{},
+		CommandLine:         engine.CommandLine(engine.LaunchPlan{Executable: specs[0].Program, Args: specs[0].Args}),
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("instance = %+v, want %+v", got, want)

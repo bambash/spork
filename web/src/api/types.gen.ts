@@ -517,6 +517,20 @@ export interface Instance {
    * It is null otherwise.
    */
   failure: InstanceFailure | null;
+  /**
+   * Settings are the launch settings of the start whose value differs
+   * from the default of the engine, by option name. A value is a string,
+   * a number or a boolean. The settings that Spork sets itself are not in
+   * it. It is empty for a start with the defaults.
+   */
+  settings: { [key: string]: string | number | boolean };
+  /**
+   * CommandLine is the program and the arguments that the engine was
+   * started with, for people to read. Every secret is masked, and the
+   * engine key never travels as an argument. It is empty when it is not
+   * known.
+   */
+  command_line: string;
 }
 /**
  * InstanceFailure says why an instance ended.
@@ -644,7 +658,9 @@ export interface StartInstanceRequest {
   /**
    * Options are the launch settings: the option names of the engine and
    * their values. A value is a string, a number or a boolean. The field
-   * can be left out.
+   * can be left out. Each option whose key the settings route lists is
+   * checked against its setting before anything starts. A value that does
+   * not fit gets the code CodeOptionValueInvalid.
    */
   options: { [key: string]: unknown};
 }
@@ -704,6 +720,116 @@ export interface LaunchProblem {
   message: string;
 }
 /**
+ * Setting is one launch setting of an engine, as the answer of
+ * GET /api/v1/models/{id}/settings gives it.
+ */
+export interface Setting {
+  /**
+   * Key is the option name, as the engine spells it without the dashes in
+   * front. It is the key in StartInstanceRequest.Options.
+   */
+  key: string;
+  /**
+   * Label is the name of the setting that people read.
+   */
+  label: string;
+  /**
+   * Help says what the setting does, in the words of the engine adapter.
+   */
+  help: string;
+  /**
+   * Type is the type of the value: one of the Setting constants.
+   */
+  type: string;
+  /**
+   * Group is SettingGroupSimple or SettingGroupAdvanced.
+   */
+  group: string;
+  /**
+   * Unit is the unit of a number, such as "tokens". It is empty when the
+   * number has none.
+   */
+  unit: string;
+  /**
+   * Min and Max limit a number. Both ends are allowed values. Each is
+   * null when the number has no such limit.
+   */
+  min: number | null;
+  max: number | null;
+  /**
+   * Choices are the allowed values of a choice. The list is empty for
+   * every other type.
+   */
+  choices: string[];
+  /**
+   * Default is the value that the engine uses when the start sets none.
+   * It is null when the engine has no fixed default. A switch with no
+   * default is off.
+   */
+  default: string | number | boolean | null;
+}
+/**
+ * The types of a Setting.
+ */
+export const SettingBool = "bool";
+/**
+ * The types of a Setting.
+ */
+export const SettingInt = "int";
+/**
+ * The types of a Setting.
+ */
+export const SettingFloat = "float";
+/**
+ * The types of a Setting.
+ */
+export const SettingString = "string";
+/**
+ * The types of a Setting.
+ */
+export const SettingChoice = "choice";
+/**
+ * SettingGroupSimple holds the settings that most users change.
+ */
+export const SettingGroupSimple = "simple";
+/**
+ * SettingGroupAdvanced holds the settings that stay one step away.
+ */
+export const SettingGroupAdvanced = "advanced";
+/**
+ * ModelSettingsResponse is the answer of GET /api/v1/models/{id}/settings:
+ * the launch settings of the engine of the model, as the copy of the engine
+ * on this machine offers them.
+ */
+export interface ModelSettingsResponse {
+  /**
+   * Model is the ID of the model.
+   */
+  model: string;
+  /**
+   * Engine is the ID of the engine that serves the model.
+   */
+  engine: string;
+  /**
+   * EngineName is the name of the engine that people read.
+   */
+  engine_name: string;
+  /**
+   * ContextLength is the context length that the model states, in tokens,
+   * or 0 when it is not known.
+   */
+  context_length: number /* int */;
+  /**
+   * ContextKey is the key of the setting that sets the context size, or
+   * empty when the engine has none.
+   */
+  context_key: string;
+  /**
+   * Settings are the settings, in the order of the engine adapter.
+   */
+  settings: Setting[];
+}
+/**
  * CodeBusy: another instance starts, loads, serves or stops, and this
  * daemon runs one instance at a time. It is also the code while Spork
  * could not confirm the end of the engine of an instance: that engine
@@ -740,6 +866,14 @@ export const CodeLaunchRefused = "launch_refused";
  * status is 503.
  */
 export const CodeNoFreePort = "no_free_port";
+/**
+ * CodeOptionValueInvalid: a launch setting of a start has a value that
+ * does not fit its setting. It is the code of the engine contract for
+ * this case. The detail names the setting as "key" and holds every
+ * problem as a LaunchProblem in the list "problems". Nothing was
+ * started. The status is 400.
+ */
+export const CodeOptionValueInvalid = "option_value_invalid";
 
 //////////
 // source: machine.go

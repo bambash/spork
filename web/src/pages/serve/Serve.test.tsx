@@ -15,6 +15,7 @@ let current: TestApi | null = null;
 afterEach(() => {
   current?.api.stop();
   current = null;
+  window.localStorage.clear();
 });
 
 async function renderServe(daemon = new FakeDaemon()) {
@@ -156,6 +157,59 @@ describe("Serve", () => {
     const alert = await screen.findByRole("alert");
     expect(within(alert).getByText("The model did not load.")).toBeInTheDocument();
     expect(within(alert).getByText("The engine refused a launch setting.")).toBeInTheDocument();
+  });
+
+  test("loads a model with settings and fills them in again", async () => {
+    const daemon = new FakeDaemon();
+    const user = userEvent.setup();
+    await renderServe(daemon);
+    await user.click(await screen.findByRole("button", { name: "Load Demo Chat 1B with settings" }));
+    const dialog = await screen.findByRole("dialog", { name: "Launch settings for Demo Chat 1B" });
+    const context = within(dialog).getByRole("textbox", { name: "Context" });
+    await user.clear(context);
+    await user.type(context, "4096");
+    await user.click(within(dialog).getByRole("button", { name: "Load" }));
+
+    await waitFor(() => expect(daemon.starts).toEqual([{ model: "demo-chat", options: { context: 4096 } }]));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "Load Demo Chat 1B with settings" }));
+    expect(await screen.findByRole("textbox", { name: "Context" })).toHaveValue("4096");
+  });
+
+  test("shows a refused value beside its field", async () => {
+    const message = 'option "context" must be at least 256 tokens';
+    const daemon = new FakeDaemon();
+    daemon.refuseStart = {
+      status: 400,
+      code: "option_value_invalid",
+      message: "The engine cannot start with these launch settings.",
+      detail: { key: "context", problems: [{ code: "option_value_invalid", key: "context", message }] },
+    };
+    const user = userEvent.setup();
+    await renderServe(daemon);
+    await user.click(await screen.findByRole("button", { name: "Load Demo Chat 1B with settings" }));
+    const dialog = await screen.findByRole("dialog", { name: "Launch settings for Demo Chat 1B" });
+    await user.click(within(dialog).getByRole("button", { name: "Load" }));
+    expect(await within(dialog).findByText(message)).toBeInTheDocument();
+    expect(within(dialog).getByRole("textbox", { name: "Context" })).toHaveAttribute("aria-invalid", "true");
+  });
+
+  test("shows what the running engine was started with", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [
+      fakeInstance({
+        state: "ready",
+        progress: 1,
+        ready_at: "2026-01-01T00:00:03Z",
+        load_seconds: 3,
+        settings: { context: 4096 },
+        command_line: "fake-engine --context 4096",
+      }),
+    ];
+    await renderServe(daemon);
+    const running = await screen.findByRole("region", { name: "Running model" });
+    expect(await within(running).findByText("Launch settings")).toBeInTheDocument();
+    expect(within(running).getByText("context")).toBeInTheDocument();
   });
 
   test("says so when this Spork has no fleet", async () => {

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"spork/internal/api/apitypes"
+	"spork/internal/engine"
 	"spork/internal/engine/fake"
 	"spork/internal/proc"
 )
@@ -166,8 +168,25 @@ func TestDemoServesAChatEndToEnd(t *testing.T) {
 	}
 	model := models.Models[0]
 
+	// The settings of the demo engine. A value out of range starts nothing.
+	var settings apitypes.ModelSettingsResponse
+	a.json(http.MethodGet, "/api/v1/models/"+model.ID+"/settings", "", http.StatusOK, &settings)
+	if settings.ContextKey != "context" || len(settings.Settings) == 0 {
+		t.Fatalf("settings = %+v, want the schema of the fake engine", settings)
+	}
+	status, refused := a.do(http.MethodPost, "/api/v1/fleet/instances",
+		fmt.Sprintf(`{"model":%q,"options":{"context":1}}`, model.ID), a.token)
+	if status != http.StatusBadRequest || !strings.Contains(refused, `"option_value_invalid"`) || !strings.Contains(refused, `"key":"context"`) {
+		t.Fatalf("a start with a context of 1 token: %d %s, want 400 option_value_invalid for the key context", status, refused)
+	}
+	var none apitypes.FleetResponse
+	a.json(http.MethodGet, "/api/v1/fleet", "", http.StatusOK, &none)
+	if len(none.Instances) != 0 {
+		t.Fatalf("a refused start left %d instances", len(none.Instances))
+	}
+
 	var started apitypes.Instance
-	a.json(http.MethodPost, "/api/v1/fleet/instances", fmt.Sprintf(`{"model":%q}`, model.ID), http.StatusAccepted, &started)
+	a.json(http.MethodPost, "/api/v1/fleet/instances", fmt.Sprintf(`{"model":%q,"options":{"load-time":0.5}}`, model.ID), http.StatusAccepted, &started)
 	var ready apitypes.Instance
 	deadline := time.Now().Add(60 * time.Second)
 	for {
@@ -196,6 +215,21 @@ func TestDemoServesAChatEndToEnd(t *testing.T) {
 			_ = p.Kill()
 		}
 	})
+	if got, ok := ready.Settings["load-time"].(float64); !ok || got != 0.5 {
+		t.Errorf("settings = %v, want load-time 0.5", ready.Settings)
+	}
+	engineKey, err := os.ReadFile(filepath.Join(opts.Layout.InstancesDir(), started.ID, engine.KeyFileName))
+	if err != nil {
+		t.Fatalf("read the engine key: %v", err)
+	}
+	switch {
+	case !strings.Contains(ready.CommandLine, "--load-time 0.5"):
+		t.Error("the command line does not hold the setting of the start")
+	case strings.Contains(ready.CommandLine, strings.TrimSpace(string(engineKey))):
+		t.Error("the command line holds the engine key")
+	case strings.Contains(ready.CommandLine, a.token):
+		t.Error("the command line holds the admin token")
+	}
 
 	gateway := "http://" + r.info.GatewayAddr + "/v1/chat/completions"
 	body := func(stream bool) string {
