@@ -42,6 +42,10 @@ type Gateway struct {
 	// LAN allows a Host that other machines can reach. It does not change
 	// Host.
 	LAN bool `toml:"lan" json:"lan"`
+	// LoadOnDemand lets a request for a model that is not loaded load it. On
+	// a fleet with one place the model that runs stops first, once no
+	// gateway request for it is in flight. The daemon reads it at start.
+	LoadOnDemand bool `toml:"load_on_demand" json:"load_on_demand"`
 }
 
 // Models names the folders that hold models.
@@ -130,7 +134,7 @@ type History struct {
 func Default() Config {
 	return Config{
 		Control: Control{Port: 7776},
-		Gateway: Gateway{Host: "127.0.0.1", Port: 7775, LAN: false},
+		Gateway: Gateway{Host: "127.0.0.1", Port: 7775, LAN: false, LoadOnDemand: true},
 		Models:  Models{Dir: "", ExtraDirs: []string{}},
 		Engines: Engines{PortMin: 7781, PortMax: 7799, Dirs: []string{}},
 		Updates: Updates{Check: true},

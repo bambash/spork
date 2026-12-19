@@ -142,7 +142,7 @@ func TestLoadRefusesWhatIsNotASetting(t *testing.T) {
 		{
 			name: "a key that nothing is close to",
 			text: "# c\n\n[gateway]\ncolour = \"red\"\n",
-			want: []string{`"gateway.colour"`, "line 4", "did you mean gateway.host, gateway.port, gateway.lan?"},
+			want: []string{`"gateway.colour"`, "line 4", "did you mean gateway.host, gateway.port, gateway.lan, gateway.load_on_demand?"},
 		},
 		{
 			name: "a mistyped section",

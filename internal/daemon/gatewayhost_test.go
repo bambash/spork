@@ -189,7 +189,7 @@ func TestAnOverlappingAddressOnTheSamePortIsBoundAfterTheOldListenerCloses(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (config.Gateway{Host: "0.0.0.0", Port: old.port, LAN: true}); cfg.Gateway != want {
+	if want := (config.Gateway{Host: "0.0.0.0", Port: old.port, LAN: true, LoadOnDemand: true}); cfg.Gateway != want {
 		t.Errorf("saved gateway = %+v, want %+v", cfg.Gateway, want)
 	}
 }
@@ -407,7 +407,7 @@ func TestAPutMovesTheGatewayToANewPortWhileAModelIsReady(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (config.Gateway{Host: "127.0.0.1", Port: newPort, LAN: false}); cfg.Gateway != want {
+	if want := (config.Gateway{Host: "127.0.0.1", Port: newPort, LAN: false, LoadOnDemand: true}); cfg.Gateway != want {
 		t.Errorf("saved gateway = %+v, want %+v", cfg.Gateway, want)
 	}
 	if err := r.stopThroughRoute(t, a); err != nil {
@@ -518,7 +518,7 @@ func TestSavedGatewaySettingsAreBoundAtTheNextStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (config.Gateway{Host: "127.0.0.1", Port: newPort, LAN: false}); saved.Gateway != want {
+	if want := (config.Gateway{Host: "127.0.0.1", Port: newPort, LAN: false, LoadOnDemand: true}); saved.Gateway != want {
 		t.Fatalf("saved gateway = %+v, want %+v", saved.Gateway, want)
 	}
 	next := opts

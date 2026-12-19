@@ -65,6 +65,7 @@ const defaultSettings = `control.port = 7776
 gateway.host = 127.0.0.1
 gateway.port = 7775
 gateway.lan = false
+gateway.load_on_demand = true
 models.dir =
 models.extra_dirs =
 engines.port_min = 7781

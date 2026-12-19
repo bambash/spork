@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 )
@@ -49,6 +50,9 @@ const (
 	codeNotFound           = "not_found"
 	codeMethodNotAllowed   = "method_not_allowed"
 	codeUnsupportedContent = "unsupported_media_type"
+	codeModelLoading       = "model_loading"
+	codeModelBusy          = "model_busy"
+	codeLoadFailed         = "model_load_failed"
 )
 
 // problem is an answer that the gateway makes itself.
@@ -85,10 +89,10 @@ type anthropicError struct {
 	} `json:"error"`
 }
 
-// writeProblem answers with a problem in the shape of the API that the path
-// belongs to. The message never holds a secret, a prompt or a part of the
-// request.
-func writeProblem(w http.ResponseWriter, r *http.Request, p problem) {
+// problemBody returns the body of a problem in the shape of the API that the
+// path belongs to. The message never holds a secret, a prompt or a part of
+// the request.
+func problemBody(r *http.Request, p problem) ([]byte, error) {
 	var body any
 	if isAnthropic(r.URL.Path) {
 		var e anthropicError
@@ -103,7 +107,13 @@ func writeProblem(w http.ResponseWriter, r *http.Request, p problem) {
 		e.Error.Code = p.code
 		body = e
 	}
-	data, err := json.Marshal(body)
+	return json.Marshal(body)
+}
+
+// writeProblem answers with a problem in the shape of the API that the path
+// belongs to.
+func writeProblem(w http.ResponseWriter, r *http.Request, p problem) {
+	data, err := problemBody(r, p)
 	if err != nil {
 		// Both bodies are made of strings, so this does not happen.
 		http.Error(w, p.message, p.status)
@@ -118,8 +128,33 @@ func writeProblem(w http.ResponseWriter, r *http.Request, p problem) {
 		// another request.
 		h.Set("Connection", "close")
 	}
+	if retryable(p.code) {
+		h.Set("Retry-After", retryAfterSeconds)
+	}
 	w.WriteHeader(p.status)
 	_, _ = w.Write(append(data, '\n'))
+}
+
+// writeStreamProblem ends a stream whose head is sent with the problem as
+// its last event: a data line in the OpenAI API, and an event named error
+// in the Anthropic API.
+func writeStreamProblem(w http.ResponseWriter, r *http.Request, p problem) {
+	data, err := problemBody(r, p)
+	if err != nil {
+		return
+	}
+	prefix := "data: "
+	if isAnthropic(r.URL.Path) {
+		prefix = "event: error\ndata: "
+	}
+	_, _ = io.WriteString(w, prefix+string(data)+"\n\n")
+	_ = http.NewResponseController(w).Flush()
+}
+
+// retryable reports whether a problem goes away once a load or a swap is
+// over, so the client may send the request again.
+func retryable(code string) bool {
+	return code == codeModelLoading || code == codeModelBusy || code == codeLoadFailed
 }
 
 func openAIType(status int) string {

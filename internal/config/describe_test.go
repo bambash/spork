@@ -80,6 +80,7 @@ func TestDescribeGivesTheDocumentedLimits(t *testing.T) {
 		"gateway.host":           {TypeString, false, nil, none, none},
 		"gateway.port":           {TypeInt, false, nil, 1, 65535},
 		"gateway.lan":            {TypeBool, false, nil, none, none},
+		"gateway.load_on_demand": {TypeBool, false, nil, none, none},
 		"models.dir":             {TypeString, false, nil, none, none},
 		"models.extra_dirs":      {TypeString, true, nil, none, none},
 		"engines.port_min":       {TypeInt, false, nil, 1, 65535},

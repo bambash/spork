@@ -1,0 +1,698 @@
+package gateway_test
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"spork/internal/engine"
+	"spork/internal/gateway"
+	"spork/internal/gateway/gatewaytest"
+)
+
+// The models of the library in the tests of load on demand. The twins
+// share a served name.
+var (
+	modelAlpha = gateway.Model{ID: "lib/alpha-7b", Name: "alpha-7b", Engine: "fake", Format: "fake", ContextLength: 4096}
+	modelBeta  = gateway.Model{ID: "lib/beta-3b", Name: "beta-3b", Engine: "fake", Format: "fake", ContextLength: 8192}
+	modelTwinA = gateway.Model{ID: "lib/same-a", Name: "same", Engine: "fake", Format: "gguf"}
+	modelTwinB = gateway.Model{ID: "lib/same-b", Name: "same", Engine: "fake", Format: "gguf"}
+)
+
+// fakeFleet is a fleet with one place. Each model has a fake engine that
+// runs for the whole test; a swap changes which one is the target. A load
+// ends when the gate is open.
+type fakeFleet struct {
+	// engines holds the engine of each model, by model ID. It is set before
+	// the test runs.
+	engines map[string]*gatewaytest.Engine
+
+	mu      sync.Mutex
+	models  []gateway.Model
+	running *gateway.Target
+	loading *gateway.Target
+	// gate holds every load until it is closed. A nil gate holds none.
+	gate    chan struct{}
+	swapErr error
+	swaps   int
+	stopped []string
+	swapCtx context.Context
+	next    int
+}
+
+func newFakeFleet(t *testing.T, models ...gateway.Model) *fakeFleet {
+	t.Helper()
+	f := &fakeFleet{models: models, engines: map[string]*gatewaytest.Engine{}}
+	for _, m := range models {
+		f.engines[m.ID] = gatewaytest.NewEngine(t, m.Name, gatewaytest.Key)
+	}
+	return f
+}
+
+// freeAll lets every engine answer at once.
+func (f *fakeFleet) freeAll() {
+	for _, e := range f.engines {
+		e.Clock.Free()
+	}
+}
+
+func (f *fakeFleet) Targets() []gateway.Target {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.running == nil {
+		return nil
+	}
+	return []gateway.Target{*f.running}
+}
+
+func (f *fakeFleet) Models(context.Context) ([]gateway.Model, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.models), nil
+}
+
+func (f *fakeFleet) Swap(ctx context.Context, modelID, replace string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.swaps++
+	f.swapCtx = ctx
+	if f.swapErr != nil {
+		return "", f.swapErr
+	}
+	if f.running != nil && f.running.ModelID == modelID {
+		return f.running.InstanceID, nil
+	}
+	if f.running != nil {
+		if f.running.InstanceID != replace {
+			return "", errors.New("another model runs")
+		}
+		f.stopped = append(f.stopped, f.running.InstanceID)
+		f.running = nil
+	}
+	f.next++
+	target := f.targetLocked("inst-"+strconv.Itoa(f.next), modelID)
+	f.loading = &target
+	return target.InstanceID, nil
+}
+
+func (f *fakeFleet) Ready(id string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.running != nil && f.running.InstanceID == id {
+		return true, nil
+	}
+	if f.loading == nil || f.loading.InstanceID != id {
+		return false, errors.New("the instance has ended")
+	}
+	if f.gate != nil {
+		select {
+		case <-f.gate:
+		default:
+			return false, nil
+		}
+	}
+	f.running, f.loading = f.loading, nil
+	return true, nil
+}
+
+// targetLocked makes the target of a model. The caller holds the mutex.
+func (f *fakeFleet) targetLocked(instanceID, modelID string) gateway.Target {
+	var m gateway.Model
+	for _, candidate := range f.models {
+		if candidate.ID == modelID {
+			m = candidate
+		}
+	}
+	return gateway.Target{
+		InstanceID: instanceID, ModelID: modelID, Names: []string{m.Name, m.ID},
+		Endpoint: engine.Endpoint{BaseURL: f.engines[modelID].Server.URL, Key: engine.NewSecret(gatewaytest.Key)},
+	}
+}
+
+// run makes a model the one that runs, with no swap.
+func (f *fakeFleet) run(modelID, instanceID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	target := f.targetLocked(instanceID, modelID)
+	f.running = &target
+}
+
+// change changes the fields of the fleet under its mutex.
+func (f *fakeFleet) change(do func(f *fakeFleet)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	do(f)
+}
+
+// counts returns the number of swaps and the instances that a swap stopped.
+func (f *fakeFleet) counts() (int, []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.swaps, slices.Clone(f.stopped)
+}
+
+// demandRig starts a gateway whose targets are a Demand over the fleet. It
+// waits for nothing in real time: the poll is 1 ms.
+func demandRig(t *testing.T, f *fakeFleet, change ...func(*gateway.DemandOptions)) (*rig, *gateway.Demand) {
+	t.Helper()
+	opts := gateway.DemandOptions{
+		Fleet: f, Enabled: true, Poll: time.Millisecond, KeepAlive: 20 * time.Millisecond,
+		Logger: slog.New(slog.DiscardHandler),
+	}
+	for _, c := range change {
+		c(&opts)
+	}
+	d, err := gateway.NewDemand(opts)
+	if err != nil {
+		t.Fatalf("NewDemand: %v", err)
+	}
+	return newRig(t, nil, func(o *gateway.Options) { o.Targets = d }), d
+}
+
+// postJSON sends a POST from any goroutine and reads the whole answer. It
+// does not fail the test, so a goroutine that is not the test can call it.
+func postJSON(ctx context.Context, url, body string) (int, http.Header, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader(body))
+	if err != nil {
+		return 0, nil, "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, nil, "", err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	return resp.StatusCode, resp.Header, string(data), err
+}
+
+func TestARequestForAnUnloadedModelLoadsItAndIsAnswered(t *testing.T) {
+	f := newFakeFleet(t, modelAlpha, modelBeta)
+	f.freeAll()
+	r, _ := demandRig(t, f)
+
+	if st, _ := r.send(http.MethodPost, "/v1/chat/completions", chatBody("beta-3b", false, 4)); st.StatusCode != http.StatusOK {
+		t.Fatalf("beta by served name: status %d, want 200", st.StatusCode)
+	}
+	if swaps, stopped := f.counts(); swaps != 1 || len(stopped) != 0 {
+		t.Fatalf("after the first load: %d swaps, stopped %v; want 1 swap and no stop", swaps, stopped)
+	}
+	if n := len(f.engines[modelBeta.ID].Requests()); n != 1 {
+		t.Fatalf("beta engine saw %d requests, want 1", n)
+	}
+
+	if st, _ := r.send(http.MethodPost, "/v1/chat/completions", chatBody("lib/beta-3b", false, 4)); st.StatusCode != http.StatusOK {
+		t.Fatalf("beta by model ID: status %d, want 200", st.StatusCode)
+	}
+	if swaps, _ := f.counts(); swaps != 1 {
+		t.Errorf("%d swaps after a request for the loaded model, want 1", swaps)
+	}
+	if n := len(f.engines[modelBeta.ID].Requests()); n != 2 {
+		t.Errorf("beta engine saw %d requests, want 2", n)
+	}
+
+	if st, _ := r.send(http.MethodPost, "/v1/messages", messagesBody("alpha-7b", false, 4)); st.StatusCode != http.StatusOK {
+		t.Fatalf("alpha on the Anthropic path: status %d, want 200", st.StatusCode)
+	}
+	swaps, stopped := f.counts()
+	if swaps != 2 || !slices.Equal(stopped, []string{"inst-1"}) {
+		t.Errorf("swaps %d, stopped %v; want 2 swaps and the instance inst-1 stopped", swaps, stopped)
+	}
+	if n := len(f.engines[modelAlpha.ID].Requests()); n != 1 {
+		t.Errorf("alpha engine saw %d requests, want 1", n)
+	}
+}
+
+func TestTenRequestsForOneModelCauseOneLoad(t *testing.T) {
+	gate := make(chan struct{})
+	f := newFakeFleet(t, modelAlpha, modelBeta)
+	f.change(func(f *fakeFleet) { f.gate = gate })
+	f.freeAll()
+	r, d := demandRig(t, f)
+
+	type result struct {
+		status int
+		err    error
+	}
+	results := make(chan result, 10)
+	for range 10 {
+		go func() {
+			status, _, _, err := postJSON(context.Background(), r.base+"/v1/chat/completions", chatBody("beta-3b", false, 4))
+			results <- result{status, err}
+		}()
+	}
+	gatewaytest.Eventually(t, "ten requests wait for the load", func() bool { return gateway.Waiting(d) == 10 })
+	close(gate)
+	for range 10 {
+		got := <-results
+		if got.err != nil || got.status != http.StatusOK {
+			t.Errorf("request: status %d, error %v; want 200 and no error", got.status, got.err)
+		}
+	}
+	if swaps, _ := f.counts(); swaps != 1 {
+		t.Errorf("%d swaps, want 1", swaps)
+	}
+	if n := len(f.engines[modelBeta.ID].Requests()); n != 10 {
+		t.Errorf("beta engine saw %d requests, want 10", n)
+	}
+}
+
+func TestAClientThatLeavesDoesNotCancelTheLoad(t *testing.T) {
+	gate := make(chan struct{})
+	f := newFakeFleet(t, modelAlpha, modelBeta)
+	f.change(func(f *fakeFleet) { f.gate = gate })
+	f.freeAll()
+	r, d := demandRig(t, f)
+
+	leaveCtx, leave := context.WithCancel(context.Background())
+	leaverErr := make(chan error, 1)
+	go func() {
+		_, _, _, err := postJSON(leaveCtx, r.base+"/v1/chat/completions", chatBody("beta-3b", false, 4))
+		leaverErr <- err
+	}()
+	stayStatus := make(chan int, 1)
+	go func() {
+		status, _, _, _ := postJSON(context.Background(), r.base+"/v1/chat/completions", chatBody("beta-3b", false, 4))
+		stayStatus <- status
+	}()
+
+	gatewaytest.Eventually(t, "both requests wait for the load", func() bool { return gateway.Waiting(d) == 2 })
+	leave()
+	if err := <-leaverErr; err == nil {
+		t.Error("the leaving request got an answer, want its context error")
+	}
+	gatewaytest.Eventually(t, "the leaving request stops waiting", func() bool { return gateway.Waiting(d) == 1 })
+	close(gate)
+	if status := <-stayStatus; status != http.StatusOK {
+		t.Errorf("the staying request: status %d, want 200", status)
+	}
+	if swaps, _ := f.counts(); swaps != 1 {
+		t.Errorf("%d swaps, want 1", swaps)
+	}
+	var swapCtx context.Context
+	f.change(func(f *fakeFleet) { swapCtx = f.swapCtx })
+	if err := swapCtx.Err(); err != nil {
+		t.Errorf("the load ran with a cancelled context: %v", err)
+	}
+	_, list, _ := listModels(t, r)
+	for _, e := range list {
+		if e.ID == "beta-3b" && e.State != "loaded" {
+			t.Errorf("beta-3b in the model list = %q, want loaded", e.State)
+		}
+	}
+}
+
+func TestAStreamGetsKeepAlivesWhileTheModelLoads(t *testing.T) {
+	gate := make(chan struct{})
+	f := newFakeFleet(t, modelAlpha, modelBeta)
+	f.change(func(f *fakeFleet) { f.gate = gate })
+	f.freeAll()
+	r, _ := demandRig(t, f, func(o *gateway.DemandOptions) { o.KeepAlive = 10 * time.Millisecond })
+
+	resp := r.open(context.Background(), http.MethodPost, "/v1/chat/completions", chatBody("beta-3b", true, 4))
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d, want 200 at once", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/event-stream") {
+		t.Errorf("Content-Type = %q, want text/event-stream", ct)
+	}
+	br := bufio.NewReader(resp.Body)
+	for i := range 2 {
+		if ev := readEvent(t, br); !strings.HasPrefix(ev, ": ") {
+			t.Fatalf("event %d while loading = %q, want a keep-alive comment", i, ev)
+		}
+	}
+	close(gate)
+
+	sawChunk, sawDone := false, false
+	for range 200 {
+		ev := readEvent(t, br)
+		if strings.HasPrefix(ev, "data: {") {
+			sawChunk = true
+		}
+		if strings.Contains(ev, "data: [DONE]") {
+			sawDone = true
+			break
+		}
+	}
+	if !sawDone || !sawChunk {
+		t.Errorf("the stream ended without a chunk and [DONE]: chunk %v, done %v", sawChunk, sawDone)
+	}
+	if swaps, _ := f.counts(); swaps != 1 {
+		t.Errorf("%d swaps, want 1", swaps)
+	}
+}
+
+func TestAPlainRequestGetsTheRetryAnswerAfterTheWait(t *testing.T) {
+	gate := make(chan struct{})
+	t.Cleanup(func() { close(gate) })
+	f := newFakeFleet(t, modelAlpha, modelBeta)
+	f.change(func(f *fakeFleet) { f.gate = gate })
+	f.freeAll()
+	r, _ := demandRig(t, f, func(o *gateway.DemandOptions) { o.LoadWait = 30 * time.Millisecond })
+
+	resp, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody("beta-3b", false, 4))
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("status %d, want 503", resp.StatusCode)
+	}
+	if ra := resp.Header.Get("Retry-After"); ra != "10" {
+		t.Errorf("Retry-After = %q, want 10", ra)
+	}
+	if _, _, code := openAIError(t, body); code != "model_loading" {
+		t.Errorf("code = %q, want model_loading", code)
+	}
+
+	resp, body = r.send(http.MethodPost, "/v1/messages", messagesBody("beta-3b", false, 4))
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("Anthropic status %d, want 503", resp.StatusCode)
+	}
+	if ra := resp.Header.Get("Retry-After"); ra != "10" {
+		t.Errorf("Anthropic Retry-After = %q, want 10", ra)
+	}
+	if _, typ := anthropicError(t, body); typ != "overloaded_error" {
+		t.Errorf("type = %q, want overloaded_error", typ)
+	}
+	if swaps, _ := f.counts(); swaps != 1 {
+		t.Errorf("%d swaps, want 1: the second request joins the load", swaps)
+	}
+}
+
+func TestASwapWaitsForTheRequestsInFlight(t *testing.T) {
+	f := newFakeFleet(t, modelAlpha, modelBeta)
+	f.engines[modelBeta.ID].Clock.Free()
+	f.run(modelAlpha.ID, "inst-alpha")
+	r, d := demandRig(t, f)
+
+	alphaDone := make(chan int, 1)
+	go func() {
+		status, _, body, _ := postJSON(context.Background(), r.base+"/v1/chat/completions", chatBody("alpha-7b", true, 4))
+		if !strings.Contains(body, "data: [DONE]") {
+			status = -1
+		}
+		alphaDone <- status
+	}()
+	gatewaytest.Eventually(t, "the alpha request is in flight", func() bool { return d.InFlight("inst-alpha") == 1 })
+
+	betaDone := make(chan int, 1)
+	go func() {
+		status, _, _, _ := postJSON(context.Background(), r.base+"/v1/chat/completions", chatBody("beta-3b", false, 4))
+		betaDone <- status
+	}()
+	gatewaytest.Eventually(t, "the beta request waits", func() bool { return gateway.Waiting(d) == 1 })
+	if swaps, stopped := f.counts(); swaps != 0 || len(stopped) != 0 {
+		t.Fatalf("while alpha is in flight: %d swaps, stopped %v; want none", swaps, stopped)
+	}
+
+	f.engines[modelAlpha.ID].Clock.Free()
+	if status := <-alphaDone; status != http.StatusOK {
+		t.Errorf("alpha stream: status %d, want 200 with [DONE]", status)
+	}
+	if status := <-betaDone; status != http.StatusOK {
+		t.Errorf("beta request: status %d, want 200", status)
+	}
+	swaps, stopped := f.counts()
+	if swaps != 1 || !slices.Equal(stopped, []string{"inst-alpha"}) {
+		t.Errorf("swaps %d, stopped %v; want 1 swap and inst-alpha stopped", swaps, stopped)
+	}
+	if n := d.InFlight("inst-alpha"); n != 0 {
+		t.Errorf("in flight for inst-alpha = %d, want 0", n)
+	}
+}
+
+func TestASwapGivesUpWhenARequestStaysInFlight(t *testing.T) {
+	f := newFakeFleet(t, modelAlpha, modelBeta)
+	f.engines[modelBeta.ID].Clock.Free()
+	f.run(modelAlpha.ID, "inst-alpha")
+	r, d := demandRig(t, f, func(o *gateway.DemandOptions) { o.DrainWait = 30 * time.Millisecond })
+
+	alphaDone := make(chan int, 1)
+	go func() {
+		status, _, _, _ := postJSON(context.Background(), r.base+"/v1/chat/completions", chatBody("alpha-7b", true, 4))
+		alphaDone <- status
+	}()
+	gatewaytest.Eventually(t, "the alpha request is in flight", func() bool { return d.InFlight("inst-alpha") == 1 })
+
+	status, _, body, err := postJSON(context.Background(), r.base+"/v1/chat/completions", chatBody("beta-3b", false, 4))
+	if err != nil {
+		t.Fatalf("beta request: %v", err)
+	}
+	if status != http.StatusServiceUnavailable || !strings.Contains(body, `"code":"model_busy"`) {
+		t.Errorf("beta request: status %d, body %s; want 503 model_busy", status, body)
+	}
+	if swaps, stopped := f.counts(); swaps != 0 || len(stopped) != 0 {
+		t.Errorf("after the give-up: %d swaps, stopped %v; want none", swaps, stopped)
+	}
+
+	f.engines[modelAlpha.ID].Clock.Free()
+	if status := <-alphaDone; status != http.StatusOK {
+		t.Errorf("alpha stream: status %d, want 200", status)
+	}
+	status, _, _, err = postJSON(context.Background(), r.base+"/v1/chat/completions", chatBody("beta-3b", false, 4))
+	if err != nil || status != http.StatusOK {
+		t.Fatalf("beta request after the alpha stream ended: status %d, error %v; want 200", status, err)
+	}
+	if _, stopped := f.counts(); !slices.Equal(stopped, []string{"inst-alpha"}) {
+		t.Errorf("stopped %v, want inst-alpha", stopped)
+	}
+}
+
+func TestTheLoadedModelAndNoModelFieldWorkAsBefore(t *testing.T) {
+	f := newFakeFleet(t, modelAlpha, modelBeta)
+	f.freeAll()
+	f.run(modelAlpha.ID, "inst-alpha")
+	r, d := demandRig(t, f)
+
+	if st, _ := r.send(http.MethodPost, "/v1/chat/completions", `{"messages":[{"role":"user","content":"hi"}]}`); st.StatusCode != http.StatusOK {
+		t.Errorf("no model field: status %d, want 200", st.StatusCode)
+	}
+	for _, name := range []string{"alpha-7b", "lib/alpha-7b"} {
+		if st, _ := r.send(http.MethodPost, "/v1/chat/completions", chatBody(name, false, 4)); st.StatusCode != http.StatusOK {
+			t.Errorf("model %s: status %d, want 200", name, st.StatusCode)
+		}
+	}
+	if swaps, _ := f.counts(); swaps != 0 {
+		t.Errorf("%d swaps for the loaded model, want none", swaps)
+	}
+	if n := d.InFlight("inst-alpha"); n != 0 {
+		t.Errorf("in flight after the requests = %d, want 0", n)
+	}
+
+	f.change(func(f *fakeFleet) { f.running = nil })
+	resp, body := r.send(http.MethodPost, "/v1/chat/completions", `{"messages":[{"role":"user","content":"hi"}]}`)
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("nothing loaded: status %d, want 503", resp.StatusCode)
+	}
+	if _, _, code := openAIError(t, body); code != "no_model_running" {
+		t.Errorf("code = %q, want no_model_running", code)
+	}
+	if ra := resp.Header.Get("Retry-After"); ra != "" {
+		t.Errorf("Retry-After = %q, want none", ra)
+	}
+}
+
+func TestLoadOnDemandOff(t *testing.T) {
+	f := newFakeFleet(t, modelAlpha, modelBeta)
+	f.freeAll()
+	f.run(modelAlpha.ID, "inst-alpha")
+	r, _ := demandRig(t, f, func(o *gateway.DemandOptions) { o.Enabled = false })
+
+	resp, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody("beta-3b", false, 4))
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("status %d, want 404 with load on demand off", resp.StatusCode)
+	}
+	if _, _, code := openAIError(t, body); code != "model_not_found" {
+		t.Errorf("code = %q, want model_not_found", code)
+	}
+	_, list := r.send(http.MethodGet, "/v1/models", "")
+	if !strings.Contains(list, `"id":"alpha-7b"`) || strings.Contains(list, `"id":"beta-3b"`) {
+		t.Errorf("the model list = %s, want only alpha-7b", list)
+	}
+
+	f.change(func(f *fakeFleet) { f.running = nil })
+	resp, body = r.send(http.MethodPost, "/v1/chat/completions", chatBody("beta-3b", false, 4))
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("nothing loaded: status %d, want 503", resp.StatusCode)
+	}
+	if _, _, code := openAIError(t, body); code != "no_model_running" {
+		t.Errorf("code = %q, want no_model_running", code)
+	}
+	if swaps, _ := f.counts(); swaps != 0 {
+		t.Errorf("%d swaps, want none", swaps)
+	}
+}
+
+// modelEntry is one entry of GET /v1/models.
+type modelEntry struct {
+	ID            string `json:"id"`
+	Object        string `json:"object"`
+	OwnedBy       string `json:"owned_by"`
+	State         string `json:"state"`
+	Engine        string `json:"engine"`
+	Format        string `json:"format"`
+	ContextLength int    `json:"context_length"`
+}
+
+// listModels reads GET /v1/models: the entries, and the raw entries of the
+// answer.
+func listModels(t *testing.T, r *rig) (string, []modelEntry, []map[string]any) {
+	t.Helper()
+	resp, body := r.send(http.MethodGet, "/v1/models", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /v1/models: status %d", resp.StatusCode)
+	}
+	var list struct {
+		Object string       `json:"object"`
+		Data   []modelEntry `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(body), &list); err != nil {
+		t.Fatalf("decode the model list: %v", err)
+	}
+	if list.Object != "list" {
+		t.Errorf("object = %q, want list", list.Object)
+	}
+	var raw struct {
+		Data []map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(body), &raw); err != nil {
+		t.Fatalf("decode the raw model list: %v", err)
+	}
+	return body, list.Data, raw.Data
+}
+
+func TestTheModelListShowsEveryServableModel(t *testing.T) {
+	f := newFakeFleet(t, modelAlpha, modelBeta, modelTwinA, modelTwinB)
+	f.run(modelAlpha.ID, "inst-alpha")
+	r, _ := demandRig(t, f)
+
+	_, got, raw := listModels(t, r)
+	want := []modelEntry{
+		{ID: "alpha-7b", Object: "model", OwnedBy: "spork", State: "loaded", Engine: "fake", Format: "fake", ContextLength: 4096},
+		{ID: "beta-3b", Object: "model", OwnedBy: "spork", State: "not_loaded", Engine: "fake", Format: "fake", ContextLength: 8192},
+		{ID: "lib/same-a", Object: "model", OwnedBy: "spork", State: "not_loaded", Engine: "fake", Format: "gguf"},
+		{ID: "lib/same-b", Object: "model", OwnedBy: "spork", State: "not_loaded", Engine: "fake", Format: "gguf"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("model list = %+v, want %+v", got, want)
+	}
+	for _, entry := range raw {
+		id, _ := entry["id"].(string)
+		if (id == "lib/same-a" || id == "lib/same-b") && hasKey(entry, "context_length") {
+			t.Errorf("entry %s holds context_length, want it left out", id)
+		}
+	}
+
+	f.change(func(f *fakeFleet) { f.models = []gateway.Model{modelBeta} })
+	_, got, _ = listModels(t, r)
+	want = []modelEntry{
+		{ID: "alpha-7b", Object: "model", OwnedBy: "spork", State: "loaded"},
+		{ID: "beta-3b", Object: "model", OwnedBy: "spork", State: "not_loaded", Engine: "fake", Format: "fake", ContextLength: 8192},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("model list after the library changed = %+v, want %+v", got, want)
+	}
+	for id, e := range f.engines {
+		if n := len(e.Requests()); n != 0 {
+			t.Errorf("engine of %s saw %d requests while the list was read", id, n)
+		}
+	}
+}
+
+// hasKey reports whether a decoded object holds the key.
+func hasKey(obj map[string]any, key string) bool {
+	_, ok := obj[key]
+	return ok
+}
+
+func TestASharedServedNameNeedsTheModelID(t *testing.T) {
+	f := newFakeFleet(t, modelTwinA, modelTwinB)
+	f.freeAll()
+	r, _ := demandRig(t, f)
+
+	resp, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody("same", false, 4))
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("the shared name: status %d, want 503", resp.StatusCode)
+	}
+	if _, _, code := openAIError(t, body); code != "no_model_running" {
+		t.Errorf("code = %q, want no_model_running", code)
+	}
+
+	if st, _ := r.send(http.MethodPost, "/v1/chat/completions", chatBody("lib/same-b", false, 4)); st.StatusCode != http.StatusOK {
+		t.Fatalf("by model ID: status %d, want 200", st.StatusCode)
+	}
+	if n := len(f.engines[modelTwinB.ID].Requests()); n != 1 {
+		t.Errorf("twin B engine saw %d requests, want 1", n)
+	}
+	if st, _ := r.send(http.MethodPost, "/v1/chat/completions", chatBody("same", false, 4)); st.StatusCode != http.StatusOK {
+		t.Errorf("the loaded model by its served name: status %d, want 200", st.StatusCode)
+	}
+	if swaps, _ := f.counts(); swaps != 1 {
+		t.Errorf("%d swaps, want 1", swaps)
+	}
+}
+
+func TestAFailedLoadAnswersInTheShapeOfTheAPI(t *testing.T) {
+	f := newFakeFleet(t, modelAlpha, modelBeta)
+	f.freeAll()
+	f.change(func(f *fakeFleet) { f.swapErr = errors.New("the pretend fleet refuses") })
+	r, _ := demandRig(t, f)
+
+	resp, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody("beta-3b", false, 4))
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("status %d, want 503", resp.StatusCode)
+	}
+	if ra := resp.Header.Get("Retry-After"); ra != "10" {
+		t.Errorf("Retry-After = %q, want 10", ra)
+	}
+	if _, _, code := openAIError(t, body); code != "model_load_failed" {
+		t.Errorf("code = %q, want model_load_failed", code)
+	}
+	if strings.Contains(body, "pretend fleet refuses") {
+		t.Errorf("the answer holds the cause: %s", body)
+	}
+
+	resp, body = r.send(http.MethodPost, "/v1/messages", messagesBody("beta-3b", false, 4))
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("Anthropic status %d, want 503", resp.StatusCode)
+	}
+	if _, typ := anthropicError(t, body); typ != "overloaded_error" {
+		t.Errorf("type = %q, want overloaded_error", typ)
+	}
+
+	stream := r.open(context.Background(), http.MethodPost, "/v1/chat/completions", chatBody("beta-3b", true, 4))
+	streamBody, err := io.ReadAll(stream.Body)
+	stream.Body.Close()
+	if err != nil || stream.StatusCode != http.StatusOK {
+		t.Fatalf("stream: status %d, error %v; want 200", stream.StatusCode, err)
+	}
+	if !strings.Contains(string(streamBody), ": spork is loading the model") {
+		t.Errorf("the stream has no keep-alive comment: %s", streamBody)
+	}
+	if !strings.Contains(string(streamBody), `data: {"error":`) || !strings.Contains(string(streamBody), "model_load_failed") {
+		t.Errorf("the stream does not end with the error event: %s", streamBody)
+	}
+
+	anth := r.open(context.Background(), http.MethodPost, "/v1/messages", messagesBody("beta-3b", true, 4))
+	anthBody, err := io.ReadAll(anth.Body)
+	anth.Body.Close()
+	if err != nil {
+		t.Fatalf("read the Anthropic stream: %v", err)
+	}
+	if !strings.Contains(string(anthBody), "event: error\ndata: {\"type\":\"error\"") {
+		t.Errorf("the Anthropic stream does not end with an error event: %s", anthBody)
+	}
+	if strings.Contains(string(streamBody)+string(anthBody), "pretend fleet refuses") {
+		t.Error("a stream answer holds the cause")
+	}
+}

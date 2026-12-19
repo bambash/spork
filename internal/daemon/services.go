@@ -281,12 +281,22 @@ func buildFleet(w *wiring) (*fleet.Manager, error) {
 }
 
 // buildGateway binds the gateway, serves it and registers its shutdown. The
-// gateway reads the ready instances of the fleet. An instance leaves
+// gateway reads the ready instances of the fleet, and loads a model on
+// demand through it when gateway.load_on_demand is true. An instance leaves
 // Serving when its stop is asked, before the engine is stopped. The gateway
 // host binds the gateway again when the workbench changes its address, and
 // then updates the run file and the meta route itself.
 func buildGateway(ctx context.Context, w *wiring, fleetMgr *fleet.Manager) error {
-	host := newGatewayHost(w, servingTargets{fleetMgr})
+	demand, err := gateway.NewDemand(gateway.DemandOptions{
+		Fleet:   demandFleet{servingTargets{fleetMgr}},
+		Enabled: w.cfg.Gateway.LoadOnDemand,
+		Clock:   w.clock,
+		Logger:  w.log,
+	})
+	if err != nil {
+		return fmt.Errorf("build the load on demand of the gateway: %w", err)
+	}
+	host := newGatewayHost(w, demand)
 	first, err := host.bind(w.cfg.Gateway.Host, w.cfg.Gateway.Port, w.cfg.Gateway.LAN)
 	if err != nil {
 		if hasCode(err, gateway.CodePortInUse) {
@@ -323,6 +333,35 @@ func (s servingTargets) Targets() []gateway.Target {
 	}
 	return out
 }
+
+// demandFleet adapts the fleet to the load on demand of the gateway.
+type demandFleet struct{ servingTargets }
+
+// Models returns the models that the fleet can serve, with their served
+// names.
+func (d demandFleet) Models(ctx context.Context) ([]gateway.Model, error) {
+	entries, err := d.fleet.Servable(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]gateway.Model, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, gateway.Model{
+			ID: e.Ref.ID, Name: e.Ref.Name, Engine: string(e.Engine),
+			Format: string(e.Ref.Format), ContextLength: e.Ref.ContextLength,
+		})
+	}
+	return out, nil
+}
+
+// Swap has the fleet swap the models, and returns the ID of the instance.
+func (d demandFleet) Swap(ctx context.Context, modelID, replace string) (string, error) {
+	in, err := d.fleet.Swap(ctx, modelID, replace)
+	return in.ID, err
+}
+
+// Ready reports whether the instance is ready.
+func (d demandFleet) Ready(id string) (bool, error) { return d.fleet.Ready(id) }
 
 // shutdownServices runs the registered shutdowns in reverse order, and
 // joins their errors.
