@@ -72,6 +72,40 @@ export function DeleteDialog({ model, onClose, onDeleted }: DeleteDialogProps) {
             size: sizeText(t, plan.total_bytes) ?? t("reading.none"),
           })}
         </p>
+        {plan.download !== null ? (
+          <p>
+            {t(plan.download.stays_count === 0 ? "models.delete.download" : "models.delete.downloadStays", {
+              repo: plan.download.repo,
+              label: plan.download.label,
+            })}
+          </p>
+        ) : null}
+        {plan.download !== null && plan.download.stays_count > 0 ? (
+          <ul className={styles.deletePaths} aria-label={t("models.delete.stays")} tabIndex={0}>
+            {plan.download.stays.map((path) => (
+              <li key={path} className={styles.path}>
+                {path}
+              </li>
+            ))}
+            {plan.download.stays_count > plan.download.stays.length ? (
+              <li className={styles.quiet}>
+                {t("models.delete.staysMore", { count: plan.download.stays_count - plan.download.stays.length })}
+              </li>
+            ) : null}
+          </ul>
+        ) : null}
+        {plan.other_models.length > 0 ? (
+          <>
+            <p>{t("models.delete.others")}</p>
+            <ul className={styles.deletePaths} aria-label={t("models.delete.othersList")} tabIndex={0}>
+              {plan.other_models.map((other) => (
+                <li key={other.id} className={styles.path}>
+                  {other.name}
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : null}
         <ul className={styles.deletePaths} aria-label={t("models.delete.paths")} tabIndex={0}>
           {plan.paths.map((entry) => (
             <li key={entry.path}>
