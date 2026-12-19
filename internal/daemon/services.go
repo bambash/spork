@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -344,6 +345,35 @@ func buildServices(ctx context.Context, w *wiring) error {
 			})
 			w.services.Downloads = downloads
 		}
+	}
+
+	// The delete of a model of the managed models folder. It is built after
+	// the download manager, which it asks for the folders that a download
+	// writes to. Demo mode has no model library, so it has no delete either:
+	// its routes answer not_available. Demo mode and a daemon without a Hub
+	// client have no download manager, and then the folders check is nil.
+	if w.library != nil {
+		deps := modelDeleteDeps{
+			Layout:  w.layout,
+			Library: w.library,
+			Fleet:   fleetMgr,
+			Rand:    rand.Reader,
+			Logger:  w.log,
+		}
+		if downloads := w.services.Downloads; downloads != nil {
+			deps.Downloading = func(ctx context.Context) ([]string, error) {
+				list, err := downloads.List(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return downloadFolders(list.Downloads), nil
+			}
+		}
+		deleter, err := newModelDeleter(deps)
+		if err != nil {
+			return err
+		}
+		w.services.ModelDelete = deleter
 	}
 
 	// Add a new service above this line.

@@ -85,6 +85,9 @@ func (s *Server) routes() {
 	s.route("POST /api/v1/integrations/{id}/apply", session, s.handleIntegrationApply)
 	s.route("POST /api/v1/integrations/{id}/undo", session, s.handleIntegrationUndo)
 	s.route("POST /api/v1/integrations/{id}/test", session, s.handleIntegrationTest)
+
+	s.route("POST /api/v1/library/{id}/delete/preview", session, s.handleModelDeletePreview)
+	s.route("POST /api/v1/library/{id}/delete", session, s.handleModelDelete)
 }
 
 // access says who may call a route.
