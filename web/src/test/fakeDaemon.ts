@@ -24,6 +24,8 @@ import {
   type Instance,
   type Meta,
   type Model,
+  type ModelDeletePreview,
+  type ModelDeleteResult,
   type ModelFolders,
   type ModelSettingsResponse,
   type UsageHour,
@@ -459,6 +461,19 @@ export class FakeDaemon {
   refuseFolders: { status: number; code: string; message: string; field: string } | null = null;
   /** The bodies of the saves of the folders, parsed. */
   readonly folderSaves: unknown[] = [];
+  /** "off" answers the delete routes with 503 not_available, as a daemon in demo mode. */
+  deleteService: "on" | "off" = "on";
+  /** Set to refuse the next delete preview with this error. It is cleared after one use. */
+  refuseDeletePreview: { status: number; code: string; message: string; detail?: Record<string, unknown> } | null =
+    null;
+  /** Set to refuse the next delete with this error. It is cleared after one use. */
+  refuseDelete: { status: number; code: string; message: string; detail?: Record<string, unknown> } | null = null;
+  /** The number of delete previews. */
+  deletePreviews = 0;
+  /** The bodies of the deletes, parsed. */
+  readonly deletes: unknown[] = [];
+  /** The token of the last delete preview of each model. */
+  readonly #deleteTokens = new Map<string, string>();
   /** The engines that the engine route sends. */
   engines: Engine[] = [fakeEngine];
   /** The number of reads of the engine list. A look at the engine folders is a read. */
@@ -757,11 +772,64 @@ export class FakeDaemon {
     if (url.pathname === "/api/v1/integrations" || url.pathname.startsWith("/api/v1/integrations/")) {
       return this.#integrations(route, init.body);
     }
+    const deleting = /^POST \/api\/v1\/library\/([^/]+)\/delete(\/preview)?$/.exec(route);
+    if (deleting) {
+      const id = decodeURIComponent(deleting[1] ?? "");
+      const isPreview = deleting[2] !== undefined;
+      return this.#service(this.deleteService, "model_delete", () => this.#deleteModel(id, isPreview, init.body));
+    }
     if (url.pathname === "/api/v1/hub/downloads" || url.pathname.startsWith("/api/v1/hub/downloads/")) {
       return this.#downloads(route, init.body);
     }
     return error(404, "not_found", "The admin API has no such route.");
   };
+
+  // The delete routes, as internal/api/library.go answers them. The preview
+  // lists the path of the model. A delete with the token of the last preview
+  // takes the model out of the list.
+  #deleteModel(id: string, isPreview: boolean, body: BodyInit | null | undefined): Response {
+    const model = this.models.find((entry) => entry.id === id);
+    if (!model) {
+      return error(404, "model_not_found", `Spork knows no model with the ID ${id}.`);
+    }
+    if (isPreview) {
+      this.deletePreviews += 1;
+      const refused = this.refuseDeletePreview;
+      if (refused !== null) {
+        this.refuseDeletePreview = null;
+        return error(refused.status, refused.code, refused.message, refused.detail);
+      }
+      const token = randomText();
+      this.#deleteTokens.set(id, token);
+      const preview: ModelDeletePreview = {
+        model: id,
+        name: model.name,
+        root: this.modelFolders.dir,
+        paths: [{ path: model.path, folder: false, size_bytes: model.size_bytes }],
+        total_bytes: model.size_bytes,
+        token,
+      };
+      return json(200, preview);
+    }
+    const parsed = parseBody(body);
+    this.deletes.push(parsed);
+    const refused = this.refuseDelete;
+    if (refused !== null) {
+      this.refuseDelete = null;
+      return error(refused.status, refused.code, refused.message, refused.detail);
+    }
+    if (parsed["token"] !== this.#deleteTokens.get(id)) {
+      return error(
+        409,
+        "model_delete_stale",
+        "The files of this model changed since the preview, or the token belongs to another preview. Spork deleted nothing. Preview the delete again.",
+      );
+    }
+    this.#deleteTokens.delete(id);
+    this.models = this.models.filter((entry) => entry.id !== id);
+    const result: ModelDeleteResult = { model: id, deleted: [model.path], freed_bytes: model.size_bytes };
+    return json(200, result);
+  }
 
   // The integration routes, as internal/api/integrations.go answers them.
   #integrations(route: string, body: BodyInit | null | undefined): Response {

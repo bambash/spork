@@ -19,8 +19,20 @@ import { isActive, isNotAvailable, useFleet, useLoadModel, useModelSettings, use
 import { messageOf } from "../serve/Serve";
 import { SettingsPanel } from "../serve/SettingsPanel";
 import { browserStorage, fieldErrors, readLastSettings, writeLastSettings, type StartOptions } from "../serve/settings";
+import { DeleteDialog } from "./DeleteModel";
 import { Folders } from "./Folders";
-import { ALL, NO_FILTER, distinct, filterModels, formatLabel, storageByFormat, type ModelFilter } from "./library";
+import {
+  ALL,
+  NO_FILTER,
+  distinct,
+  filterModels,
+  formatLabel,
+  inManagedFolder,
+  isLoaded,
+  storageByFormat,
+  useModelFolders,
+  type ModelFilter,
+} from "./library";
 import styles from "./Models.module.css";
 
 // A load that the daemon refused because another instance runs.
@@ -74,6 +86,13 @@ export function Models() {
   /** The model whose settings panel is open. */
   const [settingsFor, setSettingsFor] = useState<Model | null>(null);
   const modelSettings = useModelSettings(settingsFor?.id ?? null);
+  /** The model whose delete dialog is open. */
+  const [deleting, setDeleting] = useState<Model | null>(null);
+  /** The last delete of this page that removed every path: its notice says what was freed. */
+  const [deleted, setDeleted] = useState<{ readonly name: string; readonly bytes: number } | null>(null);
+  const folders = useModelFolders();
+  const managedDir = folders.data?.dir ?? "";
+  const instances = fleet.data?.instances ?? [];
 
   const list = models.data?.models;
   const all = useMemo(() => list ?? [], [list]);
@@ -270,6 +289,23 @@ export function Models() {
                       >
                         {t("serve.settings.open")}
                       </Button>
+                      {inManagedFolder(model, managedDir) ? (
+                        <Button
+                          size="small"
+                          variant="quiet"
+                          disabled={isLoaded(instances, model.id)}
+                          aria-label={t("models.deleteNamed", { model: model.name })}
+                          onClick={() => {
+                            setDeleted(null);
+                            setDeleting(model);
+                          }}
+                        >
+                          {t("models.delete")}
+                        </Button>
+                      ) : null}
+                      {inManagedFolder(model, managedDir) && isLoaded(instances, model.id) ? (
+                        <span className={styles.quiet}>{t("models.delete.unloadFirst")}</span>
+                      ) : null}
                     </span>
                   </TD>
                 </TR>
@@ -303,7 +339,29 @@ export function Models() {
           <StorageTable models={all} />
         </Section>
       ) : null}
-      <Section title={t("models.list.title")}>{body}</Section>
+      <Section title={t("models.list.title")}>
+        {deleted !== null ? (
+          <Notice
+            kind="success"
+            live
+            title={t("models.delete.done", { model: deleted.name })}
+            onDismiss={() => setDeleted(null)}
+          >
+            {t("models.delete.done.body", { size: sizeText(t, deleted.bytes) ?? t("reading.none") })}
+          </Notice>
+        ) : null}
+        {body}
+      </Section>
+      {deleting !== null ? (
+        <DeleteDialog
+          model={deleting}
+          onClose={() => setDeleting(null)}
+          onDeleted={(model, bytes) => {
+            setDeleting(null);
+            setDeleted({ name: model.name, bytes });
+          }}
+        />
+      ) : null}
       <Section title={t("models.folders.title")}>
         <Folders />
       </Section>
