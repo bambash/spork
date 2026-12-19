@@ -1,0 +1,35 @@
+# Build outputs
+/bin/
+/dist/
+/release/
+*.exe
+*.test
+*.out
+coverage.*
+
+# The workbench build. Only the keep file is committed, so the Go build works without Node.
+/internal/webui/dist/*
+!/internal/webui/dist/.gitkeep
+
+# Web
+/web/node_modules/
+/web/dist/
+/web/.vite/
+/web/coverage/
+
+# Local state and notes
+HANDOFF.md
+/.spork-home/
+*.log
+.env
+.env.*
+
+# Python caches of the tools
+__pycache__/
+*.pyc
+
+# Editors and systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
