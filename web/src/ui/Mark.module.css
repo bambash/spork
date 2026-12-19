@@ -1,0 +1,6 @@
+/* The wordmark is a name, not a heading. It has its own size and weight,
+   which no other text uses. */
+.wordmark {
+  font: 620 1.625rem / 1 var(--font-display);
+  letter-spacing: -0.01em;
+}

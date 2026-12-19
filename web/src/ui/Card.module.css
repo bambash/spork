@@ -1,0 +1,25 @@
+.card {
+  display: grid;
+  gap: var(--space-3);
+  align-content: start;
+  min-width: 0;
+  padding: var(--space-4);
+  border: var(--line) solid var(--rule);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+
+.header {
+  display: flex;
+  gap: var(--space-3);
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.title {
+  font: var(--type-subheading);
+}
+
+.aside {
+  flex: none;
+}

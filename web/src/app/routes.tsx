@@ -1,0 +1,132 @@
+// The route registry: one flat list. The shell draws the page header from the
+// entry, so a page holds only its content.
+//
+// A lane that builds a page gives its entry an `element`. An entry without an
+// element shows the shared "not built yet" page, with the summary of what the
+// page will hold.
+
+import { lazy, type ReactElement } from "react";
+
+import { Home } from "../pages/Home";
+import type { StringKey } from "../strings";
+
+// The gallery is a reference for contributors. It loads only when it is opened.
+const Gallery = lazy(() => import("../pages/gallery/Gallery"));
+
+/** One page of the workbench. */
+export interface RouteEntry {
+  /** A stable name. The navigation registry refers to it. */
+  readonly id: string;
+  /** The path, from the root: "/models". */
+  readonly path: string;
+  /** The page title. It is literal, and it is also the navigation label. */
+  readonly title: StringKey;
+  /** The line beside the title. It may be flavoured. */
+  readonly strapline: StringKey;
+  /** What the page holds, in one literal sentence. */
+  readonly summary: StringKey;
+  /** The content of the page. Without it the page is "not built yet". */
+  readonly element?: ReactElement;
+  /**
+   * Set this when the page has routes of its own under its path. The entry
+   * then matches every address under the path, and the page shows its own
+   * "not found" for an address it does not know.
+   */
+  readonly nest?: boolean;
+}
+
+/** Every page of the workbench. A page adds one entry. */
+export const routes: readonly RouteEntry[] = [
+  {
+    id: "home",
+    path: "/",
+    title: "nav.home",
+    strapline: "page.home.strapline",
+    summary: "page.home.summary",
+    element: <Home />,
+  },
+  {
+    id: "serve",
+    path: "/serve",
+    title: "nav.serve",
+    strapline: "page.serve.strapline",
+    summary: "page.serve.summary",
+  },
+  {
+    id: "chat",
+    path: "/chat",
+    title: "nav.chat",
+    strapline: "page.chat.strapline",
+    summary: "page.chat.summary",
+  },
+  {
+    id: "models",
+    path: "/models",
+    title: "nav.models",
+    strapline: "page.models.strapline",
+    summary: "page.models.summary",
+  },
+  {
+    id: "discover",
+    path: "/discover",
+    title: "nav.discover",
+    strapline: "page.discover.strapline",
+    summary: "page.discover.summary",
+  },
+  {
+    id: "engines",
+    path: "/engines",
+    title: "nav.engines",
+    strapline: "page.engines.strapline",
+    summary: "page.engines.summary",
+  },
+  {
+    id: "doctor",
+    path: "/doctor",
+    title: "nav.doctor",
+    strapline: "page.doctor.strapline",
+    summary: "page.doctor.summary",
+  },
+  {
+    id: "bench",
+    path: "/bench",
+    title: "nav.bench",
+    strapline: "page.bench.strapline",
+    summary: "page.bench.summary",
+  },
+  {
+    id: "usage",
+    path: "/usage",
+    title: "nav.usage",
+    strapline: "page.usage.strapline",
+    summary: "page.usage.summary",
+  },
+  {
+    id: "integrations",
+    path: "/integrations",
+    title: "nav.integrations",
+    strapline: "page.integrations.strapline",
+    summary: "page.integrations.summary",
+  },
+  {
+    id: "settings",
+    path: "/settings",
+    title: "nav.settings",
+    strapline: "page.settings.strapline",
+    summary: "page.settings.summary",
+  },
+  // Not in the navigation: the living reference of the design system.
+  {
+    id: "gallery",
+    path: "/_gallery",
+    title: "nav.gallery",
+    strapline: "page.gallery.strapline",
+    summary: "page.gallery.summary",
+    element: <Gallery />,
+  },
+];
+
+/** Returns the route with the given id, or undefined. */
+export function routeById(id: string): RouteEntry | undefined {
+  return routes.find((route) => route.id === id);
+}

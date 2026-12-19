@@ -1,0 +1,187 @@
+.plate {
+  display: grid;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.bar {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-3);
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.label {
+  font: var(--type-subheading);
+}
+
+.summary {
+  color: var(--ink-2);
+  font: var(--type-data);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The bar, with a number at each end, like a ruler. */
+.ruler {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  align-items: start;
+}
+
+.end {
+  /* The numbers sit beside the bar, not beside the ticks under it. */
+  height: 1.125rem;
+  color: var(--ink-2);
+  font: var(--type-data);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.125rem;
+  white-space: nowrap;
+}
+
+.track {
+  position: relative;
+  height: 1.125rem;
+  /* Room for the ticks under the bar. */
+  margin-bottom: 0.4375rem;
+  border: var(--line) solid var(--rule-heavy);
+  border-radius: 1px;
+  background: var(--surface);
+}
+
+.unknown {
+  border-style: dashed;
+  border-color: var(--rule-strong);
+  background: transparent;
+}
+
+.segment {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  min-width: 2px;
+  box-shadow: 1px 0 0 var(--surface);
+}
+
+.solid {
+  background: var(--ink);
+}
+
+.solid.alternate {
+  background: var(--ink-2);
+}
+
+.reserved {
+  background: var(--fill-hatch);
+}
+
+.locked {
+  background: var(--fill-cross);
+}
+
+.other {
+  background: var(--fill-dots);
+}
+
+.segment:is(.reserved, .locked, .other) {
+  box-shadow: 1px 0 0 var(--hatch);
+}
+
+.ticks {
+  position: absolute;
+  top: calc(100% + 1px);
+  right: 0;
+  left: 0;
+  height: 0.375rem;
+}
+
+.tick {
+  position: absolute;
+  top: 0;
+  width: 1px;
+  height: 0.1875rem;
+  background: var(--rule-strong);
+}
+
+.major {
+  height: 0.375rem;
+  background: var(--rule-heavy);
+}
+
+.over {
+  display: flex;
+  gap: 0.375rem;
+  align-items: center;
+  color: var(--beet);
+  font: var(--type-small);
+  font-weight: var(--weight-medium);
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-5);
+  font: var(--type-small);
+}
+
+.entry {
+  display: inline-flex;
+  gap: 0.375rem;
+  align-items: baseline;
+}
+
+.swatch {
+  align-self: center;
+  width: 0.75rem;
+  height: 0.75rem;
+  border: var(--line) solid var(--rule-heavy);
+  border-radius: 1px;
+}
+
+.swatch.solid,
+.swatch.solid.alternate {
+  border-color: transparent;
+}
+
+.free {
+  background: var(--surface);
+}
+
+.missing {
+  border-style: dashed;
+  border-color: var(--rule-strong);
+}
+
+.amount {
+  color: var(--ink-2);
+  font: var(--type-data);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A contrast theme drops gradients and shadows and repaints backgrounds. The
+   plate is drawn with all three, so the bar and the legend keep their drawing
+   and take the system colours of the theme. */
+@media (forced-colors: active) {
+  .track,
+  .swatch {
+    --surface: Canvas;
+    --ink: CanvasText;
+    --ink-2: CanvasText;
+    --rule-heavy: CanvasText;
+    --rule-strong: CanvasText;
+    forced-color-adjust: none;
+  }
+
+  /* Two things side by side have the same colour here. A gap inside the end
+     of each one keeps them apart. */
+  .segment.solid {
+    box-shadow: inset calc(-1 * var(--line-strong)) 0 0 Canvas;
+  }
+}

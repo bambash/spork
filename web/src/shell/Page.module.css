@@ -1,0 +1,71 @@
+.page {
+  display: grid;
+  gap: var(--space-6);
+  max-width: var(--content-max);
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-5);
+  align-items: flex-end;
+  justify-content: space-between;
+}
+
+/* The title and the strapline share a baseline, like a heading on a menu:
+   the dish in roman, the note beside it in italic. */
+.titles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-4);
+  align-items: baseline;
+  min-width: 0;
+}
+
+.title {
+  font: var(--type-title);
+  font-variant-numeric: lining-nums;
+  letter-spacing: -0.015em;
+}
+
+/* The title takes the focus after a navigation, so a screen reader starts
+   there. It is not a control, so it shows no ring. */
+.title:focus-visible {
+  outline: none;
+}
+
+.strapline {
+  color: var(--ink-2);
+  font: var(--type-strapline);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.actions:empty {
+  display: none;
+}
+
+.body {
+  display: grid;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
+/* A wide thing in a page scrolls inside its own box. It never makes the page
+   wider than the window. */
+.page > *,
+.body > * {
+  min-width: 0;
+}
+
+/* A narrow window: the title is one step smaller, so a long one still fits. */
+@media (max-width: 40rem) {
+  .title {
+    font-size: var(--text-title-narrow);
+  }
+}

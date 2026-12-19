@@ -1,0 +1,38 @@
+.list {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.row {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  min-width: 0;
+}
+
+/* The label takes the free width, and the dots fill what the text leaves. */
+.label {
+  display: flex;
+  flex: 1;
+  gap: var(--space-2);
+  align-items: baseline;
+  min-width: 0;
+}
+
+.label::after {
+  content: "";
+  flex: 1;
+  min-width: var(--space-4);
+  height: 0.25rem;
+  background: radial-gradient(circle, var(--rule-strong) 0.75px, transparent 1.1px) 0 100% / 6px
+    3px repeat-x;
+}
+
+.value {
+  flex: none;
+  max-width: 60%;
+  font: var(--type-data);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}

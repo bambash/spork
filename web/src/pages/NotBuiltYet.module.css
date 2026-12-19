@@ -1,0 +1,10 @@
+.frame {
+  padding-top: var(--space-4);
+  border-top: var(--line) solid var(--rule-heavy);
+}
+
+.summary {
+  padding-top: var(--space-1);
+  color: var(--ink);
+  font: var(--type-lead);
+}

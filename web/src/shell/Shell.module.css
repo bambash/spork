@@ -1,0 +1,173 @@
+/*
+ * The frame: a masthead across the top, the rail on the left, the page on the
+ * right. The document scrolls, not a box inside it, so the keyboard, the
+ * find bar and zoom work as in any page. The masthead and the rail stay in
+ * sight.
+ */
+.shell {
+  /* The band, its heavy rule, a gap and a hairline. */
+  --masthead-height: calc(var(--pass-height) + var(--line-strong) + var(--line));
+
+  display: grid;
+  grid-template-areas:
+    "masthead masthead"
+    "rail main";
+  grid-template-rows: auto 1fr;
+  grid-template-columns: var(--rail-width) minmax(0, 1fr);
+  min-height: 100dvh;
+}
+
+/* The masthead stays at the top and covers what scrolls under it. The browser
+   keeps this much room free when it scrolls a control with the focus, or the
+   target of a link, into view: the height of the masthead and a little air.
+   The root element scrolls, so the rule is on the root element. */
+:root:has(.shell) {
+  scroll-padding-top: calc(var(--pass-height) + var(--line-strong) + var(--line) + var(--space-2));
+}
+
+.skip {
+  position: fixed;
+  top: var(--space-2);
+  left: var(--space-2);
+  z-index: calc(var(--z-sticky) + 1);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--primary);
+  color: var(--on-primary);
+  font: var(--type-label);
+  text-decoration: none;
+  transform: translateY(-200%);
+}
+
+.skip:focus {
+  transform: none;
+}
+
+/* The masthead ends in a thick rule and a thin rule, like the head of a
+   printed menu. The gap between them is paper, and it is part of the
+   masthead, so nothing shows through it when the page scrolls. */
+.masthead {
+  grid-area: masthead;
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  padding-bottom: var(--line-strong);
+  border-bottom: var(--line) solid var(--rule-heavy);
+  background: var(--paper);
+}
+
+/* The band is the pass: a strip of steel with the mark at its head. */
+.band {
+  display: flex;
+  align-items: center;
+  height: var(--pass-height);
+  border-bottom: var(--line-heavy) solid var(--rule-heavy);
+  background: var(--pass);
+}
+
+.brand {
+  display: flex;
+  flex: none;
+  align-items: center;
+  width: var(--rail-width);
+  height: 100%;
+  padding-left: var(--space-4);
+}
+
+.home {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-1);
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.navButton {
+  display: none;
+  flex: none;
+}
+
+.rail {
+  grid-area: rail;
+  position: sticky;
+  top: var(--masthead-height);
+  align-self: start;
+  height: calc(100dvh - var(--masthead-height));
+  overflow-y: auto;
+  border-right: var(--line) solid var(--rule);
+  scrollbar-width: thin;
+  scrollbar-color: var(--rule-strong) transparent;
+}
+
+.main {
+  grid-area: main;
+  min-width: 0;
+  padding: var(--space-6) var(--gutter) var(--space-8);
+}
+
+.main:focus-visible {
+  outline: none;
+}
+
+/* A narrow window, or a wide one at high zoom: the rail becomes a drawer.
+   The query is the exact opposite of RAIL_QUERY in Shell.tsx, so no width
+   falls between the two. */
+@media not all and (min-width: 56.25rem) {
+  .shell {
+    grid-template-areas:
+      "masthead"
+      "main";
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rail {
+    display: none;
+  }
+
+  .brand {
+    width: auto;
+    padding-left: var(--space-3);
+  }
+
+  .navButton {
+    display: inline-flex;
+  }
+
+  .main {
+    padding-top: var(--space-5);
+  }
+}
+
+@media (max-width: 30rem) {
+  .navButtonText {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .navButton {
+    padding: 0 var(--space-2);
+  }
+}
+
+/* A short window, such as a small one at 200 percent zoom: the masthead
+   scrolls away with the page, so the page keeps its height. */
+@media (max-height: 30rem) {
+  :root:has(.shell) {
+    scroll-padding-top: 0;
+  }
+
+  .masthead {
+    position: static;
+  }
+
+  .rail {
+    top: 0;
+    height: 100dvh;
+  }
+}

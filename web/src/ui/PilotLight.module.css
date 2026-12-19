@@ -1,0 +1,72 @@
+/* The word gives the label its baseline. The flame is centred on the word. */
+.pilot {
+  display: inline-flex;
+  gap: 0.375rem;
+  align-items: baseline;
+  color: var(--ink-2);
+  font: var(--type-small);
+  white-space: nowrap;
+}
+
+.flame {
+  flex: none;
+  align-self: center;
+  overflow: visible;
+}
+
+/* At rest: an empty outline, with the stroke of an icon of its size. */
+.rest {
+  fill: none;
+  stroke: var(--rule-strong);
+  stroke-linejoin: round;
+}
+
+.active {
+  color: var(--ink);
+}
+
+/* Lit: a copper flame with a hollow core. It leans and stretches from its
+   base while tokens are generated, and at no other time. The flame is a
+   filled shape: its stroke only rounds the tips, and it is no line of an
+   icon. */
+.lit {
+  fill: var(--copper);
+  stroke: var(--copper);
+  stroke-width: 1;
+  stroke-linejoin: round;
+  transform-origin: 50% 90%;
+  animation: flicker 1100ms var(--ease-in-out) infinite;
+}
+
+@keyframes flicker {
+  0%,
+  100% {
+    transform: scale(1, 1) skewX(0deg);
+  }
+
+  22% {
+    transform: scale(0.95, 1.07) skewX(-3deg);
+  }
+
+  45% {
+    transform: scale(1.04, 0.94) skewX(2deg);
+  }
+
+  68% {
+    transform: scale(0.97, 1.05) skewX(3deg);
+  }
+
+  86% {
+    transform: scale(1.02, 0.97) skewX(-1.5deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lit {
+    animation: none;
+  }
+}
+
+.label {
+  font-weight: var(--weight-medium);
+}

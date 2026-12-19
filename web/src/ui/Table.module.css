@@ -1,0 +1,105 @@
+/* The box is a little wider than the table on both sides. The tint of a row
+   under the pointer runs into that room, so the text does not touch its edge. */
+.scroll {
+  --bleed: var(--space-2);
+
+  /* Positioned, so the box also clips a hidden label inside a cell. Such a
+     label is taken out of the flow, and only a positioned box holds it. */
+  position: relative;
+  margin-inline: calc(-1 * var(--bleed));
+  padding-inline: var(--bleed);
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  border-spacing: 0;
+  font: var(--type-small);
+  text-align: left;
+}
+
+.caption {
+  padding-bottom: var(--space-2);
+  color: var(--ink-2);
+  font: var(--type-small);
+  text-align: left;
+  caption-side: top;
+}
+
+.table th,
+.table td {
+  padding: 0.4375rem var(--space-3);
+  vertical-align: baseline;
+  white-space: nowrap;
+}
+
+.table th:first-child,
+.table td:first-child {
+  padding-left: 0;
+}
+
+.table th:last-child,
+.table td:last-child {
+  padding-right: 0;
+}
+
+/* The head sits between two rules, like the head of a printed table. */
+.table thead th {
+  border-top: var(--line) solid var(--rule-heavy);
+  border-bottom: var(--line) solid var(--rule-heavy);
+  color: var(--ink-2);
+  font: var(--type-micro);
+}
+
+.table tbody th {
+  font-weight: var(--weight-medium);
+}
+
+.table tbody tr {
+  border-bottom: var(--line) solid var(--rule);
+}
+
+.row:is(:hover, [data-demo="hover"] *) > :is(td, th) {
+  background: var(--hover);
+}
+
+.row:is(:hover, [data-demo="hover"] *) > :first-child {
+  box-shadow: calc(-1 * var(--bleed)) 0 0 var(--hover);
+}
+
+.row:is(:hover, [data-demo="hover"] *) > :last-child {
+  box-shadow: var(--bleed) 0 0 var(--hover);
+}
+
+.row[aria-current="true"] > :is(td, th) {
+  background: var(--press);
+}
+
+.row[aria-current="true"] > :first-child {
+  box-shadow: calc(-1 * var(--bleed)) 0 0 var(--press);
+}
+
+.row[aria-current="true"] > :last-child {
+  box-shadow: var(--bleed) 0 0 var(--press);
+}
+
+.row[aria-current="true"] > :first-child {
+  font-weight: var(--weight-strong);
+}
+
+/* A contrast theme drops the tint, so two rules mark the current row. */
+@media (forced-colors: active) {
+  .row[aria-current="true"] > :is(td, th) {
+    border-block: var(--line-strong) solid Highlight;
+  }
+}
+
+.table .numeric {
+  text-align: right;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}

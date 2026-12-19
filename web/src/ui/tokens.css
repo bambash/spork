@@ -1,0 +1,174 @@
+/*
+ * Design tokens. docs/brand.md section 3 is the brief; this file holds the
+ * exact values. Components use these tokens and never a raw value.
+ *
+ * A colour is one declaration with two values: light-dark(Linen, Cast iron).
+ * The browser picks by the used colour scheme, so the system theme needs no
+ * script. tokens.ts parses the colour block, and the contrast test checks
+ * every pair that is used together. Keep each colour on one line, as
+ * `--name: light-dark(oklch(L C H), oklch(L C H));`, inside sRGB.
+ */
+
+:root {
+  color-scheme: light dark;
+
+  /* Colour: the names of brand.md 3.1. */
+  --paper: light-dark(oklch(0.963 0.008 88), oklch(0.155 0.006 70));
+  --surface: light-dark(oklch(0.991 0.004 88), oklch(0.205 0.007 70));
+  --ink: light-dark(oklch(0.235 0.012 60), oklch(0.925 0.012 85));
+  --ink-2: light-dark(oklch(0.44 0.018 65), oklch(0.73 0.018 80));
+  --rule: light-dark(oklch(0.865 0.01 80), oklch(0.3 0.008 70));
+  --copper: light-dark(oklch(0.53 0.125 48), oklch(0.74 0.115 55));
+  --basil: light-dark(oklch(0.47 0.105 150), oklch(0.77 0.12 150));
+  --saffron: light-dark(oklch(0.58 0.12 72), oklch(0.82 0.125 85));
+  --beet: light-dark(oklch(0.46 0.155 10), oklch(0.72 0.13 10));
+  --slate: light-dark(oklch(0.46 0.065 250), oklch(0.77 0.065 250));
+
+  /* Colour: derived tokens. */
+  --pass: light-dark(oklch(0.925 0.007 240), oklch(0.115 0.004 240));
+  --ink-3: light-dark(oklch(0.62 0.014 70), oklch(0.52 0.012 75));
+  --rule-strong: light-dark(oklch(0.57 0.014 70), oklch(0.6 0.012 70));
+  --rule-heavy: light-dark(oklch(0.235 0.012 60), oklch(0.62 0.014 80));
+  --focus: light-dark(oklch(0.5 0.13 255), oklch(0.75 0.11 255));
+  --hatch: light-dark(oklch(0.44 0.018 65), oklch(0.73 0.018 80));
+  --primary: light-dark(oklch(0.235 0.012 60), oklch(0.87 0.014 85));
+  --primary-hover: light-dark(oklch(0.34 0.014 60), oklch(0.925 0.012 85));
+  --on-primary: light-dark(oklch(0.991 0.004 88), oklch(0.155 0.006 70));
+  --basil-wash: light-dark(oklch(0.945 0.03 150), oklch(0.24 0.03 150));
+  --saffron-wash: light-dark(oklch(0.95 0.045 85), oklch(0.25 0.035 85));
+  --beet-wash: light-dark(oklch(0.945 0.025 10), oklch(0.24 0.035 10));
+  --slate-wash: light-dark(oklch(0.945 0.018 250), oklch(0.24 0.025 250));
+
+  /* Colour: ink with alpha, laid over any surface for hover and press. */
+  --hover: light-dark(oklch(0.235 0.012 60 / 0.06), oklch(0.925 0.012 85 / 0.08));
+  --press: light-dark(oklch(0.235 0.012 60 / 0.11), oklch(0.925 0.012 85 / 0.14));
+
+  /* Colour: these lie over other content, so they take part in no fixed pair. */
+  --scrim: light-dark(oklch(0.235 0.012 60 / 0.42), oklch(0 0 0 / 0.62));
+  --shadow-color: light-dark(oklch(0.235 0.012 60 / 0.16), oklch(0 0 0 / 0.5));
+
+  /* Print fills: hatched, crossed and dotted, in the hatch colour. */
+  --fill-hatch: repeating-linear-gradient(
+    135deg,
+    var(--hatch) 0 1px,
+    transparent 1px 5px
+  );
+  --fill-cross:
+    repeating-linear-gradient(135deg, var(--hatch) 0 1px, transparent 1px 5px),
+    repeating-linear-gradient(45deg, var(--hatch) 0 1px, transparent 1px 5px);
+  --fill-dots: radial-gradient(circle, var(--hatch) 0.7px, transparent 1px) 0 0 / 4px 4px;
+
+  /* Type: faces. */
+  --font-display: "Fraunces", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  --font-text:
+    "Atkinson Hyperlegible Next", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono:
+    "Atkinson Hyperlegible Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+
+  /* Type: a fixed scale in rem, so it follows the user's font size and zoom. */
+  --text-micro: 0.75rem;
+  --text-small: 0.8125rem;
+  --text-body: 0.9375rem;
+  --text-lead: 1.125rem;
+  --text-strapline: 1.25rem;
+  --text-number: 1.75rem;
+  --text-title: 2.75rem;
+  --text-title-narrow: 2.25rem;
+  --text-grade: 6rem;
+
+  --leading-micro: 1rem;
+  --leading-small: 1.125rem;
+  --leading-body: 1.375rem;
+  --leading-lead: 1.625rem;
+
+  --weight-regular: 400;
+  --weight-medium: 520;
+  --weight-strong: 650;
+
+  /* Type: one `font` value per role. Use as `font: var(--type-body)`. */
+  --type-micro: var(--weight-medium) var(--text-micro) / var(--leading-micro) var(--font-text);
+  --type-small: var(--weight-regular) var(--text-small) / var(--leading-small) var(--font-text);
+  --type-body: var(--weight-regular) var(--text-body) / var(--leading-body) var(--font-text);
+  --type-lead: var(--weight-regular) var(--text-lead) / var(--leading-lead) var(--font-text);
+  --type-label: var(--weight-medium) var(--text-body) / var(--leading-body) var(--font-text);
+  --type-subheading: var(--weight-strong) var(--text-body) / var(--leading-body) var(--font-text);
+  --type-heading: var(--weight-strong) var(--text-lead) / 1.5rem var(--font-text);
+  --type-data: var(--weight-regular) var(--text-small) / var(--leading-small) var(--font-mono);
+  --type-strapline: italic 400 var(--text-strapline) / 1.75rem var(--font-display);
+  --type-aside: italic 400 var(--text-body) / var(--leading-body) var(--font-display);
+  --type-number: 500 var(--text-number) / 1.15 var(--font-display);
+  --type-title: 560 var(--text-title) / 1.1 var(--font-display);
+  --type-grade: 600 var(--text-grade) / 1 var(--font-display);
+
+  /* Space: a 4-pixel base. */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+  --space-8: 4rem;
+  --space-9: 6rem;
+
+  /* Shape. */
+  --radius-control: 4px;
+  --radius-card: 6px;
+  --radius-round: 999px;
+
+  --line: 1px;
+  --line-strong: 2px;
+  --line-heavy: 3px;
+
+  /* The focus ring, as an `outline` value. */
+  --focus-ring: var(--line-strong) solid var(--focus);
+
+  --shadow-raised: 0 1px 2px var(--shadow-color), 0 10px 28px -12px var(--shadow-color);
+
+  /* Motion: short, and always ease-out for things that arrive. */
+  --duration-fast: 120ms;
+  --duration: 160ms;
+  --duration-slow: 200ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+
+  /* Layout. */
+  --rail-width: 14rem;
+  --pass-height: 4rem;
+  --content-max: 70rem;
+  --gutter: clamp(1.25rem, 3.2vw, 2.75rem);
+  --measure: 68ch;
+
+  /* Layers, from the page upward. */
+  --z-sticky: 10;
+  --z-dropdown: 20;
+  --z-dialog: 40;
+  --z-tooltip: 60;
+}
+
+/* A stored choice sets data-theme on the root element. Any element can also
+   carry the attribute, to show one theme inside the other. */
+[data-theme="linen"] {
+  color-scheme: light;
+}
+
+[data-theme="cast-iron"] {
+  color-scheme: dark;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-fast: 0ms;
+    --duration: 0ms;
+    --duration-slow: 0ms;
+  }
+}
+
+/* A Windows contrast theme replaces every colour that is not a system colour.
+   The print fills are gradients, which keep their colours where a component
+   asks for it, so here they take the text colour of the theme. */
+@media (forced-colors: active) {
+  :root {
+    --hatch: CanvasText;
+  }
+}

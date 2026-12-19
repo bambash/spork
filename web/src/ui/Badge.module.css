@@ -1,0 +1,77 @@
+.badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.25rem;
+  padding: 0 0.4375rem;
+  border: var(--line) solid var(--rule-strong);
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  font: var(--type-micro);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.neutral {
+  color: var(--ink-2);
+}
+
+.good {
+  border-color: var(--basil);
+  background: var(--basil-wash);
+}
+
+.caution {
+  border-color: var(--saffron);
+  background: var(--saffron-wash);
+}
+
+.failure {
+  border-color: var(--beet);
+  background: var(--beet-wash);
+}
+
+.info {
+  border-color: var(--slate);
+  background: var(--slate-wash);
+}
+
+/* The word gives the label its baseline, so a label in a table row or in a
+   line of text sits on the line. The icon is centred on the word. */
+.status {
+  display: inline-flex;
+  gap: 0.375rem;
+  align-items: baseline;
+  font: var(--type-small);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+.statusIcon {
+  flex: none;
+  align-self: center;
+}
+
+.neutralIcon,
+.waitingIcon {
+  color: var(--ink-2);
+}
+
+.goodIcon {
+  color: var(--basil);
+}
+
+.cautionIcon {
+  color: var(--saffron);
+}
+
+.failureIcon {
+  color: var(--beet);
+}
+
+.infoIcon {
+  color: var(--slate);
+}
+
+.liveIcon {
+  color: var(--copper);
+}

@@ -1,0 +1,101 @@
+.root {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+}
+
+.control {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  /* Centres the box on the first line of the label. */
+  margin-top: calc((var(--leading-body) - 1.125rem) / 2);
+}
+
+/* The real checkbox covers the box and takes the clicks. */
+.input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.input:disabled {
+  cursor: not-allowed;
+}
+
+.box {
+  display: inline-grid;
+  place-items: center;
+  width: 1.125rem;
+  height: 1.125rem;
+  border: var(--line) solid var(--rule-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--on-primary);
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out);
+}
+
+.check,
+.dash {
+  grid-area: 1 / 1;
+  opacity: 0;
+}
+
+.input:is(:hover, [data-demo="hover"] *):not(:disabled) + .box {
+  border-color: var(--ink-2);
+}
+
+.input:is(:checked, :indeterminate) + .box {
+  border-color: var(--primary);
+  background: var(--primary);
+}
+
+.input:checked:not(:indeterminate) + .box .check,
+.input:indeterminate + .box .dash {
+  opacity: 1;
+}
+
+.input:is(:checked, :indeterminate):is(:hover, [data-demo="hover"] *):not(:disabled) + .box {
+  border-color: var(--primary-hover);
+  background: var(--primary-hover);
+}
+
+.input:is(:focus-visible, [data-demo="focus"] *) + .box {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.input:disabled + .box {
+  border-color: var(--rule);
+  background: var(--press);
+  color: var(--ink-3);
+}
+
+.text {
+  display: grid;
+  gap: 2px;
+  /* The label gives the control its baseline, so it sits on a line of text.
+     The text stays at the top, as the only part that aligns this way. */
+  align-self: baseline;
+  min-width: 0;
+}
+
+.label {
+  cursor: pointer;
+}
+
+.root:has(.input:disabled) .label {
+  color: var(--ink-3);
+  cursor: not-allowed;
+}
+
+.hint {
+  color: var(--ink-2);
+  font: var(--type-small);
+}

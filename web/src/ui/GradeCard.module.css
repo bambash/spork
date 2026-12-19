@@ -1,0 +1,57 @@
+/* A frame inside a frame, like a printed notice. */
+.card {
+  width: 15rem;
+  max-width: 100%;
+  padding: var(--space-1);
+  border: var(--line) solid var(--rule-heavy);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+
+.frame {
+  display: grid;
+  gap: var(--space-1);
+  justify-items: center;
+  padding: var(--space-4) var(--space-4) var(--space-4);
+  border: var(--line) solid var(--rule-strong);
+  border-radius: 2px;
+  text-align: center;
+}
+
+.title {
+  font: var(--type-aside);
+  color: var(--ink-2);
+}
+
+.letter {
+  font: var(--type-grade);
+  font-variant-numeric: lining-nums;
+  color: var(--ink);
+}
+
+.none {
+  color: var(--ink-3);
+}
+
+.date {
+  min-height: var(--leading-small);
+  color: var(--ink-2);
+  font: var(--type-small);
+}
+
+.more {
+  padding-top: var(--space-2);
+  font: var(--type-small);
+}
+
+/* A link that stands alone is one line of text high. This gives the pointer
+   more to hit, and changes nothing that shows. */
+.more a {
+  position: relative;
+}
+
+.more a::after {
+  position: absolute;
+  inset: -0.25rem 0;
+  content: "";
+}

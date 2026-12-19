@@ -1,0 +1,367 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useEffect } from "react";
+import { describe, expect, test } from "vitest";
+import { Router } from "wouter";
+import { memoryLocation } from "wouter/memory-location";
+
+import { PLAIN_SPEECH_KEY, PrefsProvider, THEME_KEY } from "../app/prefs";
+import { focusableWithin } from "../ui/focus";
+import { Status } from "../ui/Badge";
+import { Ticket } from "../ui/Ticket";
+import { Pass } from "./Pass";
+import { isCurrent } from "./Rail";
+import { RAIL_QUERY, Shell } from "./Shell";
+
+// Every style sheet of the workbench, as text.
+const sheets = import.meta.glob<string>("../**/*.css", {
+  query: "?raw",
+  import: "default",
+  eager: true,
+});
+
+function renderShell(path = "/") {
+  const location = memoryLocation({ path, record: true });
+  const view = render(
+    <Router hook={location.hook}>
+      <PrefsProvider>
+        <Shell>
+          <p>The page</p>
+        </Shell>
+      </PrefsProvider>
+    </Router>,
+  );
+  return { ...view, history: location.history };
+}
+
+const pages = [
+  ["Home", "/"],
+  ["Serve", "/serve"],
+  ["Chat", "/chat"],
+  ["Models", "/models"],
+  ["Discover", "/discover"],
+  ["Engines", "/engines"],
+  ["Doctor", "/doctor"],
+  ["Bench", "/bench"],
+  ["Usage", "/usage"],
+  ["Integrations", "/integrations"],
+  ["Settings", "/settings"],
+] as const;
+
+describe("Shell", () => {
+  test("has the landmarks of a page: banner, navigation and main", () => {
+    renderShell();
+    expect(screen.getByRole("banner")).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "Main" })).toBeInTheDocument();
+    expect(within(screen.getByRole("main")).getByText("The page")).toBeInTheDocument();
+  });
+
+  test("keeps the pass inside the banner, as a group and not as a landmark", () => {
+    renderShell();
+    const banner = screen.getByRole("banner");
+    expect(within(banner).getByRole("group", { name: "Now serving" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Now serving" })).not.toBeInTheDocument();
+  });
+
+  test("puts the two preferences in a landmark of their own", () => {
+    renderShell();
+    const appearance = screen.getByRole("region", { name: "Appearance" });
+    expect(within(appearance).getByRole("group", { name: "Theme" })).toBeInTheDocument();
+    expect(within(appearance).getByRole("switch", { name: "Plain speech" })).toBeInTheDocument();
+    expect(within(screen.getByRole("navigation", { name: "Main" })).queryByRole("switch")).toBeNull();
+  });
+
+  test("starts with a link that skips to the page content", () => {
+    const { container } = renderShell();
+    const first = focusableWithin(container)[0];
+    expect(first).toHaveTextContent("Skip to the page content");
+    expect(first).toHaveAttribute("href", "#main");
+    expect(screen.getByRole("main")).toHaveAttribute("id", "main");
+  });
+
+  test("names the product and links it to Home", () => {
+    renderShell("/models");
+    const home = within(screen.getByRole("banner")).getByRole("link", { name: "Spork: go to Home" });
+    expect(home).toHaveAttribute("href", "/");
+    expect(home).toHaveTextContent("Spork");
+  });
+
+  test("lists the pages in order, with literal labels", () => {
+    renderShell();
+    const links = within(screen.getByRole("navigation", { name: "Main" })).getAllByRole("link");
+    expect(links.map((link) => [link.textContent, link.getAttribute("href")])).toEqual(pages);
+  });
+
+  test("groups the pages under headings, like the sections of a menu", () => {
+    renderShell();
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    const groups = within(nav)
+      .getAllByRole("list")
+      .map((list) => [
+        list.getAttribute("aria-labelledby")
+          ? document.getElementById(list.getAttribute("aria-labelledby") ?? "")?.textContent
+          : null,
+        within(list).getAllByRole("link").length,
+      ]);
+    expect(groups).toEqual([
+      ["Service", 3],
+      ["Provisions", 3],
+      ["Measures", 3],
+      ["House", 2],
+    ]);
+  });
+
+  test.each(pages)("marks %s as the current page at %s", (label, path) => {
+    renderShell(path);
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    const current = within(nav)
+      .getAllByRole("link")
+      .filter((link) => link.getAttribute("aria-current") === "page");
+    expect(current.map((link) => link.textContent)).toEqual([label]);
+  });
+
+  test("goes to a page without a reload", async () => {
+    const user = userEvent.setup();
+    const { history } = renderShell();
+    await user.click(screen.getByRole("link", { name: "Engines" }));
+    expect(history).toEqual(["/", "/engines"]);
+    expect(screen.getByRole("link", { name: "Engines" })).toHaveAttribute("aria-current", "page");
+  });
+
+  test("shows the empty pass", () => {
+    renderShell();
+    const pass = screen.getByRole("group", { name: "Now serving" });
+    expect(within(pass).getByText("The kitchen is closed")).toBeInTheDocument();
+    expect(within(pass).getByText("Not generating")).toBeInTheDocument();
+  });
+
+  test("speaks plainly with plain speech", () => {
+    window.localStorage.setItem(PLAIN_SPEECH_KEY, "1");
+    renderShell();
+    const pass = screen.getByRole("group", { name: "Loaded models" });
+    expect(within(pass).getByText("Nothing is loaded")).toBeInTheDocument();
+    expect(screen.queryByText("The kitchen is closed")).not.toBeInTheDocument();
+    expect(screen.getByText("Serving")).toBeInTheDocument();
+    expect(screen.getByText("Models and engines")).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Light" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Dark" })).toBeInTheDocument();
+    // The labels of the pages are literal in both modes.
+    expect(screen.getByRole("link", { name: "Doctor" })).toBeInTheDocument();
+  });
+
+  test("switches plain speech from the rail, and keeps the choice", async () => {
+    const user = userEvent.setup();
+    renderShell();
+    await user.click(screen.getByRole("switch", { name: "Plain speech" }));
+    expect(screen.getByText("Nothing is loaded")).toBeInTheDocument();
+    expect(window.localStorage.getItem(PLAIN_SPEECH_KEY)).toBe("1");
+    await user.click(screen.getByRole("switch", { name: "Plain speech" }));
+    expect(screen.getByText("The kitchen is closed")).toBeInTheDocument();
+    expect(window.localStorage.getItem(PLAIN_SPEECH_KEY)).toBeNull();
+  });
+
+  test("offers the three themes, and follows the system at first", () => {
+    renderShell();
+    const group = screen.getByRole("group", { name: "Theme" });
+    expect(within(group).getAllByRole("radio").map((radio) => radio.parentElement?.textContent)).toEqual([
+      "System",
+      "Linen",
+      "Cast iron",
+    ]);
+    expect(within(group).getByRole("radio", { name: "System" })).toBeChecked();
+    expect(document.documentElement.hasAttribute("data-theme")).toBe(false);
+  });
+
+  test("applies a theme at once and keeps the choice", async () => {
+    const user = userEvent.setup();
+    renderShell();
+    await user.click(screen.getByRole("radio", { name: "Cast iron" }));
+    expect(document.documentElement).toHaveAttribute("data-theme", "cast-iron");
+    expect(window.localStorage.getItem(THEME_KEY)).toBe("cast-iron");
+
+    await user.click(screen.getByRole("radio", { name: "Linen" }));
+    expect(document.documentElement).toHaveAttribute("data-theme", "linen");
+
+    await user.click(screen.getByRole("radio", { name: "System" }));
+    expect(document.documentElement.hasAttribute("data-theme")).toBe(false);
+    expect(window.localStorage.getItem(THEME_KEY)).toBeNull();
+  });
+});
+
+describe("the navigation drawer", () => {
+  // The button shows only in a narrow window. The style sheet hides it here,
+  // and a hidden button has no name to find it by, so the tests find it by
+  // its text.
+  function openButton(): HTMLElement {
+    const button = within(screen.getByRole("banner")).getByText("Navigation").closest("button");
+    if (!button) {
+      throw new Error("the masthead has no navigation button");
+    }
+    return button;
+  }
+
+  test("is closed at first, and its button says so", () => {
+    renderShell();
+    expect(openButton()).toHaveAttribute("aria-expanded", "false");
+    expect(openButton()).toHaveAttribute("aria-haspopup", "dialog");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  test("opens with the navigation inside", async () => {
+    const user = userEvent.setup();
+    renderShell("/doctor");
+    await user.click(openButton());
+    const drawer = screen.getByRole("dialog", { name: "Navigation" });
+    const nav = within(drawer).getByRole("navigation", { name: "Main" });
+    expect(within(nav).getAllByRole("link")).toHaveLength(pages.length);
+    expect(within(nav).getByRole("link", { name: "Doctor" })).toHaveAttribute("aria-current", "page");
+    expect(within(drawer).getByRole("group", { name: "Theme" })).toBeInTheDocument();
+  });
+
+  test("closes when the user picks a page", async () => {
+    const user = userEvent.setup();
+    const { history } = renderShell();
+    await user.click(openButton());
+    const drawer = screen.getByRole("dialog", { name: "Navigation" });
+    await user.click(within(drawer).getByRole("link", { name: "Bench" }));
+    expect(history).toEqual(["/", "/bench"]);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  // The return of the focus is tested with the dialog itself. Here the style
+  // sheet hides the button, and a hidden button cannot take the focus.
+  test("closes on Escape, and its button says so", async () => {
+    const user = userEvent.setup();
+    renderShell();
+    await user.click(openButton());
+    expect(openButton()).toHaveAttribute("aria-expanded", "true");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(openButton()).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("closes from its close button", async () => {
+    const user = userEvent.setup();
+    renderShell();
+    await user.click(openButton());
+    const drawer = screen.getByRole("dialog", { name: "Navigation" });
+    await user.click(within(drawer).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+});
+
+describe("isCurrent", () => {
+  test.each([
+    ["/", "/", true],
+    ["/models", "/", false],
+    ["/models", "/models", true],
+    ["/models/sample-chat-12b", "/models", true],
+    ["/models-old", "/models", false],
+    ["/serve", "/models", false],
+  ])("at %s the route %s is current: %s", (location, path, expected) => {
+    expect(isCurrent(location, path)).toBe(expected);
+  });
+});
+
+describe("the width where the rail becomes a drawer", () => {
+  // The script closes the drawer where RAIL_QUERY starts to match. The style
+  // sheets must draw the drawer at every other width, and at no width that
+  // matches. A query such as `(max-width: 56.24rem)` would leave a gap.
+  const narrow = `@media not all and ${RAIL_QUERY}`;
+
+  function queriesAtTheBreakpoint(css: string): string[] {
+    const width = /[\d.]+rem/.exec(RAIL_QUERY)?.[0] ?? "";
+    const whole = Number.parseFloat(width);
+    return [...css.matchAll(/@media[^{]+/g)]
+      .map((match) => match[0].trim())
+      .filter((query) =>
+        [...query.matchAll(/([\d.]+)rem/g)].some(
+          (size) => Math.abs(Number.parseFloat(size[1] ?? "") - whole) < 0.5,
+        ),
+      );
+  }
+
+  test("is one query in the script and in every style sheet", () => {
+    const found = Object.entries(sheets).flatMap(([path, css]) =>
+      queriesAtTheBreakpoint(css).map((query) => `${path.slice(path.lastIndexOf("/") + 1)}: ${query}`),
+    );
+    expect(found.sort()).toEqual([`Home.module.css: ${narrow}`, `Shell.module.css: ${narrow}`]);
+  });
+
+  test("the scan finds a query that leaves a gap", () => {
+    expect(queriesAtTheBreakpoint("@media (max-width: 56.24rem) { a { b: c } }")).toEqual([
+      "@media (max-width: 56.24rem)",
+    ]);
+    expect(queriesAtTheBreakpoint("@media (max-width: 40rem) { a { b: c } }")).toEqual([]);
+  });
+});
+
+describe("Pass", () => {
+  test("hangs a ticket for each loaded model, and drops the empty line", () => {
+    render(
+      <Pass generating>
+        <Ticket compact number="014" title="sample-chat-12b" status={<Status tone="live">Generating</Status>} />
+        <Ticket compact number="015" title="sample-code-7b" status={<Status tone="good">Ready</Status>} />
+      </Pass>,
+    );
+    const pass = screen.getByRole("group", { name: "Now serving" });
+    expect(within(pass).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(pass).getAllByRole("article")).toHaveLength(2);
+    expect(screen.queryByText("The kitchen is closed")).not.toBeInTheDocument();
+  });
+
+  test("lights the pilot light only while a model generates", () => {
+    const { rerender } = render(<Pass />);
+    expect(screen.getByText("Not generating")).toBeInTheDocument();
+    rerender(<Pass generating />);
+    expect(screen.queryByText("Not generating")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Generating").length).toBeGreaterThan(0);
+  });
+
+  test("keeps the tickets that stay when one model unloads", () => {
+    // A ticket that is built again would play its arrival again.
+    const built: string[] = [];
+    function Order({ name }: { readonly name: string }) {
+      useEffect(() => {
+        built.push(name);
+      }, [name]);
+      return <Ticket compact number="1" title={name} status={<Status tone="good">Ready</Status>} />;
+    }
+
+    const { rerender } = render(
+      <Pass>
+        <Order key="chat" name="sample-chat-12b" />
+        <Order key="code" name="sample-code-7b" />
+        <Order key="vision" name="sample-vision-4b" />
+      </Pass>,
+    );
+    expect(built).toEqual(["sample-chat-12b", "sample-code-7b", "sample-vision-4b"]);
+
+    rerender(
+      <Pass>
+        <Order key="code" name="sample-code-7b" />
+        <Order key="vision" name="sample-vision-4b" />
+      </Pass>,
+    );
+    expect(screen.getAllByRole("article")).toHaveLength(2);
+    expect(built).toEqual(["sample-chat-12b", "sample-code-7b", "sample-vision-4b"]);
+  });
+
+  test("keeps the tickets a list for every screen reader", () => {
+    render(
+      <Pass>
+        <Ticket compact number="014" title="sample-chat-12b" status={<Status tone="good">Ready</Status>} />
+      </Pass>,
+    );
+    expect(screen.getByRole("list")).toHaveAttribute("role", "list");
+  });
+
+  test("puts no heading into the masthead, before the title of the page", () => {
+    render(
+      <Pass>
+        <Ticket compact number="014" title="sample-chat-12b" status={<Status tone="good">Ready</Status>} />
+      </Pass>,
+    );
+    expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+  });
+});

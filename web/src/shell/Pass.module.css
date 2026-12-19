@@ -1,0 +1,61 @@
+.pass {
+  display: flex;
+  flex: 1;
+  gap: var(--space-4);
+  align-items: center;
+  min-width: 0;
+  height: 100%;
+  padding: 0 var(--gutter);
+}
+
+/* The empty pass speaks in the serif: it is a flavoured line. */
+.empty {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font: var(--type-strapline);
+  font-size: var(--text-lead);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.label {
+  flex: none;
+  color: var(--ink-2);
+  font: var(--type-aside);
+  white-space: nowrap;
+}
+
+/* Tickets hang in a row. A row that is too long scrolls sideways, and a thin
+   scrollbar then shows that more tickets exist. */
+.tickets {
+  display: flex;
+  flex: 1;
+  gap: var(--space-3);
+  align-items: center;
+  min-width: 0;
+  /* Positioned, so the row also clips a hidden label inside a ticket. */
+  position: relative;
+  /* Room for the focus ring of a ticket. */
+  padding: var(--space-1);
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--rule-strong) transparent;
+}
+
+.slot {
+  flex: none;
+  min-width: 0;
+}
+
+.pilot {
+  flex: none;
+  margin-left: auto;
+}
+
+@media (max-width: 40rem) {
+  .label {
+    display: none;
+  }
+}
