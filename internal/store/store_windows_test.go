@@ -7,6 +7,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"spork/internal/winsys"
 )
 
 func TestHeldByAnotherProgram(t *testing.T) {
@@ -142,4 +144,131 @@ func TestWriteFileAtomicGivesUpOnAReadOnlyTarget(t *testing.T) {
 		t.Errorf("content = %q, want the old content", got)
 	}
 	wantOnlyFile(t, dir, "state.json")
+}
+
+// needAccessLists returns a temporary folder on a volume that keeps access
+// lists, for a test that reads them. A test logs counts and kinds, never a
+// name or a path.
+func needAccessLists(t *testing.T) string {
+	t.Helper()
+	if os.Getenv("SPORK_TEST_HARDWARE") != "1" {
+		t.Skip("this test reads access lists of the real machine: tools/preflight.ps1 runs it with SPORK_TEST_HARDWARE=1")
+	}
+	dir := t.TempDir()
+	keeps, err := winsys.KeepsAccessLists(dir)
+	if err != nil {
+		t.Fatalf("KeepsAccessLists of the temporary folder: %v", err)
+	}
+	if !keeps {
+		t.Skip("the volume of the temporary folder keeps no access lists")
+	}
+	return dir
+}
+
+func accessOf(t *testing.T, path string) winsys.AccessList {
+	t.Helper()
+	list, err := winsys.Access(path)
+	if err != nil {
+		t.Fatalf("Access: %v", err)
+	}
+	return list
+}
+
+func TestWriteFileAtomicOwnerOnlyOnWindows(t *testing.T) {
+	dir := needAccessLists(t)
+	path := filepath.Join(dir, "secret.json")
+
+	if err := WriteFileAtomic(path, []byte("one"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	list := accessOf(t, path)
+	t.Logf("new file: protected=%v, %d entries", list.Protected, len(list.Entries))
+	if !list.OwnerOnly() || len(list.Entries) != 3 {
+		t.Errorf("a new file: OwnerOnly() = %v with %d entries, want true with 3", list.OwnerOnly(), len(list.Entries))
+	}
+
+	// A write that replaces a file that was not owner only.
+	plain := filepath.Join(dir, "plain.json")
+	if err := os.WriteFile(plain, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if accessOf(t, plain).OwnerOnly() {
+		t.Fatal("the file made with os.WriteFile is owner only, so the test shows nothing")
+	}
+	if err := WriteFileAtomic(plain, []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, plain); got != "new" {
+		t.Errorf("content = %q, want %q", got, "new")
+	}
+	if !accessOf(t, plain).OwnerOnly() {
+		t.Error("a file that was replaced is not owner only")
+	}
+
+	// WriteJSON passes the mode on.
+	jsonPath := filepath.Join(dir, "state.json")
+	if err := WriteJSON(jsonPath, map[string]int{"a": 1}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !accessOf(t, jsonPath).OwnerOnly() {
+		t.Error("a JSON file is not owner only")
+	}
+
+	// A second write replaces an owner-only file; no temporary file is left.
+	if err := WriteFileAtomic(path, []byte("two"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !accessOf(t, path).OwnerOnly() {
+		t.Error("a file that was replaced by a second write is not owner only")
+	}
+	for _, name := range fileNames(t, dir) {
+		if isTempName(name) {
+			t.Errorf("a temporary file is left: %d characters", len(name))
+		}
+	}
+	if n := len(fileNames(t, dir)); n != 3 {
+		t.Errorf("folder holds %d files, want 3", n)
+	}
+}
+
+// A write for a mode that admits others leaves the file with what the folder
+// passes on.
+func TestWriteFileAtomicOpenModeKeepsTheRulesOfTheFolderOnWindows(t *testing.T) {
+	dir := needAccessLists(t)
+	path := filepath.Join(dir, "public.json")
+	if err := WriteFileAtomic(path, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	list := accessOf(t, path)
+	t.Logf("open mode: protected=%v, %d entries", list.Protected, len(list.Entries))
+	if list.Protected || list.OwnerOnly() {
+		t.Errorf("Protected = %v, OwnerOnly() = %v, want both false", list.Protected, list.OwnerOnly())
+	}
+	for _, entry := range list.Entries {
+		if !entry.Inherited {
+			t.Error("an entry is not inherited")
+		}
+	}
+}
+
+// RemoveStaleTemp knows the name of the owner-only temporary file.
+func TestRemoveStaleTempKnowsTheOwnerOnlyTemporaryFile(t *testing.T) {
+	dir := t.TempDir()
+	f, err := createTempFile(dir, "secret.json", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	name := filepath.Base(f.Name())
+	if !isTempName(name) {
+		t.Fatalf("isTempName = false for the owner-only temporary file")
+	}
+	old := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(f.Name(), old, old); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := RemoveStaleTemp(dir, time.Hour)
+	if err != nil || removed != 1 {
+		t.Errorf("RemoveStaleTemp = %d, %v; want 1, nil", removed, err)
+	}
 }
