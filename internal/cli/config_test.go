@@ -69,6 +69,7 @@ models.dir =
 models.extra_dirs =
 engines.port_min = 7781
 engines.port_max = 7799
+engines.dirs =
 updates.check = true
 power.sleep_guard = true
 power.throttle_guard = true

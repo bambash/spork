@@ -84,6 +84,7 @@ func TestDescribeGivesTheDocumentedLimits(t *testing.T) {
 		"models.extra_dirs":      {TypeString, true, nil, none, none},
 		"engines.port_min":       {TypeInt, false, nil, 1, 65535},
 		"engines.port_max":       {TypeInt, false, nil, 1, 65535},
+		"engines.dirs":           {TypeString, true, nil, none, none},
 		"updates.check":          {TypeBool, false, nil, none, none},
 		"power.sleep_guard":      {TypeBool, false, nil, none, none},
 		"power.throttle_guard":   {TypeBool, false, nil, none, none},

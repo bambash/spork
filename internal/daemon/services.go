@@ -155,8 +155,9 @@ func buildServices(ctx context.Context, w *wiring) error {
 
 // buildFleet builds the fleet. In demo mode it holds the fake engine, its
 // built-in copy and the pretend models, and the fake engine runs as this
-// program with a hidden command. Otherwise it holds no engine, no copy and
-// no model: real engines arrive with a later change.
+// program with a hidden command. Otherwise it holds the Basalt adapter, the
+// copy of Basalt that it finds on the machine at the first start, and the
+// packs of the model folders (see newMachineSources).
 func buildFleet(w *wiring) (*fleet.Manager, error) {
 	self, err := os.Executable()
 	if err != nil {
@@ -166,6 +167,9 @@ func buildFleet(w *wiring) (*fleet.Manager, error) {
 		engines  []engine.Engine
 		models   []fleet.ModelEntry
 		installs []fleet.Install
+		// onMachine holds the copies and the packs on the machine. It is nil
+		// in demo mode.
+		onMachine *machineSources
 	)
 	if w.demo {
 		adapter := fake.New(fake.AdapterOptions{Executable: self})
@@ -182,6 +186,10 @@ func buildFleet(w *wiring) (*fleet.Manager, error) {
 			})
 		}
 	}
+	if !w.demo {
+		onMachine = newMachineSources(w.cfg, w.log, os.Getenv)
+		engines = append(engines, onMachine.engines...)
+	}
 	registry, err := engine.NewRegistry(engines...)
 	if err != nil {
 		return nil, fmt.Errorf("build the engine registry: %w", err)
@@ -194,10 +202,17 @@ func buildFleet(w *wiring) (*fleet.Manager, error) {
 	if err != nil {
 		return nil, fmt.Errorf("build the list of engine copies: %w", err)
 	}
+	var (
+		modelSource   fleet.ModelSource = source
+		installSource fleet.Installs    = copies
+	)
+	if onMachine != nil {
+		modelSource, installSource = onMachine.models, onMachine.installs
+	}
 	mgr, err := fleet.New(fleet.Deps{
 		Engines:     registry,
-		Models:      source,
-		Installs:    copies,
+		Models:      modelSource,
+		Installs:    installSource,
 		Procs:       w.procs,
 		Events:      w.hub,
 		Layout:      w.layout,

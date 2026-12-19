@@ -53,13 +53,18 @@ type Models struct {
 	ExtraDirs []string `toml:"extra_dirs" json:"extra_dirs"`
 }
 
-// Engines is the range of TCP ports for engine processes. Each engine
-// process takes one port of the range.
+// Engines holds the settings of the engine processes and of the engine copies
+// that Spork did not install.
 type Engines struct {
-	// PortMin is the first port of the range.
+	// PortMin is the first port of the range for engine processes. Each
+	// engine process takes one port of the range.
 	PortMin int `toml:"port_min" json:"port_min"`
 	// PortMax is the last port of the range.
 	PortMax int `toml:"port_max" json:"port_max"`
+	// Dirs are folders that hold a copy of an engine that Spork did not
+	// install: the install root of the copy, or its bin folder. Spork looks
+	// in them before the folders that the engine's own search finds.
+	Dirs []string `toml:"dirs" json:"dirs"`
 }
 
 // Updates controls the look for new versions.
@@ -127,7 +132,7 @@ func Default() Config {
 		Control: Control{Port: 7776},
 		Gateway: Gateway{Host: "127.0.0.1", Port: 7775, LAN: false},
 		Models:  Models{Dir: "", ExtraDirs: []string{}},
-		Engines: Engines{PortMin: 7781, PortMax: 7799},
+		Engines: Engines{PortMin: 7781, PortMax: 7799, Dirs: []string{}},
 		Updates: Updates{Check: true},
 		Power:   Power{SleepGuard: true, ThrottleGuard: true, LidPolicy: LidWarn},
 		UI:      UI{Theme: ThemeSystem, PlainSpeech: false},

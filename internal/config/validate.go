@@ -114,6 +114,11 @@ func (c Config) validate(goos string) []Problem {
 			if within[d.Key] && within["engines.port_max"] && first > last {
 				add(CodePortRangeInvalid, d.Key, "The engine port range is empty: engines.port_min is %d and engines.port_max is %d. Make engines.port_max the larger one.", first, last)
 			}
+
+		case "engines.dirs":
+			for n, dir := range c.Engines.Dirs {
+				folder(d.Key, fmt.Sprintf("Entry %d of %s", n+1, d.Key), dir)
+			}
 		}
 	}
 
