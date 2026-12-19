@@ -1919,6 +1919,177 @@ export const ModelFoldersFieldDir = "dir";
 export const ModelFoldersFieldExtraDirs = "extra_dirs";
 
 //////////
+// source: usage.go
+
+/**
+ * UsageFromParameter is the start of the span, in RFC 3339.
+ */
+export const UsageFromParameter = "from";
+/**
+ * UsageToParameter is the end of the span, in RFC 3339.
+ */
+export const UsageToParameter = "to";
+/**
+ * UsageAPI is the API of a request: one of the UsageAPI constants.
+ */
+export type UsageAPI = string;
+/**
+ * UsageAPIOpenAIChat is POST /v1/chat/completions.
+ */
+export const UsageAPIOpenAIChat: UsageAPI = "openai_chat";
+/**
+ * UsageAPIOpenAICompletions is POST /v1/completions.
+ */
+export const UsageAPIOpenAICompletions: UsageAPI = "openai_completions";
+/**
+ * UsageAPIAnthropicMessages is POST /v1/messages.
+ */
+export const UsageAPIAnthropicMessages: UsageAPI = "anthropic_messages";
+/**
+ * UsageAPIOther is every other route of the gateway, such as the
+ * embeddings.
+ */
+export const UsageAPIOther: UsageAPI = "other";
+/**
+ * UsageRequest is one entry of the request log: a request that the gateway
+ * passed to a model. It holds counts, times and names. It never holds a
+ * text of the prompt or of the reply, a header or a key.
+ */
+export interface UsageRequest {
+  /**
+   * At is when the gateway received the request.
+   */
+  at: string /* RFC 3339 */;
+  /**
+   * Model is the served name of the model that answered.
+   */
+  model: string;
+  /**
+   * Engine is the ID of the engine that served the model, such as "fake".
+   */
+  engine: string;
+  /**
+   * API is the API of the request.
+   */
+  api: UsageAPI;
+  /**
+   * Status is the HTTP status of the reply. A reply that broke off is 502.
+   */
+  status: number /* int */;
+  /**
+   * PromptTokens counts the tokens of the prompt, the cached ones included.
+   * It is null when the reply had no usage object.
+   */
+  prompt_tokens: number | null;
+  /**
+   * CachedTokens counts the prompt tokens that came from the cache of the
+   * engine. It is null when the reply had no usage object.
+   */
+  cached_tokens: number | null;
+  /**
+   * OutputTokens counts the tokens of the reply. It is null when the reply
+   * had no usage object.
+   */
+  output_tokens: number | null;
+  /**
+   * LoadWaitSeconds is the time that the request waited for its model to
+   * load. It is null when the request did not wait for a load.
+   */
+  load_wait_seconds: number | null;
+  /**
+   * FirstTokenSeconds is the time from the start of the request to the
+   * first byte of a streamed reply. It is null for a reply that was not a
+   * stream: its first byte comes with the whole reply.
+   */
+  first_token_seconds: number | null;
+  /**
+   * TotalSeconds is the time from the start of the request to the end of
+   * the reply.
+   */
+  total_seconds: number /* float64 */;
+  /**
+   * DecodeTokensPerSecond is the output tokens after the first, over the
+   * time from the first byte to the end of a streamed reply, as the
+   * gateway measured it. It is null when it cannot be known.
+   */
+  decode_tokens_per_second: number | null;
+  /**
+   * KeyName is the name of the gateway key of the request. It is empty for
+   * a request without a key.
+   */
+  key_name: string;
+}
+/**
+ * UsageRequestsResponse is the answer of GET /api/v1/usage/requests.
+ */
+export interface UsageRequestsResponse {
+  /**
+   * Requests holds the last requests, newest first.
+   */
+  requests: UsageRequest[];
+  /**
+   * Capacity is how many requests the log keeps.
+   */
+  capacity: number /* int */;
+}
+/**
+ * UsageHour is the totals of one model in one hour.
+ */
+export interface UsageHour {
+  /**
+   * Hour is the start of the hour, in UTC.
+   */
+  hour: string /* RFC 3339 */;
+  /**
+   * Model is the served name of the model.
+   */
+  model: string;
+  /**
+   * Requests counts the requests.
+   */
+  requests: number /* int64 */;
+  /**
+   * Errors counts the requests whose status was 400 or higher.
+   */
+  errors: number /* int64 */;
+  /**
+   * PromptTokens counts the prompt tokens, the cached ones included.
+   */
+  prompt_tokens: number /* int64 */;
+  /**
+   * CachedTokens counts the prompt tokens that came from the cache.
+   */
+  cached_tokens: number /* int64 */;
+  /**
+   * OutputTokens counts the tokens of the replies.
+   */
+  output_tokens: number /* int64 */;
+  /**
+   * Seconds is the sum of the total times of the requests.
+   */
+  seconds: number /* float64 */;
+}
+/**
+ * UsageHistoryResponse is the answer of GET /api/v1/usage/history.
+ */
+export interface UsageHistoryResponse {
+  /**
+   * Enabled says whether the history is on (the setting history.enabled).
+   * When it is off, Hours is empty.
+   */
+  enabled: boolean;
+  /**
+   * RetentionDays is how many days of history are kept.
+   */
+  retention_days: number /* int */;
+  /**
+   * Hours holds the totals of each model in each hour of the span, oldest
+   * first, and by model within an hour.
+   */
+  hours: UsageHour[];
+}
+
+//////////
 // source: vitals.go
 
 /**

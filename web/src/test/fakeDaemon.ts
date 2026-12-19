@@ -1,6 +1,6 @@
 // A stand-in for the daemon in tests: the routes that the workbench uses
 // today, with sessions, login codes, the session proof, the event stream,
-// the fleet (models and instances), the vitals, the chat route and the doctor. It answers as
+// the fleet (models and instances), the vitals, the chat route, the doctor and the usage. It answers as
 // internal/api does, and it can act as a daemon that is gone or as another
 // program on the port. The fleet and the chat answer with the fake engine:
 // their values are invented.
@@ -15,6 +15,8 @@ import {
   type Model,
   type ModelFolders,
   type ModelSettingsResponse,
+  type UsageHour,
+  type UsageRequest,
   type Vitals,
 } from "../api/types.gen";
 import type { DoctorFinding, DoctorFix, DoctorReport } from "../api/types.gen";
@@ -134,6 +136,24 @@ export function fakeVitals(overrides: Partial<Vitals> = {}): Vitals {
     disks: [{ role: "home", free_bytes: 300 * GIB, total_bytes: 1024 * GIB }],
     power: { source: "ac", battery_percent: 80 },
     ...overrides,
+  };
+}
+
+/** Returns one request of the request log. Invented values. */
+export function fakeUsageRequest(overrides: Partial<UsageRequest> = {}): UsageRequest {
+  return {
+    at: "2026-01-01T00:09:00Z", model: "demo-chat", engine: "fake", api: "openai_chat", status: 200,
+    prompt_tokens: 120, cached_tokens: 100, output_tokens: 26, load_wait_seconds: null,
+    first_token_seconds: 0.4, total_seconds: 2.4, decode_tokens_per_second: 12.5, key_name: "",
+    ...overrides,
+  };
+}
+
+/** Returns the totals of one model in one hour. Invented values. */
+export function fakeUsageHour(overrides: Partial<UsageHour> = {}): UsageHour {
+  return {
+    hour: "2026-01-01T00:00:00Z", model: "demo-chat", requests: 4, errors: 1, prompt_tokens: 480,
+    cached_tokens: 240, output_tokens: 120, seconds: 9.6, ...overrides,
   };
 }
 
@@ -288,6 +308,18 @@ export class FakeDaemon {
   vitals: Vitals[] = [];
   /** The number of reads of the history route. */
   historyReads = 0;
+  /** "off" answers every usage route with 503 not_available. */
+  usageService: "on" | "off" = "on";
+  /** The request log, newest first. */
+  usageRequests: UsageRequest[] = [];
+  /** The hourly totals that the history route sends, whatever the span. */
+  usageHours: UsageHour[] = [];
+  /** Whether the usage history is on. */
+  usageHistoryEnabled = true;
+  /** The query of each read of the usage history route. */
+  readonly usageHistoryQueries: URLSearchParams[] = [];
+  /** The number of clears. */
+  usageClears = 0;
   /** Set to refuse the next starts with this error. */
   refuseStart: { status: number; code: string; message: string; detail?: Record<string, unknown> } | null = null;
   /** The bodies of the start requests, parsed. */
@@ -453,6 +485,20 @@ export class FakeDaemon {
         return this.#fleet(() => this.#start(init.body));
       case "POST /api/v1/chat/completions":
         return this.#chat(init.body);
+      case "GET /api/v1/usage/requests":
+        return this.#usage(() => json(200, { requests: this.usageRequests, capacity: 500 }));
+      case "GET /api/v1/usage/history":
+        return this.#usage(() => {
+          this.usageHistoryQueries.push(url.searchParams);
+          return json(200, { enabled: this.usageHistoryEnabled, retention_days: 400, hours: this.usageHours });
+        });
+      case "POST /api/v1/usage/clear":
+        return this.#usage(() => {
+          this.usageClears += 1;
+          this.usageRequests = [];
+          this.usageHours = [];
+          return new Response(null, { status: 204 });
+        });
     }
     const settings = /^GET \/api\/v1\/models\/([^/]+)\/settings$/.exec(route);
     if (settings) {
@@ -553,6 +599,16 @@ export class FakeDaemon {
     if (this.fleet === "off") {
       return error(503, "not_available", "This Spork runs without the service that this route needs: fleet.", {
         feature: "fleet",
+      });
+    }
+    return answer();
+  }
+
+  // A route of the usage answers 503 when this daemon has no usage recorder.
+  #usage(answer: () => Response): Response {
+    if (this.usageService === "off") {
+      return error(503, "not_available", "This Spork runs without the service that this route needs: usage.", {
+        feature: "usage",
       });
     }
     return answer();

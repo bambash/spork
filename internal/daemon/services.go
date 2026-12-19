@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"spork/internal/api"
+	"spork/internal/api/apitypes"
 	"spork/internal/config"
 	"spork/internal/doctor"
 	"spork/internal/engine"
@@ -21,6 +22,7 @@ import (
 	"spork/internal/machine"
 	"spork/internal/proc"
 	"spork/internal/telemetry"
+	"spork/internal/usage"
 	"spork/internal/version"
 	"spork/internal/webui"
 )
@@ -62,8 +64,11 @@ type wiring struct {
 	gatewayAddr string
 	// gwHost is the gateway host. It is nil while the daemon has no gateway.
 	gwHost *gatewayHost
-	api    *api.Server
-	stops  []namedStop
+	// usage takes the record of each finished gateway request. The usage
+	// block sets it before the gateway block reads it.
+	usage gateway.Observer
+	api   *api.Server
+	stops []namedStop
 }
 
 // namedStop is the shutdown of one service.
@@ -129,6 +134,23 @@ func buildServices(ctx context.Context, w *wiring) error {
 	if w.library != nil {
 		w.services.ModelFolders = newFolderSettings(w.layout, w.library, w.log)
 	}
+
+	// The usage recorder: the request log in memory and the usage history
+	// in the history folder. The gateway gives it one record for each
+	// request that reached a model.
+	recorder, err := usage.New(usage.Options{
+		Dir:           w.layout.HistoryDir(),
+		Enabled:       w.cfg.History.Enabled,
+		RetentionDays: w.cfg.History.RetentionDays,
+		Now:           w.clock.Now,
+		Logger:        w.log,
+	})
+	if err != nil {
+		return fmt.Errorf("build the usage recorder: %w", err)
+	}
+	w.onShutdown("usage recorder", recorder.Close)
+	w.services.Usage = recorder
+	w.usage = usageObserver{rec: recorder, instances: fleetMgr}
 
 	// The gateway.
 	if err := buildGateway(ctx, w, fleetMgr); err != nil {
@@ -311,6 +333,7 @@ func buildGateway(ctx context.Context, w *wiring, fleetMgr *fleet.Manager) error
 	}
 	keys := gateway.NewKeys(gateway.KeysOptions{Dir: w.layout.StateDir(), Now: w.clock.Now, Logger: w.log})
 	host := newGatewayHost(w, demand, keys)
+	host.observer = w.usage
 	first, err := host.bindAtStart(ctx, w.cfg.Gateway)
 	if err != nil {
 		if hasCode(err, gateway.CodePortInUse) {
@@ -377,6 +400,48 @@ func (d demandFleet) Swap(ctx context.Context, modelID, replace string) (string,
 
 // Ready reports whether the instance is ready.
 func (d demandFleet) Ready(id string) (bool, error) { return d.fleet.Ready(id) }
+
+// instanceFinder names the instance that answered a request.
+// *fleet.Manager has this method.
+type instanceFinder interface {
+	Get(id string) (apitypes.Instance, bool)
+}
+
+// usageObserver adapts the usage recorder to the observer of the gateway.
+// It names the model and the engine of a request by its instance.
+type usageObserver struct {
+	rec       *usage.Recorder
+	instances instanceFinder
+}
+
+// Observe adds the record of one finished gateway request to the usage
+// recorder. An instance that the fleet no longer knows is named by its ID.
+func (u usageObserver) Observe(f gateway.Finished) {
+	model, engineID := f.InstanceID, ""
+	if in, ok := u.instances.Get(f.InstanceID); ok {
+		model, engineID = in.ServedName, in.Engine
+		if model == "" {
+			model = in.Model
+		}
+	}
+	u.rec.Add(usage.Record{
+		Time:          f.Start,
+		Model:         model,
+		Engine:        engineID,
+		Route:         f.Route,
+		Status:        f.Status,
+		Stream:        f.Stream,
+		TokensKnown:   f.Tokens.Known,
+		PromptTokens:  f.Tokens.Prompt,
+		CachedTokens:  f.Tokens.Cached,
+		OutputTokens:  f.Tokens.Output,
+		FirstByte:     f.FirstByte,
+		Total:         f.Total,
+		WaitedForLoad: f.WaitedForLoad,
+		LoadWait:      f.LoadWait,
+		KeyName:       f.KeyName,
+	})
+}
 
 // shutdownServices runs the registered shutdowns in reverse order, and
 // joins their errors.
