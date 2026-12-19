@@ -155,9 +155,10 @@ func buildServices(ctx context.Context, w *wiring) error {
 
 // buildFleet builds the fleet. In demo mode it holds the fake engine, its
 // built-in copy and the pretend models, and the fake engine runs as this
-// program with a hidden command. Otherwise it holds the Basalt adapter, the
-// copy of Basalt that it finds on the machine at the first start, and the
-// packs of the model folders (see newMachineSources).
+// program with a hidden command. Otherwise it holds the adapters of Basalt,
+// llama.cpp and vLLM, the copy of each engine that it finds on the machine at
+// the first start of a model of that engine, and the models of the model
+// folders (see newMachineSources).
 func buildFleet(w *wiring) (*fleet.Manager, error) {
 	self, err := os.Executable()
 	if err != nil {
@@ -167,7 +168,7 @@ func buildFleet(w *wiring) (*fleet.Manager, error) {
 		engines  []engine.Engine
 		models   []fleet.ModelEntry
 		installs []fleet.Install
-		// onMachine holds the copies and the packs on the machine. It is nil
+		// onMachine holds the copies and the models on the machine. It is nil
 		// in demo mode.
 		onMachine *machineSources
 	)

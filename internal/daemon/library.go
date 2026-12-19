@@ -22,75 +22,106 @@ import (
 	"spork/internal/engine"
 	"spork/internal/fleet"
 	"spork/internal/models/basaltpack"
+	"spork/internal/models/checkpoint"
+	"spork/internal/models/gguf"
 )
 
 const (
 	// packExt is the file name extension of a Basalt pack.
 	packExt = ".basalt"
+	// ggufExt is the file name extension of a GGUF file.
+	ggufExt = ".gguf"
 	// maxScanEntries limits the folder entries that one scan looks at, over
 	// all model folders and their subfolders.
 	maxScanEntries = 10000
-	// maxServedName is the longest served name that a pack file name gives.
+	// maxServedName is the longest served name that a file or folder name
+	// gives.
 	maxServedName = 64
-	// maxTitle is the longest title, in characters, that a pack gives.
+	// maxTitle is the longest title, in characters, that a model gives.
 	maxTitle = 120
 	// idHashDigits is the number of hex digits of the path hash in a model ID.
 	idHashDigits = 8
 	// limitProblem is the key of the problem of the entry cap in
-	// packLibrary.problems. No folder has this name.
+	// modelLibrary.problems. No folder has this name.
 	limitProblem = "*"
 )
 
-// packLibrary lists the Basalt packs of the model folders. It satisfies
-// fleet.ModelSource.
+// modelLibrary lists the models of the model folders: Basalt packs, GGUF
+// files and safetensors checkpoints. It satisfies fleet.ModelSource.
 //
-// It scans the folders at each List and each Resolve: a folder, and each of
-// its direct subfolders, never deeper, and never through a link. A pack file
-// is read again only when its size or its modification time has changed.
-type packLibrary struct {
+// It scans the folders at each List and each Resolve: a folder and each of
+// its direct subfolders, never deeper, and never through a link. A
+// checkpoint is a folder, so a direct subfolder, or a subfolder of one, can
+// be a checkpoint. A model is read again only when its stamp has changed.
+type modelLibrary struct {
 	dirs []string
 	log  *slog.Logger
 	// limit is the cap of folder entries for one scan. Tests lower it.
 	limit int
-	// read reads a pack. Tests count the calls.
-	read func(ctx context.Context, path string) (*basaltpack.Info, error)
+	// The readers of the formats. Tests count the calls.
+	readPack       func(ctx context.Context, path string) (*basaltpack.Info, error)
+	readGGUF       func(ctx context.Context, path string) (*gguf.Info, error)
+	readCheckpoint func(ctx context.Context, dir string) (*checkpoint.Info, error)
 
 	// mu is held during a scan.
 	mu sync.Mutex
 	// files holds what the last scan read, by path.
-	files map[string]packFile
+	files map[string]record
 	// problems holds the problem that the last scan logged, by folder, so
 	// a problem is logged once and not at every list.
 	problems map[string]string
 }
 
-// packFile is what a scan read from one pack file.
-type packFile struct {
-	size    int64
-	modTime time.Time
-	entry   fleet.ModelEntry
-	// usable is false for a file that is no pack that can be served. The
-	// scan reads it again only when its size or its time changes.
-	usable bool
+// candidate is a file or a folder that the scan may read as a model.
+type candidate struct {
+	path   string
+	format engine.Format
 }
 
-var _ fleet.ModelSource = (*packLibrary)(nil)
+// stamp is what the scan compares to tell that a model changed since the
+// last read.
+type stamp struct {
+	size    int64
+	modTime time.Time
+}
 
-// newPackLibrary returns a library over the folders. The folders are read at
-// each List and Resolve, not here.
-func newPackLibrary(dirs []string, log *slog.Logger) *packLibrary {
-	return &packLibrary{
-		dirs:     cleanFolders(dirs),
-		log:      log,
-		limit:    maxScanEntries,
-		read:     basaltpack.Read,
-		files:    make(map[string]packFile),
-		problems: make(map[string]string),
+// same reports whether two stamps are equal.
+func (s stamp) same(o stamp) bool { return s.size == o.size && s.modTime.Equal(o.modTime) }
+
+// record is what a scan read from one file or one checkpoint folder.
+type record struct {
+	format engine.Format
+	stamp  stamp
+	entry  fleet.ModelEntry
+	// usable is false for a file or folder that is no model that can be
+	// served. The scan reads it again only when its stamp changes.
+	usable bool
+	// problem says why a broken model is left out, and detail holds the
+	// error. Both are empty for a model that can be served and for a file
+	// that is no model of its own. The scan logs a problem when it differs
+	// from the problem of the read before.
+	problem, detail string
+}
+
+var _ fleet.ModelSource = (*modelLibrary)(nil)
+
+// newModelLibrary returns a library over the folders. The folders are read
+// at each List and Resolve, not here.
+func newModelLibrary(dirs []string, log *slog.Logger) *modelLibrary {
+	return &modelLibrary{
+		dirs:           cleanFolders(dirs),
+		log:            log,
+		limit:          maxScanEntries,
+		readPack:       basaltpack.Read,
+		readGGUF:       gguf.Read,
+		readCheckpoint: checkpoint.Read,
+		files:          make(map[string]record),
+		problems:       make(map[string]string),
 	}
 }
 
-// List returns the packs of the model folders, in the order to show them.
-func (l *packLibrary) List(ctx context.Context) ([]fleet.ModelEntry, error) {
+// List returns the models of the model folders, in the order to show them.
+func (l *modelLibrary) List(ctx context.Context) ([]fleet.ModelEntry, error) {
 	s, err := l.scan(ctx)
 	if err != nil {
 		return nil, err
@@ -98,9 +129,9 @@ func (l *packLibrary) List(ctx context.Context) ([]fleet.ModelEntry, error) {
 	return s.List(ctx)
 }
 
-// Resolve returns the pack with the given ID. For an ID that no pack has, the
-// error wraps fleet.ErrModelNotFound.
-func (l *packLibrary) Resolve(ctx context.Context, id string) (fleet.ModelEntry, error) {
+// Resolve returns the model with the given ID. For an ID that no model has,
+// the error wraps fleet.ErrModelNotFound.
+func (l *modelLibrary) Resolve(ctx context.Context, id string) (fleet.ModelEntry, error) {
 	s, err := l.scan(ctx)
 	if err != nil {
 		return fleet.ModelEntry{}, err
@@ -108,15 +139,15 @@ func (l *packLibrary) Resolve(ctx context.Context, id string) (fleet.ModelEntry,
 	return s.Resolve(ctx, id)
 }
 
-// scan reads the model folders and returns the packs that it found.
-func (l *packLibrary) scan(ctx context.Context) (*fleet.StaticModels, error) {
+// scan reads the model folders and returns the models that it found.
+func (l *modelLibrary) scan(ctx context.Context) (*fleet.StaticModels, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
 	budget := l.limit
 	limitHit := false
 	problems := map[string]string{}
-	var paths []string
+	var found []candidate
 	for _, root := range l.dirs {
 		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("scan the model folders: %w", err)
@@ -127,15 +158,25 @@ func (l *packLibrary) scan(ctx context.Context) (*fleet.StaticModels, error) {
 			problems[root] = err.Error()
 			continue
 		}
-		paths = append(paths, files...)
+		found = append(found, files...)
 		for _, sub := range subdirs {
-			files, _, full, err := readFolder(sub, &budget)
+			if isCheckpointCandidate(sub) {
+				found = append(found, candidate{path: sub, format: engine.FormatSafetensors})
+			}
+			files, inner, full, err := readFolder(sub, &budget)
 			limitHit = limitHit || full
 			if err != nil {
 				problems[sub] = err.Error()
 				continue
 			}
-			paths = append(paths, files...)
+			found = append(found, files...)
+			// A subfolder of a subfolder is read only as a checkpoint: the
+			// checkpoint reader lists it, and the scan does not.
+			for _, dir := range inner {
+				if isCheckpointCandidate(dir) {
+					found = append(found, candidate{path: dir, format: engine.FormatSafetensors})
+				}
+			}
 		}
 	}
 	if limitHit {
@@ -143,31 +184,31 @@ func (l *packLibrary) scan(ctx context.Context) (*fleet.StaticModels, error) {
 	}
 	l.report(ctx, problems)
 
-	seen := make(map[string]packFile, len(paths))
+	seen := make(map[string]record, len(found))
 	var entries []fleet.ModelEntry
 	ids := map[string]string{} // ID to path
-	for _, p := range paths {
-		if _, dup := seen[p]; dup {
+	for _, c := range found {
+		if _, dup := seen[c.path]; dup {
 			continue // a folder that is a root and a subfolder of another root
 		}
-		pf, ok, err := l.readPack(ctx, p)
+		rec, ok, err := l.readOne(ctx, c)
 		if err != nil {
 			return nil, fmt.Errorf("scan the model folders: %w", err)
 		}
 		if !ok {
-			continue // the file vanished between the listing and the stat
+			continue // the file or folder vanished between the listing and the stat
 		}
-		seen[p] = pf
-		if !pf.usable {
+		seen[c.path] = rec
+		if !rec.usable {
 			continue
 		}
-		if other, taken := ids[pf.entry.Ref.ID]; taken {
-			l.log.WarnContext(ctx, "two pack files have the same model ID, so the second is left out",
-				"id", pf.entry.Ref.ID, "file", p, "other", other)
+		if other, taken := ids[rec.entry.Ref.ID]; taken {
+			l.log.WarnContext(ctx, "two models have the same model ID, so the second is left out",
+				"id", rec.entry.Ref.ID, "path", c.path, "other", other)
 			continue
 		}
-		ids[pf.entry.Ref.ID] = p
-		entries = append(entries, pf.entry)
+		ids[rec.entry.Ref.ID] = c.path
+		entries = append(entries, rec.entry)
 	}
 	// This drops what is gone, so the cache never grows past one scan.
 	l.files = seen
@@ -182,11 +223,12 @@ func (l *packLibrary) scan(ctx context.Context) (*fleet.StaticModels, error) {
 	return s, nil
 }
 
-// readFolder lists one folder. It returns the pack files and the subfolders,
-// sorted by name, and skips every other entry: a link, a device or another
-// file. budget counts the entries that may still be read; it is reduced by
-// the entries that this call reads. full is true when the budget ran out.
-func readFolder(dir string, budget *int) (packs, subdirs []string, full bool, err error) {
+// readFolder lists one folder. It returns the model files and the
+// subfolders, sorted by name, and skips every other entry: a link, a device
+// or another file. budget counts the entries that may still be read; it is
+// reduced by the entries that this call reads. full is true when the budget
+// ran out.
+func readFolder(dir string, budget *int) (files []candidate, subdirs []string, full bool, err error) {
 	f, err := os.Open(dir)
 	if err != nil {
 		return nil, nil, false, fmt.Errorf("open the model folder: %w", err)
@@ -208,22 +250,37 @@ func readFolder(dir string, budget *int) (packs, subdirs []string, full bool, er
 		switch {
 		case e.Type() == fs.ModeDir:
 			subdirs = append(subdirs, path)
-		case e.Type() == 0 && strings.EqualFold(filepath.Ext(e.Name()), packExt):
-			packs = append(packs, path)
+		case e.Type() == 0:
+			if format := fileFormat(e.Name()); format != "" {
+				files = append(files, candidate{path: path, format: format})
+			}
 		}
 	}
-	return packs, subdirs, full, nil
+	return files, subdirs, full, nil
+}
+
+// fileFormat returns the format that the extension of a file name names, or
+// an empty format for a file that is no model.
+func fileFormat(name string) engine.Format {
+	ext := filepath.Ext(name)
+	switch {
+	case strings.EqualFold(ext, packExt):
+		return engine.FormatBasaltPack
+	case strings.EqualFold(ext, ggufExt):
+		return engine.FormatGGUF
+	}
+	return ""
 }
 
 // report logs the problems of a scan that are new, and the folders that have
 // become readable again. A problem that stays is logged once.
-func (l *packLibrary) report(ctx context.Context, problems map[string]string) {
+func (l *modelLibrary) report(ctx context.Context, problems map[string]string) {
 	for _, key := range sortedKeys(problems) {
 		if l.problems[key] == problems[key] {
 			continue
 		}
 		if key == limitProblem {
-			l.log.WarnContext(ctx, "the model folders hold more entries than one scan looks at, so some packs may be missing", "limit", l.limit)
+			l.log.WarnContext(ctx, "the model folders hold more entries than one scan looks at, so some models may be missing", "limit", l.limit)
 			continue
 		}
 		l.log.WarnContext(ctx, "a model folder cannot be read", "folder", key, "error", problems[key])
@@ -247,38 +304,81 @@ func sortedKeys(m map[string]string) []string {
 	return keys
 }
 
-// readPack returns what the scan knows about one file. It reads the file only
-// when it is new or its size or time changed. ok is false when the file is
-// not a regular file now. The error is only a context error.
-func (l *packLibrary) readPack(ctx context.Context, path string) (pf packFile, ok bool, err error) {
-	st, statErr := os.Lstat(path)
-	if statErr != nil {
-		l.log.DebugContext(ctx, "a pack file cannot be stat'ed, so it is skipped", "file", path, "error", statErr)
-		return packFile{}, false, nil
+// readOne returns what the scan knows about one candidate. It reads the
+// candidate only when it is new, or when its stamp or its format changed,
+// and it logs a problem that differs from the problem of the read before.
+// ok is false when the path is no longer what the scan found. The error is
+// only a context error.
+func (l *modelLibrary) readOne(ctx context.Context, c candidate) (record, bool, error) {
+	st, ok := stampOf(c)
+	if !ok {
+		l.log.DebugContext(ctx, "a model file or folder is gone or has changed its kind, so it is skipped", "path", c.path)
+		return record{}, false, nil
 	}
-	if !st.Mode().IsRegular() {
-		return packFile{}, false, nil
-	}
-	if prev, known := l.files[path]; known && prev.size == st.Size() && prev.modTime.Equal(st.ModTime()) {
+	prev, known := l.files[c.path]
+	if known && prev.format == c.format && prev.stamp.same(st) {
 		return prev, true, nil
 	}
-	pf = packFile{size: st.Size(), modTime: st.ModTime()}
-	info, readErr := l.read(ctx, path)
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return packFile{}, false, ctxErr
-	}
-	switch {
-	case errors.Is(readErr, basaltpack.ErrNotFirstPart):
-		l.log.DebugContext(ctx, "a later part of a pack is not a model of its own", "file", path)
-	case readErr != nil:
-		l.log.WarnContext(ctx, "a pack file cannot be read, so it is left out", "file", path, "error", readErr)
-	case !info.Complete():
-		l.log.WarnContext(ctx, "a part of a pack is missing or has the wrong size, so the pack is left out", "file", path)
+	var rec record
+	switch c.format {
+	case engine.FormatBasaltPack:
+		rec = l.packRecord(ctx, c.path)
+	case engine.FormatGGUF:
+		rec = l.ggufRecord(ctx, c.path)
+	case engine.FormatSafetensors:
+		rec = l.checkpointRecord(ctx, c.path)
 	default:
-		pf.entry = packEntry(path, info)
-		pf.usable = true
+		return record{}, false, nil
 	}
-	return pf, true, nil
+	if err := ctx.Err(); err != nil {
+		return record{}, false, err
+	}
+	rec.format, rec.stamp = c.format, st
+	if rec.problem != "" && (rec.problem != prev.problem || rec.detail != prev.detail) {
+		args := []any{"path", c.path}
+		if rec.detail != "" {
+			args = append(args, "error", rec.detail)
+		}
+		l.log.WarnContext(ctx, rec.problem, args...)
+	}
+	return rec, true, nil
+}
+
+// stampOf returns the stamp of a candidate. ok is false when the path is no
+// longer what the scan found.
+func stampOf(c candidate) (stamp, bool) {
+	if c.format == engine.FormatSafetensors {
+		return folderStamp(c.path)
+	}
+	return fileStamp(c.path)
+}
+
+// fileStamp returns the size and the time of a regular file. ok is false
+// when the path is no regular file now. A link is no regular file.
+func fileStamp(path string) (stamp, bool) {
+	st, err := os.Lstat(path)
+	if err != nil || !st.Mode().IsRegular() {
+		return stamp{}, false
+	}
+	return stamp{size: st.Size(), modTime: st.ModTime()}, true
+}
+
+// packRecord reads a pack file. A later part of a pack is no model of its
+// own and is left out without a warning.
+func (l *modelLibrary) packRecord(ctx context.Context, path string) record {
+	info, err := l.readPack(ctx, path)
+	switch {
+	case ctx.Err() != nil:
+		return record{}
+	case errors.Is(err, basaltpack.ErrNotFirstPart):
+		l.log.DebugContext(ctx, "a later part of a pack is not a model of its own", "file", path)
+		return record{}
+	case err != nil:
+		return record{problem: "a pack file cannot be read, so it is left out", detail: err.Error()}
+	case !info.Complete():
+		return record{problem: "a part of a pack is missing or has the wrong size, so the pack is left out"}
+	}
+	return record{entry: packEntry(path, info), usable: true}
 }
 
 // packEntry returns the model that a pack file gives: its ID, its served name
@@ -296,13 +396,13 @@ func packEntry(path string, info *basaltpack.Info) fleet.ModelEntry {
 		title += " " + info.Quant
 	}
 	contextLength := 0
-	if info.Meta != nil && info.Meta.ContextLength > 0 && info.Meta.ContextLength <= math.MaxInt32 {
-		contextLength = int(info.Meta.ContextLength)
+	if info.Meta != nil {
+		contextLength = contextTokens(info.Meta.ContextLength)
 	}
 	return fleet.ModelEntry{
 		Engine: engine.Basalt,
 		Ref: engine.ModelRef{
-			ID:            modelID(name, path),
+			ID:            modelID(engine.FormatBasaltPack, name, path),
 			Name:          name,
 			Format:        engine.FormatBasaltPack,
 			Path:          path,
@@ -325,10 +425,23 @@ func packStem(name string, parts int) string {
 	return stem
 }
 
-// servedName returns the name that a client sends for a stem. The name is
+// contextTokens returns a context length in tokens that a reader gave, or 0
+// when it is not known or does not fit in an int32.
+func contextTokens(n int64) int {
+	if n <= 0 || n > math.MaxInt32 {
+		return 0
+	}
+	return int(n)
+}
+
+// servedName returns the served name of a pack for a stem. See servedNameOr.
+func servedName(stem string) string { return servedNameOr(stem, "pack") }
+
+// servedNameOr returns the name that a client sends for a stem, or fallback
+// when the stem holds no letter or digit that the name can keep. The name is
 // lower case, and holds only letters, digits and dots, with single dashes
 // between runs of other characters.
-func servedName(stem string) string {
+func servedNameOr(stem, fallback string) string {
 	var b strings.Builder
 	dash := false
 	for _, r := range strings.ToLower(stem) {
@@ -348,16 +461,30 @@ func servedName(stem string) string {
 		s = strings.TrimRight(s[:maxServedName], "-.")
 	}
 	if s == "" {
-		s = "pack"
+		s = fallback
 	}
 	return s
 }
 
-// modelID returns the ID of a pack. It is stable across restarts, and it
-// differs for two packs of the same name in two folders.
-func modelID(name, path string) string {
+// modelID returns the ID of a model: the prefix of its format, its served
+// name and a hash of its path. It is stable across restarts. It differs for
+// two models of the same name in two places, and in two formats.
+func modelID(format engine.Format, name, path string) string {
 	sum := sha256.Sum256([]byte(filepath.Clean(path)))
-	return "basalt-" + name + "-" + hex.EncodeToString(sum[:])[:idHashDigits]
+	return formatIDPrefix(format) + "-" + name + "-" + hex.EncodeToString(sum[:])[:idHashDigits]
+}
+
+// formatIDPrefix returns the first word of the IDs of a format.
+func formatIDPrefix(format engine.Format) string {
+	switch format {
+	case engine.FormatBasaltPack:
+		return "basalt"
+	case engine.FormatGGUF:
+		return "gguf"
+	case engine.FormatSafetensors:
+		return "safetensors"
+	}
+	return string(format)
 }
 
 // cleanTitle returns s with control and format characters replaced by

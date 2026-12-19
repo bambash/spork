@@ -12,7 +12,8 @@ import (
 )
 
 // candidateLister is an adapter that names folders that may hold a copy of
-// its engine. The Basalt adapter is one: it reads the search path.
+// its engine. The adapters of Basalt, llama.cpp and vLLM are such adapters:
+// they read the search path.
 type candidateLister interface {
 	Candidates(env func(string) string) []string
 }

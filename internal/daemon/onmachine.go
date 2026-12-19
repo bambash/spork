@@ -8,15 +8,18 @@ import (
 	"spork/internal/config"
 	"spork/internal/engine"
 	"spork/internal/engine/basalt"
+	"spork/internal/engine/llamacpp"
+	"spork/internal/engine/vllm"
 )
 
 // machineSources are the engines, the engine copies and the models of a
-// daemon outside demo mode: the copies and the Basalt packs that are already
-// on the machine.
+// daemon outside demo mode: the copies of the engines and the models that
+// are already on the machine. Each model has one engine: a pack goes to
+// Basalt, a GGUF file to llama.cpp, and a checkpoint folder to vLLM.
 type machineSources struct {
 	engines  []engine.Engine
 	installs *foundInstalls
-	models   *packLibrary
+	models   *modelLibrary
 }
 
 // machineDeps is what newMachineSourcesWith needs. Tests pass fakes.
@@ -33,12 +36,17 @@ type machineDeps struct {
 	log    *slog.Logger
 }
 
-// newMachineSources returns the sources of the settings: the Basalt adapter,
-// the folders of engines.dirs, and the folders of models.dir and
-// models.extra_dirs.
+// newMachineSources returns the sources of the settings: the adapters of
+// Basalt, llama.cpp and vLLM, the folders of engines.dirs, and the folders of
+// models.dir and models.extra_dirs. An adapter runs a program of a copy only
+// at the first start of a model of its engine.
 func newMachineSources(cfg config.Config, log *slog.Logger, getenv func(string) string) *machineSources {
 	return newMachineSourcesWith(machineDeps{
-		engines:    []engine.Engine{basalt.New(basalt.Options{Logger: log})},
+		engines: []engine.Engine{
+			basalt.New(basalt.Options{Logger: log}),
+			llamacpp.New(llamacpp.Deps{Logger: log}),
+			vllm.New(vllm.Options{Logger: log}),
+		},
 		engineDirs: cfg.Engines.Dirs,
 		modelDirs:  modelFolders(cfg.Models),
 		getenv:     getenv,
@@ -53,7 +61,7 @@ func newMachineSourcesWith(d machineDeps) *machineSources {
 	return &machineSources{
 		engines:  slices.Clone(d.engines),
 		installs: newFoundInstalls(d.engines, d.engineDirs, d.getenv, d.log),
-		models:   newPackLibrary(d.modelDirs, d.log),
+		models:   newModelLibrary(d.modelDirs, d.log),
 	}
 }
 
