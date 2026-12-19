@@ -79,14 +79,9 @@ pipeline {
                 stage('Generated files') {
                     steps {
                         container('golang') {
-                            sh '''#!/bin/bash
-                                set -euo pipefail
-                                go generate ./...
-                                if ! git diff --exit-code -- . ":(exclude)$WEB_DIST"; then
-                                    echo "Generated files are stale. Run 'go generate ./...' and commit the result." >&2
-                                    exit 1
-                                fi
-                            '''
+                            // The script runs the generators again after a
+                            // failure: a generator is downloaded when it runs.
+                            sh 'bash tools/check-generated.sh'
                         }
                     }
                 }
