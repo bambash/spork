@@ -232,19 +232,21 @@ func buildServices(ctx context.Context, w *wiring) error {
 	// The environment checks read the process table, the table of listening
 	// ports, the WSL settings file and the Hugging Face cache through
 	// doctor.SystemEnv. A port of an engine that this fleet started is not
-	// another program's.
+	// another program's. device.wifi lists the network adapters through
+	// winsys.NetAdapters.
 	doc, err := doctor.New(doctor.Deps{
 		Layout: w.layout,
 		Config: w.cfg,
 		DaemonPorts: func(context.Context) []int {
 			return []int{w.controlPort, w.gwHost.GatewayPort()}
 		},
-		Profile:   w.services.Machine.Read,
-		Memory:    vitalsReaders.Memory,
-		VCRuntime: winsys.VCRuntimeARM64,
-		WebView2:  winsys.WebView2,
-		Power:     doctor.SystemPower(),
-		Env:       doctor.SystemEnv(),
+		Profile:     w.services.Machine.Read,
+		Memory:      vitalsReaders.Memory,
+		VCRuntime:   winsys.VCRuntimeARM64,
+		WebView2:    winsys.WebView2,
+		NetAdapters: winsys.NetAdapters,
+		Power:       doctor.SystemPower(),
+		Env:         doctor.SystemEnv(),
 		EnginePorts: func(context.Context) []int {
 			var ports []int
 			for _, in := range fleetMgr.List() {
