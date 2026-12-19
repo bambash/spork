@@ -11,19 +11,29 @@
 // this class only as the Authorization header of a request, and only while
 // the last proof holds.
 //
+// A device on the network signs in with the workbench password instead:
+// signInWithPassword trades it for a session token, and the proof then runs
+// as after a login code. The password is not kept: not in a field, not in
+// storage, not in an error.
+//
 // No error that leaves this file holds the token or the code. The failure
 // pages show the message of an error as it is.
 
 import { pauseBefore } from "./backoff";
 import { ApiClient, type Fetch, type Gate } from "./client";
-import { abortError, ApiError, NoAnswerError, NotSignedInError } from "./errors";
-import { checkProof, newChallenge, sessionDigest, sessionId, sessionKey } from "./proof";
+import { abortError, ApiError, NoAnswerError, NotSignedInError, UnexpectedAnswerError } from "./errors";
+import { checkProof, newChallenge, sessionDigest, sessionId, sessionKey, type SessionKey } from "./proof";
 import {
   AppName,
+  CodeBusy,
+  CodePasswordRefused,
+  CodeTooManyTries,
   LoginCodeParameter,
   PingChallengeParameter,
   PingSessionParameter,
+  RetryAfterDetail,
   type Ping,
+  type PasswordRequest,
   type SessionRequest,
   type SessionResponse,
 } from "./types.gen";
@@ -37,6 +47,8 @@ export const PROOF_WAIT_MS = 10_000;
 export const OPEN_ROUTE_TIMEOUT_MS = 5_000;
 /** After this long without an answer the workbench gives way to the page "not reachable", in milliseconds. */
 export const UNREACHABLE_AFTER_MS = 5_000;
+/** The longest wait for the answer of a sign-in with the password, in milliseconds. The daemon hashes one password at a time, about a second each. */
+export const PASSWORD_WAIT_MS = 30_000;
 
 /** Why the browser holds no session. */
 export type SignedOutReason =
@@ -59,7 +71,7 @@ export type SessionState =
   | { readonly kind: "unreachable" }
   /** A program answers, but it could not prove that it is this Spork. The token was not sent. */
   | { readonly kind: "notSpork" }
-  /** The browser has no crypto.subtle, so it cannot check a proof. */
+  /** The browser gives the page no random numbers, so it cannot make a challenge for the proof. */
   | { readonly kind: "unsupported" };
 
 /** The parts of the browser that the session uses. Tests give their own. */
@@ -72,9 +84,12 @@ export interface SessionEnv {
   readonly history: Pick<History, "replaceState" | "state">;
   /** Registers a listener for the storage event of other tabs, and returns its removal. */
   readonly onStorage: (listener: (event: Pick<StorageEvent, "key" | "newValue">) => void) => () => void;
-  /** The crypto of the browser. Undefined where the page is not allowed to use it. */
-  readonly subtle: SubtleCrypto | undefined;
-  readonly fillRandom: (bytes: Uint8Array<ArrayBuffer>) => Uint8Array<ArrayBuffer>;
+  /**
+   * Fills the bytes with random bytes: crypto.getRandomValues, which a page
+   * has also on plain HTTP. Undefined in a browser without it: a challenge
+   * must be random, so the session then does not start.
+   */
+  readonly fillRandom: ((bytes: Uint8Array<ArrayBuffer>) => Uint8Array<ArrayBuffer>) | undefined;
   /** The host that a proof names: location.host in a build, the daemon's host in the dev server. */
   readonly proofHost: string;
   readonly now: () => number;
@@ -95,8 +110,23 @@ interface Run {
 /** The parts of a token that the proof needs. They are made once for each token. */
 interface Derived {
   readonly id: string;
-  readonly key: CryptoKey;
+  readonly key: SessionKey;
 }
+
+/** The outcome of a sign-in with the password. */
+export type PasswordOutcome =
+  /** The daemon gave a session. The page checks its proof next. */
+  | { readonly kind: "signedIn" }
+  /** The password is wrong, or no password is set. */
+  | { readonly kind: "refused" }
+  /** The wrong tries of the last minute are spent. */
+  | { readonly kind: "tooMany"; readonly retryAfterSeconds: number }
+  /** The daemon is checking another password now. Try again in a moment. */
+  | { readonly kind: "busy" }
+  /** No answer came in time, or the request failed on the way. */
+  | { readonly kind: "noAnswer" }
+  /** An answer came that Spork does not give. */
+  | { readonly kind: "notSpork" };
 
 function isPing(value: unknown): value is Ping {
   if (typeof value !== "object" || value === null) {
@@ -129,7 +159,7 @@ export class Session implements Gate {
   readonly #listeners = new Set<() => void>();
 
   #token: string | null = null;
-  #derived: Promise<Derived> | null = null;
+  #derived: Derived | null = null;
   /** A login code that waits to be traded. It is kept in memory only, for a second try. */
   #code: string | null = null;
   #proved = false;
@@ -159,7 +189,7 @@ export class Session implements Gate {
    */
   start(): void {
     const code = this.#takeCode();
-    if (!this.#env.subtle) {
+    if (!this.#env.fillRandom) {
       this.#set({ kind: "unsupported" });
       return;
     }
@@ -287,6 +317,53 @@ export class Session implements Gate {
     this.#forget("byUser");
   }
 
+  /**
+   * Trades the workbench password for a session. On success the session
+   * adopts the token and checks its proof, as after a login code. The
+   * password goes into the body of one request and nowhere else.
+   */
+  async signInWithPassword(password: string): Promise<PasswordOutcome> {
+    const body: PasswordRequest = { password };
+    let answer: unknown;
+    try {
+      answer = await this.client.request("POST", "/auth/password", {
+        auth: false,
+        body,
+        timeoutMs: PASSWORD_WAIT_MS,
+      });
+    } catch (error) {
+      if (error instanceof ApiError) {
+        if (error.code === CodePasswordRefused) {
+          return { kind: "refused" };
+        }
+        if (error.status === 429 || error.code === CodeTooManyTries) {
+          const seconds = Number(error.detail[RetryAfterDetail]);
+          const wanted = Number.isFinite(seconds) && seconds > 0 ? seconds : 60;
+          return { kind: "tooMany", retryAfterSeconds: Math.min(Math.max(Math.ceil(wanted), 1), 3600) };
+        }
+        if (error.code === CodeBusy) {
+          return { kind: "busy" };
+        }
+        return { kind: "noAnswer" };
+      }
+      if (error instanceof UnexpectedAnswerError) {
+        return { kind: "notSpork" };
+      }
+      return { kind: "noAnswer" };
+    }
+    if (!isSessionResponse(answer)) {
+      return { kind: "notSpork" };
+    }
+    clearTimeout(this.#timer);
+    this.#codeRefused = false;
+    this.#attempt = 0;
+    this.#adopt(answer.token);
+    this.#write(answer.token);
+    this.#set({ kind: "starting" });
+    this.#run();
+    return { kind: "signedIn" };
+  }
+
   // The steps.
 
   /** Takes the login code out of the address, and returns it. */
@@ -395,22 +472,16 @@ export class Session implements Gate {
 
   /** Asks the daemon for the proof under this session, and checks it. */
   async #check(generation: number): Promise<void> {
-    const subtle = this.#env.subtle;
+    const fill = this.#env.fillRandom;
     const token = this.#token;
-    if (!subtle || token === null) {
+    if (!fill || token === null) {
       return;
     }
-    this.#derived ??= this.#derive(subtle, token);
-    let derived: Derived;
-    try {
-      derived = await this.#derived;
-    } catch (error) {
-      // The next run tries again.
-      this.#derived = null;
-      throw error;
-    }
+    // A failure here goes to the catch of #run, which turns the proof off.
+    const derived = this.#derived ?? this.#derive(token);
+    this.#derived = derived;
     const { id, key } = derived;
-    const challenge = newChallenge(this.#env.fillRandom);
+    const challenge = newChallenge(fill);
     let answer: unknown;
     try {
       answer = await this.client.request("GET", "/ping", {
@@ -441,7 +512,7 @@ export class Session implements Gate {
       this.#forget(this.#codeRefused ? "codeRefused" : "ended");
       return;
     }
-    const right = await checkProof(subtle, key, challenge, this.#env.proofHost, answer.session_proof);
+    const right = checkProof(key, challenge, this.#env.proofHost, answer.session_proof);
     if (generation !== this.#generation) {
       return;
     }
@@ -458,9 +529,9 @@ export class Session implements Gate {
     this.#set({ kind: "signedIn", proved: true });
   }
 
-  async #derive(subtle: SubtleCrypto, token: string): Promise<Derived> {
-    const digest = await sessionDigest(subtle, token);
-    return { id: await sessionId(subtle, digest), key: await sessionKey(subtle, digest) };
+  #derive(token: string): Derived {
+    const digest = sessionDigest(token);
+    return { id: sessionId(digest), key: sessionKey(digest) };
   }
 
   /** The ping or the exchange got no answer. */

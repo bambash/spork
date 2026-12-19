@@ -5,7 +5,7 @@
 // and it can act as a daemon that is gone or as another program on the port.
 // The fleet and the chat answer with the fake engine: their values are invented.
 
-import { base64url, fromBase64url, proofMessage, sessionDigest, sessionId, sessionKey } from "../api/proof";
+import { base64url, fromBase64url, sessionDigest, sessionId, sessionKey, signProof } from "../api/proof";
 import {
   TopicFleetInstance,
   TopicFleetPolicy,
@@ -36,7 +36,7 @@ import {
   type UsageRequest,
   type Vitals,
 } from "../api/types.gen";
-import type { DoctorFinding, DoctorFix, DoctorReport } from "../api/types.gen";
+import type { ControlSettings, DoctorFinding, DoctorFix, DoctorReport } from "../api/types.gen";
 import type { Integration, IntegrationList, IntegrationTestResult } from "../api/types.gen";
 import { markSecret } from "./fetchLog";
 
@@ -83,8 +83,6 @@ export function fakeIntegrationList(): IntegrationList {
     read_only: false,
   };
 }
-
-const subtle = globalThis.crypto.subtle;
 
 /** The host that the fake daemon proves for, as the Host header of a build would be. */
 export const FAKE_HOST = "127.0.0.1:7776";
@@ -699,6 +697,36 @@ export class FakeDaemon {
   benchCancelRefused = false;
   /** The host for which the daemon proves. */
   host = FAKE_HOST;
+  /** The workbench password, or null for none. A test sets it. */
+  password: string | null = null;
+  /** Makes the password sign-in answer too_many_tries. */
+  tooManyTries = false;
+  /** The retry_after detail of too_many_tries. 42 by default; undefined leaves the detail out. A test sets it. */
+  retryAfter: unknown = 42;
+  /** The passwords that the sign-in route got, so a test can see where a password went. */
+  readonly passwordTries: string[] = [];
+  /** False plays a workbench that signed in from another device: the protected routes refuse it. */
+  localSessions = true;
+  /** Makes the protected routes refuse with local_session_required while the settings still say the caller may change them. */
+  refuseLocalSession = false;
+  /** Makes the password sign-in answer busy, as a daemon that checks another password. */
+  passwordBusy = false;
+  /** Holds the answer of the password sign-in until this promise resolves. A test sets it. */
+  passwordGate: Promise<void> | null = null;
+  /** The saved workbench address. Invented values. */
+  control: ControlSettings = {
+    host: "127.0.0.1",
+    port: 7776,
+    lan: false,
+    bound_addr: "127.0.0.1:7776",
+    workbench_urls: ["http://127.0.0.1:7776/"],
+    password_set: false,
+    can_change: true,
+  };
+  /** The bodies of PUT /api/v1/settings/control. */
+  readonly controlPuts: unknown[] = [];
+  /** A refusal that PUT /api/v1/settings/control gives, or null. */
+  refuseControl: { status: number; code: string; message: string; field: string } | null = null;
   /** The tokens of the sessions that the daemon knows. */
   readonly sessions = new Set<string>();
   readonly #codes = new Set<string>();
@@ -803,6 +831,26 @@ export class FakeDaemon {
         const token = this.newSession();
         return json(200, { token, expires_at: "2026-04-01T00:00:00Z" });
       }
+      case "POST /api/v1/auth/password": {
+        const parsed = parseBody(init.body);
+        const tried = typeof parsed["password"] === "string" ? parsed["password"] : "";
+        this.passwordTries.push(tried);
+        if (this.passwordGate) {
+          await this.passwordGate;
+        }
+        if (this.passwordBusy) {
+          return error(503, "busy", "Spork is checking another password. Try again in a moment.");
+        }
+        if (this.tooManyTries) {
+          return error(429, "too_many_tries", "Too many wrong passwords in the last minute. Try again in 42 seconds.", {
+            ...(this.retryAfter === undefined ? {} : { retry_after: this.retryAfter }),
+          });
+        }
+        if (this.password === null || tried !== this.password) {
+          return error(401, "password_refused", "This password does not work.");
+        }
+        return json(200, { token: this.newSession(), expires_at: "2026-04-01T00:00:00Z" });
+      }
     }
     if (bearer === null || !this.sessions.has(bearer)) {
       return error(401, "unauthorized", "This request has no valid sign-in.");
@@ -813,6 +861,14 @@ export class FakeDaemon {
         return new Response(null, { status: 204 });
       case "GET /api/v1/meta":
         return json(200, this.meta);
+      case "GET /api/v1/settings/control":
+        return json(200, this.#controlNow());
+      case "PUT /api/v1/settings/control":
+        return this.#saveControl(init.body);
+      case "PUT /api/v1/auth/password":
+        return this.#setPassword(init.body);
+      case "DELETE /api/v1/auth/password":
+        return this.#clearPassword();
       case "GET /api/v1/events":
         if (this.refuseStream) {
           return error(503, "not_available", "This Spork runs without the service that this route needs: events.");
@@ -1455,9 +1511,12 @@ export class FakeDaemon {
     return this.chatHandler(parsed);
   }
 
-  async #ping(query: URLSearchParams): Promise<Response> {
+  #ping(query: URLSearchParams): Response {
     const challenge = query.get("challenge");
-    const answer: Record<string, string> = { app: "spork" };
+    const answer: Record<string, string | boolean> = { app: "spork" };
+    if (this.password !== null) {
+      answer["password_sign_in"] = true;
+    }
     if (challenge !== null) {
       if (!fromBase64url(challenge, 32)) {
         return error(400, "invalid_request", "The challenge parameter must hold 32 random bytes.");
@@ -1465,19 +1524,73 @@ export class FakeDaemon {
       answer["proof"] = "not-checked-by-the-workbench";
       const id = query.get("session");
       for (const token of this.sessions) {
-        const digest = await sessionDigest(subtle, token);
-        if ((await sessionId(subtle, digest)) !== id) {
+        const digest = sessionDigest(token);
+        if (sessionId(digest) !== id) {
           continue;
         }
-        const key = await sessionKey(subtle, digest);
         // Another program cannot make the proof. It sends one for another host.
         const host = this.mode === "impostor" ? "127.0.0.1:1" : this.host;
-        answer["session_proof"] = base64url(
-          new Uint8Array(await subtle.sign("HMAC", key, proofMessage(challenge, host))),
-        );
+        answer["session_proof"] = signProof(sessionKey(digest), challenge, host);
       }
     }
     return json(200, answer);
+  }
+
+  #controlNow(): ControlSettings {
+    return { ...this.control, password_set: this.password !== null, can_change: this.localSessions };
+  }
+
+  // The refusal of a protected route for a workbench of another device, or null.
+  #refuseRemote(): Response | null {
+    return this.localSessions && !this.refuseLocalSession
+      ? null
+      : error(
+          403,
+          "local_session_required",
+          "Only a workbench that was signed in on the machine that runs Spork can change this. Sign in there, or use the command line there.",
+        );
+  }
+
+  #saveControl(body: BodyInit | null | undefined): Response {
+    const refused = this.#refuseRemote();
+    if (refused) {
+      return refused;
+    }
+    const parsed = parseBody(body);
+    this.controlPuts.push(parsed);
+    if (this.refuseControl) {
+      const { status, code, message, field } = this.refuseControl;
+      return error(status, code, message, { field });
+    }
+    const host = typeof parsed["host"] === "string" ? parsed["host"] : "";
+    const port = typeof parsed["port"] === "number" ? parsed["port"] : 0;
+    this.control = { ...this.control, host, port, lan: host !== "127.0.0.1" };
+    return json(200, this.#controlNow());
+  }
+
+  #setPassword(body: BodyInit | null | undefined): Response {
+    const refused = this.#refuseRemote();
+    if (refused) {
+      return refused;
+    }
+    const parsed = parseBody(body);
+    const next = typeof parsed["password"] === "string" ? parsed["password"] : "";
+    if ([...next].length < 12) {
+      return error(400, "password_invalid", "The password has fewer than 12 characters. Use at least 12.", {
+        field: "password",
+      });
+    }
+    this.password = next;
+    return new Response(null, { status: 204 });
+  }
+
+  #clearPassword(): Response {
+    const refused = this.#refuseRemote();
+    if (refused) {
+      return refused;
+    }
+    this.password = null;
+    return new Response(null, { status: 204 });
   }
 
   #events(signal: AbortSignal | undefined): Response {

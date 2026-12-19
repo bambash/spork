@@ -27,6 +27,7 @@ export interface Api {
 /** Returns the parts of this browser that the session uses. */
 export function browserEnv(): SessionEnv {
   const crypto = globalThis.crypto as Crypto | undefined;
+  const random = crypto && typeof crypto.getRandomValues === "function" ? crypto : undefined;
   return {
     fetch: (input, init) => globalThis.fetch(input, init),
     storage: () => window.localStorage,
@@ -36,9 +37,9 @@ export function browserEnv(): SessionEnv {
       window.addEventListener("storage", listener);
       return () => window.removeEventListener("storage", listener);
     },
-    // A page that is not a secure context has no crypto.subtle.
-    subtle: crypto?.subtle,
-    fillRandom: (bytes) => (crypto ? crypto.getRandomValues(bytes) : bytes),
+    // crypto.getRandomValues works on plain HTTP too. A browser without it
+    // gets no session: a challenge of zeros would prove nothing.
+    fillRandom: random ? (bytes) => random.getRandomValues(bytes) : undefined,
     proofHost: proofHost(window.location.host),
     now: () => Date.now(),
     random: () => Math.random(),

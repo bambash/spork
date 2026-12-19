@@ -532,15 +532,16 @@ export const table = {
   "gate.notSpork.step": "This command finds your Spork, checks it the same way, and opens the workbench at its own address.",
   "gate.notSpork.retry": "If Spork has just started again at this address, try again.",
   "gate.unsupported.title": "This browser cannot check Spork",
-  "gate.unsupported.strapline": "The Web Crypto API is missing",
+  "gate.unsupported.strapline": "The browser gives no random numbers",
   "gate.unsupported.lead":
-    "Before the workbench sends its session, it checks with the Web Crypto API of the browser that Spork is the program that answers. This browser does not offer it to this page.",
+    "Before the workbench sends its session, it checks that Spork is the program that answers. For that it needs random numbers from the browser, and this browser does not give them to this page.",
   "gate.unsupported.detail":
-    "A browser offers it to a page at 127.0.0.1, and the workbench needs Edge 123, Chrome 123, Firefox 121 or Safari 17.5, or a later version.",
+    "The workbench needs Edge 123, Chrome 123, Firefox 121 or Safari 17.5, or a later version.",
   "gate.unsupported.step": "This command opens the workbench at its own address, in the default browser.",
 
   // Actions. A control says what it does, as a literal verb.
   "action.signOut": "Sign out",
+  "action.signIn": "Sign in",
   "action.tryAgain": "Try again",
   "action.copy": "Copy",
   "action.backHome": "Back to Home",
@@ -1037,6 +1038,68 @@ export const table = {
   "catalog.download.size": "Download size: {size}",
   "catalog.download.named": "Download {family}, {variant}",
   "catalog.download.none": "Spork has no download source for this variant yet.",
+
+  // The sign-in with the workbench password, on the page without a session.
+  "gate.password.label": "Workbench password",
+  "gate.password.empty": "Type the workbench password.",
+  "gate.password.refused": "This password does not work. Check it and try again.",
+  "gate.password.tooMany": "Too many wrong passwords in the last minute. Try again in {seconds} seconds.",
+  "gate.password.noAnswer": "Spork did not answer. Try again.",
+  "gate.password.notSpork": "The answer did not come from Spork. Check the address of this page.",
+  "gate.password.plainHttp.title": "This connection is not encrypted",
+  "gate.password.plainHttp.body":
+    "Someone who can watch this network can read the password and everything on these pages. Sign in this way only on a network you trust.",
+
+  // The workbench address and the workbench password, on the Settings page.
+  "settings.workbench.title": "Workbench address",
+  "settings.workbench.intro":
+    "Where the workbench and the admin API listen. On every network address, other devices open the workbench and sign in with the workbench password.",
+  "settings.workbench.address": "Address",
+  "settings.workbench.address.local": "This machine only",
+  "settings.workbench.address.all": "Every network address",
+  "settings.workbench.port": "Port",
+  "settings.workbench.port.hint": "A number from 1 to 65535. It cannot be the port of the gateway.",
+  "settings.workbench.port.notNumber": "Type the port as a whole number, such as 7776.",
+  "settings.workbench.nextStart": "A change takes effect at the next start of Spork.",
+  "settings.workbench.plainHttp.title": "The connection is not encrypted",
+  "settings.workbench.plainHttp.body":
+    "On a network address the workbench uses plain HTTP. Someone who can watch the network can read the password and everything on the page. Use it only on a network you trust. Windows may ask whether Spork may use the network.",
+  "settings.workbench.noPassword.title": "Set a workbench password first",
+  "settings.workbench.noPassword.body":
+    "Without a password Spork keeps the workbench on this machine, also when this address is saved.",
+  "settings.workbench.fallback.title": "The workbench listens on this machine only",
+  "settings.workbench.fallback.body":
+    "The saved address is every network address, but no workbench password was set when Spork started. Set a password, then start Spork again.",
+  "settings.workbench.localOnly.title": "Only on the machine that runs Spork",
+  "settings.workbench.localOnly.body":
+    "This browser signed in from another device. Only a workbench that signed in on the machine that runs Spork can change the address.",
+  "settings.workbench.savedLocal": "Saved address: this machine only ({host}), port {port}.",
+  "settings.workbench.savedAll": "Saved address: every network address, port {port}.",
+  "settings.workbench.saved": "Saved. Spork uses it at its next start.",
+  "settings.workbench.saveFailed": "The address was not saved",
+  "settings.workbench.bound": "Listening now at {address}.",
+  "settings.workbench.url": "Open the workbench at this address.",
+  "settings.workbench.reading": "Reading the workbench address",
+  "settings.workbench.readFailed": "The workbench address could not be read",
+  "settings.password.title": "Workbench password",
+  "settings.password.intro":
+    "Other devices sign in with this password. Spork keeps a salted hash of it, never the password. Setting or clearing it signs out every device that signed in from the network.",
+  "settings.password.isSet": "A workbench password is set.",
+  "settings.password.notSet": "No workbench password is set. Sign-in from other devices is off.",
+  "settings.password.new": "New password",
+  "settings.password.new.hint": "At least 12 characters.",
+  "settings.password.again": "Type it again",
+  "settings.password.short": "The password needs at least 12 characters.",
+  "settings.password.long": "The password is longer than 256 bytes. Use a shorter one.",
+  "settings.password.mismatch": "The two passwords differ.",
+  "settings.password.set": "Set password",
+  "settings.password.clear": "Clear password",
+  "settings.password.setDone": "The password is set. Every device that signed in from the network is signed out.",
+  "settings.password.clearDone": "The password is cleared. Sign-in from other devices is off.",
+  "settings.password.failed": "The password was not changed",
+  "settings.password.localOnly":
+    "This browser signed in from another device. Only a workbench that signed in on the machine that runs Spork can set or clear the password.",
+  "gate.password.busy": "Spork is checking another password. Try again in a moment.",
 } as const satisfies Record<string, Entry>;
 
 /** A key of the string table. */

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test } from "vitest";
 import { Router } from "wouter";
@@ -94,11 +94,16 @@ async function renderSettings(gateway = new FakeGateway()) {
   return gateway;
 }
 
+/** The Gateway card of the page. The workbench cards of the same page have the same controls, so these queries stay inside this card. */
+function gatewayCard() {
+  return within(screen.getByRole("group", { name: "Gateway" }));
+}
+
 describe("Settings: Gateway", () => {
   test("shows the saved values and where clients connect", async () => {
     await renderSettings();
-    expect(await screen.findByRole("radio", { name: "This machine only" })).toBeChecked();
-    expect(screen.getByRole("textbox", { name: "Port" })).toHaveValue("7777");
+    expect(await gatewayCard().findByRole("radio", { name: "This machine only" })).toBeChecked();
+    expect(gatewayCard().getByRole("textbox", { name: "Port" })).toHaveValue("7777");
     expect(await screen.findByText("The gateway listens on 127.0.0.1:7777.")).toBeInTheDocument();
     expect(screen.getByText("http://127.0.0.1:7777/v1")).toBeInTheDocument();
     expect(screen.queryByText("Other machines can use the loaded model")).not.toBeInTheDocument();
@@ -107,10 +112,10 @@ describe("Settings: Gateway", () => {
   test("saves a new port and shows the new address", async () => {
     const gateway = await renderSettings();
     const user = userEvent.setup();
-    const port = await screen.findByRole("textbox", { name: "Port" });
+    const port = await gatewayCard().findByRole("textbox", { name: "Port" });
     await user.clear(port);
     await user.type(port, "7790");
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(gatewayCard().getByRole("button", { name: "Save" }));
     await waitFor(() => expect(gateway.puts).toEqual([{ host: "127.0.0.1", port: 7790 }]));
     expect(await screen.findByText("Saved. The gateway listens on the new address.")).toBeInTheDocument();
     expect(screen.getByText("http://127.0.0.1:7790/v1")).toBeInTheDocument();
@@ -124,10 +129,10 @@ describe("Settings: Gateway", () => {
     await renderSettings(gateway);
     const user = userEvent.setup();
     await screen.findByText("ci-runner");
-    await user.click(await screen.findByRole("radio", { name: "Every address" }));
+    await user.click(await gatewayCard().findByRole("radio", { name: "Every address" }));
     expect(screen.getByText("Other machines can use the loaded model")).toBeInTheDocument();
     expect(screen.getByText(/Windows may ask/)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(gatewayCard().getByRole("button", { name: "Save" }));
     await waitFor(() => expect(gateway.puts).toEqual([{ host: "0.0.0.0", port: 7777 }]));
     expect(await screen.findByText("http://192.0.2.10:7777/v1")).toBeInTheDocument();
   });
@@ -136,7 +141,7 @@ describe("Settings: Gateway", () => {
     await renderSettings();
     const user = userEvent.setup();
     await screen.findByText("No key yet. Programs on this machine can use the gateway without a key.");
-    await user.click(await screen.findByRole("radio", { name: "Every address" }));
+    await user.click(await gatewayCard().findByRole("radio", { name: "Every address" }));
     expect(await screen.findByText("Create an API key first")).toBeInTheDocument();
     expect(screen.queryByText("Other machines can use the loaded model")).not.toBeInTheDocument();
   });
@@ -158,10 +163,10 @@ describe("Settings: Gateway", () => {
       field: "port",
     };
     const user = userEvent.setup();
-    const port = await screen.findByRole("textbox", { name: "Port" });
+    const port = await gatewayCard().findByRole("textbox", { name: "Port" });
     await user.clear(port);
     await user.type(port, "7790");
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(gatewayCard().getByRole("button", { name: "Save" }));
     await waitFor(() => expect(port).toHaveAttribute("aria-invalid", "true"));
     expect(port).toHaveAccessibleDescription(/Another program holds/);
     expect(screen.queryByText("The gateway settings were not saved.")).not.toBeInTheDocument();
@@ -176,10 +181,10 @@ describe("Settings: Gateway", () => {
       field: "host",
     };
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("radio", { name: "One address" }));
-    const host = screen.getByRole("textbox", { name: "IP address" });
+    await user.click(await gatewayCard().findByRole("radio", { name: "One address" }));
+    const host = gatewayCard().getByRole("textbox", { name: "IP address" });
     await user.type(host, "gateway.example");
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(gatewayCard().getByRole("button", { name: "Save" }));
     await waitFor(() => expect(host).toHaveAttribute("aria-invalid", "true"));
     expect(host).toHaveAccessibleDescription(/not an IP address/);
   });
@@ -187,10 +192,10 @@ describe("Settings: Gateway", () => {
   test("refuses a port that is not a number without a request", async () => {
     const gateway = await renderSettings();
     const user = userEvent.setup();
-    const port = await screen.findByRole("textbox", { name: "Port" });
+    const port = await gatewayCard().findByRole("textbox", { name: "Port" });
     await user.clear(port);
     await user.type(port, "seventy");
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(gatewayCard().getByRole("button", { name: "Save" }));
     expect(await screen.findByText("The port must be a whole number from 1 to 65535.")).toBeInTheDocument();
     expect(gateway.puts).toEqual([]);
   });

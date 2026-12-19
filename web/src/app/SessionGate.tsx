@@ -44,7 +44,7 @@ export function SessionGate({ children, host = window.location.host }: SessionGa
     case "starting":
       return <StartingFrame label={t("gate.checking")} />;
     case "signedOut":
-      return state.reason === "codeRefused" ? <CodeRefusedPage /> : <SignedOutPage reason={state.reason} />;
+      return state.reason === "codeRefused" ? <CodeRefusedPage /> : <SignedOutPage reason={state.reason} host={host} />;
     case "unreachable":
       return <UnreachablePage host={host} onRetry={retry} />;
     case "notSpork":

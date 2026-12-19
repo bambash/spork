@@ -60,6 +60,8 @@ export const queryKeys = {
   integrations: ["integrations"],
   /** GET /api/v1/library/storage. The daemon keeps a measure of the folders for 30 seconds. */
   libraryStorage: ["library.storage"],
+  /** GET /api/v1/settings/control: the workbench address and whether a password is set. */
+  controlSettings: ["settings.control"],
   /** GET /api/v1/catalog. The catalog ships inside Spork and does not change while it runs. */
   catalog: ["catalog"],
 } as const satisfies Record<string, QueryKey>;
