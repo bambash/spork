@@ -1,0 +1,38 @@
+// Package fleet runs the engine processes of the daemon. It starts one model
+// on one engine, watches the engine until the model is ready, reports every
+// change of the state as an event, and stops the engine.
+//
+// An instance is one engine process that serves one model. The fleet runs
+// one instance at a time. An instance that has ended stays in the list for a
+// while, so a person can read why a load failed.
+//
+// The states of an instance:
+//
+//	starting -> loading -> ready -> stopping -> stopped
+//	any of the first three -> failed
+//
+// The public form of an instance is apitypes.Instance. The methods of the
+// Manager return it and the events carry it, so there is one shape for every
+// reader. A snapshot never holds the engine key.
+//
+// The fleet reaches an engine through the registry of adapters only. It
+// starts and stops a process through the process manager only. Time,
+// randomness and the question whether a port is free come from Deps, so a
+// test controls them.
+//
+// # The engine key
+//
+// Every start makes a new key. The key lives in an engine.Secret in the
+// memory of the daemon, and in the files that the plan of the adapter
+// writes into the instance folder. It is in no argument, no log of Spork, no
+// event, no snapshot and not in the state file. An engine can print its own
+// settings into its log, so the fleet masks the key in every log line that
+// it gives out.
+//
+// # Locks
+//
+// One mutex guards the table of instances. It is never held across a call to
+// an adapter, to the process manager, to the publisher or to a file. One
+// goroutine for each instance, the watcher, owns the engine process: it
+// alone asks the engine how far it is, sees the process end, and stops it.
+package fleet

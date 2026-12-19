@@ -20,6 +20,7 @@ func TestLayoutPaths(t *testing.T) {
 	}{
 		{"ConfigFile", l.ConfigFile(), []string{"config.toml"}},
 		{"RunDir", l.RunDir(), []string{"run"}},
+		{"InstancesDir", l.InstancesDir(), []string{"run", "instances"}},
 		{"DaemonFile", l.DaemonFile(), []string{"run", "daemon.json"}},
 		{"DaemonLock", l.DaemonLock(), []string{"run", "daemon.lock"}},
 		{"AdminTokenFile", l.AdminTokenFile(), []string{"run", "admin.token"}},

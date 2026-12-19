@@ -222,6 +222,367 @@ export interface EventLagged {
 }
 
 //////////
+// source: fleet.go
+
+/**
+ * TopicFleetInstance is the topic of the event that the fleet sends when an
+ * instance changes. Its data is the Instance as it is after the change.
+ * The fleet sends one event for every change of the state. It sends a change
+ * of the progress or of the detail at most four times a second.
+ */
+export const TopicFleetInstance = "fleet.instance";
+/**
+ * InstanceState is how far an instance is: one of the Instance constants.
+ */
+export type InstanceState = string;
+/**
+ * InstanceQueued: the instance waits for its turn to load. This daemon
+ * starts a load at once or refuses it, so it gives no instance this
+ * state.
+ */
+export const InstanceQueued: InstanceState = "queued";
+/**
+ * InstanceStarting: the engine process runs, and its load has not begun.
+ */
+export const InstanceStarting: InstanceState = "starting";
+/**
+ * InstanceLoading: the engine reads the model.
+ */
+export const InstanceLoading: InstanceState = "loading";
+/**
+ * InstanceReady: the engine serves requests.
+ */
+export const InstanceReady: InstanceState = "ready";
+/**
+ * InstanceStopping: Spork asked the engine to stop, and its processes
+ * have not all ended.
+ */
+export const InstanceStopping: InstanceState = "stopping";
+/**
+ * InstanceStopped: Spork ended the engine, or found at its own start
+ * that the engine had ended.
+ */
+export const InstanceStopped: InstanceState = "stopped";
+/**
+ * InstanceFailed: the load failed, or the engine ended by itself.
+ */
+export const InstanceFailed: InstanceState = "failed";
+/**
+ * Instance is one engine process that serves one model, as it is now. It is
+ * the answer of the routes that start and stop an instance, an entry of
+ * FleetResponse, and the data of the event TopicFleetInstance.
+ */
+export interface Instance {
+  /**
+   * ID names the instance, such as "i-k3v9x2ab". It is new for every
+   * start.
+   */
+  id: string;
+  /**
+   * Engine is the ID of the engine, such as "fake".
+   */
+  engine: string;
+  /**
+   * EngineName is the name of the engine that people read.
+   */
+  engine_name: string;
+  /**
+   * Model is the ID of the model, as Model.ID gives it.
+   */
+  model: string;
+  /**
+   * ModelName is the name of the model that people read.
+   */
+  model_name: string;
+  /**
+   * ServedName is the name under which the engine serves the model: the
+   * "model" value of a request.
+   */
+  served_name: string;
+  /**
+   * State is how far the instance is.
+   */
+  state: InstanceState;
+  /**
+   * Progress is the part of the load that is done, from 0 to 1. It is null
+   * when the engine does not say.
+   */
+  progress: number | null;
+  /**
+   * Detail is the short text of the engine about its load. It is empty
+   * when the engine gives none.
+   */
+  detail: string;
+  /**
+   * Port is the TCP port on which the engine listens, on 127.0.0.1.
+   */
+  port: number /* int */;
+  /**
+   * PID is the process ID of the engine process.
+   */
+  pid: number /* int */;
+  /**
+   * StartedAt is when the engine process started.
+   */
+  started_at: string /* RFC 3339 */;
+  /**
+   * ReadyAt is when the engine became ready. It is null for an instance
+   * that never was ready.
+   */
+  ready_at: string /* RFC 3339 */ | null;
+  /**
+   * StoppedAt is when Spork saw that the instance had ended. It is null
+   * for an instance that has not ended.
+   */
+  stopped_at: string /* RFC 3339 */ | null;
+  /**
+   * LoadSeconds is the time from StartedAt to ReadyAt, in seconds. It is
+   * null for an instance that never was ready.
+   */
+  load_seconds: number | null;
+  /**
+   * ReadyTimeoutSeconds is how long the load may take, in seconds. The
+   * engine adapter sets it. Spork ends a load that takes longer.
+   */
+  ready_timeout_seconds: number /* float64 */;
+  /**
+   * ContextLength is the context length in tokens: the one that the engine
+   * reports, and the one of the model until the engine reports its own.
+   */
+  context_length: number /* int */;
+  /**
+   * Failure says why the instance ended, when it did not end by a stop
+   * that somebody asked for. It is always set in the state failed. In the
+   * state stopped it is set only with one of the codes
+   * FailureDaemonRestarted, FailureEndedWhileAway and FailureStopFailed.
+   * It is null otherwise.
+   */
+  failure: InstanceFailure | null;
+}
+/**
+ * InstanceFailure says why an instance ended.
+ */
+export interface InstanceFailure {
+  /**
+   * Class is why the engine process ended, as the engine adapter reads the
+   * exit code and the log: "clean", "refused_setting", "out_of_memory",
+   * "missing_library", "port_in_use", "crash" or "unknown". It is
+   * "unknown" when no exit code of the engine's own says something: Spork
+   * ended the process itself, or nobody saw the process end.
+   */
+  class: string;
+  /**
+   * Code is stable and for programs: one of the Failure constants.
+   */
+  code: string;
+  /**
+   * Message is for people. Its words can change from version to version.
+   */
+  message: string;
+  /**
+   * LogTail holds the last lines of the engine log, oldest first, 40 at
+   * most. The engine key is masked in them.
+   */
+  log_tail: string[];
+}
+/**
+ * FailureEngineExited: the engine process ended by itself, during the
+ * load or after it.
+ */
+export const FailureEngineExited = "engine_exited";
+/**
+ * FailureLoadFailed: the engine reported that the load failed.
+ */
+export const FailureLoadFailed = "load_failed";
+/**
+ * FailureReadyTimeout: the engine was not ready within
+ * Instance.ReadyTimeoutSeconds, and Spork ended it.
+ */
+export const FailureReadyTimeout = "ready_timeout";
+/**
+ * FailureDaemonRestarted: a new daemon found the engine of the daemon
+ * before it and ended it. The state is stopped.
+ */
+export const FailureDaemonRestarted = "daemon_restarted";
+/**
+ * FailureEndedWhileAway: a new daemon found that the engine had ended
+ * while no daemon ran. The state is stopped.
+ */
+export const FailureEndedWhileAway = "ended_while_away";
+/**
+ * FailureStopFailed: Spork could not confirm that the engine process
+ * ended. The process may still run, and no other model starts until a
+ * stop of this instance confirms the end. The state is stopped.
+ */
+export const FailureStopFailed = "stop_failed";
+/**
+ * Model is one model that this daemon can serve.
+ */
+export interface Model {
+  /**
+   * ID names the model in StartInstanceRequest.Model.
+   */
+  id: string;
+  /**
+   * Name is the name that people read.
+   */
+  name: string;
+  /**
+   * Engine is the ID of the engine that serves the model.
+   */
+  engine: string;
+  /**
+   * Format is the file format of the model, such as "gguf".
+   */
+  format: string;
+  /**
+   * SizeBytes is the size of the model on the disk.
+   */
+  size_bytes: number /* int64 */;
+  /**
+   * ContextLength is the context length of the model in tokens, or 0 when
+   * it is not known.
+   */
+  context_length: number /* int */;
+  /**
+   * Vision says that the model takes images.
+   */
+  vision: boolean;
+  /**
+   * Demo says that the model is a pretend model of the fake engine. It
+   * has no files.
+   */
+  demo: boolean;
+}
+/**
+ * ModelsResponse is the answer of GET /api/v1/models.
+ */
+export interface ModelsResponse {
+  /**
+   * Models are the models that this daemon can serve.
+   */
+  models: Model[];
+}
+/**
+ * FleetResponse is the answer of GET /api/v1/fleet.
+ */
+export interface FleetResponse {
+  /**
+   * Instances are the instances, newest first: the one that runs, and the
+   * last ones that ended.
+   */
+  instances: Instance[];
+}
+/**
+ * StartInstanceRequest is the body of POST /api/v1/fleet/instances. The
+ * answer is the Instance in the state starting, with the status 202.
+ */
+export interface StartInstanceRequest {
+  /**
+   * Model is the ID of the model to serve.
+   */
+  model: string;
+  /**
+   * Options are the launch settings: the option names of the engine and
+   * their values. A value is a string, a number or a boolean. The field
+   * can be left out.
+   */
+  options: { [key: string]: unknown};
+}
+/**
+ * StartOptionsMax is the largest number of launch settings.
+ */
+export const StartOptionsMax = 64;
+/**
+ * StartOptionTextMaxBytes is the longest text value of a launch
+ * setting, in bytes.
+ */
+export const StartOptionTextMaxBytes = 4096;
+/**
+ * InstanceLogResponse is the answer of
+ * GET /api/v1/fleet/instances/{id}/log.
+ */
+export interface InstanceLogResponse {
+  /**
+   * Lines are the last lines of the engine log, oldest first. The engine
+   * key is masked in them.
+   */
+  lines: string[];
+}
+/**
+ * InstanceLogLinesParameter is the name of the query parameter of the log
+ * route that says how many lines to send: a whole number from 1 to
+ * InstanceLogMaxLines. Without it the route sends InstanceLogDefaultLines.
+ */
+export const InstanceLogLinesParameter = "lines";
+/**
+ * InstanceLogDefaultLines is the number of lines that the log route
+ * sends when the request names none.
+ */
+export const InstanceLogDefaultLines = 200;
+/**
+ * InstanceLogMaxLines is the largest number of lines that the log route
+ * sends.
+ */
+export const InstanceLogMaxLines = 2000;
+/**
+ * LaunchProblem is one entry of the list "problems" in the detail of an
+ * error with the code CodeLaunchRefused.
+ */
+export interface LaunchProblem {
+  /**
+   * Code is the engine adapter's own code, such as "option_refused".
+   */
+  code: string;
+  /**
+   * Key names the option at fault. It is empty when no single option is at
+   * fault.
+   */
+  key: string;
+  /**
+   * Message is for people.
+   */
+  message: string;
+}
+/**
+ * CodeBusy: another instance starts, loads, serves or stops, and this
+ * daemon runs one instance at a time. It is also the code while Spork
+ * could not confirm the end of the engine of an instance: that engine
+ * may still use the memory, and a stop of that instance tries again.
+ * The detail names the instance as "instance", unless its start is so
+ * new that it has no ID yet. The status is 409.
+ */
+export const CodeBusy = "busy";
+/**
+ * CodeModelNotFound: the daemon knows no model with this ID. The status
+ * is 404.
+ */
+export const CodeModelNotFound = "model_not_found";
+/**
+ * CodeInstanceNotFound: the daemon knows no instance with this ID. The
+ * status is 404.
+ */
+export const CodeInstanceNotFound = "instance_not_found";
+/**
+ * CodeEngineUnknown: the model needs an engine that this daemon cannot
+ * start. It has no adapter for the engine, or no copy of it. The detail
+ * names the engine as "engine". The status is 422.
+ */
+export const CodeEngineUnknown = "engine_unknown";
+/**
+ * CodeLaunchRefused: the engine adapter refused the launch settings. The
+ * detail holds the adapter's own code as "engine_code", the option at
+ * fault as "key", and every problem as a LaunchProblem in the list
+ * "problems". The status is 422.
+ */
+export const CodeLaunchRefused = "launch_refused";
+/**
+ * CodeNoFreePort: every port of the engine port range is in use. The
+ * status is 503.
+ */
+export const CodeNoFreePort = "no_free_port";
+
+//////////
 // source: machine.go
 
 /**

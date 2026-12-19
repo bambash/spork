@@ -121,6 +121,8 @@ type Services struct {
 	Daemon Daemon `feature:"daemon"`
 	// Machine reads the profile of the machine.
 	Machine Machine `feature:"machine"`
+	// Fleet starts, watches and stops the engine processes.
+	Fleet Fleet `feature:"fleet"`
 }
 
 // Daemon is what the API asks of the daemon process.

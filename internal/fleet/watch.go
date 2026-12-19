@@ -1,0 +1,396 @@
+package fleet
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"strings"
+	"time"
+
+	"spork/internal/api/apitypes"
+	"spork/internal/engine"
+	"spork/internal/proc"
+)
+
+const (
+	// firstPause is the pause after the first question to the engine. The
+	// pause doubles after each question, up to maxPause.
+	firstPause = 200 * time.Millisecond
+	maxPause   = 2 * time.Second
+	// eventInterval is the shortest time between two events of one instance
+	// that carry no change of the state: four events a second at most.
+	eventInterval = 250 * time.Millisecond
+	// failedLoadWait is how long the watcher waits for an engine to end by
+	// itself after it reported a failed load. Such an engine usually ends a
+	// moment later, and its own exit code says more about the failure than
+	// the code of a process that Spork ended.
+	failedLoadWait = 3 * time.Second
+)
+
+// cause is why the watcher stopped asking the engine how far it is.
+type cause int
+
+const (
+	// causeWoken: the process has ended, somebody asked for the stop, or
+	// the Manager closes.
+	causeWoken cause = iota
+	// causeReady: the engine serves requests.
+	causeReady
+	// causeTimeout: the readiness timeout of the plan is over.
+	causeTimeout
+	// causeLoadFailed: the engine reported that the load failed.
+	causeLoadFailed
+)
+
+// exit is how an engine process ended.
+type exit struct {
+	// code is the exit code. It means something only when known is true.
+	code  int
+	known bool
+}
+
+// watch follows one instance from its start to its end. It is the one
+// goroutine that asks the engine, sees its process end, and stops it, so no
+// two goroutines ever act on one engine process.
+func (m *Manager) watch(in *instance) {
+	defer m.work.Done()
+	defer close(in.done)
+
+	exited := make(chan exit, 1)
+	// The count of the watcher is held here, so this one more goroutine
+	// cannot start after Close has stopped waiting.
+	m.work.Add(1)
+	go func() {
+		defer m.work.Done()
+		m.awaitExit(in, exited)
+	}()
+
+	why := m.awaitReady(in)
+	switch why {
+	case causeReady:
+		// After ready, the watcher only waits: for the process to end, for
+		// a stop, or for the end of the Manager.
+		<-in.wakeCtx.Done()
+	case causeLoadFailed:
+		_ = m.clock.Sleep(in.wakeCtx, failedLoadWait)
+	case causeWoken, causeTimeout:
+	}
+
+	// One of these holds now: the process has ended, somebody asked for the
+	// stop, the load is over with no success, or the Manager closes.
+	select {
+	case ended := <-exited:
+		m.finish(in, why, &ended, nil)
+		return
+	default:
+	}
+	if m.ctx.Err() != nil {
+		// The Manager closes, and the engine goes on: see Close.
+		return
+	}
+	// The stop runs under the context of the Manager and not under the one
+	// of a caller: the caller of RequestStop does not wait for it.
+	err := m.procs.Stop(m.ctx, in.identity, proc.StopOptions{
+		Grace:     in.stopRule.Grace,
+		Helper:    m.helper,
+		FromStart: in.fromStart,
+	})
+	switch {
+	case err == nil:
+	case errors.Is(err, proc.ErrIdentityMismatch):
+		// The process ID belongs to another process now, so the engine has
+		// ended. That other process is not ours to stop.
+		err = nil
+	case m.ctx.Err() != nil:
+		// The Manager closed in the middle of the stop. The state file
+		// still names the instance, and the next daemon ends its process.
+		return
+	}
+	m.finish(in, why, nil, err)
+}
+
+// awaitExit waits for the engine process to end. It then puts the exit into
+// the channel and wakes the watcher. It returns with no exit when the
+// Manager closes first.
+func (m *Manager) awaitExit(in *instance, exited chan<- exit) {
+	warned := false
+	for {
+		code, known, err := m.procs.Wait(m.ctx, in.identity)
+		if err == nil {
+			exited <- exit{code: code, known: known}
+			in.wake()
+			return
+		}
+		if m.ctx.Err() != nil {
+			return
+		}
+		// The system cannot wait for the process. Look at it now and then.
+		if !warned {
+			warned = true
+			m.log.Warn("the fleet cannot wait for an engine process; it looks at the process every few seconds",
+				"instance", in.id, "pid", in.identity.PID, "error", err.Error())
+		}
+		if !m.procs.Alive(in.identity) {
+			exited <- exit{}
+			in.wake()
+			return
+		}
+		if m.clock.Sleep(m.ctx, maxPause) != nil {
+			return
+		}
+	}
+}
+
+// awaitReady asks the engine how far its load is, with a growing pause,
+// until the engine is ready, the load is over with no success, or the
+// watcher is woken.
+//
+// The time limit is the readiness timeout of the plan, as it is. A manager
+// that gives up before the engine's own timeout ends a healthy load.
+func (m *Manager) awaitReady(in *instance) cause {
+	deadline := in.started.Add(in.readyTimeout)
+	pause := firstPause
+	for {
+		if in.wakeCtx.Err() != nil {
+			return causeWoken
+		}
+		readiness, err := in.adapter.Ready(in.wakeCtx, in.Endpoint)
+		switch {
+		case in.wakeCtx.Err() != nil:
+			return causeWoken
+		case err != nil:
+			// The engine gave an answer that the adapter cannot read. The
+			// next answer can be a good one.
+			m.log.Debug("the engine gave no answer that the adapter can read",
+				"instance", in.id, "error", maskText(in.Key, err.Error()))
+		default:
+			switch m.record(in, readiness) {
+			case engine.StateReady:
+				return causeReady
+			case engine.StateFailed:
+				return causeLoadFailed
+			case engine.StateStarting, engine.StateLoading:
+			}
+		}
+		left := deadline.Sub(m.clock.Now())
+		if left <= 0 {
+			return causeTimeout
+		}
+		if m.clock.Sleep(in.wakeCtx, min(pause, left)) != nil {
+			return causeWoken
+		}
+		pause = min(2*pause, maxPause)
+	}
+}
+
+// record takes one answer of the engine into the snapshot, and sends the
+// event of the change. It returns the state that the answer names, or
+// "starting" for an answer that changes nothing.
+//
+// The state only moves forward. An engine that does not answer for a
+// moment reads as "starting", and that answer changes nothing in an
+// instance that loads.
+func (m *Manager) record(in *instance, readiness engine.Readiness) engine.State {
+	now := m.clock.Now()
+	detail := maskText(in.Key, readiness.Detail)
+
+	m.mu.Lock()
+	if in.stopAsked {
+		// A stop is on its way. The watcher is woken, and the state is not
+		// the watcher's to change any more.
+		m.mu.Unlock()
+		return engine.StateStarting
+	}
+	current := in.snap.State
+	if readiness.State == engine.StateStarting && current != apitypes.InstanceStarting {
+		m.mu.Unlock()
+		return engine.StateStarting
+	}
+
+	if progress, known := readiness.Progress.Get(); known && !math.IsNaN(progress) {
+		progress = min(max(progress, 0), 1)
+		if in.snap.Progress == nil || *in.snap.Progress != progress {
+			in.snap.Progress = &progress
+			in.changed = true
+		}
+	} else if in.snap.Progress != nil {
+		in.snap.Progress = nil
+		in.changed = true
+	}
+	if in.snap.Detail != detail {
+		in.snap.Detail = detail
+		in.changed = true
+	}
+	if readiness.ContextLength > 0 && in.snap.ContextLength != readiness.ContextLength {
+		in.snap.ContextLength = readiness.ContextLength
+		in.changed = true
+	}
+
+	next := current
+	switch readiness.State {
+	case engine.StateLoading:
+		if current == apitypes.InstanceStarting {
+			next = apitypes.InstanceLoading
+		}
+	case engine.StateReady:
+		next = apitypes.InstanceReady
+		readyAt := now.UTC()
+		seconds := math.Round(now.Sub(in.started).Seconds()*1000) / 1000
+		in.snap.ReadyAt = &readyAt
+		in.snap.LoadSeconds = &seconds
+	case engine.StateStarting, engine.StateFailed:
+		// A failed load keeps its state until the process is gone: the
+		// watcher ends the process and then marks the instance as failed.
+	}
+	stateChanged := next != current
+	in.snap.State = next
+	// A change of the state goes out at once. A change of the progress
+	// alone waits until the last event is old enough, and then goes out
+	// with the next answer.
+	if stateChanged || (in.changed && now.Sub(in.lastEvent) >= eventInterval) {
+		m.queueLocked(in, now, stateChanged)
+	}
+	m.mu.Unlock()
+
+	if stateChanged {
+		m.log.Info("an instance changed its state", "instance", in.id, "state", string(next))
+		m.commit()
+	} else {
+		m.flush()
+	}
+	return readiness.State
+}
+
+// finish marks the instance as ended and tells everybody. ended is the exit
+// of a process that ended by itself, or nil for a process that Spork ended.
+// stopErr is why Spork could not confirm the end of the process, or nil.
+//
+// A stop that somebody asked for wins: an instance in the state stopping
+// ends as stopped, also when its load failed or its time ran out first. A
+// stop can be asked for while finish runs, so the second lock section looks
+// at it again.
+func (m *Manager) finish(in *instance, why cause, ended *exit, stopErr error) {
+	now := m.clock.Now()
+
+	m.mu.Lock()
+	asked := in.stopAsked
+	detail := in.snap.Detail
+	wasReady := in.snap.ReadyAt != nil
+	m.mu.Unlock()
+
+	// stopFailure is the failure of an instance that ends as stopped after a
+	// stop that Spork could not confirm. It is nil when the stop worked.
+	var stopFailure *apitypes.InstanceFailure
+	note := ""
+	if stopErr != nil {
+		note = maskText(in.Key, stopFailedMessage(in.identity.PID, stopErr))
+		stopFailure = m.failure(in, apitypes.FailureStopFailed, nil, note)
+		m.log.Warn("the fleet could not stop an engine; the process may still run",
+			"instance", in.id, "pid", in.identity.PID, "error", maskText(in.Key, stopErr.Error()))
+	}
+
+	state := apitypes.InstanceFailed
+	var failure *apitypes.InstanceFailure
+	switch {
+	case asked:
+		state = apitypes.InstanceStopped
+		failure = stopFailure
+	case why == causeLoadFailed:
+		failure = m.failure(in, apitypes.FailureLoadFailed, ended, loadFailedMessage(detail))
+	case ended == nil && why == causeTimeout:
+		failure = m.failure(in, apitypes.FailureReadyTimeout, nil,
+			fmt.Sprintf("The model was not ready after %s, which is the time that this engine gets for a load. Spork ended the engine.",
+				in.readyTimeout.Round(time.Second)))
+	default:
+		failure = m.failure(in, apitypes.FailureEngineExited, ended, exitedMessage(ended, wasReady))
+	}
+	if stopErr != nil && state == apitypes.InstanceFailed {
+		failure.Message = strings.TrimSpace(failure.Message + " " + note)
+	}
+	if stopErr == nil {
+		// The engine can read its key file at any time while it runs, so
+		// the files go only now that the process is gone.
+		m.removeFiles(in)
+	}
+
+	stoppedAt := now.UTC()
+	m.mu.Lock()
+	if in.stopAsked && state == apitypes.InstanceFailed {
+		// The stop was asked for after the first look, and the instance is
+		// in the state stopping now.
+		state = apitypes.InstanceStopped
+		failure = stopFailure
+	}
+	in.snap.State = state
+	in.snap.StoppedAt = &stoppedAt
+	in.snap.Failure = failure
+	in.stopErr = stopErr
+	m.trimLocked()
+	m.queueLocked(in, now, true)
+	m.mu.Unlock()
+
+	attrs := []any{"instance", in.id, "state", string(state)}
+	if failure != nil {
+		attrs = append(attrs, "code", failure.Code, "class", failure.Class)
+	}
+	m.log.Info("an instance has ended", attrs...)
+	m.commit()
+}
+
+// failure builds the failure of an instance: the class of the exit, the
+// code, the message and the end of the log.
+//
+// The class comes from the adapter only for a process that ended by itself
+// with a known exit code. The exit code of a process that Spork ended says
+// nothing about the engine.
+func (m *Manager) failure(in *instance, code string, ended *exit, message string) *apitypes.InstanceFailure {
+	tail, err := readTail(in.logFile, failureLogLines)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		m.log.Warn("the fleet could not read the end of an engine log", "instance", in.id, "error", err.Error())
+	}
+	// The mask comes first: no line leaves this function with the key.
+	tail = maskLines(in.Key, tail)
+	class := engine.ExitUnknown
+	if ended != nil && ended.known {
+		class = in.adapter.ClassifyExit(ended.code, joinLines(tail))
+	}
+	return &apitypes.InstanceFailure{
+		Class:   string(class),
+		Code:    code,
+		Message: message,
+		LogTail: tail,
+	}
+}
+
+// joinLines returns the lines as one text, as an adapter reads a log.
+func joinLines(lines []string) string {
+	size := 0
+	for _, line := range lines {
+		size += len(line) + 1
+	}
+	text := make([]byte, 0, size)
+	for _, line := range lines {
+		text = append(text, line...)
+		text = append(text, '\n')
+	}
+	return string(text)
+}
+
+func loadFailedMessage(detail string) string {
+	if detail == "" {
+		return "The engine reported that the load failed, and gave no reason."
+	}
+	return "The engine reported that the load failed: " + detail
+}
+
+func exitedMessage(ended *exit, wasReady bool) string {
+	when := "before the model was ready"
+	if wasReady {
+		when = "while it served the model"
+	}
+	if ended == nil || !ended.known {
+		return "The engine process ended " + when + ". Its exit code is not known."
+	}
+	return fmt.Sprintf("The engine process ended %s, with the exit code %d.", when, ended.code)
+}

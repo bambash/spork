@@ -1,0 +1,146 @@
+package fleet
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	"spork/internal/api/apitypes"
+	"spork/internal/engine"
+)
+
+// Error is an error of the fleet that the caller can act on. The admin API
+// passes its code, its message and its detail to the client.
+type Error struct {
+	// Code is stable and for programs: one of the codes that package
+	// apitypes defines for the fleet routes.
+	Code string
+	// Message is for people. It is one sentence or more, and it never holds
+	// a secret.
+	Message string
+	// Detail holds the values that belong to the code. It can be nil.
+	Detail map[string]any
+	// Err is the cause, or nil.
+	Err error
+}
+
+// Error returns the message for people.
+func (e *Error) Error() string { return e.Message }
+
+// Unwrap returns the cause.
+func (e *Error) Unwrap() error { return e.Err }
+
+// ErrClosed is the error of a call that needs a running Manager, after
+// Close.
+var ErrClosed = errors.New("the fleet is closed")
+
+// ErrModelNotFound is the error of ModelSource.Resolve for an ID that the
+// source does not know. A source wraps it.
+var ErrModelNotFound = errors.New("no model has this ID")
+
+// ErrNotInstalled is the error of Installs.Installation for an engine that
+// has no copy to start. An implementation wraps it.
+var ErrNotInstalled = errors.New("no copy of the engine is installed")
+
+// CodeOf returns the code of the fleet error in err, or an empty text when
+// err holds none.
+func CodeOf(err error) string {
+	var coded *Error
+	if errors.As(err, &coded) {
+		return coded.Code
+	}
+	return ""
+}
+
+// errBusy is the error of a start while another instance has not ended.
+// active is the ID of that instance. It is empty while the other start has
+// no instance yet.
+func errBusy(active string) *Error {
+	busy := &Error{
+		Code: apitypes.CodeBusy,
+		Message: "Spork runs one model at a time, and another one is in use now. " +
+			"Stop it, wait until it has stopped, and start this model again.",
+	}
+	if active != "" {
+		busy.Detail = map[string]any{"instance": active}
+	}
+	return busy
+}
+
+// errUnconfirmed is the error of a start while the end of the engine of an
+// instance is not confirmed. That engine may still hold its memory.
+func errUnconfirmed(id string) *Error {
+	return &Error{
+		Code: apitypes.CodeBusy,
+		Message: "Spork could not confirm that the engine of an earlier instance has ended, and it may still use the memory. " +
+			"Stop that instance again, or end its process yourself, and start this model again.",
+		Detail: map[string]any{"instance": id},
+	}
+}
+
+func errModelNotFound(id string, cause error) *Error {
+	return &Error{
+		Code:    apitypes.CodeModelNotFound,
+		Message: "Spork knows no model with this ID. The list of models names the IDs that it can serve.",
+		Detail:  map[string]any{"model": id},
+		Err:     cause,
+	}
+}
+
+func errInstanceNotFound(id string) *Error {
+	return &Error{
+		Code: apitypes.CodeInstanceNotFound,
+		Message: "Spork knows no instance with this ID. " +
+			"It keeps the instance that runs and the last ones that ended.",
+		Detail: map[string]any{"instance": id},
+	}
+}
+
+func errEngineUnknown(id engine.ID, cause error) *Error {
+	return &Error{
+		Code: apitypes.CodeEngineUnknown,
+		Message: fmt.Sprintf("This model needs the engine %q, and this Spork cannot start that engine: "+
+			"it has no adapter for it or no copy of it.", string(id)),
+		Detail: map[string]any{"engine": string(id)},
+		Err:    cause,
+	}
+}
+
+func errNoFreePort(first, last int) *Error {
+	return &Error{
+		Code: apitypes.CodeNoFreePort,
+		Message: fmt.Sprintf("Every port from %d to %d is in use, so the engine has no port to listen on. "+
+			"Close the program that holds these ports, or give Spork another port range in its settings.", first, last),
+		Detail: map[string]any{"port_min": first, "port_max": last},
+	}
+}
+
+// errLaunchRefused turns the refusal of an engine adapter into the error of
+// the fleet. It returns nil when err holds no coded error of the engine
+// contract: such an error is a failure of Spork and not a refusal.
+//
+// The key is masked in every message, because nothing but the rules of the
+// engine package keeps an adapter from quoting it.
+func errLaunchRefused(err error, key engine.Secret) *Error {
+	found := engine.Errors(err)
+	if len(found) == 0 {
+		return nil
+	}
+	problems := make([]apitypes.LaunchProblem, 0, len(found))
+	texts := make([]string, 0, len(found))
+	for _, e := range found {
+		text := maskText(key, e.Message)
+		problems = append(problems, apitypes.LaunchProblem{Code: string(e.Code), Key: e.Key, Message: text})
+		texts = append(texts, text)
+	}
+	return &Error{
+		Code:    apitypes.CodeLaunchRefused,
+		Message: "The engine cannot start with these launch settings: " + strings.Join(texts, "; ") + ".",
+		Detail: map[string]any{
+			"engine_code": problems[0].Code,
+			"key":         problems[0].Key,
+			"problems":    problems,
+		},
+		Err: err,
+	}
+}
