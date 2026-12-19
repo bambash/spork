@@ -5,6 +5,7 @@ import { nav, navGroups, type NavGroup } from "../app/nav";
 import { themeChoices, usePrefs, type ThemeChoice } from "../app/prefs";
 import { routeById } from "../app/routes";
 import { useT, type StringKey } from "../strings";
+import { Button } from "../ui/Button";
 import { Spark } from "../ui/Mark";
 import { Segmented } from "../ui/Segmented";
 import { Switch } from "../ui/Switch";
@@ -69,14 +70,19 @@ const themeLabels: Readonly<Record<ThemeChoice, StringKey>> = {
 export interface RailProps {
   /** Called when the user picks a page. The drawer closes on it. */
   readonly onNavigate?: () => void;
+  /** The version of the daemon. Nothing shows until it is known. */
+  readonly version?: string | null | undefined;
+  /** Signs this browser out. The control shows only when it is given. */
+  readonly onSignOut?: (() => void) | undefined;
 }
 
 /**
  * The navigation, in groups that read like the sections of a menu: a serif
  * heading, then the pages as plain words. Under it, the two preferences that
- * belong to this browser: the theme and plain speech.
+ * belong to this browser, the theme and plain speech, with the control that
+ * signs this browser out, and the version of Spork.
  */
-export function Rail({ onNavigate }: RailProps) {
+export function Rail({ onNavigate, version, onSignOut }: RailProps) {
   const t = useT();
   const { theme, setTheme, plainSpeech, setPlainSpeech } = usePrefs();
   return (
@@ -105,6 +111,16 @@ export function Rail({ onNavigate }: RailProps) {
           checked={plainSpeech}
           onChange={(event) => setPlainSpeech(event.target.checked)}
         />
+        {onSignOut || version ? (
+          <div className={styles.session}>
+            {onSignOut ? (
+              <Button variant="quiet" size="small" className={styles.signOut} onClick={onSignOut}>
+                {t("action.signOut")}
+              </Button>
+            ) : null}
+            {version ? <span className={styles.version}>{t("rail.version", { version })}</span> : null}
+          </div>
+        ) : null}
       </section>
     </div>
   );

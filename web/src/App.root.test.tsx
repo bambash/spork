@@ -1,6 +1,19 @@
 import { render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
+import { signedInApi, type TestApi } from "./test/api";
+
+// Each test starts signed in, with a fake daemon behind the session.
+let current: TestApi;
+
+beforeEach(async () => {
+  current = await signedInApi();
+});
+
+afterEach(() => {
+  current.api.stop();
+});
+
 // A part of the frame fails in each test of this file, so the tests see what
 // the workbench does then. The app is loaded after the part is replaced.
 function broken(name: string) {
@@ -11,7 +24,7 @@ function broken(name: string) {
 
 async function renderApp(): Promise<void> {
   const { App } = await import("./App");
-  render(<App />);
+  render(<App api={current.api} />);
 }
 
 function expectTheLastPage(message: string): void {

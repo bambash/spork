@@ -1,15 +1,19 @@
 import { Suspense, useEffect, useRef, type ReactNode } from "react";
 import { Route, Switch, useLocation } from "wouter";
 
+import { ApiProvider, useMeta, useSessionState, useSignOut, useStreamStatus, type Api } from "./api/provider";
 import { PrefsProvider } from "./app/prefs";
 import { RootBoundary } from "./app/RootBoundary";
 import { routes, type RouteEntry } from "./app/routes";
+import { SessionGate } from "./app/SessionGate";
 import { NotBuiltYet } from "./pages/NotBuiltYet";
 import { NotFound } from "./pages/NotFound";
 import { PAGE_TITLE_ID, Page } from "./shell/Page";
 import { PageBoundary } from "./shell/PageBoundary";
 import { Shell } from "./shell/Shell";
 import { useT, type StringKey } from "./strings";
+import { Status } from "./ui/Badge";
+import { Notice } from "./ui/Notice";
 
 interface TitledPageProps {
   readonly title: StringKey;
@@ -86,10 +90,38 @@ function useFocusOnNavigation(): void {
   }, [location]);
 }
 
+/** The shell with what the daemon says: its version, demo mode, and the state of live updates. */
+function LiveShell({ children }: { readonly children: ReactNode }) {
+  const t = useT();
+  const session = useSessionState();
+  const stream = useStreamStatus();
+  const signOut = useSignOut();
+  const meta = useMeta().data;
+  const signedIn = session.kind === "signedIn";
+  // The first connection is quick on loopback, so only a break is worth a word.
+  const paused = signedIn && (stream === "down" || !session.proved);
+  return (
+    <Shell
+      status={paused ? <Status tone="waiting">{t("live.paused")}</Status> : null}
+      notice={
+        meta?.demo ? (
+          <Notice kind="info" title={t("demo.title")}>
+            {t("demo.body")}
+          </Notice>
+        ) : null
+      }
+      version={meta?.version}
+      onSignOut={signedIn ? () => void signOut() : undefined}
+    >
+      {children}
+    </Shell>
+  );
+}
+
 function Workbench() {
   useFocusOnNavigation();
   return (
-    <Shell>
+    <LiveShell>
       <Switch>
         {routes.map((route) => (
           <Route key={route.id} path={route.path} nest={route.nest ?? false}>
@@ -102,8 +134,14 @@ function Workbench() {
           </TitledPage>
         </Route>
       </Switch>
-    </Shell>
+    </LiveShell>
   );
+}
+
+/** Props of the app. */
+export interface AppProps {
+  /** The session, the client, the event stream and the query cache of the page. */
+  readonly api: Api;
 }
 
 /**
@@ -113,12 +151,19 @@ function Workbench() {
  * Two boundaries catch a failure. Each page has its own, inside the shell,
  * so the shell stays. The outer one catches a failure of the shell itself,
  * so the window never goes blank.
+ *
+ * Without a session the gate shows the page for the state, without the
+ * rail.
  */
-export function App() {
+export function App({ api }: AppProps) {
   return (
     <RootBoundary>
       <PrefsProvider>
-        <Workbench />
+        <ApiProvider api={api}>
+          <SessionGate>
+            <Workbench />
+          </SessionGate>
+        </ApiProvider>
       </PrefsProvider>
     </RootBoundary>
   );

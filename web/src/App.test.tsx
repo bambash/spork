@@ -8,12 +8,24 @@ import { App } from "./App";
 import { nav } from "./app/nav";
 import { routeById, routes } from "./app/routes";
 import { translate } from "./strings";
+import { signedInApi, type TestApi } from "./test/api";
+
+// Each test starts signed in, with a fake daemon behind the session.
+let current: TestApi;
+
+beforeEach(async () => {
+  current = await signedInApi();
+});
+
+afterEach(() => {
+  current.api.stop();
+});
 
 function renderAt(path: string) {
   const location = memoryLocation({ path, record: true });
   const view = render(
     <Router hook={location.hook}>
-      <App />
+      <App api={current.api} />
     </Router>,
   );
   return { ...view, history: location.history };
@@ -225,7 +237,7 @@ describe("App", () => {
   test("uses the address of the browser when no router wraps it", async () => {
     const user = userEvent.setup();
     window.history.replaceState(null, "", "/engines");
-    render(<App />);
+    render(<App api={current.api} />);
     expect(pageTitle()).toHaveTextContent("Engines");
 
     await user.click(screen.getByRole("link", { name: "Bench" }));
@@ -237,7 +249,7 @@ describe("App", () => {
   test("keeps the scroll position of the browser for a step through the history", async () => {
     const user = userEvent.setup();
     window.history.replaceState(null, "", "/");
-    render(<App />);
+    render(<App api={current.api} />);
     await user.click(screen.getByRole("link", { name: "Bench" }));
     expect(scrollTo).toHaveBeenCalledTimes(1);
 
@@ -250,7 +262,7 @@ describe("App", () => {
   test("starts the next page at the top after a link to a part of the same page", async () => {
     const user = userEvent.setup();
     window.history.replaceState(null, "", "/");
-    render(<App />);
+    render(<App api={current.api} />);
 
     // A browser fires this event for a link such as the skip link. The page
     // stays the same, so it is no step through the history.

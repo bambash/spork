@@ -148,7 +148,75 @@ export const table = {
   "home.attention.empty": "Nothing to show yet.",
   "home.attention.hint": "Findings and failures that need a decision appear here.",
 
+  // Home: what this daemon is, from its meta route.
+  "home.about.title": "About this Spork",
+  "home.about.version": "Version",
+  "home.about.controlPort": "Workbench and API port",
+  "home.about.gatewayPort": "Gateway port",
+  "home.about.home": "Home folder",
+  "home.about.live": "Live updates",
+  "home.about.failed": "The details of this Spork could not be read.",
+
+  // The state of the event stream.
+  "live.connecting": "Connecting",
+  "live.open": "Connected",
+  "live.down": "Reconnecting",
+  "live.paused": "Live updates paused. Reconnecting to Spork.",
+
+  // The shell with a session.
+  "rail.version": "Spork {version}",
+  "demo.title": "Demo mode",
+  "demo.body": "The engine and the models are pretend. Nothing runs on the GPU.",
+
+  // A command for the terminal, with its copy button.
+  "command.copied": "Copied",
+  "command.copyByHand": "Selected. Copy it with Ctrl+C.",
+  "command.open": "spork open",
+  "command.start": "spork start",
+
+  // The pages without a session. Each says what happened, then the one
+  // command that fixes it. They stand without the rail.
+  "gate.checking": "Checking the connection to Spork",
+  "gate.signedOut.title": "This browser is not signed in",
+  "gate.signedOut.byUser.title": "You signed out",
+  "gate.signedOut.ended.title": "Your session ended",
+  "gate.signedOut.strapline": { flavoured: "Staff only", literal: "Sign-in needed" },
+  "gate.signedOut.lead":
+    "The workbench needs a session, and this browser has none. The command line signs a browser in with a link that works once.",
+  "gate.signedOut.byUser.lead":
+    "This browser holds no session any more. The theme and plain speech stay as you set them.",
+  "gate.signedOut.ended.lead":
+    "Spork does not know the session of this browser any more. A session ends 30 days after its last use, and when Spork did not stop cleanly.",
+  "gate.signedOut.step": "Run this on this machine. It opens the workbench, signed in.",
+  "gate.code.title": "This sign-in link did not work",
+  "gate.code.strapline": { flavoured: "Already picked up", literal: "Used, or too old" },
+  "gate.code.lead":
+    "A sign-in link works once, and for 60 seconds. This one was used already, or it is older than that.",
+  "gate.code.step": "Run the command again for a new link.",
+  "gate.unreachable.title": "Spork does not answer",
+  "gate.unreachable.strapline": { flavoured: "The kitchen is dark", literal: "No answer at this address" },
+  "gate.unreachable.lead":
+    "Nothing answers at {host}. Spork is most likely not running. A machine that is very busy, such as while a model loads, can also be slow to answer.",
+  "gate.unreachable.step": "Start Spork with this command. The session of this browser is kept.",
+  "gate.unreachable.retrying": "Trying again by itself",
+  "gate.notSpork.title": "Another program answers at this address",
+  "gate.notSpork.strapline": "Nothing was sent to it",
+  "gate.notSpork.lead":
+    "A program at {host} answered, but it could not prove that it is your Spork. The workbench sent it nothing: no session and no sign-in.",
+  "gate.notSpork.step": "This command finds your Spork, checks it the same way, and opens the workbench at its own address.",
+  "gate.notSpork.retry": "If Spork has just started again at this address, try again.",
+  "gate.unsupported.title": "This browser cannot check Spork",
+  "gate.unsupported.strapline": "The Web Crypto API is missing",
+  "gate.unsupported.lead":
+    "Before the workbench sends its session, it checks with the Web Crypto API of the browser that Spork is the program that answers. This browser does not offer it to this page.",
+  "gate.unsupported.detail":
+    "A browser offers it to a page at 127.0.0.1, and the workbench needs Edge 123, Chrome 123, Firefox 121 or Safari 17.5, or a later version.",
+  "gate.unsupported.step": "This command opens the workbench at its own address, in the default browser.",
+
   // Actions. A control says what it does, as a literal verb.
+  "action.signOut": "Sign out",
+  "action.tryAgain": "Try again",
+  "action.copy": "Copy",
   "action.backHome": "Back to Home",
   "action.openModels": "Open Models",
   "action.openDoctor": "Open Doctor",

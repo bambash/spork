@@ -138,6 +138,17 @@
   .main {
     padding-top: var(--space-5);
   }
+
+  /* No room for the sentence of the status: the icon stays in sight, and
+     the words stay for a screen reader. */
+  .status > * > :last-child {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 @media (max-width: 30rem) {
@@ -170,4 +181,19 @@
     top: 0;
     height: 100dvh;
   }
+}
+
+/* The quiet line at the end of the band: the state of the live updates. */
+.status {
+  flex: none;
+  padding-right: var(--gutter);
+  color: var(--ink-2);
+  font: var(--type-small);
+  white-space: nowrap;
+}
+
+/* The notice above every page, such as the one of demo mode. */
+.notice {
+  max-width: var(--content-max);
+  margin-bottom: var(--space-5);
 }

@@ -5,6 +5,18 @@ import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
 import { App } from "./App";
+import { signedInApi, type TestApi } from "./test/api";
+
+// Each test starts signed in, with a fake daemon behind the session.
+let current: TestApi;
+
+beforeEach(async () => {
+  current = await signedInApi();
+});
+
+afterEach(() => {
+  current.api.stop();
+});
 
 // Home fails in this file, so the tests see what the workbench does then.
 vi.mock("./pages/Home", () => ({
@@ -17,7 +29,7 @@ function renderAt(path: string) {
   const location = memoryLocation({ path });
   return render(
     <Router hook={location.hook}>
-      <App />
+      <App api={current.api} />
     </Router>,
   );
 }

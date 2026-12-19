@@ -17,6 +17,14 @@ export const RAIL_QUERY = "(min-width: 56.25rem)";
 export interface ShellProps {
   /** The current page. */
   readonly children: ReactNode;
+  /** A quiet line at the end of the masthead, such as "live updates paused". */
+  readonly status?: ReactNode;
+  /** A notice above every page, such as the one of demo mode. */
+  readonly notice?: ReactNode;
+  /** The version of the daemon, for the foot of the rail. */
+  readonly version?: string | null | undefined;
+  /** Signs this browser out. The rail shows the control when it is given. */
+  readonly onSignOut?: (() => void) | undefined;
 }
 
 /**
@@ -27,7 +35,7 @@ export interface ShellProps {
  * percent zoom. The navigation then opens from a button in the masthead, as a
  * drawer.
  */
-export function Shell({ children }: ShellProps) {
+export function Shell({ children, status, notice, version, onSignOut }: ShellProps) {
   const t = useT();
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -72,14 +80,20 @@ export function Shell({ children }: ShellProps) {
             <span className={styles.navButtonText}>{t("rail.open")}</span>
           </Button>
           <Pass />
+          {/* One live region that stays, so a screen reader hears the line
+              when it comes. */}
+          <div className={status ? styles.status : "visually-hidden"} role="status">
+            {status}
+          </div>
         </div>
       </header>
 
       <div className={styles.rail}>
-        <Rail />
+        <Rail version={version} onSignOut={onSignOut} />
       </div>
 
       <main id="main" tabIndex={-1} className={styles.main}>
+        {notice ? <div className={styles.notice}>{notice}</div> : null}
         {children}
       </main>
 
@@ -90,7 +104,7 @@ export function Shell({ children }: ShellProps) {
         hideTitle
         variant="drawer"
       >
-        <Rail onNavigate={() => setDrawerOpen(false)} />
+        <Rail version={version} onSignOut={onSignOut} onNavigate={() => setDrawerOpen(false)} />
       </Dialog>
     </div>
   );
