@@ -1,16 +1,18 @@
-import { afterEach, describe, expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 
 import { ApiError } from "../../api/errors";
+import { SettingSourceDefaultContext, SettingSourceSaved } from "../../api/types.gen";
 import { translate } from "../../strings";
 import { fakeModelSettings } from "../../test/fakeDaemon";
 import {
-  LAST_SETTINGS_KEY,
   fieldErrors,
   hintOf,
   initialDraft,
   optionsOf,
-  readLastSettings,
-  writeLastSettings,
+  placeholderOf,
+  plannedValues,
+  savedOptions,
+  sourcedText,
   type Draft,
 } from "./settings";
 
@@ -25,17 +27,21 @@ const byKey = (key: string) => {
   return found;
 };
 
-afterEach(() => window.localStorage.clear());
-
 describe("launch settings", () => {
-  test("fills the fields with the last values and the defaults", () => {
-    expect(initialDraft(settings, { context: 4096 })).toEqual({
+  test("fills the fields with the saved values and the defaults", () => {
+    expect(initialDraft(settings, { context: 4096 }, "context")).toEqual({
       context: "4096",
       "load-time": "2",
       "warm-start": false,
       fail: "none",
       "chat-template": "",
     });
+  });
+
+  test("leaves the context field empty unless a context is saved", () => {
+    expect(initialDraft(settings, {}, "context").context).toBe("");
+    expect(initialDraft(settings, { context: 4096 }, "context").context).toBe("4096");
+    expect(initialDraft(settings, {}).context).toBe("8192");
   });
 
   test("sends only the values that differ from the defaults", () => {
@@ -60,21 +66,57 @@ describe("launch settings", () => {
     expect(read.options).not.toHaveProperty("context");
   });
 
-  test("keeps the last settings of each model", () => {
-    const storage = window.localStorage;
-    writeLastSettings(storage, "demo-chat", { context: 4096 });
-    writeLastSettings(storage, "demo-other", { fail: "load" });
-    expect(readLastSettings(storage, "demo-chat")).toEqual({ context: 4096 });
-    expect(readLastSettings(storage, "demo-other")).toEqual({ fail: "load" });
+  test("sends the context length even when it equals the default", () => {
+    const loadTime = byKey("load-time");
+    const draft: Draft = { "load-time": "2" };
+    expect(optionsOf([loadTime], draft).options).toEqual({});
+    expect(optionsOf([loadTime], draft, "load-time").options).toEqual({ "load-time": 2 });
+  });
 
-    storage.setItem(LAST_SETTINGS_KEY, "not json");
-    expect(readLastSettings(storage, "demo-chat")).toEqual({});
+  test("reads the saved settings of a model", () => {
+    expect(savedOptions({ ...fakeModelSettings, saved: { context: 4096, fail: "crash" } })).toEqual({
+      context: 4096,
+      fail: "crash",
+    });
+  });
 
-    storage.setItem(LAST_SETTINGS_KEY, JSON.stringify({ "demo-chat": [1, 2] }));
-    expect(readLastSettings(storage, "demo-chat")).toEqual({});
+  const withSaved = {
+    ...fakeModelSettings,
+    saved: { "load-time": 1 },
+    effective: [
+      { key: "load-time", value: 1, source: SettingSourceSaved },
+      { key: "context", value: 8192, source: SettingSourceDefaultContext },
+    ],
+  };
 
-    expect(readLastSettings(null, "demo-chat")).toEqual({});
-    writeLastSettings(null, "demo-chat", { context: 1 });
+  test("plans a load from the form with the source of each value", () => {
+    expect(plannedValues(withSaved, { "load-time": 1, fail: "crash" })).toEqual([
+      { key: "load-time", value: 1, source: SettingSourceSaved },
+      { key: "fail", value: "crash", source: "form" },
+      { key: "context", value: 8192, source: SettingSourceDefaultContext },
+    ]);
+  });
+
+  test("plans a load with no values as the daemon does", () => {
+    expect(plannedValues(withSaved, {})).toEqual([
+      { key: "load-time", value: 1, source: SettingSourceSaved },
+      { key: "context", value: 8192, source: SettingSourceDefaultContext },
+    ]);
+  });
+
+  test("a load that sets the context gets no full context", () => {
+    expect(plannedValues(withSaved, { context: 4096 })).toEqual([{ key: "context", value: 4096, source: "form" }]);
+  });
+
+  test("says where a value comes from", () => {
+    expect(sourcedText(t, 4096, "tokens", SettingSourceSaved)).toBe(
+      t("serve.launch.from", {
+        value: t("amount.unit", { amount: "4,096", unit: "tokens" }),
+        source: t("serve.launch.source.saved"),
+      }),
+    );
+    expect(sourcedText(t, 4096, "", "unknown-source")).toBe("4,096");
+    expect(sourcedText(t, 4096, "", undefined)).toBe("4,096");
   });
 
   test("maps the refusal of the daemon to fields", () => {
@@ -89,7 +131,17 @@ describe("launch settings", () => {
 
   test("shows the context length of the model beside the context setting", () => {
     const context = hintOf(t, fakeModelSettings, byKey("context"));
-    expect(context).toContain("The model states a context of 8,192 tokens.");
+    expect(context).toContain("The model states a context of 262,144 tokens.");
+    const tokens = (amount: string) => t("amount.unit", { amount, unit: "tokens" });
+    expect(context).toContain(t("serve.settings.emptyFull", { value: tokens("262,144") }));
+    expect(placeholderOf(t, fakeModelSettings, byKey("context"))).toBe(tokens("262,144"));
+    expect(placeholderOf(t, fakeModelSettings, byKey("load-time"))).toBeUndefined();
+    const noFull = { ...fakeModelSettings, effective: [] };
+    expect(hintOf(t, noFull, byKey("context"))).toContain(t("serve.settings.emptyDefault", { value: tokens("8,192") }));
+    expect(placeholderOf(t, noFull, byKey("context"))).toBe(tokens("8,192"));
+    const engineDecides = { ...byKey("context"), default: null };
+    expect(hintOf(t, noFull, engineDecides)).toContain("Empty: the engine decides.");
+    expect(placeholderOf(t, noFull, engineDecides)).toBeUndefined();
     expect(context).toContain(
       t("serve.settings.range", {
         min: t("amount.unit", { amount: "256", unit: "tokens" }),

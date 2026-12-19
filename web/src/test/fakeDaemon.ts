@@ -7,6 +7,8 @@
 
 import { base64url, fromBase64url, sessionDigest, sessionId, sessionKey, signProof } from "../api/proof";
 import {
+  SettingSourceDefaultContext,
+  SettingSourceSaved,
   TopicFleetInstance,
   TopicFleetPolicy,
   TopicVitals,
@@ -146,11 +148,12 @@ export const fakeModel: Model = {
 
 /** The launch settings of the demo model: one setting of each type. Invented values. */
 export const fakeModelSettings: ModelSettingsResponse = {
-  model: "demo-chat", engine: "fake", engine_name: "Fake engine", context_length: 8192, context_key: "context",
-  saved: {}, saved_problems: [], effective: [],
+  model: "demo-chat", engine: "fake", engine_name: "Fake engine", context_length: 262_144, context_key: "context",
+  saved: {}, saved_problems: [],
+  effective: [{ key: "context", value: 262_144, source: SettingSourceDefaultContext }],
   settings: [
     { key: "context", label: "Context", help: "The context length.", type: "int", group: "simple", unit: "tokens",
-      min: 256, max: 1_048_576, choices: [], default: null },
+      min: 256, max: 1_048_576, choices: [], default: 8192 },
     { key: "load-time", label: "Load time", help: "How long the pretend load takes.", type: "float", group: "simple",
       unit: "s", min: 0, max: 3600, choices: [], default: 2 },
     { key: "warm-start", label: "Warm start", help: "Starts with a warm cache.", type: "bool", group: "simple",
@@ -523,6 +526,19 @@ export class FakeDaemon {
   models: Model[] = [fakeModel];
   /** The launch settings that the settings route sends for every model. */
   modelSettings: ModelSettingsResponse = fakeModelSettings;
+  /** "off" answers the save and the clear of the launch settings of a model with 503 not_available. */
+  modelSettingsService: "on" | "off" = "on";
+  /** The saves of the launch settings of a model, in order: the model and the options. */
+  readonly settingsSaves: { model: string; options: Record<string, unknown> }[] = [];
+  /** The models whose saved launch settings were cleared, in order. */
+  readonly settingsClears: string[] = [];
+  /** Set to refuse the saves of the launch settings with this error. */
+  refuseSettingsSave: { status: number; code: string; message: string; detail?: Record<string, unknown> } | null =
+    null;
+  /** Set to refuse the clears of the launch settings with this error. */
+  refuseSettingsClear: { status: number; code: string; message: string } | null = null;
+  /** Set to hold the saves and the clears of the launch settings until the promise resolves. */
+  settingsGate: Promise<void> | null = null;
   /** The instances, newest first. */
   instances: Instance[] = [];
   /** The policy of the fleet that the policy routes send. */
@@ -945,6 +961,16 @@ export class FakeDaemon {
         this.models.some((model) => model.id === id)
           ? json(200, { ...this.modelSettings, model: id })
           : error(404, "model_not_found", "There is no such model."),
+      );
+    }
+    const savedSettings = /^(PUT|DELETE) \/api\/v1\/models\/([^/]+)\/settings$/.exec(route);
+    if (savedSettings) {
+      const [, method = "", raw = ""] = savedSettings;
+      if (this.settingsGate) {
+        await this.settingsGate;
+      }
+      return this.#service(this.modelSettingsService, "model_settings", () =>
+        this.#saveSettings(method, decodeURIComponent(raw), init.body),
       );
     }
     const instance = /^(GET|DELETE) \/api\/v1\/fleet\/instances\/([^/]+)(\/log)?$/.exec(route);
@@ -1436,6 +1462,47 @@ export class FakeDaemon {
         this.engineFolders = { dirs: this.engineFolders.dirs.filter((dir) => dir !== copy.folder) };
         return new Response(null, { status: 204 });
     }
+  }
+
+  // Saves (PUT) or clears (DELETE) the launch settings of a model, and
+  // answers the settings of the model after that, as the daemon does.
+  #saveSettings(method: string, id: string, body: BodyInit | null | undefined): Response {
+    if (!this.models.some((model) => model.id === id)) {
+      return error(404, "model_not_found", "There is no such model.");
+    }
+    let saved: Record<string, string | number | boolean> = {};
+    if (method === "PUT") {
+      const parsed = parseBody(body);
+      const options =
+        typeof parsed.options === "object" && parsed.options !== null
+          ? (parsed.options as Record<string, string | number | boolean>)
+          : {};
+      this.settingsSaves.push({ model: id, options });
+      if (this.refuseSettingsSave) {
+        const { status, code, message, detail = {} } = this.refuseSettingsSave;
+        return error(status, code, message, detail);
+      }
+      saved = options;
+    } else {
+      if (this.refuseSettingsClear) {
+        const { status, code, message } = this.refuseSettingsClear;
+        return error(status, code, message);
+      }
+      this.settingsClears.push(id);
+    }
+    const kept = this.modelSettings.effective.filter(
+      (entry) => entry.source === SettingSourceDefaultContext && !(entry.key in saved),
+    );
+    this.modelSettings = {
+      ...this.modelSettings,
+      saved,
+      saved_problems: [],
+      effective: [
+        ...Object.entries(saved).map(([key, value]) => ({ key, value, source: SettingSourceSaved })),
+        ...kept,
+      ],
+    };
+    return json(200, { ...this.modelSettings, model: id });
   }
 
   #start(body: BodyInit | null | undefined): Response {

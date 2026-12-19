@@ -1,35 +1,48 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
+import { ApiProvider } from "../../api/provider";
+import { SettingSourceDefaultContext, SettingSourceSaved, type Setting } from "../../api/types.gen";
 import { PrefsProvider } from "../../app/prefs";
-import { fakeModel, fakeModelSettings } from "../../test/fakeDaemon";
+import { signedInApi, type TestApi } from "../../test/api";
+import { FakeDaemon, fakeModel, fakeModelSettings } from "../../test/fakeDaemon";
 import { SettingsPanel, type SettingsPanelProps } from "./SettingsPanel";
 
-function renderPanel(overrides: Partial<SettingsPanelProps> = {}) {
+let current: TestApi | null = null;
+
+afterEach(() => {
+  current?.api.stop();
+  current = null;
+});
+
+async function renderPanel(overrides: Partial<SettingsPanelProps> = {}, daemon = new FakeDaemon()) {
+  current = await signedInApi(daemon);
   const props: SettingsPanelProps = {
     model: fakeModel,
     settings: fakeModelSettings,
     readError: null,
-    last: {},
     busy: false,
     problems: {},
     loadMessage: null,
+    describeError: (error) => (error instanceof Error ? error.message : "unknown"),
     onLoad: vi.fn(),
     onClose: vi.fn(),
     ...overrides,
   };
   render(
     <PrefsProvider>
-      <SettingsPanel {...props} />
+      <ApiProvider api={current.api}>
+        <SettingsPanel {...props} />
+      </ApiProvider>
     </PrefsProvider>,
   );
-  return props;
+  return { props, daemon };
 }
 
 describe("SettingsPanel", () => {
-  test("renders a control for each type of setting", () => {
-    renderPanel();
+  test("renders a control for each type of setting", async () => {
+    await renderPanel();
     expect(screen.getByRole("dialog", { name: "Launch settings for Demo Chat 1B" })).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Context" })).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Load time" })).toBeInTheDocument();
@@ -40,13 +53,13 @@ describe("SettingsPanel", () => {
     expect(screen.getByRole("group", { name: "Common settings" })).toBeInTheDocument();
     expect(screen.getByRole("group", { name: "Advanced settings" })).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Context" })).toHaveAccessibleDescription(
-      expect.stringContaining("The model states a context of 8,192 tokens."),
+      expect.stringContaining("The model states a context of 262,144 tokens."),
     );
   });
 
   test("loads with the changed values", async () => {
     const user = userEvent.setup();
-    const props = renderPanel();
+    const { props } = await renderPanel();
     const context = screen.getByRole("textbox", { name: "Context" });
     await user.clear(context);
     await user.type(context, "4096");
@@ -56,9 +69,9 @@ describe("SettingsPanel", () => {
     expect(props.onLoad).toHaveBeenCalledWith({ context: 4096, "warm-start": true });
   });
 
-  test("shows a refused value beside its field", () => {
+  test("shows a refused value beside its field", async () => {
     const message = 'option "context" must be at least 256 tokens';
-    renderPanel({ problems: { context: message } });
+    await renderPanel({ problems: { context: message } });
     const context = screen.getByRole("textbox", { name: "Context" });
     expect(context).toHaveAttribute("aria-invalid", "true");
     expect(context).toHaveAccessibleDescription(expect.stringContaining(message));
@@ -66,7 +79,7 @@ describe("SettingsPanel", () => {
 
   test("refuses a text that is no number", async () => {
     const user = userEvent.setup();
-    const props = renderPanel();
+    const { props } = await renderPanel();
     const context = screen.getByRole("textbox", { name: "Context" });
     await user.clear(context);
     await user.type(context, "lots");
@@ -75,14 +88,250 @@ describe("SettingsPanel", () => {
     expect(screen.getByText("Enter a number, or leave the field empty for the default.")).toBeInTheDocument();
   });
 
-  test("fills in the last values again", () => {
-    renderPanel({ last: { context: 4096, fail: "crash" } });
+  test("fills in the saved values", async () => {
+    await renderPanel({ settings: { ...fakeModelSettings, saved: { context: 4096, fail: "crash" } } });
     expect(screen.getByRole("textbox", { name: "Context" })).toHaveValue("4096");
     expect(screen.getByRole("combobox", { name: "Fail" })).toHaveValue("crash");
   });
 
-  test("says that it reads the settings", () => {
-    renderPanel({ settings: undefined });
+  test("says that it reads the settings", async () => {
+    await renderPanel({ settings: undefined });
     expect(screen.getByText("Reading the launch settings")).toBeInTheDocument();
+  });
+
+  test("saves the values of the form and loads nothing", async () => {
+    const user = userEvent.setup();
+    const { props, daemon } = await renderPanel();
+    const context = screen.getByRole("textbox", { name: "Context" });
+    await user.clear(context);
+    await user.type(context, "4096");
+    await user.click(screen.getByRole("button", { name: "Save as the settings of this model" }));
+    await waitFor(() => expect(daemon.settingsSaves).toEqual([{ model: "demo-chat", options: { context: 4096 } }]));
+    expect(await screen.findByText("The settings are saved. Load in the list uses them.")).toBeInTheDocument();
+    expect(props.onLoad).not.toHaveBeenCalled();
+  });
+
+  test("clears the saved settings and empties the fields", async () => {
+    const user = userEvent.setup();
+    const settings = {
+      ...fakeModelSettings,
+      saved: { context: 4096 },
+      effective: [{ key: "context", value: 4096, source: SettingSourceSaved }],
+    };
+    const { daemon } = await renderPanel({ settings });
+    expect(screen.getByRole("textbox", { name: "Context" })).toHaveValue("4096");
+    await user.click(screen.getByRole("button", { name: "Clear saved settings" }));
+    await waitFor(() => expect(daemon.settingsClears).toEqual(["demo-chat"]));
+    expect(await screen.findByText("The saved settings are cleared.")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Context" })).toHaveValue("");
+  });
+
+  test("offers no clear when nothing is saved", async () => {
+    await renderPanel();
+    expect(screen.queryByRole("button", { name: "Clear saved settings" })).not.toBeInTheDocument();
+  });
+
+  test("says what a load uses and where each value comes from", async () => {
+    const user = userEvent.setup();
+    const settings = {
+      ...fakeModelSettings,
+      saved: { "load-time": 1 },
+      effective: [
+        { key: "load-time", value: 1, source: SettingSourceSaved },
+        { key: "context", value: 8192, source: SettingSourceDefaultContext },
+      ],
+    };
+    await renderPanel({ settings });
+    const plan = screen.getByRole("region", { name: "This load uses" });
+    expect(plan).toHaveTextContent(/load-time1\ss, saved setting/);
+    expect(plan).toHaveTextContent(/context8,192\stokens, full context of the model/);
+    expect(plan).toHaveTextContent("Load in the list uses the saved settings of the model.");
+
+    const context = screen.getByRole("textbox", { name: "Context" });
+    await user.type(context, "4096");
+    expect(plan).toHaveTextContent(/context4,096\stokens, changed here/);
+    expect(plan).not.toHaveTextContent(/full context of the model/);
+  });
+
+  test("lists the saved values that the engine no longer takes", async () => {
+    const message = 'The engine no longer takes the setting "warp-drive", so a start leaves the saved value out.';
+    await renderPanel({
+      settings: {
+        ...fakeModelSettings,
+        saved: { "warp-drive": true },
+        saved_problems: [{ code: "option_unknown", key: "warp-drive", message }],
+      },
+    });
+    expect(screen.getByText("Some saved settings are left out, because the engine no longer takes them.")).toBeInTheDocument();
+    expect(screen.getByText(`warp-drive: ${message}`)).toBeInTheDocument();
+  });
+
+  test("shows a refused save beside its field", async () => {
+    const user = userEvent.setup();
+    const message = 'option "context" must be at least 256 tokens';
+    const daemon = new FakeDaemon();
+    daemon.refuseSettingsSave = {
+      status: 400,
+      code: "option_value_invalid",
+      message: "Spork cannot save these launch settings.",
+      detail: { key: "context", problems: [{ code: "option_value_invalid", key: "context", message }] },
+    };
+    await renderPanel({}, daemon);
+    const context = screen.getByRole("textbox", { name: "Context" });
+    await user.type(context, "64");
+    await user.click(screen.getByRole("button", { name: "Save as the settings of this model" }));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(context).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByText("The settings were not saved.")).toBeInTheDocument();
+  });
+
+  test("an untouched form with nothing saved loads the engine's full context and saves no context", async () => {
+    const user = userEvent.setup();
+    const { props, daemon } = await renderPanel();
+    expect(screen.getByRole("textbox", { name: "Context" })).toHaveValue("");
+    expect(screen.getByRole("textbox", { name: "Context" })).toHaveAttribute(
+      "placeholder",
+      expect.stringContaining("262,144"),
+    );
+    const plan = screen.getByRole("region", { name: "This load uses" });
+    expect(plan).toHaveTextContent(/context262,144\stokens, full context of the model/);
+    expect(plan).not.toHaveTextContent(/changed here/);
+
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    expect(props.onLoad).toHaveBeenCalledWith({});
+
+    await user.click(screen.getByRole("button", { name: "Save as the settings of this model" }));
+    await waitFor(() => expect(daemon.settingsSaves).toEqual([{ model: "demo-chat", options: {} }]));
+    expect(daemon.settingsSaves[0]?.options).not.toHaveProperty("context");
+  });
+
+  test("a typed context is sent even when it equals the engine default, and is labelled as changed here", async () => {
+    const user = userEvent.setup();
+    const { props } = await renderPanel();
+    await user.type(screen.getByRole("textbox", { name: "Context" }), "8192");
+    expect(screen.getByRole("region", { name: "This load uses" })).toHaveTextContent(
+      /context8,192\stokens, changed here/,
+    );
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    expect(props.onLoad).toHaveBeenCalledWith({ context: 8192 });
+  });
+
+  test("a saved context fills the field and is sent", async () => {
+    const user = userEvent.setup();
+    const settings = {
+      ...fakeModelSettings,
+      saved: { context: 4096 },
+      effective: [{ key: "context", value: 4096, source: SettingSourceSaved }],
+    };
+    const { props } = await renderPanel({ settings });
+    expect(screen.getByRole("textbox", { name: "Context" })).toHaveValue("4096");
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    expect(props.onLoad).toHaveBeenCalledWith({ context: 4096 });
+  });
+
+  test("says that the load uses the saved settings when the form names none", async () => {
+    const user = userEvent.setup();
+    const settings = {
+      ...fakeModelSettings,
+      saved: { context: 4096 },
+      effective: [{ key: "context", value: 4096, source: SettingSourceSaved }],
+    };
+    const { props } = await renderPanel({ settings });
+    expect(screen.queryByText(/names no setting/)).not.toBeInTheDocument();
+    await user.clear(screen.getByRole("textbox", { name: "Context" }));
+    expect(
+      screen.getByText(
+        "The form names no setting, so the load uses the saved settings of the model. To load without them, clear the saved settings first.",
+      ),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    expect(props.onLoad).toHaveBeenCalledWith({});
+  });
+
+  test("an edit removes the mark of a refused save", async () => {
+    const user = userEvent.setup();
+    const message = 'option "context" must be at least 256 tokens';
+    const daemon = new FakeDaemon();
+    daemon.refuseSettingsSave = {
+      status: 400,
+      code: "option_value_invalid",
+      message: "Spork cannot save these launch settings.",
+      detail: { key: "context", problems: [{ code: "option_value_invalid", key: "context", message }] },
+    };
+    await renderPanel({}, daemon);
+    const context = screen.getByRole("textbox", { name: "Context" });
+    await user.type(context, "64");
+    await user.click(screen.getByRole("button", { name: "Save as the settings of this model" }));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    await user.type(context, "0");
+    expect(screen.queryByText(message)).not.toBeInTheDocument();
+    expect(context).not.toHaveAttribute("aria-invalid", "true");
+    expect(screen.queryByText("The settings were not saved.")).not.toBeInTheDocument();
+  });
+
+  test("while a save runs, Load and Clear are disabled", async () => {
+    const user = userEvent.setup();
+    const daemon = new FakeDaemon();
+    let release: () => void = () => undefined;
+    daemon.settingsGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const settings = {
+      ...fakeModelSettings,
+      saved: { context: 4096 },
+      effective: [{ key: "context", value: 4096, source: SettingSourceSaved }],
+    };
+    await renderPanel({ settings }, daemon);
+    await user.click(screen.getByRole("button", { name: "Save as the settings of this model" }));
+    expect(screen.getByRole("button", { name: "Load" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Clear saved settings" })).toBeDisabled();
+    release();
+    await waitFor(() => expect(daemon.settingsSaves).toHaveLength(1));
+  });
+
+  test("a refused clear keeps the form values and the saved state", async () => {
+    const user = userEvent.setup();
+    const daemon = new FakeDaemon();
+    daemon.refuseSettingsClear = { status: 500, code: "internal", message: "The clear failed." };
+    const settings = {
+      ...fakeModelSettings,
+      saved: { context: 4096 },
+      effective: [{ key: "context", value: 4096, source: SettingSourceSaved }],
+    };
+    await renderPanel({ settings }, daemon);
+    await user.click(screen.getByRole("button", { name: "Clear saved settings" }));
+    expect(await screen.findByText("The settings were not saved.")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Context" })).toHaveValue("4096");
+    expect(screen.getByRole("button", { name: "Clear saved settings" })).toBeInTheDocument();
+    expect(daemon.settingsClears).toEqual([]);
+  });
+
+  test("saved values of each type fill the form and are sent with their types", async () => {
+    const user = userEvent.setup();
+    const threads: Setting = {
+      key: "threads", label: "Threads", help: "The threads.", type: "int", group: "advanced", unit: "",
+      min: null, max: null, choices: [], default: null,
+    };
+    const settings = {
+      ...fakeModelSettings,
+      settings: [...fakeModelSettings.settings, threads],
+      saved: { "load-time": 0.6, context: 32_000_000_000, threads: 0, "warm-start": true },
+      effective: [],
+    };
+    const { props } = await renderPanel({ settings });
+    expect(screen.getByRole("textbox", { name: "Load time" })).toHaveValue("0.6");
+    expect(screen.getByRole("textbox", { name: "Context" })).toHaveValue("32000000000");
+    expect(screen.getByRole("textbox", { name: "Threads" })).toHaveValue("0");
+    expect(screen.getByLabelText("Warm start")).toBeChecked();
+
+    await user.type(screen.getByRole("textbox", { name: "Chat template" }), "chatml");
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    expect(props.onLoad).toHaveBeenCalledWith({
+      "load-time": 0.6,
+      context: 32_000_000_000,
+      threads: 0,
+      "warm-start": true,
+      "chat-template": "chatml",
+    });
   });
 });

@@ -44,7 +44,7 @@ import { InstanceTicket } from "./InstanceTicket";
 import { LaunchDetails } from "./LaunchDetails";
 import styles from "./Serve.module.css";
 import { SettingsPanel } from "./SettingsPanel";
-import { browserStorage, fieldErrors, readLastSettings, writeLastSettings, type StartOptions } from "./settings";
+import { fieldErrors, type StartOptions } from "./settings";
 import { UnloadRules } from "./UnloadRules";
 
 /**
@@ -172,7 +172,6 @@ export function Serve() {
       onSuccess: (instance) => {
         setStartedId(instance.id);
         if (options !== undefined) {
-          writeLastSettings(browserStorage(), model.id, options);
           setSettingsFor(null);
         }
       },
@@ -398,12 +397,12 @@ export function Serve() {
             model={settingsFor}
             settings={modelSettings.data}
             readError={modelSettings.isError ? messageOf(t, modelSettings.error) : null}
-            last={readLastSettings(browserStorage(), settingsFor.id)}
             busy={load.isPending}
             problems={fieldErrors(load.error)}
             loadMessage={
               load.isError ? (isBusy(load.error) ? t("serve.oneAtATime") : messageOf(t, load.error)) : null
             }
+            describeError={(error) => messageOf(t, error)}
             onLoad={(options) => onLoad(settingsFor, options)}
             onClose={() => setSettingsFor(null)}
           />

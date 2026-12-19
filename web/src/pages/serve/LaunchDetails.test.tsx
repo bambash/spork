@@ -35,4 +35,25 @@ describe("LaunchDetails", () => {
     const { container } = renderDetails({ settings: {}, command_line: "" });
     expect(container).toBeEmptyDOMElement();
   });
+
+  test("says where each setting came from", () => {
+    renderDetails({
+      settings: { context: 1_048_576, "load-time": 0.5 },
+      setting_sources: { context: "default_context", "load-time": "saved" },
+      command_line: "fake-engine --context 1048576 --load-time 0.5",
+    });
+    expect(screen.getByText("1,048,576, full context of the model")).toBeInTheDocument();
+    expect(screen.getByText("0.5, saved setting")).toBeInTheDocument();
+  });
+
+  test("lists the saved settings that the load left out", () => {
+    const message = 'The engine no longer takes the setting "warp-drive", so a start leaves the saved value out.';
+    renderDetails({
+      settings: {},
+      command_line: "",
+      left_out: [{ code: "option_unknown", key: "warp-drive", message }],
+    });
+    expect(screen.getByText("Saved settings that this load left out")).toBeInTheDocument();
+    expect(screen.getByText(`warp-drive: ${message}`)).toBeInTheDocument();
+  });
 });
