@@ -32,6 +32,13 @@ type Fleet interface {
 	// LogTail returns the last lines of the engine log of an instance, with
 	// the engine key masked.
 	LogTail(id string, lines int) ([]string, error)
+	// Policy returns the rules by which the fleet unloads a model by
+	// itself: the idle time and the pinned models.
+	Policy() apitypes.FleetPolicy
+	// SetPolicy checks, applies and saves the rules, and returns them as the
+	// fleet keeps them. A value out of range is an error with the code
+	// invalid_request and the field at fault as "field".
+	SetPolicy(p apitypes.FleetPolicy) (apitypes.FleetPolicy, error)
 }
 
 // fleetStatus returns the status of the answer for an error of the fleet
@@ -43,7 +50,7 @@ func fleetStatus(code string) (int, bool) {
 		return http.StatusBadRequest, true
 	case apitypes.CodeModelNotFound, apitypes.CodeInstanceNotFound:
 		return http.StatusNotFound, true
-	case apitypes.CodeBusy:
+	case apitypes.CodeBusy, apitypes.CodeModelPinned:
 		return http.StatusConflict, true
 	case apitypes.CodeEngineUnknown, apitypes.CodeLaunchRefused:
 		return http.StatusUnprocessableEntity, true
@@ -220,4 +227,44 @@ func (s *Server) handleInstanceLog(w http.ResponseWriter, r *http.Request) {
 		lines = []string{}
 	}
 	WriteJSON(w, http.StatusOK, apitypes.InstanceLogResponse{Lines: lines})
+}
+
+// handleFleetPolicy sends the rules by which the fleet unloads a model by
+// itself.
+func (s *Server) handleFleetPolicy(w http.ResponseWriter, _ *http.Request) {
+	service := s.services.Fleet
+	if service == nil {
+		writeNotAvailable(w, fleetFeature)
+		return
+	}
+	WriteJSON(w, http.StatusOK, listedPolicy(service.Policy()))
+}
+
+// handleFleetPolicyPut replaces the rules. The answer is the policy as the
+// fleet keeps it; the change also arrives as an event.
+func (s *Server) handleFleetPolicyPut(w http.ResponseWriter, r *http.Request) {
+	service := s.services.Fleet
+	if service == nil {
+		writeNotAvailable(w, fleetFeature)
+		return
+	}
+	var in apitypes.FleetPolicy
+	if !DecodeJSON(w, r, &in) {
+		return
+	}
+	out, err := service.SetPolicy(in)
+	if err != nil {
+		writeFleetError(w, err, "Spork could not change the unload rules of the fleet.")
+		return
+	}
+	WriteJSON(w, http.StatusOK, listedPolicy(out))
+}
+
+// listedPolicy gives the list of pinned models a value: a list is never
+// null on the wire.
+func listedPolicy(p apitypes.FleetPolicy) apitypes.FleetPolicy {
+	if p.Pinned == nil {
+		p.Pinned = []string{}
+	}
+	return p
 }

@@ -610,6 +610,8 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 		request(http.MethodPost, "/api/v1/fleet/instances", at, withBearer(s.token), withJSON(`{"model":"demo-mirepoix-9b"}`)),
 		request(http.MethodDelete, "/api/v1/fleet/instances/i-abcd2345", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/fleet/instances/i-abcd2345/log", at, withBearer(s.token)),
+		request(http.MethodGet, "/api/v1/fleet/policy", at, withBearer(s.token)),
+		request(http.MethodPut, "/api/v1/fleet/policy", at, withBearer(s.token), withJSON(`{"idle_unload_minutes":15,"pinned":[]}`)),
 		request(http.MethodGet, "/api/v1/doctor", at, withBearer(s.token)),
 		request(http.MethodPost, "/api/v1/doctor/fixes/example-fix/preview", at, withBearer(s.token)),
 		request(http.MethodPost, "/api/v1/doctor/fixes/example-fix/apply", at, withBearer(s.token), withJSON(`{"token":"example-token"}`)),

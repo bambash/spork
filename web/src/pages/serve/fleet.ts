@@ -17,6 +17,7 @@ import {
   InstanceStarting,
   InstanceStopped,
   InstanceStopping,
+  type FleetPolicy,
   type FleetResponse,
   type Instance,
   type InstanceLogResponse,
@@ -167,4 +168,60 @@ export function useUnloadInstance(): UseMutationResult<Instance, unknown, string
     mutationFn: (id: string) => client.request<Instance>("DELETE", `/fleet/instances/${encodeURIComponent(id)}`),
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.fleet }),
   });
+}
+
+/** Reads GET /api/v1/fleet/policy while signed in. */
+export function useFleetPolicy(): UseQueryResult<FleetPolicy> {
+  const client = useApiClient();
+  const state = useSessionState();
+  return useQuery({
+    queryKey: queryKeys.fleetPolicy,
+    queryFn: ({ signal }) => client.request<FleetPolicy>("GET", "/fleet/policy", { signal }),
+    enabled: state.kind === "signedIn",
+  });
+}
+
+/** PUT /api/v1/fleet/policy. The variable is the whole policy; the answer is the policy as the daemon keeps it. */
+export function useSetFleetPolicy(): UseMutationResult<FleetPolicy, unknown, FleetPolicy> {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (policy: FleetPolicy) => client.request<FleetPolicy>("PUT", "/fleet/policy", { body: policy }),
+    onSuccess: (policy) => queryClient.setQueryData(queryKeys.fleetPolicy, policy),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.fleetPolicy }),
+  });
+}
+
+/** The idle times that the Serve page offers, in minutes, with the one of the policy among them. 0 is off. */
+export function idleChoices(current: number): number[] {
+  const choices = [0, 5, 15, 30, 60, 120, 240];
+  return choices.includes(current) ? choices : [...choices, current].sort((a, b) => a - b);
+}
+
+/** Reports whether the policy pins the model. */
+export function isPinned(policy: FleetPolicy | undefined, model: string): boolean {
+  return policy?.pinned.includes(model) ?? false;
+}
+
+/** The policy with the model pinned or unpinned. The list stays sorted. */
+export function withPin(policy: FleetPolicy, model: string, pinned: boolean): FleetPolicy {
+  const rest = policy.pinned.filter((id) => id !== model);
+  return { ...policy, pinned: pinned ? [...rest, model].sort() : rest };
+}
+
+/** The newest instance that has ended, when Spork stopped it by itself; null otherwise. Serve says what it unloaded and why. */
+export function lastAutoUnload(instances: readonly Instance[]): Instance | null {
+  const ended = instances.find((instance) => !isActive(instance));
+  return ended !== undefined && ended.stop_reason !== "" && ended.stopped_at !== null ? ended : null;
+}
+
+const clockTime = new Intl.DateTimeFormat("en", { hour: "2-digit", minute: "2-digit", hour12: false });
+
+/** Formats the time of day of an RFC 3339 time in local time: "14:05". It returns null for no time or one that cannot be read. */
+export function formatClockTime(iso: string | null): string | null {
+  if (iso === null) {
+    return null;
+  }
+  const at = new Date(iso);
+  return Number.isNaN(at.getTime()) ? null : clockTime.format(at);
 }

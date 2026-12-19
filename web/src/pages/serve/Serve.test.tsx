@@ -227,4 +227,23 @@ describe("Serve", () => {
     expect(await screen.findByText("No model can be served yet.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open Models" })).toHaveAttribute("href", "/models");
   });
+
+  test("says what Spork unloaded by itself and why", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [
+      fakeInstance({
+        state: "stopped",
+        stop_reason: "idle",
+        ready_at: "2026-01-01T00:00:03Z",
+        stopped_at: "2026-01-01T01:00:00Z",
+      }),
+    ];
+    await renderServe(daemon);
+    const running = await screen.findByRole("region", { name: "Running model" });
+    expect(
+      await within(running).findByText(/Spork unloaded Demo Chat 1B at .+ because no request reached it for the idle time\./),
+    ).toBeInTheDocument();
+    expect(within(running).getByText("Nothing is loaded.")).toBeInTheDocument();
+    expect(await within(running).findByLabelText("Unload when idle")).toBeInTheDocument();
+  });
 });

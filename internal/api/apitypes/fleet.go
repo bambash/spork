@@ -9,6 +9,10 @@ import "time"
 // of the progress or of the detail at most four times a second.
 const TopicFleetInstance = "fleet.instance"
 
+// TopicFleetPolicy is the topic of the event that the fleet sends when its
+// policy changes. Its data is the FleetPolicy after the change.
+const TopicFleetPolicy = "fleet.policy"
+
 // InstanceState is how far an instance is: one of the Instance constants.
 type InstanceState string
 
@@ -100,6 +104,15 @@ type Instance struct {
 	// engine key never travels as an argument. It is empty when it is not
 	// known.
 	CommandLine string `json:"command_line"`
+	// LastUsedAt is when the last gateway request of the instance ended. It
+	// is null while no request has ended. Idle unload counts from it, or
+	// from ReadyAt before the first request.
+	LastUsedAt *time.Time `json:"last_used_at" tstype:"string /* RFC 3339 */ | null,required"`
+	// StopReason says why Spork stopped the instance by itself: one of the
+	// StopReason constants. It is empty for an instance that has not
+	// stopped, and for one that a person, a client or the end of the daemon
+	// stopped.
+	StopReason string `json:"stop_reason"`
 }
 
 // InstanceFailure says why an instance ended.
@@ -139,6 +152,43 @@ const (
 	// ended. The process may still run, and no other model starts until a
 	// stop of this instance confirms the end. The state is stopped.
 	FailureStopFailed = "stop_failed"
+)
+
+// The values of Instance.StopReason.
+const (
+	// StopReasonIdle: the instance answered no gateway request for the idle
+	// time of the fleet policy.
+	StopReasonIdle = "idle"
+	// StopReasonSwap: a load on demand of another model took its place.
+	StopReasonSwap = "swap"
+)
+
+// FleetPolicy is when the fleet unloads a model by itself. It is the answer
+// of GET and PUT /api/v1/fleet/policy, the body of the PUT, and the data of
+// the event TopicFleetPolicy. The PUT replaces the whole policy.
+type FleetPolicy struct {
+	// IdleUnloadMinutes is how long a loaded model may go without a gateway
+	// request before Spork unloads it, in minutes, from 0 to
+	// IdleUnloadMinutesMax. 0 turns idle unload off, and is the value until
+	// the user sets one. A request in flight counts as a use.
+	IdleUnloadMinutes int `json:"idle_unload_minutes"`
+	// Pinned holds the IDs of the models that Spork keeps loaded: it never
+	// unloads them for idleness, and never to load another model on demand.
+	// A person can still unload them. The answer holds the list sorted, each
+	// ID once. A body may send null for an empty list.
+	Pinned []string `json:"pinned"`
+}
+
+// The limits of FleetPolicy. A body over a limit gets the code
+// CodeInvalidRequest, with the field at fault as "field" in the detail.
+const (
+	// IdleUnloadMinutesMax is the largest idle time: one day.
+	IdleUnloadMinutesMax = 1440
+	// PinnedMax is the largest number of pinned models.
+	PinnedMax = 64
+	// PinnedIDMaxBytes is the longest model ID in the list of pinned
+	// models, in bytes.
+	PinnedIDMaxBytes = 512
 )
 
 // Model is one model that this daemon can serve.
@@ -337,4 +387,8 @@ const (
 	// problem as a LaunchProblem in the list "problems". Nothing was
 	// started. The status is 400.
 	CodeOptionValueInvalid = "option_value_invalid"
+	// CodeModelPinned: the loaded model is pinned, so Spork does not stop it
+	// to load another model on demand. The detail names the instance as
+	// "instance" and its model as "model". The status is 409.
+	CodeModelPinned = "model_pinned"
 )

@@ -43,6 +43,8 @@ func (s *Server) routes() {
 	s.route("POST /api/v1/fleet/instances", session, s.handleInstanceStart)
 	s.route("DELETE /api/v1/fleet/instances/{id}", session, s.handleInstanceStop)
 	s.route("GET /api/v1/fleet/instances/{id}/log", session, s.handleInstanceLog)
+	s.route("GET /api/v1/fleet/policy", session, s.handleFleetPolicy)
+	s.route("PUT /api/v1/fleet/policy", session, s.handleFleetPolicyPut)
 	s.route("POST /api/v1/chat/completions", session, s.handleChat)
 
 	s.route("GET /api/v1/settings/gateway", session, s.handleGatewaySettings)

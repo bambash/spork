@@ -31,6 +31,9 @@ type stateFile struct {
 	Version int `json:"version"`
 	// Instances holds the instances, newest first.
 	Instances []savedInstance `json:"instances"`
+	// Policy is the policy of the fleet. It is left out while the policy has
+	// no idle time and no pinned model.
+	Policy *apitypes.FleetPolicy `json:"policy,omitempty"`
 }
 
 // savedInstance is one instance in the state file: its snapshot, and what a
@@ -79,6 +82,12 @@ func (m *Manager) save() error {
 	}
 	for _, in := range m.list {
 		state.Instances = append(state.Instances, in.saved())
+	}
+	// An empty policy is left out, so the file of a fleet that never had a
+	// policy keeps its form.
+	if m.policy.IdleUnloadMinutes != 0 || len(m.policy.Pinned) > 0 {
+		policy := clonePolicy(m.policy)
+		state.Policy = &policy
 	}
 	covers := m.queuedSeq
 	m.mu.Unlock()
@@ -133,6 +142,9 @@ func (m *Manager) restore() {
 		m.setAside(err)
 		m.sweep(nil)
 		return
+	}
+	if state.Policy != nil {
+		m.restorePolicy(*state.Policy)
 	}
 
 	changed := false

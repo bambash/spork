@@ -1,19 +1,21 @@
 // A stand-in for the daemon in tests: the routes that the workbench uses
 // today, with sessions, login codes, the session proof, the event stream,
-// the fleet (models and instances), the vitals, the chat route, the doctor,
-// the usage and the bench. It answers as internal/api does, and it can act as
-// a daemon that is gone or as another program on the port. The fleet and the
-// chat answer with the fake engine: their values are invented.
+// the fleet (models, instances and the unload rules), the vitals, the chat
+// route, the doctor, the usage and the bench. It answers as internal/api does,
+// and it can act as a daemon that is gone or as another program on the port.
+// The fleet and the chat answer with the fake engine: their values are invented.
 
 import { base64url, fromBase64url, proofMessage, sessionDigest, sessionId, sessionKey } from "../api/proof";
 import {
   TopicFleetInstance,
+  TopicFleetPolicy,
   TopicVitals,
   type BenchRun,
   type BenchSample,
   type BenchSummary,
   type ChatChunk,
   type Engine,
+  type FleetPolicy,
   type EngineFolders,
   type Instance,
   type Meta,
@@ -119,7 +121,7 @@ export function fakeInstance(overrides: Partial<Instance> = {}): Instance {
     model_name: "Demo Chat 1B", served_name: "demo-chat", state: "starting", progress: null,
     detail: "", port: 41001, pid: 4242, started_at: "2026-01-01T00:00:00Z", ready_at: null,
     stopped_at: null, load_seconds: null, ready_timeout_seconds: 300, context_length: 8192,
-    failure: null, settings: {}, command_line: "", ...overrides,
+    failure: null, settings: {}, command_line: "", last_used_at: null, stop_reason: "", ...overrides,
   };
 }
 
@@ -345,6 +347,12 @@ export class FakeDaemon {
   modelSettings: ModelSettingsResponse = fakeModelSettings;
   /** The instances, newest first. */
   instances: Instance[] = [];
+  /** The policy of the fleet that the policy routes send. */
+  policy: FleetPolicy = { idle_unload_minutes: 0, pinned: [] };
+  /** The body of every save of the policy. */
+  policySaves: Record<string, unknown>[] = [];
+  /** Set to refuse the saves of the policy with this error. */
+  refusePolicy: { status: number; code: string; message: string; field: string } | null = null;
   /** The number of reads of the model list. A scan of the folders is a read. */
   modelReads = 0;
   /** The model folders that the folder routes send. Invented paths. */
@@ -560,6 +568,10 @@ export class FakeDaemon {
         return this.#service(this.engineFolderService, "engine_folders", () => this.#saveEngineFolders(init.body));
       case "GET /api/v1/fleet":
         return this.#fleet(() => json(200, { instances: this.instances }));
+      case "GET /api/v1/fleet/policy":
+        return this.#fleet(() => json(200, this.policy));
+      case "PUT /api/v1/fleet/policy":
+        return this.#fleet(() => this.#savePolicy(init.body));
       case "GET /api/v1/vitals":
         return json(200, { sample: this.vitals[this.vitals.length - 1] ?? null });
       case "GET /api/v1/vitals/history":
@@ -853,6 +865,22 @@ export class FakeDaemon {
       return json(200, instance);
     }
     return json(200, instance);
+  }
+
+  // Saves the policy, as internal/fleet does: the pinned models sorted, each once.
+  #savePolicy(body: BodyInit | null | undefined): Response {
+    const parsed = parseBody(body);
+    this.policySaves.push(parsed);
+    if (this.refusePolicy) {
+      const { status, code, message, field } = this.refusePolicy;
+      return error(status, code, message, { field });
+    }
+    const minutes = typeof parsed["idle_unload_minutes"] === "number" ? parsed["idle_unload_minutes"] : 0;
+    const listed = Array.isArray(parsed["pinned"]) ? parsed["pinned"] : [];
+    const pinned = listed.filter((id): id is string => typeof id === "string");
+    this.policy = { idle_unload_minutes: minutes, pinned: [...new Set(pinned)].sort() };
+    this.publish(TopicFleetPolicy, this.policy);
+    return json(200, this.policy);
   }
 
   #chat(body: BodyInit | null | undefined): Response {

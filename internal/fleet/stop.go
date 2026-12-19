@@ -33,7 +33,7 @@ const (
 // process, RequestStop tries the stop again in the background. The state
 // does not change for that; a confirmed end arrives as an event.
 func (m *Manager) RequestStop(id string) (apitypes.Instance, error) {
-	_, snap, _, err := m.requestStop(id)
+	_, snap, _, err := m.requestStop(id, "")
 	return snap, err
 }
 
@@ -45,7 +45,13 @@ func (m *Manager) RequestStop(id string) (apitypes.Instance, error) {
 // error, and the instance is marked with the failure code stop_failed. A
 // later call tries the stop again.
 func (m *Manager) Stop(ctx context.Context, id string) error {
-	in, _, wait, err := m.requestStop(id)
+	return m.stopFor(ctx, id, "")
+}
+
+// stopFor is Stop with the stop reason that the snapshot gets when this call
+// asks for the stop: one of the apitypes.StopReason constants, or empty.
+func (m *Manager) stopFor(ctx context.Context, id, reason string) error {
+	in, _, wait, err := m.requestStop(id, reason)
 	if err != nil {
 		return err
 	}
@@ -69,7 +75,9 @@ func (m *Manager) Stop(ctx context.Context, id string) error {
 
 // requestStop marks the instance as stopping and wakes its watcher, or
 // starts a stop that tries again. wait is closed when the stop is over.
-func (m *Manager) requestStop(id string) (in *instance, snap apitypes.Instance, wait <-chan struct{}, err error) {
+// reason becomes the stop reason of the snapshot when this call asks for the
+// stop; a stop that was asked for before keeps its reason.
+func (m *Manager) requestStop(id, reason string) (in *instance, snap apitypes.Instance, wait <-chan struct{}, err error) {
 	now := m.clock.Now()
 	m.mu.Lock()
 	in = m.findLocked(id)
@@ -98,6 +106,7 @@ func (m *Manager) requestStop(id string) (in *instance, snap apitypes.Instance, 
 		m.mu.Unlock()
 		return nil, apitypes.Instance{}, nil, ErrClosed
 	}
+	in.snap.StopReason = reason
 	m.markStopLocked(in, now)
 	snap = cloneSnapshot(in.snap)
 	m.mu.Unlock()

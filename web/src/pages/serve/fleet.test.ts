@@ -5,10 +5,15 @@ import { fakeInstance } from "../../test/fakeDaemon";
 import {
   canUnload,
   currentInstance,
+  formatClockTime,
+  idleChoices,
   isActive,
   isNotAvailable,
+  isPinned,
+  lastAutoUnload,
   loadingInstance,
   readyInstance,
+  withPin,
 } from "./fleet";
 
 describe("isActive", () => {
@@ -98,5 +103,36 @@ describe("isNotAvailable", () => {
     expect(isNotAvailable(new ApiError(500, "not_available", "No.", {}))).toBe(false);
     expect(isNotAvailable(new NoAnswerError())).toBe(false);
     expect(isNotAvailable(undefined)).toBe(false);
+  });
+});
+
+describe("unload rules", () => {
+  test("idleChoices offers the fixed times and the time of the policy", () => {
+    expect(idleChoices(15)).toEqual([0, 5, 15, 30, 60, 120, 240]);
+    expect(idleChoices(45)).toEqual([0, 5, 15, 30, 45, 60, 120, 240]);
+  });
+
+  test("withPin pins and unpins a model, and keeps the list sorted", () => {
+    const policy = { idle_unload_minutes: 5, pinned: ["b-model"] };
+    expect(withPin(policy, "a-model", true)).toEqual({ idle_unload_minutes: 5, pinned: ["a-model", "b-model"] });
+    expect(withPin(policy, "b-model", false)).toEqual({ idle_unload_minutes: 5, pinned: [] });
+    expect(withPin(policy, "b-model", true)).toEqual(policy);
+    expect(isPinned(policy, "b-model")).toBe(true);
+    expect(isPinned(undefined, "b-model")).toBe(false);
+  });
+
+  test("lastAutoUnload names the newest ended instance that Spork stopped by itself", () => {
+    const swapped = fakeInstance({ id: "i-test0001", state: "stopped", stop_reason: "swap", stopped_at: "2026-01-01T01:00:00Z" });
+    const running = fakeInstance({ id: "i-test0002", state: "ready" });
+    expect(lastAutoUnload([running, swapped])).toBe(swapped);
+    const byHand = fakeInstance({ id: "i-test0003", state: "stopped", stopped_at: "2026-01-01T02:00:00Z" });
+    expect(lastAutoUnload([byHand, swapped])).toBeNull();
+    expect(lastAutoUnload([])).toBeNull();
+  });
+
+  test("formatClockTime gives the time of day, or null", () => {
+    expect(formatClockTime("2026-01-01T01:02:00Z")).toMatch(/^\d\d:\d\d$/);
+    expect(formatClockTime("nope")).toBeNull();
+    expect(formatClockTime(null)).toBeNull();
   });
 });

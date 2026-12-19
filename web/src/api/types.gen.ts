@@ -1112,6 +1112,11 @@ export interface EventLagged {
  */
 export const TopicFleetInstance = "fleet.instance";
 /**
+ * TopicFleetPolicy is the topic of the event that the fleet sends when its
+ * policy changes. Its data is the FleetPolicy after the change.
+ */
+export const TopicFleetPolicy = "fleet.policy";
+/**
  * InstanceState is how far an instance is: one of the Instance constants.
  */
 export type InstanceState = string;
@@ -1252,6 +1257,19 @@ export interface Instance {
    * known.
    */
   command_line: string;
+  /**
+   * LastUsedAt is when the last gateway request of the instance ended. It
+   * is null while no request has ended. Idle unload counts from it, or
+   * from ReadyAt before the first request.
+   */
+  last_used_at: string /* RFC 3339 */ | null;
+  /**
+   * StopReason says why Spork stopped the instance by itself: one of the
+   * StopReason constants. It is empty for an instance that has not
+   * stopped, and for one that a person, a client or the end of the daemon
+   * stopped.
+   */
+  stop_reason: string;
 }
 /**
  * InstanceFailure says why an instance ended.
@@ -1309,6 +1327,49 @@ export const FailureEndedWhileAway = "ended_while_away";
  * stop of this instance confirms the end. The state is stopped.
  */
 export const FailureStopFailed = "stop_failed";
+/**
+ * StopReasonIdle: the instance answered no gateway request for the idle
+ * time of the fleet policy.
+ */
+export const StopReasonIdle = "idle";
+/**
+ * StopReasonSwap: a load on demand of another model took its place.
+ */
+export const StopReasonSwap = "swap";
+/**
+ * FleetPolicy is when the fleet unloads a model by itself. It is the answer
+ * of GET and PUT /api/v1/fleet/policy, the body of the PUT, and the data of
+ * the event TopicFleetPolicy. The PUT replaces the whole policy.
+ */
+export interface FleetPolicy {
+  /**
+   * IdleUnloadMinutes is how long a loaded model may go without a gateway
+   * request before Spork unloads it, in minutes, from 0 to
+   * IdleUnloadMinutesMax. 0 turns idle unload off, and is the value until
+   * the user sets one. A request in flight counts as a use.
+   */
+  idle_unload_minutes: number /* int */;
+  /**
+   * Pinned holds the IDs of the models that Spork keeps loaded: it never
+   * unloads them for idleness, and never to load another model on demand.
+   * A person can still unload them. The answer holds the list sorted, each
+   * ID once. A body may send null for an empty list.
+   */
+  pinned: string[];
+}
+/**
+ * IdleUnloadMinutesMax is the largest idle time: one day.
+ */
+export const IdleUnloadMinutesMax = 1440;
+/**
+ * PinnedMax is the largest number of pinned models.
+ */
+export const PinnedMax = 64;
+/**
+ * PinnedIDMaxBytes is the longest model ID in the list of pinned
+ * models, in bytes.
+ */
+export const PinnedIDMaxBytes = 512;
 /**
  * Model is one model that this daemon can serve.
  */
@@ -1600,6 +1661,12 @@ export const CodeNoFreePort = "no_free_port";
  * started. The status is 400.
  */
 export const CodeOptionValueInvalid = "option_value_invalid";
+/**
+ * CodeModelPinned: the loaded model is pinned, so Spork does not stop it
+ * to load another model on demand. The detail names the instance as
+ * "instance" and its model as "model". The status is 409.
+ */
+export const CodeModelPinned = "model_pinned";
 
 //////////
 // source: gateway.go
