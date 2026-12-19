@@ -1,0 +1,115 @@
+package config
+
+import (
+	"fmt"
+	"net/netip"
+	"runtime"
+	"slices"
+	"strings"
+	"unicode"
+)
+
+// Validate returns everything that is wrong with the values of c, in the
+// order of the settings, and nil when Spork can run with c. Every Problem
+// has a stable code and names a setting that the user can change.
+//
+// Validate reads c and nothing else: no disk, no network, no name lookup. A
+// models folder must be a full path; it does not have to exist.
+func (c Config) Validate() []Problem {
+	return c.validate(runtime.GOOS)
+}
+
+// validate judges paths by the rules of goos, so a test can run the rules
+// of every system on any system.
+func (c Config) validate(goos string) []Problem {
+	var problems []Problem
+	add := func(code, key, format string, args ...any) {
+		problems = append(problems, problemf(code, key, format, args...))
+	}
+	folder := func(key, name, dir string) {
+		switch {
+		case strings.ContainsFunc(dir, unicode.IsControl):
+			// No folder name on Windows can hold a control character. One
+			// gets into a path when the config file has the path in double
+			// quotes, where TOML reads \t, \n and their like as escapes.
+			add(CodeInvalidPath, key, "%s holds a control character, such as a tab or a line break. In the config file, a backslash in double quotes starts an escape: write a path in single quotes.", name)
+		case !isAbs(goos, dir):
+			add(CodePathNotAbsolute, key, "%s is %s, which is not a full path. Give the folder with its drive or its root.", name, quote(dir))
+		}
+	}
+
+	// Find the numbers that their limits hold before any rule runs. The
+	// rules that compare ports run only on such numbers, so one wrong number
+	// gives one problem.
+	all := describeAll()
+	values := settings(&c)
+	within := make(map[string]bool, len(all))
+	for i, d := range all {
+		if n, ok := values[i].value.Interface().(int); ok {
+			within[d.Key] = d.holds(n)
+		}
+	}
+	first, last := c.Engines.PortMin, c.Engines.PortMax
+	rangeOK := within["engines.port_min"] && within["engines.port_max"] && first <= last
+	// A listener inside the engine range is a problem of the listener's
+	// port: that is the setting a user changes to end it.
+	listener := func(key string, value int) {
+		if rangeOK && within[key] && value >= first && value <= last {
+			add(CodePortRangeInvalid, key, "The engine port range, %d to %d, holds %s (%d). Move the range or the port.", first, last, key, value)
+		}
+	}
+
+	for i, d := range all {
+		// The choices and the limits come from the description, so Validate
+		// enforces exactly what Describe reports.
+		switch v := values[i].value.Interface().(type) {
+		case int:
+			if !within[d.Key] {
+				problems = append(problems, d.outOfRange(v))
+			}
+		case string:
+			if len(d.Choices) > 0 && !slices.Contains(d.Choices, v) {
+				add(CodeInvalidChoice, d.Key, "%s is %s. Use one of: %s.", d.Key, quote(v), strings.Join(d.Choices, ", "))
+			}
+		}
+
+		// The rules that the description of one setting cannot hold.
+		switch d.Key {
+		case "control.port":
+			listener(d.Key, c.Control.Port)
+
+		case "gateway.host":
+			// The host must be an IP address, so that "is it loopback" has
+			// one answer that needs no name lookup. A name such as localhost
+			// resolves to whatever the machine's hosts file says.
+			if addr, err := netip.ParseAddr(c.Gateway.Host); err != nil {
+				add(CodeInvalidHost, d.Key, "gateway.host is %s, which is not an IP address. Use 127.0.0.1 to serve this machine only.", quote(c.Gateway.Host))
+			} else if !addr.IsLoopback() && !c.Gateway.LAN {
+				add(CodeLANRequiredForHost, d.Key, "gateway.host is %s, which other machines can reach, and gateway.lan is false. Set gateway.lan to true first, or use 127.0.0.1.", c.Gateway.Host)
+			}
+
+		case "gateway.port":
+			if within["control.port"] && within[d.Key] && c.Control.Port == c.Gateway.Port {
+				add(CodePortsEqual, d.Key, "control.port and gateway.port are both %d. Give each listener its own port.", c.Gateway.Port)
+			}
+			listener(d.Key, c.Gateway.Port)
+
+		case "models.dir":
+			if c.Models.Dir != "" {
+				folder(d.Key, d.Key, c.Models.Dir)
+			}
+
+		case "models.extra_dirs":
+			for n, dir := range c.Models.ExtraDirs {
+				folder(d.Key, fmt.Sprintf("Entry %d of %s", n+1, d.Key), dir)
+			}
+
+		case "engines.port_min":
+			if within[d.Key] && within["engines.port_max"] && first > last {
+				add(CodePortRangeInvalid, d.Key, "The engine port range is empty: engines.port_min is %d and engines.port_max is %d. Make engines.port_max the larger one.", first, last)
+			}
+		}
+	}
+
+	return problems
+}

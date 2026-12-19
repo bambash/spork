@@ -1,0 +1,137 @@
+// Package config decides where Spork keeps its files and what its settings
+// are: the home directory, the layout of the files under it, and the config
+// file with its defaults and its validation.
+//
+// The config file never holds a secret. Do not add a setting for one.
+package config
+
+// Config is every setting of Spork. The config file holds it as TOML, one
+// table for each section.
+//
+// A setting is a field of a section, and its key is the two toml tags joined
+// by a dot, such as gateway.port. A field is an int, a bool, a string or a
+// []string. The key list, Get, Set, Describe and the file writer read the
+// fields from this struct. A new setting needs a field here and a value in
+// Default. It needs an entry in limitsByKey when it has fixed choices or a
+// range, and a rule in Validate when it depends on another setting.
+type Config struct {
+	Control Control `toml:"control" json:"control"`
+	Gateway Gateway `toml:"gateway" json:"gateway"`
+	Models  Models  `toml:"models" json:"models"`
+	Engines Engines `toml:"engines" json:"engines"`
+	Updates Updates `toml:"updates" json:"updates"`
+	Power   Power   `toml:"power" json:"power"`
+	UI      UI      `toml:"ui" json:"ui"`
+	Logs    Logs    `toml:"logs" json:"logs"`
+	History History `toml:"history" json:"history"`
+}
+
+// Control is the control listener, which serves the workbench and the admin
+// API. It binds loopback only, so it has no host setting.
+type Control struct {
+	// Port is the TCP port of the control listener.
+	Port int `toml:"port" json:"port"`
+}
+
+// Gateway is the listener that serves the OpenAI and Anthropic APIs.
+type Gateway struct {
+	// Host is the IP address that the gateway binds.
+	Host string `toml:"host" json:"host"`
+	// Port is the TCP port of the gateway.
+	Port int `toml:"port" json:"port"`
+	// LAN allows a Host that other machines can reach. It does not change
+	// Host.
+	LAN bool `toml:"lan" json:"lan"`
+}
+
+// Models names the folders that hold models.
+type Models struct {
+	// Dir is the folder that Spork manages and downloads into. It is empty
+	// until the user chooses a folder.
+	Dir string `toml:"dir" json:"dir"`
+	// ExtraDirs are other folders that Spork reads models from.
+	ExtraDirs []string `toml:"extra_dirs" json:"extra_dirs"`
+}
+
+// Engines is the range of TCP ports for engine processes. Each engine
+// process takes one port of the range.
+type Engines struct {
+	// PortMin is the first port of the range.
+	PortMin int `toml:"port_min" json:"port_min"`
+	// PortMax is the last port of the range.
+	PortMax int `toml:"port_max" json:"port_max"`
+}
+
+// Updates controls the look for new versions.
+type Updates struct {
+	// Check turns the scheduled look for new versions on or off.
+	Check bool `toml:"check" json:"check"`
+}
+
+// Power controls the guards that keep the machine fit to serve a model.
+type Power struct {
+	// SleepGuard keeps the system awake while a model is loaded.
+	SleepGuard bool `toml:"sleep_guard" json:"sleep_guard"`
+	// ThrottleGuard keeps Windows from throttling the engine processes.
+	ThrottleGuard bool `toml:"throttle_guard" json:"throttle_guard"`
+	// LidPolicy says what happens when the lid closes while a model is
+	// loaded: LidWarn, LidUnload or LidIgnore.
+	LidPolicy string `toml:"lid_policy" json:"lid_policy"`
+}
+
+// The choices for Power.LidPolicy.
+const (
+	LidWarn   = "warn"
+	LidUnload = "unload"
+	LidIgnore = "ignore"
+)
+
+// UI is the look and the voice of the workbench.
+type UI struct {
+	// Theme is ThemeSystem, ThemeLinen or ThemeCastIron.
+	Theme string `toml:"theme" json:"theme"`
+	// PlainSpeech shows the literal string in place of every flavoured one.
+	PlainSpeech bool `toml:"plain_speech" json:"plain_speech"`
+}
+
+// The choices for UI.Theme. ThemeSystem follows the system setting,
+// ThemeLinen is the light theme and ThemeCastIron is the dark theme.
+const (
+	ThemeSystem   = "system"
+	ThemeLinen    = "linen"
+	ThemeCastIron = "cast-iron"
+)
+
+// Logs limits the log files.
+type Logs struct {
+	// MaxSizeMB is the size, in megabytes, at which a log file is rotated.
+	MaxSizeMB int `toml:"max_size_mb" json:"max_size_mb"`
+	// MaxFiles is the number of rotated files that are kept for each log.
+	MaxFiles int `toml:"max_files" json:"max_files"`
+}
+
+// History controls the request log and the usage history.
+type History struct {
+	// Enabled turns the history on or off.
+	Enabled bool `toml:"enabled" json:"enabled"`
+	// RetentionDays is the number of days that a history entry is kept.
+	RetentionDays int `toml:"retention_days" json:"retention_days"`
+}
+
+// Default returns the settings of a machine that has no config file.
+//
+// Models.Dir has no default: nothing in Spork assumes a drive or a personal
+// folder, so the user chooses the folder at first run.
+func Default() Config {
+	return Config{
+		Control: Control{Port: 7776},
+		Gateway: Gateway{Host: "127.0.0.1", Port: 7775, LAN: false},
+		Models:  Models{Dir: "", ExtraDirs: []string{}},
+		Engines: Engines{PortMin: 7781, PortMax: 7799},
+		Updates: Updates{Check: true},
+		Power:   Power{SleepGuard: true, ThrottleGuard: true, LidPolicy: LidWarn},
+		UI:      UI{Theme: ThemeSystem, PlainSpeech: false},
+		Logs:    Logs{MaxSizeMB: 10, MaxFiles: 5},
+		History: History{Enabled: true, RetentionDays: 400},
+	}
+}

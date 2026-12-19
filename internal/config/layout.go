@@ -1,0 +1,120 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+)
+
+// Layout gives the path of every file and folder that Spork keeps under its
+// home directory. It is the only place that knows those names.
+type Layout struct {
+	// Home is the home directory, as ResolveHome returns it.
+	Home string
+}
+
+// ConfigFile is the file that holds the user's settings.
+func (l Layout) ConfigFile() string { return filepath.Join(l.Home, "config.toml") }
+
+// RunDir holds the files that describe the running daemon.
+func (l Layout) RunDir() string { return filepath.Join(l.Home, "run") }
+
+// DaemonFile holds the process ID, the ports and the start time of the
+// running daemon.
+func (l Layout) DaemonFile() string { return filepath.Join(l.RunDir(), "daemon.json") }
+
+// DaemonLock is the file that the one running daemon holds locked.
+func (l Layout) DaemonLock() string { return filepath.Join(l.RunDir(), "daemon.lock") }
+
+// AdminTokenFile holds the token of the admin API.
+func (l Layout) AdminTokenFile() string { return filepath.Join(l.RunDir(), "admin.token") }
+
+// StateDir holds the JSON state files: fleet, installations, jobs and the
+// Doctor journal.
+func (l Layout) StateDir() string { return filepath.Join(l.Home, "state") }
+
+// RecipesDir holds the launch settings, one file for each model.
+func (l Layout) RecipesDir() string { return filepath.Join(l.Home, "recipes") }
+
+// EnginesDir holds the engine installs that Spork manages.
+func (l Layout) EnginesDir() string { return filepath.Join(l.Home, "engines") }
+
+// ToolsDir holds the tools that Spork manages for the engines.
+func (l Layout) ToolsDir() string { return filepath.Join(l.Home, "tools") }
+
+// LogsDir holds the daemon log, the engine logs and the job logs.
+func (l Layout) LogsDir() string { return filepath.Join(l.Home, "logs") }
+
+// CacheDir holds data that Spork can fetch again: release feeds, the catalog
+// and model cards.
+func (l Layout) CacheDir() string { return filepath.Join(l.Home, "cache") }
+
+// HistoryDir holds the request log and the usage history.
+func (l Layout) HistoryDir() string { return filepath.Join(l.Home, "history") }
+
+// Ensure creates the home directory and every folder under it that does not
+// exist yet, with mode 0700. It leaves a folder that exists as it is.
+//
+// Windows has no folder modes: a new folder gets the access rules of its
+// parent. Under %LOCALAPPDATA% those rules admit the owner only. Under a
+// home that the user chose, they are the rules of the folder the user chose.
+//
+// Ensure refuses a Home that is not a full path, because the folders would
+// land in the working directory of the process. That error is a Problem with
+// the code CodeHomeNotResolved. A folder that cannot be created is a Problem
+// with the code CodeHomeUnwritable.
+func (l Layout) Ensure() error {
+	if !filepath.IsAbs(l.Home) {
+		return Problem{
+			Code:    CodeHomeNotResolved,
+			Message: fmt.Sprintf("The home directory %s is not a full path, so Spork cannot create its folders. Give the folder with its drive or its root.", quote(l.Home)),
+		}
+	}
+	dirs := []string{
+		l.Home,
+		l.RunDir(),
+		l.StateDir(),
+		l.RecipesDir(),
+		l.EnginesDir(),
+		l.ToolsDir(),
+		l.LogsDir(),
+		l.CacheDir(),
+		l.HistoryDir(),
+	}
+	for _, dir := range dirs {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return uncreatable(dir, err)
+		}
+	}
+	return nil
+}
+
+// uncreatable is the error of Ensure for a folder that cannot be created.
+func uncreatable(dir string, cause error) error {
+	reason := systemReason(cause) + "."
+	// The system names the part of the path that failed.
+	var pathErr *fs.PathError
+	fileInTheWay := false
+	if errors.As(cause, &pathErr) {
+		info, err := os.Stat(pathErr.Path)
+		fileInTheWay = err == nil && !info.IsDir()
+	}
+	switch {
+	case fileInTheWay:
+		// The words of the system do not say that a file has the name. On
+		// Windows they say that the path cannot be found.
+		what := "a file has that name"
+		if pathErr.Path != dir {
+			what = pathErr.Path + " is a file, not a folder"
+		}
+		reason = fmt.Sprintf("%s. Rename or move the file, or set %s to another folder.", what, EnvHome)
+	case errors.Is(cause, fs.ErrPermission):
+		reason += fmt.Sprintf(" Check that your account can create a folder there, or set %s to another folder.", EnvHome)
+	}
+	return Problem{
+		Code:    CodeHomeUnwritable,
+		Message: fmt.Sprintf("Spork cannot create the folder %s: %s", dir, reason),
+	}.withCause(cause)
+}

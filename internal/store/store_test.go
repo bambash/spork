@@ -1,0 +1,583 @@
+package store
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+var (
+	errBoom = errors.New("boom")
+	errHeld = errors.New("held by another program")
+)
+
+// fakeOps returns the system operations with no real waiting. A test
+// replaces the steps it wants to fail.
+func fakeOps(waits *[]time.Duration) fileOps {
+	ops := systemOps()
+	ops.held = func(err error) bool { return errors.Is(err, errHeld) }
+	ops.sleep = func(d time.Duration) {
+		if waits != nil {
+			*waits = append(*waits, d)
+		}
+	}
+	return ops
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	return string(data)
+}
+
+func fileNames(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("list %s: %v", dir, err)
+	}
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+func wantOnlyFile(t *testing.T, dir, name string) {
+	t.Helper()
+	names := fileNames(t, dir)
+	if len(names) != 1 || names[0] != name {
+		t.Errorf("folder holds %q, want only %q", names, name)
+	}
+}
+
+func TestWriteFileAtomicCreatesAndReplaces(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.json")
+
+	if err := WriteFileAtomic(path, []byte("first"), 0o600); err != nil {
+		t.Fatalf("first write: %v", err)
+	}
+	if got := readFile(t, path); got != "first" {
+		t.Errorf("content = %q, want %q", got, "first")
+	}
+
+	if err := WriteFileAtomic(path, []byte("second, and longer"), 0o600); err != nil {
+		t.Fatalf("second write: %v", err)
+	}
+	if got := readFile(t, path); got != "second, and longer" {
+		t.Errorf("content = %q, want %q", got, "second, and longer")
+	}
+
+	if err := WriteFileAtomic(path, nil, 0o600); err != nil {
+		t.Fatalf("empty write: %v", err)
+	}
+	if got := readFile(t, path); got != "" {
+		t.Errorf("content = %q, want it empty", got)
+	}
+	wantOnlyFile(t, dir, "state.json")
+}
+
+func TestWriteFileAtomicSetsTheMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no file modes")
+	}
+	path := filepath.Join(t.TempDir(), "state.json")
+	// 0o640 then 0o600: the mode is the one asked for, with or without an
+	// old file, and whatever the umask is.
+	for _, perm := range []os.FileMode{0o640, 0o600} {
+		if err := WriteFileAtomic(path, []byte("x"), perm); err != nil {
+			t.Fatalf("write with mode %o: %v", perm, err)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != perm {
+			t.Errorf("mode = %o, want %o", got, perm)
+		}
+	}
+}
+
+func TestWriteFileAtomicNeedsTheFolder(t *testing.T) {
+	dir := t.TempDir()
+	err := WriteFileAtomic(filepath.Join(dir, "missing", "state.json"), []byte("x"), 0o600)
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("error = %v, want one that is fs.ErrNotExist", err)
+	}
+	if names := fileNames(t, dir); len(names) != 0 {
+		t.Errorf("the failed write left %q behind", names)
+	}
+}
+
+func TestInterruptedWriteKeepsTheOldFile(t *testing.T) {
+	const oldContent = "the old content, all of it"
+	newContent := []byte("the new content that never arrives")
+
+	tests := []struct {
+		name string
+		// fail replaces one step with a step that stops the write. It gets
+		// a check to run at the moment of the failure.
+		fail func(ops *fileOps, check func())
+	}{
+		{
+			name: "the write stops half way",
+			fail: func(ops *fileOps, check func()) {
+				ops.write = func(f *os.File, data []byte) error {
+					if _, err := f.Write(data[:len(data)/2]); err != nil {
+						return err
+					}
+					check()
+					return errBoom
+				}
+			},
+		},
+		{
+			name: "the rename fails",
+			fail: func(ops *fileOps, check func()) {
+				ops.rename = func(oldpath, newpath string) error {
+					check()
+					return errBoom
+				}
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "state.json")
+			if err := os.WriteFile(path, []byte(oldContent), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			checked := false
+			ops := fakeOps(nil)
+			tt.fail(&ops, func() {
+				checked = true
+				if got := readFile(t, path); got != oldContent {
+					t.Errorf("content at the moment of the failure = %q, want the old content", got)
+				}
+			})
+
+			err := writeFileAtomic(ops, path, newContent, 0o600)
+			if !errors.Is(err, errBoom) {
+				t.Fatalf("error = %v, want the injected failure", err)
+			}
+			if !strings.Contains(err.Error(), path) {
+				t.Errorf("error %q does not name the file", err)
+			}
+			if !checked {
+				t.Fatal("the failing step did not run")
+			}
+			if got := readFile(t, path); got != oldContent {
+				t.Errorf("content after the failure = %q, want the old content", got)
+			}
+			wantOnlyFile(t, dir, "state.json")
+		})
+	}
+}
+
+func TestWriteFileAtomicWaitsForAHeldFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.json")
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var waits []time.Duration
+	ops := fakeOps(&waits)
+	attempts := 0
+	ops.rename = func(oldpath, newpath string) error {
+		attempts++
+		if attempts <= 3 {
+			return &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: errHeld}
+		}
+		return os.Rename(oldpath, newpath)
+	}
+
+	if err := writeFileAtomic(ops, path, []byte("new"), 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if got := readFile(t, path); got != "new" {
+		t.Errorf("content = %q, want %q", got, "new")
+	}
+	if attempts != 4 || len(waits) != 3 {
+		t.Errorf("attempts = %d and waits = %d, want 4 and 3", attempts, len(waits))
+	}
+	wantOnlyFile(t, dir, "state.json")
+}
+
+func TestRenameOverGivesUpAfterAboutOneSecond(t *testing.T) {
+	var waits []time.Duration
+	ops := fakeOps(&waits)
+	attempts := 0
+	ops.rename = func(oldpath, newpath string) error {
+		attempts++
+		return errHeld
+	}
+
+	err := renameOver(ops, "old", "new")
+	if !errors.Is(err, errHeld) {
+		t.Fatalf("error = %v, want the last rename error", err)
+	}
+	var total time.Duration
+	for i, w := range waits {
+		total += w
+		if i > 0 && w < waits[i-1] {
+			t.Errorf("wait %d is %v, shorter than the wait before it (%v)", i, w, waits[i-1])
+		}
+	}
+	if total < renameWait || total > renameWait+renameWait/2 {
+		t.Errorf("waited %v in total, want about %v", total, renameWait)
+	}
+	if attempts != len(waits)+1 {
+		t.Errorf("attempts = %d, want one more than the %d waits", attempts, len(waits))
+	}
+	if attempts < 5 {
+		t.Errorf("attempts = %d, want several within the wait", attempts)
+	}
+}
+
+func TestRenameOverDoesNotRepeatOtherErrors(t *testing.T) {
+	var waits []time.Duration
+	ops := fakeOps(&waits)
+	attempts := 0
+	ops.rename = func(oldpath, newpath string) error {
+		attempts++
+		return errBoom
+	}
+
+	err := renameOver(ops, "old", "new")
+	if !errors.Is(err, errBoom) {
+		t.Fatalf("error = %v, want the rename error", err)
+	}
+	if attempts != 1 || len(waits) != 0 {
+		t.Errorf("attempts = %d and waits = %d, want 1 and 0", attempts, len(waits))
+	}
+}
+
+func TestIsTempName(t *testing.T) {
+	tests := []struct {
+		name string
+		want bool
+	}{
+		{"config.toml.spork-680439706.tmp", true},
+		{"state.json.spork-0.tmp", true},
+		{"a.spork-1.tmp", true},
+		{"fleet.json.spork-4294967295.tmp", true},
+		{"two.dots.spork-7.in.name.spork-42.tmp", true},
+		{"", false},
+		{".tmp", false},
+		{"config.toml", false},
+		{"config.toml.tmp", false},
+		{"notes.tmp", false},
+		// A similar name from another program has no mark.
+		{"config.toml.680439706.tmp", false},
+		{"config.toml.spork.tmp", false},
+		{"config.toml.spork-.tmp", false},
+		{"config.toml.spork-12a.tmp", false},
+		{"config.toml.spork--12.tmp", false},
+		{"config.toml.spork-1.2.tmp", false},
+		// Eleven digits are more than a 32-bit number has.
+		{"config.toml.spork-12345678901.tmp", false},
+		// The mark needs a base name before it.
+		{".spork-123.tmp", false},
+		{"config.toml.SPORK-123.tmp", false},
+		{"config.toml.spork-123.TMP", false},
+		{"config.toml.spork-123.tmp.bak", false},
+		{"config.toml.spork-123.tmp ", false},
+		{"config.toml.spork-123", false},
+	}
+	for _, tt := range tests {
+		if got := isTempName(tt.name); got != tt.want {
+			t.Errorf("isTempName(%q) = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}
+
+// makeOld sets the last change of a file or a folder to the given time.
+func makeOld(t *testing.T, path string, at time.Time) {
+	t.Helper()
+	if err := os.Chtimes(path, at, at); err != nil {
+		t.Fatalf("set the time of %s: %v", path, err)
+	}
+}
+
+func writeFile(t *testing.T, path string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte("left behind"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRemoveStaleTemp(t *testing.T) {
+	dir := t.TempDir()
+	longAgo := time.Now().Add(-3 * time.Hour)
+
+	// Each entry but the fresh one is old. Only the first may go.
+	stale := filepath.Join(dir, "state.json.spork-111.tmp")
+	fresh := filepath.Join(dir, "config.toml.spork-222.tmp")
+	otherName := filepath.Join(dir, "state.json")
+	otherTemp := filepath.Join(dir, "notes.tmp")
+	otherProgram := filepath.Join(dir, "state.json.333.tmp")
+	folder := filepath.Join(dir, "fleet.json.spork-444.tmp")
+	below := filepath.Join(dir, "below", "state.json.spork-555.tmp")
+
+	for _, path := range []string{stale, fresh, otherName, otherTemp, otherProgram} {
+		writeFile(t, path)
+	}
+	for _, path := range []string{folder, filepath.Dir(below)} {
+		if err := os.Mkdir(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(t, below)
+	for _, path := range []string{stale, otherName, otherTemp, otherProgram, below, folder, filepath.Dir(below)} {
+		makeOld(t, path, longAgo)
+	}
+
+	removed, err := RemoveStaleTemp(dir, time.Hour)
+	if err != nil {
+		t.Fatalf("RemoveStaleTemp: %v", err)
+	}
+	if removed != 1 {
+		t.Errorf("removed = %d, want 1", removed)
+	}
+	if _, err := os.Stat(stale); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the old temporary file is still there (stat error: %v)", err)
+	}
+	kept := map[string]string{
+		"a fresh temporary file":             fresh,
+		"a file with another name":           otherName,
+		"a file that only ends in .tmp":      otherTemp,
+		"a temporary file without the mark":  otherProgram,
+		"a folder with a matching name":      folder,
+		"a temporary file in a folder below": below,
+	}
+	for what, path := range kept {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("%s is gone: %v", what, err)
+		}
+	}
+
+	// A second call finds nothing to do.
+	if removed, err := RemoveStaleTemp(dir, time.Hour); removed != 0 || err != nil {
+		t.Errorf("second call: removed = %d and error = %v, want 0 and none", removed, err)
+	}
+}
+
+func TestRemoveStaleTempLeavesALink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "state.json")
+	writeFile(t, target)
+	link := filepath.Join(dir, "state.json.spork-777.tmp")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("this system does not let the test make a link: %v", err)
+	}
+
+	// The test cannot set the time of the link itself on every system. With
+	// the clock far ahead, the link and its target are both old, and only
+	// the kind of the entry keeps the link.
+	ops := fakeOps(nil)
+	ops.now = func() time.Time { return time.Now().Add(100 * time.Hour) }
+	removed, err := removeStaleTemp(ops, dir, time.Hour)
+	if removed != 0 || err != nil {
+		t.Errorf("removed = %d and error = %v, want 0 and none", removed, err)
+	}
+	if _, err := os.Lstat(link); err != nil {
+		t.Errorf("the link is gone: %v", err)
+	}
+	if got := readFile(t, target); got != "left behind" {
+		t.Errorf("the target of the link holds %q, want it as it was", got)
+	}
+}
+
+// The age is measured from the last change of the file to now. A file must
+// be older than the age, not as old.
+func TestRemoveStaleTempMeasuresTheAge(t *testing.T) {
+	const age = time.Hour
+	// A whole second, because some file systems keep no smaller unit.
+	changed := time.Date(2026, time.March, 4, 12, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name string
+		now  time.Time
+		want int
+	}{
+		{"younger than the age", changed.Add(age - time.Second), 0},
+		{"exactly as old as the age", changed.Add(age), 0},
+		{"older than the age", changed.Add(age + time.Second), 1},
+		{"changed after now", changed.Add(-time.Minute), 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "state.json.spork-1.tmp")
+			writeFile(t, path)
+			makeOld(t, path, changed)
+
+			ops := fakeOps(nil)
+			ops.now = func() time.Time { return tt.now }
+			removed, err := removeStaleTemp(ops, dir, age)
+			if err != nil {
+				t.Fatalf("removeStaleTemp: %v", err)
+			}
+			if removed != tt.want {
+				t.Errorf("removed = %d, want %d", removed, tt.want)
+			}
+			if left := len(fileNames(t, dir)); left != 1-tt.want {
+				t.Errorf("the folder holds %d files, want %d", left, 1-tt.want)
+			}
+		})
+	}
+}
+
+func TestRemoveStaleTempPassesOverAFileItCannotRemove(t *testing.T) {
+	dir := t.TempDir()
+	longAgo := time.Now().Add(-3 * time.Hour)
+	held := filepath.Join(dir, "state.json.spork-1.tmp")
+	free := filepath.Join(dir, "state.json.spork-2.tmp")
+	for _, path := range []string{held, free} {
+		writeFile(t, path)
+		makeOld(t, path, longAgo)
+	}
+
+	ops := fakeOps(nil)
+	ops.remove = func(path string) error {
+		if path == held {
+			return &os.PathError{Op: "remove", Path: path, Err: errHeld}
+		}
+		return os.Remove(path)
+	}
+	removed, err := removeStaleTemp(ops, dir, time.Hour)
+	if err != nil {
+		t.Fatalf("removeStaleTemp: %v", err)
+	}
+	if removed != 1 {
+		t.Errorf("removed = %d, want 1: the count holds only the files that are gone", removed)
+	}
+	wantOnlyFile(t, dir, filepath.Base(held))
+}
+
+func TestRemoveStaleTempNeedsTheFolder(t *testing.T) {
+	removed, err := RemoveStaleTemp(filepath.Join(t.TempDir(), "missing"), time.Hour)
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("error = %v, want one that is fs.ErrNotExist", err)
+	}
+	if removed != 0 {
+		t.Errorf("removed = %d, want 0", removed)
+	}
+}
+
+// RemoveStaleTemp must know the names that WriteFileAtomic gives. The test
+// takes the name from a real write, so a change to one side that the other
+// side does not follow fails here.
+func TestRemoveStaleTempKnowsTheNamesOfWriteFileAtomic(t *testing.T) {
+	dir := t.TempDir()
+	var tempName string
+	ops := fakeOps(nil)
+	ops.rename = func(oldpath, newpath string) error {
+		tempName = filepath.Base(oldpath)
+		return errBoom
+	}
+	if err := writeFileAtomic(ops, filepath.Join(dir, "state.json"), []byte("new"), 0o600); !errors.Is(err, errBoom) {
+		t.Fatalf("error = %v, want the injected failure", err)
+	}
+	if !isTempName(tempName) {
+		t.Fatalf("the temporary file was named %q, which isTempName does not accept", tempName)
+	}
+
+	// Put the file back as a crash would have left it.
+	leftover := filepath.Join(dir, tempName)
+	writeFile(t, leftover)
+	makeOld(t, leftover, time.Now().Add(-3*time.Hour))
+	removed, err := RemoveStaleTemp(dir, time.Hour)
+	if removed != 1 || err != nil {
+		t.Errorf("removed = %d and error = %v, want 1 and none", removed, err)
+	}
+	if names := fileNames(t, dir); len(names) != 0 {
+		t.Errorf("the folder still holds %q", names)
+	}
+}
+
+type record struct {
+	Name  string   `json:"name"`
+	Ports []int    `json:"ports"`
+	Tags  []string `json:"tags,omitempty"`
+}
+
+func TestJSONRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "record.json")
+	want := record{Name: "pilot <light> & co", Ports: []int{7781, 7782}}
+
+	if err := WriteJSON(path, want, 0o600); err != nil {
+		t.Fatalf("WriteJSON: %v", err)
+	}
+	var got record
+	if err := ReadJSON(path, &got); err != nil {
+		t.Fatalf("ReadJSON: %v", err)
+	}
+	if got.Name != want.Name || len(got.Ports) != 2 || got.Ports[0] != 7781 || got.Ports[1] != 7782 || got.Tags != nil {
+		t.Errorf("read back %+v, want %+v", got, want)
+	}
+}
+
+func TestWriteJSONFormat(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "record.json")
+	if err := WriteJSON(path, record{Name: "a&b", Ports: []int{1}}, 0o600); err != nil {
+		t.Fatalf("WriteJSON: %v", err)
+	}
+	want := "{\n  \"name\": \"a&b\",\n  \"ports\": [\n    1\n  ]\n}\n"
+	if got := readFile(t, path); got != want {
+		t.Errorf("file =\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestWriteJSONRefusesAValueWithoutAJSONForm(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "record.json")
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteJSON(path, map[string]any{"c": make(chan int)}, 0o600); err == nil {
+		t.Fatal("WriteJSON accepted a channel")
+	}
+	if got := readFile(t, path); got != "old" {
+		t.Errorf("content = %q, want the old content", got)
+	}
+	wantOnlyFile(t, dir, "record.json")
+}
+
+func TestReadJSONMissingFile(t *testing.T) {
+	var v record
+	err := ReadJSON(filepath.Join(t.TempDir(), "missing.json"), &v)
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("error = %v, want one that is fs.ErrNotExist", err)
+	}
+}
+
+func TestReadJSONNamesTheBrokenFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "broken.json")
+	if err := os.WriteFile(path, []byte(`{"name": `), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var v record
+	err := ReadJSON(path, &v)
+	if err == nil {
+		t.Fatal("ReadJSON accepted a broken file")
+	}
+	if errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("error %v says the file is missing", err)
+	}
+	if !strings.Contains(err.Error(), path) {
+		t.Errorf("error %q does not name the file", err)
+	}
+}

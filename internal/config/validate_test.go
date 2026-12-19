@@ -1,0 +1,452 @@
+package config
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+// found is the part of a Problem that a test pins: the stable code and the
+// setting.
+type found struct {
+	code string
+	key  string
+}
+
+func TestValidate(t *testing.T) {
+	tests := []struct {
+		name   string
+		goos   string
+		change func(c *Config)
+		want   []found
+		// says are parts that the messages must hold.
+		says []string
+	}{
+		// Ports.
+		{
+			name:   "a port of zero",
+			change: func(c *Config) { c.Control.Port = 0 },
+			want:   []found{{CodePortOutOfRange, "control.port"}},
+			says:   []string{"control.port is 0", "1 to 65535"},
+		},
+		{
+			name:   "a port above the last one",
+			change: func(c *Config) { c.Gateway.Port = 65536 },
+			want:   []found{{CodePortOutOfRange, "gateway.port"}},
+			says:   []string{"gateway.port is 65536"},
+		},
+		{
+			name:   "a negative port",
+			change: func(c *Config) { c.Engines.PortMax = -1 },
+			want:   []found{{CodePortOutOfRange, "engines.port_max"}},
+			says:   []string{"engines.port_max is -1"},
+		},
+		{
+			name:   "the first and the last port are good",
+			change: func(c *Config) { c.Control.Port, c.Gateway.Port = 1, 65535 },
+		},
+		{
+			name: "every port out of range gives one problem each and no other",
+			change: func(c *Config) {
+				c.Control.Port, c.Gateway.Port, c.Engines.PortMin, c.Engines.PortMax = 0, 0, 70000, 0
+			},
+			want: []found{
+				{CodePortOutOfRange, "control.port"},
+				{CodePortOutOfRange, "gateway.port"},
+				{CodePortOutOfRange, "engines.port_min"},
+				{CodePortOutOfRange, "engines.port_max"},
+			},
+		},
+		{
+			name:   "control and gateway on one port",
+			change: func(c *Config) { c.Control.Port = c.Gateway.Port },
+			want:   []found{{CodePortsEqual, "gateway.port"}},
+			says:   []string{"control.port and gateway.port are both 7775"},
+		},
+		// The engine port range.
+		{
+			name:   "the engine range is reversed",
+			change: func(c *Config) { c.Engines.PortMin, c.Engines.PortMax = 7799, 7781 },
+			want:   []found{{CodePortRangeInvalid, "engines.port_min"}},
+			says:   []string{"engines.port_min is 7799", "engines.port_max is 7781"},
+		},
+		{
+			name:   "an engine range of one port is good",
+			change: func(c *Config) { c.Engines.PortMin, c.Engines.PortMax = 7781, 7781 },
+		},
+		// A listener inside the range is a problem of the listener's port.
+		{
+			name:   "the engine range holds the control port",
+			change: func(c *Config) { c.Control.Port = 7790 },
+			want:   []found{{CodePortRangeInvalid, "control.port"}},
+			says:   []string{"The engine port range, 7781 to 7799, holds control.port (7790). Move the range or the port."},
+		},
+		{
+			name:   "the engine range starts at the gateway port",
+			change: func(c *Config) { c.Gateway.Port = 7781 },
+			want:   []found{{CodePortRangeInvalid, "gateway.port"}},
+			says:   []string{"The engine port range, 7781 to 7799, holds gateway.port (7781). Move the range or the port."},
+		},
+		{
+			name:   "the engine range ends at the control port",
+			change: func(c *Config) { c.Engines.PortMin, c.Engines.PortMax = 7777, 7780; c.Control.Port = 7780 },
+			want:   []found{{CodePortRangeInvalid, "control.port"}},
+			says:   []string{"control.port (7780)"},
+		},
+		{
+			name:   "the engine range holds both listeners",
+			change: func(c *Config) { c.Engines.PortMin = 7770 },
+			want: []found{
+				{CodePortRangeInvalid, "control.port"},
+				{CodePortRangeInvalid, "gateway.port"},
+			},
+			says: []string{"7770 to 7799, holds control.port (7776)", "7770 to 7799, holds gateway.port (7775)"},
+		},
+		{
+			name: "both listeners on one port inside the range",
+			change: func(c *Config) {
+				c.Control.Port, c.Gateway.Port = 7790, 7790
+			},
+			want: []found{
+				{CodePortRangeInvalid, "control.port"},
+				{CodePortsEqual, "gateway.port"},
+				{CodePortRangeInvalid, "gateway.port"},
+			},
+		},
+		{
+			name: "a reversed range holds nothing",
+			change: func(c *Config) {
+				c.Engines.PortMin, c.Engines.PortMax = 7780, 7770
+			},
+			want: []found{{CodePortRangeInvalid, "engines.port_min"}},
+		},
+		{
+			name: "a listener is not compared with a range that is out of range",
+			change: func(c *Config) {
+				c.Engines.PortMin, c.Engines.PortMax = 0, 7799
+			},
+			want: []found{{CodePortOutOfRange, "engines.port_min"}},
+		},
+		{
+			name:   "the engine range ends just below the listeners",
+			change: func(c *Config) { c.Engines.PortMin, c.Engines.PortMax = 7700, 7774 },
+		},
+		// The gateway host and the LAN switch.
+		{
+			name:   "every address without the LAN switch",
+			change: func(c *Config) { c.Gateway.Host = "0.0.0.0" },
+			want:   []found{{CodeLANRequiredForHost, "gateway.host"}},
+			says:   []string{"gateway.host is 0.0.0.0", "gateway.lan"},
+		},
+		{
+			name:   "an address of the network without the LAN switch",
+			change: func(c *Config) { c.Gateway.Host = "192.168.7.20" },
+			want:   []found{{CodeLANRequiredForHost, "gateway.host"}},
+		},
+		{
+			name:   "every IPv6 address without the LAN switch",
+			change: func(c *Config) { c.Gateway.Host = "::" },
+			want:   []found{{CodeLANRequiredForHost, "gateway.host"}},
+		},
+		{
+			name:   "every address with the LAN switch",
+			change: func(c *Config) { c.Gateway.Host, c.Gateway.LAN = "0.0.0.0", true },
+		},
+		{
+			name:   "an address of the network with the LAN switch",
+			change: func(c *Config) { c.Gateway.Host, c.Gateway.LAN = "192.168.7.20", true },
+		},
+		{
+			name:   "another loopback address",
+			change: func(c *Config) { c.Gateway.Host = "127.8.9.10" },
+		},
+		{
+			name:   "the IPv6 loopback address",
+			change: func(c *Config) { c.Gateway.Host = "::1" },
+		},
+		{
+			name:   "the IPv4 loopback address in its IPv6 form",
+			change: func(c *Config) { c.Gateway.Host = "::ffff:127.0.0.1" },
+		},
+		{
+			name:   "an address of the network in its IPv6 form without the LAN switch",
+			change: func(c *Config) { c.Gateway.Host = "::ffff:192.168.7.20" },
+			want:   []found{{CodeLANRequiredForHost, "gateway.host"}},
+		},
+		{
+			name:   "loopback with the LAN switch on",
+			change: func(c *Config) { c.Gateway.LAN = true },
+		},
+		{
+			name:   "a host name",
+			change: func(c *Config) { c.Gateway.Host = "localhost" },
+			want:   []found{{CodeInvalidHost, "gateway.host"}},
+			says:   []string{`gateway.host is "localhost"`, "IP address"},
+		},
+		{
+			name:   "a host name with the LAN switch",
+			change: func(c *Config) { c.Gateway.Host, c.Gateway.LAN = "kitchen.example", true },
+			want:   []found{{CodeInvalidHost, "gateway.host"}},
+		},
+		{
+			name:   "an empty host",
+			change: func(c *Config) { c.Gateway.Host = "" },
+			want:   []found{{CodeInvalidHost, "gateway.host"}},
+		},
+		{
+			name:   "an address with a port",
+			change: func(c *Config) { c.Gateway.Host = "127.0.0.1:7775" },
+			want:   []found{{CodeInvalidHost, "gateway.host"}},
+		},
+		{
+			name:   "an IPv6 address in brackets",
+			change: func(c *Config) { c.Gateway.Host = "[::1]" },
+			want:   []found{{CodeInvalidHost, "gateway.host"}},
+		},
+		// Choices.
+		{
+			name:   "a lid policy that does not exist",
+			change: func(c *Config) { c.Power.LidPolicy = "sleep" },
+			want:   []found{{CodeInvalidChoice, "power.lid_policy"}},
+			says:   []string{`power.lid_policy is "sleep"`, "warn, unload, ignore"},
+		},
+		{
+			name:   "a lid policy in other letter case",
+			change: func(c *Config) { c.Power.LidPolicy = "Warn" },
+			want:   []found{{CodeInvalidChoice, "power.lid_policy"}},
+		},
+		{
+			name:   "an empty theme",
+			change: func(c *Config) { c.UI.Theme = "" },
+			want:   []found{{CodeInvalidChoice, "ui.theme"}},
+			says:   []string{`ui.theme is ""`, "system, linen, cast-iron"},
+		},
+		{
+			name:   "a theme with an underscore",
+			change: func(c *Config) { c.UI.Theme = "cast_iron" },
+			want:   []found{{CodeInvalidChoice, "ui.theme"}},
+		},
+		{
+			name:   "every lid policy and theme that exists",
+			change: func(c *Config) { c.Power.LidPolicy, c.UI.Theme = LidIgnore, ThemeCastIron },
+		},
+		{
+			name:   "the other lid policy and theme",
+			change: func(c *Config) { c.Power.LidPolicy, c.UI.Theme = LidUnload, ThemeLinen },
+		},
+		// Models folders.
+		{
+			name:   "a relative models folder",
+			change: func(c *Config) { c.Models.Dir = "models" },
+			want:   []found{{CodePathNotAbsolute, "models.dir"}},
+			says:   []string{`models.dir is "models"`, "full path"},
+		},
+		{
+			name:   "a models folder under the home sign",
+			change: func(c *Config) { c.Models.Dir = "~/models" },
+			want:   []found{{CodePathNotAbsolute, "models.dir"}},
+		},
+		{
+			name: "a full Windows path on Windows",
+			goos: "windows",
+			change: func(c *Config) {
+				c.Models.Dir, c.Models.ExtraDirs = `D:\Pantry`, []string{`\\pantry\share\models`, `E:/more`}
+			},
+		},
+		{
+			name:   "a path of another system on Windows",
+			goos:   "windows",
+			change: func(c *Config) { c.Models.Dir = "/srv/models" },
+			want:   []found{{CodePathNotAbsolute, "models.dir"}},
+		},
+		{
+			name:   "a Windows path with no drive",
+			goos:   "windows",
+			change: func(c *Config) { c.Models.Dir = `\Pantry` },
+			want:   []found{{CodePathNotAbsolute, "models.dir"}},
+		},
+		{
+			name:   "the message shows a Windows path as the user wrote it",
+			goos:   "windows",
+			change: func(c *Config) { c.Models.Dir = `Pantry\Models` },
+			want:   []found{{CodePathNotAbsolute, "models.dir"}},
+			says:   []string{`models.dir is "Pantry\Models"`},
+		},
+		{
+			name:   "a full path on Linux",
+			goos:   "linux",
+			change: func(c *Config) { c.Models.Dir, c.Models.ExtraDirs = "/srv/models", []string{"/mnt/more"} },
+		},
+		{
+			name:   "a Windows path on Linux",
+			goos:   "linux",
+			change: func(c *Config) { c.Models.Dir = `D:\Pantry` },
+			want:   []found{{CodePathNotAbsolute, "models.dir"}},
+		},
+		{
+			name:   "one extra folder is relative",
+			goos:   "linux",
+			change: func(c *Config) { c.Models.ExtraDirs = []string{"/srv/one", "two", "/srv/three"} },
+			want:   []found{{CodePathNotAbsolute, "models.extra_dirs"}},
+			says:   []string{"Entry 2 of models.extra_dirs", `"two"`},
+		},
+		{
+			name:   "an extra folder is empty",
+			goos:   "linux",
+			change: func(c *Config) { c.Models.ExtraDirs = []string{""} },
+			want:   []found{{CodePathNotAbsolute, "models.extra_dirs"}},
+			says:   []string{"Entry 1 of models.extra_dirs"},
+		},
+		{
+			// What TOML makes of "D:\new" in double quotes.
+			name:   "a models folder with a line break",
+			goos:   "windows",
+			change: func(c *Config) { c.Models.Dir = "D:\new" },
+			want:   []found{{CodeInvalidPath, "models.dir"}},
+			says:   []string{"models.dir holds a control character", "single quotes"},
+		},
+		{
+			name:   "an extra folder with a tab",
+			goos:   "windows",
+			change: func(c *Config) { c.Models.ExtraDirs = []string{`D:\Pantry`, "D:\tmp"} },
+			want:   []found{{CodeInvalidPath, "models.extra_dirs"}},
+			says:   []string{"Entry 2 of models.extra_dirs holds a control character"},
+		},
+		// Numbers.
+		{
+			name:   "a log size of zero",
+			change: func(c *Config) { c.Logs.MaxSizeMB = 0 },
+			want:   []found{{CodeOutOfRange, "logs.max_size_mb"}},
+			says:   []string{"logs.max_size_mb is 0", "1 or more"},
+		},
+		{
+			name:   "a negative count of log files",
+			change: func(c *Config) { c.Logs.MaxFiles = -3 },
+			want:   []found{{CodeOutOfRange, "logs.max_files"}},
+			says:   []string{"logs.max_files is -3"},
+		},
+		{
+			name:   "no days of history",
+			change: func(c *Config) { c.History.RetentionDays = 0 },
+			want:   []found{{CodeOutOfRange, "history.retention_days"}},
+			says:   []string{"history.retention_days is 0", "1 to 36500"},
+		},
+		{
+			name:   "more days of history than a duration can hold",
+			change: func(c *Config) { c.History.RetentionDays = 999999 },
+			want:   []found{{CodeOutOfRange, "history.retention_days"}},
+			says:   []string{"history.retention_days is 999999"},
+		},
+		{
+			name: "the least and the most that the numbers take",
+			change: func(c *Config) {
+				c.Logs.MaxSizeMB, c.Logs.MaxFiles, c.History.RetentionDays = 1, 1, 36500
+			},
+		},
+		{
+			name:   "history off does not excuse a bad number",
+			change: func(c *Config) { c.History.Enabled, c.History.RetentionDays = false, -1 },
+			want:   []found{{CodeOutOfRange, "history.retention_days"}},
+		},
+		// Several at once, in the order of the settings.
+		{
+			name: "problems come in the order of the settings",
+			goos: "linux",
+			change: func(c *Config) {
+				c.History.RetentionDays = 0
+				c.UI.Theme = "neon"
+				c.Models.Dir = "models"
+				c.Gateway.Host = "0.0.0.0"
+				c.Control.Port = 0
+			},
+			want: []found{
+				{CodePortOutOfRange, "control.port"},
+				{CodeLANRequiredForHost, "gateway.host"},
+				{CodePathNotAbsolute, "models.dir"},
+				{CodeInvalidChoice, "ui.theme"},
+				{CodeOutOfRange, "history.retention_days"},
+			},
+		},
+	}
+	keys := Keys()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			systems := []string{tt.goos}
+			if tt.goos == "" {
+				systems = []string{"windows", "linux"}
+			}
+			for _, goos := range systems {
+				cfg := Default()
+				tt.change(&cfg)
+				problems := cfg.validate(goos)
+
+				var got []found
+				var messages []string
+				for _, p := range problems {
+					got = append(got, found{p.Code, p.Key})
+					messages = append(messages, p.Message)
+					if !slices.Contains(keys, p.Key) {
+						t.Errorf("on %s: the problem names %q, which is not a setting", goos, p.Key)
+					}
+					if !strings.HasSuffix(p.Message, ".") || strings.ContainsAny(p.Message, "\r\n") {
+						t.Errorf("on %s: the message is not whole sentences on one line: %q", goos, p.Message)
+					}
+					if p.Error() != p.Message {
+						t.Errorf("on %s: Error() = %q, want the message", goos, p.Error())
+					}
+				}
+				if !slices.Equal(got, tt.want) {
+					t.Errorf("on %s: problems = %v, want %v\n%s", goos, got, tt.want, strings.Join(messages, "\n"))
+				}
+				all := strings.Join(messages, "\n")
+				for _, part := range tt.says {
+					if !strings.Contains(all, part) {
+						t.Errorf("on %s: no message holds %q:\n%s", goos, part, all)
+					}
+				}
+			}
+		})
+	}
+}
+
+// Validate judges paths by the rules of the system that runs it.
+func TestValidateUsesTheRulesOfTheHost(t *testing.T) {
+	cfg := Default()
+	cfg.Models.Dir = t.TempDir()
+	if problems := cfg.Validate(); len(problems) != 0 {
+		t.Errorf("a full path of this system has problems: %+v", problems)
+	}
+	cfg.Models.Dir = "models"
+	problems := cfg.Validate()
+	if len(problems) != 1 || problems[0].Code != CodePathNotAbsolute {
+		t.Errorf("a relative path gives %+v, want one %s", problems, CodePathNotAbsolute)
+	}
+}
+
+// The codes are part of the contract with the API and with scripts. A change
+// here is a breaking change.
+func TestCodesAreStable(t *testing.T) {
+	codes := map[string]string{
+		CodePortOutOfRange:     "port_out_of_range",
+		CodePortsEqual:         "ports_equal",
+		CodePortRangeInvalid:   "port_range_invalid",
+		CodeInvalidChoice:      "invalid_choice",
+		CodeInvalidHost:        "invalid_host",
+		CodeLANRequiredForHost: "lan_required_for_host",
+		CodePathNotAbsolute:    "path_not_absolute",
+		CodeInvalidPath:        "invalid_path",
+		CodeOutOfRange:         "out_of_range",
+		CodeUnknownKey:         "unknown_key",
+		CodeInvalidValue:       "invalid_value",
+		CodeInvalidFile:        "invalid_file",
+		CodeFileUnreadable:     "file_unreadable",
+		CodeFileUnwritable:     "file_unwritable",
+		CodeHomeNotResolved:    "home_not_resolved",
+		CodeHomeUnwritable:     "home_unwritable",
+	}
+	for got, want := range codes {
+		if got != want {
+			t.Errorf("code = %q, want %q", got, want)
+		}
+	}
+}
