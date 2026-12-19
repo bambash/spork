@@ -73,6 +73,16 @@ type Setting struct {
 // Schema is the list of settings that one build of an engine accepts.
 type Schema struct {
 	Settings []Setting `json:"settings"`
+	// ContextKey is the key of the setting that sets the context length, or
+	// empty when the build offers none.
+	ContextKey string `json:"context_key,omitempty"`
+	// ContextGrows says that the cache of the engine grows with the
+	// conversation, so a context as long as the model's costs no memory at
+	// the start. A start whose settings hold no context length then gets the
+	// full context length of the model. It is false for an engine that holds
+	// memory for the whole context at the start, and for an engine where
+	// that is not known.
+	ContextGrows bool `json:"context_grows,omitempty"`
 }
 
 // Lookup returns the setting with the key.

@@ -16,6 +16,13 @@ func (a *Adapter) Schema(caps engine.Capabilities) engine.Schema {
 		}
 		out.Settings = append(out.Settings, st)
 	}
+	// The cache of Basalt grows only as far as a conversation does (the help
+	// of max-context, and field note FN-39), so the full context of a model
+	// costs no memory at the start.
+	if _, ok := out.Lookup("max-context"); ok {
+		out.ContextKey = "max-context"
+		out.ContextGrows = true
+	}
 	return out
 }
 

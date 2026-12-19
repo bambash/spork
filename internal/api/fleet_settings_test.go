@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -211,16 +212,61 @@ func TestSettingLabel(t *testing.T) {
 	}
 }
 
-func TestIsContextKey(t *testing.T) {
-	for _, key := range []string{"context", "max-context", "ctx-size", "max-model-len"} {
-		if !isContextKey(key) {
-			t.Errorf("isContextKey(%q) = false, want true", key)
+func TestModelSettingsAnswersTheSavedAndTheEffectiveSettings(t *testing.T) {
+	h, stub := newFleetHarness(t)
+	settings := fakeEngineSettings(t)
+	settings.Saved = engine.Options{"load-time": engine.Float(0.5), "warp-drive": engine.Bool(true)}
+	problem := apitypes.LaunchProblem{Code: string(engine.CodeOptionUnknown), Key: "warp-drive", Message: "The engine no longer takes it."}
+	settings.Effective = fleet.LaunchOptions{
+		Options: engine.Options{"load-time": engine.Float(0.5)},
+		Sources: map[string]string{"load-time": apitypes.SettingSourceSaved},
+		LeftOut: []apitypes.LaunchProblem{problem},
+	}
+	stub.settingsOut = settings
+
+	rec := h.serve(request(http.MethodGet, "/api/v1/models/demo-mirepoix-9b/settings", withBearer(h.token)))
+	wantStatus(t, rec, http.StatusOK)
+	var got apitypes.ModelSettingsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]any{"load-time": 0.5, "warp-drive": true}; !reflect.DeepEqual(got.Saved, want) {
+		t.Errorf("saved = %v, want %v", got.Saved, want)
+	}
+	if !reflect.DeepEqual(got.SavedProblems, []apitypes.LaunchProblem{problem}) {
+		t.Errorf("saved problems = %+v, want %+v", got.SavedProblems, problem)
+	}
+	want := []apitypes.EffectiveSetting{{Key: "load-time", Value: 0.5, Source: apitypes.SettingSourceSaved}}
+	if !reflect.DeepEqual(got.Effective, want) {
+		t.Errorf("effective = %+v, want %+v", got.Effective, want)
+	}
+}
+
+func TestModelSettingsWithNothingSavedHasNoNull(t *testing.T) {
+	h, stub := newFleetHarness(t)
+	stub.settingsOut = fakeEngineSettings(t)
+	rec := h.serve(request(http.MethodGet, "/api/v1/models/demo-mirepoix-9b/settings", withBearer(h.token)))
+	wantStatus(t, rec, http.StatusOK)
+	for _, text := range []string{`"saved":{}`, `"saved_problems":[]`, `"effective":[]`} {
+		if !strings.Contains(rec.Body.String(), text) {
+			t.Errorf("body does not hold %s: %s", text, rec.Body.String())
 		}
 	}
-	for _, key := range []string{"parallel", "contexts"} {
-		if isContextKey(key) {
-			t.Errorf("isContextKey(%q) = true, want false", key)
-		}
+}
+
+func TestModelSettingsTakesTheContextKeyOfTheSchema(t *testing.T) {
+	h, stub := newFleetHarness(t)
+	stub.settingsOut = fleet.ModelSettings{Model: "demo-mirepoix-9b", Engine: "fake", Schema: engine.Schema{
+		Settings: []engine.Setting{{Key: "ctx-size", Type: engine.TypeInt}},
+	}}
+	rec := h.serve(request(http.MethodGet, "/api/v1/models/demo-mirepoix-9b/settings", withBearer(h.token)))
+	if got := decode[apitypes.ModelSettingsResponse](t, rec); got.ContextKey != "" {
+		t.Errorf("context key = %q, want none: the schema names none", got.ContextKey)
+	}
+	stub.settingsOut.Schema.ContextKey = "ctx-size"
+	rec = h.serve(request(http.MethodGet, "/api/v1/models/demo-mirepoix-9b/settings", withBearer(h.token)))
+	if got := decode[apitypes.ModelSettingsResponse](t, rec); got.ContextKey != "ctx-size" {
+		t.Errorf("context key = %q, want ctx-size", got.ContextKey)
 	}
 }
 

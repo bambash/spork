@@ -1621,6 +1621,21 @@ export interface Instance {
    */
   settings: { [key: string]: string | number | boolean };
   /**
+   * SettingSources says where each launch setting of the start came from,
+   * by option name: one of the SettingSource constants. It names every
+   * option that the start sent, also one whose value is the default of
+   * the engine. It is empty for a start that sent none, and for an
+   * instance of an earlier version of Spork.
+   */
+  setting_sources: { [key: string]: string};
+  /**
+   * LeftOut lists the saved launch settings that the start did not send,
+   * because the engine no longer takes their key or their value, each with
+   * its key and the reason. It is empty when the start sent every saved
+   * setting, and for a start that named its own settings.
+   */
+  left_out: LaunchProblem[];
+  /**
    * CommandLine is the program and the arguments that the engine was
    * started with, for people to read. Every secret is masked, and the
    * engine key never travels as an argument. It is empty when it is not
@@ -1818,6 +1833,11 @@ export interface StartInstanceRequest {
    * can be left out. Each option whose key the settings route lists is
    * checked against its setting before anything starts. A value that does
    * not fit gets the code CodeOptionValueInvalid.
+   * A start with no options uses the saved settings of the model
+   * (PUT /api/v1/models/{id}/settings). A start with options uses those
+   * alone. In both cases, on an engine whose cache grows with the
+   * conversation, a start whose settings hold no context length gets the
+   * full context length of the model.
    */
   options: { [key: string]: unknown};
 }
@@ -1954,9 +1974,26 @@ export const SettingGroupSimple = "simple";
  */
 export const SettingGroupAdvanced = "advanced";
 /**
- * ModelSettingsResponse is the answer of GET /api/v1/models/{id}/settings:
- * the launch settings of the engine of the model, as the copy of the engine
- * on this machine offers them.
+ * SettingSourceRequest: the request of the start named the value.
+ */
+export const SettingSourceRequest = "request";
+/**
+ * SettingSourceSaved: the value is a saved launch setting of the model.
+ */
+export const SettingSourceSaved = "saved";
+/**
+ * SettingSourceDefaultContext: neither the request nor the saved
+ * settings named the context length, and Spork set it to the full
+ * context length of the model. Spork does so only on an engine whose
+ * cache grows with the conversation, so the full context costs no memory
+ * at the start.
+ */
+export const SettingSourceDefaultContext = "default_context";
+/**
+ * ModelSettingsResponse is the answer of GET, PUT and DELETE
+ * /api/v1/models/{id}/settings: the launch settings of the engine of the
+ * model, as the copy of the engine on this machine offers them, with the
+ * saved settings of the model and what a start with no settings sends now.
  */
 export interface ModelSettingsResponse {
   /**
@@ -1985,6 +2022,57 @@ export interface ModelSettingsResponse {
    * Settings are the settings, in the order of the engine adapter.
    */
   settings: Setting[];
+  /**
+   * Saved are the launch settings that were saved for the model, by
+   * option name, as they were saved. A saved setting that the engine no
+   * longer takes is here too, and SavedProblems names it. It is empty
+   * when none are saved.
+   */
+  saved: { [key: string]: string | number | boolean };
+  /**
+   * SavedProblems lists the saved settings that a start leaves out,
+   * because the engine no longer takes their key or their value.
+   */
+  saved_problems: LaunchProblem[];
+  /**
+   * Effective lists what a start that names no settings sends now, in the
+   * order of the option names, each with where it comes from.
+   */
+  effective: EffectiveSetting[];
+}
+/**
+ * EffectiveSetting is one launch setting that a start with no settings
+ * sends.
+ */
+export interface EffectiveSetting {
+  /**
+   * Key is the option name.
+   */
+  key: string;
+  /**
+   * Value is the value: a string, a number or a boolean.
+   */
+  value: string | number | boolean;
+  /**
+   * Source is where the value comes from: SettingSourceSaved or
+   * SettingSourceDefaultContext.
+   */
+  source: string;
+}
+/**
+ * ModelSettingsRequest is the body of PUT /api/v1/models/{id}/settings. The
+ * options replace the saved launch settings of the model after the checks
+ * of a start: the limits of StartInstanceRequest give CodeInvalidRequest,
+ * and a key or a value that the engine does not take gives
+ * CodeOptionValueInvalid with the key. No options clear them, as DELETE
+ * does. The answer is the ModelSettingsResponse after the change.
+ */
+export interface ModelSettingsRequest {
+  /**
+   * Options are the launch settings by option name. A value is a string,
+   * a number or a boolean.
+   */
+  options: { [key: string]: string | number | boolean };
 }
 /**
  * CodeBusy: another instance starts, loads, serves or stops, and this
@@ -2024,11 +2112,12 @@ export const CodeLaunchRefused = "launch_refused";
  */
 export const CodeNoFreePort = "no_free_port";
 /**
- * CodeOptionValueInvalid: a launch setting of a start has a value that
- * does not fit its setting. It is the code of the engine contract for
- * this case. The detail names the setting as "key" and holds every
- * problem as a LaunchProblem in the list "problems". Nothing was
- * started. The status is 400.
+ * CodeOptionValueInvalid: a launch setting of a start, or of a save of
+ * the settings of a model, has a key or a value that the engine does not
+ * take. It is the code of the engine contract for this case. The detail
+ * names the setting as "key" and holds every problem as a LaunchProblem
+ * in the list "problems". Nothing was started or saved. The status is
+ * 400.
  */
 export const CodeOptionValueInvalid = "option_value_invalid";
 /**

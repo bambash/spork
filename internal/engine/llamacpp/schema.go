@@ -17,6 +17,12 @@ func (a *Adapter) Schema(caps engine.Capabilities) engine.Schema {
 		}
 		out.Settings = append(out.Settings, st)
 	}
+	// Without the option the server sizes the context from the model. The
+	// memory that it holds at the start for that is not recorded, so
+	// ContextGrows stays false.
+	if _, ok := out.Lookup("ctx-size"); ok {
+		out.ContextKey = "ctx-size"
+	}
 	return out
 }
 

@@ -161,3 +161,38 @@ func errPinned(instanceID, modelID string) *Error {
 func errInvalidPolicy(field, message string) *Error {
 	return &Error{Code: apitypes.CodeInvalidRequest, Message: message, Detail: map[string]any{"field": field}}
 }
+
+// errSettingsInvalid is the error of a save of launch settings that the
+// engine does not take. err holds the problems of the engine contract: a
+// key that the engine does not take has the code option_unknown, and a
+// value that does not fit its setting the code option_value_invalid. An
+// error without such problems is a failure of Spork.
+func errSettingsInvalid(err error) error {
+	found := engine.Errors(err)
+	if len(found) == 0 {
+		return fmt.Errorf("check the launch settings: %w", err)
+	}
+	problems := make([]apitypes.LaunchProblem, 0, len(found))
+	texts := make([]string, 0, len(found))
+	for _, e := range found {
+		problems = append(problems, apitypes.LaunchProblem{Code: string(e.Code), Key: e.Key, Message: e.Message})
+		texts = append(texts, e.Message)
+	}
+	return &Error{
+		Code:    apitypes.CodeOptionValueInvalid,
+		Message: "Spork cannot save these launch settings: " + strings.Join(texts, "; ") + ". Nothing was saved.",
+		Detail:  map[string]any{"key": problems[0].Key, "problems": problems},
+		Err:     err,
+	}
+}
+
+// errSettingsOverLimits is the error of a save of launch settings over the
+// limits of a start.
+func errSettingsOverLimits(err error) *Error {
+	return &Error{
+		Code:    apitypes.CodeInvalidRequest,
+		Message: "Spork cannot save these launch settings: " + err.Error() + ". Nothing was saved.",
+		Detail:  map[string]any{"field": "options"},
+		Err:     err,
+	}
+}

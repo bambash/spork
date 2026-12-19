@@ -9,7 +9,8 @@ import (
 )
 
 // ModelSettings holds the launch settings of the engine of one model, as
-// the copy of the engine on the machine offers them.
+// the copy of the engine on the machine offers them, with the settings that
+// were saved for the model.
 type ModelSettings struct {
 	// Model is the ID of the model.
 	Model string
@@ -23,11 +24,20 @@ type ModelSettings struct {
 	// Schema holds the settings that the copy accepts, in the order of the
 	// adapter.
 	Schema engine.Schema
+	// Saved holds the settings that were saved for the model, as they were
+	// saved, also a value that the engine no longer takes. It is nil when
+	// none are saved.
+	Saved engine.Options
+	// Effective is what a start that names no settings sends now, with
+	// where each value comes from. Its LeftOut names the saved values that
+	// the engine no longer takes.
+	Effective LaunchOptions
 }
 
-// Settings returns the launch settings of the engine of a model. It finds
-// the copy of the engine as Start does, so the first call for an engine can
-// take as long as the search for that copy. It starts nothing.
+// Settings returns the launch settings of the engine of a model, with the
+// saved settings of the model and what a start with no settings sends now.
+// It finds the copy of the engine as Start does, so the first call for an
+// engine can take as long as the search for that copy. It starts nothing.
 //
 // For an ID that the model source does not know it fails with the code
 // model_not_found. For an engine with no adapter or no copy it fails with
@@ -37,13 +47,67 @@ func (m *Manager) Settings(ctx context.Context, modelID string) (ModelSettings, 
 	if err != nil {
 		return ModelSettings{}, err
 	}
+	return m.settingsOf(found), nil
+}
+
+// SaveSettings checks the options against the settings of the engine of
+// the model and saves them as the launch settings of the model. A start
+// that names no settings uses them. No options clear them. It returns the
+// settings of the model after the save.
+//
+// Options over the limits of a start fail with the code invalid_request. A
+// key that the engine does not take, or a value that does not fit its
+// setting, fails with the code option_value_invalid and the key. Nothing
+// changes then. The errors of the model and the engine are those of
+// Settings.
+func (m *Manager) SaveSettings(ctx context.Context, modelID string, options map[string]any) (ModelSettings, error) {
+	found, err := m.resolve(ctx, modelID)
+	if err != nil {
+		return ModelSettings{}, err
+	}
+	parsed, err := engine.OptionsFrom(options)
+	if err != nil {
+		return ModelSettings{}, errSettingsInvalid(err)
+	}
+	if err := checkLimits(parsed); err != nil {
+		return ModelSettings{}, errSettingsOverLimits(err)
+	}
+	if err := found.adapter.Schema(found.capabilities).Validate(parsed); err != nil {
+		return ModelSettings{}, errSettingsInvalid(err)
+	}
+	if err := m.saved.set(found.model.Ref.ID, parsed); err != nil {
+		return ModelSettings{}, err
+	}
+	return m.settingsOf(found), nil
+}
+
+// ClearSettings removes the saved launch settings of the model and returns
+// the settings of the model after that. Its errors are those of Settings,
+// and a failed write of the file.
+func (m *Manager) ClearSettings(ctx context.Context, modelID string) (ModelSettings, error) {
+	found, err := m.resolve(ctx, modelID)
+	if err != nil {
+		return ModelSettings{}, err
+	}
+	if err := m.saved.set(found.model.Ref.ID, nil); err != nil {
+		return ModelSettings{}, err
+	}
+	return m.settingsOf(found), nil
+}
+
+// settingsOf returns the settings of a model that resolve found.
+func (m *Manager) settingsOf(found launchTarget) ModelSettings {
+	schema := found.adapter.Schema(found.capabilities)
+	saved := m.saved.get(found.model.Ref.ID)
 	return ModelSettings{
 		Model:         found.model.Ref.ID,
 		Engine:        found.model.Engine,
 		EngineName:    found.adapter.Name(),
 		ContextLength: found.model.Ref.ContextLength,
-		Schema:        found.adapter.Schema(found.capabilities),
-	}, nil
+		Schema:        schema,
+		Saved:         saved,
+		Effective:     launchOptions(nil, saved, schema, found.model.Ref.ContextLength),
+	}
 }
 
 // launchTarget is what a start needs before it takes its place: the model,

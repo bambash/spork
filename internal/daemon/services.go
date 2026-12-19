@@ -409,6 +409,10 @@ func buildServices(ctx context.Context, w *wiring) error {
 	}
 	w.services.Catalog = cat
 
+	// The saved launch settings of each model. The fleet keeps them and
+	// uses them for every start that names no settings.
+	w.services.ModelSettings = fleetMgr
+
 	// Add a new service above this line.
 
 	// The control API.

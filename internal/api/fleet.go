@@ -19,7 +19,9 @@ type Fleet interface {
 	// Models returns the models that the daemon can serve.
 	Models(ctx context.Context) ([]apitypes.Model, error)
 	// Settings returns the launch settings of the engine of a model, as the
-	// copy of the engine on the machine offers them. It starts nothing.
+	// copy of the engine on the machine offers them, with the saved
+	// settings of the model and what a start with no settings sends now.
+	// It starts nothing.
 	Settings(ctx context.Context, modelID string) (fleet.ModelSettings, error)
 	// List returns the instances, newest first.
 	List() []apitypes.Instance
@@ -46,7 +48,7 @@ type Fleet interface {
 // fleet routes.
 func fleetStatus(code string) (int, bool) {
 	switch code {
-	case apitypes.CodeInvalidRequest:
+	case apitypes.CodeInvalidRequest, apitypes.CodeOptionValueInvalid:
 		return http.StatusBadRequest, true
 	case apitypes.CodeModelNotFound, apitypes.CodeInstanceNotFound:
 		return http.StatusNotFound, true

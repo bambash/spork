@@ -38,6 +38,11 @@ var idEncoding = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadd
 // in the state starting. It does not wait for the load: the watcher of the
 // instance follows it, and every change arrives as an event.
 //
+// The settings of the start follow launchOptions: the options of the
+// request, or the saved settings of the model when the request names none,
+// and on an engine whose cache grows with the conversation the full context
+// of the model when they hold no context length.
+//
 // The fleet runs one instance at a time. While another instance has not
 // ended, Start fails with the code busy.
 //
@@ -106,9 +111,17 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (apitypes.Instanc
 		}
 	})
 
-	options, err := engine.OptionsFrom(req.Options)
+	requested, err := engine.OptionsFrom(req.Options)
 	if err != nil {
 		return apitypes.Instance{}, refusedOr(err, key, "read the launch settings")
+	}
+	// Every start follows one rule for its settings: see launchOptions.
+	schema := adapter.Schema(capabilities)
+	resolved := launchOptions(requested, m.saved.get(model.Ref.ID), schema, model.Ref.ContextLength)
+	options := resolved.Options
+	if len(resolved.LeftOut) > 0 {
+		m.log.InfoContext(ctx, "the start leaves out saved launch settings that the engine does not take",
+			"model", model.Ref.ID, "keys", problemKeys(resolved.LeftOut))
 	}
 	launch := engine.LaunchRequest{
 		Installation: installation,
@@ -191,7 +204,9 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (apitypes.Instanc
 		StartedAt:           started.UTC(),
 		ReadyTimeoutSeconds: plan.ReadyTimeout.Seconds(),
 		ContextLength:       model.Ref.ContextLength,
-		Settings:            changedSettings(adapter.Schema(capabilities), options),
+		Settings:            changedSettings(schema, options),
+		SettingSources:      resolved.Sources,
+		LeftOut:             resolved.LeftOut,
 		CommandLine:         shownCommand(plan, key),
 	}
 
