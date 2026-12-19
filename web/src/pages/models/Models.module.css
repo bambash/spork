@@ -82,6 +82,13 @@
   border-bottom: var(--line) solid var(--rule);
 }
 
+/* The visible heading over a list of the delete dialog. Same type as the
+   subheading, so it is never larger than the body text. */
+.listHeading {
+  font: var(--type-subheading);
+  margin: var(--space-3) 0 0;
+}
+
 /* The paths of a delete. A long list scrolls inside the dialog. */
 .deletePaths {
   list-style: none;

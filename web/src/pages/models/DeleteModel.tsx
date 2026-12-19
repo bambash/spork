@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 
 import type { Model } from "../../api/types.gen";
 import { useT } from "../../strings";
@@ -29,6 +29,8 @@ export function DeleteDialog({ model, onClose, onDeleted }: DeleteDialogProps) {
   const preview = useDeletePreview();
   const remove = useDeleteModel();
   const keep = useRef<HTMLButtonElement>(null);
+  const pathsHeading = useId();
+  const staysHeading = useId();
   const { mutate: runPreview } = preview;
 
   useEffect(() => {
@@ -72,28 +74,19 @@ export function DeleteDialog({ model, onClose, onDeleted }: DeleteDialogProps) {
             size: sizeText(t, plan.total_bytes) ?? t("reading.none"),
           })}
         </p>
-        {plan.download !== null ? (
-          <p>
-            {t(plan.download.stays_count === 0 ? "models.delete.download" : "models.delete.downloadStays", {
-              repo: plan.download.repo,
-              label: plan.download.label,
-            })}
-          </p>
-        ) : null}
-        {plan.download !== null && plan.download.stays_count > 0 ? (
-          <ul className={styles.deletePaths} aria-label={t("models.delete.stays")} tabIndex={0}>
-            {plan.download.stays.map((path) => (
-              <li key={path} className={styles.path}>
-                {path}
-              </li>
-            ))}
-            {plan.download.stays_count > plan.download.stays.length ? (
-              <li className={styles.quiet}>
-                {t("models.delete.staysMore", { count: plan.download.stays_count - plan.download.stays.length })}
-              </li>
-            ) : null}
-          </ul>
-        ) : null}
+        <h3 id={pathsHeading} className={styles.listHeading}>
+          {t("models.delete.paths")}
+        </h3>
+        <ul className={styles.deletePaths} aria-labelledby={pathsHeading} tabIndex={0}>
+          {plan.paths.map((entry) => (
+            <li key={entry.path}>
+              <span className={styles.path}>{entry.path}</span>
+              {entry.folder ? null : (
+                <span className={styles.pathSize}> {sizeText(t, entry.size_bytes) ?? t("reading.none")}</span>
+              )}
+            </li>
+          ))}
+        </ul>
         {plan.other_models.length > 0 ? (
           <>
             <p>{t("models.delete.others")}</p>
@@ -106,16 +99,33 @@ export function DeleteDialog({ model, onClose, onDeleted }: DeleteDialogProps) {
             </ul>
           </>
         ) : null}
-        <ul className={styles.deletePaths} aria-label={t("models.delete.paths")} tabIndex={0}>
-          {plan.paths.map((entry) => (
-            <li key={entry.path}>
-              <span className={styles.path}>{entry.path}</span>
-              {entry.folder ? null : (
-                <span className={styles.pathSize}> {sizeText(t, entry.size_bytes) ?? t("reading.none")}</span>
-              )}
-            </li>
-          ))}
-        </ul>
+        {plan.download !== null ? (
+          <p>
+            {t(plan.download.stays_count === 0 ? "models.delete.download" : "models.delete.downloadStays", {
+              repo: plan.download.repo,
+              label: plan.download.label,
+            })}
+          </p>
+        ) : null}
+        {plan.download !== null && plan.download.stays_count > 0 ? (
+          <>
+            <h3 id={staysHeading} className={styles.listHeading}>
+              {t("models.delete.stays")}
+            </h3>
+            <ul className={styles.deletePaths} aria-labelledby={staysHeading} tabIndex={0}>
+              {plan.download.stays.map((path) => (
+                <li key={path} className={styles.path}>
+                  {path}
+                </li>
+              ))}
+              {plan.download.stays_count > plan.download.stays.length ? (
+                <li className={styles.quiet}>
+                  {t("models.delete.staysMore", { count: plan.download.stays_count - plan.download.stays.length })}
+                </li>
+              ) : null}
+            </ul>
+          </>
+        ) : null}
         {remove.isError ? (
           <Notice
             kind="failure"

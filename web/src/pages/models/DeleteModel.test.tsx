@@ -259,6 +259,26 @@ describe("Delete a model", () => {
     expect(within(others).getByText("Tern 9B F16")).toBeInTheDocument();
   });
 
+  test("shows a visible heading over each list, the deleted paths first", async () => {
+    const daemon = libraryDaemon();
+    const folder = "/models/main/mapleworks--tern-9b-gguf--Q4_K_M";
+    daemon.deleteDownload = {
+      folder,
+      repo: "mapleworks/tern-9b-gguf",
+      label: "Q4_K_M",
+      stays: [`${folder}/notes.txt`],
+      stays_count: 1,
+    };
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    const dialog = await openDelete(user);
+    const deleted = await within(dialog).findByRole("heading", { name: "Files and folders that Spork deletes" });
+    const stays = within(dialog).getByRole("heading", { name: "Entries that stay" });
+    expect(deleted.compareDocumentPosition(stays) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(within(dialog).getByRole("list", { name: "Files and folders that Spork deletes" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("list", { name: "Entries that stay" })).toBeInTheDocument();
+  });
+
   test("names the other models of the download", async () => {
     const daemon = libraryDaemon();
     daemon.deleteOthers = [{ id: "gguf-tern-9b-q8-0a1b2c3d", name: "Tern 9B Q8_0" }];
