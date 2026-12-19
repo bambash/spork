@@ -24,6 +24,13 @@ function hubDaemon(): FakeDaemon {
   return daemon;
 }
 
+/** A daemon whose meta lists the Hub client and the download manager. */
+function downloadDaemon(): FakeDaemon {
+  const daemon = hubDaemon();
+  daemon.meta = { ...daemon.meta, features: [...daemon.meta.features, "downloads"] };
+  return daemon;
+}
+
 /** Renders the Discover page signed in to a fake daemon. */
 async function renderDiscover(daemon = hubDaemon()) {
   current = await signedInApi(daemon);
@@ -78,7 +85,7 @@ describe("Discover page", () => {
     expect(request?.query.get("sort")).toBe("downloads");
   });
 
-  test("opens a repo and shows its choices with their sizes, and no download control", async () => {
+  test("opens a repo and shows its choices with their sizes, and no download control without the download manager", async () => {
     await renderDiscover();
     const user = userEvent.setup();
     await searchOnce(user);
@@ -92,11 +99,7 @@ describe("Discover page", () => {
     expect(text(choices)).toContain("7.6 GB");
     expect(screen.getAllByText("mmproj-F16.gguf")).toHaveLength(2);
     expect(screen.getByText("apache-2.0")).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Downloads come in a later version of Spork. Each choice lists its files and its size.",
-      ),
-    ).toBeInTheDocument();
+    expect(screen.getByText("This Spork runs without downloads. Demo mode has none.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /download/i })).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Heron 7B", level: 3 })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Back to the results" })).toHaveFocus();
@@ -175,5 +178,46 @@ describe("Discover page", () => {
     expect(await screen.findByText("Hub search is not available")).toBeInTheDocument();
     expect(screen.queryByRole("search", { name: "Search the Hub" })).not.toBeInTheDocument();
     expect(daemon.hubRequests).toEqual([]);
+  });
+
+  test("downloads a choice at the commit of the repo and lists it", async () => {
+    const daemon = downloadDaemon();
+    await renderDiscover(daemon);
+    const user = userEvent.setup();
+    await searchOnce(user);
+    await user.click(screen.getByRole("button", { name: "mapleworks/heron-7b-gguf" }));
+    await screen.findByRole("table", { name: "What this repo offers to download" });
+    const [first] = screen.getAllByRole("button", { name: "Download" });
+    if (!first) {
+      throw new Error("the repo view shows no Download button");
+    }
+    await user.click(first);
+
+    expect(await screen.findByText("Added to the download list")).toBeInTheDocument();
+    const add = daemon.downloadRequests.find((request) => request.route === "POST /api/v1/hub/downloads");
+    expect(add?.body).toEqual({
+      repo: "mapleworks/heron-7b-gguf",
+      revision: fakeHubRepo.commit,
+      choice: "gguf:heron-7b-Q4_K_M.gguf",
+    });
+    const list = await screen.findByRole("table", { name: "Downloads from the Hugging Face Hub" });
+    expect(await within(list).findByText("Waiting")).toBeInTheDocument();
+    expect(await screen.findByText("In the download list")).toBeInTheDocument();
+  });
+
+  test("offers no download of a choice that misses a part", async () => {
+    const daemon = downloadDaemon();
+    const [choice] = fakeHubRepo.choices;
+    if (!choice) {
+      throw new Error("the fake repo has no choice");
+    }
+    daemon.hubRepo = { ...fakeHubRepo, choices: [{ ...choice, complete: false }] };
+    await renderDiscover(daemon);
+    const user = userEvent.setup();
+    await searchOnce(user);
+    await user.click(screen.getByRole("button", { name: "mapleworks/heron-7b-gguf" }));
+
+    expect(await screen.findByRole("button", { name: "Download" })).toBeDisabled();
+    expect(screen.getByText("Parts are missing, so Spork cannot download this choice.")).toBeInTheDocument();
   });
 });

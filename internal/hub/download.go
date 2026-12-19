@@ -53,8 +53,8 @@ var downloadIDPattern = regexp.MustCompile(`^d-[0-9a-f]{8}$`)
 
 // The messages of the download manager. They never hold the token.
 const (
-	msgNoModelsFolder   = "Spork has no models folder to download into. Choose the models folder in Settings, then try again."
-	msgNoRoot           = "Spork finds no models folder at %s. Choose a folder that exists in Settings, then try again."
+	msgNoModelsFolder   = "Spork has no models folder to download into. Choose the models folder on the Models page, then try again."
+	msgNoRoot           = "Spork finds no models folder at %s. Choose a folder that exists on the Models page, then try again."
 	msgFolderExists     = "The folder %s exists already. Spork downloads only into a new folder that it makes. Retry the download that made the folder, or move the folder away."
 	msgChoiceNotFound   = "This repo has no such choice at this revision. Open the repo again and pick a choice from its list."
 	msgChoiceIncomplete = "This choice misses a part, or the Hub states no size for one of its files, so Spork could not check the download."

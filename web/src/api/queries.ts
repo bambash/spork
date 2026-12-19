@@ -7,7 +7,7 @@
 import { QueryClient, type QueryKey } from "@tanstack/react-query";
 
 import type { EventStream } from "./events";
-import { TopicFleetInstance, TopicFleetPolicy } from "./types.gen";
+import { TopicFleetInstance, TopicFleetPolicy, TopicHubDownload, TopicHubDownloadFinished } from "./types.gen";
 
 /** The keys of the queries. A page lane adds its own here. */
 export const queryKeys = {
@@ -50,6 +50,8 @@ export const queryKeys = {
   hubRepo: ["hub.repo"],
   /** GET /api/v1/hub/card. The query adds the repo ID. */
   hubCard: ["hub.card"],
+  /** GET /api/v1/hub/downloads. The event stream says when it changes. */
+  hubDownloads: ["hub.downloads"],
   /** GET /api/v1/bench: the run that measures and the saved runs. The Bench page reads it again each second while a run measures. */
   bench: ["bench"],
   /** GET /api/v1/bench/{id}. The query adds the run ID. */
@@ -71,6 +73,10 @@ export const topicQueries: Readonly<Record<string, readonly QueryKey[]>> = {
   [TopicFleetInstance]: [queryKeys.fleet, queryKeys.fleetLog],
   // A change of the idle time or of the pinned models.
   [TopicFleetPolicy]: [queryKeys.fleetPolicy],
+  // A change of a download: its state, a file, its progress while it runs.
+  [TopicHubDownload]: [queryKeys.hubDownloads],
+  // A download that finished: the library lists its model now.
+  [TopicHubDownloadFinished]: [queryKeys.hubDownloads, queryKeys.models],
 };
 
 /**
