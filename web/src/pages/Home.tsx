@@ -1,14 +1,20 @@
 import { useMeta, useStreamStatus } from "../api/provider";
 import type { StreamStatus } from "../api/events";
+import type { Vitals } from "../api/types.gen";
 import { useT, type StringKey } from "../strings";
 import { Status, type StatusTone } from "../ui/Badge";
 import { EmptyState } from "../ui/EmptyState";
 import { GradeCard } from "../ui/GradeCard";
 import { LeaderList } from "../ui/LeaderList";
 import { Link } from "../ui/Link";
+import { Meter } from "../ui/Meter";
 import { Notice } from "../ui/Notice";
 import { Plate, PlateBar } from "../ui/Plate";
 import { Section } from "../ui/Section";
+import { commitCharge, gpuMemory, useVitals, windowsRam, type UsedOfTotal } from "./home/vitalsData";
+import { VitalsReadings } from "./home/VitalsReadings";
+import { InstanceTicket } from "./serve/InstanceTicket";
+import { currentInstance, useFleet } from "./serve/fleet";
 import styles from "./Home.module.css";
 
 const liveText: Readonly<Record<Exclude<StreamStatus, "off">, { tone: StatusTone; text: StringKey }>> = {
@@ -51,31 +57,70 @@ function AboutSpork() {
 }
 
 /**
+ * What the fleet serves: the instance that Serve shows, with links to Serve
+ * and to Chat. The empty state shows only when there is no such instance.
+ */
+function NowServing() {
+  const t = useT();
+  const fleet = useFleet();
+  const instance = currentInstance(fleet.data?.instances ?? []);
+  return (
+    <Section title={t("home.serving.title")}>
+      {instance ? (
+        <InstanceTicket instance={instance}>
+          <Link href="/serve">{t("action.openServe")}</Link>
+          <Link href="/chat">{t("action.openChat")}</Link>
+        </InstanceTicket>
+      ) : (
+        <EmptyState title={t("home.serving.empty")} action={<Link href="/models">{t("action.openModels")}</Link>}>
+          {t("home.serving.hint")}
+        </EmptyState>
+      )}
+    </Section>
+  );
+}
+
+/**
+ * The memory, from the last vitals sample: one bar for the GPU memory and one
+ * for Windows RAM, each with what is in use, and the commit charge against
+ * the commit limit. A bar without a reading says so and never shows zero.
+ */
+function MemoryPlate({ sample }: { readonly sample: Vitals | null }) {
+  const t = useT();
+  const inUse = t("home.plate.inUse");
+  const bar = (reading: UsedOfTotal | null) =>
+    reading === null
+      ? { limit: null }
+      : { limit: reading.total, segments: [{ id: "used", label: inUse, bytes: reading.used }] };
+  const commit = commitCharge(sample);
+  return (
+    <Section title={t("home.plate.title")}>
+      <Plate label={t("home.plate.title")}>
+        <PlateBar label={t("home.plate.gpu")} {...bar(gpuMemory(sample))} />
+        <PlateBar label={t("home.plate.ram")} {...bar(windowsRam(sample))} />
+      </Plate>
+      <Meter label={t("home.plate.commit")} value={commit?.used ?? null} max={commit?.total ?? 0} />
+      <p className={styles.hint}>{t("home.plate.hint")}</p>
+    </Section>
+  );
+}
+
+/**
  * Home: what is served, the memory, what needs attention, the grade, the
- * vitals, and what this Spork is. A section whose service does not exist yet
- * keeps its empty state and invents no number.
+ * vitals, and what this Spork is. The vitals and the plate follow the
+ * sampler while the page is shown. A section whose service does not exist
+ * yet keeps its empty state and invents no number.
  */
 export function Home() {
   const t = useT();
+  const samples = useVitals();
+  const latest = samples[samples.length - 1] ?? null;
   return (
     <div className={styles.home}>
       <div className={styles.column}>
-        <Section title={t("home.serving.title")}>
-          <EmptyState
-            title={t("home.serving.empty")}
-            action={<Link href="/models">{t("action.openModels")}</Link>}
-          >
-            {t("home.serving.hint")}
-          </EmptyState>
-        </Section>
+        <NowServing />
 
-        <Section title={t("home.plate.title")}>
-          <Plate label={t("home.plate.title")}>
-            <PlateBar label={t("home.plate.gpu")} limit={null} />
-            <PlateBar label={t("home.plate.ram")} limit={null} />
-          </Plate>
-          <p className={styles.hint}>{t("home.plate.hint")}</p>
-        </Section>
+        <MemoryPlate sample={latest} />
 
         <Section title={t("home.attention.title")}>
           <EmptyState title={t("home.attention.empty")}>{t("home.attention.hint")}</EmptyState>
@@ -93,7 +138,7 @@ export function Home() {
         </div>
 
         <Section title={t("home.vitals.title")}>
-          <EmptyState title={t("home.vitals.empty")}>{t("home.vitals.hint")}</EmptyState>
+          <VitalsReadings samples={samples} />
         </Section>
 
         <AboutSpork />

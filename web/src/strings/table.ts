@@ -139,7 +139,7 @@ export const table = {
   "home.plate.gpu": "GPU memory share",
   "home.plate.ram": "Windows RAM",
   "home.plate.hint":
-    "One bar for each limit. Hatching marks memory that is reserved or locked.",
+    "One bar for each limit: the GPU memory share and Windows RAM. Commit charge is the memory that Windows has promised, against the most it can promise.",
   "home.grade.hint": "Doctor checks the machine and gives a grade from A to C.",
   "home.vitals.title": "Vitals",
   "home.vitals.empty": "No readings yet.",
@@ -147,6 +147,25 @@ export const table = {
   "home.attention.title": "Needs attention",
   "home.attention.empty": "Nothing to show yet.",
   "home.attention.hint": "Findings and failures that need a decision appear here.",
+
+  // Home: the memory in use and the vitals of the machine.
+  "home.plate.inUse": "In use",
+  "home.plate.commit": "Commit charge",
+  "home.vitals.gpuUse": "GPU use",
+  "home.vitals.gpuTemp": "GPU temperature",
+  "home.vitals.gpuPower": "GPU power",
+  "home.vitals.cpuUse": "CPU use",
+  "home.vitals.diskHome": "Disk of the home folder",
+  "home.vitals.diskModels": "Disk of the models folder",
+  "home.vitals.diskFree": "{free} free of {total}",
+  "home.vitals.power": "Power source",
+  "home.vitals.powerAc": "Plugged in",
+  "home.vitals.powerBattery": "On battery",
+  "home.vitals.powerBatteryCharge": "On battery, {percent} charged",
+  "home.vitals.range": "Last ten minutes: {low} to {high}",
+  "home.vitals.noHistory": "No reading in the last ten minutes",
+  "unit.celsius": "°C",
+  "unit.watts": "W",
 
   // Home: what this daemon is, from its meta route.
   "home.about.title": "About this Spork",
