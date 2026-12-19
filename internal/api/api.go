@@ -134,6 +134,8 @@ type Services struct {
 	// GatewaySettings reads and changes the address and the port of the
 	// gateway while the daemon runs.
 	GatewaySettings GatewaySettings `feature:"gateway_settings"`
+	// Doctor runs the health checks and applies and undoes their fixes.
+	Doctor Doctor `feature:"doctor"`
 }
 
 // Daemon is what the API asks of the daemon process.
