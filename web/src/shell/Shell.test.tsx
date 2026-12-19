@@ -135,6 +135,21 @@ describe("Shell", () => {
     expect(within(pass).getByText("Not generating")).toBeInTheDocument();
   });
 
+  test("passes the generating state to the pass", () => {
+    const { hook } = memoryLocation({ path: "/" });
+    render(
+      <Router hook={hook}>
+        <PrefsProvider>
+          <Shell generating>
+            <p>The page</p>
+          </Shell>
+        </PrefsProvider>
+      </Router>,
+    );
+    const pass = screen.getByRole("group", { name: "Now serving" });
+    expect(within(pass).getByText("Generating")).toBeInTheDocument();
+  });
+
   test("speaks plainly with plain speech", () => {
     window.localStorage.setItem(PLAIN_SPEECH_KEY, "1");
     renderShell();

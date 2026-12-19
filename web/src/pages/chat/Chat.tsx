@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { useApiClient } from "../../api/provider";
 import type { ChatMessage, Instance } from "../../api/types.gen";
+import { useHoldGenerating } from "../../app/generating";
 import { useT, type Translate } from "../../strings";
 import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
@@ -10,10 +11,11 @@ import { IconStop } from "../../ui/icons";
 import { Link } from "../../ui/Link";
 import { Notice } from "../../ui/Notice";
 import { Spinner } from "../../ui/Spinner";
-import { TextField } from "../../ui/TextField";
+import { TextArea } from "../../ui/TextArea";
 import { isNotAvailable, loadingInstance, readyInstance, useFleet } from "../serve/fleet";
 import { messageOf } from "../serve/Serve";
-import { chatRequest, streamChat, type ChatOutcome } from "./chatStream";
+import { chatRequest, splitThinking, streamChat, type ChatOutcome } from "./chatStream";
+import { Markdown } from "./Markdown";
 import styles from "./Chat.module.css";
 
 // The clock of the speed. performance.now() is the one that does not jump.
@@ -81,23 +83,40 @@ export function Chat({ now = defaultNow }: ChatProps) {
   return <div className={styles.chat}>{body}</div>;
 }
 
-/** One message of the conversation: a user's message, or a reply, with its outcome. */
-interface Turn {
+/** One message of the user and the reply to it. */
+interface Exchange {
   readonly id: number;
-  readonly role: "user" | "assistant";
+  /** The message of the user. */
+  readonly prompt: string;
+  /** The thinking that came in its own field of the stream. */
+  readonly thinking: string;
+  /** The text of the reply as it came. It may start with a <think> block. */
   readonly text: string;
-  /** For an assistant turn: "streaming" until the outcome arrives. */
-  readonly outcome: ChatOutcome | "streaming" | null;
+  readonly outcome: ChatOutcome | "streaming";
 }
 
-// The line under a reply: the speed, the reason it stopped, or the failure.
-function replyNote(t: Translate, turn: Turn): ReactNode {
-  const { outcome } = turn;
-  if (outcome === null) {
-    return null;
+/**
+ * The messages of the next request. An exchange goes in only when its reply
+ * has text: a reply without text would leave an empty turn, or two user
+ * messages in a row. Thinking never goes back to the model.
+ */
+function historyOf(exchanges: readonly Exchange[], next: string): ChatMessage[] {
+  const messages: ChatMessage[] = [];
+  for (const exchange of exchanges) {
+    const { reply } = splitThinking(exchange.text);
+    if (exchange.outcome === "streaming" || reply.trim() === "") {
+      continue;
+    }
+    messages.push({ role: "user", content: exchange.prompt }, { role: "assistant", content: reply });
   }
+  messages.push({ role: "user", content: next });
+  return messages;
+}
+
+// The line under a reply: the wait, the speed, the reason it stopped, or the failure.
+function replyNote(t: Translate, outcome: ChatOutcome | "streaming", waiting: boolean): ReactNode {
   if (outcome === "streaming") {
-    return turn.text === "" ? (
+    return waiting ? (
       <p className={styles.quiet}>
         <Spinner size={14} /> {t("chat.waiting")}
       </p>
@@ -134,6 +153,27 @@ function replyNote(t: Translate, turn: Turn): ReactNode {
   }
 }
 
+/** Props of the thinking of a reply. */
+interface ThinkingProps {
+  readonly text: string;
+  /** True while the model thinks: the part is open, and closes when the reply starts. */
+  readonly live: boolean;
+}
+
+// The thinking of the model, above its reply. The user can open and close it.
+function Thinking({ text, live }: ThinkingProps) {
+  const t = useT();
+  return (
+    <details className={styles.thinking} open={live}>
+      <summary>
+        {live ? <Spinner size={14} /> : null}
+        {t(live ? "chat.thinking.live" : "chat.thinking.done")}
+      </summary>
+      <p className={styles.thought}>{text}</p>
+    </details>
+  );
+}
+
 /** Props of a conversation with one ready instance. */
 interface ConversationProps {
   readonly instance: Instance;
@@ -147,37 +187,31 @@ interface ConversationProps {
 function Conversation({ instance, now }: ConversationProps) {
   const t = useT();
   const client = useApiClient();
-  const [turns, setTurns] = useState<readonly Turn[]>([]);
+  const [exchanges, setExchanges] = useState<readonly Exchange[]>([]);
   const [draft, setDraft] = useState("");
   const [streaming, setStreaming] = useState(false);
   const controller = useRef<AbortController | null>(null);
   const nextId = useRef(0);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  // The pass shows that a model generates while this page reads a reply.
+  useHoldGenerating(streaming);
 
   // Leaving the page stops a reply that runs.
   useEffect(() => () => controller.current?.abort(), []);
+
+  const update = (id: number, change: (exchange: Exchange) => Exchange): void =>
+    setExchanges((all) => all.map((exchange) => (exchange.id === id ? change(exchange) : exchange)));
 
   const send = async (): Promise<void> => {
     const text = draft.trim();
     if (text === "" || streaming) {
       return;
     }
-    // Every user message, and every reply that has text, goes back to the model.
-    const history: ChatMessage[] = [];
-    for (const turn of turns) {
-      if (turn.role === "user" || turn.text !== "") {
-        history.push({ role: turn.role, content: turn.text });
-      }
-    }
-    history.push({ role: "user", content: text });
-
-    const replyId = nextId.current + 1;
-    setTurns((all) => [
-      ...all,
-      { id: nextId.current, role: "user", text, outcome: null },
-      { id: replyId, role: "assistant", text: "", outcome: "streaming" },
-    ]);
-    nextId.current += 2;
+    const messages = historyOf(exchanges, text);
+    const id = nextId.current;
+    nextId.current += 1;
+    setExchanges((all) => [...all, { id, prompt: text, thinking: "", text: "", outcome: "streaming" }]);
     setDraft("");
     setStreaming(true);
 
@@ -185,16 +219,16 @@ function Conversation({ instance, now }: ConversationProps) {
     controller.current = abort;
     const outcome = await streamChat({
       client,
-      request: chatRequest(instance.served_name, history),
+      request: chatRequest(instance.served_name, messages),
       signal: abort.signal,
       now,
-      onText: (piece) =>
-        setTurns((all) => all.map((turn) => (turn.id === replyId ? { ...turn, text: turn.text + piece } : turn))),
+      onText: (piece) => update(id, (exchange) => ({ ...exchange, text: exchange.text + piece })),
+      onThinking: (piece) => update(id, (exchange) => ({ ...exchange, thinking: exchange.thinking + piece })),
     });
     if (controller.current !== abort) {
       return;
     }
-    setTurns((all) => all.map((turn) => (turn.id === replyId ? { ...turn, outcome } : turn)));
+    update(id, (exchange) => ({ ...exchange, outcome }));
     setStreaming(false);
     controller.current = null;
   };
@@ -207,15 +241,29 @@ function Conversation({ instance, now }: ConversationProps) {
     if (streaming) {
       return;
     }
-    setTurns([]);
+    setExchanges([]);
     inputRef.current?.focus();
   };
 
-  // Escape stops a reply that runs. It does nothing else.
-  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
-    if (event.key === "Escape" && streaming) {
+  // A message without an answer goes back into the box. The user sends it.
+  const sendAgain = (prompt: string): void => {
+    setDraft(prompt);
+    inputRef.current?.focus();
+  };
+
+  // Enter sends, Shift+Enter makes a new line, Escape stops a reply that runs.
+  // An Enter that ends the composition of an input method sends nothing.
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
+    if (event.key === "Escape") {
+      if (streaming) {
+        event.preventDefault();
+        stop();
+      }
+      return;
+    }
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      stop();
+      void send();
     }
   };
 
@@ -223,22 +271,48 @@ function Conversation({ instance, now }: ConversationProps) {
     <>
       <div className={styles.partner}>
         <span>{t("chat.partner", { model: instance.model_name })}</span>
-        <Button size="small" variant="quiet" disabled={streaming || turns.length === 0} onClick={clear}>
+        <Button size="small" variant="quiet" disabled={streaming || exchanges.length === 0} onClick={clear}>
           {t("action.newConversation")}
         </Button>
       </div>
 
-      {turns.length === 0 ? (
+      {exchanges.length === 0 ? (
         <EmptyState title={t("chat.empty.title")}>{t("chat.empty.hint")}</EmptyState>
       ) : (
         <ol className={styles.log} role="log" aria-label={t("chat.log.label")} aria-busy={streaming}>
-          {turns.map((turn) => (
-            <li key={turn.id} className={turn.role === "user" ? styles.user : styles.reply}>
-              <p className={styles.who}>{turn.role === "user" ? t("chat.you") : instance.model_name}</p>
-              <p className={styles.text}>{turn.text}</p>
-              {replyNote(t, turn)}
-            </li>
-          ))}
+          {exchanges.map((exchange) => {
+            const parts = splitThinking(exchange.text);
+            const thinking = [exchange.thinking.trim(), parts.thinking].filter((part) => part !== "").join("\n\n");
+            const hasReply = parts.reply.trim() !== "";
+            const live = exchange.outcome === "streaming";
+            // A reply stopped before its first word is not shown. Its message
+            // shows as not answered instead.
+            const dropped = exchange.outcome !== "streaming" && exchange.outcome.kind === "stopped" && !hasReply;
+            return (
+              <Fragment key={exchange.id}>
+                <li className={styles.user}>
+                  <p className={styles.who}>{t("chat.you")}</p>
+                  <p className={styles.text}>{exchange.prompt}</p>
+                  {!live && !hasReply ? (
+                    <div className={styles.unanswered}>
+                      <p className={styles.quiet}>{t("chat.unanswered")}</p>
+                      <Button size="small" variant="quiet" onClick={() => sendAgain(exchange.prompt)}>
+                        {t("action.sendAgain")}
+                      </Button>
+                    </div>
+                  ) : null}
+                </li>
+                {dropped ? null : (
+                  <li className={styles.reply}>
+                    <p className={styles.who}>{instance.model_name}</p>
+                    {thinking !== "" ? <Thinking text={thinking} live={live && !hasReply} /> : null}
+                    {hasReply ? <Markdown text={parts.reply} /> : null}
+                    {replyNote(t, exchange.outcome, live && !hasReply && thinking === "")}
+                  </li>
+                )}
+              </Fragment>
+            );
+          })}
         </ol>
       )}
 
@@ -249,14 +323,14 @@ function Conversation({ instance, now }: ConversationProps) {
           void send();
         }}
       >
-        <TextField
+        <TextArea
           ref={inputRef}
           label={t("chat.input.label")}
           hint={t("chat.input.hint")}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={onKeyDown}
-          autoComplete="off"
+          rows={1}
         />
         {/* One button for both: the focus stays on it from Send to Stop and back. */}
         <Button

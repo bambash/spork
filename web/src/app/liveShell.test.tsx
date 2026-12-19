@@ -7,7 +7,7 @@ import { memoryLocation } from "wouter/memory-location";
 import { App } from "../App";
 import { SESSION_KEY } from "../api/session";
 import { signedInApi, type TestApi } from "../test/api";
-import { FakeDaemon } from "../test/fakeDaemon";
+import { chatEnd, chatEvent, ChatStream, FakeDaemon, fakeInstance, textChunk } from "../test/fakeDaemon";
 import { fetchCalls } from "../test/fetchLog";
 import { settleUntil } from "../test/sessionEnv";
 import { PLAIN_SPEECH_KEY, THEME_KEY } from "./prefs";
@@ -23,9 +23,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function renderSignedIn(daemon = new FakeDaemon()) {
+async function renderSignedIn(daemon = new FakeDaemon(), path = "/") {
   current = await signedInApi(daemon);
-  const { hook } = memoryLocation({ path: "/" });
+  const { hook } = memoryLocation({ path });
   return render(
     <Router hook={hook}>
       <App api={current.api} />
@@ -100,6 +100,23 @@ describe("the shell with a session", () => {
     expect(current.api.queries.getQueryCache().getAll()).not.toHaveLength(0);
     await current.api.session.signOut();
     expect(current.api.queries.getQueryCache().getAll()).toHaveLength(0);
+  });
+
+  test("lights the pilot light of the pass while the chat page streams a reply", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [fakeInstance({ state: "ready", progress: 1, ready_at: "2026-01-01T00:00:03Z", load_seconds: 3 })];
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const user = userEvent.setup();
+    await renderSignedIn(daemon, "/chat");
+    const pass = screen.getByRole("group", { name: "Now serving" });
+    expect(within(pass).getByText("Not generating")).toBeInTheDocument();
+
+    await user.type(await screen.findByRole("textbox", { name: "Message" }), "Hello{Enter}");
+    expect(await within(pass).findByText("Generating")).toBeInTheDocument();
+
+    stream.send(chatEvent(textChunk("Hi")) + chatEnd(2));
+    expect(await within(pass).findByText("Not generating")).toBeInTheDocument();
   });
 });
 

@@ -1,0 +1,51 @@
+/* A reply. A line break inside a paragraph stays, as the model wrote it. */
+.markdown {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.markdown p {
+  margin: 0;
+}
+
+.heading {
+  margin: 0;
+  font: var(--type-heading);
+}
+
+.list {
+  margin: 0;
+  padding-left: var(--space-5);
+}
+
+.list > li + li,
+.list > li > * + * {
+  margin-top: var(--space-1);
+}
+
+.quote {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding-left: var(--space-4);
+  border-left: var(--line) solid var(--rule-strong);
+  color: var(--ink-2);
+}
+
+.code {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-control);
+  background: var(--press);
+  font-family: var(--font-mono);
+  font-size: var(--text-small);
+}
+
+.rule {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-top: var(--line) solid var(--rule);
+}

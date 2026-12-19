@@ -39,6 +39,19 @@ function readyDaemon(): FakeDaemon {
   return daemon;
 }
 
+/** Returns a chunk with new thinking, in the field that the engine uses. */
+function thinkingChunk(text: string, field: "reasoning_content" | "reasoning" = "reasoning_content") {
+  return { id: "chat-1", model: "demo-chat", choices: [{ index: 0, delta: { [field]: text }, finish_reason: null }], usage: null };
+}
+
+/** Answers a chat request at once with a short reply. */
+function quickReply(text: string): Response {
+  return new Response(chatEvent(textChunk(text)) + chatEnd(1), {
+    status: 200,
+    headers: { "Content-Type": "text/event-stream" },
+  });
+}
+
 /** Waits for the form of the page, then returns its message field. */
 async function message() {
   return screen.findByRole("textbox", { name: "Message" });
@@ -205,5 +218,147 @@ describe("Chat", () => {
       expect(text).not.toContain("Hello");
       expect(text).not.toContain("Hi there");
     }
+  });
+
+  test("shows the thinking while it arrives, then the reply, and sends no thinking back", async () => {
+    const daemon = readyDaemon();
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    await user.type(await message(), "Hello{Enter}");
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    stream.send(chatEvent(thinkingChunk("Let me ")));
+    stream.send(chatEvent(thinkingChunk("think.", "reasoning")));
+    expect(await within(log).findByText("Let me think.")).toBeInTheDocument();
+    expect(within(log).queryByText("Waiting for the reply")).not.toBeInTheDocument();
+    expect(within(log).getByText("Thinking")).toBeInTheDocument();
+    const details = log.querySelector("details");
+    expect(details).toHaveAttribute("open");
+
+    stream.send(chatEvent(textChunk("Hi there.")));
+    expect(await within(log).findByText("Hi there.")).toBeInTheDocument();
+    expect(details).not.toHaveAttribute("open");
+    expect(within(log).getByText("Thinking before the reply")).toBeInTheDocument();
+    stream.send(chatEnd(5));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument());
+
+    daemon.chatHandler = () => quickReply("Fine.");
+    await user.type(await message(), "Again{Enter}");
+    await waitFor(() => expect(daemon.chats).toHaveLength(2));
+    expect(daemon.chats[1]).toMatchObject({
+      messages: [
+        { role: "user", content: "Hello" },
+        { role: "assistant", content: "Hi there." },
+        { role: "user", content: "Again" },
+      ],
+    });
+  });
+
+  test("splits a <think> block at the start of the reply into thinking and reply", async () => {
+    const daemon = readyDaemon();
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    await user.type(await message(), "Hello{Enter}");
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    stream.send(chatEvent(textChunk("<thi")));
+    stream.send(chatEvent(textChunk("nk>Plan the greeting.")));
+    expect(await within(log).findByText("Plan the greeting.")).toBeInTheDocument();
+    expect(log.querySelector("details")).toHaveAttribute("open");
+    expect(within(log).queryByText(/<think>/)).not.toBeInTheDocument();
+
+    stream.send(chatEvent(textChunk("</think>\n\nHi there.")));
+    expect(await within(log).findByText("Hi there.")).toBeInTheDocument();
+    expect(log.querySelector("details")).not.toHaveAttribute("open");
+    stream.send(chatEnd(9));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument());
+
+    daemon.chatHandler = () => quickReply("Fine.");
+    await user.type(await message(), "Again{Enter}");
+    await waitFor(() => expect(daemon.chats).toHaveLength(2));
+    expect(daemon.chats[1]).toMatchObject({
+      messages: [
+        { role: "user", content: "Hello" },
+        { role: "assistant", content: "Hi there." },
+        { role: "user", content: "Again" },
+      ],
+    });
+  });
+
+  test("leaves a reply stopped before its first word out of the next request, and offers the message again", async () => {
+    const daemon = readyDaemon();
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    await user.type(await message(), "Hello{Enter}");
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    stream.send(chatEvent(thinkingChunk("Let me think.")));
+    await within(log).findByText("Let me think.");
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(stream.cancelled).toBe(true));
+
+    expect(await within(log).findByText(/^Not answered\./)).toBeInTheDocument();
+    expect(within(log).queryByText("Let me think.")).not.toBeInTheDocument();
+    expect(within(log).queryByText(/Stopped\. The text above/)).not.toBeInTheDocument();
+    expect(within(log).getAllByRole("listitem")).toHaveLength(1);
+
+    await user.click(within(log).getByRole("button", { name: "Send again" }));
+    const box = await message();
+    expect(box).toHaveValue("Hello");
+    expect(document.activeElement).toBe(box);
+
+    daemon.chatHandler = () => quickReply("Hi.");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(daemon.chats).toHaveLength(2));
+    expect(daemon.chats[1]).toMatchObject({ messages: [{ role: "user", content: "Hello" }] });
+  });
+
+  test("sends a reply stopped after some text as the assistant turn", async () => {
+    const daemon = readyDaemon();
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    await user.type(await message(), "Hello{Enter}");
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    stream.send(chatEvent(textChunk("Hi")));
+    await within(log).findByText("Hi");
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    expect(await within(log).findByText(/Stopped\. The text above/)).toBeInTheDocument();
+    expect(within(log).queryByText(/^Not answered\./)).not.toBeInTheDocument();
+
+    daemon.chatHandler = () => quickReply("Fine.");
+    await user.type(await message(), "Again{Enter}");
+    await waitFor(() => expect(daemon.chats).toHaveLength(2));
+    expect(daemon.chats[1]).toMatchObject({
+      messages: [
+        { role: "user", content: "Hello" },
+        { role: "assistant", content: "Hi" },
+        { role: "user", content: "Again" },
+      ],
+    });
+  });
+
+  test("adds a line with Shift+Enter and sends with Enter", async () => {
+    const daemon = readyDaemon();
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    const box = await message();
+    await user.type(box, "Line one{Shift>}{Enter}{/Shift}Line two");
+    expect(box).toHaveValue("Line one\nLine two");
+    expect(daemon.chats).toHaveLength(0);
+
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(daemon.chats).toHaveLength(1));
+    expect(daemon.chats[0]).toMatchObject({ messages: [{ role: "user", content: "Line one\nLine two" }] });
+    expect(box).toHaveValue("");
   });
 });

@@ -2,6 +2,7 @@ import { Suspense, useEffect, useRef, type ReactNode } from "react";
 import { Route, Switch, useLocation } from "wouter";
 
 import { ApiProvider, useMeta, useSessionState, useSignOut, useStreamStatus, type Api } from "./api/provider";
+import { GeneratingProvider, useGenerating } from "./app/generating";
 import { PrefsProvider } from "./app/prefs";
 import { RootBoundary } from "./app/RootBoundary";
 import { routes, type RouteEntry } from "./app/routes";
@@ -92,7 +93,7 @@ function useFocusOnNavigation(): void {
   }, [location]);
 }
 
-/** The shell with what the daemon says: its version, demo mode, and the state of live updates. */
+/** The shell with what the daemon says (its version, demo mode, the state of live updates) and whether a reply streams. */
 function LiveShell({ children }: { readonly children: ReactNode }) {
   const t = useT();
   const session = useSessionState();
@@ -105,6 +106,7 @@ function LiveShell({ children }: { readonly children: ReactNode }) {
     .filter(isActive)
     .map((instance) => <InstanceTicket key={instance.id} instance={instance} compact />);
   const signedIn = session.kind === "signedIn";
+  const generating = useGenerating();
   // The first connection is quick on loopback, so only a break is worth a word.
   const paused = signedIn && (stream === "down" || !session.proved);
   return (
@@ -118,6 +120,7 @@ function LiveShell({ children }: { readonly children: ReactNode }) {
         ) : null
       }
       tickets={tickets}
+      generating={generating}
       version={meta?.version}
       onSignOut={signedIn ? () => void signOut() : undefined}
     >
@@ -129,20 +132,22 @@ function LiveShell({ children }: { readonly children: ReactNode }) {
 function Workbench() {
   useFocusOnNavigation();
   return (
-    <LiveShell>
-      <Switch>
-        {routes.map((route) => (
-          <Route key={route.id} path={route.path} nest={route.nest ?? false}>
-            <RoutePage route={route} />
+    <GeneratingProvider>
+      <LiveShell>
+        <Switch>
+          {routes.map((route) => (
+            <Route key={route.id} path={route.path} nest={route.nest ?? false}>
+              <RoutePage route={route} />
+            </Route>
+          ))}
+          <Route>
+            <TitledPage title="notfound.title" strapline="notfound.strapline">
+              <NotFound />
+            </TitledPage>
           </Route>
-        ))}
-        <Route>
-          <TitledPage title="notfound.title" strapline="notfound.strapline">
-            <NotFound />
-          </TitledPage>
-        </Route>
-      </Switch>
-    </LiveShell>
+        </Switch>
+      </LiveShell>
+    </GeneratingProvider>
   );
 }
 
