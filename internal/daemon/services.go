@@ -296,7 +296,9 @@ func buildFleet(w *wiring) (*fleet.Manager, error) {
 // demand through it when gateway.load_on_demand is true. An instance leaves
 // Serving when its stop is asked, before the engine is stopped. The gateway
 // host binds the gateway again when the workbench changes its address, and
-// then updates the run file and the meta route itself.
+// then updates the run file and the meta route itself. The gateway checks the
+// API keys in the state folder. A host that other machines reach binds
+// 127.0.0.1 instead while no key exists.
 func buildGateway(ctx context.Context, w *wiring, fleetMgr *fleet.Manager) error {
 	demand, err := gateway.NewDemand(gateway.DemandOptions{
 		Fleet:   demandFleet{servingTargets{fleetMgr}},
@@ -307,8 +309,9 @@ func buildGateway(ctx context.Context, w *wiring, fleetMgr *fleet.Manager) error
 	if err != nil {
 		return fmt.Errorf("build the load on demand of the gateway: %w", err)
 	}
-	host := newGatewayHost(w, demand)
-	first, err := host.bind(w.cfg.Gateway.Host, w.cfg.Gateway.Port, w.cfg.Gateway.LAN)
+	keys := gateway.NewKeys(gateway.KeysOptions{Dir: w.layout.StateDir(), Now: w.clock.Now, Logger: w.log})
+	host := newGatewayHost(w, demand, keys)
+	first, err := host.bindAtStart(ctx, w.cfg.Gateway)
 	if err != nil {
 		if hasCode(err, gateway.CodePortInUse) {
 			return portInUse(w.cfg.Gateway.Port, "gateway.port", err)
@@ -319,6 +322,7 @@ func buildGateway(ctx context.Context, w *wiring, fleetMgr *fleet.Manager) error
 	w.onShutdown("gateway", host.shutdown)
 	w.services.Chat = host.Internal()
 	w.services.GatewaySettings = host
+	w.services.GatewayKeys = host
 	w.gwHost = host
 	w.gatewayAddr = first.addr
 	w.log.InfoContext(ctx, "the gateway listens", "address", w.gatewayAddr)

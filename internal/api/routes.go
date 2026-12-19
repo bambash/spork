@@ -46,6 +46,9 @@ func (s *Server) routes() {
 
 	s.route("GET /api/v1/settings/gateway", session, s.handleGatewaySettings)
 	s.route("PUT /api/v1/settings/gateway", session, s.handleGatewaySettingsPut)
+	s.route("GET /api/v1/gateway/keys", session, s.handleGatewayKeys)
+	s.route("POST /api/v1/gateway/keys", session, s.handleGatewayKeyCreate)
+	s.route("DELETE /api/v1/gateway/keys/{id}", session, s.handleGatewayKeyRevoke)
 	s.route("GET /api/v1/settings/models", session, s.handleModelFolders)
 	s.route("PUT /api/v1/settings/models", session, s.handleModelFoldersPut)
 

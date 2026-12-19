@@ -170,7 +170,7 @@ run\daemon.lock        held by the running daemon, so a second one does not star
 run\admin.token        admin API token (readable by the user only)
 run\sessions.json      the workbench sessions, as digests (readable by the user only)
 run\instances\<id>\    files of one engine start: its key file, a rendered config
-state\*.json           fleet, installations, jobs, doctor journal
+state\*.json           fleet, installations, jobs, doctor journal, API keys as salted hashes (keys.json, readable by the user only) and their last use (keys-used.json)
 recipes\*.toml         launch settings per model
 engines\<engine>\<version>\   managed engine installs
 tools\uv\              the Python tool Spork manages for engines that need Python
@@ -504,12 +504,17 @@ classified reason and the log tail.
 
 ### 6.3 Gateway
 
-- Keys: named, shown once, stored hashed. A key can be limited to inference.
+- Keys: named, shown once, stored as a salted SHA-256 hash. A key is `spork_` and 32
+  random bytes, sent as `Authorization: Bearer` or `x-api-key`. The scope `inference`
+  reaches a loaded model; `inference+models` also lists the models and loads one on
+  demand. While no key exists, a request on loopback needs none. Once a key exists,
+  every request but `/health` needs one. The workbench Chat uses the internal handler
+  and needs no key.
 - Loopback by default. Binding an address that other machines reach needs the switch
-  `gateway.lan`. The Settings page sets it with the address: true for every address that
-  is not loopback. Until keys exist, such a bind needs no key, and every machine on the
-  network can use the loaded model; the page says so. Keys come later: when they exist,
-  a bind on the LAN will need at least one (decision D36).
+  `gateway.lan`, which the Settings page sets with the address, and at least one key
+  (decision D37). A save of such an address without a key is refused. A start with such
+  an address and no key binds `127.0.0.1` and says why. The last key cannot be revoked
+  while the gateway address is such an address.
 - The request log keeps numbers only (time, model, tokens, timings, cache hits, status).
   It keeps no prompt or reply text.
 
@@ -523,7 +528,7 @@ classified reason and the log tail.
 | Another user on the same machine | The admin API needs a token. The token file, the session list and the key files are readable by the owner only. The control listener and the gateway hold their addresses with exclusive use, so no other program shares an address with Spork while Spork runs. The workbench keeps its session in browser storage, which is scoped to the port, and not in a cookie, which is not |
 | Another program that takes Spork's port after Spork has stopped | The command line and the tray prove every connection before they send the admin token. The workbench asks for a proof after a page load, after a failed request and when the event stream breaks. Every session ends when the daemon did not stop cleanly, and each one 30 days after its last use |
 | A script injected into the workbench | The workbench shows model cards, logs, file names and model output as text: no raw HTML, and no HTML from Markdown. As a second line, the content security policy allows scripts from the workbench's own origin only, no inline script, and no connection to another origin |
-| A machine on the network | The control listener is loopback only. The gateway binds the LAN only with `gateway.lan`; until keys exist it then admits every machine on the network (D36) |
+| A machine on the network | The control listener is loopback only. The gateway binds the LAN only with `gateway.lan` and at least one API key, and then every request but the health check needs a key (D37) |
 | A secret in a process list or a log | Keys travel by environment or by file. Logs and errors are scrubbed |
 | A tampered download | Signature or SHA-256 before anything is unpacked or run |
 | A request that makes an engine read local files | Engines are told to treat gateway traffic as remote |
@@ -638,3 +643,4 @@ edit old rows; supersede them.
 | D34 | 2026-12-19 | An option of an engine build is closed until its adapter has sorted it. The adapter reads the options of a build and offers only the ones that its own table names as open. | An engine gains options with every release, and a new option can open a listener, load a script or read a file. A list of refused options cannot name an option that does not exist yet. An allow-list fails closed. |
 | D35 | 2026-12-19 | Until the fleet can attach to an engine again, the daemon stops its engines when it stops. D6 stays the goal. | An engine that outlives a daemon which cannot find it again holds memory that no part of Spork can show or free. The next daemon would have to stop it anyway. |
 | D36 | 2026-12-19 | The gateway may bind an address that other machines reach with `gateway.lan` true and no API key, until keys exist. The workbench sets `gateway.lan` from the address that the user chooses. | The owner wants other machines to reach the served model now, and keys are a feature of their own. The Settings page says in plain words that every machine on the network can then use the loaded model, and that Windows may ask whether Spork may use the network. |
+| D37 | 2026-12-19 | Replaces D36. The gateway binds an address that other machines reach only while at least one API key exists. A save of such an address without a key is refused; a start with one falls back to `127.0.0.1` and reports it; the last key cannot be revoked while the address is such an address. | Keys exist now, so the open LAN of D36 is no longer needed. A start must not fail for a setting that the user can fix in the workbench, so it falls back to loopback rather than to no gateway. |

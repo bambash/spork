@@ -561,6 +561,7 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 	s.srv.services.GatewaySettings = &stubGatewaySettings{
 		out: apitypes.GatewaySettings{Host: "127.0.0.1", Port: 7775, BoundAddr: "127.0.0.1:7775", ClientURLs: []string{}},
 	}
+	s.srv.services.GatewayKeys = &stubGatewayKeys{}
 	s.srv.services.ModelFolders = &stubModelFolders{out: apitypes.ModelFolders{ExtraDirs: []string{}}}
 	first, second := s.signIn(), s.signIn()
 	at := withHost(s.host)
@@ -610,6 +611,9 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 		request(http.MethodPost, "/api/v1/doctor/fixes/example-fix/undo", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/settings/gateway", at, withBearer(s.token)),
 		request(http.MethodPut, "/api/v1/settings/gateway", at, withBearer(s.token), withJSON(`{"host":"127.0.0.1","port":7775}`)),
+		request(http.MethodGet, "/api/v1/gateway/keys", at, withBearer(s.token)),
+		request(http.MethodPost, "/api/v1/gateway/keys", at, withBearer(s.token), withJSON(`{"name":"ci-runner","scope":"inference"}`)),
+		request(http.MethodDelete, "/api/v1/gateway/keys/a1b2c3d4e5f6", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/settings/models", at, withBearer(s.token)),
 		request(http.MethodPut, "/api/v1/settings/models", at, withBearer(s.token), withJSON(`{"dir":"","extra_dirs":[]}`)),
 

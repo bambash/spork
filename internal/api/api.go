@@ -139,6 +139,8 @@ type Services struct {
 	// ModelFolders reads and changes the folders that the model library
 	// scans, while the daemon runs.
 	ModelFolders ModelFolders `feature:"model_folders"`
+	// GatewayKeys lists, creates and revokes the API keys of the gateway.
+	GatewayKeys GatewayKeys `feature:"gateway_keys"`
 }
 
 // Daemon is what the API asks of the daemon process.

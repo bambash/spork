@@ -1118,6 +1118,88 @@ export const CodeNoFreePort = "no_free_port";
 export const CodeOptionValueInvalid = "option_value_invalid";
 
 //////////
+// source: gateway.go
+
+/**
+ * GatewayScopeInference reaches the routes that send a request to a
+ * loaded model.
+ */
+export const GatewayScopeInference = "inference";
+/**
+ * GatewayScopeInferenceModels also reaches the model list and the load
+ * of a model on demand.
+ */
+export const GatewayScopeInferenceModels = "inference+models";
+/**
+ * GatewayKey is one API key of the gateway. It never holds the value of
+ * the key.
+ */
+export interface GatewayKey {
+  /**
+   * ID names the key in the routes and in the log.
+   */
+  id: string;
+  /**
+   * Name says where the key is used. The user chooses it.
+   */
+  name: string;
+  /**
+   * Scope is GatewayScopeInference or GatewayScopeInferenceModels.
+   */
+  scope: string;
+  /**
+   * CreatedAt is when the key was created.
+   */
+  created_at: string /* RFC 3339 */;
+  /**
+   * LastUsedAt is the last request with the key, to the minute, or null
+   * for a key that no request has used.
+   */
+  last_used_at: string /* RFC 3339 */ | null;
+}
+/**
+ * GatewayKeyList is the answer of GET /api/v1/gateway/keys, oldest first.
+ */
+export interface GatewayKeyList {
+  keys: GatewayKey[];
+}
+/**
+ * GatewayKeyCreateRequest is the body of POST /api/v1/gateway/keys.
+ */
+export interface GatewayKeyCreateRequest {
+  /**
+   * Name has 1 to 64 characters and no control character.
+   */
+  name: string;
+  /**
+   * Scope is GatewayScopeInference or GatewayScopeInferenceModels. Empty
+   * means GatewayScopeInference.
+   */
+  scope: string;
+}
+/**
+ * GatewayKeyCreated is the answer of POST /api/v1/gateway/keys. It is the
+ * only answer that holds the value of a key: Spork keeps a hash.
+ */
+export interface GatewayKeyCreated {
+  key: GatewayKey;
+  /**
+   * Value is the key, for the Authorization or the x-api-key header.
+   */
+  value: string;
+}
+/**
+ * The values of the detail "field" of an error of POST
+ * /api/v1/gateway/keys.
+ */
+export const GatewayKeyFieldName = "name";
+/**
+ * The values of the detail "field" of an error of POST
+ * /api/v1/gateway/keys.
+ */
+export const GatewayKeyFieldScope = "scope";
+
+//////////
 // source: machine.go
 
 /**
@@ -1745,10 +1827,18 @@ export interface GatewaySettings {
    * machine. The list is empty when the gateway listens on nothing.
    */
   client_urls: string[];
+  /**
+   * LANFallback says that Host is an address that other machines can
+   * reach, but no API key existed when the daemon started, so the gateway
+   * listens on 127.0.0.1. Create a key and save the address again.
+   */
+  lan_fallback?: boolean;
 }
 /**
  * GatewaySettingsRequest is the body of PUT /api/v1/settings/gateway. The
- * daemon sets gateway.lan from the host.
+ * daemon sets gateway.lan from the host. A host that other machines can
+ * reach needs an API key: without one the answer is 400 with the code
+ * key_required and the field host.
  */
 export interface GatewaySettingsRequest {
   /**

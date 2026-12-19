@@ -48,11 +48,19 @@ var allowed = map[string]entry{
 	"/health":                   {http.MethodGet, kindHealth},
 }
 
-// call is what one request leaves for the log.
+// call is the record of one request, for the log. An observer of the
+// gateway, such as the request log, reads it too.
 type call struct {
 	instance string
 	code     string
 	listed   bool
+	// keyID and keyName name the API key of a request that passed the key
+	// check of the public listener. Both are empty for a request without a
+	// key. They never hold the value of the key.
+	keyID   string
+	keyName string
+	// scope is the scope of that key, or empty.
+	scope Scope
 }
 
 // recorder keeps the status and the size of an answer for the log.
@@ -134,6 +142,9 @@ func (g *Gateway) logRequest(r *http.Request, c *call, status int, took time.Dur
 	if c.code != "" {
 		attrs = append(attrs, slog.String("code", c.code))
 	}
+	if c.keyID != "" {
+		attrs = append(attrs, slog.String("key", c.keyID))
+	}
 	g.log.LogAttrs(r.Context(), level, "gateway request", attrs...)
 }
 
@@ -168,6 +179,10 @@ func (g *Gateway) handle(w http.ResponseWriter, r *http.Request, c *call, public
 		return
 	}
 
+	if public && !g.checkKey(w, r, c, ent) {
+		return
+	}
+
 	switch ent.kind {
 	case kindHealth:
 		g.serveHealth(w)
@@ -181,6 +196,10 @@ func (g *Gateway) handle(w http.ResponseWriter, r *http.Request, c *call, public
 // checkHeaders makes the checks of the public listener. It answers and
 // returns false when one fails.
 func (g *Gateway) checkHeaders(w http.ResponseWriter, r *http.Request, c *call) bool {
+	if headerLines(r.Header) > maxHeaders {
+		refuse(w, r, c, tooManyHeaders)
+		return false
+	}
 	h := g.held.Load()
 	var hosts, origins []string
 	if h != nil {
@@ -301,6 +320,12 @@ func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, ro
 	m, ok := g.demand.find(r.Context(), name)
 	if !ok {
 		refuse(w, r, c, *p)
+		return
+	}
+	// A load can stop the model that runs, which a key of the scope
+	// inference may not do.
+	if c.scope == ScopeInference {
+		refuse(w, r, c, refusedLoadScope)
 		return
 	}
 	g.serveLoad(w, r, c, route, body, name, m)
