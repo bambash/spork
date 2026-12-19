@@ -12,6 +12,7 @@ import { TextField } from "../../ui/TextField";
 import { isNotAvailable } from "../serve/fleet";
 import { messageOf } from "../serve/Serve";
 import { fieldOf, hostOf, modeOf, parsePort, useGatewaySettings, useSaveGateway, type AddressMode } from "./gateway";
+import { useGatewayKeys } from "./keys";
 import styles from "./Settings.module.css";
 
 /** A problem that the page finds before it sends the request. */
@@ -40,6 +41,9 @@ function Listening({ settings }: { readonly settings: GatewaySettings }) {
 function GatewayForm({ saved }: { readonly saved: GatewaySettings }) {
   const t = useT();
   const save = useSaveGateway();
+  const keys = useGatewayKeys();
+  // While no key exists, an address for other machines is refused, so the page says so first.
+  const noKey = keys.data !== undefined && keys.data.keys.length === 0;
   const [mode, setMode] = useState<AddressMode>(() => modeOf(saved.host));
   const [typed, setTyped] = useState(() => (modeOf(saved.host) === "address" ? saved.host : ""));
   const [portText, setPortText] = useState(() => String(saved.port));
@@ -119,7 +123,12 @@ function GatewayForm({ saved }: { readonly saved: GatewaySettings }) {
         onChange={(event) => setPortText(event.target.value)}
         className={styles.port}
       />
-      {mode !== "local" ? (
+      {mode !== "local" && noKey ? (
+        <Notice kind="caution" title={t("settings.gateway.lan.noKey.title")}>
+          {t("settings.gateway.lan.noKey.body")}
+        </Notice>
+      ) : null}
+      {mode !== "local" && !noKey ? (
         <Notice kind="caution" title={t("settings.gateway.lan.title")}>
           {t("settings.gateway.lan.body")}
         </Notice>
@@ -133,6 +142,11 @@ function GatewayForm({ saved }: { readonly saved: GatewaySettings }) {
       {save.isError && !besideField ? (
         <Notice kind="failure" live title={t("settings.gateway.saveFailed")}>
           {messageOf(t, save.error)}
+        </Notice>
+      ) : null}
+      {saved.lan_fallback === true ? (
+        <Notice kind="caution" title={t("settings.gateway.fallback.title")}>
+          {t("settings.gateway.fallback.body", { host: saved.host })}
         </Notice>
       ) : null}
       <Listening settings={saved} />

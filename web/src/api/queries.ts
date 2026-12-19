@@ -23,6 +23,8 @@ export const queryKeys = {
   fleetLog: ["fleet.log"],
   /** GET /api/v1/settings/gateway. */
   gatewaySettings: ["settings.gateway"],
+  /** GET /api/v1/gateway/keys. It never holds the value of a key. */
+  gatewayKeys: ["gateway.keys"],
   /** GET /api/v1/doctor: the last report of the doctor. A fresh run replaces it. */
   doctor: ["doctor"],
   /** GET /api/v1/settings/models. */
