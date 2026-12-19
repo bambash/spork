@@ -1,0 +1,448 @@
+package api
+
+import (
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"os"
+	"runtime"
+	"slices"
+	"sync"
+	"time"
+
+	"spork/internal/api/proof"
+	"spork/internal/store"
+)
+
+const (
+	// sessionIdleLife is the time for which a session stays valid after its
+	// last use.
+	sessionIdleLife = 30 * 24 * time.Hour
+	// sessionMaxLife is the longest time for which a session stays valid
+	// after it was made, however often it is used.
+	sessionMaxLife = 90 * 24 * time.Hour
+	// maxSessions is the largest number of sessions. One more ends the
+	// session whose last use is the oldest.
+	maxSessions = 16
+	// sessionSaveInterval is the shortest time between two saves of the last
+	// use of one session. Without it every request of a workbench would
+	// write the session file.
+	sessionSaveInterval = time.Hour
+
+	// sessionsFileName is the name of the session file in the run folder.
+	sessionsFileName = "sessions.json"
+	// sessionsFileMode lets only the owner read and write the session file.
+	// Whoever can write it can add a session.
+	sessionsFileMode = 0o600
+	// sessionsFileVersion is the version of the form of the session file.
+	sessionsFileVersion = 1
+	// maxSessionsFile is more than a session file ever holds.
+	maxSessionsFile = 64 << 10
+)
+
+// sessionID names one session inside the daemon and in the ping route. It is
+// the public ID of the session: a hash of the digest of the session token. It
+// cannot sign anybody in, and it cannot answer a challenge.
+type sessionID string
+
+// sessionEntry is one session of a workbench.
+//
+// The digest of the session token is the secret of the session proof: who
+// has it can answer a challenge as the daemon does. So the digest and the
+// key that comes from it are held by functions and are in no field, as the
+// secrets of the authenticator are.
+type sessionEntry struct {
+	id sessionID
+	// matches reports whether a digest is the digest of the session token.
+	// It compares in constant time.
+	matches func(digest [sha256.Size]byte) bool
+	// digestHex returns the digest of the session token in hex, for the
+	// session file.
+	digestHex func() string
+	// prove answers a challenge of the ping route for this session.
+	prove    func(challenge, host string) (proof string, ok bool)
+	created  time.Time
+	lastUsed time.Time
+	// saved is the last use that a save wrote or tried to write. A save that
+	// fails is not tried again for every request.
+	saved time.Time
+}
+
+// newSessionEntry builds the session whose token has the given digest.
+func newSessionEntry(digest [sha256.Size]byte, created, lastUsed time.Time) (sessionEntry, error) {
+	key, err := proof.SessionKey(digest)
+	if err != nil {
+		return sessionEntry{}, err
+	}
+	return sessionEntry{
+		id: sessionID(proof.SessionID(digest)),
+		matches: func(candidate [sha256.Size]byte) bool {
+			return subtle.ConstantTimeCompare(candidate[:], digest[:]) == 1
+		},
+		digestHex: func() string { return hex.EncodeToString(digest[:]) },
+		prove:     key.Prove,
+		created:   created,
+		lastUsed:  lastUsed,
+	}, nil
+}
+
+// expires returns the time at which the session ends when nothing uses it:
+// sessionIdleLife after its last use, and at the latest sessionMaxLife after
+// it was made.
+func (e *sessionEntry) expires() time.Time {
+	idle, limit := e.lastUsed.Add(sessionIdleLife), e.created.Add(sessionMaxLife)
+	if idle.Before(limit) {
+		return idle
+	}
+	return limit
+}
+
+// sessionFile is the content of the session file.
+type sessionFile struct {
+	Version  int             `json:"version"`
+	Sessions []sessionRecord `json:"sessions"`
+}
+
+// sessionRecord is one session in the session file.
+type sessionRecord struct {
+	// Digest is the SHA-256 digest of the session token, in hex.
+	Digest     string    `json:"digest"`
+	CreatedAt  time.Time `json:"created_at"`
+	LastUsedAt time.Time `json:"last_used_at"`
+	// ExpiresAt is the time at which the session ends when nothing uses it.
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// sessionList holds the sessions of the workbenches and keeps them in the
+// session file, so a session survives a restart of the daemon.
+//
+// It holds no session token. A token is 32 random bytes that only the
+// workbench keeps, and the list holds the SHA-256 digest of each one. So
+// neither the memory of the daemon nor the session file can sign anybody in.
+//
+// The digest is the secret of the session proof. So the session file lets
+// its holder answer the session proof of the ping route, as the daemon
+// does. It does not let its holder sign in. That is accepted: the file sits
+// beside the admin token file under the same access rules, and whoever can
+// read the admin token can do everything.
+type sessionList struct {
+	path string
+	now  func() time.Time
+	rand io.Reader
+	log  *slog.Logger
+
+	// saveMu puts the writes of the session file in one order. A goroutine
+	// takes it before mu, and never the other way round.
+	saveMu sync.Mutex
+	mu     sync.Mutex
+	list   []sessionEntry
+}
+
+// loadSessions reads the session file, or starts an empty list.
+//
+// When endAll is not empty, it is the reason why every session of an earlier
+// daemon must end. The list then starts empty and the session file is
+// replaced. When the file can be neither replaced nor removed, the error is
+// not nil: a later daemon would read the old sessions from it.
+//
+// A session file that cannot be used is replaced by an empty list, and every
+// workbench has to sign in again. That is the case for a file that is not
+// readable JSON of the known version, and for a file that other users of
+// the machine can read or write.
+func loadSessions(path, endAll string, now func() time.Time, random io.Reader, log *slog.Logger) (*sessionList, error) {
+	l := &sessionList{path: path, now: now, rand: random, log: log}
+	if endAll != "" {
+		// A home without a session file has no session to end.
+		if _, err := os.Lstat(path); err == nil {
+			log.Info("Spork ends every session of the workbench", slog.String("reason", endAll))
+		}
+		if err := l.replaceFile(); err != nil {
+			return nil, err
+		}
+		return l, nil
+	}
+
+	list, err := readSessions(path, now())
+	switch {
+	case err == nil:
+		l.list = list
+	case errors.Is(err, fs.ErrNotExist):
+		// A daemon that had no session yet has no session file.
+	default:
+		log.Warn("the session file is not usable, so Spork starts an empty list of sessions; every workbench has to sign in again",
+			slog.String("reason", err.Error()))
+		// The file stays as it is when the save fails. It is not usable
+		// then either.
+		if err := l.save(); err != nil {
+			log.Warn("the empty list of sessions could not be saved", slog.String("error", err.Error()))
+		}
+	}
+	return l, nil
+}
+
+// replaceFile writes the list over the session file. When that fails, it
+// removes the file: a daemon without a session file has no session.
+func (l *sessionList) replaceFile() error {
+	saveErr := l.save()
+	if saveErr == nil {
+		return nil
+	}
+	if err := os.Remove(l.path); err == nil || errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return fmt.Errorf("end every session: %w", saveErr)
+}
+
+// readSessions reads the sessions of the session file that are still valid
+// at the time now. The error is fs.ErrNotExist when there is no file.
+func readSessions(path string, now time.Time) ([]sessionEntry, error) {
+	// Lstat does not follow a link: a link in the place of the file is not a
+	// file of this daemon.
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, fmt.Errorf("read the session file: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("read the session file: %s is not a file", path)
+	}
+	// Windows has no file modes. There the file has the access rules of its
+	// folder.
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
+		return nil, fmt.Errorf("read the session file: other users of the machine can read or change it (mode %o)", info.Mode().Perm())
+	}
+	if info.Size() > maxSessionsFile {
+		return nil, errors.New("read the session file: it is larger than a list of sessions")
+	}
+	var file sessionFile
+	if err := store.ReadJSON(path, &file); err != nil {
+		return nil, fmt.Errorf("read the session file: %w", err)
+	}
+	if file.Version != sessionsFileVersion {
+		return nil, fmt.Errorf("read the session file: it has the version %d, and this Spork reads the version %d", file.Version, sessionsFileVersion)
+	}
+
+	list := make([]sessionEntry, 0, len(file.Sessions))
+	for i, record := range file.Sessions {
+		entry, ok := record.entry()
+		if !ok {
+			return nil, fmt.Errorf("read the session file: the entry %d is not a session", i+1)
+		}
+		// A session whose time has passed is gone, by the rules of this
+		// Spork and by the time in the file, whichever comes first.
+		if now.Before(entry.expires()) && now.Before(record.ExpiresAt) {
+			list = append(list, entry)
+		}
+	}
+	for len(list) > maxSessions {
+		list = dropLeastRecentlyUsed(list)
+	}
+	return list, nil
+}
+
+// entry turns a record of the session file into a session. It returns false
+// for a record that this package did not write.
+func (r sessionRecord) entry() (sessionEntry, bool) {
+	raw, err := hex.DecodeString(r.Digest)
+	if err != nil || len(raw) != sha256.Size {
+		return sessionEntry{}, false
+	}
+	if r.CreatedAt.IsZero() || r.LastUsedAt.IsZero() || r.ExpiresAt.IsZero() || r.LastUsedAt.Before(r.CreatedAt) {
+		return sessionEntry{}, false
+	}
+	entry, err := newSessionEntry([sha256.Size]byte(raw), r.CreatedAt, r.LastUsedAt)
+	if err != nil {
+		return sessionEntry{}, false
+	}
+	entry.saved = r.LastUsedAt
+	return entry, true
+}
+
+// dropLeastRecentlyUsed takes the session out of the list whose last use is
+// the oldest. The list must not be empty.
+func dropLeastRecentlyUsed(list []sessionEntry) []sessionEntry {
+	oldest := 0
+	for i := range list {
+		if list[i].lastUsed.Before(list[oldest].lastUsed) {
+			oldest = i
+		}
+	}
+	return slices.Delete(list, oldest, oldest+1)
+}
+
+// dropExpiredLocked takes the sessions out of the list that have ended, and
+// reports whether there was one. A session that has ended is gone: it does
+// not come back when the clock of the machine is set back. The caller holds
+// mu, and saves the list when the answer is true.
+func (l *sessionList) dropExpiredLocked(now time.Time) bool {
+	before := len(l.list)
+	l.list = slices.DeleteFunc(l.list, func(entry sessionEntry) bool { return !now.Before(entry.expires()) })
+	return len(l.list) != before
+}
+
+// create starts a session. It returns the session token, which the list does
+// not keep, and the time at which the session ends at the latest.
+//
+// When maxSessions sessions exist already, the one whose last use is the
+// oldest ends: the newest sign-in is the one that somebody waits for.
+func (l *sessionList) create() (token string, limit time.Time, err error) {
+	token, err = randomText(l.rand)
+	if err != nil {
+		return "", time.Time{}, fmt.Errorf("make a session token: %w", err)
+	}
+	now := l.now()
+	entry, err := newSessionEntry(proof.SessionDigest(token), now, now)
+	if err != nil {
+		return "", time.Time{}, fmt.Errorf("make a session: %w", err)
+	}
+
+	l.mu.Lock()
+	l.dropExpiredLocked(now)
+	for len(l.list) >= maxSessions {
+		l.list = dropLeastRecentlyUsed(l.list)
+	}
+	l.list = append(l.list, entry)
+	l.mu.Unlock()
+
+	if err := l.save(); err != nil {
+		// The session works until the daemon stops.
+		l.log.Warn("the session file could not be saved, so a restart of the daemon ends the sessions of the workbench",
+			slog.String("error", err.Error()))
+	}
+	return token, now.Add(sessionMaxLife), nil
+}
+
+// use reports whether token is the token of a session, and returns the name
+// of that session. A match counts as a use: the session then stays valid for
+// sessionIdleLife from now, within its sessionMaxLife.
+//
+// The comparison uses digests and looks at every session, so its time does
+// not tell which session matched, or how much of a token is right.
+func (l *sessionList) use(token string) (sessionID, bool) {
+	digest := proof.SessionDigest(token)
+	now := l.now()
+
+	l.mu.Lock()
+	// A session that has ended leaves the session file as well.
+	saveIsDue := l.dropExpiredLocked(now)
+	var id sessionID
+	found := false
+	for i := range l.list {
+		entry := &l.list[i]
+		if !entry.matches(digest) {
+			continue
+		}
+		id, found = entry.id, true
+		// The last use never moves back, also when the clock of the
+		// machine does.
+		if now.After(entry.lastUsed) {
+			entry.lastUsed = now
+		}
+		if entry.lastUsed.Sub(entry.saved) >= sessionSaveInterval {
+			saveIsDue = true
+		}
+	}
+	l.mu.Unlock()
+
+	if saveIsDue {
+		if err := l.save(); err != nil {
+			l.log.Warn("the session file could not be saved, so a restart of the daemon can end a session early",
+				slog.String("error", err.Error()))
+		}
+	}
+	return id, found
+}
+
+// alive reports whether the session exists and has not ended. It does not
+// count as a use.
+func (l *sessionList) alive(id sessionID) bool {
+	now := l.now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for i := range l.list {
+		if l.list[i].id == id {
+			return now.Before(l.list[i].expires())
+		}
+	}
+	return false
+}
+
+// prove answers a challenge of the ping route for the session with the
+// given public ID. It returns false when no session that is alive has the
+// ID, and when the challenge is not a challenge. It does not count as a use:
+// the caller has shown no token.
+func (l *sessionList) prove(id sessionID, challenge, host string) (string, bool) {
+	now := l.now()
+	l.mu.Lock()
+	var prove func(challenge, host string) (string, bool)
+	for i := range l.list {
+		if l.list[i].id == id && now.Before(l.list[i].expires()) {
+			prove = l.list[i].prove
+			break
+		}
+	}
+	l.mu.Unlock()
+	if prove == nil {
+		return "", false
+	}
+	return prove(challenge, host)
+}
+
+// end ends one session. The error is not nil when the session file could
+// not be saved: the session is over in this daemon, and the file still holds
+// it.
+func (l *sessionList) end(id sessionID) error {
+	l.mu.Lock()
+	l.list = slices.DeleteFunc(l.list, func(entry sessionEntry) bool { return entry.id == id })
+	l.mu.Unlock()
+	return l.save()
+}
+
+// endAll ends every session. The error is as for end.
+func (l *sessionList) endAll() error {
+	l.mu.Lock()
+	l.list = nil
+	l.mu.Unlock()
+	return l.save()
+}
+
+// save writes the list to the session file, through a temporary file, so a
+// reader never finds a part of it.
+//
+// Two saves write in the order in which they read the list. So the file
+// never goes back to an older list, and no request waits for the disk while
+// it only checks a token.
+func (l *sessionList) save() error {
+	l.saveMu.Lock()
+	defer l.saveMu.Unlock()
+
+	l.mu.Lock()
+	now := l.now()
+	file := sessionFile{
+		Version:  sessionsFileVersion,
+		Sessions: make([]sessionRecord, 0, len(l.list)),
+	}
+	for i := range l.list {
+		entry := &l.list[i]
+		if !now.Before(entry.expires()) {
+			continue
+		}
+		entry.saved = entry.lastUsed
+		file.Sessions = append(file.Sessions, sessionRecord{
+			Digest:     entry.digestHex(),
+			CreatedAt:  entry.created.UTC(),
+			LastUsedAt: entry.lastUsed.UTC(),
+			ExpiresAt:  entry.expires().UTC(),
+		})
+	}
+	l.mu.Unlock()
+
+	if err := store.WriteJSON(l.path, file, sessionsFileMode); err != nil {
+		return fmt.Errorf("save the session file: %w", err)
+	}
+	return nil
+}

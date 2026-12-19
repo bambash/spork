@@ -1,0 +1,154 @@
+package api
+
+import (
+	"net/http"
+
+	"spork/internal/api/apitypes"
+)
+
+// writeNotAvailable answers for a route whose service this daemon does not
+// have. The feature is the name of the service in Meta.Features.
+func writeNotAvailable(w http.ResponseWriter, feature string) {
+	WriteErrorDetail(w, http.StatusServiceUnavailable, apitypes.CodeNotAvailable,
+		"This Spork runs without the service that this route needs: "+feature+".",
+		map[string]any{"feature": feature})
+}
+
+// writeFailure answers 500 for an error that the caller cannot correct, and
+// keeps the error for the request log. The message tells the caller what
+// failed, without the cause.
+func writeFailure(w http.ResponseWriter, err error, message string) {
+	noteError(w, err)
+	WriteError(w, http.StatusInternalServerError, apitypes.CodeInternalError, message+" The daemon log has the details.")
+}
+
+// handlePing says that this is Spork and nothing about the daemon, because
+// the route needs no sign-in.
+//
+// A caller that sends a challenge also gets the proof that this daemon knows
+// the admin token. The Go client asks for it before it sends the token: a
+// run file can outlive its daemon, and another program can then listen on
+// the port and say that it is Spork.
+//
+// A caller that also names a session gets the proof that this daemon knows
+// that session. The workbench asks for it before it sends its session
+// token. A session that the daemon does not know gets no proof and no
+// error, so the answer tells a workbench only what it can check.
+//
+// Each proof covers the host of the request. The Host check has passed, so
+// the host is the one address of this server.
+func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
+	ping := apitypes.Ping{App: apitypes.AppName}
+	query := r.URL.Query()
+	if challenge, asked := query[apitypes.PingChallengeParameter]; asked {
+		proof, ok := s.auth.prove(challenge[0], r.Host)
+		if !ok {
+			WriteErrorDetail(w, http.StatusBadRequest, apitypes.CodeInvalidRequest,
+				"The challenge parameter must hold 32 random bytes in base64url without padding.",
+				map[string]any{"parameter": apitypes.PingChallengeParameter})
+			return
+		}
+		ping.Proof = proof
+		if session := query.Get(apitypes.PingSessionParameter); session != "" {
+			// The proof is empty for a session that this daemon does not
+			// know, and the field is then left out.
+			ping.SessionProof, _ = s.auth.sessions.prove(sessionID(session), challenge[0], r.Host)
+		}
+	}
+	WriteJSON(w, http.StatusOK, ping)
+}
+
+func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {
+	WriteJSON(w, http.StatusOK, s.meta)
+}
+
+// handleNonce makes a login code for the holder of the admin token. The
+// command line opens the login address in the browser, so the token itself
+// never is in an address, a browser history or a process list.
+//
+// The login address holds the code in its fragment. A browser keeps the
+// fragment to itself: it is in no request, no Referer header and no log of
+// a server.
+func (s *Server) handleNonce(w http.ResponseWriter, r *http.Request) {
+	code, expires, err := s.auth.newNonce()
+	if err != nil {
+		writeFailure(w, err, "Spork could not make a login code.")
+		return
+	}
+	// The workbench keeps its session in the storage of the origin that the
+	// browser opens, and this server has one origin.
+	WriteJSON(w, http.StatusOK, apitypes.NonceResponse{
+		Nonce:     code,
+		LoginURL:  s.origin + "/#" + apitypes.LoginCodeParameter + "=" + code,
+		ExpiresAt: expires.UTC(),
+	})
+}
+
+// handleSession trades a login code for a session token. The route is open:
+// the login code is its secret.
+//
+// A code that is wrong, a code that was used and a code that is too old get
+// the same answer, so the answer tells nothing about a code.
+func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
+	var in apitypes.SessionRequest
+	if !DecodeJSON(w, r, &in) {
+		return
+	}
+	if !s.auth.useNonce(in.Code) {
+		refuseCredentials(w, apitypes.CodeInvalidLoginCode,
+			"This login code does not work. A code works once, and for 60 seconds. Run 'spork open' again.")
+		return
+	}
+	token, limit, err := s.auth.sessions.create()
+	if err != nil {
+		writeFailure(w, err, "Spork could not start a session.")
+		return
+	}
+	WriteJSON(w, http.StatusOK, apitypes.SessionResponse{Token: token, ExpiresAt: limit.UTC()})
+}
+
+// handleLogout ends the session whose token made the call. With the admin
+// token and "all" in the body, it ends every session.
+//
+// An event stream of a session that has ended gets no further event. It
+// stops before its next event, or at its next heartbeat.
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	var in apitypes.LogoutRequest
+	if !decodeJSON(w, r, &in, bodyCanBeLeftOut) {
+		return
+	}
+	who := callerOf(r)
+	var err error
+	switch {
+	case in.All && who.how == byToken:
+		err = s.auth.sessions.endAll()
+	case in.All:
+		refuseCredentials(w, apitypes.CodeUnauthorized,
+			"Only a call with the admin token can end every session. Leave \"all\" out to end this session.")
+		return
+	case who.how == bySession:
+		err = s.auth.sessions.end(who.session)
+	default:
+		WriteError(w, http.StatusBadRequest, apitypes.CodeInvalidRequest,
+			"The admin token is not a session, so this call has no session to end. Send {\"all\": true} to end every session.")
+		return
+	}
+	if err != nil {
+		writeFailure(w, err, "Spork ended the session, but it could not save the list of sessions. "+
+			"A restart of the daemon can bring the session back.")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleDaemonStop(w http.ResponseWriter, r *http.Request) {
+	daemon := s.services.Daemon
+	if daemon == nil {
+		writeNotAvailable(w, "daemon")
+		return
+	}
+	// The answer goes out first, because the stop closes the connection.
+	w.WriteHeader(http.StatusAccepted)
+	_ = http.NewResponseController(w).Flush()
+	daemon.RequestStop()
+}

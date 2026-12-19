@@ -1,0 +1,21 @@
+# The TypeScript wire types of the workbench are generated from the Go wire
+# types. To write the file again, run:
+#
+#   go generate ./internal/api/...
+#
+# The directive in internal/api/apitypes/apitypes.go names the version of tygo.
+packages:
+  - path: "spork/internal/api/apitypes"
+    output_path: "web/src/api/types.gen.ts"
+    # Keep the comments of the types and the constants. Leave out the package
+    # comment, which is about the Go side.
+    preserve_comments: "types"
+    # A value that Go types as "any" must be narrowed before the workbench
+    # uses it.
+    fallback_type: "unknown"
+    type_mappings:
+      time.Time: "string /* RFC 3339 */"
+    frontmatter: |
+      // The wire types of the admin API. The source is the Go package
+      // internal/api/apitypes. To change a type, change it there and run
+      // "go generate ./internal/api/...".
