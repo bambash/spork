@@ -703,14 +703,16 @@ func TestHeadWorksLikeGetWithoutABody(t *testing.T) {
 func TestEveryRouteHasItsAccessLevel(t *testing.T) {
 	h := newHarness(t)
 	want := map[string]access{
-		"GET /api/v1/ping":          open,
-		"GET /api/v1/meta":          session,
-		"GET /api/v1/events":        session,
-		"POST /api/v1/auth/nonce":   tokenOnly,
-		"POST /api/v1/auth/session": open,
-		"POST /api/v1/auth/logout":  session,
-		"POST /api/v1/daemon/stop":  session,
-		"GET /api/v1/machine":       session,
+		"GET /api/v1/ping":           open,
+		"GET /api/v1/meta":           session,
+		"GET /api/v1/events":         session,
+		"POST /api/v1/auth/nonce":    tokenOnly,
+		"POST /api/v1/auth/session":  open,
+		"POST /api/v1/auth/logout":   session,
+		"POST /api/v1/daemon/stop":   session,
+		"GET /api/v1/machine":        session,
+		"GET /api/v1/vitals":         session,
+		"GET /api/v1/vitals/history": session,
 
 		"GET /api/v1/models":                   session,
 		"GET /api/v1/models/{id}/settings":     session,

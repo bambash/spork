@@ -126,6 +126,8 @@ type Services struct {
 	// Chat takes a chat completion for the workbench. It is the gateway's
 	// internal handler, which streams its reply and holds no key of its own.
 	Chat http.Handler `feature:"chat"`
+	// Vitals holds the samples of the vitals sampler.
+	Vitals Vitals `feature:"vitals"`
 }
 
 // Daemon is what the API asks of the daemon process.
