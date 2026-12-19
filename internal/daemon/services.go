@@ -25,6 +25,7 @@ import (
 	"spork/internal/usage"
 	"spork/internal/version"
 	"spork/internal/webui"
+	"spork/internal/winsys"
 )
 
 // wiring is what the blocks of buildServices read and write.
@@ -201,15 +202,21 @@ func buildServices(ctx context.Context, w *wiring) error {
 
 	// The doctor. The port check counts the ports that this daemon holds as
 	// fine. The gateway port is read from the gateway host, because a bind
-	// of the gateway can change it while the daemon runs.
+	// of the gateway can change it while the daemon runs. The machine checks
+	// read the profile of the machine service and the memory reader of the
+	// vitals, so they see the same facts as the workbench.
 	doc, err := doctor.New(doctor.Deps{
 		Layout: w.layout,
 		Config: w.cfg,
 		DaemonPorts: func(context.Context) []int {
 			return []int{w.controlPort, w.gwHost.GatewayPort()}
 		},
-		Now:    w.clock.Now,
-		Logger: w.log,
+		Profile:   w.services.Machine.Read,
+		Memory:    vitalsReaders.Memory,
+		VCRuntime: winsys.VCRuntimeARM64,
+		WebView2:  winsys.WebView2,
+		Now:       w.clock.Now,
+		Logger:    w.log,
 	})
 	if err != nil {
 		return fmt.Errorf("build the doctor: %w", err)

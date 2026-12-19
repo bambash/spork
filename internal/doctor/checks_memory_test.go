@@ -1,0 +1,174 @@
+package doctor
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"spork/internal/api/apitypes"
+	"spork/internal/machine"
+	"spork/internal/winsys"
+)
+
+// evidenceOf returns the value of the evidence with the label, and whether
+// the result has one.
+func evidenceOf(r Result, label string) (string, bool) {
+	for _, e := range r.Evidence {
+		if e.Label == label {
+			return e.Value, true
+		}
+	}
+	return "", false
+}
+
+func TestMemoryShare(t *testing.T) {
+	r := memoryShare(fixedProfile(sparkProfile())).Run(context.Background())
+	if r.Status != apitypes.DoctorInfo || r.FieldNote != "FN-06" {
+		t.Fatalf("status %s, field note %q; want info and FN-06", r.Status, r.FieldNote)
+	}
+	if v, _ := evidenceOf(r, "GPU share"); v != sizeText(96<<30) {
+		t.Errorf("GPU share = %q, want %q", v, sizeText(96<<30))
+	}
+	if v, _ := evidenceOf(r, "Windows sees"); v != sizeText(30<<30) {
+		t.Errorf("Windows sees = %q, want %q", v, sizeText(30<<30))
+	}
+	if !strings.Contains(r.Explanation, "NVIDIA app") || strings.Contains(r.Explanation, "MyASUS") {
+		t.Errorf("explanation = %q, want the NVIDIA app and no MyASUS for this maker", r.Explanation)
+	}
+
+	asus := sparkProfile()
+	asus.Device.Maker = "ASUS"
+	r = memoryShare(fixedProfile(asus)).Run(context.Background())
+	if !strings.Contains(r.Explanation, "MyASUS") {
+		t.Errorf("explanation of an ASUS device = %q, want MyASUS", r.Explanation)
+	}
+
+	noMemory := sparkProfile()
+	noMemory.Memory = nil
+	r = memoryShare(fixedProfile(noMemory)).Run(context.Background())
+	if _, ok := evidenceOf(r, "Windows sees"); ok {
+		t.Errorf("evidence holds Windows sees without a memory reading: %+v", r.Evidence)
+	}
+
+	r = memoryShare(fixedProfile(notSparkProfile())).Run(context.Background())
+	if r.Status != apitypes.DoctorInfo || !strings.Contains(r.Summary, "not one") {
+		t.Errorf("not an RTX Spark: %s %q, want info that says it is not one", r.Status, r.Summary)
+	}
+}
+
+func TestMemoryPagefile(t *testing.T) {
+	const share = 96 << 30
+	fixedSetting := func(initial int64) machine.PageFileSetting {
+		return machine.PageFileSetting{Path: fixtureFolder + `\pagefile.sys`,
+			Size: &machine.PageFileSize{InitialBytes: initial, MaximumBytes: initial}}
+	}
+	managed := machine.PageFileSetting{Path: `?:\pagefile.sys`, AnyDrive: true, SystemManaged: true}
+	tests := []struct {
+		name   string
+		pf     *machine.PageFiles
+		absent *machine.Absent
+		status apitypes.DoctorStatus
+		// text is a part of the explanation that the finding must hold, or empty.
+		text string
+	}{
+		{"one fixed file at the share", &machine.PageFiles{Settings: []machine.PageFileSetting{fixedSetting(share)}},
+			nil, apitypes.DoctorOK, ""},
+		{"one fixed file above the share", &machine.PageFiles{Settings: []machine.PageFileSetting{fixedSetting(100 << 30)}},
+			nil, apitypes.DoctorOK, ""},
+		{"two fixed files that add up to the share", &machine.PageFiles{Settings: []machine.PageFileSetting{fixedSetting(48 << 30), fixedSetting(48 << 30)}},
+			nil, apitypes.DoctorOK, ""},
+		{"one fixed file below the share", &machine.PageFiles{Settings: []machine.PageFileSetting{fixedSetting(16 << 30)}},
+			nil, apitypes.DoctorFail, "98304 MB"},
+		{"fail explains the steps", &machine.PageFiles{Settings: []machine.PageFileSetting{fixedSetting(16 << 30)}},
+			nil, apitypes.DoctorFail, "sysdm.cpl"},
+		{"Windows-managed only", &machine.PageFiles{Settings: []machine.PageFileSetting{managed}},
+			nil, apitypes.DoctorWarn, ""},
+		{"Windows-managed plus a fixed file at the share", &machine.PageFiles{Settings: []machine.PageFileSetting{managed, fixedSetting(share)}},
+			nil, apitypes.DoctorOK, ""},
+		{"no page file", &machine.PageFiles{Settings: []machine.PageFileSetting{}},
+			nil, apitypes.DoctorFail, ""},
+		{"settings unreadable", nil,
+			&machine.Absent{Code: machine.AbsentReadFailed, Message: "Example: read failed."},
+			apitypes.DoctorWarn, "Example: read failed."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := sparkProfile()
+			p.PageFiles = tt.pf
+			p.PageFilesAbsent = tt.absent
+			r := memoryPagefile(fixedProfile(p)).Run(context.Background())
+			if r.Status != tt.status {
+				t.Errorf("status = %s, want %s (%s)", r.Status, tt.status, r.Summary)
+			}
+			if r.FieldNote != "FN-07" {
+				t.Errorf("field note = %q, want FN-07", r.FieldNote)
+			}
+			if tt.text != "" && !strings.Contains(r.Explanation, tt.text) {
+				t.Errorf("explanation = %q, want it to contain %q", r.Explanation, tt.text)
+			}
+		})
+	}
+	t.Run("not an RTX Spark", func(t *testing.T) {
+		r := memoryPagefile(fixedProfile(notSparkProfile())).Run(context.Background())
+		if r.Status != apitypes.DoctorInfo {
+			t.Errorf("status = %s, want info", r.Status)
+		}
+	})
+}
+
+func TestMemoryHeadroom(t *testing.T) {
+	healthy := winsys.MemoryStatus{PhysicalTotalBytes: 30 << 30, PhysicalAvailableBytes: 12 << 30,
+		CommitChargeBytes: 40 << 30, CommitLimitBytes: 130 << 30}
+	tests := []struct {
+		name   string
+		read   func() (winsys.MemoryStatus, error)
+		status apitypes.DoctorStatus
+	}{
+		{"values with commit free", func() (winsys.MemoryStatus, error) { return healthy, nil }, apitypes.DoctorInfo},
+		{"commit at the limit", func() (winsys.MemoryStatus, error) {
+			return winsys.MemoryStatus{CommitChargeBytes: 130 << 30, CommitLimitBytes: 130 << 30}, nil
+		}, apitypes.DoctorWarn},
+		{"commit above the limit", func() (winsys.MemoryStatus, error) {
+			return winsys.MemoryStatus{CommitChargeBytes: 140 << 30, CommitLimitBytes: 130 << 30}, nil
+		}, apitypes.DoctorWarn},
+		{"not Windows", func() (winsys.MemoryStatus, error) { return winsys.MemoryStatus{}, winsys.ErrUnsupported }, apitypes.DoctorInfo},
+		{"read fails", func() (winsys.MemoryStatus, error) { return winsys.MemoryStatus{}, errors.New("example") }, apitypes.DoctorWarn},
+		{"no reader", nil, apitypes.DoctorWarn},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := memoryHeadroom(tt.read).Run(context.Background())
+			if r.Status != tt.status {
+				t.Errorf("status = %s, want %s (%s)", r.Status, tt.status, r.Summary)
+			}
+		})
+	}
+
+	t.Run("values of the healthy case", func(t *testing.T) {
+		r := memoryHeadroom(func() (winsys.MemoryStatus, error) { return healthy, nil }).Run(context.Background())
+		if !strings.Contains(r.Summary, sizeText(12<<30)) || !strings.Contains(r.Summary, sizeText(90<<30)) {
+			t.Errorf("summary = %q, want the available RAM and the commit free", r.Summary)
+		}
+		if r.FieldNote != "FN-09" {
+			t.Errorf("field note = %q, want FN-09", r.FieldNote)
+		}
+		if len(r.Evidence) != 5 || r.Evidence[0].Label != "available RAM" {
+			t.Errorf("evidence = %+v, want five values, the first available RAM", r.Evidence)
+		}
+	})
+	t.Run("commit above the limit shows no free commit", func(t *testing.T) {
+		r := memoryHeadroom(func() (winsys.MemoryStatus, error) {
+			return winsys.MemoryStatus{CommitChargeBytes: 140 << 30, CommitLimitBytes: 130 << 30}, nil
+		}).Run(context.Background())
+		if v, _ := evidenceOf(r, "commit free"); v != sizeText(0) {
+			t.Errorf("commit free = %q, want %q", v, sizeText(0))
+		}
+	})
+	t.Run("a failed read gives the error as evidence", func(t *testing.T) {
+		r := memoryHeadroom(func() (winsys.MemoryStatus, error) { return winsys.MemoryStatus{}, errors.New("example") }).Run(context.Background())
+		if _, ok := evidenceOf(r, "error"); !ok {
+			t.Errorf("evidence = %+v, want an error entry", r.Evidence)
+		}
+	})
+}

@@ -17,7 +17,9 @@ import (
 	"spork/internal/api/client"
 	"spork/internal/config"
 	"spork/internal/doctor"
+	"spork/internal/machine"
 	"spork/internal/proc"
+	"spork/internal/winsys"
 )
 
 // doctorService is what the doctor command asks of the doctor.
@@ -38,16 +40,24 @@ type doctorDeps struct {
 
 // defaultDoctorDeps returns the real dependencies. The command runs the
 // checks in its own process, so it works also when the daemon is stopped.
+// It reads the machine with the same readers as the daemon.
 func defaultDoctorDeps() *doctorDeps {
 	return &doctorDeps{newDoctor: func() (doctorService, error) {
 		layout, cfg, err := loadConfig()
 		if err != nil {
 			return nil, err
 		}
+		profile := machine.New(machine.SystemDeps(func() machine.Folders {
+			return machine.FoldersFrom(layout, cfg.Models)
+		}))
 		d, err := doctor.New(doctor.Deps{
 			Layout:      layout,
 			Config:      cfg,
 			DaemonPorts: runningDaemonPorts(layout, proc.New(nil).Alive),
+			Profile:     profile.Read,
+			Memory:      winsys.Memory,
+			VCRuntime:   winsys.VCRuntimeARM64,
+			WebView2:    winsys.WebView2,
 		})
 		if err != nil {
 			return nil, err

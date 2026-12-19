@@ -39,6 +39,8 @@ func TestEveryMachineCallIsUnsupported(t *testing.T) {
 		"Device":                  func() error { _, err := Device(); return err },
 		"OSVersion":               func() error { _, err := OSVersion(); return err },
 		"DiskFreeSpace":           func() error { _, err := DiskFreeSpace(t.TempDir()); return err },
+		"VCRuntimeARM64":          func() error { _, err := VCRuntimeARM64(); return err },
+		"WebView2":                func() error { _, err := WebView2(); return err },
 	}
 	for name, call := range calls {
 		if err := call(); !errors.Is(err, ErrUnsupported) {
