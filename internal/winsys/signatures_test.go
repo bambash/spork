@@ -6,7 +6,8 @@ import (
 )
 
 // The signature of every exported function of the power, session, memory,
-// device, disk, runtime, listener, TCP table and file size bindings.
+// device, disk, runtime, listener, TCP table, file size and network adapter
+// bindings.
 //
 // This file has no build constraint, so it compiles against the Windows code
 // and against the code for other systems. When a function is missing on one
@@ -45,4 +46,5 @@ var (
 	_ func(string, string, syscall.RawConn) error                          = ControlExclusive
 	_ func() ([]TCPListener, error)                                        = TCPListeners
 	_ func(string) (uint64, error)                                         = FileSizeOnDisk
+	_ func() ([]NetAdapter, error)                                         = NetAdapters
 )

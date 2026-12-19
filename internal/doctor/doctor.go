@@ -40,7 +40,8 @@ const PreviewLifetime = 5 * time.Minute
 const (
 	// GroupSpork holds the checks of Spork's own files and ports.
 	GroupSpork = "spork"
-	// GroupMachine holds the checks of the device and its driver.
+	// GroupMachine holds the checks of the device, its driver and its
+	// network adapters.
 	GroupMachine = "machine"
 	// GroupMemory holds the checks of the memory share, the page file and
 	// the free memory of Windows.
@@ -104,6 +105,9 @@ type Deps struct {
 	// WebView2 reads the versions of the WebView2 runtime that its
 	// installer recorded. Nil means that its check cannot tell.
 	WebView2 func() (winsys.WebView2Runtime, error)
+	// NetAdapters lists the network adapters that are present, as
+	// winsys.NetAdapters. Nil means that device.wifi cannot tell.
+	NetAdapters func() ([]winsys.NetAdapter, error)
 	// Power reads the power settings of Windows, and the power fixes write
 	// through it. Nil means that the power checks cannot tell and offer no
 	// fix.
@@ -227,6 +231,7 @@ func Registry(deps Deps) []Check {
 	return []Check{
 		machineIdentity(profile),
 		driverVersion(profile),
+		deviceWifi(deps.NetAdapters),
 		memoryShare(profile),
 		memoryPagefile(profile),
 		memoryHeadroom(deps.Memory),

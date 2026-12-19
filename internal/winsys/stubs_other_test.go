@@ -47,6 +47,7 @@ func TestEveryMachineCallIsUnsupported(t *testing.T) {
 		"WebView2":                func() error { _, err := WebView2(); return err },
 		"TCPListeners":            func() error { _, err := TCPListeners(); return err },
 		"FileSizeOnDisk":          func() error { _, err := FileSizeOnDisk("example.bin"); return err },
+		"NetAdapters":             func() error { _, err := NetAdapters(); return err },
 	}
 	for name, call := range calls {
 		if err := call(); !errors.Is(err, ErrUnsupported) {

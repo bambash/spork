@@ -322,6 +322,7 @@ func TestRegistryHasTheBuiltInChecks(t *testing.T) {
 	want := []struct{ id, group string }{
 		{"machine.identity", GroupMachine},
 		{"driver.version", GroupMachine},
+		{"device.wifi", GroupMachine},
 		{"memory.share", GroupMemory},
 		{"memory.pagefile", GroupMemory},
 		{"memory.headroom", GroupMemory},
