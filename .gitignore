@@ -19,6 +19,7 @@ coverage.*
 
 # Local state and notes
 HANDOFF.md
+/.worktrees/
 /.spork-home/
 *.log
 .env
