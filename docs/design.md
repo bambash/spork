@@ -91,9 +91,11 @@ spork.exe <command>  (the CLI, talks to the daemon over the admin API)
   `spork-app.exe` is the tray icon and the window.
 - The daemon runs in the user's session, not as a service. No part of Spork needs
   administrator rights. A Doctor fix that needs them says so and asks first.
-- Engine processes are children of the daemon but **outlive it**. A daemon restart or a
-  Spork update does not unload a model. The daemon finds its engines again by process
-  ID and creation time.
+- Engine processes are children of the daemon and are meant to **outlive it**: a daemon
+  restart or a Spork update must not unload a model, and the daemon finds its engines
+  again by process ID and creation time. This is not built yet. Until the fleet can
+  attach to an engine again (section 6.2), the daemon stops its engines when it stops,
+  and a daemon that starts stops an engine that the daemon before it left running.
 - Every engine listens on loopback only. The gateway is the only door for other
   machines.
 
@@ -193,6 +195,10 @@ retention. There is no database (decision D7).
   from them. CI fails when the generated file is stale.
 - Errors use one shape: `{"error": {"code": "...", "message": "...", "detail": {}}}`.
   `code` is stable and machine readable. `message` is for people.
+- One route has another error shape. `POST /api/v1/chat/completions` passes a chat of
+  the workbench to the gateway and gives the answer of the gateway, so its errors have
+  the shape of the OpenAI API, which a chat client reads. A daemon without a gateway
+  answers that route with `not_available` in the shape above.
 - The control listener binds `127.0.0.1` with the control port, and nothing else. The
   `Host` allow-list names only addresses that the daemon itself holds, so it holds that
   one address. Another program can hold `[::1]` with the same port, and the name
@@ -359,6 +365,14 @@ Rules that every adapter obeys:
 3. A recipe key that would open another listener, load a script or a config file, or
    turn on a mock mode is refused.
 4. One engine process serves one model.
+5. An option of a build that the adapter has not sorted is **closed**. An adapter sorts
+   each option that it knows into a class. Some classes are open to a recipe, such as a
+   setting of the schema. The others are closed, such as an option that Spork sets
+   itself, a refused option, and an option that is left out on purpose. A
+   build can add an option, and a new option can open a listener or load a file. So an
+   option reaches a recipe only after a release of Spork has sorted it. The adapter
+   counts the options of a build that are not sorted, so a new build shows what a later
+   release has to look at.
 
 An adapter lists every spelling that its engine accepts for a managed or refused flag,
 aliases and negated forms included. Where an engine takes the first occurrence of a flag,
@@ -470,6 +484,7 @@ classified reason and the log tail.
   request in flight.
 - **Idle unload**: per model, off by default for a pinned model.
 - **Re-attach** after a daemon restart, by process ID, creation time and executable name.
+  Until this is built, the fleet stops its engines when the daemon stops (section 2.1).
 - A failed start is classified (out of memory, missing library, bad setting, port in
   use, crash) and the user gets the next step, not only the log.
 
@@ -602,3 +617,5 @@ edit old rows; supersede them.
 | D31 | 2026-12-19 | The daemon proves that it knows a token before a caller sends that token: the admin token to the Go client on every new connection, the session to the workbench. The run file's process identity is not used for this. | After a crash the run file can name a port that another program has taken. A live process with the right ID and creation time does not prove who holds the port, and the look at the process and the connection are two steps. Only a proof over the token ties the answer to the daemon. |
 | D32 | 2026-12-19 | The control listener and the gateway bind with exclusive use of the address and port. A bind that finds the address in use tries again for up to 1 second. | With exclusive use, a second bind of the same address and port is always refused. Without it, the answer depends on the Windows version, the accounts and the socket options. Microsoft documents that such an address can stay taken for a time after its listener closed. The reference machine freed it at once in every case that was measured, so the retry is a short guard for the documented case and not a need that was seen. |
 | D33 | 2026-12-19 | `store` may import `winsys`, and nothing else from Spork. A write with a mode that admits the owner only creates its file with an owner-only access list on Windows. | Windows ignores file modes, and a file that is made private after it was created can be opened in between. A file in a folder whose access list admits the owner only is private from the moment it exists, but that depends on the folder: the user can choose the home folder, and another tool can change the access list of a folder later. An access list that is part of the creation call does not depend on the folder. That call is a Win32 call, and `store` is where secret files are written. |
+| D34 | 2026-12-19 | An option of an engine build is closed until its adapter has sorted it. The adapter reads the options of a build and offers only the ones that its own table names as open. | An engine gains options with every release, and a new option can open a listener, load a script or read a file. A list of refused options cannot name an option that does not exist yet. An allow-list fails closed. |
+| D35 | 2026-12-19 | Until the fleet can attach to an engine again, the daemon stops its engines when it stops. D6 stays the goal. | An engine that outlives a daemon which cannot find it again holds memory that no part of Spork can show or free. The next daemon would have to stop it anyway. |

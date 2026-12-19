@@ -66,6 +66,10 @@ a check on a real RTX Spark before it is merged.
 | 87 | Proc: check a process identity without opening the process | 7, 12 | HW |
 | 99 | Daemon: name the program that holds a port when a listener cannot bind | 3, 9, 12, 87 | HW |
 | 102 | Units: one size formatter for Go, with cases shared with the workbench | 5 | |
+| 116 | Home: refuse a home folder that another account can write to | 82 | HW |
+| 120 | Gateway: should-fix items from the first review | 9 | |
+| 123 | Daemon: serve the Basalt packs and the Basalt copy that are on the machine | 3, 8, 9, 26 | HW |
+| 128 | Daemon: serve the GGUF and safetensors models and the llama.cpp and vLLM copies that are on the machine | 28, 30, 35, 123 | HW |
 
 ### M2 Engines
 
@@ -85,6 +89,8 @@ a check on a real RTX Spark before it is merged.
 | 105 | Fetch: lock a download across processes | 3, 24 | HW |
 | 106 | Fetch: use the proxy settings of Windows | 12, 24 | HW |
 | 107 | Fetch and store: shared file operations, cleanup after a crash, feed paging | 24, 82 | |
+| 117 | Engine: write key files with a private access list of their own | 82 | HW |
+| 119 | Proc: end every process of an engine when its first process has ended | 8 | HW |
 
 ### M3 Models
 
