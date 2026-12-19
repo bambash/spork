@@ -231,6 +231,243 @@ export interface ChatChunk {
 export const ChatStreamDone = "[DONE]";
 
 //////////
+// source: doctor.go
+
+/**
+ * DoctorStatus is the status of one finding of the doctor.
+ */
+export type DoctorStatus = string;
+/**
+ * DoctorOK: the check found nothing to change.
+ */
+export const DoctorOK: DoctorStatus = "ok";
+/**
+ * DoctorInfo: the check found something worth knowing. It does not
+ * lower the grade.
+ */
+export const DoctorInfo: DoctorStatus = "info";
+/**
+ * DoctorWarn: the check found something that needs a look, or the check
+ * could not finish. It lowers the grade.
+ */
+export const DoctorWarn: DoctorStatus = "warn";
+/**
+ * DoctorFail: the check found something that keeps Spork from working
+ * well. It lowers the grade to C.
+ */
+export const DoctorFail: DoctorStatus = "fail";
+/**
+ * DoctorGrade sums up the findings of one run. Package doctor holds the
+ * rule.
+ */
+export type DoctorGrade = string;
+/**
+ * The grades, from good to bad.
+ */
+export const DoctorGradeA: DoctorGrade = "A";
+/**
+ * The grades, from good to bad.
+ */
+export const DoctorGradeB: DoctorGrade = "B";
+/**
+ * The grades, from good to bad.
+ */
+export const DoctorGradeC: DoctorGrade = "C";
+/**
+ * DoctorReport is the result of one run of the doctor. It is the answer of
+ * GET /api/v1/doctor and the output of "spork doctor --json". Its keys are
+ * stable for scripts.
+ */
+export interface DoctorReport {
+  /**
+   * RanAt is the time at which the run began.
+   */
+  ran_at: string /* RFC 3339 */;
+  /**
+   * Grade sums up the findings.
+   */
+  grade: DoctorGrade;
+  /**
+   * GradeReason says in one sentence why the grade is what it is.
+   */
+  grade_reason: string;
+  /**
+   * Deductions are the check IDs of the findings that lowered the grade:
+   * those with the status fail first, then those with warn, each in the
+   * order of the report. The list is empty for the grade A.
+   */
+  deductions: string[];
+  /**
+   * Groups hold the findings, in the order of the checks.
+   */
+  groups: DoctorGroup[];
+}
+/**
+ * DoctorGroup is one group of findings, such as the findings about Spork
+ * itself.
+ */
+export interface DoctorGroup {
+  /**
+   * ID is stable, such as "spork".
+   */
+  id: string;
+  /**
+   * Title names the group for people.
+   */
+  title: string;
+  /**
+   * Findings are the findings of the group, in the order of the checks.
+   */
+  findings: DoctorFinding[];
+}
+/**
+ * DoctorFinding is what one check found.
+ */
+export interface DoctorFinding {
+  /**
+   * Check is the ID of the check. "spork doctor --check" takes it.
+   */
+  check: string;
+  /**
+   * Title says what the check looks at.
+   */
+  title: string;
+  /**
+   * Status is ok, info, warn or fail.
+   */
+  status: DoctorStatus;
+  /**
+   * Summary is one line.
+   */
+  summary: string;
+  /**
+   * Explanation says why the finding matters and what to do. It can be
+   * empty.
+   */
+  explanation: string;
+  /**
+   * Evidence holds the values that the check read, in its order.
+   */
+  evidence: DoctorEvidence[];
+  /**
+   * FieldNote is the heading anchor of the section of docs/field-notes.md
+   * that explains the finding, or empty.
+   */
+  field_note: string;
+  /**
+   * Fix is the fix that the finding offers, or a fix of the check that is
+   * applied and can be undone. It is left out when there is none.
+   */
+  fix?: DoctorFix;
+}
+/**
+ * DoctorEvidence is one value that a check read.
+ */
+export interface DoctorEvidence {
+  /**
+   * Label names the value, such as "control.port".
+   */
+  label: string;
+  /**
+   * Value is the value as text.
+   */
+  value: string;
+}
+/**
+ * DoctorFix describes a fix.
+ */
+export interface DoctorFix {
+  /**
+   * ID names the fix in the fix routes and in "spork doctor --fix".
+   */
+  id: string;
+  /**
+   * Change says in plain words what the fix changes.
+   */
+  change: string;
+  /**
+   * NeedsAdmin says that the fix needs administrator rights.
+   */
+  needs_admin: boolean;
+  /**
+   * Applied says that the undo journal holds the fix, so it can be undone.
+   */
+  applied: boolean;
+}
+/**
+ * DoctorFixPreview is the answer of the preview of a fix. Nothing has
+ * changed yet.
+ */
+export interface DoctorFixPreview {
+  /**
+   * Fix is the fix.
+   */
+  fix: DoctorFix;
+  /**
+   * Current is the value that the fix would change, as it is now.
+   */
+  current: string;
+  /**
+   * Proposed is the value that the fix would set.
+   */
+  proposed: string;
+  /**
+   * Token confirms the apply. It works once, until ExpiresAt.
+   */
+  token: string;
+  /**
+   * ExpiresAt is the end of the token.
+   */
+  expires_at: string /* RFC 3339 */;
+}
+/**
+ * DoctorFixApplyRequest is the body of POST /api/v1/doctor/fixes/{id}/apply.
+ */
+export interface DoctorFixApplyRequest {
+  /**
+   * Token is the token of the last preview of the fix.
+   */
+  token: string;
+}
+/**
+ * DoctorFixResult is the answer of an apply or an undo.
+ */
+export interface DoctorFixResult {
+  /**
+   * Fix is the fix after the change. Applied is true after an apply and
+   * false after an undo.
+   */
+  fix: DoctorFix;
+  /**
+   * Previous is the value before this change.
+   */
+  previous: string;
+  /**
+   * Value is the value after this change.
+   */
+  value: string;
+}
+/**
+ * CodeCheckNotFound: the doctor has no check with this ID. The status is
+ * 404.
+ */
+export const CodeCheckNotFound = "check_not_found";
+/**
+ * CodeFixNotFound: the doctor has no fix with this ID. The status is 404.
+ */
+export const CodeFixNotFound = "fix_not_found";
+/**
+ * CodeFixTokenInvalid: the token is missing, is not the token of the
+ * last preview of the fix, was used, or is too old. The status is 400.
+ */
+export const CodeFixTokenInvalid = "fix_token_invalid";
+/**
+ * CodeFixNotApplied: the undo journal holds no entry for the fix, so
+ * there is nothing to undo. The status is 409.
+ */
+export const CodeFixNotApplied = "fix_not_applied";
+
+//////////
 // source: errors.go
 
 /**

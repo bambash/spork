@@ -12,6 +12,7 @@ import (
 
 	"spork/internal/api"
 	"spork/internal/config"
+	"spork/internal/doctor"
 	"spork/internal/engine"
 	"spork/internal/engine/fake"
 	"spork/internal/events"
@@ -56,8 +57,10 @@ type wiring struct {
 	// file and the meta route report it. It is empty while the daemon has
 	// no gateway.
 	gatewayAddr string
-	api         *api.Server
-	stops       []namedStop
+	// gwHost is the gateway host. It is nil while the daemon has no gateway.
+	gwHost *gatewayHost
+	api    *api.Server
+	stops  []namedStop
 }
 
 // namedStop is the shutdown of one service.
@@ -149,6 +152,23 @@ func buildServices(ctx context.Context, w *wiring) error {
 		}
 	})
 	w.services.Vitals = sampler
+
+	// The doctor. The port check counts the ports that this daemon holds as
+	// fine. The gateway port is read from the gateway host, because a bind
+	// of the gateway can change it while the daemon runs.
+	doc, err := doctor.New(doctor.Deps{
+		Layout: w.layout,
+		Config: w.cfg,
+		DaemonPorts: func(context.Context) []int {
+			return []int{w.controlPort, w.gwHost.GatewayPort()}
+		},
+		Now:    w.clock.Now,
+		Logger: w.log,
+	})
+	if err != nil {
+		return fmt.Errorf("build the doctor: %w", err)
+	}
+	w.services.Doctor = doc
 
 	// Add a new service above this line.
 
@@ -278,6 +298,7 @@ func buildGateway(ctx context.Context, w *wiring, fleetMgr *fleet.Manager) error
 	w.onShutdown("gateway", host.shutdown)
 	w.services.Chat = host.Internal()
 	w.services.GatewaySettings = host
+	w.gwHost = host
 	w.gatewayAddr = first.addr
 	w.log.InfoContext(ctx, "the gateway listens", "address", w.gatewayAddr)
 	return nil

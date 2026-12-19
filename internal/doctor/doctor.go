@@ -1,0 +1,243 @@
+// Package doctor runs the health checks of Spork. Each check gives a
+// finding, the findings give a grade, and a check can offer a fix that the
+// user previews, applies and undoes.
+//
+// A check never changes the machine. Only a fix does, and only after a
+// preview: the preview gives a token, and the apply needs it. The apply
+// records the value before the change in the undo journal,
+// state/doctor-journal.json under the home directory, so the undo can put
+// it back.
+//
+// Every check runs in its own goroutine with its own time limit. A check
+// that does not finish in time, or that panics, becomes a finding with the
+// status warn, and the other checks go on.
+package doctor
+
+import (
+	"context"
+	"crypto/rand"
+	"fmt"
+	"io"
+	"log/slog"
+	"path/filepath"
+	"slices"
+	"sync"
+	"time"
+
+	"spork/internal/api/apitypes"
+	"spork/internal/config"
+)
+
+// DefaultTimeout is the time limit of one check when Deps.Timeout is zero.
+const DefaultTimeout = 10 * time.Second
+
+// PreviewLifetime is how long the token of a preview can apply its fix.
+const PreviewLifetime = 5 * time.Minute
+
+// The groups of the report. Add a group here and its title in groupTitle.
+const (
+	// GroupSpork holds the checks of Spork's own files and ports.
+	GroupSpork = "spork"
+)
+
+// groupTitle returns the title of a group for people.
+func groupTitle(id string) string {
+	switch id {
+	case GroupSpork:
+		return "Spork"
+	}
+	return id
+}
+
+// Deps is what the checks and the doctor read. A new check that needs a new
+// source adds a field here, and the daemon and the command line set it. The
+// runner does not change for a new check.
+type Deps struct {
+	// Layout gives the home directory and the state folder. Home must be a
+	// full path.
+	Layout config.Layout
+	// Config holds the settings. The port check reads the ports.
+	Config config.Config
+	// DaemonPorts returns the ports that the running Spork daemon holds.
+	// Nil, or a nil result, means that no daemon runs.
+	DaemonPorts func(ctx context.Context) []int
+	// Now is the clock. Nil means time.Now.
+	Now func() time.Time
+	// Rand gives the bytes of the preview tokens. Nil means
+	// crypto/rand.Reader.
+	Rand io.Reader
+	// Logger takes the panics of the checks and the journal warnings. Nil
+	// means slog.Default.
+	Logger *slog.Logger
+	// Timeout is the time limit of one check. Zero means DefaultTimeout.
+	Timeout time.Duration
+}
+
+// Check is one health check.
+type Check struct {
+	// ID is stable, in lower case with dashes, such as "home-writable".
+	ID string
+	// Title says what the check looks at.
+	Title string
+	// Group is the group of the finding: one of the Group constants.
+	Group string
+	// Run looks and reports. It must not change the machine. It should
+	// return when ctx ends; the runner stops waiting for it at the time
+	// limit in any case.
+	Run func(ctx context.Context) Result
+	// Fix is the fix that the check can offer, or nil.
+	Fix *Fix
+}
+
+// Result is what a check found.
+type Result struct {
+	// Status is one of the apitypes.Doctor statuses. Any other value
+	// becomes a warn finding.
+	Status apitypes.DoctorStatus
+	// Summary is one line.
+	Summary string
+	// Explanation says why the finding matters and what to do.
+	Explanation string
+	// Evidence holds the values that the check read.
+	Evidence []apitypes.DoctorEvidence
+	// FieldNote is the heading anchor of the section of docs/field-notes.md
+	// that explains the finding, or empty.
+	FieldNote string
+	// OfferFix says that the fix of the check would help. The report then
+	// names the fix. It counts only for a check with a fix and a status
+	// other than ok.
+	OfferFix bool
+}
+
+// Fix changes one value and can put it back. The value is text, so the
+// journal can hold any value.
+type Fix struct {
+	// ID is stable and unique among all fixes.
+	ID string
+	// Change says in plain words what the fix changes, such as "Sets the
+	// power mode to Best performance."
+	Change string
+	// NeedsAdmin says that the fix needs administrator rights.
+	NeedsAdmin bool
+	// Proposed is the value that Apply sets, as text for the preview.
+	Proposed string
+	// Read returns the value as it is now. It must not change anything.
+	Read func(ctx context.Context) (string, error)
+	// Apply sets the value to Proposed.
+	Apply func(ctx context.Context) error
+	// Restore sets the value back to previous, a value that Read returned.
+	Restore func(ctx context.Context, previous string) error
+}
+
+// wire returns the fix as the API shows it.
+func (f *Fix) wire(applied bool) apitypes.DoctorFix {
+	return apitypes.DoctorFix{ID: f.ID, Change: f.Change, NeedsAdmin: f.NeedsAdmin, Applied: applied}
+}
+
+// Error is an error of the doctor that a caller can correct. Code is one of
+// the apitypes codes of the doctor routes.
+type Error struct {
+	// Code is stable and for programs.
+	Code string
+	// Message is for people.
+	Message string
+}
+
+// Error returns the message for people.
+func (e *Error) Error() string { return e.Message }
+
+// Registry returns every built-in check, in the order of the report. Add a
+// new check here, and the source that it needs to Deps.
+func Registry(deps Deps) []Check {
+	return []Check{
+		homeWritable(deps.Layout),
+		portsFree(deps.Config, deps.DaemonPorts),
+	}
+}
+
+// Doctor runs the checks, keeps the last report and the open previews, and
+// applies and undoes the fixes. It is safe for use by many goroutines.
+type Doctor struct {
+	now     func() time.Time
+	random  io.Reader
+	log     *slog.Logger
+	timeout time.Duration
+	checks  []Check
+	fixes   map[string]*Fix
+	journal journal
+
+	// mu guards last and previews.
+	mu sync.Mutex
+	// last is the last run of every check, or nil.
+	last *apitypes.DoctorReport
+	// previews holds the open preview of each fix, by fix ID.
+	previews map[string]preview
+	// fixMu makes one apply or undo run at a time, because each reads and
+	// writes the journal.
+	fixMu sync.Mutex
+}
+
+// preview is an open preview: the token that applies the fix, and its end.
+type preview struct {
+	token   string
+	expires time.Time
+}
+
+// New builds a Doctor with the checks of Registry.
+func New(deps Deps) (*Doctor, error) {
+	return NewWith(deps, Registry(deps)...)
+}
+
+// NewWith builds a Doctor with the given checks. It fails when the home
+// directory is not a full path, when a check has no ID, title, group or
+// run function, when a fix has no ID, change text or one of its
+// functions, and when two checks or two fixes share an ID.
+func NewWith(deps Deps, checks ...Check) (*Doctor, error) {
+	if !filepath.IsAbs(deps.Layout.Home) {
+		return nil, fmt.Errorf("build the doctor: the home directory %q is not a full path", deps.Layout.Home)
+	}
+	d := &Doctor{
+		now:      deps.Now,
+		random:   deps.Rand,
+		log:      deps.Logger,
+		timeout:  deps.Timeout,
+		checks:   slices.Clone(checks),
+		fixes:    make(map[string]*Fix),
+		journal:  journal{layout: deps.Layout},
+		previews: make(map[string]preview),
+	}
+	if d.now == nil {
+		d.now = time.Now
+	}
+	if d.random == nil {
+		d.random = rand.Reader
+	}
+	if d.log == nil {
+		d.log = slog.Default()
+	}
+	if d.timeout <= 0 {
+		d.timeout = DefaultTimeout
+	}
+	seen := make(map[string]bool)
+	for _, c := range checks {
+		if c.ID == "" || c.Title == "" || c.Group == "" || c.Run == nil {
+			return nil, fmt.Errorf("build the doctor: the check %q needs an ID, a title, a group and a run function", c.ID)
+		}
+		if seen[c.ID] {
+			return nil, fmt.Errorf("build the doctor: two checks have the ID %q", c.ID)
+		}
+		seen[c.ID] = true
+		f := c.Fix
+		if f == nil {
+			continue
+		}
+		if f.ID == "" || f.Change == "" || f.Read == nil || f.Apply == nil || f.Restore == nil {
+			return nil, fmt.Errorf("build the doctor: the fix %q of the check %q needs an ID, a change text, and Read, Apply and Restore", f.ID, c.ID)
+		}
+		if _, dup := d.fixes[f.ID]; dup {
+			return nil, fmt.Errorf("build the doctor: two fixes have the ID %q", f.ID)
+		}
+		d.fixes[f.ID] = f
+	}
+	return d, nil
+}

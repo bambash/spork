@@ -1,0 +1,328 @@
+package doctor
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"spork/internal/api/apitypes"
+	"spork/internal/store"
+)
+
+// journalOnDisk reads the entries of the undo journal of a home.
+func journalOnDisk(t *testing.T, home string) []journalEntry {
+	t.Helper()
+	var f journalFile
+	if err := store.ReadJSON(filepath.Join(home, "state", "doctor-journal.json"), &f); err != nil {
+		t.Fatalf("read the journal: %v", err)
+	}
+	return f.Entries
+}
+
+// journalExists says whether the journal file is on disk.
+func journalExists(home string) bool {
+	_, err := os.Stat(filepath.Join(home, "state", "doctor-journal.json"))
+	return err == nil
+}
+
+func newFixDoctor(t *testing.T, deps Deps, m *memoryFix) *Doctor {
+	t.Helper()
+	d, err := NewWith(deps, fixCheck(m))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func TestApplyNeedsThePreviewToken(t *testing.T) {
+	deps := testDeps(t)
+	m := &memoryFix{value: "off"}
+	d := newFixDoctor(t, deps, m)
+	ctx := context.Background()
+
+	_, err := d.Apply(ctx, "example-fix", "")
+	wantCode(t, err, apitypes.CodeFixTokenInvalid)
+	_, err = d.Apply(ctx, "example-fix", "wrong")
+	wantCode(t, err, apitypes.CodeFixTokenInvalid)
+	if _, err := d.Preview(ctx, "example-fix"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = d.Apply(ctx, "example-fix", "wrong")
+	wantCode(t, err, apitypes.CodeFixTokenInvalid)
+	if m.get() != "off" {
+		t.Errorf("value = %q, want off", m.get())
+	}
+	if journalExists(deps.Layout.Home) {
+		t.Errorf("the journal file exists, want none after refused applies")
+	}
+}
+
+func TestPreviewTokenWorksOnce(t *testing.T) {
+	deps := testDeps(t)
+	m := &memoryFix{value: "off"}
+	d := newFixDoctor(t, deps, m)
+	ctx := context.Background()
+	p, err := d.Preview(ctx, "example-fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Apply(ctx, "example-fix", p.Token); err != nil {
+		t.Fatalf("first apply: %v", err)
+	}
+	_, err = d.Apply(ctx, "example-fix", p.Token)
+	wantCode(t, err, apitypes.CodeFixTokenInvalid)
+}
+
+func TestPreviewTokenExpires(t *testing.T) {
+	now := exampleTime
+	deps := testDeps(t)
+	deps.Now = func() time.Time { return now }
+	m := &memoryFix{value: "off"}
+	d := newFixDoctor(t, deps, m)
+	ctx := context.Background()
+	p, err := d.Preview(ctx, "example-fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(PreviewLifetime)
+	_, err = d.Apply(ctx, "example-fix", p.Token)
+	wantCode(t, err, apitypes.CodeFixTokenInvalid)
+	if m.get() != "off" {
+		t.Errorf("value = %q, want off", m.get())
+	}
+}
+
+func TestPreviewChangesNothing(t *testing.T) {
+	deps := testDeps(t)
+	m := &memoryFix{value: "off"}
+	d := newFixDoctor(t, deps, m)
+	p, err := d.Preview(context.Background(), "example-fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Current != "off" || p.Proposed != "on" {
+		t.Errorf("preview current, proposed = %q, %q, want off, on", p.Current, p.Proposed)
+	}
+	if len(p.Token) != 64 {
+		t.Errorf("token length = %d, want 64", len(p.Token))
+	}
+	if !p.ExpiresAt.Equal(exampleTime.Add(PreviewLifetime)) {
+		t.Errorf("ExpiresAt = %s, want %s", p.ExpiresAt, exampleTime.Add(PreviewLifetime))
+	}
+	if m.get() != "off" {
+		t.Errorf("value = %q, want off", m.get())
+	}
+	if journalExists(deps.Layout.Home) {
+		t.Errorf("the journal file exists after a preview")
+	}
+}
+
+func TestApplyAndUndoRestoreTheRecordedValue(t *testing.T) {
+	deps := testDeps(t)
+	m := &memoryFix{value: "off"}
+	d := newFixDoctor(t, deps, m)
+	ctx := context.Background()
+	p, err := d.Preview(ctx, "example-fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := d.Apply(ctx, "example-fix", p.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.get() != "on" || res.Previous != "off" || res.Value != "on" || !res.Fix.Applied {
+		t.Fatalf("apply: value %q, result %+v", m.get(), res)
+	}
+	entries := journalOnDisk(t, deps.Layout.Home)
+	if len(entries) != 1 || entries[0].Fix != "example-fix" || entries[0].Previous != "off" {
+		t.Fatalf("journal = %+v, want one entry with previous off", entries)
+	}
+
+	// A new doctor on the same home reads the journal from disk.
+	again := newFixDoctor(t, deps, m)
+	undo, err := again.Undo(ctx, "example-fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.get() != "off" || undo.Value != "off" || undo.Fix.Applied {
+		t.Errorf("undo: value %q, result %+v", m.get(), undo)
+	}
+	if left := journalOnDisk(t, deps.Layout.Home); len(left) != 0 {
+		t.Errorf("journal after undo = %+v, want no entry", left)
+	}
+	_, err = again.Undo(ctx, "example-fix")
+	wantCode(t, err, apitypes.CodeFixNotApplied)
+}
+
+func TestApplyTwiceKeepsTheFirstPreviousValue(t *testing.T) {
+	deps := testDeps(t)
+	m := &memoryFix{value: "off"}
+	d := newFixDoctor(t, deps, m)
+	ctx := context.Background()
+	p, err := d.Preview(ctx, "example-fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Apply(ctx, "example-fix", p.Token); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	m.value = "half"
+	m.mu.Unlock()
+	p, err = d.Preview(ctx, "example-fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Apply(ctx, "example-fix", p.Token); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Undo(ctx, "example-fix"); err != nil {
+		t.Fatal(err)
+	}
+	if m.get() != "off" {
+		t.Errorf("value after undo = %q, want off", m.get())
+	}
+}
+
+func TestFailedApplyLeavesNoJournalEntry(t *testing.T) {
+	deps := testDeps(t)
+	m := &memoryFix{value: "off"}
+	m.mu.Lock()
+	m.failNext = true
+	m.mu.Unlock()
+	d := newFixDoctor(t, deps, m)
+	ctx := context.Background()
+	p, err := d.Preview(ctx, "example-fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = d.Apply(ctx, "example-fix", p.Token)
+	if err == nil {
+		t.Fatal("apply returned no error, want the failure of the fix")
+	}
+	var de *Error
+	if errors.As(err, &de) {
+		t.Errorf("error = %v, want a plain error, not an *Error", err)
+	}
+	_, err = d.Undo(ctx, "example-fix")
+	wantCode(t, err, apitypes.CodeFixNotApplied)
+}
+
+func TestFailedSecondApplyKeepsTheFirstUndoEntry(t *testing.T) {
+	deps := testDeps(t)
+	m := &memoryFix{value: "off"}
+	d := newFixDoctor(t, deps, m)
+	ctx := context.Background()
+	p, err := d.Preview(ctx, "example-fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Apply(ctx, "example-fix", p.Token); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	m.value = "half"
+	m.failNext = true
+	m.mu.Unlock()
+	p, err = d.Preview(ctx, "example-fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = d.Apply(ctx, "example-fix", p.Token)
+	if err == nil {
+		t.Fatal("second apply returned no error, want the failure of the fix")
+	}
+	var de *Error
+	if errors.As(err, &de) {
+		t.Errorf("error = %v, want a plain error, not an *Error", err)
+	}
+	entries := journalOnDisk(t, deps.Layout.Home)
+	if len(entries) != 1 || entries[0].Previous != "off" {
+		t.Fatalf("journal after the failed apply = %+v, want one entry with previous off", entries)
+	}
+	if _, err := d.Undo(ctx, "example-fix"); err != nil {
+		t.Fatalf("undo after the failed apply: %v", err)
+	}
+	if m.get() != "off" {
+		t.Errorf("value after undo = %q, want off", m.get())
+	}
+}
+
+func TestUnknownFixIsFixNotFound(t *testing.T) {
+	d := newFixDoctor(t, testDeps(t), &memoryFix{value: "off"})
+	ctx := context.Background()
+	_, err := d.Preview(ctx, "nope")
+	wantCode(t, err, apitypes.CodeFixNotFound)
+	_, err = d.Apply(ctx, "nope", "")
+	wantCode(t, err, apitypes.CodeFixNotFound)
+	_, err = d.Undo(ctx, "nope")
+	wantCode(t, err, apitypes.CodeFixNotFound)
+}
+
+func TestReportShowsTheFixOfAFinding(t *testing.T) {
+	deps := testDeps(t)
+	m := &memoryFix{value: "off"}
+	d := newFixDoctor(t, deps, m)
+	ctx := context.Background()
+
+	report, err := d.Run(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := report.Groups[0].Findings[0]
+	if f.Fix == nil || f.Fix.ID != "example-fix" || f.Fix.Applied {
+		t.Fatalf("finding fix = %+v, want example-fix not applied", f.Fix)
+	}
+
+	p, err := d.Preview(ctx, "example-fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Apply(ctx, "example-fix", p.Token); err != nil {
+		t.Fatal(err)
+	}
+	report, err = d.Run(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f = report.Groups[0].Findings[0]
+	if f.Status != apitypes.DoctorOK || f.Fix == nil || !f.Fix.Applied {
+		t.Errorf("after apply, finding = %+v, want ok with the fix applied", f)
+	}
+
+	if _, err := d.Undo(ctx, "example-fix"); err != nil {
+		t.Fatal(err)
+	}
+	report, err = d.Run(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f = report.Groups[0].Findings[0]
+	if f.Status != apitypes.DoctorWarn || f.Fix == nil || f.Fix.Applied {
+		t.Errorf("after undo, finding = %+v, want warn with the fix not applied", f)
+	}
+}
+
+func TestFixIsNotOfferedWithoutOfferFix(t *testing.T) {
+	m := &memoryFix{value: "off"}
+	quiet := m.fix()
+	quiet.ID = "quiet-fix"
+	check := Check{ID: "quiet", Title: "Quiet", Group: GroupSpork, Fix: quiet,
+		Run: func(context.Context) Result {
+			return Result{Status: apitypes.DoctorWarn, Summary: "Off, but no fix is offered."}
+		}}
+	d, err := NewWith(testDeps(t), check)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := d.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := report.Groups[0].Findings[0]; f.Fix != nil {
+		t.Errorf("finding fix = %+v, want none", f.Fix)
+	}
+}
