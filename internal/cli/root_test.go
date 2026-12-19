@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -67,5 +69,46 @@ func TestUnknownCommandFails(t *testing.T) {
 	}
 	if !strings.Contains(errOut, "nope") {
 		t.Errorf("error output does not name the command:\n%s", errOut)
+	}
+}
+
+// codedError is an error that carries an exit code, as a command returns it
+// to end the process with a code of its own.
+type codedError struct {
+	code    int
+	message string
+}
+
+func (e codedError) Error() string { return e.message }
+func (e codedError) ExitCode() int { return e.code }
+
+func TestExitCodeOf(t *testing.T) {
+	tests := []struct {
+		name       string
+		err        error
+		wantCode   int
+		wantOutput string
+	}{
+		{"no error", nil, ExitOK, ""},
+		{"an error", errors.New("the disk is full"), ExitError, "spork: the disk is full\n"},
+		{
+			"a usage error", usageError{errors.New("unknown flag: --nope")}, ExitUsage,
+			"spork: unknown flag: --nope\nRun 'spork --help' for the list of commands.\n",
+		},
+		// The command has already said what happened.
+		{"an exit code with no message", codedError{code: 78}, 78, ""},
+		{"an exit code with a message", codedError{code: 3, message: "two checks failed"}, 3, "spork: two checks failed\n"},
+		{"a wrapped exit code", fmt.Errorf("run the engine: %w", codedError{code: 134, message: "it crashed"}), 134, "spork: run the engine: it crashed\n"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var errOut bytes.Buffer
+			if got := exitCodeOf(tc.err, &errOut); got != tc.wantCode {
+				t.Errorf("exit code = %d, want %d", got, tc.wantCode)
+			}
+			if errOut.String() != tc.wantOutput {
+				t.Errorf("error output = %q, want %q", errOut.String(), tc.wantOutput)
+			}
+		})
 	}
 }

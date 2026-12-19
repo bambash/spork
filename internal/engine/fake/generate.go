@@ -1,0 +1,223 @@
+package fake
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"time"
+)
+
+// usage is the token count of one request.
+type usage struct {
+	// prompt includes cached.
+	prompt, cached, generated int
+}
+
+// replyWriter turns the steps of one generation into the reply of one API,
+// as a stream or as one body.
+type replyWriter interface {
+	// begin is called when the prompt is read, before the first token.
+	begin(u usage) error
+	// token is called for each token.
+	token(text string) error
+	// end is called after the last token.
+	end(truncated bool, u usage) error
+}
+
+// generate runs one request for text: it waits for a slot, reads the prompt
+// at the prompt speed, and writes the reply token by token at the set speed.
+// It stops when the client goes away and when the server closes. A reply
+// that is not a stream is written whole at the end, after the same time.
+func (s *Server) generate(w http.ResponseWriter, r *http.Request, route string, p prompt, limit int, stream bool, out replyWriter) {
+	style := styleOf(r.URL.Path)
+	tokens := len(p.tokens)
+	if p.images > 0 && !s.cfg.Vision {
+		s.refuse(w, style, badRequest("this model does not take images"))
+		return
+	}
+	if tokens >= s.cfg.ContextLength {
+		s.refuse(w, style, tooLong(tokens, s.cfg.ContextLength))
+		return
+	}
+	if room := s.cfg.ContextLength - tokens; limit <= 0 || limit > room {
+		limit = room
+	}
+	if s.done.Err() != nil {
+		s.refuse(w, style, stopping())
+		return
+	}
+
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	defer context.AfterFunc(s.done, cancel)()
+
+	if !s.acquire(ctx) {
+		s.abandon(w, r)
+		return
+	}
+	defer s.release()
+
+	u := usage{prompt: tokens, cached: s.cachedPrefix(p.tokens)}
+	promptSeconds := float64(u.prompt-u.cached) / s.cfg.PromptSpeed
+	if err := s.cfg.Clock.Sleep(ctx, seconds(promptSeconds)); err != nil {
+		s.count(func(st *Stats) { st.Cancelled++ })
+		s.abandon(w, r)
+		return
+	}
+	s.rememberPrompt(p.tokens)
+
+	reply := NewReply(p.seed, limit)
+	err := out.begin(u)
+	decodeStart := s.cfg.Clock.Now()
+	for i, token := range reply.Tokens {
+		if err != nil {
+			break
+		}
+		// Each token has its own due time, counted from the first one. A
+		// late token does not make the next one late, so the speed holds.
+		if i > 0 {
+			due := decodeStart.Add(seconds(float64(i) / s.speed))
+			if err = s.cfg.Clock.Sleep(ctx, due.Sub(s.cfg.Clock.Now())); err != nil {
+				break
+			}
+		}
+		if s.exited(s.cfg.Clock.Now()) {
+			panic(http.ErrAbortHandler)
+		}
+		if err = out.token(token); err == nil {
+			u.generated++
+		}
+	}
+	if err == nil {
+		err = out.end(reply.Truncated, u)
+	} else if !stream {
+		// Nothing of a whole reply is written before its end.
+		s.abandon(w, r)
+	}
+
+	s.count(func(st *Stats) {
+		st.PromptTokens += int64(u.prompt)
+		st.CachedPromptTokens += int64(u.cached)
+		st.PromptSeconds += promptSeconds
+		st.GeneratedTokens += int64(u.generated)
+		st.ContextUsed = u.prompt + u.generated
+		if u.generated > 0 {
+			st.Requests++
+			// The decode timer starts at the first token, so it covers one
+			// token fewer than the request wrote.
+			st.DecodeSeconds += float64(u.generated-1) / s.speed
+		}
+		if err != nil {
+			st.Cancelled++
+		}
+	})
+	s.cfg.Logger.LogAttrs(ctx, slog.LevelInfo, "request",
+		slog.String("route", route),
+		slog.Bool("stream", stream),
+		slog.Int("prompt_tokens", u.prompt),
+		slog.Int("cached_tokens", u.cached),
+		slog.Int("generated_tokens", u.generated),
+		slog.Bool("complete", err == nil),
+	)
+}
+
+func seconds(s float64) time.Duration {
+	return time.Duration(s * float64(time.Second))
+}
+
+// acquire waits for a free slot. It returns false when the request ended
+// first.
+func (s *Server) acquire(ctx context.Context) bool {
+	s.count(func(st *Stats) { st.Waiting++ })
+	select {
+	case s.slots <- struct{}{}:
+		s.count(func(st *Stats) { st.Waiting--; st.Running++ })
+		return true
+	case <-ctx.Done():
+		s.count(func(st *Stats) { st.Waiting--; st.Cancelled++ })
+		return false
+	}
+}
+
+func (s *Server) release() {
+	<-s.slots
+	s.count(func(st *Stats) { st.Running-- })
+}
+
+// abandon ends a request that wrote nothing yet. A client that is still
+// there learns that the engine is stopping.
+func (s *Server) abandon(w http.ResponseWriter, r *http.Request) {
+	if r.Context().Err() == nil {
+		s.refuse(w, styleOf(r.URL.Path), stopping())
+	}
+}
+
+func (s *Server) count(change func(st *Stats)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	change(&s.stats)
+}
+
+// cachedPrefix returns the number of tokens at the start of a prompt that
+// the prompt before had too. A real engine keeps those in its cache and
+// does not read them again. At least one token is always read.
+func (s *Server) cachedPrefix(tokens []uint64) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for n < len(tokens) && n < len(s.lastPrompt) && tokens[n] == s.lastPrompt[n] {
+		n++
+	}
+	if n == len(tokens) && n > 0 {
+		n--
+	}
+	return n
+}
+
+func (s *Server) rememberPrompt(tokens []uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lastPrompt = tokens
+}
+
+// eventStream writes server-sent events and sends each one at once.
+type eventStream struct {
+	w     http.ResponseWriter
+	flush *http.ResponseController
+}
+
+func startEventStream(w http.ResponseWriter) *eventStream {
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	return &eventStream{w: w, flush: http.NewResponseController(w)}
+}
+
+// send writes one event. An empty name writes data only, as the OpenAI API
+// does.
+func (e *eventStream) send(name string, v any) error {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Errorf("write an event: %w", err)
+	}
+	if name != "" {
+		if _, err := fmt.Fprintf(e.w, "event: %s\n", name); err != nil {
+			return fmt.Errorf("write an event: %w", err)
+		}
+	}
+	return e.raw(string(data))
+}
+
+// raw writes one data line and sends it.
+func (e *eventStream) raw(data string) error {
+	if _, err := fmt.Fprintf(e.w, "data: %s\n\n", data); err != nil {
+		return fmt.Errorf("write an event: %w", err)
+	}
+	if err := e.flush.Flush(); err != nil {
+		return fmt.Errorf("send an event: %w", err)
+	}
+	return nil
+}

@@ -1,0 +1,201 @@
+package fake
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"spork/internal/engine"
+)
+
+// realServer returns a fake engine on the real clock that is ready at once,
+// behind a real HTTP server. It writes slowly, so a reply takes seconds and
+// a test has time to interrupt it. No test waits for a whole reply.
+func realServer(t *testing.T, change func(c *Config)) (*Server, *httptest.Server) {
+	t.Helper()
+	cfg := Config{Model: testModel, Key: engine.NewSecret(testKey), Speed: 5}
+	if change != nil {
+		change(&cfg)
+	}
+	srv, err := NewServer(cfg)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	ts := httptest.NewServer(srv)
+	t.Cleanup(func() {
+		// The HTTP server waits for its requests, so they must end first.
+		srv.Close()
+		ts.Close()
+	})
+	return srv, ts
+}
+
+// open starts a streamed chat and returns the answer after its first two
+// events: the one that opens the message and the first token. The request
+// then holds a slot of the engine and has written a token.
+func open(ctx context.Context, t *testing.T, ts *httptest.Server, prompt string) *http.Response {
+	t.Helper()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ts.URL+"/v1/chat/completions",
+		bodyReader(t, chat(prompt, map[string]any{"stream": true})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+testKey)
+	resp, err := ts.Client().Do(req)
+	if err != nil {
+		t.Fatalf("start a stream: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		t.Fatalf("start a stream: status %d", resp.StatusCode)
+	}
+	// Read byte by byte, so nothing of the stream is taken from the caller.
+	var line []byte
+	one := make([]byte, 1)
+	for events := 0; events < 2; {
+		if _, err := io.ReadFull(resp.Body, one); err != nil {
+			resp.Body.Close()
+			t.Fatalf("read the start of the stream: %v", err)
+		}
+		if one[0] != '\n' {
+			line = append(line, one[0])
+			continue
+		}
+		if strings.HasPrefix(string(line), "data: ") {
+			events++
+		}
+		line = line[:0]
+	}
+	return resp
+}
+
+func TestTheEngineStopsWritingWhenTheClientGoesAway(t *testing.T) {
+	srv, ts := realServer(t, nil)
+	const prompt = "a long story please"
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	resp := open(ctx, t, ts, prompt)
+	if st := srv.Stats(); st.Running != 1 {
+		t.Errorf("a running stream: %+v, want one running request", st)
+	}
+	// The client goes away in the middle of the reply.
+	cancel()
+	resp.Body.Close()
+
+	eventually(t, "the engine to stop the request", func() bool {
+		st := srv.Stats()
+		return st.Running == 0 && st.Cancelled == 1
+	})
+	st := srv.Stats()
+	if whole := int64(len(NewReply(prompt, 0).Tokens)); st.GeneratedTokens >= whole {
+		t.Errorf("the engine wrote %d tokens of %d for a client that went away", st.GeneratedTokens, whole)
+	}
+	if st.Requests != 1 || st.PromptTokens == 0 {
+		t.Errorf("the part of the reply that was written is not counted: %+v", st)
+	}
+}
+
+func TestCloseStopsARunningStream(t *testing.T) {
+	srv, ts := realServer(t, nil)
+	resp := open(t.Context(), t, ts, "another long story")
+	defer resp.Body.Close()
+
+	srv.Close()
+	// The stream ends, and not with the mark of a complete reply.
+	events, _ := readEvents(resp.Body)
+	for _, ev := range events {
+		if ev.data == "[DONE]" {
+			t.Error("the stream of a stopped engine ended with [DONE]")
+		}
+	}
+	eventually(t, "the engine to stop the request", func() bool {
+		st := srv.Stats()
+		return st.Running == 0 && st.Cancelled == 1
+	})
+
+	// A stopped engine starts no new reply.
+	later := post(t, ts, "/v1/chat/completions", chat("too late", nil))
+	defer later.Body.Close()
+	if later.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("a request after the stop: status %d, want 503", later.StatusCode)
+	}
+}
+
+func TestCloseAnswersAWholeReplyWithARefusal(t *testing.T) {
+	srv, ts := realServer(t, nil)
+	status := make(chan int, 1)
+	go func() {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, ts.URL+"/v1/messages",
+			strings.NewReader(`{"max_tokens":512,"messages":[{"role":"user","content":"a whole reply"}]}`))
+		if err != nil {
+			status <- -1
+			return
+		}
+		req.Header.Set("x-api-key", testKey)
+		resp, err := ts.Client().Do(req)
+		if err != nil {
+			status <- -1
+			return
+		}
+		resp.Body.Close()
+		status <- resp.StatusCode
+	}()
+
+	eventually(t, "the request to start", func() bool { return srv.Stats().Running == 1 })
+	srv.Close()
+	if got := <-status; got != http.StatusServiceUnavailable {
+		t.Errorf("status = %d, want 503 for a reply that the stop cut", got)
+	}
+}
+
+func TestRequestsWaitForASlot(t *testing.T) {
+	srv, ts := realServer(t, func(c *Config) { c.Slots = 1 })
+	first := open(t.Context(), t, ts, "the first request")
+	defer first.Body.Close()
+
+	// The second request waits, because the engine has one slot.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, ts.URL+"/v1/chat/completions",
+			strings.NewReader(`{"messages":[{"role":"user","content":"the second request"}]}`))
+		if err != nil {
+			return
+		}
+		req.Header.Set("Authorization", "Bearer "+testKey)
+		if resp, err := ts.Client().Do(req); err == nil {
+			resp.Body.Close()
+		}
+	}()
+	eventually(t, "the second request to wait", func() bool {
+		st := srv.Stats()
+		return st.Running == 1 && st.Waiting == 1
+	})
+
+	// The adapter reads both numbers from the metrics page.
+	adapter := New(AdapterOptions{Executable: t.TempDir(), HTTP: ts.Client()})
+	m, err := adapter.Metrics(t.Context(), engine.Endpoint{BaseURL: ts.URL, Key: engine.NewSecret(testKey)})
+	if err != nil {
+		t.Fatalf("Metrics: %v", err)
+	}
+	if m.RequestsRunning != engine.Known(int64(1)) || m.RequestsWaiting != engine.Known(int64(1)) {
+		t.Errorf("metrics = %+v, want one running request and one waiting", m)
+	}
+
+	// A client that goes away while it waits leaves the queue.
+	cancel()
+	<-done
+	eventually(t, "the second request to leave the queue", func() bool {
+		st := srv.Stats()
+		return st.Waiting == 0 && st.Cancelled == 1
+	})
+	if st := srv.Stats(); st.Running != 1 {
+		t.Errorf("the first request did not keep its slot: %+v", st)
+	}
+}
