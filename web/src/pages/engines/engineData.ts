@@ -8,10 +8,14 @@ import { useApiClient, useSessionState } from "../../api/provider";
 import { queryKeys } from "../../api/queries";
 import {
   EngineFoldersFieldDirs,
+  EngineHealthDegraded,
+  EngineHealthOK,
   EngineStateFailed,
   EngineStateWorking,
+  type EngineDefaultRequest,
   type EngineFolders,
   type EngineFoldersRequest,
+  type EngineInstallation,
   type EnginesResponse,
   type Model,
 } from "../../api/types.gen";
@@ -71,7 +75,7 @@ export function isFolderRefusal(error: unknown): boolean {
   return error instanceof ApiError && error.detail["field"] === EngineFoldersFieldDirs;
 }
 
-/** Reads GET /api/v1/engines while signed in. Each read probes the engine folders. */
+/** Reads GET /api/v1/engines while signed in. A read probes only an engine folder that Spork has no record of yet. */
 export function useEngines(): UseQueryResult<EnginesResponse> {
   const client = useApiClient();
   const state = useSessionState();
@@ -94,8 +98,9 @@ export function useEngineFolders(): UseQueryResult<EngineFolders> {
 }
 
 /**
- * PUT /api/v1/settings/engines. The answer replaces the folders in the cache,
- * and the engine list is read again: that read probes the new folders.
+ * PUT /api/v1/settings/engines. The daemon probes each new folder and
+ * refuses one that holds no engine. The answer replaces the folders in the
+ * cache, and the engine list is read again.
  */
 export function useSaveEngineFolders(): UseMutationResult<EngineFolders, unknown, EngineFoldersRequest> {
   const client = useApiClient();
@@ -105,6 +110,79 @@ export function useSaveEngineFolders(): UseMutationResult<EngineFolders, unknown
     onSuccess: (data) => {
       queryClient.setQueryData(queryKeys.engineFolders, data);
       void queryClient.invalidateQueries({ queryKey: queryKeys.engines });
+    },
+  });
+}
+
+/** The name of the routes of the engine copies in the features of the meta. */
+export const ENGINE_COPIES_FEATURE = "engine_copies";
+
+/** Names one copy of one engine for the routes of the copies. */
+export interface CopyRef {
+  readonly engineId: string;
+  readonly copyId: string;
+}
+
+/** Returns the words and the tone of the health of a copy. */
+export function healthLabel(health: string): { readonly key: StringKey; readonly tone: StatusTone } {
+  switch (health) {
+    case EngineHealthOK:
+      return { key: "engines.copy.health.ok", tone: "good" };
+    case EngineHealthDegraded:
+      return { key: "engines.copy.health.degraded", tone: "caution" };
+    default:
+      return { key: "engines.copy.health.broken", tone: "failure" };
+  }
+}
+
+/** Returns the path of the routes of one copy, under /api/v1. */
+function copyPath({ engineId, copyId }: CopyRef): string {
+  return `/engines/${encodeURIComponent(engineId)}/installations/${encodeURIComponent(copyId)}`;
+}
+
+/** POST /api/v1/engines/{engine}/default. The engine list is read again. */
+export function useMakeDefault(): UseMutationResult<void, unknown, CopyRef> {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ engineId, copyId }: CopyRef) => {
+      const body: EngineDefaultRequest = { id: copyId };
+      return client.request<void>("POST", `/engines/${encodeURIComponent(engineId)}/default`, { body });
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.engines });
+    },
+  });
+}
+
+/**
+ * POST /api/v1/engines/{engine}/installations/{id}/check. The daemon answers
+ * when the probe ends, so the request can take some seconds. The engine list
+ * is read again.
+ */
+export function useCheckCopy(): UseMutationResult<EngineInstallation, unknown, CopyRef> {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (ref: CopyRef) => client.request<EngineInstallation>("POST", `${copyPath(ref)}/check`),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.engines });
+    },
+  });
+}
+
+/**
+ * DELETE /api/v1/engines/{engine}/installations/{id}. The folder of the copy
+ * leaves the engine folders, so both lists are read again. No file is deleted.
+ */
+export function useRemoveCopy(): UseMutationResult<void, unknown, CopyRef> {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (ref: CopyRef) => client.request<void>("DELETE", copyPath(ref)),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.engines });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.engineFolders });
     },
   });
 }

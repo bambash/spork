@@ -5,10 +5,10 @@ import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
 import { ApiProvider } from "../../api/provider";
-import type { Engine, Model } from "../../api/types.gen";
+import type { Engine, EngineInstallation, Model } from "../../api/types.gen";
 import { PrefsProvider } from "../../app/prefs";
 import { signedInApi, type TestApi } from "../../test/api";
-import { FakeDaemon, fakeModel } from "../../test/fakeDaemon";
+import { FakeDaemon, fakeMeta, fakeModel } from "../../test/fakeDaemon";
 import { Engines } from "./Engines";
 
 let current: TestApi | null = null;
@@ -197,5 +197,166 @@ describe("the engine folders", () => {
     const before = daemon.engineReads;
     await user.click(await screen.findByRole("button", { name: "Look again" }));
     await waitFor(() => expect(daemon.engineReads).toBe(before + 1));
+  });
+});
+
+/** Three copies of Basalt. Invented values. */
+const copyMain: EngineInstallation = {
+  id: "c-0a0b0c0d0e0f1011", folder: "/engines/basalt", program: "/engines/basalt/bin/basalt", version: "0.8.0",
+  adopted: true, health: "ok", problems: [], default: true,
+  added_at: "2026-01-01T00:00:00Z", checked_at: "2026-01-01T00:00:00Z",
+};
+const copyNext: EngineInstallation = {
+  ...copyMain, id: "c-1a1b1c1d1e1f2021", folder: "/engines/basalt-next", program: "/engines/basalt-next/bin/basalt",
+  version: "0.9.1", health: "degraded", default: false,
+  problems: [{ code: "vision_sidecar_missing", message: "The vision helper is missing." }],
+};
+const copyOld: EngineInstallation = {
+  ...copyMain, id: "c-2a2b2c2d2e2f3031", folder: "/engines/basalt-old", program: "", version: "", health: "broken",
+  default: false, problems: [{ code: "python_env_missing", message: "The Python environment is missing." }],
+};
+
+function copiesDaemon(features = true): FakeDaemon {
+  const daemon = machineDaemon();
+  daemon.engines = [{ ...basalt, installations: [copyMain, copyNext, copyOld] }, llama, vllm];
+  if (features) {
+    daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_copies"] };
+  }
+  return daemon;
+}
+
+describe("the copies of an engine", () => {
+  test("lists each copy with its health, version, problems and the default mark", async () => {
+    await renderEngines(copiesDaemon());
+    const list = await screen.findByRole("list", { name: "Copies of Basalt" });
+    const items = within(list).getAllByRole("listitem");
+    expect(items).toHaveLength(3);
+    expect(within(items[0] as HTMLElement).getByText("Can run")).toBeInTheDocument();
+    expect(within(items[0] as HTMLElement).getByText("Default")).toBeInTheDocument();
+    expect(within(items[1] as HTMLElement).getByText("Can run, with a problem")).toBeInTheDocument();
+    expect(within(items[1] as HTMLElement).getByText("0.9.1")).toBeInTheDocument();
+    expect(within(items[1] as HTMLElement).getByText("The vision helper is missing.")).toBeInTheDocument();
+    expect(within(items[2] as HTMLElement).getByText("Cannot run")).toBeInTheDocument();
+    expect(within(items[2] as HTMLElement).getByText("The Python environment is missing.")).toBeInTheDocument();
+    const vllmCard = screen.getByRole("group", { name: "vLLM" });
+    expect(within(vllmCard).queryByRole("list", { name: /Copies of/ })).not.toBeInTheDocument();
+  });
+
+  test("makes a copy the default", async () => {
+    const daemon = copiesDaemon();
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    await user.click(await screen.findByRole("button", { name: "Make the copy in /engines/basalt-next the default" }));
+    await waitFor(() => expect(daemon.copyActions).toEqual([{ action: "default", engine: "basalt", id: copyNext.id }]));
+    const items = within(screen.getByRole("list", { name: "Copies of Basalt" })).getAllByRole("listitem");
+    expect(await within(items[1] as HTMLElement).findByText("Default")).toBeInTheDocument();
+    expect(within(items[0] as HTMLElement).queryByText("Default")).not.toBeInTheDocument();
+  });
+
+  test("does not offer a copy that cannot run as the default", async () => {
+    await renderEngines(copiesDaemon());
+    expect(await screen.findByRole("button", { name: "Make the copy in /engines/basalt-old the default" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Make the copy in /engines/basalt the default" })).not.toBeInTheDocument();
+  });
+
+  test("checks a copy again and shows that the check runs", async () => {
+    const daemon = copiesDaemon();
+    let release = (): void => {};
+    daemon.checkHold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    await user.click(await screen.findByRole("button", { name: "Check the copy in /engines/basalt-next again" }));
+    expect(await screen.findByText("Checking the copy. This can take some seconds.")).toBeInTheDocument();
+    release();
+    await waitFor(() =>
+      expect(screen.queryByText("Checking the copy. This can take some seconds.")).not.toBeInTheDocument(),
+    );
+    expect(daemon.copyActions).toEqual([{ action: "check", engine: "basalt", id: copyNext.id }]);
+  });
+
+  test("removes a copy after a confirm that says nothing on the disk is deleted", async () => {
+    const daemon = copiesDaemon();
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    await user.click(await screen.findByRole("button", { name: "Remove the copy in /engines/basalt-next from Spork" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Remove this copy of Basalt from Spork?" });
+    expect(within(dialog).getByText(/Nothing on the disk is deleted/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Remove from Spork" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(daemon.copyActions).toEqual([{ action: "remove", engine: "basalt", id: copyNext.id }]);
+    const items = within(await screen.findByRole("list", { name: "Copies of Basalt" })).getAllByRole("listitem");
+    expect(items).toHaveLength(2);
+  });
+
+  test("keeps the copy when asked", async () => {
+    const daemon = copiesDaemon();
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    await user.click(await screen.findByRole("button", { name: "Remove the copy in /engines/basalt-next from Spork" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Remove this copy of Basalt from Spork?" });
+    await user.click(within(dialog).getByRole("button", { name: "Keep" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(daemon.copyActions).toEqual([]);
+  });
+
+  test("shows the refusal of a removal and keeps the dialog open", async () => {
+    const daemon = copiesDaemon();
+    daemon.refuseCopy = {
+      status: 409, code: "engine_copy_in_use",
+      message: "The instance i-test0001 runs a copy in the folder /engines/basalt-next. Stop the instance, then remove the copy.",
+    };
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    await user.click(await screen.findByRole("button", { name: "Remove the copy in /engines/basalt-next from Spork" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Remove this copy of Basalt from Spork?" });
+    await user.click(within(dialog).getByRole("button", { name: "Remove from Spork" }));
+    expect(await within(dialog).findByText("The copy was not removed.")).toBeInTheDocument();
+    expect(within(dialog).getByText(/runs a copy in the folder \/engines\/basalt-next/)).toBeInTheDocument();
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+  });
+
+  test("shows the copies without actions when the daemon has no copy routes", async () => {
+    await renderEngines(copiesDaemon(false));
+    const items = within(await screen.findByRole("list", { name: "Copies of Basalt" })).getAllByRole("listitem");
+    expect(items).toHaveLength(3);
+    expect(screen.queryByRole("button", { name: /Check the copy/ })).not.toBeInTheDocument();
+  });
+
+  test("reads the engine list again after a refused default", async () => {
+    const daemon = copiesDaemon();
+    daemon.refuseCopy = {
+      status: 409, code: "engine_copy_broken",
+      message: "The copy in /engines/basalt-next cannot run, so it cannot be the default.",
+    };
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    const button = await screen.findByRole("button", { name: "Make the copy in /engines/basalt-next the default" });
+    const before = daemon.engineReads;
+    await user.click(button);
+    expect(await screen.findByText("The copy did not change.")).toBeInTheDocument();
+    expect(screen.getByText("The copy in /engines/basalt-next cannot run, so it cannot be the default.")).toBeInTheDocument();
+    await waitFor(() => expect(daemon.engineReads).toBeGreaterThan(before));
+  });
+
+  test("disables the other copies' check while one check runs", async () => {
+    const daemon = copiesDaemon();
+    let release = (): void => {};
+    daemon.checkHold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    await user.click(await screen.findByRole("button", { name: "Check the copy in /engines/basalt again" }));
+    expect(await screen.findByText("Checking the copy. This can take some seconds.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Check the copy in /engines/basalt-next again" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Check the copy in /engines/basalt-old again" })).toBeDisabled();
+    release();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Check the copy in /engines/basalt-next again" })).toBeEnabled(),
+    );
+    expect(screen.getByRole("button", { name: "Check the copy in /engines/basalt-old again" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Check the copy in /engines/basalt again" })).toBeEnabled();
   });
 });

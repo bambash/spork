@@ -66,3 +66,23 @@
   padding-bottom: var(--space-2);
   border-bottom: var(--line) solid var(--rule);
 }
+
+.copies {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.copyList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-3);
+}
+
+.copy {
+  display: grid;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: var(--line) solid var(--rule);
+}
