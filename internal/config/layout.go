@@ -31,6 +31,10 @@ func (l Layout) DaemonLock() string { return filepath.Join(l.RunDir(), "daemon.l
 // AdminTokenFile holds the token of the admin API.
 func (l Layout) AdminTokenFile() string { return filepath.Join(l.RunDir(), "admin.token") }
 
+// SessionsFile holds the sessions of the workbench, as digests of their
+// tokens.
+func (l Layout) SessionsFile() string { return filepath.Join(l.RunDir(), "sessions.json") }
+
 // StateDir holds the JSON state files: fleet, installations, jobs and the
 // Doctor journal.
 func (l Layout) StateDir() string { return filepath.Join(l.Home, "state") }

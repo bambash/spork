@@ -12,7 +12,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -138,7 +137,7 @@ func newAuthenticator(layout config.Layout, endSessions bool, now func() time.Ti
 	// The sessions end before the new token is written. A daemon that
 	// stops between the two steps starts again without a token file, and
 	// ends the sessions again.
-	sessions, err := loadSessions(filepath.Join(layout.RunDir(), sessionsFileName), endAll, wall, random, log)
+	sessions, err := loadSessions(layout.SessionsFile(), endAll, wall, random, log)
 	if err != nil {
 		return nil, err
 	}

@@ -1,7 +1,9 @@
 package config
 
 import (
+	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -62,6 +64,28 @@ func TestValidate(t *testing.T) {
 			change: func(c *Config) { c.Control.Port = c.Gateway.Port },
 			want:   []found{{CodePortsEqual, "gateway.port"}},
 			says:   []string{"control.port and gateway.port are both 7775"},
+		},
+		// A listener on the default port of HTTP has that one problem. The
+		// rules that compare ports pass over it.
+		{
+			name:   "both listeners on port 80 give one problem each and no other",
+			change: func(c *Config) { c.Control.Port, c.Gateway.Port = 80, 80 },
+			want: []found{
+				{CodePortHTTPDefault, "control.port"},
+				{CodePortHTTPDefault, "gateway.port"},
+			},
+			says: []string{"control.port is 80", "gateway.port is 80"},
+		},
+		{
+			name: "a listener on port 80 is not compared with the engine range",
+			change: func(c *Config) {
+				c.Engines.PortMin, c.Engines.PortMax, c.Gateway.Port = 70, 90, 80
+			},
+			want: []found{{CodePortHTTPDefault, "gateway.port"}},
+		},
+		{
+			name:   "the engine range can hold port 80",
+			change: func(c *Config) { c.Engines.PortMin, c.Engines.PortMax = 80, 90 },
 		},
 		// The engine port range.
 		{
@@ -409,6 +433,83 @@ func TestValidate(t *testing.T) {
 	}
 }
 
+// A port reaches a Config in three ways: from the config file, through Set,
+// and as a number that a program stores in the struct. Load and Set do not
+// judge the number, so Validate gives every way the same answer.
+func TestValidateRefusesAListenerOnPort80(t *testing.T) {
+	ways := []struct {
+		name string
+		// config returns the defaults with the setting key changed to port.
+		config func(t *testing.T, key string, port int) Config
+	}{
+		{"the config file", func(t *testing.T, key string, port int) Config {
+			t.Helper()
+			section, name, _ := strings.Cut(key, ".")
+			cfg, err := Load(writeConfig(t, fmt.Sprintf("[%s]\n%s = %d\n", section, name, port)))
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			return cfg
+		}},
+		{"Set", func(t *testing.T, key string, port int) Config {
+			t.Helper()
+			cfg := Default()
+			if err := Set(&cfg, key, strconv.Itoa(port)); err != nil {
+				t.Fatalf("Set: %v", err)
+			}
+			return cfg
+		}},
+		{"the struct", func(t *testing.T, key string, port int) Config {
+			t.Helper()
+			cfg := Default()
+			if key == "control.port" {
+				cfg.Control.Port = port
+			} else {
+				cfg.Gateway.Port = port
+			}
+			return cfg
+		}},
+	}
+	tests := []struct {
+		key  string
+		port int
+		// code is the code of the one problem, or empty for a port that is
+		// good.
+		code string
+	}{
+		{"control.port", 79, ""},
+		{"control.port", 80, CodePortHTTPDefault},
+		{"control.port", 81, ""},
+		{"gateway.port", 79, ""},
+		{"gateway.port", 80, CodePortHTTPDefault},
+		{"gateway.port", 81, ""},
+	}
+	for _, tt := range tests {
+		for _, way := range ways {
+			t.Run(fmt.Sprintf("%s=%d from %s", tt.key, tt.port, way.name), func(t *testing.T) {
+				cfg := way.config(t, tt.key, tt.port)
+				if got, err := Get(cfg, tt.key); err != nil || got != strconv.Itoa(tt.port) {
+					t.Fatalf("%s = %q, %v; want %d", tt.key, got, err, tt.port)
+				}
+				problems := cfg.Validate()
+				if tt.code == "" {
+					if len(problems) != 0 {
+						t.Errorf("problems = %+v, want none", problems)
+					}
+					return
+				}
+				if len(problems) != 1 || problems[0].Code != tt.code || problems[0].Key != tt.key {
+					t.Fatalf("problems = %+v, want one with the code %s and the key %s", problems, tt.code, tt.key)
+				}
+				want := tt.key + " is 80. Browsers and many other clients leave port 80 out of the address that they send, and Spork refuses a request whose address has no port. Use another port."
+				if problems[0].Message != want {
+					t.Errorf("message = %q\n   want %q", problems[0].Message, want)
+				}
+			})
+		}
+	}
+}
+
 // Validate judges paths by the rules of the system that runs it.
 func TestValidateUsesTheRulesOfTheHost(t *testing.T) {
 	cfg := Default()
@@ -428,6 +529,7 @@ func TestValidateUsesTheRulesOfTheHost(t *testing.T) {
 func TestCodesAreStable(t *testing.T) {
 	codes := map[string]string{
 		CodePortOutOfRange:     "port_out_of_range",
+		CodePortHTTPDefault:    "port_http_default",
 		CodePortsEqual:         "ports_equal",
 		CodePortRangeInvalid:   "port_range_invalid",
 		CodeInvalidChoice:      "invalid_choice",

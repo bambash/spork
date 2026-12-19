@@ -34,8 +34,6 @@ const (
 	// write the session file.
 	sessionSaveInterval = time.Hour
 
-	// sessionsFileName is the name of the session file in the run folder.
-	sessionsFileName = "sessions.json"
 	// sessionsFileMode lets only the owner read and write the session file.
 	// Whoever can write it can add a session.
 	sessionsFileMode = 0o600

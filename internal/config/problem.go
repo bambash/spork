@@ -74,6 +74,10 @@ func quote(value string) string {
 const (
 	// CodePortOutOfRange: a port is not a number from 1 to 65535.
 	CodePortOutOfRange = "port_out_of_range"
+	// CodePortHTTPDefault: the control port or the gateway port is 80, the
+	// default port of HTTP, which a browser leaves out of the address that
+	// it sends.
+	CodePortHTTPDefault = "port_http_default"
 	// CodePortsEqual: the control port and the gateway port are the same.
 	CodePortsEqual = "ports_equal"
 	// CodePortRangeInvalid: the engine port range is empty, or it holds the

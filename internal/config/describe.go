@@ -36,8 +36,9 @@ type KeyInfo struct {
 //
 // Validate enforces every choice and every limit of the description. It also
 // has rules that a description of one setting cannot hold: the rules that
-// compare two settings, and the rules for addresses and folders. A value that
-// fits the description can still fail one of those.
+// compare two settings, the rules for addresses and folders, and the one
+// port that a listener cannot take. A value that fits the description can
+// still fail one of those.
 func Describe() []KeyInfo {
 	all := describeAll()
 	infos := make([]KeyInfo, len(all))
