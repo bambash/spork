@@ -101,12 +101,19 @@ export function downloadRequest(repo: HubRepo, choice: string): HubDownloadReque
 
 /** Reports whether a download of the choice is in the list and has not finished or been cancelled. */
 export function inList(list: HubDownloadList | undefined, repo: HubRepo, choice: string): boolean {
-  const commit = commitOf(repo);
+  return requestInList(list, downloadRequest(repo, choice));
+}
+
+/**
+ * Reports whether a download of the request is in the list and has not
+ * finished or been cancelled. The repo ID is compared without regard to case.
+ */
+export function requestInList(list: HubDownloadList | undefined, request: HubDownloadRequest): boolean {
   return (list?.downloads ?? []).some(
     (job) =>
-      job.repo.toLowerCase() === repo.id.toLowerCase() &&
-      job.commit === commit &&
-      job.choice === choice &&
+      job.repo.toLowerCase() === request.repo.toLowerCase() &&
+      job.commit === request.revision &&
+      job.choice === request.choice &&
       job.state !== HubDownloadDone &&
       job.state !== HubDownloadCancelled,
   );

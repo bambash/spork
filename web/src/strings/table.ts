@@ -1013,6 +1013,30 @@ export const table = {
     "Spork deletes only in the main models folder, and none is set. Set it in Main folder, under Model folders.",
   "models.delete.notDeleted": "{model} was not deleted.",
   "models.delete.partlyDeleted": "{model} was deleted only in part.",
+
+  // The catalog on the Discover page.
+  "catalog.title": "Verified models",
+  "catalog.intro":
+    "Models that Spork knows to run, with the engine each one was checked with and the speeds that were measured. Each claim names its source.",
+  "catalog.reading": "Reading the catalog",
+  "catalog.error": "The catalog could not be read.",
+  "catalog.variant.title": "{quant}, {format}",
+  "catalog.engine": "Verified with {engine}",
+  "catalog.note": "Note: {note}",
+  "catalog.source": "Source: {source}",
+  "catalog.speeds.caption": "Measured speeds in tokens per second: {family}, {variant}",
+  "catalog.col.measuredOn": "Measured on",
+  "catalog.col.source": "Source",
+  "catalog.workload.conversation": "Conversation",
+  "catalog.workload.structured": "Structured",
+  "catalog.workload.prose": "Prose",
+  "catalog.workload.prompt": "Prompt processing",
+  "catalog.measuredOn": "{device}, {engine} {version}",
+  "catalog.measuredOn.noVersion": "{device}, {engine}, version not recorded",
+  "catalog.speed.range": "{low} to {high}",
+  "catalog.download.size": "Download size: {size}",
+  "catalog.download.named": "Download {family}, {variant}",
+  "catalog.download.none": "Spork has no download source for this variant yet.",
 } as const satisfies Record<string, Entry>;
 
 /** A key of the string table. */
