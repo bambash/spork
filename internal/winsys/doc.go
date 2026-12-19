@@ -3,12 +3,14 @@
 // call and what a value means is policy, and policy belongs to the caller.
 //
 // Every function has a stub for other systems that returns ErrUnsupported, so
-// the packages that use winsys compile and run their tests anywhere. The
-// package imports nothing else from Spork.
+// the packages that use winsys compile and run their tests anywhere.
+// ControlExclusive is the one function whose stub does nothing and returns
+// nil, because the other systems refuse a second listener on the same address
+// and port by themselves. The package imports nothing else from Spork.
 package winsys
 
 import "errors"
 
-// ErrUnsupported is the error of every function on a system that is not
-// Windows.
+// ErrUnsupported is the error of a stub: the function needs Windows, and the
+// program runs on another system.
 var ErrUnsupported = errors.New("winsys: not supported on this system")

@@ -1,0 +1,40 @@
+package winsys
+
+import (
+	"syscall"
+	"time"
+)
+
+// The signature of every exported function of the power, session, memory,
+// device, disk and listener bindings.
+//
+// This file has no build constraint, so it compiles against the Windows code
+// and against the code for other systems. When a function is missing on one
+// side, or has another signature there, the tests of that side do not
+// compile. The file is also the check that the power plan writes exist: no
+// test calls them on Windows, because they change a setting of the machine.
+var (
+	_ func(string) (*PowerRequest, error)                                  = CreatePowerRequest
+	_ func(*PowerRequest, PowerRequestType) error                          = (*PowerRequest).Set
+	_ func(*PowerRequest, PowerRequestType) error                          = (*PowerRequest).Clear
+	_ func(*PowerRequest) error                                            = (*PowerRequest).Close
+	_ func() (time.Duration, error)                                        = IdleTime
+	_ func() (SessionInfo, error)                                          = Session
+	_ func() (PowerStatus, error)                                          = SystemPowerStatus
+	_ func() (string, error)                                               = ActivePowerScheme
+	_ func(string, PowerTimeoutSetting, PowerSource) (PowerTimeout, error) = ReadPowerTimeout
+	_ func(string, PowerActionSetting, PowerSource) (PowerAction, error)   = ReadPowerAction
+	_ func(string, PowerTimeoutSetting, PowerSource, PowerTimeout) error   = WritePowerTimeout
+	_ func(string, PowerActionSetting, PowerSource, PowerAction) error     = WritePowerAction
+	_ func() (PowerCapabilities, error)                                    = SystemPowerCapabilities
+	_ func(*Process) (PowerThrottling, error)                              = (*Process).PowerThrottling
+	_ func(*Process, PowerThrottling) error                                = (*Process).SetPowerThrottling
+	_ func(*Process) (PriorityClass, error)                                = (*Process).PriorityClass
+	_ func() (MemoryStatus, error)                                         = Memory
+	_ func() ([]PageFileSetting, error)                                    = PageFileSettings
+	_ func() ([]string, error)                                             = ExistingPageFiles
+	_ func() (DeviceInfo, error)                                           = Device
+	_ func() (WindowsVersion, error)                                       = OSVersion
+	_ func(string) (DiskSpace, error)                                      = DiskFreeSpace
+	_ func(string, string, syscall.RawConn) error                          = ControlExclusive
+)
