@@ -43,13 +43,15 @@ a check on a real RTX Spark before it is merged.
 | 9 | Gateway: proxy to the running instance | 3, 4, 6, 8, 12 | |
 | 10 | Web UI: Serve and Chat skeleton against the fake engine | 5, 9 | |
 | 11 | CI: release archive and rolling pre-release | 1 | Sup |
+| 100 | Config: a path for the session file, and no port 80 | 2, 4 | |
+| 101 | CI: try the download of the type generator again | | Sup |
 
 ### M1 Machine
 
 | # | Issue | Depends on | Notes |
 |---|---|---|---|
 | 12 | Winsys: Win32 bindings for power, processes and system facts | 7 | HW |
-| 13 | Machine: hardware identity and the memory share | 3, 12 | HW |
+| 13 | Machine: hardware identity and the memory share | 3, 4, 12 | HW |
 | 14 | Telemetry: live sampler and history | 13 | HW |
 | 15 | Guard: sleep guard with the display rule | 8, 12 | HW |
 | 16 | Guard: throttle guard for engine process trees | 8, 12 | HW |
@@ -63,6 +65,7 @@ a check on a real RTX Spark before it is merged.
 | 82 | Config: owner-only access to the home folder on Windows | 2, 12 | HW |
 | 87 | Proc: check a process identity without opening the process | 7, 12 | HW |
 | 99 | Daemon: name the program that holds a port when a listener cannot bind | 3, 9, 12, 87 | HW |
+| 102 | Units: one size formatter for Go, with cases shared with the workbench | 5 | |
 
 ### M2 Engines
 
@@ -79,6 +82,9 @@ a check on a real RTX Spark before it is merged.
 | 32 | Engine manager: update tracking, release notes and rollback | 24, 25 | |
 | 33 | Doctor: engine health checks | 18, 25 | |
 | 34 | Web UI: Engines page | 5, 25, 32 | |
+| 105 | Fetch: lock a download across processes | 3, 24 | HW |
+| 106 | Fetch: use the proxy settings of Windows | 12, 24 | HW |
+| 107 | Fetch and store: shared file operations, cleanup after a crash, feed paging | 24, 82 | |
 
 ### M3 Models
 
@@ -159,16 +165,16 @@ a check on a real RTX Spark before it is merged.
 
 ## Order of work
 
-A wave lists the issues that can start when the waves before it are merged. At most four
-lanes run at once (the reference machine has little free RAM while a model is loaded), so
-a large wave runs in parts. Inside a wave, an issue that depends on another issue of the
-same wave starts after it.
+A wave lists the issues that can start when the waves before it are merged. Only a few
+lanes build at once (the reference machine has little free RAM while a model is
+loaded), so a large wave runs in parts. Inside a wave, an issue that depends on another
+issue of the same wave starts after it.
 
 An issue that builds a library and adds one block to the daemon can start before the
 daemon lands. Its lane builds and tests the library, then rebases and adds the block.
-Issues 8, 9 and 25 work this way. The package of an adapter (issues 26, 28 and 30) needs
-only the engine contract. The last part of an adapter is its one line in the daemon's
-wiring, which waits for the daemon and the engine manager.
+Issues 8, 9, 13 and 25 work this way. The package of an adapter (issues 26, 28 and 30)
+needs only the engine contract. The last part of an adapter is its one line in the
+daemon's wiring, which waits for the daemon and the engine manager.
 
 The "Depends on" column of the tables above lists the issues that must be merged before
 the last part of an issue can merge. The wave table lists when the first part of an
@@ -180,11 +186,11 @@ issue can start.
 | 1 | 2, 5 (first half), 6, 7, 11 | No shared files. |
 | 2 | 4, 8, 12, 24, 35 | The API is a library that needs only config. The fleet's package needs only the engine contract and the process package. The others are leaf packages. |
 | 3 | 3, 9, 25, 26, 28, 30 | The daemon serves the API, so it comes after it. The fleet, the gateway and the engine manager add their daemon block when it lands. Adapters are independent of each other. An issue of an earlier milestone takes a free lane before them. |
-| 4 | 5 (second half), 18 | The workbench client and the Doctor framework sit on the daemon and the API. |
+| 4 | 5 (second half), 18, 100, 102 | The workbench client and the Doctor framework sit on the daemon and the API. 100 and 102 are small and touch no file of another lane. |
 | 5 | 13, 82, 87 | |
 | 6 | 10, 14, 15, 16, 99 | M0 closes when 10 lands. |
 | 7 | 17, 19, 20, 21, 22, 23 | M1 closes. |
-| 8 | 32, 36, 37, 91 | |
+| 8 | 32, 36, 37, 91, 105, 106, 107 | |
 | 9 | 27, 29, 31, 33, 34, 38, 39 | M2 closes. |
 | 10 | 40, 41, 42, 43, 44 | M3 closes. |
 | 11 | 45, 47, 50, 52 | |
