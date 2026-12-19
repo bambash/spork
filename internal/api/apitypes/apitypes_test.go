@@ -88,6 +88,60 @@ func TestWireForm(t *testing.T) {
 			`{"topic":"hello","time":"2031-03-04T05:06:07Z","data":{"version":"1.2.3"}}`,
 		},
 		{
+			"an instance that loads",
+			Instance{
+				ID: "i-k3v9x2ab", Engine: "fake", EngineName: "Fake engine", Model: "demo-mirepoix-9b",
+				ModelName: "Mirepoix 9B", ServedName: "mirepoix-9b", State: InstanceLoading, Progress: ptr(0.25),
+				Detail: "reading layers", Port: 40100, PID: 4321, StartedAt: at, ReadyTimeoutSeconds: 14, ContextLength: 32768,
+			},
+			`{"id":"i-k3v9x2ab","engine":"fake","engine_name":"Fake engine","model":"demo-mirepoix-9b",` +
+				`"model_name":"Mirepoix 9B","served_name":"mirepoix-9b","state":"loading","progress":0.25,` +
+				`"detail":"reading layers","port":40100,"pid":4321,"started_at":"2031-03-04T05:06:07Z",` +
+				`"ready_at":null,"stopped_at":null,"load_seconds":null,"ready_timeout_seconds":14,` +
+				`"context_length":32768,"failure":null}`,
+		},
+		{
+			"an instance whose load failed",
+			Instance{
+				ID: "i-k3v9x2ab", Engine: "fake", EngineName: "Fake engine", Model: "demo-mirepoix-9b",
+				ModelName: "Mirepoix 9B", ServedName: "mirepoix-9b", State: InstanceFailed, Port: 40100, PID: 4321,
+				StartedAt: at, StoppedAt: &at, ReadyTimeoutSeconds: 14, ContextLength: 32768,
+				Failure: &InstanceFailure{Class: "out_of_memory", Code: FailureEngineExited, Message: "The engine ended.", LogTail: []string{"out of memory"}},
+			},
+			`{"id":"i-k3v9x2ab","engine":"fake","engine_name":"Fake engine","model":"demo-mirepoix-9b",` +
+				`"model_name":"Mirepoix 9B","served_name":"mirepoix-9b","state":"failed","progress":null,` +
+				`"detail":"","port":40100,"pid":4321,"started_at":"2031-03-04T05:06:07Z",` +
+				`"ready_at":null,"stopped_at":"2031-03-04T05:06:07Z","load_seconds":null,"ready_timeout_seconds":14,` +
+				`"context_length":32768,"failure":{"class":"out_of_memory","code":"engine_exited",` +
+				`"message":"The engine ended.","log_tail":["out of memory"]}}`,
+		},
+		{
+			"the models",
+			ModelsResponse{Models: []Model{{ID: "demo-mirepoix-9b", Name: "Mirepoix 9B", Engine: "fake", Format: "fake", SizeBytes: 5368709120, ContextLength: 32768, Demo: true}}},
+			`{"models":[{"id":"demo-mirepoix-9b","name":"Mirepoix 9B","engine":"fake","format":"fake",` +
+				`"size_bytes":5368709120,"context_length":32768,"vision":false,"demo":true}]}`,
+		},
+		{
+			"an empty fleet",
+			FleetResponse{Instances: []Instance{}},
+			`{"instances":[]}`,
+		},
+		{
+			"a start",
+			StartInstanceRequest{Model: "demo-mirepoix-9b", Options: map[string]any{"load-time": 2.5}},
+			`{"model":"demo-mirepoix-9b","options":{"load-time":2.5}}`,
+		},
+		{
+			"the log of an instance",
+			InstanceLogResponse{Lines: []string{"level=INFO msg=listening"}},
+			`{"lines":["level=INFO msg=listening"]}`,
+		},
+		{
+			"a refused launch setting",
+			LaunchProblem{Code: "option_refused", Key: "api-key", Message: "The option is refused."},
+			`{"code":"option_refused","key":"api-key","message":"The option is refused."}`,
+		},
+		{
 			"the lagged event",
 			EventEnvelope{Topic: TopicLagged, Time: at, Data: EventLagged{Dropped: 6}},
 			`{"topic":"lagged","time":"2031-03-04T05:06:07Z","data":{"dropped":6}}`,
@@ -116,6 +170,9 @@ func TestWireForm(t *testing.T) {
 	}
 }
 
+// ptr returns a pointer to a copy of v.
+func ptr[T any](v T) *T { return &v }
+
 // The names that a client writes into an address. The workbench and the Go
 // client use them, so a change here is a change of the API.
 func TestParameterNames(t *testing.T) {
@@ -124,6 +181,8 @@ func TestParameterNames(t *testing.T) {
 		"the session of the ping":         {PingSessionParameter, "session"},
 		"the login code in the fragment":  {LoginCodeParameter, "code"},
 		"the name of the app in the ping": {AppName, "spork"},
+		"the number of lines of a log":    {InstanceLogLinesParameter, "lines"},
+		"the topic of the fleet":          {TopicFleetInstance, "fleet.instance"},
 	}
 	for what, pair := range names {
 		if pair[0] != pair[1] {

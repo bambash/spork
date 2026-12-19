@@ -1,0 +1,345 @@
+package fleet
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+
+	"spork/internal/api/apitypes"
+	"spork/internal/engine"
+	"spork/internal/proc"
+	"spork/internal/store"
+)
+
+const (
+	// stateVersion is the version of the form of the state file.
+	stateVersion = 1
+	// stateFileName is the name of the state file in the state folder.
+	stateFileName = "fleet.json"
+	// unreadableStamp is the form of the time in the name of a state file
+	// that was moved aside.
+	unreadableStamp = "20060102T150405Z"
+)
+
+// stateFile is the content of the state file.
+type stateFile struct {
+	// Version is stateVersion. A file with another version is not read.
+	Version int `json:"version"`
+	// Instances holds the instances, newest first.
+	Instances []savedInstance `json:"instances"`
+}
+
+// savedInstance is one instance in the state file: its snapshot, and what a
+// later daemon needs to find and to stop its engine process.
+//
+// It holds no key, and it does not hold the plan of the start. A plan that
+// is written as JSON holds a mask in the place of the key, so no engine can
+// start from it again.
+type savedInstance struct {
+	Instance apitypes.Instance `json:"instance"`
+	// Process is the identity of the engine process.
+	Process proc.Identity `json:"process"`
+	// FromStart says that Process is a root that the process manager
+	// started. A stop asks only such a process to end, so a later daemon
+	// needs this fact (proc.StopOptions).
+	FromStart bool `json:"from_start"`
+	// Stop is the stop rule of the plan.
+	Stop engine.StopRule `json:"stop"`
+	// LogFile is the log of the engine process.
+	LogFile string `json:"log_file"`
+	// Dir is the instance folder, and Files are the files of the plan in
+	// it.
+	Dir   string   `json:"dir"`
+	Files []string `json:"files"`
+	// StopUnconfirmed says that a stop could not confirm the end of the
+	// process, so it may still run.
+	StopUnconfirmed bool `json:"stop_unconfirmed,omitempty"`
+}
+
+// statePath returns the path of the state file.
+func (m *Manager) statePath() string {
+	return filepath.Join(m.layout.StateDir(), stateFileName)
+}
+
+// save writes the state file. One goroutine at a time writes, and each one
+// reads the state after it got its turn, so the file that is written last
+// holds the newest state.
+func (m *Manager) save() error {
+	m.saveMu.Lock()
+	defer m.saveMu.Unlock()
+
+	m.mu.Lock()
+	state := stateFile{Version: stateVersion, Instances: make([]savedInstance, 0, len(m.list)+1)}
+	if m.pending != nil {
+		state.Instances = append(state.Instances, m.pending.saved())
+	}
+	for _, in := range m.list {
+		state.Instances = append(state.Instances, in.saved())
+	}
+	covers := m.queuedSeq
+	m.mu.Unlock()
+
+	err := store.WriteJSON(m.statePath(), state, 0o600)
+	// The events of the changes that this save covers may leave now. They
+	// leave also when the write failed: the caller logs that, and a client
+	// must still learn the state.
+	m.mu.Lock()
+	m.savedSeq = max(m.savedSeq, covers)
+	m.mu.Unlock()
+	if err != nil {
+		return fmt.Errorf("save the state of the fleet: %w", err)
+	}
+	return nil
+}
+
+// saved returns the form of the instance in the state file. The caller
+// holds the mutex of the Manager.
+func (in *instance) saved() savedInstance {
+	return savedInstance{
+		Instance:  cloneSnapshot(in.snap),
+		Process:   in.identity,
+		FromStart: in.fromStart,
+		Stop:      in.stopRule,
+		LogFile:   in.logFile,
+		Dir:       in.dir,
+		Files:     append([]string{}, in.files...),
+
+		StopUnconfirmed: in.stopErr != nil,
+	}
+}
+
+// restore reads the state file into the list. It runs in New, before any
+// other goroutine uses the Manager.
+//
+// This version of the fleet cannot take over an engine that an earlier
+// daemon started. So restore ends every instance that the file names as
+// running. The step that attaches a running engine to the new daemon
+// replaces this one.
+func (m *Manager) restore() {
+	var state stateFile
+	err := store.ReadJSON(m.statePath(), &state)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		m.sweep(nil)
+		return
+	case err == nil && state.Version != stateVersion:
+		err = fmt.Errorf("the file has the version %d, and this Spork reads the version %d", state.Version, stateVersion)
+	}
+	if err != nil {
+		m.setAside(err)
+		m.sweep(nil)
+		return
+	}
+
+	changed := false
+	seen := make(map[string]bool, len(state.Instances))
+	var list []*instance
+	for _, saved := range state.Instances {
+		if saved.Instance.ID == "" || seen[saved.Instance.ID] {
+			changed = true
+			continue
+		}
+		seen[saved.Instance.ID] = true
+		in := m.restored(saved)
+		switch {
+		case isActive(in.snap.State):
+			m.endRestored(in)
+			changed = true
+		case in.stopErr != nil:
+			m.confirmRestored(in)
+			changed = changed || in.stopErr == nil
+		}
+		list = append(list, in)
+	}
+	m.mu.Lock()
+	m.list = list
+	m.trimLocked()
+	changed = changed || len(m.list) != len(list)
+	m.mu.Unlock()
+	m.sweep(m.list)
+	if !changed {
+		return
+	}
+	if err := m.save(); err != nil {
+		m.log.Warn("the fleet could not save its state file after it read it", "error", err.Error())
+	}
+}
+
+// setAside moves a state file that cannot be read out of the way, so the
+// fleet starts empty and a person can still look at the file.
+func (m *Manager) setAside(cause error) {
+	path := m.statePath()
+	aside := filepath.Join(m.layout.StateDir(),
+		"fleet.unreadable-"+m.clock.Now().UTC().Format(unreadableStamp)+".json")
+	if err := os.Rename(path, aside); err != nil {
+		m.log.Warn("the fleet cannot read its state file and cannot move it aside; it starts with no instance, and the next change replaces the file",
+			"file", path, "error", cause.Error(), "move_error", err.Error())
+		return
+	}
+	m.log.Warn("the fleet cannot read its state file; it starts with no instance, and the file was moved aside",
+		"file", path, "moved_to", aside, "error", cause.Error())
+}
+
+// restored builds the instance of a record of the state file. It has no key
+// and no watcher.
+func (m *Manager) restored(saved savedInstance) *instance {
+	in := &instance{
+		id:        saved.Instance.ID,
+		started:   saved.Instance.StartedAt,
+		snap:      cloneSnapshot(saved.Instance),
+		engineID:  engine.ID(saved.Instance.Engine),
+		identity:  saved.Process,
+		fromStart: saved.FromStart,
+		stopRule:  saved.Stop,
+		logFile:   saved.LogFile,
+		dir:       saved.Dir,
+		files:     slices.Clone(saved.Files),
+		restored:  true,
+		done:      make(chan struct{}),
+	}
+	if saved.StopUnconfirmed {
+		in.stopErr = errEarlierStopFailed
+	}
+	if in.snap.Failure != nil && in.snap.Failure.LogTail == nil {
+		in.snap.Failure.LogTail = []string{}
+	}
+	// Nothing watches a restored instance, so nothing waits to be woken.
+	in.wakeCtx, in.wake = context.WithCancel(context.Background())
+	in.wake()
+	close(in.done)
+	return in
+}
+
+// endRestored ends an instance that an earlier daemon left as running, and
+// marks it as stopped with the reason.
+func (m *Manager) endRestored(in *instance) {
+	log := m.log.With("instance", in.id, "pid", in.identity.PID)
+	failure := &apitypes.InstanceFailure{Class: string(engine.ExitUnknown), LogTail: []string{}}
+	gone := true
+	switch {
+	case !m.procs.Alive(in.identity):
+		failure.Code = apitypes.FailureEndedWhileAway
+		failure.Message = "The engine ended while the Spork daemon did not run."
+		log.Info("an engine of the daemon before this one has ended while no daemon ran")
+	default:
+		// The daemon before this one started the process, so this process
+		// manager does not know it as its own. FromStart tells it that the
+		// identity is a root from Start: without it the engine would be
+		// ended at once and never asked to stop.
+		err := m.procs.Stop(context.Background(), in.identity, proc.StopOptions{
+			Grace:     in.stopRule.Grace,
+			Helper:    m.helper,
+			FromStart: in.fromStart,
+		})
+		switch {
+		case err == nil:
+			failure.Code = apitypes.FailureDaemonRestarted
+			failure.Message = "The Spork daemon started again and stopped this engine. " +
+				"This version of Spork cannot take over an engine that an earlier daemon started."
+			log.Info("stopped an engine of the daemon before this one")
+		case errors.Is(err, proc.ErrIdentityMismatch):
+			// The process ID belongs to another process now, so the engine
+			// has ended. That other process is not ours to stop.
+			failure.Code = apitypes.FailureEndedWhileAway
+			failure.Message = "The engine ended while the Spork daemon did not run."
+			log.Info("an engine of the daemon before this one has ended while no daemon ran")
+		default:
+			// Alive answers yes when the system cannot say, and Stop can
+			// then fail. One try is all: the daemon must start.
+			gone = false
+			in.stopErr = err
+			failure.Code = apitypes.FailureStopFailed
+			failure.Message = stopFailedMessage(in.identity.PID, err)
+			log.Warn("the fleet could not stop an engine of the daemon before this one; the process may still run",
+				"error", err.Error())
+		}
+	}
+	stoppedAt := m.clock.Now().UTC()
+	in.snap.State = apitypes.InstanceStopped
+	in.snap.StoppedAt = &stoppedAt
+	in.snap.Failure = failure
+	if gone {
+		m.removeFiles(in)
+	}
+}
+
+// errEarlierStopFailed is the stop error of an instance of the state file
+// whose end an earlier daemon could not confirm.
+var errEarlierStopFailed = errors.New("an earlier daemon could not confirm that the engine process ended")
+
+// confirmRestored stops, once, the process of an instance of the state file
+// whose end an earlier daemon could not confirm. When the process is gone,
+// the instance no longer blocks a start. Otherwise it stays as it is.
+func (m *Manager) confirmRestored(in *instance) {
+	log := m.log.With("instance", in.id, "pid", in.identity.PID)
+	code, message := apitypes.FailureEndedWhileAway, "The engine ended while the Spork daemon did not run."
+	if m.procs.Alive(in.identity) {
+		err := m.procs.Stop(context.Background(), in.identity, proc.StopOptions{
+			Grace:     in.stopRule.Grace,
+			Helper:    m.helper,
+			FromStart: in.fromStart,
+		})
+		switch {
+		case err == nil:
+			code = apitypes.FailureDaemonRestarted
+			message = "The Spork daemon started again and stopped this engine, whose end an earlier stop could not confirm."
+		case errors.Is(err, proc.ErrIdentityMismatch):
+		default:
+			// One try is all: the daemon must start. A stop of the instance
+			// tries again.
+			in.stopErr = err
+			log.Warn("the fleet could not stop an engine whose end an earlier daemon could not confirm; the process may still run",
+				"error", err.Error())
+			return
+		}
+	}
+	in.stopErr = nil
+	confirmEndLocked(in, code, message)
+	m.removeFiles(in)
+	log.Info("an engine whose end an earlier daemon could not confirm has ended")
+}
+
+// sweep removes every folder in the folder of the instances that no
+// instance of the list names. Such a folder belongs to a start that a daemon
+// did not record, and it can hold a key file. It runs in New, before any
+// start.
+func (m *Manager) sweep(list []*instance) {
+	named := make(map[string]bool, len(list))
+	for _, in := range list {
+		named[in.id] = true
+		if filepath.Dir(in.dir) == m.layout.InstancesDir() {
+			named[filepath.Base(in.dir)] = true
+		}
+	}
+	entries, err := os.ReadDir(m.layout.InstancesDir())
+	if errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	if err != nil {
+		m.log.Warn("the fleet cannot read the folder of the instances", "error", err.Error())
+		return
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || named[entry.Name()] {
+			continue
+		}
+		dir := filepath.Join(m.layout.InstancesDir(), entry.Name())
+		if err := os.RemoveAll(dir); err != nil {
+			m.log.Warn("the fleet could not remove the folder of an instance that no record names; it can hold a key file",
+				"folder", dir, "error", err.Error())
+			continue
+		}
+		m.log.Info("removed the folder of an instance that no record names", "folder", dir)
+	}
+}
+
+// stopFailedMessage is the message of a failure with the code stop_failed.
+// The text of a system error names a process and a reason, and no secret.
+func stopFailedMessage(pid int, cause error) string {
+	return fmt.Sprintf("Spork could not confirm that the engine process %d has ended: %s. "+
+		"End the process yourself if it still runs.", pid, cause.Error())
+}

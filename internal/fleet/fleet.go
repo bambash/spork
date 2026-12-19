@@ -1,0 +1,639 @@
+package fleet
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	"spork/internal/api/apitypes"
+	"spork/internal/config"
+	"spork/internal/engine"
+	"spork/internal/events"
+	"spork/internal/proc"
+)
+
+const (
+	// engineHost is the address that every engine listens on. An engine is
+	// never reachable from another machine: the gateway is the only door.
+	engineHost = "127.0.0.1"
+	// stopHelperCommand is the hidden command of the Spork program that
+	// sends the stop request on Windows.
+	stopHelperCommand = "proc-signal"
+	// keptEnded is the number of ended instances that stay in the list.
+	keptEnded = 10
+	// failureLogLines is the number of log lines that a failure keeps.
+	failureLogLines = 40
+)
+
+// Processes is the part of the process manager that the fleet uses.
+// *proc.Manager has these methods, and a test passes a fake.
+type Processes interface {
+	// Start starts a process and returns its identity.
+	Start(ctx context.Context, spec proc.Spec) (proc.Identity, error)
+	// Stop stops the process and every process that descends from it. It
+	// returns nil when all of them are gone.
+	Stop(ctx context.Context, id proc.Identity, opts proc.StopOptions) error
+	// Wait blocks until the process has ended, and returns its exit code
+	// when the code is known.
+	Wait(ctx context.Context, id proc.Identity) (exitCode int, known bool, err error)
+	// Alive reports whether the process runs. It reports true when the
+	// system cannot say.
+	Alive(id proc.Identity) bool
+}
+
+// Deps is what New needs to build a Manager.
+type Deps struct {
+	// Engines holds the adapters. The fleet reaches every engine through
+	// it.
+	Engines *engine.Registry
+	// Models lists the models that can be served.
+	Models ModelSource
+	// Installs gives the copy of an engine to start.
+	Installs Installs
+	// Procs starts and stops the engine processes.
+	Procs Processes
+	// Events gets an event for every change of an instance. Nil means that
+	// no event is sent.
+	Events events.Publisher
+	// Layout gives the paths under the home directory. The folders of the
+	// layout must exist: call Layout.Ensure first.
+	Layout config.Layout
+	// Ports is the range of TCP ports for the engine processes.
+	Ports config.Engines
+	// Self is the absolute path of the Spork program. With the hidden
+	// command "proc-signal" it is the stop helper on Windows.
+	Self string
+	// Clock is the time source. Nil means the real time.
+	Clock Clock
+	// Rand gives the random bytes of the instance IDs and of the engine
+	// keys. Nil means crypto/rand.Reader.
+	Rand io.Reader
+	// PortFree reports whether a port is free on 127.0.0.1. Nil means that
+	// the fleet tries to listen on the port.
+	PortFree func(port int) bool
+	// Environ returns the environment of the Spork process. An adapter
+	// keeps an allow-list of it for the engine process. Nil means
+	// os.Environ.
+	Environ func() []string
+	// Logger takes the messages of the fleet. Nil means slog.Default.
+	Logger *slog.Logger
+	// StopOnClose makes Close stop the instance that runs. The daemon sets
+	// it in demo mode.
+	StopOnClose bool
+}
+
+// StartRequest names the model to start and its launch settings.
+type StartRequest struct {
+	// Model is the ID of the model, as the ModelSource knows it.
+	Model string
+	// Options are the launch settings by option name, as decoded JSON: a
+	// value is a string, a number or a boolean.
+	Options map[string]any
+}
+
+// Serving describes one instance in the state ready, for the gateway.
+//
+// A Serving holds the engine key in its endpoint. Never log it, never save
+// it, and never send it to a client.
+type Serving struct {
+	// InstanceID is the ID of the instance.
+	InstanceID string
+	// ModelID is the ID of the model.
+	ModelID string
+	// ServedName is the name under which the engine serves the model.
+	ServedName string
+	// Endpoint is where the engine listens, with the key that it asks of
+	// its callers.
+	Endpoint engine.Endpoint
+}
+
+// Use names the copy of an engine that an instance runs from.
+type Use struct {
+	// InstanceID is the ID of the instance.
+	InstanceID string
+	// Engine is the ID of the engine.
+	Engine engine.ID
+	// Root is the folder of the copy: the Root of its engine.Installation.
+	Root string
+}
+
+// Manager starts, watches and stops the instances. New builds it. Its
+// methods are safe for use by several goroutines.
+type Manager struct {
+	engines     *engine.Registry
+	models      ModelSource
+	installs    Installs
+	procs       Processes
+	events      events.Publisher
+	layout      config.Layout
+	ports       config.Engines
+	helper      []string
+	clock       Clock
+	random      io.Reader
+	portFree    func(port int) bool
+	environ     func() []string
+	log         *slog.Logger
+	stopOnClose bool
+
+	// ctx ends when the Manager closes. The watchers run under it.
+	ctx    context.Context
+	cancel context.CancelFunc
+	// work counts the watchers and the starts that are under way.
+	work sync.WaitGroup
+
+	// saveMu lets one goroutine at a time write the state file, so the file
+	// that is written last holds the newest state. It guards no memory.
+	saveMu sync.Mutex
+
+	// mu guards the fields below, and the fields of an instance that the
+	// comment of instance names. Hold it for a short time only. Never hold
+	// it across a call to an adapter, to procs, to events or to a file.
+	mu sync.Mutex
+	// list holds the instances, newest first.
+	list []*instance
+	// reserved is true while a start is under way. It makes a second start
+	// fail as busy before the first one has an instance to show.
+	reserved bool
+	// pending is the instance of a start whose process runs and whose state
+	// is not saved yet. It is in the state file and in no list.
+	pending *instance
+	closed  bool
+	// outbox holds the events that wait to be published, oldest first.
+	// flushing is true while a goroutine publishes them.
+	outbox   []queued
+	flushing bool
+	// queuedSeq numbers the events in the order of the changes. savedSeq is
+	// the number of the last event whose change a finished save covers.
+	queuedSeq, savedSeq uint64
+}
+
+// queued is one event in the outbox.
+type queued struct {
+	snap apitypes.Instance
+	seq  uint64
+	// durable says that the event carries a change of the state. It leaves
+	// only after the state file holds that change, so a client that saw the
+	// event and a daemon that starts again agree.
+	durable bool
+}
+
+// instance is one engine start.
+//
+// The mutex of the Manager guards snap, stopAsked, stopErr, retrying,
+// changed and lastEvent. The other fields are set before any other goroutine can reach
+// the instance, and they never change.
+type instance struct {
+	// id is the ID of the instance, and started is when its process
+	// started. The snapshot holds both too. These two can be read with no
+	// lock.
+	id      string
+	started time.Time
+
+	// snap is the public form of the instance.
+	snap apitypes.Instance
+	// stopAsked is true when a caller or Close asked for the stop.
+	stopAsked bool
+	// stopErr is why the stop failed: the process may still run. The
+	// watcher sets it before it closes done. While it is set, the instance
+	// blocks a new start and stays in the list, and a stop tries again.
+	stopErr error
+	// retrying is closed when a stop that tries again is over. It is nil
+	// while no such stop runs.
+	retrying chan struct{}
+	// changed is true while the progress, the detail or the context length
+	// has a value that no event has carried yet.
+	changed bool
+	// lastEvent is when the last event of this instance entered the queue.
+	lastEvent time.Time
+
+	engineID engine.ID
+	adapter  engine.Engine
+	// root is the folder of the engine copy that the instance runs from.
+	root string
+	// Key is the engine key, and Endpoint holds it too. The fields are
+	// exported as engine.Secret asks: fmt then prints the mask for them, and
+	// not the text, whatever prints the instance.
+	Key      engine.Secret
+	Endpoint engine.Endpoint
+
+	identity proc.Identity
+	// fromStart says that identity is a root that Procs.Start made.
+	fromStart    bool
+	stopRule     engine.StopRule
+	readyTimeout time.Duration
+	logFile      string
+	// dir is the instance folder, and files are the files of the plan in
+	// it.
+	dir   string
+	files []string
+	// restored is true for an instance that was read from the state file.
+	// It has no key and no watcher.
+	restored bool
+
+	// wakeCtx ends when the watcher must stop its wait: the process has
+	// ended, somebody asked for the stop, or the Manager closes. wake ends
+	// it.
+	wakeCtx context.Context
+	wake    context.CancelFunc
+	// done is closed when the watcher has returned: the instance has ended,
+	// or the Manager closes.
+	done chan struct{}
+}
+
+// New builds the fleet and reads the state file of the home directory.
+//
+// An instance that the state file names as running belongs to an earlier
+// daemon. This Manager cannot take it over, so New ends it: see restore.
+// That can take as long as the engine takes to stop.
+func New(deps Deps) (*Manager, error) {
+	switch {
+	case deps.Engines == nil:
+		return nil, errors.New("build the fleet: there is no engine registry")
+	case deps.Models == nil:
+		return nil, errors.New("build the fleet: there is no model source")
+	case deps.Installs == nil:
+		return nil, errors.New("build the fleet: there is no source of engine copies")
+	case deps.Procs == nil:
+		return nil, errors.New("build the fleet: there is no process manager")
+	case !filepath.IsAbs(deps.Layout.Home):
+		return nil, fmt.Errorf("build the fleet: the home directory %q is not a full path", deps.Layout.Home)
+	case !filepath.IsAbs(deps.Self):
+		return nil, fmt.Errorf("build the fleet: the path of the Spork program %q is not a full path", deps.Self)
+	case deps.Ports.PortMin < 1 || deps.Ports.PortMax > 65535 || deps.Ports.PortMin > deps.Ports.PortMax:
+		return nil, fmt.Errorf("build the fleet: %d to %d is not a range of ports", deps.Ports.PortMin, deps.Ports.PortMax)
+	}
+	m := &Manager{
+		engines:     deps.Engines,
+		models:      deps.Models,
+		installs:    deps.Installs,
+		procs:       deps.Procs,
+		events:      deps.Events,
+		layout:      deps.Layout,
+		ports:       deps.Ports,
+		helper:      []string{deps.Self, stopHelperCommand},
+		clock:       deps.Clock,
+		random:      deps.Rand,
+		portFree:    deps.PortFree,
+		environ:     deps.Environ,
+		log:         deps.Logger,
+		stopOnClose: deps.StopOnClose,
+	}
+	if m.clock == nil {
+		m.clock = systemClock{}
+	}
+	if m.random == nil {
+		m.random = rand.Reader
+	}
+	if m.portFree == nil {
+		m.portFree = loopbackPortFree
+	}
+	if m.environ == nil {
+		m.environ = os.Environ
+	}
+	if m.log == nil {
+		m.log = slog.Default()
+	}
+	// The watchers outlive every call that starts one, so no context of a
+	// caller covers them.
+	m.ctx, m.cancel = context.WithCancel(context.Background())
+	m.restore()
+	return m, nil
+}
+
+// loopbackPortFree reports whether a program can listen on the port on
+// 127.0.0.1 now.
+func loopbackPortFree(port int) bool {
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "tcp", net.JoinHostPort(engineHost, strconv.Itoa(port)))
+	if err != nil {
+		return false
+	}
+	_ = ln.Close()
+	return true
+}
+
+// Models returns the models that the fleet can serve, in the order of the
+// model source. The result is never nil.
+func (m *Manager) Models(ctx context.Context) ([]apitypes.Model, error) {
+	entries, err := m.models.List(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list the models: %w", err)
+	}
+	out := make([]apitypes.Model, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, apitypes.Model{
+			ID:            e.Ref.ID,
+			Name:          e.Title,
+			Engine:        string(e.Engine),
+			Format:        string(e.Ref.Format),
+			SizeBytes:     e.SizeBytes,
+			ContextLength: e.Ref.ContextLength,
+			Vision:        e.Ref.Vision,
+			Demo:          e.Demo,
+		})
+	}
+	return out, nil
+}
+
+// List returns the instances, newest first: the one that runs, and the last
+// ones that ended. The result is never nil.
+func (m *Manager) List() []apitypes.Instance {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]apitypes.Instance, 0, len(m.list))
+	for _, in := range m.list {
+		out = append(out, cloneSnapshot(in.snap))
+	}
+	return out
+}
+
+// Get returns the instance with the given ID. It returns false when the
+// fleet knows no such instance.
+func (m *Manager) Get(id string) (apitypes.Instance, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	in := m.findLocked(id)
+	if in == nil {
+		return apitypes.Instance{}, false
+	}
+	return cloneSnapshot(in.snap), true
+}
+
+// Serving returns every instance in the state ready, with the endpoint of
+// its engine. The gateway sends its requests there.
+//
+// The result holds the engine keys. Never log it, never save it, and never
+// send it to a client.
+func (m *Manager) Serving() []Serving {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []Serving
+	for _, in := range m.list {
+		if in.snap.State != apitypes.InstanceReady {
+			continue
+		}
+		out = append(out, Serving{
+			InstanceID: in.snap.ID,
+			ModelID:    in.snap.Model,
+			ServedName: in.snap.ServedName,
+			Endpoint:   in.Endpoint,
+		})
+	}
+	return out
+}
+
+// InUse names the engine copy of every instance that has not ended, and of
+// every instance whose end a stop could not confirm. The engine manager
+// asks it before it removes or replaces a copy.
+func (m *Manager) InUse() []Use {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []Use
+	for _, in := range m.list {
+		if mayRun(in) {
+			out = append(out, Use{InstanceID: in.snap.ID, Engine: in.engineID, Root: in.root})
+		}
+	}
+	return out
+}
+
+// LogTail returns the last lines of the engine log of an instance, oldest
+// first, with the engine key masked. The result is never nil.
+//
+// For an instance of an earlier run of the daemon, LogTail gives only the
+// lines that its failure kept. The key of that engine is gone, so nothing
+// can mask a line that is read now.
+func (m *Manager) LogTail(id string, lines int) ([]string, error) {
+	m.mu.Lock()
+	in := m.findLocked(id)
+	if in == nil {
+		m.mu.Unlock()
+		return nil, errInstanceNotFound(id)
+	}
+	var kept []string
+	if in.restored && in.snap.Failure != nil {
+		kept = slices.Clone(in.snap.Failure.LogTail)
+	}
+	m.mu.Unlock()
+
+	if lines <= 0 {
+		return []string{}, nil
+	}
+	if in.restored {
+		if len(kept) > lines {
+			kept = kept[len(kept)-lines:]
+		}
+		return append([]string{}, kept...), nil
+	}
+	got, err := readTail(in.logFile, lines)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		// The engine wrote nothing yet, or the log was removed.
+		return []string{}, nil
+	case err != nil:
+		return nil, fmt.Errorf("read the log of the instance %s: %w", id, err)
+	}
+	return maskLines(in.Key, got), nil
+}
+
+// Close ends the work of the Manager: no start is taken any more, and the
+// watchers return. It waits for a stop that is under way, and for the
+// watchers, until ctx ends. Close can be called more than once.
+func (m *Manager) Close(ctx context.Context) error {
+	now := m.clock.Now()
+	m.mu.Lock()
+	m.closed = true
+	var stopping []*instance
+	marked := false
+	for _, in := range m.list {
+		if !isActive(in.snap.State) {
+			continue
+		}
+		// Without StopOnClose, Close leaves the engine process alone: an
+		// engine is meant to outlive the daemon, so that a restart of the
+		// daemon or an update of Spork does not unload a model. This
+		// version cannot attach to it again. The next daemon finds the
+		// engine by the identity in the state file and stops it (see
+		// restore). Until re-attach exists, the daemon sets StopOnClose.
+		if m.stopOnClose && !in.stopAsked {
+			m.markStopLocked(in, now)
+			marked = true
+		}
+		if in.stopAsked {
+			stopping = append(stopping, in)
+		}
+	}
+	m.mu.Unlock()
+
+	if marked {
+		m.commit()
+	}
+	var err error
+	for _, in := range stopping {
+		in.wake()
+		select {
+		case <-in.done:
+		case <-ctx.Done():
+			err = fmt.Errorf("close the fleet: wait for the stop of the instance %s: %w", in.id, ctx.Err())
+		}
+	}
+
+	m.cancel()
+	idle := make(chan struct{})
+	go func() {
+		m.work.Wait()
+		close(idle)
+	}()
+	select {
+	case <-idle:
+	case <-ctx.Done():
+		if err == nil {
+			err = fmt.Errorf("close the fleet: wait for the watchers: %w", ctx.Err())
+		}
+	}
+	return err
+}
+
+// findLocked returns the instance with the given ID, or nil. The caller
+// holds the mutex.
+func (m *Manager) findLocked(id string) *instance {
+	for _, in := range m.list {
+		if in.snap.ID == id {
+			return in
+		}
+	}
+	return nil
+}
+
+// activeLocked returns the instance that has not ended, or nil. The caller
+// holds the mutex.
+func (m *Manager) activeLocked() *instance {
+	for _, in := range m.list {
+		if isActive(in.snap.State) {
+			return in
+		}
+	}
+	return nil
+}
+
+// trimLocked drops the oldest ended instances, so that keptEnded of them
+// stay. An instance whose process may still run is never dropped: its
+// record is the only way to stop that process. The caller holds the mutex.
+func (m *Manager) trimLocked() {
+	ended := 0
+	m.list = slices.DeleteFunc(m.list, func(in *instance) bool {
+		if mayRun(in) {
+			return false
+		}
+		ended++
+		return ended > keptEnded
+	})
+}
+
+// queueLocked puts the snapshot of the instance into the queue of events.
+// now is the time of the change. durable says that the event carries a
+// change of the state: the caller then calls commit, which saves the state
+// file before the event leaves. The caller holds the mutex, so the events
+// have the order of the changes.
+func (m *Manager) queueLocked(in *instance, now time.Time, durable bool) {
+	in.changed = false
+	in.lastEvent = now
+	m.queuedSeq++
+	m.outbox = append(m.outbox, queued{snap: cloneSnapshot(in.snap), seq: m.queuedSeq, durable: durable})
+}
+
+// commit saves the state file and then publishes the queued events. A
+// change of the state calls it after it has released the mutex.
+func (m *Manager) commit() {
+	if err := m.save(); err != nil {
+		m.log.Warn("the fleet could not save its state file; a daemon that starts now may not find the engine",
+			"error", err.Error())
+	}
+	m.flush()
+}
+
+// flush publishes the queued events, oldest first. One goroutine at a time
+// publishes: a second caller returns at once, and the first one publishes
+// its events too. So the events keep their order with no lock held while
+// the publisher runs.
+//
+// A durable event waits until a save covers its change, and every event
+// behind it waits too. The goroutine that queued it calls commit, and that
+// save publishes it.
+func (m *Manager) flush() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.flushing {
+		return
+	}
+	m.flushing = true
+	defer func() { m.flushing = false }()
+	for len(m.outbox) > 0 {
+		next := m.outbox[0]
+		if next.durable && next.seq > m.savedSeq {
+			return
+		}
+		m.outbox = m.outbox[1:]
+		m.publish(next.snap)
+	}
+}
+
+// publish sends one event with the mutex released. The caller holds the
+// mutex, and holds it again when publish returns.
+func (m *Manager) publish(snap apitypes.Instance) {
+	m.mu.Unlock()
+	defer m.mu.Lock()
+	if m.events != nil {
+		m.events.Publish(apitypes.TopicFleetInstance, snap)
+	}
+}
+
+// mayRun reports whether the process of the instance may still run: the
+// instance has not ended, or a stop could not confirm its end. The caller
+// holds the mutex.
+func mayRun(in *instance) bool {
+	return isActive(in.snap.State) || in.stopErr != nil
+}
+
+// isActive reports whether an instance in this state has not ended.
+func isActive(state apitypes.InstanceState) bool {
+	switch state {
+	case apitypes.InstanceQueued, apitypes.InstanceStarting, apitypes.InstanceLoading,
+		apitypes.InstanceReady, apitypes.InstanceStopping:
+		return true
+	}
+	return false
+}
+
+// cloneSnapshot returns a copy that shares no memory with snap. A reader of
+// the copy and a later change of the instance cannot meet.
+func cloneSnapshot(snap apitypes.Instance) apitypes.Instance {
+	snap.Progress = clonePtr(snap.Progress)
+	snap.ReadyAt = clonePtr(snap.ReadyAt)
+	snap.StoppedAt = clonePtr(snap.StoppedAt)
+	snap.LoadSeconds = clonePtr(snap.LoadSeconds)
+	if snap.Failure != nil {
+		failure := *snap.Failure
+		failure.LogTail = append([]string{}, failure.LogTail...)
+		snap.Failure = &failure
+	}
+	return snap
+}
+
+func clonePtr[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}

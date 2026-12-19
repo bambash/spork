@@ -18,8 +18,15 @@ type Layout struct {
 // ConfigFile is the file that holds the user's settings.
 func (l Layout) ConfigFile() string { return filepath.Join(l.Home, "config.toml") }
 
-// RunDir holds the files that describe the running daemon.
+// RunDir holds the files of what runs now: the files that describe the
+// running daemon, and the files of the engine starts. It is the place for a
+// file that holds a secret.
 func (l Layout) RunDir() string { return filepath.Join(l.Home, "run") }
+
+// InstancesDir holds one folder for each engine start, named by the ID of
+// the instance. The folder holds the files of that start, such as the key
+// file of the engine and a rendered config.
+func (l Layout) InstancesDir() string { return filepath.Join(l.RunDir(), "instances") }
 
 // DaemonFile holds the process ID, the ports and the start time of the
 // running daemon.

@@ -551,6 +551,7 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 	// The server holds the service for the whole test, and no request is
 	// running yet.
 	s.srv.services.Machine = &fakeMachine{profile: fullProfile()}
+	s.srv.services.Fleet = &stubFleet{}
 	first, second := s.signIn(), s.signIn()
 	at := withHost(s.host)
 	asWorkbench := func(r *http.Request) {
@@ -583,6 +584,11 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 		request(http.MethodGet, "/api/v1/events?topics=Not-A-Topic", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/machine", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/machine", asWorkbench, withBearer(first), cookie),
+		request(http.MethodGet, "/api/v1/models", at, withBearer(s.token)),
+		request(http.MethodGet, "/api/v1/fleet", at, withBearer(s.token)),
+		request(http.MethodPost, "/api/v1/fleet/instances", at, withBearer(s.token), withJSON(`{"model":"demo-mirepoix-9b"}`)),
+		request(http.MethodDelete, "/api/v1/fleet/instances/i-abcd2345", at, withBearer(s.token)),
+		request(http.MethodGet, "/api/v1/fleet/instances/i-abcd2345/log", at, withBearer(s.token)),
 
 		request(http.MethodGet, "/api/v1/nothing", at, withBearer(s.token)),
 		request(http.MethodDelete, "/api/v1/meta", at, withBearer(s.token)),

@@ -1,0 +1,390 @@
+package fleet
+
+import (
+	"context"
+	"encoding/base32"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"time"
+
+	"spork/internal/api/apitypes"
+	"spork/internal/engine"
+	"spork/internal/proc"
+)
+
+const (
+	// idPrefix starts every instance ID.
+	idPrefix = "i-"
+	// idBytes random bytes make the eight characters of an instance ID.
+	idBytes = 5
+	// idTries is how often Start makes a new ID when one is taken.
+	idTries = 8
+	// keyBytes is the number of random bytes in an engine key.
+	keyBytes = 32
+	// failedStartStopTime bounds the stop of the process of a start that
+	// failed.
+	failedStartStopTime = time.Minute
+)
+
+// idEncoding writes five random bytes as eight lower-case letters and
+// digits, so an ID is safe as a folder name and easy to read out.
+var idEncoding = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
+
+// Start starts an engine process for a model and returns the new instance
+// in the state starting. It does not wait for the load: the watcher of the
+// instance follows it, and every change arrives as an event.
+//
+// The fleet runs one instance at a time. While another instance has not
+// ended, Start fails with the code busy.
+//
+// A step that fails undoes the steps before it. A failed Start leaves no
+// process, no key file and no instance.
+func (m *Manager) Start(ctx context.Context, req StartRequest) (apitypes.Instance, error) {
+	model, err := m.models.Resolve(ctx, req.Model)
+	switch {
+	case errors.Is(err, ErrModelNotFound):
+		return apitypes.Instance{}, errModelNotFound(req.Model, err)
+	case err != nil:
+		return apitypes.Instance{}, fmt.Errorf("resolve the model: %w", err)
+	}
+	adapter, err := m.engines.Get(model.Engine)
+	if err != nil {
+		return apitypes.Instance{}, errEngineUnknown(model.Engine, err)
+	}
+	installation, capabilities, err := m.installs.Installation(ctx, model.Engine)
+	switch {
+	case errors.Is(err, ErrNotInstalled):
+		return apitypes.Instance{}, errEngineUnknown(model.Engine, err)
+	case err != nil:
+		return apitypes.Instance{}, fmt.Errorf("find the copy of the engine %q: %w", model.Engine, err)
+	}
+
+	if err := m.reserve(); err != nil {
+		return apitypes.Instance{}, err
+	}
+	defer m.work.Done()
+	// undo holds what a failed step must take back, in the order of the
+	// steps.
+	var undo []func()
+	committed := false
+	// kept is set when the process of a failed start may still run. Its
+	// record and its folder then stay.
+	kept := false
+	defer func() {
+		if committed {
+			return
+		}
+		for i := len(undo) - 1; i >= 0; i-- {
+			undo[i]()
+		}
+		m.mu.Lock()
+		m.reserved = false
+		m.mu.Unlock()
+	}()
+
+	id, err := m.newID()
+	if err != nil {
+		return apitypes.Instance{}, err
+	}
+	port, err := m.pickPort()
+	if err != nil {
+		return apitypes.Instance{}, err
+	}
+	// The key goes into a Secret at once, so nothing prints it by accident.
+	key, err := newKey(m.random)
+	if err != nil {
+		return apitypes.Instance{}, err
+	}
+
+	// The instance folder is in the run folder: it holds the key file.
+	dir := filepath.Join(m.layout.InstancesDir(), id)
+	if err := os.MkdirAll(m.layout.InstancesDir(), 0o700); err != nil {
+		return apitypes.Instance{}, fmt.Errorf("create the folder of the instances: %w", err)
+	}
+	// Mkdir fails for a folder that exists, so the folder is new and all of
+	// it belongs to this start.
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return apitypes.Instance{}, fmt.Errorf("create the instance folder: %w", err)
+	}
+	undo = append(undo, func() {
+		if kept {
+			return
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			m.log.Warn("the fleet could not remove the folder of a start that failed", "instance", id, "error", err.Error())
+		}
+	})
+
+	options, err := engine.OptionsFrom(req.Options)
+	if err != nil {
+		return apitypes.Instance{}, refusedOr(err, key, "read the launch settings")
+	}
+	launch := engine.LaunchRequest{
+		Installation: installation,
+		Capabilities: capabilities,
+		Model:        model.Ref,
+		Options:      options,
+		BaseEnv:      m.environ(),
+		Host:         engineHost,
+		Port:         port,
+		Key:          key,
+		InstanceDir:  dir,
+	}
+	plan, err := adapter.Plan(ctx, launch)
+	if err != nil {
+		return apitypes.Instance{}, refusedOr(err, key, "plan the start of the engine")
+	}
+	if err := engine.CheckPlan(launch, plan); err != nil {
+		return apitypes.Instance{}, refusedOr(err, key, "check the plan of the engine")
+	}
+	// WriteFiles runs also for a plan with no files. It and CheckPlan refuse
+	// a plan that was masked or read back from a file, and an engine that
+	// started from such a plan would have the mask as its key.
+	if err := plan.WriteFiles(dir); err != nil {
+		return apitypes.Instance{}, refusedOr(err, key, "write the files of the plan")
+	}
+
+	started := m.clock.Now()
+	in := &instance{
+		id:           id,
+		started:      started,
+		engineID:     model.Engine,
+		adapter:      adapter,
+		root:         installation.Root,
+		Key:          key,
+		Endpoint:     engine.NewEndpoint(engineHost, port, key),
+		fromStart:    true,
+		stopRule:     plan.Stop,
+		readyTimeout: plan.ReadyTimeout,
+		// The log is named for the model, so the logs of one model can be
+		// told from the logs of another when old logs are removed.
+		logFile: filepath.Join(m.layout.LogsDir(), proc.LogName(model.Ref.ID, started)),
+		dir:     dir,
+		done:    make(chan struct{}),
+	}
+	for _, f := range plan.Files {
+		in.files = append(in.files, f.Path)
+	}
+	in.wakeCtx, in.wake = context.WithCancel(m.ctx)
+	undo = append(undo, in.wake)
+
+	in.identity, err = m.procs.Start(ctx, proc.Spec{
+		Program: plan.Executable,
+		Args:    plan.Args,
+		Env:     plan.Env,
+		Dir:     plan.Dir,
+		LogFile: in.logFile,
+	})
+	if err != nil {
+		return apitypes.Instance{}, fmt.Errorf("start the engine process: %w", err)
+	}
+
+	in.snap = apitypes.Instance{
+		ID:                  id,
+		Engine:              string(model.Engine),
+		EngineName:          adapter.Name(),
+		Model:               model.Ref.ID,
+		ModelName:           model.Title,
+		ServedName:          model.Ref.Name,
+		State:               apitypes.InstanceStarting,
+		Port:                port,
+		PID:                 in.identity.PID,
+		StartedAt:           started.UTC(),
+		ReadyTimeoutSeconds: plan.ReadyTimeout.Seconds(),
+		ContextLength:       model.Ref.ContextLength,
+	}
+
+	// The state file names the process before anything shows the instance.
+	// A daemon that ends after this save finds the engine at its next start.
+	// A daemon that ends between the start of the process and this save
+	// leaves an engine that no state file names, and its instance folder:
+	// the window is the time of one write of the state file, and no order of
+	// the steps closes it. The next daemon removes the folder, with the key
+	// file in it, when it starts.
+	m.mu.Lock()
+	m.pending = in
+	m.mu.Unlock()
+	// The process ends first, and only then leaves the state file: a daemon
+	// that ends in the middle still finds it at its next start. When the
+	// end cannot be confirmed, the record and the folder stay.
+	undo = append(undo, func() {
+		if err := m.endFailedStart(ctx, in); err != nil {
+			kept = true
+			m.keepFailedStart(in, err)
+			return
+		}
+		m.mu.Lock()
+		m.pending = nil
+		m.mu.Unlock()
+		if err := m.save(); err != nil {
+			m.log.Warn("the fleet could not take a failed start out of its state file", "instance", id, "error", err.Error())
+		}
+	})
+	if err := m.save(); err != nil {
+		return apitypes.Instance{}, err
+	}
+
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return apitypes.Instance{}, ErrClosed
+	}
+	committed = true
+	m.pending = nil
+	m.reserved = false
+	m.list = append([]*instance{in}, m.list...)
+	m.trimLocked()
+	m.queueLocked(in, started, true)
+	snap := cloneSnapshot(in.snap)
+	m.work.Add(1)
+	m.mu.Unlock()
+
+	m.log.InfoContext(ctx, "started an engine", "instance", id, "engine", string(model.Engine),
+		"model", model.Ref.ID, "port", port, "pid", in.identity.PID)
+	go m.watch(in)
+	m.commit()
+	return snap, nil
+}
+
+// reserve takes the one place for a start. It fails as busy while an
+// instance has not ended or another start is under way. The caller calls
+// m.work.Done when its start is over.
+func (m *Manager) reserve() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	switch {
+	case m.closed:
+		return ErrClosed
+	case m.reserved:
+		return errBusy("")
+	}
+	if active := m.activeLocked(); active != nil {
+		return errBusy(active.id)
+	}
+	// A second model must not load beside an engine that may still hold
+	// its share of the memory.
+	for _, in := range m.list {
+		if in.stopErr != nil {
+			return errUnconfirmed(in.id)
+		}
+	}
+	m.reserved = true
+	// Close waits for the starts that are under way. The count goes up
+	// under the mutex and before Close sets closed, so Close sees it.
+	m.work.Add(1)
+	return nil
+}
+
+// newID returns an instance ID that no instance of the list and no instance
+// folder has: "i-" and eight random characters.
+func (m *Manager) newID() (string, error) {
+	raw := make([]byte, idBytes)
+	for range idTries {
+		if _, err := io.ReadFull(m.random, raw); err != nil {
+			return "", fmt.Errorf("make the instance ID: %w", err)
+		}
+		id := idPrefix + idEncoding.EncodeToString(raw)
+		m.mu.Lock()
+		taken := m.findLocked(id) != nil
+		m.mu.Unlock()
+		if taken {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(m.layout.InstancesDir(), id)); err == nil {
+			continue
+		}
+		return id, nil
+	}
+	return "", errors.New("make the instance ID: the random source gives IDs that are taken")
+}
+
+// pickPort returns the first port of the range that is free.
+func (m *Manager) pickPort() (int, error) {
+	for port := m.ports.PortMin; port <= m.ports.PortMax; port++ {
+		if m.portFree(port) {
+			return port, nil
+		}
+	}
+	return 0, errNoFreePort(m.ports.PortMin, m.ports.PortMax)
+}
+
+// newKey makes an engine key: 32 random bytes as base64url text.
+func newKey(random io.Reader) (engine.Secret, error) {
+	raw := make([]byte, keyBytes)
+	if _, err := io.ReadFull(random, raw); err != nil {
+		return engine.Secret{}, fmt.Errorf("make the engine key: %w", err)
+	}
+	return engine.NewSecret(base64.RawURLEncoding.EncodeToString(raw)), nil
+}
+
+// refusedOr returns the error of a step that an engine adapter can refuse.
+// A refusal with a code of the engine contract is an error for the caller
+// to act on. Anything else is a failure of Spork.
+func refusedOr(err error, key engine.Secret, doing string) error {
+	if refused := errLaunchRefused(err, key); refused != nil {
+		return refused
+	}
+	return maskedError{doing: doing, err: err, key: key}
+}
+
+// maskedError is a failure of a step that had the engine key at hand. Its
+// text, which reaches the request log, holds the mask in the place of the
+// key.
+type maskedError struct {
+	doing string
+	err   error
+	key   engine.Secret
+}
+
+// Error returns the text of the cause with the key masked.
+func (e maskedError) Error() string { return e.doing + ": " + maskText(e.key, e.err.Error()) }
+
+// Unwrap returns the cause.
+func (e maskedError) Unwrap() error { return e.err }
+
+// endFailedStart ends the engine process of a start that failed after the
+// process came up. The start is not an instance yet, so no watcher ends it.
+// It returns why the end of the process cannot be confirmed, or nil.
+func (m *Manager) endFailedStart(ctx context.Context, in *instance) error {
+	// The caller may have gone away, and that is one reason for a start to
+	// fail. The process must end all the same.
+	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), failedStartStopTime)
+	defer cancel()
+	// No grace time: the engine has done no work that it could lose.
+	err := m.procs.Stop(stopCtx, in.identity, proc.StopOptions{Helper: m.helper, FromStart: true})
+	if err == nil || errors.Is(err, proc.ErrIdentityMismatch) {
+		return nil
+	}
+	m.log.WarnContext(ctx, "the fleet could not end the engine process of a start that failed; the process may still run",
+		"instance", in.id, "pid", in.identity.PID, "error", err.Error())
+	return err
+}
+
+// keepFailedStart puts the instance of a failed start into the list as
+// stopped with the code stop_failed, because its process may still run. The
+// record keeps the identity of the process for a later stop, and it blocks
+// a new start until a stop confirms the end.
+func (m *Manager) keepFailedStart(in *instance, stopErr error) {
+	now := m.clock.Now()
+	failure := m.failure(in, apitypes.FailureStopFailed, nil, maskText(in.Key, stopFailedMessage(in.identity.PID, stopErr)))
+	stoppedAt := now.UTC()
+
+	m.mu.Lock()
+	m.pending = nil
+	in.stopAsked = true
+	in.stopErr = stopErr
+	in.snap.State = apitypes.InstanceStopped
+	in.snap.StoppedAt = &stoppedAt
+	in.snap.Failure = failure
+	// No watcher runs for this instance.
+	close(in.done)
+	m.list = append([]*instance{in}, m.list...)
+	m.trimLocked()
+	m.queueLocked(in, now, true)
+	m.mu.Unlock()
+	m.commit()
+}

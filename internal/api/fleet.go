@@ -1,0 +1,208 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strconv"
+
+	"spork/internal/api/apitypes"
+	"spork/internal/fleet"
+)
+
+// fleetFeature is the name of the fleet in Meta.Features.
+const fleetFeature = "fleet"
+
+// Fleet is what the API asks of the fleet. *fleet.Manager has these
+// methods.
+type Fleet interface {
+	// Models returns the models that the daemon can serve.
+	Models(ctx context.Context) ([]apitypes.Model, error)
+	// List returns the instances, newest first.
+	List() []apitypes.Instance
+	// Start starts an engine for a model and returns the new instance in
+	// the state starting. It does not wait for the load.
+	Start(ctx context.Context, req fleet.StartRequest) (apitypes.Instance, error)
+	// RequestStop starts the stop of an instance and returns at once. For
+	// an instance that has ended it returns the instance as it is.
+	RequestStop(id string) (apitypes.Instance, error)
+	// LogTail returns the last lines of the engine log of an instance, with
+	// the engine key masked.
+	LogTail(id string, lines int) ([]string, error)
+}
+
+// fleetStatus returns the status of the answer for an error of the fleet
+// with the given code. It returns false for a code that is no code of the
+// fleet routes.
+func fleetStatus(code string) (int, bool) {
+	switch code {
+	case apitypes.CodeInvalidRequest:
+		return http.StatusBadRequest, true
+	case apitypes.CodeModelNotFound, apitypes.CodeInstanceNotFound:
+		return http.StatusNotFound, true
+	case apitypes.CodeBusy:
+		return http.StatusConflict, true
+	case apitypes.CodeEngineUnknown, apitypes.CodeLaunchRefused:
+		return http.StatusUnprocessableEntity, true
+	case apitypes.CodeNoFreePort:
+		return http.StatusServiceUnavailable, true
+	}
+	return 0, false
+}
+
+// writeFleetError answers for an error of the fleet. An error with a code
+// of the fleet routes goes to the caller with its code, its message and its
+// detail. Every other error is a failure of the daemon: the caller gets the
+// given message, and the request log gets the cause.
+func writeFleetError(w http.ResponseWriter, err error, failure string) {
+	var coded *fleet.Error
+	if errors.As(err, &coded) {
+		if status, ok := fleetStatus(coded.Code); ok {
+			WriteErrorDetail(w, status, coded.Code, coded.Message, coded.Detail)
+			return
+		}
+	}
+	writeFailure(w, err, failure)
+}
+
+func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
+	service := s.services.Fleet
+	if service == nil {
+		writeNotAvailable(w, fleetFeature)
+		return
+	}
+	models, err := service.Models(r.Context())
+	if err != nil {
+		writeFleetError(w, err, "Spork could not list the models.")
+		return
+	}
+	if models == nil {
+		models = []apitypes.Model{}
+	}
+	WriteJSON(w, http.StatusOK, apitypes.ModelsResponse{Models: models})
+}
+
+func (s *Server) handleFleet(w http.ResponseWriter, r *http.Request) {
+	service := s.services.Fleet
+	if service == nil {
+		writeNotAvailable(w, fleetFeature)
+		return
+	}
+	instances := service.List()
+	if instances == nil {
+		instances = []apitypes.Instance{}
+	}
+	WriteJSON(w, http.StatusOK, apitypes.FleetResponse{Instances: instances})
+}
+
+// handleInstanceStart starts an engine for a model. The answer goes out when
+// the engine process runs, with the instance in the state starting. The load
+// goes on after it, and every change arrives as an event.
+func (s *Server) handleInstanceStart(w http.ResponseWriter, r *http.Request) {
+	service := s.services.Fleet
+	if service == nil {
+		writeNotAvailable(w, fleetFeature)
+		return
+	}
+	var in apitypes.StartInstanceRequest
+	if !DecodeJSON(w, r, &in) {
+		return
+	}
+	if in.Model == "" {
+		WriteErrorDetail(w, http.StatusBadRequest, apitypes.CodeInvalidRequest,
+			"The body names no model. Put the ID of the model to start in the field \"model\".",
+			map[string]any{"field": "model"})
+		return
+	}
+	if !checkStartOptions(w, in.Options) {
+		return
+	}
+	instance, err := service.Start(r.Context(), fleet.StartRequest{Model: in.Model, Options: in.Options})
+	if err != nil {
+		writeFleetError(w, err, "Spork could not start the engine.")
+		return
+	}
+	WriteJSON(w, http.StatusAccepted, instance)
+}
+
+// checkStartOptions answers 400 for launch settings over the limits of the
+// API, before the fleet and the engine adapter see them. It reports whether
+// the settings are within the limits.
+func checkStartOptions(w http.ResponseWriter, options map[string]any) bool {
+	if len(options) > apitypes.StartOptionsMax {
+		WriteErrorDetail(w, http.StatusBadRequest, apitypes.CodeInvalidRequest,
+			"The body holds "+strconv.Itoa(len(options))+" launch settings, and a start takes "+
+				strconv.Itoa(apitypes.StartOptionsMax)+" at most.",
+			map[string]any{"field": "options"})
+		return false
+	}
+	for key, value := range options {
+		if text, ok := value.(string); ok && len(text) > apitypes.StartOptionTextMaxBytes {
+			WriteErrorDetail(w, http.StatusBadRequest, apitypes.CodeInvalidRequest,
+				"The launch setting \""+key+"\" holds a text that is longer than "+
+					strconv.Itoa(apitypes.StartOptionTextMaxBytes)+" bytes.",
+				map[string]any{"field": "options", "key": key})
+			return false
+		}
+	}
+	return true
+}
+
+// handleInstanceStop starts the stop of an instance and does not wait for
+// it: the answer is 202 with the instance in the state stopping, and the end
+// arrives as an event. For an instance that has ended already, the answer is
+// 200 with the instance as it is.
+func (s *Server) handleInstanceStop(w http.ResponseWriter, r *http.Request) {
+	service := s.services.Fleet
+	if service == nil {
+		writeNotAvailable(w, fleetFeature)
+		return
+	}
+	id, ok := PathValue(w, r, "id")
+	if !ok {
+		return
+	}
+	instance, err := service.RequestStop(id)
+	if err != nil {
+		writeFleetError(w, err, "Spork could not stop the instance.")
+		return
+	}
+	status := http.StatusOK
+	if instance.State == apitypes.InstanceStopping {
+		status = http.StatusAccepted
+	}
+	WriteJSON(w, status, instance)
+}
+
+// handleInstanceLog sends the last lines of the engine log of an instance.
+func (s *Server) handleInstanceLog(w http.ResponseWriter, r *http.Request) {
+	service := s.services.Fleet
+	if service == nil {
+		writeNotAvailable(w, fleetFeature)
+		return
+	}
+	id, ok := PathValue(w, r, "id")
+	if !ok {
+		return
+	}
+	count := apitypes.InstanceLogDefaultLines
+	if asked, given := r.URL.Query()[apitypes.InstanceLogLinesParameter]; given {
+		n, err := strconv.Atoi(asked[0])
+		if err != nil || n < 1 || n > apitypes.InstanceLogMaxLines {
+			WriteErrorDetail(w, http.StatusBadRequest, apitypes.CodeInvalidRequest,
+				"The parameter \"lines\" must be a whole number from 1 to "+strconv.Itoa(apitypes.InstanceLogMaxLines)+".",
+				map[string]any{"parameter": apitypes.InstanceLogLinesParameter})
+			return
+		}
+		count = n
+	}
+	lines, err := service.LogTail(id, count)
+	if err != nil {
+		writeFleetError(w, err, "Spork could not read the log of the engine.")
+		return
+	}
+	if lines == nil {
+		lines = []string{}
+	}
+	WriteJSON(w, http.StatusOK, apitypes.InstanceLogResponse{Lines: lines})
+}
