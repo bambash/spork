@@ -552,7 +552,7 @@ func TestMachineSourcesOfTheSettings(t *testing.T) {
 	cfg.Models.ExtraDirs = []string{b}
 	cfg.Engines.Dirs = []string{c}
 
-	src := newMachineSources(cfg, testLogger(&syncBuffer{}), func(string) string { return "" })
+	src := newMachineSources(cfg, "", testLogger(&syncBuffer{}), func(string) string { return "" })
 	ids := make([]engine.ID, 0, len(src.engines))
 	for _, e := range src.engines {
 		ids = append(ids, e.ID())

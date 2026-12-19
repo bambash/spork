@@ -17,10 +17,12 @@ const engineFoldersFeature = "engine_folders"
 type EngineFolders interface {
 	// EngineFolders returns engines.dirs of the config file.
 	EngineFolders(ctx context.Context) (apitypes.EngineFolders, error)
-	// ApplyEngineFolders checks the folders, saves them, and makes the next
-	// start and the next list of the engines look in them. A folder that
-	// the rules refuse is an error that holds config.Problem values with
-	// the key engines.dirs, and nothing changes. A save that fails is a
+	// ApplyEngineFolders checks the folders, probes each new folder with
+	// every engine, saves them, and makes the next start and the next list
+	// of the engines look in them. A folder that the rules refuse, and a
+	// new folder in which no engine finds a copy (the code not_an_engine),
+	// is an error that holds config.Problem values with the key
+	// engines.dirs, and nothing changes. A save that fails is a
 	// config.Problem with the code file_unwritable, and nothing changes.
 	ApplyEngineFolders(ctx context.Context, req apitypes.EngineFoldersRequest) (apitypes.EngineFolders, error)
 }
@@ -39,8 +41,8 @@ func (s *Server) handleEngineFolders(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, out)
 }
 
-// handleEngineFoldersPut saves the engine folders. The answer probes
-// nothing: the next list of the engines does.
+// handleEngineFoldersPut saves the engine folders. The service probes each
+// new folder before it saves, so a folder with no engine is refused.
 func (s *Server) handleEngineFoldersPut(w http.ResponseWriter, r *http.Request) {
 	service := s.services.EngineFolders
 	if service == nil {

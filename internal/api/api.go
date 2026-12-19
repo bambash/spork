@@ -167,6 +167,9 @@ type Services struct {
 	// ModelStorage measures the space of the models of the model folders,
 	// and gives the last use of each model.
 	ModelStorage ModelStorage `feature:"model_storage"`
+	// EngineCopies makes a copy of an engine the default, checks a copy
+	// again, and takes a copy out of Spork.
+	EngineCopies EngineCopies `feature:"engine_copies"`
 }
 
 // Daemon is what the API asks of the daemon process.

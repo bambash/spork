@@ -22,6 +22,7 @@ import (
 	"spork/internal/doctor"
 	"spork/internal/engine"
 	"spork/internal/engine/fake"
+	"spork/internal/enginemgr"
 	"spork/internal/events"
 	"spork/internal/fetch"
 	"spork/internal/fleet"
@@ -176,13 +177,16 @@ func buildServices(ctx context.Context, w *wiring) error {
 	// The usage recorder and the fleet both learn of each finished gateway
 	// request: the fleet counts idle unload from it.
 	w.usage = observers{usageObserver{rec: recorder, instances: fleetMgr}, fleetUse{fleet: fleetMgr}}
-	// The engines, and the engine folders, which the workbench changes
-	// while the daemon runs. Demo mode has no engine folders. Leave the
-	// field nil then: an interface that holds a nil pointer counts as a
-	// service.
+	// The engines, the engine folders, which the workbench changes while
+	// the daemon runs, and the engine copies: the default, a check and the
+	// removal. Demo mode has no engine folders and no record of copies.
+	// Leave those fields nil then: an interface that holds a nil pointer
+	// counts as a service.
 	w.services.Engines = w.engines
 	if w.installs != nil {
-		w.services.EngineFolders = newEngineFolderSettings(w.layout, w.installs, w.log)
+		folders := newEngineFolderSettings(w.layout, w.installs, w.log)
+		w.services.EngineFolders = folders
+		w.services.EngineCopies = newEngineCopyService(w.installs, folders, fleetMgr)
 	}
 
 	// The gateway.
@@ -464,7 +468,7 @@ func buildFleet(w *wiring) (*fleet.Manager, error) {
 		}
 	}
 	if !w.demo {
-		onMachine = newMachineSources(w.cfg, w.log, os.Getenv)
+		onMachine = newMachineSources(w.cfg, filepath.Join(w.layout.StateDir(), enginemgr.FileName), w.log, os.Getenv)
 		engines = append(engines, onMachine.engines...)
 		listed = onMachine.installs
 		w.installs = onMachine.installs

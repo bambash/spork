@@ -572,6 +572,7 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 	s.srv.services.Downloads = &fakeDownloads{}
 	s.srv.services.ModelDelete = &fakeModelDelete{}
 	s.srv.services.ModelStorage = &fakeModelStorage{}
+	s.srv.services.EngineCopies = &stubEngineCopies{}
 	first, second := s.signIn(), s.signIn()
 	at := withHost(s.host)
 	asWorkbench := func(r *http.Request) {
@@ -631,6 +632,9 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 		request(http.MethodGet, "/api/v1/settings/models", at, withBearer(s.token)),
 		request(http.MethodPut, "/api/v1/settings/models", at, withBearer(s.token), withJSON(`{"dir":"","extra_dirs":[]}`)),
 		request(http.MethodGet, "/api/v1/engines", at, withBearer(s.token)),
+		request(http.MethodPost, "/api/v1/engines/basalt/default", at, withBearer(s.token), withJSON(`{"id":"c-0a0b0c0d0e0f1011"}`)),
+		request(http.MethodPost, "/api/v1/engines/basalt/installations/c-0a0b0c0d0e0f1011/check", at, withBearer(s.token)),
+		request(http.MethodDelete, "/api/v1/engines/basalt/installations/c-0a0b0c0d0e0f1011", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/settings/engines", at, withBearer(s.token)),
 		request(http.MethodPut, "/api/v1/settings/engines", at, withBearer(s.token), withJSON(`{"dirs":[]}`)),
 		request(http.MethodGet, "/api/v1/bench", at, withBearer(s.token)),

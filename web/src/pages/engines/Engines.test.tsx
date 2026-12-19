@@ -36,14 +36,17 @@ async function renderEngines(daemon = new FakeDaemon()) {
 const basalt: Engine = {
   id: "basalt", name: "Basalt", formats: ["basalt_pack"], state: "working", folder: "/engines/basalt",
   program: "/engines/basalt/bin/basalt", version: "0.8.0", problem: "",
+  installations: [],
 };
 const llama: Engine = {
   id: "llamacpp", name: "llama.cpp", formats: ["gguf"], state: "failed", folder: "/engines/llama",
   program: "/engines/llama/llama-server", version: "", problem: "The program did not answer in time.",
+  installations: [],
 };
 const vllm: Engine = {
   id: "vllm", name: "vLLM", formats: ["safetensors"], state: "not_found", folder: "", program: "", version: "",
   problem: "",
+  installations: [],
 };
 
 /** Models of the engines. Invented values. */

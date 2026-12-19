@@ -2,14 +2,34 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
+	"time"
 
+	"spork/internal/api/apitypes"
+	"spork/internal/config"
 	"spork/internal/engine"
+	"spork/internal/enginemgr"
 	"spork/internal/fleet"
 )
+
+// The codes of the problems that the daemon gives a copy itself, besides
+// problemProbeFailed.
+const (
+	// problemCopyGone: a check found no copy of the engine in the folder.
+	problemCopyGone = "copy_gone"
+	// problemCheckTimedOut: a check did not end within its time limit.
+	problemCheckTimedOut = "check_timed_out"
+)
+
+// defaultCheckTimeout bounds one check on demand. Each adapter bounds the
+// programs that its probe runs with a shorter limit of its own: Basalt 5 s,
+// llama.cpp 10 s, and vLLM runs none.
+const defaultCheckTimeout = 30 * time.Second
 
 // candidateLister is an adapter that names folders that may hold a copy of
 // its engine. The adapters of Basalt, llama.cpp and vLLM are such adapters:
@@ -18,44 +38,82 @@ type candidateLister interface {
 	Candidates(env func(string) string) []string
 }
 
-// foundInstalls finds the copy of an engine on the machine. It satisfies
+// foundInstalls finds the copy of an engine on the machine, and keeps the
+// record of the copies in the folders of engines.dirs. It satisfies
 // fleet.Installs.
 //
 // It probes at the first start of an engine, not when the daemon starts:
 // reading what a copy can do runs its help texts, which can take a minute.
 // A copy that it finds is kept, with its capabilities, until the engine
-// folders change (setDirs). A search that finds no copy is not kept, so a
-// copy that the user adds is found at the next start.
+// folders change (setDirs) or the default copy moves to another folder. A
+// search that finds no copy is not kept, so a copy that the user adds is
+// found at the next start. A search tries the folder of the default copy
+// first.
 //
-// The engine list of the workbench asks it too (listCopy). That probe runs
-// a program at most with --version, and only in the folders of
-// engines.dirs.
+// The engine list of the workbench reads the record (listCopies). A folder
+// of engines.dirs without a record of an engine is probed once for it, and
+// a check on demand probes one copy again. Those probes run a program at
+// most with --version, and only in the folders of engines.dirs. The record
+// never names a program to run.
 type foundInstalls struct {
 	engines []engine.Engine
 	getenv  func(string) string
 	log     *slog.Logger
+	// records is the record of the copies in the folders of engines.dirs,
+	// and the default copy of each engine.
+	records *enginemgr.Store
+	// checkTimeout bounds a check on demand. Tests lower it.
+	checkTimeout time.Duration
 
-	// mu is held during a search, a list and a change of the folders, so
-	// two of them never probe at once and a search reads one list of
-	// folders from its start to its end. It guards dirs and found.
+	// mu is held during a search, a list, a probe on demand and a change of
+	// the folders, so two of them never probe at once and a search reads
+	// one list of folders from its start to its end. It guards dirs, found
+	// and empty.
 	mu sync.Mutex
 	// dirs are the folders of engines.dirs, cleaned.
 	dirs  []string
 	found map[engine.ID]fleet.Install
+	// empty holds the (engine, folder) pairs that a probe found without a copy. A list does not probe such a pair again. It is cleared when the folders change, and a pair is removed when its folder is adopted or checked. mu guards it.
+	empty map[emptyKey]bool
+}
+
+// emptyKey names one engine and one folder of engines.dirs.
+type emptyKey struct {
+	engine engine.ID
+	dir    string
 }
 
 var _ fleet.Installs = (*foundInstalls)(nil)
 
-// newFoundInstalls returns a finder for the engines. The folders of dirs are
-// searched first, in order, then the folders that each adapter names.
+// newFoundInstalls returns a finder for the engines with a record in memory
+// only. The folders of dirs are searched first, in order, then the folders
+// that each adapter names.
 func newFoundInstalls(engines []engine.Engine, dirs []string, getenv func(string) string, log *slog.Logger) *foundInstalls {
-	return &foundInstalls{
-		engines: slices.Clone(engines),
-		dirs:    cleanFolders(dirs),
-		getenv:  getenv,
-		log:     log,
-		found:   make(map[engine.ID]fleet.Install),
+	return newFoundInstallsWith(engines, dirs, getenv, log, "")
+}
+
+// newFoundInstallsWith is newFoundInstalls with the record file at
+// recordsFile. An empty path keeps the record in memory only. It drops the
+// records of the folders that are not in dirs; it probes nothing.
+func newFoundInstallsWith(engines []engine.Engine, dirs []string, getenv func(string) string, log *slog.Logger, recordsFile string) *foundInstalls {
+	adapters := slices.Clone(engines)
+	known := func(id engine.ID) bool {
+		return slices.ContainsFunc(adapters, func(e engine.Engine) bool { return e.ID() == id })
 	}
+	f := &foundInstalls{
+		engines:      adapters,
+		dirs:         cleanFolders(dirs),
+		getenv:       getenv,
+		log:          log,
+		records:      enginemgr.Open(recordsFile, known, time.Now, log),
+		checkTimeout: defaultCheckTimeout,
+		found:        make(map[engine.ID]fleet.Install),
+		empty:        make(map[emptyKey]bool),
+	}
+	if err := f.records.Keep(f.dirs); err != nil {
+		log.Warn("the record of the engine copies could not be saved", "error", err)
+	}
+	return f
 }
 
 // Installation returns the copy of the engine to start, and what that copy
@@ -88,15 +146,20 @@ func (f *foundInstalls) Installation(ctx context.Context, id engine.ID) (engine.
 }
 
 // setDirs makes the next start and the next list look in the given
-// folders. It waits for a search or a list that runs. It forgets the copies
-// that it found, so the next start searches again. An instance that runs
-// keeps its copy: the fleet holds the copy of a start in the instance, and
-// this change does not touch it.
+// folders, and drops the records of the folders that leave the list. It
+// waits for a search or a list that runs. It forgets the copies that it
+// found, so the next start searches again. An instance that runs keeps its
+// copy: the fleet holds the copy of a start in the instance, and this
+// change does not touch it.
 func (f *foundInstalls) setDirs(dirs []string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.dirs = cleanFolders(dirs)
 	f.found = make(map[engine.ID]fleet.Install)
+	f.empty = make(map[emptyKey]bool)
+	if err := f.records.Keep(f.dirs); err != nil {
+		f.log.Warn("the record of the engine copies could not be saved", "error", err)
+	}
 }
 
 // known returns the copy of the engine that a start or a search kept, and
@@ -110,64 +173,82 @@ func (f *foundInstalls) known(id engine.ID) (engine.Installation, bool) {
 	return in.Installation, ok
 }
 
-// listCopy returns the copy of the engine that the engine list shows, and
-// false when there is none. It satisfies copyLister.
+// listCopies returns what the engine list shows of the engine: the copies
+// that the record holds for the folders of engines.dirs, in the order of
+// the folders, the default copy, and the copy that the card shows. It
+// satisfies copyLister.
 //
-// A copy that a start found comes first: it is the copy that the fleet
-// starts, and nothing runs to show it. Otherwise listCopy probes the
-// folders of engines.dirs in order, and only those, never a folder of the
-// search path: a probe runs a program of the folder with --version, and the
-// user named these folders. It never reads the capabilities. The first copy
-// that can run wins. When no copy can run, the first copy found comes back
-// with its problems. A folder whose probe ends with an error counts as a
-// copy that cannot run, with the error as its problem. Nothing is kept: the
-// next list probes again. The error is only a context error.
-func (f *foundInstalls) listCopy(ctx context.Context, adapter engine.Engine) (engine.Installation, bool, error) {
+// A folder of engines.dirs that has no record of the engine is probed for
+// it, and a copy found there is recorded, so the next list does not probe
+// it again: a check on demand does. It never probes a folder of the search
+// path and never reads the capabilities. A folder whose probe ends with an
+// error is recorded as a copy that cannot run, with the error as its
+// problem.
+//
+// The card shows the copy that a start kept, when there is one: it is the
+// copy that the fleet starts, and nothing runs to show it. Otherwise it
+// shows the copy that a start would try first (shownCopy). The error is
+// only a context error.
+func (f *foundInstalls) listCopies(ctx context.Context, adapter engine.Engine) (engineCopies, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if in, ok := f.found[adapter.ID()]; ok {
-		return in.Installation, true, nil
-	}
-	var first engine.Installation
-	seen := false
+	id := adapter.ID()
 	for _, dir := range f.dirs {
-		inst, err := adapter.Probe(ctx, dir)
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return engine.Installation{}, false, ctxErr
-		}
-		if engine.HasCode(err, engine.CodeNotAnInstall) {
+		if _, ok := f.records.Get(enginemgr.RecordID(id, dir)); ok {
 			continue
 		}
+		key := emptyKey{engine: id, dir: dir}
+		if f.empty[key] {
+			continue
+		}
+		inst, found, err := probeDir(ctx, adapter, dir)
 		if err != nil {
-			inst = engine.Installation{
-				Engine: adapter.ID(),
-				Root:   dir,
-				Health: engine.HealthBroken,
-				Problems: []engine.Problem{{
-					Code:    problemProbeFailed,
-					Message: "Spork could not probe the copy in this folder: " + err.Error(),
-				}},
-			}
+			return engineCopies{}, err
 		}
-		if canRun(inst) {
-			return inst, true, nil
+		if !found {
+			f.empty[key] = true
+			continue
 		}
-		if !seen {
-			first, seen = inst, true
+		if _, err := f.records.Note(id, dir, inst); err != nil {
+			f.log.WarnContext(ctx, "the record of an engine copy could not be saved", "engine", id, "folder", dir, "error", err)
 		}
 	}
-	return first, seen, nil
+	out := engineCopies{defaultID: f.records.Default(id)}
+	for _, dir := range f.dirs {
+		if r, ok := f.records.Get(enginemgr.RecordID(id, dir)); ok {
+			out.records = append(out.records, r)
+		}
+	}
+	if in, ok := f.found[id]; ok {
+		out.shown, out.found = in.Installation, true
+		return out, nil
+	}
+	out.shown, out.found = shownCopy(out.records, out.defaultID)
+	return out, nil
 }
 
-// folders returns the folders to probe for the adapter: the folders of the
-// config first, so the user's choice wins over the search path, then the
-// folders that the adapter names.
-func (f *foundInstalls) folders(adapter engine.Engine) []string {
+// folders returns the folders to probe for the adapter: the folder of the
+// default copy first, then the other folders of the config, so the user's
+// choice wins over the search path, then the folders that the adapter
+// names. A default whose folder is not in engines.dirs changes nothing.
+//
+// The second value is the folder of the default copy, or an empty text when
+// the engine has no default in engines.dirs.
+func (f *foundInstalls) folders(adapter engine.Engine) ([]string, string) {
 	out := slices.Clone(f.dirs)
+	defaultDir := ""
+	if r, ok := f.records.Get(f.records.Default(adapter.ID())); ok {
+		if i := slices.IndexFunc(out, func(d string) bool { return sameFolder(d, r.Dir) }); i >= 0 {
+			defaultDir = out[i]
+			if i > 0 {
+				out = slices.Concat([]string{out[i]}, out[:i], out[i+1:])
+			}
+		}
+	}
 	if c, ok := adapter.(candidateLister); ok && f.getenv != nil {
 		out = append(out, c.Candidates(f.getenv)...)
 	}
-	return cleanFolders(out)
+	return cleanFolders(out), defaultDir
 }
 
 // search probes the folders in order and returns the first copy that can run,
@@ -175,8 +256,13 @@ func (f *foundInstalls) folders(adapter engine.Engine) []string {
 // is skipped. The error is only a context error.
 func (f *foundInstalls) search(ctx context.Context, adapter engine.Engine) (fleet.Install, bool, error) {
 	id := adapter.ID()
-	dirs := f.folders(adapter)
+	dirs, defaultDir := f.folders(adapter)
 	for _, dir := range dirs {
+		// log marks the warnings of the default copy's folder, which is tried first.
+		log := f.log
+		if defaultDir != "" && sameFolder(dir, defaultDir) {
+			log = f.log.With("default", true)
+		}
 		inst, err := adapter.Probe(ctx, dir)
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return fleet.Install{}, false, ctxErr
@@ -186,10 +272,10 @@ func (f *foundInstalls) search(ctx context.Context, adapter engine.Engine) (flee
 			f.log.DebugContext(ctx, "the folder holds no copy of the engine", "engine", id, "folder", dir)
 			continue
 		case err != nil:
-			f.log.WarnContext(ctx, "a folder could not be probed for a copy of the engine", "engine", id, "folder", dir, "error", err)
+			log.WarnContext(ctx, "a folder could not be probed for a copy of the engine", "engine", id, "folder", dir, "error", err)
 			continue
 		case inst.Health != engine.HealthOK && inst.Health != engine.HealthDegraded:
-			f.log.WarnContext(ctx, "a copy of the engine cannot run and is skipped",
+			log.WarnContext(ctx, "a copy of the engine cannot run and is skipped",
 				"engine", id, "folder", inst.Root, "version", inst.Version, "health", inst.Health, "problems", problemCodes(inst.Problems))
 			continue
 		}
@@ -198,7 +284,7 @@ func (f *foundInstalls) search(ctx context.Context, adapter engine.Engine) (flee
 			return fleet.Install{}, false, ctxErr
 		}
 		if err != nil {
-			f.log.WarnContext(ctx, "what a copy of the engine can do could not be read, so the copy is skipped",
+			log.WarnContext(ctx, "what a copy of the engine can do could not be read, so the copy is skipped",
 				"engine", id, "folder", inst.Root, "version", inst.Version, "error", err)
 			continue
 		}
@@ -219,4 +305,199 @@ func problemCodes(problems []engine.Problem) []string {
 		out = append(out, p.Code)
 	}
 	return out
+}
+
+// adopt probes each new folder with every adapter and records the copies
+// that it finds, also a copy that cannot run: the list shows its problems.
+// A folder in which no adapter finds a copy is a config.Problem with the
+// code not_an_engine and the key engines.dirs, which gives the reason of
+// each adapter; then nothing is recorded. A probe runs a program of the
+// folder at most with --version. The error is the joined problems or a
+// context error.
+func (f *foundInstalls) adopt(ctx context.Context, dirs []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	type foundCopy struct {
+		id   engine.ID
+		dir  string
+		inst engine.Installation
+	}
+	var copies []foundCopy
+	var errs []error
+	for _, dir := range dirs {
+		f.forgetEmpty(dir)
+		var reasons []string
+		before := len(copies)
+		for _, adapter := range f.engines {
+			inst, err := adapter.Probe(ctx, dir)
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return fmt.Errorf("probe the folder %s: %w", dir, ctxErr)
+			}
+			if engine.HasCode(err, engine.CodeNotAnInstall) {
+				reasons = append(reasons, adapter.Name()+": "+err.Error())
+				continue
+			}
+			if err != nil {
+				inst = probeFailed(adapter.ID(), dir, err)
+			}
+			copies = append(copies, foundCopy{id: adapter.ID(), dir: dir, inst: inst})
+		}
+		if len(copies) == before {
+			message := fmt.Sprintf("Spork finds no engine in the folder %s.", dir)
+			if len(reasons) > 0 {
+				message += " " + strings.Join(reasons, "; ") + "."
+			}
+			errs = append(errs, config.Problem{Code: apitypes.CodeNotAnEngine, Key: keyEnginesDirs, Message: message})
+		}
+	}
+	if len(errs) > 0 {
+		return errors.Join(errs...)
+	}
+	for _, c := range copies {
+		if _, err := f.records.Note(c.id, c.dir, c.inst); err != nil {
+			f.log.WarnContext(ctx, "the record of an engine copy could not be saved", "engine", c.id, "folder", c.dir, "error", err)
+		}
+	}
+	return nil
+}
+
+// check probes the copy with the ID again, within f.checkTimeout, and
+// records the result. It returns the new record and whether it is the
+// default copy of its engine. A folder that no longer holds a copy gives a
+// copy that cannot run with the problem copy_gone, and a probe that runs
+// out of time one with the problem check_timed_out. The kept copy of a
+// start stays: a check reads no capabilities. The error is a refusal with a
+// code, the end of ctx, or a failed save.
+func (f *foundInstalls) check(ctx context.Context, id engine.ID, copyID string) (enginemgr.Record, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r, ok := f.recordLocked(id, copyID)
+	adapter := f.adapterOf(id)
+	if !ok || adapter == nil {
+		return enginemgr.Record{}, false, copyNotFound(id, copyID)
+	}
+	f.forgetEmpty(r.Dir)
+	probeCtx, cancel := context.WithTimeout(ctx, f.checkTimeout)
+	defer cancel()
+	inst, found, err := probeDir(probeCtx, adapter, r.Dir)
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return enginemgr.Record{}, false, fmt.Errorf("check the copy %s of the engine %q: %w", copyID, id, ctx.Err())
+	case err != nil:
+		inst = brokenCopy(id, r.Root, problemCheckTimedOut, fmt.Sprintf(
+			"The check did not end in %d seconds. Run the program of this copy by hand to see why it does not answer.",
+			int(f.checkTimeout.Seconds())))
+	case !found:
+		inst = brokenCopy(id, r.Root, problemCopyGone,
+			"The folder no longer holds a copy of this engine. Put the copy back and check again, or remove it from Spork.")
+	}
+	saved, err := f.records.Note(id, r.Dir, inst)
+	if err != nil {
+		return enginemgr.Record{}, false, fmt.Errorf("save the check of the copy %s of the engine %q: %w", copyID, id, err)
+	}
+	return saved, f.records.Default(id) == saved.ID, nil
+}
+
+// setDefault makes the copy with the ID the default copy of the engine. A
+// copy that cannot run at its last check is refused with the code
+// engine_copy_broken. The kept copy of a start is forgotten when it is in
+// another folder, so the next start searches with the default first.
+func (f *foundInstalls) setDefault(id engine.ID, copyID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r, ok := f.recordLocked(id, copyID)
+	if !ok {
+		return copyNotFound(id, copyID)
+	}
+	if !canRun(r.Installation()) {
+		return &enginemgr.Error{Code: apitypes.CodeEngineCopyBroken,
+			Message: "This copy cannot run, so it cannot be the default. Fix the problem that it shows, then check it again."}
+	}
+	if err := f.records.SetDefault(id, copyID); err != nil {
+		return fmt.Errorf("save the default copy of the engine %q: %w", id, err)
+	}
+	if in, kept := f.found[id]; kept && !sameFolder(in.Installation.Root, r.Root) {
+		delete(f.found, id)
+	}
+	return nil
+}
+
+// copyFolder returns the record of the copy with the ID and the records of
+// every copy in its folder, and false when the engine has no such copy in
+// a folder of engines.dirs.
+func (f *foundInstalls) copyFolder(id engine.ID, copyID string) (enginemgr.Record, []enginemgr.Record, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r, ok := f.recordLocked(id, copyID)
+	if !ok {
+		return enginemgr.Record{}, nil, false
+	}
+	return r, f.records.InFolder(r.Dir), true
+}
+
+// forgetEmpty removes the empty pairs of the folder dir, for every engine,
+// so the next list probes the folder again. The caller holds f.mu.
+func (f *foundInstalls) forgetEmpty(dir string) {
+	for key := range f.empty {
+		if sameFolder(key.dir, dir) {
+			delete(f.empty, key)
+		}
+	}
+}
+
+// recordLocked returns the record of the copy with the ID when it is a
+// copy of the engine in a folder of engines.dirs. The caller holds f.mu.
+func (f *foundInstalls) recordLocked(id engine.ID, copyID string) (enginemgr.Record, bool) {
+	r, ok := f.records.Get(copyID)
+	if !ok || r.Engine != id || !slices.ContainsFunc(f.dirs, func(d string) bool { return sameFolder(d, r.Dir) }) {
+		return enginemgr.Record{}, false
+	}
+	return r, true
+}
+
+// adapterOf returns the adapter of the engine, or nil.
+func (f *foundInstalls) adapterOf(id engine.ID) engine.Engine {
+	for _, e := range f.engines {
+		if e.ID() == id {
+			return e
+		}
+	}
+	return nil
+}
+
+// probeDir probes one folder for a copy of the engine. found is false when
+// the folder holds no copy. A probe that ends with an error gives a copy
+// that cannot run, with the error as its problem. The error is only a
+// context error.
+func probeDir(ctx context.Context, adapter engine.Engine, dir string) (inst engine.Installation, found bool, err error) {
+	inst, err = adapter.Probe(ctx, dir)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return engine.Installation{}, false, ctxErr
+	}
+	if engine.HasCode(err, engine.CodeNotAnInstall) {
+		return engine.Installation{}, false, nil
+	}
+	if err != nil {
+		inst = probeFailed(adapter.ID(), dir, err)
+	}
+	return inst, true, nil
+}
+
+// probeFailed is the copy in dir of a probe that ended with err.
+func probeFailed(id engine.ID, dir string, err error) engine.Installation {
+	return brokenCopy(id, dir, problemProbeFailed, "Spork could not probe the copy in this folder: "+err.Error())
+}
+
+// brokenCopy is a copy that cannot run, with one problem.
+func brokenCopy(id engine.ID, root, code, message string) engine.Installation {
+	return engine.Installation{
+		Engine: id, Root: root, Health: engine.HealthBroken,
+		Problems: []engine.Problem{{Code: code, Message: message}},
+	}
+}
+
+// copyNotFound is the refusal for a copy that the engine does not have.
+func copyNotFound(id engine.ID, copyID string) error {
+	return &enginemgr.Error{Code: apitypes.CodeEngineCopyNotFound,
+		Message: fmt.Sprintf("Spork knows no copy %s of the engine %s. Read the engine list again.", copyID, id)}
 }

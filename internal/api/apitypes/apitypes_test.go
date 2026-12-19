@@ -107,9 +107,11 @@ func TestWireForm(t *testing.T) {
 			EnginesResponse{Engines: []Engine{{
 				ID: "basalt", Name: "Basalt", Formats: []string{"basalt_pack"}, State: EngineStateWorking,
 				Folder: "/engines/basalt", Program: "/engines/basalt/bin/basalt", Version: "0.8.0",
+				Installations: []EngineInstallation{},
 			}}},
 			`{"engines":[{"id":"basalt","name":"Basalt","formats":["basalt_pack"],"state":"working",` +
-				`"folder":"/engines/basalt","program":"/engines/basalt/bin/basalt","version":"0.8.0","problem":""}]}`,
+				`"folder":"/engines/basalt","program":"/engines/basalt/bin/basalt","version":"0.8.0","problem":"",` +
+				`"installations":[]}]}`,
 		},
 		{
 			"the engine folders",

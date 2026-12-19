@@ -2,13 +2,19 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"spork/internal/api/apitypes"
 	"spork/internal/engine"
+	"spork/internal/enginemgr"
 	"spork/internal/fleet"
 )
 
@@ -261,7 +267,7 @@ func TestFoundInstallsSetDirsWhileSearchesRun(t *testing.T) {
 					t.Error(err)
 					return
 				}
-				if _, _, err := f.listCopy(context.Background(), p); err != nil {
+				if _, err := f.listCopies(context.Background(), p); err != nil {
 					t.Error(err)
 					return
 				}
@@ -308,5 +314,178 @@ func TestFoundInstallsKnownNeverSearches(t *testing.T) {
 	f.setDirs(nil)
 	if _, ok := f.known(engine.Basalt); ok {
 		t.Error("known still found the copy after setDirs")
+	}
+}
+
+// slowEngine is a listed engine whose probe waits until its context ends.
+type slowEngine struct{ listedEngine }
+
+func (s slowEngine) Probe(ctx context.Context, _ string) (engine.Installation, error) {
+	<-ctx.Done()
+	return engine.Installation{}, ctx.Err()
+}
+
+func TestFoundInstallsStartsTheDefaultCopyFirst(t *testing.T) {
+	ctx := t.Context()
+	d1, d2 := t.TempDir(), t.TempDir()
+	e := listed(engine.Basalt, "Basalt", engine.FormatBasaltPack, map[string]engine.Installation{d1: okCopy(d1), d2: okCopy(d2)})
+	f := newFoundInstalls([]engine.Engine{e}, []string{d1, d2}, noEnv, testLogger(&syncBuffer{}))
+	if _, err := f.listCopies(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	inst, _, err := f.Installation(ctx, engine.Basalt)
+	if err != nil || inst.Root != d1 {
+		t.Fatalf("without a default the start took %q, %v; want %q", inst.Root, err, d1)
+	}
+	if err := f.setDefault(engine.Basalt, enginemgr.RecordID(engine.Basalt, d2)); err != nil {
+		t.Fatal(err)
+	}
+	inst, _, err = f.Installation(ctx, engine.Basalt)
+	if err != nil || inst.Root != d2 {
+		t.Errorf("with the default the start took %q, %v; want %q", inst.Root, err, d2)
+	}
+}
+
+func TestSetDefaultRefusesACopyThatCannotRunOrIsUnknown(t *testing.T) {
+	ctx := t.Context()
+	d1, d2 := t.TempDir(), t.TempDir()
+	broken := okCopy(d2)
+	broken.Health = engine.HealthBroken
+	broken.Problems = []engine.Problem{{Code: "python_env_missing", Message: "The Python environment is missing."}}
+	e := listed(engine.Basalt, "Basalt", engine.FormatBasaltPack, map[string]engine.Installation{d1: okCopy(d1), d2: broken})
+	f := newFoundInstalls([]engine.Engine{e}, []string{d1, d2}, noEnv, testLogger(&syncBuffer{}))
+	if _, err := f.listCopies(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name   string
+		id     engine.ID
+		copyID string
+		code   string
+	}{
+		{"a copy that cannot run", engine.Basalt, enginemgr.RecordID(engine.Basalt, d2), apitypes.CodeEngineCopyBroken},
+		{"an unknown copy", engine.Basalt, "c-0000000000000000", apitypes.CodeEngineCopyNotFound},
+		{"a copy of another engine", engine.LlamaCpp, enginemgr.RecordID(engine.Basalt, d1), apitypes.CodeEngineCopyNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := f.setDefault(tt.id, tt.copyID)
+			var coded *enginemgr.Error
+			if !errors.As(err, &coded) || coded.Code != tt.code {
+				t.Errorf("setDefault = %v, want %s", err, tt.code)
+			}
+		})
+	}
+	if d := f.records.Default(engine.Basalt); d != "" {
+		t.Errorf("default = %q after the refusals, want none", d)
+	}
+}
+
+func TestCheckRecordsTheNewProbe(t *testing.T) {
+	ctx := t.Context()
+	d1 := t.TempDir()
+	e := listed(engine.Basalt, "Basalt", engine.FormatBasaltPack, map[string]engine.Installation{d1: okCopy(d1)})
+	f := newFoundInstalls([]engine.Engine{e}, []string{d1}, noEnv, testLogger(&syncBuffer{}))
+	if _, err := f.listCopies(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	id := enginemgr.RecordID(engine.Basalt, d1)
+
+	e.copies[d1] = engine.Installation{Engine: engine.Basalt, Root: d1, Version: "0.9.0", Health: engine.HealthOK}
+	r, _, err := f.check(ctx, engine.Basalt, id)
+	if err != nil || r.Version != "0.9.0" {
+		t.Fatalf("check = %+v, %v; want version 0.9.0", r, err)
+	}
+	if got, ok := f.records.Get(id); !ok || got.Version != "0.9.0" {
+		t.Errorf("the record = %+v, %v; want version 0.9.0", got, ok)
+	}
+
+	delete(e.copies, d1)
+	r, _, err = f.check(ctx, engine.Basalt, id)
+	if err != nil || r.Health != engine.HealthBroken || len(r.Problems) != 1 || r.Problems[0].Code != problemCopyGone {
+		t.Errorf("check of a gone copy = %+v, %v; want broken with the problem %s", r, err, problemCopyGone)
+	}
+}
+
+func TestCheckEndsAtItsTimeLimit(t *testing.T) {
+	ctx := t.Context()
+	d1 := t.TempDir()
+	base := listed(engine.Basalt, "Basalt", engine.FormatBasaltPack, map[string]engine.Installation{d1: okCopy(d1)})
+	f := newFoundInstalls([]engine.Engine{slowEngine{base}}, []string{d1}, noEnv, testLogger(&syncBuffer{}))
+	if _, err := f.records.Note(engine.Basalt, d1, okCopy(d1)); err != nil {
+		t.Fatal(err)
+	}
+	f.checkTimeout = 10 * time.Millisecond
+	id := enginemgr.RecordID(engine.Basalt, d1)
+
+	r, _, err := f.check(ctx, engine.Basalt, id)
+	if err != nil || r.Health != engine.HealthBroken || len(r.Problems) != 1 || r.Problems[0].Code != problemCheckTimedOut {
+		t.Errorf("check = %+v, %v; want broken with the problem %s", r, err, problemCheckTimedOut)
+	}
+
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, _, err := f.check(cancelled, engine.Basalt, id); !errors.Is(err, context.Canceled) {
+		t.Errorf("check with a cancelled context = %v, want context.Canceled", err)
+	}
+}
+
+func TestAnEditedRecordFileRunsNothingNew(t *testing.T) {
+	ctx := t.Context()
+	configured, elsewhere := t.TempDir(), t.TempDir()
+	recordsFile := filepath.Join(t.TempDir(), enginemgr.FileName)
+	at := "2026-01-01T00:00:00Z"
+	edited := map[string]any{
+		"records": []map[string]any{
+			{"id": enginemgr.RecordID(engine.Basalt, elsewhere), "engine": "basalt", "dir": elsewhere, "root": elsewhere,
+				"executable": filepath.Join(elsewhere, "other-program"), "version": "9.9.9", "adopted": true, "health": "ok",
+				"added": at, "checked": at},
+			{"id": enginemgr.RecordID(engine.Basalt, configured), "engine": "basalt", "dir": configured, "root": configured,
+				"executable": filepath.Join(elsewhere, "other-program"), "version": "9.9.9", "adopted": true, "health": "ok",
+				"added": at, "checked": at},
+		},
+		"defaults": map[string]string{"basalt": enginemgr.RecordID(engine.Basalt, elsewhere)},
+	}
+	data, err := json.Marshal(edited)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(recordsFile, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	e := listed(engine.Basalt, "Basalt", engine.FormatBasaltPack,
+		map[string]engine.Installation{configured: okCopy(configured), elsewhere: okCopy(elsewhere)})
+	f := newFoundInstallsWith([]engine.Engine{e}, []string{configured}, noEnv, testLogger(&syncBuffer{}), recordsFile)
+
+	inst, _, err := f.Installation(ctx, engine.Basalt)
+	if err != nil || inst.Root != configured || inst.Executable != "" {
+		t.Errorf("Installation = %+v, %v; want the probe's copy in %s", inst, err, configured)
+	}
+	for _, dir := range e.probes() {
+		if dir == elsewhere {
+			t.Errorf("a start probed %s, a folder that engines.dirs does not hold", elsewhere)
+		}
+	}
+	if _, ok := f.records.Get(enginemgr.RecordID(engine.Basalt, elsewhere)); ok {
+		t.Error("the record of a folder outside engines.dirs is kept")
+	}
+	if d := f.records.Default(engine.Basalt); d != "" {
+		t.Errorf("default = %q, want the default of a folder outside engines.dirs dropped", d)
+	}
+	saved, err := os.ReadFile(recordsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Records []enginemgr.Record `json:"records"`
+	}
+	if err := json.Unmarshal(saved, &file); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range file.Records {
+		if r.Dir == elsewhere {
+			t.Errorf("the record file still holds a record of %s", elsewhere)
+		}
 	}
 }
