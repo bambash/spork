@@ -1,0 +1,5 @@
+# Written by Spork for one start. Change the recipe, not this file.
+"attention-backend": "TRITON_ATTN"
+"gpu-memory-utilization": 0.9
+"kv-cache-dtype": "fp8"
+"max-model-len": 32768
