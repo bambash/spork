@@ -18,6 +18,7 @@ func documented() [][2]string {
 		{"models.extra_dirs", ""},
 		{"engines.port_min", "7781"},
 		{"engines.port_max", "7799"},
+		{"engines.dirs", ""},
 		{"updates.check", "true"},
 		{"power.sleep_guard", "true"},
 		{"power.throttle_guard", "true"},
@@ -74,13 +75,20 @@ func TestDefaultNamesNoFolder(t *testing.T) {
 	if def.Models.ExtraDirs == nil || len(def.Models.ExtraDirs) != 0 {
 		t.Errorf("default models.extra_dirs = %#v, want an empty list that is not nil", def.Models.ExtraDirs)
 	}
+	if def.Engines.Dirs == nil || len(def.Engines.Dirs) != 0 {
+		t.Errorf("default engines.dirs = %#v, want an empty list that is not nil", def.Engines.Dirs)
+	}
 }
 
 func TestDefaultReturnsItsOwnLists(t *testing.T) {
 	first := Default()
 	first.Models.ExtraDirs = append(first.Models.ExtraDirs, "changed")
+	first.Engines.Dirs = append(first.Engines.Dirs, "changed")
 	if second := Default(); len(second.Models.ExtraDirs) != 0 {
 		t.Errorf("a change to one Default() shows in the next: %q", second.Models.ExtraDirs)
+	}
+	if second := Default(); len(second.Engines.Dirs) != 0 {
+		t.Errorf("a change to one Default() shows in the next: engines.dirs %q", second.Engines.Dirs)
 	}
 }
 

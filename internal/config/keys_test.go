@@ -176,7 +176,7 @@ func TestSetDoesNotShareAListWithACopy(t *testing.T) {
 
 func TestIsList(t *testing.T) {
 	for _, key := range Keys() {
-		if got, want := IsList(key), key == "models.extra_dirs"; got != want {
+		if got, want := IsList(key), key == "models.extra_dirs" || key == "engines.dirs"; got != want {
 			t.Errorf("IsList(%s) = %v, want %v", key, got, want)
 		}
 	}

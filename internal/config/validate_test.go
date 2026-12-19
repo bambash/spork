@@ -330,6 +330,18 @@ func TestValidate(t *testing.T) {
 			says:   []string{"models.dir holds a control character", "single quotes"},
 		},
 		{
+			name:   "a relative engine folder",
+			goos:   "linux",
+			change: func(c *Config) { c.Engines.Dirs = []string{"/srv/basalt", "basalt"} },
+			want:   []found{{CodePathNotAbsolute, "engines.dirs"}},
+			says:   []string{"Entry 2 of engines.dirs", `"basalt"`},
+		},
+		{
+			name:   "full engine folders",
+			goos:   "linux",
+			change: func(c *Config) { c.Engines.Dirs = []string{"/srv/basalt"} },
+		},
+		{
 			name:   "an extra folder with a tab",
 			goos:   "windows",
 			change: func(c *Config) { c.Models.ExtraDirs = []string{`D:\Pantry`, "D:\tmp"} },
