@@ -1,0 +1,462 @@
+# Spork design
+
+Spork is the local inference workshoppe for RTX Spark laptops. This document holds the
+product definition, the architecture, and the decision log. The roadmap is in
+[roadmap.md](roadmap.md). The machine knowledge behind the decisions is in
+[field-notes.md](field-notes.md). The look and the voice are in [brand.md](brand.md).
+
+When this document and the code disagree, the code is wrong or this document is stale.
+Fix one of them in the same pull request.
+
+## 1. Product
+
+### 1.1 Who it is for
+
+An RTX Spark owner. The machine is a Windows 11 on Arm laptop with an NVIDIA N1X system
+on a chip: one pool of memory, part of it given to the GPU by a firmware setting. The
+owner wants to run large language models on the machine and connect coding agents and
+chat clients to them.
+
+Spork is the first tool that owner installs. It must be useful before any engine or model
+is on the disk.
+
+### 1.2 What it does
+
+| Pillar | What the user gets |
+|---|---|
+| **Doctor** | A health inspection of the machine: memory share, page file, driver, power and sleep settings, runtimes, disk, caches. Each finding has a plain explanation and, where safe, a fix the user can apply and undo. |
+| **Guardrails** | While a model is loaded, Spork keeps the machine out of the sleep states that crash it, and stops Windows from throttling the engine. |
+| **Engines** | Spork installs Basalt, llama.cpp and vLLM, or adopts copies already on the disk. It verifies each download, records the version, watches for new releases, shows what changed, and keeps the previous version for rollback. |
+| **Models** | One library across formats (Basalt packs, GGUF, safetensors). A curated catalog of models verified on RTX Spark. Hugging Face search and downloads that resume and verify. Honest labels for fit and speed. |
+| **Serve** | Load and unload with admission control for GPU memory and Windows RAM. An OpenAI and Anthropic compatible gateway with API keys, load on demand, idle unload, and pinning. |
+| **Workbench** | Chat, benchmarks, live vitals, logs, and usage history in one window. |
+| **Desktop** | A tray icon, a native window, start at sign-in, an installer that needs no administrator rights, and signed self-updates. |
+| **Integrations** | One-step setup for coding agents and clients, with a backup, a diff, an undo, and a connection test. |
+| **Prep** | Conversion of models to Basalt packs with the recipes that are known to work. |
+
+### 1.3 Principles
+
+1. **Lessons learned are features.** Every crash, slowdown and failed load recorded on
+   the reference machine becomes a check, a guard or a rule. See field-notes.md.
+2. **Friendly first, advanced always.** The default path needs no decisions the user
+   cannot make. Every setting, the exact command line, and the raw log stay one step away.
+3. **Tell the truth about memory.** The GPU share, Windows RAM, the commit limit and
+   page-locked memory are different limits. Spork shows which one a model will hit.
+4. **Show what will happen before it happens.** Spork shows the effective settings and the
+   command line before a start, and the diff before it changes a file it does not own.
+5. **Do not surprise the machine.** Spork changes no system setting without consent. Each
+   change is recorded and can be undone.
+6. **No telemetry.** Spork sends nothing about the user or the machine. The only network
+   traffic is listed in section 7.4 and the user can turn each kind off.
+7. **Public from the start.** Nothing in the product assumes one user, one machine, one
+   drive letter or one model folder.
+
+### 1.4 Engines
+
+| Engine | Role | Formats | Notes |
+|---|---|---|---|
+| **Basalt** | Primary | `.basalt` packs | Fastest measured engine for the supported model families. Its server is Python on top of a C++/CUDA engine. |
+| **llama.cpp** | General purpose | GGUF | Widest model support. Two build channels: the upstream release and the Unsloth build that adds a GPU expert cache for very large MoE models. |
+| **vLLM (Windows Arm64 port)** | Advanced | safetensors | Batching and long context for supported checkpoints. A community port with a heavy install. |
+
+The engine contract is in section 4. A fourth engine, the **fake engine**, exists for
+tests, demos and screenshots. It needs no GPU.
+
+### 1.5 Not in scope for the first release
+
+- Training and fine-tuning.
+- Image, audio and video generation engines.
+- Machines other than RTX Spark. Spork starts on them, says that the machine is not an
+  RTX Spark, and makes no promises.
+- A cloud account, a remote relay, or multi-machine clustering.
+- Running as a Windows service.
+
+## 2. Architecture
+
+### 2.1 Processes
+
+```
+spork-app.exe  (tray icon and window, GUI subsystem)
+     |  starts and watches
+     v
+spork.exe serve  (the daemon, one per user)
+     |-- control listener   127.0.0.1:7776   workbench UI + admin API (loopback only)
+     |-- gateway listener   127.0.0.1:7775   OpenAI + Anthropic API (LAN only by opt-in)
+     |-- engine processes   127.0.0.1:778x   one model per engine process
+     |-- job workers        downloads, installs, conversions, benchmarks
+spork.exe <command>  (the CLI, talks to the daemon over the admin API)
+```
+
+- One Go module builds two executables. `spork.exe` is the CLI and the daemon.
+  `spork-app.exe` is the tray icon and the window.
+- The daemon runs in the user's session, not as a service. No part of Spork needs
+  administrator rights. A Doctor fix that needs them says so and asks first.
+- Engine processes are children of the daemon but **outlive it**. A daemon restart or a
+  Spork update does not unload a model. The daemon finds its engines again by process
+  ID and creation time.
+- Every engine listens on loopback only. The gateway is the only door for other
+  machines.
+
+### 2.2 Packages
+
+| Package | Responsibility |
+|---|---|
+| `cmd/spork`, `cmd/spork-app` | Entry points only. |
+| `internal/cli` | Commands. Each command calls the admin API or runs locally. |
+| `internal/config` | Home directory, file layout, the config file, defaults, validation. |
+| `internal/daemon` | Wires the services, owns the listeners, single instance, shutdown. |
+| `internal/api` | Control-plane HTTP handlers, security middleware, the event stream. |
+| `internal/api/apitypes` | The wire types. TypeScript types are generated from them. |
+| `internal/webui` | The embedded workbench build and its file server. |
+| `internal/winsys` | Thin Win32 bindings with stubs for other systems. No policy. |
+| `internal/machine` | Hardware identity and the memory share. |
+| `internal/telemetry` | The sampler and the history ring. |
+| `internal/proc` | Process start, trees, identity, stop, log capture. |
+| `internal/guard` | Sleep guard, throttle guard, lid and suspend policy. |
+| `internal/doctor` | Checks, findings, fixes, the undo journal, the grade. |
+| `internal/engine` | The engine contract and shared types. |
+| `internal/engine/{basalt,llamacpp,vllm,fake}` | One adapter per engine. |
+| `internal/enginemgr` | Installations, channels, installs, update tracking, rollback. |
+| `internal/fetch` | Verified downloads, the release-feed client, signature checks. |
+| `internal/models` | Format readers, library scan, families and variants. |
+| `internal/fit` | The memory fit model. |
+| `internal/catalog` | The curated catalog and its refresh. |
+| `internal/hub` | Hugging Face search, repo detail, the download manager. |
+| `internal/recipe` | Launch settings: rules as data, user overrides, rendering. |
+| `internal/fleet` | Instances, admission, the load queue, eviction, re-attach. |
+| `internal/gateway` | The data-plane proxy, keys, load on demand, the request log. |
+| `internal/usage` | Usage history. |
+| `internal/bench` | Benchmarks and results. |
+| `internal/prep` | Conversion jobs. |
+| `internal/integrations` | Agent and client setup. |
+| `internal/update` | Self-update. |
+| `internal/shell` | Tray icon and window. |
+| `internal/store` | Atomic JSON files and append-only logs. |
+| `web/` | The workbench source (TypeScript). |
+
+Dependency rule: a package may import packages above it in this table and `apitypes`.
+`winsys` imports nothing from Spork. Adapters do not import each other.
+
+### 2.3 Files on disk
+
+Everything lives under one home directory: `%LOCALAPPDATA%\Spork`, or `SPORK_HOME` when
+set.
+
+```
+config.toml            user settings
+run\daemon.json        pid, ports, start time of the running daemon
+run\admin.token        admin API token (readable by the user only)
+state\*.json           fleet, installations, jobs, doctor journal
+recipes\*.toml         launch settings per model
+engines\<engine>\<version>\   managed engine installs
+tools\uv\              the Python tool Spork manages for engines that need Python
+logs\                  daemon log, one log per engine start, job logs (rotated)
+cache\                 release feeds, catalog, model cards
+history\               request log and usage history
+```
+
+Models are **not** under the home directory by default. The user picks a models folder at
+first run. Spork can also read other folders in place: the Hugging Face cache, the LM
+Studio folder, or any folder the user adds. Spork writes only inside its home directory
+and the models folder it manages.
+
+State files are JSON written atomically. Histories are append-only JSON lines with
+retention. There is no database (decision D7).
+
+### 2.4 The control plane
+
+- REST under `/api/v1`, JSON only, plus one server-sent event stream at
+  `/api/v1/events` for live data (vitals, fleet changes, job progress).
+- The wire types live in `internal/api/apitypes`. `web/src/api/types.gen.ts` is generated
+  from them. CI fails when the generated file is stale.
+- Errors use one shape: `{"error": {"code": "...", "message": "...", "detail": {}}}`.
+  `code` is stable and machine readable. `message` is for people.
+- The listener binds loopback and never anything else.
+
+### 2.5 The data plane
+
+- OpenAI: `/v1/chat/completions`, `/v1/completions`, `/v1/responses`, `/v1/embeddings`,
+  `/v1/models`. Anthropic: `/v1/messages`, `/v1/messages/count_tokens`.
+- The gateway routes by the `model` field to an engine process and streams the reply
+  through unchanged. It forwards only an allow-list of paths.
+- A request for a model that is known but not loaded starts a load, and the request
+  waits. Streaming requests get keep-alive comments while they wait.
+- `/v1/models` lists every model that can be served, with its real context length, not
+  only the loaded ones.
+- The gateway strips the client's credentials and adds the engine's own key.
+
+## 3. Machine layer
+
+### 3.1 Identity and memory
+
+Spork reads, and never guesses:
+
+- The device (maker, model, firmware version), the SoC, Windows build and architecture.
+- The GPU name, the driver version, and **the GPU memory share**: the amount the
+  firmware gives to the GPU, as the driver reports it.
+- Windows-visible RAM, available RAM, the commit charge and limit, and the page file.
+- The power source, the power mode, and the sleep and display timeouts.
+- Disks: free space and which disk holds the models.
+
+The memory share is set in firmware (through the OEM tool or the NVIDIA app). Spork cannot
+change it. Spork explains the trade and links to the right tool.
+
+### 3.2 Guards
+
+| Guard | Rule |
+|---|---|
+| **Sleep guard** | While a model is loaded or a long job runs, hold a system-required power request with a reason that `powercfg /requests` shows. Hold a display-required request only in the last 45 seconds before the display would turn off, so the screen saver and OLED care still work. Release everything when nothing is loaded. |
+| **Throttle guard** | Turn off Windows power throttling (EcoQoS) for the whole engine process tree. Check again while the engine lives, because engines start new processes after they are ready. |
+| **Lid and suspend** | The sleep guard does not cover the lid or the power button. Spork watches for them, warns before the user relies on them, and can stop the engines when the lid closes (opt-in). |
+| **Process ownership** | Spork stops only processes it started, checked by process ID and creation time. It reports engines started by other tools and counts their memory, and never stops them. |
+
+### 3.3 Doctor
+
+A check is a small unit with an ID, a title, a run function and, when it makes sense, a
+fix. A finding has a status (`ok`, `info`, `warn`, `fail`), a one-line summary, an
+explanation, and the evidence it used.
+
+- Checks never change the machine.
+- A fix states what it changes, needs a confirmation, records the previous value in the
+  undo journal, and can be undone.
+- The grade (A, B or C) is a summary of the findings. It is a prompt to look, not a score
+  to chase. Every deduction links to its finding.
+- `spork doctor` prints the same findings. `--json` is stable for scripts.
+
+## 4. Engine layer
+
+### 4.1 The contract
+
+An engine adapter answers these questions and does nothing else:
+
+| Question | Method |
+|---|---|
+| Which installs of this engine are on the machine, and are they healthy? | `Probe` |
+| What can this build do? | `Capabilities` (read from the build itself: its flag table or help text, never from a version number alone) |
+| Which model formats can it serve? | `Formats` |
+| Which settings exist, and which does Spork own? | `Schema`, `ManagedKeys` |
+| How do I start this model with this recipe? | `Plan` returns the executable, arguments, environment, working directory, and files to write |
+| Is it ready? | `Ready` (per engine: Basalt answers 200 before the load starts) |
+| How fast and how full is it? | `Metrics`, normalised to one schema |
+| How do I stop it cleanly? | `Stop` (which process to signal, and how long to wait) |
+
+Rules that every adapter obeys:
+
+1. The host, the port and the API key are **managed**. Spork appends them last, so no
+   recipe can move the listener or change the key.
+2. The key never appears on a command line. It goes through the environment or a file
+   that only the user can read.
+3. A recipe key that would open another listener, load a script or a config file, or
+   turn on a mock mode is refused.
+4. One engine process serves one model.
+
+### 4.2 Installations
+
+An installation is one copy of one engine version.
+
+- **Managed**: Spork downloaded it into `engines\<engine>\<version>`. Spork may update and
+  remove it.
+- **Adopted**: the user pointed Spork at a copy that already exists. Spork reads it and
+  runs it, and never changes or removes it.
+
+Each engine has a **channel** per source (for example llama.cpp has `upstream` and
+`unsloth`). The install steps for each engine are in field-notes.md. In short:
+
+| Engine | Source | Verification | Extra steps |
+|---|---|---|---|
+| Basalt | Release archive and a signed manifest | Signature of the manifest with the pinned public key, then SHA-256 of the archive | cuBLAS libraries beside the binary; a Python environment made with `uv sync --locked`; the engine's own `doctor` |
+| llama.cpp | Release archive | SHA-256 from the release manifest | CUDA runtime libraries beside the binary |
+| vLLM port | Release archive with a wheel | SHA-256 of the wheel from the archive | A Python 3.13 Arm64 environment made with `uv`; packages from the NVIDIA index |
+
+Spork provides `uv` itself (one verified download) and never uses the system Python.
+
+### 4.3 Updates and rollback
+
+- Spork reads each channel's release feed on a schedule (default once a day) and when the
+  user asks. The check can be turned off.
+- An update installs **beside** the current version. The switch happens only when no model
+  is running on that engine, and only when the user confirms.
+- The previous version stays until the user removes it. Rollback is a switch, not a
+  download.
+- A recipe records the engine version it was last verified with. Spork says so when the
+  default version differs.
+
+## 5. Model layer
+
+### 5.1 Library
+
+- **Roots**: the managed models folder plus any folder the user adds. Spork scans roots,
+  never the whole disk.
+- **Formats**: a Basalt pack (header and `meta` section), a GGUF build (one file or a
+  complete split set, plus projector files), a safetensors checkpoint (`config.json` and
+  weight shards).
+- **Family and variants**: the same model in several formats or quantisations is one
+  family with variants. The user picks a family; Spork proposes the variant and engine.
+
+### 5.2 Fit
+
+A model has to pass several limits. Spork computes each one and reports the binding one.
+
+| Limit | Source |
+|---|---|
+| GPU memory share | weights on the GPU + context cache + engine overhead |
+| Windows RAM | what the engine keeps in RAM, plus the floor the engine needs free |
+| Page-locked RAM | the driver refuses to lock more than part of Windows RAM |
+| Commit limit | GPU allocations and locked RAM count against RAM plus page file |
+| Disk | the files, plus caches the engine builds |
+
+Labels: **fits**, **tight**, **streams from disk** (runs with part of the model read
+from the SSD, with the measured speed), **will not fit**. Each label shows its arithmetic.
+Where the engine can plan a load itself (Basalt `--gpu-plan`), Spork uses the engine's
+answer when the GPU is free.
+
+### 5.3 Catalog and rules
+
+Model knowledge is **data, not code**: a versioned catalog with a schema.
+
+- An entry names a family, its variants, where to download them, the engine and recipe
+  defaults, the memory facts, measured speeds, and the provenance of each claim
+  (device, memory share, driver, engine version, date).
+- A rule matches on architecture, quantisation, engine and engine capabilities. It sets
+  recipe values and gives the reason. Each rule says whether it was verified on hardware.
+- The catalog ships inside the binary. A newer signed copy can be fetched. A broken
+  refresh never replaces a working catalog.
+
+### 5.4 Hub
+
+Spork talks to the Hugging Face HTTP API directly. Downloads use range requests, resume
+after a stop, check free space first, and verify the SHA-256 that the Hub publishes. The
+token is read from the standard locations. Spork never prints it, logs it, or puts it on
+a command line.
+
+## 6. Serve layer
+
+### 6.1 Recipes
+
+A recipe is the launch settings for one model on one engine: the values a rule proposed,
+the values the user changed, and the reason for each. Spork renders a recipe to the
+engine's own form (arguments, a config file, environment) and shows that form before the
+start.
+
+### 6.2 Fleet
+
+States: `queued → starting → loading → ready → stopping → stopped`, and `failed` with the
+classified reason and the log tail.
+
+- **One load at a time.** Other requests wait in a queue; they are not refused.
+- **Admission** uses the fit model with live numbers. An engine that sizes itself to the
+  whole GPU is exclusive. Memory used by processes Spork did not start is counted.
+- **Eviction**: least recently used first, never a pinned model, never a model with a
+  request in flight.
+- **Idle unload**: per model, off by default for a pinned model.
+- **Re-attach** after a daemon restart, by process ID, creation time and executable name.
+- A failed start is classified (out of memory, missing library, bad setting, port in
+  use, crash) and the user gets the next step, not only the log.
+
+### 6.3 Gateway
+
+- Keys: named, shown once, stored hashed. A key can be limited to inference.
+- Loopback by default. Binding to the LAN needs at least one key and an explicit switch.
+- The request log keeps numbers only (time, model, tokens, timings, cache hits, status).
+  It keeps no prompt or reply text.
+
+## 7. Security and privacy
+
+### 7.1 Threats Spork defends against
+
+| Threat | Defence |
+|---|---|
+| A web page in the user's browser calls the admin API | Host allow-list, Origin check, JSON-only bodies, no CORS headers, session cookie with `SameSite=Strict` |
+| Another user on the same machine | The admin API needs a token. The token and key files are readable by the owner only |
+| A machine on the network | The control listener is loopback only. The gateway needs a key before it binds the LAN |
+| A secret in a process list or a log | Keys travel by environment or by file. Logs and errors are scrubbed |
+| A tampered download | Signature or SHA-256 before anything is unpacked or run |
+| A request that makes an engine read local files | Engines are told to treat gateway traffic as remote |
+| A recipe that injects arguments | Key allow-list, managed keys, plain scalar values only |
+
+### 7.2 What Spork does not defend against
+
+Software that already runs as the same user. It can read the same files Spork can.
+
+### 7.3 Secrets
+
+The Hugging Face token, gateway keys, the admin token and engine keys never appear in
+arguments, logs, error messages, API responses or the UI after creation.
+
+### 7.4 Network traffic
+
+| Traffic | When | Can be turned off |
+|---|---|---|
+| Hugging Face API and downloads | When the user searches or downloads | Not used unless the user acts |
+| Engine release feeds | Daily, and on request | Yes |
+| Spork release feed | Daily, and on request | Yes |
+| Catalog refresh | Daily, and on request | Yes |
+
+Nothing else. No analytics, no crash reports, no identifiers.
+
+## 8. Workbench
+
+The workbench is a single-page app served by the daemon. It works offline: no CDN, fonts
+and scripts are in the binary. It is the same in the native window and in a browser.
+
+| Area | Purpose |
+|---|---|
+| Home | What is being served now, machine vitals, the memory plate, the inspection grade, what needs attention |
+| Models | The library: families, variants, details, launch |
+| Discover | The catalog, Hugging Face search, downloads |
+| Serve | Loaded models, recipes, effective command line, logs, the gateway and keys |
+| Chat | Talk to a loaded model, with reasoning and images |
+| Bench | Benchmarks, history, comparisons |
+| Engines | Installs, versions, updates, rollback |
+| Doctor | The health inspection |
+| Settings | Folders, network, updates, power policy, appearance |
+
+Design rules are in brand.md. The short form: labels on controls are literal; personality
+lives in headings, empty states and status lines; a plain-speech switch removes it.
+
+## 9. Build, test and release
+
+- Go 1.26, `CGO_ENABLED=0` for release builds, target `windows/arm64`. All packages also
+  compile on Linux so CI can test them. Windows-only code lives in `_windows.go` files
+  with stubs.
+- The workbench builds with Vite into `internal/webui/dist`, which the Go build embeds.
+  A placeholder is committed so the Go build works without Node.
+- CI runs on Varroa from the `Jenkinsfile`: web typecheck, lint, test and build; Go vet,
+  lint, race tests on Linux, a cross-vet for `windows/arm64`, and the release build.
+- Windows-only behaviour is tested on a real RTX Spark with `tools/preflight.ps1` before
+  a pull request that changes it is merged.
+- Tests never touch a real engine, the real home directory, or a real power setting.
+  The fake engine and temporary directories stand in.
+- Every merge to `main` publishes a rolling pre-release. Tagged releases are signed.
+
+## 10. Decision log
+
+Add a row for every decision that a future contributor could reasonably question. Do not
+edit old rows; supersede them.
+
+| ID | Date | Decision | Why |
+|---|---|---|---|
+| D1 | 2026-12-18 | Go, one module, two executables (`spork.exe`, `spork-app.exe`). | A native Arm64 binary with no runtime to install. The CLI needs a console program and the tray needs a GUI program; Windows does not let one executable be both well. |
+| D2 | 2026-12-18 | The UI is a web app (React, TypeScript, Vite) embedded in the daemon. | One UI for the native window, the browser and remote viewing. No CDN, so it works offline. |
+| D3 | 2026-12-18 | Two listeners: control on 7776 (loopback only), gateway on 7775. | Exposing the API to the LAN must never expose the admin surface. 7775 spells SPRK on a phone keypad. |
+| D4 | 2026-12-18 | No Windows service and no administrator rights. | Engines need the user's session, folders and tokens. A per-user process is simpler to install, update and remove. |
+| D5 | 2026-12-18 | One model per engine process; engines listen on loopback. | One unit for admission, logs, metrics and stop. The proven shape from the reference design. |
+| D6 | 2026-12-18 | Engines outlive the daemon; re-attach by process ID and creation time. | A Spork update or crash must not unload a 60 GB model. |
+| D7 | 2026-12-18 | Files, not a database: TOML config, JSON state, JSON-lines history. | Small data, simple backup, nothing to migrate, smaller binary. Revisit if queries need it. |
+| D8 | 2026-12-18 | Model knowledge is a versioned catalog with provenance. | The reference design kept it in name matches and comments; it could not be updated or tested apart from the code. |
+| D9 | 2026-12-18 | The fit model covers Windows RAM, locked RAM and commit, not only GPU memory. | Most recorded load failures on the reference machine were RAM failures. |
+| D10 | 2026-12-18 | The admin API needs a token or a session cookie, even on loopback. | Loopback is open to every user and every browser tab on the machine. |
+| D11 | 2026-12-18 | No telemetry. Update checks are visible and optional. | A public tool for people who chose local inference. |
+| D12 | 2026-12-18 | Every download is verified before use: signature where the publisher signs, SHA-256 otherwise. | Spork runs what it downloads. |
+| D13 | 2026-12-18 | A fake engine and a demo mode are part of the product. | Tests and UI work must not need a GPU or disturb a loaded model. |
+| D14 | 2026-12-18 | Literal labels on controls; personality in copy; a plain-speech switch. | Friendly and distinct without costing clarity. |
+| D15 | 2026-12-18 | The Go module path is `spork` until the public home is chosen. | A forge host name in the module path would ship inside every binary. |
+| D16 | 2026-12-18 | The licence is the owner's decision; the repository has none until then. | Reversible. Recorded as an open decision in the roadmap. |
+| D17 | 2026-12-18 | CI runs on Linux; Windows-only code is cross-vetted in CI and tested on hardware before merge. | The CI system has no Windows Arm64 agent. |
+| D18 | 2026-12-18 | The Hugging Face client is native Go. | No Python needed for Spork itself; real range-request resume. |
+| D19 | 2026-12-18 | Engines that need Python get it from a Spork-managed `uv`. | The system Python is not Spork's to change, and may be missing or x64. |
+| D20 | 2026-12-18 | Loads run one at a time, and wait in a queue. | Two loads at once overcommit memory. A queue is kinder than a refusal. |
+| D21 | 2026-12-18 | The sleep guard is held while a model is loaded, not only while it generates. | The crash happens with a model resident, idle or not. |
+| D22 | 2026-12-18 | Doctor fixes are opt-in, explained, journaled and reversible. | Spork is a guest on the machine. |
+| D23 | 2026-12-18 | Launch settings are called recipes; conversion is called prep. | One word per idea, in the product and in the code. |
+| D24 | 2026-12-18 | Start with one engine process per Basalt model, not Basalt's own multi-model server. | Uniform lifecycle across engines, and it is the arrangement verified on the reference machine. Revisit when live testing shows the swap cost. |
