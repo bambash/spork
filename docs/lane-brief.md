@@ -44,8 +44,11 @@ say so in the issue comment and in your final report.
   paths inside your worktree. Never change a file in the supervisor's checkout.
 - Check where you are before the first change: `git rev-parse --show-toplevel` and
   `git branch --show-current`.
-- Change only the files the issue allows. If the work needs another file, do not change
-  it: report the need.
+- Change only the files the issue allows. A test file beside a file that the issue
+  allows is allowed too. If the work needs another file, do not change it: report the
+  need.
+- The supervisor may answer your plan while you work. Follow a message from the
+  supervisor when it arrives.
 - Write the tests with the code. Tests need no network, no GPU and no real engine. They
   use `t.TempDir()`, `httptest`, a temporary `SPORK_HOME`, and ports chosen by the system
   (`127.0.0.1:0`). A test never reads or writes the real `%LOCALAPPDATA%\Spork`.

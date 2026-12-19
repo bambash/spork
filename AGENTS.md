@@ -143,8 +143,8 @@ origin/main`) and gives the lane its path. The full instructions for a lane are 
 1. **Plan** (read-only): read the issue, the design sections it names, and the code. Post
    the plan as an issue comment: files, types, tests, risks, open questions. The lane
    then continues, unless the issue is wrong or blocked.
-2. **Implement**: follow the plan. Change only the files the issue allows. Push the branch
-   and open the pull request. Do not merge.
+2. **Implement**: follow the plan. Change only the files the issue allows, and the test
+   files beside them. Push the branch and open the pull request. Do not merge.
 3. **Review**: a cold read of the diff by a different model, against the issue and this
    file. Findings go back to the implementing lane.
 4. **Land**: the supervisor checks CI, runs the hardware preflight when the issue is

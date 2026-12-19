@@ -32,6 +32,7 @@ Milestones match by prefix, so `--milestone M1` finds "M1 Machine".
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
 import re
@@ -326,6 +327,40 @@ def cmd_pr_ci(a):
     return _ci(p["head"]["sha"], a.wait, a.timeout, need="/pr-")
 
 
+class _PipeClosed(Exception):
+    """The reader of standard output closed the pipe."""
+
+
+class _Stdout:
+    """Standard output that reports a closed pipe as _PipeClosed.
+
+    Windows reports a closed pipe as EINVAL. A failed file open can give the
+    same number, so the check sits at the write itself and nowhere else.
+    """
+
+    def __init__(self, stream):
+        self._stream = stream
+
+    def _guard(self, call, *args):
+        try:
+            return call(*args)
+        except BrokenPipeError as e:
+            raise _PipeClosed from e
+        except OSError as e:
+            if e.errno == errno.EINVAL:
+                raise _PipeClosed from e
+            raise
+
+    def write(self, text):
+        return self._guard(self._stream.write, text)
+
+    def flush(self):
+        return self._guard(self._stream.flush)
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
 def main(argv=None) -> int:
     for s in (sys.stdout, sys.stderr):  # issue text has non-ASCII; Windows consoles default to cp1252
         if hasattr(s, "reconfigure"):
@@ -417,7 +452,28 @@ def main(argv=None) -> int:
     p.set_defaults(f=cmd_pr_ci)
 
     a = ap.parse_args(argv)
-    return a.f(a) or 0
+    real = sys.stdout
+    if real is None:
+        # No standard output at all (a detached run). Nothing can close.
+        return a.f(a) or 0
+    sys.stdout = _Stdout(real)
+    code = None
+    try:
+        code = a.f(a) or 0
+        sys.stdout.flush()
+        return code
+    except _PipeClosed:
+        # The reader took what it wanted (`| head`). Point the stream at the
+        # null device, so the interpreter has nothing left to flush at exit.
+        try:
+            os.dup2(os.open(os.devnull, os.O_WRONLY), real.fileno())
+        except (OSError, ValueError):
+            pass
+        # Keep the command's own result. A command that the closed pipe cut
+        # short did not finish, so it does not report success.
+        return 1 if code is None else code
+    finally:
+        sys.stdout = real
 
 
 if __name__ == "__main__":

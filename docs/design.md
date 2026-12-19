@@ -158,7 +158,9 @@ set.
 ```
 config.toml            user settings
 run\daemon.json        pid, ports, start time of the running daemon
+run\daemon.lock        held by the running daemon, so a second one does not start
 run\admin.token        admin API token (readable by the user only)
+run\instances\<id>\    files of one engine start: its key file, a rendered config
 state\*.json           fleet, installations, jobs, doctor journal
 recipes\*.toml         launch settings per model
 engines\<engine>\<version>\   managed engine installs
@@ -247,11 +249,12 @@ An engine adapter answers these questions and does nothing else:
 | Which installs of this engine are on the machine, and are they healthy? | `Probe` |
 | What can this build do? | `Capabilities` (read from the build itself: its flag table or help text, never from a version number alone) |
 | Which model formats can it serve? | `Formats` |
-| Which settings exist, and which does Spork own? | `Schema`, `ManagedKeys` |
+| Which settings exist, which does Spork own, and which does it refuse? | `Schema`, `ManagedKeys`, `RefusedKeys` |
 | How do I start this model with this recipe? | `Plan` returns the executable, arguments, environment, working directory, and files to write |
 | Is it ready? | `Ready` (per engine: Basalt answers 200 before the load starts) |
 | How fast and how full is it? | `Metrics`, normalised to one schema |
-| How do I stop it cleanly? | `Stop` (which process to signal, and how long to wait) |
+| How do I stop it cleanly? | The stop rule in the plan: how long to wait after the request before the process tree is ended. It is data, so the fleet saves it and can use it after a daemon restart. |
+| Why did it end? | `ClassifyExit`, from the exit code and the end of the log |
 
 Rules that every adapter obeys:
 
@@ -262,6 +265,16 @@ Rules that every adapter obeys:
 3. A recipe key that would open another listener, load a script or a config file, or
    turn on a mock mode is refused.
 4. One engine process serves one model.
+
+An adapter lists every spelling that its engine accepts for a managed or refused flag,
+aliases and negated forms included. Where an engine takes the first occurrence of a flag,
+that list is what refuses a second spelling, because rule 1 protects only where the last
+occurrence wins.
+The same holds for environment variables that an engine reads as flags.
+
+Adapters are held in a registry that the daemon builds. There is no global registry, so
+a test builds its own with the fake engine alone. Every adapter passes one shared
+contract test (`internal/engine/enginetest`).
 
 ### 4.2 Installations
 
@@ -379,7 +392,7 @@ classified reason and the log tail.
 
 | Threat | Defence |
 |---|---|
-| A web page in the user's browser calls the admin API | Host allow-list, Origin check, JSON-only bodies, no CORS headers, session cookie with `SameSite=Strict` |
+| A web page in the user's browser calls the admin API or the gateway | Host allow-list, Origin check, JSON-only bodies, no CORS headers. The admin API also needs a session cookie with `SameSite=Strict` |
 | Another user on the same machine | The admin API needs a token. The token and key files are readable by the owner only |
 | A machine on the network | The control listener is loopback only. The gateway needs a key before it binds the LAN |
 | A secret in a process list or a log | Keys travel by environment or by file. Logs and errors are scrubbed |
@@ -473,3 +486,8 @@ edit old rows; supersede them.
 | D22 | 2026-12-18 | Doctor fixes are opt-in, explained, journaled and reversible. | Spork is a guest on the machine. |
 | D23 | 2026-12-18 | Launch settings are called recipes; conversion is called prep. | One word per idea, in the product and in the code. |
 | D24 | 2026-12-18 | Start with one engine process per Basalt model, not Basalt's own multi-model server. | Uniform lifecycle across engines, and it is the arrangement verified on the reference machine. Revisit when live testing shows the swap cost. |
+| D25 | 2026-12-19 | A process is known by its ID and its creation time together. The creation time is saved as text. | Windows reuses process IDs, so an ID alone can name a stranger. A creation time is larger than 2^53, so a reader that holds JSON numbers as floating point would change it. |
+| D26 | 2026-12-19 | Spork asks an engine to stop with a console break event to the process group of its first process, sent by a hidden helper command (`spork proc-signal`), and ends the process tree after the grace time. | Windows has no signal for another process. The helper attaches to the engine's own hidden console, so the daemon keeps its console, and no window message or remote thread is needed. |
+| D27 | 2026-12-19 | The stop rule and the readiness timeout are data in the launch plan. Adapters are held in a registry that the daemon builds. | The fleet can save a plan's stop rule and use it after a restart. An adapter stays a set of pure answers that a contract test can check. Supersedes the `Stop` method of the first draft. |
+| D28 | 2026-12-19 | The config file holds only the settings that differ from the defaults. Spork writes the file itself and does not keep comments. | A new default reaches every user who did not choose otherwise. A file that Spork can always write back exactly is worth more than hand comments in it. |
+| D29 | 2026-12-19 | The gateway checks the `Host` and `Origin` headers and takes JSON bodies only, even when no API key is set. | A page in the user's browser can reach a loopback port. Without these checks it could run the loaded model. |
