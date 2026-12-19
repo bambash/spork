@@ -161,6 +161,9 @@ type Services struct {
 	// Downloads queues and runs the downloads of the Hub into the managed
 	// models folder: one at a time, with pause, resume, retry and cancel.
 	Downloads HubDownloads `feature:"downloads"`
+	// ModelDelete previews and runs the delete of a model of the managed
+	// models folder.
+	ModelDelete ModelDelete `feature:"model_delete"`
 }
 
 // Daemon is what the API asks of the daemon process.

@@ -570,6 +570,7 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 	s.srv.services.Hub = &fakeHub{}
 	s.srv.services.Integrations = &fakeIntegrations{}
 	s.srv.services.Downloads = &fakeDownloads{}
+	s.srv.services.ModelDelete = &fakeModelDelete{}
 	first, second := s.signIn(), s.signIn()
 	at := withHost(s.host)
 	asWorkbench := func(r *http.Request) {
@@ -649,6 +650,8 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 		request(http.MethodPost, "/api/v1/integrations/claude-code/apply", at, withBearer(s.token), withJSON(`{"token":"example-token"}`)),
 		request(http.MethodPost, "/api/v1/integrations/claude-code/undo", at, withBearer(s.token)),
 		request(http.MethodPost, "/api/v1/integrations/claude-code/test", at, withBearer(s.token)),
+		request(http.MethodPost, "/api/v1/library/gguf-tern-9b-0a1b2c3d/delete/preview", at, withBearer(s.token)),
+		request(http.MethodPost, "/api/v1/library/gguf-tern-9b-0a1b2c3d/delete", at, withBearer(s.token), withJSON(`{"token":"example-token"}`)),
 
 		request(http.MethodGet, "/api/v1/nothing", at, withBearer(s.token)),
 		request(http.MethodDelete, "/api/v1/meta", at, withBearer(s.token)),

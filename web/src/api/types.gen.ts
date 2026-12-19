@@ -2618,6 +2618,142 @@ export const CodeIntegrationNoModel = "integration_no_model";
 export const CodeIntegrationReadOnly = "integration_read_only";
 
 //////////
+// source: library.go
+
+/**
+ * ModelDeletePath is one path that the delete of a model removes.
+ */
+export interface ModelDeletePath {
+  /**
+   * Path is the full path on this machine.
+   */
+  path: string;
+  /**
+   * Folder says that the path is a folder. Spork removes a folder after
+   * everything in it.
+   */
+  folder: boolean;
+  /**
+   * SizeBytes is the size of a file, and 0 for a folder.
+   */
+  size_bytes: number /* int64 */;
+}
+/**
+ * ModelDeletePreview is the answer of POST
+ * /api/v1/library/{id}/delete/preview. The preview changes nothing.
+ */
+export interface ModelDeletePreview {
+  /**
+   * Model is the ID of the model.
+   */
+  model: string;
+  /**
+   * Name is the name of the model that people read.
+   */
+  name: string;
+  /**
+   * Root is the managed models folder: models.dir of the config file.
+   */
+  root: string;
+  /**
+   * Paths are every file and folder that the delete removes, sorted by
+   * path. Nothing else is removed, except a folder above the model that
+   * the delete leaves empty.
+   */
+  paths: ModelDeletePath[];
+  /**
+   * TotalBytes is the size of the files.
+   */
+  total_bytes: number /* int64 */;
+  /**
+   * Token binds the delete to this list. POST /api/v1/library/{id}/delete
+   * needs it, and refuses it when the list has changed.
+   */
+  token: string;
+}
+/**
+ * ModelDeleteRequest is the body of POST /api/v1/library/{id}/delete.
+ */
+export interface ModelDeleteRequest {
+  /**
+   * Token is the token of the preview.
+   */
+  token: string;
+}
+/**
+ * ModelDeleteResult is the answer of a delete that removed every path.
+ */
+export interface ModelDeleteResult {
+  /**
+   * Model is the ID of the model.
+   */
+  model: string;
+  /**
+   * Deleted are the paths that are gone.
+   */
+  deleted: string[];
+  /**
+   * FreedBytes is the size of the files that Spork removed.
+   */
+  freed_bytes: number /* int64 */;
+}
+/**
+ * CodeModelNotManaged: the model is not in the managed models folder,
+ * or no managed folder is set. Spork only reads the other folders. The
+ * status is 409.
+ */
+export const CodeModelNotManaged = "model_not_managed";
+/**
+ * CodeModelInUse: an instance of the model has not ended. The status is
+ * 409.
+ */
+export const CodeModelInUse = "model_in_use";
+/**
+ * CodeModelDownloading: a download writes to a folder of the model. The
+ * status is 409.
+ */
+export const CodeModelDownloading = "model_downloading";
+/**
+ * CodeModelPathLink: a path of the model, a path inside its folder, or a
+ * folder between the managed folder and a path, is a link or another
+ * reparse point. The status is 409.
+ */
+export const CodeModelPathLink = "model_path_link";
+/**
+ * CodeModelPathOutside: a path of the model leads out of the managed
+ * models folder, or is that folder itself. The status is 409.
+ */
+export const CodeModelPathOutside = "model_path_outside";
+/**
+ * CodeModelDeleteStale: the paths of the model changed since the
+ * preview, or the token belongs to no preview of this model. Nothing
+ * was deleted. The status is 409.
+ */
+export const CodeModelDeleteStale = "model_delete_stale";
+/**
+ * CodeModelDeleteTooLarge: the model has more files and folders than
+ * one delete lists. The status is 409.
+ */
+export const CodeModelDeleteTooLarge = "model_delete_too_large";
+/**
+ * CodeModelHoldsAnother: a folder of the model also holds a file of
+ * another model of the library. Spork deletes one model at a time. The
+ * status is 409.
+ */
+export const CodeModelHoldsAnother = "model_holds_another";
+/**
+ * CodeModelDeleteIncomplete: the delete stopped part way. The paths that
+ * it removed stay removed. The detail lists the paths that are still on
+ * the disk under ModelDeleteDetailRemaining. The status is 500.
+ */
+export const CodeModelDeleteIncomplete = "model_delete_incomplete";
+/**
+ * ModelDeleteDetailRemaining is the key of the detail of
+ * CodeModelDeleteIncomplete: a list of full paths.
+ */
+export const ModelDeleteDetailRemaining = "remaining";
+
+//////////
 // source: machine.go
 
 /**
