@@ -1,5 +1,9 @@
 import { describe, expect, test } from "vitest";
 
+// The cases of a size. The test of the Go formatter, internal/units, reads
+// the same file, so the command line and the workbench write a size the same
+// way. Neither test holds a case of its own.
+import sizes from "../../../internal/units/testdata/sizes.json";
 import { translate, type Translate } from "../strings";
 import { formatAmount, formatBytes, formatDate, formatPercent, sizeText, wholePercent } from "./format";
 
@@ -7,6 +11,10 @@ const MB = 2 ** 20;
 const GB = 2 ** 30;
 
 const t: Translate = (key, vars) => translate(key, false, vars);
+
+// JavaScript does not hold every whole number above 2^53, so the file marks a
+// count above 2^53 for Go only.
+const shared = sizes.filter((size) => !size.go_only);
 
 describe("formatAmount", () => {
   test.each([
@@ -40,54 +48,24 @@ describe("formatAmount", () => {
 });
 
 describe("formatBytes", () => {
-  test.each([
-    [0, "0", "MB"],
-    [0.5 * MB, "1", "MB"],
-    [0.95 * MB, "1", "MB"],
-    [310 * MB, "310", "MB"],
-    [999.95 * MB, "1,000", "MB"],
-    [1023 * MB, "1,023", "MB"],
-    [GB, "1", "GB"],
-    [1.04 * GB, "1", "GB"],
-    [1.5 * GB, "1.5", "GB"],
-    [19.6 * GB, "19.6", "GB"],
-    [96 * GB, "96", "GB"],
-    [999.95 * GB, "1,000", "GB"],
-    [12345 * GB, "12,345", "GB"],
-  ])("writes %s bytes as %s %s", (bytes, amount, unit) => {
+  const shown = shared.filter((size) => size.amount !== null);
+  const none = shared.filter((size) => size.amount === null);
+
+  test("the cases of the file are found", () => {
+    expect(shown.length).toBeGreaterThan(40);
+    expect(none.length).toBeGreaterThan(0);
+  });
+
+  test.each(shown)("writes $bytes bytes as $amount $unit: $note", ({ bytes, amount, unit }) => {
     expect(formatBytes(bytes)).toEqual({ amount, unit });
   });
 
-  test.each([
-    [310.4 * MB, "310"],
-    [310.5 * MB, "311"],
-    [1.5 * MB, "2"],
-    [1023.4 * MB, "1,023"],
-  ])("writes %s bytes as %s MB: an amount in MB has no decimal", (bytes, amount) => {
-    expect(formatBytes(bytes)).toEqual({ amount, unit: "MB" });
+  test.each(none)("gives nothing for $bytes bytes: $note", ({ bytes }) => {
+    expect(formatBytes(bytes)).toBeNull();
   });
 
-  test.each([1, 4096, 0.04 * MB, 0.49 * MB])(
-    "writes %s bytes as less than 1 MB, never as zero",
-    (bytes) => {
-      expect(formatBytes(bytes)).toEqual({ amount: "<1", unit: "MB" });
-    },
-  );
-
-  test("counts in units of 2^10 bytes, as Windows does", () => {
-    // A size that is 17.2 GB in units of 1000 bytes.
-    expect(formatBytes(17_179_869_184)).toEqual({ amount: "16", unit: "GB" });
-    expect(formatBytes(524_288_000)).toEqual({ amount: "500", unit: "MB" });
-  });
-
-  test.each([1023.5 * MB, 1023.95 * MB, GB - 1])(
-    "writes %s bytes as 1 GB, because 1,024 MB is not a size anyone reads",
-    (bytes) => {
-      expect(formatBytes(bytes)).toEqual({ amount: "1", unit: "GB" });
-    },
-  );
-
-  test.each([-1, -GB, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])(
+  // These values are not counts, so the file cannot hold them.
+  test.each([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])(
     "gives nothing for %s bytes, because no size has that value",
     (bytes) => {
       expect(formatBytes(bytes)).toBeNull();
