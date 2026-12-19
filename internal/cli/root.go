@@ -30,9 +30,23 @@ func (e usageError) Unwrap() error { return e.err }
 func Main(args []string, stdout, stderr io.Writer) int {
 	root := NewRoot(stdout, stderr)
 	root.SetArgs(args)
-	err := root.Execute()
+	return exitCodeOf(root.Execute(), stderr)
+}
+
+// exitCodeOf prints the error of a command and returns the exit code for
+// it. A command that ends the process with a code of its own returns an
+// error with an ExitCode method. Such an error with an empty message prints
+// nothing, because the command has already said what happened.
+func exitCodeOf(err error, stderr io.Writer) int {
 	if err == nil {
 		return ExitOK
+	}
+	var coded interface{ ExitCode() int }
+	if errors.As(err, &coded) {
+		if err.Error() != "" {
+			fmt.Fprintln(stderr, "spork:", err)
+		}
+		return coded.ExitCode()
 	}
 	fmt.Fprintln(stderr, "spork:", err)
 	var usage usageError
@@ -68,6 +82,7 @@ func NewRoot(stdout, stderr io.Writer) *cobra.Command {
 	root.AddCommand(newConfigCmd())
 	root.AddCommand(newVersionCmd())
 	root.AddCommand(newProcSignalCmd())
+	root.AddCommand(newFakeEngineCmd())
 	return root
 }
 
