@@ -224,7 +224,6 @@ export function Models() {
                 <TH>{t("models.col.engine")}</TH>
                 <TH numeric>{t("models.col.size")}</TH>
                 <TH numeric>{t("models.col.context")}</TH>
-                <TH>{t("models.col.path")}</TH>
                 <TH>
                   <span className="visually-hidden">{t("models.col.action")}</span>
                 </TH>
@@ -241,6 +240,7 @@ export function Models() {
                         <Badge>{t("serve.demo")}</Badge>
                       </>
                     ) : null}
+                    <span className={styles.where}>{model.path !== "" ? model.path : t("models.path.none")}</span>
                   </TD>
                   <TD>{formatLabel(model.format)}</TD>
                   <TD>{model.engine}</TD>
@@ -249,13 +249,6 @@ export function Models() {
                     {model.context_length > 0
                       ? t("serve.context.tokens", { amount: formatAmount(model.context_length) })
                       : t("reading.none")}
-                  </TD>
-                  <TD>
-                    {model.path !== "" ? (
-                      <span className={styles.path}>{model.path}</span>
-                    ) : (
-                      t("models.path.none")
-                    )}
                   </TD>
                   <TD>
                     <span className={styles.actions}>

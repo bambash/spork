@@ -332,7 +332,6 @@ export const table = {
   "models.col.engine": "Engine",
   "models.col.size": "Size",
   "models.col.context": "Context",
-  "models.col.path": "Location",
   "models.col.action": "Action",
   "models.path.none": "No files: a demo model",
   "models.loadStarted": "{model} is loading.",

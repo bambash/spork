@@ -36,6 +36,20 @@
   overflow-wrap: anywhere;
 }
 
+/* Where a model is, under its name. A table cell does not wrap its text, so
+   a long path in a column of its own pushes the buttons out of the page. Here
+   the path wraps inside the width of the name column. */
+.where {
+  display: block;
+  min-width: 18rem;
+  margin-top: var(--space-1);
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-small);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .folders {
   display: grid;
   gap: var(--space-4);
