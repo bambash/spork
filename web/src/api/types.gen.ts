@@ -222,6 +222,511 @@ export interface EventLagged {
 }
 
 //////////
+// source: machine.go
+
+/**
+ * MachineProfile says what machine Spork runs on and how its memory is divided.
+ * A part of the profile that Spork could not read is missing, and the
+ * profile says why. Every such part is a pointer, and beside it stands a
+ * field with the same name and the ending Absent. Exactly one of the two is
+ * set: the part, or the reason why it is missing. So no caller can take a
+ * zero for a value that was read. In JSON the missing part is left out and
+ * the reason is there.
+ * A list is never nil. It is empty when it has no entry.
+ * The profile holds no serial number, no host name, no user name and no
+ * network address, and the reader reads none of them.
+ */
+export interface MachineProfile {
+  /**
+   * Device names the machine.
+   */
+  device?: MachineDevice;
+  /**
+   * DeviceAbsent says why Device is missing.
+   */
+  device_absent?: MachineAbsent;
+  /**
+   * Processor names the processor and counts its cores.
+   */
+  processor?: MachineProcessor;
+  /**
+   * ProcessorAbsent says why Processor is missing.
+   */
+  processor_absent?: MachineAbsent;
+  /**
+   * Windows names the Windows that runs on the machine.
+   */
+  windows?: MachineWindows;
+  /**
+   * WindowsAbsent says why Windows is missing. Its code is
+   * MachineAbsentNotSupported on a system that is not Windows.
+   */
+  windows_absent?: MachineAbsent;
+  /**
+   * GPU is the GPU that Spork uses: the device of the NVIDIA tool that
+   * reports a memory size. When the tool lists more than one such device,
+   * it is the one with the largest memory share, and of two with the same
+   * share the one with the lower number. The verdict then says so.
+   */
+  gpu?: MachineGPU;
+  /**
+   * GPUAbsent says why GPU is missing.
+   */
+  gpu_absent?: MachineAbsent;
+  /**
+   * OtherGPUs holds every other device that reports a memory size, in the
+   * order of their numbers. Spork does not add their memory to the share.
+   * The list is empty on a machine with one GPU, and when GPU is missing.
+   */
+  other_gpus: MachineGPU[];
+  /**
+   * NPU is the device of the NVIDIA tool that reports no memory size and
+   * has the word NPU in its name. Of two such devices it is the one with
+   * the lower number.
+   */
+  npu?: MachineListedDevice;
+  /**
+   * NPUAbsent says why NPU is missing. Its code is MachineAbsentNotFound when
+   * the tool gave its list and the list has no NPU.
+   */
+  npu_absent?: MachineAbsent;
+  /**
+   * OtherDevices holds every device of the NVIDIA tool that is neither a
+   * GPU nor the NPU, in the order of their numbers. The list is empty
+   * when the tool lists no such device, and when the tool gave no list.
+   */
+  other_devices: MachineListedDevice[];
+  /**
+   * Memory is the memory that Windows sees.
+   */
+  memory?: MachineMemory;
+  /**
+   * MemoryAbsent says why Memory is missing.
+   */
+  memory_absent?: MachineAbsent;
+  /**
+   * PageFiles holds the page file settings and the page files that
+   * exist.
+   */
+  page_files?: MachinePageFiles;
+  /**
+   * PageFilesAbsent says why PageFiles is missing.
+   */
+  page_files_absent?: MachineAbsent;
+  /**
+   * Disks holds the disks that matter to Spork: each disk that holds the
+   * home directory of Spork or a models folder of the settings.
+   */
+  disks: MachineDisk[];
+  /**
+   * FoldersWithoutDisk holds each of these folders whose disk Spork could
+   * not read, with the reason. Every folder is in Disks or in this list.
+   */
+  folders_without_disk: MachineFolderWithoutDisk[];
+  /**
+   * Verdict says whether the machine is an RTX Spark.
+   */
+  verdict: MachineVerdict;
+  /**
+   * ReadAt is the time at which the read of the profile began.
+   */
+  read_at: string /* RFC 3339 */;
+}
+/**
+ * MachineAbsent says why a part of a Profile is missing.
+ */
+export interface MachineAbsent {
+  /**
+   * Code is stable and for programs.
+   */
+  code: MachineAbsentCode;
+  /**
+   * Message is for people. It says in whole sentences what Spork could
+   * not read. Its words can change from version to version.
+   */
+  message: string;
+}
+/**
+ * MachineAbsentCode is the reason why a part of a Profile is missing, for programs.
+ */
+export type MachineAbsentCode = string;
+/**
+ * MachineAbsentNotSupported: the part is a fact of Windows, and this system is
+ * not Windows.
+ */
+export const MachineAbsentNotSupported: MachineAbsentCode = "not_supported";
+/**
+ * MachineAbsentReadFailed: the system failed or refused the read, or gave a
+ * value that cannot be right.
+ */
+export const MachineAbsentReadFailed: MachineAbsentCode = "read_failed";
+/**
+ * MachineAbsentNotFound: the read worked, and the machine has no such thing:
+ * no GPU or no NPU in the list of the NVIDIA tool, no name in the
+ * firmware, no folder at the path.
+ */
+export const MachineAbsentNotFound: MachineAbsentCode = "not_found";
+/**
+ * MachineAbsentToolMissing: the NVIDIA tool is not on the machine.
+ */
+export const MachineAbsentToolMissing: MachineAbsentCode = "tool_missing";
+/**
+ * MachineAbsentToolFailed: the NVIDIA tool did not start, or it ended with an
+ * error.
+ */
+export const MachineAbsentToolFailed: MachineAbsentCode = "tool_failed";
+/**
+ * MachineAbsentTimedOut: the NVIDIA tool did not end in time, or a disk did
+ * not answer in time.
+ */
+export const MachineAbsentTimedOut: MachineAbsentCode = "timed_out";
+/**
+ * MachineAbsentBadOutput: the NVIDIA tool printed something that Spork cannot
+ * read as its list of devices.
+ */
+export const MachineAbsentBadOutput: MachineAbsentCode = "bad_output";
+/**
+ * MachineDevice names the machine with the texts that its firmware gives to
+ * Windows. A text is empty when the firmware gives none. The part is missing
+ * when all three are empty.
+ */
+export interface MachineDevice {
+  /**
+   * Maker is the name of the company that made the machine.
+   */
+  maker: string;
+  /**
+   * Model is the product name of the machine.
+   */
+  model: string;
+  /**
+   * FirmwareVersion is the version of the firmware (BIOS or UEFI).
+   */
+  firmware_version: string;
+}
+/**
+ * MachineProcessor names the processor and counts its cores.
+ */
+export interface MachineProcessor {
+  /**
+   * Name is the name of the processor, as Settings and Task Manager show
+   * it. It is empty when Windows holds no name.
+   */
+  name: string;
+  /**
+   * Cores is the number of processor cores. It does not count logical
+   * processors.
+   */
+  cores: number /* int */;
+  /**
+   * LogicalProcessors is the number of logical processors: the places
+   * where Windows can run a thread. It is larger than Cores when a core
+   * runs more than one thread at the same time.
+   */
+  logical_processors: number /* int */;
+  /**
+   * CoreClasses divides Cores by efficiency class, the fastest class
+   * first. It has one entry when Windows puts every core in one class:
+   * Windows then knows no fast and no efficient cores.
+   */
+  core_classes: MachineCoreClass[];
+}
+/**
+ * MachineCoreClass is the cores of one efficiency class.
+ */
+export interface MachineCoreClass {
+  /**
+   * EfficiencyClass is the number that Windows gives the class. A core of
+   * a higher class is faster and uses more power than a core of a lower
+   * class. The number says nothing else.
+   */
+  efficiency_class: number /* int */;
+  /**
+   * Cores is the number of cores of the class.
+   */
+  cores: number /* int */;
+}
+/**
+ * The values of MachineWindows.Architecture that have a name. They are the names
+ * that Go uses, as in the output of "spork version".
+ */
+export const MachineArchARM64 = "arm64";
+/**
+ * The values of MachineWindows.Architecture that have a name. They are the names
+ * that Go uses, as in the output of "spork version".
+ */
+export const MachineArchAMD64 = "amd64";
+/**
+ * The values of MachineWindows.Architecture that have a name. They are the names
+ * that Go uses, as in the output of "spork version".
+ */
+export const MachineArchX86 = "386";
+/**
+ * MachineWindows names the Windows that runs on the machine.
+ */
+export interface MachineWindows {
+  /**
+   * Version is the major and the minor version number, such as "10.0".
+   * Windows 10 and Windows 11 both have 10.0. The build tells them apart.
+   */
+  version: string;
+  /**
+   * Build is the build number, such as 26100.
+   */
+  build: number /* int */;
+  /**
+   * Edition is the edition as Windows names it, such as "Professional".
+   * It is empty when Windows holds no such value.
+   */
+  edition: string;
+  /**
+   * Architecture is the processor architecture that Windows runs on:
+   * ArchARM64, ArchAMD64 or ArchX86, or the number of Windows for an
+   * architecture that has no name here, such as "0x01c4". It is not the
+   * architecture that Spork was built for: Windows on Arm also runs
+   * programs for x64.
+   */
+  architecture: string;
+}
+/**
+ * MachineGPU is a device of the NVIDIA tool that reports a memory size.
+ */
+export interface MachineGPU {
+  /**
+   * Index is the number that the NVIDIA tool gives the device. It can
+   * change with a restart or with a new driver. Find a device again by
+   * its name.
+   */
+  index: number /* int */;
+  /**
+   * Name is the name of the device, as the driver reports it. It is
+   * empty when the tool gives none.
+   */
+  name: string;
+  /**
+   * DriverVersion is the version of the NVIDIA driver, such as "621.12".
+   * It is empty when the tool gives none.
+   */
+  driver_version: string;
+  /**
+   * MemoryShareBytes is the memory of the GPU in bytes, as the driver
+   * reports it. It is above zero. On an RTX Spark it is the share of the
+   * memory of the machine that the firmware gives to the GPU. Windows
+   * does not see that share: MachineMemory.VisibleBytes is the rest. On a
+   * machine whose GPU has memory of its own, it is that memory.
+   */
+  memory_share_bytes: number /* int64 */;
+}
+/**
+ * MachineListedDevice is a device of the NVIDIA tool that reports no memory size.
+ */
+export interface MachineListedDevice {
+  /**
+   * Index is the number that the NVIDIA tool gives the device. It can
+   * change with a restart or with a new driver.
+   */
+  index: number /* int */;
+  /**
+   * Name is the name of the device, as the driver reports it. It is
+   * empty when the tool gives none.
+   */
+  name: string;
+  /**
+   * DriverVersion is the version of the NVIDIA driver. It is empty when
+   * the tool gives none.
+   */
+  driver_version: string;
+}
+/**
+ * MachineMemory is the memory that Windows sees.
+ */
+export interface MachineMemory {
+  /**
+   * VisibleBytes is the physical memory that Windows can use, in bytes.
+   * It is above zero. On an RTX Spark it does not hold the share of the
+   * GPU. Spork does not add the two up: the firmware and the hardware
+   * keep more memory than both.
+   */
+  visible_bytes: number /* int64 */;
+}
+/**
+ * MachinePageFiles holds the page file settings of Windows and the page files that
+ * exist.
+ */
+export interface MachinePageFiles {
+  /**
+   * Settings has one entry for each page file that Windows is set to
+   * use. It is empty when the machine is set to have no page file.
+   * Windows reads the settings when it starts, so they say what was asked
+   * for.
+   */
+  settings: MachinePageFileSetting[];
+  /**
+   * Existing holds the paths of the page files that Windows uses now. It
+   * is empty when Windows runs without a page file.
+   */
+  existing: string[];
+}
+/**
+ * MachinePageFileSetting is one entry of the page file settings of Windows.
+ */
+export interface MachinePageFileSetting {
+  /**
+   * Path is the path of the page file, as the setting holds it. Windows
+   * writes "?" for the drive letter when it chooses the drive itself.
+   */
+  path: string;
+  /**
+   * AnyDrive is true when Windows chooses the drive of the page file.
+   */
+  any_drive: boolean;
+  /**
+   * SystemManaged is true when Windows chooses the size of the page
+   * file. Size is then missing.
+   */
+  system_managed: boolean;
+  /**
+   * Size holds the sizes that the setting gives. It is nil when
+   * SystemManaged is true, and never else.
+   */
+  size?: MachinePageFileSize;
+}
+/**
+ * MachinePageFileSize holds the two sizes of a page file setting.
+ */
+export interface MachinePageFileSize {
+  /**
+   * InitialBytes is the size that the page file starts with, in bytes.
+   */
+  initial_bytes: number /* int64 */;
+  /**
+   * MaximumBytes is the size that the page file can grow to, in bytes.
+   */
+  maximum_bytes: number /* int64 */;
+}
+/**
+ * MachineDisk is one disk that holds a folder of Spork. A disk is what Windows
+ * calls a volume: a drive with a letter, or a share.
+ */
+export interface MachineDisk {
+  /**
+   * Name names the disk: the drive, such as "K:", or the share, such as
+   * `\\server\share`. It is the part of the path of a folder that names
+   * its volume.
+   */
+  name: string;
+  /**
+   * FreeBytes is the free space that the user of Spork can use, in
+   * bytes. It can be zero: the disk is then full.
+   */
+  free_bytes: number /* int64 */;
+  /**
+   * TotalBytes is the size of the disk for that user, in bytes. It is
+   * above zero.
+   */
+  total_bytes: number /* int64 */;
+  /**
+   * Folders holds the folders of Spork on the disk. It has one entry at
+   * least.
+   */
+  folders: MachineDiskFolder[];
+}
+/**
+ * MachineDiskFolder is a folder of Spork on a disk.
+ */
+export interface MachineDiskFolder {
+  /**
+   * Role says what Spork keeps in the folder.
+   */
+  role: MachineFolderRole;
+  /**
+   * Path is the path of the folder, as the settings of Spork hold it.
+   */
+  path: string;
+}
+/**
+ * MachineFolderWithoutDisk is a folder of Spork whose disk Spork could not read.
+ */
+export interface MachineFolderWithoutDisk {
+  /**
+   * Role says what Spork keeps in the folder.
+   */
+  role: MachineFolderRole;
+  /**
+   * Path is the path of the folder, as the settings of Spork hold it.
+   */
+  path: string;
+  /**
+   * Absent says why the disk is missing. Its code is MachineAbsentNotFound for a
+   * folder that does not exist.
+   */
+  absent: MachineAbsent;
+}
+/**
+ * MachineFolderRole says what Spork keeps in a folder.
+ */
+export type MachineFolderRole = string;
+/**
+ * MachineFolderHome is the home directory of Spork.
+ */
+export const MachineFolderHome: MachineFolderRole = "home";
+/**
+ * MachineFolderModels is the models folder that Spork manages and downloads
+ * into.
+ */
+export const MachineFolderModels: MachineFolderRole = "models";
+/**
+ * MachineFolderExtraModels is another folder that Spork reads models from.
+ */
+export const MachineFolderExtraModels: MachineFolderRole = "extra_models";
+/**
+ * MachineVerdict says whether the machine is an RTX Spark, and why.
+ * The verdict is information for the workbench and for Doctor. It switches
+ * nothing off: Spork runs on a machine that is not an RTX Spark, and makes
+ * no promise about it.
+ */
+export interface MachineVerdict {
+  /**
+   * Kind is the verdict.
+   */
+  kind: MachineVerdictKind;
+  /**
+   * Reason is for people. It says in whole sentences why the machine got
+   * this verdict. For VerdictNotSpark and VerdictUnknown it names the first thing that is
+   * missing. When the machine has more than one GPU, it names the one
+   * that Spork uses.
+   */
+  reason: string;
+}
+/**
+ * MachineVerdictKind is the verdict about the machine.
+ */
+export type MachineVerdictKind = string;
+/**
+ * MachineVerdictSpark: Windows on Arm with an NVIDIA GPU that reports a memory
+ * share, on a device on which the field notes were confirmed. No other
+ * kind of machine has that pair today.
+ */
+export const MachineVerdictSpark: MachineVerdictKind = "spark";
+/**
+ * MachineVerdictSparkUntested: the same pair, on a device that is not in the
+ * list of confirmed devices. A check or a rule of Spork may not fit it.
+ */
+export const MachineVerdictSparkUntested: MachineVerdictKind = "spark_untested";
+/**
+ * MachineVerdictNotSpark: Spork read the facts, and they say that this is
+ * not an RTX Spark.
+ */
+export const MachineVerdictNotSpark: MachineVerdictKind = "not_spark";
+/**
+ * MachineVerdictUnknown: Spork could not find out. A fact that the
+ * verdict needs is missing: the NVIDIA tool is not there, failed or did
+ * not answer in time, or Windows could not be read. The reason says
+ * which. Never treat this as "not an RTX Spark".
+ */
+export const MachineVerdictUnknown: MachineVerdictKind = "unknown";
+
+//////////
 // source: meta.go
 
 /**

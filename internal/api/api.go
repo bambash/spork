@@ -119,6 +119,8 @@ type Options struct {
 type Services struct {
 	// Daemon is the daemon process itself.
 	Daemon Daemon `feature:"daemon"`
+	// Machine reads the profile of the machine.
+	Machine Machine `feature:"machine"`
 }
 
 // Daemon is what the API asks of the daemon process.
