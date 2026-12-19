@@ -98,6 +98,25 @@ var ErrNotRunning = errors.New("the Spork daemon is not running")
 // error does not tell whether a daemon runs.
 var ErrNoAnswer = errors.New("the Spork daemon did not answer in time")
 
+// ErrOtherProgram says that a program answers at the address of the run file
+// and is not the daemon of this home: it gives a wrong proof or none, or its
+// answer is not an answer of Spork. Test for the error with errors.Is.
+//
+// It also matches ErrNotRunning, because no daemon of this home runs there.
+// A caller that tells the user why can test for ErrOtherProgram first: a new
+// daemon cannot take that port while the program holds it.
+var ErrOtherProgram error = otherProgramError{}
+
+// otherProgramError is the type of ErrOtherProgram. Its text is the text of
+// ErrNotRunning, so the words of an error stay the same for the user.
+type otherProgramError struct{}
+
+// Error returns the text of ErrNotRunning.
+func (otherProgramError) Error() string { return ErrNotRunning.Error() }
+
+// Is makes ErrOtherProgram match ErrNotRunning.
+func (otherProgramError) Is(target error) bool { return target == ErrNotRunning }
+
 // errNotAPI marks an answer that is not the JSON of the admin API.
 var errNotAPI = errors.New("the answer is not the JSON of the admin API")
 
@@ -380,7 +399,7 @@ func (c *Client) pingOn(ctx context.Context, conn net.Conn, reader *bufio.Reader
 // otherProgram returns the error for a program at the address of the run
 // file that is not the daemon of this home.
 func (c *Client) otherProgram(what string) error {
-	return fmt.Errorf("%w: another program answers at %s: %s", ErrNotRunning, c.addr, what)
+	return fmt.Errorf("%w: another program answers at %s: %s", ErrOtherProgram, c.addr, what)
 }
 
 // noAnswer returns the error for a program that does not answer the ping as

@@ -1,0 +1,302 @@
+// Package daemon is the Spork daemon process: it takes the home folder for
+// itself, builds the services in a fixed order, serves the control API on
+// loopback, writes the run file that the command line reads, and shuts down
+// cleanly.
+//
+// One daemon runs per home folder. It holds an exclusive lock on
+// run/daemon.lock for its whole life, and the system frees the lock when the
+// process ends, also when it is ended by force. A run file without the lock
+// therefore belongs to a daemon that did not stop cleanly.
+//
+// Engine processes outlive the daemon (design 2.1). The shutdown never stops
+// them.
+package daemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"spork/internal/api/client"
+	"spork/internal/config"
+	"spork/internal/proc"
+	"spork/internal/store"
+	"spork/internal/version"
+)
+
+const (
+	// controlHost is the one address of the control listener. Never
+	// localhost and never [::1]: the API answers under 127.0.0.1 only
+	// (design 2.4).
+	controlHost = "127.0.0.1"
+	// shutdownGrace is the time of the whole shutdown: the requests finish
+	// in it, and then the services shut down in what is left. The run file
+	// goes after both, so "spork stop" sees it go within its own wait.
+	shutdownGrace = 10 * time.Second
+	// staleTempAge is the age after which a temporary file of an atomic
+	// write is a leftover of a crash. No write takes that long.
+	staleTempAge = 10 * time.Minute
+	// readHeaderTimeout bounds the time a client takes to send the headers
+	// of a request.
+	readHeaderTimeout = 10 * time.Second
+	// idleTimeout closes a keep-alive connection that carries no request.
+	idleTimeout = 2 * time.Minute
+)
+
+// Options is what Run needs.
+type Options struct {
+	// Layout gives the paths under the home folder.
+	Layout config.Layout
+	// Config holds the settings, as config.Load returned them.
+	Config config.Config
+	// Demo runs the daemon with the fake engine and pretend models.
+	Demo bool
+	// ControlPort, when not nil, takes the place of control.port. Zero
+	// lets the system choose a free port, for tests.
+	ControlPort *int
+	// GatewayPort, when not nil, takes the place of gateway.port. Zero lets
+	// the system choose a free port, for tests.
+	GatewayPort *int
+	// Version is the identity of this build.
+	Version version.Info
+	// Console takes a readable copy of the log in a foreground run. Nil
+	// means no copy.
+	Console io.Writer
+	// Logger, when not nil, takes the place of the daemon log and of the
+	// console. Tests use it.
+	Logger *slog.Logger
+}
+
+// system is what Run takes from the machine. Tests replace it.
+type system struct {
+	clock clock
+	// self returns the identity of this process for the run file.
+	self func() (proc.Identity, error)
+	// alive reports whether the process with an identity runs.
+	alive func(proc.Identity) bool
+	// ensure makes the folders of the layout.
+	ensure func(config.Layout) error
+}
+
+func realSystem() system {
+	procs := proc.New(nil)
+	return system{
+		clock:  realClock{},
+		self:   procs.Self,
+		alive:  procs.Alive,
+		ensure: config.Layout.Ensure,
+	}
+}
+
+// Run runs the daemon until ctx ends or the API asks it to stop, and then
+// shuts it down. It returns nil after a clean shutdown.
+//
+// An error that the user must act on is an *Error with a stable code
+// (CodeAlreadyRunning, CodePortInUse, CodeInvalidConfig) or a
+// config.Problem.
+func Run(ctx context.Context, opts Options) error {
+	return run(ctx, opts, realSystem())
+}
+
+func run(ctx context.Context, opts Options, sys system) error {
+	cfg, err := effectiveConfig(opts)
+	if err != nil {
+		return err
+	}
+	layout := opts.Layout
+	// Nothing under the home is read or made before Ensure has made it
+	// private. Its problem goes to the user as it is.
+	if err := sys.ensure(layout); err != nil {
+		return err
+	}
+
+	release, err := takeInstance(ctx, sys, layout)
+	if err != nil {
+		return err
+	}
+	defer release()
+
+	// The lock is held, so no other daemon writes in the home folder now.
+	removed := removeStaleTemp(layout)
+
+	log, closeLog, err := newLogger(opts, layout.LogsDir(), int64(cfg.Logs.MaxSizeMB)<<20, cfg.Logs.MaxFiles)
+	if err != nil {
+		return err
+	}
+	defer closeLog()
+	if removed > 0 {
+		log.InfoContext(ctx, "removed temporary files that an earlier run left", "count", removed)
+	}
+
+	// A stale run file is replaced when the new one is written. Until then
+	// it stays: it is the only mark of the unclean stop, and the next start
+	// must still see it if this one fails before it ends the sessions.
+	stale, old := staleRunFile(layout)
+
+	ln, err := listenExclusive(ctx, sys.clock, controlHost, cfg.Control.Port, "control.port")
+	if err != nil {
+		return err
+	}
+	defer ln.Close()
+
+	runCtx, endRun := context.WithCancel(context.WithoutCancel(ctx))
+	defer endRun()
+	w := &wiring{
+		layout:      layout,
+		cfg:         cfg,
+		demo:        opts.Demo,
+		version:     opts.Version,
+		log:         log,
+		clock:       sys.clock,
+		controlPort: portOf(ln.Addr().String()),
+		endSessions: stale,
+		daemon:      newStopper(),
+		procs:       proc.New(log),
+	}
+	if err := buildServices(runCtx, w); err != nil {
+		endRun()
+		_ = w.shutdownWithin(shutdownGrace)
+		return err
+	}
+
+	srv := &http.Server{
+		Handler: w.api.Handler(),
+		// The event stream writes for as long as it is open, so there is no
+		// write timeout. A read timeout would end the context of a request
+		// that runs long, so only the headers have a limit.
+		ReadHeaderTimeout: readHeaderTimeout,
+		IdleTimeout:       idleTimeout,
+		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+	}
+	served := make(chan error, 1)
+	go func() { served <- srv.Serve(ln) }()
+
+	info := client.RunInfo{
+		StartedAt:   sys.clock.Now().UTC(),
+		ControlAddr: ln.Addr().String(),
+		GatewayAddr: w.gatewayAddr,
+		Version:     opts.Version.Version,
+	}
+	if id, err := sys.self(); err == nil {
+		info.PID, info.Created = id.PID, id.Created
+	} else {
+		info.PID = os.Getpid()
+		log.WarnContext(ctx, "the creation stamp of the daemon process is not known", "error", err)
+	}
+	runErr := client.WriteRunInfo(layout, info)
+	wroteRunFile := runErr == nil
+	if runErr == nil {
+		if stale {
+			log.WarnContext(ctx, "replaced the run file of a daemon that did not stop cleanly; every workbench session has ended",
+				"old_pid", old.PID, "old_control_addr", old.ControlAddr)
+		}
+		log.InfoContext(ctx, "the daemon is running",
+			"control", "http://"+info.ControlAddr, "pid", info.PID, "version", info.Version, "demo", opts.Demo)
+		select {
+		case <-ctx.Done():
+			log.InfoContext(ctx, "the daemon is stopping", "reason", "signal or cancel")
+		case <-w.daemon.requested:
+			log.InfoContext(ctx, "the daemon is stopping", "reason", "stop request")
+		case err := <-served:
+			runErr = fmt.Errorf("serve the control API: %w", err)
+			served <- err
+		}
+	}
+
+	endRun()
+	shutdownErr := w.shutdown(srv, served)
+	if wroteRunFile {
+		if err := removeRunFile(context.Background(), sys.clock, layout); err != nil {
+			log.Warn("the run file could not be removed", "error", err)
+		}
+	}
+	if runErr == nil {
+		runErr = shutdownErr
+	}
+	if runErr != nil {
+		log.Error("the daemon stopped with an error", "error", runErr)
+		return runErr
+	}
+	log.Info("the daemon stopped")
+	return nil
+}
+
+// shutdown stops the control listener and then the services, within one
+// limit of shutdownGrace for both. The event streams end first, because the
+// listener waits for every request. Requests that have not finished when the
+// limit is spent lose their connections, and the services then get a context
+// that has ended.
+func (w *wiring) shutdown(srv *http.Server, served chan error) error {
+	w.api.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
+	defer cancel()
+	var errs []error
+	if err := srv.Shutdown(ctx); err != nil {
+		w.log.Warn("requests did not finish in time; their connections are closed", "error", err)
+		_ = srv.Close()
+	}
+	if err := <-served; err != nil && !errors.Is(err, http.ErrServerClosed) {
+		errs = append(errs, fmt.Errorf("serve the control API: %w", err))
+	}
+	if err := w.shutdownServices(ctx); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+// shutdownWithin shuts the services down with one limit for all of them.
+func (w *wiring) shutdownWithin(limit time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	return w.shutdownServices(ctx)
+}
+
+// effectiveConfig applies the port overrides to the settings and checks
+// them. A zero override lets the system choose the port, so it is exempt
+// from the range rule; the value of the config file is checked in its
+// place.
+func effectiveConfig(opts Options) (config.Config, error) {
+	cfg, check := opts.Config, opts.Config
+	if p := opts.ControlPort; p != nil {
+		cfg.Control.Port = *p
+		if *p != 0 {
+			check.Control.Port = *p
+		}
+	}
+	if p := opts.GatewayPort; p != nil {
+		cfg.Gateway.Port = *p
+		if *p != 0 {
+			check.Gateway.Port = *p
+		}
+	}
+	problems := check.Validate()
+	if len(problems) == 0 {
+		return cfg, nil
+	}
+	messages := make([]string, len(problems))
+	for i, p := range problems {
+		messages[i] = p.Message + " [" + p.Code + "]"
+	}
+	return config.Config{}, &Error{
+		Code:    CodeInvalidConfig,
+		Message: "Spork cannot start with these settings: " + strings.Join(messages, " "),
+		Detail:  map[string]any{"problems": messages},
+	}
+}
+
+// removeStaleTemp removes the temporary files that a crash left in the
+// folders where Spork writes files atomically. It returns the count.
+func removeStaleTemp(layout config.Layout) int {
+	total := 0
+	for _, dir := range []string{layout.Home, layout.RunDir(), layout.StateDir(), layout.RecipesDir()} {
+		n, _ := store.RemoveStaleTemp(dir, staleTempAge)
+		total += n
+	}
+	return total
+}

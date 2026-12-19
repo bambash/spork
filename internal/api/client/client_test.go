@@ -684,10 +684,10 @@ func TestServerWithAnotherTokenFileGetsNoToken(t *testing.T) {
 
 	_, metaErr := c.Meta(ctx)
 	for call, err := range map[string]error{"Meta": metaErr, "StopDaemon": c.StopDaemon(ctx), "Ping": c.Ping(ctx)} {
-		if !errors.Is(err, client.ErrNotRunning) {
-			t.Fatalf("%s: error = %v, want ErrNotRunning", call, err)
+		if !errors.Is(err, client.ErrNotRunning) || !errors.Is(err, client.ErrOtherProgram) {
+			t.Fatalf("%s: error = %v, want ErrNotRunning and ErrOtherProgram", call, err)
 		}
-		if want := "another program answers at " + d.addr; !strings.Contains(err.Error(), want) {
+		if want := "the Spork daemon is not running: another program answers at " + d.addr; !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: error = %q, want it to say %q", call, err, want)
 		}
 		for _, token := range []string{mine, d.token} {
@@ -714,6 +714,22 @@ func TestNewWithoutARunFile(t *testing.T) {
 	c, err := client.New(newLayout(t))
 	if c != nil || !errors.Is(err, client.ErrNotRunning) {
 		t.Fatalf("New = %v, %v; want no client and ErrNotRunning", c, err)
+	}
+	if errors.Is(err, client.ErrOtherProgram) {
+		t.Errorf("New without a run file: %v matches ErrOtherProgram", err)
+	}
+}
+
+// ErrOtherProgram is a case of ErrNotRunning, and not the other way round.
+func TestErrOtherProgramIsACaseOfErrNotRunning(t *testing.T) {
+	if !errors.Is(client.ErrOtherProgram, client.ErrNotRunning) {
+		t.Error("ErrOtherProgram does not match ErrNotRunning")
+	}
+	if errors.Is(client.ErrNotRunning, client.ErrOtherProgram) || errors.Is(client.ErrNoAnswer, client.ErrOtherProgram) {
+		t.Error("ErrNotRunning or ErrNoAnswer matches ErrOtherProgram")
+	}
+	if client.ErrOtherProgram.Error() != client.ErrNotRunning.Error() {
+		t.Errorf("text = %q, want the text of ErrNotRunning", client.ErrOtherProgram)
 	}
 }
 
@@ -1117,6 +1133,9 @@ func TestTokenDoesNotGoToAProgramThatDoesNotSpeakHTTP(t *testing.T) {
 			_, metaErr := c.Meta(ctx)
 			for call, err := range map[string]error{"Meta": metaErr, "StopDaemon": c.StopDaemon(ctx), "Ping": c.Ping(ctx)} {
 				program.want(t, call, err)
+				if other := strings.Contains(program.wantText, "another program"); errors.Is(err, client.ErrOtherProgram) != other {
+					t.Errorf("%s: errors.Is(%v, ErrOtherProgram) = %v, want %v", call, err, !other, other)
+				}
 				if err != nil && !strings.Contains(err.Error(), program.wantText) {
 					t.Errorf("%s: error = %q, want it to say %q", call, err, program.wantText)
 				}

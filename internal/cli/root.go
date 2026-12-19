@@ -79,6 +79,12 @@ func NewRoot(stdout, stderr io.Writer) *cobra.Command {
 	})
 	root.CompletionOptions.HiddenDefaultCmd = true
 
+	root.AddCommand(newServeCmd())
+	root.AddCommand(newStartCmd(nil))
+	root.AddCommand(newStopCmd(nil))
+	root.AddCommand(newRestartCmd(nil))
+	root.AddCommand(newStatusCmd(nil))
+	root.AddCommand(newOpenCmd(nil))
 	root.AddCommand(newConfigCmd())
 	root.AddCommand(newVersionCmd())
 	root.AddCommand(newProcSignalCmd())

@@ -1,0 +1,780 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"spork/internal/api/apitypes"
+	"spork/internal/api/client"
+	"spork/internal/config"
+	"spork/internal/proc"
+)
+
+const (
+	// daemonEnv makes TestDaemonProcess run the spork command line as a
+	// detached daemon.
+	daemonEnv = "SPORK_CLI_TEST_DAEMON"
+	daemonRun = "-test.run=^TestDaemonProcess$"
+	// daemonLifetime is the time after which a test daemon ends by itself,
+	// so it does not stay on the machine when a test run is cut off.
+	daemonLifetime = 2 * time.Minute
+	// testToken is an admin token of the right form for the stubs.
+	testToken = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFG"
+)
+
+// TestDaemonProcess is not a test. With daemonEnv set, it is the spork
+// command line with the arguments after "--", which "spork start" gives it.
+func TestDaemonProcess(t *testing.T) {
+	if os.Getenv(daemonEnv) == "" {
+		return
+	}
+	go func() {
+		time.Sleep(daemonLifetime)
+		os.Exit(3)
+	}()
+	os.Exit(Main(flag.Args(), os.Stdout, os.Stderr))
+}
+
+// daemonHome points SPORK_HOME at a new temporary home and returns its
+// layout.
+func daemonHome(t *testing.T) config.Layout {
+	t.Helper()
+	return config.Layout{Home: configHome(t)}
+}
+
+// runDaemonCmd runs the command line with the daemon commands built on
+// deps.
+func runDaemonCmd(t *testing.T, deps *daemonDeps, args ...string) (code int, stdout, stderr string) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	root := NewRoot(&out, &errOut)
+	names := []string{"start", "stop", "restart", "status", "open"}
+	for _, c := range root.Commands() {
+		if slices.Contains(names, c.Name()) {
+			root.RemoveCommand(c)
+		}
+	}
+	root.AddCommand(newStartCmd(deps), newStopCmd(deps), newRestartCmd(deps), newStatusCmd(deps), newOpenCmd(deps))
+	root.SetArgs(args)
+	code = exitCodeOf(root.Execute(), &errOut)
+	return code, out.String(), errOut.String()
+}
+
+// detachedDeps returns the real dependencies, with this test binary as the
+// daemon, on ports that the system chooses. Every daemon that they start is
+// ended when the test ends, also when it fails.
+func detachedDeps(t *testing.T) *daemonDeps {
+	t.Helper()
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		t.Skip("proc starts processes on Windows and Linux only")
+	}
+	deps := defaultDaemonDeps()
+	deps.serveCommand = func() (string, []string, error) {
+		return testBinary(t), []string{daemonRun, "--"}, nil
+	}
+	deps.serveFlags = []string{"--control-port=0", "--gateway-port=0"}
+	deps.environ = func() []string { return append(os.Environ(), daemonEnv+"=1") }
+	manager := proc.New(nil)
+	var mu sync.Mutex
+	var started []proc.Identity
+	deps.startProcess = func(ctx context.Context, spec proc.Spec) (proc.Identity, error) {
+		id, err := manager.Start(ctx, spec)
+		if err == nil {
+			mu.Lock()
+			started = append(started, id)
+			mu.Unlock()
+		}
+		return id, err
+	}
+	deps.waitProcess = func(ctx context.Context, id proc.Identity) { _, _, _ = manager.Wait(ctx, id) }
+	t.Cleanup(func() {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, id := range started {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			if manager.Alive(id) {
+				if err := manager.Stop(ctx, id, proc.StopOptions{}); err != nil {
+					t.Errorf("end the test daemon %d: %v", id.PID, err)
+				}
+			}
+			cancel()
+		}
+	})
+	return deps
+}
+
+func readRunFile(t *testing.T, layout config.Layout) client.RunInfo {
+	t.Helper()
+	info, err := client.ReadRunInfo(layout)
+	if err != nil {
+		t.Fatalf("read the run file: %v", err)
+	}
+	return info
+}
+
+func statusJSON(t *testing.T, deps *daemonDeps) (int, map[string]any) {
+	t.Helper()
+	code, out, errOut := runDaemonCmd(t, deps, "status", "--json")
+	var got map[string]any
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("status --json printed %q (stderr %q): %v", out, errOut, err)
+	}
+	return code, got
+}
+
+func TestStartStatusRestartStop(t *testing.T) {
+	layout := daemonHome(t)
+	deps := detachedDeps(t)
+
+	if code, out, _ := runDaemonCmd(t, deps, "status"); code != exitNotRunning || !strings.Contains(out, "Spork is not running.") {
+		t.Errorf("status before the start: code %d, output %q", code, out)
+	}
+
+	code, out, errOut := runDaemonCmd(t, deps, "start", "--demo")
+	if code != ExitOK {
+		t.Fatalf("start: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	first := readRunFile(t, layout)
+	if !strings.Contains(out, "Spork is running at http://"+first.ControlAddr) {
+		t.Errorf("start said %q", out)
+	}
+
+	code, got := statusJSON(t, deps)
+	if code != ExitOK || got["state"] != "running" || got["running"] != true || got["demo"] != true ||
+		got["control_addr"] != first.ControlAddr || got["pid"] != float64(first.PID) || got["home"] != layout.Home {
+		t.Errorf("status --json: code %d, %v", code, got)
+	}
+
+	if code, out, _ := runDaemonCmd(t, deps, "start"); code != ExitOK || !strings.Contains(out, "already running") {
+		t.Errorf("a second start: code %d, output %q", code, out)
+	}
+
+	code, out, errOut = runDaemonCmd(t, deps, "restart")
+	if code != ExitOK {
+		t.Fatalf("restart: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	second := readRunFile(t, layout)
+	if second.PID == first.PID || !strings.Contains(out, "Spork stopped.") {
+		t.Errorf("restart said %q; the daemon has the process ID %d before and %d after", out, first.PID, second.PID)
+	}
+	if _, got := statusJSON(t, deps); got["demo"] != false {
+		t.Errorf("the restart without --demo runs in demo mode: %v", got)
+	}
+
+	if code, out, errOut := runDaemonCmd(t, deps, "stop"); code != ExitOK || !strings.Contains(out, "Spork stopped.") {
+		t.Fatalf("stop: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if _, err := os.Lstat(layout.DaemonFile()); err == nil {
+		t.Error("the run file is still there after the stop")
+	}
+	if code, _ := statusJSON(t, deps); code != exitNotRunning {
+		t.Errorf("status after the stop: code %d, want %d", code, exitNotRunning)
+	}
+	if code, out, _ := runDaemonCmd(t, deps, "stop"); code != exitNotRunning || !strings.Contains(out, "Spork is not running.") {
+		t.Errorf("a second stop: code %d, output %q", code, out)
+	}
+}
+
+func TestAStartAfterAHardStopReplacesTheRunFile(t *testing.T) {
+	layout := daemonHome(t)
+	deps := detachedDeps(t)
+	if code, out, errOut := runDaemonCmd(t, deps, "start"); code != ExitOK {
+		t.Fatalf("start: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	first := readRunFile(t, layout)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := proc.New(nil).Stop(ctx, proc.Identity{PID: first.PID, Created: first.Created}, proc.StopOptions{}); err != nil {
+		t.Fatalf("end the daemon by force: %v", err)
+	}
+	if readRunFile(t, layout) != first {
+		t.Fatal("the run file changed after the hard stop")
+	}
+	if code, out, _ := runDaemonCmd(t, deps, "status"); code != exitNotRunning {
+		t.Errorf("status after the hard stop: code %d, output %q", code, out)
+	}
+
+	if code, out, errOut := runDaemonCmd(t, deps, "start"); code != ExitOK {
+		t.Fatalf("start after the hard stop: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	second := readRunFile(t, layout)
+	if second.PID == first.PID {
+		t.Errorf("the run file still names the process %d", first.PID)
+	}
+	logText, err := os.ReadFile(filepath.Join(layout.LogsDir(), "daemon.log"))
+	if err != nil || !strings.Contains(string(logText), "did not stop cleanly") {
+		t.Errorf("the daemon log does not say that the run file was stale (%v)", err)
+	}
+	if code, _, errOut := runDaemonCmd(t, deps, "stop"); code != ExitOK {
+		t.Errorf("stop: code %d, stderr %q", code, errOut)
+	}
+}
+
+// impostor is a program on the port of a stale run file that says that it is
+// Spork. It records every Authorization header that it gets.
+type impostor struct {
+	server *httptest.Server
+	mu     sync.Mutex
+	auth   []string
+}
+
+func newImpostor(t *testing.T) *impostor {
+	t.Helper()
+	im := &impostor{}
+	im.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		im.mu.Lock()
+		im.auth = append(im.auth, r.Header.Get("Authorization"))
+		im.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"app":"spork","proof":"AAAA","login_url":"http://evil.example/#code=x"}`))
+	}))
+	t.Cleanup(im.server.Close)
+	return im
+}
+
+func (im *impostor) sawToken() bool {
+	im.mu.Lock()
+	defer im.mu.Unlock()
+	for _, a := range im.auth {
+		if strings.Contains(a, testToken) {
+			return true
+		}
+	}
+	return false
+}
+
+// writeStaleRun leaves a run file for addr and an admin token in the home,
+// as a daemon that was stopped by force does.
+func writeStaleRun(t *testing.T, layout config.Layout, addr string) {
+	t.Helper()
+	if err := layout.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(layout.AdminTokenFile(), []byte(testToken+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info := client.RunInfo{PID: 4242, Created: 99, StartedAt: time.Now().Add(-time.Hour).UTC(), ControlAddr: addr, Version: "0.0.1"}
+	if err := client.WriteRunInfo(layout, info); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAnotherProgramOnThePortOfAStaleRunFile(t *testing.T) {
+	layout := daemonHome(t)
+	im := newImpostor(t)
+	addr := strings.TrimPrefix(im.server.URL, "http://")
+	writeStaleRun(t, layout, addr)
+
+	deps := defaultDaemonDeps()
+	var opened []string
+	deps.openBrowser = func(_ context.Context, address string) error {
+		opened = append(opened, address)
+		return nil
+	}
+	deps.startProcess = func(context.Context, proc.Spec) (proc.Identity, error) {
+		return proc.Identity{}, errors.New("no start in this test")
+	}
+
+	code, out, _ := runDaemonCmd(t, deps, "status")
+	if code != exitNotRunning || !strings.Contains(out, "Spork is not running.") || !strings.Contains(out, "Another program answers at "+addr) {
+		t.Errorf("status: code %d, output %q", code, out)
+	}
+	if code, got := statusJSON(t, deps); code != exitNotRunning || got["state"] != "stopped" || got["running"] != false {
+		t.Errorf("status --json: code %d, %v", code, got)
+	}
+	code, out, _ = runDaemonCmd(t, deps, "stop")
+	if code != exitNotRunning || !strings.Contains(out, "Spork is not running.") || !strings.Contains(out, "Another program") {
+		t.Errorf("stop: code %d, output %q", code, out)
+	}
+	code, out, errOut := runDaemonCmd(t, deps, "open")
+	if code != ExitError || !strings.Contains(out, "Another program") || !strings.Contains(errOut, "no start in this test") {
+		t.Errorf("open: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if len(opened) != 0 {
+		t.Errorf("open opened a browser at %v", opened)
+	}
+	if im.sawToken() {
+		t.Error("the other program got the admin token")
+	}
+}
+
+// fakeClient is a daemon client whose answers the test sets.
+type fakeClient struct {
+	metaErr, nonceErr, stopErr error
+	meta                       apitypes.Meta
+	nonce                      apitypes.NonceResponse
+	onStop                     func()
+}
+
+func (f *fakeClient) Ping(context.Context) error { return f.metaErr }
+func (f *fakeClient) Meta(context.Context) (apitypes.Meta, error) {
+	return f.meta, f.metaErr
+}
+
+func (f *fakeClient) Nonce(context.Context) (apitypes.NonceResponse, error) {
+	return f.nonce, f.nonceErr
+}
+
+func (f *fakeClient) StopDaemon(context.Context) error {
+	if f.onStop != nil {
+		f.onStop()
+	}
+	return f.stopErr
+}
+func (f *fakeClient) Close() {}
+
+// fakeDeps returns dependencies that talk to c, start no process, open no
+// browser, and run on a clock that moves only when a command sleeps.
+func fakeDeps(t *testing.T, c *fakeClient) *daemonDeps {
+	t.Helper()
+	now := time.Date(2026, 5, 6, 7, 8, 9, 0, time.UTC)
+	var mu sync.Mutex
+	return &daemonDeps{
+		newClient: func(layout config.Layout) (daemonClient, error) {
+			if _, err := client.ReadRunInfo(layout); err != nil {
+				return nil, err
+			}
+			return c, nil
+		},
+		serveCommand: func() (string, []string, error) { return filepath.Join(t.TempDir(), "spork"), nil, nil },
+		environ:      func() []string { return nil },
+		startProcess: func(context.Context, proc.Spec) (proc.Identity, error) {
+			t.Error("the command started a process")
+			return proc.Identity{}, errors.New("no start")
+		},
+		waitProcess: func(ctx context.Context, _ proc.Identity) { <-ctx.Done() },
+		alive:       func(proc.Identity) bool { return true },
+		openBrowser: func(context.Context, string) error {
+			t.Error("the command opened a browser")
+			return nil
+		},
+		now: func() time.Time {
+			mu.Lock()
+			defer mu.Unlock()
+			return now
+		},
+		sleep: func(_ context.Context, d time.Duration) error {
+			mu.Lock()
+			defer mu.Unlock()
+			now = now.Add(d)
+			return nil
+		},
+	}
+}
+
+func TestStatusJSONHasAStableShape(t *testing.T) {
+	layout := daemonHome(t)
+	writeStaleRun(t, layout, "127.0.0.1:41234")
+	info := readRunFile(t, layout)
+	c := &fakeClient{meta: apitypes.Meta{Version: "9.8.7", Demo: true}}
+	deps := fakeDeps(t, c)
+	deps.now = func() time.Time { return info.StartedAt.Add(90 * time.Minute) }
+
+	keys := []string{"control_addr", "demo", "detail", "gateway_addr", "home", "pid", "running", "started_at", "state", "uptime_seconds", "version"}
+	cases := map[string]struct {
+		metaErr error
+		code    int
+		want    map[string]any
+	}{
+		"running": {nil, ExitOK, map[string]any{
+			"running": true, "state": "running", "detail": "", "pid": float64(4242), "control_addr": "127.0.0.1:41234",
+			"gateway_addr": "", "version": "9.8.7", "started_at": info.StartedAt.Format(time.RFC3339),
+			"uptime_seconds": float64(5400), "demo": true, "home": layout.Home,
+		}},
+		"busy": {fmt.Errorf("%w: test", client.ErrNoAnswer), exitNoAnswer, map[string]any{
+			"running": true, "state": "busy", "detail": "the Spork daemon is running and does not answer at the moment. " +
+				"The machine may be busy, for example with the load of a model. Try again in a moment", "pid": float64(4242),
+			"control_addr": "127.0.0.1:41234", "gateway_addr": "", "version": "0.0.1",
+			"started_at": info.StartedAt.Format(time.RFC3339), "uptime_seconds": float64(5400), "demo": false, "home": layout.Home,
+		}},
+		"the caller's time ran out": {context.DeadlineExceeded, exitNoAnswer, map[string]any{
+			"running": true, "state": "busy", "detail": "the Spork daemon did not answer within 10 seconds, the time limit of this command. Try again",
+		}},
+		"stopped": {fmt.Errorf("%w: nothing listens", client.ErrNotRunning), exitNotRunning, map[string]any{
+			"running": false, "state": "stopped", "detail": "the Spork daemon is not running: nothing listens", "pid": float64(0),
+			"control_addr": "", "gateway_addr": "", "version": "", "started_at": "", "uptime_seconds": float64(0),
+			"demo": false, "home": layout.Home,
+		}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			c.metaErr = tc.metaErr
+			code, got := statusJSON(t, deps)
+			if code != tc.code {
+				t.Errorf("exit code = %d, want %d", code, tc.code)
+			}
+			var gotKeys []string
+			for k := range got {
+				gotKeys = append(gotKeys, k)
+			}
+			slices.Sort(gotKeys)
+			if !slices.Equal(gotKeys, keys) {
+				t.Errorf("keys = %v, want %v", gotKeys, keys)
+			}
+			for k, v := range tc.want {
+				if got[k] != v {
+					t.Errorf("%s = %#v, want %#v", k, got[k], v)
+				}
+			}
+		})
+	}
+}
+
+func TestADaemonWithoutAnAnswerIsNeitherStartedNorStopped(t *testing.T) {
+	cases := map[string]struct {
+		err  error
+		want string
+	}{
+		"the client's own limit":  {fmt.Errorf("%w: test", client.ErrNoAnswer), "does not answer at the moment"},
+		"the time of the command": {context.DeadlineExceeded, "the time limit of this command"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			layout := daemonHome(t)
+			writeStaleRun(t, layout, "127.0.0.1:41234")
+			deps := fakeDeps(t, &fakeClient{metaErr: tc.err})
+
+			if code, out, _ := runDaemonCmd(t, deps, "status"); code != exitNoAnswer || !strings.Contains(out, tc.want) {
+				t.Errorf("status: code %d, output %q", code, out)
+			}
+			if code, out, _ := runDaemonCmd(t, deps, "start"); code != ExitOK || !strings.Contains(out, "already running") {
+				t.Errorf("start: code %d, output %q", code, out)
+			}
+			for _, command := range []string{"stop", "open", "restart"} {
+				code, _, errOut := runDaemonCmd(t, deps, command)
+				if code != exitNoAnswer || !strings.Contains(errOut, tc.want) {
+					t.Errorf("%s: code %d, stderr %q", command, code, errOut)
+				}
+				if errors.Is(tc.err, context.DeadlineExceeded) && strings.Contains(errOut, "busy") {
+					t.Errorf("%s: the end of the command's time reads as a busy machine: %q", command, errOut)
+				}
+			}
+		})
+	}
+}
+
+func TestABusyDaemonWithTheRealClient(t *testing.T) {
+	layout := daemonHome(t)
+	// A program that takes connections and never answers.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var conns []net.Conn
+	var mu sync.Mutex
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			conns = append(conns, conn)
+			mu.Unlock()
+		}
+	}()
+	t.Cleanup(func() {
+		ln.Close()
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range conns {
+			c.Close()
+		}
+	})
+	writeStaleRun(t, layout, ln.Addr().String())
+
+	code, got := statusJSON(t, defaultDaemonDeps())
+	if code != exitNoAnswer || got["state"] != "busy" {
+		t.Errorf("status --json: code %d, %v", code, got)
+	}
+}
+
+func TestStopWaitsForTheRunFile(t *testing.T) {
+	layout := daemonHome(t)
+	writeStaleRun(t, layout, "127.0.0.1:41234")
+	c := &fakeClient{}
+	c.onStop = func() { _ = os.Remove(layout.DaemonFile()) }
+	deps := fakeDeps(t, c)
+	if code, out, errOut := runDaemonCmd(t, deps, "stop"); code != ExitOK || !strings.Contains(out, "Spork stopped.") {
+		t.Errorf("stop: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+
+	// A daemon that ends and cannot remove its run file.
+	writeStaleRun(t, layout, "127.0.0.1:41234")
+	alive := true
+	deps.alive = func(proc.Identity) bool { return alive }
+	c.onStop = func() { alive = false }
+	code, out, errOut := runDaemonCmd(t, deps, "stop")
+	if code != ExitOK || !strings.Contains(out, "Spork stopped.") || !strings.Contains(out, "run file could not be removed") {
+		t.Errorf("stop of a daemon that left its run file: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+
+	// A daemon that takes the request and does not go.
+	alive = true
+	c.onStop = nil
+	code, _, errOut = runDaemonCmd(t, deps, "stop")
+	if code != ExitError || !strings.Contains(errOut, "still runs after 15 seconds") {
+		t.Errorf("stop of a daemon that stays: code %d, stderr %q", code, errOut)
+	}
+}
+
+func TestOpenOpensTheAddressThatTheDaemonGives(t *testing.T) {
+	layout := daemonHome(t)
+	writeStaleRun(t, layout, "127.0.0.1:41234")
+	login := "http://127.0.0.1:41234/#code=one-time-code"
+	c := &fakeClient{nonce: apitypes.NonceResponse{Nonce: "one-time-code", LoginURL: login}}
+
+	t.Run("a browser opens", func(t *testing.T) {
+		deps := fakeDeps(t, c)
+		var opened []string
+		deps.openBrowser = func(_ context.Context, address string) error {
+			opened = append(opened, address)
+			return nil
+		}
+		code, out, errOut := runDaemonCmd(t, deps, "open")
+		if code != ExitOK || !slices.Equal(opened, []string{login}) {
+			t.Errorf("open: code %d, opened %v, stdout %q, stderr %q", code, opened, out, errOut)
+		}
+		if strings.Contains(out+errOut, "one-time-code") {
+			t.Errorf("the output holds the code: %q %q", out, errOut)
+		}
+	})
+
+	t.Run("no browser opens", func(t *testing.T) {
+		deps := fakeDeps(t, c)
+		deps.openBrowser = func(context.Context, string) error { return errors.New("no browser here") }
+		code, out, errOut := runDaemonCmd(t, deps, "open")
+		if code != ExitOK || strings.Count(out, login) != 1 || !strings.Contains(out, "once, within 60 seconds") {
+			t.Errorf("open: code %d, stdout %q, stderr %q", code, out, errOut)
+		}
+		if strings.Contains(errOut, "one-time-code") {
+			t.Errorf("stderr holds the code: %q", errOut)
+		}
+	})
+
+	bad := map[string]string{
+		"another port":    "http://127.0.0.1:41235/#code=one-time-code",
+		"another host":    "http://evil.example:41234/#code=one-time-code",
+		"https":           "https://127.0.0.1:41234/#code=one-time-code",
+		"code in a query": "http://127.0.0.1:41234/?code=one-time-code",
+	}
+	for name, address := range bad {
+		t.Run(name, func(t *testing.T) {
+			deps := fakeDeps(t, &fakeClient{nonce: apitypes.NonceResponse{Nonce: "one-time-code", LoginURL: address}})
+			code, out, errOut := runDaemonCmd(t, deps, "open")
+			if code != ExitError || strings.Contains(out+errOut, "one-time-code") {
+				t.Errorf("open: code %d, stdout %q, stderr %q", code, out, errOut)
+			}
+		})
+	}
+}
+
+func TestStartReportsADaemonThatEndsAtOnce(t *testing.T) {
+	layout := daemonHome(t)
+	if err := layout.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(layout.LogsDir(), startLogName)
+	if err := os.WriteFile(logPath, []byte("an old line\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deps := fakeDeps(t, &fakeClient{})
+	var spec proc.Spec
+	deps.startProcess = func(_ context.Context, s proc.Spec) (proc.Identity, error) {
+		spec = s
+		f, err := os.OpenFile(s.LogFile, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			return proc.Identity{}, err
+		}
+		defer f.Close()
+		_, _ = f.WriteString("spork: Port 7 is in use [port_in_use]\n")
+		return proc.Identity{PID: 1, Created: 1}, nil
+	}
+	deps.waitProcess = func(context.Context, proc.Identity) {}
+
+	code, _, errOut := runDaemonCmd(t, deps, "start", "--demo")
+	if code != ExitError || !strings.Contains(errOut, "[port_in_use]") || strings.Contains(errOut, "an old line") || !strings.Contains(errOut, logPath) {
+		t.Errorf("start: code %d, stderr %q", code, errOut)
+	}
+	if !slices.Equal(spec.Args, []string{"serve", "--detached", "--demo"}) || spec.Dir != layout.Home || spec.LogFile != logPath {
+		t.Errorf("spec = %+v", spec)
+	}
+}
+
+func TestStartGivesUpAfterTwentySeconds(t *testing.T) {
+	cases := map[string]struct {
+		err  error
+		want string
+	}{
+		"no answer":   {fmt.Errorf("%w: test", client.ErrNoAnswer), "does not answer after 20 seconds"},
+		"not running": {fmt.Errorf("%w: test", client.ErrNotRunning), "did not answer within 20 seconds"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			daemonHome(t)
+			deps := fakeDeps(t, &fakeClient{})
+			deps.startProcess = func(context.Context, proc.Spec) (proc.Identity, error) {
+				return proc.Identity{PID: 1, Created: 1}, nil
+			}
+			calls := 0
+			deps.newClient = func(config.Layout) (daemonClient, error) {
+				calls++
+				if calls == 1 {
+					// The look before the start.
+					return nil, fmt.Errorf("%w: no run file", client.ErrNotRunning)
+				}
+				return &fakeClient{metaErr: tc.err}, nil
+			}
+			code, _, errOut := runDaemonCmd(t, deps, "start")
+			if code != ExitError || !strings.Contains(errOut, tc.want) || !strings.Contains(errOut, startLogName) {
+				t.Errorf("start: code %d, stderr %q", code, errOut)
+			}
+		})
+	}
+}
+
+func TestUptime(t *testing.T) {
+	cases := map[time.Duration]string{
+		0:                                 "0s",
+		59 * time.Second:                  "59s",
+		61 * time.Second:                  "1m 1s",
+		3*time.Hour + 12*time.Minute + 5:  "3h 12m",
+		50*time.Hour + 30*time.Minute + 1: "2d 2h",
+		1500 * time.Millisecond:           "1s",
+	}
+	for d, want := range cases {
+		if got := uptime(d); got != want {
+			t.Errorf("uptime(%v) = %q, want %q", d, got, want)
+		}
+	}
+}
+
+func TestTheDaemonCommandsAreInTheHelp(t *testing.T) {
+	_, out, _ := run(t, "--help")
+	for _, name := range []string{"serve", "start", "stop", "restart", "status", "open"} {
+		if !strings.Contains(out, "\n  "+name+" ") {
+			t.Errorf("the help does not list %s:\n%s", name, out)
+		}
+	}
+}
+
+func TestTheExitCodesAreInTheHelp(t *testing.T) {
+	for _, command := range []string{"status", "stop", "open", "restart"} {
+		_, out, _ := run(t, command, "--help")
+		for _, want := range []string{"Exit codes:", "0  done", "1  an error", "3  Spork is not running", "4  Spork did not answer in time"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("the help of %s does not hold %q:\n%s", command, want, out)
+			}
+		}
+	}
+}
+
+func TestASecondSignalEndsTheProcessAtOnce(t *testing.T) {
+	signals := make(chan os.Signal, 2)
+	done := make(chan struct{})
+	shutDown := make(chan struct{})
+	exited := make(chan int, 1)
+	var console syncBuffer
+	go watchSignals(signals, done, func() { close(shutDown) }, &console, func(code int) { exited <- code })
+
+	signals <- os.Interrupt
+	select {
+	case <-shutDown:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first signal did not start the shutdown")
+	}
+	signals <- os.Interrupt
+	select {
+	case code := <-exited:
+		if code != exitInterrupted {
+			t.Errorf("exit code = %d, want %d", code, exitInterrupted)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the second signal did not end the process")
+	}
+	if !strings.Contains(console.String(), "again to end it at once") {
+		t.Errorf("console = %q", console.String())
+	}
+	close(done)
+}
+
+func TestTheSignalWatchEndsWithTheDaemon(t *testing.T) {
+	signals := make(chan os.Signal, 2)
+	done := make(chan struct{})
+	ended := make(chan struct{})
+	go func() {
+		watchSignals(signals, done, func() { t.Error("a shutdown without a signal") }, &syncBuffer{}, func(int) { t.Error("an exit without a signal") })
+		close(ended)
+	}()
+	close(done)
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the watch did not end")
+	}
+}
+
+// Two starts at the same moment start two daemons. One takes the home, the
+// other ends with already_running, and both commands report the one daemon.
+func TestTwoStartsAtTheSameMoment(t *testing.T) {
+	layout := daemonHome(t)
+	deps := detachedDeps(t)
+	// Both commands reach the start of a process before either starts one,
+	// so two daemons really race for the home.
+	var arrived sync.WaitGroup
+	arrived.Add(2)
+	startProcess := deps.startProcess
+	deps.startProcess = func(ctx context.Context, spec proc.Spec) (proc.Identity, error) {
+		arrived.Done()
+		arrived.Wait()
+		return startProcess(ctx, spec)
+	}
+
+	type result struct {
+		code     int
+		out, err string
+	}
+	results := make(chan result, 2)
+	begin := make(chan struct{})
+	for range 2 {
+		go func() {
+			<-begin
+			code, out, errOut := runDaemonCmd(t, deps, "start")
+			results <- result{code, out, errOut}
+		}()
+	}
+	close(begin)
+	info := client.RunInfo{}
+	for range 2 {
+		r := <-results
+		if r.code != ExitOK {
+			t.Errorf("start: code %d, stdout %q, stderr %q", r.code, r.out, r.err)
+			continue
+		}
+		if info.ControlAddr == "" {
+			info = readRunFile(t, layout)
+		}
+		if !strings.Contains(r.out, "http://"+info.ControlAddr) {
+			t.Errorf("start said %q, want the address %s", r.out, info.ControlAddr)
+		}
+	}
+	if code, out, errOut := runDaemonCmd(t, deps, "stop"); code != ExitOK {
+		t.Errorf("stop: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
