@@ -143,6 +143,12 @@ type Services struct {
 	GatewayKeys GatewayKeys `feature:"gateway_keys"`
 	// Usage holds the request log and the usage history.
 	Usage Usage `feature:"usage"`
+	// Engines lists the engines that this daemon knows, each with the copy
+	// that Spork found.
+	Engines Engines `feature:"engines"`
+	// EngineFolders reads and changes engines.dirs, the folders of the
+	// engine copies of the user, while the daemon runs.
+	EngineFolders EngineFolders `feature:"engine_folders"`
 }
 
 // Daemon is what the API asks of the daemon process.

@@ -39,7 +39,8 @@ type machineDeps struct {
 // newMachineSources returns the sources of the settings: the adapters of
 // Basalt, llama.cpp and vLLM, the folders of engines.dirs, and the folders of
 // models.dir and models.extra_dirs. An adapter runs a program of a copy only
-// at the first start of a model of its engine.
+// at the first start of a model of its engine, and at a list of the engines
+// (foundInstalls.listCopy).
 func newMachineSources(cfg config.Config, log *slog.Logger, getenv func(string) string) *machineSources {
 	return newMachineSourcesWith(machineDeps{
 		engines: []engine.Engine{

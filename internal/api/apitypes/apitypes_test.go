@@ -103,6 +103,20 @@ func TestWireForm(t *testing.T) {
 			`{"dir":"/models/main","extra_dirs":["/models/more"]}`,
 		},
 		{
+			"the engines",
+			EnginesResponse{Engines: []Engine{{
+				ID: "basalt", Name: "Basalt", Formats: []string{"basalt_pack"}, State: EngineStateWorking,
+				Folder: "/engines/basalt", Program: "/engines/basalt/bin/basalt", Version: "0.8.0",
+			}}},
+			`{"engines":[{"id":"basalt","name":"Basalt","formats":["basalt_pack"],"state":"working",` +
+				`"folder":"/engines/basalt","program":"/engines/basalt/bin/basalt","version":"0.8.0","problem":""}]}`,
+		},
+		{
+			"the engine folders",
+			EngineFolders{Dirs: []string{"/engines/basalt"}},
+			`{"dirs":["/engines/basalt"]}`,
+		},
+		{
 			"the hello event",
 			EventEnvelope{Topic: TopicHello, Time: at, Data: EventHello{Version: "1.2.3"}},
 			`{"topic":"hello","time":"2031-03-04T05:06:07Z","data":{"version":"1.2.3"}}`,

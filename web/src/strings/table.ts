@@ -400,6 +400,44 @@ export const table = {
   "models.folders.saved": "Saved. Spork reads the new folders now.",
   "models.folders.saveFailed": "The model folders were not saved.",
 
+  // The Engines page.
+  "engines.list.title": "Known engines",
+  "engines.reading": "Looking for the engine copies",
+  "engines.failed": "The list of engines could not be read.",
+  "engines.notAvailable.title": "The engine list is not available",
+  "engines.notAvailable.body": "This Spork runs without the engine list.",
+  "engines.purpose.basalt": "The main engine of Spork, which serves Basalt packs on the GPU of this machine.",
+  "engines.purpose.llamacpp": "Serves GGUF files, on the GPU when the copy has its CUDA backend.",
+  "engines.purpose.vllm": "Serves safetensors checkpoints from a Python environment, for users who know vLLM.",
+  "engines.purpose.fake": "A pretend engine for the demo, which loads no real model.",
+  "engines.purpose.other": "An engine that this workbench has no description for.",
+  "engines.advanced": "Advanced",
+  "engines.state.working": "Found and working",
+  "engines.state.failed": "Found, but the probe failed",
+  "engines.state.notFound": "Not found",
+  "engines.fact.formats": "Formats",
+  "engines.fact.folder": "Folder",
+  "engines.fact.program": "Program",
+  "engines.fact.version": "Version",
+  "engines.unknown": "Not known",
+  "engines.notFound.hint": "Add the folder that holds a copy of this engine below, then look again.",
+  "engines.models": "Models on this machine for this engine: {count}",
+  "engines.folders.title": "Engine folders",
+  "engines.folders.intro":
+    "Spork looks for a copy of each engine in these folders. To probe a copy it runs the program with --version only. A change takes effect at once for this list and for the next load.",
+  "engines.folders.reading": "Reading the engine folders",
+  "engines.folders.readFailed": "The engine folders could not be read.",
+  "engines.folders.notAvailable.title": "Engine folders are not available",
+  "engines.folders.notAvailable.body": "In demo mode Spork uses its built-in pretend engine and reads no engine folder.",
+  "engines.folders.list": "Folders",
+  "engines.folders.none": "No engine folder is set.",
+  "engines.folders.add": "Folder to add",
+  "engines.folders.add.hint": "The full path of the install folder of an engine copy, or of its bin folder.",
+  "engines.folders.add.empty": "Type the full path of a folder.",
+  "engines.folders.removeFolder": "Remove {folder}",
+  "engines.folders.saved": "Saved. Spork looks in the new folders now.",
+  "engines.folders.saveFailed": "The engine folders were not saved.",
+
   // Requests.
   "request.unknownError": "The workbench met an error it does not know. Reload the page to try again.",
 
@@ -532,6 +570,7 @@ export const table = {
   "action.remove": "Remove",
   "action.scanAgain": "Scan again",
   "action.clearFilters": "Clear filters",
+  "action.lookAgain": "Look again",
 
   // Components.
   "button.busy": "Working",

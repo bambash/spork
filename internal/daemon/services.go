@@ -58,6 +58,12 @@ type wiring struct {
 	// library is the model library of the model folders. buildFleet sets
 	// it. It is nil in demo mode, which has pretend models.
 	library *modelLibrary
+	// engines lists the engines and their copies. buildFleet sets it.
+	engines *engineList
+	// installs finds the copies of the engines on the machine. buildFleet
+	// sets it. It is nil in demo mode, which has the built-in copy of the
+	// fake engine.
+	installs *foundInstalls
 	// gatewayAddr is the bound address of the gateway as host:port. The run
 	// file and the meta route report it. It is empty while the daemon has
 	// no gateway.
@@ -151,6 +157,14 @@ func buildServices(ctx context.Context, w *wiring) error {
 	w.onShutdown("usage recorder", recorder.Close)
 	w.services.Usage = recorder
 	w.usage = usageObserver{rec: recorder, instances: fleetMgr}
+	// The engines, and the engine folders, which the workbench changes
+	// while the daemon runs. Demo mode has no engine folders. Leave the
+	// field nil then: an interface that holds a nil pointer counts as a
+	// service.
+	w.services.Engines = w.engines
+	if w.installs != nil {
+		w.services.EngineFolders = newEngineFolderSettings(w.layout, w.installs, w.log)
+	}
 
 	// The gateway.
 	if err := buildGateway(ctx, w, fleetMgr); err != nil {
@@ -242,7 +256,8 @@ func buildServices(ctx context.Context, w *wiring) error {
 // program with a hidden command. Otherwise it holds the adapters of Basalt,
 // llama.cpp and vLLM, the copy of each engine that it finds on the machine at
 // the first start of a model of that engine, and the models of the model
-// folders (see newMachineSources).
+// folders (see newMachineSources). It sets w.engines, and w.installs and
+// w.library outside demo mode.
 func buildFleet(w *wiring) (*fleet.Manager, error) {
 	self, err := os.Executable()
 	if err != nil {
@@ -255,6 +270,8 @@ func buildFleet(w *wiring) (*fleet.Manager, error) {
 		// onMachine holds the copies and the models on the machine. It is nil
 		// in demo mode.
 		onMachine *machineSources
+		// listed finds the copy of each engine for the engine list.
+		listed copyLister
 	)
 	if w.demo {
 		adapter := fake.New(fake.AdapterOptions{Executable: self})
@@ -265,6 +282,7 @@ func buildFleet(w *wiring) (*fleet.Manager, error) {
 		}
 		engines = append(engines, adapter)
 		installs = append(installs, fleet.Install{Installation: inst, Capabilities: caps})
+		listed = builtInCopies{adapter.ID(): inst}
 		for _, m := range fake.DemoModels() {
 			models = append(models, fleet.ModelEntry{
 				Engine: engine.Fake, Ref: m.Ref, Title: m.Title, SizeBytes: m.SizeBytes, Demo: true,
@@ -274,11 +292,14 @@ func buildFleet(w *wiring) (*fleet.Manager, error) {
 	if !w.demo {
 		onMachine = newMachineSources(w.cfg, w.log, os.Getenv)
 		engines = append(engines, onMachine.engines...)
+		listed = onMachine.installs
+		w.installs = onMachine.installs
 	}
 	registry, err := engine.NewRegistry(engines...)
 	if err != nil {
 		return nil, fmt.Errorf("build the engine registry: %w", err)
 	}
+	w.engines = newEngineList(engines, listed)
 	source, err := fleet.NewStaticModels(models)
 	if err != nil {
 		return nil, fmt.Errorf("build the model list: %w", err)

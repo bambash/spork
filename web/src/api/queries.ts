@@ -29,6 +29,10 @@ export const queryKeys = {
   doctor: ["doctor"],
   /** GET /api/v1/settings/models. */
   modelFolders: ["settings.models"],
+  /** GET /api/v1/engines. Each read probes the engine folders. */
+  engines: ["engines"],
+  /** GET /api/v1/settings/engines. */
+  engineFolders: ["settings.engines"],
   /**
    * GET /api/v1/vitals/history. Home appends each vitals.sample event to it,
    * so the topic has no row in topicQueries.
