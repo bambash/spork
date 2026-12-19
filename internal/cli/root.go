@@ -67,6 +67,7 @@ func NewRoot(stdout, stderr io.Writer) *cobra.Command {
 
 	root.AddCommand(newConfigCmd())
 	root.AddCommand(newVersionCmd())
+	root.AddCommand(newProcSignalCmd())
 	return root
 }
 
