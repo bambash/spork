@@ -135,6 +135,7 @@ The table is in layer order: entry points first, leaf packages last.
 | `internal/config` | Home directory, file layout, the config file, defaults, validation. |
 | `internal/store` | Atomic files, JSON files and append-only logs. |
 | `internal/events` | In-process publish and subscribe. Services publish; the API streams it to the workbench. |
+| `internal/httpguard` | The request checks that both listeners share: the `Host` allow-list, the `Origin` and fetch-site checks, JSON-only bodies. It holds no state. |
 | `internal/webui` | The embedded workbench build and its file server. |
 | `internal/winsys` | Thin Win32 bindings with stubs for other systems. No policy. |
 | `internal/api/apitypes` | The wire types. TypeScript types are generated from them. |
@@ -144,7 +145,8 @@ The table is in layer order: entry points first, leaf packages last.
 Dependency rules:
 
 1. A package imports only packages **below** it in this table.
-2. `store`, `events`, `webui`, `winsys`, `apitypes` and `version` import nothing from Spork.
+2. `store`, `events`, `httpguard`, `webui`, `winsys`, `apitypes` and `version` import nothing
+   from Spork.
 3. Adapters do not import each other.
 4. A package that needs something from a package above it takes an interface as a
    constructor argument, and the daemon passes the real thing. Example: the sleep guard
@@ -157,9 +159,10 @@ set.
 
 ```
 config.toml            user settings
-run\daemon.json        pid, ports, start time of the running daemon
+run\daemon.json        process ID and creation time, ports, start time of the running daemon
 run\daemon.lock        held by the running daemon, so a second one does not start
 run\admin.token        admin API token (readable by the user only)
+run\sessions.json      the workbench sessions, as digests (readable by the user only)
 run\instances\<id>\    files of one engine start: its key file, a rendered config
 state\*.json           fleet, installations, jobs, doctor journal
 recipes\*.toml         launch settings per model
@@ -186,7 +189,53 @@ retention. There is no database (decision D7).
   from them. CI fails when the generated file is stale.
 - Errors use one shape: `{"error": {"code": "...", "message": "...", "detail": {}}}`.
   `code` is stable and machine readable. `message` is for people.
-- The listener binds loopback and never anything else.
+- The control listener binds `127.0.0.1` with the control port, and nothing else. The
+  `Host` allow-list names only addresses that the daemon itself holds, so it holds that
+  one address. Another program can hold `[::1]` with the same port, and the name
+  `localhost` can lead a browser there. So Spork gives no answer under `localhost`: a
+  page load is sent on to `127.0.0.1`, and every other request is refused.
+- A size travels as a whole number of bytes, and a time as an RFC 3339 text. The workbench
+  and the command line show sizes in the units of Windows: 1 MB is 2^20 bytes and 1 GB is
+  2^30 bytes. An amount in GB has one decimal place, and an amount in MB has none.
+- Every route under `/api/v1` needs a bearer token, except the ping and the exchange of a
+  one-time code. Those two still pass the request checks of section 7.1. The only
+  credential is the `Authorization: Bearer` header: the server reads no token from an
+  address or from a cookie. The files of the workbench are open, behind the `Host` check:
+  they hold no data.
+- The command line and the tray send the **admin token** from the home directory. The
+  workbench sends a **session token**. A session token cannot do what only the admin
+  token may do, such as make a one-time code.
+- The workbench signs in with a one-time code. `spork open` asks the daemon for a code
+  and opens the browser at `/#code=...`. The fragment of an address reaches no server, no
+  server log and no `Referer` header. It stays in the browser history. That does no harm:
+  a code works once, and for 60 seconds. The workbench trades the code for a session
+  token and keeps the token in the browser storage of its own origin. There is no cookie
+  (decision D30). A session token is 32 random bytes.
+- The daemon keeps the list of sessions as digests. Signing out ends a session. A session
+  ends 30 days after its last use, and at the latest 90 days after it was made. A session
+  survives a clean restart of the daemon. A daemon that starts after a daemon that did
+  not stop cleanly ends every session, and so does a new admin token.
+- The ping proves that the server knows a secret before a caller sends that secret
+  (decision D31). The caller sends a challenge of exactly 32 random bytes. The answer
+  holds an HMAC over the challenge and the `Host` value of the request (the host and the
+  port, in lower case), under a key that is derived from the admin token with its own
+  label. The proof of a daemon on another port does not fit, because the host differs.
+  The Go client asks for the proof on every new connection, inside its dialer, so the
+  admin token never travels on a connection that was not proved.
+- The workbench asks for the same proof under a key that is derived from the digest of
+  its session token, with another label. It names its session by an ID of 128 bits that
+  is a hash of the digest. It asks after a page load, after a failed request and when
+  the event stream breaks, before it sends its session token again. A browser cannot tie
+  a proof to a connection, so this check is weaker than the Go client's. It does not
+  cover a daemon that is replaced between two requests with no failure in between, nor a
+  request that leaves before the page sees the stream break. The workbench keeps the
+  event stream open, so that it sees the daemon end at once.
+- The session list lets its holder answer the session proof, but not sign in. It sits
+  beside the admin token, under the same access rules.
+- The workbench reads the event stream with `fetch`, because the browser's own
+  event-stream client cannot send a bearer token. The topics `hello` and `lagged` belong
+  to the stream itself: the first event is `hello`, and a reader that fell behind gets
+  `lagged` with the number of events it missed.
 
 ### 2.5 The data plane
 
@@ -199,6 +248,11 @@ retention. There is no database (decision D7).
 - `/v1/models` lists every model that can be served, with its real context length, not
   only the loaded ones.
 - The gateway strips the client's credentials and adds the engine's own key.
+- On loopback the gateway holds both loopback addresses, `127.0.0.1` and `[::1]`, with
+  its port. Clients are set up with `localhost` more often than with an address, and a
+  client may pick either one. No other program can then answer for that name while the
+  gateway runs. The gateway does not start when another program holds one of the two. A
+  machine without IPv6 has only the first.
 
 ## 3. Machine layer
 
@@ -392,8 +446,10 @@ classified reason and the log tail.
 
 | Threat | Defence |
 |---|---|
-| A web page in the user's browser calls the admin API or the gateway | Host allow-list, Origin check, JSON-only bodies, no CORS headers. The admin API also needs a session cookie with `SameSite=Strict` |
-| Another user on the same machine | The admin API needs a token. The token and key files are readable by the owner only |
+| A web page in the user's browser calls the admin API or the gateway | Host allow-list, Origin check, JSON-only bodies, no CORS headers. The admin API also needs a bearer token, which a browser never sends on its own |
+| Another user on the same machine | The admin API needs a token. The token file, the session list and the key files are readable by the owner only. The workbench keeps its session in browser storage, which is scoped to the port, and not in a cookie, which is not |
+| Another program that takes Spork's port after Spork has stopped | The command line and the tray prove every connection before they send the admin token. The workbench asks for a proof after a page load, after a failed request and when the event stream breaks. Every session ends when the daemon did not stop cleanly, and each one 30 days after its last use |
+| A script injected into the workbench | The workbench shows model cards, logs, file names and model output as text: no raw HTML, and no HTML from Markdown. As a second line, the content security policy allows scripts from the workbench's own origin only, no inline script, and no connection to another origin |
 | A machine on the network | The control listener is loopback only. The gateway needs a key before it binds the LAN |
 | A secret in a process list or a log | Keys travel by environment or by file. Logs and errors are scrubbed |
 | A tampered download | Signature or SHA-256 before anything is unpacked or run |
@@ -402,7 +458,18 @@ classified reason and the log tail.
 
 ### 7.2 What Spork does not defend against
 
-Software that already runs as the same user. It can read the same files Spork can.
+- Software that already runs as the same user. It can read the same files Spork can.
+- A script that does run inside the workbench. It acts with the session of the page. The
+  content security policy limits where a script can come from, not what it can do.
+- Another user of the machine who takes Spork's port while Spork is stopped, when the
+  owner's browser then loads the workbench address and holds a session: the owner opens
+  the address by hand, reloads an open tab, or the browser restores a tab. The page that
+  this user serves can read the session. `spork open` and the tray check the proof
+  before they open a browser, so use them on a shared machine. Issue 95 removes this
+  limit.
+- A page that looks like the workbench at another address, such as `localhost` with
+  Spork's port over IPv6. It holds no session and gets none. The address of the
+  workbench is `127.0.0.1`.
 
 ### 7.3 Secrets
 
@@ -471,7 +538,7 @@ edit old rows; supersede them.
 | D7 | 2026-12-18 | Files, not a database: TOML config, JSON state, JSON-lines history. | Small data, simple backup, nothing to migrate, smaller binary. Revisit if queries need it. |
 | D8 | 2026-12-18 | Model knowledge is a versioned catalog with provenance. | The reference design kept it in name matches and comments; it could not be updated or tested apart from the code. |
 | D9 | 2026-12-18 | The fit model covers Windows RAM, locked RAM and commit, not only GPU memory. | Most recorded load failures on the reference machine were RAM failures. |
-| D10 | 2026-12-18 | The admin API needs a token or a session cookie, even on loopback. | Loopback is open to every user and every browser tab on the machine. |
+| D10 | 2026-12-18 | The admin API needs a token or a workbench session, even on loopback. D30 says how the workbench holds its session. | Loopback is open to every user and every browser tab on the machine. |
 | D11 | 2026-12-18 | No telemetry. Update checks are visible and optional. | A public tool for people who chose local inference. |
 | D12 | 2026-12-18 | Every download is verified before use: signature where the publisher signs, SHA-256 otherwise. | Spork runs what it downloads. |
 | D13 | 2026-12-18 | A fake engine and a demo mode are part of the product. | Tests and UI work must not need a GPU or disturb a loaded model. |
@@ -491,3 +558,5 @@ edit old rows; supersede them.
 | D27 | 2026-12-19 | The stop rule and the readiness timeout are data in the launch plan. Adapters are held in a registry that the daemon builds. | The fleet can save a plan's stop rule and use it after a restart. An adapter stays a set of pure answers that a contract test can check. Supersedes the `Stop` method of the first draft. |
 | D28 | 2026-12-19 | The config file holds only the settings that differ from the defaults. Spork writes the file itself and does not keep comments. | A new default reaches every user who did not choose otherwise. A file that Spork can always write back exactly is worth more than hand comments in it. |
 | D29 | 2026-12-19 | The gateway checks the `Host` and `Origin` headers and takes JSON bodies only, even when no API key is set. | A page in the user's browser can reach a loopback port. Without these checks it could run the loaded model. |
+| D30 | 2026-12-19 | The workbench session is a bearer token that the browser keeps in the storage of the workbench's origin. There is no session cookie. The daemon keeps the list of sessions. | A cookie has no port in its scope: every other server on the loopback address receives it, and a program can replay it. Browser storage is scoped to the port. A browser never sends a bearer token on its own, so a request forged by another site carries no credentials. Supersedes the session cookie of the first draft. |
+| D31 | 2026-12-19 | The daemon proves that it knows a token before a caller sends that token: the admin token to the Go client on every new connection, the session to the workbench. The run file's process identity is not used for this. | After a crash the run file can name a port that another program has taken. A live process with the right ID and creation time does not prove who holds the port, and the look at the process and the connection are two steps. Only a proof over the token ties the answer to the daemon. |
