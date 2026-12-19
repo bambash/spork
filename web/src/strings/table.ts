@@ -960,6 +960,14 @@ export const table = {
   "models.delete.refused.notFound": "Spork no longer finds this model",
   "models.delete.refused.holdsAnother":
     "This folder also holds another model. Spork deletes one model at a time. Move the other model out of the folder, or delete it first.",
+  "models.delete.download":
+    "This model came from the download of {repo}, {label}. Spork deletes the whole download: every file of it, its record file and its folder.",
+  "models.delete.downloadStays":
+    "This model came from the download of {repo}, {label}. Spork deletes every file of the download and its record file. The folder stays, because it also holds the files below, which Spork did not download.",
+  "models.delete.stays": "Entries that stay",
+  "models.delete.staysMore": "More entries stay: {count}.",
+  "models.delete.others": "The download holds other models too. Spork deletes them with this one:",
+  "models.delete.othersList": "Other models that Spork deletes",
 } as const satisfies Record<string, Entry>;
 
 /** A key of the string table. */

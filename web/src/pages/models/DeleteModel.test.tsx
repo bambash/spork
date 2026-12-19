@@ -176,4 +176,96 @@ describe("Delete a model", () => {
     );
     await waitFor(() => expect(daemon.modelReads).toBeGreaterThan(reads));
   });
+
+  test("says that the delete removes the whole download", async () => {
+    const daemon = libraryDaemon();
+    daemon.deleteDownload = {
+      folder: "/models/main/mapleworks--tern-9b-gguf--Q4_K_M",
+      repo: "mapleworks/tern-9b-gguf",
+      label: "Q4_K_M",
+      stays: [],
+      stays_count: 0,
+    };
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    const dialog = await openDelete(user);
+    expect(
+      await within(dialog).findByText(
+        "This model came from the download of mapleworks/tern-9b-gguf, Q4_K_M. Spork deletes the whole download: every file of it, its record file and its folder.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByRole("list", { name: "Entries that stay" })).not.toBeInTheDocument();
+  });
+
+  test("lists the entries that stay in the folder of the download", async () => {
+    const daemon = libraryDaemon();
+    daemon.deleteDownload = {
+      folder: "/models/main/mapleworks--tern-9b-gguf--Q4_K_M",
+      repo: "mapleworks/tern-9b-gguf",
+      label: "Q4_K_M",
+      stays: ["/models/main/mapleworks--tern-9b-gguf--Q4_K_M/notes.txt"],
+      stays_count: 3,
+    };
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    const dialog = await openDelete(user);
+    const stays = await within(dialog).findByRole("list", { name: "Entries that stay" });
+    expect(within(stays).getByText("/models/main/mapleworks--tern-9b-gguf--Q4_K_M/notes.txt")).toBeInTheDocument();
+    expect(within(stays).getByText("More entries stay: 2.")).toBeInTheDocument();
+  });
+
+  test("lists 50 entries that stay and counts the rest", async () => {
+    const daemon = libraryDaemon();
+    const folder = "/models/main/mapleworks--tern-9b-gguf--Q4_K_M";
+    daemon.deleteDownload = {
+      folder,
+      repo: "mapleworks/tern-9b-gguf",
+      label: "Q4_K_M",
+      stays: Array.from({ length: 50 }, (_, i) => `${folder}/extra-${String(i + 1).padStart(2, "0")}.txt`),
+      stays_count: 51,
+    };
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    const dialog = await openDelete(user);
+    const stays = await within(dialog).findByRole("list", { name: "Entries that stay" });
+    expect(within(stays).getAllByText(/\/extra-\d{2}\.txt$/)).toHaveLength(50);
+    expect(within(stays).getByText("More entries stay: 1.")).toBeInTheDocument();
+  });
+
+  test("names the whole download and the other models in one dialog", async () => {
+    const daemon = libraryDaemon();
+    daemon.deleteDownload = {
+      folder: "/models/main/mapleworks--tern-9b-gguf--Q4_K_M",
+      repo: "mapleworks/tern-9b-gguf",
+      label: "Q4_K_M",
+      stays: [],
+      stays_count: 0,
+    };
+    daemon.deleteOthers = [
+      { id: "gguf-tern-9b-q8-0a1b2c3d", name: "Tern 9B Q8_0" },
+      { id: "gguf-tern-9b-f16-4e5f6a7b", name: "Tern 9B F16" },
+    ];
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    const dialog = await openDelete(user);
+    expect(
+      await within(dialog).findByText(
+        "This model came from the download of mapleworks/tern-9b-gguf, Q4_K_M. Spork deletes the whole download: every file of it, its record file and its folder.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText("The download holds other models too. Spork deletes them with this one:")).toBeInTheDocument();
+    const others = within(dialog).getByRole("list", { name: "Other models that Spork deletes" });
+    expect(within(others).getByText("Tern 9B Q8_0")).toBeInTheDocument();
+    expect(within(others).getByText("Tern 9B F16")).toBeInTheDocument();
+  });
+
+  test("names the other models of the download", async () => {
+    const daemon = libraryDaemon();
+    daemon.deleteOthers = [{ id: "gguf-tern-9b-q8-0a1b2c3d", name: "Tern 9B Q8_0" }];
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    const dialog = await openDelete(user);
+    const others = await within(dialog).findByRole("list", { name: "Other models that Spork deletes" });
+    expect(within(others).getByText("Tern 9B Q8_0")).toBeInTheDocument();
+  });
 });

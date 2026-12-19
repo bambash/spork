@@ -24,6 +24,8 @@ import {
   type Instance,
   type Meta,
   type Model,
+  type ModelDeleteDownload,
+  type ModelDeleteModel,
   type ModelDeletePreview,
   type ModelDeleteResult,
   type ModelFolders,
@@ -470,6 +472,10 @@ export class FakeDaemon {
   refuseDelete: { status: number; code: string; message: string; detail?: Record<string, unknown> } | null = null;
   /** The number of delete previews. */
   deletePreviews = 0;
+  /** The download that the next delete previews name, or null. */
+  deleteDownload: ModelDeleteDownload | null = null;
+  /** The other models that the delete previews name. */
+  deleteOthers: ModelDeleteModel[] = [];
   /** The bodies of the deletes, parsed. */
   readonly deletes: unknown[] = [];
   /** The token of the last delete preview of each model. */
@@ -807,8 +813,8 @@ export class FakeDaemon {
         root: this.modelFolders.dir,
         paths: [{ path: model.path, folder: false, size_bytes: model.size_bytes }],
         total_bytes: model.size_bytes,
-        download: null,
-        other_models: [],
+        download: this.deleteDownload,
+        other_models: this.deleteOthers,
         token,
       };
       return json(200, preview);
