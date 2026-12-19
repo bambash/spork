@@ -7,6 +7,7 @@
 
 import { lazy, type ReactElement } from "react";
 
+import { Bench } from "../pages/bench/Bench";
 import { Chat } from "../pages/chat/Chat";
 import { Doctor } from "../pages/doctor/Doctor";
 import { Engines } from "../pages/engines/Engines";
@@ -105,6 +106,7 @@ export const routes: readonly RouteEntry[] = [
     title: "nav.bench",
     strapline: "page.bench.strapline",
     summary: "page.bench.summary",
+    element: <Bench />,
   },
   {
     id: "usage",

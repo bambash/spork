@@ -1,0 +1,33 @@
+/* The page reads top to bottom: what runs, the last result, the history,
+   and the comparison. */
+.bench {
+  display: grid;
+  gap: var(--space-6);
+  max-width: var(--content-max);
+}
+
+.result {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-5);
+}
+
+.quiet {
+  margin: 0;
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  color: var(--ink-2);
+}

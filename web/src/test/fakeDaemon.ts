@@ -1,14 +1,17 @@
 // A stand-in for the daemon in tests: the routes that the workbench uses
 // today, with sessions, login codes, the session proof, the event stream,
-// the fleet (models and instances), the vitals, the chat route, the doctor and the usage. It answers as
-// internal/api does, and it can act as a daemon that is gone or as another
-// program on the port. The fleet and the chat answer with the fake engine:
-// their values are invented.
+// the fleet (models and instances), the vitals, the chat route, the doctor,
+// the usage and the bench. It answers as internal/api does, and it can act as
+// a daemon that is gone or as another program on the port. The fleet and the
+// chat answer with the fake engine: their values are invented.
 
 import { base64url, fromBase64url, proofMessage, sessionDigest, sessionId, sessionKey } from "../api/proof";
 import {
   TopicFleetInstance,
   TopicVitals,
+  type BenchRun,
+  type BenchSample,
+  type BenchSummary,
   type ChatChunk,
   type Engine,
   type EngineFolders,
@@ -282,6 +285,48 @@ export function fakeCleanReport(): DoctorReport {
   });
 }
 
+/** Returns a finished benchmark run of the fake daemon: two cases of three runs each. Invented values. */
+export function fakeBenchRun(overrides: Partial<BenchRun> = {}): BenchRun {
+  const sample = (ttft: number, decode: number | null, prompt: number | null): BenchSample => ({
+    prompt_tokens: 40, cached_tokens: 4, output_tokens: 64, ttft_seconds: ttft,
+    decode_tokens_per_second: decode, prompt_tokens_per_second: prompt,
+  });
+  return {
+    id: "b-20260101-000000-0a0b0c0d", state: "done",
+    started_at: "2026-01-01T00:00:00Z", ended_at: "2026-01-01T00:02:00Z", failure: null,
+    progress: { step: 7, steps: 7, case: "", run: 3, runs: 3 },
+    suite: "spork-bench-1",
+    settings: { temperature: 0, runs: 3, warmup_runs: 1 },
+    target: {
+      instance_id: "i-test0001", model: "demo-chat", model_name: "Demo Chat 1B", served_name: "demo-chat",
+      engine: "fake", engine_name: "Fake engine", engine_version: "0.0.1", context_length: 8192,
+      launch_settings: { context: 8192 },
+    },
+    machine: {
+      maker: "Example Maker", product: "Example Laptop 14", gpu: "Example GPU",
+      driver_version: "600.01", gpu_memory_share_bytes: 64 * GIB,
+    },
+    warmup: sample(0.5, 20, 900),
+    cases: [
+      { id: "conversation", kind: "generation", prompt_words: 0, max_tokens: 256,
+        samples: [sample(0.2, 24, 1000), sample(0.2, 25, 1000), sample(0.3, 26, 1000)],
+        median: { ttft_seconds: 0.2, decode_tokens_per_second: 25, prompt_tokens_per_second: 1000 } },
+      { id: "prompt-500", kind: "prompt", prompt_words: 500, max_tokens: 16,
+        samples: [sample(0.6, null, 1100), sample(0.6, null, 1200), sample(0.6, null, 1300)],
+        median: { ttft_seconds: 0.6, decode_tokens_per_second: null, prompt_tokens_per_second: 1200 } },
+    ],
+    ...overrides,
+  };
+}
+
+/** Returns the line of a saved run in the list, as the daemon makes it. */
+export function benchSummaryOf(run: BenchRun): BenchSummary {
+  return {
+    id: run.id, state: run.state, started_at: run.started_at, target: run.target, machine: run.machine,
+    decode_tokens_per_second: run.cases[0]?.median.decode_tokens_per_second ?? null,
+  };
+}
+
 // The states in which an instance holds the engine.
 const ACTIVE_STATES = ["starting", "loading", "ready", "stopping"];
 
@@ -368,6 +413,16 @@ export class FakeDaemon {
   readonly fixApplies: unknown[] = [];
   /** The token of the last preview of each fix, by fix ID. An apply with it takes it. */
   readonly fixTokens = new Map<string, string>();
+  /** "off" answers every bench route with 503 not_available, as a daemon without the bench. */
+  bench: "on" | "off" = "on";
+  /** The run that measures, or null. */
+  benchRunning: BenchRun | null = null;
+  /** The saved runs, newest first. */
+  benchRuns: BenchRun[] = [];
+  /** The number of reads of GET /api/v1/bench. */
+  benchReads = 0;
+  /** Set to answer every cancel with 409 bench_not_running, as a run that has just ended. */
+  benchCancelRefused = false;
   /** The host for which the daemon proves. */
   host = FAKE_HOST;
   /** The tokens of the sessions that the daemon knows. */
@@ -546,6 +601,9 @@ export class FakeDaemon {
     if (url.pathname === "/api/v1/doctor" || url.pathname.startsWith("/api/v1/doctor/")) {
       return this.#doctor(route, url.searchParams, init.body);
     }
+    if (url.pathname === "/api/v1/bench" || url.pathname.startsWith("/api/v1/bench/")) {
+      return this.#bench(route);
+    }
     return error(404, "not_found", "The admin API has no such route.");
   };
 
@@ -666,6 +724,65 @@ export class FakeDaemon {
       extra_dirs: extra.filter((dir): dir is string => typeof dir === "string"),
     };
     return json(200, this.modelFolders);
+  }
+
+  // The bench routes, as internal/api/bench.go answers them. A start makes
+  // a run in progress at its first step; a cancel ends it and saves it.
+  #bench(route: string): Response {
+    if (route === "GET /api/v1/bench") {
+      this.benchReads += 1;
+    }
+    if (this.bench === "off") {
+      return error(503, "not_available", "This Spork runs without the service that this route needs: bench.", {
+        feature: "bench",
+      });
+    }
+    if (route === "GET /api/v1/bench") {
+      return json(200, { running: this.benchRunning, results: this.benchRuns.map(benchSummaryOf), keep: 200 });
+    }
+    if (route === "POST /api/v1/bench") {
+      if (this.benchRunning) {
+        return error(409, "bench_busy", "A benchmark runs already. Wait until it ends, or cancel it, and start again.");
+      }
+      if (!this.instances.some((instance) => instance.state === "ready")) {
+        return error(409, "no_model_loaded", "No model is loaded, so there is nothing to measure.");
+      }
+      this.benchRunning = fakeBenchRun({
+        id: "b-20260101-000500-0a0b0c0f", state: "running", ended_at: null, warmup: null,
+        progress: { step: 1, steps: 7, case: "conversation", run: 0, runs: 3 },
+        cases: fakeBenchRun().cases.map((item) => ({
+          ...item, samples: [], median: { ttft_seconds: null, decode_tokens_per_second: null, prompt_tokens_per_second: null },
+        })),
+      });
+      return json(202, this.benchRunning);
+    }
+    const match = /^(GET|POST) \/api\/v1\/bench\/([^/]+)(\/cancel)?$/.exec(route);
+    if (!match || (match[1] === "GET") === Boolean(match[3])) {
+      return error(404, "not_found", "The admin API has no such route.");
+    }
+    const id = decodeURIComponent(match[2] ?? "");
+    if (match[3]) {
+      if (this.benchCancelRefused) {
+        return error(409, "bench_not_running", "This benchmark has ended, so it cannot be cancelled.");
+      }
+      if (this.benchRunning?.id !== id) {
+        return this.benchRuns.some((run) => run.id === id)
+          ? error(409, "bench_not_running", "This benchmark has ended, so it cannot be cancelled.")
+          : error(404, "bench_not_found", "No benchmark has this ID.");
+      }
+      const ended: BenchRun = {
+        ...this.benchRunning, state: "cancelled", ended_at: "2026-01-01T00:05:10Z",
+        failure: { code: "cancelled", message: "The benchmark was cancelled." },
+      };
+      this.benchRunning = null;
+      this.benchRuns.unshift(ended);
+      return json(200, ended);
+    }
+    if (this.benchRunning?.id === id) {
+      return json(200, this.benchRunning);
+    }
+    const run = this.benchRuns.find((item) => item.id === id);
+    return run ? json(200, run) : error(404, "bench_not_found", "No benchmark has this ID.");
   }
 
   // A route answers 503 when this daemon runs without its service.
