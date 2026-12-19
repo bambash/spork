@@ -140,16 +140,17 @@ The table is in layer order: entry points first, leaf packages last.
 | `internal/webui` | The embedded workbench build and its file server. |
 | `internal/winsys` | Thin Win32 bindings with stubs for other systems. No policy. |
 | `internal/api/apitypes` | The wire types. TypeScript types are generated from them. |
+| `internal/units` | The text of a size, as the command line and the messages that Go writes show it. The workbench has the same rule in its own code, and one file of cases, which both test suites read, proves that the two agree. |
 | `internal/version` | The build identity. |
 | `web/` | The workbench source (TypeScript). |
 
 Dependency rules:
 
 1. A package imports only packages **below** it in this table.
-2. `events`, `httpguard`, `api/proof`, `webui`, `winsys`, `apitypes` and `version` import
-   nothing from Spork. `store` imports `winsys` and nothing else from Spork: a file that
-   holds a secret must be private from the moment it exists, whatever the access list of
-   its folder is, and on Windows only a Win32 call can create it so.
+2. `events`, `httpguard`, `api/proof`, `webui`, `winsys`, `apitypes`, `units` and
+   `version` import nothing from Spork. `store` imports `winsys` and nothing else from
+   Spork: a file that holds a secret must be private from the moment it exists, whatever
+   the access list of its folder is, and on Windows only a Win32 call can create it so.
 3. Adapters do not import each other.
 4. A package that needs something from a package above it takes an interface as a
    constructor argument, and the daemon passes the real thing. Example: the sleep guard
@@ -216,7 +217,10 @@ retention. There is no database (decision D7).
   `port_in_use`.
 - A size travels as a whole number of bytes, and a time as an RFC 3339 text. The workbench
   and the command line show sizes in the units of Windows: 1 MB is 2^20 bytes and 1 GB is
-  2^30 bytes. An amount in GB has one decimal place, and an amount in MB has none.
+  2^30 bytes. An amount in GB has one decimal place at most ("96 GB", "19.6 GB"), and an
+  amount in MB has none. A size that cannot be right shows as no number at all.
+- The `meta` route lists the services that this daemon has. A route of a service that
+  the daemon does not have answers 503 with the code `not_available`.
 - Every route under `/api/v1` needs a bearer token, except the ping and the exchange of a
   one-time code. Those two still pass the request checks of section 7.1. The only
   credential is the `Authorization: Bearer` header: the server reads no token from an
@@ -226,7 +230,8 @@ retention. There is no database (decision D7).
   workbench sends a **session token**. A session token cannot do what only the admin
   token may do, such as make a one-time code.
 - The workbench signs in with a one-time code. `spork open` asks the daemon for a code
-  and opens the browser at `/#code=...`. The fragment of an address reaches no server, no
+  and opens the browser at the address that the daemon gives with it, which holds the
+  code in its fragment (`/#code=...`). The fragment of an address reaches no server, no
   server log and no `Referer` header. It stays in the browser history. That does no harm:
   a code works once, and for 60 seconds. The workbench trades the code for a session
   token and keeps the token in the browser storage of its own origin. There is no cookie
@@ -234,7 +239,10 @@ retention. There is no database (decision D7).
 - The daemon keeps the list of sessions as digests. Signing out ends a session. A session
   ends 30 days after its last use, and at the latest 90 days after it was made. A session
   survives a clean restart of the daemon. A daemon that starts after a daemon that did
-  not stop cleanly ends every session, and so does a new admin token.
+  not stop cleanly ends every session, and so does a new admin token. Opening the event
+  stream is a use of its session. Holding it open is not. The stream ends with its
+  session: the server asks the session list before it writes an event, so no event that
+  is published after the end of a session reaches its reader.
 - The ping proves that the server knows a secret before a caller sends that secret
   (decision D31). The caller sends a challenge of exactly 32 random bytes. The answer
   holds an HMAC over the challenge and the `Host` value of the request (the host and the
@@ -242,6 +250,17 @@ retention. There is no database (decision D7).
   label. The proof of a daemon on another port does not fit, because the host differs.
   The Go client asks for the proof on every new connection, inside its dialer, so the
   admin token never travels on a connection that was not proved.
+- The Go client tells three cases apart, and the command line and the tray keep them
+  apart for the user. **No daemon runs**: there is no run file, or nothing listens at its
+  address, or the program there fails the proof, or the daemon there is shutting down;
+  a command can then offer to start the daemon. **No answer in time**: a program holds
+  the address and gives no connection in half a second or no proof in two seconds; that
+  is most likely a daemon on a machine that is very busy, because the load of a model
+  can make the machine page for many seconds, so a command says that Spork does not
+  answer at the moment and starts nothing. **The caller's own time ran out**: that says
+  nothing about the daemon, and a command treats it like the second case. In the first
+  two cases the token was not sent. In the third it can have been sent, but only on a
+  connection that was proved.
 - The workbench asks for the same proof under a key that is derived from the digest of
   its session token, with another label. It names its session by an ID of 128 bits that
   is a hash of the digest. It asks after a page load, after a failed request and when
