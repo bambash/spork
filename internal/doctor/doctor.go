@@ -51,6 +51,11 @@ const (
 	// GroupPower holds the checks of the power plan, the power mode and
 	// the sleep states.
 	GroupPower = "power"
+	// GroupStorage holds the checks of the disks and the caches.
+	GroupStorage = "storage"
+	// GroupEnv holds the checks of the programs and settings around
+	// Spork: WSL, the ports of other programs, the Hugging Face cache.
+	GroupEnv = "environment"
 )
 
 // groupTitle returns the title of a group for people.
@@ -66,6 +71,10 @@ func groupTitle(id string) string {
 		return "Runtimes"
 	case GroupPower:
 		return "Power"
+	case GroupStorage:
+		return "Storage"
+	case GroupEnv:
+		return "Environment"
 	}
 	return id
 }
@@ -99,6 +108,16 @@ type Deps struct {
 	// through it. Nil means that the power checks cannot tell and offer no
 	// fix.
 	Power PowerStore
+	// Env reads the process table, the listening TCP ports, the WSL
+	// settings file, the environment variables and the presence of a
+	// Hugging Face token for the environment checks. Nil means that these
+	// checks cannot tell.
+	Env EnvFacts
+	// EnginePorts returns the ports of the engine instances that Spork
+	// started and that have not ended. Nil means that the caller does not
+	// know them: env.ports then leaves the engine port range out, because
+	// it cannot tell an engine of Spork from another program there.
+	EnginePorts func(ctx context.Context) []int
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
 	// Rand gives the bytes of the preview tokens. Nil means
@@ -218,6 +237,10 @@ func Registry(deps Deps) []Check {
 		powerUptime(deps.Power),
 		runtimeVCRedist(profile, deps.VCRuntime),
 		runtimeWebView2(deps.WebView2),
+		storageSpace(profile),
+		envWSL(deps.Env, deps.Memory),
+		envPorts(deps.Env, deps.Config, deps.DaemonPorts, deps.EnginePorts),
+		envHF(deps.Env, deps.Now),
 		homeWritable(deps.Layout),
 		portsFree(deps.Config, deps.DaemonPorts),
 	}

@@ -224,6 +224,10 @@ func buildServices(ctx context.Context, w *wiring) error {
 	// vitals, so they see the same facts as the workbench. The power checks
 	// read the power plan through doctor.SystemPower; only an explicit apply
 	// or undo of a power fix writes through it.
+	// The environment checks read the process table, the table of listening
+	// ports, the WSL settings file and the Hugging Face cache through
+	// doctor.SystemEnv. A port of an engine that this fleet started is not
+	// another program's.
 	doc, err := doctor.New(doctor.Deps{
 		Layout: w.layout,
 		Config: w.cfg,
@@ -235,8 +239,18 @@ func buildServices(ctx context.Context, w *wiring) error {
 		VCRuntime: winsys.VCRuntimeARM64,
 		WebView2:  winsys.WebView2,
 		Power:     doctor.SystemPower(),
-		Now:       w.clock.Now,
-		Logger:    w.log,
+		Env:       doctor.SystemEnv(),
+		EnginePorts: func(context.Context) []int {
+			var ports []int
+			for _, in := range fleetMgr.List() {
+				if in.StoppedAt == nil && in.Port > 0 {
+					ports = append(ports, in.Port)
+				}
+			}
+			return ports
+		},
+		Now:    w.clock.Now,
+		Logger: w.log,
 	})
 	if err != nil {
 		return fmt.Errorf("build the doctor: %w", err)

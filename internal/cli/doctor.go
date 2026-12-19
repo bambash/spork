@@ -59,6 +59,7 @@ func defaultDoctorDeps() *doctorDeps {
 			VCRuntime:   winsys.VCRuntimeARM64,
 			WebView2:    winsys.WebView2,
 			Power:       doctor.SystemPower(),
+			Env:         doctor.SystemEnv(),
 		})
 		if err != nil {
 			return nil, err

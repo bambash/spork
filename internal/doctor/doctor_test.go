@@ -332,6 +332,10 @@ func TestRegistryHasTheBuiltInChecks(t *testing.T) {
 		{"power.uptime", GroupPower},
 		{"runtime.vcredist", GroupRuntimes},
 		{"runtime.webview2", GroupRuntimes},
+		{"storage.space", GroupStorage},
+		{"env.wsl", GroupEnv},
+		{"env.ports", GroupEnv},
+		{"env.hf", GroupEnv},
 		{"home-writable", GroupSpork},
 		{"ports-free", GroupSpork},
 	}
@@ -344,7 +348,7 @@ func TestRegistryHasTheBuiltInChecks(t *testing.T) {
 			t.Errorf("check %d = %s in %s, want %s in %s", i, checks[i].ID, checks[i].Group, w.id, w.group)
 		}
 	}
-	for _, g := range []string{GroupMachine, GroupMemory, GroupRuntimes, GroupPower} {
+	for _, g := range []string{GroupMachine, GroupMemory, GroupRuntimes, GroupPower, GroupStorage, GroupEnv} {
 		if groupTitle(g) == g {
 			t.Errorf("the group %s has no title", g)
 		}
