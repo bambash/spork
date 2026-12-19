@@ -6,8 +6,9 @@ import { memoryLocation } from "wouter/memory-location";
 import { ApiProvider } from "../api/provider";
 import { PLAIN_SPEECH_KEY, PrefsProvider } from "../app/prefs";
 import { signedInApi, testApi, type TestApi } from "../test/api";
-import { FakeDaemon, fakeInstance, fakeVitals } from "../test/fakeDaemon";
+import { FakeDaemon, fakeCleanReport, fakeDoctorReport, fakeInstance, fakeVitals } from "../test/fakeDaemon";
 import { settle, settleUntil } from "../test/sessionEnv";
+import { formatDate } from "../ui/format";
 import { Home } from "./Home";
 
 let current: TestApi | null = null;
@@ -221,5 +222,47 @@ describe("Home", () => {
     act(() => setHidden(false));
     await waitFor(() => expect(daemon.historyReads).toBeGreaterThan(reads));
     await waitFor(() => expect(vitalsValue("CPU use")).toBe("64%"));
+  });
+
+  test("shows the grade and the day of the last report of the doctor", async () => {
+    await renderSignedIn();
+    const grade = screen.getByRole("group", { name: "Health inspection" });
+    await waitFor(() => expect(within(grade).getByText("Grade B")).toBeInTheDocument());
+    const day = formatDate(new Date(fakeDoctorReport().ran_at));
+    expect(within(grade).getByText(`Inspected ${day}`)).toBeInTheDocument();
+    expect(within(grade).getByRole("link", { name: "Open Doctor" })).toHaveAttribute("href", "/doctor");
+  });
+
+  test("lists the findings that need attention, each with its status and a link to Doctor", async () => {
+    await renderSignedIn();
+    const attention = screen.getByRole("region", { name: "Needs attention" });
+    const link = await within(attention).findByRole("link", { name: "The sample switch is off." });
+    expect(link).toHaveAttribute("href", "/doctor");
+    expect(within(attention).getByText("Warning")).toBeInTheDocument();
+    expect(within(attention).queryByText("The sample folder can be written.")).not.toBeInTheDocument();
+    expect(within(attention).queryByText("Nothing to show yet.")).not.toBeInTheDocument();
+  });
+
+  test("keeps the empty state of Needs attention when no finding needs it", async () => {
+    const daemon = new FakeDaemon();
+    daemon.doctorReport = fakeCleanReport();
+    await renderSignedIn(daemon);
+    const grade = screen.getByRole("group", { name: "Health inspection" });
+    await waitFor(() => expect(within(grade).getByText("Grade A")).toBeInTheDocument());
+    const attention = screen.getByRole("region", { name: "Needs attention" });
+    expect(within(attention).getByText("Nothing to show yet.")).toBeInTheDocument();
+    expect(within(attention).queryByRole("link")).not.toBeInTheDocument();
+  });
+
+  test("keeps the grade card and Needs attention empty when the doctor is not available", async () => {
+    const daemon = new FakeDaemon();
+    daemon.doctor = "off";
+    await renderSignedIn(daemon);
+    await waitFor(() => expect(daemon.doctorReads).toBe(1));
+    await act(() => settle());
+    const grade = screen.getByRole("group", { name: "Health inspection" });
+    expect(within(grade).getByText("Not inspected yet")).toBeInTheDocument();
+    const attention = screen.getByRole("region", { name: "Needs attention" });
+    expect(within(attention).getByText("Nothing to show yet.")).toBeInTheDocument();
   });
 });

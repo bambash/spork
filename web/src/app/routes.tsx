@@ -8,6 +8,7 @@
 import { lazy, type ReactElement } from "react";
 
 import { Chat } from "../pages/chat/Chat";
+import { Doctor } from "../pages/doctor/Doctor";
 import { Home } from "../pages/Home";
 import { Models } from "../pages/models/Models";
 import { Serve } from "../pages/serve/Serve";
@@ -93,6 +94,7 @@ export const routes: readonly RouteEntry[] = [
     title: "nav.doctor",
     strapline: "page.doctor.strapline",
     summary: "page.doctor.summary",
+    element: <Doctor />,
   },
   {
     id: "bench",
