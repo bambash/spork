@@ -29,21 +29,25 @@ const (
 	loopback6 = "::1"
 )
 
-// ListenOptions are the parts of Listen that a test replaces.
+// ListenOptions are the parts of Listen that a test replaces, and the LAN
+// switch.
 type ListenOptions struct {
 	// Clock takes the waiting between two tries. Nil means the system clock.
 	Clock Clock
 	// Logger takes the note that the machine has no IPv6 loopback address.
 	// Nil means slog.Default.
 	Logger *slog.Logger
+	// LAN allows a host that other machines can reach: one address of the
+	// machine, or 0.0.0.0 for every address. It is gateway.lan. Without it
+	// the host must be a loopback address.
+	LAN bool
 }
 
 // Listen binds the gateway port on loopback and returns every listener that
-// it bound.
+// it bound. It is ListenWith without LAN.
 //
-// Only a loopback IP address is accepted as the host: LAN mode is another
-// feature. On loopback the gateway holds both loopback addresses with the
-// port, whichever of the two the host names, because a client set up with
+// On loopback the gateway holds both loopback addresses with the port,
+// whichever of the two the host names, because a client set up with
 // localhost can pick either, and no other program may answer for it. Each
 // bind asks for exclusive use of the address.
 //
@@ -56,9 +60,12 @@ func Listen(host string, port int) ([]net.Listener, error) {
 	return ListenWith(ListenOptions{}, host, port)
 }
 
-// ListenWith is Listen with its clock and logger passed in.
+// ListenWith is Listen with its clock, its logger and the LAN switch passed
+// in. With LAN, 0.0.0.0 binds every IPv4 address and [::1] with the port, so
+// the rule for localhost still holds, and any other address that is not
+// loopback is bound alone. A host with a zone is always refused.
 func ListenWith(opts ListenOptions, host string, port int) ([]net.Listener, error) {
-	b := &binder{clock: opts.Clock, log: opts.Logger, bind: bindExclusive}
+	b := &binder{clock: opts.Clock, log: opts.Logger, lan: opts.LAN, bind: bindExclusive}
 	if b.clock == nil {
 		b.clock = systemClock{}
 	}
@@ -80,16 +87,26 @@ func bindExclusive(ctx context.Context, address string) (net.Listener, error) {
 type binder struct {
 	clock Clock
 	log   *slog.Logger
-	bind  func(ctx context.Context, address string) (net.Listener, error)
+	// lan allows a host that is not loopback.
+	lan  bool
+	bind func(ctx context.Context, address string) (net.Listener, error)
 }
 
 func (b *binder) listen(ctx context.Context, host string, port int) ([]net.Listener, error) {
 	addr, err := netip.ParseAddr(host)
-	if err != nil || addr.Zone() != "" || !addr.Unmap().IsLoopback() {
+	if err != nil || addr.Zone() != "" {
 		return nil, &Error{
 			Code: CodeHostRefused,
-			Message: "The gateway can bind a loopback address only: 127.0.0.1 or ::1. " +
-				"Set gateway.host to 127.0.0.1.",
+			Message: "The gateway host " + strconv.Quote(host) + " is not an IP address without a zone. " +
+				"Set gateway.host to 127.0.0.1, to 0.0.0.0 or to an IP address of this machine.",
+		}
+	}
+	addr = addr.Unmap()
+	if !addr.IsLoopback() && !b.lan {
+		return nil, &Error{
+			Code: CodeHostRefused,
+			Message: "The gateway host " + addr.String() + " is an address that other machines can reach, and gateway.lan is false. " +
+				"Set gateway.lan to true, or set gateway.host to 127.0.0.1.",
 		}
 	}
 	if port < 0 || port > 65535 {
@@ -98,53 +115,78 @@ func (b *binder) listen(ctx context.Context, host string, port int) ([]net.Liste
 			Message: "The gateway port " + strconv.Itoa(port) + " is not a port from 0 to 65535. Set gateway.port to a free port.",
 		}
 	}
-	if port == 0 {
-		return b.listenAnyPort(ctx)
+	switch {
+	case addr.IsLoopback():
+		return b.listenWithIPv6Loopback(ctx, loopback4, port)
+	case addr == netip.IPv4Unspecified():
+		// Every IPv4 address takes 127.0.0.1 too. [::1] keeps another
+		// program from answering for localhost.
+		return b.listenWithIPv6Loopback(ctx, addr.String(), port)
+	default:
+		return b.listenOne(ctx, addr.String(), port)
 	}
+}
 
-	first, err := b.bindRetry(ctx, address(loopback4, port))
-	if err != nil {
-		return nil, bindFailure(loopback4, port, err)
+// listenWithIPv6Loopback binds first, which is 127.0.0.1 or 0.0.0.0, and
+// [::1] with the same port. When another program holds [::1], it closes the
+// first listener. A machine without IPv6 gets the first listener alone.
+func (b *binder) listenWithIPv6Loopback(ctx context.Context, first string, port int) ([]net.Listener, error) {
+	if port == 0 {
+		return b.listenAnyPort(ctx, first)
 	}
-	second, err := b.bindRetry(ctx, address(loopback6, port))
+	one, err := b.bindRetry(ctx, address(first, port))
+	if err != nil {
+		return nil, bindFailure(first, port, err)
+	}
+	two, err := b.bindRetry(ctx, address(loopback6, port))
 	if err != nil {
 		if addressMissing(err) {
 			b.noIPv6(err)
-			return []net.Listener{first}, nil
+			return []net.Listener{one}, nil
 		}
-		_ = first.Close()
+		_ = one.Close()
 		return nil, bindFailure(loopback6, port, err)
 	}
-	return []net.Listener{first, second}, nil
+	return []net.Listener{one, two}, nil
 }
 
-// listenAnyPort lets the system choose a port on 127.0.0.1 and then binds
+// listenOne binds one address that is not loopback. Programs on this machine
+// reach the gateway under that address too.
+func (b *binder) listenOne(ctx context.Context, ip string, port int) ([]net.Listener, error) {
+	l, err := b.bindRetry(ctx, address(ip, port))
+	if err != nil {
+		return nil, bindFailure(ip, port, err)
+	}
+	return []net.Listener{l}, nil
+}
+
+// listenAnyPort lets the system choose a port on first and then binds
 // [::1] with it. When another program holds that port on [::1], it starts
 // again with a new port.
-func (b *binder) listenAnyPort(ctx context.Context) ([]net.Listener, error) {
+func (b *binder) listenAnyPort(ctx context.Context, first string) ([]net.Listener, error) {
 	for range anyPortTries {
-		first, err := b.bind(ctx, address(loopback4, 0))
+		one, err := b.bind(ctx, address(first, 0))
 		if err != nil {
-			return nil, bindFailure(loopback4, 0, err)
+			return nil, bindFailure(first, 0, err)
 		}
-		port := first.Addr().(*net.TCPAddr).Port
-		second, err := b.bind(ctx, address(loopback6, port))
+		port := one.Addr().(*net.TCPAddr).Port
+		two, err := b.bind(ctx, address(loopback6, port))
 		switch {
 		case err == nil:
-			return []net.Listener{first, second}, nil
+			return []net.Listener{one, two}, nil
 		case addressMissing(err):
 			b.noIPv6(err)
-			return []net.Listener{first}, nil
+			return []net.Listener{one}, nil
 		case addressInUse(err):
-			_ = first.Close()
+			_ = one.Close()
 		default:
-			_ = first.Close()
+			_ = one.Close()
 			return nil, bindFailure(loopback6, port, err)
 		}
 	}
 	return nil, &Error{
 		Code:    CodePortInUse,
-		Message: "Spork found no port that is free on both 127.0.0.1 and [::1]. Close the program that holds them, or set gateway.port.",
+		Message: "Spork found no port that is free on both " + first + " and [::1]. Close the program that holds them, or set gateway.port.",
 	}
 }
 
@@ -180,6 +222,16 @@ func bindFailure(ip string, port int, err error) error {
 			Code:    CodePortInUse,
 			Message: "Another program holds " + where + ". Close that program, or set gateway.port to a free port.",
 			Err:     err,
+		}
+	}
+	if addressMissing(err) {
+		// The callers handle the missing IPv6 loopback before they get here,
+		// so this is an address that the machine does not hold.
+		return &Error{
+			Code: CodeHostRefused,
+			Message: "The gateway host " + ip + " is not an address of this machine. " +
+				"Set gateway.host to 127.0.0.1, to 0.0.0.0 or to an IP address that this machine has.",
+			Err: err,
 		}
 	}
 	return fmt.Errorf("bind the gateway to %s: %w", where, err)

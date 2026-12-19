@@ -79,7 +79,10 @@ type Options struct {
 	// not stop cleanly: a program that took the port in between may hold a
 	// session token.
 	EndSessions bool
-	// GatewayPort is the TCP port of the gateway. The API only reports it.
+	// GatewayPort is the TCP port of the gateway at the start. The API only
+	// reports it. When Services.GatewaySettings is set, the meta route
+	// reports the port that it gives instead, because the gateway can bind
+	// again while the daemon runs.
 	GatewayPort int
 	// Version is the identity of this build.
 	Version version.Info
@@ -128,6 +131,9 @@ type Services struct {
 	Chat http.Handler `feature:"chat"`
 	// Vitals holds the samples of the vitals sampler.
 	Vitals Vitals `feature:"vitals"`
+	// GatewaySettings reads and changes the address and the port of the
+	// gateway while the daemon runs.
+	GatewaySettings GatewaySettings `feature:"gateway_settings"`
 }
 
 // Daemon is what the API asks of the daemon process.

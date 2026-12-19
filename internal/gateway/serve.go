@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,11 +23,13 @@ type held struct {
 }
 
 // holdOf builds the set from the listeners that are bound. The hosts are
-// the addresses that the gateway itself holds, each with its port, and the
-// name localhost with the port. A client that is set up with localhost
-// reaches one of the held addresses, and the gateway holds both loopback
-// addresses, so no other program can answer for the name.
-func holdOf(listeners []net.Listener) *held {
+// the addresses that the gateway itself holds, each with its port. A
+// listener on every address holds 127.0.0.1 and each address in machine.
+// The name localhost is added when the gateway holds a loopback address: a
+// client that is set up with localhost reaches one of the held addresses,
+// and the gateway holds both loopback addresses, so no other program can
+// answer for the name.
+func holdOf(listeners []net.Listener, machine []netip.Addr) *held {
 	var h held
 	add := func(host string) {
 		if !slices.Contains(h.hosts, host) {
@@ -35,23 +38,61 @@ func holdOf(listeners []net.Listener) *held {
 		}
 	}
 	port := ""
+	loopback := false
 	for _, l := range listeners {
 		tcp, ok := l.Addr().(*net.TCPAddr)
 		if !ok {
 			continue
 		}
+		ip, ok := netip.AddrFromSlice(tcp.IP)
+		if !ok {
+			continue
+		}
+		ip = ip.Unmap()
 		port = strconv.Itoa(tcp.Port)
-		add(net.JoinHostPort(tcp.IP.String(), port))
+		if !ip.IsUnspecified() {
+			add(net.JoinHostPort(ip.String(), port))
+			loopback = loopback || ip.IsLoopback()
+			continue
+		}
+		add(net.JoinHostPort(loopback4, port))
+		if ip.Is6() {
+			add(net.JoinHostPort(loopback6, port))
+		}
+		loopback = true
+		for _, a := range machine {
+			add(net.JoinHostPort(a.String(), port))
+		}
 	}
-	if port != "" {
+	if loopback && port != "" {
 		add("localhost:" + port)
 	}
 	return &h
 }
 
+// machineAddrs returns the addresses of the machine when a listener is
+// bound to every address, and nil otherwise. When they cannot be read, the
+// gateway answers under its loopback names only.
+func (g *Gateway) machineAddrs(listeners []net.Listener) []netip.Addr {
+	for _, l := range listeners {
+		tcp, ok := l.Addr().(*net.TCPAddr)
+		if !ok || !tcp.IP.IsUnspecified() {
+			continue
+		}
+		addrs, err := g.addrs()
+		if err != nil {
+			g.log.Warn("the addresses of this machine could not be read, so the gateway answers under 127.0.0.1 and localhost only",
+				"error", err)
+		}
+		return addrs
+	}
+	return nil
+}
+
 // Serve serves the public handler on the listeners until Shutdown or an
 // error ends it. It sets the Host and Origin allow-lists from the addresses
-// of the listeners first. Serve returns nil after Shutdown.
+// of the listeners first. For a listener on every address it reads the
+// addresses of the machine at that moment. Serve returns nil after Shutdown.
 //
 // The server has no read or write timeout for a request: a long prompt can
 // take minutes before the first token, and a stream has no end that is known
@@ -82,7 +123,7 @@ func (g *Gateway) Serve(listeners []net.Listener) error {
 	}
 	g.srv = srv
 	g.mu.Unlock()
-	g.held.Store(holdOf(listeners))
+	g.held.Store(holdOf(listeners, g.machineAddrs(listeners)))
 
 	errs := make(chan error, len(listeners))
 	var wg sync.WaitGroup
@@ -129,18 +170,23 @@ func (h *held) firstHost() string {
 }
 
 func hostMessage(h *held) string {
-	if host := h.firstHost(); host != "" {
-		return "Spork does not answer under this address. Use http://" + host + " or http://" +
-			hostWithName(h) + "."
+	host := h.firstHost()
+	if host == "" {
+		return "Spork does not answer under this address. Use 127.0.0.1 or localhost."
 	}
-	return "Spork does not answer under this address. Use 127.0.0.1 or localhost."
+	if name := hostWithName(h); name != "" {
+		return "Spork does not answer under this address. Use http://" + host + " or http://" + name + "."
+	}
+	return "Spork does not answer under this address. Use http://" + host + "."
 }
 
+// hostWithName returns localhost with the port when the gateway admits it,
+// and an empty text otherwise.
 func hostWithName(h *held) string {
 	for _, host := range h.hosts {
 		if strings.HasPrefix(host, "localhost:") {
 			return host
 		}
 	}
-	return "localhost"
+	return ""
 }

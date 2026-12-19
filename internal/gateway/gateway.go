@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -78,6 +79,10 @@ type Options struct {
 	BodyLimit int64
 	// Clock is the time source. Nil means the system clock.
 	Clock Clock
+	// Addrs returns the addresses of the machine. The Host check of a
+	// listener on every address (0.0.0.0) admits each of them with the
+	// port, as Serve finds them. Nil means SystemAddrs.
+	Addrs func() ([]netip.Addr, error)
 }
 
 // Gateway routes the requests of OpenAI and Anthropic clients to the ready
@@ -87,6 +92,7 @@ type Gateway struct {
 	log       *slog.Logger
 	limit     int64
 	clock     Clock
+	addrs     func() ([]netip.Addr, error)
 	proxy     *httputil.ReverseProxy
 	transport interface{ CloseIdleConnections() }
 
@@ -114,6 +120,7 @@ func New(opts Options) (*Gateway, error) {
 		log:     opts.Logger,
 		limit:   opts.BodyLimit,
 		clock:   opts.Clock,
+		addrs:   opts.Addrs,
 	}
 	if g.log == nil {
 		g.log = slog.Default()
@@ -123,6 +130,9 @@ func New(opts Options) (*Gateway, error) {
 	}
 	if g.clock == nil {
 		g.clock = systemClock{}
+	}
+	if g.addrs == nil {
+		g.addrs = SystemAddrs
 	}
 	g.proxy, g.transport = g.newProxy()
 	return g, nil

@@ -59,7 +59,12 @@ func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {
-	WriteJSON(w, http.StatusOK, s.meta)
+	meta := s.meta
+	// The gateway can bind again while the daemon runs.
+	if service := s.services.GatewaySettings; service != nil {
+		meta.GatewayPort = service.GatewayPort()
+	}
+	WriteJSON(w, http.StatusOK, meta)
 }
 
 // handleNonce makes a login code for the holder of the admin token. The

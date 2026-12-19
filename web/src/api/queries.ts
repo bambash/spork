@@ -21,6 +21,8 @@ export const queryKeys = {
   fleet: ["fleet"],
   /** GET /api/v1/fleet/instances/{id}/log. The query adds the instance ID. */
   fleetLog: ["fleet.log"],
+  /** GET /api/v1/settings/gateway. */
+  gatewaySettings: ["settings.gateway"],
 } as const satisfies Record<string, QueryKey>;
 
 /**

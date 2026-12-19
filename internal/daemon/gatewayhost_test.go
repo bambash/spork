@@ -1,0 +1,531 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"reflect"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"spork/internal/api/apitypes"
+	"spork/internal/api/client"
+	"spork/internal/config"
+	"spork/internal/gateway"
+)
+
+// noTargets is a fleet with no instance.
+type noTargets struct{}
+
+func (noTargets) Targets() []gateway.Target { return nil }
+
+// scriptedListen replaces the bind of the gateway. It records each call, and
+// fails the calls that the test names. A call that works binds a real socket
+// on 127.0.0.1 with a port that the system chooses.
+type scriptedListen struct {
+	mu    sync.Mutex
+	calls []string
+	fail  map[int]error
+}
+
+func (s *scriptedListen) listen(host string, port int, _ bool) ([]net.Listener, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls = append(s.calls, net.JoinHostPort(host, strconv.Itoa(port)))
+	if err := s.fail[len(s.calls)]; err != nil {
+		return nil, err
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	return []net.Listener{l}, nil
+}
+
+func (s *scriptedListen) called() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.calls...)
+}
+
+// inUseErr is the bind error of an address that another program holds.
+func inUseErr() error {
+	return &gateway.Error{Code: gateway.CodePortInUse, Message: "held"}
+}
+
+// newTestHost builds a gateway host on a temporary home. Its bind is
+// scripted, and its first gateway listens on 127.0.0.1:7775 in the record.
+func newTestHost(t *testing.T, s *scriptedListen) *gatewayHost {
+	t.Helper()
+	layout := config.Layout{Home: t.TempDir()}
+	if err := layout.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	h := &gatewayHost{
+		layout:  layout,
+		targets: noTargets{},
+		log:     slog.New(slog.DiscardHandler),
+		addrs:   func() ([]netip.Addr, error) { return []netip.Addr{netip.MustParseAddr("192.0.2.10")}, nil },
+		listen:  s.listen,
+		pid:     os.Getpid(),
+	}
+	first, err := h.bind("127.0.0.1", 7775, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.cur.Store(first)
+	t.Cleanup(func() { _ = h.shutdown(context.Background()) })
+	return h
+}
+
+// dials reports whether a TCP connection opens to addr.
+func dials(addr string) bool {
+	c, err := net.DialTimeout("tcp", addr, time.Second)
+	if err != nil {
+		return false
+	}
+	_ = c.Close()
+	return true
+}
+
+// codesOf returns the codes of the problems in err, in order.
+func codesOf(err error) []string {
+	var out []string
+	if err == nil {
+		return out
+	}
+	errs := []error{err}
+	if list, ok := err.(interface{ Unwrap() []error }); ok {
+		errs = list.Unwrap()
+	}
+	for _, e := range errs {
+		var p config.Problem
+		if errors.As(e, &p) {
+			out = append(out, p.Code)
+		}
+	}
+	return out
+}
+
+func TestGatewayProblems(t *testing.T) {
+	with := func(host string, port int, lan bool) config.Config {
+		cfg := config.Default()
+		cfg.Gateway = config.Gateway{Host: host, Port: port, LAN: lan}
+		return cfg
+	}
+	noLogs := with("127.0.0.1", 7750, false)
+	noLogs.Logs.MaxFiles = 0
+	tests := []struct {
+		name    string
+		cfg     config.Config
+		control int
+		want    []string
+	}{
+		{"a loopback address on a free port", with("127.0.0.1", 7750, false), 0, nil},
+		{"a host name", with("localhost", 7750, false), 0, []string{config.CodeInvalidHost}},
+		{"port 0", with("127.0.0.1", 0, false), 0, []string{config.CodePortOutOfRange}},
+		{"the port of the control listener in the file", with("127.0.0.1", 7776, false), 0, []string{config.CodePortsEqual}},
+		{"the port of the control listener that runs", with("127.0.0.1", 45678, false), 45678, []string{config.CodePortsEqual}},
+		{"an address for other machines without the switch", with("192.0.2.10", 7750, false), 0, []string{config.CodeLANRequiredForHost}},
+		{"a problem of another setting does not count", noLogs, 0, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := gatewayProblems(tt.cfg, tt.control)
+			got := codesOf(err)
+			if strings.Join(got, ",") != strings.Join(tt.want, ",") {
+				t.Errorf("codes = %v, want %v (error: %v)", got, tt.want, err)
+			}
+		})
+	}
+}
+
+func TestLanFor(t *testing.T) {
+	for host, want := range map[string]bool{
+		"127.0.0.1": false, "::1": false, "::ffff:127.0.0.1": false, "localhost": false,
+		"0.0.0.0": true, "192.0.2.10": true, "2001:db8::5": true,
+	} {
+		if got := lanFor(host); got != want {
+			t.Errorf("lanFor(%q) = %v, want %v", host, got, want)
+		}
+	}
+}
+
+func TestAnOverlappingAddressOnTheSamePortIsBoundAfterTheOldListenerCloses(t *testing.T) {
+	s := &scriptedListen{fail: map[int]error{2: inUseErr()}}
+	h := newTestHost(t, s)
+	old := h.cur.Load()
+	got, err := h.ApplyGateway(context.Background(), apitypes.GatewaySettingsRequest{Host: "0.0.0.0", Port: old.port})
+	if err != nil {
+		t.Fatalf("ApplyGateway: %v", err)
+	}
+	calls := s.called()
+	want := []string{"127.0.0.1:7775", net.JoinHostPort("0.0.0.0", strconv.Itoa(old.port)), net.JoinHostPort("0.0.0.0", strconv.Itoa(old.port))}
+	if strings.Join(calls, ",") != strings.Join(want, ",") {
+		t.Errorf("binds = %v, want %v", calls, want)
+	}
+	cur := h.cur.Load()
+	if dials(old.addr) {
+		t.Errorf("the old address %s still accepts", old.addr)
+	}
+	if cur.host != "0.0.0.0" || !dials(cur.addr) {
+		t.Errorf("the gateway = %s on %q, want 0.0.0.0 and an address that dials", cur.host, cur.addr)
+	}
+	if !got.LAN || !containsText(got.ClientURLs, "http://192.0.2.10:"+strconv.Itoa(cur.port)+"/v1") {
+		t.Errorf("settings = %+v, want LAN and the URL of the machine address", got)
+	}
+	cfg, err := config.Load(h.layout.ConfigFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (config.Gateway{Host: "0.0.0.0", Port: old.port, LAN: true}); cfg.Gateway != want {
+		t.Errorf("saved gateway = %+v, want %+v", cfg.Gateway, want)
+	}
+}
+
+func TestAFailedOverlappingBindBindsTheOldAddressAgain(t *testing.T) {
+	s := &scriptedListen{fail: map[int]error{2: inUseErr(), 3: inUseErr()}}
+	h := newTestHost(t, s)
+	old := h.cur.Load()
+	_, err := h.ApplyGateway(context.Background(), apitypes.GatewaySettingsRequest{Host: "0.0.0.0", Port: old.port})
+	if got := codeOf(err); got != "port_in_use" {
+		t.Fatalf("error = %v, want port_in_use", err)
+	}
+	calls := s.called()
+	if last := calls[len(calls)-1]; last != net.JoinHostPort("127.0.0.1", strconv.Itoa(old.port)) {
+		t.Errorf("the last bind = %s, want the old address", last)
+	}
+	cur := h.cur.Load()
+	if cur.host != "127.0.0.1" || !dials(cur.addr) {
+		t.Errorf("the gateway = %s on %q, want the old address that dials", cur.host, cur.addr)
+	}
+	if _, err := os.Stat(h.layout.ConfigFile()); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the config file exists after a failed bind: %v", err)
+	}
+}
+
+func TestWhenNoBindWorksTheGatewayListensOnNothingAndTheChatStillWorks(t *testing.T) {
+	s := &scriptedListen{fail: map[int]error{2: inUseErr(), 3: inUseErr(), 4: inUseErr()}}
+	h := newTestHost(t, s)
+	old := h.cur.Load()
+	ctx := context.Background()
+	_, err := h.ApplyGateway(ctx, apitypes.GatewaySettingsRequest{Host: "0.0.0.0", Port: old.port})
+	if got := codeOf(err); got != "port_in_use" {
+		t.Fatalf("error = %v, want port_in_use", err)
+	}
+	if h.GatewayPort() != 0 {
+		t.Errorf("GatewayPort = %d, want 0 while the gateway listens on nothing", h.GatewayPort())
+	}
+	settings, err := h.GatewaySettings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.BoundAddr != "" || len(settings.ClientURLs) != 0 {
+		t.Errorf("settings = %+v, want no bound address and no client URL", settings)
+	}
+	rec := httptest.NewRecorder()
+	h.Internal().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/models", nil))
+	if rec.Code != http.StatusOK {
+		t.Errorf("the chat route answered %d, want 200", rec.Code)
+	}
+	if _, err := h.ApplyGateway(ctx, apitypes.GatewaySettingsRequest{Host: "127.0.0.1", Port: old.port}); err != nil {
+		t.Fatalf("a later change: %v", err)
+	}
+	if h.GatewayPort() == 0 {
+		t.Error("GatewayPort = 0 after a change that bound")
+	}
+}
+
+// codeOf returns the code of a gateway or config error, or an empty text.
+func codeOf(err error) string {
+	var ge *gateway.Error
+	if errors.As(err, &ge) {
+		return string(ge.Code)
+	}
+	var p config.Problem
+	if errors.As(err, &p) {
+		return p.Code
+	}
+	return ""
+}
+
+func containsText(list []string, want string) bool {
+	for _, s := range list {
+		if s == want {
+			return true
+		}
+	}
+	return false
+}
+
+// newControl returns the control client of a running daemon.
+func newControl(t *testing.T, r *running) *control {
+	t.Helper()
+	tokenFile, err := os.ReadFile(r.opts.Layout.AdminTokenFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &control{
+		t:     t,
+		base:  "http://" + r.info.ControlAddr,
+		host:  r.info.ControlAddr,
+		token: strings.TrimSpace(string(tokenFile)),
+		http:  &http.Client{Transport: &http.Transport{Proxy: nil}},
+	}
+}
+
+// putGateway sends a PUT of the gateway settings. It returns the status, the
+// answer and the error of the answer.
+func putGateway(a *control, host string, port int) (int, apitypes.GatewaySettings, apitypes.ErrorInfo) {
+	a.t.Helper()
+	status, data := a.do(http.MethodPut, "/api/v1/settings/gateway", fmt.Sprintf(`{"host":%q,"port":%d}`, host, port), a.token)
+	var settings apitypes.GatewaySettings
+	var body apitypes.ErrorBody
+	if status == http.StatusOK {
+		_ = json.Unmarshal([]byte(data), &settings)
+	} else {
+		_ = json.Unmarshal([]byte(data), &body)
+	}
+	return status, settings, body.Error
+}
+
+// answers reports whether a gateway at addr answers its health route.
+func answers(addr string) bool {
+	client := &http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}}
+	resp, err := client.Get("http://" + addr + "/health")
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
+}
+
+// startReady starts a demo model, waits for it to be ready, and kills its
+// engine at the end of the test when the test failed.
+func startReady(t *testing.T, a *control) apitypes.Instance {
+	t.Helper()
+	var models apitypes.ModelsResponse
+	a.json(http.MethodGet, "/api/v1/models", "", http.StatusOK, &models)
+	if len(models.Models) == 0 {
+		t.Fatal("no demo model")
+	}
+	var started apitypes.Instance
+	a.json(http.MethodPost, "/api/v1/fleet/instances", fmt.Sprintf(`{"model":%q}`, models.Models[0].ID), http.StatusAccepted, &started)
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		var list apitypes.FleetResponse
+		a.json(http.MethodGet, "/api/v1/fleet", "", http.StatusOK, &list)
+		for _, in := range list.Instances {
+			if in.ID != started.ID {
+				continue
+			}
+			if in.State == apitypes.InstanceReady {
+				t.Cleanup(func() {
+					if p, err := os.FindProcess(in.PID); err == nil && processExists(in.PID) {
+						_ = p.Kill()
+					}
+				})
+				return in
+			}
+			if in.State == apitypes.InstanceFailed {
+				t.Fatalf("the instance failed: %+v", in)
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the instance did not get ready")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// demoDaemon starts a demo daemon whose engines take one free port.
+func demoDaemon(t *testing.T) (*running, *control) {
+	t.Helper()
+	opts := testOptions(t)
+	opts.Demo = true
+	port := freePort(t)
+	opts.Config.Engines.PortMin, opts.Config.Engines.PortMax = port, port
+	r := start(t, opts)
+	return r, newControl(t, r)
+}
+
+// Acceptance 1: a PUT moves the gateway to a new port while a model is
+// ready. The model keeps running and answers on the new port.
+func TestAPutMovesTheGatewayToANewPortWhileAModelIsReady(t *testing.T) {
+	r, a := demoDaemon(t)
+	in := startReady(t, a)
+	old := r.info.GatewayAddr
+	newPort := freePort(t)
+	newAddr := "127.0.0.1:" + strconv.Itoa(newPort)
+
+	status, settings, _ := putGateway(a, "127.0.0.1", newPort)
+	if status != http.StatusOK {
+		t.Fatalf("PUT status = %d", status)
+	}
+	if settings.BoundAddr != newAddr || !reflect.DeepEqual(settings.ClientURLs, []string{"http://" + newAddr + "/v1"}) {
+		t.Errorf("settings = %+v, want %s", settings, newAddr)
+	}
+	chatBody := fmt.Sprintf(`{"model":%q,"stream":false,"max_tokens":8,"messages":[{"role":"user","content":"hello"}]}`, in.ServedName)
+	if status, body := chat(t, "http://"+newAddr+"/v1/chat/completions", "", chatBody); status != http.StatusOK {
+		t.Errorf("chat on the new port: status = %d: %s", status, body)
+	}
+	if answers(old) {
+		t.Errorf("the old address %s still answers", old)
+	}
+	var list apitypes.FleetResponse
+	a.json(http.MethodGet, "/api/v1/fleet", "", http.StatusOK, &list)
+	found := false
+	for _, got := range list.Instances {
+		if got.ID == in.ID {
+			found = got.State == apitypes.InstanceReady && got.PID == in.PID
+		}
+	}
+	if !found {
+		t.Errorf("the fleet lost the ready instance %s", in.ID)
+	}
+	info, err := client.ReadRunInfo(r.opts.Layout)
+	if err != nil || info.GatewayAddr != newAddr {
+		t.Errorf("run file gateway = %q, %v; want %s", info.GatewayAddr, err, newAddr)
+	}
+	var meta apitypes.Meta
+	a.json(http.MethodGet, "/api/v1/meta", "", http.StatusOK, &meta)
+	if meta.GatewayPort != newPort {
+		t.Errorf("meta gateway_port = %d, want %d", meta.GatewayPort, newPort)
+	}
+	cfg, err := config.Load(r.opts.Layout.ConfigFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (config.Gateway{Host: "127.0.0.1", Port: newPort, LAN: false}); cfg.Gateway != want {
+		t.Errorf("saved gateway = %+v, want %+v", cfg.Gateway, want)
+	}
+	if err := r.stopThroughRoute(t, a); err != nil {
+		t.Fatal(err)
+	}
+	for processExists(in.PID) {
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// stopThroughRoute asks the daemon to stop, and waits for Run to end.
+func (r *running) stopThroughRoute(t *testing.T, a *control) error {
+	t.Helper()
+	a.json(http.MethodPost, "/api/v1/daemon/stop", "", http.StatusAccepted, nil)
+	return r.wait(t)
+}
+
+// Acceptance 2: a port that another program holds keeps the old address.
+func TestAPutOnAPortThatIsHeldKeepsTheOldAddress(t *testing.T) {
+	opts := testOptions(t)
+	r := start(t, opts)
+	a := newControl(t, r)
+	held, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	port := held.Addr().(*net.TCPAddr).Port
+	old := r.info.GatewayAddr
+
+	status, _, info := putGateway(a, "127.0.0.1", port)
+	if status != http.StatusConflict || info.Code != "port_in_use" || info.Detail["field"] != "port" {
+		t.Fatalf("PUT = %d %+v, want 409 port_in_use with the field port", status, info)
+	}
+	if !answers(old) {
+		t.Errorf("the old address %s does not answer", old)
+	}
+	if _, err := os.Stat(opts.Layout.ConfigFile()); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the config file was written: %v", err)
+	}
+	if got, _ := client.ReadRunInfo(opts.Layout); got.GatewayAddr != old {
+		t.Errorf("run file gateway = %q, want %q", got.GatewayAddr, old)
+	}
+}
+
+// Acceptance 3: values that the config refuses change nothing.
+func TestAPutWithValuesThatTheConfigRefusesSavesNothing(t *testing.T) {
+	opts := testOptions(t)
+	r := start(t, opts)
+	a := newControl(t, r)
+	old := r.info.GatewayAddr
+	tests := []struct {
+		name  string
+		host  string
+		port  int
+		code  string
+		field string
+	}{
+		{"a host name", "localhost", 7790, "invalid_host", "host"},
+		{"a name of a machine", "gateway.example", 7790, "invalid_host", "host"},
+		{"port 0", "127.0.0.1", 0, "port_out_of_range", "port"},
+		{"the control port", "127.0.0.1", portOf(r.info.ControlAddr), "ports_equal", "port"},
+		{"port 80", "127.0.0.1", 80, "port_http_default", "port"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			status, _, info := putGateway(a, tt.host, tt.port)
+			if status != http.StatusBadRequest || info.Code != tt.code || info.Detail["field"] != tt.field {
+				t.Errorf("PUT = %d %+v, want 400 %s with the field %s", status, info, tt.code, tt.field)
+			}
+		})
+	}
+	if _, err := os.Stat(opts.Layout.ConfigFile()); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the config file was written: %v", err)
+	}
+	if !answers(old) {
+		t.Errorf("the old address %s does not answer", old)
+	}
+}
+
+// A PUT of the address that is bound now changes nothing.
+func TestAPutWithTheBoundAddressChangesNothing(t *testing.T) {
+	opts := testOptions(t)
+	r := start(t, opts)
+	a := newControl(t, r)
+	status, settings, _ := putGateway(a, "127.0.0.1", portOf(r.info.GatewayAddr))
+	if status != http.StatusOK || settings.BoundAddr != r.info.GatewayAddr {
+		t.Errorf("PUT = %d %+v, want 200 with the bound address %s", status, settings, r.info.GatewayAddr)
+	}
+	if _, err := os.Stat(opts.Layout.ConfigFile()); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the config file was written: %v", err)
+	}
+}
+
+// Acceptance 5: the saved address is the one that the next start binds.
+func TestSavedGatewaySettingsAreBoundAtTheNextStart(t *testing.T) {
+	opts := testOptions(t)
+	r := start(t, opts)
+	a := newControl(t, r)
+	newPort := freePort(t)
+	if status, _, _ := putGateway(a, "127.0.0.1", newPort); status != http.StatusOK {
+		t.Fatalf("PUT status = %d", status)
+	}
+	if err := r.stop(t); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	saved, err := config.Load(opts.Layout.ConfigFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (config.Gateway{Host: "127.0.0.1", Port: newPort, LAN: false}); saved.Gateway != want {
+		t.Fatalf("saved gateway = %+v, want %+v", saved.Gateway, want)
+	}
+	next := opts
+	next.Config = saved
+	next.GatewayPort = nil
+	again := start(t, next)
+	if want := "127.0.0.1:" + strconv.Itoa(newPort); again.info.GatewayAddr != want {
+		t.Errorf("gateway at the next start = %q, want %q", again.info.GatewayAddr, want)
+	}
+}

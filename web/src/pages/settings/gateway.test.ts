@@ -1,0 +1,36 @@
+import { describe, expect, test } from "vitest";
+
+import { ApiError } from "../../api/errors";
+import { fieldOf, hostOf, modeOf, parsePort } from "./gateway";
+
+describe("gateway settings helpers", () => {
+  test("modeOf maps a saved host to its choice", () => {
+    expect(modeOf("127.0.0.1")).toBe("local");
+    expect(modeOf("::1")).toBe("local");
+    expect(modeOf("0.0.0.0")).toBe("all");
+    expect(modeOf("192.0.2.10")).toBe("address");
+  });
+
+  test("hostOf sends the host of the choice, trimmed", () => {
+    expect(hostOf("local", "x")).toBe("127.0.0.1");
+    expect(hostOf("all", "")).toBe("0.0.0.0");
+    expect(hostOf("address", " 192.0.2.10 ")).toBe("192.0.2.10");
+  });
+
+  test("parsePort reads a whole number of at most five digits", () => {
+    expect(parsePort("7775")).toBe(7775);
+    expect(parsePort(" 80 ")).toBe(80);
+    expect(parsePort("0")).toBe(0);
+    expect(parsePort("")).toBeNull();
+    expect(parsePort("7.5")).toBeNull();
+    expect(parsePort("abc")).toBeNull();
+    expect(parsePort("123456")).toBeNull();
+  });
+
+  test("fieldOf names the field of an API error", () => {
+    expect(fieldOf(new ApiError(409, "port_in_use", "m", { field: "port" }))).toBe("port");
+    expect(fieldOf(new ApiError(400, "invalid_host", "m", { field: "host" }))).toBe("host");
+    expect(fieldOf(new ApiError(400, "invalid_host", "m", {}))).toBeNull();
+    expect(fieldOf(new Error("x"))).toBeNull();
+  });
+});

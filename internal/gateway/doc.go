@@ -23,6 +23,12 @@
 // both 127.0.0.1 and [::1] with its port, so no other program can answer
 // for the name localhost.
 //
+// With gateway.lan the gateway can bind an address that other machines
+// reach: one address of the machine, or 0.0.0.0. On 0.0.0.0 it also holds
+// [::1], and its Host check admits 127.0.0.1, [::1], localhost and each
+// address of the machine at the time of the bind, with the port. It admits
+// no host name.
+//
 // The package starts no process and imports no service above it. The fleet
 // is a Targets value that the daemon passes in.
 package gateway
