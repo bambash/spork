@@ -2,12 +2,17 @@ import { describe, expect, test } from "vitest";
 
 import { ApiError } from "../../api/errors";
 import type { Model } from "../../api/types.gen";
+import { fakeInstance } from "../../test/fakeDaemon";
 import {
   ALL,
   NO_FILTER,
+  deleteRefusalKey,
   distinct,
   filterModels,
   folderFieldOf,
+  inManagedFolder,
+  isLoaded,
+  remainingPaths,
   storageByFormat,
   withFolder,
   withMainFolder,
@@ -76,5 +81,50 @@ describe("the Models page helpers", () => {
     expect(folderFieldOf(new ApiError(400, "folder_not_found", "m", { field: "extra_dirs" }))).toBe("extra");
     expect(folderFieldOf(new ApiError(500, "file_unwritable", "m", {}))).toBeNull();
     expect(folderFieldOf(new Error("x"))).toBeNull();
+  });
+});
+
+describe("inManagedFolder", () => {
+  test.each([
+    ["/models/main/tern-9b.gguf", "/models/main", true],
+    ["/models/main/mapleworks/heron/heron.gguf", "/models/main/", true],
+    ["\\models\\Main\\tern-9b.gguf", "\\Models\\main", true],
+    ["/models/mainly/tern-9b.gguf", "/models/main", false],
+    ["/models/more/tern-9b.gguf", "/models/main", false],
+    ["/models/main", "/models/main", false],
+    ["/models/main/tern-9b.gguf", "", false],
+  ])("%s in %s is %s", (path, dir, want) => {
+    expect(inManagedFolder(model({ path }), dir)).toBe(want);
+  });
+
+  test("a demo model is never in it", () => {
+    expect(inManagedFolder(model({ demo: true }), "/models/main")).toBe(false);
+  });
+});
+
+describe("isLoaded", () => {
+  test("counts only an instance that holds the engine", () => {
+    const id = "gguf-tern-9b-0a1b2c3d";
+    expect(isLoaded([fakeInstance({ model: id, state: "ready" })], id)).toBe(true);
+    expect(isLoaded([fakeInstance({ model: id, state: "stopped" })], id)).toBe(false);
+    expect(isLoaded([fakeInstance({ model: "other", state: "ready" })], id)).toBe(false);
+  });
+});
+
+describe("the errors of a delete", () => {
+  test("a known code has its own title, any other error the general one", () => {
+    expect(deleteRefusalKey(new ApiError(409, "model_path_link", "m", {}))).toBe("models.delete.refused.link");
+    expect(deleteRefusalKey(new ApiError(409, "model_holds_another", "m", {}))).toBe(
+      "models.delete.refused.holdsAnother",
+    );
+    expect(deleteRefusalKey(new ApiError(500, "internal_error", "m", {}))).toBe("models.delete.failed");
+    expect(deleteRefusalKey(new Error("m"))).toBe("models.delete.failed");
+  });
+
+  test("the remaining paths come from the detail of an incomplete delete only", () => {
+    const incomplete = new ApiError(500, "model_delete_incomplete", "m", { remaining: ["/models/main/a.gguf", 3] });
+    expect(remainingPaths(incomplete)).toEqual(["/models/main/a.gguf"]);
+    expect(remainingPaths(new ApiError(409, "model_in_use", "m", { remaining: ["/x"] }))).toEqual([]);
+    expect(remainingPaths(null)).toEqual([]);
   });
 });

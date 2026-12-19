@@ -81,3 +81,21 @@
   padding-bottom: var(--space-2);
   border-bottom: var(--line) solid var(--rule);
 }
+
+/* The paths of a delete. A long list scrolls inside the dialog. */
+.deletePaths {
+  list-style: none;
+  margin: var(--space-2) 0 0;
+  padding: var(--space-2);
+  max-height: 16rem;
+  overflow: auto;
+  display: grid;
+  gap: var(--space-1);
+  border: var(--line) solid var(--rule);
+}
+
+.pathSize {
+  color: var(--ink-2);
+  font-size: var(--text-small);
+  white-space: nowrap;
+}

@@ -1,5 +1,5 @@
-// The Models page as code: the filter of the list, the storage summary, and
-// the model folders (the query, the save, and the field of a refusal).
+// The Models page as code: the filter of the list, the storage summary, the
+// model folders (the query, the save, and the field of a refusal), and the delete of a model.
 
 import { useMutation, useQuery, useQueryClient, type UseMutationResult, type UseQueryResult } from "@tanstack/react-query";
 
@@ -7,12 +7,29 @@ import { ApiError } from "../../api/errors";
 import { useApiClient, useSessionState } from "../../api/provider";
 import { queryKeys } from "../../api/queries";
 import {
+  CodeModelDeleteIncomplete,
+  CodeModelDeleteStale,
+  CodeModelDeleteTooLarge,
+  CodeModelDownloading,
+  CodeModelHoldsAnother,
+  CodeModelInUse,
+  CodeModelNotFound,
+  CodeModelNotManaged,
+  CodeModelPathLink,
+  CodeModelPathOutside,
+  ModelDeleteDetailRemaining,
   ModelFoldersFieldDir,
   ModelFoldersFieldExtraDirs,
+  type Instance,
   type Model,
+  type ModelDeletePreview,
+  type ModelDeleteRequest,
+  type ModelDeleteResult,
   type ModelFolders,
   type ModelFoldersRequest,
 } from "../../api/types.gen";
+import type { StringKey } from "../../strings";
+import { isActive } from "../serve/fleet";
 
 /** The value of a filter that lets every model through. */
 export const ALL = "";
@@ -144,5 +161,92 @@ export function useSaveModelFolders(): UseMutationResult<ModelFolders, unknown, 
       queryClient.setQueryData(queryKeys.modelFolders, data);
       void queryClient.invalidateQueries({ queryKey: queryKeys.models });
     },
+  });
+}
+
+/** Returns a path in one form for a comparison: forward slashes, no slash at the end, lower case. */
+function comparablePath(path: string): string {
+  return path.trim().replace(/\\/g, "/").replace(/\/+/g, "/").replace(/\/$/, "").toLowerCase();
+}
+
+/**
+ * Reports whether a model lies inside the main models folder, so the page
+ * offers its delete. Case does not count, as on Windows. The daemon checks
+ * again and refuses a model of another folder.
+ */
+export function inManagedFolder(model: Model, dir: string): boolean {
+  if (model.demo || model.path === "") {
+    return false;
+  }
+  const root = comparablePath(dir);
+  return root !== "" && comparablePath(model.path).startsWith(`${root}/`);
+}
+
+/** Reports whether an instance that holds the engine serves the model. Its files cannot be deleted then. */
+export function isLoaded(instances: readonly Instance[], modelId: string): boolean {
+  return instances.some((instance) => instance.model === modelId && isActive(instance));
+}
+
+/** The title of each refusal of a delete, by its code. */
+const DELETE_REFUSALS: Readonly<Record<string, StringKey>> = {
+  [CodeModelNotManaged]: "models.delete.refused.notManaged",
+  [CodeModelInUse]: "models.delete.refused.inUse",
+  [CodeModelDownloading]: "models.delete.refused.downloading",
+  [CodeModelPathLink]: "models.delete.refused.link",
+  [CodeModelPathOutside]: "models.delete.refused.outside",
+  [CodeModelDeleteStale]: "models.delete.refused.stale",
+  [CodeModelDeleteTooLarge]: "models.delete.refused.tooLarge",
+  [CodeModelDeleteIncomplete]: "models.delete.refused.incomplete",
+  [CodeModelNotFound]: "models.delete.refused.notFound",
+  [CodeModelHoldsAnother]: "models.delete.refused.holdsAnother",
+};
+
+/** Returns the key of the title for an error of a delete or of its preview. */
+export function deleteRefusalKey(error: unknown): StringKey {
+  return (error instanceof ApiError ? DELETE_REFUSALS[error.code] : undefined) ?? "models.delete.failed";
+}
+
+/** Reports whether a delete was refused because the paths changed since the preview. */
+export function isStaleDelete(error: unknown): boolean {
+  return error instanceof ApiError && error.code === CodeModelDeleteStale;
+}
+
+/** Returns the paths that a delete left on the disk, from its error, or an empty list. */
+export function remainingPaths(error: unknown): string[] {
+  if (!(error instanceof ApiError) || error.code !== CodeModelDeleteIncomplete) {
+    return [];
+  }
+  const value = error.detail[ModelDeleteDetailRemaining];
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+}
+
+/** POST /api/v1/library/{id}/delete/preview: every path of the delete, the size and the token. It changes nothing. */
+export function useDeletePreview(): UseMutationResult<ModelDeletePreview, unknown, string> {
+  const client = useApiClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      client.request<ModelDeletePreview>("POST", `/library/${encodeURIComponent(id)}/delete/preview`),
+  });
+}
+
+/** What a delete sends: the model and the token of its preview. */
+export interface DeleteRequest {
+  readonly id: string;
+  readonly token: string;
+}
+
+/**
+ * POST /api/v1/library/{id}/delete. The list of models is read again after
+ * it, also after a refusal: a delete that stopped part way removed files.
+ */
+export function useDeleteModel(): UseMutationResult<ModelDeleteResult, unknown, DeleteRequest> {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, token }: DeleteRequest) => {
+      const body: ModelDeleteRequest = { token };
+      return client.request<ModelDeleteResult>("POST", `/library/${encodeURIComponent(id)}/delete`, { body });
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.models }),
   });
 }

@@ -935,6 +935,31 @@ export const table = {
   "downloads.action.resume.named": "Resume {name}",
   "downloads.action.retry.named": "Retry {name}",
   "downloads.action.cancel.named": "Cancel {name}",
+  "models.delete": "Delete",
+  "models.deleteNamed": "Delete {model}",
+  "models.delete.unloadFirst": "Unload this model before you delete it.",
+  "models.delete.title": "Delete {model}?",
+  "models.delete.reading": "Listing the files of this model",
+  "models.delete.final":
+    "{model} takes {size} on the disk. Spork deletes every path below from the main models folder. A delete is final: there is no recycle bin and no undo.",
+  "models.delete.paths": "Files and folders that Spork deletes",
+  "models.delete.keep": "Keep",
+  "models.delete.previewAgain": "Preview again",
+  "models.delete.done": "{model} was deleted.",
+  "models.delete.done.body": "{size} of disk space is free again.",
+  "models.delete.remaining": "Still on the disk",
+  "models.delete.failed": "The model was not deleted.",
+  "models.delete.refused.notManaged": "Spork only reads this folder",
+  "models.delete.refused.inUse": "This model is loaded",
+  "models.delete.refused.downloading": "A download writes to this model",
+  "models.delete.refused.link": "A path of this model is a link",
+  "models.delete.refused.outside": "A path of this model is outside the main models folder",
+  "models.delete.refused.stale": "The files of this model changed since the preview",
+  "models.delete.refused.tooLarge": "This model has too many files to list",
+  "models.delete.refused.incomplete": "The delete stopped part way",
+  "models.delete.refused.notFound": "Spork no longer finds this model",
+  "models.delete.refused.holdsAnother":
+    "This folder also holds another model. Spork deletes one model at a time. Move the other model out of the folder, or delete it first.",
 } as const satisfies Record<string, Entry>;
 
 /** A key of the string table. */
