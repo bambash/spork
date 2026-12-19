@@ -34,9 +34,9 @@ a check on a real RTX Spark before it is merged.
 |---|---|---|---|
 | 1 | Repository bootstrap: docs, CI, module skeleton | | Sup |
 | 2 | Config: home directory, config file and defaults | 1 | |
-| 3 | Daemon: lifecycle, single instance and run file | 2, 4 | |
+| 3 | Daemon: lifecycle, single instance and run file | 2, 4, 7 | |
 | 4 | API: control-plane server, security and event stream | 2 | |
-| 5 | Web UI: design tokens, app shell and embedded build | 3 | Sup |
+| 5 | Web UI: design tokens, app shell and embedded build | 3, 4 | Sup. Two pull requests: the design system and shell need nothing; the API client and live data need 3 and 4. |
 | 6 | Engine: the engine contract and the fake engine | 1 | |
 | 7 | Proc: process start, trees, identity and log capture | 1 | HW |
 | 8 | Fleet: start, watch and stop one instance | 3, 6, 7 | |
@@ -48,7 +48,7 @@ a check on a real RTX Spark before it is merged.
 
 | # | Issue | Depends on | Notes |
 |---|---|---|---|
-| 12 | Winsys: Win32 bindings for power, processes and system facts | 1 | HW |
+| 12 | Winsys: Win32 bindings for power, processes and system facts | 7 | HW |
 | 13 | Machine: hardware identity and the memory share | 3, 12 | HW |
 | 14 | Telemetry: live sampler and history | 13 | HW |
 | 15 | Guard: sleep guard with the display rule | 8, 12 | HW |
@@ -60,6 +60,7 @@ a check on a real RTX Spark before it is merged.
 | 21 | Doctor: storage and environment checks | 13, 18 | HW |
 | 22 | Web UI: Home vitals and the memory plate | 5, 14 | |
 | 23 | Web UI: Doctor page and the grade card | 5, 18 | |
+| 82 | Config: owner-only access to the home folder on Windows | 2, 12 | HW |
 
 ### M2 Engines
 
@@ -153,17 +154,23 @@ a check on a real RTX Spark before it is merged.
 
 ## Order of work
 
-Lanes run in parallel inside a wave, three at most (the reference machine has little free
-RAM while a model is loaded). A wave starts when the issues it depends on are merged.
+A wave lists the issues that can start when the waves before it are merged. At most four
+lanes run at once (the reference machine has little free RAM while a model is loaded), so
+a large wave runs in parts. Inside a wave, an issue that depends on another issue of the
+same wave starts after it.
+
+An issue that builds a library and adds one block to the daemon can start before the
+daemon lands. Its lane builds and tests the library, then rebases and adds the block.
+Issues 8 and 9 work this way: they start with issue 3, not after it.
 
 | Wave | Issues | Why together |
 |---|---|---|
 | 0 | 1 | Everything needs the skeleton and CI. |
-| 1 | 2, 6, 7, 11 | No shared files. |
+| 1 | 2, 5 (first half), 6, 7, 11 | No shared files. |
 | 2 | 4, 12, 35 | The API is a library that needs only config; the other two are leaf packages. |
-| 3 | 3, 24 | The daemon serves the API, so it comes after it. |
-| 4 | 5, 8, 18 | Shell, fleet and Doctor framework all sit on the daemon and the API. |
-| 5 | 9, 13, 25 | |
+| 3 | 3, 8, 9, 24 | The daemon serves the API, so it comes after it. Fleet and gateway add their daemon block when it lands. |
+| 4 | 5 (second half), 18 | The workbench client and the Doctor framework sit on the daemon and the API. |
+| 5 | 13, 25, 82 | |
 | 6 | 10, 14, 15, 16 | M0 closes when 10 lands. |
 | 7 | 17, 19, 20, 21, 22, 23 | M1 closes. |
 | 8 | 26, 28, 30, 32, 36, 37 | Adapters are independent of each other. |
