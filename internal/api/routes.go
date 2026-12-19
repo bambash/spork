@@ -38,6 +38,7 @@ func (s *Server) routes() {
 
 	s.route("GET /api/v1/models", session, s.handleModels)
 	s.route("GET /api/v1/models/{id}/settings", session, s.handleModelSettings)
+	s.route("GET /api/v1/engines", session, s.handleEngines)
 	s.route("GET /api/v1/fleet", session, s.handleFleet)
 	s.route("POST /api/v1/fleet/instances", session, s.handleInstanceStart)
 	s.route("DELETE /api/v1/fleet/instances/{id}", session, s.handleInstanceStop)
@@ -51,6 +52,8 @@ func (s *Server) routes() {
 	s.route("DELETE /api/v1/gateway/keys/{id}", session, s.handleGatewayKeyRevoke)
 	s.route("GET /api/v1/settings/models", session, s.handleModelFolders)
 	s.route("PUT /api/v1/settings/models", session, s.handleModelFoldersPut)
+	s.route("GET /api/v1/settings/engines", session, s.handleEngineFolders)
+	s.route("PUT /api/v1/settings/engines", session, s.handleEngineFoldersPut)
 
 	s.route("GET /api/v1/doctor", session, s.handleDoctor)
 	s.route("POST /api/v1/doctor/fixes/{id}/preview", session, s.handleDoctorPreview)

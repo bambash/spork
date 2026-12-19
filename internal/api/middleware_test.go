@@ -564,6 +564,8 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 	}
 	s.srv.services.GatewayKeys = &stubGatewayKeys{}
 	s.srv.services.ModelFolders = &stubModelFolders{out: apitypes.ModelFolders{ExtraDirs: []string{}}}
+	s.srv.services.Engines = &stubEngines{out: apitypes.EnginesResponse{Engines: []apitypes.Engine{}}}
+	s.srv.services.EngineFolders = &stubEngineFolders{out: apitypes.EngineFolders{Dirs: []string{}}}
 	first, second := s.signIn(), s.signIn()
 	at := withHost(s.host)
 	asWorkbench := func(r *http.Request) {
@@ -620,6 +622,9 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 		request(http.MethodDelete, "/api/v1/gateway/keys/a1b2c3d4e5f6", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/settings/models", at, withBearer(s.token)),
 		request(http.MethodPut, "/api/v1/settings/models", at, withBearer(s.token), withJSON(`{"dir":"","extra_dirs":[]}`)),
+		request(http.MethodGet, "/api/v1/engines", at, withBearer(s.token)),
+		request(http.MethodGet, "/api/v1/settings/engines", at, withBearer(s.token)),
+		request(http.MethodPut, "/api/v1/settings/engines", at, withBearer(s.token), withJSON(`{"dirs":[]}`)),
 
 		request(http.MethodGet, "/api/v1/nothing", at, withBearer(s.token)),
 		request(http.MethodDelete, "/api/v1/meta", at, withBearer(s.token)),

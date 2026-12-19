@@ -223,3 +223,57 @@ func TestFoundInstallsStopsWhenTheContextEnds(t *testing.T) {
 		t.Errorf("copy root = %q, want %q", inst.Root, d1)
 	}
 }
+
+func TestFoundInstallsSetDirsSearchesTheNewFolders(t *testing.T) {
+	d1, d2 := t.TempDir(), t.TempDir()
+	p := &probeEngine{id: engine.Basalt, copies: map[string]engine.Installation{d1: okCopy(d1), d2: okCopy(d2)}}
+	f := newFoundInstalls([]engine.Engine{p}, []string{d1}, noEnv, testLogger(&syncBuffer{}))
+	ctx := context.Background()
+	first, _, err := f.Installation(ctx, engine.Basalt)
+	if err != nil || first.Root != d1 {
+		t.Fatalf("Installation = %+v, %v; want the copy in %s", first, err, d1)
+	}
+
+	f.setDirs([]string{d2, "relative", d2})
+	if want := []string{d2}; !slices.Equal(f.dirs, want) {
+		t.Errorf("dirs = %q, want %q", f.dirs, want)
+	}
+	second, _, err := f.Installation(ctx, engine.Basalt)
+	if err != nil || second.Root != d2 {
+		t.Errorf("Installation after setDirs = %+v, %v; want the copy in %s", second, err, d2)
+	}
+	// The copy that an instance started with is a value: it does not change.
+	if first.Root != d1 {
+		t.Errorf("the first copy changed to %s", first.Root)
+	}
+}
+
+// The folders change while starts and lists run. Run with -race on Linux.
+func TestFoundInstallsSetDirsWhileSearchesRun(t *testing.T) {
+	d1, d2 := t.TempDir(), t.TempDir()
+	p := &probeEngine{id: engine.Basalt, copies: map[string]engine.Installation{d1: okCopy(d1), d2: okCopy(d2)}}
+	f := newFoundInstalls([]engine.Engine{p}, []string{d1}, noEnv, testLogger(&syncBuffer{}))
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for range 20 {
+				if _, _, err := f.Installation(context.Background(), engine.Basalt); err != nil {
+					t.Error(err)
+					return
+				}
+				if _, _, err := f.listCopy(context.Background(), p); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		})
+	}
+	for i := range 20 {
+		if i%2 == 0 {
+			f.setDirs([]string{d2})
+		} else {
+			f.setDirs([]string{d1, d2})
+		}
+	}
+	wg.Wait()
+}

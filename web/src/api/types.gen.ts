@@ -468,6 +468,105 @@ export const CodeFixTokenInvalid = "fix_token_invalid";
 export const CodeFixNotApplied = "fix_not_applied";
 
 //////////
+// source: engines.go
+
+/**
+ * Engine is one engine that this daemon knows, with the copy of it that
+ * Spork found.
+ */
+export interface Engine {
+  /**
+   * ID names the engine, such as "basalt". Model.Engine holds the same ID.
+   */
+  id: string;
+  /**
+   * Name is the name that people read, such as "llama.cpp".
+   */
+  name: string;
+  /**
+   * Formats are the model formats that the engine serves, such as "gguf".
+   */
+  formats: string[];
+  /**
+   * State is EngineStateWorking, EngineStateFailed or EngineStateNotFound.
+   */
+  state: string;
+  /**
+   * Folder is the folder of the copy. It is empty when Spork found no copy.
+   */
+  folder: string;
+  /**
+   * Program is the program of the copy that a start runs. It is empty when
+   * Spork found no copy, or when the probe could not tell.
+   */
+  program: string;
+  /**
+   * Version is the version as the copy reports it. It is empty when the
+   * probe could not read it.
+   */
+  version: string;
+  /**
+   * Problem says in plain words what is wrong with the copy and what to
+   * do. It is empty for a copy without a problem.
+   */
+  problem: string;
+}
+/**
+ * EngineStateWorking: Spork found a copy, and the probe says that it
+ * can run. Problem may still hold something worth showing.
+ */
+export const EngineStateWorking = "working";
+/**
+ * EngineStateFailed: Spork found a copy, and the probe says that it
+ * cannot run. Problem says why.
+ */
+export const EngineStateFailed = "failed";
+/**
+ * EngineStateNotFound: no engine folder holds a copy of the engine.
+ */
+export const EngineStateNotFound = "not_found";
+/**
+ * EnginesResponse is the answer of GET /api/v1/engines. Each read probes the
+ * engine folders again.
+ */
+export interface EnginesResponse {
+  /**
+   * Engines are the engines that this daemon knows, the primary engine
+   * first.
+   */
+  engines: Engine[];
+}
+/**
+ * EngineFolders is the answer of GET and PUT /api/v1/settings/engines:
+ * engines.dirs as the config file holds it.
+ */
+export interface EngineFolders {
+  /**
+   * Dirs are the folders that hold a copy of an engine that Spork did not
+   * install: the install folder of a copy, or its bin folder.
+   */
+  dirs: string[];
+}
+/**
+ * EngineFoldersRequest is the body of PUT /api/v1/settings/engines. It holds
+ * the whole list: a folder that it leaves out is removed. The next start of
+ * a model and the next list of the engines use the new folders. The codes
+ * of a refusal are CodeFolderNotFound, CodeFolderRepeated and the codes of
+ * the config rules for a folder.
+ */
+export interface EngineFoldersRequest {
+  /**
+   * Dirs are the engine folders as full paths.
+   */
+  dirs: string[];
+}
+/**
+ * EngineFoldersFieldDirs is the value of the detail "field" of an error of
+ * PUT /api/v1/settings/engines that is about a folder.
+ */
+export const EngineFoldersFieldDirs = "dirs";
+
+//////////
 // source: errors.go
 
 /**

@@ -10,6 +10,8 @@ import {
   TopicFleetInstance,
   TopicVitals,
   type ChatChunk,
+  type Engine,
+  type EngineFolders,
   type Instance,
   type Meta,
   type Model,
@@ -99,6 +101,12 @@ export const fakeModelSettings: ModelSettingsResponse = {
     { key: "chat-template", label: "Chat template", help: "The name of a chat template.", type: "string",
       group: "advanced", unit: "", min: null, max: null, choices: [], default: null },
   ],
+};
+
+/** The engine of the fake daemon: the fake engine with its built-in copy. Invented values. */
+export const fakeEngine: Engine = {
+  id: "fake", name: "Fake engine", formats: ["fake"], state: "working",
+  folder: "/opt/sample/spork", program: "/opt/sample/spork/spork", version: "0.9.0", problem: "",
 };
 
 /** Returns an instance of the fake daemon in the given state. Invented values. */
@@ -302,6 +310,20 @@ export class FakeDaemon {
   refuseFolders: { status: number; code: string; message: string; field: string } | null = null;
   /** The bodies of the saves of the folders, parsed. */
   readonly folderSaves: unknown[] = [];
+  /** The engines that the engine route sends. */
+  engines: Engine[] = [fakeEngine];
+  /** The number of reads of the engine list. A look at the engine folders is a read. */
+  engineReads = 0;
+  /** "off" answers the engine route with 503 not_available. */
+  engineService: "on" | "off" = "on";
+  /** The engine folders that the folder routes send. Invented paths. */
+  engineFolders: EngineFolders = { dirs: ["/engines/basalt"] };
+  /** "off" answers the engine folder routes with 503 not_available, as a daemon in demo mode. */
+  engineFolderService: "on" | "off" = "on";
+  /** Set to refuse the saves of the engine folders with this error. An empty field sends no field. */
+  refuseEngineFolders: { status: number; code: string; message: string; field: string } | null = null;
+  /** The bodies of the saves of the engine folders, parsed. */
+  readonly engineFolderSaves: unknown[] = [];
   /** The lines of the engine log that the log route sends. */
   logLines: string[] = ["fake engine: listening", "fake engine: model read"];
   /** The vitals samples, oldest first. The history route sends them all, the vitals route the last. */
@@ -474,6 +496,13 @@ export class FakeDaemon {
         return this.#folders(() => json(200, this.modelFolders));
       case "PUT /api/v1/settings/models":
         return this.#folders(() => this.#saveFolders(init.body));
+      case "GET /api/v1/engines":
+        this.engineReads += 1;
+        return this.#service(this.engineService, "engines", () => json(200, { engines: this.engines }));
+      case "GET /api/v1/settings/engines":
+        return this.#service(this.engineFolderService, "engine_folders", () => json(200, this.engineFolders));
+      case "PUT /api/v1/settings/engines":
+        return this.#service(this.engineFolderService, "engine_folders", () => this.#saveEngineFolders(init.body));
       case "GET /api/v1/fleet":
         return this.#fleet(() => json(200, { instances: this.instances }));
       case "GET /api/v1/vitals":
@@ -637,6 +666,28 @@ export class FakeDaemon {
       extra_dirs: extra.filter((dir): dir is string => typeof dir === "string"),
     };
     return json(200, this.modelFolders);
+  }
+
+  // A route answers 503 when this daemon runs without its service.
+  #service(state: "on" | "off", feature: string, answer: () => Response): Response {
+    if (state === "off") {
+      return error(503, "not_available", `This Spork runs without the service that this route needs: ${feature}.`, {
+        feature,
+      });
+    }
+    return answer();
+  }
+
+  #saveEngineFolders(body: BodyInit | null | undefined): Response {
+    const parsed = parseBody(body);
+    this.engineFolderSaves.push(parsed);
+    if (this.refuseEngineFolders) {
+      const { status, code, message, field } = this.refuseEngineFolders;
+      return error(status, code, message, field === "" ? {} : { field });
+    }
+    const dirs = Array.isArray(parsed["dirs"]) ? parsed["dirs"] : [];
+    this.engineFolders = { dirs: dirs.filter((dir): dir is string => typeof dir === "string") };
+    return json(200, this.engineFolders);
   }
 
   #start(body: BodyInit | null | undefined): Response {
