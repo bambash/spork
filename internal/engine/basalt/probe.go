@@ -1,0 +1,181 @@
+package basalt
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"spork/internal/engine"
+)
+
+// The codes of the problems that Probe finds.
+const (
+	// ProblemNotRunning means that the program did not start.
+	ProblemNotRunning = "engine_not_running"
+	// ProblemNoAnswer means that the program did not answer in time.
+	ProblemNoAnswer = "engine_no_answer"
+	// ProblemExit means that the program ended with an error.
+	ProblemExit = "engine_exit_error"
+	// ProblemVersion means that the program answered with text that is not
+	// a version.
+	ProblemVersion = "engine_version_unreadable"
+	// ProblemPythonMissing means that the Python environment of the install
+	// is missing.
+	ProblemPythonMissing = "python_env_missing"
+	// ProblemCublasMissing means that a cuBLAS library is neither beside the
+	// program nor in a folder of the search path.
+	ProblemCublasMissing = "library_missing"
+	// ProblemVisionMissing means that the vision sidecar is missing.
+	ProblemVisionMissing = "vision_sidecar_missing"
+)
+
+// cublasLibraries are the libraries that the release archive does not hold
+// and that the engine needs at its first matrix product (FN-32).
+func cublasLibraries() []string { return []string{"cublas64_13.dll", "cublasLt64_13.dll"} }
+
+// versionPattern is the text of a version: three numbers, an optional "v" in
+// front, and an optional suffix that a fork may add. The whole answer is one
+// line.
+var versionPattern = regexp.MustCompile(`^v?\d+\.\d+\.\d+(?:[-+.][0-9A-Za-z.+-]{0,40})?$`)
+
+// Probe looks at one folder and describes the copy of Basalt in it. The
+// folder is the install root, or its bin folder: the answer holds the root
+// in both cases. A folder with no launcher gives CodeNotAnInstall.
+//
+// Probe runs "basalt --version" and looks at files. It never runs "serve",
+// "doctor" or "config check", and never runs Python.
+//
+// A copy that cannot serve is broken: its launcher does not answer, or it has
+// no Python environment, or a cuBLAS library is missing. The launcher would
+// start, and the server or the first load would fail. A copy that can serve
+// with a part missing is degraded: the vision sidecar is optional, because
+// "vision dynamic" encodes inside the engine.
+func (a *Adapter) Probe(ctx context.Context, dir string) (engine.Installation, error) {
+	root, exe, ok := a.findRoot(dir)
+	if !ok {
+		return engine.Installation{}, engine.NewError(engine.CodeNotAnInstall, "",
+			"the folder holds no copy of Basalt: there is no bin\\%s in it", ExecutableName)
+	}
+	inst := engine.Installation{Engine: engine.Basalt, Root: root, Executable: exe, Health: engine.HealthOK}
+
+	env, err := a.scrubbedEnv()
+	if err != nil {
+		return engine.Installation{}, err
+	}
+	var broken, degraded []engine.Problem
+
+	version, problem := a.readVersion(ctx, exe, root, env)
+	if err := ctx.Err(); err != nil {
+		return engine.Installation{}, err
+	}
+	inst.Version = version
+	if problem != nil {
+		broken = append(broken, *problem)
+	}
+	if !a.isFile(filepath.Join(root, ".venv", "Scripts", "python.exe")) {
+		broken = append(broken, engine.Problem{Code: ProblemPythonMissing, Message: "The Python environment of this copy is missing. " +
+			"Run \"uv sync --locked\" in the install folder, or let Spork repair the install."})
+	}
+	for _, lib := range a.missingLibraries(filepath.Dir(exe), envValue(env, "PATH")) {
+		broken = append(broken, engine.Problem{Code: ProblemCublasMissing, Message: "The library " + lib + " is not beside basalt.exe and not in a folder of the search path. " +
+			"Copy the cuBLAS 13 libraries for Windows on Arm next to basalt.exe, or let Spork repair the install."})
+	}
+	if !a.isFile(filepath.Join(filepath.Dir(exe), "basalt-vision.exe")) {
+		degraded = append(degraded, engine.Problem{Code: ProblemVisionMissing, Message: "basalt-vision.exe is missing from the bin folder. " +
+			"Models still serve, and images work with \"vision dynamic\" only."})
+	}
+
+	inst.Problems = slices.Concat(broken, degraded)
+	switch {
+	case len(broken) > 0:
+		inst.Health = engine.HealthBroken
+	case len(degraded) > 0:
+		inst.Health = engine.HealthDegraded
+	}
+	return inst, nil
+}
+
+// findRoot returns the install root and the launcher of a folder that is a
+// root or its bin folder.
+func (a *Adapter) findRoot(dir string) (root, exe string, ok bool) {
+	if dir == "" {
+		return "", "", false
+	}
+	dir = filepath.Clean(dir)
+	if !filepath.IsAbs(dir) {
+		return "", "", false
+	}
+	if a.isFile(filepath.Join(dir, "bin", ExecutableName)) {
+		return dir, filepath.Join(dir, "bin", ExecutableName), true
+	}
+	if strings.EqualFold(filepath.Base(dir), "bin") && a.isFile(filepath.Join(dir, ExecutableName)) {
+		return filepath.Dir(dir), filepath.Join(dir, ExecutableName), true
+	}
+	return "", "", false
+}
+
+// readVersion runs "basalt --version" and returns the version, or a problem.
+func (a *Adapter) readVersion(ctx context.Context, exe, root string, env []string) (string, *engine.Problem) {
+	res, err := a.runner.Run(ctx, Command{
+		Path: exe, Args: []string{"--version"}, Dir: root, Env: env,
+		Timeout: versionTimeout, MaxOutput: 4 << 10,
+	})
+	switch {
+	case ctx.Err() != nil:
+		return "", nil
+	case errors.Is(err, ErrTimeout):
+		return "", &engine.Problem{Code: ProblemNoAnswer, Message: "basalt.exe did not answer \"--version\" in time. " +
+			"Run it by hand to see why, or reinstall the engine."}
+	case err != nil:
+		return "", &engine.Problem{Code: ProblemNotRunning, Message: "basalt.exe does not start. " +
+			"The file may be damaged, or it may be built for another processor. Reinstall the engine."}
+	case res.ExitCode != 0:
+		return "", &engine.Problem{Code: ProblemExit, Message: "basalt.exe ended with an error when asked for its version. " +
+			"Run it by hand to see why, or reinstall the engine."}
+	}
+	answer := res.Stdout
+	if len(strings.TrimSpace(string(answer))) == 0 {
+		answer = res.Stderr
+	}
+	version := strings.TrimSpace(string(answer))
+	if !versionPattern.MatchString(version) {
+		return "", &engine.Problem{Code: ProblemVersion, Message: "basalt.exe answered \"--version\" with text that is not a version, so it may not be Basalt. " +
+			"Check the install folder, or reinstall the engine."}
+	}
+	return version, nil
+}
+
+// missingLibraries returns the cuBLAS libraries that are neither in binDir
+// nor in a folder of the search path.
+func (a *Adapter) missingLibraries(binDir, searchPath string) []string {
+	folders := append([]string{binDir}, filepath.SplitList(searchPath)...)
+	var missing []string
+	for _, lib := range cublasLibraries() {
+		found := false
+		for _, folder := range folders {
+			folder = strings.Trim(folder, `"`)
+			if folder != "" && filepath.IsAbs(folder) && a.isFile(filepath.Join(folder, lib)) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			missing = append(missing, lib)
+		}
+	}
+	return missing
+}
+
+// envValue returns the value of a variable in a list of NAME=value entries.
+// Names compare without case, as Windows compares them.
+func envValue(env []string, name string) string {
+	for _, entry := range env {
+		if n, v, ok := strings.Cut(entry, "="); ok && strings.EqualFold(n, name) {
+			return v
+		}
+	}
+	return ""
+}
