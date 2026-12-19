@@ -1467,3 +1467,170 @@ export interface Meta {
    */
   features: string[];
 }
+
+//////////
+// source: vitals.go
+
+/**
+ * TopicVitals is the topic of the event that the vitals sampler sends for
+ * each sample, every two seconds. Its data is a Vitals.
+ */
+export const TopicVitals = "vitals.sample";
+/**
+ * Vitals is one sample of the vitals of the machine.
+ * A value that Spork could not read is null, never zero: the reader failed,
+ * the device reports no such value, or the value needs a second sample.
+ * Every size is in bytes.
+ */
+export interface Vitals {
+  /**
+   * At is the time of the sample.
+   */
+  at: string /* RFC 3339 */;
+  /**
+   * GPU holds the numbers of the GPU.
+   */
+  gpu: VitalsGPU;
+  /**
+   * Memory holds the memory counters of Windows.
+   */
+  memory: VitalsMemory;
+  /**
+   * CPUUsePercent is the use of all logical processors together since
+   * the sample before, from 0 to 100. It is null in the first sample.
+   */
+  cpu_use_percent: number | null;
+  /**
+   * Disks has one entry for the disk of the home directory, and one for
+   * the disk of the models folder when the settings name one.
+   */
+  disks: VitalsDisk[];
+  /**
+   * Power holds the power source and the charge of the battery.
+   */
+  power: VitalsPower;
+}
+/**
+ * VitalsGPU holds the numbers of the GPU, as the NVIDIA tool prints them.
+ * The GPU is the device with the largest memory size, as in the machine
+ * profile.
+ */
+export interface VitalsGPU {
+  /**
+   * Name is the name of the GPU. It is empty when Spork has no numbers of
+   * the GPU.
+   */
+  name: string;
+  /**
+   * UtilizationPercent is the part of the last sample period in which
+   * the GPU ran work, from 0 to 100.
+   */
+  utilization_percent: number | null;
+  /**
+   * MemoryUsedBytes is the memory of the GPU in use.
+   */
+  memory_used_bytes: number | null;
+  /**
+   * MemoryTotalBytes is the memory of the GPU. On an RTX Spark it is the
+   * share that the firmware gives to the GPU.
+   */
+  memory_total_bytes: number | null;
+  /**
+   * TemperatureCelsius is the temperature of the GPU in degrees Celsius.
+   */
+  temperature_celsius: number | null;
+  /**
+   * PowerWatts is the power that the GPU draws, in watts.
+   */
+  power_watts: number | null;
+}
+/**
+ * VitalsMemory holds the memory counters of Windows. They do not hold the
+ * share of the GPU.
+ */
+export interface VitalsMemory {
+  /**
+   * AvailableBytes is the memory that Windows can give out at once.
+   */
+  available_bytes: number | null;
+  /**
+   * TotalBytes is the physical memory that Windows can use.
+   */
+  total_bytes: number | null;
+  /**
+   * CommitChargeBytes is the memory that all processes and Windows have
+   * committed.
+   */
+  commit_charge_bytes: number | null;
+  /**
+   * CommitLimitBytes is the most that can be committed: physical memory
+   * plus the page files at their current size.
+   */
+  commit_limit_bytes: number | null;
+}
+/**
+ * VitalsDisk is the space of the disk that holds one folder of Spork.
+ */
+export interface VitalsDisk {
+  /**
+   * Role says which folder: MachineFolderHome or MachineFolderModels.
+   */
+  role: MachineFolderRole;
+  /**
+   * FreeBytes is the free space that Spork can use.
+   */
+  free_bytes: number | null;
+  /**
+   * TotalBytes is the size of the disk.
+   */
+  total_bytes: number | null;
+}
+/**
+ * VitalsPowerSource says where the machine takes its power from.
+ */
+export type VitalsPowerSource = string;
+/**
+ * VitalsPowerAC: the machine runs on external power.
+ */
+export const VitalsPowerAC: VitalsPowerSource = "ac";
+/**
+ * VitalsPowerBattery: the machine runs on its battery.
+ */
+export const VitalsPowerBattery: VitalsPowerSource = "battery";
+/**
+ * VitalsPowerUnknown: Spork could not read the power source.
+ */
+export const VitalsPowerUnknown: VitalsPowerSource = "unknown";
+/**
+ * VitalsPower is the power state of the machine.
+ */
+export interface VitalsPower {
+  /**
+   * Source is the power source.
+   */
+  source: VitalsPowerSource;
+  /**
+   * BatteryPercent is the charge of the battery, from 0 to 100. It is null
+   * on a machine without a battery.
+   */
+  battery_percent: number | null;
+}
+/**
+ * VitalsResponse is the answer of GET /api/v1/vitals.
+ */
+export interface VitalsResponse {
+  /**
+   * Sample is the last sample. It is null before the first one.
+   */
+  sample: Vitals | null;
+}
+/**
+ * VitalsHistoryResponse is the answer of GET /api/v1/vitals/history.
+ */
+export interface VitalsHistoryResponse {
+  /**
+   * Samples holds the samples of the last ten minutes, oldest first. It
+   * is empty before the first sample.
+   */
+  samples: Vitals[];
+}

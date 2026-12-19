@@ -27,6 +27,7 @@ import (
 	"spork/internal/config"
 	"spork/internal/proc"
 	"spork/internal/store"
+	"spork/internal/telemetry"
 	"spork/internal/version"
 )
 
@@ -71,6 +72,10 @@ type Options struct {
 	// Logger, when not nil, takes the place of the daemon log and of the
 	// console. Tests use it.
 	Logger *slog.Logger
+	// Vitals, when not nil, takes the place of the readers of the vitals
+	// sampler. Tests use it, so that no test reads the machine or runs the
+	// NVIDIA tool.
+	Vitals *telemetry.Readers
 }
 
 // system is what Run takes from the machine. Tests replace it.
@@ -158,6 +163,7 @@ func run(ctx context.Context, opts Options, sys system) error {
 		endSessions: stale,
 		daemon:      newStopper(),
 		procs:       proc.New(log),
+		vitals:      opts.Vitals,
 	}
 	if err := buildServices(runCtx, w); err != nil {
 		endRun()

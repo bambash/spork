@@ -19,6 +19,7 @@ import (
 	"spork/internal/gateway"
 	"spork/internal/machine"
 	"spork/internal/proc"
+	"spork/internal/telemetry"
 	"spork/internal/version"
 	"spork/internal/webui"
 )
@@ -44,6 +45,9 @@ type wiring struct {
 	// procs starts, finds and stops processes, such as engines. Its log is
 	// the daemon log.
 	procs *proc.Manager
+	// vitals, when not nil, holds the readers of the vitals sampler in the
+	// place of the readers of the machine.
+	vitals *telemetry.Readers
 
 	// The blocks set these.
 	hub      *events.Hub
@@ -117,6 +121,34 @@ func buildServices(ctx context.Context, w *wiring) error {
 	if err := buildGateway(ctx, w, fleetMgr); err != nil {
 		return err
 	}
+
+	// The vitals sampler. It reads the real machine in demo mode too, as
+	// the machine profile does. It only reads.
+	var vitalsReaders telemetry.Readers
+	if w.vitals != nil {
+		vitalsReaders = *w.vitals
+	} else {
+		vitalsReaders = telemetry.SystemReaders(func() machine.Folders {
+			return machine.FoldersFrom(w.layout, w.cfg.Models)
+		})
+	}
+	sampler := telemetry.New(telemetry.Options{Readers: vitalsReaders, Events: w.hub, Logger: w.log})
+	samplerCtx, endSampler := context.WithCancel(ctx)
+	samplerDone := make(chan struct{})
+	go func() {
+		defer close(samplerDone)
+		sampler.Run(samplerCtx)
+	}()
+	w.onShutdown("vitals sampler", func(stopCtx context.Context) error {
+		endSampler()
+		select {
+		case <-samplerDone:
+			return nil
+		case <-stopCtx.Done():
+			return fmt.Errorf("wait for the vitals sampler: %w", stopCtx.Err())
+		}
+	})
+	w.services.Vitals = sampler
 
 	// Add a new service above this line.
 

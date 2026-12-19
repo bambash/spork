@@ -33,6 +33,8 @@ func (s *Server) routes() {
 	s.route("POST /api/v1/daemon/stop", session, s.handleDaemonStop)
 
 	s.route("GET /api/v1/machine", session, s.handleMachine)
+	s.route("GET /api/v1/vitals", session, s.handleVitals)
+	s.route("GET /api/v1/vitals/history", session, s.handleVitalsHistory)
 
 	s.route("GET /api/v1/models", session, s.handleModels)
 	s.route("GET /api/v1/models/{id}/settings", session, s.handleModelSettings)

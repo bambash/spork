@@ -556,6 +556,7 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 	// running yet.
 	s.srv.services.Machine = &fakeMachine{profile: fullProfile()}
 	s.srv.services.Fleet = &stubFleet{}
+	s.srv.services.Vitals = &fakeVitals{}
 	first, second := s.signIn(), s.signIn()
 	at := withHost(s.host)
 	asWorkbench := func(r *http.Request) {
@@ -590,6 +591,8 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 		request(http.MethodGet, "/api/v1/events?topics=Not-A-Topic", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/machine", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/machine", asWorkbench, withBearer(first), cookie),
+		request(http.MethodGet, "/api/v1/vitals", at, withBearer(s.token)),
+		request(http.MethodGet, "/api/v1/vitals/history", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/models", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/models/demo-mirepoix-9b/settings", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/fleet", at, withBearer(s.token)),

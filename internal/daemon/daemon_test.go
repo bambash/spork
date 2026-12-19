@@ -21,6 +21,7 @@ import (
 	"spork/internal/api/client"
 	"spork/internal/config"
 	"spork/internal/proc"
+	"spork/internal/telemetry"
 	"spork/internal/version"
 	"spork/internal/winsys"
 )
@@ -44,6 +45,7 @@ func testOptions(t *testing.T) Options {
 		ControlPort: zero(),
 		GatewayPort: zero(),
 		Version:     version.Info{Version: "1.2.3-test"},
+		Vitals:      &telemetry.Readers{},
 	}
 }
 
@@ -241,7 +243,7 @@ func TestRunServesUntilTheContextEnds(t *testing.T) {
 		t.Fatalf("Meta: %v", err)
 	}
 	if meta.ControlPort != addr.port || meta.Version != "1.2.3-test" || meta.GatewayPort != gw.port ||
-		strings.Join(meta.Features, ",") != "daemon,machine,fleet,chat,events" {
+		strings.Join(meta.Features, ",") != "daemon,machine,fleet,chat,vitals,events" {
 		t.Errorf("meta = %+v, want port %d, the gateway port %d, the version and the features of the daemon", meta, addr.port, gw.port)
 	}
 	c.Close()
