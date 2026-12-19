@@ -527,6 +527,37 @@ func removingError(verb string) error {
 	return &Error{Code: apitypes.CodeHubDownloadState, Message: fmt.Sprintf(msgDownloadState, verb, "being removed")}
 }
 
+// Forget takes the ended downloads whose folder is folder out of the list,
+// after the delete of a model removed that folder. It refuses with
+// CodeHubDownloadState, and changes nothing, when a download of that folder
+// has not ended or its folder is being removed. A folder that no download
+// of the list has is no error. The event of each download that leaves
+// carries the download as it was; the workbench reads the list again on
+// every event of the topic.
+func (d *Downloads) Forget(_ context.Context, folder string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var gone []*apitypes.HubDownload
+	for _, job := range d.jobs {
+		if !sameDir(job.Folder, folder) {
+			continue
+		}
+		if !isEnded(job.State) || d.removing[job.ID] {
+			return &Error{Code: apitypes.CodeHubDownloadState, Message: fmt.Sprintf(msgDownloadState, "remove", job.State)}
+		}
+		gone = append(gone, job)
+	}
+	if len(gone) == 0 {
+		return nil
+	}
+	d.jobs = slices.DeleteFunc(d.jobs, func(job *apitypes.HubDownload) bool { return slices.Contains(gone, job) })
+	d.saveLocked()
+	for _, job := range gone {
+		d.publishLocked(apitypes.TopicHubDownload, job)
+	}
+	return nil
+}
+
 // Run takes the waiting downloads, one at a time and in the order they were
 // added, until ctx ends. A download that runs when ctx ends stays in the
 // state running in the state file, so the next start goes on with it. The

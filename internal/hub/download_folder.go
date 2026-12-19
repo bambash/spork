@@ -1,12 +1,15 @@
 package hub
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"spork/internal/api/apitypes"
@@ -20,6 +23,10 @@ const recordName = "spork-download.json"
 
 // maxLabelBytes is the longest label of a choice in a folder name.
 const maxLabelBytes = 64
+
+// maxRecordBytes is the largest source record that ReadFolderRecord reads.
+// The record of the largest split set is far below it.
+const maxRecordBytes = 4 << 20
 
 // errFolderRefused is in the chain of the error of a download whose folder,
 // or a folder or file on the way into it, is not one that Spork made for
@@ -48,6 +55,112 @@ type recordFile struct {
 	SizeBytes int64                     `json:"size_bytes"`
 	SHA256    string                    `json:"sha256,omitempty"`
 	Check     apitypes.HubDownloadCheck `json:"check"`
+}
+
+// FolderRecord is what the source record of a download folder says, after
+// ReadFolderRecord has checked it against the folder.
+type FolderRecord struct {
+	// Repo is the repo ID of the download: owner/name.
+	Repo string
+	// Label names the choice for people: its label, or its kind for a
+	// checkpoint and for a choice without a label.
+	Label string
+	// Owned are the paths inside the folder, with "/" between folders, that
+	// the download owns: each file of the record, the two part files that
+	// package fetch keeps beside it, and the record itself. A path of the
+	// list need not exist.
+	Owned []string
+}
+
+// ReadFolderRecord reads the source record of the download folder dir. dir
+// must sit directly inside root, the managed models folder, and be a plain
+// folder. The record must be a regular file of at most 4 MB that parses,
+// with a download ID, a valid repo ID, and file paths that ValidFilePath
+// accepts, that are not the record and that stay inside dir. Its choice,
+// made again from its file paths as the Hub view groups them, must have the
+// kind of the record and give the name of dir. So a record that was copied
+// into another folder, or edited to name another repo or choice, does not
+// count. The sizes and the hashes of the record are not read.
+//
+// ReadFolderRecord changes nothing. A record that does not count is an
+// error.
+func ReadFolderRecord(root, dir string) (FolderRecord, error) {
+	if root == "" || !filepath.IsAbs(root) || !filepath.IsAbs(dir) || !sameDir(filepath.Dir(filepath.Clean(dir)), root) {
+		return FolderRecord{}, fmt.Errorf("%w: %s is not directly inside the models folder", errFolderRefused, dir)
+	}
+	dir = filepath.Clean(dir)
+	name := filepath.Base(dir)
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return FolderRecord{}, fmt.Errorf("open the models folder: %w", err)
+	}
+	defer r.Close()
+	info, err := r.Lstat(name)
+	if err != nil {
+		return FolderRecord{}, fmt.Errorf("look at the download folder: %w", err)
+	}
+	if !plainDir(info) {
+		return FolderRecord{}, fmt.Errorf("%w: %s is a link or not a folder", errFolderRefused, dir)
+	}
+	rec, err := readRecord(r, filepath.Join(name, recordName))
+	if err != nil {
+		return FolderRecord{}, err
+	}
+	if !downloadIDPattern.MatchString(rec.Job) || !ValidRepoID(rec.Repo) || len(rec.Files) == 0 {
+		return FolderRecord{}, fmt.Errorf("%w: the source record in %s is not valid", errFolderRefused, dir)
+	}
+	files := make([]apitypes.HubFile, 0, len(rec.Files))
+	owned := make([]string, 0, 3*len(rec.Files)+1)
+	for _, f := range rec.Files {
+		if !ValidFilePath(f.Path) || strings.EqualFold(f.Path, recordName) ||
+			!insideDir(dir, filepath.Join(dir, filepath.FromSlash(f.Path))) {
+			return FolderRecord{}, fmt.Errorf("%w: the source record in %s names the file path %q", errFolderRefused, dir, f.Path)
+		}
+		files = append(files, apitypes.HubFile{Path: f.Path})
+		// ".part" and ".part.json" are the names that package fetch gives the
+		// bytes and the state of a file that is not complete.
+		owned = append(owned, f.Path, f.Path+".part", f.Path+".part.json")
+	}
+	owned = append(owned, recordName)
+	choices := groupFiles(files)
+	at := slices.IndexFunc(choices, func(c apitypes.HubChoice) bool { return c.ID == rec.Choice && c.Kind == rec.Kind })
+	if at < 0 || !sameDir(folderName(rec.Repo, choices[at]), name) {
+		return FolderRecord{}, fmt.Errorf("%w: the source record in %s belongs to another folder", errFolderRefused, dir)
+	}
+	label := choices[at].Label
+	if choices[at].Kind == apitypes.HubChoiceCheckpoint || label == "" {
+		label = string(choices[at].Kind)
+	}
+	return FolderRecord{Repo: rec.Repo, Label: label, Owned: owned}, nil
+}
+
+// readRecord reads the source record at rel inside r: a regular file of at
+// most maxRecordBytes that parses.
+func readRecord(r *os.Root, rel string) (sourceRecord, error) {
+	info, err := r.Lstat(rel)
+	if err != nil {
+		return sourceRecord{}, fmt.Errorf("look at the source record: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxRecordBytes {
+		return sourceRecord{}, fmt.Errorf("%w: the source record is not a plain file of at most %d bytes", errFolderRefused, maxRecordBytes)
+	}
+	f, err := r.Open(rel)
+	if err != nil {
+		return sourceRecord{}, fmt.Errorf("open the source record: %w", err)
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxRecordBytes+1))
+	if err != nil {
+		return sourceRecord{}, fmt.Errorf("read the source record: %w", err)
+	}
+	if len(data) > maxRecordBytes {
+		return sourceRecord{}, fmt.Errorf("%w: the source record is larger than %d bytes", errFolderRefused, maxRecordBytes)
+	}
+	var rec sourceRecord
+	if err := json.Unmarshal(data, &rec); err != nil {
+		return sourceRecord{}, fmt.Errorf("%w: the source record does not parse", errFolderRefused)
+	}
+	return rec, nil
 }
 
 // folderName returns the name of the folder of a download: the owner, the

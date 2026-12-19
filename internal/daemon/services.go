@@ -368,6 +368,9 @@ func buildServices(ctx context.Context, w *wiring) error {
 				}
 				return downloadFolders(list.Downloads), nil
 			}
+			if manager, ok := downloads.(*hubclient.Downloads); ok {
+				deps.ForgetDownload = manager.Forget
+			}
 		}
 		deleter, err := newModelDeleter(deps)
 		if err != nil {

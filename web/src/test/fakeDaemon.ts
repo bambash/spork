@@ -807,6 +807,8 @@ export class FakeDaemon {
         root: this.modelFolders.dir,
         paths: [{ path: model.path, folder: false, size_bytes: model.size_bytes }],
         total_bytes: model.size_bytes,
+        download: null,
+        other_models: [],
         token,
       };
       return json(200, preview);

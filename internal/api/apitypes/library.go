@@ -26,9 +26,45 @@ type ModelDeletePreview struct {
 	Paths []ModelDeletePath `json:"paths"`
 	// TotalBytes is the size of the files.
 	TotalBytes int64 `json:"total_bytes"`
+	// Download is the download that the delete removes whole, or null when
+	// the delete removes the model's own files only.
+	Download *ModelDeleteDownload `json:"download" tstype:"ModelDeleteDownload | null,required"`
+	// OtherModels are the other models of the library whose files the
+	// delete removes too: the models of the same download. It is empty for
+	// most deletes.
+	OtherModels []ModelDeleteModel `json:"other_models"`
 	// Token binds the delete to this list. POST /api/v1/library/{id}/delete
 	// needs it, and refuses it when the list has changed.
 	Token string `json:"token"`
+}
+
+// ModelDeleteDownload is a download that Spork made and that a delete
+// removes: every file that its record names, the record, and the folder
+// when it holds nothing else.
+type ModelDeleteDownload struct {
+	// Folder is the folder of the download, directly inside the managed
+	// models folder.
+	Folder string `json:"folder"`
+	// Repo is the repo ID of the download: owner/name.
+	Repo string `json:"repo"`
+	// Label names the choice of the download, such as "Q4_K_M", or its kind
+	// for a checkpoint.
+	Label string `json:"label"`
+	// Stays are paths in the folder that the download does not own, sorted,
+	// at most 50. The delete leaves them, and so the folder stays. The token
+	// does not cover this list: Spork never removes an entry that stays.
+	Stays []string `json:"stays"`
+	// StaysCount is the number of paths that stay, also beyond the ones that
+	// Stays lists.
+	StaysCount int `json:"stays_count"`
+}
+
+// ModelDeleteModel names a model that a delete removes.
+type ModelDeleteModel struct {
+	// ID is the ID of the model.
+	ID string `json:"id"`
+	// Name is the name of the model that people read.
+	Name string `json:"name"`
 }
 
 // ModelDeleteRequest is the body of POST /api/v1/library/{id}/delete.
