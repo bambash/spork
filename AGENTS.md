@@ -135,10 +135,14 @@ State what you ran and what you did not run. If a step was skipped, say so.
 
 ## 7. Lanes
 
-A lane is one issue worked by one agent in its own worktree.
+A lane is one issue worked by one agent in its own worktree. The supervisor makes the
+worktree and the branch (`git worktree add .worktrees/<issue>-<slug> -b <branch>
+origin/main`) and gives the lane its path. The full instructions for a lane are in
+[docs/lane-brief.md](docs/lane-brief.md).
 
 1. **Plan** (read-only): read the issue, the design sections it names, and the code. Post
-   the plan as an issue comment: files, types, tests, risks, open questions.
+   the plan as an issue comment: files, types, tests, risks, open questions. The lane
+   then continues, unless the issue is wrong or blocked.
 2. **Implement**: follow the plan. Change only the files the issue allows. Push the branch
    and open the pull request. Do not merge.
 3. **Review**: a cold read of the diff by a different model, against the issue and this

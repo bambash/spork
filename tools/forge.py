@@ -26,6 +26,7 @@ directory, so the tool works from a worktree. Set FORGE_REPO=owner/name to overr
 
 Milestones match by prefix, so `--milestone M1` finds "M1 Machine".
 `ci --wait` exits 0 on success, 1 on failure or error, 2 on timeout.
+`pr-ci --wait` counts only the pull-request job, not the job of the branch.
 """
 
 from __future__ import annotations
@@ -281,11 +282,28 @@ def _print_status(s: dict) -> None:
         print(f"  {st['status']:8} {st['context']}  {st.get('description', '')}\n           {st.get('target_url', '')}")
 
 
-def _ci(ref: str, wait: bool, timeout: int) -> int:
+def _state(s: dict, need: str | None) -> str:
+    """Return the state that counts: all statuses, or only those whose context holds `need`.
+
+    A branch with an open pull request has two CI jobs. The branch job skips every
+    stage and reports success in seconds. With `need`, the result waits for the job
+    whose context holds that text, and is "pending" until that job has reported.
+    """
+    if not need:
+        return s.get("state") or ""
+    mine = [st["status"] for st in s.get("statuses") or [] if need in st["context"]]
+    if not mine or "pending" in mine:
+        return "pending"
+    if any(x in ("failure", "error") for x in mine):
+        return "failure"
+    return "success" if all(x == "success" for x in mine) else "pending"
+
+
+def _ci(ref: str, wait: bool, timeout: int, need: str | None = None) -> int:
     deadline = time.monotonic() + timeout
     while True:
         s = _status(ref)
-        state = s.get("state") or ""
+        state = _state(s, need)
         settled = state in ("success", "failure", "error")
         if not wait or settled:
             _print_status(s)
@@ -305,7 +323,7 @@ def cmd_ci(a):
 
 def cmd_pr_ci(a):
     p = api("GET", f"/pulls/{a.number}")
-    return _ci(p["head"]["sha"], a.wait, a.timeout)
+    return _ci(p["head"]["sha"], a.wait, a.timeout, need="/pr-")
 
 
 def main(argv=None) -> int:

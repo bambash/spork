@@ -99,43 +99,56 @@ spork.exe <command>  (the CLI, talks to the daemon over the admin API)
 
 ### 2.2 Packages
 
+The table is in layer order: entry points first, leaf packages last.
+
 | Package | Responsibility |
 |---|---|
 | `cmd/spork`, `cmd/spork-app` | Entry points only. |
 | `internal/cli` | Commands. Each command calls the admin API or runs locally. |
-| `internal/config` | Home directory, file layout, the config file, defaults, validation. |
+| `internal/shell` | Tray icon and window. |
 | `internal/daemon` | Wires the services, owns the listeners, single instance, shutdown. |
 | `internal/api` | Control-plane HTTP handlers, security middleware, the event stream. |
-| `internal/api/apitypes` | The wire types. TypeScript types are generated from them. |
-| `internal/webui` | The embedded workbench build and its file server. |
-| `internal/winsys` | Thin Win32 bindings with stubs for other systems. No policy. |
-| `internal/machine` | Hardware identity and the memory share. |
-| `internal/telemetry` | The sampler and the history ring. |
-| `internal/proc` | Process start, trees, identity, stop, log capture. |
-| `internal/guard` | Sleep guard, throttle guard, lid and suspend policy. |
-| `internal/doctor` | Checks, findings, fixes, the undo journal, the grade. |
-| `internal/engine` | The engine contract and shared types. |
-| `internal/engine/{basalt,llamacpp,vllm,fake}` | One adapter per engine. |
-| `internal/enginemgr` | Installations, channels, installs, update tracking, rollback. |
-| `internal/fetch` | Verified downloads, the release-feed client, signature checks. |
-| `internal/models` | Format readers, library scan, families and variants. |
-| `internal/fit` | The memory fit model. |
-| `internal/catalog` | The curated catalog and its refresh. |
-| `internal/hub` | Hugging Face search, repo detail, the download manager. |
-| `internal/recipe` | Launch settings: rules as data, user overrides, rendering. |
-| `internal/fleet` | Instances, admission, the load queue, eviction, re-attach. |
+| `internal/api/client` | The Go client for the admin API, and the run file that locates the daemon. Used by the CLI and the tray. |
+| `internal/integrations` | Agent and client setup. |
+| `internal/bench` | Benchmarks and results. |
 | `internal/gateway` | The data-plane proxy, keys, load on demand, the request log. |
 | `internal/usage` | Usage history. |
-| `internal/bench` | Benchmarks and results. |
+| `internal/fleet` | Instances, admission, the load queue, eviction, re-attach. |
+| `internal/advisor` | Turns a failure into an explanation and next steps. |
+| `internal/doctor` | Checks, findings, fixes, the undo journal, the grade. |
+| `internal/guard` | Sleep guard, throttle guard, lid and suspend policy. |
 | `internal/prep` | Conversion jobs. |
-| `internal/integrations` | Agent and client setup. |
-| `internal/update` | Self-update. |
-| `internal/shell` | Tray icon and window. |
-| `internal/store` | Atomic JSON files and append-only logs. |
+| `internal/recipe` | Launch settings: rules as data, user overrides, rendering. |
+| `internal/enginemgr` | Installations, channels, installs, update tracking, rollback. |
+| `internal/engine/{basalt,llamacpp,vllm,fake}` | One adapter per engine. |
+| `internal/engine`, `internal/engine/enginetest` | The engine contract, shared types, and the contract test for adapters. |
+| `internal/hub` | Hugging Face search, repo detail, the download manager. |
+| `internal/catalog` | The curated catalog and its refresh. |
+| `internal/fit` | The memory fit model. |
+| `internal/models` | Format readers, library scan, families and variants. |
+| `internal/telemetry` | The sampler and the history ring. |
+| `internal/machine` | Hardware identity and the memory share. |
+| `internal/selfupdate` | Spork's own update. |
+| `internal/install` | Per-user install, uninstall, start at sign-in. |
+| `internal/fetch` | Verified downloads, the release-feed client, signature checks. |
+| `internal/proc` | Process start, trees, identity, stop, log capture. |
+| `internal/config` | Home directory, file layout, the config file, defaults, validation. |
+| `internal/store` | Atomic files, JSON files and append-only logs. |
+| `internal/events` | In-process publish and subscribe. Services publish; the API streams it to the workbench. |
+| `internal/webui` | The embedded workbench build and its file server. |
+| `internal/winsys` | Thin Win32 bindings with stubs for other systems. No policy. |
+| `internal/api/apitypes` | The wire types. TypeScript types are generated from them. |
+| `internal/version` | The build identity. |
 | `web/` | The workbench source (TypeScript). |
 
-Dependency rule: a package may import packages above it in this table and `apitypes`.
-`winsys` imports nothing from Spork. Adapters do not import each other.
+Dependency rules:
+
+1. A package imports only packages **below** it in this table.
+2. `store`, `events`, `webui`, `winsys`, `apitypes` and `version` import nothing from Spork.
+3. Adapters do not import each other.
+4. A package that needs something from a package above it takes an interface as a
+   constructor argument, and the daemon passes the real thing. Example: the sleep guard
+   asks "is anything loaded?" through an interface that the fleet satisfies.
 
 ### 2.3 Files on disk
 
