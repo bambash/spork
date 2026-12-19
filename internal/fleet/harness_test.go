@@ -276,6 +276,9 @@ type fakeProcs struct {
 	// startGate and stopGate make a start and a stop wait until the test
 	// closes the channel.
 	startGate, stopGate chan struct{}
+	// gateGraced makes stopGate hold only a stop with a grace time. A stop
+	// with none passes, as the hard end of a fleet that closes does.
+	gateGraced bool
 	// chatter returns lines that a new process writes into its log first.
 	// It gets the key of the engine, as an engine that prints its settings
 	// has it.
@@ -395,6 +398,9 @@ func (p *fakeProcs) Start(ctx context.Context, spec proc.Spec) (proc.Identity, e
 func (p *fakeProcs) Stop(ctx context.Context, id proc.Identity, opts proc.StopOptions) error {
 	p.mu.Lock()
 	gate := p.stopGate
+	if p.gateGraced && opts.Grace <= 0 {
+		gate = nil
+	}
 	p.stopped = append(p.stopped, stopCall{id: id, opts: opts})
 	p.mu.Unlock()
 	// The real process manager ends no process for a caller that is gone.
@@ -793,10 +799,16 @@ func buildHarness(t *testing.T, layout config.Layout, clock *stepClock, procs *f
 }
 
 // close closes the fleet. A fleet can be closed more than once.
+//
+// Close measures the time it has left on the clock of the fleet, so the
+// deadline is on that clock. A timer of the system ends the context when a
+// test hangs.
 func (h *harness) close() {
 	h.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), testWait)
+	ctx, cancel := context.WithDeadline(context.Background(), h.clock.Now().Add(testWait))
 	defer cancel()
+	hang := time.AfterFunc(testWait, cancel)
+	defer hang.Stop()
 	if err := h.m.Close(ctx); err != nil {
 		h.t.Errorf("Close: %v", err)
 	}

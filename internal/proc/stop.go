@@ -36,7 +36,10 @@ const (
 // to the process group of id. Then it waits for opts.Grace. Then it ends
 // every process of the tree that still runs, the root first, and waits until
 // all are gone. It compares the identity of each process again at the moment
-// it ends it.
+// it ends it. When the request cannot be sent, because no helper is set or
+// the helper or the system failed, Stop does not wait for opts.Grace: no
+// process waits for a request that never came, so Stop ends the tree at
+// once.
 //
 // Stop asks no other process. A request can name a process group only, and
 // a process inside a tree leads no group. For the ID of such a process,
@@ -122,9 +125,15 @@ func (m *Manager) started(id Identity) bool {
 
 // request asks the tree of the root id to stop, and waits until no process
 // of known runs or the grace time is over. It reports whether all are gone.
+// When the request cannot be sent, it returns at once, and the caller ends
+// the tree.
 func (m *Manager) request(ctx context.Context, id Identity, known []Identity, opts StopOptions) (gone bool, err error) {
 	deadline := m.clock.now().Add(opts.Grace)
-	m.ask(ctx, id, opts)
+	if !m.ask(ctx, id, opts) {
+		m.log.InfoContext(ctx, "no stop request reached the process tree, so it is ended now without the grace time",
+			"pid", id.PID, "grace", opts.Grace)
+		return false, nil
+	}
 	gone, err = m.waitGone(ctx, known, deadline)
 	if err != nil || gone {
 		return gone, err
@@ -134,9 +143,10 @@ func (m *Manager) request(ctx context.Context, id Identity, known []Identity, op
 	return false, nil
 }
 
-// ask sends the stop request. A request that cannot be sent is not an error
-// of Stop: the tree is ended after the grace time.
-func (m *Manager) ask(ctx context.Context, id Identity, opts StopOptions) {
+// ask sends the stop request and reports whether it was sent. A request
+// that cannot be sent is not an error of Stop. Every error of the system
+// counts as not sent, also when the context ended.
+func (m *Manager) ask(ctx context.Context, id Identity, opts StopOptions) (sent bool) {
 	// The request is part of the grace time and must not take longer.
 	askCtx, cancel := context.WithTimeout(ctx, opts.Grace)
 	defer cancel()
@@ -144,11 +154,13 @@ func (m *Manager) ask(ctx context.Context, id Identity, opts StopOptions) {
 	switch {
 	case err == nil:
 		m.log.DebugContext(ctx, "asked the process tree to stop", "pid", id.PID)
+		return true
 	case errors.Is(err, errNoHelper):
 		m.log.DebugContext(ctx, "no stop helper is set, so nothing asks the process tree to stop", "pid", id.PID)
 	default:
 		m.log.WarnContext(ctx, "the stop request failed", "pid", id.PID, "error", err)
 	}
+	return false
 }
 
 // learn adds to known the processes that the running processes of known have

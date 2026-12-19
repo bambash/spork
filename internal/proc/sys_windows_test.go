@@ -104,9 +104,9 @@ func TestLaunchLeavesTheJobOfTheCallerWhenItCan(t *testing.T) {
 	}
 }
 
-// When nothing asks the processes, they get the grace time all the same, and
-// are ended after it.
-func TestStopEndsTheTreeAfterTheGraceTimeWhenTheRequestCannotBeSent(t *testing.T) {
+// When nothing can ask the processes, Stop ends them at once: a grace time
+// would only wait for a request that never came.
+func TestStopEndsTheTreeAtOnceWhenTheRequestCannotBeSent(t *testing.T) {
 	tests := []struct {
 		name   string
 		helper func(t *testing.T) []string
@@ -138,13 +138,13 @@ func TestStopEndsTheTreeAfterTheGraceTimeWhenTheRequestCannotBeSent(t *testing.T
 			m, messages := testManagerWithMessages(t)
 			root, leaf, logFile := startTree(t, m, modePolite)
 
-			const grace = time.Second
+			const grace = time.Minute
 			start := time.Now()
 			if err := m.Stop(testContext(t), root, StopOptions{Grace: grace, Helper: tt.helper(t)}); err != nil {
 				t.Fatalf("Stop: %v", err)
 			}
-			if took := time.Since(start); took < grace {
-				t.Errorf("Stop took %v, want it to wait for the grace time of %v", took, grace)
+			if took := time.Since(start); took >= grace/2 {
+				t.Errorf("Stop took %v, want it to end the tree at once and not wait for the grace time of %v", took, grace)
 			}
 			if m.Alive(root) || m.Alive(leaf) {
 				t.Errorf("after Stop: root runs = %v, leaf runs = %v; want both gone", m.Alive(root), m.Alive(leaf))

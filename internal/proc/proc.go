@@ -85,8 +85,8 @@ type StopOptions struct {
 	// Helper is the command that sends the request on Windows. Stop runs it
 	// with the process ID as one more argument. For Spork it is its own
 	// executable and "proc-signal". With no helper, or when the helper
-	// fails, nothing asks the processes, and Stop ends the tree after the
-	// grace time. Other systems do not use it.
+	// fails, nothing asks the processes, and Stop ends the tree at once.
+	// Other systems do not use it.
 	Helper []string
 	// FromStart says that the identity is the result of a Start call. Stop
 	// asks only such a process, because only such a process leads a process

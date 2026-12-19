@@ -12,6 +12,7 @@ import (
 
 	"spork/internal/api/apitypes"
 	"spork/internal/engine"
+	"spork/internal/engine/fake"
 	"spork/internal/proc"
 )
 
@@ -555,24 +556,135 @@ func TestCloseWaitsForAStopThatIsUnderWay(t *testing.T) {
 	}
 }
 
+// A stop asked by the user is under way, and its grace time outlasts the
+// context of Close. Close returns the error of its context, and the engine
+// is ended at once all the same.
 func TestCloseReturnsWhenItsContextEnds(t *testing.T) {
 	h := newHarness(t)
 	started := h.start(nil)
 	gate := make(chan struct{})
 	defer close(gate)
-	h.procs.set(func(p *fakeProcs) { p.stopGate = gate })
+	h.procs.set(func(p *fakeProcs) {
+		p.stopGate = gate
+		p.gateGraced = true
+	})
 	if _, err := h.m.RequestStop(started.ID); err != nil {
 		t.Fatalf("RequestStop: %v", err)
 	}
+	h.eventually("the stop to reach the process", func() bool { return len(h.procs.stops()) == 1 })
 
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
 	if err := h.m.Close(ctx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Close = %v, want the error of its context", err)
 	}
-	// The state file still names the instance, and the next daemon ends its
-	// process.
-	if saved := h.savedState().Instances; len(saved) != 1 || saved[0].Instance.State != apitypes.InstanceStopping {
-		t.Errorf("the state file = %+v, want the instance in the state stopping", saved)
+	stops := h.procs.stops()
+	if len(stops) != 2 || stops[0].opts.Grace != 5*time.Second || stops[1].opts.Grace != 0 {
+		t.Errorf("stops = %+v, want the stop of the user with 5s, then a hard end with no grace time", stops)
+	}
+	if h.procs.running() != 0 {
+		t.Error("the engine process still runs after Close")
+	}
+	if saved := h.savedState().Instances; len(saved) != 1 || saved[0].Instance.State != apitypes.InstanceStopped {
+		t.Errorf("the state file = %+v, want the instance as stopped", saved)
+	}
+	if !strings.Contains(h.logs.String(), "so it ends the engine now") {
+		t.Errorf("the log does not say that the engine was ended at once:\n%s", h.logs.String())
+	}
+}
+
+// graceAdapter is the fake engine with another grace time in its stop rule.
+type graceAdapter struct {
+	*fake.Adapter
+	grace time.Duration
+}
+
+// Plan returns the plan of the fake engine with the grace time of a.
+func (a graceAdapter) Plan(ctx context.Context, req engine.LaunchRequest) (engine.LaunchPlan, error) {
+	plan, err := a.Adapter.Plan(ctx, req)
+	plan.Stop.Grace = a.grace
+	return plan, err
+}
+
+// withGrace makes the fake engine of a harness plan the grace time grace.
+func withGrace(t *testing.T, grace time.Duration) func(*Deps) {
+	return func(d *Deps) {
+		e, err := d.Engines.Get(engine.Fake)
+		if err != nil {
+			t.Fatalf("find the fake engine: %v", err)
+		}
+		adapter, ok := e.(*fake.Adapter)
+		if !ok {
+			t.Fatalf("the fake engine is a %T", e)
+		}
+		d.Engines = mustRegistry(t, graceAdapter{Adapter: adapter, grace: grace})
+	}
+}
+
+// closeContext returns a context whose deadline is d from now on the clock
+// of the harness. A timer of the system ends it when a test hangs.
+func closeContext(t *testing.T, h *harness, d time.Duration) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithDeadline(context.Background(), h.clock.Now().Add(d))
+	hang := time.AfterFunc(testWait, cancel)
+	t.Cleanup(func() {
+		hang.Stop()
+		cancel()
+	})
+	return ctx
+}
+
+// The daemon gives Close a few seconds, and an engine can ask for a longer
+// grace time. The stop gets the time that Close has left less the reserve
+// for the hard end, and the engine ends before Close returns.
+func TestCloseFitsTheGraceTimeIntoItsContext(t *testing.T) {
+	h := newHarness(t, func(d *Deps) { d.StopOnClose = true }, withGrace(t, 30*time.Second))
+	started := h.start(nil)
+	h.untilState(started.ID, apitypes.InstanceReady)
+
+	if err := h.m.Close(closeContext(t, h, 10*time.Second)); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	stops := h.procs.stops()
+	if want := 10*time.Second - closeReserve; len(stops) != 1 || stops[0].opts.Grace != want {
+		t.Errorf("stops = %+v, want one stop with the grace time %v", stops, want)
+	}
+	if h.procs.running() != 0 {
+		t.Error("the engine process still runs after Close")
+	}
+	if got := h.get(started.ID); got.State != apitypes.InstanceStopped || got.Failure != nil {
+		t.Errorf("the instance = %+v, want it stopped with no failure", got)
+	}
+	if !strings.Contains(h.logs.String(), "gets only the time that is left") {
+		t.Errorf("the log does not say that the grace time was cut:\n%s", h.logs.String())
+	}
+}
+
+// A context that has ended before Close leaves no time for a request, and
+// the engine is ended at once.
+func TestCloseWithAnEndedContextStillEndsTheEngine(t *testing.T) {
+	h := newHarness(t, func(d *Deps) { d.StopOnClose = true })
+	started := h.start(nil)
+	h.untilState(started.ID, apitypes.InstanceReady)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := h.m.Close(ctx); err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatalf("Close = %v, want nil or the error of its context", err)
+	}
+	stops := h.procs.stops()
+	if len(stops) == 0 {
+		t.Fatal("Close stopped nothing")
+	}
+	for _, s := range stops {
+		if s.opts.Grace != 0 {
+			t.Errorf("a stop had the grace time %v, want none", s.opts.Grace)
+		}
+	}
+	if h.procs.running() != 0 {
+		t.Error("the engine process still runs after Close")
+	}
+	if saved := h.savedState().Instances; len(saved) != 1 || saved[0].Instance.State != apitypes.InstanceStopped {
+		t.Errorf("the state file = %+v, want the instance as stopped", saved)
 	}
 }

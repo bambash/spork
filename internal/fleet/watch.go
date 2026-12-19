@@ -1,6 +1,7 @@
 package fleet
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -85,17 +86,15 @@ func (m *Manager) watch(in *instance) {
 		return
 	default:
 	}
-	if m.ctx.Err() != nil {
-		// The Manager closes, and the engine goes on: see Close.
+	m.mu.Lock()
+	asked := in.stopAsked
+	m.mu.Unlock()
+	if m.ctx.Err() != nil && !asked {
+		// The Manager closes, nobody asked for the stop, and the engine goes
+		// on: see Close.
 		return
 	}
-	// The stop runs under the context of the Manager and not under the one
-	// of a caller: the caller of RequestStop does not wait for it.
-	err := m.procs.Stop(m.ctx, in.identity, proc.StopOptions{
-		Grace:     in.stopRule.Grace,
-		Helper:    m.helper,
-		FromStart: in.fromStart,
-	})
+	err := m.stopEngine(in)
 	switch {
 	case err == nil:
 	case errors.Is(err, proc.ErrIdentityMismatch):
@@ -103,11 +102,59 @@ func (m *Manager) watch(in *instance) {
 		// ended. That other process is not ours to stop.
 		err = nil
 	case m.ctx.Err() != nil:
-		// The Manager closed in the middle of the stop. The state file
+		// The Manager closed, and the hard end failed too. The state file
 		// still names the instance, and the next daemon ends its process.
 		return
 	}
 	m.finish(in, why, nil, err)
+}
+
+// stopEngine stops the process tree of the instance. The stop runs under the
+// context of the Manager and not under the one of a caller: the caller of
+// RequestStop does not wait for it.
+//
+// While the Manager closes, the grace time fits in the time that Close has
+// left (see closeGrace). When Close runs out of time, it cancels the context
+// of the Manager, and the stop under way returns with no process ended.
+// stopEngine then ends the tree at once, under a context of its own with the
+// limit closeReserve, so the engine does not outlive the daemon.
+func (m *Manager) stopEngine(in *instance) error {
+	opts := proc.StopOptions{
+		Grace:     m.closeGrace(in),
+		Helper:    m.helper,
+		FromStart: in.fromStart,
+	}
+	err := m.procs.Stop(m.ctx, in.identity, opts)
+	if err == nil || m.ctx.Err() == nil {
+		return err
+	}
+	m.log.Warn("the fleet closes before the engine has stopped, so it ends the engine now",
+		"instance", in.id, "pid", in.identity.PID)
+	ctx, cancel := context.WithTimeout(context.Background(), closeReserve)
+	defer cancel()
+	opts.Grace = 0
+	return m.procs.Stop(ctx, in.identity, opts)
+}
+
+// closeGrace returns the grace time of a stop of the instance: the one of
+// its stop rule. While the Manager closes with a deadline, it is at most the
+// time left until that deadline less closeReserve, and not less than zero.
+func (m *Manager) closeGrace(in *instance) time.Duration {
+	grace := in.stopRule.Grace
+	now := m.clock.Now()
+	m.mu.Lock()
+	closed, by := m.closed, m.closeBy
+	m.mu.Unlock()
+	if !closed || by.IsZero() {
+		return grace
+	}
+	left := max(by.Sub(now)-closeReserve, 0)
+	if grace <= left {
+		return grace
+	}
+	m.log.Info("the fleet closes, so the stop of the engine gets only the time that is left",
+		"instance", in.id, "grace", left, "stop_rule_grace", grace)
+	return left
 }
 
 // awaitExit waits for the engine process to end. It then puts the exit into

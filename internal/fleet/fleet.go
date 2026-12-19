@@ -33,6 +33,12 @@ const (
 	keptEnded = 10
 	// failureLogLines is the number of log lines that a failure keeps.
 	failureLogLines = 40
+	// closeReserve is the part of the time of Close that a stop keeps for
+	// the hard end: ending the process tree and seeing it gone. The end goes
+	// to every process at the start of it, so a few seconds are enough to
+	// send it and to see an engine go. It is also the limit of the hard end
+	// when Close runs out of time, and the time that Close waits for it.
+	closeReserve = 3 * time.Second
 )
 
 // Processes is the part of the process manager that the fleet uses.
@@ -168,6 +174,10 @@ type Manager struct {
 	// is not saved yet. It is in the state file and in no list.
 	pending *instance
 	closed  bool
+	// closeBy is when the context of Close ends. A stop that the watcher
+	// begins while the Manager closes must be over by then. It is zero when
+	// that context has no deadline.
+	closeBy time.Time
 	// outbox holds the events that wait to be published, oldest first.
 	// flushing is true while a goroutine publishes them.
 	outbox   []queued
@@ -449,10 +459,23 @@ func (m *Manager) LogTail(id string, lines int) ([]string, error) {
 // Close ends the work of the Manager: no start is taken any more, and the
 // watchers return. It waits for a stop that is under way, and for the
 // watchers, until ctx ends. Close can be called more than once.
+//
+// A stop that begins while the Manager closes gets the grace time of its
+// stop rule, cut to the time that ctx has left less closeReserve. When ctx
+// ends before a stop is over, Close cuts the stop short: the watcher ends
+// the process tree at once, and Close waits up to closeReserve more for
+// that. So an engine that Close stops does not outlive the call, also when
+// ctx has ended before the call.
 func (m *Manager) Close(ctx context.Context) error {
 	now := m.clock.Now()
 	m.mu.Lock()
 	m.closed = true
+	if deadline, ok := ctx.Deadline(); ok {
+		m.closeBy = deadline
+	}
+	if ctx.Err() != nil {
+		m.closeBy = now
+	}
 	var stopping []*instance
 	marked := false
 	for _, in := range m.list {
@@ -481,10 +504,8 @@ func (m *Manager) Close(ctx context.Context) error {
 	var err error
 	for _, in := range stopping {
 		in.wake()
-		select {
-		case <-in.done:
-		case <-ctx.Done():
-			err = fmt.Errorf("close the fleet: wait for the stop of the instance %s: %w", in.id, ctx.Err())
+		if waitErr := m.waitStopped(ctx, in); waitErr != nil {
+			err = waitErr
 		}
 	}
 
@@ -502,6 +523,30 @@ func (m *Manager) Close(ctx context.Context) error {
 		}
 	}
 	return err
+}
+
+// waitStopped waits until the watcher of an instance that stops has
+// returned. When ctx ends first, it cancels the context of the Manager. The
+// stop under way then returns, and the watcher ends the process tree at
+// once under a context of its own (see stopEngine). waitStopped waits up to
+// closeReserve more for that, and returns the error of ctx.
+func (m *Manager) waitStopped(ctx context.Context, in *instance) error {
+	select {
+	case <-in.done:
+		return nil
+	case <-ctx.Done():
+	}
+	m.cancel()
+	// A timer of the system, as the limit of the hard end in stopEngine.
+	timer := time.NewTimer(closeReserve)
+	defer timer.Stop()
+	select {
+	case <-in.done:
+	case <-timer.C:
+		m.log.Warn("the fleet closes and could not confirm that the engine has ended",
+			"instance", in.id, "pid", in.identity.PID)
+	}
+	return fmt.Errorf("close the fleet: wait for the stop of the instance %s: %w", in.id, ctx.Err())
 }
 
 // findLocked returns the instance with the given ID, or nil. The caller
