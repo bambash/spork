@@ -99,6 +99,17 @@ func (f *foundInstalls) setDirs(dirs []string) {
 	f.found = make(map[engine.ID]fleet.Install)
 }
 
+// known returns the copy of the engine that a start or a search kept, and
+// false when none is kept. It never searches and never runs a program: a
+// copy that is not kept is not found here. It takes the same lock as the
+// other methods, so it waits for a search or a list that runs.
+func (f *foundInstalls) known(id engine.ID) (engine.Installation, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	in, ok := f.found[id]
+	return in.Installation, ok
+}
+
 // listCopy returns the copy of the engine that the engine list shows, and
 // false when there is none. It satisfies copyLister.
 //

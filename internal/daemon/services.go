@@ -5,13 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 
 	"spork/internal/api"
 	"spork/internal/api/apitypes"
+	"spork/internal/bench"
 	"spork/internal/config"
 	"spork/internal/doctor"
 	"spork/internal/engine"
@@ -222,6 +225,23 @@ func buildServices(ctx context.Context, w *wiring) error {
 		return fmt.Errorf("build the doctor: %w", err)
 	}
 	w.services.Doctor = doc
+
+	// The bench. It measures the loaded model through the internal handler
+	// of the gateway, and never loads or unloads a model. The version of the
+	// engine comes from the engine copies, which demo mode does not have.
+	benchSvc, err := bench.New(bench.Options{
+		Dir:       filepath.Join(w.layout.HistoryDir(), "bench"),
+		Handler:   w.gwHost.Internal(),
+		Instances: benchInstances{fleet: fleetMgr, installs: w.installs},
+		Machine:   w.services.Machine,
+		Clock:     w.clock,
+		Logger:    w.log,
+	})
+	if err != nil {
+		return fmt.Errorf("build the bench: %w", err)
+	}
+	w.onShutdown("bench", benchSvc.Close)
+	w.services.Bench = benchSvc
 
 	// Add a new service above this line.
 
@@ -469,6 +489,63 @@ func (u usageObserver) Observe(f gateway.Finished) {
 		LoadWait:      f.LoadWait,
 		KeyName:       f.KeyName,
 	})
+}
+
+// benchInstances adapts the fleet to the bench: the ready instance, with
+// the version of the engine copy that it runs.
+type benchInstances struct {
+	fleet *fleet.Manager
+	// installs holds the copies that the fleet started. It is nil in demo
+	// mode. The bench reads only the copies that it keeps: it never searches
+	// and never runs a program.
+	installs *foundInstalls
+}
+
+// ReadyID returns the ID of the ready instance, or an empty text.
+func (b benchInstances) ReadyID() string {
+	for _, in := range b.fleet.List() {
+		if in.State == apitypes.InstanceReady {
+			return in.ID
+		}
+	}
+	return ""
+}
+
+// Target returns the ready instance as a benchmark result records it.
+func (b benchInstances) Target(ctx context.Context) (apitypes.BenchTarget, bool) {
+	for _, in := range b.fleet.List() {
+		if in.State != apitypes.InstanceReady {
+			continue
+		}
+		return apitypes.BenchTarget{
+			InstanceID: in.ID, Model: in.Model, ModelName: in.ModelName, ServedName: in.ServedName,
+			Engine: in.Engine, EngineName: in.EngineName,
+			EngineVersion:  b.engineVersion(in.ID, engine.ID(in.Engine)),
+			ContextLength:  in.ContextLength,
+			LaunchSettings: maps.Clone(in.Settings),
+		}, true
+	}
+	return apitypes.BenchTarget{}, false
+}
+
+// engineVersion returns the version of the kept engine copy that the
+// instance runs, or an empty text when it is not known. It never runs a
+// program: a copy that is not kept gives no version. The kept copy counts
+// only when the instance runs from its folder.
+func (b benchInstances) engineVersion(instanceID string, id engine.ID) string {
+	if b.installs == nil {
+		return ""
+	}
+	inst, ok := b.installs.known(id)
+	if !ok {
+		return ""
+	}
+	for _, use := range b.fleet.InUse() {
+		if use.InstanceID == instanceID && use.Root == inst.Root {
+			return inst.Version
+		}
+	}
+	return ""
 }
 
 // shutdownServices runs the registered shutdowns in reverse order, and

@@ -149,6 +149,9 @@ type Services struct {
 	// EngineFolders reads and changes engines.dirs, the folders of the
 	// engine copies of the user, while the daemon runs.
 	EngineFolders EngineFolders `feature:"engine_folders"`
+	// Bench runs the benchmarks of the loaded model and keeps their
+	// results.
+	Bench Bench `feature:"bench"`
 }
 
 // Daemon is what the API asks of the daemon process.
