@@ -1,0 +1,95 @@
+//go:build !windows
+
+package winsys
+
+import (
+	"errors"
+	"fmt"
+	"sync"
+	"syscall"
+)
+
+// lockFileMode is the mode of a lock file that LockFile creates. Nobody but
+// the owner has a reason to open it.
+const lockFileMode = 0o600
+
+// LockFile takes an exclusive lock on the file at path and returns the
+// function that releases it. It creates the file when there is none. The
+// folder of path must exist.
+//
+// It is not a stub that returns ErrUnsupported: it locks with flock, so the
+// code that needs one holder for a file is the same on every system.
+//
+// LockFile does not wait. When the file is locked already, the error is
+// ErrLockHeld. That holds for a lock of another process and for a lock of an
+// earlier call in this process: the lock belongs to one open file.
+//
+// The lock lasts until unlock is called or the process ends, whichever comes
+// first. The system also releases the lock of a process that was ended by
+// force. A program that the holder starts does not get the open file, so
+// the lock never outlives its holder.
+//
+// The file stays after the unlock, and it has no content. A holder that
+// removed it would let a second process lock a new file of the same name.
+// The lock is advisory on this system: it stops another caller of LockFile,
+// and it does not stop a program that removes or replaces the file.
+//
+// unlock can be called more than once.
+func LockFile(path string) (unlock func() error, err error) {
+	fd, err := lockDescriptor(path)
+	if err != nil {
+		return nil, err
+	}
+	var once sync.Once
+	var unlockErr error
+	return func() error {
+		once.Do(func() {
+			_, err := retryInterrupted(func() (int, error) {
+				return 0, syscall.Flock(fd, syscall.LOCK_UN)
+			})
+			// A close is not tried again after an interrupt: the system
+			// has given the descriptor back already.
+			if closeErr := syscall.Close(fd); err == nil && !errors.Is(closeErr, syscall.EINTR) {
+				err = closeErr
+			}
+			if err != nil {
+				unlockErr = fmt.Errorf("unlock file %s: %w", path, err)
+			}
+		})
+		return unlockErr
+	}, nil
+}
+
+// lockDescriptor opens the file at path, creates it when there is none, and
+// locks it. The caller owns the descriptor that it returns.
+func lockDescriptor(path string) (int, error) {
+	// The system closes the descriptor when the process starts another
+	// program.
+	fd, err := retryInterrupted(func() (int, error) {
+		return syscall.Open(path, syscall.O_RDWR|syscall.O_CREAT|syscall.O_CLOEXEC, lockFileMode)
+	})
+	if err != nil {
+		return 0, fmt.Errorf("lock file %s: open: %w", path, err)
+	}
+	_, err = retryInterrupted(func() (int, error) {
+		return 0, syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB)
+	})
+	if err != nil {
+		_ = syscall.Close(fd)
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return 0, fmt.Errorf("lock file %s: %w", path, ErrLockHeld)
+		}
+		return 0, fmt.Errorf("lock file %s: %w", path, err)
+	}
+	return fd, nil
+}
+
+// retryInterrupted makes a system call again while a signal interrupts it.
+func retryInterrupted(call func() (int, error)) (int, error) {
+	for {
+		n, err := call()
+		if !errors.Is(err, syscall.EINTR) {
+			return n, err
+		}
+	}
+}

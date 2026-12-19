@@ -1,0 +1,792 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/netip"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"spork/internal/api/apitypes"
+	"spork/internal/api/client"
+	"spork/internal/config"
+	"spork/internal/proc"
+)
+
+const (
+	// callTimeout bounds one call to the daemon. It is longer than the
+	// waits of the client for a connection and for the proof, so those
+	// decide between "not running" and "no answer".
+	callTimeout = 10 * time.Second
+	// startWait is how long "spork start" waits for the new daemon to
+	// answer.
+	startWait = 20 * time.Second
+	// stopWait is how long "spork stop" waits for the run file to go.
+	stopWait = 15 * time.Second
+	// pollStep is the wait between two looks while a command waits.
+	pollStep = 100 * time.Millisecond
+	// startLogName is the file in the logs folder that takes what a
+	// detached daemon writes to its standard output and standard error.
+	startLogName = "daemon-start.log"
+	// maxStartOutput is the most that "spork start" prints of the start
+	// log of a daemon that ended.
+	maxStartOutput = 4096
+	// exitNotRunning is the exit code of status, stop, open and restart
+	// when no daemon runs.
+	exitNotRunning = 3
+	// exitNoAnswer is the exit code of status, stop, open and restart when
+	// the daemon did not answer in time.
+	exitNoAnswer = 4
+)
+
+// exitCodesHelp lists the exit codes of status, stop, open and restart, for
+// their help.
+const exitCodesHelp = "\n\nExit codes:\n" +
+	"  0  done\n" +
+	"  1  an error\n" +
+	"  3  Spork is not running\n" +
+	"  4  Spork did not answer in time"
+
+// exitWithError is the error of a command that ends the process with a code of
+// its own, and says why.
+type exitWithError struct {
+	code int
+	err  error
+}
+
+// Error returns the reason.
+func (e exitWithError) Error() string { return e.err.Error() }
+
+// Unwrap returns the reason.
+func (e exitWithError) Unwrap() error { return e.err }
+
+// ExitCode returns the code that the process ends with.
+func (e exitWithError) ExitCode() int { return e.code }
+
+// daemonClient is the part of the Go client that the daemon commands use.
+type daemonClient interface {
+	Ping(ctx context.Context) error
+	Meta(ctx context.Context) (apitypes.Meta, error)
+	Nonce(ctx context.Context) (apitypes.NonceResponse, error)
+	StopDaemon(ctx context.Context) error
+	Close()
+}
+
+// daemonDeps is what the daemon commands take from outside: the client, the
+// start of a process, the browser and the clock. Tests replace them.
+type daemonDeps struct {
+	newClient func(config.Layout) (daemonClient, error)
+	// serveCommand returns the program that runs "spork serve", and the
+	// arguments that come before "serve".
+	serveCommand func() (program string, args []string, err error)
+	// serveFlags come after "serve". Tests set the ports with them.
+	serveFlags   []string
+	environ      func() []string
+	startProcess func(ctx context.Context, spec proc.Spec) (proc.Identity, error)
+	// waitProcess returns when the process has ended or ctx has ended.
+	waitProcess func(ctx context.Context, id proc.Identity)
+	// alive reports whether the process with an identity runs.
+	alive       func(id proc.Identity) bool
+	openBrowser func(ctx context.Context, address string) error
+	now         func() time.Time
+	sleep       func(ctx context.Context, d time.Duration) error
+}
+
+// defaultDaemonDeps returns the real dependencies.
+func defaultDaemonDeps() *daemonDeps {
+	manager := sync.OnceValue(func() *proc.Manager { return proc.New(nil) })
+	return &daemonDeps{
+		newClient: func(layout config.Layout) (daemonClient, error) {
+			c, err := client.New(layout)
+			if err != nil {
+				return nil, err
+			}
+			return c, nil
+		},
+		serveCommand: func() (string, []string, error) {
+			exe, err := os.Executable()
+			if err != nil {
+				return "", nil, fmt.Errorf("find the spork program: %w", err)
+			}
+			return exe, nil, nil
+		},
+		// The daemon is the user's own program, not an engine, so it gets
+		// the whole environment of the caller.
+		environ: os.Environ,
+		startProcess: func(ctx context.Context, spec proc.Spec) (proc.Identity, error) {
+			return manager().Start(ctx, spec)
+		},
+		waitProcess: func(ctx context.Context, id proc.Identity) {
+			_, _, _ = manager().Wait(ctx, id)
+		},
+		alive:       func(id proc.Identity) bool { return manager().Alive(id) },
+		openBrowser: openBrowser,
+		now:         time.Now,
+		sleep:       sleepContext,
+	}
+}
+
+func sleepContext(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+// openBrowser opens the default browser at address.
+func openBrowser(ctx context.Context, address string) error {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "windows":
+		// The full path, so no program of the same name in the working
+		// folder or on the path runs in its place.
+		root := os.Getenv("SystemRoot")
+		if root == "" {
+			return errors.New("SystemRoot is not set")
+		}
+		cmd = exec.CommandContext(ctx, filepath.Join(root, "System32", "rundll32.exe"), "url.dll,FileProtocolHandler", address)
+	case "darwin":
+		cmd = exec.CommandContext(ctx, "open", address)
+	default:
+		cmd = exec.CommandContext(ctx, "xdg-open", address)
+	}
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("start the browser: %w", err)
+	}
+	return nil
+}
+
+// daemonState is what a command found out about the daemon.
+type daemonState string
+
+const (
+	// stateRunning: the daemon answered.
+	stateRunning daemonState = "running"
+	// stateBusy: a program holds the address of the run file and did not
+	// answer in time. It is most likely the daemon on a busy machine. The
+	// end of the caller's own time counts the same.
+	stateBusy daemonState = "busy"
+	// stateStopped: no daemon runs.
+	stateStopped daemonState = "stopped"
+)
+
+// probe is the result of a look for the daemon.
+type probe struct {
+	state daemonState
+	// detail says why the daemon counts as stopped or busy. It is empty
+	// when there is no run file.
+	detail string
+	// other says that another program answers at the address of the run
+	// file. A new daemon cannot take that port while it is there.
+	other bool
+	// late says that the state is busy because the time of the command ran
+	// out, which says nothing about the daemon.
+	late bool
+	// info is the run file. It is zero when there is none.
+	info client.RunInfo
+	// meta is the answer of the daemon when it runs.
+	meta apitypes.Meta
+	// client talks to the daemon when it runs. The caller closes it.
+	client daemonClient
+}
+
+// probe looks for the daemon of the layout. It tells "not running" from "did
+// not answer in time", and never sends the admin token to a program that did
+// not prove that it is the daemon.
+func (d *daemonDeps) probe(ctx context.Context, layout config.Layout) (probe, error) {
+	c, err := d.newClient(layout)
+	if errors.Is(err, client.ErrNotRunning) {
+		return probe{state: stateStopped}, nil
+	}
+	if err != nil {
+		return probe{}, err
+	}
+	info, err := client.ReadRunInfo(layout)
+	if err != nil {
+		c.Close()
+		return probe{}, err
+	}
+	callCtx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	meta, err := c.Meta(callCtx)
+	switch {
+	case err == nil:
+		return probe{state: stateRunning, info: info, meta: meta, client: c}, nil
+	case noAnswer(err):
+		c.Close()
+		return probe{state: stateBusy, detail: noAnswerError(err).Error(), info: info, late: !errors.Is(err, client.ErrNoAnswer)}, nil
+	case errors.Is(err, client.ErrNotRunning):
+		c.Close()
+		return probe{state: stateStopped, detail: err.Error(), info: info, other: errors.Is(err, client.ErrOtherProgram)}, nil
+	default:
+		c.Close()
+		return probe{}, err
+	}
+}
+
+// noAnswer reports whether err says that the daemon did not answer in time.
+// The end of the caller's own time says nothing about the daemon, and counts
+// the same.
+func noAnswer(err error) bool {
+	return errors.Is(err, client.ErrNoAnswer) || errors.Is(err, context.DeadlineExceeded)
+}
+
+// noAnswerError is the error for a daemon that did not answer in time, with
+// the exit code exitNoAnswer. The client's own limit points to a busy
+// machine. The end of the command's time does not, and has its own words.
+func noAnswerError(err error) error {
+	if errors.Is(err, client.ErrNoAnswer) {
+		return exitWithError{exitNoAnswer, errors.New("the Spork daemon is running and does not answer at the moment. " +
+			"The machine may be busy, for example with the load of a model. Try again in a moment")}
+	}
+	return exitWithError{exitNoAnswer, fmt.Errorf("the Spork daemon did not answer within %d seconds, the time limit of this command. Try again", int(callTimeout/time.Second))}
+}
+
+// busyError is the error of a command that needs an answer from a daemon
+// that the probe found busy.
+func busyError(p probe) error {
+	if p.late {
+		return noAnswerError(context.DeadlineExceeded)
+	}
+	return noAnswerError(client.ErrNoAnswer)
+}
+
+// writeOther prints the note for another program on the port of the run
+// file.
+func writeOther(w io.Writer, p probe) {
+	if p.other {
+		fmt.Fprintf(w, "Another program answers at %s, the address of the last Spork daemon. Spork cannot use that port while that program holds it.\n", p.info.ControlAddr)
+	}
+}
+
+func newStatusCmd(deps *daemonDeps) *cobra.Command {
+	if deps == nil {
+		deps = defaultDaemonDeps()
+	}
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "status",
+		Short: "Show whether Spork is running",
+		Long: "Show whether the Spork daemon is running, its addresses, its version and\n" +
+			"its uptime." + exitCodesHelp,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			layout, err := resolveLayout()
+			if err != nil {
+				return err
+			}
+			p, err := deps.probe(cmd.Context(), layout)
+			if err != nil {
+				return err
+			}
+			if p.client != nil {
+				p.client.Close()
+			}
+			s := newStatus(p, layout, deps.now())
+			if asJSON {
+				if err := writeJSON(cmd.OutOrStdout(), s); err != nil {
+					return err
+				}
+			} else {
+				writeStatus(cmd.OutOrStdout(), s, p)
+			}
+			switch p.state {
+			case stateStopped:
+				return exitError(exitNotRunning)
+			case stateBusy:
+				return exitError(exitNoAnswer)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print as JSON")
+	return cmd
+}
+
+// status is the output of "spork status --json". Its keys are stable:
+// every key is there in every state.
+type status struct {
+	// Running is true when a daemon runs, also when it is busy.
+	Running bool `json:"running"`
+	// State is "running", "busy" or "stopped". Busy means that the daemon
+	// did not answer in time.
+	State string `json:"state"`
+	// Detail says why the daemon counts as busy or stopped, or is empty.
+	Detail      string `json:"detail"`
+	PID         int    `json:"pid"`
+	ControlAddr string `json:"control_addr"`
+	GatewayAddr string `json:"gateway_addr"`
+	Version     string `json:"version"`
+	// StartedAt is an RFC 3339 time, or empty.
+	StartedAt     string `json:"started_at"`
+	UptimeSeconds int64  `json:"uptime_seconds"`
+	Demo          bool   `json:"demo"`
+	Home          string `json:"home"`
+}
+
+func newStatus(p probe, layout config.Layout, now time.Time) status {
+	s := status{State: string(p.state), Detail: p.detail, Home: layout.Home}
+	if p.state == stateStopped {
+		return s
+	}
+	s.Running = true
+	s.PID = p.info.PID
+	s.ControlAddr = p.info.ControlAddr
+	s.GatewayAddr = p.info.GatewayAddr
+	s.Version = p.info.Version
+	if !p.info.StartedAt.IsZero() {
+		s.StartedAt = p.info.StartedAt.UTC().Format(time.RFC3339)
+		if up := now.Sub(p.info.StartedAt); up > 0 {
+			s.UptimeSeconds = int64(up / time.Second)
+		}
+	}
+	if p.state == stateRunning {
+		s.Version = p.meta.Version
+		s.Demo = p.meta.Demo
+	}
+	return s
+}
+
+func writeStatus(w io.Writer, s status, p probe) {
+	switch p.state {
+	case stateStopped:
+		fmt.Fprintln(w, "Spork is not running.")
+		writeOther(w, p)
+		fmt.Fprintln(w, "Run 'spork start' to start it.")
+		return
+	case stateBusy:
+		if p.late {
+			fmt.Fprintf(w, "Spork is running and did not answer within %d seconds, the time limit of this command.\n", int(callTimeout/time.Second))
+		} else {
+			fmt.Fprintln(w, "Spork is running and does not answer at the moment. The machine may be busy, for example with the load of a model.")
+		}
+	default:
+		fmt.Fprintln(w, "Spork is running.")
+	}
+	gateway := s.GatewayAddr
+	if gateway == "" {
+		gateway = "not running"
+	}
+	rows := [][2]string{
+		{"Workbench", "http://" + s.ControlAddr},
+		{"Gateway", gateway},
+		{"Version", s.Version},
+		{"Uptime", uptime(time.Duration(s.UptimeSeconds) * time.Second)},
+	}
+	if p.state == stateRunning {
+		demo := "off"
+		if s.Demo {
+			demo = "on"
+		}
+		rows = append(rows, [2]string{"Demo mode", demo})
+	}
+	rows = append(rows, [2]string{"Process", fmt.Sprint(s.PID)}, [2]string{"Home", s.Home})
+	for _, row := range rows {
+		fmt.Fprintf(w, "  %-10s %s\n", row[0], row[1])
+	}
+}
+
+// uptime writes a duration in its two largest units, such as "3h 12m".
+func uptime(d time.Duration) string {
+	d = d.Truncate(time.Second)
+	days := int(d / (24 * time.Hour))
+	hours := int(d/time.Hour) % 24
+	minutes := int(d/time.Minute) % 60
+	seconds := int(d/time.Second) % 60
+	switch {
+	case days > 0:
+		return fmt.Sprintf("%dd %dh", days, hours)
+	case hours > 0:
+		return fmt.Sprintf("%dh %dm", hours, minutes)
+	case minutes > 0:
+		return fmt.Sprintf("%dm %ds", minutes, seconds)
+	default:
+		return fmt.Sprintf("%ds", seconds)
+	}
+}
+
+func newStartCmd(deps *daemonDeps) *cobra.Command {
+	if deps == nil {
+		deps = defaultDaemonDeps()
+	}
+	var demo bool
+	cmd := &cobra.Command{
+		Use:   "start",
+		Short: "Start the Spork daemon in the background",
+		Long: "Start the Spork daemon in the background and wait until it answers.\n" +
+			"It keeps running after this terminal closes. 'spork stop' stops it.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			layout, err := resolveLayout()
+			if err != nil {
+				return err
+			}
+			return deps.startCmd(cmd, layout, demo)
+		},
+	}
+	cmd.Flags().BoolVar(&demo, "demo", false, "run with the pretend engine and pretend models")
+	return cmd
+}
+
+// startCmd is "spork start" after the home is known.
+func (d *daemonDeps) startCmd(cmd *cobra.Command, layout config.Layout, demo bool) error {
+	out := cmd.OutOrStdout()
+	p, err := d.probe(cmd.Context(), layout)
+	if err != nil {
+		return err
+	}
+	switch p.state {
+	case stateRunning:
+		p.client.Close()
+		fmt.Fprintf(out, "Spork is already running at http://%s.\n", p.info.ControlAddr)
+		return nil
+	case stateBusy:
+		// A second daemon could not take the port of the first.
+		fmt.Fprintln(out, "Spork is already running, and does not answer at the moment. The machine may be busy, for example with the load of a model.")
+		return nil
+	}
+	writeOther(cmd.ErrOrStderr(), p)
+	info, err := d.start(cmd.Context(), layout, demo)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "Spork is running at http://%s.\n", info.ControlAddr)
+	return nil
+}
+
+// start starts a detached daemon and waits until it answers. While it
+// waits, "not running" and "no answer" both mean "not yet".
+func (d *daemonDeps) start(ctx context.Context, layout config.Layout, demo bool) (client.RunInfo, error) {
+	if err := layout.Ensure(); err != nil {
+		return client.RunInfo{}, withCode(err)
+	}
+	program, args, err := d.serveCommand()
+	if err != nil {
+		return client.RunInfo{}, err
+	}
+	args = append(args, "serve", "--"+detachedFlag)
+	if demo {
+		args = append(args, "--demo")
+	}
+	args = append(args, d.serveFlags...)
+	logPath := filepath.Join(layout.LogsDir(), startLogName)
+	// The start log is appended to. Only what this start adds is of
+	// interest.
+	var offset int64
+	if info, err := os.Stat(logPath); err == nil {
+		offset = info.Size()
+	}
+
+	id, err := d.startProcess(ctx, proc.Spec{
+		Program: program,
+		Args:    args,
+		Env:     d.environ(),
+		// The home, so the daemon holds no folder of the caller open.
+		Dir:     layout.Home,
+		LogFile: logPath,
+	})
+	if err != nil {
+		return client.RunInfo{}, fmt.Errorf("start the daemon: %w", err)
+	}
+	waitCtx, endWait := context.WithCancel(ctx)
+	defer endWait()
+	ended := make(chan struct{})
+	go func() {
+		d.waitProcess(waitCtx, id)
+		close(ended)
+	}()
+
+	deadline := d.now().Add(startWait)
+	var last error
+	for {
+		select {
+		case <-ended:
+			if ctx.Err() == nil {
+				// Another start can have won the lock at the same moment: the
+				// child then ended with already_running, and a daemon answers.
+				if info, err := d.answers(ctx, layout); err == nil {
+					return info, nil
+				}
+				return client.RunInfo{}, startFailed(logPath, offset)
+			}
+		default:
+		}
+		if err := ctx.Err(); err != nil {
+			return client.RunInfo{}, err
+		}
+		info, err := d.answers(ctx, layout)
+		if err == nil {
+			return info, nil
+		}
+		last = err
+		if !d.now().Before(deadline) {
+			break
+		}
+		if err := d.sleep(ctx, pollStep); err != nil {
+			return client.RunInfo{}, err
+		}
+	}
+	if noAnswer(last) {
+		return client.RunInfo{}, fmt.Errorf("the Spork daemon started and does not answer after %d seconds. The machine may be busy. Run 'spork status' in a moment. The start log is %s", int(startWait/time.Second), logPath)
+	}
+	return client.RunInfo{}, fmt.Errorf("the Spork daemon did not answer within %d seconds (%w). The start log is %s", int(startWait/time.Second), last, logPath)
+}
+
+// answers checks once whether the daemon answers, and returns its run file.
+func (d *daemonDeps) answers(ctx context.Context, layout config.Layout) (client.RunInfo, error) {
+	c, err := d.newClient(layout)
+	if err != nil {
+		return client.RunInfo{}, err
+	}
+	defer c.Close()
+	callCtx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	if err := c.Ping(callCtx); err != nil {
+		return client.RunInfo{}, err
+	}
+	return client.ReadRunInfo(layout)
+}
+
+// startFailed is the error of a daemon that ended before it answered. It
+// holds what the daemon wrote to the start log during this start.
+func startFailed(logPath string, offset int64) error {
+	said := ""
+	if f, err := os.Open(logPath); err == nil {
+		if _, err := f.Seek(offset, io.SeekStart); err == nil {
+			data, _ := io.ReadAll(io.LimitReader(f, maxStartOutput))
+			said = strings.TrimSpace(string(data))
+		}
+		f.Close()
+	}
+	if said == "" {
+		return fmt.Errorf("the Spork daemon ended before it answered, and wrote nothing. The start log is %s", logPath)
+	}
+	return fmt.Errorf("the Spork daemon ended before it answered. It wrote:\n%s\nThe start log is %s", indent(said), logPath)
+}
+
+func indent(text string) string {
+	return "  " + strings.ReplaceAll(text, "\n", "\n  ")
+}
+
+func newStopCmd(deps *daemonDeps) *cobra.Command {
+	if deps == nil {
+		deps = defaultDaemonDeps()
+	}
+	return &cobra.Command{
+		Use:   "stop",
+		Short: "Stop the Spork daemon",
+		Long: "Ask the Spork daemon to stop, and wait until it has stopped.\n" +
+			"Loaded models keep running: the next daemon finds them again." + exitCodesHelp,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			layout, err := resolveLayout()
+			if err != nil {
+				return err
+			}
+			result, err := deps.stop(cmd, layout)
+			if err != nil {
+				return err
+			}
+			if result == stopNotRunning {
+				return exitError(exitNotRunning)
+			}
+			return nil
+		},
+	}
+}
+
+// stopResult is what stop found and did.
+type stopResult int
+
+const (
+	// stopDone: the daemon stopped.
+	stopDone stopResult = iota
+	// stopNotRunning: no daemon ran.
+	stopNotRunning
+)
+
+// stop asks the daemon to stop and waits until its run file is gone, or
+// until the process that the run file names has ended. It says what it did.
+func (d *daemonDeps) stop(cmd *cobra.Command, layout config.Layout) (stopResult, error) {
+	ctx := cmd.Context()
+	out := cmd.OutOrStdout()
+	p, err := d.probe(ctx, layout)
+	if err != nil {
+		return 0, err
+	}
+	switch p.state {
+	case stateStopped:
+		fmt.Fprintln(out, "Spork is not running.")
+		writeOther(out, p)
+		return stopNotRunning, nil
+	case stateBusy:
+		return 0, busyError(p)
+	}
+	defer p.client.Close()
+	callCtx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	// A daemon that shuts down already counts as not running. It is then
+	// on its way, so wait for it all the same.
+	if err := p.client.StopDaemon(callCtx); err != nil && !errors.Is(err, client.ErrNotRunning) {
+		if noAnswer(err) {
+			return 0, noAnswerError(err)
+		}
+		return 0, fmt.Errorf("ask the daemon to stop: %w", err)
+	}
+	id := proc.Identity{PID: p.info.PID, Created: p.info.Created}
+	deadline := d.now().Add(stopWait)
+	for {
+		// Lstat opens no handle, which on Windows would block the removal.
+		if _, err := os.Lstat(layout.DaemonFile()); errors.Is(err, fs.ErrNotExist) {
+			fmt.Fprintln(out, "Spork stopped.")
+			return stopDone, nil
+		}
+		// The daemon removes its run file before it ends. A process that
+		// has ended with its run file still there could not remove it. A
+		// run file without a creation stamp names no process for sure.
+		if id.Created != 0 && !d.alive(id) {
+			fmt.Fprintln(out, "Spork stopped.")
+			fmt.Fprintf(out, "Its run file could not be removed: %s. The next start replaces it.\n", layout.DaemonFile())
+			return stopDone, nil
+		}
+		if !d.now().Before(deadline) {
+			return 0, fmt.Errorf("the Spork daemon was asked to stop and still runs after %d seconds. Run 'spork stop' again, or look at the daemon log in %s", int(stopWait/time.Second), layout.LogsDir())
+		}
+		if err := d.sleep(ctx, pollStep); err != nil {
+			return 0, err
+		}
+	}
+}
+
+func newRestartCmd(deps *daemonDeps) *cobra.Command {
+	if deps == nil {
+		deps = defaultDaemonDeps()
+	}
+	var demo bool
+	cmd := &cobra.Command{
+		Use:   "restart",
+		Short: "Stop the Spork daemon and start it again",
+		Long: "Stop the Spork daemon, then start it again in the background. When it\n" +
+			"is not running, start it. Loaded models keep running." + exitCodesHelp,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			layout, err := resolveLayout()
+			if err != nil {
+				return err
+			}
+			if _, err := deps.stop(cmd, layout); err != nil {
+				return err
+			}
+			return deps.startCmd(cmd, layout, demo)
+		},
+	}
+	cmd.Flags().BoolVar(&demo, "demo", false, "run with the pretend engine and pretend models")
+	return cmd
+}
+
+func newOpenCmd(deps *daemonDeps) *cobra.Command {
+	if deps == nil {
+		deps = defaultDaemonDeps()
+	}
+	return &cobra.Command{
+		Use:   "open",
+		Short: "Open the workbench in the browser",
+		Long: "Open the workbench in the default browser, signed in. Spork starts first\n" +
+			"when it is not running. When no browser opens, the command prints an\n" +
+			"address that signs in once, within 60 seconds." + exitCodesHelp,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			layout, err := resolveLayout()
+			if err != nil {
+				return err
+			}
+			return deps.open(cmd, layout)
+		},
+	}
+}
+
+// open is "spork open" after the home is known.
+func (d *daemonDeps) open(cmd *cobra.Command, layout config.Layout) error {
+	ctx := cmd.Context()
+	out := cmd.OutOrStdout()
+	p, err := d.probe(ctx, layout)
+	if err != nil {
+		return err
+	}
+	c := p.client
+	switch p.state {
+	case stateBusy:
+		return busyError(p)
+	case stateStopped:
+		fmt.Fprintln(out, "Spork is not running. Starting it.")
+		writeOther(out, p)
+		if _, err := d.start(ctx, layout, false); err != nil {
+			return err
+		}
+		if c, err = d.newClient(layout); err != nil {
+			return err
+		}
+	}
+	defer c.Close()
+	callCtx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	nonce, err := c.Nonce(callCtx)
+	if err != nil {
+		switch {
+		case noAnswer(err):
+			return noAnswerError(err)
+		case errors.Is(err, client.ErrNotRunning):
+			return exitWithError{exitNotRunning, fmt.Errorf("get a sign-in code: %w", err)}
+		}
+		return fmt.Errorf("get a sign-in code: %w", err)
+	}
+	// The client proved the daemon before it asked. The address must still
+	// be the daemon's own, so the code goes nowhere else.
+	info, err := client.ReadRunInfo(layout)
+	if err != nil {
+		return err
+	}
+	if err := checkLoginURL(nonce.LoginURL, info.ControlAddr); err != nil {
+		return err
+	}
+	if err := d.openBrowser(ctx, nonce.LoginURL); err != nil {
+		// The address goes to the terminal of the user who asked, and to
+		// no log.
+		fmt.Fprintf(out, "Spork could not open a browser (%v).\n"+
+			"Open this address in your browser. It signs in once, within 60 seconds:\n\n  %s\n", err, nonce.LoginURL)
+		return nil
+	}
+	fmt.Fprintln(out, "The workbench is open in your browser.")
+	return nil
+}
+
+// checkLoginURL checks that the sign-in address is the workbench of the
+// daemon at controlAddr: http, a loopback address, and the code in the
+// fragment. The error does not quote the address, which holds the code.
+func checkLoginURL(address, controlAddr string) error {
+	u, err := url.Parse(address)
+	if err != nil {
+		return errors.New("the daemon gave a sign-in address that is not an address")
+	}
+	host, err := netip.ParseAddrPort(u.Host)
+	if u.Scheme != "http" || err != nil || !host.Addr().IsLoopback() || u.Host != controlAddr ||
+		u.RawQuery != "" || u.User != nil || u.Fragment == "" {
+		return fmt.Errorf("the daemon gave a sign-in address that is not its workbench at http://%s, so Spork does not open it", controlAddr)
+	}
+	return nil
+}

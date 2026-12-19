@@ -34,13 +34,14 @@ Requirements: Go 1.26 and Node 24 or newer.
 cd web && npm ci && npm run build && cd ..
 go build -o bin/ ./cmd/...
 bin/spork version
+bin/spork serve --demo
 ```
+
+`spork serve --demo` runs Spork in the terminal with a pretend engine and pretend models,
+and needs no GPU. Press Ctrl+C to stop it. `spork open` opens the workbench.
 
 On Windows, `tools\build.ps1` does the same with limits that suit a machine with a model
 loaded.
-
-Demo mode (`spork serve --demo`) arrives with the first milestone. It runs Spork with a
-pretend engine and pretend models, and needs no GPU.
 
 ## Documents
 
