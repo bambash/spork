@@ -1,0 +1,80 @@
+package doctor
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"spork/internal/api/apitypes"
+)
+
+// minDriverBranch is the oldest NVIDIA driver branch with which CUDA works
+// on Windows on Arm (docs/field-notes.md, FN-32).
+const minDriverBranch = 616
+
+// newestKnownDriver is the newest NVIDIA driver that the field notes were
+// measured with: the driver of the reference machine in docs/field-notes.md.
+const newestKnownDriver = "621.12"
+
+// driverVersion checks the NVIDIA driver against the oldest branch with
+// which CUDA works on Windows on Arm, and against the newest driver that the
+// field notes were measured with. It reads the version from the machine
+// profile and runs no program of its own.
+func driverVersion(profile *profileSource) Check {
+	return Check{
+		ID: "driver.version", Title: "The NVIDIA driver supports CUDA", Group: GroupMachine,
+		Run: func(ctx context.Context) Result {
+			p, err := profile.get(ctx)
+			if skip, skipped := onlyOnSpark(p, err); skipped {
+				return skip
+			}
+			version := strings.TrimSpace(p.GPU.DriverVersion)
+			shown := version
+			if shown == "" {
+				shown = "not given"
+			}
+			r := Result{FieldNote: "FN-32", Evidence: []apitypes.DoctorEvidence{
+				{Label: "driver", Value: shown},
+				{Label: "oldest branch for CUDA", Value: fmt.Sprintf("R%d", minDriverBranch)},
+				{Label: "newest tested", Value: newestKnownDriver},
+			}}
+			branch, minor, ok := parseDriver(version)
+			if !ok {
+				r.Status, r.Summary = apitypes.DoctorWarn, "Spork cannot read the version of the NVIDIA driver."
+				r.Explanation = fmt.Sprintf("The NVIDIA tool gave the driver version %q. Spork needs a version such as %s to compare it. Update the NVIDIA driver, then run the doctor again.", version, newestKnownDriver)
+				return r
+			}
+			newestBranch, newestMinor, _ := parseDriver(newestKnownDriver)
+			switch {
+			case branch < minDriverBranch:
+				r.Status = apitypes.DoctorFail
+				r.Summary = fmt.Sprintf("The NVIDIA driver %s is older than the branch R%d.", version, minDriverBranch)
+				r.Explanation = fmt.Sprintf("Windows on Arm needs the driver branch R%d or newer for CUDA, so the engines do not start. Install the newest driver for this device from the NVIDIA app or from the maker of the device, then restart Windows.", minDriverBranch)
+			case branch > newestBranch || (branch == newestBranch && minor > newestMinor):
+				r.Status = apitypes.DoctorInfo
+				r.Summary = fmt.Sprintf("The NVIDIA driver %s is newer than the newest driver that Spork is tested with, %s.", version, newestKnownDriver)
+				r.Explanation = "A newer driver usually works. If an engine fails after a driver update, give the driver version when you report it."
+			default:
+				r.Status = apitypes.DoctorOK
+				r.Summary = fmt.Sprintf("The NVIDIA driver %s supports CUDA on Windows on Arm.", version)
+			}
+			return r
+		},
+	}
+}
+
+// parseDriver reads an NVIDIA driver version such as "621.12": the branch,
+// a dot and the minor number. It reports false for any other text.
+func parseDriver(text string) (branch, minor int, ok bool) {
+	b, m, found := strings.Cut(strings.TrimSpace(text), ".")
+	if !found {
+		return 0, 0, false
+	}
+	branch, errB := strconv.Atoi(b)
+	minor, errM := strconv.Atoi(m)
+	if errB != nil || errM != nil || branch < 0 || minor < 0 {
+		return 0, 0, false
+	}
+	return branch, minor, true
+}

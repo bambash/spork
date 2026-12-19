@@ -317,13 +317,29 @@ func TestNewWithRefusesBadChecks(t *testing.T) {
 }
 
 func TestRegistryHasTheBuiltInChecks(t *testing.T) {
-	checks := Registry(testDeps(t))
-	if len(checks) != 2 || checks[0].ID != "home-writable" || checks[1].ID != "ports-free" {
-		t.Fatalf("registry IDs = %v, want home-writable and ports-free", checks)
+	want := []struct{ id, group string }{
+		{"machine.identity", GroupMachine},
+		{"driver.version", GroupMachine},
+		{"memory.share", GroupMemory},
+		{"memory.pagefile", GroupMemory},
+		{"memory.headroom", GroupMemory},
+		{"runtime.vcredist", GroupRuntimes},
+		{"runtime.webview2", GroupRuntimes},
+		{"home-writable", GroupSpork},
+		{"ports-free", GroupSpork},
 	}
-	for _, c := range checks {
-		if c.Group != GroupSpork {
-			t.Errorf("check %s group = %q, want %q", c.ID, c.Group, GroupSpork)
+	checks := Registry(testDeps(t))
+	if len(checks) != len(want) {
+		t.Fatalf("the registry has %d checks, want %d", len(checks), len(want))
+	}
+	for i, w := range want {
+		if checks[i].ID != w.id || checks[i].Group != w.group {
+			t.Errorf("check %d = %s in %s, want %s in %s", i, checks[i].ID, checks[i].Group, w.id, w.group)
+		}
+	}
+	for _, g := range []string{GroupMachine, GroupMemory, GroupRuntimes} {
+		if groupTitle(g) == g {
+			t.Errorf("the group %s has no title", g)
 		}
 	}
 	if _, err := New(testDeps(t)); err != nil {

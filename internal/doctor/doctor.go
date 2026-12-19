@@ -26,6 +26,8 @@ import (
 
 	"spork/internal/api/apitypes"
 	"spork/internal/config"
+	"spork/internal/machine"
+	"spork/internal/winsys"
 )
 
 // DefaultTimeout is the time limit of one check when Deps.Timeout is zero.
@@ -38,6 +40,14 @@ const PreviewLifetime = 5 * time.Minute
 const (
 	// GroupSpork holds the checks of Spork's own files and ports.
 	GroupSpork = "spork"
+	// GroupMachine holds the checks of the device and its driver.
+	GroupMachine = "machine"
+	// GroupMemory holds the checks of the memory share, the page file and
+	// the free memory of Windows.
+	GroupMemory = "memory"
+	// GroupRuntimes holds the checks of the runtimes that engines and the
+	// app window need.
+	GroupRuntimes = "runtimes"
 )
 
 // groupTitle returns the title of a group for people.
@@ -45,6 +55,12 @@ func groupTitle(id string) string {
 	switch id {
 	case GroupSpork:
 		return "Spork"
+	case GroupMachine:
+		return "Machine"
+	case GroupMemory:
+		return "Memory"
+	case GroupRuntimes:
+		return "Runtimes"
 	}
 	return id
 }
@@ -61,6 +77,19 @@ type Deps struct {
 	// DaemonPorts returns the ports that the running Spork daemon holds.
 	// Nil, or a nil result, means that no daemon runs.
 	DaemonPorts func(ctx context.Context) []int
+	// Profile reads the machine profile. The machine, driver, memory and
+	// runtime checks share one read per run. Nil means that these checks
+	// cannot tell.
+	Profile func(ctx context.Context) (machine.Profile, error)
+	// Memory reads the memory counters of Windows as they are now. Nil
+	// means that the headroom check cannot tell.
+	Memory func() (winsys.MemoryStatus, error)
+	// VCRuntime reads what the installer of the Visual C++ runtime for
+	// Arm64 recorded. Nil means that its check cannot tell.
+	VCRuntime func() (winsys.VCRuntime, error)
+	// WebView2 reads the versions of the WebView2 runtime that its
+	// installer recorded. Nil means that its check cannot tell.
+	WebView2 func() (winsys.WebView2Runtime, error)
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
 	// Rand gives the bytes of the preview tokens. Nil means
@@ -75,7 +104,7 @@ type Deps struct {
 
 // Check is one health check.
 type Check struct {
-	// ID is stable, in lower case with dashes, such as "home-writable".
+	// ID is stable and in lower case, such as "home-writable" or "memory.pagefile".
 	ID string
 	// Title says what the check looks at.
 	Title string
@@ -100,8 +129,8 @@ type Result struct {
 	Explanation string
 	// Evidence holds the values that the check read.
 	Evidence []apitypes.DoctorEvidence
-	// FieldNote is the heading anchor of the section of docs/field-notes.md
-	// that explains the finding, or empty.
+	// FieldNote is the ID of the note in docs/field-notes.md that explains
+	// the finding, such as "FN-07", or empty.
 	FieldNote string
 	// OfferFix says that the fix of the check would help. The report then
 	// names the fix. It counts only for a check with a fix and a status
@@ -149,7 +178,15 @@ func (e *Error) Error() string { return e.Message }
 // Registry returns every built-in check, in the order of the report. Add a
 // new check here, and the source that it needs to Deps.
 func Registry(deps Deps) []Check {
+	profile := newProfileSource(deps.Profile, deps.Now)
 	return []Check{
+		machineIdentity(profile),
+		driverVersion(profile),
+		memoryShare(profile),
+		memoryPagefile(profile),
+		memoryHeadroom(deps.Memory),
+		runtimeVCRedist(profile, deps.VCRuntime),
+		runtimeWebView2(deps.WebView2),
 		homeWritable(deps.Layout),
 		portsFree(deps.Config, deps.DaemonPorts),
 	}
