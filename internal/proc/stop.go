@@ -1,0 +1,298 @@
+package proc
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	// pollInterval is the time between two looks at the processes while
+	// Stop waits.
+	pollInterval = 50 * time.Millisecond
+	// defaultEndWait is how long Stop waits for the processes to be gone
+	// after it ended them. A process with much memory needs time to give
+	// it back.
+	defaultEndWait = 30 * time.Second
+	// stuckWait is how long Stop still waits when the system refused to end
+	// every process that is left. Such a process can end by itself: the
+	// console host of a tree, for example, leaves when the tree is gone.
+	stuckWait = 2 * time.Second
+	// waitSlice is the longest time that Wait takes to see that its context
+	// has ended or, where it cannot wait on the process itself, that the
+	// process has ended.
+	waitSlice = 100 * time.Millisecond
+)
+
+// Stop stops the process id and every process that descends from it.
+//
+// Stop asks first, when id is a root: a process that Start made. Such a
+// process leads a process group of its own, and the request goes to that
+// group. On Windows Stop runs opts.Helper, which sends a break event to the
+// console process group of id. On other systems it sends a terminate signal
+// to the process group of id. Then it waits for opts.Grace. Then it ends
+// every process of the tree that still runs, the root first, and waits until
+// all are gone. It compares the identity of each process again at the moment
+// it ends it.
+//
+// Stop asks no other process. A request can name a process group only, and
+// a process inside a tree leads no group. For the ID of such a process,
+// Windows sends the break event to every process on its console, so the
+// request would reach processes outside the tree of id. Stop ends such a
+// tree at once, whatever opts.Grace says. A Manager knows the processes that
+// it started. For a root that an earlier run of the program started, the
+// caller sets opts.FromStart.
+//
+// Stop returns nil when id is gone already. It returns ErrIdentityMismatch,
+// and stops nothing, when the process ID belongs to another process: one
+// with another creation stamp, or one that the system does not let the
+// caller look at. It also stops nothing when the tree holds the calling
+// process. When ctx ends, Stop returns the error of ctx and ends no more
+// processes. To end the tree at once, call Stop with no grace time.
+//
+// A process is gone only when the system says so. When the system cannot
+// say at the start whether id runs, for example because it has no handle
+// left, Stop returns that error and stops nothing: nothing confirms that the
+// ID still belongs to the process. When the system later cannot say whether
+// a process of the tree still runs, Stop goes on as for a running process,
+// and returns an error when its waiting time is over.
+//
+// Stop finds the tree through its root. When the root has ended before the
+// call, Stop cannot tell which processes the root left behind, and it ends
+// none of them. A caller that must end them too keeps the result of an
+// earlier Tree call and calls Stop for each process in it. None of them is a
+// root, so Stop ends each one without a request.
+func (m *Manager) Stop(ctx context.Context, id Identity, opts StopOptions) error {
+	if err := m.stop(ctx, id, opts); err != nil {
+		return fmt.Errorf("stop process %d: %w", id.PID, err)
+	}
+	return nil
+}
+
+func (m *Manager) stop(ctx context.Context, id Identity, opts StopOptions) error {
+	if id.PID <= 0 {
+		return nil
+	}
+	created, err := m.sys.created(id.PID)
+	switch {
+	case errors.Is(err, errGone):
+		return nil
+	case errors.Is(err, errRefused):
+		// Another process has the ID: see errRefused.
+		return ErrIdentityMismatch
+	case err != nil:
+		return err
+	case created != id.Created:
+		return ErrIdentityMismatch
+	case id.PID == m.sys.self():
+		return errStopSelf
+	}
+
+	// Record the tree before the request. A process whose parent ends
+	// first stays in this list, and no later look would find it.
+	known := m.learn(ctx, []Identity{id})
+	for _, process := range known {
+		// A tree that holds the caller is not a tree that the caller
+		// started. Touch none of it.
+		if process.PID == m.sys.self() {
+			return errStopSelf
+		}
+	}
+
+	if opts.Grace > 0 {
+		if !opts.FromStart && !m.started(id) {
+			m.log.InfoContext(ctx, "the process is not known as a root from Start, so it is ended without a stop request",
+				"pid", id.PID, "grace", opts.Grace)
+		} else if gone, err := m.request(ctx, id, known, opts); err != nil || gone {
+			return err
+		}
+	}
+	return m.end(ctx, id, known)
+}
+
+// started reports whether this Manager started the process id.
+func (m *Manager) started(id Identity) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.children[id] != nil
+}
+
+// request asks the tree of the root id to stop, and waits until no process
+// of known runs or the grace time is over. It reports whether all are gone.
+func (m *Manager) request(ctx context.Context, id Identity, known []Identity, opts StopOptions) (gone bool, err error) {
+	deadline := m.clock.now().Add(opts.Grace)
+	m.ask(ctx, id, opts)
+	gone, err = m.waitGone(ctx, known, deadline)
+	if err != nil || gone {
+		return gone, err
+	}
+	m.log.InfoContext(ctx, "the process tree did not stop in the grace time and is ended now",
+		"pid", id.PID, "grace", opts.Grace)
+	return false, nil
+}
+
+// ask sends the stop request. A request that cannot be sent is not an error
+// of Stop: the tree is ended after the grace time.
+func (m *Manager) ask(ctx context.Context, id Identity, opts StopOptions) {
+	// The request is part of the grace time and must not take longer.
+	askCtx, cancel := context.WithTimeout(ctx, opts.Grace)
+	defer cancel()
+	err := m.sys.ask(askCtx, id, opts.Helper)
+	switch {
+	case err == nil:
+		m.log.DebugContext(ctx, "asked the process tree to stop", "pid", id.PID)
+	case errors.Is(err, errNoHelper):
+		m.log.DebugContext(ctx, "no stop helper is set, so nothing asks the process tree to stop", "pid", id.PID)
+	default:
+		m.log.WarnContext(ctx, "the stop request failed", "pid", id.PID, "error", err)
+	}
+}
+
+// learn adds to known the processes that the running processes of known have
+// started and that known does not hold yet.
+func (m *Manager) learn(ctx context.Context, known []Identity) []Identity {
+	roots, _ := m.running(known)
+	found, err := m.descendants(roots)
+	if err != nil {
+		// Go on with the processes that are known.
+		m.log.WarnContext(ctx, "cannot read the process table", "error", err)
+		return known
+	}
+	have := make(map[Identity]bool, len(known))
+	for _, id := range known {
+		have[id] = true
+	}
+	for _, id := range found {
+		if !have[id] {
+			known = append(known, id)
+		}
+	}
+	return known
+}
+
+// running returns the processes of ids that run, in the same order. A
+// process counts as running until the system says that it is gone. unseen is
+// the error of the first process that the system could not look at.
+func (m *Manager) running(ids []Identity) (left []Identity, unseen error) {
+	for _, id := range ids {
+		running, err := m.look(id)
+		if !running {
+			continue
+		}
+		left = append(left, id)
+		if unseen == nil {
+			unseen = err
+		}
+	}
+	return left, unseen
+}
+
+// waitGone waits until no process of ids runs, or until the deadline. It
+// reports whether all are gone.
+func (m *Manager) waitGone(ctx context.Context, ids []Identity, deadline time.Time) (bool, error) {
+	for {
+		if running, _ := m.running(ids); len(running) == 0 {
+			return true, nil
+		}
+		left := deadline.Sub(m.clock.now())
+		if left <= 0 {
+			return false, nil
+		}
+		if err := m.clock.sleep(ctx, min(left, pollInterval)); err != nil {
+			return false, err
+		}
+	}
+}
+
+// end ends every running process of known, and every process they start
+// meanwhile, and waits until all are gone.
+func (m *Manager) end(ctx context.Context, root Identity, known []Identity) error {
+	deadline := m.clock.now().Add(m.endWait)
+	tried := make(map[Identity]bool)
+	failed := make(map[Identity]error)
+	groupEnded := false
+	var stuckSince time.Time
+	for {
+		// A process can start others until it is gone. Look again each time.
+		known = m.learn(ctx, known)
+		left, unseen := m.running(known)
+		if len(left) == 0 {
+			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+
+		if !groupEnded {
+			groupEnded = true
+			if err := m.sys.killGroup(root); err != nil {
+				m.log.WarnContext(ctx, "cannot end the process group", "pid", root.PID, "error", err)
+			}
+		}
+		// known holds parents before the processes they started. Ending in
+		// this order takes away the parent that could start a process again.
+		stuck := true
+		for _, id := range left {
+			if !tried[id] {
+				tried[id] = true
+				if err := m.kill(id); err != nil {
+					failed[id] = err
+					m.log.WarnContext(ctx, "cannot end the process", "pid", id.PID, "error", err)
+				}
+			}
+			if failed[id] == nil {
+				stuck = false
+			}
+		}
+
+		now := m.clock.now()
+		switch {
+		case !stuck:
+			stuckSince = time.Time{}
+		case stuckSince.IsZero():
+			stuckSince = now
+		case now.Sub(stuckSince) >= stuckWait:
+			return stillRunning(left, failed, unseen)
+		}
+		if !now.Before(deadline) {
+			return stillRunning(left, failed, unseen)
+		}
+		if err := m.clock.sleep(ctx, pollInterval); err != nil {
+			return err
+		}
+	}
+}
+
+// kill ends one process of a tree. The calling process is never ended, also
+// when a later look at the tree finds it there.
+func (m *Manager) kill(id Identity) error {
+	if id.PID == m.sys.self() {
+		return errStopSelf
+	}
+	return m.sys.kill(id)
+}
+
+// stillRunning is the error of Stop for the processes that are left. failed
+// holds the processes that the system refused to end. unseen is the error of
+// a process that the system could not look at.
+func stillRunning(left []Identity, failed map[Identity]error, unseen error) error {
+	pids := make([]string, len(left))
+	var cause error
+	for i, id := range left {
+		pids[i] = strconv.Itoa(id.PID)
+		if cause == nil {
+			cause = failed[id]
+		}
+	}
+	list := strings.Join(pids, ", ")
+	switch {
+	case cause != nil:
+		return fmt.Errorf("these processes still run: %s: %w", list, cause)
+	case unseen != nil:
+		return fmt.Errorf("cannot tell that these processes have ended: %s: %w", list, unseen)
+	}
+	return fmt.Errorf("these processes still run after the hard end: %s", list)
+}
