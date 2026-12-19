@@ -11,6 +11,8 @@ import { Meter } from "../ui/Meter";
 import { Notice } from "../ui/Notice";
 import { Plate, PlateBar } from "../ui/Plate";
 import { Section } from "../ui/Section";
+import { AttentionList } from "./doctor/Attention";
+import { attentionFindings, gradeOf, useDoctorReport } from "./doctor/report";
 import { commitCharge, gpuMemory, useVitals, windowsRam, type UsedOfTotal } from "./home/vitalsData";
 import { VitalsReadings } from "./home/VitalsReadings";
 import { InstanceTicket } from "./serve/InstanceTicket";
@@ -108,13 +110,17 @@ function MemoryPlate({ sample }: { readonly sample: Vitals | null }) {
 /**
  * Home: what is served, the memory, what needs attention, the grade, the
  * vitals, and what this Spork is. The vitals and the plate follow the
- * sampler while the page is shown. A section whose service does not exist
- * yet keeps its empty state and invents no number.
+ * sampler while the page is shown. The grade and the findings that need
+ * attention come from the last report of the doctor; the daemon runs the
+ * checks once when it has no report yet. A section whose service does not
+ * exist yet keeps its empty state and invents no number.
  */
 export function Home() {
   const t = useT();
   const samples = useVitals();
   const latest = samples[samples.length - 1] ?? null;
+  const report = useDoctorReport().data;
+  const findings = attentionFindings(report);
   return (
     <div className={styles.home}>
       <div className={styles.column}>
@@ -123,7 +129,11 @@ export function Home() {
         <MemoryPlate sample={latest} />
 
         <Section title={t("home.attention.title")}>
-          <EmptyState title={t("home.attention.empty")}>{t("home.attention.hint")}</EmptyState>
+          {findings.length > 0 ? (
+            <AttentionList findings={findings} />
+          ) : (
+            <EmptyState title={t("home.attention.empty")}>{t("home.attention.hint")}</EmptyState>
+          )}
         </Section>
       </div>
 
@@ -131,7 +141,11 @@ export function Home() {
         {/* The grade card names itself, so it needs no section heading. Its
             own heading takes the level of one. */}
         <div className={styles.grade}>
-          <GradeCard grade={null} level={2}>
+          <GradeCard
+            grade={report ? gradeOf(report.grade) : null}
+            {...(report ? { date: new Date(report.ran_at) } : {})}
+            level={2}
+          >
             <Link href="/doctor">{t("action.openDoctor")}</Link>
           </GradeCard>
           <p className={styles.hint}>{t("home.grade.hint")}</p>

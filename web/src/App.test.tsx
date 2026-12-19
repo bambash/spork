@@ -223,7 +223,8 @@ describe("App", () => {
     expect(pageTitle()).toHaveFocus();
     expect(scrollTo).toHaveBeenCalledWith(0, 0);
     expect(document.title).toBe("Doctor · Spork");
-    expect(screen.getByText("Health inspection")).toBeInTheDocument();
+    // The strapline beside the title. The grade card of the page has the same words.
+    expect(pageTitle().parentElement).toHaveTextContent("Health inspection");
   });
 
   test("goes back to Home from a page that is not built yet", async () => {

@@ -59,9 +59,9 @@ describe("a page that fails", () => {
   test("does not stop the next page", async () => {
     const user = userEvent.setup();
     renderAt("/");
-    await user.click(screen.getByRole("link", { name: "Doctor" }));
+    await user.click(screen.getByRole("link", { name: "Usage" }));
     const main = screen.getByRole("main");
-    expect(within(main).getByRole("heading", { level: 1 })).toHaveTextContent("Doctor");
+    expect(within(main).getByRole("heading", { level: 1 })).toHaveTextContent("Usage");
     expect(within(main).queryByRole("alert")).not.toBeInTheDocument();
     expect(within(main).getByText("Not on the menu yet")).toBeInTheDocument();
   });

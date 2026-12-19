@@ -1,6 +1,6 @@
 // A stand-in for the daemon in tests: the routes that the workbench uses
 // today, with sessions, login codes, the session proof, the event stream,
-// the fleet (models and instances), the vitals and the chat route. It answers as
+// the fleet (models and instances), the vitals, the chat route and the doctor. It answers as
 // internal/api does, and it can act as a daemon that is gone or as another
 // program on the port. The fleet and the chat answer with the fake engine:
 // their values are invented.
@@ -17,6 +17,7 @@ import {
   type ModelSettingsResponse,
   type Vitals,
 } from "../api/types.gen";
+import type { DoctorFinding, DoctorFix, DoctorReport } from "../api/types.gen";
 import { markSecret } from "./fetchLog";
 
 const subtle = globalThis.crypto.subtle;
@@ -197,6 +198,62 @@ export class ChatStream {
   }
 }
 
+/** The fix of the fake doctor. Invented values. */
+export const fakeFix: DoctorFix = {
+  id: "sample.switch.on",
+  change: "Turns the sample switch on.",
+  needs_admin: true,
+  applied: false,
+};
+
+/** A finding of the fake doctor that found nothing to change. Invented values. */
+export const fakeOkFinding: DoctorFinding = {
+  check: "sample.folder",
+  title: "Sample folder",
+  status: "ok",
+  summary: "The sample folder can be written.",
+  explanation: "",
+  evidence: [{ label: "sample.folder", value: "/home/sample/.spork" }],
+  field_note: "",
+};
+
+/** A finding of the fake doctor that needs a look and offers a fix. Invented values. */
+export const fakeWarnFinding: DoctorFinding = {
+  check: "sample.switch",
+  title: "Sample switch",
+  status: "warn",
+  summary: "The sample switch is off.",
+  explanation: "Models load faster with the sample switch on. The fix turns it on.",
+  evidence: [{ label: "sample.switch", value: "off" }],
+  field_note: "sample-switch",
+  fix: fakeFix,
+};
+
+/** Returns a report of the fake doctor: grade B, one finding that is ok and one with a warning. Invented values. */
+export function fakeDoctorReport(overrides: Partial<DoctorReport> = {}): DoctorReport {
+  return {
+    ran_at: "2026-01-01T12:00:00Z",
+    grade: "B",
+    grade_reason: "One finding needs a look.",
+    deductions: ["sample.switch"],
+    groups: [
+      { id: "spork", title: "Spork itself", findings: [fakeOkFinding] },
+      { id: "system", title: "This machine", findings: [fakeWarnFinding] },
+    ],
+    ...overrides,
+  };
+}
+
+/** Returns a report of the fake doctor in which every check passed: grade A. Invented values. */
+export function fakeCleanReport(): DoctorReport {
+  return fakeDoctorReport({
+    grade: "A",
+    grade_reason: "Every check passed.",
+    deductions: [],
+    groups: [{ id: "spork", title: "Spork itself", findings: [fakeOkFinding] }],
+  });
+}
+
 // The states in which an instance holds the engine.
 const ACTIVE_STATES = ["starting", "loading", "ready", "stopping"];
 
@@ -241,6 +298,22 @@ export class FakeDaemon {
   chatHandler: (body: unknown) => Response = () =>
     new Response(chatEvent(textChunk("Hello")) + chatEvent(textChunk(" there.")) + chatEnd(2), {
       status: 200, headers: { "Content-Type": "text/event-stream" } });
+  /** "off" answers every doctor route with 503 not_available, as a daemon without the doctor. */
+  doctor: "on" | "off" = "on";
+  /** The report that GET /api/v1/doctor sends. An apply or an undo changes the fix in it. */
+  doctorReport: DoctorReport = fakeDoctorReport();
+  /** The number of reads of GET /api/v1/doctor, fresh or not, also while the doctor is off. */
+  doctorReads = 0;
+  /** The number of fresh runs: reads with fresh=true. */
+  doctorRuns = 0;
+  /** What a preview of every fix calls the current and the proposed value. Invented values. */
+  fixValues: { current: string; proposed: string } = { current: "off", proposed: "on" };
+  /** Set to refuse the next applies with this error, after the token is taken. */
+  refuseApply: { status: number; code: string; message: string } | null = null;
+  /** The bodies of the apply requests, parsed. */
+  readonly fixApplies: unknown[] = [];
+  /** The token of the last preview of each fix, by fix ID. An apply with it takes it. */
+  readonly fixTokens = new Map<string, string>();
   /** The host for which the daemon proves. */
   host = FAKE_HOST;
   /** The tokens of the sessions that the daemon knows. */
@@ -282,6 +355,11 @@ export class FakeDaemon {
   addVitals(sample: Vitals): void {
     this.vitals.push(sample);
     this.publish(TopicVitals, sample);
+  }
+
+  /** Ends every open preview token, as five minutes or a use would. */
+  expireFixTokens(): void {
+    this.fixTokens.clear();
   }
 
   /** Writes raw text to every open stream. */
@@ -390,8 +468,85 @@ export class FakeDaemon {
       const [, method = "", id = "", log] = instance;
       return this.#fleet(() => this.#instance(method, id, log !== undefined));
     }
+    if (url.pathname === "/api/v1/doctor" || url.pathname.startsWith("/api/v1/doctor/")) {
+      return this.#doctor(route, url.searchParams, init.body);
+    }
     return error(404, "not_found", "The admin API has no such route.");
   };
+
+  // The doctor routes, as internal/api/doctor.go answers them. A fix is any
+  // fix that a finding of the report offers. A wrong token leaves the right
+  // one open; the right one works once.
+  #doctor(route: string, query: URLSearchParams, body: BodyInit | null | undefined): Response {
+    if (route === "GET /api/v1/doctor") {
+      this.doctorReads += 1;
+    }
+    if (this.doctor === "off") {
+      return error(503, "not_available", "This Spork runs without the service that this route needs: doctor.", {
+        feature: "doctor",
+      });
+    }
+    if (route === "GET /api/v1/doctor") {
+      if (query.get("fresh") === "true") {
+        this.doctorRuns += 1;
+      }
+      return json(200, this.doctorReport);
+    }
+    const match = /^POST \/api\/v1\/doctor\/fixes\/([^/]+)\/(preview|apply|undo)$/.exec(route);
+    if (!match) {
+      return error(404, "not_found", "The admin API has no such route.");
+    }
+    const id = decodeURIComponent(match[1] ?? "");
+    const fix = this.doctorReport.groups
+      .flatMap((group) => group.findings)
+      .find((finding) => finding.fix?.id === id)?.fix;
+    if (!fix) {
+      return error(404, "fix_not_found", `The doctor has no fix ${id}.`);
+    }
+    const { current, proposed } = this.fixValues;
+    if (match[2] === "preview") {
+      const token = randomText();
+      this.fixTokens.set(id, token);
+      return json(200, { fix, current, proposed, token, expires_at: "2026-01-01T12:05:00Z" });
+    }
+    if (match[2] === "apply") {
+      const parsed = parseBody(body);
+      this.fixApplies.push(parsed);
+      const token = this.fixTokens.get(id);
+      if (token === undefined || parsed.token !== token) {
+        return error(
+          400,
+          "fix_token_invalid",
+          "The token does not belong to the last preview of this fix. Preview the fix again, then apply it with the new token.",
+        );
+      }
+      this.fixTokens.delete(id);
+      if (this.refuseApply) {
+        const { status, code, message } = this.refuseApply;
+        return error(status, code, message);
+      }
+      return json(200, { fix: this.#setApplied(fix, true), previous: current, value: proposed });
+    }
+    if (!fix.applied) {
+      return error(409, "fix_not_applied", `The fix ${id} is not applied, so there is nothing to undo.`);
+    }
+    return json(200, { fix: this.#setApplied(fix, false), previous: proposed, value: current });
+  }
+
+  // Marks a fix of the report as applied or not, and returns the changed fix.
+  #setApplied(fix: DoctorFix, applied: boolean): DoctorFix {
+    const changed: DoctorFix = { ...fix, applied };
+    this.doctorReport = {
+      ...this.doctorReport,
+      groups: this.doctorReport.groups.map((group) => ({
+        ...group,
+        findings: group.findings.map((finding) =>
+          finding.fix?.id === fix.id ? { ...finding, fix: changed } : finding,
+        ),
+      })),
+    };
+    return changed;
+  }
 
   // A route of the fleet answers 503 when this daemon has no fleet.
   #fleet(answer: () => Response): Response {
