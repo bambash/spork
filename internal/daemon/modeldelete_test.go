@@ -2,9 +2,11 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -415,11 +417,11 @@ func TestHoldsAnotherRefusesAModelInsideThePlannedFolder(t *testing.T) {
 	outside := fleet.ModelEntry{Title: "Plover 3B", Ref: engine.ModelRef{ID: "gguf-plover-3b-00000000", Format: engine.FormatGGUF,
 		Path: filepath.Join(f.main, "plover-3b.gguf")}}
 
-	err = f.d.holdsAnother(t.Context(), id, plan, []fleet.ModelEntry{own, outside})
+	_, err = f.d.holdsAnother(t.Context(), id, plan, []fleet.ModelEntry{own, outside})
 	if err != nil {
 		t.Errorf("a folder with no other model inside: %v", err)
 	}
-	err = f.d.holdsAnother(t.Context(), id, plan, []fleet.ModelEntry{own, other})
+	_, err = f.d.holdsAnother(t.Context(), id, plan, []fleet.ModelEntry{own, other})
 	wantDeleteCode(t, err, apitypes.CodeModelHoldsAnother)
 	var e *models.Error
 	if errors.As(err, &e) && !strings.Contains(e.Message, "Tern 9B") {
@@ -443,5 +445,247 @@ func TestModelDeleteTokenBelongsToOneModel(t *testing.T) {
 	wantDeleteCode(t, err, apitypes.CodeModelDeleteStale)
 	if !fileExists(ploverPath) {
 		t.Error("a token of another model removed a file")
+	}
+}
+
+const (
+	testDownloadRepo   = "mapleworks/tern-9b-gguf"
+	testDownloadChoice = "gguf:tern-9b-Q4_K_M.gguf"
+)
+
+// writeDownloadRecord writes the record of a finished download into dir, in
+// the form that the download manager of package hub writes. Package hub
+// owns the form; its own tests write the record with the manager's writer.
+func writeDownloadRecord(t *testing.T, dir, kind, choice string, files ...string) {
+	t.Helper()
+	type file struct {
+		Path      string `json:"path"`
+		SizeBytes int64  `json:"size_bytes"`
+		Check     string `json:"check"`
+	}
+	list := []file{}
+	for _, f := range files {
+		list = append(list, file{Path: f, SizeBytes: 1, Check: "size"})
+	}
+	b, err := json.Marshal(map[string]any{
+		"job": "d-0a1b2c3d", "repo": testDownloadRepo, "revision": "main", "commit": strings.Repeat("0", 40),
+		"choice": choice, "kind": kind, "complete": true, "files": list,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "spork-download.json"), b)
+}
+
+// downloadedModel writes a finished download of a GGUF model with a
+// projector into the main folder, as the download manager leaves it, and
+// returns the folder and the model ID.
+func (f *deleteFixture) downloadedModel(t *testing.T) (dir, id string) {
+	t.Helper()
+	dir = filepath.Join(f.main, "mapleworks--tern-9b-gguf--Q4_K_M")
+	model := filepath.Join(dir, "tern-9b-Q4_K_M.gguf")
+	writeGGUF(t, model, ggufModel("Tern 9B", "tern", 4096)...)
+	writeGGUF(t, filepath.Join(dir, "mmproj-tern-9b-F16.gguf"),
+		ggufKV{"general.architecture", "clip"}, ggufKV{"general.type", "mmproj"})
+	writeDownloadRecord(t, dir, "gguf", testDownloadChoice, "tern-9b-Q4_K_M.gguf", "mmproj-tern-9b-F16.gguf")
+	return dir, f.idOf(t, model)
+}
+
+func TestModelDeleteRemovesTheWholeDownload(t *testing.T) {
+	f := newDeleteFixture(t, nil)
+	dir, id := f.downloadedModel(t)
+	part := filepath.Join(dir, "mmproj-tern-9b-F16.gguf.part")
+	writeFile(t, part, []byte("left over"))
+	var forgot []string
+	f.d.deps.ForgetDownload = func(_ context.Context, folder string) error {
+		forgot = append(forgot, folder)
+		return nil
+	}
+	ctx := t.Context()
+	pv, err := f.d.PreviewDelete(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := apitypes.ModelDeleteDownload{Folder: dir, Repo: testDownloadRepo, Label: "Q4_K_M", Stays: []string{}}
+	if pv.Download == nil || pv.Download.Folder != want.Folder || pv.Download.Repo != want.Repo ||
+		pv.Download.Label != want.Label || len(pv.Download.Stays) != 0 || pv.Download.StaysCount != 0 {
+		t.Fatalf("download = %+v, want %+v", pv.Download, want)
+	}
+	if len(pv.Paths) != 5 || pv.Paths[0].Path != dir || !pv.Paths[0].Folder || len(pv.OtherModels) != 0 {
+		t.Errorf("paths = %+v, others = %+v, want the folder, the model, the projector, its part file and the record", pv.Paths, pv.OtherModels)
+	}
+	if _, err := f.d.DeleteModel(ctx, id, pv.Token); err != nil {
+		t.Fatal(err)
+	}
+	if fileExists(dir) || !fileExists(f.main) {
+		t.Error("want the download folder gone and the main folder kept")
+	}
+	if !slices.Equal(forgot, []string{dir}) {
+		t.Errorf("forgotten folders = %q, want %q", forgot, dir)
+	}
+}
+
+func TestModelDeleteLeavesAFileThatTheDownloadDoesNotOwn(t *testing.T) {
+	f := newDeleteFixture(t, nil)
+	dir, id := f.downloadedModel(t)
+	notes := filepath.Join(dir, "notes.txt")
+	writeFile(t, notes, []byte("mine"))
+	called := false
+	f.d.deps.ForgetDownload = func(context.Context, string) error {
+		called = true
+		return nil
+	}
+	pv, err := f.d.PreviewDelete(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pv.Download == nil || !slices.Equal(pv.Download.Stays, []string{notes}) || pv.Download.StaysCount != 1 {
+		t.Fatalf("download = %+v, want notes.txt listed as staying", pv.Download)
+	}
+	if _, err := f.d.DeleteModel(t.Context(), id, pv.Token); err != nil {
+		t.Fatal(err)
+	}
+	if !fileExists(notes) || !fileExists(dir) {
+		t.Error("the file that stays, or its folder, is gone")
+	}
+	if fileExists(filepath.Join(dir, "mmproj-tern-9b-F16.gguf")) || fileExists(filepath.Join(dir, "spork-download.json")) {
+		t.Error("the projector or the record is still there")
+	}
+	if called {
+		t.Error("a download whose folder stays left the download list")
+	}
+}
+
+func TestModelDeleteWithAnEditedRecordDeletesNothingOutsideTheFolder(t *testing.T) {
+	for _, bad := range []string{"../keep.txt", "sub/../../keep.txt", "/keep.txt"} {
+		t.Run(bad, func(t *testing.T) {
+			f := newDeleteFixture(t, nil)
+			dir, id := f.downloadedModel(t)
+			keep := filepath.Join(f.main, "keep.txt")
+			writeFile(t, keep, []byte("keep"))
+			writeDownloadRecord(t, dir, "gguf", testDownloadChoice, "tern-9b-Q4_K_M.gguf", "mmproj-tern-9b-F16.gguf", bad)
+			pv, err := f.d.PreviewDelete(t.Context(), id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if pv.Download != nil || len(pv.Paths) != 1 {
+				t.Fatalf("download = %+v, paths = %+v, want the model file only", pv.Download, pv.Paths)
+			}
+			if _, err := f.d.DeleteModel(t.Context(), id, pv.Token); err != nil {
+				t.Fatal(err)
+			}
+			for _, path := range []string{keep, filepath.Join(dir, "mmproj-tern-9b-F16.gguf"), filepath.Join(dir, "spork-download.json")} {
+				if !fileExists(path) {
+					t.Errorf("%s is gone", path)
+				}
+			}
+		})
+	}
+}
+
+func TestModelDeleteIgnoresARecordCopiedIntoAnotherFolder(t *testing.T) {
+	f := newDeleteFixture(t, nil)
+	dir := filepath.Join(f.main, "mapleworks--tern-9b-gguf--Q8_0")
+	model := filepath.Join(dir, "tern-9b-Q4_K_M.gguf")
+	writeGGUF(t, model, ggufModel("Tern 9B", "tern", 4096)...)
+	writeDownloadRecord(t, dir, "gguf", testDownloadChoice, "tern-9b-Q4_K_M.gguf")
+	pv, err := f.d.PreviewDelete(t.Context(), f.idOf(t, model))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pv.Download != nil || len(pv.Paths) != 1 || pv.Paths[0].Path != model {
+		t.Errorf("download = %+v, paths = %+v, want the model file only", pv.Download, pv.Paths)
+	}
+}
+
+func TestModelDeleteRemovesEveryModelOfADownload(t *testing.T) {
+	f := newDeleteFixture(t, nil)
+	dir := filepath.Join(f.main, "mapleworks--tern-9b-gguf--Q4_K_M")
+	first := filepath.Join(dir, "tern-9b-Q4_K_M.gguf")
+	second := filepath.Join(dir, "tern-9b-Q8_0.gguf")
+	writeGGUF(t, first, ggufModel("Tern 9B", "tern", 4096)...)
+	writeGGUF(t, second, ggufModel("Tern 9B", "tern", 4096)...)
+	writeDownloadRecord(t, dir, "gguf", testDownloadChoice, "tern-9b-Q4_K_M.gguf", "tern-9b-Q8_0.gguf")
+	id, other := f.idOf(t, first), f.idOf(t, second)
+
+	pv, err := f.d.PreviewDelete(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pv.OtherModels) != 1 || pv.OtherModels[0].ID != other {
+		t.Fatalf("other models = %+v, want %s", pv.OtherModels, other)
+	}
+	f.users.list = []apitypes.Instance{{ID: "i-test0001", Model: other, State: apitypes.InstanceReady}}
+	_, err = f.d.PreviewDelete(t.Context(), id)
+	wantDeleteCode(t, err, apitypes.CodeModelInUse)
+	_, err = f.d.DeleteModel(t.Context(), id, pv.Token)
+	wantDeleteCode(t, err, apitypes.CodeModelInUse)
+
+	f.users.list = nil
+	if _, err := f.d.DeleteModel(t.Context(), id, pv.Token); err != nil {
+		t.Fatal(err)
+	}
+	if fileExists(first) || fileExists(second) || fileExists(dir) {
+		t.Error("a model of the download, or its folder, is still there")
+	}
+}
+
+func TestModelDeleteRefusesADownloadThatHasNotEnded(t *testing.T) {
+	var folders []string
+	f := newDeleteFixture(t, func(context.Context) ([]string, error) { return folders, nil })
+	dir, id := f.downloadedModel(t)
+	folders = []string{dir}
+	_, err := f.d.PreviewDelete(t.Context(), id)
+	wantDeleteCode(t, err, apitypes.CodeModelDownloading)
+	_, err = f.d.DeleteModel(t.Context(), id, "any-token")
+	wantDeleteCode(t, err, apitypes.CodeModelDownloading)
+	if !fileExists(filepath.Join(dir, "spork-download.json")) {
+		t.Error("a refused delete removed a file")
+	}
+}
+
+func TestModelDeleteOfADownloadRefusesAFolderThatChangedSinceThePreview(t *testing.T) {
+	f := newDeleteFixture(t, nil)
+	dir, id := f.downloadedModel(t)
+	pv, err := f.d.PreviewDelete(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "notes.txt"), []byte("new"))
+	_, err = f.d.DeleteModel(t.Context(), id, pv.Token)
+	wantDeleteCode(t, err, apitypes.CodeModelDeleteStale)
+	if !fileExists(filepath.Join(dir, "tern-9b-Q4_K_M.gguf")) {
+		t.Error("a refused delete removed the model")
+	}
+}
+
+// A checkpoint folder with a record that counts is a download folder, but its
+// record does not name a model inside the folder. The plan takes the whole
+// folder, so the check must refuse another model inside it, as before.
+func TestHoldsAnotherRefusesAModelInsideACheckpointOfARecord(t *testing.T) {
+	f := newDeleteFixture(t, nil)
+	dir := filepath.Join(f.main, "mapleworks--tern-9b-gguf--checkpoint")
+	writeCheckpoint(t, dir, 4096)
+	inner := filepath.Join(dir, "tern-9b.gguf")
+	writeGGUF(t, inner, ggufModel("Tern 9B", "tern", 4096)...)
+	writeDownloadRecord(t, dir, "checkpoint", "checkpoint", "config.json", "model.safetensors")
+	unit := models.Unit{Dir: dir}
+	if attachDownload(f.main, &unit) == nil {
+		t.Fatal("the record of the checkpoint does not count")
+	}
+	plan, err := models.PlanDelete(f.main, unit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Download != dir || plan.Owned {
+		t.Fatalf("download = %q, owned = %v, want the folder and owned false", plan.Download, plan.Owned)
+	}
+	const id = "safetensors-tern-9b-00000000"
+	own := fleet.ModelEntry{Title: "Tern 9B checkpoint", Ref: engine.ModelRef{ID: id, Format: engine.FormatSafetensors, Path: dir}}
+	other := fleet.ModelEntry{Title: "Tern 9B", Ref: engine.ModelRef{ID: "gguf-tern-9b-0a1b2c3d", Format: engine.FormatGGUF, Path: inner}}
+	_, err = f.d.holdsAnother(t.Context(), id, plan, []fleet.ModelEntry{own, other})
+	wantDeleteCode(t, err, apitypes.CodeModelHoldsAnother)
+	if !fileExists(dir) || !fileExists(inner) {
+		t.Error("the check removed the folder or the other model")
 	}
 }

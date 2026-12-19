@@ -554,3 +554,179 @@ func TestDeleteStopsAfterFourTriesAndSaysWhatRemains(t *testing.T) {
 		t.Errorf("waits = %v, want %v", clock.waits, want)
 	}
 }
+
+// downloadLayout makes the folder of a finished download directly in root:
+// a model file, a projector in a subfolder with a leftover part file, and
+// the record. It returns the folder, the model file and the Download that
+// the daemon passes.
+func downloadLayout(t *testing.T, root string) (dir, model string, dl *Download) {
+	t.Helper()
+	dir = filepath.Join(root, "mapleworks--heron-7b-gguf--Q4_K_M")
+	model = filepath.Join(dir, "heron-7b-Q4_K_M.gguf")
+	write(t, model, "weights")
+	write(t, filepath.Join(dir, "vision", "mmproj-heron-F16.gguf"), "projector")
+	write(t, filepath.Join(dir, "vision", "mmproj-heron-F16.gguf.part"), "left")
+	write(t, filepath.Join(dir, "record.json"), "{}")
+	return dir, model, &Download{Dir: dir, Owned: []string{
+		"heron-7b-Q4_K_M.gguf", "heron-7b-Q4_K_M.gguf.part", "heron-7b-Q4_K_M.gguf.part.json",
+		"vision/mmproj-heron-F16.gguf", "vision/mmproj-heron-F16.gguf.part", "vision/mmproj-heron-F16.gguf.part.json",
+		"record.json",
+	}}
+}
+
+func TestPlanDeleteRemovesAWholeDownload(t *testing.T) {
+	root, _ := layout(t)
+	dir, model, dl := downloadLayout(t, root)
+	p, err := PlanDelete(root, Unit{Files: []string{model}, Download: dl})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		dir, model, filepath.Join(dir, "record.json"), filepath.Join(dir, "vision"),
+		filepath.Join(dir, "vision", "mmproj-heron-F16.gguf"), filepath.Join(dir, "vision", "mmproj-heron-F16.gguf.part"),
+	}
+	if got := pathsOf(p); !slices.Equal(got, want) {
+		t.Errorf("paths = %q, want %q", got, want)
+	}
+	if !p.Owned {
+		t.Error("a files-case download plan says that the record does not own its files")
+	}
+	if p.Download != dir || p.StayCount != 0 || len(p.Stays) != 0 || len(p.parents) != 0 {
+		t.Errorf("download = %q, stays = %q (%d), parents = %q, want the folder and nothing that stays", p.Download, p.Stays, p.StayCount, p.parents)
+	}
+	if _, err := Delete(context.Background(), p, DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if exists(dir) || !exists(root) {
+		t.Error("want the download folder gone and the managed folder kept")
+	}
+}
+
+func TestPlanDeleteLeavesWhatTheDownloadDoesNotOwn(t *testing.T) {
+	root, _ := layout(t)
+	dir, model, dl := downloadLayout(t, root)
+	notes := filepath.Join(dir, "notes.txt")
+	write(t, notes, "mine")
+	write(t, filepath.Join(dir, "extra", "x.txt"), "mine too")
+	p, err := PlanDelete(root, Unit{Files: []string{model}, Download: dl})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{filepath.Join(dir, "extra"), notes}; !slices.Equal(p.Stays, want) || p.StayCount != 2 {
+		t.Errorf("stays = %q (%d), want %q", p.Stays, p.StayCount, want)
+	}
+	if slices.Contains(pathsOf(p), dir) {
+		t.Error("the plan removes a folder that holds a file that stays")
+	}
+	if _, err := Delete(context.Background(), p, DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if exists(model) || exists(filepath.Join(dir, "record.json")) || exists(filepath.Join(dir, "vision")) {
+		t.Error("a file of the download is still there")
+	}
+	if !exists(notes) || !exists(filepath.Join(dir, "extra", "x.txt")) {
+		t.Error("the delete removed a file that the download does not own")
+	}
+}
+
+func TestPlanDeleteFallsBackToTheFilesOfTheModel(t *testing.T) {
+	tests := []struct {
+		name   string
+		owned  []string
+		nested bool
+	}{
+		{"a name that leaves the folder", []string{"heron-7b-Q4_K_M.gguf", "../keep.txt"}, false},
+		{"the folder itself as a name", []string{"heron-7b-Q4_K_M.gguf", "."}, false},
+		{"a model file that the download does not own", []string{"record.json"}, false},
+		{"a folder below another folder", []string{"heron-7b-Q4_K_M.gguf"}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root, _ := layout(t)
+			dir, model, dl := downloadLayout(t, root)
+			write(t, filepath.Join(root, "keep.txt"), "keep")
+			dl.Owned = tt.owned
+			if tt.nested {
+				// The model file lies below root/inner: its folder is not
+				// directly in the managed folder.
+				inner := filepath.Join(root, "inner")
+				if err := os.Mkdir(inner, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				moved := filepath.Join(inner, filepath.Base(dir))
+				if err := os.Rename(dir, moved); err != nil {
+					t.Fatal(err)
+				}
+				dir, model = moved, filepath.Join(moved, filepath.Base(model))
+				dl.Dir = dir
+			}
+			p, err := PlanDelete(root, Unit{Files: []string{model}, Download: dl})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := pathsOf(p); p.Download != "" || !slices.Equal(got, []string{model}) {
+				t.Errorf("download = %q, paths = %q, want the model file only", p.Download, got)
+			}
+		})
+	}
+}
+
+func TestPlanDeleteOfADownloadRefusesAnOwnedLink(t *testing.T) {
+	root, other := layout(t)
+	dir, model, dl := downloadLayout(t, root)
+	write(t, filepath.Join(other, "secret.gguf"), "secret")
+	symlinkOrSkip(t, filepath.Join(other, "secret.gguf"), filepath.Join(dir, "heron-7b-Q4_K_M.gguf.part"))
+	_, err := PlanDelete(root, Unit{Files: []string{model}, Download: dl})
+	wantCode(t, err, apitypes.CodeModelPathLink)
+}
+
+func TestPlanDeleteOfADownloadLeavesAnotherLink(t *testing.T) {
+	root, other := layout(t)
+	dir, model, dl := downloadLayout(t, root)
+	secret := filepath.Join(other, "inner", "secret.gguf")
+	write(t, secret, "secret")
+	link := filepath.Join(dir, "elsewhere")
+	symlinkOrSkip(t, filepath.Join(other, "inner"), link)
+	p, err := PlanDelete(root, Unit{Files: []string{model}, Download: dl})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(p.Stays, []string{link}) {
+		t.Errorf("stays = %q, want the link", p.Stays)
+	}
+	if _, err := Delete(context.Background(), p, DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if !exists(secret) || !exists(link) {
+		t.Error("the delete followed the link or removed it")
+	}
+}
+
+func TestPlanDeleteOfADownloadInALinkedFolderIsRefused(t *testing.T) {
+	root, other := layout(t)
+	write(t, filepath.Join(other, "inner", "heron-7b-Q4_K_M.gguf"), "weights")
+	dir := filepath.Join(root, "mapleworks--heron-7b-gguf--Q4_K_M")
+	symlinkOrSkip(t, filepath.Join(other, "inner"), dir)
+	dl := &Download{Dir: dir, Owned: []string{"heron-7b-Q4_K_M.gguf"}}
+	_, err := PlanDelete(root, Unit{Files: []string{filepath.Join(dir, "heron-7b-Q4_K_M.gguf")}, Download: dl})
+	wantCode(t, err, apitypes.CodeModelPathLink)
+}
+
+func TestPlanDeleteNamesTheDownloadOfACheckpoint(t *testing.T) {
+	root, _ := layout(t)
+	dir := filepath.Join(root, "mapleworks--heron-7b--checkpoint")
+	write(t, filepath.Join(dir, "config.json"), "{}")
+	p, err := PlanDelete(root, Unit{Dir: dir, Download: &Download{Dir: dir}})
+	if err != nil || p.Download != dir {
+		t.Fatalf("plan = %+v, %v, want the download %s", p, err, dir)
+	}
+	if p.Owned {
+		t.Error("a folder-case plan says that the record owns every file of the folder")
+	}
+	nested := filepath.Join(root, "inner", "heron")
+	write(t, filepath.Join(nested, "config.json"), "{}")
+	p, err = PlanDelete(root, Unit{Dir: nested, Download: &Download{Dir: nested}})
+	if err != nil || p.Download != "" {
+		t.Fatalf("plan = %+v, %v, want no download for a folder below another folder", p, err)
+	}
+}

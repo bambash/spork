@@ -23,6 +23,7 @@ import (
 	"spork/internal/api/apitypes"
 	"spork/internal/events"
 	"spork/internal/fetch"
+	"spork/internal/models"
 	"spork/internal/store"
 )
 
@@ -838,4 +839,235 @@ func TestAStateFileThatDoesNotParseIsMovedAside(t *testing.T) {
 	if job.State != apitypes.HubDownloadQueued {
 		t.Errorf("the new download is %s, want queued", job.State)
 	}
+}
+
+// finishedFolder makes the folder of a finished download of a GGUF choice
+// with a projector directly in root, with the manager's own writer of the
+// record, and returns the folder.
+func finishedFolder(t *testing.T, root string) string {
+	t.Helper()
+	choice := apitypes.HubChoice{ID: "gguf:heron-7b-Q4_K_M.gguf", Kind: apitypes.HubChoiceGGUF, Label: "Q4_K_M"}
+	job := apitypes.HubDownload{
+		ID: "d-0a1b2c3d", Repo: dlRepo, Revision: "main", Commit: dlCommit, Choice: choice.ID, Kind: choice.Kind,
+		Label: choice.Label, Folder: filepath.Join(root, folderName(dlRepo, choice)),
+		Files: []apitypes.HubDownloadFile{
+			{Path: "heron-7b-Q4_K_M.gguf", SizeBytes: 7, Check: apitypes.HubCheckSize},
+			{Path: "mmproj-heron-7b-F16.gguf", SizeBytes: 9, Check: apitypes.HubCheckSize},
+		},
+	}
+	if err := os.Mkdir(job.Folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeRecord(job, true); err != nil {
+		t.Fatal(err)
+	}
+	return job.Folder
+}
+
+// editRecord changes the source record in folder.
+func editRecord(t *testing.T, folder string, edit func(*sourceRecord)) {
+	t.Helper()
+	path := filepath.Join(folder, recordName)
+	var rec sourceRecord
+	if err := store.ReadJSON(path, &rec); err != nil {
+		t.Fatal(err)
+	}
+	edit(&rec)
+	if err := store.WriteJSON(path, rec, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReadFolderRecordReadsTheRecordOfItsFolder(t *testing.T) {
+	root := t.TempDir()
+	folder := finishedFolder(t, root)
+	rec, err := ReadFolderRecord(root, folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"heron-7b-Q4_K_M.gguf", "heron-7b-Q4_K_M.gguf.part", "heron-7b-Q4_K_M.gguf.part.json",
+		"mmproj-heron-7b-F16.gguf", "mmproj-heron-7b-F16.gguf.part", "mmproj-heron-7b-F16.gguf.part.json",
+		recordName,
+	}
+	if rec.Repo != dlRepo || rec.Label != "Q4_K_M" || !slices.Equal(rec.Owned, want) {
+		t.Errorf("record = %+v, want the repo, the label Q4_K_M and the owned names %q", rec, want)
+	}
+}
+
+func TestReadFolderRecordRefusesARecordThatDoesNotCount(t *testing.T) {
+	addFile := func(path string) func(t *testing.T, root, folder string) string {
+		return func(t *testing.T, _, folder string) string {
+			editRecord(t, folder, func(r *sourceRecord) { r.Files = append(r.Files, recordFile{Path: path}) })
+			return folder
+		}
+	}
+	edit := func(change func(*sourceRecord)) func(t *testing.T, root, folder string) string {
+		return func(t *testing.T, _, folder string) string {
+			editRecord(t, folder, change)
+			return folder
+		}
+	}
+	writeRaw := func(b []byte) func(t *testing.T, root, folder string) string {
+		return func(t *testing.T, _, folder string) string {
+			if err := os.WriteFile(filepath.Join(folder, recordName), b, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			return folder
+		}
+	}
+	tests := []struct {
+		name   string
+		change func(t *testing.T, root, folder string) string
+	}{
+		{"a path that leaves the folder", addFile("../keep.gguf")},
+		{"a path through a parent", addFile("a/../../keep.gguf")},
+		{"an absolute path", addFile("/keep.gguf")},
+		{"a path with a backslash", addFile(`..\keep.gguf`)},
+		{"the record itself", addFile(recordName)},
+		{"another choice", edit(func(r *sourceRecord) { r.Choice = "gguf:heron-7b-Q8_0.gguf" })},
+		{"another repo", edit(func(r *sourceRecord) { r.Repo = "mapleworks/plover-3b-gguf" })},
+		{"another kind", edit(func(r *sourceRecord) { r.Kind = apitypes.HubChoicePack })},
+		{"a repo that is not valid", edit(func(r *sourceRecord) { r.Repo = "../escape" })},
+		{"a job that is not valid", edit(func(r *sourceRecord) { r.Job = "job" })},
+		{"no files", edit(func(r *sourceRecord) { r.Files = nil })},
+		{"a record that does not parse", writeRaw([]byte("{"))},
+		{"a record that is too large", writeRaw(bytes.Repeat([]byte(" "), maxRecordBytes+1))},
+		{"no record", func(t *testing.T, _, folder string) string {
+			if err := os.Remove(filepath.Join(folder, recordName)); err != nil {
+				t.Fatal(err)
+			}
+			return folder
+		}},
+		{"a record that is a folder", func(t *testing.T, _, folder string) string {
+			path := filepath.Join(folder, recordName)
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(path, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			return folder
+		}},
+		{"a record copied into another folder", func(t *testing.T, root, folder string) string {
+			other := filepath.Join(root, "mapleworks--heron-7b-gguf--Q8_0")
+			if err := os.Rename(folder, other); err != nil {
+				t.Fatal(err)
+			}
+			return other
+		}},
+		{"a folder below another folder", func(t *testing.T, root, folder string) string {
+			inner := filepath.Join(root, "inner")
+			if err := os.Mkdir(inner, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			moved := filepath.Join(inner, filepath.Base(folder))
+			if err := os.Rename(folder, moved); err != nil {
+				t.Fatal(err)
+			}
+			return moved
+		}},
+		{"a link in place of the folder", func(t *testing.T, _, folder string) string {
+			away := filepath.Join(t.TempDir(), filepath.Base(folder))
+			if err := os.Rename(folder, away); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(away, folder); err != nil {
+				t.Skipf("symbolic links are not available: %v", err)
+			}
+			return folder
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := tt.change(t, root, finishedFolder(t, root))
+			if rec, err := ReadFolderRecord(root, dir); err == nil {
+				t.Errorf("ReadFolderRecord = %+v, want a refusal", rec)
+			}
+		})
+	}
+}
+
+func TestForgetTakesAnEndedDownloadOutOfTheList(t *testing.T) {
+	ctx := context.Background()
+	srv := newDownloadServer(t, []repoFile{lfsFile("heron-7b-Q4_K_M.gguf", []byte("heron"))})
+	stateFile := filepath.Join(t.TempDir(), "downloads.json")
+	root := t.TempDir()
+	bus := events.NewHub()
+	t.Cleanup(bus.Close)
+	d := newTestDownloads(t, srv, fixedDir(root), stateFile, bus)
+	job := mustAdd(t, d, "gguf:heron-7b-Q4_K_M.gguf")
+
+	if err := d.Forget(ctx, job.Folder); codeOf(err) != apitypes.CodeHubDownloadState {
+		t.Fatalf("Forget of a queued download = %v, want %s", err, apitypes.CodeHubDownloadState)
+	}
+	jobOf(t, d, job.ID)
+	if _, err := d.Cancel(ctx, job.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	sub := bus.Subscribe([]string{apitypes.TopicHubDownload}, 4)
+	if err := d.Forget(ctx, job.Folder); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := d.List(ctx); err != nil || len(list.Downloads) != 0 {
+		t.Errorf("list = %+v, %v, want no download", list, err)
+	}
+	select {
+	case ev := <-sub.Events():
+		if got, ok := ev.Data.(apitypes.HubDownload); !ok || got.ID != job.ID {
+			t.Errorf("event = %+v, want the download that left", ev.Data)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("no event says that the list changed")
+	}
+	again := newTestDownloads(t, srv, fixedDir(root), stateFile, nil)
+	if list, err := again.List(ctx); err != nil || len(list.Downloads) != 0 {
+		t.Errorf("list after a restart = %+v, %v, want no download", list, err)
+	}
+	if err := d.Forget(ctx, job.Folder); err != nil {
+		t.Errorf("Forget of a folder that no download has = %v, want nil", err)
+	}
+}
+
+// The whole path of the issue: a downloaded GGUF model with a projector is
+// deleted with its record and its folder, and the same choice downloads
+// again.
+func TestTheSameChoiceDownloadsAgainAfterTheWholeDownloadWasDeleted(t *testing.T) {
+	ctx := context.Background()
+	srv := newDownloadServer(t, []repoFile{
+		lfsFile("heron-7b-Q4_K_M.gguf", bytes.Repeat([]byte("w"), 4096)),
+		lfsFile("mmproj-heron-7b-F16.gguf", bytes.Repeat([]byte("p"), 1024)),
+	})
+	root := t.TempDir()
+	d := newTestDownloads(t, srv, fixedDir(root), filepath.Join(t.TempDir(), "downloads.json"), nil)
+	startRun(t, d)
+	job := mustAdd(t, d, "gguf:heron-7b-Q4_K_M.gguf")
+	waitJob(t, d, job.ID, apitypes.HubDownloadDone)
+
+	rec, err := ReadFolderRecord(root, job.Folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := filepath.Join(job.Folder, "heron-7b-Q4_K_M.gguf")
+	plan, err := models.PlanDelete(root, models.Unit{
+		Files: []string{model}, Download: &models.Download{Dir: job.Folder, Owned: rec.Owned},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Download != job.Folder || plan.StayCount != 0 || len(plan.Entries) != 4 {
+		t.Fatalf("plan = %+v, want the folder, the model, the projector and the record", plan)
+	}
+	if _, err := models.Delete(ctx, plan, models.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(job.Folder); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the folder is still there: %v", err)
+	}
+	if err := d.Forget(ctx, job.Folder); err != nil {
+		t.Fatal(err)
+	}
+	again := mustAdd(t, d, "gguf:heron-7b-Q4_K_M.gguf")
+	waitJob(t, d, again.ID, apitypes.HubDownloadDone)
 }

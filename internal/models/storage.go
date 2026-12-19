@@ -7,6 +7,11 @@
 // of the managed folder, so no path leads out of it, and both refuse a link
 // and every other reparse point instead of following it. The caller takes
 // the managed folder from the config at each call, never from a request.
+//
+// A model that lies in the folder of a download that Spork made goes with
+// the whole download: the files that the download owns, and the folder when
+// it holds nothing else. The caller reads the names that the download owns
+// from the record of the download and passes them as Unit.Download.
 package models
 
 import (
@@ -30,6 +35,9 @@ import (
 const (
 	// MaxDeleteEntries is the most files and folders that one delete lists.
 	MaxDeleteEntries = 10000
+	// MaxStayEntries is the most paths that a plan lists as staying in the
+	// folder of a download.
+	MaxStayEntries = 50
 	// removeAttempts is the number of tries to remove one path. A program
 	// that has just stopped can hold its files for a moment.
 	removeAttempts = 4
@@ -46,6 +54,10 @@ const (
 // reparse point: anything but a regular file or a plain folder.
 var errNotPlain = errors.New("the path is not a plain file or folder")
 
+// errNotWhole says that a model does not fit the plan of a whole download.
+// PlanDelete then plans the model's own files.
+var errNotWhole = errors.New("the model is not a whole download")
+
 // Unit is what the library knows of the files of one model.
 type Unit struct {
 	// Dir is the folder of a model that is a folder, such as a safetensors
@@ -57,6 +69,22 @@ type Unit struct {
 	// the library does not tie to the model stays, and so does the folder
 	// that holds it. Files is not read when Dir is set.
 	Files []string
+	// Download is the folder of the download that holds the model, or nil.
+	// For a set of files the delete then removes the whole download; see
+	// PlanDelete.
+	Download *Download
+}
+
+// Download is the folder of a download that holds a model, as the caller
+// read it from the record of the download. PlanDelete trusts it for names
+// inside Dir only, and checks each path itself.
+type Download struct {
+	// Dir is the folder of the download. A whole-download plan needs it
+	// directly inside the managed folder.
+	Dir string
+	// Owned are the paths inside Dir, with "/" between folders, that the
+	// download owns. A path that does not exist is left out of the plan.
+	Owned []string
 }
 
 // Entry is one path that a delete removes.
@@ -82,6 +110,20 @@ type Plan struct {
 	Entries []Entry
 	// TotalBytes is the sum of the sizes of the files.
 	TotalBytes int64
+	// Download is the folder of the download that the plan removes, or ""
+	// for a plan of the model's own files. The folder itself is a path of
+	// the plan only when StayCount is 0.
+	Download string
+	// Owned says that the download's record names every file of the plan.
+	// Only then may the delete take another model of the library with it.
+	Owned bool
+	// Stays are the paths in the folder of the download that the download
+	// does not own, sorted, at most MaxStayEntries. The delete leaves them,
+	// and the folders that hold them. Delete does not read them.
+	Stays []string
+	// StayCount is the number of paths that stay, also beyond the ones that
+	// Stays lists.
+	StayCount int
 	// parents are the folders above the paths of the model, inside the
 	// managed folder, deepest first. Delete removes each one that it leaves
 	// empty.
@@ -112,6 +154,17 @@ func (e *Error) Unwrap() error { return e.Err }
 // the managed models folder. u holds the paths that the library gives for
 // the model. PlanDelete changes nothing.
 //
+// For a set of files with u.Download, it plans the whole download: each
+// path that the download owns and that is a regular file, each folder on
+// the way to such a path that holds nothing else, and the folder of the
+// download when it holds nothing else. Every other path in the folder stays
+// and is listed in Plan.Stays; PlanDelete does not open it. When the folder
+// is not a plain folder directly inside root, when an owned name is not a
+// local path, or when a file of the model is not in that plan, PlanDelete
+// plans the model's own files instead. For a folder model whose folder is
+// u.Download.Dir and sits directly inside root, the plan of the folder is
+// the whole download already, and Plan.Download names it.
+//
 // It refuses with an *Error:
 //   - CodeModelNotManaged: root is empty or not a full path, or the first
 //     path of u is not inside root.
@@ -135,11 +188,7 @@ func planDelete(root string, u Unit, limit int) (*Plan, error) {
 	if isVolumeRoot(root) {
 		return nil, noMainFolder()
 	}
-	paths, folder := u.Files, false
-	if u.Dir != "" {
-		paths, folder = []string{u.Dir}, true
-	}
-	if len(paths) == 0 {
+	if u.Dir == "" && len(u.Files) == 0 {
 		return nil, errors.New("plan the delete: the model has no files")
 	}
 	r, err := os.OpenRoot(root)
@@ -148,6 +197,32 @@ func planDelete(root string, u Unit, limit int) (*Plan, error) {
 	}
 	defer r.Close()
 
+	if u.Download != nil && u.Dir == "" {
+		plan, err := planDownload(r, root, u, limit)
+		if !errors.Is(err, errNotWhole) {
+			return plan, err
+		}
+	}
+	plan, err := planFiles(r, root, u, limit)
+	if err != nil {
+		return nil, err
+	}
+	if u.Download != nil && u.Dir != "" {
+		dir := filepath.Clean(u.Dir)
+		if filepath.Clean(u.Download.Dir) == dir && filepath.Dir(dir) == root {
+			plan.Download = dir
+		}
+	}
+	return plan, nil
+}
+
+// planFiles plans the delete of the paths that the library gives for the
+// model: its folder with everything in it, or its files.
+func planFiles(r *os.Root, root string, u Unit, limit int) (*Plan, error) {
+	paths, folder := u.Files, false
+	if u.Dir != "" {
+		paths, folder = []string{u.Dir}, true
+	}
 	p := &planner{root: r, plan: &Plan{Root: root}, seen: map[string]bool{}, limit: limit}
 	parents := map[string]bool{}
 	for i, path := range paths {
@@ -172,6 +247,53 @@ func planDelete(root string, u Unit, limit int) (*Plan, error) {
 		return cmp.Or(cmp.Compare(depth(b), depth(a)), strings.Compare(a, b))
 	})
 	slices.SortFunc(p.plan.Entries, func(a, b Entry) int { return strings.Compare(a.Path, b.Path) })
+	return p.plan, nil
+}
+
+// planDownload plans the delete of the whole download that holds a model
+// that is a set of files. It returns errNotWhole when the model does not
+// fit such a plan; see PlanDelete.
+func planDownload(r *os.Root, root string, u Unit, limit int) (*Plan, error) {
+	dir, err := relInside(root, u.Download.Dir, true)
+	if err != nil || strings.ContainsRune(dir, filepath.Separator) {
+		return nil, errNotWhole
+	}
+	info, err := r.Lstat(dir)
+	if err != nil || info.Mode().Type() != fs.ModeDir {
+		return nil, errNotWhole
+	}
+	owned, way := map[string]bool{}, map[string]bool{}
+	for _, name := range u.Download.Owned {
+		local := filepath.FromSlash(name)
+		rel := filepath.Join(dir, local)
+		if !filepath.IsLocal(local) || rel == dir {
+			return nil, errNotWhole
+		}
+		owned[rel] = true
+		for up := filepath.Dir(rel); up != dir; up = filepath.Dir(up) {
+			way[up] = true
+		}
+	}
+	p := &planner{root: r, plan: &Plan{Root: root, Download: filepath.Join(root, dir), Stays: []string{}},
+		seen: map[string]bool{}, limit: limit}
+	clean, err := p.walkDownload(dir, owned, way)
+	if err != nil {
+		return nil, err
+	}
+	if clean {
+		if err := p.add(dir, info); err != nil {
+			return nil, err
+		}
+	}
+	for i, path := range u.Files {
+		rel, err := relInside(root, path, i == 0)
+		if err != nil || !p.seen[rel] {
+			return nil, errNotWhole
+		}
+	}
+	slices.Sort(p.plan.Stays)
+	slices.SortFunc(p.plan.Entries, func(a, b Entry) int { return strings.Compare(a.Path, b.Path) })
+	p.plan.Owned = true
 	return p.plan, nil
 }
 
@@ -344,6 +466,67 @@ func (p *planner) walk(rel string) error {
 		}
 	}
 	return nil
+}
+
+// walkDownload adds the paths inside the folder rel of a download that the
+// download owns: each regular file that it owns, and each folder on the way
+// to an owned path that holds nothing else. It reports whether rel holds
+// nothing else. Any other path stays and is not opened. An owned path that
+// is a link or another reparse point is refused.
+func (p *planner) walkDownload(rel string, owned, way map[string]bool) (bool, error) {
+	f, err := p.root.Open(rel)
+	if err != nil {
+		return false, fmt.Errorf("open a folder of the download: %w", err)
+	}
+	names, err := f.Readdirnames(p.limit + 1)
+	f.Close()
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false, fmt.Errorf("read a folder of the download: %w", err)
+	}
+	slices.Sort(names)
+	// A folder with more names than the limit may hold a name that was not
+	// read, so it is never planned.
+	clean := len(names) <= p.limit
+	for _, name := range names {
+		child := filepath.Join(rel, name)
+		info, err := p.root.Lstat(child)
+		if err != nil {
+			return false, p.pathError(child, err)
+		}
+		kind := info.Mode().Type()
+		switch {
+		case owned[child] && kind == 0:
+			if err := p.add(child, info); err != nil {
+				return false, err
+			}
+		case owned[child] && kind != fs.ModeDir:
+			return false, p.pathError(child, errNotPlain)
+		case way[child] && kind == fs.ModeDir:
+			sub, err := p.walkDownload(child, owned, way)
+			if err != nil {
+				return false, err
+			}
+			if !sub {
+				clean = false
+				continue
+			}
+			if err := p.add(child, info); err != nil {
+				return false, err
+			}
+		default:
+			clean = false
+			p.stay(child)
+		}
+	}
+	return clean, nil
+}
+
+// stay records a path in the folder of a download that the delete leaves.
+func (p *planner) stay(rel string) {
+	p.plan.StayCount++
+	if len(p.plan.Stays) < MaxStayEntries {
+		p.plan.Stays = append(p.plan.Stays, filepath.Join(p.plan.Root, rel))
+	}
 }
 
 // Holds reports whether path is a path of the plan, or lies inside a folder

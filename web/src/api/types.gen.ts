@@ -2666,10 +2666,66 @@ export interface ModelDeletePreview {
    */
   total_bytes: number /* int64 */;
   /**
+   * Download is the download that the delete removes whole, or null when
+   * the delete removes the model's own files only.
+   */
+  download: ModelDeleteDownload | null;
+  /**
+   * OtherModels are the other models of the library whose files the
+   * delete removes too: the models of the same download. It is empty for
+   * most deletes.
+   */
+  other_models: ModelDeleteModel[];
+  /**
    * Token binds the delete to this list. POST /api/v1/library/{id}/delete
    * needs it, and refuses it when the list has changed.
    */
   token: string;
+}
+/**
+ * ModelDeleteDownload is a download that Spork made and that a delete
+ * removes: every file that its record names, the record, and the folder
+ * when it holds nothing else.
+ */
+export interface ModelDeleteDownload {
+  /**
+   * Folder is the folder of the download, directly inside the managed
+   * models folder.
+   */
+  folder: string;
+  /**
+   * Repo is the repo ID of the download: owner/name.
+   */
+  repo: string;
+  /**
+   * Label names the choice of the download, such as "Q4_K_M", or its kind
+   * for a checkpoint.
+   */
+  label: string;
+  /**
+   * Stays are paths in the folder that the download does not own, sorted,
+   * at most 50. The delete leaves them, and so the folder stays. The token
+   * does not cover this list: Spork never removes an entry that stays.
+   */
+  stays: string[];
+  /**
+   * StaysCount is the number of paths that stay, also beyond the ones that
+   * Stays lists.
+   */
+  stays_count: number /* int */;
+}
+/**
+ * ModelDeleteModel names a model that a delete removes.
+ */
+export interface ModelDeleteModel {
+  /**
+   * ID is the ID of the model.
+   */
+  id: string;
+  /**
+   * Name is the name of the model that people read.
+   */
+  name: string;
 }
 /**
  * ModelDeleteRequest is the body of POST /api/v1/library/{id}/delete.
