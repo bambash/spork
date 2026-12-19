@@ -1008,6 +1008,11 @@ export const table = {
   "engines.copy.remove.keep": "Keep",
   "engines.copy.remove.failed": "The copy was not removed.",
   "engines.copy.actionFailed": "The copy did not change.",
+  "models.delete.onlyMain": "Spork deletes only in the main models folder.",
+  "models.delete.noMainFolder":
+    "Spork deletes only in the main models folder, and none is set. Set it in Main folder, under Model folders.",
+  "models.delete.notDeleted": "{model} was not deleted.",
+  "models.delete.partlyDeleted": "{model} was deleted only in part.",
 } as const satisfies Record<string, Entry>;
 
 /** A key of the string table. */

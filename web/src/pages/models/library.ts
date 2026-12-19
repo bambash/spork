@@ -189,6 +189,22 @@ export function isLoaded(instances: readonly Instance[], modelId: string): boole
   return instances.some((instance) => instance.model === modelId && isActive(instance));
 }
 
+/** Why the page offers no Delete for a model: no main models folder is set, or the model lies outside it. */
+export type NoDeleteReason = "noMainFolder" | "notInMainFolder";
+
+/**
+ * Returns why the models list offers no Delete for a model, or null. It is
+ * null for a model of the main models folder, and for a demo model or a model
+ * without a path: they have no files to delete. The wire gives no other
+ * reason. A loaded model has its own text beside its Delete button.
+ */
+export function noDeleteReason(model: Model, dir: string): NoDeleteReason | null {
+  if (model.demo || model.path === "" || inManagedFolder(model, dir)) {
+    return null;
+  }
+  return comparablePath(dir) === "" ? "noMainFolder" : "notInMainFolder";
+}
+
 /** The title of each refusal of a delete, by its code. */
 const DELETE_REFUSALS: Readonly<Record<string, StringKey>> = {
   [CodeModelNotManaged]: "models.delete.refused.notManaged",
@@ -211,6 +227,11 @@ export function deleteRefusalKey(error: unknown): StringKey {
 /** Reports whether a delete was refused because the paths changed since the preview. */
 export function isStaleDelete(error: unknown): boolean {
   return error instanceof ApiError && error.code === CodeModelDeleteStale;
+}
+
+/** Reports whether a delete stopped part way: it removed some paths and left the others on the disk. */
+export function isIncompleteDelete(error: unknown): boolean {
+  return error instanceof ApiError && error.code === CodeModelDeleteIncomplete;
 }
 
 /** Returns the paths that a delete left on the disk, from its error, or an empty list. */

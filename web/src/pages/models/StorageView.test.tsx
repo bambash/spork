@@ -158,6 +158,14 @@ describe("Storage view", () => {
     expect(screen.queryByRole("button", { name: "Delete Plover 3B from this folder" })).not.toBeInTheDocument();
   });
 
+  test("says why a model of a read-only folder has no Delete", async () => {
+    await renderModels(storageDaemon());
+    const more = await screen.findByRole("table", { name: "Models in /models/more, largest first" });
+    const row = within(more).getByRole("row", { name: /Plover 3B/ });
+    expect(row).toHaveTextContent("Spork deletes only in the main models folder.");
+    expect(within(row).queryByRole("button")).not.toBeInTheDocument();
+  });
+
   test("opens the delete dialog and reads the storage again after the delete", async () => {
     const user = userEvent.setup();
     const daemon = storageDaemon();

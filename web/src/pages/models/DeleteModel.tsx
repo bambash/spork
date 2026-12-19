@@ -8,26 +8,75 @@ import { sizeText } from "../../ui/format";
 import { Notice } from "../../ui/Notice";
 import { Spinner } from "../../ui/Spinner";
 import { messageOf } from "../serve/Serve";
-import { deleteRefusalKey, isStaleDelete, remainingPaths, useDeleteModel, useDeletePreview } from "./library";
+import {
+  deleteRefusalKey,
+  isIncompleteDelete,
+  isStaleDelete,
+  remainingPaths,
+  useDeletePreview,
+  type NoDeleteReason,
+} from "./library";
 import styles from "./Models.module.css";
+
+/** The paths that a delete left on the disk, from its error. It shows nothing when there are none. */
+export function RemainingPaths({ error }: { readonly error: unknown }) {
+  const t = useT();
+  const remaining = remainingPaths(error);
+  if (remaining.length === 0) {
+    return null;
+  }
+  return (
+    <ul className={styles.deletePaths} aria-label={t("models.delete.remaining")} tabIndex={0}>
+      {remaining.map((path) => (
+        <li key={path} className={styles.path}>
+          {path}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The short text in the place of the Delete action of a model that Spork cannot delete. It shows nothing for null. */
+export function NoDeleteHint({ reason }: { readonly reason: NoDeleteReason | null }) {
+  const t = useT();
+  if (reason === null) {
+    return null;
+  }
+  return (
+    <span className={styles.noDelete}>
+      {t(reason === "noMainFolder" ? "models.delete.noMainFolder" : "models.delete.onlyMain")}
+    </span>
+  );
+}
 
 /** Props of the delete dialog. */
 export interface DeleteDialogProps {
   /** The model to delete. The dialog previews its delete when it opens. */
   readonly model: Model;
+  /** A delete runs now. The page runs it, so its result outlives the dialog. */
+  readonly busy: boolean;
+  /** The last delete of this model failed. The dialog shows the error while it is open. */
+  readonly failed: boolean;
+  /** The error of the last delete. The dialog reads it only when failed is set. */
+  readonly error: unknown;
+  /** The list of models still holds this model. A delete that stopped part way offers a new preview only then. */
+  readonly known: boolean;
+  /** Starts the delete with the token of the preview. */
+  readonly onDelete: (token: string) => void;
+  /** Clears the result of the last delete, before a new preview. */
+  readonly onReset: () => void;
   readonly onClose: () => void;
-  /** Called after a delete that removed every path, with the size that it freed. */
-  readonly onDeleted: (model: Model, freedBytes: number) => void;
 }
 
 /**
  * The delete of one model. The preview lists every path and the size, and
- * the user confirms. A delete is final, and the dialog says so.
+ * the user confirms. A delete is final, and the dialog says so. The page runs
+ * the delete: a dialog that closes does not stop it, and the page shows its
+ * result.
  */
-export function DeleteDialog({ model, onClose, onDeleted }: DeleteDialogProps) {
+export function DeleteDialog({ model, busy, failed, error, known, onDelete, onReset, onClose }: DeleteDialogProps) {
   const t = useT();
   const preview = useDeletePreview();
-  const remove = useDeleteModel();
   const keep = useRef<HTMLButtonElement>(null);
   const pathsHeading = useId();
   const staysHeading = useId();
@@ -38,18 +87,20 @@ export function DeleteDialog({ model, onClose, onDeleted }: DeleteDialogProps) {
   }, [model.id, runPreview]);
 
   const plan = preview.data;
-  const remaining = remainingPaths(remove.error);
+  // After a delete that stopped part way, a new preview lists what is left.
+  // A model that the list no longer holds has no preview to ask for.
+  const canPreviewAgain = failed && (isStaleDelete(error) || (isIncompleteDelete(error) && known));
 
   const onPreviewAgain = (): void => {
-    remove.reset();
+    onReset();
     runPreview(model.id);
   };
 
-  const onDelete = (): void => {
-    if (plan === undefined || remove.isPending) {
+  const onConfirm = (): void => {
+    if (plan === undefined || busy) {
       return;
     }
-    remove.mutate({ id: model.id, token: plan.token }, { onSuccess: (result) => onDeleted(model, result.freed_bytes) });
+    onDelete(plan.token);
   };
 
   let body: ReactNode;
@@ -126,29 +177,21 @@ export function DeleteDialog({ model, onClose, onDeleted }: DeleteDialogProps) {
             </ul>
           </>
         ) : null}
-        {remove.isError ? (
+        {failed ? (
           <Notice
             kind="failure"
             live
-            title={t(deleteRefusalKey(remove.error))}
+            title={t(deleteRefusalKey(error))}
             actions={
-              isStaleDelete(remove.error) ? (
+              canPreviewAgain ? (
                 <Button size="small" onClick={onPreviewAgain}>
                   {t("models.delete.previewAgain")}
                 </Button>
               ) : undefined
             }
           >
-            {messageOf(t, remove.error)}
-            {remaining.length > 0 ? (
-              <ul className={styles.deletePaths} aria-label={t("models.delete.remaining")}>
-                {remaining.map((path) => (
-                  <li key={path} className={styles.path}>
-                    {path}
-                  </li>
-                ))}
-              </ul>
-            ) : null}
+            {messageOf(t, error)}
+            <RemainingPaths error={error} />
           </Notice>
         ) : null}
       </>
@@ -167,8 +210,8 @@ export function DeleteDialog({ model, onClose, onDeleted }: DeleteDialogProps) {
           <Button ref={keep} onClick={onClose}>
             {t("models.delete.keep")}
           </Button>
-          {plan !== undefined && !remove.isError ? (
-            <Button variant="destructive" busy={remove.isPending} onClick={onDelete}>
+          {plan !== undefined && !failed ? (
+            <Button variant="destructive" busy={busy} onClick={onConfirm}>
               {t("models.delete")}
             </Button>
           ) : null}

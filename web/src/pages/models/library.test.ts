@@ -11,7 +11,9 @@ import {
   filterModels,
   folderFieldOf,
   inManagedFolder,
+  isIncompleteDelete,
   isLoaded,
+  noDeleteReason,
   remainingPaths,
   storageByFormat,
   withFolder,
@@ -102,6 +104,22 @@ describe("inManagedFolder", () => {
   });
 });
 
+describe("noDeleteReason", () => {
+  test.each([
+    ["/models/main/tern-9b.gguf", "/models/main", null],
+    ["/models/more/tern-9b.gguf", "/models/main", "notInMainFolder"],
+    ["/models/main/tern-9b.gguf", "", "noMainFolder"],
+    ["/models/main/tern-9b.gguf", "  ", "noMainFolder"],
+  ])("%s with the main folder %j is %s", (path, dir, want) => {
+    expect(noDeleteReason(model({ path }), dir)).toBe(want);
+  });
+
+  test("has no reason for a demo model or a model without a path", () => {
+    expect(noDeleteReason(model({ demo: true }), "")).toBeNull();
+    expect(noDeleteReason(model({ path: "" }), "/models/main")).toBeNull();
+  });
+});
+
 describe("isLoaded", () => {
   test("counts only an instance that holds the engine", () => {
     const id = "gguf-tern-9b-0a1b2c3d";
@@ -126,5 +144,11 @@ describe("the errors of a delete", () => {
     expect(remainingPaths(incomplete)).toEqual(["/models/main/a.gguf"]);
     expect(remainingPaths(new ApiError(409, "model_in_use", "m", { remaining: ["/x"] }))).toEqual([]);
     expect(remainingPaths(null)).toEqual([]);
+  });
+
+  test("knows a delete that stopped part way", () => {
+    expect(isIncompleteDelete(new ApiError(500, "model_delete_incomplete", "Example.", {}))).toBe(true);
+    expect(isIncompleteDelete(new ApiError(409, "model_delete_stale", "Example.", {}))).toBe(false);
+    expect(isIncompleteDelete(new Error("Example."))).toBe(false);
   });
 });
