@@ -784,3 +784,30 @@ func TestTheTailOfALogStartsAtTheStartOfALine(t *testing.T) {
 		})
 	}
 }
+
+// A failed start has a detail: the last error line of the engine log, with
+// the key masked, or a general sentence when the log holds none.
+func TestAFailedStartHasADetail(t *testing.T) {
+	t.Run("no error line", func(t *testing.T) {
+		h := newHarness(t)
+		failed := h.ended(h.start(map[string]any{"fail": "refuse"}).ID)
+		if failed.State != apitypes.InstanceFailed || failed.Detail != noReasonDetail {
+			t.Errorf("state %s, detail %q, want failed with %q", failed.State, failed.Detail, noReasonDetail)
+		}
+	})
+	t.Run("an error line", func(t *testing.T) {
+		h := newHarness(t)
+		started := h.start(nil)
+		h.untilState(started.ID, apitypes.InstanceLoading)
+		key := h.keyOf(started.ID)
+		h.procs.exit(h.procs.last().id, 1,
+			"Traceback (most recent call last):",
+			"ValueError: the pretend model has no head "+key,
+			"level=INFO msg=bye")
+		failed := h.ended(started.ID)
+		want := "ValueError: the pretend model has no head " + engine.Mask
+		if failed.State != apitypes.InstanceFailed || failed.Detail != want {
+			t.Errorf("state %s, detail %q, want failed with %q", failed.State, failed.Detail, want)
+		}
+	})
+}

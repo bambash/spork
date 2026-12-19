@@ -3,9 +3,13 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
+	"hash/fnv"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"spork/internal/engine"
@@ -32,10 +36,13 @@ func isCheckpointCandidate(dir string) bool {
 }
 
 // folderStamp returns the stamp of a checkpoint folder: the sizes of its JSON
-// and safetensors files added up, and the latest time of the folder and of
-// those files. The time of a folder changes when a file is added, removed or
-// renamed, but not when a file grows in place, so the files count too. ok is
-// false when the path is no folder now. A link to a folder is no folder.
+// and safetensors files added up, the latest time of the folder, of those
+// files and of its direct subfolders, and a digest of the name, size and
+// time of each. The time of a folder changes when a file is added, removed
+// or renamed, but not when a file grows in place, so the files count too. A
+// subfolder counts by its own time, because the index can name shards in
+// it. ok is false when the path is no folder now. A link to a folder is no
+// folder.
 func folderStamp(dir string) (stamp, bool) {
 	st, err := os.Lstat(dir)
 	if err != nil || !st.IsDir() {
@@ -50,21 +57,33 @@ func folderStamp(dir string) (stamp, bool) {
 	if err != nil && !errors.Is(err, io.EOF) {
 		return stamp{}, false
 	}
+	// The digest must not depend on the order in which the system lists the
+	// folder.
+	slices.SortFunc(entries, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
 	s := stamp{modTime: st.ModTime()}
+	digest := fnv.New64a()
 	for _, e := range entries {
 		name := strings.ToLower(e.Name())
-		if !strings.HasSuffix(name, ".json") && !strings.HasSuffix(name, ".safetensors") {
+		var info fs.FileInfo
+		switch {
+		case e.Type() == fs.ModeDir:
+			if info, err = e.Info(); err != nil {
+				continue
+			}
+		case strings.HasSuffix(name, ".json") || strings.HasSuffix(name, ".safetensors"):
+			if info, err = os.Stat(filepath.Join(dir, e.Name())); err != nil || !info.Mode().IsRegular() {
+				continue
+			}
+			s.size += info.Size()
+		default:
 			continue
 		}
-		info, err := os.Stat(filepath.Join(dir, e.Name()))
-		if err != nil || !info.Mode().IsRegular() {
-			continue
-		}
-		s.size += info.Size()
 		if info.ModTime().After(s.modTime) {
 			s.modTime = info.ModTime()
 		}
+		fmt.Fprintf(digest, "%s\x00%d\x00%d\n", e.Name(), info.Size(), info.ModTime().UnixNano())
 	}
+	s.digest = digest.Sum64()
 	return s, true
 }
 
@@ -111,4 +130,28 @@ func checkpointEntry(dir string, info *checkpoint.Info) fleet.ModelEntry {
 		Title:     title,
 		SizeBytes: info.DiskBytes,
 	}
+}
+
+// checkpointFolders returns the paths of the candidates that are checkpoint
+// folders.
+func checkpointFolders(cs []candidate) []string {
+	var dirs []string
+	for _, c := range cs {
+		if c.format == engine.FormatSafetensors {
+			dirs = append(dirs, c.path)
+		}
+	}
+	return dirs
+}
+
+// insideAny reports whether path lies below one of the folders. The scan
+// builds every path from its model folders with filepath.Join, so a test of
+// the prefix is enough.
+func insideAny(path string, dirs []string) bool {
+	for _, dir := range dirs {
+		if strings.HasPrefix(path, dir+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }

@@ -211,3 +211,81 @@ func TestModelLibraryReadsAGGUFFileAgainOnlyWhenItChanges(t *testing.T) {
 		t.Fatalf("List after the change = %+v, want the title Tern Two", got)
 	}
 }
+
+func TestModelLibraryListsModelFilesTwoFoldersDown(t *testing.T) {
+	buf := &syncBuffer{}
+	root := t.TempDir()
+	deep := filepath.Join(root, "kestrel-labs", "tern-9b-GGUF", "tern-9b-Q4_K_M.gguf")
+	writeGGUF(t, deep, ggufModel("Tern 9B", "tern", 8192)...)
+	pack := filepath.Join(root, "kestrel-labs", "plover-packs", "plover-3b.basalt")
+	writeTestPack(t, pack, nil)
+	writeGGUF(t, filepath.Join(root, "kestrel-labs", "tern-9b-GGUF", "too-deep", "gull.gguf"), ggufModel("Gull", "gull", 4096)...)
+
+	got, err := newModelLibrary([]string{root}, testLogger(buf)).List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := map[string]bool{}
+	for _, m := range got {
+		paths[m.Ref.Path] = true
+	}
+	if len(got) != 2 || !paths[deep] || !paths[pack] {
+		t.Fatalf("List = %+v, want %s and %s", got, deep, pack)
+	}
+	if w := warnLines(buf); len(w) != 0 {
+		t.Errorf("WARN lines: %q", w)
+	}
+}
+
+func TestModelLibraryCountsTheDeepestLevelInTheEntryLimit(t *testing.T) {
+	buf := &syncBuffer{}
+	root := t.TempDir()
+	for _, name := range []string{"a", "b", "c", "d", "e"} {
+		writeGGUF(t, filepath.Join(root, "pub", "repo", name+".gguf"), ggufModel(name, "tern", 4096)...)
+	}
+	l := newModelLibrary([]string{root}, testLogger(buf))
+	// The root and pub hold one entry each, so repo gets two of the four.
+	l.limit = 4
+
+	got, err := l.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) > 2 {
+		t.Errorf("List gave %d models, want at most 2", len(got))
+	}
+	if n := strings.Count(buf.String(), "the model folders hold more entries than one scan looks at"); n != 1 {
+		t.Errorf("the limit was logged %d times, want once", n)
+	}
+}
+
+func TestModelLibraryLeavesOutProjectors(t *testing.T) {
+	buf := &syncBuffer{}
+	root := t.TempDir()
+	repo := filepath.Join(root, "kestrel-labs", "tern-vl-GGUF")
+	model := filepath.Join(repo, "tern-vl-Q4_K_M.gguf")
+	writeGGUF(t, model, ggufModel("Tern VL", "tern", 4096)...)
+	projectors := map[string][]ggufKV{
+		"tern-vl-vision.gguf":   {{"general.architecture", "clip"}},
+		"tern-vl-clip.gguf":     {{"general.architecture", "clip"}, {"general.type", "model"}},
+		"tern-vl-f16-proj.gguf": {{"general.architecture", "tern"}, {"general.type", "mmproj"}},
+		"mmproj-tern-vl.gguf":   {{"general.architecture", "tern"}},
+	}
+	for name, pairs := range projectors {
+		writeGGUF(t, filepath.Join(repo, name), pairs...)
+	}
+
+	got, err := newModelLibrary([]string{root}, testLogger(buf)).List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Ref.Path != model {
+		t.Fatalf("List = %+v, want only %s", got, model)
+	}
+	warns := warnLines(buf)
+	for name := range projectors {
+		if anyContains(warns, name) {
+			t.Errorf("a WARN line names %s, which is a projector:\n%s", name, buf.String())
+		}
+	}
+}

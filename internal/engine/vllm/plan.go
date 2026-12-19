@@ -76,6 +76,11 @@ func checkJSONOptions(options engine.Options) error {
 //
 // The key travels in the environment (VLLM_API_KEY). The working folder is
 // the root of the installation.
+//
+// A recipe that names no attention backend gets the default of the schema,
+// TRITON_ATTN, when the build offers the option: the engine's own choice
+// refuses most models on this port (field note FN-61). The instance does not
+// show it as a changed setting, because it is the default.
 func (a *Adapter) Plan(_ context.Context, req engine.LaunchRequest) (engine.LaunchPlan, error) {
 	if err := engine.CheckRequest(a, req); err != nil {
 		return engine.LaunchPlan{}, err
@@ -101,6 +106,7 @@ func (a *Adapter) Plan(_ context.Context, req engine.LaunchRequest) (engine.Laun
 		return engine.LaunchPlan{}, err
 	}
 
+	schema := a.Schema(req.Capabilities)
 	switches, values := engine.Options{}, engine.Options{}
 	for key, v := range req.Options {
 		if _, isSwitch := v.AsBool(); isSwitch {
@@ -109,6 +115,7 @@ func (a *Adapter) Plan(_ context.Context, req engine.LaunchRequest) (engine.Laun
 			values[key] = v
 		}
 	}
+	withAdapterDefaults(values, schema)
 	file := engine.PlanFile{
 		Path:    filepath.Join(req.InstanceDir, configName),
 		Content: renderConfig(values),
@@ -117,7 +124,7 @@ func (a *Adapter) Plan(_ context.Context, req engine.LaunchRequest) (engine.Laun
 	tail := managedTail(req)
 	plan := engine.LaunchPlan{
 		Executable:   req.Installation.Executable,
-		Args:         engine.Args([]string{"serve", req.Model.Path, "--config", file.Path}, switches, a.Schema(req.Capabilities), tail),
+		Args:         engine.Args([]string{"serve", req.Model.Path, "--config", file.Path}, switches, schema, tail),
 		ManagedArgs:  len(tail),
 		Env:          env,
 		Dir:          req.Installation.Root,
@@ -144,6 +151,20 @@ func managedTail(req engine.LaunchRequest) []string {
 		"--" + optServedModelName, req.Model.Name,
 		"--host", req.Host,
 		"--port", strconv.Itoa(req.Port),
+	}
+}
+
+// withAdapterDefaults adds to values the settings whose default the adapter
+// sets itself, because the engine's own choice does not work on this port:
+// the attention backend (field note FN-61). It adds the default of the
+// schema only when the recipe names no value and the build offers the
+// option, so the default of the schema is what the engine gets.
+func withAdapterDefaults(values engine.Options, schema engine.Schema) {
+	if _, named := values[optAttentionBackend]; named {
+		return
+	}
+	if st, ok := schema.Lookup(optAttentionBackend); ok && !st.Default.IsZero() {
+		values[optAttentionBackend] = st.Default
 	}
 }
 

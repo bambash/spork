@@ -49,10 +49,13 @@ const (
 // modelLibrary lists the models of the model folders: Basalt packs, GGUF
 // files and safetensors checkpoints. It satisfies fleet.ModelSource.
 //
-// It scans the folders at each List and each Resolve: a folder and each of
-// its direct subfolders, never deeper, and never through a link. A
+// It scans the folders at each List and each Resolve, never through a link.
+// A pack or a GGUF file is found in a model folder, in a direct subfolder,
+// or in a subfolder of one, as in <publisher>/<repository>/<file>.gguf. A
 // checkpoint is a folder, so a direct subfolder, or a subfolder of one, can
-// be a checkpoint. A model is read again only when its stamp has changed.
+// be a checkpoint. A file or folder inside a checkpoint folder is part of
+// that checkpoint and no model of its own. A model is read again only when
+// its stamp has changed.
 type modelLibrary struct {
 	dirs []string
 	log  *slog.Logger
@@ -83,10 +86,16 @@ type candidate struct {
 type stamp struct {
 	size    int64
 	modTime time.Time
+	// digest is a hash of the name, size and time of every entry that a
+	// folder stamp looks at. Two changes that keep the total size and the
+	// latest time still change it. It is 0 for a file.
+	digest uint64
 }
 
 // same reports whether two stamps are equal.
-func (s stamp) same(o stamp) bool { return s.size == o.size && s.modTime.Equal(o.modTime) }
+func (s stamp) same(o stamp) bool {
+	return s.size == o.size && s.modTime.Equal(o.modTime) && s.digest == o.digest
+}
 
 // record is what a scan read from one file or one checkpoint folder.
 type record struct {
@@ -170,12 +179,20 @@ func (l *modelLibrary) scan(ctx context.Context) (*fleet.StaticModels, error) {
 				continue
 			}
 			found = append(found, files...)
-			// A subfolder of a subfolder is read only as a checkpoint: the
-			// checkpoint reader lists it, and the scan does not.
+			// A subfolder of a subfolder can be a checkpoint, and its model
+			// files count, as in <publisher>/<repository>/<file>.gguf. Its
+			// own subfolders are not read.
 			for _, dir := range inner {
 				if isCheckpointCandidate(dir) {
 					found = append(found, candidate{path: dir, format: engine.FormatSafetensors})
 				}
+				files, _, full, err := readFolder(dir, &budget)
+				limitHit = limitHit || full
+				if err != nil {
+					problems[dir] = err.Error()
+					continue
+				}
+				found = append(found, files...)
 			}
 		}
 	}
@@ -185,8 +202,7 @@ func (l *modelLibrary) scan(ctx context.Context) (*fleet.StaticModels, error) {
 	l.report(ctx, problems)
 
 	seen := make(map[string]record, len(found))
-	var entries []fleet.ModelEntry
-	ids := map[string]string{} // ID to path
+	var usable []candidate
 	for _, c := range found {
 		if _, dup := seen[c.path]; dup {
 			continue // a folder that is a root and a subfolder of another root
@@ -199,9 +215,19 @@ func (l *modelLibrary) scan(ctx context.Context) (*fleet.StaticModels, error) {
 			continue // the file or folder vanished between the listing and the stat
 		}
 		seen[c.path] = rec
-		if !rec.usable {
+		if rec.usable {
+			usable = append(usable, c)
+		}
+	}
+	checkpoints := checkpointFolders(usable)
+	var entries []fleet.ModelEntry
+	ids := map[string]string{} // ID to path
+	for _, c := range usable {
+		if insideAny(c.path, checkpoints) {
+			l.log.DebugContext(ctx, "a model file or folder inside a checkpoint folder is part of that checkpoint, so it is left out", "path", c.path)
 			continue
 		}
+		rec := seen[c.path]
 		if other, taken := ids[rec.entry.Ref.ID]; taken {
 			l.log.WarnContext(ctx, "two models have the same model ID, so the second is left out",
 				"id", rec.entry.Ref.ID, "path", c.path, "other", other)

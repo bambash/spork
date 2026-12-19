@@ -270,8 +270,8 @@ func readWeightMap(l *lexer) (map[string]struct{}, error) {
 		if _, seen := shards[string(name)]; seen {
 			continue
 		}
-		if !plainFileName(string(name)) {
-			return nil, fmt.Errorf("%w: the index names the shard %q, which is not a plain file name", ErrCorrupt, name)
+		if !localShardPath(string(name)) {
+			return nil, fmt.Errorf("%w: the index names the shard %q, which is not a path inside the checkpoint folder", ErrCorrupt, name)
 		}
 		if len(shards) == maxShards {
 			return nil, fmt.Errorf("%w: the index names more than %d shards", ErrCorrupt, maxShards)
@@ -280,11 +280,44 @@ func readWeightMap(l *lexer) (map[string]struct{}, error) {
 	}
 }
 
-// plainFileName reports whether name is the name of a file in the folder
-// itself. The index is data from outside: a name with a path in it could
-// point the reader at any file of the machine.
-func plainFileName(name string) bool {
-	return name != "." && !strings.ContainsAny(name, "/\\:\x00") && filepath.IsLocal(name)
+// localShardPath reports whether name is the path of a file inside the
+// checkpoint folder: relative, with forward slashes between its parts, with
+// no empty, "." or ".." part, and with no backslash, colon or NUL, so no
+// drive, no root and no stream. The index is data from outside: any other
+// name could point the reader at any file of the machine. A shard in a
+// subfolder, such as tensors/model-00001-of-00004.safetensors, is allowed.
+// The test is on the text: the folder joined with such a name stays inside
+// the folder. It does not look at the disk. realFolders checks the folders
+// of the name on the disk, because a folder that is a link can lead out.
+func localShardPath(name string) bool {
+	if name == "" || strings.ContainsAny(name, "\\:\x00") {
+		return false
+	}
+	for _, part := range strings.Split(name, "/") {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+	return filepath.IsLocal(filepath.FromSlash(name))
+}
+
+// realFolders reports whether each folder between the checkpoint folder dir
+// and the file name is a real folder on the disk. A link or a junction is
+// not a real folder, and the test does not follow it. The index is data from
+// outside, and a folder that is a link could point the reader at any folder
+// of the machine, so the reader treats a shard below such a folder as
+// missing. The shard file itself may be a link, as before: only the folders
+// are checked. name must pass localShardPath. A name without a folder part
+// has none to check, so the result is true.
+func realFolders(dir, name string) bool {
+	parts := strings.Split(name, "/")
+	for i := 1; i < len(parts); i++ {
+		st, err := os.Lstat(filepath.Join(dir, filepath.Join(parts[:i]...)))
+		if err != nil || !st.IsDir() {
+			return false
+		}
+	}
+	return true
 }
 
 // chooseShards returns the first choice of the weight files of a folder

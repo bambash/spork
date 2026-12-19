@@ -704,6 +704,7 @@ func TestReadIndexNames(t *testing.T) {
 	good := []string{
 		"model.safetensors", "model-00001-of-00002.safetensors", "weights of the model.safetensors", "mod\u00e8le.safetensors",
 		"model.bin", "..model.safetensors", strings.Repeat("n", maxShardNameBytes),
+		"sub/model.safetensors", "tensors/model-00001-of-00004.safetensors", "a/b/model.safetensors",
 	}
 	for _, name := range good {
 		if got, err := read(name); err != nil || len(got) != 1 || got[0] != name {
@@ -711,8 +712,10 @@ func TestReadIndexNames(t *testing.T) {
 		}
 	}
 	bad := []string{
-		"", ".", "..", "../model.safetensors", "sub/model.safetensors", "/model.safetensors", `sub\model.safetensors`,
+		"", ".", "..", "../model.safetensors", "/model.safetensors", `sub\model.safetensors`,
 		`..\model.safetensors`, "c:model.safetensors", "model.safetensors:stream", "a\x00b", strings.Repeat("n", maxShardNameBytes+1),
+		"sub//model.safetensors", "sub/./model.safetensors", "sub/../model.safetensors", "sub/../../model.safetensors",
+		"./model.safetensors", "sub/", "sub/..", "C:/model.safetensors", "//server/share/model.safetensors",
 	}
 	for _, name := range bad {
 		if got, err := read(name); !errors.Is(err, ErrCorrupt) {
@@ -938,6 +941,82 @@ func TestMostParams(t *testing.T) {
 	for _, tt := range tests {
 		if got := mostParams(tt.counts); got != tt.want {
 			t.Errorf("mostParams(%v) = %q, want %q", tt.counts, got, tt.want)
+		}
+	}
+}
+
+// TestReadShardsInASubfolder: an index can name its shards in a subfolder.
+func TestReadShardsInASubfolder(t *testing.T) {
+	files := ternFolder()
+	one, two := files["model-00001-of-00002.safetensors"], files["model-00002-of-00002.safetensors"]
+	delete(files, "model-00001-of-00002.safetensors")
+	delete(files, "model-00002-of-00002.safetensors")
+	files["model.safetensors.index.json"] = []byte(strings.ReplaceAll(ternIndex, `"model-0000`, `"tensors/model-0000`))
+	dir := writeFolder(t, files)
+	sub := filepath.Join(dir, "tensors")
+	if err := os.Mkdir(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string][]byte{"model-00001-of-00002.safetensors": one, "model-00002-of-00002.safetensors": two} {
+		if err := os.WriteFile(filepath.Join(sub, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	info, err := Read(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !info.Complete() || len(info.Shards) != 2 {
+		t.Fatalf("complete %v, shards %+v, want two whole shards", info.Complete(), info.Shards)
+	}
+	if want := filepath.Join(sub, "model-00001-of-00002.safetensors"); info.Shards[0].Path != want {
+		t.Errorf("first shard %q, want %q", info.Shards[0].Path, want)
+	}
+	if want := int64(len(one) + len(two)); info.DiskBytes != want {
+		t.Errorf("DiskBytes = %d, want %d", info.DiskBytes, want)
+	}
+	if len(info.OtherWeights) != 0 {
+		t.Errorf("OtherWeights = %+v, want none", info.OtherWeights)
+	}
+}
+
+// TestReadRefusesAShardBelowALinkedFolder: the index names its shards in a
+// subfolder, and that subfolder is a link to a folder outside the checkpoint.
+// The reader must not read the shards there. It counts them as missing.
+func TestReadRefusesAShardBelowALinkedFolder(t *testing.T) {
+	files := ternFolder()
+	one, two := files["model-00001-of-00002.safetensors"], files["model-00002-of-00002.safetensors"]
+	delete(files, "model-00001-of-00002.safetensors")
+	delete(files, "model-00002-of-00002.safetensors")
+	files["model.safetensors.index.json"] = []byte(strings.ReplaceAll(ternIndex, `"model-0000`, `"tensors/model-0000`))
+	dir := writeFolder(t, files)
+	outside := t.TempDir()
+	for name, data := range map[string][]byte{"model-00001-of-00002.safetensors": one, "model-00002-of-00002.safetensors": two} {
+		if err := os.WriteFile(filepath.Join(outside, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "tensors")); err != nil {
+		t.Skipf("the system cannot make a symbolic link, so the test cannot run: %v", err)
+	}
+
+	info, err := Read(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Complete() {
+		t.Error("the checkpoint is complete, although its shards lie below a link")
+	}
+	if info.DiskBytes != 0 {
+		t.Errorf("DiskBytes = %d, want 0: no shard is read through the link", info.DiskBytes)
+	}
+	for _, s := range info.Shards {
+		if s.Present {
+			t.Errorf("shard %q is present, want missing", s.Path)
+		}
+		rel, err := filepath.Rel(dir, s.Path)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			t.Errorf("shard path %q lies outside the checkpoint folder %q", s.Path, dir)
 		}
 	}
 }

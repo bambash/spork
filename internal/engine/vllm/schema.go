@@ -10,6 +10,7 @@ const (
 	optServedModelName    = "served-model-name"
 	optAPIServerCount     = "api-server-count"
 	optShutdownTimeout    = "shutdown-timeout"
+	optAttentionBackend   = "attention-backend"
 )
 
 // toolParsers are the names that the build of the reference text accepts for
@@ -124,8 +125,9 @@ func settings() []engine.Setting {
 			Help: "Report the prompt tokens that came from the prefix cache in the usage of a reply.",
 		},
 		{
-			Key: "attention-backend", Type: engine.TypeChoice, Group: advanced, Choices: []string{"TRITON_ATTN", "FLASHINFER"},
-			Help: "The attention kernel. TRITON_ATTN is the one that works for most models on this port.",
+			Key: optAttentionBackend, Type: engine.TypeChoice, Group: advanced, Choices: []string{"TRITON_ATTN", "FLASHINFER"},
+			Help:    "The attention kernel. TRITON_ATTN is the one that works for most models on this port, and Spork sets it when the recipe names none.",
+			Default: engine.String("TRITON_ATTN"),
 		},
 		{
 			Key: "gdn-prefill-backend", Type: engine.TypeChoice, Group: advanced, Choices: []string{"triton", "flashinfer"},
