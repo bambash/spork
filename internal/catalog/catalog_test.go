@@ -1,0 +1,254 @@
+package catalog
+
+import (
+	"bytes"
+	"encoding/json"
+	"reflect"
+	"strings"
+	"testing"
+
+	"spork/internal/api/apitypes"
+)
+
+// testCommit is an invented commit.
+const testCommit = "0123456789abcdef0123456789abcdef01234567"
+
+// testNames stands in for the name rules of the Hub client. The test of the
+// embedded catalog uses the real rules.
+func testNames() Names {
+	return Names{
+		RepoID: func(id string) bool {
+			owner, name, ok := strings.Cut(id, "/")
+			return ok && owner != "" && name != "" && !strings.Contains(name, "/")
+		},
+		FilePath: func(p string) bool { return p != "" && !strings.Contains(p, "..") },
+	}
+}
+
+// validCatalog returns a catalog that passes every check. The names and the
+// values are invented.
+func validCatalog() apitypes.Catalog {
+	return apitypes.Catalog{
+		SchemaVersion: SchemaVersion,
+		Version:       3,
+		Families: []apitypes.CatalogFamily{{
+			ID: "heron-7b", Name: "Heron 7B",
+			GoodAt: "Short answers.", GoodAtProvenance: &apitypes.CatalogProvenance{Source: "Example bench notes"},
+			Variants: []apitypes.CatalogVariant{{
+				ID: "heron-7b-q4-k-m", Format: "gguf", Quant: "Q4_K_M", Engine: "llamacpp",
+				EngineProvenance: apitypes.CatalogProvenance{FieldNote: "FN-51"},
+				Note:             "Needs the larger share.", NoteProvenance: &apitypes.CatalogProvenance{Source: "Example bench notes"},
+				Download: &apitypes.CatalogDownload{
+					Repo: "mapleworks/heron-7b-gguf", Revision: testCommit,
+					Choice: "gguf:heron-7b-Q4_K_M.gguf", SizeBytes: 4_400_000_000,
+					Provenance: apitypes.CatalogProvenance{Source: "Example bench notes"},
+				},
+				Measurements: []apitypes.CatalogMeasurement{{
+					Device: "Example laptop", Engine: "llamacpp", EngineVersion: "b0001",
+					Provenance: apitypes.CatalogProvenance{FieldNote: "FN-52"},
+					Speeds: []apitypes.CatalogSpeed{
+						{Workload: apitypes.CatalogWorkloadConversation, TokensPerSecond: 40},
+						{Workload: apitypes.CatalogWorkloadPrompt, TokensPerSecond: 900, TokensPerSecondHigh: 1100},
+					},
+				}},
+			}},
+		}},
+	}
+}
+
+func encode(t *testing.T, c apitypes.Catalog) []byte {
+	t.Helper()
+	data, err := json.Marshal(c)
+	if err != nil {
+		t.Fatalf("encode the catalog: %v", err)
+	}
+	return data
+}
+
+func variantOf(c *apitypes.Catalog) *apitypes.CatalogVariant { return &c.Families[0].Variants[0] }
+
+func measurementOf(c *apitypes.Catalog) *apitypes.CatalogMeasurement {
+	return &c.Families[0].Variants[0].Measurements[0]
+}
+
+func TestParseKeepsAValidCatalog(t *testing.T) {
+	cat, err := Parse(encode(t, validCatalog()), testNames())
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if got := cat.Read(t.Context()); !reflect.DeepEqual(got, validCatalog()) {
+		t.Errorf("Read = %+v, want %+v", got, validCatalog())
+	}
+}
+
+// A variant without a source and without a measurement is valid: the
+// catalog then says only that it runs on its engine. Its lists are never null.
+func TestParseTakesAVariantWithoutSourceOrMeasurement(t *testing.T) {
+	c := validCatalog()
+	c.Families[0].GoodAt = ""
+	c.Families[0].GoodAtProvenance = nil
+	variantOf(&c).Download = nil
+	variantOf(&c).Measurements = nil
+	variantOf(&c).Note = ""
+	variantOf(&c).NoteProvenance = nil
+	cat, err := Parse(encode(t, c), testNames())
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	body, err := json.Marshal(cat.Read(t.Context()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"measurements":[]`, `"download":null`, `"good_at_provenance":null`, `"note":"","note_provenance":null`} {
+		if !strings.Contains(string(body), want) {
+			t.Errorf("catalog %s holds no %s", body, want)
+		}
+	}
+}
+
+func TestParseTakesAnEmptyCatalog(t *testing.T) {
+	cat, err := Parse([]byte(`{"schema_version":1,"version":1,"families":null}`), testNames())
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if got := cat.Read(t.Context()).Families; got == nil || len(got) != 0 {
+		t.Errorf("families = %#v, want an empty list that is not nil", got)
+	}
+}
+
+func TestParseRefuses(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(c *apitypes.Catalog)
+		path   string
+	}{
+		{"a schema from the future", func(c *apitypes.Catalog) { c.SchemaVersion = SchemaVersion + 1 }, "schema_version"},
+		{"no version", func(c *apitypes.Catalog) { c.Version = 0 }, "version"},
+		{"too many families", func(c *apitypes.Catalog) {
+			for len(c.Families) <= maxFamilies {
+				c.Families = append(c.Families, c.Families[0])
+			}
+		}, "families"},
+		{"a family ID with a space", func(c *apitypes.Catalog) { c.Families[0].ID = "Heron 7B" }, "families[0].id"},
+		{"an ID used twice", func(c *apitypes.Catalog) { variantOf(c).ID = "heron-7b" }, "families[0].variants[0].id"},
+		{"a family without a name", func(c *apitypes.Catalog) { c.Families[0].Name = "" }, "families[0].name"},
+		{"a name with a control character", func(c *apitypes.Catalog) { c.Families[0].Name = "Heron\n7B" }, "families[0].name"},
+		{"a claim of what it is good at without a source", func(c *apitypes.Catalog) { c.Families[0].GoodAtProvenance = nil }, "families[0].good_at_provenance"},
+		{"a source without a claim", func(c *apitypes.Catalog) { c.Families[0].GoodAt = "" }, "families[0].good_at_provenance"},
+		{"a family without variants", func(c *apitypes.Catalog) { c.Families[0].Variants = nil }, "families[0].variants"},
+		{"an engine claim without a source", func(c *apitypes.Catalog) {
+			variantOf(c).EngineProvenance = apitypes.CatalogProvenance{}
+		}, "families[0].variants[0].engine_provenance"},
+		{"a field note and a source at once", func(c *apitypes.Catalog) {
+			variantOf(c).EngineProvenance = apitypes.CatalogProvenance{FieldNote: "FN-51", Source: "Example bench notes"}
+		}, "families[0].variants[0].engine_provenance"},
+		{"a field note that is not an ID", func(c *apitypes.Catalog) {
+			variantOf(c).EngineProvenance = apitypes.CatalogProvenance{FieldNote: "note 51"}
+		}, "families[0].variants[0].engine_provenance.field_note"},
+		{"a source with a backslash path", func(c *apitypes.Catalog) {
+			variantOf(c).EngineProvenance = apitypes.CatalogProvenance{Source: `models\heron`}
+		}, "families[0].variants[0].engine_provenance.source"},
+		{"a source with an address", func(c *apitypes.Catalog) {
+			variantOf(c).EngineProvenance = apitypes.CatalogProvenance{Source: "https://example.invalid/notes"}
+		}, "families[0].variants[0].engine_provenance.source"},
+		{"an engine that Spork does not know", func(c *apitypes.Catalog) { variantOf(c).Engine = "example-engine" }, "families[0].variants[0].engine"},
+		{"a format that the engine does not serve", func(c *apitypes.Catalog) { variantOf(c).Format = "basalt_pack" }, "families[0].variants[0].format"},
+		{"a quantisation with a space", func(c *apitypes.Catalog) { variantOf(c).Quant = "Q4 K M" }, "families[0].variants[0].quant"},
+		{"a repo without an owner", func(c *apitypes.Catalog) { variantOf(c).Download.Repo = "heron-7b-gguf" }, "families[0].variants[0].download.repo"},
+		{"a branch in place of a commit", func(c *apitypes.Catalog) { variantOf(c).Download.Revision = "main" }, "families[0].variants[0].download.revision"},
+		{"a commit in upper case", func(c *apitypes.Catalog) {
+			variantOf(c).Download.Revision = strings.ToUpper(testCommit)
+		}, "families[0].variants[0].download.revision"},
+		{"a short commit", func(c *apitypes.Catalog) { variantOf(c).Download.Revision = testCommit[:12] }, "families[0].variants[0].download.revision"},
+		{"a choice of another format", func(c *apitypes.Catalog) { variantOf(c).Download.Choice = "pack:heron.basalt" }, "families[0].variants[0].download.choice"},
+		{"a choice with a path that the Hub client refuses", func(c *apitypes.Catalog) {
+			variantOf(c).Download.Choice = "gguf:../heron.gguf"
+		}, "families[0].variants[0].download.choice"},
+		{"a download without a size", func(c *apitypes.Catalog) { variantOf(c).Download.SizeBytes = 0 }, "families[0].variants[0].download.size_bytes"},
+		{"a download without a source", func(c *apitypes.Catalog) {
+			variantOf(c).Download.Provenance = apitypes.CatalogProvenance{}
+		}, "families[0].variants[0].download.provenance"},
+		{"a note without a source", func(c *apitypes.Catalog) { variantOf(c).NoteProvenance = nil }, "families[0].variants[0].note_provenance"},
+		{"a source without a note", func(c *apitypes.Catalog) { variantOf(c).Note = "" }, "families[0].variants[0].note_provenance"},
+		{"a note with a backslash path", func(c *apitypes.Catalog) { variantOf(c).Note = `models\heron` }, "families[0].variants[0].note"},
+		{"a measurement without a device", func(c *apitypes.Catalog) { measurementOf(c).Device = "" }, "families[0].variants[0].measurements[0].device"},
+		{"a measurement with an engine that does not serve the format", func(c *apitypes.Catalog) {
+			measurementOf(c).Engine = "basalt"
+		}, "families[0].variants[0].measurements[0].engine"},
+		{"an engine version with a space", func(c *apitypes.Catalog) { measurementOf(c).EngineVersion = "0.8 beta" }, "families[0].variants[0].measurements[0].engine_version"},
+		{"a measurement without a source", func(c *apitypes.Catalog) {
+			measurementOf(c).Provenance = apitypes.CatalogProvenance{}
+		}, "families[0].variants[0].measurements[0].provenance"},
+		{"a measurement without speeds", func(c *apitypes.Catalog) { measurementOf(c).Speeds = nil }, "families[0].variants[0].measurements[0].speeds"},
+		{"an unknown workload", func(c *apitypes.Catalog) { measurementOf(c).Speeds[0].Workload = "poetry" }, "families[0].variants[0].measurements[0].speeds[0].workload"},
+		{"a workload twice", func(c *apitypes.Catalog) {
+			m := measurementOf(c)
+			m.Speeds[1].Workload = m.Speeds[0].Workload
+		}, "families[0].variants[0].measurements[0].speeds[1].workload"},
+		{"a speed of zero", func(c *apitypes.Catalog) { measurementOf(c).Speeds[0].TokensPerSecond = 0 }, "families[0].variants[0].measurements[0].speeds[0].tokens_per_second"},
+		{"a range that ends below its start", func(c *apitypes.Catalog) {
+			measurementOf(c).Speeds[1].TokensPerSecondHigh = 800
+		}, "families[0].variants[0].measurements[0].speeds[1].tokens_per_second_high"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := validCatalog()
+			tt.change(&c)
+			_, err := Parse(encode(t, c), testNames())
+			if err == nil {
+				t.Fatal("Parse took the catalog")
+			}
+			if want := "catalog: " + tt.path + ":"; !strings.Contains(err.Error(), want) {
+				t.Errorf("error = %q, want it to name %q", err, want)
+			}
+		})
+	}
+}
+
+func TestParseRefusesAnUnknownField(t *testing.T) {
+	raw := encode(t, validCatalog())
+	tests := []struct{ name, before, after string }{
+		{"at the top", `"version":3`, `"version":3,"signature":"example"`},
+		{"in a variant", `"quant":"Q4_K_M"`, `"quant":"Q4_K_M","recipe":{}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			data := bytes.Replace(raw, []byte(tt.before), []byte(tt.after), 1)
+			if bytes.Equal(data, raw) {
+				t.Fatal("the test did not change the file")
+			}
+			_, err := Parse(data, testNames())
+			if err == nil || !strings.Contains(err.Error(), "unknown field") {
+				t.Errorf("Parse error = %v, want an unknown field", err)
+			}
+		})
+	}
+}
+
+func TestParseRefusesASecondValue(t *testing.T) {
+	data := append(encode(t, validCatalog()), []byte(" {}")...)
+	if _, err := Parse(data, testNames()); err == nil {
+		t.Error("Parse took a file with two JSON values")
+	}
+}
+
+func TestParseRefusesAFileOverTheLimit(t *testing.T) {
+	data := append(encode(t, validCatalog()), bytes.Repeat([]byte(" "), MaxFileBytes)...)
+	_, err := Parse(data, testNames())
+	if err == nil || !strings.Contains(err.Error(), "more than") {
+		t.Errorf("Parse error = %v, want the limit of the file", err)
+	}
+}
+
+func TestParseRefusesNull(t *testing.T) {
+	_, err := Parse([]byte("null"), testNames())
+	if err == nil || !strings.Contains(err.Error(), "catalog: schema_version:") {
+		t.Errorf("Parse error = %v, want the schema version", err)
+	}
+}
+
+func TestParseNeedsTheNameChecks(t *testing.T) {
+	if _, err := Parse(encode(t, validCatalog()), Names{}); err == nil {
+		t.Error("Parse ran without the name checks")
+	}
+}

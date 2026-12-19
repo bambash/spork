@@ -1,0 +1,94 @@
+{
+  "schema_version": 1,
+  "version": 1,
+  "families": [
+    {
+      "id": "qwen4-35b-a3b",
+      "name": "Qwen4 35B-A3B",
+      "good_at": "",
+      "good_at_provenance": null,
+      "variants": [
+        {
+          "id": "qwen4-35b-a3b-nvfp4",
+          "format": "basalt_pack",
+          "quant": "NVFP4",
+          "engine": "basalt",
+          "engine_provenance": { "field_note": "FN-39", "source": "" },
+          "download": null,
+          "measurements": [
+            {
+              "device": "ASUS ProArt P16 (H7607BA)",
+              "engine": "basalt",
+              "engine_version": "0.8.0",
+              "provenance": { "field_note": "", "source": "Field notes: Reference speeds" },
+              "speeds": [
+                { "workload": "conversation", "tokens_per_second": 124, "tokens_per_second_high": 0 },
+                { "workload": "structured", "tokens_per_second": 297, "tokens_per_second_high": 0 },
+                { "workload": "prose", "tokens_per_second": 94, "tokens_per_second_high": 0 },
+                { "workload": "prompt", "tokens_per_second": 6300, "tokens_per_second_high": 7400 }
+              ]
+            }
+          ],
+          "note": "",
+          "note_provenance": null
+        },
+        {
+          "id": "qwen4-35b-a3b-mxfp8",
+          "format": "basalt_pack",
+          "quant": "MXFP8",
+          "engine": "basalt",
+          "engine_provenance": { "field_note": "FN-39", "source": "" },
+          "download": null,
+          "measurements": [
+            {
+              "device": "ASUS ProArt P16 (H7607BA)",
+              "engine": "basalt",
+              "engine_version": "0.8.0",
+              "provenance": { "field_note": "", "source": "Field notes: Reference speeds" },
+              "speeds": [
+                { "workload": "conversation", "tokens_per_second": 98, "tokens_per_second_high": 0 },
+                { "workload": "structured", "tokens_per_second": 207, "tokens_per_second_high": 0 },
+                { "workload": "prose", "tokens_per_second": 79, "tokens_per_second_high": 0 },
+                { "workload": "prompt", "tokens_per_second": 4500, "tokens_per_second_high": 5400 }
+              ]
+            }
+          ],
+          "note": "",
+          "note_provenance": null
+        }
+      ]
+    },
+    {
+      "id": "deepseek-v4.1-flash",
+      "name": "DeepSeek V4.1 Flash",
+      "good_at": "",
+      "good_at_provenance": null,
+      "variants": [
+        {
+          "id": "deepseek-v4.1-flash-iq1-m",
+          "format": "basalt_pack",
+          "quant": "IQ1_M",
+          "engine": "basalt",
+          "engine_provenance": { "field_note": "FN-39", "source": "" },
+          "download": null,
+          "measurements": [
+            {
+              "device": "ASUS ProArt P16 (H7607BA)",
+              "engine": "basalt",
+              "engine_version": "0.8.0",
+              "provenance": { "field_note": "", "source": "Field notes: Reference speeds" },
+              "speeds": [
+                { "workload": "conversation", "tokens_per_second": 25, "tokens_per_second_high": 0 },
+                { "workload": "structured", "tokens_per_second": 54, "tokens_per_second_high": 0 },
+                { "workload": "prose", "tokens_per_second": 23, "tokens_per_second_high": 0 },
+                { "workload": "prompt", "tokens_per_second": 880, "tokens_per_second_high": 0 }
+              ]
+            }
+          ],
+          "note": "Larger than memory.",
+          "note_provenance": { "field_note": "", "source": "Field notes: Reference speeds" }
+        }
+      ]
+    }
+  ]
+}
