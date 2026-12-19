@@ -1,0 +1,251 @@
+// Package store holds the file helpers that Spork's packages share: a write
+// that replaces a file in one step, and JSON files on top of it.
+package store
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+)
+
+// renameWait is how long a rename is tried again while another program holds
+// one of the files. The last wait can pass it by a little.
+const renameWait = time.Second
+
+// tempMark and tempSuffix frame the random number in the name of a temporary
+// file of WriteFileAtomic: <base>.spork-<number>.tmp. The mark keeps
+// RemoveStaleTemp away from a file of another program that has a similar
+// name. The suffix keeps a pattern for real files, such as *.json, away from
+// a temporary file.
+const (
+	tempMark   = ".spork-"
+	tempSuffix = ".tmp"
+)
+
+// tempPattern is the os.CreateTemp pattern for the temporary file of a
+// target with the given base name. os.CreateTemp puts a decimal number in
+// place of the star.
+func tempPattern(base string) string {
+	return base + tempMark + "*" + tempSuffix
+}
+
+// isTempName reports whether name has exactly the form that tempPattern
+// gives: a base name, the mark, a decimal number and the suffix.
+func isTempName(name string) bool {
+	rest, ok := strings.CutSuffix(name, tempSuffix)
+	if !ok {
+		return false
+	}
+	mark := strings.LastIndex(rest, tempMark)
+	if mark <= 0 {
+		return false
+	}
+	number := rest[mark+len(tempMark):]
+	// os.CreateTemp writes a 32-bit number, which has at most ten digits.
+	if number == "" || len(number) > 10 {
+		return false
+	}
+	for i := range len(number) {
+		if number[i] < '0' || number[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// fileOps holds the steps that depend on the system or on time. Tests
+// replace them to fail a step, to count the waits or to set the clock.
+type fileOps struct {
+	write  func(f *os.File, data []byte) error
+	rename func(oldpath, newpath string) error
+	held   func(err error) bool
+	sleep  func(d time.Duration)
+	now    func() time.Time
+	remove func(path string) error
+}
+
+func systemOps() fileOps {
+	return fileOps{
+		write: func(f *os.File, data []byte) error {
+			_, err := f.Write(data)
+			return err
+		},
+		rename: os.Rename,
+		held:   heldByAnotherProgram,
+		sleep:  time.Sleep,
+		now:    time.Now,
+		remove: os.Remove,
+	}
+}
+
+// WriteFileAtomic writes data to path so that a reader finds the old content
+// or the new content, never a part of either. It writes a temporary file in
+// the folder of path, syncs it, and renames it over path. The folder must
+// exist. A failure leaves path as it was and removes the temporary file.
+// Only a process that dies between the two steps leaves the temporary file
+// behind, and RemoveStaleTemp removes it later.
+//
+// When another program holds the file, the rename is tried again for about
+// one second. On Windows a virus scanner or an indexer often holds a new file
+// for a moment, and so does any program that reads path at that time.
+//
+// The file gets the mode perm exactly; the umask does not apply. Windows has
+// no file modes, so there the file gets the access rules of its folder. When
+// path is a symbolic link, the link is replaced and not its target.
+func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
+	return writeFileAtomic(systemOps(), path, data, perm)
+}
+
+func writeFileAtomic(ops fileOps, path string, data []byte, perm os.FileMode) (err error) {
+	dir := filepath.Dir(path)
+	f, err := os.CreateTemp(dir, tempPattern(filepath.Base(path)))
+	if err != nil {
+		return fmt.Errorf("create a temporary file for %s: %w", path, err)
+	}
+	tmp := f.Name()
+	open := true
+	defer func() {
+		if err == nil {
+			return
+		}
+		if open {
+			f.Close()
+		}
+		_ = os.Remove(tmp)
+	}()
+
+	if err = ops.write(f, data); err != nil {
+		return fmt.Errorf("write the new content of %s: %w", path, err)
+	}
+	// On Windows Chmod can only set the read-only attribute, and a read-only
+	// file cannot be replaced by the next write.
+	if runtime.GOOS != "windows" {
+		if err = f.Chmod(perm); err != nil {
+			return fmt.Errorf("set the mode of the new content of %s: %w", path, err)
+		}
+	}
+	if err = f.Sync(); err != nil {
+		return fmt.Errorf("sync the new content of %s: %w", path, err)
+	}
+	open = false
+	if err = f.Close(); err != nil {
+		return fmt.Errorf("close the new content of %s: %w", path, err)
+	}
+	if err = renameOver(ops, tmp, path); err != nil {
+		return fmt.Errorf("replace %s: %w", path, err)
+	}
+	// Sync the folder so that the rename survives a power cut. Windows cannot
+	// flush a folder.
+	if runtime.GOOS != "windows" {
+		syncDir(dir)
+	}
+	return nil
+}
+
+// renameOver renames oldpath over newpath. While the error says that another
+// program holds one of the files, it waits and tries again, with a longer
+// wait each time, until the waits add up to renameWait.
+func renameOver(ops fileOps, oldpath, newpath string) error {
+	const firstWait, longestWait = 10 * time.Millisecond, 160 * time.Millisecond
+	wait := firstWait
+	var waited time.Duration
+	for {
+		err := ops.rename(oldpath, newpath)
+		if err == nil || !ops.held(err) || waited >= renameWait {
+			return err
+		}
+		ops.sleep(wait)
+		waited += wait
+		if wait < longestWait {
+			wait *= 2
+		}
+	}
+}
+
+// syncDir flushes a folder to the disk. A file system that cannot do it
+// reports an error, and the rename has happened anyway, so the error is
+// dropped.
+func syncDir(dir string) {
+	d, err := os.Open(dir)
+	if err != nil {
+		return
+	}
+	_ = d.Sync()
+	d.Close()
+}
+
+// RemoveStaleTemp removes the temporary files that WriteFileAtomic left in
+// dir when a write was cut off, for example by a crash or a power cut. It
+// returns the number of files that it removed.
+//
+// It removes a file only when all of this holds: the name has the exact form
+// of a WriteFileAtomic temporary file, the entry is a regular file and not a
+// folder or a link, the file is directly in dir, and its last change is more
+// than olderThan ago. The age keeps the file of a write that runs now. Give
+// an age that no write can reach, such as an hour.
+//
+// A file that cannot be removed is passed over without an error: another
+// program holds it, or it is gone already. The error is not nil only when
+// dir cannot be listed. For a folder that does not exist it satisfies
+// errors.Is(err, fs.ErrNotExist).
+func RemoveStaleTemp(dir string, olderThan time.Duration) (removed int, err error) {
+	return removeStaleTemp(systemOps(), dir, olderThan)
+}
+
+func removeStaleTemp(ops fileOps, dir string, olderThan time.Duration) (removed int, err error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0, fmt.Errorf("list the temporary files: %w", err)
+	}
+	now := ops.now()
+	for _, entry := range entries {
+		if !isTempName(entry.Name()) {
+			continue
+		}
+		// Info describes the entry itself and does not follow a link.
+		info, infoErr := entry.Info()
+		if infoErr != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if now.Sub(info.ModTime()) <= olderThan {
+			continue
+		}
+		if ops.remove(filepath.Join(dir, entry.Name())) == nil {
+			removed++
+		}
+	}
+	return removed, nil
+}
+
+// ReadJSON reads the JSON file at path into v. When the file does not exist,
+// the error satisfies errors.Is(err, fs.ErrNotExist).
+func ReadJSON(path string, v any) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read JSON file: %w", err)
+	}
+	if err := json.Unmarshal(data, v); err != nil {
+		return fmt.Errorf("read JSON file %s: %w", path, err)
+	}
+	return nil
+}
+
+// WriteJSON writes v to path as indented JSON with a final newline, through
+// WriteFileAtomic.
+func WriteJSON(path string, v any, perm os.FileMode) error {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetIndent("", "  ")
+	// Paths and model names hold characters such as & that the default
+	// encoder would write as escapes.
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return fmt.Errorf("encode JSON for %s: %w", path, err)
+	}
+	return WriteFileAtomic(path, buf.Bytes(), perm)
+}
