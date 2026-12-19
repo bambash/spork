@@ -1,6 +1,6 @@
 // A stand-in for the daemon in tests: the routes that the workbench uses
 // today, with sessions, login codes, the session proof, the event stream,
-// the fleet (models and instances) and the chat route. It answers as
+// the fleet (models and instances), the vitals and the chat route. It answers as
 // internal/api does, and it can act as a daemon that is gone or as another
 // program on the port. The fleet and the chat answer with the fake engine:
 // their values are invented.
@@ -8,11 +8,13 @@
 import { base64url, fromBase64url, proofMessage, sessionDigest, sessionId, sessionKey } from "../api/proof";
 import {
   TopicFleetInstance,
+  TopicVitals,
   type ChatChunk,
   type Instance,
   type Meta,
   type Model,
   type ModelSettingsResponse,
+  type Vitals,
 } from "../api/types.gen";
 import { markSecret } from "./fetchLog";
 
@@ -106,6 +108,33 @@ export function fakeInstance(overrides: Partial<Instance> = {}): Instance {
   };
 }
 
+const GIB = 2 ** 30;
+
+/** Returns one vitals sample of the fake daemon. Invented values. */
+export function fakeVitals(overrides: Partial<Vitals> = {}): Vitals {
+  return {
+    at: "2026-01-01T00:10:00Z",
+    gpu: {
+      name: "Sample GPU",
+      utilization_percent: 37,
+      memory_used_bytes: 12 * GIB,
+      memory_total_bytes: 64 * GIB,
+      temperature_celsius: 54,
+      power_watts: 41.5,
+    },
+    memory: {
+      available_bytes: 20 * GIB,
+      total_bytes: 32 * GIB,
+      commit_charge_bytes: 18 * GIB,
+      commit_limit_bytes: 40 * GIB,
+    },
+    cpu_use_percent: 22,
+    disks: [{ role: "home", free_bytes: 300 * GIB, total_bytes: 1024 * GIB }],
+    power: { source: "ac", battery_percent: 80 },
+    ...overrides,
+  };
+}
+
 /** Returns one event of a chat stream, as an engine sends it. */
 export function chatEvent(chunk: unknown): string {
   return `data: ${JSON.stringify(chunk)}\n\n`;
@@ -187,6 +216,10 @@ export class FakeDaemon {
   instances: Instance[] = [];
   /** The lines of the engine log that the log route sends. */
   logLines: string[] = ["fake engine: listening", "fake engine: model read"];
+  /** The vitals samples, oldest first. The history route sends them all, the vitals route the last. */
+  vitals: Vitals[] = [];
+  /** The number of reads of the history route. */
+  historyReads = 0;
   /** Set to refuse the next starts with this error. */
   refuseStart: { status: number; code: string; message: string; detail?: Record<string, unknown> } | null = null;
   /** The bodies of the start requests, parsed. */
@@ -232,6 +265,12 @@ export class FakeDaemon {
     this.instances[index] = updated;
     this.publish(TopicFleetInstance, updated);
     return updated;
+  }
+
+  /** Adds a vitals sample and publishes its event, as the sampler does. */
+  addVitals(sample: Vitals): void {
+    this.vitals.push(sample);
+    this.publish(TopicVitals, sample);
   }
 
   /** Writes raw text to every open stream. */
@@ -311,6 +350,11 @@ export class FakeDaemon {
         return this.#fleet(() => json(200, { models: this.models }));
       case "GET /api/v1/fleet":
         return this.#fleet(() => json(200, { instances: this.instances }));
+      case "GET /api/v1/vitals":
+        return json(200, { sample: this.vitals[this.vitals.length - 1] ?? null });
+      case "GET /api/v1/vitals/history":
+        this.historyReads += 1;
+        return json(200, { samples: this.vitals });
       case "POST /api/v1/fleet/instances":
         return this.#fleet(() => this.#start(init.body));
       case "POST /api/v1/chat/completions":

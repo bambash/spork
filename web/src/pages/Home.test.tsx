@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
@@ -6,8 +6,8 @@ import { memoryLocation } from "wouter/memory-location";
 import { ApiProvider } from "../api/provider";
 import { PLAIN_SPEECH_KEY, PrefsProvider } from "../app/prefs";
 import { signedInApi, testApi, type TestApi } from "../test/api";
-import { FakeDaemon } from "../test/fakeDaemon";
-import { settleUntil } from "../test/sessionEnv";
+import { FakeDaemon, fakeInstance, fakeVitals } from "../test/fakeDaemon";
+import { settle, settleUntil } from "../test/sessionEnv";
 import { Home } from "./Home";
 
 let current: TestApi | null = null;
@@ -15,7 +15,23 @@ let current: TestApi | null = null;
 afterEach(() => {
   current?.api.stop();
   current = null;
+  Reflect.deleteProperty(document, "visibilityState");
 });
+
+// Plays the browser hiding or showing the tab.
+function setHidden(hidden: boolean): void {
+  if (hidden) {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+  } else {
+    Reflect.deleteProperty(document, "visibilityState");
+  }
+  document.dispatchEvent(new Event("visibilitychange"));
+}
+
+function vitalsValue(label: string): string | undefined {
+  const vitals = screen.getByRole("region", { name: "Vitals" });
+  return within(vitals).getByText(label).closest("div")?.querySelector("dd")?.textContent?.replaceAll("\u00a0", " ");
+}
 
 /** Renders Home without a session: what it shows before any data arrives. */
 function renderHome() {
@@ -130,5 +146,80 @@ describe("Home", () => {
     daemon.closeStreams();
     await settleUntil(() => current?.api.stream.status() === "down");
     await waitFor(() => expect(within(about).getByText("Reconnecting")).toBeInTheDocument());
+  });
+
+  test("shows the instance that the fleet serves, with links to Serve and Chat", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [fakeInstance({ state: "ready" })];
+    await renderSignedIn(daemon);
+    const serving = screen.getByRole("region", { name: "Now serving" });
+    await waitFor(() => expect(within(serving).getByText("Demo Chat 1B")).toBeInTheDocument());
+    expect(within(serving).getByText("Ready")).toBeInTheDocument();
+    expect(within(serving).getByRole("link", { name: "Open Serve" })).toHaveAttribute("href", "/serve");
+    expect(within(serving).getByRole("link", { name: "Open Chat" })).toHaveAttribute("href", "/chat");
+    expect(within(serving).queryByText("Nothing is loaded.")).not.toBeInTheDocument();
+  });
+
+  test("shows the empty state when the fleet has no instance", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [];
+    await renderSignedIn(daemon);
+    await waitFor(() => expect(daemon.historyReads).toBe(1));
+    const serving = screen.getByRole("region", { name: "Now serving" });
+    expect(within(serving).getByText("Nothing is loaded.")).toBeInTheDocument();
+  });
+
+  test("draws the plate from the last sample", async () => {
+    const daemon = new FakeDaemon();
+    daemon.vitals = [fakeVitals()];
+    await renderSignedIn(daemon);
+    const plate = screen.getByRole("region", { name: "The plate" });
+    await waitFor(() =>
+      expect(within(plate).getByRole("group", { name: "GPU memory share" })).toHaveTextContent("12 GB of 64 GB used"),
+    );
+    expect(within(plate).getByRole("group", { name: "Windows RAM" })).toHaveTextContent("12 GB of 32 GB used");
+    const commit = within(plate).getByRole("meter", { name: "Commit charge" });
+    expect(commit.getAttribute("aria-valuetext")?.replaceAll("\u00a0", " ")).toBe("18 GB of 40 GB");
+  });
+
+  test("says that a bar without GPU data has no reading, and never shows zero", async () => {
+    const daemon = new FakeDaemon();
+    daemon.vitals = [fakeVitals({ gpu: { ...fakeVitals().gpu, memory_used_bytes: null } })];
+    await renderSignedIn(daemon);
+    const plate = screen.getByRole("region", { name: "The plate" });
+    await waitFor(() =>
+      expect(within(plate).getByRole("group", { name: "Windows RAM" })).toHaveTextContent("12 GB of 32 GB used"),
+    );
+    const gpu = within(plate).getByRole("group", { name: "GPU memory share" });
+    expect(gpu).toHaveTextContent("No reading yet");
+    expect(gpu).not.toHaveTextContent("0 MB");
+  });
+
+  test("adds each sample from the event stream", async () => {
+    const daemon = new FakeDaemon();
+    daemon.vitals = [fakeVitals()];
+    await renderSignedIn(daemon);
+    await waitFor(() => expect(vitalsValue("CPU use")).toBe("22%"));
+    daemon.addVitals(fakeVitals({ at: "2026-01-01T00:10:02Z", cpu_use_percent: 64 }));
+    await waitFor(() => expect(vitalsValue("CPU use")).toBe("64%"));
+    expect(daemon.historyReads).toBe(1);
+  });
+
+  test("stops while hidden and reads the history again when shown", async () => {
+    const daemon = new FakeDaemon();
+    daemon.vitals = [fakeVitals()];
+    await renderSignedIn(daemon);
+    await waitFor(() => expect(vitalsValue("CPU use")).toBe("22%"));
+
+    const reads = daemon.historyReads;
+    act(() => setHidden(true));
+    daemon.addVitals(fakeVitals({ at: "2026-01-01T00:10:02Z", cpu_use_percent: 64 }));
+    await act(() => settle());
+    expect(vitalsValue("CPU use")).toBe("22%");
+    expect(daemon.historyReads).toBe(reads);
+
+    act(() => setHidden(false));
+    await waitFor(() => expect(daemon.historyReads).toBeGreaterThan(reads));
+    await waitFor(() => expect(vitalsValue("CPU use")).toBe("64%"));
   });
 });

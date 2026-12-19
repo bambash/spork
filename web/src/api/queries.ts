@@ -23,6 +23,11 @@ export const queryKeys = {
   fleetLog: ["fleet.log"],
   /** GET /api/v1/settings/gateway. */
   gatewaySettings: ["settings.gateway"],
+  /**
+   * GET /api/v1/vitals/history. Home appends each vitals.sample event to it,
+   * so the topic has no row in topicQueries.
+   */
+  vitalsHistory: ["vitals.history"],
 } as const satisfies Record<string, QueryKey>;
 
 /**

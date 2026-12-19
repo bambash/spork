@@ -1,0 +1,29 @@
+/* The line stretches to the width of its row. The stroke keeps its width,
+   because each stroke does not scale with the drawing. */
+.spark {
+  display: block;
+  width: 100%;
+  height: 1.5rem;
+  overflow: visible;
+}
+
+.base {
+  stroke: var(--rule-strong);
+  stroke-width: var(--line);
+}
+
+.line {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.5px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* A contrast theme takes the system colour for both strokes. */
+@media (forced-colors: active) {
+  .base,
+  .line {
+    stroke: CanvasText;
+  }
+}
