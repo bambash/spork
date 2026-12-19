@@ -247,6 +247,14 @@ func (s *Service) look(t Tool) (view, error) {
 			fmt.Sprintf("Spork cannot read the settings file as %s, so it does not change it. Copy the settings below by hand.", formatName(t.Format))
 		return v, nil
 	}
+	// A trial edit with placeholder values shows whether the editors can
+	// change every table and key of the tool in this file.
+	if _, err := applyEdits(t.Format, v.content, t.Edits(Settings{Key: SnippetKey, Model: SnippetModel})); err != nil {
+		s.log.Debug("an integration cannot edit its settings file", "integration", t.ID, "path", path, "error", err)
+		v.state, v.reason = apitypes.IntegrationManual,
+			fmt.Sprintf("Spork cannot change this file: %v. Copy the settings below by hand.", err)
+		return v, nil
+	}
 	v.state = apitypes.IntegrationReady
 	return v, nil
 }
