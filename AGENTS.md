@@ -33,7 +33,7 @@ in the conversation.
 
 ## 2. Secrets and private data
 
-- Never print, log, commit or paste a token, key or password. This covers the forge token,
+- Never print, log, commit or paste a token, key or password. This covers the GitHub token,
   the Hugging Face token, gateway keys, engine keys, and the admin token.
 - Read a secret in-process and pass it by file or environment, never on a command line.
 - Never send the owner's name, email, host name, folder names or project names to an
@@ -41,7 +41,7 @@ in the conversation.
 
 ## 3. Public-release hygiene
 
-Spork will be published. Product code, tests, fixtures and docs must hold nothing that
+Spork is public. Product code, tests, fixtures and docs must hold nothing that
 belongs to one person or one machine.
 
 - No drive letters, user names, host names or personal folders as defaults. Derive paths
@@ -62,11 +62,14 @@ python3 tools/notices.py all --check         # licences and NOTICE; needs npm ci
 powershell -ExecutionPolicy Bypass -File tools/preflight.ps1   # Windows-only tests, on an RTX Spark
 ```
 
-CI has two parts. Varroa runs the `Jenkinsfile` on Linux. GitHub Actions runs the workflows in
-`.github/workflows`: the same Linux checks, the site, Go on Windows on Arm64, the security scans
-and the site deploy. The Linux checks of both call `tools/ci.sh`, so `bash tools/ci.sh <step>`
-runs one of them on your machine. `docs/releasing.md` says what runs where. A pull request
-merges only when CI is green.
+CI is GitHub Actions. The `PR` workflow runs on every pull request to `main` that is not a
+draft: Go on Linux, Go on Windows on Arm64, the workbench, the site, the lint of the
+workflows and the dependency audits. The `Security` workflow runs CodeQL and the
+private-terms scan. A pull request merges only when the `Required checks` job of `PR` and
+the `Private terms` job of `Security` pass. The Linux checks call `tools/ci.sh`, so
+`bash tools/ci.sh <step>` runs one of them on your machine. Varroa can also build a commit
+from the `Jenkinsfile` with the same script. Its result does not gate a merge.
+[docs/releasing.md](docs/releasing.md) says what runs where.
 
 ## 5. Code
 
@@ -111,26 +114,32 @@ follows brand.md instead.
 A comment states a constraint or a reason that the code cannot show. It never names an
 issue or pull-request number, and never tells the history of a change.
 
-## 6. Git and the tracker
+## 6. Git, issues and pull requests
 
-- The forge is the paper trail. Every change has an issue, a branch, a pull request and a
-  green CI run.
+- GitHub is the paper trail. Issues, pull requests, CI and releases live in
+  [`bambash/spork`](https://github.com/bambash/spork). Every change has an issue, a branch,
+  a pull request and a green CI run.
 - Branches: `feat/<issue>-<slug>`, `fix/<issue>-<slug>`, `chore/<issue>-<slug>`,
   `docs/<issue>-<slug>`.
 - Commits follow Conventional Commits. The scope is the package or area:
   `feat(fleet): hold the load queue while a load runs`. The body says why. The last line
   of the body is `Fixes #<issue>` when the commit completes the issue.
+- A pull request is squash-merged. Its title becomes the subject of the one commit on
+  `main`, so the title is a Conventional Commit subject too. release-please makes the
+  changelog from these subjects.
 - Stage explicit paths. Never `git add -A` or `git add .`.
 - Never commit `HANDOFF.md`, a build output, a log, or a file with a secret.
-- **A lane never merges.** The supervisor reviews and squash-merges.
-- Tracker commands (the `tea` CLI hangs on Windows; use the script):
+- Everything on GitHub is public. An issue, a comment or a pull request holds nothing that
+  sections 2 and 3 keep private.
+- **A lane never merges.** A maintainer reviews and squash-merges.
+- Issue and pull-request commands use the GitHub CLI, `gh`:
 
 ```
-python tools/forge.py issue 18
-python tools/forge.py issues --milestone M1
-python tools/forge.py comment 18 --body-file plan.md
-python tools/forge.py pr-create --head feat/18-doctor-framework --title "..." --body-file pr.md
-python tools/forge.py pr-ci 40 --wait
+gh issue view 18 --comments
+gh issue list --milestone "M1 Machine"
+gh issue comment 18 --body-file plan.md
+gh pr create --base main --head feat/18-doctor-framework --title "feat(doctor): ..." --body-file pr.md
+gh pr checks 40 --watch
 ```
 
 ### Issue format
@@ -145,20 +154,24 @@ State what you ran and what you did not run. If a step was skipped, say so.
 
 ## 7. Lanes
 
-A lane is one issue worked by one agent in its own worktree. The supervisor makes the
+Lanes are how the maintainer's coding agents work. If you send a change as a person,
+follow [CONTRIBUTING.md](CONTRIBUTING.md). You do not need this section.
+
+A lane is one issue worked by one agent in its own git worktree. A maintainer makes the
 worktree and the branch (`git worktree add .worktrees/<issue>-<slug> -b <branch>
-origin/main`) and gives the lane its path. The full instructions for a lane are in
-[docs/lane-brief.md](docs/lane-brief.md).
+origin/main`, where `origin` is `bambash/spork` on GitHub) and gives the lane its path.
+The full instructions for a lane are in [docs/lane-brief.md](docs/lane-brief.md).
 
 1. **Plan** (read-only): read the issue, the design sections it names, and the code. Post
-   the plan as an issue comment: files, types, tests, risks, open questions. The lane
-   then continues, unless the issue is wrong or blocked.
+   the plan as an issue comment with `gh issue comment`: files, types, tests, risks, open
+   questions. The lane then continues, unless the issue is wrong or blocked.
 2. **Implement**: follow the plan. Change only the files the issue allows, and the test
-   files beside them. Push the branch and open the pull request. Do not merge.
+   files beside them. Push the branch to `bambash/spork` and open the pull request, ready
+   for review: a draft runs no CI. Do not merge.
 3. **Review**: a cold read of the diff by a different model, against the issue and this
    file. Findings go back to the implementing lane.
-4. **Land**: the supervisor checks CI, runs the hardware preflight when the issue is
-   marked for hardware, and squash-merges.
+4. **Land**: a maintainer checks that `Required checks` and `Private terms` pass, runs the
+   hardware preflight when the issue is marked for hardware, and squash-merges.
 
 If the issue is wrong or blocked, stop and say so in an issue comment. Do not widen the
 scope to get unstuck.

@@ -107,8 +107,8 @@ jobs:
       - uses: ./.github/actions/setup-go
       - name: Download the modules
         run: bash tools/ci.sh go-prepare
-      # Varroa builds the release files in its Build stage. This build is the
-      # quick compile of every package.
+      # The Release workflow builds the release files. This build is the quick
+      # compile of every package.
       - name: Build
         run: go build ./...
       - name: Check the generated files

@@ -18,7 +18,7 @@ import (
 )
 
 // The opt-in tests start a real copy of an engine with a real model. CI never
-// sets these variables. Only the supervisor sets them, on an RTX Spark. A
+// sets these variables. Only the maintainer sets them, on an RTX Spark. A
 // load can take longer than the default limit of go test, so run them with
 // -timeout.
 const (

@@ -1,7 +1,8 @@
 # Spork roadmap
 
-This roadmap takes Spork from an empty repository to the first public release. The forge
-tracks each issue. This file lists milestones, exit gates, work order and open decisions.
+This roadmap takes Spork from an empty repository to the first public release. GitHub
+issues track the open work. This file lists milestones, exit gates, work order and open
+decisions.
 
 - Design: [design.md](design.md). Machine knowledge: [field-notes.md](field-notes.md).
   Look and voice: [brand.md](brand.md). Working rules: [../AGENTS.md](../AGENTS.md).
@@ -12,7 +13,7 @@ tracks each issue. This file lists milestones, exit gates, work order and open d
 
 | Milestone | Goal | Exit gate |
 |---|---|---|
-| **M0 Walking skeleton** | One thin slice through every layer. | With `spork serve --demo`, the workbench opens, loads the demo model, and chats with it through the gateway. CI is green. A rolling pre-release holds the Windows Arm64 archive. |
+| **M0 Walking skeleton** | One thin slice through every layer. | With `spork serve --demo`, the workbench opens, loads the demo model, and chats with it through the gateway. CI is green and builds the Windows Arm64 archive. |
 | **M1 Machine** | Spork knows the machine and protects it. | On the reference machine, Home shows live vitals and the memory plate; Doctor reports the memory share, page file, driver and storage findings with a grade; the sleep guard and the throttle guard hold while the demo model is loaded and release after. |
 | **M2 Engines** | Spork installs, adopts, updates and rolls back engines. | Basalt, llama.cpp and vLLM are each adopted from an existing install and reported healthy. A managed install of Basalt and of llama.cpp completes from an empty folder, with verification. An update is offered, installed beside the old version, and rolled back. |
 | **M3 Models** | One library, a catalog, and downloads. | The library shows packs, GGUF builds and checkpoints from several folders as families. Each has a fit label with its arithmetic. A catalog model downloads, resumes after a stop, verifies, and appears in the library. |
@@ -24,7 +25,9 @@ tracks each issue. This file lists milestones, exit gates, work order and open d
 
 ## Issues
 
-Numbers are tracker issue numbers. "Sup" means the supervisor does it; "HW" means it needs
+The numbers in these tables are the numbers that the work items had before the work moved
+to GitHub on 2026-12-20. They are not GitHub issue numbers: an open item is filed again on
+GitHub with a new number. "Sup" means a maintainer does it, not a lane; "HW" means it needs
 a check on a real RTX Spark before it is merged.
 
 ### M0 Walking skeleton
@@ -41,7 +44,7 @@ a check on a real RTX Spark before it is merged.
 | 8 | Fleet: start, watch and stop one instance | 3, 4, 6, 7 | |
 | 9 | Gateway: proxy to the running instance | 3, 4, 6, 8, 12 | |
 | 10 | Web UI: Serve and Chat skeleton against the fake engine | 5, 9 | |
-| 11 | CI: release archive and rolling pre-release | 1 | Sup |
+| 11 | CI: release archive | 1 | Sup |
 | 100 | Config: a path for the session file, and no port 80 | 2, 4 | |
 | 101 | CI: try the download of the type generator again | | Sup |
 
@@ -225,8 +228,7 @@ rebase.
 |---|---|---|
 | A window for live engine tests on the reference machine | Tests use the fake engine; real engines are only observed | M2 hardware checks, M4 (issue 55) |
 | Default ports 7775 (API) and 8765 (app) | As stated | M0 |
-| Public home of the project and the module path | Module path `spork` | M8 |
-| Code signing for the installer | Unsigned pre-releases | M8 (issue 76) |
+| Code signing for the installer | Unsigned releases | M8 (issue 76) |
 
 ## Device coverage
 

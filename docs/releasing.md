@@ -7,14 +7,15 @@ settings of the GitHub repository `bambash/spork` are set by hand.
 
 | Where | When | What |
 |---|---|---|
-| Varroa (`Jenkinsfile`) | `main`, and the branches and pull requests of the repository itself | Web, Go (generated files, licences, vet, lint, race tests), the Windows on Arm64 release build |
+| Varroa (`Jenkinsfile`) | `main`, and the branches and pull requests of the repository itself | Web, Go (generated files, licences, vet, lint, race tests), the Windows on Arm64 build of `spork.exe`. The result gates no merge. |
 | GitHub Actions `pr.yaml` (`PR`) | every pull request to `main` that is not a draft, also from a fork | Go on Linux, Go on Windows on Arm64, Web, Site, Workflow lint, Vulncheck, npm audit, Required checks |
 | GitHub Actions `security.yaml` (`Security`) | pull requests, pushes to `main`, every Monday, by hand | CodeQL for Go and for JavaScript and TypeScript (public repository only), the private-terms scan, and govulncheck and npm audit on `main` and on the schedule |
 | GitHub Actions `site.yaml` (`Site`) | a change of the site on a pull request or on `main`, by hand | build the site; deploy it to GitHub Pages and check the live site, when the variables below are set |
 | Your RTX Spark | before a merge that changes Windows-only code | `tools/preflight.ps1`: the tests that read the real machine |
 
 Varroa never builds a pull request from a fork. A hosted GitHub runner builds it, with no secret
-and a read-only token.
+and a read-only token. A merge waits for GitHub Actions only: the `Required checks` job of `PR`
+and the `Private terms` job of `Security`.
 
 The Linux jobs of `pr.yaml` and the stages of the `Jenkinsfile` call the same script,
 `tools/ci.sh`. Change a check there, and both CI systems run the change.
@@ -115,9 +116,7 @@ next push that starts it collects those commits too.
 
 ### Turn on releases
 
-Do these steps once, after the work has moved to GitHub. While the work still happens on
-another server, leave releases off: a release pull request merged on GitHub would make the
-two `main` branches differ.
+Do these steps once, before the first release.
 
 1. In **Actions → General → Workflow permissions**, turn on **Allow GitHub Actions to
    create and approve pull requests**. release-please opens its pull request with the
@@ -236,13 +235,13 @@ above the last release, for example `0.1.0-rc.1` before the first release. A pre
 is never the latest release, so the site does not show it, and `Rebuild the site` skips.
 The dry run does not need `RELEASES_ENABLED`.
 
-1. Tag a commit of `main` on GitHub and push the tag. In these commands, `github` is the
-   name of your remote for `bambash/spork`. The tag ruleset limits who can push a tag.
+1. Tag a commit of `main` on GitHub and push the tag. In these commands, `origin` is your
+   remote for `bambash/spork`. The tag ruleset limits who can push a tag.
 
    ```
-   git fetch github main
+   git fetch origin main
    git tag -a v0.1.0-rc.1 -m "Dry run of the release workflow" FETCH_HEAD
-   git push github v0.1.0-rc.1
+   git push origin v0.1.0-rc.1
    ```
 
    The push starts `Release`. If no run starts within a minute, start it:
@@ -413,9 +412,9 @@ gh label create device-report --repo bambash/spork --color 0e8a16 \
     job as passed. The scan of the push to `main` then covers that change.
   - Block force pushes.
 
-  Add the status that Varroa posts once it posts one on commits of this repository.
-  Set this ruleset when the work moves to GitHub. Until then, direct pushes to `main` are the
-  way of working, and the ruleset refuses them.
+  Do not add a status of Varroa to the required checks: Varroa never builds a pull request
+  from a fork, so such a check would block every outside contribution. Set this ruleset
+  once. Every change then reaches `main` through a pull request.
 - **Rulesets → New tag ruleset** named `release tags`, for `refs/tags/v*`: restrict updates
   and deletions, with the role **Repository admin** as the only bypass. Do not restrict
   creations: release-please makes the tag `v<version>` with the token of the workflow, and a
@@ -564,7 +563,7 @@ that GitHub gives each job.
 
 | Kind | Name | What it holds |
 |---|---|---|
-| Secret | `PRIVATE_TERMS` | The private terms that no tracked file may hold, one per line: the addresses of the private forge and the private CI server, the host names and the account names of the development machine. The `Private terms` job reads it. A term matches as a whole word: a letter, a digit or an underscore must not stand right before or after it. A term that is part of a longer name needs its own entry. |
+| Secret | `PRIVATE_TERMS` | The private terms that no tracked file may hold, one per line: the addresses of the private servers of the project, the host names and the account names of the development machine. The `Private terms` job reads it. A term matches as a whole word: a letter, a digit or an underscore must not stand right before or after it. A term that is part of a longer name needs its own entry. |
 | Secret | `SITE_FORBIDDEN_TERMS` | The terms that no file of the site may hold, one per line. `site/check.mjs` reads it. It may hold the same list. |
 | Variable | `PAGES_ENABLED` | `true` turns on the deploy to GitHub Pages. Set it after the Pages source is GitHub Actions. |
 | Variable | `SITE_DOMAIN_LIVE` | `true` turns on the check of the live site after each deploy. Set it after HTTPS works on the domain. |

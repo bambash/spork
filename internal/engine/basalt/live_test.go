@@ -22,7 +22,7 @@ import (
 )
 
 // packEnv names one pack file. TestLiveBasalt runs a real engine, so only
-// the supervisor sets it, together with hardwareEnv.
+// the maintainer sets it, together with hardwareEnv.
 const packEnv = "SPORK_TEST_BASALT_PACK"
 
 // TestLiveBasalt runs one real start of Basalt through the adapter: probe,
