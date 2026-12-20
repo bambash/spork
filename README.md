@@ -51,20 +51,20 @@ Spork sets up and maintains Basalt:
 **Note:** The first install needs the two cuBLAS libraries from an existing copy of
 Basalt. See [issue 4](https://github.com/bambash/spork/issues/4).
 
-### Auto-loading, hot swapping Models
+### Models
 
 Name a model in a request, and Spork loads it.
 
-- The gateway serves the OpenAI API and the Anthropic API at one local address. It requires
-  an API key.
-- A request for a model that isn't loaded starts the load. The request waits.
-- Spork unloads the running model to make room, unless that model is pinned or is
-  answering a request.
-- An idle model unloads after the idle time that you set.
+- **Auto-loading:** A request for a model that isn't loaded starts the load. The request
+  waits.
+- **Hot swapping:** Spork unloads the running model to make room, unless that model is
+  pinned or is answering a request. To switch models from a coding agent, change the model
+  name.
+- **Idle unload:** An idle model unloads after the idle time that you set.
+- **One gateway:** The gateway serves the OpenAI API and the Anthropic API at one local
+  address. It requires an API key.
 
-To switch models from a coding agent, change the model name.
-
-Load on demand is on by default for Basalt models. To add other engines, set
+Auto-loading is on by default for Basalt models. To add other engines, set
 `gateway.on_demand_engines`.
 
 ### Hugging Face
