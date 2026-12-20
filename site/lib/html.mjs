@@ -1,5 +1,5 @@
 // Text helpers of the site build: escaping, sizes and dates in the style of
-// docs/brand.md, and the "Get it" part of the page.
+// docs/brand.md, and the install part of the page.
 
 const MIB = 2 ** 20;
 const GIB = 2 ** 30;
@@ -66,32 +66,22 @@ export function parseSums(text, file) {
   throw new Error(`SHA256SUMS has no line for ${file}`);
 }
 
-/** Returns the HTML of the "Get it" panel: the release, or the honest state before one. */
+/** Returns the HTML of the install part: the release, or the build from source before one. */
 export function renderGet(release, links) {
   const releases = escapeHtml(links.releases);
   if (release === null) {
-    return `<div class="get-panel">
-          <div class="get-main">
+    return `<div class="get">
             <p class="get-version">No release yet</p>
-            <p>Spork is in early development. The first release, version 0.1.0 for Windows on Arm, is not out yet. When it is, this page shows its download, its size and its SHA-256 checksum.</p>
-            <p><a class="link" href="${releases}">Follow the releases on GitHub</a></p>
-          </div>
-          <div class="get-side">
-            <h3>Build it from source</h3>
-            <p>You need Git, Go 1.26 and Node 24 or newer. Demo mode runs a pretend engine with pretend models, so you need no GPU to try it.</p>
-            <figure class="command">
-              <figcaption>In a terminal:</figcaption>
+            <p>Build from source. You need Git, Go 1.26, and Node 24 or newer.</p>
+            <figure class="code">
+              <figcaption>PowerShell</figcaption>
               <pre tabindex="0"><code>git clone ${escapeHtml(links.repo)}
-cd spork/web
-npm ci
-npm run build
-cd ..
-go build -o bin/ ./cmd/...
-bin/spork serve --demo</code></pre>
+cd spork
+powershell -ExecutionPolicy Bypass -File tools\\build.ps1
+bin\\spork.exe serve --demo</code></pre>
             </figure>
-            <p>The workbench opens in your browser. Press Ctrl+C in the terminal to stop the demo.</p>
-          </div>
-        </div>`;
+            <p class="fineprint">Demo mode runs a pretend engine and needs no GPU. For a real run, use <code>bin\\spork.exe start</code>. <a class="link" href="${releases}">Watch the releases</a></p>
+          </div>`;
   }
   const r = release;
   const file = escapeHtml(r.file);
@@ -99,34 +89,23 @@ bin/spork serve --demo</code></pre>
     r.winget === ""
       ? ""
       : `
-            <h3>Or install it with winget</h3>
-            <figure class="command">
-              <figcaption>In a terminal:</figcaption>
+            <figure class="code">
+              <figcaption>Or with winget</figcaption>
               <pre tabindex="0"><code>winget install --id ${escapeHtml(r.winget)} --exact</code></pre>
             </figure>`;
-  return `<div class="get-panel">
-          <div class="get-main">
+  return `<div class="get">
             <p class="get-version">Spork ${escapeHtml(r.version)}</p>
-            <p>For Windows on Arm. Released ${escapeHtml(formatDate(r.published))}.</p>
+            <p class="get-meta">Windows on Arm · ${escapeHtml(formatDate(r.published))} · Zip archive, ${escapeHtml(formatSize(r.size_bytes))}</p>
             <p><a class="button button-primary" href="${escapeHtml(r.url)}">Download ${file}</a></p>
-            <p class="get-meta">Zip archive, ${escapeHtml(formatSize(r.size_bytes))}</p>
-            <p><a class="link" href="${escapeHtml(r.notes_url)}">Release notes</a> · <a class="link" href="${releases}">All releases</a></p>
-          </div>
-          <div class="get-side">
-            <h3>Check the download</h3>
-            <p>The SHA-256 checksum of ${file}:</p>
-            <p class="hash"><code>${escapeHtml(r.sha256)}</code></p>
-            <figure class="command">
-              <figcaption>In PowerShell, in the folder of the download:</figcaption>
-              <pre tabindex="0"><code>Get-FileHash .\\${file} -Algorithm SHA256</code></pre>
+            <figure class="code">
+              <figcaption>PowerShell, in the folder of the download</figcaption>
+              <pre tabindex="0"><code>Get-FileHash .\\${file} -Algorithm SHA256
+Expand-Archive .\\${file} -DestinationPath spork
+.\\spork\\spork.exe start
+.\\spork\\spork.exe open</code></pre>
             </figure>
-            <p>The hash that PowerShell prints must match the checksum above. Upper and lower case do not matter.</p>
-            <h3>Start it</h3>
-            <ol class="steps">
-              <li>Unzip the archive into a folder of your own.</li>
-              <li>In that folder, run <code>.\\spork.exe start</code>.</li>
-              <li>Run <code>.\\spork.exe open</code>. The workbench opens in your browser.</li>
-            </ol>${winget}
-          </div>
-        </div>`;
+            <p class="hash">SHA-256 <code>${escapeHtml(r.sha256)}</code></p>
+            <p class="fineprint">The hash that <code>Get-FileHash</code> prints must match. Upper and lower case do not matter.</p>${winget}
+            <p class="fineprint"><a class="link" href="${escapeHtml(r.notes_url)}">Release notes</a> · <a class="link" href="${releases}">All releases</a></p>
+          </div>`;
 }
