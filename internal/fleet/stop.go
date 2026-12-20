@@ -48,6 +48,28 @@ func (m *Manager) Stop(ctx context.Context, id string) error {
 	return m.stopFor(ctx, id, "")
 }
 
+// StopAll stops every instance that has not ended, and returns when the
+// process tree of each one is gone. It returns the first error, and it goes
+// on with the others. The daemon calls it when a stop asked for the unload
+// of every engine.
+func (m *Manager) StopAll(ctx context.Context) error {
+	m.mu.Lock()
+	var ids []string
+	for _, in := range m.list {
+		if isActive(in.snap.State) {
+			ids = append(ids, in.snap.ID)
+		}
+	}
+	m.mu.Unlock()
+	var err error
+	for _, id := range ids {
+		if stopErr := m.Stop(ctx, id); stopErr != nil && err == nil {
+			err = stopErr
+		}
+	}
+	return err
+}
+
 // stopFor is Stop with the stop reason that the snapshot gets when this call
 // asks for the stop: one of the apitypes.StopReason constants, or empty.
 func (m *Manager) stopFor(ctx context.Context, id, reason string) error {

@@ -717,3 +717,23 @@ func TestCloseWithAnEndedContextStillEndsTheEngine(t *testing.T) {
 		t.Errorf("the state file = %+v, want the instance as stopped", saved)
 	}
 }
+
+// TestStopAllStopsEveryInstanceThatHasNotEnded checks the unload of a stop
+// with engines: every instance that runs is gone when StopAll returns, and
+// the fleet stays open for the rest of the stop.
+func TestStopAllStopsEveryInstanceThatHasNotEnded(t *testing.T) {
+	h := newHarness(t)
+	ready := h.readyDemo()
+	if err := h.m.StopAll(t.Context()); err != nil {
+		t.Fatalf("StopAll: %v", err)
+	}
+	if got := h.get(ready.ID); got.State != apitypes.InstanceStopped {
+		t.Errorf("the instance after StopAll is %s, want stopped", got.State)
+	}
+	if n := len(h.procs.stops()); n != 1 {
+		t.Errorf("%d stops, want 1", n)
+	}
+	if err := h.m.StopAll(t.Context()); err != nil {
+		t.Errorf("StopAll with nothing running: %v", err)
+	}
+}

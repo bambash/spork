@@ -322,6 +322,14 @@ type fakeClient struct {
 	onStop                     func()
 	// fleet is the answer of GET /api/v1/fleet.
 	fleet apitypes.FleetResponse
+	// onFleet, when set, runs at each GET /api/v1/fleet before the answer.
+	onFleet func(f *fakeClient)
+	// stopAnswer is the answer of StopDaemon, and stopWaits holds the wait
+	// of each call.
+	stopAnswer apitypes.DaemonStopAnswer
+	stopWaits  []time.Duration
+	// stopEngines holds the engines flag of each call of StopDaemon.
+	stopEngines []bool
 	// calls holds each request of Do as "METHOD path", and "stop" for
 	// StopDaemon, in order.
 	calls []string
@@ -336,50 +344,198 @@ func (f *fakeClient) Nonce(context.Context) (apitypes.NonceResponse, error) {
 	return f.nonce, f.nonceErr
 }
 
-func (f *fakeClient) StopDaemon(context.Context) error {
+func (f *fakeClient) StopDaemon(_ context.Context, wait time.Duration, engines bool) (apitypes.DaemonStopAnswer, error) {
 	f.calls = append(f.calls, "stop")
+	f.stopWaits = append(f.stopWaits, wait)
+	f.stopEngines = append(f.stopEngines, engines)
 	if f.onStop != nil {
 		f.onStop()
 	}
-	return f.stopErr
+	return f.stopAnswer, f.stopErr
 }
 func (f *fakeClient) Close() {}
 
 func (f *fakeClient) Do(_ context.Context, method, path string, _, out any) error {
 	f.calls = append(f.calls, method+" "+path)
 	if res, ok := out.(*apitypes.FleetResponse); ok && method == http.MethodGet && path == "/api/v1/fleet" {
+		if f.onFleet != nil {
+			f.onFleet(f)
+		}
 		*res = f.fleet
 	}
 	return nil
 }
 
-func TestStopWithEnginesUnloadsEveryModelFirst(t *testing.T) {
+// TestStopWithEnginesAsksTheDaemonToUnloadAfterTheWait checks that the
+// command line sends no unload of its own: the stop request carries the
+// wish, and the daemon unloads after its wait. With a reply in flight, the
+// command waits first and no instance is deleted by the command.
+func TestStopWithEnginesAsksTheDaemonToUnloadAfterTheWait(t *testing.T) {
 	layout := daemonHome(t)
 	writeStaleRun(t, layout, "127.0.0.1:41234")
-	c := &fakeClient{fleet: apitypes.FleetResponse{Instances: []apitypes.Instance{
-		{ID: "i-readyaaa", ModelName: "Pretend Model", State: apitypes.InstanceReady},
-		{ID: "i-endedaaa", ModelName: "Old Model", State: apitypes.InstanceStopped},
-	}}}
-	c.onStop = func() { _ = os.Remove(layout.DaemonFile()) }
+	c := &fakeClient{stopAnswer: apitypes.DaemonStopAnswer{InFlight: 1, WaitSeconds: 120}}
+	looks := 0
+	c.onFleet = func(f *fakeClient) {
+		looks++
+		n := max(1-looks, 0)
+		if n == 0 {
+			_ = os.Remove(layout.DaemonFile())
+		}
+		f.fleet = apitypes.FleetResponse{Instances: []apitypes.Instance{{ID: "i-readyaaa", State: apitypes.InstanceReady, InFlight: n}}}
+	}
 	deps := fakeDeps(t, c)
 
 	code, out, errOut := runDaemonCmd(t, deps, "stop", "--engines")
-	if code != ExitOK || !strings.Contains(out, "Unloading Pretend Model.") || !strings.Contains(out, "Spork stopped.") {
+	if code != ExitOK || !strings.Contains(out, "Spork unloads every model when the replies in flight end.") {
 		t.Errorf("stop --engines: code %d, stdout %q, stderr %q", code, out, errOut)
 	}
-	want := []string{"GET /api/v1/fleet", "DELETE /api/v1/fleet/instances/i-readyaaa", "stop"}
-	if !slices.Equal(c.calls, want) {
-		t.Errorf("calls = %q, want %q", c.calls, want)
+	if !slices.Equal(c.stopWaits, []time.Duration{2 * time.Minute}) || !slices.Equal(c.stopEngines, []bool{true}) {
+		t.Errorf("waits = %v, engines = %v, want [2m0s] and [true]", c.stopWaits, c.stopEngines)
+	}
+	if len(c.calls) == 0 || c.calls[0] != "stop" {
+		t.Errorf("calls = %q, want the stop first", c.calls)
+	}
+	for _, call := range c.calls {
+		if strings.HasPrefix(call, "DELETE") {
+			t.Errorf("the command deleted an instance itself: %q", c.calls)
+		}
 	}
 
 	// Without the flag, the models stay loaded.
 	writeStaleRun(t, layout, "127.0.0.1:41234")
-	c.calls = nil
-	if code, out, errOut := runDaemonCmd(t, deps, "stop"); code != ExitOK {
+	plain := &fakeClient{}
+	plain.onStop = func() { _ = os.Remove(layout.DaemonFile()) }
+	if code, out, errOut := runDaemonCmd(t, fakeDeps(t, plain), "stop"); code != ExitOK {
 		t.Errorf("stop: code %d, stdout %q, stderr %q", code, out, errOut)
 	}
+	if !slices.Equal(plain.calls, []string{"stop"}) || !slices.Equal(plain.stopEngines, []bool{false}) {
+		t.Errorf("calls = %q, engines = %v, want only the stop without engines", plain.calls, plain.stopEngines)
+	}
+}
+
+// TestStopNowWithEnginesUnloadsAtOnce: --now sends no wait, and the daemon
+// unloads after the cut, which is at once.
+func TestStopNowWithEnginesUnloadsAtOnce(t *testing.T) {
+	layout := daemonHome(t)
+	writeStaleRun(t, layout, "127.0.0.1:41234")
+	c := &fakeClient{stopAnswer: apitypes.DaemonStopAnswer{InFlight: 1}}
+	c.onStop = func() { _ = os.Remove(layout.DaemonFile()) }
+	code, out, errOut := runDaemonCmd(t, fakeDeps(t, c), "stop", "--engines", "--now")
+	if code != ExitOK || !strings.Contains(out, "Spork unloads every model at once.") {
+		t.Errorf("stop --engines --now: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if !slices.Equal(c.stopWaits, []time.Duration{0}) || !slices.Equal(c.stopEngines, []bool{true}) {
+		t.Errorf("waits = %v, engines = %v, want [0s] and [true]", c.stopWaits, c.stopEngines)
+	}
+}
+
+func TestStopWaitsForTheRepliesInFlightAndSaysSo(t *testing.T) {
+	layout := daemonHome(t)
+	writeStaleRun(t, layout, "127.0.0.1:41234")
+	c := &fakeClient{stopAnswer: apitypes.DaemonStopAnswer{InFlight: 2, WaitSeconds: 120}}
+	looks := 0
+	c.onFleet = func(f *fakeClient) {
+		looks++
+		n := max(2-looks, 0)
+		if n == 0 {
+			_ = os.Remove(layout.DaemonFile())
+		}
+		f.fleet = apitypes.FleetResponse{Instances: []apitypes.Instance{{ID: "i-readyaaa", State: apitypes.InstanceReady, InFlight: n}}}
+	}
+	deps := fakeDeps(t, c)
+	code, out, errOut := runDaemonCmd(t, deps, "stop")
+	if code != ExitOK {
+		t.Fatalf("stop: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	for _, want := range []string{"2 replies in flight.", "waits up to 2m0s", "Waiting for 1 reply.", "Spork waited for the replies in flight to end, and stopped."} {
+		if !strings.Contains(out, want) {
+			t.Errorf("stdout %q does not hold %q", out, want)
+		}
+	}
+	if !slices.Equal(c.stopWaits, []time.Duration{2 * time.Minute}) {
+		t.Errorf("waits = %v, want [2m0s]", c.stopWaits)
+	}
+}
+
+func TestStopNowCutsTheRepliesAtOnce(t *testing.T) {
+	layout := daemonHome(t)
+	writeStaleRun(t, layout, "127.0.0.1:41234")
+	c := &fakeClient{stopAnswer: apitypes.DaemonStopAnswer{InFlight: 1}}
+	c.onStop = func() { _ = os.Remove(layout.DaemonFile()) }
+	deps := fakeDeps(t, c)
+	code, out, errOut := runDaemonCmd(t, deps, "stop", "--now")
+	if code != ExitOK {
+		t.Fatalf("stop --now: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	for _, want := range []string{"1 reply in flight. Spork stops at once", "Spork stopped and cut 1 reply."} {
+		if !strings.Contains(out, want) {
+			t.Errorf("stdout %q does not hold %q", out, want)
+		}
+	}
+	if !slices.Equal(c.stopWaits, []time.Duration{0}) {
+		t.Errorf("waits = %v, want [0s]", c.stopWaits)
+	}
 	if !slices.Equal(c.calls, []string{"stop"}) {
-		t.Errorf("calls = %q, want only the stop", c.calls)
+		t.Errorf("calls = %q, want only the stop, with no look at the fleet", c.calls)
+	}
+}
+
+func TestAnInterruptCutsTheWaitAtOnce(t *testing.T) {
+	layout := daemonHome(t)
+	writeStaleRun(t, layout, "127.0.0.1:41234")
+	c := &fakeClient{stopAnswer: apitypes.DaemonStopAnswer{InFlight: 1, WaitSeconds: 120}}
+	c.fleet = apitypes.FleetResponse{Instances: []apitypes.Instance{{ID: "i-readyaaa", State: apitypes.InstanceReady, InFlight: 1}}}
+	c.onStop = func() {
+		if len(c.stopWaits) == 2 {
+			_ = os.Remove(layout.DaemonFile())
+		}
+	}
+	deps := fakeDeps(t, c)
+	closed := make(chan struct{})
+	close(closed)
+	deps.interrupts = func() (<-chan struct{}, func()) { return closed, func() {} }
+	code, out, errOut := runDaemonCmd(t, deps, "stop")
+	if code != ExitOK {
+		t.Fatalf("stop: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	for _, want := range []string{"Stopping at once.", "Spork stopped and cut 1 reply."} {
+		if !strings.Contains(out, want) {
+			t.Errorf("stdout %q does not hold %q", out, want)
+		}
+	}
+	if !slices.Equal(c.stopWaits, []time.Duration{2 * time.Minute, 0}) {
+		t.Errorf("waits = %v, want [2m0s 0s]", c.stopWaits)
+	}
+}
+
+func TestTheWaitFlagsAreChecked(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{"a negative wait", []string{"stop", "--wait=-1s"}},
+		{"a wait above the limit", []string{"stop", "--wait=2h"}},
+		{"now and a wait", []string{"stop", "--now", "--wait=1m"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			layout := daemonHome(t)
+			writeStaleRun(t, layout, "127.0.0.1:41234")
+			c := &fakeClient{}
+			code, _, _ := runDaemonCmd(t, fakeDeps(t, c), tt.args...)
+			if code == ExitOK {
+				t.Errorf("%v: code = %d, want a failure", tt.args, code)
+			}
+			if len(c.calls) != 0 {
+				t.Errorf("calls = %q, want none", c.calls)
+			}
+		})
+	}
+	layout := daemonHome(t)
+	writeStaleRun(t, layout, "127.0.0.1:41234")
+	c := &fakeClient{}
+	if code, _, _ := runDaemonCmd(t, fakeDeps(t, c), "stop", "--wait=-1s"); code != ExitUsage {
+		t.Errorf("a negative wait: code %d, want ExitUsage", code)
 	}
 }
 
@@ -408,6 +564,7 @@ func fakeDeps(t *testing.T, c *fakeClient) *daemonDeps {
 			t.Error("the command opened a browser")
 			return nil
 		},
+		interrupts: func() (<-chan struct{}, func()) { return nil, func() {} },
 		now: func() time.Time {
 			mu.Lock()
 			defer mu.Unlock()

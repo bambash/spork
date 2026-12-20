@@ -13,7 +13,9 @@
 //     answers every other request itself.
 //   - A header that belongs to one connection is not forwarded, in either
 //     direction.
-//   - A stream is passed on as it arrives. It ends when either side ends.
+//   - A stream is passed on as it arrives, one whole event at a time. It
+//     ends when either side ends, or when the stop of Spork cuts it: then
+//     its last event is an error with the code gateway_stopping.
 //   - A request body has a size limit, and a reply is never held whole.
 //   - No prompt and no reply is logged.
 //
@@ -54,6 +56,17 @@
 // once, without Retry-After, and nothing is loaded or unloaded. A
 // request for the loaded model, or with no model field, is routed as
 // before.
+//
+// The daemon stops the gateway in two steps. Demand.BeginStop makes every
+// request for a model get 503 with the code gateway_stopping and
+// Retry-After, ends each wait for a load with that answer, and starts no
+// load; the model list and the health route still answer. The requests in
+// flight go on until Demand.CutAll. Then a stream ends with an error event
+// in the shape of its API after its last whole event, a reply of which no
+// byte was sent gets 503, and any other reply loses its connection. A reply
+// that the engine sent whole is never written into. Demand.Total counts the
+// requests in flight, and DemandOptions.Changed hears each change of the
+// count of an instance.
 //
 // The package starts no process and imports no service above it. The fleet
 // is a Targets value, or a Fleet inside a Demand, that the daemon passes in.

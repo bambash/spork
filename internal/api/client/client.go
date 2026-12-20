@@ -460,10 +460,22 @@ func (c *Client) EndSessions(ctx context.Context) error {
 	return c.Do(ctx, http.MethodPost, "/api/v1/auth/logout", apitypes.LogoutRequest{All: true}, nil)
 }
 
-// StopDaemon asks the daemon to shut down. It returns when the daemon has
-// taken the request, not when the daemon is gone.
-func (c *Client) StopDaemon(ctx context.Context) error {
-	return c.Do(ctx, http.MethodPost, "/api/v1/daemon/stop", nil, nil)
+// StopDaemon asks the daemon to shut down. The daemon first lets the gateway
+// requests in flight run for up to wait, in whole seconds rounded up, and
+// then cuts the rest; 0 cuts them at once. A request while a stop waits ends
+// that wait. It returns when the daemon has taken the request, not when the
+// daemon is gone. With engines, the daemon unloads every instance after the
+// wait. A daemon of an earlier version answers with no body: the answer is
+// then empty.
+func (c *Client) StopDaemon(ctx context.Context, wait time.Duration, engines bool) (apitypes.DaemonStopAnswer, error) {
+	seconds := int((wait + time.Second - 1) / time.Second)
+	in := apitypes.DaemonStopRequest{WaitSeconds: &seconds, Engines: engines}
+	var out apitypes.DaemonStopAnswer
+	err := c.Do(ctx, http.MethodPost, "/api/v1/daemon/stop", in, &out)
+	if errors.Is(err, io.EOF) {
+		return apitypes.DaemonStopAnswer{}, nil
+	}
+	return out, err
 }
 
 // Do sends one request to the admin API with the admin token. The path

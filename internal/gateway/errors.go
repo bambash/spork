@@ -77,6 +77,7 @@ const (
 	codeKeyScope           = "key_scope"
 	codeKeysUnreadable     = "keys_unreadable"
 	codeHeadersTooMany     = "headers_too_many"
+	codeGatewayStopping    = "gateway_stopping"
 )
 
 // problem is an answer that the gateway makes itself.
@@ -119,6 +120,9 @@ type anthropicError struct {
 	Error struct {
 		Type    string `json:"type"`
 		Message string `json:"message"`
+		// Code is the code of the gateway's own answer. The Anthropic API
+		// has no such field, and a client that does not know it skips it.
+		Code string `json:"code,omitempty"`
 		failureFields
 	} `json:"error"`
 }
@@ -140,6 +144,7 @@ func problemBody(r *http.Request, p problem, f *LoadFailure) ([]byte, error) {
 		e.Type = "error"
 		e.Error.Type = anthropicType(p.status)
 		e.Error.Message = p.message
+		e.Error.Code = p.code
 		e.Error.failureFields = extra
 		body = e
 	} else {
@@ -207,10 +212,10 @@ func writeStreamProblemWith(w http.ResponseWriter, r *http.Request, p problem, f
 	_ = http.NewResponseController(w).Flush()
 }
 
-// retryable reports whether a problem goes away once a load or a swap is
-// over, so the client may send the request again.
+// retryable reports whether a problem goes away once a load, a swap or a
+// stop is over, so the client may send the request again.
 func retryable(code string) bool {
-	return code == codeModelLoading || code == codeModelBusy || code == codeLoadFailed
+	return code == codeModelLoading || code == codeModelBusy || code == codeLoadFailed || code == codeGatewayStopping
 }
 
 func openAIType(status int) string {

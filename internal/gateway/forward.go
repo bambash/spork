@@ -12,6 +12,7 @@ import (
 	"net/http/httputil"
 	"net/netip"
 	"net/url"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -84,7 +85,7 @@ func (g *Gateway) newProxy() (*httputil.ReverseProxy, interface{ CloseIdleConnec
 		Rewrite:        rewrite,
 		Transport:      transport,
 		FlushInterval:  -1,
-		ModifyResponse: refuseUpgrade,
+		ModifyResponse: watchEnd,
 		ErrorHandler:   g.upstreamFailed,
 		// The default logger would write to the standard error.
 		ErrorLog: log.New(io.Discard, "", 0),
@@ -118,7 +119,8 @@ func refuseUpgrade(res *http.Response) error {
 
 // forward sends the request to the target and streams its reply back. The
 // path that goes to the engine is the one of the allow-list, never the text
-// that the client sent.
+// that the client sent. CutAll of the Demand cuts the request: the reply
+// then ends as endCut says.
 func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, c *call, route string, body []byte, t Target) {
 	up, err := upstreamOf(t)
 	if err != nil {
@@ -129,7 +131,18 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, c *call, route
 		return
 	}
 
-	out := r.Clone(context.WithValue(r.Context(), upstreamKey{}, up))
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	var cut atomic.Bool
+	if g.demand != nil {
+		stop := context.AfterFunc(g.demand.cutCtx, func() {
+			cut.Store(true)
+			cancel()
+		})
+		defer stop()
+	}
+	f := &flow{}
+	out := r.Clone(context.WithValue(context.WithValue(ctx, upstreamKey{}, up), flowKey{}, f))
 	out.URL.Path, out.URL.RawPath = route, ""
 	// The proxy keeps an Upgrade header that it finds after Rewrite. The
 	// engine contract has no upgrade.
@@ -141,9 +154,30 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, c *call, route
 	out.ContentLength = int64(len(body))
 	out.TransferEncoding = nil
 
+	_, started := w.(startedWriter)
+	ew := &eventWriter{ResponseWriter: w, isEnd: endMarkerOf(route)}
 	// A server timeout must not cut a stream that is still running.
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
-	g.proxy.ServeHTTP(w, out)
+	aborted := g.serveUpstream(ew, out)
+	cutBeforeEnd := cut.Load() && !f.ended.Load()
+	if !cutBeforeEnd {
+		if aborted {
+			// The copy of the reply failed. The connection must break, so
+			// the client does not take a part of the reply for the whole.
+			panic(http.ErrAbortHandler)
+		}
+		ew.flushHeld()
+		return
+	}
+	if ew.complete {
+		// The reply was whole already: its end marker went out. The cut
+		// adds nothing, and the reply counts as ended. A part of an event
+		// after the marker is dropped, and the abort of the copy is not an
+		// error of the reply.
+		ew.held = nil
+		return
+	}
+	g.endCut(ew, r, c, route, started)
 }
 
 var unreachable = problem{http.StatusBadGateway, codeUpstreamUnreach,

@@ -120,6 +120,10 @@ type DemandOptions struct {
 	// "Basalt", for the answer to a request for a model of another engine.
 	// An engine without a name shows its ID.
 	EngineNames map[string]string
+	// Changed, when not nil, is called after each change of the count of
+	// requests in flight of an instance, with no lock of the Demand held. The
+	// daemon passes the fleet, which publishes the count.
+	Changed func(instanceID string)
 	// Clock is the time source. Nil means the system clock.
 	Clock Clock
 	// Logger takes the messages of the loads. Nil means slog.Default.
@@ -135,6 +139,9 @@ type DemandOptions struct {
 // The daemon builds one Demand and passes it to every gateway that it
 // builds as Options.Targets, also to the gateway of a new bind, so the
 // count and the load under way are shared.
+//
+// BeginStop and CutAll stop the gateway: the first refuses new requests and
+// starts no load, the second ends the requests in flight.
 type Demand struct {
 	fleet   Fleet
 	enabled bool
@@ -144,6 +151,13 @@ type Demand struct {
 	clock                                Clock
 	log                                  *slog.Logger
 	loadWait, drainWait, keepAlive, poll time.Duration
+	// changed is DemandOptions.Changed, or a function that does nothing.
+	changed func(instanceID string)
+	// stopping closes when BeginStop runs. A wait for a load ends then.
+	stopping chan struct{}
+	// cutCtx ends when CutAll runs. Each request in flight watches it.
+	cutCtx context.Context
+	cutAll context.CancelFunc
 
 	// mu guards the fields below and the waiters of a load.
 	mu sync.Mutex
@@ -157,6 +171,9 @@ type Demand struct {
 	// onDemandEngines are the IDs of the engines whose models load on
 	// demand.
 	onDemandEngines []string
+	// stopped is true once BeginStop has run. No request is counted and no
+	// load starts after that.
+	stopped bool
 }
 
 // load is one load under way.
@@ -232,6 +249,12 @@ func NewDemand(opts DemandOptions) (*Demand, error) {
 		poll:            opts.Poll,
 		inFlight:        map[string]int{},
 		retiring:        map[string]bool{},
+		changed:         opts.Changed,
+		stopping:        make(chan struct{}),
+	}
+	d.cutCtx, d.cutAll = context.WithCancel(context.Background())
+	if d.changed == nil {
+		d.changed = func(string) {}
 	}
 	if d.clock == nil {
 		d.clock = systemClock{}
@@ -266,24 +289,27 @@ func (d *Demand) InFlight(instanceID string) int {
 }
 
 // acquire counts a request for the instance. It returns false when a swap
-// is about to stop the instance.
+// is about to stop the instance, or when the gateway stops.
 func (d *Demand) acquire(instanceID string) bool {
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.retiring[instanceID] {
+	if d.retiring[instanceID] || d.stopped {
+		d.mu.Unlock()
 		return false
 	}
 	d.inFlight[instanceID]++
+	d.mu.Unlock()
+	d.changed(instanceID)
 	return true
 }
 
 // release ends the count of a request that acquire counted.
 func (d *Demand) release(instanceID string) {
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	if d.inFlight[instanceID]--; d.inFlight[instanceID] <= 0 {
 		delete(d.inFlight, instanceID)
 	}
+	d.mu.Unlock()
+	d.changed(instanceID)
 }
 
 // refusal returns the failure of the last load on demand of the model when
@@ -502,8 +528,14 @@ func (d *Demand) begin(modelID string) *load {
 	l := d.current
 	if l == nil {
 		l = &load{model: modelID, done: make(chan struct{})}
-		d.current = l
-		go d.run(l)
+		if d.stopped {
+			// A gateway that stops starts no load.
+			l.err = errStopping
+			close(l.done)
+		} else {
+			d.current = l
+			go d.run(l)
+		}
 	}
 	l.waiters++
 	return l
@@ -536,6 +568,9 @@ func (d *Demand) run(l *load) {
 // and waits until the new instance is ready.
 func (d *Demand) swap(modelID string) error {
 	ctx := context.Background()
+	if d.isStopping() {
+		return errStopping
+	}
 	// A load that the fleet does not try must not drain the model that runs.
 	if err := d.fleet.CheckLoad(ctx, modelID); err != nil {
 		return err
@@ -552,6 +587,11 @@ func (d *Demand) swap(modelID string) error {
 		if err := d.drain(ctx, replace); err != nil {
 			return err
 		}
+	}
+	// The stop of the gateway can begin while the swap drains. The swap then
+	// starts no load.
+	if d.isStopping() {
+		return errStopping
 	}
 	id, err := d.fleet.Swap(ctx, modelID, replace)
 	if err != nil {
@@ -640,6 +680,9 @@ func (g *Gateway) serveLoad(w http.ResponseWriter, r *http.Request, c *call, rou
 					endFailedLoad(w, r, c, stream, failed)
 				case errors.Is(err, errInFlight):
 					endLoad(w, r, c, stream, busyModel)
+				case errors.Is(err, errStopping):
+					g.logCut(c, route)
+					endLoad(w, r, c, stream, gatewayStopping)
 				default:
 					endLoad(w, r, c, stream, loadFailed)
 				}
@@ -658,6 +701,13 @@ func (g *Gateway) serveLoad(w http.ResponseWriter, r *http.Request, c *call, rou
 				return
 			}
 			tick = afterOn(ctx, d.clock, d.keepAlive)
+		case <-d.stopping:
+			if r.Context().Err() != nil {
+				return
+			}
+			g.logCut(c, route)
+			endLoad(w, r, c, stream, gatewayStopping)
+			return
 		case <-r.Context().Done():
 			// The load goes on for the requests that still wait for it.
 			return
@@ -671,6 +721,11 @@ func (g *Gateway) forwardLoaded(w http.ResponseWriter, r *http.Request, c *call,
 	g.loadEnds(w)
 	t, p := g.pick(name, true)
 	if p != nil || !g.demand.acquire(t.InstanceID) {
+		if g.demand.isStopping() {
+			g.logCut(c, route)
+			endLoad(w, r, c, stream, gatewayStopping)
+			return
+		}
 		// Another swap took the model away before this request reached it.
 		endLoad(w, r, c, stream, swapping)
 		return

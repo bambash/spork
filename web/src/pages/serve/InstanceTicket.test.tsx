@@ -47,6 +47,25 @@ describe("InstanceTicket", () => {
     expect(screen.getByText(/Loaded in 12\.4\s+s/)).toBeInTheDocument();
   });
 
+  test.each([
+    [1, "Answering 1 request"],
+    [3, "Answering 3 requests"],
+  ])("a ready model with %i requests in flight says so", (count, words) => {
+    renderTicket({ state: "ready", in_flight: count, ready_at: "2026-01-01T00:00:10Z" });
+    expect(screen.getByText(words)).toBeInTheDocument();
+    expect(screen.queryByText("Ready")).not.toBeInTheDocument();
+  });
+
+  test("the pass shows the requests in flight too", () => {
+    renderTicket({ state: "ready", in_flight: 2 }, true);
+    expect(screen.getByText("Answering 2 requests")).toBeInTheDocument();
+  });
+
+  test("a model that unloads shows its state, not its requests", () => {
+    renderTicket({ state: "stopping", in_flight: 1 });
+    expect(screen.getByText("Unloading")).toBeInTheDocument();
+  });
+
   test("compact form has no heading", () => {
     renderTicket({ state: "ready" }, true);
     expect(screen.queryByRole("heading")).not.toBeInTheDocument();

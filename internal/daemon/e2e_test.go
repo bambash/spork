@@ -469,3 +469,152 @@ func TestDemoKeepsTheSavedSettingsOfAModelAcrossARestart(t *testing.T) {
 		t.Errorf("saved after the clear = %v, want none", cleared.Saved)
 	}
 }
+
+// demoServing starts a demo daemon with load on demand off and one ready
+// instance of the first demo model, which writes speed tokens a second.
+func demoServing(t *testing.T, speed float64) (*running, *control, apitypes.Instance) {
+	t.Helper()
+	opts := testOptions(t)
+	opts.Demo = true
+	opts.Config.Gateway.LoadOnDemand = false
+	port := freePort(t)
+	opts.Config.Engines.PortMin, opts.Config.Engines.PortMax = port, port
+	r := start(t, opts)
+	a := &control{t: t, base: "http://" + r.info.ControlAddr, host: r.info.ControlAddr, http: &http.Client{Transport: &http.Transport{Proxy: nil}}}
+	tokenFile, err := os.ReadFile(opts.Layout.AdminTokenFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.token = strings.TrimSpace(string(tokenFile))
+	var models apitypes.ModelsResponse
+	a.json(http.MethodGet, "/api/v1/models", "", http.StatusOK, &models)
+	var started apitypes.Instance
+	a.json(http.MethodPost, "/api/v1/fleet/instances",
+		fmt.Sprintf(`{"model":%q,"options":{"load-time":0.1,"speed":%v}}`, models.Models[0].ID, speed), http.StatusAccepted, &started)
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		in := fleetInstance(a, started.ID)
+		if in.State == apitypes.InstanceReady {
+			return r, a, in
+		}
+		if in.State == apitypes.InstanceFailed || time.Now().After(deadline) {
+			t.Fatalf("the instance did not get ready: %+v", in)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// fleetInstance returns the instance with the ID from the fleet list.
+func fleetInstance(a *control, id string) apitypes.Instance {
+	var list apitypes.FleetResponse
+	a.json(http.MethodGet, "/api/v1/fleet", "", http.StatusOK, &list)
+	for _, in := range list.Instances {
+		if in.ID == id {
+			return in
+		}
+	}
+	return apitypes.Instance{}
+}
+
+// openGatewayStream sends a streamed chat to the gateway and returns its
+// body after the first data line.
+func openGatewayStream(t *testing.T, r *running, served string, maxTokens int) (*http.Response, *bufio.Reader) {
+	t.Helper()
+	body := fmt.Sprintf(`{"model":%q,"stream":true,"max_tokens":%d,"messages":[{"role":"user","content":"hello"}]}`, served, maxTokens)
+	req, err := http.NewRequest(http.MethodPost, "http://"+r.info.GatewayAddr+"/v1/chat/completions", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := (&http.Client{Transport: &http.Transport{Proxy: nil}}).Do(req)
+	if err != nil {
+		t.Fatalf("open the stream: %v", err)
+	}
+	t.Cleanup(func() { resp.Body.Close() })
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("stream: status %d, want 200", resp.StatusCode)
+	}
+	br := bufio.NewReader(resp.Body)
+	for {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			t.Fatalf("read the stream: %v", err)
+		}
+		if strings.HasPrefix(line, "data: ") {
+			return resp, br
+		}
+	}
+}
+
+// TestDemoStopWaitsForAReplyInFlight: a stop with a wait lets a reply that
+// runs end whole, and the daemon stops after it.
+func TestDemoStopWaitsForAReplyInFlight(t *testing.T) {
+	r, a, in := demoServing(t, 10)
+	_, br := openGatewayStream(t, r, in.ServedName, 20)
+	var answer apitypes.DaemonStopAnswer
+	a.json(http.MethodPost, "/api/v1/daemon/stop", `{"wait_seconds":60}`, http.StatusAccepted, &answer)
+	if answer != (apitypes.DaemonStopAnswer{InFlight: 1, WaitSeconds: 60}) {
+		t.Fatalf("answer = %+v, want 1 in flight and a wait of 60", answer)
+	}
+	rest, err := io.ReadAll(br)
+	if err != nil {
+		t.Fatalf("read the rest of the stream: %v", err)
+	}
+	if !strings.Contains(string(rest), "data: [DONE]") || strings.Contains(string(rest), "gateway_stopping") {
+		t.Errorf("the rest of the stream = %q, want the whole reply", rest)
+	}
+	if err := r.wait(t); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestDemoASecondStopCutsAReplyWithAnErrorEvent: a second stop cuts the
+// reply in flight with an error event, and refuses new requests while it
+// runs.
+func TestDemoASecondStopCutsAReplyWithAnErrorEvent(t *testing.T) {
+	r, a, in := demoServing(t, 2)
+	_, br := openGatewayStream(t, r, in.ServedName, 200)
+	deadline := time.Now().Add(5 * time.Second)
+	for fleetInstance(a, in.ID).InFlight != 1 {
+		if time.Now().After(deadline) {
+			t.Fatal("the fleet does not count the reply in flight")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	var first apitypes.DaemonStopAnswer
+	a.json(http.MethodPost, "/api/v1/daemon/stop", `{"wait_seconds":600}`, http.StatusAccepted, &first)
+	if first != (apitypes.DaemonStopAnswer{InFlight: 1, WaitSeconds: 600}) {
+		t.Fatalf("first stop = %+v, want 1 in flight and a wait of 600", first)
+	}
+	gatewayURL := "http://" + r.info.GatewayAddr
+	plain := fmt.Sprintf(`{"model":%q,"stream":false,"max_tokens":4,"messages":[{"role":"user","content":"hello"}]}`, in.ServedName)
+	status, refused := chat(t, gatewayURL+"/v1/chat/completions", "", plain)
+	if status != http.StatusServiceUnavailable || !strings.Contains(refused, `"code":"gateway_stopping"`) {
+		t.Errorf("a request while the stop waits: %d %s, want 503 gateway_stopping", status, refused)
+	}
+	for _, path := range []string{"/health", "/v1/models"} {
+		resp, err := (&http.Client{Transport: &http.Transport{Proxy: nil}}).Get(gatewayURL + path)
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("GET %s while the stop waits: status %d, want 200", path, resp.StatusCode)
+		}
+	}
+	var second apitypes.DaemonStopAnswer
+	a.json(http.MethodPost, "/api/v1/daemon/stop", "", http.StatusAccepted, &second)
+	if second.WaitSeconds != 0 {
+		t.Errorf("second stop = %+v, want no wait", second)
+	}
+	rest, err := io.ReadAll(br)
+	if err != nil {
+		t.Fatalf("read the rest of the stream: %v", err)
+	}
+	if !strings.Contains(string(rest), `"code":"gateway_stopping"`) || strings.Contains(string(rest), "[DONE]") {
+		t.Errorf("the rest of the stream = %q, want an error event with the code gateway_stopping and no end", rest)
+	}
+	if err := r.wait(t); err != nil {
+		t.Fatal(err)
+	}
+}

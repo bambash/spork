@@ -364,7 +364,7 @@ func waitForRunFile(t *testing.T, layout config.Layout, done chan error) {
 func TestTheStopRouteEndsRun(t *testing.T) {
 	opts := testOptions(t)
 	d := start(t, opts)
-	if err := newClient(t, opts.Layout).StopDaemon(callContext(t)); err != nil {
+	if _, err := newClient(t, opts.Layout).StopDaemon(callContext(t), 0, false); err != nil {
 		t.Fatalf("StopDaemon: %v", err)
 	}
 	if err := d.wait(t); err != nil {

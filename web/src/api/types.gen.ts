@@ -864,6 +864,54 @@ export interface ChatChunk {
 export const ChatStreamDone = "[DONE]";
 
 //////////
+// source: daemon.go
+
+/**
+ * DaemonStopWaitDefault is the wait of a stop request without the field
+ * wait_seconds, in seconds: two minutes.
+ */
+export const DaemonStopWaitDefault = 120;
+/**
+ * DaemonStopWaitMax is the longest wait that a stop request may ask for, in
+ * seconds: one hour.
+ */
+export const DaemonStopWaitMax = 3600;
+/**
+ * DaemonStopRequest is the body of POST /api/v1/daemon/stop. The body can be
+ * left out, and so can the field: the wait is then DaemonStopWaitDefault.
+ */
+export interface DaemonStopRequest {
+  /**
+   * WaitSeconds is how long the daemon lets the gateway requests in flight
+   * run before it cuts them, from 0 to DaemonStopWaitMax. 0 cuts them at
+   * once. nil, the field left out, means DaemonStopWaitDefault.
+   */
+  wait_seconds?: number /* int */;
+  /**
+   * Engines asks the daemon to unload every instance after the wait, so
+   * that no engine runs when the daemon has ended. The daemon does it,
+   * because the command line cannot reach it after the wait.
+   */
+  engines?: boolean;
+}
+/**
+ * DaemonStopAnswer is the answer to POST /api/v1/daemon/stop.
+ */
+export interface DaemonStopAnswer {
+  /**
+   * InFlight is the number of gateway requests in flight when the daemon
+   * took the request.
+   */
+  in_flight: number /* int */;
+  /**
+   * WaitSeconds is how long the daemon lets them run. It is 0 when no
+   * request is in flight, and when a stop waits already: a second stop
+   * request ends that wait, and the daemon cuts the requests at once.
+   */
+  wait_seconds: number /* int */;
+}
+
+//////////
 // source: doctor.go
 
 /**
@@ -2198,7 +2246,9 @@ export const FactFieldReasoningLevels = "reasoning_levels";
  * TopicFleetInstance is the topic of the event that the fleet sends when an
  * instance changes. Its data is the Instance as it is after the change.
  * The fleet sends one event for every change of the state. It sends a change
- * of the progress or of the detail at most four times a second.
+ * of the progress or of the detail at most four times a second, and a change
+ * of the requests in flight at most once a second; the last count always
+ * goes out.
  */
 export const TopicFleetInstance = "fleet.instance";
 /**
@@ -2382,6 +2432,13 @@ export interface Instance {
    * version of Spork.
    */
   start_reason: string;
+  /**
+   * InFlight is the number of gateway requests that the instance answers
+   * now: requests of clients, of the workbench Chat and of the bench. A
+   * request that waits for a load does not count. The state file keeps no
+   * count.
+   */
+  in_flight: number /* int */;
 }
 /**
  * InstanceFailure says why an instance ended.

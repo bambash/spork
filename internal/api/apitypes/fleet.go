@@ -6,7 +6,9 @@ import "time"
 // instance changes. Its data is the Instance as it is after the change.
 //
 // The fleet sends one event for every change of the state. It sends a change
-// of the progress or of the detail at most four times a second.
+// of the progress or of the detail at most four times a second, and a change
+// of the requests in flight at most once a second; the last count always
+// goes out.
 const TopicFleetInstance = "fleet.instance"
 
 // TopicFleetPolicy is the topic of the event that the fleet sends when its
@@ -129,6 +131,11 @@ type Instance struct {
 	// workbench or the command line, and for an instance of an earlier
 	// version of Spork.
 	StartReason string `json:"start_reason"`
+	// InFlight is the number of gateway requests that the instance answers
+	// now: requests of clients, of the workbench Chat and of the bench. A
+	// request that waits for a load does not count. The state file keeps no
+	// count.
+	InFlight int `json:"in_flight"`
 }
 
 // InstanceFailure says why an instance ended.

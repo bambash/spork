@@ -211,10 +211,14 @@ type Services struct {
 
 // Daemon is what the API asks of the daemon process.
 type Daemon interface {
-	// RequestStop asks the daemon to shut down. It returns at once, and the
-	// daemon stops later. The answer to the caller is on its way before the
-	// API calls it.
-	RequestStop()
+	// RequestStop asks the daemon to shut down. It decides the wait at once:
+	// it refuses new gateway requests, reads the requests in flight, and
+	// returns that count with the wait that the daemon will use. The wait is
+	// 0 when nothing is in flight, or when a stop waits already: a request
+	// while a stop waits ends that wait. With engines, the daemon unloads
+	// every instance after the wait. The daemon stops later; the answer to
+	// the caller is on its way before the API calls the daemon again.
+	RequestStop(wait time.Duration, engines bool) (inFlight int, waitFor time.Duration)
 }
 
 // features returns the value of Meta.Features: the names of the services
