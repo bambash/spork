@@ -196,6 +196,9 @@ type Services struct {
 	// ModelSettings saves and clears the launch settings of each model. A
 	// start that names no settings uses them.
 	ModelSettings ModelSettings `feature:"model_settings"`
+	// Notifications lists, reads and dismisses the notifications of the
+	// workbench. A session of the network may read and dismiss them.
+	Notifications Notifications `feature:"notifications"`
 }
 
 // Daemon is what the API asks of the daemon process.

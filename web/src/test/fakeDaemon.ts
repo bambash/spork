@@ -7,10 +7,12 @@
 
 import { base64url, fromBase64url, sessionDigest, sessionId, sessionKey, signProof } from "../api/proof";
 import {
+  NotifyChangeRaised,
   SettingSourceDefaultContext,
   SettingSourceSaved,
   TopicFleetInstance,
   TopicFleetPolicy,
+  TopicNotification,
   TopicVitals,
   type BenchRun,
   type BenchSample,
@@ -34,6 +36,7 @@ import {
   type ModelDeleteResult,
   type ModelFolders,
   type ModelSettingsResponse,
+  type NotificationEntry,
   type UsageHour,
   type UsageRequest,
   type Vitals,
@@ -83,6 +86,21 @@ export function fakeIntegrationList(): IntegrationList {
     ],
     gateway_url: "http://127.0.0.1:7775",
     read_only: false,
+  };
+}
+
+/** One notification of the fake daemon: a load that failed. Invented values. */
+export function fakeNotification(overrides: Partial<NotificationEntry> = {}): NotificationEntry {
+  return {
+    id: "n-1a2b3c4d",
+    kind: "load_failed",
+    severity: "problem",
+    params: { model_name: "Mirepoix 9B", class: "out_of_memory" },
+    created_at: "2026-01-01T00:00:00Z",
+    read: false,
+    target: "serve",
+    action: "",
+    ...overrides,
   };
 }
 
@@ -636,6 +654,12 @@ export class FakeDaemon {
   usageClears = 0;
   /** "off" answers every Hub route with 503 not_available. */
   hubService: "on" | "off" = "on";
+  /** "off" answers the notification routes with 503 not_available. */
+  notificationService: "on" | "off" = "on";
+  /** The notifications, newest first. A test sets them. */
+  notifications: NotificationEntry[] = [];
+  /** The notification routes that were called, as "METHOD path". */
+  readonly notificationCalls: string[] = [];
   /** The results of every search. */
   hubResults: HubRepoSummary[] = [fakeHubResult];
   /** The repo that the repo route sends, whatever the ID. */
@@ -791,6 +815,12 @@ export class FakeDaemon {
   addVitals(sample: Vitals): void {
     this.vitals.push(sample);
     this.publish(TopicVitals, sample);
+  }
+
+  /** Adds a notification and publishes its event, as the daemon does for a new one. */
+  raiseNotification(entry: NotificationEntry): void {
+    this.notifications = [entry, ...this.notifications.filter((note) => note.id !== entry.id)];
+    this.publish(TopicNotification, { change: NotifyChangeRaised, id: entry.id, entry });
   }
 
   /** Ends every open preview token, as five minutes or a use would. */
@@ -1027,6 +1057,9 @@ export class FakeDaemon {
       return this.#service(this.engineCopyService, "engine_copies", () =>
         this.#engineCopy(action, decodeURIComponent(engineId), decodeURIComponent(copyId)),
       );
+    }
+    if (url.pathname === "/api/v1/notifications" || url.pathname.startsWith("/api/v1/notifications/")) {
+      return this.#service(this.notificationService, "notifications", () => this.#notifications(route));
     }
     return error(404, "not_found", "The admin API has no such route.");
   };
@@ -1410,6 +1443,41 @@ export class FakeDaemon {
     }
     const run = this.benchRuns.find((item) => item.id === id);
     return run ? json(200, run) : error(404, "bench_not_found", "No benchmark has this ID.");
+  }
+
+  // The notification routes, as internal/api/notifications.go answers them.
+  #notifications(route: string): Response {
+    this.notificationCalls.push(route);
+    const list = (): Response =>
+      json(200, { notifications: this.notifications, unread: this.notifications.filter((note) => !note.read).length });
+    if (route === "GET /api/v1/notifications") {
+      return list();
+    }
+    if (route === "POST /api/v1/notifications/read") {
+      this.notifications = this.notifications.map((note) => ({ ...note, read: true }));
+      return list();
+    }
+    if (route === "DELETE /api/v1/notifications") {
+      this.notifications = [];
+      return list();
+    }
+    const one = /^(POST|DELETE) \/api\/v1\/notifications\/([^/]+)(\/read)?$/.exec(route);
+    if (one) {
+      const [, method = "", raw = "", read] = one;
+      const id = decodeURIComponent(raw);
+      if (!this.notifications.some((note) => note.id === id)) {
+        return error(404, "notification_not_found", "Spork has no notification with this ID. It may have been dismissed.");
+      }
+      if (method === "POST" && read !== undefined) {
+        this.notifications = this.notifications.map((note) => (note.id === id ? { ...note, read: true } : note));
+        return list();
+      }
+      if (method === "DELETE" && read === undefined) {
+        this.notifications = this.notifications.filter((note) => note.id !== id);
+        return list();
+      }
+    }
+    return error(405, "method_not_allowed", "This route does not take this method.");
   }
 
   // A route answers 503 when this daemon runs without its service.
