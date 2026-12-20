@@ -17,12 +17,12 @@ By default the gateway listens on this machine only, on port 7775:
 | Anthropic | `http://127.0.0.1:7775` (the client adds `/v1/messages`) |
 
 The gateway also answers on `localhost` and `[::1]` with the same port. `spork status` and the
-Settings page show the address. To change the port, use the Settings page, or run
+**Settings** page show the address. To change the port, use the **Settings** page, or run
 `spork config set gateway.port <port>` and restart Spork.
 
 ## Load a model
 
-1. Open the Serve page.
+1. Open the **Serve** page.
 2. In **Models to serve**, select **Load** on a model. The model shows with its state and its load
    progress.
 3. Wait until the state is ready.
@@ -55,7 +55,7 @@ spork keys create my-agent --scope inference+models
 ```
 
 The command prints the key once. Copy it then: Spork keeps only a salted hash of it and cannot show
-it again. The Settings page, under **API keys**, does the same.
+it again. The **Settings** page, under **API keys**, does the same.
 
 To list the keys, with their IDs and their last use:
 
@@ -74,8 +74,10 @@ The `keys` commands work whether Spork runs or not.
 ## Load on demand
 
 A request can name a model that is not loaded. When the engine of that model is in the setting
-`gateway.on_demand_engines`, the gateway loads it, and the request waits. By default only Basalt
-models load on demand. To choose the engines, use **Load on demand** on the Settings page.
+`gateway.on_demand_engines`, the gateway loads it, and the request waits.
+
+By default only Basalt
+models load on demand. To choose the engines, use **Load on demand** on the **Settings** page.
 
 A load on demand unloads the model that runs, once no request for it is in flight. It never unloads
 a pinned model. While the model loads:
@@ -85,11 +87,11 @@ a pinned model. While the model loads:
   `Retry-After: 10`, and the load goes on.
 
 A request for a model of another engine gets the error `model_not_on_demand`. Load that model on the
-Serve page first. A key with the scope `inference` cannot start a load.
+**Serve** page first. A key with the scope `inference` cannot start a load.
 
 ## Idle unload and pins
 
-On the Serve page, under **When Spork unloads a model**:
+On the **Serve** page, under **When Spork unloads a model**:
 
 - **Unload when idle** unloads a model when no request has reached it for the time that you set,
   up to one day. It is off until you set it. A request in flight counts as a use.
@@ -99,7 +101,9 @@ On the Serve page, under **When Spork unloads a model**:
 ## Send a request
 
 These examples use `curl.exe`, which Windows 11 includes. They send the body from a file, which
-works the same in PowerShell and in the Command Prompt. Replace `spork_EXAMPLE` with your key, and
+works the same in PowerShell and in the Command Prompt.
+
+Replace `spork_EXAMPLE` with your key, and
 `example-model-7b` with the name of your model. Leave out the key header while no key exists.
 
 The gateway takes JSON only. Always send `Content-Type: application/json`.
@@ -151,7 +155,7 @@ needs a key, also from this machine, except the health check.
 prompts and the replies. Use this only on a network that you trust.
 
 1. Create a key, if none exists. Spork refuses a network address while no key exists.
-2. Open the Settings page. Under **Gateway**, set **Address** to **Every address**, or to **One
+2. Open the **Settings** page. Under **Gateway**, set **Address** to **Every address**, or to **One
    address** with an IP address of this machine. Save.
 
    Spork listens on the new address at once. **Base URL for clients** shows the addresses to use.

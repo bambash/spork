@@ -6,7 +6,7 @@ of the workbench, which can change.
 ## The gateway API
 
 The gateway serves the OpenAI API and the Anthropic API on one port, `127.0.0.1:7775` by default.
-The routes, the authentication, the model name rule and the error codes on this page stay the same
+The routes, the authentication, the model name rule, and the error codes on this page stay the same
 within the 0.x releases. The fields of a request and of a reply are those of the engine: the gateway
 passes them through unchanged.
 
@@ -36,7 +36,9 @@ embeddings route.
 - While the gateway listens on a network address, every request needs a key, except `/health`.
 
 Send the key as `Authorization: Bearer <key>` or as `x-api-key: <key>`. A key starts with
-`spork_`. A key of the scope `inference` reaches a loaded model. A key of the scope
+`spork_`.
+
+A key of the scope `inference` reaches a loaded model. A key of the scope
 `inference+models` also lists the models and starts a load on demand.
 
 The gateway removes your key before it passes a request on, and adds the key of the engine.
@@ -62,7 +64,9 @@ The `model` field at the top level of the body picks the model:
   it gets `invalid_request`.
 
 `GET /v1/models` lists the loaded models and every model that loads on demand. Each entry has the
-`id` to send, `"state"` (`loaded` or `not_loaded`), `engine` and `format`. When Spork knows them,
+`id` to send, `"state"` (`loaded` or `not_loaded`), `engine`, and `format`.
+
+When Spork knows them,
 it adds `context_length`, `context_window`, `max_output_tokens`, `max_completion_tokens`,
 `architecture`, `top_provider`, and the reasoning keys. A fact that Spork does not know is left out.
 
@@ -128,21 +132,23 @@ Anthropic paths:
 | `no_model_running` | 503 | No model is loaded. |
 | `model_loading` | 503 | The model is still loading. |
 | `model_busy` | 503 | A swap of the model is about to happen, or the loaded model still answers another request. |
-| `model_load_failed` | 503 | The load on demand failed. The error adds `failure_class`, `failure_code` and `failed_at`. |
+| `model_load_failed` | 503 | The load on demand failed. The error adds `failure_class`, `failure_code`, and `failed_at`. |
 | `gateway_stopping` | 503 | Spork is stopping. |
 
-`model_loading`, `model_busy`, `model_load_failed` and `gateway_stopping` carry `Retry-After: 10`.
+`model_loading`, `model_busy`, `model_load_failed`, and `gateway_stopping` carry `Retry-After: 10`.
 `model_load_failed` has no `Retry-After` while Spork remembers the failure: it answers the same at
 once until something changes, for at most 15 minutes.
 
 ## The control API
 
-The workbench and the `spork` command use the control API. **It is not stable.** A route, a field
+The workbench and the `spork` command use the control API. **It is not stable.** A route, a field,
 or a code can change in any release. To script Spork, prefer the `spork` command and its `--json`
 output.
 
 The control API is on the control listener, `127.0.0.1:8765` by default, under `/api/v1`. It takes
-and gives JSON. An error has the shape
+and gives JSON.
+
+An error has the shape
 `{"error": {"code": "...", "message": "...", "detail": {}}}`, where `code` is the stable part.
 Live data comes as server-sent events from `/api/v1/events`.
 
@@ -167,9 +173,9 @@ where the table says otherwise. The wire types are in
 | Doctor | `GET /api/v1/doctor`, `POST /api/v1/doctor/fixes/{id}/preview`, `POST /api/v1/doctor/fixes/{id}/apply`, `POST /api/v1/doctor/fixes/{id}/undo` |
 | Usage | `GET /api/v1/usage/requests`, `GET /api/v1/usage/history`, `POST /api/v1/usage/clear` |
 | Bench | `GET` and `POST /api/v1/bench`, `GET /api/v1/bench/{id}`, `POST /api/v1/bench/{id}/cancel` |
-| Hugging Face | `GET /api/v1/hub/search`, `GET /api/v1/hub/repo`, `GET /api/v1/hub/card`, `GET` and `POST /api/v1/hub/downloads`, `POST /api/v1/hub/downloads/{id}/pause`, `.../resume`, `.../retry` and `.../cancel` |
+| Hugging Face | `GET /api/v1/hub/search`, `GET /api/v1/hub/repo`, `GET /api/v1/hub/card`, `GET` and `POST /api/v1/hub/downloads`, `POST /api/v1/hub/downloads/{id}/pause`, `.../resume`, `.../retry`, and `.../cancel` |
 | Catalog | `GET /api/v1/catalog` |
-| Integrations | `GET /api/v1/integrations`, `POST /api/v1/integrations/{id}/preview`, `.../apply`, `.../undo` and `.../test` |
+| Integrations | `GET /api/v1/integrations`, `POST /api/v1/integrations/{id}/preview`, `.../apply`, `.../undo`, and `.../test` |
 | Notifications | `GET /api/v1/notifications`, `POST /api/v1/notifications/read`, `POST /api/v1/notifications/{id}/read`, `DELETE /api/v1/notifications`, `DELETE /api/v1/notifications/{id}` |
 
 A route of a service that this daemon does not have answers 503 with the code `not_available`.

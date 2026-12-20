@@ -24,7 +24,7 @@ talk to it.
    ```
 
    The output shows the address of the workbench, the address of the gateway, the version, the
-   uptime and the home folder.
+   uptime, and the home folder.
 
 To run Spork in the terminal instead, with its log on the screen, run `spork serve`. Press Ctrl+C
 to stop it.
@@ -55,7 +55,7 @@ sign-in from another device only. See [Security model](../security.md#sign-in-an
 
 Doctor inspects the machine and Spork, and gives a grade. It changes nothing.
 
-1. Open the Doctor page of the workbench, or run:
+1. Open the **Doctor** page of the workbench, or run:
 
    ```
    spork doctor
@@ -94,7 +94,7 @@ and nothing runs on the GPU.
    The command prints the address of the workbench.
 
 2. Open that address in your browser.
-3. Load a pretend model on the Serve page, and talk to it on the Chat page.
+3. Load a pretend model on the **Serve** page, and talk to it on the **Chat** page.
 
 To end the demo, press Ctrl+C in the terminal.
 

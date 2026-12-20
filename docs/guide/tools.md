@@ -1,20 +1,20 @@
 # Coding agents
 
-This page shows you how to connect Claude Code, Codex and OpenCode to a model that Spork serves:
+This page shows you how to connect Claude Code, Codex, and OpenCode to a model that Spork serves:
 with the one-step setup, or with `spork launch`.
 
 ## The two ways
 
 | Way | What it does | When to use it |
 |---|---|---|
-| Setup on the Integrations page | Changes the settings file of the agent, so every session of the agent uses Spork. Keeps a copy of the old file, and can undo the change. | You want the agent to use Spork all the time. |
+| Setup on the **Integrations** page | Changes the settings file of the agent, so every session of the agent uses Spork. Keeps a copy of the old file, and can undo the change. | You want the agent to use Spork all the time. |
 | `spork launch` | Starts the agent once with the settings in its environment. Changes no file for Claude Code. | You want to try Spork, or switch between Spork and another service. |
 
 ## Set up an agent in one step
 
-1. Start Spork and load a model on the Serve page. The setup writes the name of the newest loaded
+1. Start Spork and load a model on the **Serve** page. The setup writes the name of the newest loaded
    model.
-2. Open the Integrations page. Each agent shows its state: **Found, not set up**, **Set up**,
+2. Open the **Integrations** page. Each agent shows its state: **Found, not set up**, **Set up**,
    **Changed after setup**, **Not found**, or **Set up by hand**.
 3. Select **Preview** on the agent. The page shows the change as a diff. An API key shows masked.
 4. Read the change, then select **Apply**.
@@ -28,7 +28,7 @@ To change the model later, load the new model and apply the setup again.
 | Agent | File | What Spork sets |
 |---|---|---|
 | Claude Code | `%USERPROFILE%\.claude\settings.json` | In the `env` block: `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL`, and `CLAUDE_CODE_MAX_CONTEXT_TOKENS` when the context length is known. |
-| Codex | `%USERPROFILE%\.codex\config.toml` | `model`, `model_provider` and `model_context_window`, and the table `model_providers.spork` with `base_url`, `env_key = "SPORK_API_KEY"` and `wire_api = "responses"`. |
+| Codex | `%USERPROFILE%\.codex\config.toml` | `model`, `model_provider`, and `model_context_window`, and the table `model_providers.spork` with `base_url`, `env_key = "SPORK_API_KEY"`, and `wire_api = "responses"`. |
 | OpenCode | `%USERPROFILE%\.config\opencode\opencode.json` | `model`, and the provider `spork` under `providers`, with the gateway address and the model. The key comes from the variable `SPORK_API_KEY`. |
 
 Spork changes only these keys. Every other setting, the order of the keys and the comments stay as
@@ -52,8 +52,10 @@ Before it changes a file, Spork writes a copy of it beside the file, named
 `<file>.spork-backup-<time>`, such as `settings.json.spork-backup-20261220T101500Z`. If the file did
 not exist, Spork creates it.
 
-To undo the change, select **Undo** on the Integrations page. Undo puts the copy back, or removes the
-file that Spork created. For Claude Code it also revokes the key. Spork undoes the change only while
+To undo the change, select **Undo** on the **Integrations** page. Undo puts the copy back, or removes the
+file that Spork created. For Claude Code it also revokes the key.
+
+Spork undoes the change only while
 the file still holds what Spork wrote. If you changed the file after the setup, the state is
 **Changed after setup**, and Spork leaves the file to you.
 
@@ -65,7 +67,7 @@ the file still holds what Spork wrote. If you changed the file after the setup, 
 spork launch claude-code --model example-model-7b
 ```
 
-The tools are `claude-code`, `codex` and `opencode`. The agent must be installed and on your `Path`.
+The tools are `claude-code`, `codex`, and `opencode`. The agent must be installed and on your `Path`.
 
 The command:
 
@@ -77,5 +79,5 @@ The command:
 4. Revokes the key when the agent ends. The exit code of the agent is the exit code of the command.
 
 For Claude Code, the command writes no file. Codex and OpenCode read the gateway address and the
-model from their settings file, so set them up on the Integrations page first. For them, `--model`
+model from their settings file, so set them up on the **Integrations** page first. For them, `--model`
 must be the model of the settings file.

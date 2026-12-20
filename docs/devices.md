@@ -18,7 +18,7 @@ works helps as much as a report of a problem.
 1. Open [a new issue](https://github.com/bambash/spork/issues/new/choose), and choose the form
    **Device report**.
 2. Fill in:
-   - The laptop model: the maker, the model and the model number.
+   - The laptop model: the maker, the model, and the model number.
    - The memory, and how much of it the GPU gets. The Doctor check `memory.share` shows the share.
    - The NVIDIA driver version. The Doctor check `driver.version` shows it.
    - The Windows edition and build, as `winver` shows them.
@@ -26,6 +26,6 @@ works helps as much as a report of a problem.
    - The engines that you tried, what worked, with the speed in tokens per second, and what did not.
    - The output of `spork doctor`.
 3. Read everything that you paste. Replace each private path, user name and host name. Never paste a
-   token, an API key or a password.
+   token, an API key, or a password.
 
 A command that writes such a report for you, `spork report`, is not built yet.

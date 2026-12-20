@@ -18,20 +18,20 @@ default, and takes requests only with a key that Spork gives it.
 | llama.cpp | GGUF files | `llamacpp` |
 | vLLM, the Windows on Arm port | safetensors checkpoints | `vllm` |
 
-The Engines page shows each engine, the copies that Spork found, and their state: **Found and
+The **Engines** page shows each engine, the copies that Spork found, and their state: **Found and
 working**, **Found, but the probe failed**, or **Not found**.
 
 ## Find the copies on your disk
 
 Spork looks for a copy of each engine in two places, in this order:
 
-1. The engine folders that you add on the Engines page, under **Engine folders**. Add the install
+1. The engine folders that you add on the **Engines** page, under **Engine folders**. Add the install
    folder of a copy, or its `bin` folder.
 2. The folders of your `Path` that hold the program of the engine.
 
 To add a folder:
 
-1. Open the Engines page.
+1. Open the **Engines** page.
 2. Under **Engine folders**, type the full path of the folder in **Folder to add**, and save.
 3. Spork looks in the new folder at once. The copy shows with its version and its health: **Can
    run**, **Can run, with a problem**, or **Cannot run**.
@@ -53,7 +53,7 @@ no such libraries, so Spork copies them from that copy.
 
 To install a release:
 
-1. Open the Engines page.
+1. Open the **Engines** page.
 2. On Basalt, select **Check for updates**. Spork reads the list of releases.
 3. Select **Update Basalt to <version>** to install the release and make it the default. Select
    **Install <version>** to install it and keep the current default.
@@ -66,11 +66,11 @@ and Spork removes what it left at its next start.
 
 Spork also looks for new Basalt releases 2 minutes after it starts, and then once a day. A new
 release raises a notification. To turn the daily check off, clear **Check for engine updates once a
-day** on the Settings page, or run `spork config set updates.check false`.
+day** on the **Settings** page, or run `spork config set updates.check false`.
 
 ## The repository that an engine follows
 
-Each engine follows one repository for its releases. The Engines page shows it under
+Each engine follows one repository for its releases. The **Engines** page shows it under
 **Repository**. By default these are:
 
 | Engine | Default repository |
@@ -94,7 +94,9 @@ The page shows the trust of the repository:
 
 To accept a repository, select **Accept unverified installs**, read the dialog, and select
 **Accept**. Installing a release runs its code on your machine, so accept only a repository that
-you trust. The acceptance holds for that repository only. When you change the repository, Spork asks
+you trust.
+
+The acceptance holds for that repository only. When you change the repository, Spork asks
 again. **Take back the acceptance** ends it.
 
 From its default repository, Basalt always needs a valid signature. Spork never installs a release

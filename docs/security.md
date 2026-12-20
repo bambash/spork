@@ -19,7 +19,9 @@ no other program can share them while Spork runs.
 
 Loopback is not private: every web page in your browser can send a request to `127.0.0.1`. So both
 listeners check the `Host` header and the `Origin` header of each request, take JSON bodies only,
-and send no CORS headers. The control API also needs a token, which a browser never sends on its
+and send no CORS headers.
+
+The control API also needs a token, which a browser never sends on its
 own. The gateway refuses every request from a web page.
 
 ### On the network
@@ -33,7 +35,9 @@ Both listeners can listen on the network, and each needs two steps:
   API key. Then every request needs a key, except the health check.
 
 **The connection is plain HTTP.** Anybody who can watch the network can read the password, the
-session, the keys, the prompts and the replies. Use the network mode only on a network that you
+session, the keys, the prompts, and the replies.
+
+Use the network mode only on a network that you
 trust. Spork changes no firewall rule: Windows decides whether another device reaches the port.
 
 ## Sign-in and the admin token
@@ -54,7 +58,9 @@ reads no token from an address or a cookie.
 
 Before the `spork` command sends the admin token on a connection, it asks the server to prove that
 it knows the token. A program that took the port of a stopped Spork cannot pass that proof, so it
-never sees the token. The workbench makes a weaker form of the same check. On a machine that other
+never sees the token.
+
+The workbench makes a weaker form of the same check. On a machine that other
 people use, open the workbench with `spork open`, which makes the full check.
 
 ## Secrets and how Spork keeps them
@@ -69,7 +75,7 @@ people use, open the workbench with `spork open`, which makes the full check.
 | Hugging Face token | Not kept by Spork. | Spork reads it at each request from `HF_TOKEN`, `HUGGING_FACE_HUB_TOKEN`, or the token file of the Hugging Face tools. |
 | The key of the Claude Code setup | `%USERPROFILE%\.claude\settings.json` | The key in plain text, in the settings file of Claude Code. Undo revokes it. |
 
-A secret never shows in a command line, a log, an error, an API answer or the workbench after its
+A secret never shows in a command line, a log, an error, an API answer, or the workbench after its
 creation.
 
 ## What Spork sends out of the machine
@@ -79,8 +85,8 @@ other request follows something that you asked for.
 
 | Traffic | To | When | How to turn it off |
 |---|---|---|---|
-| The release list of each engine that Spork can install | `api.github.com`, or the host of the repository that you set for the engine | About 2 minutes after Spork starts, then once a day. Also when you select **Check for updates** on the Engines page. A list younger than a day comes from the cache. | `spork config set updates.check false`, or the **Updates** part of the Settings page. The button on the Engines page still works. |
-| Hugging Face search, repos and model cards | `huggingface.co` | When you search or open a repo on the Discover page. | Do not search. |
+| The release list of each engine that Spork can install | `api.github.com`, or the host of the repository that you set for the engine | About 2 minutes after Spork starts, then once a day. Also when you select **Check for updates** on the **Engines** page. A list younger than a day comes from the cache. | `spork config set updates.check false`, or the **Updates** part of the **Settings** page. The button on the **Engines** page still works. |
+| Hugging Face search, repos, and model cards | `huggingface.co` | When you search or open a repo on the **Discover** page. | Do not search. |
 | Hugging Face downloads | `huggingface.co`, and the file-storage hosts that it redirects a download to | When you download. A download that was running or waiting when Spork stopped goes on when Spork starts again. | Pause or cancel the download in the **Downloads** list. |
 | The archive of an engine release | The release pages of the repository of the engine on `github.com`, or the host of the repository that you set | When you install or update an engine. | Do not install. |
 | The pinned `uv` program | `github.com/astral-sh` | During the first install of Basalt, and when the kept copy fails its check. | Do not install. |
@@ -91,19 +97,19 @@ about the machine or about you. The requests for Python and its packages come fr
 header of `uv`. Spork sends your Hugging Face token only to the host of the Hub, never to a
 host that a download redirects to.
 
-Spork sends nothing else. It sends no telemetry, no crash report and no identifier. It never sends a
-prompt, a reply or the content of your files to anybody. Spork does not look for new releases of
+Spork sends nothing else. It sends no telemetry, no crash report and no identifier.
+
+It never sends a prompt, a reply, or the content of your files to anybody. Spork does not look for new releases of
 itself, and it does not fetch a newer catalog.
 
 ## What Spork logs
 
 - **The daemon log**, `logs\daemon.log`: one line for each gateway request with the method, the
-  path, the instance, the status, the time, the size of the answer and the ID of the key. It holds no
+  path, the instance, the status, the time, the size of the answer, and the ID of the key. It holds no
   header, no query, no body, no prompt and no reply. The log is rotated at `logs.max_size_mb`.
 - **The engine logs**: what each engine prints. Spork masks the engine key in the lines that it
   shows. What an engine prints is up to the engine.
-- **The usage history**, in `history\`: for each model and hour, the number of requests, tokens and
-  timings. It keeps no text. `history.enabled` turns it off, and the Usage page clears it.
+- **The usage history**, in `history\`: for each model and hour, the number of requests, tokens, and timings. It keeps no text. `history.enabled` turns it off, and the **Usage** page clears it.
 
 `spork doctor` and its JSON form show folder paths. Read them before you share them.
 

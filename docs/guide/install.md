@@ -14,7 +14,7 @@ This page tells you what Spork needs, how to get it, where it keeps its files, a
 | Browser | Edge 123, Chrome 123 or Firefox 121, or newer. |
 | Account | None. |
 
-[Field notes](../field-notes.md) FN-06, FN-07 and FN-32 explain the memory and driver rules.
+[Field notes](../field-notes.md) FN-06, FN-07, and FN-32 explain the memory and driver rules.
 Spork is tested on one RTX Spark laptop. [Devices](../devices.md) lists it.
 
 ## Get Spork
@@ -23,7 +23,7 @@ Spork has no release yet. Until the first release, build Spork from source.
 
 ### Build from source
 
-1. Install Git, Go 1.26 and Node 24 or newer.
+1. Install Git, Go 1.26, and Node 24 or newer.
 2. Open a PowerShell terminal in the folder where you keep source code.
 3. Run these commands:
 
@@ -89,7 +89,7 @@ Spork writes outside its home folder in two cases only:
 
 ## Remove Spork
 
-1. Undo each integration that you applied: open the Integrations page and select **Undo**. Undo
+1. Undo each integration that you applied: open the **Integrations** page and select **Undo**. Undo
    puts back the old settings file of the coding agent, and revokes the API key that it made.
 2. If an earlier version of Spork applied a Doctor fix, run `spork doctor`. A finding in the
    Spork group names each such fix. Run `spork doctor --undo <id>` for each one.
@@ -105,5 +105,5 @@ Spork writes outside its home folder in two cases only:
 5. Delete the folder that holds `spork.exe`.
 6. Optional: delete your model folders. Spork never deletes them for you.
 
-Spork changes no registry key, service, scheduled task or firewall rule, so there is nothing more
+Spork changes no registry key, service, scheduled task, or firewall rule, so there is nothing more
 to remove.

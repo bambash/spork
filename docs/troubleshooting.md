@@ -3,13 +3,15 @@
 This page lists common problems by symptom, with the likely cause and what to do.
 
 An error of Spork ends with a code in brackets, such as `[port_in_use]`. Search this page for the
-code. When nothing here helps, [open an issue](https://github.com/bambash/spork/issues/new/choose)
+code.
+
+When nothing here helps, [open an issue](https://github.com/bambash/spork/issues/new/choose)
 with the output of `spork version` and `spork doctor`. Read it first, and replace each private path,
 user name and host name.
 
 ## Doctor reports a problem
 
-Run `spork doctor`, or open the Doctor page. Each finding explains itself. These are the common
+Run `spork doctor`, or open the **Doctor** page. Each finding explains itself. These are the common
 ones.
 
 | Check | Finding | What to do |
@@ -33,7 +35,9 @@ A finding about the WebView2 runtime does not matter while you use the workbench
 
 **Cause.** An RTX Spark laptop can crash when it enters Modern Standby with a model in memory. On
 the reference machine, Windows logged bugcheck `0x19C` and Kernel-Power event 41. On battery, the
-trigger was the idle sleep timeout. Closing the lid and pressing the power button also put the laptop
+trigger was the idle sleep timeout.
+
+Closing the lid and pressing the power button also put the laptop
 to sleep. The sleep guard of Spork is not built yet. See field notes FN-01 and FN-03.
 
 **What to do.** Do not let the laptop sleep while a model is loaded.
@@ -46,7 +50,9 @@ to sleep. The sleep guard of Spork is not built yet. See field notes FN-01 and F
 ## The screen saver does not start while a model is loaded
 
 **Cause.** An engine can hold the display on while it serves. A power request that requires the
-display stops a blank screen saver from starting. Spork cannot release a request that an engine
+display stops a blank screen saver from starting.
+
+Spork cannot release a request that an engine
 holds itself. See field note FN-20.
 
 **What to do.** You can tell Windows to ignore the display request of one program:
@@ -64,16 +70,16 @@ terminal. Spork does not set this for you.
 
 ## The model does not load
 
-The Serve page shows why a load failed, with the last lines of the engine log. The class of the
+The **Serve** page shows why a load failed, with the last lines of the engine log. The class of the
 failure says where to look:
 
 | Class | Likely cause | What to do |
 |---|---|---|
 | `out_of_memory` | The model and its context do not fit in the GPU share, or Windows has too little free RAM or commit. | Close programs that use much RAM. Check `memory.pagefile` in Doctor. Load the model with a shorter context, or choose a smaller variant. |
 | `missing_library` | A library that the engine needs is not beside its program. | Run Doctor. For llama.cpp, copy the CUDA runtime libraries next to `llama-server.exe`. For Basalt, put `cublas64_13.dll` and `cublasLt64_13.dll` beside its program. |
-| `refused_setting` | The engine refused a launch setting. | Open the launch settings of the model on the Serve page, and remove the setting that the log names. |
+| `refused_setting` | The engine refused a launch setting. | Open the launch settings of the model on the **Serve** page, and remove the setting that the log names. |
 | `port_in_use` | Another program holds a port of the engine range. | Close that program, or move the range with `engines.port_min` and `engines.port_max`. |
-| `crash` | The engine ended by itself. | Read the engine log on the Serve page. Run Doctor. |
+| `crash` | The engine ended by itself. | Read the engine log on the **Serve** page. Run Doctor. |
 
 Other answers:
 
@@ -82,9 +88,9 @@ Other answers:
   Try again, and read the engine log.
 - **`model_load_failed`** from the gateway: a load on demand failed. The workbench shows why. While
   nothing changes, Spork answers this at once for 15 minutes and does not try again. Load the model
-  on the Serve page: a load that a person starts always tries.
+  on the **Serve** page: a load that a person starts always tries.
 - **`model_not_on_demand`** from the gateway: the model belongs to an engine that does not load on
-  demand. Load it on the Serve page, or add its engine under **Load on demand** on the Settings page.
+  demand. Load it on the **Serve** page, or add its engine under **Load on demand** on the **Settings** page.
 - **`key_scope`** from the gateway: the key has the scope `inference` and cannot start a load. Load
   the model first, or use a key with the scope `inference+models`.
 
@@ -92,7 +98,7 @@ Other answers:
 
 | Code | Cause | What to do |
 |---|---|---|
-| `hub_no_models_folder` | No main models folder is set. | Choose it on the Models page. |
+| `hub_no_models_folder` | No main models folder is set. | Choose it on the **Models** page. |
 | `hub_no_space` or `no_space` | The disk of the models folder has too little space. Spork keeps 2 GB free. | Make room, then select **Retry**. The files that arrived stay. |
 | `hash_mismatch` | A file did not have the size or the SHA-256 that the Hub states. Spork deleted it. | Select **Retry**. It downloads the deleted file again. |
 | `hub_failed`, `hub_offline` | The network or the Hub failed. | Select **Retry** when the network works. The download goes on where it stopped. |
@@ -141,7 +147,7 @@ machine is busy, most often with the load of a model, which can make Windows pag
 
 ## The workbench asks to sign in again
 
-The workbench shows **This browser is not signed in**, **Your session ended** or **This sign-in link
+The workbench shows **This browser is not signed in**, **Your session ended**, or **This sign-in link
 did not work**. Run `spork open` on the machine that runs Spork. It opens the workbench signed in.
 
 A session ends:
@@ -166,7 +172,7 @@ Check these in order:
    `no_model_running` while no model is loaded.
 2. **The address.** OpenAI clients use `http://127.0.0.1:7775/v1`. Anthropic clients, such as
    Claude Code, use `http://127.0.0.1:7775` without `/v1`. After a change of the gateway address,
-   apply the setup on the Integrations page again.
+   apply the setup on the **Integrations** page again.
 3. **The key.** `invalid_api_key` (401) means that keys exist and the request has none, or a wrong
    or revoked one. Once any key exists, every program needs one. Codex and OpenCode read the key from
    `SPORK_API_KEY`: set it, or start them with `spork launch`.

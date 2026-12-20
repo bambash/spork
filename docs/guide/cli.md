@@ -1,6 +1,6 @@
 # Command reference
 
-This page lists every command of `spork`, its flags, its exit codes and every setting.
+This page lists every command of `spork`, its flags, its exit codes, and every setting.
 
 `spork --help` lists the commands. `spork <command> --help` describes one. Every command takes
 `-h` and `--help`.
@@ -18,11 +18,11 @@ The commands, in the order that `spork --help` lists them:
 | `spork config show [--json]` | Print every setting and its value, and the problems of the file. |
 | `spork doctor` | Run the checks and print the findings and the grade. Works while Spork is stopped. |
 | `spork help [command]` | Print the help of a command. |
-| `spork keys` | List, create and revoke the API keys of the gateway. The `keys` commands work whether Spork runs or not. |
+| `spork keys` | List, create, and revoke the API keys of the gateway. The `keys` commands work whether Spork runs or not. |
 | `spork keys create NAME [--scope SCOPE]` | Create an API key and print its value once. |
-| `spork keys list` | List the API keys: ID, name, scope, creation time and last use. |
+| `spork keys list` | List the API keys: ID, name, scope, creation time, and last use. |
 | `spork keys revoke ID` | Revoke an API key. Requests with it are refused at once. |
-| `spork launch TOOL [--model MODEL] [-- ARGS...]` | Start a coding agent with the model that Spork serves. `TOOL` is `claude-code`, `codex` or `opencode`. |
+| `spork launch TOOL [--model MODEL] [-- ARGS...]` | Start a coding agent with the model that Spork serves. `TOOL` is `claude-code`, `codex`, or `opencode`. |
 | `spork models rm MODEL [--yes]` | Delete a model of the main models folder, after a preview. Spork must be running. |
 | `spork open` | Open the workbench in the default browser, signed in. Starts Spork first when it is not running. |
 | `spork password clear` | Clear the workbench password. Sign-in from other devices is then off. |
@@ -30,7 +30,7 @@ The commands, in the order that `spork --help` lists them:
 | `spork restart [--demo] [--wait DURATION \| --now]` | Stop Spork and start it again in the background. Loaded models keep running. |
 | `spork serve [--demo] [--control-port PORT] [--gateway-port PORT]` | Run Spork in the terminal, with its log on the screen. Ctrl+C stops it. |
 | `spork start [--demo]` | Start Spork in the background and wait until it answers. |
-| `spork status [--json]` | Show whether Spork runs, its addresses, its version and its uptime. |
+| `spork status [--json]` | Show whether Spork runs, its addresses, its version, and its uptime. |
 | `spork stop [--engines] [--wait DURATION \| --now]` | Stop Spork. Loaded models keep running unless you pass `--engines`. |
 | `spork version [--json]` | Print the version of this build. |
 
@@ -53,7 +53,7 @@ The commands, in the order that `spork --help` lists them:
 | `--wait DURATION` | `stop`, `restart` | How long the replies in flight may run before Spork cuts them, such as `30s` or `5m`. The default is `2m`, the most is `1h`, and `0s` cuts them at once. |
 | `--yes` | `models rm` | Delete without a question, for a script. The preview is still printed. |
 
-`--check`, `--fix` and `--undo` exclude each other. `--wait` and `--now` exclude each other.
+`--check`, `--fix`, and `--undo` exclude each other. `--wait` and `--now` exclude each other.
 
 ## Exit codes
 
@@ -62,8 +62,8 @@ The commands, in the order that `spork --help` lists them:
 | 0 | Done. |
 | 1 | An error. The message ends with its code in brackets, such as `[port_in_use]`. |
 | 2 | The command was called wrongly, such as with an unknown flag. |
-| 3 | Spork is not running. From `status`, `stop`, `open` and `restart`. |
-| 4 | Spork did not answer in time. From `status`, `stop`, `open` and `restart`. |
+| 3 | Spork is not running. From `status`, `stop`, `open`, and `restart`. |
+| 4 | Spork did not answer in time. From `status`, `stop`, `open`, and `restart`. |
 | 130 | `spork serve` ended at once at a second Ctrl+C. |
 
 `spork launch` ends with the exit code of the agent. `spork doctor` ends with 0 also when a finding
@@ -78,7 +78,7 @@ fails: read the grade.
 ## Settings
 
 Spork keeps its settings in `config.toml` in its home folder. The file holds only the settings that
-differ from the defaults. Change a setting with `spork config set`, on the Settings page, or in the
+differ from the defaults. Change a setting with `spork config set`, on the **Settings** page, or in the
 file.
 
 Restart Spork after a change with `spork config set` or in the file, so that every setting takes
@@ -93,19 +93,19 @@ effect. A change on a page of the workbench takes effect as the page says.
 | `gateway.port` | `7775` | The port of the gateway. |
 | `gateway.lan` | `false` | Allows a `gateway.host` that other machines reach. |
 | `gateway.load_on_demand` | `true` | Lets a request for a model that is not loaded load it. |
-| `gateway.on_demand_engines` | `basalt` | The engines whose models load on demand: `basalt`, `llamacpp` and `vllm`, each once. An empty list turns load on demand off. |
+| `gateway.on_demand_engines` | `basalt` | The engines whose models load on demand: `basalt`, `llamacpp`, and `vllm`, each once. An empty list turns load on demand off. |
 | `models.dir` | empty | The main models folder: Spork downloads into it and can delete models in it. |
 | `models.extra_dirs` | empty | Other folders that Spork reads models from. |
 | `engines.port_min` | `7781` | The first port of the range for engine processes. |
 | `engines.port_max` | `7799` | The last port of the range for engine processes. |
 | `engines.dirs` | empty | Folders that hold a copy of an engine: its install folder or its `bin` folder. |
-| `engines.repos.<engine>.repo` | empty | The repository that the engine follows: `owner/name` on GitHub, or an `https://` address. Empty means the default repository. `<engine>` is `basalt`, `llamacpp` or `vllm`. |
+| `engines.repos.<engine>.repo` | empty | The repository that the engine follows: `owner/name` on GitHub, or an `https://` address. Empty means the default repository. `<engine>` is `basalt`, `llamacpp`, or `vllm`. |
 | `engines.repos.<engine>.accepted` | empty | The repository from which you accepted installs that Spork cannot verify. It counts only while it equals the repository that the engine follows. |
 | `updates.check` | `true` | Look for new engine releases 2 minutes after the start and then once a day. |
 | `power.sleep_guard` | `true` | Reserved for the sleep guard, which is not built yet. Spork does not read it. |
 | `power.throttle_guard` | `true` | Reserved for the throttle guard, which is not built yet. Spork does not read it. |
-| `power.lid_policy` | `warn` | Reserved for the lid policy, which is not built yet: `warn`, `unload` or `ignore`. Spork does not read it. |
-| `ui.theme` | `system` | `system`, `linen` or `cast-iron`. Spork does not read it yet: the workbench keeps the theme in the browser, and the switch is at the foot of the navigation. |
+| `power.lid_policy` | `warn` | Reserved for the lid policy, which is not built yet: `warn`, `unload`, or `ignore`. Spork does not read it. |
+| `ui.theme` | `system` | `system`, `linen`, or `cast-iron`. Spork does not read it yet: the workbench keeps the theme in the browser, and the switch is at the foot of the navigation. |
 | `ui.plain_speech` | `false` | Shows the literal text in place of every flavoured one. Spork does not read it yet: the workbench keeps this switch in the browser. |
 | `logs.max_size_mb` | `10` | The size in MB at which a log file is rotated. |
 | `logs.max_files` | `5` | The number of rotated files that Spork keeps for each log. |
