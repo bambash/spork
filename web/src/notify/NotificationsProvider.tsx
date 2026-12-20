@@ -79,7 +79,8 @@ export function NotificationsProvider({ children }: { readonly children: ReactNo
       const now = Date.now();
       // The list is newest first. The oldest shows first, so the newest ends on top.
       for (const entry of [...entries].reverse()) {
-        if (!entry.read && now - Date.parse(entry.created_at) < FRESH_MS) {
+        // A notification with an action shows again after a reload while it is unread: its action may run.
+        if (!entry.read && (entry.action !== "" || now - Date.parse(entry.created_at) < FRESH_MS)) {
           show(entry);
         } else {
           seen.current.add(entry.id);

@@ -5,13 +5,19 @@
 import type { ComponentType } from "react";
 
 import {
+  NotifyActionEngineInstall,
   NotifyKindDownloadFailed,
   NotifyKindDownloadFinished,
+  NotifyKindEngineUpdate,
+  NotifyKindEngineUpdated,
+  NotifyKindEngineUpdateFailed,
   NotifyKindLoadFailed,
+  NotifyTargetEngines,
   type NotificationEntry,
 } from "../api/types.gen";
 import { routeById } from "../app/routes";
 import type { StringKey, Translate } from "../strings";
+import { EngineInstallAction } from "./EngineInstallAction";
 
 /** The parameters of a notification. */
 export type Params = Readonly<Record<string, string>>;
@@ -37,6 +43,24 @@ export const kindWords: Readonly<Record<string, KindWords>> = {
     title: "notify.downloadFailed.title",
     body: () => "notify.downloadFailed.body",
   },
+  [NotifyKindEngineUpdate]: {
+    title: "notify.engineUpdate.title",
+    body: () => "notify.engineUpdate.body",
+  },
+  [NotifyKindEngineUpdated]: {
+    title: "notify.engineUpdated.title",
+    body: (params) =>
+      params["running_on_previous"] === "true" ? "notify.engineUpdated.body.running" : "notify.engineUpdated.body",
+  },
+  [NotifyKindEngineUpdateFailed]: {
+    title: "notify.engineUpdateFailed.title",
+    body: (params) =>
+      params["step"] === "make_default"
+        ? "notify.engineUpdateFailed.body.default"
+        : params["message"]
+          ? "notify.engineUpdateFailed.body.message"
+          : "notify.engineUpdateFailed.body",
+  },
 };
 
 /** The words of a notification. `known` is false for a kind that this workbench does not know. */
@@ -60,7 +84,21 @@ export function targetPath(entry: NotificationEntry): string | null {
   if (!Object.hasOwn(kindWords, entry.kind)) {
     return null;
   }
-  return routeById(entry.target)?.path ?? null;
+  const path = routeById(entry.target)?.path;
+  if (path === undefined) {
+    return null;
+  }
+  // The Engines page opens at the engine and the release of the notification.
+  const engine = entry.params["engine"];
+  if (entry.target === NotifyTargetEngines && engine) {
+    const query = new URLSearchParams({ engine });
+    const version = entry.params["version"];
+    if (version) {
+      query.set("version", version);
+    }
+    return `${path}?${query.toString()}`;
+  }
+  return path;
 }
 
 /** Props of the component of an action. */
@@ -77,7 +115,9 @@ export interface ActionProps {
  * sends. An action that is not here shows nothing: a newer daemon can name
  * one that this workbench does not know.
  */
-export const actionViews: Readonly<Record<string, ComponentType<ActionProps>>> = {};
+export const actionViews: Readonly<Record<string, ComponentType<ActionProps>>> = {
+  [NotifyActionEngineInstall]: EngineInstallAction,
+};
 
 /** Returns the component of the action of a notification, or null. */
 export function actionViewOf(entry: NotificationEntry): ComponentType<ActionProps> | null {

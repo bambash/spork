@@ -115,6 +115,9 @@ func (s *Server) routes() {
 	s.route("POST /api/v1/notifications/{id}/read", session, s.handleNotificationRead)
 	s.route("DELETE /api/v1/notifications", session, s.handleNotificationsDismiss)
 	s.route("DELETE /api/v1/notifications/{id}", session, s.handleNotificationDismiss)
+
+	s.route("GET /api/v1/settings/updates", session, s.handleUpdateSettings)
+	s.route("PUT /api/v1/settings/updates", session, s.handleUpdateSettingsPut)
 }
 
 // access says who may call a route.

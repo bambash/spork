@@ -204,6 +204,9 @@ type Services struct {
 	// cancelling an install needs the admin token or a session of this
 	// machine.
 	EngineInstalls EngineInstalls `feature:"engine_install"`
+	// UpdateCheck reports the daily check of the engine releases. The
+	// settings route reads and writes updates.check beside it.
+	UpdateCheck UpdateCheck `feature:"update_check"`
 }
 
 // Daemon is what the API asks of the daemon process.
@@ -262,6 +265,8 @@ type Server struct {
 	controlFallback bool
 	// controlMu lets one save of the workbench address run at a time.
 	controlMu sync.Mutex
+	// updatesMu lets one save of updates.check run at a time.
+	updatesMu sync.Mutex
 
 	auth *authenticator
 

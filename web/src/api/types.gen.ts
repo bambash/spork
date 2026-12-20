@@ -4921,6 +4921,94 @@ export interface NotificationChange {
    */
   entry: NotificationEntry | null;
 }
+/**
+ * NotifyKindEngineUpdate: an engine has a newer release than its
+ * default copy. Parameters: engine, engine_name, version,
+ * current_version. Action: NotifyActionEngineInstall.
+ */
+export const NotifyKindEngineUpdate = "engine_update";
+/**
+ * NotifyKindEngineUpdated: an install made a new version the default.
+ * Parameters: engine, engine_name, version, previous_version,
+ * running_on_previous ("true" while a model still runs on the copy
+ * before).
+ */
+export const NotifyKindEngineUpdated = "engine_updated";
+/**
+ * NotifyKindEngineUpdateFailed: an install of a new version failed.
+ * Parameters: engine, engine_name, version, step, code, message. Action:
+ * NotifyActionEngineInstall.
+ */
+export const NotifyKindEngineUpdateFailed = "engine_update_failed";
+/**
+ * NotifyParamEngine is the ID of an engine, such as "basalt".
+ */
+export const NotifyParamEngine = "engine";
+/**
+ * NotifyParamEngineName is the name of an engine that people read.
+ */
+export const NotifyParamEngineName = "engine_name";
+/**
+ * NotifyParamVersion is the version of a release.
+ */
+export const NotifyParamVersion = "version";
+/**
+ * NotifyParamCurrentVersion is the version of the default copy.
+ */
+export const NotifyParamCurrentVersion = "current_version";
+/**
+ * NotifyParamPreviousVersion is the version of the default copy before
+ * an install changed it.
+ */
+export const NotifyParamPreviousVersion = "previous_version";
+/**
+ * NotifyParamRunningOnPrevious is "true" while a model runs on the copy
+ * before, and "false" otherwise.
+ */
+export const NotifyParamRunningOnPrevious = "running_on_previous";
+/**
+ * NotifyParamStep is the step of an install that failed.
+ */
+export const NotifyParamStep = "step";
+/**
+ * NotifyParamMessage is what went wrong in an install that failed, as the
+ * installer wrote it. It is empty when the installer wrote nothing.
+ */
+export const NotifyParamMessage = "message";
+/**
+ * NotifyActionEngineInstall is the action that installs the version of the
+ * parameters of the engine and makes it the default, in one click.
+ */
+export const NotifyActionEngineInstall = "engine_install";
+/**
+ * UpdateSettings is the answer of GET and PUT /api/v1/settings/updates.
+ */
+export interface UpdateSettings {
+  /**
+   * Check is updates.check: whether Spork reads the release feeds of the
+   * engines once a day.
+   */
+  check: boolean;
+  /**
+   * CheckedAt is when the last check ended, or null before the first
+   * check since the start of the daemon.
+   */
+  checked_at: string /* RFC 3339 */ | null;
+  /**
+   * CheckFailed is true when the last check could not read a feed.
+   */
+  check_failed: boolean;
+}
+/**
+ * UpdateSettingsRequest is the body of PUT /api/v1/settings/updates.
+ */
+export interface UpdateSettingsRequest {
+  /**
+   * Check turns the daily check on or off. It takes effect at the next
+   * check, without a restart.
+   */
+  check: boolean;
+}
 
 //////////
 // source: settings.go

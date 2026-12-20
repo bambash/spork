@@ -1265,6 +1265,37 @@ export const table = {
   "serve.facts.replySource.default": "the default",
   "serve.facts.replyNone": "Not stated.",
   "serve.facts.replyDefaultNote": "The list states the default, because a reply limit must be below the context.",
+
+  // The engine updates in the notifications, and the Settings switch.
+  "notify.engineUpdate.title": "Update {engine_name} to {version}",
+  "notify.engineUpdate.body":
+    "You have {current_version}. Update downloads {version}, sets it up and makes it the default. A model that runs now is not stopped.",
+  "notify.engineUpdated.title": "{engine_name} {version} is the default now",
+  "notify.engineUpdated.body": "The next load uses it.",
+  "notify.engineUpdated.body.running": "The model that runs now uses {previous_version} until it is loaded again.",
+  "notify.engineUpdateFailed.title": "{engine_name} {version} was not installed",
+  "notify.engineUpdateFailed.body":
+    "The install stopped at the step {step} with the code {code}. {engine_name} keeps the version it had. The Engines page has the details.",
+  "notify.engineUpdateFailed.body.message": "{message} {engine_name} keeps the version it had. The Engines page has the details.",
+  "notify.engineUpdateFailed.body.default":
+    "{engine_name} {version} is installed, but Spork could not make it the default. Make it the default on the Engines page.",
+  "notify.engineInstall.start": "Update {engine_name} to {version}",
+  "notify.engineInstall.retry": "Try again",
+  "notify.engineInstall.running": "Updating {engine_name} to {version}: {step}",
+  "notify.engineInstall.progress": "Progress of the update",
+  "notify.engineInstall.localOnly":
+    "Only a workbench on the machine that runs Spork can install an engine. View opens the Engines page.",
+  "notify.engineInstall.failed": "The update did not start. The Engines page has the reason.",
+  "settings.updates.title": "Updates",
+  "settings.updates.check": "Check for engine updates once a day",
+  "settings.updates.hint":
+    "Spork reads the release list of each engine that it can install. With this off, no request leaves the machine for it.",
+  "settings.updates.never": "No check since Spork started.",
+  "settings.updates.last": "Last check: {age}.",
+  "settings.updates.lastFailed": "Last check: {age}. Spork could not read a release list and tries again in a day.",
+  "settings.updates.loading": "Reading the update setting",
+  "settings.updates.readFailed": "Spork could not read the update setting.",
+  "settings.updates.saveFailed": "The setting was not saved.",
 } as const satisfies Record<string, Entry>;
 
 /** A key of the string table. */

@@ -178,3 +178,21 @@
   gap: var(--space-2);
   align-items: center;
 }
+
+/* The progress of an update in a card. */
+.progress {
+  display: grid;
+  gap: var(--space-1);
+  width: 100%;
+}
+
+.step {
+  margin: 0;
+  font: var(--type-small);
+}
+
+.note {
+  margin: 0;
+  color: var(--ink-2);
+  font: var(--type-small);
+}

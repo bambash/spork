@@ -94,6 +94,9 @@ type Options struct {
 // system is what Run takes from the machine. Tests replace it.
 type system struct {
 	clock clock
+	// checkUpdates lets the daily check of the engine releases run. Tests
+	// set it false: a test never reads a release feed.
+	checkUpdates bool
 	// self returns the identity of this process for the run file.
 	self func() (proc.Identity, error)
 	// alive reports whether the process with an identity runs.
@@ -108,11 +111,12 @@ type system struct {
 func realSystem() system {
 	procs := proc.New(nil)
 	return system{
-		clock:  realClock{},
-		self:   procs.Self,
-		alive:  procs.Alive,
-		ensure: config.Layout.Ensure,
-		listen: listenExclusive,
+		clock:        realClock{},
+		checkUpdates: true,
+		self:         procs.Self,
+		alive:        procs.Alive,
+		ensure:       config.Layout.Ensure,
+		listen:       listenExclusive,
 	}
 }
 
@@ -175,19 +179,20 @@ func run(ctx context.Context, opts Options, sys system) error {
 	runCtx, endRun := context.WithCancel(context.WithoutCancel(ctx))
 	defer endRun()
 	w := &wiring{
-		layout:      layout,
-		cfg:         cfg,
-		demo:        opts.Demo,
-		stopEngines: opts.StopEngines,
-		version:     opts.Version,
-		log:         log,
-		clock:       sys.clock,
-		controlPort: portOf(ln.Addr().String()),
-		controlBind: bind,
-		endSessions: stale,
-		daemon:      newStopper(),
-		procs:       proc.New(log),
-		vitals:      opts.Vitals,
+		layout:       layout,
+		cfg:          cfg,
+		demo:         opts.Demo,
+		stopEngines:  opts.StopEngines,
+		version:      opts.Version,
+		log:          log,
+		clock:        sys.clock,
+		checkUpdates: sys.checkUpdates,
+		controlPort:  portOf(ln.Addr().String()),
+		controlBind:  bind,
+		endSessions:  stale,
+		daemon:       newStopper(),
+		procs:        proc.New(log),
+		vitals:       opts.Vitals,
 	}
 	if err := buildServices(runCtx, w); err != nil {
 		endRun()

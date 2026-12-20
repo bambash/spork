@@ -1,0 +1,204 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"spork/internal/api/apitypes"
+	"spork/internal/config"
+	"spork/internal/enginemgr"
+	"spork/internal/notify"
+)
+
+// installReleases is what the update check needs of the installs: the
+// releases of an engine. *enginemgr.Installer has this method. Without
+// refresh it reads the cache and sends no request.
+type installReleases interface {
+	Releases(ctx context.Context, engineID string, refresh bool) (apitypes.EngineReleases, error)
+}
+
+// feedFloor is the least time between two requests to a release feed. A
+// saved answer younger than this serves a check, so a daemon that starts
+// often asks the feed once a day.
+const feedFloor = 24 * time.Hour
+
+// engineUpdateSource gives the checker the engines that have a release
+// channel, from the engine list, and reads their releases through the
+// installs. The read with refresh sends a request, and only when the saved
+// answer is older than feedFloor.
+type engineUpdateSource struct {
+	engines  *engineList
+	installs installReleases
+	// now is the clock. Nil means time.Now.
+	now func() time.Time
+}
+
+var _ notify.UpdateSource = engineUpdateSource{}
+
+// Engines returns each engine of the list that has a release channel, with
+// the version of its default copy and of every copy. An engine without a
+// channel is left out. The read is the cache only, so no request leaves.
+func (s engineUpdateSource) Engines(ctx context.Context) ([]notify.EngineInfo, error) {
+	list, err := s.engines.Engines(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list the engines: %w", err)
+	}
+	var out []notify.EngineInfo
+	for _, e := range list.Engines {
+		if _, err := s.installs.Releases(ctx, e.ID, false); hasNoChannel(err) {
+			continue
+		}
+		info := notify.EngineInfo{ID: e.ID, Name: e.Name}
+		for _, c := range e.Installations {
+			info.Versions = append(info.Versions, c.Version)
+			if c.Default {
+				info.DefaultVersion = c.Version
+			}
+		}
+		if info.DefaultVersion == "" {
+			info.DefaultVersion = e.Version
+		}
+		out = append(out, info)
+	}
+	return out, nil
+}
+
+// hasNoChannel reports whether err is the refusal that an engine has no
+// release channel.
+func hasNoChannel(err error) bool {
+	var ie *enginemgr.Error
+	return errors.As(err, &ie) && ie.Code == apitypes.CodeEngineChannelNotFound
+}
+
+// savedAnswer reads the saved answer of the feed of an engine, which sends
+// nothing. It reports true when the answer was asked less than feedFloor
+// ago and has no error. Otherwise the caller asks the feed.
+func (s engineUpdateSource) savedAnswer(ctx context.Context, id string) (apitypes.EngineReleases, bool) {
+	res, err := s.installs.Releases(ctx, id, false)
+	if err != nil || res.CheckedAt == nil || res.CheckError != "" {
+		return apitypes.EngineReleases{}, false
+	}
+	now := time.Now
+	if s.now != nil {
+		now = s.now
+	}
+	age := now().Sub(*res.CheckedAt)
+	return res, age >= 0 && age < feedFloor
+}
+
+// Releases reads the releases of one engine from its feed. A feed that
+// could not be read is an error, so the checker raises nothing. An
+// engine's releases that can be installed are signed and have an archive
+// for this platform.
+func (s engineUpdateSource) Releases(ctx context.Context, id string) ([]notify.EngineRelease, error) {
+	res, saved := s.savedAnswer(ctx, id)
+	if !saved {
+		var err error
+		res, err = s.installs.Releases(ctx, id, true)
+		if err != nil {
+			return nil, fmt.Errorf("read the releases of %s: %w", id, err)
+		}
+	}
+	if res.CheckError != "" {
+		return nil, fmt.Errorf("read the releases of %s: %s", id, res.CheckError)
+	}
+	out := make([]notify.EngineRelease, 0, len(res.Releases))
+	for _, r := range res.Releases {
+		out = append(out, notify.EngineRelease{
+			Version:     r.Version,
+			Prerelease:  r.Prerelease,
+			Installable: r.Signed && r.ArchiveBytes > 0,
+		})
+	}
+	return out, nil
+}
+
+// startUpdateCheck runs the daily check of the engine releases until the
+// shutdown. It reads updates.check from the config file at each check, so
+// the Settings switch takes effect without a restart. It returns the
+// checker for the settings route.
+func startUpdateCheck(ctx context.Context, w *wiring, center *notify.Center, source notify.UpdateSource) *notify.Checker {
+	checker := notify.NewChecker(notify.CheckerOptions{
+		Center: center,
+		Source: source,
+		Enabled: func() bool {
+			cfg, err := config.Load(w.layout.ConfigFile())
+			return err == nil && cfg.Updates.Check
+		},
+		Now:    w.clock.Now,
+		Sleep:  w.clock.Sleep,
+		Logger: w.log,
+	})
+	runCtx, end := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		checker.Run(runCtx)
+	}()
+	w.onShutdown("update check", func(stopCtx context.Context) error {
+		end()
+		select {
+		case <-done:
+			return nil
+		case <-stopCtx.Done():
+			return fmt.Errorf("wait for the update check: %w", stopCtx.Err())
+		}
+	})
+	return checker
+}
+
+// followInstalls notes each install job that ends, from the finished events
+// of the installs, until the shutdown. It takes the events of the job
+// whichever page started it.
+func followInstalls(ctx context.Context, w *wiring, center *notify.Center, engines *engineList) {
+	sub := w.hub.Subscribe([]string{apitypes.TopicEngineInstallFinished}, notifyBuffer)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for ev := range sub.Events() {
+			job, ok := ev.Data.(apitypes.EngineInstall)
+			if !ok {
+				continue
+			}
+			center.NoteInstall(ctx, notify.InstallJob{
+				ID:                job.ID,
+				Engine:            job.Engine,
+				EngineName:        engineNameOf(ctx, engines, job.Engine),
+				Version:           job.Version,
+				State:             job.State,
+				FailedStep:        job.FailedStep,
+				Code:              job.Code,
+				MadeDefault:       job.MadeDefault,
+				DefaultError:      job.DefaultError,
+				PreviousVersion:   job.PreviousDefaultVersion,
+				RunningOnPrevious: job.RunningOnPrevious,
+				Message:           job.Message,
+			})
+		}
+	}()
+	w.onShutdown("install follower", func(stopCtx context.Context) error {
+		sub.Close()
+		select {
+		case <-done:
+			return nil
+		case <-stopCtx.Done():
+			return fmt.Errorf("wait for the install follower: %w", stopCtx.Err())
+		}
+	})
+}
+
+// engineNameOf returns the name of the engine that people read, or the ID
+// when the list has no such engine.
+func engineNameOf(ctx context.Context, engines *engineList, id string) string {
+	list, err := engines.Engines(ctx)
+	if err != nil {
+		return id
+	}
+	if i := slices.IndexFunc(list.Engines, func(e apitypes.Engine) bool { return e.ID == id }); i >= 0 {
+		return list.Engines[i].Name
+	}
+	return id
+}
