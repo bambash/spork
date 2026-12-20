@@ -1,0 +1,93 @@
+# Runs release-please on each push to main, in manifest mode. release-please
+# keeps one release pull request open with the next version and its part of
+# CHANGELOG.md. The merge of that pull request makes the tag v<version> and
+# the GitHub release, and the last step starts release.yaml for the tag.
+#
+# The job runs only when the repository variable RELEASES_ENABLED is "true".
+# While the work happens on another server, a release pull request merged here
+# would make the two main branches differ. docs/releasing.md says when and
+# how to turn it on.
+name: Release Please
+
+on:
+  push:
+    branches: [main]
+    # A change of documents only does not change the program. The next push
+    # that runs collects those commits too.
+    paths-ignore:
+      - "**/*.md"
+      - "*.md"
+      - "docs/**"
+
+permissions: {}
+
+# One run at a time, so two runs never write the release pull request
+# together. A run is never cancelled halfway.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release-please:
+    name: Release Please
+    if: vars.RELEASES_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      # The release branch, the tag and the release.
+      contents: write
+      # The release pull request.
+      pull-requests: write
+      # The labels of the release pull request.
+      issues: write
+      # The start of release.yaml for the new tag.
+      actions: write
+    steps:
+      # Both files are named here. Without them the action reads neither, and
+      # the version in the manifest is lost. The action looks for the config
+      # file at the root, not under .github/.
+      - uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5.0.3
+        with:
+          config-file: .github/release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+      # The merge of the release pull request writes the new version into the
+      # manifest, so the checkout of that push holds it. The next two steps
+      # run also when release-please fails, because release-please can fail
+      # after it makes the release, for example on a label of the pull request.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ !cancelled() }}
+        with:
+          persist-credentials: false
+
+      # A tag that this workflow makes with its own token starts no workflow,
+      # so this step starts release.yaml for it. A push that releases nothing
+      # finds the earlier run for the tag and stops.
+      - name: Start the release workflow
+        if: ${{ !cancelled() }}
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$(jq -r '."."' .release-please-manifest.json)"
+          if [ "$version" = "0.0.0" ]; then
+            echo "There is no release yet."
+            exit 0
+          fi
+          tag="v${version}"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag does not exist yet. There is nothing to start."
+            exit 0
+          fi
+          runs="$(gh run list --workflow release.yaml --branch "$tag" --json databaseId --jq 'length')"
+          if [ "$runs" -gt 0 ]; then
+            echo "release.yaml already ran for $tag."
+            exit 0
+          fi
+          gh workflow run release.yaml --ref "$tag"
+          echo "Started release.yaml for $tag."
