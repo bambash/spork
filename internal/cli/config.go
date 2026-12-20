@@ -22,7 +22,10 @@ func newConfigCmd() *cobra.Command {
 		Use:   "config",
 		Short: "Show and change the settings",
 		Long: "Spork keeps its settings in the file config.toml in its home folder.\n" +
-			"These commands read and write that file. They do not need a running Spork.",
+			"These commands read and write that file. They do not need a running Spork.\n\n" +
+			"Spork does not read the power.* and ui.* settings yet. The power.* settings\n" +
+			"are kept for the sleep guard, the throttle guard and the lid policy, which\n" +
+			"are not built. The workbench keeps its theme and plain speech in the browser.",
 		// Without this check a mistyped command name would print the help
 		// and exit with success.
 		Args: func(cmd *cobra.Command, args []string) error {
@@ -132,7 +135,7 @@ func newConfigSetCmd() *cobra.Command {
 			"clears the list.\n\n" +
 			"Run 'spork config show' to list the settings.",
 		Example: "  spork config set gateway.port 9000\n" +
-			"  spork config set ui.theme cast-iron\n" +
+			"  spork config set history.retention_days 90\n" +
 			"  spork config set models.extra_dirs <folder> <folder>\n" +
 			"  spork config set models.extra_dirs \"\"",
 		Args: configArgs(2, -1),

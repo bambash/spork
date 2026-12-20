@@ -124,14 +124,20 @@ type Updates struct {
 	Check bool `toml:"check" json:"check"`
 }
 
-// Power controls the guards that keep the machine fit to serve a model.
+// Power holds the settings of the guards that keep the machine fit to serve
+// a model: the sleep guard, the throttle guard and the lid policy. The guards
+// are not built yet, so nothing reads these settings. They keep their keys,
+// because the config file is read strictly: a removed key would stop Spork on
+// every file that sets it.
 type Power struct {
-	// SleepGuard keeps the system awake while a model is loaded.
+	// SleepGuard is for the sleep guard, which keeps the system awake while a
+	// model is loaded.
 	SleepGuard bool `toml:"sleep_guard" json:"sleep_guard"`
-	// ThrottleGuard keeps Windows from throttling the engine processes.
+	// ThrottleGuard is for the throttle guard, which keeps Windows from
+	// throttling the engine processes.
 	ThrottleGuard bool `toml:"throttle_guard" json:"throttle_guard"`
-	// LidPolicy says what happens when the lid closes while a model is
-	// loaded: LidWarn, LidUnload or LidIgnore.
+	// LidPolicy is for the lid policy, which says what happens when the lid
+	// closes while a model is loaded: LidWarn, LidUnload or LidIgnore.
 	LidPolicy string `toml:"lid_policy" json:"lid_policy"`
 }
 
@@ -159,7 +165,9 @@ func OnDemandEngineChoices() []string {
 	return []string{EngineBasalt, EngineLlamaCpp, EngineVLLM}
 }
 
-// UI is the look and the voice of the workbench.
+// UI is the look and the voice of the workbench. Nothing reads these settings
+// yet: the workbench keeps its theme and plain speech in the browser. They
+// keep their keys for the same reason as Power.
 type UI struct {
 	// Theme is ThemeSystem, ThemeLinen or ThemeCastIron.
 	Theme string `toml:"theme" json:"theme"`

@@ -868,6 +868,21 @@ func TestConfigWithoutACommandPrintsTheHelp(t *testing.T) {
 	wantNoHome(t, home)
 }
 
+func TestConfigHelpSaysWhichSettingsSporkDoesNotRead(t *testing.T) {
+	configHome(t)
+	_, out, _ := run(t, "config", "--help")
+	if !strings.Contains(out, "Spork does not read the power.* and ui.* settings yet.") {
+		t.Errorf("the help of config does not name the settings that Spork does not read:\n%s", out)
+	}
+	_, out, _ = run(t, "config", "set", "--help")
+	if strings.Contains(out, "ui.theme") {
+		t.Errorf("the help of config set still uses ui.theme:\n%s", out)
+	}
+	if !strings.Contains(out, "spork config set history.retention_days 90") {
+		t.Errorf("the help of config set has no history.retention_days example:\n%s", out)
+	}
+}
+
 func TestConfigIsInTheHelpOfSpork(t *testing.T) {
 	configHome(t)
 	code, out, _ := run(t)

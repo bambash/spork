@@ -102,10 +102,12 @@ func newDoctorCmd(deps *doctorDeps) *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "doctor",
-		Short: "Check the machine and Spork, and fix what can be fixed",
+		Short: "Check the machine and Spork",
 		Long: "Run the health checks of Spork and print the findings and the grade.\n\n" +
-			"--fix shows what a fix changes and asks before it changes anything. It\n" +
-			"records the old value, so --undo can put it back.",
+			"Doctor offers no fix today. --undo puts back the value from before a fix\n" +
+			"that an earlier version of Spork applied, and the report names each such fix.\n" +
+			"--fix stays for later fixes: it shows what a fix changes and asks before it\n" +
+			"changes anything.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			svc, err := deps.newDoctor()
@@ -136,7 +138,7 @@ func newDoctorCmd(deps *doctorDeps) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print as JSON")
 	cmd.Flags().StringVar(&check, "check", "", "run only the check with this ID")
-	cmd.Flags().StringVar(&fix, "fix", "", "preview the fix with this ID, and apply it after a yes")
+	cmd.Flags().StringVar(&fix, "fix", "", "preview the fix with this ID, and apply it after a yes (Doctor offers no fix today)")
 	cmd.Flags().StringVar(&undo, "undo", "", "undo the fix with this ID")
 	cmd.MarkFlagsMutuallyExclusive("check", "fix", "undo")
 	cmd.MarkFlagsMutuallyExclusive("json", "fix")
