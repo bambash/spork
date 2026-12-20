@@ -47,11 +47,14 @@ type wiring struct {
 	// A port of 0 means that the system chooses it, as in tests.
 	cfg  config.Config
 	demo bool
-	// stopEngines is Options.StopEngines.
+	// stopEngines is Options.StopEngines, or true for a demo daemon.
 	stopEngines bool
-	version     version.Info
-	log         *slog.Logger
-	clock       clock
+	// noRestore makes the fleet start empty, with no saved state. A demo
+	// daemon sets it.
+	noRestore bool
+	version   version.Info
+	log       *slog.Logger
+	clock     clock
 	// checkUpdates says that the daily check of the engine releases may run.
 	// The real system has it; a test system does not.
 	checkUpdates bool
@@ -567,6 +570,7 @@ func buildFleet(w *wiring) (*fleet.Manager, error) {
 		Logger:      w.log,
 		InFlight:    w.demand.InFlight,
 		StopOnClose: w.stopEngines,
+		NoRestore:   w.noRestore,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("build the fleet: %w", err)

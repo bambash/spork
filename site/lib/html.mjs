@@ -89,7 +89,7 @@ cd ..
 go build -o bin/ ./cmd/...
 bin/spork serve --demo</code></pre>
             </figure>
-            <p>Then run <code>bin/spork open</code> in a second terminal. The workbench opens in your browser.</p>
+            <p>The workbench opens in your browser. Press Ctrl+C in the terminal to stop the demo.</p>
           </div>
         </div>`;
   }

@@ -145,7 +145,7 @@ func TestStartStatusRestartStop(t *testing.T) {
 		t.Errorf("status before the start: code %d, output %q", code, out)
 	}
 
-	code, out, errOut := runDaemonCmd(t, deps, "start", "--demo")
+	code, out, errOut := runDaemonCmd(t, deps, "start")
 	if code != ExitOK {
 		t.Fatalf("start: code %d, stdout %q, stderr %q", code, out, errOut)
 	}
@@ -155,7 +155,7 @@ func TestStartStatusRestartStop(t *testing.T) {
 	}
 
 	code, got := statusJSON(t, deps)
-	if code != ExitOK || got["state"] != "running" || got["running"] != true || got["demo"] != true ||
+	if code != ExitOK || got["state"] != "running" || got["running"] != true || got["demo"] != false ||
 		got["control_addr"] != first.ControlAddr || got["pid"] != float64(first.PID) || got["home"] != layout.Home {
 		t.Errorf("status --json: code %d, %v", code, got)
 	}
@@ -909,12 +909,25 @@ func TestStartReportsADaemonThatEndsAtOnce(t *testing.T) {
 	}
 	deps.waitProcess = func(context.Context, proc.Identity) {}
 
-	code, _, errOut := runDaemonCmd(t, deps, "start", "--demo")
+	code, _, errOut := runDaemonCmd(t, deps, "start")
 	if code != ExitError || !strings.Contains(errOut, "[port_in_use]") || strings.Contains(errOut, "an old line") || !strings.Contains(errOut, logPath) {
 		t.Errorf("start: code %d, stderr %q", code, errOut)
 	}
-	if !slices.Equal(spec.Args, []string{"serve", "--detached", "--demo"}) || spec.Dir != layout.Home || spec.LogFile != logPath {
+	if !slices.Equal(spec.Args, []string{"serve", "--detached"}) || spec.Dir != layout.Home || spec.LogFile != logPath {
 		t.Errorf("spec = %+v", spec)
+	}
+}
+
+// Demo mode runs in the foreground only, so start and restart have no
+// --demo: a background demo would run in the real home folder.
+func TestStartAndRestartHaveNoDemoFlag(t *testing.T) {
+	daemonHome(t)
+	for _, name := range []string{"start", "restart"} {
+		deps := fakeDeps(t, &fakeClient{})
+		code, _, errOut := runDaemonCmd(t, deps, name, "--demo")
+		if code != ExitUsage || !strings.Contains(errOut, "--demo") {
+			t.Errorf("%s --demo: code %d, stderr %q", name, code, errOut)
+		}
 	}
 }
 

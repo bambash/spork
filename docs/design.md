@@ -172,7 +172,8 @@ Dependency rules:
 ### 2.3 Files on disk
 
 Everything lives under one home directory: `%LOCALAPPDATA%\Spork`, or `SPORK_HOME` when
-set.
+set. Demo mode (`spork serve --demo`) is the exception: it ignores both, runs in a new folder
+in the temporary folder of the system, and removes that folder when it stops.
 
 ```
 config.toml            user settings
@@ -927,4 +928,5 @@ edit old rows; supersede them.
 | D51 | 2026-12-20 | Doctor does not check or change power settings: it has no power checks and offers no power fix. An entry of a power fix in the undo journal can still be undone. | The checks cannot know a setup that the owner tuned by hand, and the right values differ by model and by owner. A write of a power plan makes that plan active again, so Windows applies every stored value of it. The vendor tool of the reference machine changes the active plan with the power mode and the charger, so a fix holds for one plan only. |
 | D52 | 2026-12-20 | The work moved to the public GitHub repository `bambash/spork`: issues, pull requests, CI and releases. GitHub Actions gates a merge with the `Required checks` job of the `PR` workflow and the `Private terms` scan. Varroa builds from the `Jenkinsfile` and gates no merge. release-please cuts the releases, and the rolling pre-release of every merge ends. Adds to D17: Go also builds and tests on a hosted Windows on Arm64 runner; the tests that need an RTX Spark still run with `tools/preflight.ps1` before a merge. | A contributor must see the checks that judge a change and read their logs. Varroa never builds a pull request from a fork, and its logs are not public. A tagged release with checksums and an attestation replaces a pre-release that changed with every merge. |
 | D53 | 2026-12-20 | Replaces D15. The Go module path is `github.com/bambash/spork`. | The public home is chosen (D52). The path names the public repository, so the imports and `go install` work for everyone. |
+| D54 | 2026-12-20 | Demo mode runs in the foreground only (`spork serve --demo`), in a new temporary home folder that it removes when it stops, on ports that the system chooses unless a flag names them. A demo daemon restores no fleet state and stops its own engines when it stops. `spork start` and `spork restart` have no `--demo`. A client command reaches a demo daemon only with `SPORK_HOME` set to its home folder. | A demo must be safe beside a real daemon: it may not read or change the real home folder, end a real engine, or take the default ports. |
 

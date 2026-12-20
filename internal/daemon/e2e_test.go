@@ -393,8 +393,13 @@ func TestDemoKeepsTheModelServingAcrossARestart(t *testing.T) {
 	opts.Config.Gateway.LoadOnDemand = false
 	port := freePort(t)
 	opts.Config.Engines.PortMin, opts.Config.Engines.PortMax = port, port
+	// A demo daemon restores no state and stops its engines at its end.
+	// Only a test system lets it take over, to test the take-over.
+	sys := realSystem()
+	sys.checkUpdates = false
+	sys.demoTakesOver = true
 
-	first := start(t, opts)
+	first := startWith(t, opts, sys)
 	ready := startReady(t, newControl(t, first))
 	if err := first.stop(t); err != nil {
 		t.Fatalf("the first daemon: Run returned %v", err)
@@ -403,7 +408,7 @@ func TestDemoKeepsTheModelServingAcrossARestart(t *testing.T) {
 		t.Fatal("the engine ended with the daemon")
 	}
 
-	second := start(t, opts)
+	second := startWith(t, opts, sys)
 	b := newControl(t, second)
 	var list apitypes.FleetResponse
 	b.json(http.MethodGet, "/api/v1/fleet", "", http.StatusOK, &list)
