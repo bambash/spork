@@ -1,0 +1,619 @@
+package enginemgr
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"spork/internal/api/apitypes"
+	"spork/internal/engine"
+	"spork/internal/engine/basalt"
+)
+
+// envValue returns the value of key in env, and whether env holds it.
+func envValue(env []string, key string) (string, bool) {
+	for _, kv := range env {
+		if k, v, ok := strings.Cut(kv, "="); ok && k == key {
+			return v, true
+		}
+	}
+	return "", false
+}
+
+// hasEnvPrefix reports whether an entry of env starts with prefix.
+func hasEnvPrefix(env []string, prefix string) bool {
+	return slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, prefix) })
+}
+
+// publishEdited serves the test manifest after the edit, signed with the
+// comment.
+func (fx *fixture) publishEdited(edit func(m map[string]any), comment string, signer testSigner) {
+	fx.t.Helper()
+	m := fx.manifest()
+	edit(m)
+	fx.publish(m, comment, signer)
+}
+
+// assertNothingWritten checks that a refused or cancelled install left no
+// version folder, no staging folder and no record, and that the default
+// copy is the one that was there before.
+func (fx *fixture) assertNothingWritten(defaultID string) {
+	fx.t.Helper()
+	for _, dir := range []string{fx.finalDir(), filepath.Join(fx.layout.EnginesDir(), stagingName)} {
+		if _, err := os.Lstat(dir); err == nil {
+			fx.t.Errorf("%s exists after the install ended", dir)
+		}
+	}
+	fx.host.mu.Lock()
+	defer fx.host.mu.Unlock()
+	if len(fx.host.registered) != 0 || fx.host.defaultID != defaultID {
+		fx.t.Errorf("registered %d copies and the default is %q; want none and %q", len(fx.host.registered), fx.host.defaultID, defaultID)
+	}
+}
+
+func TestInstallPutsAVerifiedCopyBesideTheOldOne(t *testing.T) {
+	fx := newFixture(t)
+	in := fx.installer()
+	job, err := in.Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.State != apitypes.EngineInstallRunning || len(job.Steps) != 10 || job.PreviousDefaultVersion != "1.0.0" {
+		t.Errorf("job at start = state %s, %d steps, previous %q", job.State, len(job.Steps), job.PreviousDefaultVersion)
+	}
+	end := fx.wait()
+	if end.State != apitypes.EngineInstallDone {
+		t.Fatalf("state = %s, code %s: %s", end.State, end.Code, end.Message)
+	}
+	for _, s := range end.Steps {
+		if s.State != apitypes.EngineStepDone {
+			t.Errorf("step %s is %s, want done", s.Name, s.State)
+		}
+	}
+	final := fx.finalDir()
+	if end.Folder != final || end.CopyID != RecordID(engine.Basalt, final) || end.MadeDefault || end.EndedAt == nil {
+		t.Errorf("end = folder %q, copy %q, made default %v, ended %v", end.Folder, end.CopyID, end.MadeDefault, end.EndedAt)
+	}
+
+	// The files of the copy, and no mark of the install.
+	if _, err := os.Stat(filepath.Join(final, "bin", "basalt.exe")); err != nil {
+		t.Errorf("the launcher: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(final, "bin", "cublas64_13.dll")); err != nil || string(data) != "invented cublas" {
+		t.Errorf("the cuBLAS copy = %q, %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(final, ".venv", "Scripts", "python.exe")); err != nil {
+		t.Errorf("the Python environment: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(final, markerName)); err == nil {
+		t.Error("the marker of the install stays in the finished copy")
+	}
+	if _, err := os.Lstat(filepath.Join(fx.layout.EnginesDir(), stagingName)); err == nil {
+		t.Error("the staging folder stays")
+	}
+	for _, name := range []string{"uv.exe", uvRecordName} {
+		if _, err := os.Stat(filepath.Join(fx.layout.ToolsDir(), "uv", "0.0.1", name)); err != nil {
+			t.Errorf("uv file %s: %v", name, err)
+		}
+	}
+
+	// The record of the copy keeps the facts of the install.
+	fx.host.mu.Lock()
+	registered := slices.Clone(fx.host.registered)
+	defaultID := fx.host.defaultID
+	fx.host.mu.Unlock()
+	if len(registered) != 1 {
+		t.Fatalf("registered %d copies, want 1", len(registered))
+	}
+	r := registered[0]
+	if r.Managed == nil {
+		t.Fatal("the copy is not managed")
+	}
+	m := r.Managed
+	if m.Tag != "v1.2.0" || m.Commit != strings.Repeat("ab", 20) || m.ArchiveSHA256 != sumHex(fx.archive) ||
+		m.LibrariesFrom != filepath.Join(fx.oldRoot, "bin") || len(m.Libraries) != 2 ||
+		m.Libraries[0].SHA256 != sumHex([]byte("invented cublas")) || m.UVVersion != "0.0.1" {
+		t.Errorf("managed facts = %+v", m)
+	}
+	if r.Version != testVersion || r.Health != engine.HealthOK {
+		t.Errorf("registered version %q, health %s", r.Version, r.Health)
+	}
+	if defaultID != "c-old" {
+		t.Errorf("the default is %q, want c-old", defaultID)
+	}
+
+	// Two runs: uv, then the doctor on a free port.
+	cmds := fx.runner.commands()
+	if len(cmds) != 2 {
+		t.Fatalf("runs = %d, want 2 (uv sync, doctor)", len(cmds))
+	}
+	uvCmd := cmds[0]
+	if uvCmd.Program != filepath.Join(fx.layout.ToolsDir(), "uv", "0.0.1", "uv.exe") ||
+		!slices.Equal(uvCmd.Args, []string{"sync", "--locked"}) || uvCmd.Dir != final {
+		t.Errorf("uv run = %s %q in %s", uvCmd.Program, uvCmd.Args, uvCmd.Dir)
+	}
+	if v, ok := envValue(uvCmd.Env, "UV_CACHE_DIR"); !ok || v != filepath.Join(fx.layout.CacheDir(), "uv") {
+		t.Errorf("UV_CACHE_DIR = %q, %v", v, ok)
+	}
+	if v, ok := envValue(uvCmd.Env, "UV_PYTHON_PREFERENCE"); !ok || v != "only-managed" {
+		t.Errorf("UV_PYTHON_PREFERENCE = %q, %v", v, ok)
+	}
+	if hasEnvPrefix(uvCmd.Env, "EXAMPLE_TOKEN") || hasEnvPrefix(uvCmd.Env, "UV_INDEX_URL") {
+		t.Errorf("the uv environment holds a variable it must not: %q", uvCmd.Env)
+	}
+	doctor := cmds[1]
+	if doctor.Program != filepath.Join(final, "bin", basalt.ExecutableName) ||
+		!slices.Equal(doctor.Args, []string{"doctor", "--json", "--port", "45678"}) || doctor.Dir != final {
+		t.Errorf("doctor run = %s %q in %s", doctor.Program, doctor.Args, doctor.Dir)
+	}
+	if hasEnvPrefix(doctor.Env, "EXAMPLE_TOKEN") {
+		t.Error("the doctor environment holds EXAMPLE_TOKEN")
+	}
+
+	// The events: the steps, then one last event.
+	fx.events.mu.Lock()
+	topics := slices.Clone(fx.events.topics)
+	data := slices.Clone(fx.events.data)
+	fx.events.mu.Unlock()
+	if n := count(topics, apitypes.TopicEngineInstall); n < 10 {
+		t.Errorf("engine.install events = %d, want at least 10", n)
+	}
+	if n := count(topics, apitypes.TopicEngineInstallFinished); n != 1 || topics[len(topics)-1] != apitypes.TopicEngineInstallFinished {
+		t.Errorf("finished events = %d, and the last topic is %q", n, topics[len(topics)-1])
+	}
+	last, ok := data[len(data)-1].(apitypes.EngineInstall)
+	if !ok || last.State != apitypes.EngineInstallDone {
+		t.Errorf("the last event = %+v", data[len(data)-1])
+	}
+}
+
+// count returns how many of the topics equal topic.
+func count(topics []string, topic string) int {
+	n := 0
+	for _, t := range topics {
+		if t == topic {
+			n++
+		}
+	}
+	return n
+}
+
+func TestInstallWithMakeDefaultSwitchesTheDefaultAndStopsNothing(t *testing.T) {
+	fx := newFixture(t)
+	fx.host.runsOn[fx.oldRoot] = true
+	in := fx.installer()
+	job, err := in.Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion, MakeDefault: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(job.Steps) != 11 || job.Steps[10].Name != apitypes.EngineInstallStepMakeDefault {
+		t.Fatalf("steps = %+v, want the last step make_default", job.Steps)
+	}
+	end := fx.wait()
+	if end.State != apitypes.EngineInstallDone || !end.MadeDefault || !end.RunningOnPrevious || end.PreviousDefaultVersion != "1.0.0" {
+		t.Errorf("end = state %s, made default %v, running on previous %v, previous %q",
+			end.State, end.MadeDefault, end.RunningOnPrevious, end.PreviousDefaultVersion)
+	}
+	fx.host.mu.Lock()
+	defaultID := fx.host.defaultID
+	fx.host.mu.Unlock()
+	if defaultID != end.CopyID {
+		t.Errorf("the default is %q, want the new copy %q", defaultID, end.CopyID)
+	}
+	if last := end.Steps[len(end.Steps)-1]; last.Name != apitypes.EngineInstallStepMakeDefault || last.State != apitypes.EngineStepDone {
+		t.Errorf("make_default step = %+v, want done", last)
+	}
+	// The host has no method that stops anything, so only the two runs
+	// of the install happened.
+	if cmds := fx.runner.commands(); len(cmds) != 2 || cmds[0].Args[0] != "sync" || cmds[1].Args[0] != "doctor" {
+		t.Errorf("runs = %d, want uv sync and the doctor only", len(cmds))
+	}
+}
+
+func TestInstallCountsAsDoneWhenTheSwitchFails(t *testing.T) {
+	fx := newFixture(t)
+	fx.host.defaultErr = errors.New("example refusal")
+	in := fx.installer()
+	if _, err := in.Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion, MakeDefault: true}); err != nil {
+		t.Fatal(err)
+	}
+	end := fx.wait()
+	if end.State != apitypes.EngineInstallDone || end.MadeDefault || !strings.Contains(end.DefaultError, "example refusal") {
+		t.Errorf("end = state %s, made default %v, default error %q", end.State, end.MadeDefault, end.DefaultError)
+	}
+	if step := findStep(&end, apitypes.EngineInstallStepMakeDefault); step == nil || step.State != apitypes.EngineStepFailed {
+		t.Errorf("make_default step = %+v, want failed", step)
+	}
+	fx.host.mu.Lock()
+	defer fx.host.mu.Unlock()
+	if fx.host.defaultID != "c-old" || len(fx.host.registered) != 1 {
+		t.Errorf("the default is %q and %d copies are registered; want c-old and 1", fx.host.defaultID, len(fx.host.registered))
+	}
+}
+
+func TestInstallWithoutAVersionTakesTheNewestRelease(t *testing.T) {
+	fx := newFixture(t)
+	feed := []map[string]any{
+		{"tag_name": "v1.2.0", "published_at": "2026-02-02T00:00:00Z", "prerelease": false, "draft": false, "assets": []map[string]any{}},
+		{"tag_name": "v1.3.0-rc.1", "published_at": "2026-03-03T00:00:00Z", "prerelease": true, "draft": false, "assets": []map[string]any{}},
+		{"tag_name": "v1.0.0", "published_at": "2026-01-01T00:00:00Z", "prerelease": false, "draft": false, "assets": []map[string]any{}},
+	}
+	body, err := json.Marshal(feed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.setFile(feedPath, body)
+	in := fx.installer()
+	job, err := in.Install(t.Context(), "basalt", apitypes.EngineInstallRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.Version != testVersion {
+		t.Errorf("version = %q, want %s: the pre-release is not the newest stable release", job.Version, testVersion)
+	}
+	if end := fx.wait(); end.State != apitypes.EngineInstallDone {
+		t.Errorf("state = %s, code %s", end.State, end.Code)
+	}
+}
+
+func TestInstallFailuresStopAndLeaveNothing(t *testing.T) {
+	type row struct {
+		name, step, code string
+		makeDefault      bool
+		// noCopies drops the copies that the cuBLAS libraries come from.
+		noCopies bool
+		setup    func(fx *fixture)
+		// wantDetail is a text that the detail of the failure holds.
+		wantDetail string
+	}
+	cases := []row{
+		{name: "bad signature", step: "release", code: "signature_bad", setup: func(fx *fixture) {
+			fx.publish(fx.manifest(), "basalt v1.2.0", newTestSigner(fx.t))
+		}},
+		{name: "a replayed manifest of another release", step: "release", code: "manifest_mismatch", setup: func(fx *fixture) {
+			fx.publishEdited(func(m map[string]any) { m["version"] = "1.1.0"; m["tag"] = "v1.1.0" }, "basalt v1.1.0", fx.signer)
+		}},
+		{name: "another version under the right comment", step: "release", code: "manifest_mismatch", setup: func(fx *fixture) {
+			fx.publishEdited(func(m map[string]any) { m["version"] = "1.1.0" }, "basalt v1.2.0", fx.signer)
+		}},
+		{name: "unknown schema", step: "release", code: "manifest_schema", setup: func(fx *fixture) {
+			fx.publishEdited(func(m map[string]any) { m["schema"] = 2 }, "basalt v1.2.0", fx.signer)
+		}},
+		{name: "no archive for the platform", step: "release", code: "no_asset_for_platform", setup: func(fx *fixture) {
+			fx.publishEdited(func(m map[string]any) {
+				firstAsset(m)["platform"] = "linux-x64"
+				firstAsset(m)["name"] = basalt.ArchiveName(testVersion, "linux-x64")
+			}, "basalt v1.2.0", fx.signer)
+		}},
+		{name: "no such release", step: "release", code: "release_not_found", setup: func(fx *fixture) {
+			fx.removeFile(assetPath(testVersion, basalt.ManifestName))
+		}},
+		{name: "wrong size", step: "download", code: "size_mismatch", setup: func(fx *fixture) {
+			fx.publishEdited(func(m map[string]any) { firstAsset(m)["size"] = len(fx.archive) + 1 }, "basalt v1.2.0", fx.signer)
+		}},
+		{name: "wrong SHA-256", step: "download", code: "hash_mismatch", setup: func(fx *fixture) {
+			fx.publishEdited(func(m map[string]any) { firstAsset(m)["sha256"] = strings.Repeat("ab", 32) }, "basalt v1.2.0", fx.signer)
+		}},
+		{name: "an entry that leaves the folder", step: "unpack", code: "archive_refused", setup: func(fx *fixture) {
+			fx.setArchive(zipOf(fx.t, map[string]string{"../evil.txt": "x", topFolder() + "bin/basalt.exe": "x",
+				topFolder() + "pyproject.toml": "x", topFolder() + "uv.lock": "x"}))
+		}},
+		{name: "a wrong layout", step: "unpack", code: "layout_wrong", setup: func(fx *fixture) {
+			fx.setArchive(zipOf(fx.t, map[string]string{topFolder() + "bin/basalt.exe": "x", topFolder() + "pyproject.toml": "x",
+				topFolder() + "uv.lock": "x", "extra/readme.txt": "x"}))
+		}},
+		{name: "no cuBLAS source", step: "libraries", code: "cublas_not_found", noCopies: true, setup: func(fx *fixture) {
+			fx.host.records = nil
+			fx.host.defaultID = ""
+		}},
+		{name: "a uv archive with another hash", step: "uv", code: "uv_verify_failed", setup: func(fx *fixture) {
+			pin := fx.opts.UVPins[testPlatform]
+			pin.SHA256 = strings.Repeat("cd", 32)
+			fx.opts.UVPins[testPlatform] = pin
+		}},
+		{name: "no pinned uv", step: "uv", code: "uv_not_pinned", setup: func(fx *fixture) {
+			fx.opts.UVPins = map[string]UVPin{}
+		}},
+		{name: "uv sync fails", step: "environment", code: "env_failed", wantDetail: "Installed 12 packages", setup: func(fx *fixture) {
+			fx.runner.syncExit = 2
+		}},
+		{name: "the doctor fails", step: "doctor", code: "doctor_failed", makeDefault: true, wantDetail: "an invented problem line", setup: func(fx *fixture) {
+			fx.runner.doctorExit = 1
+		}},
+		{name: "an old driver", step: "preflight", code: "driver_too_old", setup: func(fx *fixture) {
+			fx.host.driver = "590.10"
+		}},
+		{name: "too little space", step: "preflight", code: "no_space", setup: func(fx *fixture) {
+			fx.opts.FreeSpace = func(string) (uint64, error) { return 1 << 20, nil }
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newFixture(t)
+			tc.setup(fx)
+			in := fx.installer()
+			wantDefault := "c-old"
+			if tc.noCopies {
+				wantDefault = ""
+			}
+			if _, err := in.Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion, MakeDefault: tc.makeDefault}); err != nil {
+				t.Fatal(err)
+			}
+			end := fx.wait()
+			if end.State != apitypes.EngineInstallFailed || end.FailedStep != tc.step || end.Code != tc.code || end.Message == "" {
+				t.Errorf("end = state %s, step %q, code %q (%s); want failed, step %s, code %s",
+					end.State, end.FailedStep, end.Code, end.Message, tc.step, tc.code)
+			}
+			if tc.wantDetail != "" && !strings.Contains(end.Detail, tc.wantDetail) {
+				t.Errorf("detail = %q, want it to hold %q", end.Detail, tc.wantDetail)
+			}
+			fx.assertNothingWritten(wantDefault)
+		})
+	}
+}
+
+func TestInstallGoesOnWhenTheDriverIsNotKnown(t *testing.T) {
+	fx := newFixture(t)
+	fx.host.driver = ""
+	in := fx.installer()
+	if _, err := in.Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion}); err != nil {
+		t.Fatal(err)
+	}
+	end := fx.wait()
+	if end.State != apitypes.EngineInstallDone {
+		t.Fatalf("state = %s, code %s: %s", end.State, end.Code, end.Message)
+	}
+	if len(end.Warnings) != 1 || !strings.Contains(end.Warnings[0], "R616") {
+		t.Errorf("warnings = %q, want one that names R616", end.Warnings)
+	}
+}
+
+func TestCancelAtEachStepLeavesNothing(t *testing.T) {
+	cases := []struct {
+		step string
+		hold func(fx *fixture)
+	}{
+		{"release", func(fx *fixture) { fx.hold(assetPath(testVersion, basalt.ManifestName)) }},
+		{"download", func(fx *fixture) { fx.hold(assetPath(testVersion, basalt.ArchiveName(testVersion, testPlatform))) }},
+		{"environment", func(fx *fixture) { fx.runner.holds["sync"] = make(chan struct{}) }},
+		{"doctor", func(fx *fixture) { fx.runner.holds["doctor"] = make(chan struct{}) }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.step, func(t *testing.T) {
+			fx := newFixture(t)
+			tc.hold(fx)
+			in := fx.installer()
+			job, err := in.Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion})
+			if err != nil {
+				t.Fatal(err)
+			}
+			fx.waitStarted()
+			got, err := in.Cancel(t.Context(), "basalt", job.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			end := fx.wait()
+			if end.State != apitypes.EngineInstallCancelled || end.Code != "cancelled" || end.FailedStep != tc.step {
+				t.Errorf("end = state %s, code %s, step %s; want cancelled at %s", end.State, end.Code, end.FailedStep, tc.step)
+			}
+			if got.State != apitypes.EngineInstallCancelled {
+				t.Errorf("the cancel answer = state %s", got.State)
+			}
+			fx.assertNothingLeft()
+		})
+	}
+}
+
+func TestASecondInstallOfTheEngineWaits(t *testing.T) {
+	fx := newFixture(t)
+	fx.runner.holds["sync"] = make(chan struct{})
+	in := fx.installer()
+	first, err := in.Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.waitStarted()
+	_, err = in.Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: "1.3.0"})
+	var ce *Error
+	if !errors.As(err, &ce) || ce.Code != apitypes.CodeEngineInstallRunning || ce.Detail["job"] != first.ID {
+		t.Fatalf("second install err = %v, want engine_install_running with the job %s", err, first.ID)
+	}
+	if _, err := in.Cancel(t.Context(), "basalt", first.ID); err != nil {
+		t.Fatal(err)
+	}
+	fx.wait()
+}
+
+func TestAVersionThatExistsIsRefused(t *testing.T) {
+	fx := newFixture(t)
+	writeFiles(t, fx.finalDir(), map[string]string{"bin/basalt.exe": "a copy that is not Spork's"})
+	in := fx.installer()
+	_, err := in.Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion})
+	var ce *Error
+	if !errors.As(err, &ce) || ce.Code != apitypes.CodeEngineVersionInstalled {
+		t.Fatalf("err = %v, want engine_version_installed", err)
+	}
+	data, err := os.ReadFile(filepath.Join(fx.finalDir(), "bin", "basalt.exe"))
+	if err != nil || string(data) != "a copy that is not Spork's" {
+		t.Errorf("the folder was touched: %q, %v", data, err)
+	}
+	if n := fx.hitsOf(assetPath(testVersion, basalt.ManifestName)); n != 0 {
+		t.Errorf("the manifest was asked %d times, want none", n)
+	}
+}
+
+func TestALeftoverVersionFolderIsReplaced(t *testing.T) {
+	fx := newFixture(t)
+	writeFiles(t, fx.finalDir(), map[string]string{markerName: "j-old", "bin/basalt.exe": "left over"})
+	in := fx.installer()
+	if _, err := in.Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion}); err != nil {
+		t.Fatal(err)
+	}
+	if end := fx.wait(); end.State != apitypes.EngineInstallDone {
+		t.Errorf("state = %s, code %s: %s", end.State, end.Code, end.Message)
+	}
+}
+
+func TestCleanupAtStartRemovesWhatAnInstallLeft(t *testing.T) {
+	fx := newFixture(t)
+	writeFiles(t, fx.layout.Home, map[string]string{
+		"engines/.staging/j-1/file":              "left",
+		"engines/basalt/1.0.0/.spork-installing": "j-1",
+		"engines/basalt/1.1.0/.spork-installing": "j-2",
+		"engines/basalt/1.1.0/bin/basalt.exe":    "kept",
+		"engines/basalt/0.9.0/bin/basalt.exe":    "no marker",
+		"tools/uv/.unpack-0.0.1/uv.exe":          "left",
+	})
+	in := fx.installer()
+	kept := filepath.Join(fx.layout.EnginesDir(), "basalt", "1.1.0")
+	if err := in.Cleanup(func(dir string) bool { return dir == kept }); err != nil {
+		t.Fatal(err)
+	}
+	gone := []string{
+		filepath.Join(fx.layout.EnginesDir(), ".staging"),
+		filepath.Join(fx.layout.EnginesDir(), "basalt", "1.0.0"),
+		filepath.Join(fx.layout.ToolsDir(), "uv", ".unpack-0.0.1"),
+	}
+	for _, dir := range gone {
+		if _, err := os.Lstat(dir); err == nil {
+			t.Errorf("%s stays", dir)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(kept, markerName)); err == nil {
+		t.Error("the marker of the kept copy stays")
+	}
+	for _, dir := range []string{kept, filepath.Join(fx.layout.EnginesDir(), "basalt", "0.9.0")} {
+		if _, err := os.Stat(filepath.Join(dir, "bin", "basalt.exe")); err != nil {
+			t.Errorf("%s was removed: %v", dir, err)
+		}
+	}
+}
+
+func TestReleasesReadTheCacheUntilACheck(t *testing.T) {
+	fx := newFixture(t)
+	asset := func(name string, size int64) map[string]any {
+		return map[string]any{"name": name, "size": size, "browser_download_url": "https://example.invalid/" + name}
+	}
+	feed := []map[string]any{
+		{"tag_name": "v1.2.0", "published_at": "2026-02-02T00:00:00Z", "body": "## Changes\n- invented",
+			"assets": []map[string]any{asset("release.json", 10), asset("release.json.minisig", 10), asset("basalt-v1.2.0-windows-arm64.zip", 1234)}},
+		{"tag_name": "v1.3.0-rc.1", "published_at": "2026-03-03T00:00:00Z", "prerelease": true,
+			"assets": []map[string]any{asset("release.json", 10), asset("release.json.minisig", 10)}},
+		{"tag_name": "v1.0.0", "published_at": "2026-01-01T00:00:00Z", "body": strings.Repeat("a", 20000),
+			"assets": []map[string]any{}},
+	}
+	body, err := json.Marshal(feed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.setFile(feedPath, body)
+	in := fx.installer()
+	ctx := t.Context()
+
+	// Without a check: the cache of the feed only, and no request.
+	out, err := in.Releases(ctx, "basalt", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Releases) != 0 || out.CheckedAt != nil || out.Platform != testPlatform || out.DefaultVersion != "1.0.0" {
+		t.Errorf("before a check = %+v", out)
+	}
+	if n := fx.hitsOf(feedPath); n != 0 {
+		t.Errorf("requests before a check = %d, want 0", n)
+	}
+
+	// With a check: one request, and the list of the feed.
+	out, err = in.Releases(ctx, "basalt", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := fx.hitsOf(feedPath); n != 1 || out.CheckedAt == nil || len(out.Releases) != 3 {
+		t.Fatalf("after a check: requests %d, checked %v, releases %d", n, out.CheckedAt, len(out.Releases))
+	}
+	order := []string{out.Releases[0].Version, out.Releases[1].Version, out.Releases[2].Version}
+	if !slices.Equal(order, []string{"1.3.0-rc.1", "1.2.0", "1.0.0"}) {
+		t.Errorf("order = %q", order)
+	}
+	stable, rc, old := out.Releases[1], out.Releases[0], out.Releases[2]
+	if !stable.Signed || stable.ArchiveBytes != 1234 || !stable.Newer || stable.Installed {
+		t.Errorf("v1.2.0 = %+v", stable)
+	}
+	if !rc.Prerelease {
+		t.Errorf("v1.3.0-rc.1 is not a pre-release: %+v", rc)
+	}
+	if !old.Installed || old.Newer || !old.NotesCut || len(old.Notes) != 16384 {
+		t.Errorf("v1.0.0 = %+v", old)
+	}
+
+	// The cache answers the next read without a request.
+	out, err = in.Releases(ctx, "basalt", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Releases) != 3 || fx.hitsOf(feedPath) != 1 {
+		t.Errorf("the cache answer = %d releases, requests %d", len(out.Releases), fx.hitsOf(feedPath))
+	}
+
+	// A failed check keeps the last list and says why.
+	fx.removeFile(feedPath)
+	out, err = in.Releases(ctx, "basalt", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Releases) != 3 || out.CheckError == "" {
+		t.Errorf("after a failed check = %d releases, check error %q", len(out.Releases), out.CheckError)
+	}
+
+	var ce *Error
+	if _, err := in.Releases(ctx, "vllm", false); !errors.As(err, &ce) || ce.Code != apitypes.CodeEngineChannelNotFound {
+		t.Errorf("an engine without a channel: err = %v", err)
+	}
+}
+
+func TestInstallsAndCancelRefusals(t *testing.T) {
+	fx := newFixture(t)
+	in := fx.installer()
+	job, err := in.Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.wait()
+	list, err := in.Installs(t.Context(), "basalt")
+	if err != nil || len(list.Installs) != 1 || list.Installs[0].ID != job.ID {
+		t.Errorf("installs = %+v, %v; want the one job", list, err)
+	}
+	var ce *Error
+	if _, err := in.Cancel(t.Context(), "basalt", "j-000000000000"); !errors.As(err, &ce) || ce.Code != apitypes.CodeEngineInstallNotFound {
+		t.Errorf("cancel of an unknown job: err = %v", err)
+	}
+	if _, err := in.Cancel(t.Context(), "basalt", job.ID); !errors.As(err, &ce) || ce.Code != apitypes.CodeEngineInstallEnded {
+		t.Errorf("cancel of an ended job: err = %v", err)
+	}
+	if _, err := in.Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: "1.2"}); !errors.As(err, &ce) || ce.Code != apitypes.CodeEngineVersionInvalid {
+		t.Errorf("install of a bad version: err = %v", err)
+	}
+}
+
+func TestCloseCancelsARunningInstall(t *testing.T) {
+	fx := newFixture(t)
+	fx.runner.holds["sync"] = make(chan struct{})
+	in := fx.installer()
+	if _, err := in.Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion}); err != nil {
+		t.Fatal(err)
+	}
+	fx.waitStarted()
+	if err := in.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if end := fx.wait(); end.State != apitypes.EngineInstallCancelled {
+		t.Errorf("state = %s, want cancelled", end.State)
+	}
+	fx.assertNothingLeft()
+	if _, err := in.Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion}); err == nil {
+		t.Error("an install after Close started")
+	}
+}

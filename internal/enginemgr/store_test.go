@@ -285,3 +285,48 @@ func TestTheRecordFileIsOwnerOnly(t *testing.T) {
 		t.Errorf("file mode = %v; want 0600", info.Mode().Perm())
 	}
 }
+
+func TestNoteManagedKeepsTheFactsOfTheInstall(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	s := Open(path, nil, nil, nil)
+	dir := filepath.Join(t.TempDir(), "engines", "basalt", "1.2.0")
+	inst := engine.Installation{Engine: engine.Basalt, Version: "1.2.0", Root: dir, Health: engine.HealthOK}
+	m := Managed{
+		Channel: "upstream", Tag: "v1.2.0", Commit: strings.Repeat("ab", 20),
+		Archive: "basalt-v1.2.0-windows-arm64.zip", ArchiveSHA256: strings.Repeat("cd", 32), UVVersion: "0.0.1",
+	}
+	r, err := s.NoteManaged(engine.Basalt, dir, inst, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Adopted || r.Managed == nil || r.Managed.Tag != "v1.2.0" {
+		t.Fatalf("managed record = %+v, want not adopted and the tag v1.2.0", r)
+	}
+	if !r.Installation().Managed {
+		t.Error("the installation of a managed record is not managed")
+	}
+
+	// A later probe keeps the facts of the install.
+	if _, err := s.Note(engine.Basalt, dir, inst); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := s.Get(r.ID)
+	if !ok || got.Adopted || got.Managed == nil {
+		t.Fatalf("after a probe the record = %+v, want the managed facts kept", got)
+	}
+	reopened := Open(path, nil, nil, nil)
+	again, ok := reopened.Get(r.ID)
+	if !ok || again.Managed == nil || again.Managed.ArchiveSHA256 != m.ArchiveSHA256 {
+		t.Fatalf("after a restart the record = %+v, want the archive hash kept", again)
+	}
+
+	// A copy that the record does not know is adopted.
+	other := filepath.Join(t.TempDir(), "engines", "basalt", "1.1.0")
+	o, err := s.Note(engine.Basalt, other, inst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !o.Adopted || o.Managed != nil {
+		t.Errorf("new copy = %+v, want adopted and no managed facts", o)
+	}
+}

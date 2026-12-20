@@ -1109,6 +1109,510 @@ export const CodeFixNotApplied = "fix_not_applied";
 export const CodeFixRefused = "fix_refused";
 
 //////////
+// source: engine_installs.go
+
+/**
+ * TopicEngineInstall is the topic of the event that an install job sends
+ * when it changes: a step starts or ends, the download moves (at most
+ * twice a second), or the log tail changes. Its data is an EngineInstall.
+ */
+export const TopicEngineInstall = "engine.install";
+/**
+ * TopicEngineInstallFinished is the topic of the last event of a job,
+ * when it is done, failed or cancelled. Its data is the EngineInstall. It
+ * holds what a follower needs without another call: the engine, the
+ * version, the version of the default copy before the job, whether the
+ * new copy became the default, whether an instance still runs on the
+ * older copy, and on a failure the step and the code.
+ */
+export const TopicEngineInstallFinished = "engine.install.finished";
+/**
+ * EngineRelease is one release of the channel of an engine.
+ */
+export interface EngineRelease {
+  /**
+   * Version is the tag without its leading "v", such as "0.10.0".
+   */
+  version: string;
+  /**
+   * Tag is the tag of the release, such as "v0.10.0".
+   */
+  tag: string;
+  /**
+   * PublishedAt is when the release was published, or null when the feed
+   * gave no time.
+   */
+  published_at: string /* RFC 3339 */ | null;
+  /**
+   * Prerelease is true when the publisher marked the release as one, or
+   * when its version has a suffix such as "-rc.1".
+   */
+  prerelease: boolean;
+  /**
+   * Notes are the release notes in Markdown as the publisher wrote them:
+   * text from the internet. The workbench draws them without HTML and
+   * without links that open.
+   */
+  notes: string;
+  /**
+   * NotesCut is true when Notes holds only the first 16 KiB of the notes.
+   */
+  notes_cut: boolean;
+  /**
+   * Signed is true when the release has the signed manifest that an
+   * install needs.
+   */
+  signed: boolean;
+  /**
+   * ArchiveBytes is the size of the archive of this platform as the feed
+   * states it, or 0 when the release has none.
+   */
+  archive_bytes: number /* int64 */;
+  /**
+   * Installed is true when a copy that Spork knows has this version.
+   */
+  installed: boolean;
+  /**
+   * Newer is true when the version is newer than the version of the
+   * default copy. It is false when the engine has no default copy.
+   */
+  newer: boolean;
+}
+/**
+ * EngineReleases is the answer of GET /api/v1/engines/{engine}/releases.
+ * Without refresh=true the daemon answers from its cache of the release
+ * feed and sends no request. With refresh=true it asks the publisher.
+ */
+export interface EngineReleases {
+  /**
+   * Engine is the ID of the engine.
+   */
+  engine: string;
+  /**
+   * Platform is the name of this system in the manifests of the engine,
+   * such as "windows-arm64".
+   */
+  platform: string;
+  /**
+   * CheckedAt is when the publisher last gave or confirmed the list, or
+   * null when Spork has not checked yet.
+   */
+  checked_at: string /* RFC 3339 */ | null;
+  /**
+   * CheckError says why the last check failed while the list of an earlier
+   * check is shown. It is empty otherwise.
+   */
+  check_error: string;
+  /**
+   * DefaultVersion is the version of the default copy, or empty.
+   */
+  default_version: string;
+  /**
+   * CanInstall is false for a session that was made from another machine:
+   * it cannot start or cancel an install.
+   */
+  can_install: boolean;
+  /**
+   * Releases are the releases, the latest publication first, at most 30.
+   */
+  releases: EngineRelease[];
+}
+/**
+ * EngineInstallRequest is the body of POST /api/v1/engines/{engine}/installs.
+ */
+export interface EngineInstallRequest {
+  /**
+   * Version is the version to install, such as "0.10.0". Empty means the
+   * newest release that is not a pre-release.
+   */
+  version: string;
+  /**
+   * MakeDefault makes the new copy the default copy of its engine as the
+   * last step of a job that ends well. It stops nothing: an instance that
+   * runs on the older copy keeps running, and the next start uses the new
+   * default. When the switch fails, the install still counts as done.
+   */
+  make_default: boolean;
+}
+/**
+ * EngineInstallRunning: the job runs. At most one job of an engine runs.
+ */
+export const EngineInstallRunning = "running";
+/**
+ * EngineInstallDone: the copy passed the doctor of its engine and is
+ * recorded.
+ */
+export const EngineInstallDone = "done";
+/**
+ * EngineInstallFailed: a step failed. FailedStep and Code say which and
+ * why. Spork removed what the job wrote.
+ */
+export const EngineInstallFailed = "failed";
+/**
+ * EngineInstallCancelled: somebody cancelled the job, or the daemon
+ * stopped. Spork removed what the job wrote.
+ */
+export const EngineInstallCancelled = "cancelled";
+/**
+ * EngineInstallStepRelease reads the manifest and its signature and
+ * checks them.
+ */
+export const EngineInstallStepRelease = "release";
+/**
+ * EngineInstallStepPreflight checks the free space and the driver.
+ */
+export const EngineInstallStepPreflight = "preflight";
+/**
+ * EngineInstallStepDownload downloads the archive and checks its size
+ * and SHA-256.
+ */
+export const EngineInstallStepDownload = "download";
+/**
+ * EngineInstallStepUnpack unpacks the archive and checks its layout.
+ */
+export const EngineInstallStepUnpack = "unpack";
+/**
+ * EngineInstallStepLibraries copies the libraries that the archive lacks
+ * from a healthy copy.
+ */
+export const EngineInstallStepLibraries = "libraries";
+/**
+ * EngineInstallStepUV gets the pinned uv once.
+ */
+export const EngineInstallStepUV = "uv";
+/**
+ * EngineInstallStepPlace moves the copy to its version folder.
+ */
+export const EngineInstallStepPlace = "place";
+/**
+ * EngineInstallStepEnvironment makes the Python environment with
+ * "uv sync --locked".
+ */
+export const EngineInstallStepEnvironment = "environment";
+/**
+ * EngineInstallStepDoctor runs the doctor of the engine on the copy.
+ */
+export const EngineInstallStepDoctor = "doctor";
+/**
+ * EngineInstallStepRegister records the copy and adds its folder to the
+ * engine folders.
+ */
+export const EngineInstallStepRegister = "register";
+/**
+ * EngineInstallStepMakeDefault makes the copy the default.
+ */
+export const EngineInstallStepMakeDefault = "make_default";
+/**
+ * EngineStepWaiting: the step has not started.
+ */
+export const EngineStepWaiting = "waiting";
+/**
+ * EngineStepRunning: the step runs.
+ */
+export const EngineStepRunning = "running";
+/**
+ * EngineStepDone: the step ended well.
+ */
+export const EngineStepDone = "done";
+/**
+ * EngineStepFailed: the step failed or was cancelled.
+ */
+export const EngineStepFailed = "failed";
+/**
+ * EngineStepSkipped: the engine does not need the step.
+ */
+export const EngineStepSkipped = "skipped";
+/**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailureCancelled = "cancelled";
+/**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailureReleaseNotFound = "release_not_found";
+/**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailureManifestUnreadable = "manifest_unreadable";
+/**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailureSignatureBad = "signature_bad";
+/**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailureManifestMismatch = "manifest_mismatch";
+/**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailureManifestSchema = "manifest_schema";
+/**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailureNoAsset = "no_asset_for_platform";
+/**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailurePreflight = "preflight_failed";
+/**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailureNoSpace = "no_space";
+/**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailureDriverTooOld = "driver_too_old";
+/**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailureDownload = "download_failed";
+/**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailureSizeMismatch = "size_mismatch";
+/**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailureHashMismatch = "hash_mismatch";
+/**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailureUnpack = "unpack_failed";
+/**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailureArchiveRefused = "archive_refused";
+/**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailureLayoutWrong = "layout_wrong";
+/**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailureCublasNotFound = "cublas_not_found";
+/**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailureLibraryCopy = "library_copy_failed";
+/**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailureUVNotPinned = "uv_not_pinned";
+/**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailureUVDownload = "uv_download_failed";
+/**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailureUVVerify = "uv_verify_failed";
+/**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailurePlace = "place_failed";
+/**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailureVersionExists = "version_exists";
+/**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailureEnvFailed = "env_failed";
+/**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailureEnvTimedOut = "env_timed_out";
+/**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailureDoctorFailed = "doctor_failed";
+/**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailureDoctorTimedOut = "doctor_timed_out";
+/**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailureCopyBroken = "copy_broken";
+/**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailureRegister = "register_failed";
+/**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailureInternal = "internal_error";
+/**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailurePathOutsideHome = "path_outside_home";
+/**
+ * EngineInstallStep is one step of an install job.
+ */
+export interface EngineInstallStep {
+  /**
+   * Name is one of the EngineInstallStep names.
+   */
+  name: string;
+  /**
+   * State is one of the EngineStep states.
+   */
+  state: string;
+  /**
+   * DoneBytes and TotalBytes are the progress of a download, or 0.
+   */
+  done_bytes: number /* int64 */;
+  total_bytes: number /* int64 */;
+  /**
+   * Note is a short fact of the step for people, or empty.
+   */
+  note: string;
+}
+/**
+ * EngineInstall is one install job: one version of one engine.
+ */
+export interface EngineInstall {
+  /**
+   * ID names the job, such as "j-0a1b2c3d4e5f".
+   */
+  id: string;
+  /**
+   * Engine is the ID of the engine.
+   */
+  engine: string;
+  /**
+   * Version is the version that the job installs.
+   */
+  version: string;
+  /**
+   * MakeDefault says that the request asked for the switch of the default.
+   */
+  make_default: boolean;
+  /**
+   * State is one of the EngineInstall states.
+   */
+  state: string;
+  /**
+   * Steps are the steps in their order.
+   */
+  steps: EngineInstallStep[];
+  /**
+   * LogTail holds the last lines of the output of uv or of the doctor of
+   * the engine, at most 20.
+   */
+  log_tail: string[];
+  /**
+   * Warnings are facts that did not stop the job, such as a driver
+   * version that Spork could not read.
+   */
+  warnings: string[];
+  /**
+   * FailedStep is the step that failed or was cancelled, or empty.
+   */
+  failed_step: string;
+  /**
+   * Code is one of the InstallFailure codes, or empty.
+   */
+  code: string;
+  /**
+   * Message says what went wrong and what to do, or is empty.
+   */
+  message: string;
+  /**
+   * Detail holds the last lines of the program that failed, at most 4 KiB,
+   * or is empty.
+   */
+  detail: string;
+  /**
+   * CopyID and Folder name the new copy once it is recorded.
+   */
+  copy_id: string;
+  folder: string;
+  /**
+   * PreviousDefaultVersion is the version of the default copy when the job
+   * started, or empty.
+   */
+  previous_default_version: string;
+  /**
+   * MadeDefault is true when the job made the new copy the default.
+   */
+  made_default: boolean;
+  /**
+   * DefaultError says why the switch of the default did not happen, or is
+   * empty.
+   */
+  default_error: string;
+  /**
+   * RunningOnPrevious is true when an instance ran on the previous default
+   * copy when the job ended. It keeps that copy until it is loaded again.
+   */
+  running_on_previous: boolean;
+  /**
+   * StartedAt is when the job started.
+   */
+  started_at: string /* RFC 3339 */;
+  /**
+   * EndedAt is when the job ended, or null while it runs.
+   */
+  ended_at: string /* RFC 3339 */ | null;
+}
+/**
+ * EngineInstallList is the answer of GET /api/v1/engines/{engine}/installs:
+ * the jobs of the engine since the daemon started, oldest first, at most
+ * 20. A job does not survive a restart of the daemon: a stop cancels a
+ * running job, and the next start removes what it left.
+ */
+export interface EngineInstallList {
+  installs: EngineInstall[];
+}
+/**
+ * CodeEngineChannelNotFound: Spork has no release channel for the
+ * engine. The status is 404.
+ */
+export const CodeEngineChannelNotFound = "engine_channel_not_found";
+/**
+ * CodeEngineReleaseNotFound: the channel has no release to install. The
+ * status is 404.
+ */
+export const CodeEngineReleaseNotFound = "engine_release_not_found";
+/**
+ * CodeEngineVersionInvalid: the version is not a version such as 1.2.3.
+ * The status is 400.
+ */
+export const CodeEngineVersionInvalid = "engine_version_invalid";
+/**
+ * CodeEngineVersionInstalled: the version folder of the version exists.
+ * The status is 409.
+ */
+export const CodeEngineVersionInstalled = "engine_version_installed";
+/**
+ * CodeEngineInstallRunning: an install of the engine runs. The detail
+ * holds "job", the ID of that job. The status is 409.
+ */
+export const CodeEngineInstallRunning = "engine_install_running";
+/**
+ * CodeEngineInstallNotFound: this daemon has no such job. The status is
+ * 404.
+ */
+export const CodeEngineInstallNotFound = "engine_install_not_found";
+/**
+ * CodeEngineInstallEnded: the job has ended, so it cannot be cancelled.
+ * The status is 409.
+ */
+export const CodeEngineInstallEnded = "engine_install_ended";
+/**
+ * CodeEngineFeedFailed: Spork could not read the release feed and has
+ * no earlier answer. The status is 502.
+ */
+export const CodeEngineFeedFailed = "engine_feed_failed";
+/**
+ * CodeEngineCopyDefault: the copy is a copy that Spork installed and the
+ * default copy, so its removal, which deletes its folder, is refused.
+ * The status is 409.
+ */
+export const CodeEngineCopyDefault = "engine_copy_default";
+
+//////////
 // source: engines.go
 
 /**
@@ -1239,7 +1743,9 @@ export interface EngineInstallation {
   version: string;
   /**
    * Adopted is true for a copy that the user pointed Spork at. Spork never
-   * changes or deletes an adopted copy.
+   * changes or deletes an adopted copy. It is false for a copy that Spork
+   * installed into its engines folder: removing such a copy deletes its
+   * folder.
    */
   adopted: boolean;
   /**
