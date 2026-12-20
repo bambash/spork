@@ -333,31 +333,72 @@ func TestListenOnLoopback(t *testing.T) {
 	}
 }
 
-// When another program holds [::1] with the port, the gateway does not start
-// and holds nothing.
-func TestListenFailsWhenAnotherProgramHoldsTheIPv6Address(t *testing.T) {
-	other, err := net.Listen("tcp", "[::1]:0")
+// bothFamilies returns a listener on 127.0.0.1 and one on [::1] that share a
+// port. Another program can hold that port on either family, so the helper
+// tries a new port when the [::1] bind fails. It skips the test when this
+// machine has no IPv6 loopback.
+func bothFamilies(t *testing.T) (v4, v6 net.Listener, port int) {
+	t.Helper()
+	probe, err := net.Listen("tcp", "[::1]:0")
 	if err != nil {
 		t.Skipf("this machine cannot bind [::1]: %v", err)
 	}
-	defer other.Close()
-	port := other.Addr().(*net.TCPAddr).Port
+	probe.Close()
+	var last error
+	for range 50 {
+		l4, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("listen on 127.0.0.1: %v", err)
+		}
+		p := l4.Addr().(*net.TCPAddr).Port
+		l6, err := net.Listen("tcp", "[::1]:"+strconv.Itoa(p))
+		if err == nil {
+			return l4, l6, p
+		}
+		last = err
+		l4.Close()
+	}
+	t.Fatalf("no port is free on both 127.0.0.1 and [::1] after 50 tries: %v", last)
+	return nil, nil, 0
+}
 
-	clock := fake.NewManualClock(time.Now())
-	ls, err := ListenWith(ListenOptions{Clock: clock}, "127.0.0.1", port)
-	var ge *Error
-	if ls != nil || !errors.As(err, &ge) || ge.Code != CodePortInUse {
-		t.Fatalf("Listen = %v, %v; want port_in_use", ls, err)
+// When another program holds [::1] with the port, the gateway does not start
+// and holds nothing.
+func TestListenFailsWhenAnotherProgramHoldsTheIPv6Address(t *testing.T) {
+	const attempts = 5
+	var raced string
+	for range attempts {
+		v4, other, port := bothFamilies(t)
+		// The gateway must bind 127.0.0.1 itself, so the test closes its
+		// listener there. Another program can take the port in this gap.
+		v4.Close()
+		clock := fake.NewManualClock(time.Now())
+		ls, err := ListenWith(ListenOptions{Clock: clock}, "127.0.0.1", port)
+		var ge *Error
+		if ls != nil || !errors.As(err, &ge) || ge.Code != CodePortInUse {
+			other.Close()
+			t.Fatalf("Listen = %v, %v; want port_in_use", ls, err)
+		}
+		if !strings.Contains(ge.Message, "[::1]:"+strconv.Itoa(port)) &&
+			strings.Contains(ge.Message, "127.0.0.1:"+strconv.Itoa(port)) {
+			// Another program took 127.0.0.1 in the gap. Try a new port.
+			other.Close()
+			raced = ge.Message
+			continue
+		}
+		other.Close()
+		if !strings.Contains(ge.Message, "[::1]:"+strconv.Itoa(port)) {
+			t.Errorf("the message %q does not name the address", ge.Message)
+		}
+		// Nothing is left on 127.0.0.1: the port can be bound again.
+		again, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
+		if err != nil {
+			t.Fatalf("the failed start left 127.0.0.1:%d held: %v", port, err)
+		}
+		again.Close()
+		return
 	}
-	if !strings.Contains(ge.Message, "[::1]:"+strconv.Itoa(port)) {
-		t.Errorf("the message %q does not name the address", ge.Message)
-	}
-	// Nothing is left on 127.0.0.1: the port can be bound again.
-	again, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
-	if err != nil {
-		t.Fatalf("the failed start left 127.0.0.1:%d held: %v", port, err)
-	}
-	again.Close()
+	t.Fatalf("all %d attempts raced for 127.0.0.1; last message %q", attempts, raced)
 }
 
 // The same with 127.0.0.1 held by another program.
