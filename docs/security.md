@@ -91,6 +91,7 @@ other request follows something that you asked for.
 | Hugging Face downloads | `huggingface.co`, and the file-storage hosts that it redirects a download to | When you download. A download that was running or waiting when Spork stopped goes on when Spork starts again. | Pause or cancel the download in the **Downloads** list. |
 | The archive of an engine release | The release pages of the repository of the engine on `github.com`, or the host of the repository that you set | When you install or update an engine. | Do not install. |
 | The pinned `uv` program | `github.com/astral-sh` | During the first install of Basalt, and when the kept copy fails its check. | Do not install. |
+| The cuBLAS libraries of Basalt | `developer.download.nvidia.com` | During an install of Basalt, only when no copy on the laptop has the libraries. | Do not install. |
 | Python and the Python packages of an engine | The addresses that the lock file of the release names | During an install of Basalt, when `uv` makes the Python environment. | Do not install. |
 
 Each request that Spork itself sends has the `User-Agent` header `spork/<version>`, and nothing

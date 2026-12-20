@@ -1328,6 +1328,13 @@ export interface EngineReleases {
    */
   can_install: boolean;
   /**
+   * LibrariesLicence is the address of the licence of the libraries that
+   * an install of the engine can download on this system, such as NVIDIA's
+   * cuBLAS for Basalt. The Engines page links it before an install starts.
+   * It is absent when an install of the engine downloads no libraries.
+   */
+  libraries_licence?: string;
+  /**
    * Releases are the releases, the latest publication first, at most 30.
    */
   releases: EngineRelease[];
@@ -1490,8 +1497,9 @@ export const EngineInstallStepDownload = "download";
  */
 export const EngineInstallStepUnpack = "unpack";
 /**
- * EngineInstallStepLibraries copies the libraries that the archive lacks
- * from a healthy copy.
+ * EngineInstallStepLibraries puts the libraries that the archive lacks
+ * beside the program. A healthy copy lends them, or, when no copy has
+ * them, Spork downloads the archive that it pins for the platform.
  */
 export const EngineInstallStepLibraries = "libraries";
 /**
@@ -1612,6 +1620,10 @@ export const InstallFailureCublasNotFound = "cublas_not_found";
  * The codes of a failed or cancelled install job, in EngineInstall.Code.
  */
 export const InstallFailureLibraryCopy = "library_copy_failed";
+/**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailureLibraryDownload = "library_download_failed";
 /**
  * The codes of a failed or cancelled install job, in EngineInstall.Code.
  */

@@ -7,6 +7,7 @@ import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { formatDate, sizeText } from "../../ui/format";
+import { Link } from "../../ui/Link";
 import { Notice } from "../../ui/Notice";
 import { ModelCard } from "../discover/ModelCard";
 import { messageOf } from "../serve/Serve";
@@ -169,6 +170,14 @@ export function ReleasePanel({ engine }: ReleasePanelProps) {
         </div>
       ) : data !== undefined && data.checked_at !== null ? (
         <p className={styles.quiet}>{t("engines.release.none")}</p>
+      ) : null}
+      {data !== undefined && data.libraries_licence !== undefined && data.libraries_licence !== "" ? (
+        <p className={styles.quiet}>
+          {t("engines.release.librariesNotice", { engine: engine.name })}{" "}
+          <Link href={data.libraries_licence} external>
+            {t("engines.release.librariesLicence")}
+          </Link>
+        </p>
       ) : null}
       {signedMirror ? <p className={styles.quiet}>{t("engines.release.signedMirror")}</p> : null}
 

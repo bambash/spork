@@ -93,6 +93,11 @@ type EngineReleases struct {
 	// CanInstall is false for a session that was made from another machine:
 	// it cannot start or cancel an install.
 	CanInstall bool `json:"can_install"`
+	// LibrariesLicence is the address of the licence of the libraries that
+	// an install of the engine can download on this system, such as NVIDIA's
+	// cuBLAS for Basalt. The Engines page links it before an install starts.
+	// It is absent when an install of the engine downloads no libraries.
+	LibrariesLicence string `json:"libraries_licence,omitempty"`
 	// Releases are the releases, the latest publication first, at most 30.
 	Releases []EngineRelease `json:"releases"`
 }
@@ -211,8 +216,9 @@ const (
 	EngineInstallStepDownload = "download"
 	// EngineInstallStepUnpack unpacks the archive and checks its layout.
 	EngineInstallStepUnpack = "unpack"
-	// EngineInstallStepLibraries copies the libraries that the archive lacks
-	// from a healthy copy.
+	// EngineInstallStepLibraries puts the libraries that the archive lacks
+	// beside the program. A healthy copy lends them, or, when no copy has
+	// them, Spork downloads the archive that it pins for the platform.
 	EngineInstallStepLibraries = "libraries"
 	// EngineInstallStepUV gets the pinned uv once.
 	EngineInstallStepUV = "uv"
@@ -264,6 +270,7 @@ const (
 	InstallFailureLayoutWrong        = "layout_wrong"
 	InstallFailureCublasNotFound     = "cublas_not_found"
 	InstallFailureLibraryCopy        = "library_copy_failed"
+	InstallFailureLibraryDownload    = "library_download_failed"
 	InstallFailureUVNotPinned        = "uv_not_pinned"
 	InstallFailureUVDownload         = "uv_download_failed"
 	InstallFailureUVVerify           = "uv_verify_failed"

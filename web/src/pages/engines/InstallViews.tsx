@@ -1,9 +1,4 @@
-import {
-  EngineStepRunning,
-  type Engine,
-  type EngineInstall,
-  EngineInstallStepDownload,
-} from "../../api/types.gen";
+import { EngineStepRunning, type Engine, type EngineInstall } from "../../api/types.gen";
 import { useT } from "../../strings";
 import { Button } from "../../ui/Button";
 import { Meter } from "../../ui/Meter";
@@ -38,7 +33,7 @@ export function InstallProgress({
   if (compact) {
     return (
       <div className={styles.release}>
-        {current !== undefined && current.name === EngineInstallStepDownload && current.total_bytes > 0 ? (
+        {current !== undefined && current.total_bytes > 0 ? (
           <Meter label={t("notify.engineInstall.progress")} value={current.done_bytes} max={current.total_bytes} />
         ) : null}
         <div className={styles.actions}>
@@ -67,7 +62,7 @@ export function InstallProgress({
       <ol className={styles.steps} aria-label={t("engines.install.steps")}>
         {job.steps.map((step) => (
           <li key={step.name}>
-            {step.name === EngineInstallStepDownload && step.state === EngineStepRunning && step.total_bytes > 0 ? (
+            {step.state === EngineStepRunning && step.total_bytes > 0 ? (
               <Meter label={t(stepKey(step.name))} value={step.done_bytes} max={step.total_bytes} />
             ) : (
               <span>

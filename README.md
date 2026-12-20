@@ -48,9 +48,6 @@ Spork sets up and maintains Basalt:
 - Keeps versions side by side. You choose the default version.
 - Starts each model with its full context length.
 
-**Note:** The first install needs the two cuBLAS libraries from an existing copy of
-Basalt. See [issue 4](https://github.com/bambash/spork/issues/4).
-
 ### Models
 
 Name a model in a request, and Spork loads it.

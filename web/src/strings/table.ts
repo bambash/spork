@@ -199,6 +199,9 @@ export const table = {
   "about.engines.installs": "Spork installs it",
   "about.engines.adopts": "You point Spork at your copy",
   "about.engines.notRecorded": "Not recorded yet",
+  "about.engines.cublas":
+    "Basalt needs two NVIDIA cuBLAS libraries beside its program. When no copy of Basalt on this machine has them, Spork downloads them from NVIDIA during the install and keeps NVIDIA's licence file beside them. They are NVIDIA software under NVIDIA's licence, not under the licence of Spork.",
+  "about.engines.cublasLicence": "The NVIDIA CUDA Toolkit licence",
   "about.components.title": "Components",
   "about.components.intro":
     "The program and the workbench include these third-party components. The file NOTICE beside the program holds the same list.",
@@ -1238,7 +1241,7 @@ export const table = {
   "engines.install.step.preflight": "Check the disk and the driver",
   "engines.install.step.download": "Download the archive",
   "engines.install.step.unpack": "Unpack and check the files",
-  "engines.install.step.libraries": "Copy the cuBLAS libraries",
+  "engines.install.step.libraries": "Get the cuBLAS libraries",
   "engines.install.step.uv": "Get the Python tool",
   "engines.install.step.place": "Move the copy to its folder",
   "engines.install.step.environment": "Make the Python environment",
@@ -1395,6 +1398,9 @@ export const table = {
   "engines.release.confirm.runs": "Installing it runs its code on this machine.",
   "engines.release.confirm.signed": "The release carries a signed manifest. Spork checks the signature during the install.",
   "engines.release.confirm.back": "Do not install",
+  "engines.release.librariesNotice":
+    "If no copy of {engine} on this laptop has the cuBLAS libraries, Spork downloads them from NVIDIA. The NVIDIA CUDA licence applies to them.",
+  "engines.release.librariesLicence": "Read the licence",
   "notify.engineInstall.unverified":
     "Spork cannot verify this release, so it does not install it from here. View opens the Engines page, which asks before an install.",
   "notify.engineInstall.unknown":
