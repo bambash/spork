@@ -38,8 +38,9 @@ func newServeCmd(deps *daemonDeps) *cobra.Command {
 			"With --demo, Spork runs with a pretend engine and pretend models in a new\n" +
 			"home folder in the temporary folder of the system, on ports that the system\n" +
 			"chooses. It opens the workbench in the browser, signed in, and removes the\n" +
-			"folder when it stops. It reads nothing in the home folder of Spork, and it\n" +
-			"does not touch a Spork daemon that runs or its engines.\n\n" +
+			"folder when it stops. It also removes the folder of an earlier demo that\n" +
+			"ended without this cleanup. It reads nothing in the home folder of Spork, and\n" +
+			"it does not touch a Spork daemon that runs or its engines.\n\n" +
 			"A port of 0 lets the system choose a free port.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

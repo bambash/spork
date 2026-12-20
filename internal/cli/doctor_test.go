@@ -296,3 +296,13 @@ func TestRunningDaemonPorts(t *testing.T) {
 		t.Errorf("ports on a home without a run file = %v, want nil", got)
 	}
 }
+
+func TestDoctorHelpSaysThatNoFixIsOffered(t *testing.T) {
+	_, out, _ := run(t, "doctor", "--help")
+	if !strings.Contains(out, "Doctor offers no fix today.") {
+		t.Errorf("the help of doctor does not say that no fix is offered:\n%s", out)
+	}
+	if strings.Contains(out, "fix what can be fixed") {
+		t.Errorf("the help of doctor still offers fixes:\n%s", out)
+	}
+}
