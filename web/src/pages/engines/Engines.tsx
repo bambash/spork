@@ -16,18 +16,22 @@ import { isNotAvailable, useModels } from "../serve/fleet";
 import { messageOf } from "../serve/Serve";
 import { CopyList } from "./CopyList";
 import { ENGINE_COPIES_FEATURE, isAdvanced, modelCount, purposeKey, stateLabel, useEngines } from "./engineData";
+import { ENGINE_INSTALL_FEATURE, hasChannel } from "./installData";
 import styles from "./Engines.module.css";
 import { FolderSettings } from "./FolderSettings";
+import { ReleasePanel } from "./ReleasePanel";
 
 /** One engine: what it is for, the copy that Spork found, and the models it would serve. */
 function EngineCard({
   engine,
   models,
   copyActions,
+  installs,
 }: {
   readonly engine: Engine;
   readonly models: number | null;
   readonly copyActions: boolean;
+  readonly installs: boolean;
 }) {
   const t = useT();
   const state = stateLabel(engine.state);
@@ -59,6 +63,7 @@ function EngineCard({
       <LeaderList items={facts} unknownText={t("engines.unknown")} />
       {engine.problem !== "" && engine.installations.length === 0 ? <p className={styles.text}>{engine.problem}</p> : null}
       <CopyList engine={engine} actions={copyActions} />
+      {installs && hasChannel(engine.id) ? <ReleasePanel engine={engine} /> : null}
       {found ? null : <p className={styles.quiet}>{t("engines.notFound.hint")}</p>}
       {models === null ? null : (
         <p className={styles.quiet}>
@@ -76,6 +81,7 @@ export function Engines() {
   const models = useModels();
   const meta = useMeta();
   const copyActions = meta.data?.features.includes(ENGINE_COPIES_FEATURE) ?? false;
+  const installs = meta.data?.features.includes(ENGINE_INSTALL_FEATURE) ?? false;
   const list = models.data?.models;
 
   let body: ReactNode;
@@ -114,6 +120,7 @@ export function Engines() {
             engine={engine}
             models={list === undefined ? null : modelCount(list, engine.id)}
             copyActions={copyActions}
+            installs={installs}
           />
         ))}
       </div>

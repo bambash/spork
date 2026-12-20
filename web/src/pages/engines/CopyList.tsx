@@ -101,17 +101,19 @@ export function CopyList({ engine, actions }: CopyListProps) {
                   >
                     {t("engines.copy.check")}
                   </Button>
-                  <Button
-                    size="small"
-                    variant="quiet"
-                    aria-label={t("engines.copy.remove.named", { folder: copy.folder })}
-                    onClick={() => {
-                      remove.reset();
-                      setRemoving(copy);
-                    }}
-                  >
-                    {t("engines.copy.remove")}
-                  </Button>
+                  {copy.adopted || !copy.default ? (
+                    <Button
+                      size="small"
+                      variant="quiet"
+                      aria-label={t("engines.copy.remove.named", { folder: copy.folder })}
+                      onClick={() => {
+                        remove.reset();
+                        setRemoving(copy);
+                      }}
+                    >
+                      {t("engines.copy.remove")}
+                    </Button>
+                  ) : null}
                 </div>
               ) : null}
               {checking ? (
@@ -152,7 +154,11 @@ export function CopyList({ engine, actions }: CopyListProps) {
             </>
           }
         >
-          <p className={styles.text}>{t("engines.copy.remove.body", { folder: removing.folder })}</p>
+          <p className={styles.text}>
+            {removing.adopted
+              ? t("engines.copy.remove.body", { folder: removing.folder })
+              : t("engines.copy.remove.bodyManaged", { version: removing.version, folder: removing.folder })}
+          </p>
           {remove.isError ? (
             <Notice kind="failure" live title={t("engines.copy.remove.failed")}>
               {messageOf(t, remove.error)}

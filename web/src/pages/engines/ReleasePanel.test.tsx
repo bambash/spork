@@ -1,0 +1,308 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, test } from "vitest";
+import { Router } from "wouter";
+import { memoryLocation } from "wouter/memory-location";
+
+import { ApiProvider } from "../../api/provider";
+import type { Engine, EngineInstall, EngineInstallation, EngineRelease, EngineReleases } from "../../api/types.gen";
+import { PrefsProvider } from "../../app/prefs";
+import { signedInApi, type TestApi } from "../../test/api";
+import { FakeDaemon, fakeMeta } from "../../test/fakeDaemon";
+import { Engines } from "./Engines";
+
+let current: TestApi | null = null;
+
+afterEach(() => {
+  current?.api.stop();
+  current = null;
+});
+
+async function renderEngines(daemon: FakeDaemon) {
+  current = await signedInApi(daemon);
+  const { hook } = memoryLocation({ path: "/engines" });
+  return render(
+    <Router hook={hook}>
+      <PrefsProvider>
+        <ApiProvider api={current.api}>
+          <Engines />
+        </ApiProvider>
+      </PrefsProvider>
+    </Router>,
+  );
+}
+
+/** The copy of Basalt that is the default. Invented values. */
+const defaultCopy: EngineInstallation = {
+  id: "c-1a1b1c1d1e1f2021", folder: "/engines/basalt", program: "/engines/basalt/bin/basalt", version: "0.8.0",
+  adopted: true, health: "ok", problems: [], default: true,
+};
+
+/** Basalt with one copy, which is the default. Invented values. */
+const basaltWithCopy: Engine = {
+  id: "basalt", name: "Basalt", formats: ["basalt_pack"], state: "working", folder: "/engines/basalt",
+  program: "/engines/basalt/bin/basalt", version: "0.8.0", problem: "",
+  installations: [defaultCopy],
+};
+
+/** The releases of Basalt. Invented values. */
+function releasesOf(releases: EngineRelease[], extra: Partial<EngineReleases> = {}): EngineReleases {
+  return {
+    engine: "basalt", platform: "windows-arm64", checked_at: "2026-01-01T00:00:00Z", check_error: "",
+    default_version: "0.8.0", can_install: true, releases,
+    ...extra,
+  };
+}
+
+const newer: EngineRelease = {
+  version: "0.10.0", tag: "v0.10.0", published_at: "2026-01-01T00:00:00Z", prerelease: false,
+  notes: "## Changes\n- invented change", notes_cut: false, signed: true, archive_bytes: 97_051_989,
+  installed: false, newer: true,
+};
+const older: EngineRelease = { ...newer, version: "0.9.0", tag: "v0.9.0", newer: false, notes: "" };
+
+/** A daemon with the install routes, Basalt with its copy, and the given releases saved. */
+function installDaemon(saved: EngineReleases | null = releasesOf([newer, older])): FakeDaemon {
+  const daemon = new FakeDaemon();
+  daemon.engines = [basaltWithCopy];
+  daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
+  if (saved !== null) {
+    daemon.engineReleases.basalt = saved;
+  }
+  return daemon;
+}
+
+describe("the releases of Basalt", () => {
+  test("sends no check before the user asks", async () => {
+    const daemon = installDaemon(null);
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    expect(
+      await screen.findByText("Spork has not checked for releases yet. It checks only when you ask."),
+    ).toBeInTheDocument();
+    expect(daemon.releaseReads).toEqual(["cache"]);
+
+    await user.click(screen.getByRole("button", { name: "Check for updates" }));
+    expect(await screen.findByText(/Last checked/)).toBeInTheDocument();
+    await waitFor(() => expect(daemon.releaseReads).toEqual(["cache", "refresh"]));
+  });
+
+  test("updates in one click and makes the new copy the default, without a dialog", async () => {
+    const daemon = installDaemon();
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    const button = await screen.findByRole("button", { name: "Update Basalt to 0.10.0" });
+    const panel = screen.getByRole("region", { name: "Releases" });
+    expect(within(panel).getByText(/makes it the default/)).toBeInTheDocument();
+    expect(within(panel).getByText(/is not stopped/)).toBeInTheDocument();
+
+    await user.click(button);
+    await waitFor(() => expect(daemon.installRequests).toEqual([{ version: "0.10.0", make_default: true }]));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(await screen.findByText(/Installing Basalt 0.10.0/)).toBeInTheDocument();
+    expect(screen.getByText("Read and verify the release: waiting")).toBeInTheDocument();
+  });
+
+  test("installs another release without changing the default", async () => {
+    const daemon = installDaemon();
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    const list = await screen.findByRole("list", { name: "Other releases" });
+    await user.click(within(list).getByRole("button", { name: "Install 0.9.0" }));
+    await waitFor(() => expect(daemon.installRequests).toEqual([{ version: "0.9.0", make_default: false }]));
+  });
+
+  test("makes a plain install when there is no default copy", async () => {
+    const daemon = installDaemon();
+    daemon.engines = [{ ...basaltWithCopy, installations: [{ ...defaultCopy, default: false }] }];
+    await renderEngines(daemon);
+    expect(await screen.findByRole("button", { name: "Install 0.10.0" })).toBeInTheDocument();
+    expect(screen.getByText(/does not change the default/)).toBeInTheDocument();
+  });
+
+  test("shows the progress and the output, and cancels", async () => {
+    const daemon = installDaemon();
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    await user.click(await screen.findByRole("button", { name: "Update Basalt to 0.10.0" }));
+    await screen.findByText(/Installing Basalt 0.10.0/);
+
+    daemon.updateInstall("basalt", {
+      steps: [
+        { name: "release", state: "done", done_bytes: 0, total_bytes: 0, note: "" },
+        { name: "download", state: "running", done_bytes: 50, total_bytes: 100, note: "" },
+      ],
+      log_tail: ["Resolved 12 packages"],
+    });
+    expect(await screen.findByRole("meter", { name: "Download the archive" })).toBeInTheDocument();
+    expect(screen.getByText("Resolved 12 packages")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Cancel the install of Basalt 0.10.0" }));
+    expect(await screen.findByText("The install of Basalt 0.10.0 was cancelled")).toBeInTheDocument();
+  });
+
+  test("shows the result of a done update", async () => {
+    const daemon = installDaemon();
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    await user.click(await screen.findByRole("button", { name: "Update Basalt to 0.10.0" }));
+    await screen.findByText(/Installing Basalt 0.10.0/);
+    const before = daemon.engineReads;
+
+    daemon.updateInstall(
+      "basalt",
+      { state: "done", made_default: true, ended_at: "2026-01-01T00:05:00Z" },
+      true,
+    );
+    expect(await screen.findByText("It is the default now. The model that runs now keeps its engine until it is loaded again.")).toBeInTheDocument();
+    expect(screen.getByText("Basalt 0.10.0 is installed")).toBeInTheDocument();
+    await waitFor(() => expect(daemon.engineReads).toBeGreaterThan(before));
+  });
+
+  test("shows a failed install with its step and its lines", async () => {
+    const daemon = installDaemon();
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    await user.click(await screen.findByRole("button", { name: "Update Basalt to 0.10.0" }));
+    await screen.findByText(/Installing Basalt 0.10.0/);
+
+    daemon.updateInstall(
+      "basalt",
+      {
+        state: "failed",
+        failed_step: "doctor",
+        code: "doctor_failed",
+        message: "The doctor found a problem.",
+        detail: "cuBLAS: an invented problem line",
+      },
+      true,
+    );
+    expect(await screen.findByText("The install of Basalt 0.10.0 failed")).toBeInTheDocument();
+    expect(screen.getByText("Step: Run the engine's own check. Spork removed what it had written.")).toBeInTheDocument();
+    expect(screen.getByText("cuBLAS: an invented problem line")).toBeInTheDocument();
+  });
+
+  test("a session of another device cannot install", async () => {
+    const daemon = installDaemon(releasesOf([newer, older], { can_install: false }));
+    await renderEngines(daemon);
+    expect(await screen.findByRole("button", { name: "Update Basalt to 0.10.0" })).toBeDisabled();
+    expect(
+      screen.getByText("Only a workbench that signed in on the machine that runs Spork can install an engine."),
+    ).toBeInTheDocument();
+  });
+
+  test("draws the notes without HTML", async () => {
+    const daemon = installDaemon(
+      releasesOf([{ ...newer, notes: "<img src=x onerror=alert(1)> invented" }, older]),
+    );
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    await user.click(await screen.findByText("What changed"));
+    expect(await screen.findByText(/invented/)).toBeInTheDocument();
+    expect(document.querySelector("img")).toBeNull();
+  });
+
+  test("shows no release section without the feature", async () => {
+    const daemon = installDaemon();
+    daemon.meta = { ...fakeMeta };
+    await renderEngines(daemon);
+    await screen.findByRole("group", { name: "Basalt" });
+    expect(screen.queryByRole("button", { name: "Check for updates" })).not.toBeInTheDocument();
+    expect(daemon.releaseReads).toEqual([]);
+  });
+});
+
+/** A job that runs, with its first step running. Invented values. */
+function runningJob(): EngineInstall {
+  return {
+    id: "j-0a1b2c3d4e5f", engine: "basalt", version: "0.10.0", make_default: true, state: "running",
+    steps: [
+      { name: "release", state: "done", done_bytes: 0, total_bytes: 0, note: "" },
+      { name: "download", state: "running", done_bytes: 0, total_bytes: 0, note: "" },
+      { name: "unpack", state: "waiting", done_bytes: 0, total_bytes: 0, note: "" },
+    ],
+    log_tail: ["Invented log line"], warnings: [], failed_step: "", code: "", message: "", detail: "",
+    copy_id: "", folder: "", previous_default_version: "0.8.0", made_default: false, default_error: "",
+    running_on_previous: false, started_at: "2026-01-01T00:00:00Z", ended_at: null,
+  };
+}
+
+describe("the install views", () => {
+  test("announces only the title and the current step, not the log", async () => {
+    const daemon = installDaemon();
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    await user.click(await screen.findByRole("button", { name: "Update Basalt to 0.10.0" }));
+    await screen.findByText(/Installing Basalt 0.10.0/);
+    daemon.updateInstall("basalt", {
+      steps: [
+        { name: "release", state: "done", done_bytes: 0, total_bytes: 0, note: "" },
+        { name: "download", state: "running", done_bytes: 0, total_bytes: 0, note: "" },
+      ],
+      log_tail: ["Resolved 12 packages"],
+    });
+
+    const live = await screen.findByText(/Now: Download the archive/);
+    expect(live).toHaveAttribute("role", "status");
+    expect(live.textContent).not.toContain("Resolved 12 packages");
+    expect(screen.getByText("Resolved 12 packages")).not.toHaveAttribute("role", "status");
+  });
+
+  test("shows the log and the code of a failed install with no detail", async () => {
+    const daemon = installDaemon();
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    await user.click(await screen.findByRole("button", { name: "Update Basalt to 0.10.0" }));
+    await screen.findByText(/Installing Basalt 0.10.0/);
+    daemon.updateInstall(
+      "basalt",
+      { state: "failed", failed_step: "doctor", code: "doctor_failed", message: "The doctor found a problem.", detail: "", log_tail: ["Invented tail line"] },
+      true,
+    );
+    expect(await screen.findByText("The install of Basalt 0.10.0 failed")).toBeInTheDocument();
+    expect(screen.getByText("Code: doctor_failed")).toBeInTheDocument();
+    expect(screen.getByText("Invented tail line")).toBeInTheDocument();
+  });
+
+  test("shows the daemon's message when it refuses an install", async () => {
+    const daemon = installDaemon();
+    daemon.refuseInstall = { status: 409, code: "engine_version_installed", message: "Basalt 0.10.0 is already here." };
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    await user.click(await screen.findByRole("button", { name: "Update Basalt to 0.10.0" }));
+    expect(await screen.findByText("The install did not start")).toBeInTheDocument();
+    expect(screen.getByText("Basalt 0.10.0 is already here.")).toBeInTheDocument();
+  });
+
+  test("attaches to an install that another tab started, with no failure notice", async () => {
+    const daemon = installDaemon();
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    const button = await screen.findByRole("button", { name: "Update Basalt to 0.10.0" });
+    // The other tab starts a job that this page does not know yet: no event reaches it.
+    daemon.engineInstalls.basalt = [runningJob()];
+    await user.click(button);
+    expect(await screen.findByText(/Installing Basalt 0.10.0/)).toBeInTheDocument();
+    expect(screen.queryByText("The install did not start")).not.toBeInTheDocument();
+  });
+
+  test("shows a running install when the page mounts, with no click", async () => {
+    const daemon = installDaemon();
+    daemon.engineInstalls.basalt = [runningJob()];
+    await renderEngines(daemon);
+    expect(await screen.findByText(/Installing Basalt 0.10.0/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Cancel the install of Basalt 0.10.0" })).toBeInTheDocument();
+  });
+
+  test("shows the daemon's message when it refuses a cancel, and the job keeps running", async () => {
+    const daemon = installDaemon();
+    daemon.engineInstalls.basalt = [runningJob()];
+    daemon.refuseCancel = { status: 409, code: "engine_install_ended", message: "The install has ended already." };
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    await user.click(await screen.findByRole("button", { name: "Cancel the install of Basalt 0.10.0" }));
+    expect(await screen.findByText("The install was not cancelled")).toBeInTheDocument();
+    expect(screen.getByText("The install has ended already.")).toBeInTheDocument();
+    expect(screen.getByText(/Installing Basalt 0.10.0/)).toBeInTheDocument();
+  });
+});

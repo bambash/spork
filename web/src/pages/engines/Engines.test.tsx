@@ -290,6 +290,39 @@ describe("the copies of an engine", () => {
     expect(items).toHaveLength(2);
   });
 
+  test("says that a copy Spork installed loses its folder, and offers no removal of the default one", async () => {
+    const installed = { ...copyNext, adopted: false };
+    const daemon = copiesDaemon();
+    daemon.engines = [{ ...basalt, installations: [{ ...copyMain, adopted: false }, installed] }];
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    await screen.findByRole("list", { name: "Copies of Basalt" });
+    expect(screen.queryByRole("button", { name: "Remove the copy in /engines/basalt from Spork" })).toBeNull();
+    await user.click(await screen.findByRole("button", { name: "Remove the copy in /engines/basalt-next from Spork" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Remove this copy of Basalt from Spork?" });
+    expect(
+      within(dialog).getByText(/Spork installed this copy, version 0.9.1, so it also deletes its folder/),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByText(/Nothing on the disk is deleted/)).toBeNull();
+  });
+
+  test("shows the daemon's message when it refuses to remove the default copy, and keeps the copy", async () => {
+    const daemon = copiesDaemon();
+    daemon.refuseCopy = {
+      status: 409, code: "engine_copy_default", message: "Spork cannot remove the default copy. Make another copy the default first.",
+    };
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    await user.click(await screen.findByRole("button", { name: "Remove the copy in /engines/basalt-next from Spork" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Remove this copy of Basalt from Spork?" });
+    await user.click(within(dialog).getByRole("button", { name: "Remove from Spork" }));
+    expect(
+      await within(dialog).findByText("Spork cannot remove the default copy. Make another copy the default first."),
+    ).toBeInTheDocument();
+    const items = within(await screen.findByRole("list", { name: "Copies of Basalt" })).getAllByRole("listitem");
+    expect(items).toHaveLength(3);
+  });
+
   test("keeps the copy when asked", async () => {
     const daemon = copiesDaemon();
     const user = userEvent.setup();

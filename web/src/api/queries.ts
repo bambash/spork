@@ -8,6 +8,8 @@ import { QueryClient, type QueryKey } from "@tanstack/react-query";
 
 import type { EventStream } from "./events";
 import {
+  TopicEngineInstall,
+  TopicEngineInstallFinished,
   TopicFleetInstance,
   TopicFleetPolicy,
   TopicHubDownload,
@@ -41,6 +43,10 @@ export const queryKeys = {
   engines: ["engines"],
   /** GET /api/v1/settings/engines. */
   engineFolders: ["settings.engines"],
+  /** GET /api/v1/engines/{engine}/releases from the cache of the daemon. The query adds the engine ID. */
+  engineReleases: ["engines.releases"],
+  /** GET /api/v1/engines/{engine}/installs. The query adds the engine ID. The event stream says when it changes. */
+  engineInstalls: ["engines.installs"],
   /**
    * GET /api/v1/vitals/history. Home appends each vitals.sample event to it,
    * so the topic has no row in topicQueries.
@@ -93,6 +99,10 @@ export const topicQueries: Readonly<Record<string, readonly QueryKey[]>> = {
   [TopicHubDownloadFinished]: [queryKeys.hubDownloads, queryKeys.models, queryKeys.libraryStorage],
   // A change of the notifications: a new one, read, dismissed or resolved.
   [TopicNotification]: [queryKeys.notifications],
+  // A change of an install job: a step, the download, the output.
+  [TopicEngineInstall]: [queryKeys.engineInstalls],
+  // An install that ended: the copies and the releases change too.
+  [TopicEngineInstallFinished]: [queryKeys.engineInstalls, queryKeys.engines, queryKeys.engineReleases],
 };
 
 /**
