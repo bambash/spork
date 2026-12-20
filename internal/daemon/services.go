@@ -52,6 +52,9 @@ type wiring struct {
 	version     version.Info
 	log         *slog.Logger
 	clock       clock
+	// checkUpdates says that the daily check of the engine releases may run.
+	// The real system has it; a test system does not.
+	checkUpdates bool
 	// controlPort is the port that the control listener is bound to.
 	controlPort int
 	// controlBind is where the control listener is bound.
@@ -417,7 +420,8 @@ func buildServices(ctx context.Context, w *wiring) error {
 	// and of a download that ended from the events of the fleet and of the
 	// downloads, and keep their list in the state folder. Demo mode has them
 	// too: a load of the fake engine can fail.
-	w.services.Notifications = startNotifications(ctx, w)
+	notes := startNotifications(ctx, w)
+	w.services.Notifications = notes
 
 	// The installs of engine releases. A job downloads a release of an
 	// engine that has a channel, checks it, and records it as a managed
@@ -430,6 +434,16 @@ func buildServices(ctx context.Context, w *wiring) error {
 		} else {
 			w.onShutdown("engine installs", installer.Close)
 			w.services.EngineInstalls = installer
+			// The finished installs become notifications, whichever page
+			// started them: a new default, or a failure.
+			followInstalls(ctx, w, notes, w.engines)
+			// The daily check of the engine releases: 2 minutes after the
+			// start, then once a day, while updates.check is true. Demo mode
+			// has no installs, and a test daemon has the check switched off.
+			if !w.demo && w.checkUpdates && w.engines != nil {
+				w.services.UpdateCheck = startUpdateCheck(ctx, w, notes,
+					engineUpdateSource{engines: w.engines, installs: installer, now: w.clock.Now})
+			}
 		}
 	}
 

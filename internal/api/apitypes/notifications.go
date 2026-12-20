@@ -122,3 +122,66 @@ type NotificationChange struct {
 	// otherwise.
 	Entry *NotificationEntry `json:"entry" tstype:"NotificationEntry | null,required"`
 }
+
+// The kinds of the engine updates.
+const (
+	// NotifyKindEngineUpdate: an engine has a newer release than its
+	// default copy. Parameters: engine, engine_name, version,
+	// current_version. Action: NotifyActionEngineInstall.
+	NotifyKindEngineUpdate = "engine_update"
+	// NotifyKindEngineUpdated: an install made a new version the default.
+	// Parameters: engine, engine_name, version, previous_version,
+	// running_on_previous ("true" while a model still runs on the copy
+	// before).
+	NotifyKindEngineUpdated = "engine_updated"
+	// NotifyKindEngineUpdateFailed: an install of a new version failed.
+	// Parameters: engine, engine_name, version, step, code, message. Action:
+	// NotifyActionEngineInstall.
+	NotifyKindEngineUpdateFailed = "engine_update_failed"
+)
+
+// The parameters of the engine updates.
+const (
+	// NotifyParamEngine is the ID of an engine, such as "basalt".
+	NotifyParamEngine = "engine"
+	// NotifyParamEngineName is the name of an engine that people read.
+	NotifyParamEngineName = "engine_name"
+	// NotifyParamVersion is the version of a release.
+	NotifyParamVersion = "version"
+	// NotifyParamCurrentVersion is the version of the default copy.
+	NotifyParamCurrentVersion = "current_version"
+	// NotifyParamPreviousVersion is the version of the default copy before
+	// an install changed it.
+	NotifyParamPreviousVersion = "previous_version"
+	// NotifyParamRunningOnPrevious is "true" while a model runs on the copy
+	// before, and "false" otherwise.
+	NotifyParamRunningOnPrevious = "running_on_previous"
+	// NotifyParamStep is the step of an install that failed.
+	NotifyParamStep = "step"
+	// NotifyParamMessage is what went wrong in an install that failed, as the
+	// installer wrote it. It is empty when the installer wrote nothing.
+	NotifyParamMessage = "message"
+)
+
+// NotifyActionEngineInstall is the action that installs the version of the
+// parameters of the engine and makes it the default, in one click.
+const NotifyActionEngineInstall = "engine_install"
+
+// UpdateSettings is the answer of GET and PUT /api/v1/settings/updates.
+type UpdateSettings struct {
+	// Check is updates.check: whether Spork reads the release feeds of the
+	// engines once a day.
+	Check bool `json:"check"`
+	// CheckedAt is when the last check ended, or null before the first
+	// check since the start of the daemon.
+	CheckedAt *time.Time `json:"checked_at" tstype:"string /* RFC 3339 */ | null,required"`
+	// CheckFailed is true when the last check could not read a feed.
+	CheckFailed bool `json:"check_failed"`
+}
+
+// UpdateSettingsRequest is the body of PUT /api/v1/settings/updates.
+type UpdateSettingsRequest struct {
+	// Check turns the daily check on or off. It takes effect at the next
+	// check, without a restart.
+	Check bool `json:"check"`
+}

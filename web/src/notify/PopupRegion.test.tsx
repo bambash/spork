@@ -88,7 +88,7 @@ describe("PopupStack", () => {
   });
 
   test("a problem card and a card with an action stay", () => {
-    const withAction = fakeNotification({ ...info, id: "n-action", severity: "info", action: "engine_install" });
+    const withAction = fakeNotification({ ...info, id: "n-action", severity: "info", action: "a_later_action" });
     const { onExpire } = renderStack([fakeNotification(), withAction]);
     act(() => {
       vi.advanceTimersByTime(10 * 60_000);

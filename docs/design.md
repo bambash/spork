@@ -115,7 +115,7 @@ The table is in layer order: entry points first, leaf packages last.
 | `internal/bench` | Benchmarks and results. |
 | `internal/gateway` | The data-plane proxy, keys, load on demand, the request log. |
 | `internal/usage` | Usage history. |
-| `internal/notify` | The notifications of the workbench: the list, its file, the keys that stop duplicates, and the sources that turn the events of other services into notifications. It imports `store`, `events` and `api/apitypes`, and nothing else from Spork. |
+| `internal/notify` | The notifications of the workbench: the list, its file, the keys that stop duplicates, the sources that turn the events of other services into notifications, and the daily check of the engine releases. It imports `store`, `events`, `fetch` (to order versions) and `api/apitypes`, and nothing else from Spork. |
 | `internal/fleet` | Instances, admission, the load queue, eviction, re-attach. |
 | `internal/advisor` | Turns a failure into an explanation and next steps. |
 | `internal/doctor` | Checks, findings, fixes, the undo journal, the grade. |
@@ -537,13 +537,21 @@ a session of this machine; the remove of a registered copy, which only forgets i
 
 ### 4.3 Updates and rollback
 
-- Spork reads a channel's release feed when the user asks ("Check for updates"). A read of the
-  releases without that request answers from the cache and sends nothing. The scheduled check is
-  not built yet.
-- An update installs **beside** the current version. "Update" on the Engines page installs the
-  newest release and makes it the default in one click; "Install" leaves the default alone. A
-  switch of the default stops nothing: a model that runs keeps its copy until it is loaded again,
-  and the next start uses the new default (decision D46).
+- Spork reads the release feed of each engine that it can install 2 minutes after the daemon
+  starts and then once a day, while `updates.check` is true, which is the default. A saved
+  answer younger than a day serves the check without a request (D48). The Settings
+  page turns it off and shows when the last check ran. With it off, no request leaves the machine
+  for it. The Engines page also reads a feed when the user asks. A read of the releases without
+  that request answers from the cache and sends nothing.
+- A release that is newer than the default copy, is not a pre-release, has a signed manifest and
+  an asset for this machine, and is not installed yet raises the notification "Update <engine> to
+  <version>" (section 8). The same release raises it once. A check that fails raises nothing.
+- The button of that notification is the confirmation. It installs the release **beside** the
+  current version and makes it the default when the install ends well. Nothing is stopped: a model
+  that runs keeps the copy it started with until it is loaded again, and the notification that
+  follows says so. The Engines page offers an install without the switch. "Update" on the Engines
+  page installs the newest release and makes it the default in one click; "Install" leaves the
+  default alone (decision D46 and D48).
 - The previous version stays until the user removes it. Rollback is a switch, not a
   download.
 - A recipe records the engine version it was last verified with. Spork says so when the
@@ -840,3 +848,5 @@ edit old rows; supersede them.
 | D45 | 2026-12-19 | The default port of the control listener is 8765. It replaces the 7776 of D3; the gateway default stays 7775. | The owner chose 8765 as the management port of Spork. A config file that sets control.port keeps its value. |
 | D46 | 2026-12-19 | Spork installs Basalt into `engines\basalt\<version>`, adds the folder to `engines.dirs` and records the copy as managed. The Python environment is made after the copy is in that folder. The default can change while a model runs: it applies at the next start. `enginemgr` imports the Basalt adapter for its channel. | `engines.dirs` is already the one list that a start reads, so a managed copy needs no second path. A virtual environment holds absolute paths and does not survive a move. An update must not stop a running model, and the owner wants one click to update. The checks of a release are the adapter's knowledge, and `enginemgr` sits above the adapters in section 2.2. Supersedes the rule of 4.3 that the switch waits until no model runs. |
 | D47 | 2026-12-19 | The model list of the gateway states the context that a request gets (the loaded instance, else the saved context setting, else the model files) under `context_length` and `context_window`, the longest reply under `max_output_tokens` and `max_completion_tokens`, the input modalities under `architecture`, and the owner's reasoning facts. The owner sets the longest reply, images, reasoning and the reasoning levels of each model in Spork; the facts change no start. | A harness sizes its prompts and its replies from the model list, so the list must state what the engine holds, not what the model file says. A proxy in front of Spork passes on only what the list states in the keys that it knows, and one known proxy reads `context_window` and nothing else. The longest reply by default leaves three quarters of the context for the prompt, so an engine does not refuse a request for the sum of the two. |
+| D48 | 2026-12-19 | Adds to D46; it replaces nothing that D46 did not already replace. The workbench starts an install that also makes the new copy the default with one click on "Update <engine> to <version>", and the click is the confirmation. A check once a day, while `updates.check` is true (on by default), raises that notice. The check asks an engine's feed at most once a day: a saved answer younger than a day serves it, and a switch turned on runs the check at once, still under that floor. | The owner wants one click from the notice to the new version. A running model is not stopped by an update (D46), so making the new copy the default costs nothing until the next load. The once-a-day floor keeps a daemon that starts often from asking the publisher often. |
+

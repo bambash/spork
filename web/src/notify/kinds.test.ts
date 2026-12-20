@@ -69,6 +69,28 @@ describe("targetPath", () => {
 
 describe("actionViewOf", () => {
   test("knows no action yet", () => {
-    expect(actionViewOf(fakeNotification({ action: "engine_install" }))).toBeNull();
+    expect(actionViewOf(fakeNotification({ action: "a_later_action" }))).toBeNull();
+  });
+});
+
+describe("the engine update notice", () => {
+  test("leads an engine notice to its engine and release", () => {
+    const entry = fakeNotification({
+      kind: "engine_update",
+      target: "engines",
+      action: "engine_install",
+      params: { engine: "basalt", engine_name: "Basalt", version: "0.10.0", current_version: "0.9.0" },
+    });
+    expect(targetPath(entry)).toBe("/engines?engine=basalt&version=0.10.0");
+  });
+
+  test("knows the engine install action", () => {
+    const entry = fakeNotification({
+      kind: "engine_update",
+      target: "engines",
+      action: "engine_install",
+      params: { engine: "basalt", engine_name: "Basalt", version: "0.10.0", current_version: "0.9.0" },
+    });
+    expect(actionViewOf(entry)).not.toBeNull();
   });
 });

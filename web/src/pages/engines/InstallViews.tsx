@@ -22,16 +22,40 @@ export function InstallProgress({
   canCancel,
   cancelling,
   onCancel,
+  compact = false,
 }: {
-  readonly engine: Engine;
+  readonly engine: Pick<Engine, "name">;
   readonly job: EngineInstall;
   readonly canCancel: boolean;
   readonly cancelling: boolean;
   readonly onCancel: () => void;
+  /** A card of a notification: the bar of a download and Cancel, without the steps and the output. */
+  readonly compact?: boolean;
 }) {
   const t = useT();
   const title = t("engines.install.title", { engine: engine.name, version: job.version });
   const current = job.steps.find((step) => step.state === EngineStepRunning);
+  if (compact) {
+    return (
+      <div className={styles.release}>
+        {current !== undefined && current.name === EngineInstallStepDownload && current.total_bytes > 0 ? (
+          <Meter label={t("notify.engineInstall.progress")} value={current.done_bytes} max={current.total_bytes} />
+        ) : null}
+        <div className={styles.actions}>
+          <Button
+            size="small"
+            variant="quiet"
+            disabled={!canCancel}
+            busy={cancelling}
+            aria-label={t("engines.install.cancel.named", { engine: engine.name, version: job.version })}
+            onClick={onCancel}
+          >
+            {t("engines.install.cancel")}
+          </Button>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className={styles.release}>
       <p className={styles.text} role="status">

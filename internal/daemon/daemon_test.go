@@ -69,6 +69,7 @@ type fakeClock struct {
 func testSystem(clk clock) system {
 	sys := realSystem()
 	sys.clock = clk
+	sys.checkUpdates = false
 	return sys
 }
 
@@ -116,7 +117,9 @@ type running struct {
 // cancelled at the end of the test, if the test did not end it.
 func start(t *testing.T, opts Options) *running {
 	t.Helper()
-	return startWith(t, opts, realSystem())
+	sys := realSystem()
+	sys.checkUpdates = false
+	return startWith(t, opts, sys)
 }
 
 // startWith is start with the system of the test.

@@ -115,6 +115,29 @@ func ruleOf(kind string) (rule, bool) {
 			target:   apitypes.NotifyTargetDiscover,
 			params:   []string{apitypes.NotifyParamRepo, apitypes.NotifyParamLabel, apitypes.NotifyParamCode},
 		}, true
+	case apitypes.NotifyKindEngineUpdate:
+		return rule{
+			severity: apitypes.NotifySeverityInfo,
+			target:   apitypes.NotifyTargetEngines,
+			action:   apitypes.NotifyActionEngineInstall,
+			params: []string{apitypes.NotifyParamEngine, apitypes.NotifyParamEngineName,
+				apitypes.NotifyParamVersion, apitypes.NotifyParamCurrentVersion},
+		}, true
+	case apitypes.NotifyKindEngineUpdated:
+		return rule{
+			severity: apitypes.NotifySeverityInfo,
+			target:   apitypes.NotifyTargetEngines,
+			params: []string{apitypes.NotifyParamEngine, apitypes.NotifyParamEngineName, apitypes.NotifyParamVersion,
+				apitypes.NotifyParamPreviousVersion, apitypes.NotifyParamRunningOnPrevious},
+		}, true
+	case apitypes.NotifyKindEngineUpdateFailed:
+		return rule{
+			severity: apitypes.NotifySeverityProblem,
+			target:   apitypes.NotifyTargetEngines,
+			action:   apitypes.NotifyActionEngineInstall,
+			params: []string{apitypes.NotifyParamEngine, apitypes.NotifyParamEngineName, apitypes.NotifyParamVersion,
+				apitypes.NotifyParamStep, apitypes.NotifyParamCode, apitypes.NotifyParamMessage},
+		}, true
 	}
 	return rule{}, false
 }

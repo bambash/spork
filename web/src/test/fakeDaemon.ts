@@ -51,7 +51,7 @@ import {
   type UsageRequest,
   type Vitals,
 } from "../api/types.gen";
-import type { ControlSettings, DoctorFinding, DoctorFix, DoctorReport } from "../api/types.gen";
+import type { ControlSettings, DoctorFinding, DoctorFix, DoctorReport, UpdateSettings } from "../api/types.gen";
 import type { Integration, IntegrationList, IntegrationTestResult } from "../api/types.gen";
 import { markSecret } from "./fetchLog";
 
@@ -835,6 +835,10 @@ export class FakeDaemon {
   };
   /** The bodies of PUT /api/v1/settings/control. */
   readonly controlPuts: unknown[] = [];
+  /** The answer of GET /api/v1/settings/updates. PUT sets check. */
+  updateSettings: UpdateSettings = { check: true, checked_at: null, check_failed: false };
+  /** The bodies of PUT /api/v1/settings/updates. */
+  readonly updatePuts: unknown[] = [];
   /** A refusal that PUT /api/v1/settings/control gives, or null. */
   refuseControl: { status: number; code: string; message: string; field: string } | null = null;
   /** The tokens of the sessions that the daemon knows. */
@@ -981,6 +985,14 @@ export class FakeDaemon {
         return json(200, this.#controlNow());
       case "PUT /api/v1/settings/control":
         return this.#saveControl(init.body);
+      case "GET /api/v1/settings/updates":
+        return json(200, this.updateSettings);
+      case "PUT /api/v1/settings/updates": {
+        const parsed = parseBody(init.body);
+        this.updatePuts.push(parsed);
+        this.updateSettings = { ...this.updateSettings, check: parsed["check"] === true };
+        return json(200, this.updateSettings);
+      }
       case "PUT /api/v1/auth/password":
         return this.#setPassword(init.body);
       case "DELETE /api/v1/auth/password":

@@ -55,6 +55,7 @@ func (l *listenRecord) get() string {
 func recordingSystem() (system, *listenRecord) {
 	rec := &listenRecord{}
 	sys := realSystem()
+	sys.checkUpdates = false
 	sys.listen = func(ctx context.Context, clk clock, host string, port int, setting string) (net.Listener, error) {
 		rec.mu.Lock()
 		rec.host = host
