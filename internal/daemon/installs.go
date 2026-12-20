@@ -213,12 +213,8 @@ func (f *foundInstalls) listCopies(ctx context.Context, adapter engine.Engine) (
 			f.log.WarnContext(ctx, "the record of an engine copy could not be saved", "engine", id, "folder", dir, "error", err)
 		}
 	}
-	out := engineCopies{defaultID: f.records.Default(id)}
-	for _, dir := range f.dirs {
-		if r, ok := f.records.Get(enginemgr.RecordID(id, dir)); ok {
-			out.records = append(out.records, r)
-		}
-	}
+	out := engineCopies{records: f.recordsLocked(id)}
+	out.defaultID = startCopyID(out.records, f.records.Default(id))
 	if in, ok := f.found[id]; ok {
 		out.shown, out.found = in.Installation, true
 		return out, nil

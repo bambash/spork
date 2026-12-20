@@ -2,8 +2,12 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io/fs"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +19,7 @@ import (
 	"spork/internal/config"
 	"spork/internal/engine"
 	"spork/internal/enginemgr"
+	"spork/internal/fetch"
 	"spork/internal/fleet"
 )
 
@@ -132,9 +137,11 @@ func TestInstallHostRegistersAManagedCopy(t *testing.T) {
 		t.Errorf("new copy in the list = %+v", got)
 	}
 
+	// No default is saved, so the default is the copy that a start uses: the
+	// first copy that can run, the old copy.
 	records, def := s.host.Copies(engine.Basalt)
-	if len(records) != 2 || def != "" {
-		t.Fatalf("Copies = %d records, default %q; want 2 and none", len(records), def)
+	if len(records) != 2 || def != enginemgr.RecordID(engine.Basalt, s.oldRoot) {
+		t.Fatalf("Copies = %d records, default %q; want 2 and the old copy", len(records), def)
 	}
 	if err := s.copies.SetDefault(ctx, "basalt", rec.ID); err != nil {
 		t.Fatalf("SetDefault: %v", err)
@@ -342,6 +349,329 @@ func TestDeleteManagedFolderRefusesALink(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(target, "keep.txt")); err != nil {
 		t.Errorf("the file behind the link was deleted: %v", err)
 	}
+}
+
+// startCopyCase is a set of copies and the saved default, with the copy
+// that a start uses.
+type startCopyCase struct {
+	name    string
+	records []enginemgr.Record
+	saved   string
+	want    string
+}
+
+func TestStartCopyID(t *testing.T) {
+	ok := func(id string) enginemgr.Record {
+		return enginemgr.Record{ID: id, Engine: engine.Basalt, Version: "0.8.0", Health: engine.HealthOK}
+	}
+	broken := func(id string) enginemgr.Record {
+		return enginemgr.Record{ID: id, Engine: engine.Basalt, Version: "0.8.0", Health: engine.HealthBroken}
+	}
+	degraded := func(id string) enginemgr.Record {
+		return enginemgr.Record{ID: id, Engine: engine.Basalt, Version: "0.8.0", Health: engine.HealthDegraded}
+	}
+	tests := []startCopyCase{
+		{name: "no copy", records: nil, saved: "", want: ""},
+		{name: "no copy and a saved default that names nothing", records: nil, saved: "c-gone", want: ""},
+		{name: "one copy and no saved default", records: []enginemgr.Record{ok("c-a")}, want: "c-a"},
+		{name: "the saved default wins over the rule", records: []enginemgr.Record{ok("c-a"), ok("c-b")}, saved: "c-b", want: "c-b"},
+		{name: "a broken saved default loses to a copy that can run", records: []enginemgr.Record{ok("c-a"), broken("c-b")}, saved: "c-b", want: "c-a"},
+		{name: "a degraded saved default wins", records: []enginemgr.Record{ok("c-a"), degraded("c-b")}, saved: "c-b", want: "c-b"},
+		{name: "a saved default that names no copy falls back to the rule", records: []enginemgr.Record{ok("c-a")}, saved: "c-gone", want: "c-a"},
+		{name: "no saved default takes the first copy that can run", records: []enginemgr.Record{broken("c-a"), ok("c-b")}, want: "c-b"},
+		{name: "no copy can run and the first copy is taken", records: []enginemgr.Record{broken("c-a"), broken("c-b")}, want: "c-a"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := startCopyID(tt.records, tt.saved); got != tt.want {
+				t.Errorf("startCopyID = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestTheDefaultOfTheInstallerIsTheCopyThatAStartUses checks the copies
+// that the installer reads: with one copy and no saved default, and with a
+// saved default that is not the copy the rule picks.
+func TestTheDefaultOfTheInstallerIsTheCopyThatAStartUses(t *testing.T) {
+	buf := &syncBuffer{}
+	log := testLogger(buf)
+	ctx := t.Context()
+	s := newInstallSetup(t, stubUsers(nil), log, nil)
+	if _, err := newEngineList(s.src.engines, s.src.installs).Engines(ctx); err != nil {
+		t.Fatal(err)
+	}
+	oldID := enginemgr.RecordID(engine.Basalt, s.oldRoot)
+
+	records, def := s.host.Copies(engine.Basalt)
+	if len(records) != 1 || def != oldID {
+		t.Fatalf("one copy and no saved default: Copies = %d records, default %q; want the old copy %q", len(records), def, oldID)
+	}
+	// The engine list flags the same copy as the default.
+	list, err := newEngineList(s.src.engines, s.src.installs).Engines(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := list.Engines[0].Installations; len(c) != 1 || !c[0].Default {
+		t.Errorf("engine list = %+v, want the one copy flagged as the default", c)
+	}
+
+	newRoot := filepath.Join(s.layout.EnginesDir(), "basalt", "0.10.0")
+	writeBasaltCopyAt(t, newRoot)
+	inst, m := managedInstall(newRoot, "0.10.0")
+	rec, err := s.host.Register(ctx, engine.Basalt, newRoot, inst, m)
+	if err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	if _, def = s.host.Copies(engine.Basalt); def != oldID {
+		t.Fatalf("two copies and no saved default: default %q, want the copy a start uses %q", def, oldID)
+	}
+	if err := s.copies.SetDefault(ctx, "basalt", rec.ID); err != nil {
+		t.Fatalf("SetDefault: %v", err)
+	}
+	if _, def = s.host.Copies(engine.Basalt); def != rec.ID {
+		t.Errorf("saved default %q, want %q, not the copy the rule picks", def, rec.ID)
+	}
+}
+
+// TestRemoveRefusesTheCopyThatAStartUsesWithNoSavedDefault checks the guard
+// of a removal. The old copy is broken, so the managed copy is the copy that
+// a start uses, and no default is saved.
+func TestRemoveRefusesTheCopyThatAStartUsesWithNoSavedDefault(t *testing.T) {
+	buf := &syncBuffer{}
+	log := testLogger(buf)
+	ctx := t.Context()
+	s := newInstallSetup(t, stubUsers(nil), log, nil)
+	if _, err := newEngineList(s.src.engines, s.src.installs).Engines(ctx); err != nil {
+		t.Fatal(err)
+	}
+	newRoot := filepath.Join(s.layout.EnginesDir(), "basalt", "0.10.0")
+	writeBasaltCopyAt(t, newRoot)
+	inst, m := managedInstall(newRoot, "0.10.0")
+	rec, err := s.host.Register(ctx, engine.Basalt, newRoot, inst, m)
+	if err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	oldRec, ok := s.src.installs.records.Get(enginemgr.RecordID(engine.Basalt, s.oldRoot))
+	if !ok {
+		t.Fatal("the old copy has no record")
+	}
+	oldRec.Health = engine.HealthBroken
+	if _, err := s.src.installs.records.Note(engine.Basalt, s.oldRoot, oldRec.Installation()); err != nil {
+		t.Fatalf("Note of the broken old copy: %v", err)
+	}
+	if _, def := s.host.Copies(engine.Basalt); def != rec.ID {
+		t.Fatalf("the copy a start uses = %q, want the managed copy %q", def, rec.ID)
+	}
+
+	err = s.folders.removeCopy(ctx, engine.Basalt, rec.ID, func() []fleet.Use { return nil }, nil)
+	var coded *enginemgr.Error
+	if !errors.As(err, &coded) || coded.Code != apitypes.CodeEngineCopyDefault {
+		t.Fatalf("remove of the copy that a start uses: err = %v, want %s", err, apitypes.CodeEngineCopyDefault)
+	}
+	if _, err := os.Stat(newRoot); err != nil {
+		t.Errorf("the refused copy's folder was touched: %v", err)
+	}
+}
+
+// TestTheOnlyManagedCopyIsRemovedOnlyWhenItCannotRun checks the guard with the
+// managed copy as the only copy and no default saved. A copy that cannot run
+// is not used by a start, so it can be removed. A copy that can run is refused.
+func TestTheOnlyManagedCopyIsRemovedOnlyWhenItCannotRun(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		health engine.Health
+		want   string
+	}{
+		{name: "a broken managed copy is removed", health: engine.HealthBroken},
+		{name: "a managed copy that can run is refused", health: engine.HealthOK, want: apitypes.CodeEngineCopyDefault},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			s := newInstallSetup(t, stubUsers(nil), testLogger(&syncBuffer{}), nil)
+			if _, err := newEngineList(s.src.engines, s.src.installs).Engines(ctx); err != nil {
+				t.Fatal(err)
+			}
+			newRoot := filepath.Join(s.layout.EnginesDir(), "basalt", "0.10.0")
+			writeBasaltCopyAt(t, newRoot)
+			inst, m := managedInstall(newRoot, "0.10.0")
+			rec, err := s.host.Register(ctx, engine.Basalt, newRoot, inst, m)
+			if err != nil {
+				t.Fatalf("Register: %v", err)
+			}
+			// The adopted copy leaves engines.dirs, so the managed copy is the only one.
+			if err := s.folders.removeCopy(ctx, engine.Basalt, enginemgr.RecordID(engine.Basalt, s.oldRoot), func() []fleet.Use { return nil }, nil); err != nil {
+				t.Fatalf("remove of the adopted copy: %v", err)
+			}
+			cur, ok := s.src.installs.records.Get(rec.ID)
+			if !ok {
+				t.Fatal("the managed copy has no record")
+			}
+			cur.Health = tt.health
+			if _, err := s.src.installs.records.Note(engine.Basalt, newRoot, cur.Installation()); err != nil {
+				t.Fatalf("Note: %v", err)
+			}
+
+			err = s.folders.removeCopy(ctx, engine.Basalt, rec.ID, func() []fleet.Use { return nil }, nil)
+			if tt.want == "" {
+				if err != nil {
+					t.Fatalf("remove: %v", err)
+				}
+				if _, statErr := os.Stat(newRoot); !errors.Is(statErr, fs.ErrNotExist) {
+					t.Errorf("the folder of the removed copy stays: %v", statErr)
+				}
+				return
+			}
+			var coded *enginemgr.Error
+			if !errors.As(err, &coded) || coded.Code != tt.want {
+				t.Fatalf("remove: err = %v, want %s", err, tt.want)
+			}
+			if _, statErr := os.Stat(newRoot); statErr != nil {
+				t.Errorf("the refused copy's folder was touched: %v", statErr)
+			}
+		})
+	}
+}
+
+// TestAnInstallReadsTheCopyThatAStartUses drives a real Installer with one
+// registered copy of an old version and no saved default. The release channel
+// serves a feed from the test; its install fails at the archive, which is
+// enough for the answers that the test reads.
+func TestAnInstallReadsTheCopyThatAStartUses(t *testing.T) {
+	buf := &syncBuffer{}
+	log := testLogger(buf)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	users := &lateUsers{}
+	s := newInstallSetup(t, users, log, nil)
+	if _, err := newEngineList(s.src.engines, s.src.installs).Engines(ctx); err != nil {
+		t.Fatal(err)
+	}
+	records, _ := s.host.Copies(engine.Basalt)
+	if len(records) != 1 {
+		t.Fatalf("copies = %d, want the one old copy", len(records))
+	}
+	oldVersion := records[0].Version
+
+	const owner, repo = "example-owner", "example-engine"
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/"+owner+"/"+repo+"/releases" {
+			http.NotFound(w, r)
+			return
+		}
+		feed := []map[string]any{
+			{"tag_name": "v0.9.0", "published_at": "2026-02-02T00:00:00Z", "assets": []map[string]any{}},
+			{"tag_name": "v" + oldVersion, "published_at": "2026-01-01T00:00:00Z", "assets": []map[string]any{}},
+		}
+		_ = json.NewEncoder(w).Encode(feed)
+	}))
+	t.Cleanup(srv.Close)
+	space := func(string) (uint64, error) { return 1 << 40, nil }
+	fopts := fetch.Options{HTTPClient: srv.Client(), CacheDir: filepath.Join(t.TempDir(), "releases"), FreeSpace: space}
+	online := fetch.New(fopts)
+	fopts.Offline = true
+	cached := fetch.New(fopts)
+
+	ended := make(chan apitypes.EngineInstall, 1)
+	in, err := enginemgr.NewInstaller(enginemgr.InstallOptions{
+		Layout:    s.layout,
+		Channels:  []enginemgr.Channel{testReleaseChannel{feed: fetch.Feed{BaseURL: srv.URL, Owner: owner, Repo: repo}}},
+		Host:      s.host,
+		Fetch:     online,
+		Cached:    cached,
+		Runner:    refusingRunner{},
+		Platform:  "windows-arm64",
+		FreeSpace: space,
+		FreePort:  func() (int, error) { return 1, nil },
+		Environ:   func() []string { return nil },
+		OnEnd:     func(j apitypes.EngineInstall) { ended <- j },
+		Now:       time.Now,
+		Logger:    log,
+	})
+	if err != nil {
+		t.Fatalf("NewInstaller: %v", err)
+	}
+	t.Cleanup(func() { _ = in.Close(context.Background()) })
+
+	out, err := in.Releases(ctx, "basalt", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.DefaultVersion != oldVersion {
+		t.Fatalf("default_version = %q, want the old copy's version %q", out.DefaultVersion, oldVersion)
+	}
+	var newer, installed bool
+	for _, r := range out.Releases {
+		switch r.Version {
+		case "0.9.0":
+			newer = r.Newer
+		case oldVersion:
+			installed = r.Installed && !r.Newer
+		}
+	}
+	if !newer || !installed {
+		t.Errorf("releases = %+v, want 0.9.0 newer and the old copy installed and not newer", out.Releases)
+	}
+
+	// An instance runs on the old copy while the install makes the new copy
+	// the default.
+	users.fake = []fleet.Use{{InstanceID: "i-test", Engine: engine.Basalt, Root: s.oldRoot}}
+	job, err := in.Install(ctx, "basalt", apitypes.EngineInstallRequest{Version: "0.9.0", MakeDefault: true})
+	if err != nil {
+		t.Fatalf("Install: %v", err)
+	}
+	if job.PreviousDefaultVersion != oldVersion {
+		t.Errorf("previous_default_version = %q, want %q", job.PreviousDefaultVersion, oldVersion)
+	}
+	select {
+	case j := <-ended:
+		if !j.RunningOnPrevious {
+			t.Errorf("running_on_previous = false, want true while an instance runs on the old copy")
+		}
+	case <-ctx.Done():
+		t.Fatal("the install did not end")
+	}
+}
+
+// testReleaseChannel is the release channel of TestAnInstallReadsTheCopyThatAStartUses.
+// It has no archive: the install fails at the first step that needs one.
+type testReleaseChannel struct {
+	feed fetch.Feed
+}
+
+var _ enginemgr.Channel = testReleaseChannel{}
+
+func (c testReleaseChannel) Engine() engine.ID         { return engine.Basalt }
+func (c testReleaseChannel) Feed() fetch.Feed          { return c.feed }
+func (c testReleaseChannel) ManifestAssets() []string  { return nil }
+func (c testReleaseChannel) Libraries() []string       { return nil }
+func (c testReleaseChannel) BinDir(root string) string { return root }
+func (c testReleaseChannel) NeedsEnvironment() bool    { return false }
+func (c testReleaseChannel) ArchiveName(version, platform string) string {
+	return "basalt-v" + version + "-" + platform + ".zip"
+}
+
+func (c testReleaseChannel) Resolve(context.Context, *fetch.Client, string, string) (enginemgr.Archive, error) {
+	return enginemgr.Archive{}, errors.New("invented: the test channel has no archive")
+}
+
+func (c testReleaseChannel) CheckLayout(string, string, string) (string, error) {
+	return "", errors.New("invented: the test channel has no copy")
+}
+
+func (c testReleaseChannel) DoctorCommand(string, int, []string) (enginemgr.Command, error) {
+	return enginemgr.Command{}, errors.New("invented: the test channel runs no doctor")
+}
+
+func (c testReleaseChannel) Probe(context.Context, string) (engine.Installation, error) {
+	return engine.Installation{}, errors.New("invented: the test channel probes no copy")
+}
+
+// refusingRunner is the runner of the test install. Nothing runs.
+type refusingRunner struct{}
+
+func (refusingRunner) Run(context.Context, enginemgr.Command) (enginemgr.RunResult, error) {
+	return enginemgr.RunResult{}, errors.New("invented: the test runner runs nothing")
 }
 
 // hasRecord reports whether a record with the ID is in records.
