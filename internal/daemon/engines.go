@@ -29,7 +29,8 @@ type engineCopies struct {
 	// records are the copies that Spork knows, in the order of the engine
 	// folders.
 	records []enginemgr.Record
-	// defaultID is the ID of the default copy, or an empty text.
+	// defaultID is the ID of the copy that a start uses (startCopyID), or an
+	// empty text.
 	defaultID string
 }
 
@@ -135,24 +136,14 @@ func installationEntry(r enginemgr.Record, isDefault bool) apitypes.EngineInstal
 }
 
 // shownCopy returns the copy that the card of an engine shows when no
-// start has kept a copy: the default copy when it can run, else the first
-// copy that can run, else the first copy. That is the order of a search.
-// found is false when the engine has no record.
+// start has kept a copy: the copy that a start uses (startCopyID). found is
+// false when the engine has no record.
 func shownCopy(records []enginemgr.Record, defaultID string) (engine.Installation, bool) {
-	for _, r := range records {
-		if r.ID == defaultID && canRun(r.Installation()) {
-			return r.Installation(), true
-		}
+	r, ok := recordByIDOf(records, startCopyID(records, defaultID))
+	if !ok {
+		return engine.Installation{}, false
 	}
-	for _, r := range records {
-		if canRun(r.Installation()) {
-			return r.Installation(), true
-		}
-	}
-	if len(records) > 0 {
-		return records[0].Installation(), true
-	}
-	return engine.Installation{}, false
+	return r.Installation(), true
 }
 
 // timeOrNil returns nil for the zero time.

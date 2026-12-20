@@ -112,7 +112,7 @@ func (f *engineFolderSettings) removeCopy(ctx context.Context, id engine.ID, cop
 		return &enginemgr.Error{Code: apitypes.CodeEngineCopyInUse, Message: fmt.Sprintf(
 			"The instance %s runs a copy in the folder %s. Stop the instance, then remove the copy.", use.InstanceID, r.Dir)}
 	}
-	if r.Managed != nil && f.installs.records.Default(id) == r.ID {
+	if r.Managed != nil && f.installs.usesCopy(id, r.ID) {
 		return &enginemgr.Error{Code: apitypes.CodeEngineCopyDefault, Message: "Spork installed this copy and it is the default, " +
 			"so a removal would delete the copy that a start uses. Make another copy the default first."}
 	}

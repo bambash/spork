@@ -76,17 +76,70 @@ func (h *installHost) DriverVersion(ctx context.Context) string {
 }
 
 // copiesOf returns the records of the copies of the engine in the folders
-// of engines.dirs, in the order of the folders, and the default copy.
+// of engines.dirs, in the order of the folders, and the copy that a start
+// uses (see startCopyID).
 func (f *foundInstalls) copiesOf(id engine.ID) ([]enginemgr.Record, string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	out := f.recordsLocked(id)
+	return out, startCopyID(out, f.records.Default(id))
+}
+
+// recordsLocked returns the records of the copies of the engine in the
+// folders of engines.dirs, in the order of the folders. The caller holds
+// f.mu.
+func (f *foundInstalls) recordsLocked(id engine.ID) []enginemgr.Record {
 	var out []enginemgr.Record
 	for _, dir := range f.dirs {
 		if r, ok := f.records.Get(enginemgr.RecordID(id, dir)); ok {
 			out = append(out, r)
 		}
 	}
-	return out, f.records.Default(id)
+	return out
+}
+
+// usesCopy reports whether a start of the engine uses the copy with the ID:
+// the copy is the one startCopyID picks, and it can run.
+func (f *foundInstalls) usesCopy(id engine.ID, copyID string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	records := f.recordsLocked(id)
+	if startCopyID(records, f.records.Default(id)) != copyID {
+		return false
+	}
+	r, ok := recordByIDOf(records, copyID)
+	return ok && canRun(r.Installation())
+}
+
+// recordByIDOf returns the record with the ID among records.
+func recordByIDOf(records []enginemgr.Record, id string) (enginemgr.Record, bool) {
+	for _, r := range records {
+		if r.ID == id {
+			return r, true
+		}
+	}
+	return enginemgr.Record{}, false
+}
+
+// startCopyID returns the ID of the copy of the engine that a start uses,
+// by the rule that a start follows: the saved default when it can run, else
+// the first copy that can run, else the first copy. It returns "" when
+// records is empty. The ID is the ID of one of records. The health comes
+// from the last check of each copy, and a start probes the copy again. The
+// rule lives only here; the engine list and the removal guard call it.
+func startCopyID(records []enginemgr.Record, savedID string) string {
+	if r, ok := recordByIDOf(records, savedID); ok && savedID != "" && canRun(r.Installation()) {
+		return savedID
+	}
+	for _, r := range records {
+		if canRun(r.Installation()) {
+			return r.ID
+		}
+	}
+	if len(records) > 0 {
+		return records[0].ID
+	}
+	return ""
 }
 
 // recordManaged takes the new folders and records the managed copy in dir.

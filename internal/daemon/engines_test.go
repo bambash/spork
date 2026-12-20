@@ -251,8 +251,10 @@ func TestEngineListShowsEachCopyAndTheDefault(t *testing.T) {
 	if copies[0].Health != "broken" || copies[1].Health != "ok" || copies[0].Problems[0].Code != "python_env_missing" {
 		t.Errorf("installations = %+v, want a broken copy with its problem, then an ok copy", copies)
 	}
-	if !copies[0].Adopted || !copies[1].Adopted || copies[0].AddedAt == nil || copies[1].Default || copies[0].Default {
-		t.Errorf("installations = %+v, want adopted copies with a time and no default", copies)
+	// No default is saved: the flag goes to the copy that a start uses, the
+	// copy that can run, and not to the broken copy.
+	if !copies[0].Adopted || !copies[1].Adopted || copies[0].AddedAt == nil || !copies[1].Default || copies[0].Default {
+		t.Errorf("installations = %+v, want adopted copies with a time, and the flag on the copy that can run", copies)
 	}
 	if got.Engines[0].Folder != d2 {
 		t.Errorf("card folder = %q, want %q: the card shows the copy that can run", got.Engines[0].Folder, d2)
