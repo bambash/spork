@@ -146,9 +146,16 @@ export const fakeModel: Model = {
   size_bytes: 734_003_200, context_length: 8192, vision: false, demo: true, path: "",
 };
 
+/** The context that a start gets when its settings name none: the value of the default context in effective, or 0. */
+function contextDefaultOf(effective: ModelSettingsResponse["effective"]): number {
+  const full = effective.find((entry) => entry.source === SettingSourceDefaultContext);
+  return full !== undefined && typeof full.value === "number" ? full.value : 0;
+}
+
 /** The launch settings of the demo model: one setting of each type. Invented values. */
 export const fakeModelSettings: ModelSettingsResponse = {
   model: "demo-chat", engine: "fake", engine_name: "Fake engine", context_length: 262_144, context_key: "context",
+  context_default: contextDefaultOf([{ key: "context", value: 262_144, source: SettingSourceDefaultContext }]),
   saved: {}, saved_problems: [],
   effective: [{ key: "context", value: 262_144, source: SettingSourceDefaultContext }],
   settings: [

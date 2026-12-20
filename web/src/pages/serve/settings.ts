@@ -199,18 +199,15 @@ export function hintOf(t: Translate, settings: ModelSettingsResponse, setting: S
 }
 
 /**
- * Returns what an empty field of the setting leads to: the full context of
- * the model, or the default of the engine. It returns null when the engine
- * decides. A saved context makes the full context of the model not apply.
+ * Returns what an empty field of the setting leads to: for the context field
+ * the context that a start gets when its settings name none, else the default
+ * of the engine. It returns null when the engine decides.
  */
 function emptyValueOf(settings: ModelSettingsResponse, setting: Setting): { value: SettingValue; full: boolean } | null {
-  const full = settings.effective.find(
-    (entry) => entry.key === setting.key && entry.source === SettingSourceDefaultContext,
-  );
-  if (full !== undefined && !(setting.key in settings.saved) && isValue(full.value)) {
-    return { value: full.value, full: true };
+  if (setting.key === settings.context_key && settings.context_default > 0) {
+    return { value: settings.context_default, full: true };
   }
-  if (setting.default !== null) {
+  if (setting.default !== null && !(setting.key === settings.context_key && setting.default === 0)) {
     return { value: setting.default, full: false };
   }
   return null;

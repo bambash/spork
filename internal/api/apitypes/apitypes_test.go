@@ -198,13 +198,13 @@ func TestWireForm(t *testing.T) {
 		},
 		{
 			"the launch settings of a model",
-			ModelSettingsResponse{Model: "demo-mirepoix-9b", Engine: "fake", EngineName: "Fake engine", ContextLength: 32768, ContextKey: "context",
+			ModelSettingsResponse{Model: "demo-mirepoix-9b", Engine: "fake", EngineName: "Fake engine", ContextLength: 32768, ContextKey: "context", ContextDefault: 32768,
 				Settings: []Setting{
 					{Key: "context", Label: "Context", Help: "The context length.", Type: SettingInt, Group: SettingGroupSimple, Unit: "tokens", Min: ptr(256.0), Max: ptr(1048576.0), Choices: []string{}},
 					{Key: "fail", Label: "Fail", Help: "The failure to inject.", Type: SettingChoice, Group: SettingGroupAdvanced, Choices: []string{"none", "load"}, Default: "none"},
 				},
 				Saved: map[string]any{}, SavedProblems: []LaunchProblem{}, Effective: []EffectiveSetting{{Key: "context", Value: 32768, Source: SettingSourceDefaultContext}}},
-			`{"model":"demo-mirepoix-9b","engine":"fake","engine_name":"Fake engine","context_length":32768,"context_key":"context","settings":[` +
+			`{"model":"demo-mirepoix-9b","engine":"fake","engine_name":"Fake engine","context_length":32768,"context_key":"context","context_default":32768,"settings":[` +
 				`{"key":"context","label":"Context","help":"The context length.","type":"int","group":"simple","unit":"tokens","min":256,"max":1048576,"choices":[],"default":null},` +
 				`{"key":"fail","label":"Fail","help":"The failure to inject.","type":"choice","group":"advanced","unit":"","min":null,"max":null,"choices":["none","load"],"default":"none"}],"saved":{},"saved_problems":[],"effective":[{"key":"context","value":32768,"source":"default_context"}]}`,
 		},
