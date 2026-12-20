@@ -50,6 +50,7 @@ export const table = {
   "nav.integrations": "Integrations",
   "nav.settings": "Settings",
   "nav.gallery": "Gallery",
+  "nav.about": "About",
 
   // The pass.
   "pass.label": { flavoured: "Now serving", literal: "Loaded models" },
@@ -94,6 +95,7 @@ export const table = {
     flavoured: "Mise en place",
     literal: "Every token and component",
   },
+  "page.about.strapline": "Licence, credits and engine sources",
 
   // What each page will hold. The "not built yet" page shows it.
   "page.home.summary":
@@ -112,6 +114,8 @@ export const table = {
     "Setup for coding agents and chat clients, with a backup, a diff, an undo and a connection test.",
   "page.settings.summary": "Folders, network, updates, power policy and appearance.",
   "page.gallery.summary": "Every token, the type scale, the icons, and every component in every state.",
+  "page.about.summary":
+    "The licence of Spork, the components that it includes, and the sources of the engines.",
 
   // The shared page for a route that has no page yet.
   "notbuilt.headline": { flavoured: "Not on the menu yet", literal: "Not built yet" },
@@ -175,6 +179,37 @@ export const table = {
   "home.about.home": "Home folder",
   "home.about.live": "Live updates",
   "home.about.failed": "The details of this Spork could not be read.",
+  "home.about.credits": "Licence and credits",
+
+  // The About page. Legal text: literal only.
+  "about.spork.title": "Spork",
+  "about.spork.version": "Version",
+  "about.spork.licence": "Licence",
+  "about.spork.copyright": "Copyright",
+  "about.spork.licenceText": "Licence text of Spork",
+  "about.statement.title": "Names and trademarks",
+  "about.engines.title": "Engines",
+  "about.engines.intro":
+    "Each engine is a separate program under its own licence. Spork does not include an engine in its own program.",
+  "about.engines.caption": "Engines that Spork works with",
+  "about.engines.engine": "Engine",
+  "about.engines.source": "Source",
+  "about.engines.licence": "Licence",
+  "about.engines.how": "How Spork gets it",
+  "about.engines.installs": "Spork installs it",
+  "about.engines.adopts": "You point Spork at your copy",
+  "about.engines.notRecorded": "Not recorded yet",
+  "about.components.title": "Components",
+  "about.components.intro":
+    "The program and the workbench include these third-party components. The file NOTICE beside the program holds the same list.",
+  "about.components.program": "Go modules in the program",
+  "about.components.workbench": "Packages and fonts in the workbench",
+  "about.components.name": "Component",
+  "about.components.version": "Version",
+  "about.components.licence": "Licence",
+  "about.texts.title": "Licence texts",
+  "about.texts.of": "Licence text of {name}",
+  "about.texts.none": "The package ships no licence file. Its licence asks for no notice.",
 
   // The state of an instance.
   "instance.state.queued": "Queued",

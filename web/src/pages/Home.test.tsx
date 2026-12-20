@@ -138,6 +138,12 @@ describe("Home", () => {
     expect(within(about).getAllByText("No reading yet")).toHaveLength(5);
   });
 
+  test("links to the licence and credits", () => {
+    renderHome();
+    const about = screen.getByRole("region", { name: "About this Spork" });
+    expect(within(about).getByRole("link", { name: "Licence and credits" })).toHaveAttribute("href", "/about");
+  });
+
   test("says that the live updates reconnect after a break", async () => {
     const daemon = new FakeDaemon();
     await renderSignedIn(daemon);

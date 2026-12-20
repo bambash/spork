@@ -54,6 +54,9 @@ function AboutSpork() {
           { label: t("home.about.live"), value: live ? <Status tone={live.tone}>{t(live.text)}</Status> : null },
         ]}
       />
+      <p className={styles.hint}>
+        <Link href="/about">{t("home.about.credits")}</Link>
+      </p>
     </Section>
   );
 }

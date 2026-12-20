@@ -53,7 +53,21 @@ has a model loaded.
 | [docs/brand.md](docs/brand.md) | Look and voice |
 | [AGENTS.md](AGENTS.md) | Rules for contributors |
 
-## Names
+## Licence
 
-Spork is independent. It is not made or endorsed by NVIDIA or a laptop maker. RTX Spark,
-Basalt, llama.cpp, vLLM and other names belong to their owners.
+Spork is under the MIT licence. [LICENSE](LICENSE) holds the text.
+
+## Credits
+
+Spork is built on Go, React, TanStack Query and wouter, among others. The workbench uses
+the Fraunces, Atkinson Hyperlegible Next and Atkinson Hyperlegible Mono typefaces under the
+SIL Open Font License 1.1. [NOTICE](NOTICE) lists every third-party component in the
+program and the workbench, with its licence text. The About page of the workbench shows the
+same list, and the source and licence of each engine. Each engine keeps its own licence.
+
+## Names and trademarks
+
+<!-- tools/notices.py copies the statement below from docs/non-affiliation.txt. -->
+<!-- non-affiliation:start -->
+Spork is an independent open-source project. It is not affiliated with, sponsored by or endorsed by NVIDIA, Microsoft or the makers of the engines that it manages. NVIDIA, RTX, Windows and the other product names that Spork shows are trademarks of their owners. Spork uses them only to say what it works with.
+<!-- non-affiliation:end -->

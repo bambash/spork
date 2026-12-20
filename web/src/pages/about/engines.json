@@ -1,0 +1,28 @@
+{
+  "engines": [
+    {
+      "name": "Basalt",
+      "source": "https://github.com/jesdga95/basalt",
+      "licence": "MIT",
+      "spork": "installs"
+    },
+    {
+      "name": "llama.cpp",
+      "source": "https://github.com/ggml-org/llama.cpp",
+      "licence": "MIT",
+      "spork": "adopts"
+    },
+    {
+      "name": "llama.cpp, Unsloth build",
+      "source": "https://github.com/unslothai/llama.cpp",
+      "licence": "MIT",
+      "spork": "adopts"
+    },
+    {
+      "name": "vLLM, Windows Arm64 port",
+      "source": "https://github.com/devjeonghwan/vllm-for-rtx-spark",
+      "licence": "Apache-2.0",
+      "spork": "adopts"
+    }
+  ]
+}

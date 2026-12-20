@@ -223,7 +223,6 @@ rebase.
 
 | Decision | Default until decided | Needed by |
 |---|---|---|
-| Licence for the public release | The repository has no licence | M8 (issue 74) |
 | A window for live engine tests on the reference machine | Tests use the fake engine; real engines are only observed | M2 hardware checks, M4 (issue 55) |
 | Default ports 7775 (API) and 8765 (app) | As stated | M0 |
 | Public home of the project and the module path | Module path `spork` | M8 |
