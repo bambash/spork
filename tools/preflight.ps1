@@ -1,6 +1,6 @@
 # The hardware preflight: the checks that CI cannot do, because CI has no
-# Windows on Arm agent. Run it on an RTX Spark before a pull request that
-# changes Windows-only code is merged.
+# RTX Spark. Run it on an RTX Spark before a pull request that changes
+# Windows-only code is merged.
 #
 # It runs vet and the tests on this machine, with a temporary Spork home and
 # with SPORK_TEST_HARDWARE=1, which turns on the tests that read real machine

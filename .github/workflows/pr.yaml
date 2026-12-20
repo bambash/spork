@@ -1,0 +1,293 @@
+# The checks of a pull request to main. The Linux jobs call tools/ci.sh, the
+# script that the stages of the Jenkinsfile call, so Varroa and GitHub Actions
+# run the same commands. A job here runs the code of the pull request, so no
+# job gets a secret and every token is read-only.
+name: PR
+
+on:
+  pull_request:
+    branches: [main]
+    # A draft is the local review phase. Only a ready pull request runs CI.
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+
+permissions: {}
+
+# One group per pull request. A new push cancels the run of the previous head.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  changes:
+    name: Detect changes
+    # A draft skips this job, so every job that needs it also skips.
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      go: ${{ steps.base.outputs.go == 'true' || steps.paths.outputs.goextra == 'true' }}
+      web: ${{ steps.paths.outputs.web }}
+      site: ${{ steps.paths.outputs.site }}
+      workflows: ${{ steps.paths.outputs.workflows }}
+    steps:
+      # A changed file sets "go" only when it matches every rule. The negated
+      # rules leave out the paths that no Go build, test or check reads.
+      - id: base
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          predicate-quantifier: every
+          filters: |
+            go:
+              - '**'
+              - '!web/**'
+              - '!site/**'
+              - '!docs/**'
+              - '!**/*.md'
+              - '!*.md'
+              - '!.github/**'
+              - '!tools/site-shots/**'
+      # A changed file sets an output here when it matches one rule.
+      # goextra lists the files under left-out paths that a Go test or the
+      # Go licence check reads, and the files that change every job.
+      - id: paths
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          filters: |
+            goextra:
+              - 'README.md'
+              - 'docs/field-notes.md'
+              - 'docs/non-affiliation.txt'
+              - 'web/src/api/types.gen.ts'
+              - 'web/src/pages/about/notices.*.gen.json'
+              - 'internal/**/testdata/**'
+              - '.github/actions/**'
+              - '.github/workflows/pr.yaml'
+            web:
+              - 'web/**'
+              - 'tools/ci.sh'
+              - 'tools/notices.py'
+              - 'tools/allowed-licences.txt'
+              - 'LICENSE'
+              - 'NOTICE'
+              - 'README.md'
+              - 'docs/non-affiliation.txt'
+              - '.github/workflows/pr.yaml'
+            site:
+              - 'site/**'
+              - 'web/src/ui/**'
+              - 'web/public/**'
+              - 'web/package-lock.json'
+              - 'tools/ci.sh'
+              - 'tools/site-shots/**'
+              - 'docs/non-affiliation.txt'
+              - '.github/workflows/pr.yaml'
+            workflows:
+              - '.github/**'
+              - 'tools/zizmor.yml'
+
+  go-linux:
+    name: Go on Linux
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+      - name: Download the modules
+        run: bash tools/ci.sh go-prepare
+      # Varroa builds the release files in its Build stage. This build is the
+      # quick compile of every package.
+      - name: Build
+        run: go build ./...
+      - name: Check the generated files
+        run: bash tools/check-generated.sh
+      - name: Check the licences
+        run: bash tools/ci.sh go-licences
+      - name: Format and vet
+        run: bash tools/ci.sh go-vet
+      - name: Lint
+        run: bash tools/ci.sh go-lint
+      - name: Test with the race detector
+        run: bash tools/ci.sh go-test
+
+  go-windows-arm64:
+    name: Go on Windows on Arm64
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: windows-11-arm
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      # The release build has cgo off. The runner has no C compiler for cgo.
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+      - name: Build
+        run: go build ./...
+      - name: Vet
+        run: go vet ./...
+      # The tests that read the real machine skip unless SPORK_TEST_HARDWARE
+      # is 1. Only tools/preflight.ps1 sets it, on an RTX Spark. This job does
+      # not, so it runs every Windows test that needs no RTX Spark.
+      - name: Test
+        run: |
+          $sporkHome = Join-Path $env:RUNNER_TEMP 'spork-home'
+          New-Item -ItemType Directory -Force -Path $sporkHome | Out-Null
+          $env:SPORK_HOME = $sporkHome
+          go test -count=1 -timeout=20m ./...
+
+  web:
+    name: Web
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install, check, test and build the workbench
+        run: bash tools/ci.sh web
+
+  site:
+    name: Site
+    needs: changes
+    if: needs.changes.outputs.site == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: |
+            web/package-lock.json
+            site/package-lock.json
+      # The accessibility check drives the Google Chrome of the runner image.
+      # The runner image also holds a Chromium that cannot start its sandbox
+      # there, so the script must name Google Chrome itself.
+      - name: Show the browser
+        run: /usr/bin/google-chrome --version
+      - name: Test, build and check the site
+        env:
+          SITE_BROWSER: /usr/bin/google-chrome
+        run: bash tools/ci.sh site
+
+  workflow-lint:
+    name: Workflow lint
+    needs: changes
+    if: needs.changes.outputs.workflows == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+        with:
+          cache: "false"
+      # actionlint also runs shellcheck on each run step, with the shellcheck of the image.
+      - name: actionlint
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+      # The online audits read the pinned actions on GitHub with the read-only token.
+      - name: zizmor
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: pipx run zizmor==1.33.1 --config tools/zizmor.yml --format=github .
+
+  vulncheck:
+    name: Vulncheck
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-go
+      - name: govulncheck
+        run: bash tools/ci.sh go-vulncheck
+
+  npm-audit:
+    name: npm audit
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # npm audit reads the lock file. It installs nothing, so it needs no cache.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Audit the packages that the workbench ships
+        run: bash tools/ci.sh web-audit
+
+  required:
+    name: Required checks
+    if: always()
+    needs: [changes, go-linux, go-windows-arm64, web, site, workflow-lint, vulncheck, npm-audit]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # A draft skips every job. A pass here could merge a pull request before CI runs.
+      - name: Fail on a draft pull request
+        if: github.event.pull_request.draft
+        run: |
+          echo "This pull request is a draft. CI runs when the pull request is ready for review."
+          exit 1
+      - name: Fail when a needed job did not succeed or skip
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key)\t\(.value.result)"'
+          failed=$(echo "$RESULTS" | jq -r '[to_entries[] | select(.value.result != "success" and .value.result != "skipped") | .key] | join(", ")')
+          if [ -n "$failed" ]; then
+            echo "::error title=Required checks::These needed jobs did not pass: $failed."
+            echo "Read the log of each failed job."
+            echo "If a log shows a network error, run the failed jobs again: gh run rerun $RUN_ID --failed"
+            echo "If a log shows a compile error, a test failure or a finding, fix the code. A rerun does not help."
+            exit 1
+          fi

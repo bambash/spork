@@ -30,8 +30,9 @@ export function findBrowser() {
 /** Opens a headless browser with one page. Close it when done. */
 export async function openBrowser() {
   const profile = mkdtempSync(join(tmpdir(), "spork-site-browser-"));
+  const browser = findBrowser();
   const child = spawn(
-    findBrowser(),
+    browser,
     [
       "--headless",
       "--remote-debugging-port=0",
@@ -46,8 +47,14 @@ export async function openBrowser() {
       "--mute-audio",
       "about:blank",
     ],
-    { stdio: "ignore" },
+    { stdio: ["ignore", "ignore", "pipe"] },
   );
+  // The last lines of the browser's stderr. They say why the port did not open.
+  let tail = "";
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk) => {
+    tail = (tail + chunk).slice(-2000);
+  });
   const portFile = join(profile, "DevToolsActivePort");
   let lines = null;
   for (let i = 0; i < 150 && lines === null; i++) {
@@ -59,7 +66,9 @@ export async function openBrowser() {
   }
   if (lines === null) {
     child.kill();
-    throw new Error("the browser did not open its debugging port");
+    throw new Error(
+      `the browser ${browser} did not open its debugging port` + (tail.trim() ? `:\n${tail.trim()}` : ""),
+    );
   }
   const socket = new WebSocket(`ws://127.0.0.1:${lines[0].trim()}${lines[1].trim()}`);
   await new Promise((done, fail) => {
