@@ -1,0 +1,180 @@
+/* The popups: the bottom right corner, clear of the rail on the left and
+   the pass at the top. A modal dialog sits in the top layer above them. */
+.region {
+  position: fixed;
+  right: var(--space-4);
+  bottom: var(--space-4);
+  z-index: var(--z-dropdown);
+  width: min(24rem, calc(100vw - 2 * var(--space-4)));
+  pointer-events: none;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stack > li {
+  pointer-events: auto;
+}
+
+.card {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+  padding: var(--space-3);
+  border: var(--line) solid var(--rule-strong);
+  border-left-width: var(--line-heavy);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  box-shadow: var(--shadow-raised);
+  color: var(--ink);
+}
+
+.info {
+  border-left-color: var(--slate);
+}
+
+.warning {
+  border-left-color: var(--saffron);
+}
+
+.problem {
+  border-left-color: var(--beet);
+}
+
+.close {
+  flex: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .card {
+    animation: arrive var(--duration) var(--ease-out);
+  }
+
+  @keyframes arrive {
+    from {
+      opacity: 0;
+      transform: translateY(var(--space-2));
+    }
+  }
+}
+
+/* A narrow window: the popups span the width at the bottom, and only the
+   newest one shows. The stack lists the newest first, so the first item is
+   the newest; the others stay in the list and in the count of the bell. */
+@media (max-width: 30rem) {
+  .region {
+    right: var(--space-2);
+    bottom: var(--space-2);
+    left: var(--space-2);
+    width: auto;
+  }
+
+  .stack > li:not(:first-child) {
+    display: none;
+  }
+}
+
+/* The content of one notification, in a popup and in the list. */
+.entry {
+  display: flex;
+  flex: 1;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.icon {
+  flex: none;
+  margin-top: 2px;
+}
+
+.text {
+  min-width: 0;
+}
+
+.title {
+  margin: 0;
+  font: var(--type-subheading);
+  overflow-wrap: anywhere;
+}
+
+.body {
+  margin: var(--space-1) 0 0;
+  color: var(--ink-2);
+  font: var(--type-small);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  margin-top: var(--space-2);
+}
+
+.view {
+  color: var(--slate);
+  font: var(--type-small);
+}
+
+/* The bell in the masthead, with the count of unread notifications. */
+.button {
+  position: relative;
+  flex: none;
+  margin-right: var(--space-2);
+}
+
+.count {
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-width: 1.1rem;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-round);
+  background: var(--primary);
+  color: var(--on-primary);
+  font: var(--type-micro);
+  line-height: 1.1rem;
+  text-align: center;
+}
+
+/* The list in the panel. */
+.list {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  display: flex;
+  gap: var(--space-3);
+  align-items: flex-start;
+  padding-bottom: var(--space-3);
+  border-bottom: var(--line) solid var(--rule);
+}
+
+.side {
+  display: flex;
+  flex: none;
+  gap: var(--space-1);
+  align-items: center;
+}
+
+.age {
+  color: var(--ink-2);
+  font: var(--type-small);
+  white-space: nowrap;
+}
+
+.loading {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}

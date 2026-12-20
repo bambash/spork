@@ -192,6 +192,13 @@
   white-space: nowrap;
 }
 
+/* The controls at the end of the band, such as the notification button. */
+.tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+
 /* The notice above every page, such as the one of demo mode. */
 .notice {
   max-width: var(--content-max);

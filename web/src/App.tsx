@@ -7,6 +7,10 @@ import { PrefsProvider } from "./app/prefs";
 import { RootBoundary } from "./app/RootBoundary";
 import { routes, type RouteEntry } from "./app/routes";
 import { SessionGate } from "./app/SessionGate";
+import { NotificationButton } from "./notify/NotificationButton";
+import { NotificationsProvider } from "./notify/NotificationsProvider";
+import { PopupRegion } from "./notify/PopupRegion";
+import { useNotificationsEnabled } from "./notify/notifyData";
 import { isActive, useFleet } from "./pages/serve/fleet";
 import { InstanceTicket } from "./pages/serve/InstanceTicket";
 import { NotBuiltYet } from "./pages/NotBuiltYet";
@@ -107,6 +111,7 @@ function LiveShell({ children }: { readonly children: ReactNode }) {
     .map((instance) => <InstanceTicket key={instance.id} instance={instance} compact />);
   const signedIn = session.kind === "signedIn";
   const generating = useGenerating();
+  const notifications = useNotificationsEnabled();
   // The first connection is quick on loopback, so only a break is worth a word.
   const paused = signedIn && (stream === "down" || !session.proved);
   return (
@@ -123,6 +128,8 @@ function LiveShell({ children }: { readonly children: ReactNode }) {
       generating={generating}
       version={meta?.version}
       onSignOut={signedIn ? () => void signOut() : undefined}
+      tools={notifications ? <NotificationButton /> : null}
+      overlay={notifications ? <PopupRegion /> : null}
     >
       {children}
     </Shell>
@@ -133,20 +140,22 @@ function Workbench() {
   useFocusOnNavigation();
   return (
     <GeneratingProvider>
-      <LiveShell>
-        <Switch>
-          {routes.map((route) => (
-            <Route key={route.id} path={route.path} nest={route.nest ?? false}>
-              <RoutePage route={route} />
+      <NotificationsProvider>
+        <LiveShell>
+          <Switch>
+            {routes.map((route) => (
+              <Route key={route.id} path={route.path} nest={route.nest ?? false}>
+                <RoutePage route={route} />
+              </Route>
+            ))}
+            <Route>
+              <TitledPage title="notfound.title" strapline="notfound.strapline">
+                <NotFound />
+              </TitledPage>
             </Route>
-          ))}
-          <Route>
-            <TitledPage title="notfound.title" strapline="notfound.strapline">
-              <NotFound />
-            </TitledPage>
-          </Route>
-        </Switch>
-      </LiveShell>
+          </Switch>
+        </LiveShell>
+      </NotificationsProvider>
     </GeneratingProvider>
   );
 }

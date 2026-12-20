@@ -141,6 +141,9 @@ export const IconExternal = createIcon(
 /** Three lines: open the navigation. */
 export const IconNavigation = createIcon("navigation", <path d="M4 6h12M4 10h12M4 14h12" />);
 
+/** The service bell: the notifications. */
+export const IconBell = createIcon("bell", <path d="M3.5 15h13M5 15a5 5 0 0 1 10 0M10 10V8.5M8.5 8.5h3" />);
+
 // Status icons. Each status has its own outline, so it reads without colour.
 
 /** Good: a tick in a circle. */
