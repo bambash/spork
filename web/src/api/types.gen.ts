@@ -4744,11 +4744,37 @@ export interface GatewaySettings {
    */
   client_urls: string[];
   /**
+   * OnDemandEngines is gateway.on_demand_engines in the config file: the
+   * IDs of the engines whose models the gateway loads on demand. Empty
+   * means that the gateway loads no model on demand.
+   */
+  on_demand_engines: string[];
+  /**
+   * OnDemandChoices are the engines that OnDemandEngines can hold, in the
+   * order of the engines of Spork, with the names that people read. It is
+   * empty in demo mode, where the gateway loads the models of the fake
+   * engine on demand by itself.
+   */
+  on_demand_choices: GatewayEngine[];
+  /**
    * LANFallback says that Host is an address that other machines can
    * reach, but no API key existed when the daemon started, so the gateway
    * listens on 127.0.0.1. Create a key and save the address again.
    */
   lan_fallback?: boolean;
+}
+/**
+ * GatewayEngine is an engine whose models the gateway can load on demand.
+ */
+export interface GatewayEngine {
+  /**
+   * ID is the engine ID, such as "basalt".
+   */
+  id: string;
+  /**
+   * Name is the name that people read, such as "Basalt".
+   */
+  name: string;
 }
 /**
  * GatewaySettingsRequest is the body of PUT /api/v1/settings/gateway. The
@@ -4767,6 +4793,14 @@ export interface GatewaySettingsRequest {
    * Port is the TCP port, from 1 to 65535.
    */
   port: number /* int */;
+  /**
+   * OnDemandEngines, when present, replaces gateway.on_demand_engines: the
+   * IDs of the engines whose models the gateway loads on demand, each once.
+   * An empty list turns the load on demand off. Absent keeps the saved
+   * list. The running gateway follows a new list at once. A list that the
+   * rules refuse gets 400 with the field on_demand_engines.
+   */
+  on_demand_engines?: string[];
 }
 /**
  * The values of the detail "field" of an error of PUT
@@ -4780,6 +4814,12 @@ export const GatewayFieldHost = "host";
  * error is about.
  */
 export const GatewayFieldPort = "port";
+/**
+ * The values of the detail "field" of an error of PUT
+ * /api/v1/settings/gateway. Each names the field of the request that the
+ * error is about.
+ */
+export const GatewayFieldOnDemandEngines = "on_demand_engines";
 /**
  * ModelFolders is the answer of GET and PUT /api/v1/settings/models: the
  * folders that the model library scans, as the config file holds them.

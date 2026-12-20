@@ -77,6 +77,20 @@ func (c Config) validate(goos string) []Problem {
 			if len(d.Choices) > 0 && !slices.Contains(d.Choices, v) {
 				add(CodeInvalidChoice, d.Key, "%s is %s. Use one of: %s.", d.Key, quote(v), strings.Join(d.Choices, ", "))
 			}
+		case []string:
+			// A list with choices takes each choice once at most.
+			if len(d.Choices) > 0 {
+				seen := map[string]bool{}
+				for n, entry := range v {
+					switch {
+					case !slices.Contains(d.Choices, entry):
+						add(CodeInvalidChoice, d.Key, "Entry %d of %s is %s. Use one of: %s.", n+1, d.Key, quote(entry), strings.Join(d.Choices, ", "))
+					case seen[entry]:
+						add(CodeRepeatedEntry, d.Key, "Entry %d of %s is %s, which is in the list already. Name each value once.", n+1, d.Key, quote(entry))
+					}
+					seen[entry] = true
+				}
+			}
 		}
 
 		// The rules that the description of one setting cannot hold.

@@ -543,18 +543,24 @@ func buildFleet(w *wiring) (*fleet.Manager, error) {
 
 // buildGateway binds the gateway, serves it and registers its shutdown. The
 // gateway reads the ready instances of the fleet, and loads a model on
-// demand through it when gateway.load_on_demand is true. An instance leaves
+// demand through it when gateway.load_on_demand is true and the engine of
+// the model is in gateway.on_demand_engines; in demo mode the fake engine
+// counts too. The Settings page changes that list while the gateway runs.
+// An instance leaves
 // Serving when its stop is asked, before the engine is stopped. The gateway
 // host binds the gateway again when the workbench changes its address, and
 // then updates the run file and the meta route itself. The gateway checks the
 // API keys in the state folder. A host that other machines reach binds
 // 127.0.0.1 instead while no key exists.
 func buildGateway(ctx context.Context, w *wiring, fleetMgr *fleet.Manager) error {
+	names := engineNamesOf(w.engines)
 	demand, err := gateway.NewDemand(gateway.DemandOptions{
-		Fleet:   demandFleet{servingTargets{fleetMgr}},
-		Enabled: w.cfg.Gateway.LoadOnDemand,
-		Clock:   w.clock,
-		Logger:  w.log,
+		Fleet:           demandFleet{servingTargets{fleetMgr}},
+		Enabled:         w.cfg.Gateway.LoadOnDemand,
+		OnDemandEngines: onDemandFor(w.cfg.Gateway.OnDemandEngines, w.demo),
+		EngineNames:     names,
+		Clock:           w.clock,
+		Logger:          w.log,
 	})
 	if err != nil {
 		return fmt.Errorf("build the load on demand of the gateway: %w", err)
@@ -563,6 +569,8 @@ func buildGateway(ctx context.Context, w *wiring, fleetMgr *fleet.Manager) error
 	keys := gateway.NewKeys(gateway.KeysOptions{Dir: w.layout.StateDir(), Now: w.clock.Now, Logger: w.log})
 	host := newGatewayHost(w, demand, keys)
 	host.observer = w.usage
+	host.engineNames = names
+	host.setOnDemand = func(ids []string) { demand.SetOnDemandEngines(onDemandFor(ids, w.demo)) }
 	first, err := host.bindAtStart(ctx, w.cfg.Gateway)
 	if err != nil {
 		if hasCode(err, gateway.CodePortInUse) {

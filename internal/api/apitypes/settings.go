@@ -20,10 +20,27 @@ type GatewaySettings struct {
 	// address there is one for 127.0.0.1 and one for each address of the
 	// machine. The list is empty when the gateway listens on nothing.
 	ClientURLs []string `json:"client_urls"`
+	// OnDemandEngines is gateway.on_demand_engines in the config file: the
+	// IDs of the engines whose models the gateway loads on demand. Empty
+	// means that the gateway loads no model on demand.
+	OnDemandEngines []string `json:"on_demand_engines"`
+	// OnDemandChoices are the engines that OnDemandEngines can hold, in the
+	// order of the engines of Spork, with the names that people read. It is
+	// empty in demo mode, where the gateway loads the models of the fake
+	// engine on demand by itself.
+	OnDemandChoices []GatewayEngine `json:"on_demand_choices"`
 	// LANFallback says that Host is an address that other machines can
 	// reach, but no API key existed when the daemon started, so the gateway
 	// listens on 127.0.0.1. Create a key and save the address again.
 	LANFallback bool `json:"lan_fallback,omitempty"`
+}
+
+// GatewayEngine is an engine whose models the gateway can load on demand.
+type GatewayEngine struct {
+	// ID is the engine ID, such as "basalt".
+	ID string `json:"id"`
+	// Name is the name that people read, such as "Basalt".
+	Name string `json:"name"`
 }
 
 // GatewaySettingsRequest is the body of PUT /api/v1/settings/gateway. The
@@ -37,14 +54,21 @@ type GatewaySettingsRequest struct {
 	Host string `json:"host"`
 	// Port is the TCP port, from 1 to 65535.
 	Port int `json:"port"`
+	// OnDemandEngines, when present, replaces gateway.on_demand_engines: the
+	// IDs of the engines whose models the gateway loads on demand, each once.
+	// An empty list turns the load on demand off. Absent keeps the saved
+	// list. The running gateway follows a new list at once. A list that the
+	// rules refuse gets 400 with the field on_demand_engines.
+	OnDemandEngines *[]string `json:"on_demand_engines,omitempty" tstype:"string[]"`
 }
 
 // The values of the detail "field" of an error of PUT
 // /api/v1/settings/gateway. Each names the field of the request that the
 // error is about.
 const (
-	GatewayFieldHost = "host"
-	GatewayFieldPort = "port"
+	GatewayFieldHost            = "host"
+	GatewayFieldPort            = "port"
+	GatewayFieldOnDemandEngines = "on_demand_engines"
 )
 
 // ModelFolders is the answer of GET and PUT /api/v1/settings/models: the

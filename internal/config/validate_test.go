@@ -298,6 +298,26 @@ func TestValidate(t *testing.T) {
 			name:   "the other lid policy and theme",
 			change: func(c *Config) { c.Power.LidPolicy, c.UI.Theme = LidUnload, ThemeLinen },
 		},
+		{
+			name:   "an engine that the load on demand does not take",
+			change: func(c *Config) { c.Gateway.OnDemandEngines = []string{"basalt", "fake"} },
+			want:   []found{{CodeInvalidChoice, "gateway.on_demand_engines"}},
+			says:   []string{`Entry 2 of gateway.on_demand_engines is "fake"`, "basalt, llamacpp, vllm"},
+		},
+		{
+			name:   "an engine named twice",
+			change: func(c *Config) { c.Gateway.OnDemandEngines = []string{"vllm", "basalt", "vllm"} },
+			want:   []found{{CodeRepeatedEntry, "gateway.on_demand_engines"}},
+			says:   []string{`Entry 3 of gateway.on_demand_engines is "vllm"`, "Name each value once."},
+		},
+		{
+			name:   "every engine that the load on demand takes",
+			change: func(c *Config) { c.Gateway.OnDemandEngines = []string{"vllm", "llamacpp", "basalt"} },
+		},
+		{
+			name:   "no engine",
+			change: func(c *Config) { c.Gateway.OnDemandEngines = []string{} },
+		},
 		// Models folders.
 		{
 			name:   "a relative models folder",
@@ -585,6 +605,7 @@ func TestCodesAreStable(t *testing.T) {
 		CodePortsEqual:         "ports_equal",
 		CodePortRangeInvalid:   "port_range_invalid",
 		CodeInvalidChoice:      "invalid_choice",
+		CodeRepeatedEntry:      "repeated_entry",
 		CodeInvalidHost:        "invalid_host",
 		CodeLANRequiredForHost: "lan_required_for_host",
 		CodePathNotAbsolute:    "path_not_absolute",

@@ -100,8 +100,11 @@ func TestWireForm(t *testing.T) {
 		},
 		{
 			"the gateway settings on every address",
-			GatewaySettings{Host: "0.0.0.0", Port: 7775, LAN: true, BoundAddr: "0.0.0.0:7775", ClientURLs: []string{"http://127.0.0.1:7775/v1", "http://192.0.2.10:7775/v1"}},
-			`{"host":"0.0.0.0","port":7775,"lan":true,"bound_addr":"0.0.0.0:7775","client_urls":["http://127.0.0.1:7775/v1","http://192.0.2.10:7775/v1"]}`,
+			GatewaySettings{
+				Host: "0.0.0.0", Port: 7775, LAN: true, BoundAddr: "0.0.0.0:7775", ClientURLs: []string{"http://127.0.0.1:7775/v1", "http://192.0.2.10:7775/v1"},
+				OnDemandEngines: []string{"basalt"}, OnDemandChoices: []GatewayEngine{{ID: "basalt", Name: "Basalt"}},
+			},
+			`{"host":"0.0.0.0","port":7775,"lan":true,"bound_addr":"0.0.0.0:7775","client_urls":["http://127.0.0.1:7775/v1","http://192.0.2.10:7775/v1"],"on_demand_engines":["basalt"],"on_demand_choices":[{"id":"basalt","name":"Basalt"}]}`,
 		},
 		{
 			"the API keys of the gateway",

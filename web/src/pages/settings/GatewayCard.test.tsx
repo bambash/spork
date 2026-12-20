@@ -26,6 +26,12 @@ class FakeGateway {
     lan: false,
     bound_addr: "127.0.0.1:7777",
     client_urls: ["http://127.0.0.1:7777/v1"],
+    on_demand_engines: ["basalt"],
+    on_demand_choices: [
+      { id: "basalt", name: "Basalt" },
+      { id: "llamacpp", name: "llama.cpp" },
+      { id: "vllm", name: "vLLM" },
+    ],
   };
   readonly puts: unknown[] = [];
   refusal: { status: number; code: string; message: string; field: string } | null = null;
@@ -50,7 +56,11 @@ class FakeGateway {
     if ((init.method ?? "GET") === "GET") {
       return answer(200, this.settings);
     }
-    const body = JSON.parse(typeof init.body === "string" ? init.body : "{}") as { host: string; port: number };
+    const body = JSON.parse(typeof init.body === "string" ? init.body : "{}") as {
+      host: string;
+      port: number;
+      on_demand_engines?: string[];
+    };
     this.puts.push(body);
     if (this.refusal) {
       const { status, code, message, field } = this.refusal;
@@ -63,6 +73,8 @@ class FakeGateway {
       lan: body.host !== "127.0.0.1",
       bound_addr: `${body.host}:${body.port}`,
       client_urls: [`http://${shown}:${body.port}/v1`],
+      on_demand_engines: body.on_demand_engines ?? this.settings.on_demand_engines,
+      on_demand_choices: this.settings.on_demand_choices,
     };
     return answer(200, this.settings);
   };
@@ -116,7 +128,7 @@ describe("Settings: Gateway", () => {
     await user.clear(port);
     await user.type(port, "7790");
     await user.click(gatewayCard().getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(gateway.puts).toEqual([{ host: "127.0.0.1", port: 7790 }]));
+    await waitFor(() => expect(gateway.puts).toEqual([{ host: "127.0.0.1", port: 7790, on_demand_engines: ["basalt"] }]));
     expect(await screen.findByText("Saved. The gateway listens on the new address.")).toBeInTheDocument();
     expect(screen.getByText("http://127.0.0.1:7790/v1")).toBeInTheDocument();
   });
@@ -133,7 +145,7 @@ describe("Settings: Gateway", () => {
     expect(screen.getByText("Other machines can use the loaded model")).toBeInTheDocument();
     expect(screen.getByText(/Windows may ask/)).toBeInTheDocument();
     await user.click(gatewayCard().getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(gateway.puts).toEqual([{ host: "0.0.0.0", port: 7777 }]));
+    await waitFor(() => expect(gateway.puts).toEqual([{ host: "0.0.0.0", port: 7777, on_demand_engines: ["basalt"] }]));
     expect(await screen.findByText("http://192.0.2.10:7777/v1")).toBeInTheDocument();
   });
 
@@ -198,6 +210,55 @@ describe("Settings: Gateway", () => {
     await user.click(gatewayCard().getByRole("button", { name: "Save" }));
     expect(await screen.findByText("The port must be a whole number from 1 to 65535.")).toBeInTheDocument();
     expect(gateway.puts).toEqual([]);
+  });
+
+  test("ticks the engines whose models load on demand", async () => {
+    await renderSettings();
+    const group = within(await gatewayCard().findByRole("group", { name: "Load on demand" }));
+    expect(group.getByRole("checkbox", { name: "Basalt" })).toBeChecked();
+    expect(group.getByRole("checkbox", { name: "llama.cpp" })).not.toBeChecked();
+    expect(group.getByRole("checkbox", { name: "vLLM" })).not.toBeChecked();
+    expect(group.getByText(/Spork does this only for the engines that are ticked\./)).toBeInTheDocument();
+  });
+
+  test("saves the ticked engines with Save", async () => {
+    const gateway = await renderSettings();
+    const user = userEvent.setup();
+    const group = within(await gatewayCard().findByRole("group", { name: "Load on demand" }));
+    await user.click(group.getByRole("checkbox", { name: "Basalt" }));
+    await user.click(group.getByRole("checkbox", { name: "llama.cpp" }));
+    await user.click(gatewayCard().getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(gateway.puts).toEqual([{ host: "127.0.0.1", port: 7777, on_demand_engines: ["llamacpp"] }]),
+    );
+    expect(
+      await screen.findByText("Saved. The gateway loads on demand only the models of the ticked engines."),
+    ).toBeInTheDocument();
+    expect(gateway.settings.on_demand_engines).toEqual(["llamacpp"]);
+  });
+
+  test("shows an error of the list of engines at the group", async () => {
+    const gateway = await renderSettings();
+    gateway.refusal = {
+      status: 400,
+      code: "invalid_choice",
+      message: 'Entry 2 of gateway.on_demand_engines is "basalt-next". Use one of: basalt, llamacpp, vllm.',
+      field: "on_demand_engines",
+    };
+    const user = userEvent.setup();
+    const group = await gatewayCard().findByRole("group", { name: "Load on demand" });
+    await user.click(within(group).getByRole("checkbox", { name: "vLLM" }));
+    await user.click(gatewayCard().getByRole("button", { name: "Save" }));
+    expect(await within(group).findByText(/Entry 2 of gateway\.on_demand_engines/)).toBeInTheDocument();
+    expect(screen.queryByText("The gateway settings were not saved.")).not.toBeInTheDocument();
+  });
+
+  test("shows no engines when this Spork offers none", async () => {
+    const gateway = new FakeGateway();
+    gateway.settings = { ...gateway.settings, on_demand_choices: [] };
+    await renderSettings(gateway);
+    expect(await gatewayCard().findByRole("textbox", { name: "Port" })).toBeInTheDocument();
+    expect(gatewayCard().queryByRole("group", { name: "Load on demand" })).not.toBeInTheDocument();
   });
 
   test("says when this Spork has no gateway settings", async () => {

@@ -20,8 +20,10 @@ type GatewaySettings interface {
 	// GatewaySettings returns the gateway settings of the config file and
 	// where the gateway listens now.
 	GatewaySettings(ctx context.Context) (apitypes.GatewaySettings, error)
-	// ApplyGateway checks the host and the port with the rules of the
-	// config, binds them while the daemon runs, and saves them. A value
+	// ApplyGateway checks the host, the port and the list of engines whose
+	// models load on demand with the rules of the config, binds a new
+	// address while the daemon runs, saves them, and gives the list to the
+	// running gateway. A value
 	// that the rules refuse is an error that holds config.Problem values,
 	// and nothing changes. A bind that fails is a *gateway.Error, and the
 	// old bind stays. A save that fails after the bind is a config.Problem
@@ -74,6 +76,8 @@ func fieldOfKey(key string) string {
 		return apitypes.GatewayFieldHost
 	case "gateway.port":
 		return apitypes.GatewayFieldPort
+	case "gateway.on_demand_engines":
+		return apitypes.GatewayFieldOnDemandEngines
 	}
 	return ""
 }

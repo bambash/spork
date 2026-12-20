@@ -8,7 +8,9 @@ import { useApiClient, useSessionState } from "../../api/provider";
 import { queryKeys } from "../../api/queries";
 import {
   GatewayFieldHost,
+  GatewayFieldOnDemandEngines,
   GatewayFieldPort,
+  type GatewayEngine,
   type GatewaySettings,
   type GatewaySettingsRequest,
 } from "../../api/types.gen";
@@ -51,7 +53,7 @@ export function parsePort(text: string): number | null {
 }
 
 /** Returns the field that an error of the save names, or null. */
-export function fieldOf(error: unknown): "host" | "port" | null {
+export function fieldOf(error: unknown): "host" | "port" | "engines" | null {
   if (!(error instanceof ApiError)) {
     return null;
   }
@@ -59,7 +61,29 @@ export function fieldOf(error: unknown): "host" | "port" | null {
   if (field === GatewayFieldHost) {
     return "host";
   }
+  if (field === GatewayFieldOnDemandEngines) {
+    return "engines";
+  }
   return field === GatewayFieldPort ? "port" : null;
+}
+
+/**
+ * Returns the engines whose models load on demand after a tick or an untick
+ * of one box. The ticked engines keep the order of the choices; an engine
+ * that has no box on the page stays in the list.
+ */
+export function toggleEngine(
+  selected: readonly string[],
+  choices: readonly GatewayEngine[],
+  id: string,
+  on: boolean,
+): string[] {
+  const shown = new Set(choices.map((choice) => choice.id));
+  const kept = selected.filter((entry) => !shown.has(entry));
+  const ticked = choices
+    .map((choice) => choice.id)
+    .filter((entry) => (entry === id ? on : selected.includes(entry)));
+  return [...ticked, ...kept];
 }
 
 /** Reads GET /api/v1/settings/gateway while signed in. */

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -81,6 +82,13 @@ type gatewayHost struct {
 	// observer takes the record of each finished gateway request. Nil
 	// records nothing.
 	observer gateway.Observer
+	// engineNames maps the ID of each engine of the daemon to the name that
+	// people read. The settings offer the engines of this map that
+	// gateway.on_demand_engines takes.
+	engineNames map[string]string
+	// setOnDemand gives a saved list of gateway.on_demand_engines to the
+	// running gateway. Nil gives it to nothing, as in tests.
+	setOnDemand func(ids []string)
 	// addrs returns the addresses of the machine, for the client URLs of a
 	// bind on every address. The gateway reads the same function for its
 	// Host check.
@@ -220,11 +228,14 @@ func (h *gatewayHost) GatewaySettings(context.Context) (apitypes.GatewaySettings
 	return h.settingsOf(cfg.Gateway), nil
 }
 
-// ApplyGateway checks the new host and port, binds them, and saves them.
-// The order matters: the config file is written only after a bind that
-// worked, so a daemon never saves an address that it could not bind. An
-// address that other machines can reach is refused with the code key_required
-// while no API key exists, before any bind.
+// ApplyGateway checks the new host, port and list of engines whose models
+// load on demand, binds a new address, and saves them. The order matters:
+// the config file is written only after a bind that worked, so a daemon
+// never saves an address that it could not bind. An address that other
+// machines can reach is refused with the code key_required while no API key
+// exists, before any bind. A new list of engines needs no bind: the running
+// gateway follows it once it is saved. A request without a list keeps the
+// saved one.
 func (h *gatewayHost) ApplyGateway(ctx context.Context, req apitypes.GatewaySettingsRequest) (apitypes.GatewaySettings, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -239,6 +250,9 @@ func (h *gatewayHost) ApplyGateway(ctx context.Context, req apitypes.GatewaySett
 	want := cfg
 	// The other gateway settings keep their saved values.
 	want.Gateway.Host, want.Gateway.Port, want.Gateway.LAN = host, req.Port, lanFor(host)
+	if req.OnDemandEngines != nil {
+		want.Gateway.OnDemandEngines = append([]string{}, *req.OnDemandEngines...)
+	}
 	if err := gatewayProblems(want, h.controlPort); err != nil {
 		return apitypes.GatewaySettings{}, err
 	}
@@ -249,18 +263,26 @@ func (h *gatewayHost) ApplyGateway(ctx context.Context, req apitypes.GatewaySett
 	}
 	cur := h.cur.Load()
 	if cur.addr != "" && cur.host == want.Gateway.Host && cur.port == want.Gateway.Port {
-		return h.settingsOf(cfg.Gateway), nil
-	}
-	changed, err := h.rebind(cur, want.Gateway)
-	if changed {
-		h.log.InfoContext(ctx, "the gateway listens", "address", h.cur.Load().addr)
-		h.updateRunFile(ctx)
-	}
-	if err != nil {
-		return apitypes.GatewaySettings{}, err
+		// The address stays, so nothing binds. Only the list of engines can
+		// have changed.
+		if slices.Equal(cfg.Gateway.OnDemandEngines, want.Gateway.OnDemandEngines) {
+			return h.settingsOf(cfg.Gateway), nil
+		}
+	} else {
+		changed, err := h.rebind(cur, want.Gateway)
+		if changed {
+			h.log.InfoContext(ctx, "the gateway listens", "address", h.cur.Load().addr)
+			h.updateRunFile(ctx)
+		}
+		if err != nil {
+			return apitypes.GatewaySettings{}, err
+		}
 	}
 	if err := config.Save(h.layout.ConfigFile(), want); err != nil {
 		return apitypes.GatewaySettings{}, fmt.Errorf("save the gateway settings: %w", err)
+	}
+	if h.setOnDemand != nil {
+		h.setOnDemand(want.Gateway.OnDemandEngines)
 	}
 	return h.settingsOf(want.Gateway), nil
 }
@@ -313,7 +335,11 @@ func (h *gatewayHost) shutdown(ctx context.Context) error {
 
 // settingsOf is the answer of the settings routes for the saved values.
 func (h *gatewayHost) settingsOf(saved config.Gateway) apitypes.GatewaySettings {
-	out := apitypes.GatewaySettings{Host: saved.Host, Port: saved.Port, LAN: saved.LAN, ClientURLs: []string{}}
+	out := apitypes.GatewaySettings{
+		Host: saved.Host, Port: saved.Port, LAN: saved.LAN, ClientURLs: []string{},
+		OnDemandEngines: append([]string{}, saved.OnDemandEngines...),
+		OnDemandChoices: h.onDemandChoices(),
+	}
 	if s := h.cur.Load(); s != nil && s.addr != "" {
 		out.BoundAddr = s.addr
 		out.ClientURLs = h.clientURLs(s)

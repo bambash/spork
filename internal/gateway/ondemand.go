@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -72,6 +74,11 @@ type Fleet interface {
 	// its end first, but only when its ID is replace. For any other
 	// instance it fails.
 	Swap(ctx context.Context, modelID, replace string) (string, error)
+	// Loading returns the ID of an instance of the model that is queued,
+	// starting or loading, or an empty text when there is none: a load that
+	// somebody started, such as in the workbench. It starts and stops
+	// nothing.
+	Loading(modelID string) string
 	// Ready reports whether the instance is ready. It returns an error when
 	// the instance has ended or is not known: its load failed. The error
 	// is a *LoadFailure when the fleet can name the failure.
@@ -91,6 +98,16 @@ type DemandOptions struct {
 	// Enabled turns load on demand on. Off, the Demand only counts the
 	// requests in flight, and the gateway answers as it does without one.
 	Enabled bool
+	// OnDemandEngines are the IDs of the engines whose models load on demand,
+	// such as "basalt". A request for a model of another engine that is not
+	// loaded gets 409 with the code model_not_on_demand, and nothing starts
+	// or stops. Empty means that no model loads on demand.
+	// SetOnDemandEngines changes the list while the gateway runs.
+	OnDemandEngines []string
+	// EngineNames maps an engine ID to the name that people read, such as
+	// "Basalt", for the answer to a request for a model of another engine.
+	// An engine without a name shows its ID.
+	EngineNames map[string]string
 	// Clock is the time source. Nil means the system clock.
 	Clock Clock
 	// Logger takes the messages of the loads. Nil means slog.Default.
@@ -107,8 +124,11 @@ type DemandOptions struct {
 // builds as Options.Targets, also to the gateway of a new bind, so the
 // count and the load under way are shared.
 type Demand struct {
-	fleet                                Fleet
-	enabled                              bool
+	fleet   Fleet
+	enabled bool
+	// engineNames maps an engine ID to the name that people read. It does
+	// not change after NewDemand.
+	engineNames                          map[string]string
 	clock                                Clock
 	log                                  *slog.Logger
 	loadWait, drainWait, keepAlive, poll time.Duration
@@ -122,6 +142,9 @@ type Demand struct {
 	retiring map[string]bool
 	// current is the load under way, or nil.
 	current *load
+	// onDemandEngines are the IDs of the engines whose models load on
+	// demand.
+	onDemandEngines []string
 }
 
 // load is one load under way.
@@ -185,16 +208,18 @@ func NewDemand(opts DemandOptions) (*Demand, error) {
 		return nil, errors.New("build load on demand: Fleet is required")
 	}
 	d := &Demand{
-		fleet:     opts.Fleet,
-		enabled:   opts.Enabled,
-		clock:     opts.Clock,
-		log:       opts.Logger,
-		loadWait:  opts.LoadWait,
-		drainWait: opts.DrainWait,
-		keepAlive: opts.KeepAlive,
-		poll:      opts.Poll,
-		inFlight:  map[string]int{},
-		retiring:  map[string]bool{},
+		fleet:           opts.Fleet,
+		enabled:         opts.Enabled,
+		onDemandEngines: slices.Clone(opts.OnDemandEngines),
+		engineNames:     maps.Clone(opts.EngineNames),
+		clock:           opts.Clock,
+		log:             opts.Logger,
+		loadWait:        opts.LoadWait,
+		drainWait:       opts.DrainWait,
+		keepAlive:       opts.KeepAlive,
+		poll:            opts.Poll,
+		inFlight:        map[string]int{},
+		retiring:        map[string]bool{},
 	}
 	if d.clock == nil {
 		d.clock = systemClock{}
@@ -291,6 +316,59 @@ func pickModel(models []Model, name string) (Model, bool) {
 	return Model{}, false
 }
 
+// SetOnDemandEngines changes the engines whose models load on demand. A load
+// under way goes on. The next request and the next model list follow the new
+// list.
+func (d *Demand) SetOnDemandEngines(ids []string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.onDemandEngines = slices.Clone(ids)
+}
+
+// onDemand reports whether the gateway loads the model on demand: load on
+// demand is on, and the engine of the model is in the list. The request path
+// and the model list both ask it, so the two cannot disagree.
+func (d *Demand) onDemand(m Model) bool {
+	if !d.enabled {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Contains(d.onDemandEngines, m.Engine)
+}
+
+// notOnDemand is the answer to a request for a model that is known and not
+// loaded, of an engine whose models do not load on demand. It names the
+// engines whose models do. A retry does not change it, so it has no
+// Retry-After.
+func (d *Demand) notOnDemand() problem {
+	d.mu.Lock()
+	names := make([]string, 0, len(d.onDemandEngines))
+	for _, id := range d.onDemandEngines {
+		name := d.engineNames[id]
+		if name == "" {
+			name = id
+		}
+		names = append(names, name)
+	}
+	d.mu.Unlock()
+	first := "Spork loads no model on demand."
+	if len(names) > 0 {
+		first = "Spork does not load the model in the model field on demand: it loads only models of " +
+			joinNames(names) + " that way."
+	}
+	return problem{http.StatusConflict, codeModelNotOnDemand,
+		first + " Load the model in the Spork workbench, then send the request again."}
+}
+
+// joinNames joins names as a sentence does: "A", "A and B", "A, B and C".
+func joinNames(names []string) string {
+	if len(names) <= 1 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
+
 // publicIDs returns the ID that the model list shows for each model, by
 // model ID: the served name when no other model has it, and the model ID
 // otherwise. The rule reads the model list only, so the ID of a model does
@@ -311,9 +389,9 @@ func publicIDs(models []Model) map[string]string {
 	return out
 }
 
-// list returns the entries of GET /v1/models: every servable model, and
-// each loaded model that the model list does not hold. With load on demand
-// off it holds the loaded models only.
+// list returns the entries of GET /v1/models: each loaded model, and each
+// servable model that is not loaded and loads on demand (see onDemand). A
+// loaded model that the model list does not hold is in it too.
 func (d *Demand) list(ctx context.Context, targets []Target, created int64) []map[string]any {
 	models, err := d.fleet.Models(ctx)
 	if err != nil {
@@ -329,7 +407,7 @@ func (d *Demand) list(ctx context.Context, targets []Target, created int64) []ma
 	data := []map[string]any{}
 	for _, m := range models {
 		known[m.ID] = true
-		if !d.enabled && !loaded[m.ID] {
+		if !loaded[m.ID] && !d.onDemand(m) {
 			continue
 		}
 		state := stateNotLoaded
@@ -373,6 +451,40 @@ func (d *Demand) await(ctx context.Context, modelID string) error {
 		d.leave(l)
 		if l.model == modelID {
 			return l.err
+		}
+	}
+}
+
+// maxFollowedInstances bounds how many instances one wait for a load follows.
+const maxFollowedInstances = 3
+
+// awaitReady waits until the instance is ready, or until ctx ends. It starts
+// and stops nothing: the load is one that somebody else started, such as in
+// the workbench, for a model that does not load on demand. When the instance
+// fails and the model loads again at once, the wait follows the new instance,
+// up to maxFollowedInstances instances. A load that runs past loadLimit ends
+// the wait with errLoadTooLong, as a load on demand does.
+func (d *Demand) awaitReady(ctx context.Context, modelID, instanceID string) error {
+	start := d.clock.Now()
+	instances := 1
+	for {
+		ready, err := d.fleet.Ready(instanceID)
+		switch {
+		case err != nil:
+			next := d.fleet.Loading(modelID)
+			if next == "" || next == instanceID || instances >= maxFollowedInstances {
+				return fmt.Errorf("wait for the load: %w", err)
+			}
+			instanceID = next
+			instances++
+		case ready:
+			return nil
+		}
+		if d.clock.Now().Sub(start) > loadLimit {
+			return errLoadTooLong
+		}
+		if err := d.clock.Sleep(ctx, d.poll); err != nil {
+			return err
 		}
 	}
 }
@@ -484,11 +596,12 @@ func (d *Demand) unretire(instanceID string) {
 	delete(d.retiring, instanceID)
 }
 
-// serveLoad loads the model, then forwards the request. A streaming request
-// gets the status 200 and a keep-alive comment at once, and one more every
-// KeepAlive until the model is ready. Any other request waits up to
-// LoadWait, then gets the retry answer.
-func (g *Gateway) serveLoad(w http.ResponseWriter, r *http.Request, c *call, route string, body []byte, name string, m Model) {
+// serveLoad waits for a load with wait, then forwards the request. A
+// streaming request gets the status 200 and a keep-alive comment at once,
+// and one more every KeepAlive until the model is ready. Any other request
+// waits up to LoadWait, then gets the retry answer. wait returns when the
+// model is ready, when its load failed, or when its context ends.
+func (g *Gateway) serveLoad(w http.ResponseWriter, r *http.Request, c *call, route string, body []byte, name string, wait func(ctx context.Context) error) {
 	d := g.demand
 	g.loadBegins(w)
 	ctx, cancel := context.WithCancel(r.Context())
@@ -496,7 +609,7 @@ func (g *Gateway) serveLoad(w http.ResponseWriter, r *http.Request, c *call, rou
 	// A server timeout must not end the wait.
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 	result := make(chan error, 1)
-	go func() { result <- d.await(ctx, m.ID) }()
+	go func() { result <- wait(ctx) }()
 
 	stream := wantsStream(body)
 	var limit, tick <-chan struct{}

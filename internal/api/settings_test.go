@@ -134,6 +134,27 @@ func TestGatewaySettingsPutPassesTheBody(t *testing.T) {
 	}
 }
 
+func TestGatewaySettingsPutPassesTheEngines(t *testing.T) {
+	h, stub := newSettingsHarness(t)
+	for _, body := range []string{
+		`{"host":"127.0.0.1","port":7775,"on_demand_engines":["basalt","vllm"]}`,
+		`{"host":"127.0.0.1","port":7775,"on_demand_engines":[]}`,
+	} {
+		rec := h.serve(request(http.MethodPut, "/api/v1/settings/gateway", withBearer(h.token), withHost(h.host), withJSON(body)))
+		wantStatus(t, rec, http.StatusOK)
+	}
+	got := stub.requests()
+	if len(got) != 2 || got[0].OnDemandEngines == nil || got[1].OnDemandEngines == nil {
+		t.Fatalf("the service got %+v, want two requests with a list", got)
+	}
+	if list := *got[0].OnDemandEngines; !reflect.DeepEqual(list, []string{"basalt", "vllm"}) {
+		t.Errorf("the first list = %q, want basalt and vllm", list)
+	}
+	if list := *got[1].OnDemandEngines; len(list) != 0 {
+		t.Errorf("the second list = %q, want the empty list", list)
+	}
+}
+
 func TestGatewaySettingsErrors(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -159,6 +180,11 @@ func TestGatewaySettingsErrors(t *testing.T) {
 			"a host that needs the LAN switch",
 			config.Problem{Code: config.CodeLANRequiredForHost, Key: "gateway.host", Message: "m"},
 			http.StatusBadRequest, "lan_required_for_host", "host",
+		},
+		{
+			"an engine that the load on demand does not take",
+			config.Problem{Code: config.CodeInvalidChoice, Key: "gateway.on_demand_engines", Message: "m"},
+			http.StatusBadRequest, "invalid_choice", "on_demand_engines",
 		},
 		{
 			"a port in use",
