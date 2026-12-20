@@ -138,8 +138,9 @@ func (in *Installer) librariesLicence(ch Channel) string {
 
 // downloadLibraries gets the pinned archive and checks its size and SHA-256
 // before the file gets its name. It unpacks only the files of the pin, each
-// under its own name, checks each against the pin, and moves them beside
-// the program. The archive goes into the staging folder of the job, so a
+// under its own name, refuses a file whose stated size is not the pinned size
+// before it is written, checks each written file against the pin, and moves
+// them beside the program. The archive goes into the staging folder of the job, so a
 // failure or a cancel leaves nothing of it.
 func (w *work) downloadLibraries(ctx context.Context, pin LibraryPin, names []string) (stepOutcome, error) {
 	if err := checkLibraryPin(pin, names); err != nil {
@@ -178,13 +179,14 @@ func (w *work) downloadLibraries(ctx context.Context, pin LibraryPin, names []st
 	unpacked := filepath.Join(dir, "unpacked")
 	files := make([]fetch.ZipFile, 0, len(pin.Files))
 	for _, f := range pin.Files {
-		files = append(files, fetch.ZipFile{Entry: f.Entry, Name: f.Name})
+		files = append(files, fetch.ZipFile{Entry: f.Entry, Name: f.Name, Size: f.Size})
 	}
 	err = w.in.fetch.ExtractZipFiles(ctx, res.Path, unpacked, files, libraryLimits())
 	// The archive takes space and is not needed any more.
 	_ = os.Remove(res.Path)
 	if err != nil {
 		var missing *fetch.MissingEntryError
+		var sized *fetch.EntrySizeError
 		var refused *fetch.ArchiveError
 		var space *fetch.NoSpaceError
 		switch {
@@ -193,6 +195,10 @@ func (w *work) downloadLibraries(ctx context.Context, pin LibraryPin, names []st
 		case errors.As(err, &missing):
 			return stepOutcome{}, fail(apitypes.InstallFailureLayoutWrong,
 				"The %s archive from %s has no file %s.", pin.Package, pin.Source, missing.Entry)
+		case errors.As(err, &sized):
+			return stepOutcome{}, fail(apitypes.InstallFailureSizeMismatch,
+				"The %s archive from %s states %d bytes for %s, and this Spork pins %d, so Spork wrote nothing of it.",
+				pin.Package, pin.Source, sized.Got, sized.Entry, sized.Want)
 		case errors.As(err, &refused), errors.As(err, &space):
 			return stepOutcome{}, err
 		default:

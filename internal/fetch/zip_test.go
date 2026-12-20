@@ -1140,6 +1140,37 @@ func TestExtractZipFilesNeedsEveryNamedEntry(t *testing.T) {
 	mustHoldOnly(t, l.dir, "archive.zip")
 }
 
+func TestExtractZipFilesChecksThePinnedSizeBeforeItWrites(t *testing.T) {
+	l := newLayout(t)
+	archive := writeZip(t, l.dir, zipEntry{name: "pkg/pear.dll", data: []byte("an invented library")})
+	client := New(Options{FreeSpace: plentyOfSpace})
+
+	var sized *EntrySizeError
+	err := client.ExtractZipFiles(context.Background(), archive, l.dest,
+		[]ZipFile{{Entry: "pkg/pear.dll", Name: "pear.dll", Size: 20}}, Limits{})
+	if !errors.As(err, &sized) || sized.Entry != "pkg/pear.dll" || sized.Want != 20 || sized.Got != 19 {
+		t.Fatalf("err = %v, want an *EntrySizeError for 19 bytes against 20", err)
+	}
+	mustHoldOnly(t, l.dir, "archive.zip")
+
+	err = client.ExtractZipFiles(context.Background(), archive, l.dest,
+		[]ZipFile{{Entry: "pkg/pear.dll", Name: "pear.dll", Size: -1}}, Limits{})
+	if err == nil || errors.As(err, &sized) {
+		t.Fatalf("err = %v, want an error that is not an *EntrySizeError", err)
+	}
+	mustHoldOnly(t, l.dir, "archive.zip")
+
+	err = client.ExtractZipFiles(context.Background(), archive, l.dest,
+		[]ZipFile{{Entry: "pkg/pear.dll", Name: "pear.dll", Size: 19}}, Limits{})
+	if err != nil {
+		t.Fatalf("ExtractZipFiles with the stated size: %v", err)
+	}
+	want := map[string]string{"pear.dll": "an invented library"}
+	if got := tree(t, l.dest); !maps.Equal(got, want) {
+		t.Errorf("unpacked = %q, want %q", got, want)
+	}
+}
+
 func TestExtractZipFilesChecksEveryEntry(t *testing.T) {
 	l := newLayout(t)
 	archive := writeZip(t, l.dir,

@@ -291,10 +291,11 @@ type fixture struct {
 	srv     *httptest.Server
 	opts    InstallOptions
 
-	mu    sync.Mutex
-	files map[string][]byte
-	hits  map[string]int
-	holds map[string]chan struct{}
+	mu        sync.Mutex
+	files     map[string][]byte
+	hits      map[string]int
+	holds     map[string]chan struct{}
+	redirects map[string]string
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -303,6 +304,7 @@ func newFixture(t *testing.T) *fixture {
 		t: t, layout: config.Layout{Home: filepath.Join(t.TempDir(), "home")}, signer: newTestSigner(t),
 		events: &eventLog{}, ended: make(chan apitypes.EngineInstall, 8), started: make(chan string, 8),
 		files: make(map[string][]byte), hits: make(map[string]int), holds: make(map[string]chan struct{}),
+		redirects: make(map[string]string),
 	}
 	fx.archive = goodArchive(t)
 	fx.uvZip = zipOf(t, map[string]string{"uv.exe": "invented uv", "uvx.exe": "invented uvx"})
@@ -370,7 +372,12 @@ func (fx *fixture) serve(w http.ResponseWriter, r *http.Request) {
 	fx.hits[r.URL.Path]++
 	data, ok := fx.files[r.URL.Path]
 	hold := fx.holds[r.URL.Path]
+	to, moved := fx.redirects[r.URL.Path]
 	fx.mu.Unlock()
+	if moved {
+		http.Redirect(w, r, to, http.StatusFound)
+		return
+	}
 	if hold != nil {
 		fx.started <- r.URL.Path
 		select {
@@ -402,6 +409,13 @@ func (fx *fixture) hold(path string) {
 	fx.mu.Lock()
 	defer fx.mu.Unlock()
 	fx.holds[path] = make(chan struct{})
+}
+
+// redirect answers each request for path with a redirect to the address to.
+func (fx *fixture) redirect(path, to string) {
+	fx.mu.Lock()
+	defer fx.mu.Unlock()
+	fx.redirects[path] = to
 }
 
 func (fx *fixture) hitsOf(path string) int {

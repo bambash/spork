@@ -296,6 +296,10 @@ type ZipFile struct {
 	// Name is the plain file name that the file gets in the destination
 	// folder.
 	Name string
+	// Size, when more than zero, is the size that the entry must state.
+	// ExtractZipFiles compares the two before it writes anything, so a file
+	// of another size is never written. Zero skips the comparison.
+	Size int64
 }
 
 // MissingEntryError says that an archive has no file entry with a name that
@@ -310,6 +314,22 @@ func (e *MissingEntryError) Error() string {
 	return fmt.Sprintf("the archive has no file %q", e.Entry)
 }
 
+// EntrySizeError says that an archive states another size for an entry than
+// the size that ExtractZipFiles was given for it. Nothing of the archive is
+// at the destination.
+type EntrySizeError struct {
+	// Entry is the name of the entry, as the archive gives it.
+	Entry string
+	// Want is the size that the caller gave, and Got the size that the
+	// archive states, in bytes.
+	Want, Got int64
+}
+
+func (e *EntrySizeError) Error() string {
+	// %q keeps a control character in the name out of a log line.
+	return fmt.Sprintf("the archive states %d bytes for the file %q, want %d", e.Got, e.Entry, e.Want)
+}
+
 // ExtractZipFiles writes the named files of a zip archive side by side into
 // the new folder destDir, each under its plain Name. No path of the archive
 // becomes a path on the disk.
@@ -318,8 +338,9 @@ func (e *MissingEntryError) Error() string {
 // limits apply to the whole archive, so an archive that ExtractZip refuses
 // is refused here too. Only the named files are written, and the free space
 // is measured for them alone. An archive without one of the entries gives a
-// *MissingEntryError. As with ExtractZip, a failure leaves nothing at
-// destDir.
+// *MissingEntryError. A file with a Size that differs from the size that the
+// archive states gives an *EntrySizeError, before anything is written. As
+// with ExtractZip, a failure leaves nothing at destDir.
 func (c *Client) ExtractZipFiles(ctx context.Context, zipPath, destDir string, files []ZipFile, limits Limits) error {
 	if len(files) == 0 {
 		return errors.New("unpack files of an archive: no file is named")
@@ -328,6 +349,9 @@ func (c *Client) ExtractZipFiles(ctx context.Context, zipPath, destDir string, f
 	for _, f := range files {
 		if f.Name == "" || strings.ContainsAny(f.Name, `/\:`) || checkPart(f.Name) != "" {
 			return fmt.Errorf("unpack files of an archive: %q is not a plain file name", f.Name)
+		}
+		if f.Size < 0 {
+			return fmt.Errorf("unpack files of an archive: the size of %q is below zero", f.Name)
 		}
 		key := foldCase(f.Name)
 		if names[key] {
@@ -366,6 +390,10 @@ func (c *Client) ExtractZipFiles(ctx context.Context, zipPath, destDir string, f
 			return &MissingEntryError{Entry: f.Entry}
 		}
 		plan := plans[i]
+		// planEntries held the stated size to MaxFileBytes, so it fits an int64.
+		if f.Size > 0 && plan.file.UncompressedSize64 != uint64(f.Size) {
+			return &EntrySizeError{Entry: f.Entry, Want: f.Size, Got: int64(plan.file.UncompressedSize64)}
+		}
 		plan.path = f.Name
 		chosen = append(chosen, plan)
 		total += plan.file.UncompressedSize64
