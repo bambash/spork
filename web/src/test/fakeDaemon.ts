@@ -7,6 +7,7 @@
 
 import { base64url, fromBase64url, sessionDigest, sessionId, sessionKey, signProof } from "../api/proof";
 import {
+  EngineInstallRunning,
   NotifyChangeRaised,
   SettingSourceDefaultContext,
   SettingSourceSaved,
@@ -20,6 +21,8 @@ import {
   type Catalog,
   type ChatChunk,
   type Engine,
+  type EngineInstall,
+  type EngineReleases,
   type FleetPolicy,
   type EngineFolders,
   type HubCard,
@@ -634,6 +637,19 @@ export class FakeDaemon {
   readonly copyActions: { action: "default" | "check" | "remove"; engine: string; id: string }[] = [];
   /** While set, a check waits for this promise before it answers. */
   checkHold: Promise<void> | null = null;
+  /** "off" answers the install routes with 503 not_available. */
+  engineInstallService: "on" | "off" = "on";
+  /** The releases that the release route sends, by engine. A check sets checked_at. */
+  engineReleases: Record<string, EngineReleases> = {};
+  /** The install jobs of each engine, oldest first. */
+  engineInstalls: Record<string, EngineInstall[]> = {};
+  /** The bodies of the install requests, parsed, and the release reads ("cache" or "refresh"). */
+  readonly installRequests: unknown[] = [];
+  readonly releaseReads: string[] = [];
+  /** Set to refuse the next install request with this error. */
+  refuseInstall: { status: number; code: string; message: string } | null = null;
+  /** Set to refuse the next cancel of an install with this error. The job keeps running. */
+  refuseCancel: { status: number; code: string; message: string } | null = null;
   /** The lines of the engine log that the log route sends. */
   logLines: string[] = ["fake engine: listening", "fake engine: model read"];
   /** The vitals samples, oldest first. The history route sends them all, the vitals route the last. */
@@ -1035,6 +1051,13 @@ export class FakeDaemon {
     }
     if (url.pathname === "/api/v1/hub/downloads" || url.pathname.startsWith("/api/v1/hub/downloads/")) {
       return this.#downloads(route, init.body);
+    }
+    const engineInstall = /^(GET|POST|DELETE) \/api\/v1\/engines\/([^/]+)\/(releases|installs)(?:\/([^/]+))?$/.exec(route);
+    if (engineInstall) {
+      const [, method = "", rawEngine = "", kind = "", job] = engineInstall;
+      return this.#service(this.engineInstallService, "engine_install", () =>
+        this.#engineInstall(method, decodeURIComponent(rawEngine), kind, job, url.searchParams, init.body),
+      );
     }
     const engineDefault = /^POST \/api\/v1\/engines\/([^/]+)\/default$/.exec(route);
     if (engineDefault) {
@@ -1537,6 +1560,102 @@ export class FakeDaemon {
         this.engineFolders = { dirs: this.engineFolders.dirs.filter((dir) => dir !== copy.folder) };
         return new Response(null, { status: 204 });
     }
+  }
+
+  // The install routes, as internal/api/engine_installs.go answers them. A
+  // start adds a running job with every step waiting; a test moves it on
+  // with updateInstall. A cancel ends the job at once.
+  #engineInstall(
+    method: string,
+    engineId: string,
+    kind: string,
+    job: string | undefined,
+    params: URLSearchParams,
+    body: BodyInit | null | undefined,
+  ): Response {
+    if (engineId !== "basalt") {
+      return error(404, "engine_channel_not_found", `Spork cannot install the engine ${engineId}.`);
+    }
+    if (kind === "releases" && method === "GET" && job === undefined) {
+      const refresh = params.get("refresh") === "true";
+      this.releaseReads.push(refresh ? "refresh" : "cache");
+      const saved = this.engineReleases[engineId] ?? {
+        engine: engineId, platform: "windows-arm64", checked_at: null, check_error: "",
+        default_version: "", can_install: true, releases: [],
+      };
+      const answer = refresh ? { ...saved, checked_at: "2026-01-01T00:00:00Z" } : saved;
+      this.engineReleases[engineId] = answer;
+      return json(200, answer);
+    }
+    const jobs = this.engineInstalls[engineId] ?? [];
+    if (kind === "installs" && method === "GET" && job === undefined) {
+      return json(200, { installs: jobs });
+    }
+    if (kind === "installs" && method === "POST" && job === undefined) {
+      const parsed = parseBody(body);
+      this.installRequests.push(parsed);
+      if (this.refuseInstall !== null) {
+        const refused = this.refuseInstall;
+        this.refuseInstall = null;
+        return error(refused.status, refused.code, refused.message);
+      }
+      const runningJob = jobs.find((entry) => entry.state === EngineInstallRunning);
+      if (runningJob !== undefined) {
+        return error(409, "engine_install_running", "An install of this engine runs. Wait for it or cancel it.", {
+          job: runningJob.id,
+        });
+      }
+      const version = typeof parsed["version"] === "string" ? parsed["version"] : "";
+      const makeDefault = parsed["make_default"] === true;
+      const steps = ["release", "preflight", "download", "unpack", "libraries", "uv", "place", "environment", "doctor", "register"];
+      if (makeDefault) {
+        steps.push("make_default");
+      }
+      const started: EngineInstall = {
+        id: `j-${String(jobs.length + 1).padStart(12, "0")}`, engine: engineId, version, make_default: makeDefault,
+        state: "running", steps: steps.map((name) => ({ name, state: "waiting", done_bytes: 0, total_bytes: 0, note: "" })),
+        log_tail: [], warnings: [], failed_step: "", code: "", message: "", detail: "", copy_id: "", folder: "",
+        previous_default_version: "", made_default: false, default_error: "", running_on_previous: false,
+        started_at: "2026-01-01T00:00:00Z", ended_at: null,
+      };
+      this.engineInstalls[engineId] = [...jobs, started];
+      this.publish("engine.install", started);
+      return json(202, started);
+    }
+    if (kind === "installs" && method === "DELETE" && job !== undefined) {
+      const target = jobs.find((entry) => entry.id === decodeURIComponent(job));
+      if (target === undefined) {
+        return error(404, "engine_install_not_found", "This daemon has no such install.");
+      }
+      if (target.state !== EngineInstallRunning) {
+        return error(409, "engine_install_ended", "This install has ended, so it cannot be cancelled.");
+      }
+      if (this.refuseCancel !== null) {
+        const refused = this.refuseCancel;
+        this.refuseCancel = null;
+        return error(refused.status, refused.code, refused.message);
+      }
+      const cancelled: EngineInstall = {
+        ...target, state: "cancelled", code: "cancelled", failed_step: "download",
+        message: "The install was cancelled. Spork removed what it had written.", ended_at: "2026-01-01T00:05:00Z",
+      };
+      this.engineInstalls[engineId] = jobs.map((entry) => (entry.id === target.id ? cancelled : entry));
+      this.publish("engine.install.finished", cancelled);
+      return json(200, cancelled);
+    }
+    return error(405, "method_not_allowed", `This route does not take the method ${method}.`);
+  }
+
+  /** Changes the last install job of an engine and publishes its event, as a job does. */
+  updateInstall(engineId: string, change: Partial<EngineInstall>, finished = false): void {
+    const jobs = this.engineInstalls[engineId] ?? [];
+    const last = jobs[jobs.length - 1];
+    if (last === undefined) {
+      return;
+    }
+    const updated = { ...last, ...change };
+    this.engineInstalls[engineId] = [...jobs.slice(0, -1), updated];
+    this.publish(finished ? "engine.install.finished" : "engine.install", updated);
   }
 
   // Saves (PUT) or clears (DELETE) the launch settings of a model, and
