@@ -30,7 +30,7 @@
         <div class="hero-grid">
           <div class="hero-text">
             <h1 class="display" id="hero-title">The local inference workshoppe for RTX&nbsp;Spark.</h1>
-            <p class="lead">One binary. It installs the Basalt engine, downloads models from Hugging Face, and serves them over the OpenAI and Anthropic APIs.</p>
+            <p class="lead">Installs Basalt, pulls models from Hugging Face, and serves the OpenAI and Anthropic APIs. One binary.</p>
             <div class="actions">
               <a class="button button-primary" href="#install">Install</a>
               <a class="button" href="{{link_repo}}">GitHub</a>
@@ -50,13 +50,13 @@ spork launch claude-code   <span class="c"># on a local model</span></code></pre
             <source srcset="shots/home-dark.png" media="(prefers-color-scheme: dark)">
             <img src="shots/home-light.png" width="1280" height="800" fetchpriority="high" alt="The Home page of the Spork workbench: a loaded model at the top, live readings of the GPU and the memory, and the inspection grade.">
           </picture>
-          <figcaption>The workbench in demo mode. Every screenshot on this page shows invented names and numbers.</figcaption>
+          <figcaption>Demo mode. The names and numbers in every screenshot are invented.</figcaption>
         </figure>
       </section>
 
       <section class="section wrap" id="benchmarks" aria-labelledby="bench-title">
         <h2 id="bench-title">Benchmarks</h2>
-        <p class="section-note">Tokens per second, one request at a time. ASUS ProArt P16, December 2026.</p>
+        <p class="section-note">Tokens per second, single request. ASUS ProArt P16, December 2026.</p>
         <div class="table-scroll" role="region" aria-label="Benchmark table" tabindex="0">
           <table class="bench">
             <thead>
@@ -107,25 +107,20 @@ spork launch claude-code   <span class="c"># on a local model</span></code></pre
             </tbody>
           </table>
         </div>
-        <ul class="notes">
-          <li>The Qwen4 rows use different quantizations. MXFP8 is the closest match to FP8.</li>
-          <li>Basalt: single benchmark runs with drafting on. With drafting off, Qwen4 runs at 70 (NVFP4) and 61 (MXFP8).</li>
-          <li>vLLM: the median of real requests, not a benchmark run.</li>
-          <li>No measurement compares the quality of the output. <a class="link" href="{{link_benchmarks}}">All conditions</a></li>
-        </ul>
+        <p class="notes">Quantization differs between the Qwen4 rows. Basalt: benchmark runs, drafting on. vLLM: median of real requests. <a class="link" href="{{link_benchmarks}}">Method and conditions</a></p>
       </section>
 
       <section class="section wrap" id="features" aria-labelledby="features-title">
         <h2 id="features-title">Features</h2>
         <div class="gateway">
           <div>
-            <h3>One gateway, any model</h3>
+            <h3>Gateway</h3>
             <ul class="points">
-              <li>OpenAI and Anthropic APIs at one local address</li>
-              <li>A request that names a model loads it</li>
-              <li>The running model unloads to make room, unless it is pinned or busy</li>
-              <li>Idle models unload after a time that you set</li>
-              <li>API keys with scopes</li>
+              <li>OpenAI and Anthropic APIs on one port</li>
+              <li>Load on demand: name a model in the request</li>
+              <li>Hot swap between models</li>
+              <li>Idle unload and pinning</li>
+              <li>Scoped API keys</li>
             </ul>
           </div>
           <figure class="code">
@@ -156,10 +151,10 @@ Content-Type: application/json
             <h3>Engines</h3>
             <ul class="points">
               <li>Installs and updates Basalt</li>
-              <li>Verifies the signature and the checksum of each release</li>
-              <li>Builds the Python environment of Basalt, and leaves your system Python alone</li>
-              <li>Keeps versions side by side</li>
-              <li>Runs the llama.cpp and vLLM copies on your disk</li>
+              <li>Signature and checksum checked on every release</li>
+              <li>Own Python environment for Basalt</li>
+              <li>Versions side by side</li>
+              <li>Runs your llama.cpp and vLLM builds</li>
             </ul>
           </li>
           <li class="feature">
@@ -171,10 +166,10 @@ Content-Type: application/json
             </figure>
             <h3>Models</h3>
             <ul class="points">
-              <li>Hugging Face search by format and by task</li>
-              <li>No Python and no other download tool</li>
-              <li>Downloads resume, and are verified against the SHA-256 of the Hub</li>
-              <li>Basalt packs, GGUF files, and safetensors checkpoints in one library</li>
+              <li>Hugging Face search by format and task</li>
+              <li>Resumable downloads, SHA-256 checked</li>
+              <li>Basalt packs, GGUF, and safetensors in one library</li>
+              <li>Launch settings proposed from the laptop's memory</li>
             </ul>
           </li>
           <li class="feature">
@@ -186,9 +181,9 @@ Content-Type: application/json
             </figure>
             <h3>Doctor</h3>
             <ul class="points">
-              <li>Checks the GPU memory share, the page file, the driver, the runtimes, storage, and WSL</li>
-              <li>Each finding says what to do next</li>
-              <li>Read only: Doctor changes no setting</li>
+              <li>GPU memory share, page file, driver, runtimes, storage, WSL</li>
+              <li>A next step for each finding</li>
+              <li>Read only</li>
             </ul>
           </li>
           <li class="feature">
@@ -200,13 +195,13 @@ Content-Type: application/json
             </figure>
             <h3>Coding agents</h3>
             <ul class="points">
-              <li>One-step setup for Claude Code, Codex, and OpenCode</li>
-              <li>A preview, a backup, and an undo for each change</li>
-              <li><code>spork launch</code> starts an agent on the served model</li>
+              <li>Claude Code, Codex, and OpenCode</li>
+              <li>One-step setup with preview, backup, and undo</li>
+              <li><code>spork launch claude-code</code></li>
             </ul>
           </li>
         </ul>
-        <p class="also">Also in the workbench: chat, benchmarks, live GPU and memory readings, and usage history.</p>
+        <p class="also">Also: chat, benchmarks, live GPU and memory readings, usage history.</p>
       </section>
 
       <section class="section wrap" id="install" aria-labelledby="install-title">
@@ -216,11 +211,11 @@ Content-Type: application/json
           <div class="reqs">
             <h3>Requirements</h3>
             <dl class="spec">
-              <div><dt>Device</dt><dd>A laptop with the NVIDIA RTX Spark chip</dd></div>
+              <div><dt>Device</dt><dd>NVIDIA RTX Spark laptop</dd></div>
               <div><dt>System</dt><dd>Windows 11 on Arm</dd></div>
-              <div><dt>Driver</dt><dd>NVIDIA R616 or newer</dd></div>
-              <div><dt>Disk</dt><dd>32 GB free for models, 10 GB for engines</dd></div>
-              <div><dt>Browser</dt><dd>Edge 123, Chrome 123, or Firefox 121</dd></div>
+              <div><dt>Driver</dt><dd>NVIDIA R616+</dd></div>
+              <div><dt>Disk</dt><dd>32 GB for models, 10 GB for engines</dd></div>
+              <div><dt>Browser</dt><dd>Edge 123+, Chrome 123+, Firefox 121+</dd></div>
               <div><dt>Account</dt><dd>None</dd></div>
             </dl>
             <p class="fineprint"><a class="link" href="{{link_install}}">Install guide</a> · <a class="link" href="{{link_licence}}">MIT license</a></p>
@@ -248,7 +243,7 @@ Content-Type: application/json
             </tbody>
           </table>
         </div>
-        <p class="report">Every other RTX Spark laptop is untested. Run a benchmark on yours and <a class="link" href="{{link_device_report}}">send a device report</a>.</p>
+        <p class="report">Other RTX Spark laptops are untested. <a class="link" href="{{link_device_report}}">Send a device report</a></p>
       </section>
 
       <section class="section wrap" id="docs" aria-labelledby="docs-title">
@@ -258,8 +253,8 @@ Content-Type: application/json
           <li><a class="link" href="{{link_cli}}">Command reference</a><span>Every command, flag, and setting</span></li>
           <li><a class="link" href="{{link_api}}">API reference</a><span>The gateway and the control API</span></li>
           <li><a class="link" href="{{link_troubleshooting}}">Troubleshooting</a><span>Error codes and what to do</span></li>
-          <li><a class="link" href="{{link_security}}">Security model</a><span>What Spork exposes, stores, and sends</span></li>
-          <li><a class="link" href="{{link_field_notes}}">Field notes</a><span>What we measured on the hardware</span></li>
+          <li><a class="link" href="{{link_security}}">Security model</a><span>Network, secrets, outbound traffic</span></li>
+          <li><a class="link" href="{{link_field_notes}}">Field notes</a><span>Measurements and hardware notes</span></li>
         </ul>
       </section>
     </main>

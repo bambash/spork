@@ -392,10 +392,8 @@ td.num,
   background: var(--copper);
 }
 
-/* The conditions of the numbers, and other short lists of notes. */
+/* The conditions of the numbers, in one line under the table. */
 .notes {
-  display: grid;
-  gap: var(--space-1);
   max-width: var(--measure);
   margin-top: var(--space-4);
   color: var(--ink-2);
