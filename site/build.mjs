@@ -23,10 +23,14 @@ export const REPO_URL = "https://github.com/bambash/spork";
 export const LINKS = {
   repo: REPO_URL,
   releases: `${REPO_URL}/releases`,
-  // The user guide has no address yet. The footer links it once this is set.
-  guide: null,
-  security: `${REPO_URL}/blob/main/docs/design.md#7-security-and-privacy`,
+  guide: `${REPO_URL}/blob/main/docs/guide/README.md`,
+  install: `${REPO_URL}/blob/main/docs/guide/install.md`,
+  cli: `${REPO_URL}/blob/main/docs/guide/cli.md`,
+  api: `${REPO_URL}/blob/main/docs/api.md`,
+  troubleshooting: `${REPO_URL}/blob/main/docs/troubleshooting.md`,
+  security: `${REPO_URL}/blob/main/docs/security.md`,
   field_notes: `${REPO_URL}/blob/main/docs/field-notes.md`,
+  benchmarks: `${REPO_URL}/blob/main/docs/field-notes.md#engine-comparison`,
   issues: `${REPO_URL}/issues`,
   device_report: `${REPO_URL}/issues/new?template=device.yml`,
   licence: `${REPO_URL}/blob/main/LICENSE`,
@@ -150,9 +154,8 @@ export function buildSite({ outDir = join(SITE, "dist"), release = null, include
     mark: markSvg(),
     non_affiliation: escapeHtml(nonAffiliation()),
     get: renderGet(release, LINKS),
-    guide_item: LINKS.guide ? `<li><a class="link" href="${escapeHtml(LINKS.guide)}">User guide</a></li>` : "",
   };
-  for (const [key, value] of Object.entries(LINKS)) shared[`link_${key}`] = value === null ? "" : escapeHtml(value);
+  for (const [key, value] of Object.entries(LINKS)) shared[`link_${key}`] = escapeHtml(value);
 
   const pages = [
     ["index.html", ""],
