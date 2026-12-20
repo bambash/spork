@@ -1,0 +1,83 @@
+name: Device report
+description: How Spork runs on your RTX Spark laptop.
+labels: ["device-report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Spork is tested on one RTX Spark laptop. A report from another device shows what works there and what does not. A report where everything works helps as much as a report of a problem.
+
+        Never paste a token, an API key or a password. Read everything that you paste, and replace each private path, user name or host name.
+  - type: input
+    id: device
+    attributes:
+      label: Laptop model
+      description: The maker, the model and the model number, as the label or the settings of the laptop show them.
+      placeholder: Example Book 16 (AB1234)
+    validations:
+      required: true
+  - type: input
+    id: memory
+    attributes:
+      label: Memory
+      description: The total memory, and how much of it the GPU gets. The Doctor check `memory.share` shows the share of the GPU.
+      placeholder: 64 GB, with 48 GB given to the GPU
+    validations:
+      required: true
+  - type: input
+    id: driver
+    attributes:
+      label: NVIDIA driver version
+      description: The Doctor check `driver.version` shows it.
+      placeholder: "618.03"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      description: The edition and the build, as `winver` shows them.
+      placeholder: Windows 11 Home, build 26200
+  - type: input
+    id: version
+    attributes:
+      label: Spork version
+      description: The output of `spork version`.
+      placeholder: spork 0.0.0-dev (1a2b3c4, windows/arm64)
+    validations:
+      required: true
+  - type: checkboxes
+    id: engines
+    attributes:
+      label: Engines that you tried
+      options:
+        - label: Basalt
+        - label: llama.cpp
+        - label: vLLM
+  - type: textarea
+    id: worked
+    attributes:
+      label: What worked
+      description: For example, the models that loaded, with their engine and their speed in tokens per second.
+    validations:
+      required: true
+  - type: textarea
+    id: failed
+    attributes:
+      label: What did not work
+      description: What you did, what happened, and the message that Spork showed. Write "Nothing" when everything worked.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Doctor report
+      description: The output of `spork doctor`. It shows folder names, so read it first and replace each private path, user name or host name.
+      render: text
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Private data
+      options:
+        - label: I read everything that I pasted, and removed every token, key, password, private path, user name and host name.
+          required: true

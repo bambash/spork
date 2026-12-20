@@ -1,0 +1,74 @@
+name: Bug report
+description: Something in Spork does not work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for the report. Search the open issues first: your problem may be there already.
+
+        Never paste a token, an API key or a password. Read everything that you paste, and replace each private path, user name or host name.
+
+        For a security problem, do not use this form. Read SECURITY.md, and report it in private.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What Spork did, and the message that it showed.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: What Spork should have done instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The commands that you ran or the pages and buttons that you used, in order.
+      placeholder: |
+        1. Run `spork start`.
+        2. Open the Serve page.
+        3. Select Load on a model.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Spork version
+      description: The output of `spork version`.
+      placeholder: spork 0.0.0-dev (1a2b3c4, windows/arm64)
+    validations:
+      required: true
+  - type: dropdown
+    id: machine
+    attributes:
+      label: Machine
+      options:
+        - An RTX Spark laptop
+        - Another Windows on Arm machine
+        - Another system
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Doctor report
+      description: The output of `spork doctor`. It shows folder names, so read it first and replace each private path, user name or host name.
+      render: text
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log lines
+      description: The lines of the log around the problem. The logs are in the `logs` folder of the Spork home folder, `%LOCALAPPDATA%\Spork\logs` on Windows. Read them first, as for the Doctor report.
+      render: text
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Private data
+      options:
+        - label: I read everything that I pasted, and removed every token, key, password, private path, user name and host name.
+          required: true
