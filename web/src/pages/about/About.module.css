@@ -1,0 +1,28 @@
+/* The About page: its sections in one column. */
+.about {
+  display: grid;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
+.prose {
+  max-width: var(--measure);
+}
+
+/* A licence text keeps its own line breaks, and wraps a long line. */
+.text {
+  margin-block: var(--space-3);
+}
+
+.text summary {
+  cursor: pointer;
+}
+
+.pre {
+  margin-block: var(--space-3) 0;
+  padding: var(--space-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-small);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

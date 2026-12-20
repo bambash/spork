@@ -1,9 +1,11 @@
 // CI for Spork on Varroa. The organisation folder finds this file and runs it
 // for main and for every pull request.
 //
-//   Web      npm ci, typecheck, lint, unit tests, production build
-//   Go       generated-file check, vet (host and windows/arm64), lint, race
-//            tests, then the windows/arm64 release build with CGO off
+//   Web      npm ci, licence check of the packages, typecheck, lint, unit
+//            tests, production build
+//   Go       generated-file check, licence check of the modules, vet (host
+//            and windows/arm64), lint, race tests, then the windows/arm64
+//            release build with CGO off
 //   Publish  main only: the rolling pre-release "latest"
 //
 // The agents are Linux. The Windows binaries are compiled and checked
@@ -38,6 +40,7 @@ pipeline {
                         npm --version
                         cd web
                         npm ci --no-audit --no-fund
+                        python3 ../tools/notices.py web --check
                         npm run check
                         npm test
                         npm run build
@@ -82,6 +85,19 @@ pipeline {
                             // The script runs the generators again after a
                             // failure: a generator is downloaded when it runs.
                             sh 'bash tools/check-generated.sh'
+                        }
+                    }
+                }
+                stage('Licences') {
+                    steps {
+                        container('golang') {
+                            // The check reads the module cache that Prepare
+                            // filled. It makes no network request.
+                            sh '''#!/bin/bash
+                                set -euo pipefail
+                                python3 -m unittest discover -s tools -p 'test_notices.py'
+                                python3 tools/notices.py go --check
+                            '''
                         }
                     }
                 }
@@ -159,7 +175,7 @@ pipeline {
                                 # The same source built for the agent must start.
                                 dist/spork-linux version
 
-                                cp README.md dist/stage/
+                                cp README.md LICENSE NOTICE dist/stage/
                                 (cd dist/stage && zip -q -9 "../out/${APP}-windows-arm64.zip" ./*)
                                 (cd dist/out && sha256sum -- * > SHA256SUMS && cat SHA256SUMS && ls -l)
                                 echo "$VERSION" > dist/out/VERSION

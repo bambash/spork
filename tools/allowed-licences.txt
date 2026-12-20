@@ -1,0 +1,12 @@
+# The licences that a third-party component of Spork may carry, by SPDX
+# identifier. One identifier per line. "text-optional" after an identifier
+# means that a package under it may ship without a licence file, because the
+# licence asks for no notice. Add an identifier only after a review of its
+# terms against the MIT licence of Spork. tools/notices.py reads this file.
+Apache-2.0
+BSD-2-Clause
+BSD-3-Clause
+ISC
+MIT
+OFL-1.1
+Unlicense text-optional

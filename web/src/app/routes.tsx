@@ -22,6 +22,8 @@ import type { StringKey } from "../strings";
 
 // The gallery is a reference for contributors. It loads only when it is opened.
 const Gallery = lazy(() => import("../pages/gallery/Gallery"));
+// The About page carries every licence text. It loads only when it is opened.
+const About = lazy(() => import("../pages/about/About"));
 
 /** One page of the workbench. */
 export interface RouteEntry {
@@ -134,6 +136,15 @@ export const routes: readonly RouteEntry[] = [
     strapline: "page.settings.strapline",
     summary: "page.settings.summary",
     element: <Settings />,
+  },
+  // Not in the navigation: Home links to it from its About section.
+  {
+    id: "about",
+    path: "/about",
+    title: "nav.about",
+    strapline: "page.about.strapline",
+    summary: "page.about.summary",
+    element: <About />,
   },
   // Not in the navigation: the living reference of the design system.
   {
