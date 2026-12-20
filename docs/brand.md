@@ -343,9 +343,10 @@ The site at rtxspork.com uses the tokens, the faces and the element defaults of 
 workbench. Its source is in `site/`. These rules add to sections 1 to 5, for the site only.
 
 - **The copy is for developers.** The page shows commands, numbers, tables and short
-  lists. A section has no sentence that restates its heading, and no paragraph has more
-  than two sentences. A speed stands with its conditions or a link to them. The spelling
-  is American, as in the README.
+  lists. A section has no sentence that restates its heading. A feature point is a
+  fragment of a few words, with no clause of condition ("unless", "when", "if", "after"):
+  the conditions are in the guide. A remark about a command is a comment in its block. A
+  speed stands with a link to its conditions. The spelling is American, as in the README.
 - **One display line.** The display line of a page is Fraunces at `--site-display`. Every
   other heading is the text face, as in the workbench: a section at `--site-heading`, a
   part of a section at `--site-subheading`. Running text is `--site-text`, and a button

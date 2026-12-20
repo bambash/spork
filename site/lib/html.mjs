@@ -72,15 +72,16 @@ export function renderGet(release, links) {
   if (release === null) {
     return `<div class="get">
             <p class="get-version">No release yet</p>
-            <p>Build from source. You need Git, Go 1.26, and Node 24 or newer.</p>
+            <p>Build from source: Git, Go 1.26, Node 24+.</p>
             <figure class="code">
               <figcaption>PowerShell</figcaption>
               <pre tabindex="0"><code>git clone ${escapeHtml(links.repo)}
 cd spork
 powershell -ExecutionPolicy Bypass -File tools\\build.ps1
-bin\\spork.exe serve --demo</code></pre>
+bin\\spork.exe serve --demo   <span class="c"># pretend engine, no GPU</span>
+bin\\spork.exe start          <span class="c"># real engines</span></code></pre>
             </figure>
-            <p class="fineprint">Demo mode runs a pretend engine and needs no GPU. For a real run, use <code>bin\\spork.exe start</code>. <a class="link" href="${releases}">Watch the releases</a></p>
+            <p class="fineprint"><a class="link" href="${releases}">Releases</a></p>
           </div>`;
   }
   const r = release;
@@ -99,13 +100,12 @@ bin\\spork.exe serve --demo</code></pre>
             <p><a class="button button-primary" href="${escapeHtml(r.url)}">Download ${file}</a></p>
             <figure class="code">
               <figcaption>PowerShell, in the folder of the download</figcaption>
-              <pre tabindex="0"><code>Get-FileHash .\\${file} -Algorithm SHA256
+              <pre tabindex="0"><code>Get-FileHash .\\${file} -Algorithm SHA256   <span class="c"># must match the SHA-256 below</span>
 Expand-Archive .\\${file} -DestinationPath spork
 .\\spork\\spork.exe start
 .\\spork\\spork.exe open</code></pre>
             </figure>
-            <p class="hash">SHA-256 <code>${escapeHtml(r.sha256)}</code></p>
-            <p class="fineprint">The hash that <code>Get-FileHash</code> prints must match. Upper and lower case do not matter.</p>${winget}
+            <p class="hash">SHA-256 <code>${escapeHtml(r.sha256)}</code></p>${winget}
             <p class="fineprint"><a class="link" href="${escapeHtml(r.notes_url)}">Release notes</a> · <a class="link" href="${releases}">All releases</a></p>
           </div>`;
 }
