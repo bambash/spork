@@ -195,7 +195,13 @@ jobs:
             web/package-lock.json
             site/package-lock.json
       # The accessibility check drives the Google Chrome of the runner image.
+      # The runner image also holds a Chromium that cannot start its sandbox
+      # there, so the script must name Google Chrome itself.
+      - name: Show the browser
+        run: /usr/bin/google-chrome --version
       - name: Test, build and check the site
+        env:
+          SITE_BROWSER: /usr/bin/google-chrome
         run: bash tools/ci.sh site
 
   workflow-lint:

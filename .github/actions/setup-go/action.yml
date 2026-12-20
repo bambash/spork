@@ -28,3 +28,5 @@ runs:
         go-version: ${{ steps.version.outputs.version }}
         cache: ${{ inputs.cache }}
         cache-dependency-path: go.sum
+        # Without this, the action takes the Go of the runner image, which can lack the latest security fixes.
+        check-latest: true
