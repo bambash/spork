@@ -15,9 +15,9 @@ default, and takes requests only with a key that Spork gives it.
 
 | Engine | Model format | ID in settings |
 |---|---|---|
-| Basalt | Basalt packs | `basalt` |
-| llama.cpp | GGUF files | `llamacpp` |
-| vLLM, the Windows on Arm port | safetensors checkpoints | `vllm` |
+| [Basalt](https://github.com/jesdga95/basalt) | Basalt packs | `basalt` |
+| [llama.cpp](https://github.com/ggml-org/llama.cpp) | GGUF files | `llamacpp` |
+| [vLLM](https://github.com/devjeonghwan/vllm-for-rtx-spark), the Windows on Arm64 port | safetensors checkpoints | `vllm` |
 
 The **Engines** page shows each engine, the copies that Spork found, and their state: **Found and
 working**, **Found, but the probe failed**, or **Not found**.
