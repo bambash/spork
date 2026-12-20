@@ -120,7 +120,7 @@ A report where everything works is as useful as a report of a problem.
    ```
 
    The checksum must match the line of the zip file in `SHA256SUMS`. If they differ, delete
-   the download.
+   the download and do not run it.
 3. Unpack the zip file:
 
    ```
@@ -149,10 +149,13 @@ a time, so a laptop that has a model loaded keeps its memory.
 
 ## First run
 
+The examples write `spork`. Run the program by its path, for example `.\spork\spork.exe`, or
+add its folder to your `Path`. A build from source writes the program to `bin\spork.exe`.
+
 Try Spork with no GPU first. Demo mode runs a pretend engine with pretend models:
 
 ```
-bin/spork serve --demo
+spork serve --demo
 ```
 
 The workbench opens in your browser, signed in. The command also prints the address of the
@@ -165,18 +168,18 @@ touch a Spork daemon that runs or the models that it has loaded.
 On an RTX Spark laptop:
 
 ```
-bin/spork doctor                  # check the machine; works while Spork is stopped
-bin/spork start                   # run Spork in the background
-bin/spork open                    # open the workbench in your browser
-bin/spork keys create my-agent    # make an API key for the gateway; it is shown once
-bin/spork status                  # show whether Spork is running
-bin/spork stop                    # stop Spork
+spork doctor                  # check the machine; works while Spork is stopped
+spork start                   # run Spork in the background
+spork open                    # open the workbench in your browser
+spork keys create my-agent    # make an API key for the gateway; it is shown once
+spork status                  # show whether Spork is running
+spork stop                    # stop Spork
 ```
 
 > **Do not let the laptop sleep while a model is loaded.** An RTX Spark laptop can crash
 > when it sleeps with a model in memory ([field note FN-01](docs/field-notes.md)).
 
-`bin/spork --help` lists every command. `bin/spork config show` prints every setting.
+`spork --help` lists every command. `spork config show` prints every setting.
 
 Spork sends no telemetry. [docs/design.md](docs/design.md#74-network-traffic) lists every
 connection that it makes.
