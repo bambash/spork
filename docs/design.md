@@ -172,7 +172,7 @@ run\admin.token        admin API token (readable by the user only)
 run\sessions.json      the workbench sessions, as digests (readable by the user only)
 run\password.json      the workbench password as a salted PBKDF2 hash, when one is set (readable by the user only)
 run\instances\<id>\    files of one engine start: its key files (owner only), a rendered config
-state\*.json           fleet, the saved launch settings of each model (model-settings.json, readable by the user only), installations, jobs, doctor journal, integrations journal (integrations-journal.json: one entry for each applied change, with the SHA-256 of what Spork wrote; no key value), API keys as salted hashes (keys.json, readable by the user only) and their last use (keys-used.json), notifications (notifications.json, readable by the user only: at most 200 notifications, and the key of each dismissed one for 30 days)
+state\*.json           fleet, the saved launch settings of each model (model-settings.json, readable by the user only), the facts that the owner sets for the model list of the gateway (model-facts.json, readable by the user only), installations, jobs, doctor journal, integrations journal (integrations-journal.json: one entry for each applied change, with the SHA-256 of what Spork wrote; no key value), API keys as salted hashes (keys.json, readable by the user only) and their last use (keys-used.json), notifications (notifications.json, readable by the user only: at most 200 notifications, and the key of each dismissed one for 30 days)
 <file>.spork-backup-<UTC time>   a copy beside a settings file of another program, made before Spork changes that file on an applied integration (owner only); Undo puts it back and removes it
 recipes\*.toml         launch settings per model
 engines\<engine>\<version>\   managed engine installs
@@ -342,6 +342,31 @@ retention. There is no database (decision D7).
 - `/v1/models` lists the loaded model, of any engine, and every model that the gateway
   loads on demand, each with its real context length. A key of the scope `inference`
   cannot list the models.
+- Each entry of `/v1/models` states the facts that a harness needs, in the keys that
+  OpenAI-compatible servers, gateways and harnesses read. The keys of an earlier Spork
+  keep their names and their types. A fact that Spork does not know is left out, never
+  sent as 0 or null.
+  - `context_length` and `context_window`, the same number: the context that a request
+    gets. That is the context of the instance when the model is loaded or loading (never
+    more than the context that its start sent); else the saved context setting; else the
+    context of the model files, which a start with no settings gets (section 6.1).
+  - `max_output_tokens` and `max_completion_tokens`, the same number: the longest reply.
+    It is the owner's value when that is below the known context. Else it is a quarter
+    of the context and at most 32,768 tokens, and when that is 0 the key is left out.
+    When the context is not known, the owner's value is stated as it is.
+  - `architecture`: `input_modalities` `["text"]`, or `["text","image"]` for a model that
+    takes images, and `output_modalities` `["text"]`.
+  - `top_provider`: `context_length` and `max_completion_tokens`.
+  - `reasoning`, true or false, only when the owner set it. When it is true,
+    `supported_parameters` is `["reasoning"]`, and `reasoning_levels` lists the levels
+    that the owner set. Spork does not know whether an engine serves tool calls, so the
+    list never names `tools`.
+- The owner sets the longest reply, images, reasoning and the reasoning levels of each
+  model on the Serve page (`GET/PUT/DELETE /api/v1/models/{id}/facts`), kept in
+  `state\model-facts.json`: at most 512 models and 256 KiB, the oldest change leaves
+  first. They change no launch setting. The list reads every fact at each request, so a
+  saved fact, a saved launch setting, a load, an unload and a scan of the library show
+  at the next request (decision D47).
 - The gateway strips the client's credentials and adds the engine's own key.
 - On loopback the gateway holds both loopback addresses, `127.0.0.1` and `[::1]`, with
   its port. Clients are set up with `localhost` more often than with an address, and a
@@ -814,3 +839,4 @@ edit old rows; supersede them.
 | D44 | 2026-12-19 | The gateway loads a model on demand only when its engine is in `gateway.on_demand_engines`, Basalt alone by default. A request for a model of another engine that is not loaded gets `model_not_on_demand` at once and changes nothing; the owner loads that model from the workbench. Which model a load on demand unloads does not change. | Basalt is the fastest engine on the machine and its loads take seconds. A load of another engine can take minutes, or fail for reasons that Spork cannot see before the start, and a client that names such a model by mistake must not unload the model that works. |
 | D45 | 2026-12-19 | The default port of the control listener is 8765. It replaces the 7776 of D3; the gateway default stays 7775. | The owner chose 8765 as the management port of Spork. A config file that sets control.port keeps its value. |
 | D46 | 2026-12-19 | Spork installs Basalt into `engines\basalt\<version>`, adds the folder to `engines.dirs` and records the copy as managed. The Python environment is made after the copy is in that folder. The default can change while a model runs: it applies at the next start. `enginemgr` imports the Basalt adapter for its channel. | `engines.dirs` is already the one list that a start reads, so a managed copy needs no second path. A virtual environment holds absolute paths and does not survive a move. An update must not stop a running model, and the owner wants one click to update. The checks of a release are the adapter's knowledge, and `enginemgr` sits above the adapters in section 2.2. Supersedes the rule of 4.3 that the switch waits until no model runs. |
+| D47 | 2026-12-19 | The model list of the gateway states the context that a request gets (the loaded instance, else the saved context setting, else the model files) under `context_length` and `context_window`, the longest reply under `max_output_tokens` and `max_completion_tokens`, the input modalities under `architecture`, and the owner's reasoning facts. The owner sets the longest reply, images, reasoning and the reasoning levels of each model in Spork; the facts change no start. | A harness sizes its prompts and its replies from the model list, so the list must state what the engine holds, not what the model file says. A proxy in front of Spork passes on only what the list states in the keys that it knows, and one known proxy reads `context_window` and nothing else. The longest reply by default leaves three quarters of the context for the prompt, so an engine does not refuse a request for the sum of the two. |

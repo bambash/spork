@@ -21,6 +21,7 @@ import { Spinner } from "../../ui/Spinner";
 import { Switch } from "../../ui/Switch";
 import { TextField } from "../../ui/TextField";
 import { useClearModelSettings, useSaveModelSettings } from "./fleet";
+import { ModelFactsPanel } from "./ModelFacts";
 import {
   fieldErrors,
   hintOf,
@@ -347,6 +348,7 @@ export function SettingsPanel({
           onLoad={onLoad}
           onCancel={onClose}
         />
+        <ModelFactsPanel model={model.id} describeError={describeError} />
       </>
     );
   }

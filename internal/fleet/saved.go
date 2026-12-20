@@ -59,8 +59,18 @@ type savedSettings struct {
 	path string
 	now  func() time.Time
 	log  *slog.Logger
+	// write writes the file. It is store.WriteFileAtomic, and a test replaces
+	// it to hold a write.
+	write func(path string, data []byte, perm os.FileMode) error
 
-	mu     sync.Mutex
+	// writeMu serializes the changes. A change holds it for all of its steps,
+	// the write of the file included, so two changes never interleave. No
+	// reader takes it.
+	writeMu sync.Mutex
+	// mu guards models. It is held only for a copy or a swap of the map, and
+	// never while the file is written: a start and the model list read the
+	// saved settings, so a slow disk must not make them wait.
+	mu     sync.RWMutex
 	models map[string]savedEntry
 }
 
@@ -73,7 +83,7 @@ type savedSettings struct {
 // number. An entry whose key or value the engine does not take is kept: a
 // start leaves that value out, and the settings route reports it.
 func openSavedSettings(path string, now func() time.Time, log *slog.Logger) *savedSettings {
-	s := &savedSettings{path: path, now: now, log: log, models: make(map[string]savedEntry)}
+	s := &savedSettings{path: path, now: now, log: log, write: store.WriteFileAtomic, models: make(map[string]savedEntry)}
 	var f savedFile
 	if err := readSavedFile(path, &f); err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
@@ -103,8 +113,8 @@ func openSavedSettings(path string, now func() time.Time, log *slog.Logger) *sav
 // get returns a copy of the saved settings of the model, or nil when none
 // are saved.
 func (s *savedSettings) get(modelID string) engine.Options {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	entry, ok := s.models[modelID]
 	if !ok {
 		return nil
@@ -117,11 +127,15 @@ func (s *savedSettings) get(modelID string) engine.Options {
 // models, or more than savedSettingsMaxBytes, the settings of the other
 // models that changed longest ago leave first. When the write fails,
 // nothing changes and the error comes back. The caller has checked the
-// options with checkLimits.
+// options with checkLimits. The new map is built first and swapped in only
+// after the write has succeeded, so a reader sees the old settings or the
+// new ones.
 func (s *savedSettings) set(modelID string, options engine.Options) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	s.mu.RLock()
 	next := maps.Clone(s.models)
+	s.mu.RUnlock()
 	if len(options) == 0 {
 		delete(next, modelID)
 	} else {
@@ -141,10 +155,12 @@ func (s *savedSettings) set(modelID string, options engine.Options) error {
 	if len(data) > savedSettingsMaxBytes {
 		return fmt.Errorf("save the launch settings: the settings of one model are larger than %d bytes", savedSettingsMaxBytes)
 	}
-	if err := store.WriteFileAtomic(s.path, data, 0o600); err != nil {
+	if err := s.write(s.path, data, 0o600); err != nil {
 		return fmt.Errorf("write the saved launch settings: %w", err)
 	}
+	s.mu.Lock()
 	s.models = next
+	s.mu.Unlock()
 	return nil
 }
 

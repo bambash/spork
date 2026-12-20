@@ -13,7 +13,8 @@ import (
 const modelSettingsFeature = "model_settings"
 
 // ModelSettings is what the API asks of the saved launch settings of the
-// models. *fleet.Manager has these methods.
+// models, and of the facts that the owner sets for the model list of the
+// gateway. *fleet.Manager has these methods.
 type ModelSettings interface {
 	// SaveSettings checks the options against the settings of the engine
 	// of the model, saves them as the settings of the model, and returns the
@@ -24,6 +25,18 @@ type ModelSettings interface {
 	// ClearSettings removes the saved settings of the model and returns the
 	// settings of the model after that.
 	ClearSettings(ctx context.Context, modelID string) (fleet.ModelSettings, error)
+	// Facts returns the facts that the model list of the gateway states
+	// about the model, with what the owner set. It probes no engine copy.
+	Facts(ctx context.Context, modelID string) (fleet.ModelFacts, error)
+	// SaveFacts replaces the facts that the owner set for the model and
+	// returns the facts after the save. A fact that breaks a rule is an
+	// error with the code fact_invalid and the field, and nothing changes.
+	// The saved launch settings do not change.
+	SaveFacts(ctx context.Context, modelID string, facts fleet.OwnerFacts) (fleet.ModelFacts, error)
+	// ClearFacts removes the facts that the owner set for the model and
+	// returns the facts after that. The saved launch settings do not
+	// change.
+	ClearFacts(ctx context.Context, modelID string) (fleet.ModelFacts, error)
 }
 
 // handleModelSettingsPut replaces the saved launch settings of a model.

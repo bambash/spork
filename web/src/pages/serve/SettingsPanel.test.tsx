@@ -57,6 +57,52 @@ describe("SettingsPanel", () => {
     );
   });
 
+  test("shows what clients are told under the launch settings", async () => {
+    await renderPanel();
+    expect(await screen.findByRole("heading", { name: "What clients are told" })).toBeInTheDocument();
+    expect(await screen.findByText("262,144 tokens, from the model file")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save what clients are told" })).toBeInTheDocument();
+  });
+
+  test("saving the launch settings sends no facts, and saving the facts sends no launch settings", async () => {
+    const user = userEvent.setup();
+    const { daemon } = await renderPanel();
+    const context = screen.getByRole("textbox", { name: "Context" });
+    await user.clear(context);
+    await user.type(context, "4096");
+    await user.click(screen.getByRole("button", { name: "Save as the settings of this model" }));
+    await waitFor(() => expect(daemon.settingsSaves).toHaveLength(1));
+    expect(daemon.factsSaves).toEqual([]);
+    expect(daemon.factsClears).toEqual([]);
+
+    await user.click(await screen.findByRole("button", { name: "Save what clients are told" }));
+    await waitFor(() => expect(daemon.factsSaves).toHaveLength(1));
+    expect(daemon.settingsSaves).toHaveLength(1);
+    expect(daemon.settingsClears).toEqual([]);
+  });
+
+  test("an unsaved launch setting survives a save of the facts, and an unsaved fact survives a save of the launch settings", async () => {
+    const user = userEvent.setup();
+    const { daemon } = await renderPanel();
+    const context = screen.getByRole("textbox", { name: "Context" });
+    const reply = await screen.findByRole("textbox", { name: "Longest reply" });
+
+    await user.clear(context);
+    await user.type(context, "4096");
+    await user.type(reply, "1000");
+    await user.click(screen.getByRole("button", { name: "Save what clients are told" }));
+    await waitFor(() => expect(daemon.factsSaves).toHaveLength(1));
+    expect(context).toHaveValue("4096");
+    expect(daemon.settingsSaves).toEqual([]);
+
+    await user.clear(reply);
+    await user.type(reply, "1500");
+    await user.click(screen.getByRole("button", { name: "Save as the settings of this model" }));
+    await waitFor(() => expect(daemon.settingsSaves).toEqual([{ model: "demo-chat", options: { context: 4096 } }]));
+    expect(reply).toHaveValue("1500");
+    expect(daemon.factsSaves).toHaveLength(1);
+  });
+
   test("loads with the changed values", async () => {
     const user = userEvent.setup();
     const { props } = await renderPanel();

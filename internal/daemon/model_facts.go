@@ -1,0 +1,28 @@
+package daemon
+
+import (
+	"slices"
+
+	"spork/internal/fleet"
+	"spork/internal/gateway"
+)
+
+// gatewayModelOf returns a model of the fleet with its facts, as the model
+// list of the gateway takes it. The result shares no memory with a.
+func gatewayModelOf(a fleet.Advertised) gateway.Model {
+	m := gateway.Model{
+		ID:              a.Entry.Ref.ID,
+		Name:            a.Entry.Ref.Name,
+		Engine:          string(a.Entry.Engine),
+		Format:          string(a.Entry.Ref.Format),
+		ContextLength:   a.Facts.ContextLength,
+		MaxOutputTokens: a.Facts.MaxOutputTokens,
+		Vision:          a.Facts.Vision,
+		ReasoningLevels: slices.Clone(a.Facts.ReasoningLevels),
+	}
+	if a.Facts.Reasoning != nil {
+		reasons := *a.Facts.Reasoning
+		m.Reasoning = &reasons
+	}
+	return m
+}

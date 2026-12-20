@@ -24,6 +24,8 @@ import {
   type FleetResponse,
   type Instance,
   type InstanceLogResponse,
+  type ModelFacts,
+  type ModelFactsRequest,
   type ModelSettingsRequest,
   type ModelSettingsResponse,
   type ModelsResponse,
@@ -179,7 +181,11 @@ export function useSaveModelSettings(): UseMutationResult<ModelSettingsResponse,
       client.request<ModelSettingsResponse>("PUT", `/models/${encodeURIComponent(model)}/settings`, {
         body: { options } satisfies ModelSettingsRequest,
       }),
-    onSuccess: (answer) => queryClient.setQueryData([...queryKeys.modelSettings, answer.model], answer),
+    onSuccess: (answer) => {
+      queryClient.setQueryData([...queryKeys.modelSettings, answer.model], answer);
+      // A saved context changes the context that the model list states.
+      void queryClient.invalidateQueries({ queryKey: [...queryKeys.modelFacts, answer.model] });
+    },
   });
 }
 
@@ -190,7 +196,52 @@ export function useClearModelSettings(): UseMutationResult<ModelSettingsResponse
   return useMutation({
     mutationFn: (model: string) =>
       client.request<ModelSettingsResponse>("DELETE", `/models/${encodeURIComponent(model)}/settings`),
-    onSuccess: (answer) => queryClient.setQueryData([...queryKeys.modelSettings, answer.model], answer),
+    onSuccess: (answer) => {
+      queryClient.setQueryData([...queryKeys.modelSettings, answer.model], answer);
+      // A saved context changes the context that the model list states.
+      void queryClient.invalidateQueries({ queryKey: [...queryKeys.modelFacts, answer.model] });
+    },
+  });
+}
+
+/** Reads GET /api/v1/models/{id}/facts while signed in and while id is not null. The daemon probes no engine copy for it. */
+export function useModelFacts(id: string | null): UseQueryResult<ModelFacts> {
+  const client = useApiClient();
+  const state = useSessionState();
+  return useQuery({
+    queryKey: [...queryKeys.modelFacts, id ?? ""],
+    queryFn: ({ signal }) =>
+      client.request<ModelFacts>("GET", `/models/${encodeURIComponent(id ?? "")}/facts`, { signal }),
+    enabled: state.kind === "signedIn" && id !== null,
+  });
+}
+
+/** The variables of a save of the facts of a model. */
+export interface SaveFactsRequest {
+  readonly model: string;
+  readonly facts: ModelFactsRequest;
+}
+
+/** PUT /api/v1/models/{id}/facts. The answer replaces the facts of the model in the cache. */
+export function useSaveModelFacts(): UseMutationResult<ModelFacts, unknown, SaveFactsRequest> {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ model, facts }: SaveFactsRequest) =>
+      client.request<ModelFacts>("PUT", `/models/${encodeURIComponent(model)}/facts`, {
+        body: facts satisfies ModelFactsRequest,
+      }),
+    onSuccess: (answer) => queryClient.setQueryData([...queryKeys.modelFacts, answer.model], answer),
+  });
+}
+
+/** DELETE /api/v1/models/{id}/facts. The variable is the model ID. The answer replaces the facts of the model in the cache. */
+export function useClearModelFacts(): UseMutationResult<ModelFacts, unknown, string> {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (model: string) => client.request<ModelFacts>("DELETE", `/models/${encodeURIComponent(model)}/facts`),
+    onSuccess: (answer) => queryClient.setQueryData([...queryKeys.modelFacts, answer.model], answer),
   });
 }
 

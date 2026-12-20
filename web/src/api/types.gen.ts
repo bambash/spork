@@ -1978,6 +1978,220 @@ export interface EventLagged {
 }
 
 //////////
+// source: facts.go
+
+/**
+ * ModelFacts is the answer of GET, PUT and DELETE
+ * /api/v1/models/{id}/facts: what the model list of the gateway
+ * (GET /v1/models) states about the model now, with where each fact comes
+ * from, and the facts that the owner set. The facts never change how an
+ * engine starts.
+ */
+export interface ModelFacts {
+  /**
+   * Model is the ID of the model.
+   */
+  model: string;
+  /**
+   * ContextLength is the context length in tokens that the model list
+   * states: the context that a request gets. It is 0 when Spork does not
+   * know it, and the list then states none.
+   */
+  context_length: number /* int */;
+  /**
+   * ContextSource is where ContextLength comes from: one of the
+   * ContextSource constants.
+   */
+  context_source: string;
+  /**
+   * MaxOutputTokens is the longest reply in tokens that the model list
+   * states, or 0 when it states none. It is the owner's value when that is
+   * below the known context; else the default of the rule (see
+   * MaxOutputDefault), or 0 when that is 0.
+   */
+  max_output_tokens: number /* int */;
+  /**
+   * MaxOutputSource is where MaxOutputTokens comes from: FactSourceOwner,
+   * FactSourceDefault or FactSourceNone.
+   */
+  max_output_source: string;
+  /**
+   * MaxOutputDefault is the longest reply that the list states when the
+   * owner sets none: a quarter of the context, at most
+   * MaxOutputDefaultMost tokens. It is 0 when the context is not known.
+   */
+  max_output_default: number /* int */;
+  /**
+   * Vision says whether the list states that the model takes images.
+   */
+  vision: boolean;
+  /**
+   * VisionSource is where Vision comes from: FactSourceOwner or
+   * FactSourceDetected.
+   */
+  vision_source: string;
+  /**
+   * VisionDetected says that the files of the model hold an image part.
+   */
+  vision_detected: boolean;
+  /**
+   * Reasoning says whether the list states that the model reasons. It is
+   * null when Spork does not know, and the list then says nothing about
+   * reasoning.
+   */
+  reasoning: boolean | null;
+  /**
+   * ReasoningSource is FactSourceOwner, or FactSourceNone when Reasoning
+   * is null.
+   */
+  reasoning_source: string;
+  /**
+   * ReasoningLevels are the reasoning levels that the owner set, in the
+   * order of the ReasoningLevel constants. The list states them only when
+   * Reasoning is true.
+   */
+  reasoning_levels: string[];
+  /**
+   * Owner holds the facts that the owner set. A null field is not set.
+   */
+  owner: ModelFactsRequest;
+}
+/**
+ * ModelFactsRequest is the body of PUT /api/v1/models/{id}/facts: the facts
+ * that the owner sets for the model. It replaces every fact that the owner
+ * set before: a null field, or an empty list, sets nothing. A value that
+ * breaks a rule gets CodeFactInvalid with the field, and nothing changes.
+ * The saved launch settings of the model do not change. The answer is the
+ * ModelFacts after the save.
+ */
+export interface ModelFactsRequest {
+  /**
+   * MaxOutputTokens is the longest reply in tokens: a whole number from 1
+   * to the context that the model list states, or to MaxOutputMost when
+   * that context is not known.
+   */
+  max_output_tokens: number | null;
+  /**
+   * Vision says whether the model takes images.
+   */
+  vision: boolean | null;
+  /**
+   * Reasoning says whether the model reasons.
+   */
+  reasoning: boolean | null;
+  /**
+   * ReasoningLevels are the reasoning levels that the model takes: at most
+   * ReasoningLevelsMax of the ReasoningLevel constants, each once.
+   */
+  reasoning_levels: string[];
+}
+/**
+ * ContextSourceInstance: the context of the instance of the model that
+ * is loaded or loading.
+ */
+export const ContextSourceInstance = "instance";
+/**
+ * ContextSourceSaved: the saved context setting of the model, which a
+ * start with no settings sends.
+ */
+export const ContextSourceSaved = "saved";
+/**
+ * ContextSourceModel: the context that the model files state. A start
+ * with no settings gets it: on an engine whose cache grows with the
+ * conversation Spork sends it, and llama.cpp and vLLM use it when the
+ * setting is left out.
+ */
+export const ContextSourceModel = "model";
+/**
+ * ContextSourceNone: Spork does not know the context.
+ */
+export const ContextSourceNone = "none";
+/**
+ * FactSourceOwner: the owner set the fact.
+ */
+export const FactSourceOwner = "owner";
+/**
+ * FactSourceDetected: Spork read the fact from the model files.
+ */
+export const FactSourceDetected = "detected";
+/**
+ * FactSourceDefault: the rule of Spork, such as a quarter of the context
+ * for the longest reply.
+ */
+export const FactSourceDefault = "default";
+/**
+ * FactSourceNone: Spork does not know the fact, and the list leaves it
+ * out.
+ */
+export const FactSourceNone = "none";
+/**
+ * The reasoning levels that ModelFactsRequest.ReasoningLevels takes, in
+ * their order.
+ */
+export const ReasoningLevelNone = "none";
+/**
+ * The reasoning levels that ModelFactsRequest.ReasoningLevels takes, in
+ * their order.
+ */
+export const ReasoningLevelMinimal = "minimal";
+/**
+ * The reasoning levels that ModelFactsRequest.ReasoningLevels takes, in
+ * their order.
+ */
+export const ReasoningLevelLow = "low";
+/**
+ * The reasoning levels that ModelFactsRequest.ReasoningLevels takes, in
+ * their order.
+ */
+export const ReasoningLevelMedium = "medium";
+/**
+ * The reasoning levels that ModelFactsRequest.ReasoningLevels takes, in
+ * their order.
+ */
+export const ReasoningLevelHigh = "high";
+/**
+ * The reasoning levels that ModelFactsRequest.ReasoningLevels takes, in
+ * their order.
+ */
+export const ReasoningLevelXHigh = "xhigh";
+/**
+ * The reasoning levels that ModelFactsRequest.ReasoningLevels takes, in
+ * their order.
+ */
+export const ReasoningLevelMax = "max";
+/**
+ * ReasoningLevelsMax is the largest number of reasoning levels.
+ */
+export const ReasoningLevelsMax = 8;
+/**
+ * MaxOutputMost is the longest reply that the owner can set for a model
+ * whose context Spork does not know, in tokens.
+ */
+export const MaxOutputMost = 4194304;
+/**
+ * MaxOutputDefaultMost is the longest reply that the default rule
+ * states, in tokens.
+ */
+export const MaxOutputDefaultMost = 32768;
+/**
+ * The code of the facts routes.
+ */
+/**
+ * CodeFactInvalid: a fact of PUT /api/v1/models/{id}/facts breaks a rule.
+ * The detail names the field as "field": one of the FactField constants.
+ * Nothing was saved. The status is 400.
+ */
+export const CodeFactInvalid = "fact_invalid";
+/**
+ * The fields that an error with the code CodeFactInvalid names.
+ */
+export const FactFieldMaxOutputTokens = "max_output_tokens";
+/**
+ * The fields that an error with the code CodeFactInvalid names.
+ */
+export const FactFieldReasoningLevels = "reasoning_levels";
+
+//////////
 // source: fleet.go
 
 /**

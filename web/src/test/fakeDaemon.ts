@@ -8,6 +8,11 @@
 import { base64url, fromBase64url, sessionDigest, sessionId, sessionKey, signProof } from "../api/proof";
 import {
   EngineInstallRunning,
+  ContextSourceModel,
+  FactSourceDefault,
+  FactSourceDetected,
+  FactSourceNone,
+  FactSourceOwner,
   NotifyChangeRaised,
   SettingSourceDefaultContext,
   SettingSourceSaved,
@@ -37,6 +42,8 @@ import {
   type ModelDeleteModel,
   type ModelDeletePreview,
   type ModelDeleteResult,
+  type ModelFacts,
+  type ModelFactsRequest,
   type ModelFolders,
   type ModelSettingsResponse,
   type NotificationEntry,
@@ -192,6 +199,36 @@ export const fakeModelSettings: ModelSettingsResponse = {
       group: "advanced", unit: "", min: null, max: null, choices: [], default: null },
   ],
 };
+
+/** What the model list states about the demo model: the context of the model file and the default reply. Invented values. */
+export const fakeModelFacts: ModelFacts = {
+  model: "demo-chat", context_length: 262_144, context_source: ContextSourceModel,
+  max_output_tokens: 32_768, max_output_source: FactSourceDefault, max_output_default: 32_768,
+  vision: false, vision_source: FactSourceDetected, vision_detected: false,
+  reasoning: null, reasoning_source: FactSourceNone, reasoning_levels: [],
+  owner: { max_output_tokens: null, vision: null, reasoning: null, reasoning_levels: [] },
+};
+
+/** The facts with what the owner set, and the stated values that follow from it, as the daemon gives them. */
+function factsWithOwner(facts: ModelFacts, owner: ModelFactsRequest): ModelFacts {
+  let maxSource = FactSourceNone;
+  if (owner.max_output_tokens !== null) {
+    maxSource = FactSourceOwner;
+  } else if (facts.max_output_default > 0) {
+    maxSource = FactSourceDefault;
+  }
+  return {
+    ...facts,
+    owner,
+    max_output_tokens: owner.max_output_tokens ?? facts.max_output_default,
+    max_output_source: maxSource,
+    vision: owner.vision ?? facts.vision_detected,
+    vision_source: owner.vision === null ? FactSourceDetected : FactSourceOwner,
+    reasoning: owner.reasoning,
+    reasoning_source: owner.reasoning === null ? FactSourceNone : FactSourceOwner,
+    reasoning_levels: owner.reasoning_levels,
+  };
+}
 
 /** The engine of the fake daemon: the fake engine with its built-in copy. Invented values. */
 export const fakeEngine: Engine = {
@@ -567,6 +604,14 @@ export class FakeDaemon {
   refuseSettingsClear: { status: number; code: string; message: string } | null = null;
   /** Set to hold the saves and the clears of the launch settings until the promise resolves. */
   settingsGate: Promise<void> | null = null;
+  /** The facts that the facts route sends for every model. */
+  modelFacts: ModelFacts = fakeModelFacts;
+  /** The saves of the facts of a model, in order: the model and the body. */
+  readonly factsSaves: { model: string; facts: Record<string, unknown> }[] = [];
+  /** The models whose facts were cleared, in order. */
+  readonly factsClears: string[] = [];
+  /** Set to refuse the saves of the facts with this error. */
+  refuseFactsSave: { status: number; code: string; message: string; detail?: Record<string, unknown> } | null = null;
   /** The instances, newest first. */
   instances: Instance[] = [];
   /** The policy of the fleet that the policy routes send. */
@@ -1024,6 +1069,13 @@ export class FakeDaemon {
       }
       return this.#service(this.modelSettingsService, "model_settings", () =>
         this.#saveSettings(method, decodeURIComponent(raw), init.body),
+      );
+    }
+    const factsRoute = /^(GET|PUT|DELETE) \/api\/v1\/models\/([^/]+)\/facts$/.exec(route);
+    if (factsRoute) {
+      const [, method = "", raw = ""] = factsRoute;
+      return this.#service(this.modelSettingsService, "model_settings", () =>
+        this.#facts(method, decodeURIComponent(raw), init.body),
       );
     }
     const instance = /^(GET|DELETE) \/api\/v1\/fleet\/instances\/([^/]+)(\/log)?$/.exec(route);
@@ -1656,6 +1708,41 @@ export class FakeDaemon {
     const updated = { ...last, ...change };
     this.engineInstalls[engineId] = [...jobs.slice(0, -1), updated];
     this.publish(finished ? "engine.install.finished" : "engine.install", updated);
+  }
+
+  // Reads (GET), saves (PUT) or clears (DELETE) the facts that the owner set
+  // for a model, and answers the facts after that, as the daemon does.
+  #facts(method: string, id: string, body: BodyInit | null | undefined): Response {
+    if (!this.models.some((model) => model.id === id)) {
+      return error(404, "model_not_found", "There is no such model.");
+    }
+    if (method === "PUT") {
+      const parsed = parseBody(body);
+      this.factsSaves.push({ model: id, facts: parsed });
+      if (this.refuseFactsSave) {
+        const { status, code, message, detail = {} } = this.refuseFactsSave;
+        return error(status, code, message, detail);
+      }
+      const maxOutput = parsed["max_output_tokens"];
+      const vision = parsed["vision"];
+      const reasoning = parsed["reasoning"];
+      const levels = parsed["reasoning_levels"];
+      this.modelFacts = factsWithOwner(this.modelFacts, {
+        max_output_tokens: typeof maxOutput === "number" ? maxOutput : null,
+        vision: typeof vision === "boolean" ? vision : null,
+        reasoning: typeof reasoning === "boolean" ? reasoning : null,
+        reasoning_levels: Array.isArray(levels) ? levels.filter((level): level is string => typeof level === "string") : [],
+      });
+    } else if (method === "DELETE") {
+      this.factsClears.push(id);
+      this.modelFacts = factsWithOwner(this.modelFacts, {
+        max_output_tokens: null,
+        vision: null,
+        reasoning: null,
+        reasoning_levels: [],
+      });
+    }
+    return json(200, { ...this.modelFacts, model: id });
   }
 
   // Saves (PUT) or clears (DELETE) the launch settings of a model, and

@@ -658,18 +658,16 @@ func (s servingTargets) Targets() []gateway.Target {
 type demandFleet struct{ servingTargets }
 
 // Models returns the models that the fleet can serve, with their served
-// names.
+// names and the facts that the model list of the gateway states. It probes
+// no engine copy.
 func (d demandFleet) Models(ctx context.Context) ([]gateway.Model, error) {
-	entries, err := d.fleet.Servable(ctx)
+	entries, err := d.fleet.Advertised(ctx)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]gateway.Model, 0, len(entries))
 	for _, e := range entries {
-		out = append(out, gateway.Model{
-			ID: e.Ref.ID, Name: e.Ref.Name, Engine: string(e.Engine),
-			Format: string(e.Ref.Format), ContextLength: e.Ref.ContextLength,
-		})
+		out = append(out, gatewayModelOf(e))
 	}
 	return out, nil
 }

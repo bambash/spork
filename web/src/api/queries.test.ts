@@ -54,7 +54,7 @@ describe("linkTopics", () => {
 });
 
 describe("the fleet topic", () => {
-  test("marks the fleet and its logs stale on fleet.instance, and no other query", () => {
+  test("marks the fleet, its logs and the facts of the models stale on fleet.instance, and no other query", () => {
     const stream = fakeStream();
     const invalidateQueries = vi.fn(() => Promise.resolve());
     linkTopics(stream, { invalidateQueries });
@@ -62,6 +62,7 @@ describe("the fleet topic", () => {
     expect(invalidateQueries.mock.calls).toEqual([
       [{ queryKey: ["fleet"] }],
       [{ queryKey: ["fleet.log"] }],
+      [{ queryKey: ["models.facts"] }],
     ]);
   });
 });

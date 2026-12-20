@@ -165,6 +165,9 @@ type Manager struct {
 	inFlight    func(instanceID string) int
 	// saved holds the launch settings that were saved for each model.
 	saved *savedSettings
+	// facts holds the facts that the owner set for each model, for the
+	// model list of the gateway.
+	facts *savedFacts
 
 	// ctx ends when the Manager closes. The watchers run under it.
 	ctx    context.Context
@@ -367,6 +370,7 @@ func New(deps Deps) (*Manager, error) {
 		m.inFlight = func(string) int { return 0 }
 	}
 	m.saved = openSavedSettings(filepath.Join(deps.Layout.StateDir(), savedSettingsFile), m.clock.Now, m.log)
+	m.facts = openSavedFacts(filepath.Join(deps.Layout.StateDir(), factsFile), m.clock.Now, m.log)
 	// The watchers outlive every call that starts one, so no context of a
 	// caller covers them.
 	m.ctx, m.cancel = context.WithCancel(context.Background())
