@@ -1,14 +1,17 @@
 // Package enginemgr keeps the record of the engine copies that Spork knows:
-// what the last probe of each copy found, and the default copy of each
-// engine.
+// what the last probe of each copy found, the default copy of each engine,
+// and the facts of each copy that Spork installed itself. It also runs the
+// install jobs of the engines that have a release channel.
 //
 // The record is a cache and a preference, not a source of programs. Spork
 // never runs a path that the record names: a start probes a folder of
 // engines.dirs again and runs what the adapter finds there, and the daemon
-// drops the record of a folder that is not in engines.dirs. So the record
-// file, which the owner can edit as the config file, can change what the
-// engine list shows and which configured folder a start tries first, and
-// nothing else.
+// drops the record of a folder that is not in engines.dirs. An install adds
+// the folder of its copy to engines.dirs. So the record file, which the
+// owner can edit as the config file, can change what the engine list shows
+// and which configured folder a start tries first. The removal of a managed
+// copy deletes its folder only when the folder is a version folder inside
+// Spork's own engines folder, after links are resolved.
 package enginemgr
 
 import (
@@ -56,6 +59,8 @@ type Error struct {
 	Code string
 	// Message is for people.
 	Message string
+	// Detail, when set, goes to the detail of the error answer.
+	Detail map[string]any
 }
 
 // Error returns the message for people.
@@ -75,9 +80,12 @@ type Record struct {
 	// Version is the version as the copy reported it at the last probe.
 	Version string `json:"version"`
 	// Adopted is true for a copy that the user pointed Spork at. Spork
-	// never changes or deletes an adopted copy. Every copy is adopted:
-	// Spork installs no engine yet.
-	Adopted  bool             `json:"adopted"`
+	// never changes or deletes an adopted copy. A copy that Spork installed
+	// has Adopted false and Managed set.
+	Adopted bool `json:"adopted"`
+	// Managed holds the facts of the install of a copy that Spork
+	// installed, and is nil for an adopted copy.
+	Managed  *Managed         `json:"managed,omitempty"`
 	Health   engine.Health    `json:"health"`
 	Problems []engine.Problem `json:"problems,omitempty"`
 	// Added is when Spork first recorded the copy, and Checked is when it
@@ -86,11 +94,37 @@ type Record struct {
 	Checked time.Time `json:"checked"`
 }
 
+// Managed holds the facts of a copy that Spork installed.
+type Managed struct {
+	// Channel names the source, such as "upstream".
+	Channel string `json:"channel"`
+	// Tag and Commit are the release as its signed manifest names it.
+	Tag    string `json:"tag"`
+	Commit string `json:"commit"`
+	// Archive is the file name of the archive, and ArchiveSHA256 its hash.
+	Archive       string `json:"archive"`
+	ArchiveSHA256 string `json:"archive_sha256"`
+	// Libraries are the files that the install copied beside the program,
+	// and LibrariesFrom the folder they came from.
+	Libraries     []LibraryCopy `json:"libraries,omitempty"`
+	LibrariesFrom string        `json:"libraries_from,omitempty"`
+	// UVVersion is the version of uv that made the Python environment.
+	UVVersion string `json:"uv_version,omitempty"`
+	// InstalledAt is when the install ended, in UTC.
+	InstalledAt time.Time `json:"installed_at"`
+}
+
+// LibraryCopy is one file that an install copied beside the program.
+type LibraryCopy struct {
+	Name   string `json:"name"`
+	SHA256 string `json:"sha256"`
+}
+
 // Installation returns the copy as its last probe described it.
 func (r Record) Installation() engine.Installation {
 	return engine.Installation{
 		Engine: r.Engine, Version: r.Version, Root: r.Root, Executable: r.Executable,
-		Health: r.Health, Problems: slices.Clone(r.Problems),
+		Health: r.Health, Problems: slices.Clone(r.Problems), Managed: r.Managed != nil,
 	}
 }
 
@@ -214,14 +248,28 @@ func (s *Store) Default(id engine.ID) string {
 }
 
 // Note records what a probe found in the folder dir for the engine id, and
-// writes the file. A copy that the record knows keeps its added time. A
-// health that Spork does not know is recorded as broken. The record keeps
-// the first 32 problems. A new copy beyond MaxRecords gives ErrFull and is
-// not recorded. When the write fails, the record in memory holds the
-// change and the error comes back.
+// writes the file. A copy that the record knows keeps its added time and,
+// when Spork installed it, its Managed facts. A health that Spork does not
+// know is recorded as broken. The record keeps the first 32 problems. A new
+// copy beyond MaxRecords gives ErrFull and is not recorded. When the write
+// fails, the record in memory holds the change and the error comes back.
 func (s *Store) Note(id engine.ID, dir string, inst engine.Installation) (Record, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.noteLocked(id, dir, inst, nil)
+}
+
+// NoteManaged is Note for a copy that Spork installed: the record keeps m
+// and is not adopted.
+func (s *Store) NoteManaged(id engine.ID, dir string, inst engine.Installation, m Managed) (Record, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.noteLocked(id, dir, inst, &m)
+}
+
+// noteLocked is Note. A nil managed keeps the Managed facts of a record
+// that the store knows. The caller holds the mutex.
+func (s *Store) noteLocked(id engine.ID, dir string, inst engine.Installation, managed *Managed) (Record, error) {
 	dir = filepath.Clean(dir)
 	now := s.now().UTC()
 	health := inst.Health
@@ -236,9 +284,15 @@ func (s *Store) Note(id engine.ID, dir string, inst engine.Installation) (Record
 	}
 	r := Record{
 		ID: RecordID(id, dir), Engine: id, Dir: dir, Root: inst.Root, Executable: inst.Executable,
-		Version: inst.Version, Adopted: true, Health: health, Problems: problems, Added: now, Checked: now,
+		Version: inst.Version, Health: health, Problems: problems, Added: now, Checked: now,
 	}
-	if i := s.index(r.ID); i >= 0 {
+	i := s.index(r.ID)
+	if managed == nil && i >= 0 {
+		managed = s.records[i].Managed
+	}
+	r.Managed = managed
+	r.Adopted = managed == nil
+	if i >= 0 {
 		r.Added = s.records[i].Added
 		s.records[i] = r
 	} else {

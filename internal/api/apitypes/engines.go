@@ -88,7 +88,9 @@ type EngineInstallation struct {
 	// is empty when the check could not read it.
 	Version string `json:"version"`
 	// Adopted is true for a copy that the user pointed Spork at. Spork never
-	// changes or deletes an adopted copy.
+	// changes or deletes an adopted copy. It is false for a copy that Spork
+	// installed into its engines folder: removing such a copy deletes its
+	// folder.
 	Adopted bool `json:"adopted"`
 	// Health is EngineHealthOK, EngineHealthDegraded or EngineHealthBroken.
 	Health string `json:"health"`

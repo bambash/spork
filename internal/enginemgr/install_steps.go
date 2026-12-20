@@ -1,0 +1,793 @@
+package enginemgr
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"spork/internal/api/apitypes"
+	"spork/internal/engine"
+	"spork/internal/fetch"
+	"spork/internal/units"
+)
+
+const (
+	// envBound is the space that the install keeps for the Python
+	// environment, beside the archive and the unpacked copy.
+	envBound = 4 << 30
+	// envTimeout bounds "uv sync". It downloads Python packages, and a
+	// Python when none fits.
+	envTimeout = 30 * time.Minute
+	// doctorTimeout bounds the doctor of an engine.
+	doctorTimeout = 2 * time.Minute
+	// defaultTimeout bounds the switch of the default.
+	defaultTimeout = 30 * time.Second
+	// winArmDriverFloor is the oldest NVIDIA driver branch with which CUDA
+	// works on Windows on Arm, whatever a manifest says (FN-32).
+	winArmDriverFloor = 616
+)
+
+// maxLibraryBytes bounds the size of one library file that an install
+// copies beside the program.
+const maxLibraryBytes = 2 << 30
+
+// archiveLimits bounds the unpack of an engine archive.
+var archiveLimits = fetch.Limits{MaxTotalBytes: 16 << 30, MaxFileBytes: 8 << 30, MaxEntries: 50_000}
+
+// stepCodes are the codes of a failure of each step that has no code of
+// its own.
+var stepCodes = map[string]string{
+	apitypes.EngineInstallStepRelease:     apitypes.InstallFailureManifestUnreadable,
+	apitypes.EngineInstallStepPreflight:   apitypes.InstallFailurePreflight,
+	apitypes.EngineInstallStepDownload:    apitypes.InstallFailureDownload,
+	apitypes.EngineInstallStepUnpack:      apitypes.InstallFailureUnpack,
+	apitypes.EngineInstallStepLibraries:   apitypes.InstallFailureLibraryCopy,
+	apitypes.EngineInstallStepUV:          apitypes.InstallFailureUVDownload,
+	apitypes.EngineInstallStepPlace:       apitypes.InstallFailurePlace,
+	apitypes.EngineInstallStepEnvironment: apitypes.InstallFailureEnvFailed,
+	apitypes.EngineInstallStepDoctor:      apitypes.InstallFailureDoctorFailed,
+	apitypes.EngineInstallStepRegister:    apitypes.InstallFailureRegister,
+}
+
+// failure is the failure of a step with a stable code, and a detail for
+// people such as the last lines of a program.
+type failure struct {
+	code, message, detail string
+}
+
+// Error returns the message of the failure.
+func (f *failure) Error() string { return f.message }
+
+// InstallCode returns the code of the failure.
+func (f *failure) InstallCode() string { return f.code }
+
+// fail returns a failure with the code and the message.
+func fail(code, format string, args ...any) error {
+	return &failure{code: code, message: fmt.Sprintf(format, args...)}
+}
+
+// stepError names the step of an error.
+type stepError struct {
+	step string
+	err  error
+}
+
+// Error returns the message of the error that the step gave.
+func (e *stepError) Error() string { return e.err.Error() }
+
+// Unwrap returns the error that the step gave.
+func (e *stepError) Unwrap() error { return e.err }
+
+// failureOf returns the step, the code, the message and the detail of the
+// error of a job.
+func failureOf(err error) (step, code, message, detail string) {
+	var se *stepError
+	if errors.As(err, &se) {
+		step = se.step
+	}
+	message = cut(err.Error(), maxMessageBytes)
+	var f *failure
+	if errors.As(err, &f) {
+		detail = f.detail
+	}
+	var coded interface{ InstallCode() string }
+	var hash *fetch.HashMismatchError
+	var size *fetch.SizeMismatchError
+	var large *fetch.TooLargeError
+	var space *fetch.NoSpaceError
+	var archive *fetch.ArchiveError
+	switch {
+	case errors.As(err, &coded):
+		code = coded.InstallCode()
+	case errors.As(err, &hash):
+		code = apitypes.InstallFailureHashMismatch
+	case errors.As(err, &size), errors.As(err, &large):
+		code = apitypes.InstallFailureSizeMismatch
+	case errors.As(err, &space):
+		code = apitypes.InstallFailureNoSpace
+	case errors.As(err, &archive):
+		code = apitypes.InstallFailureArchiveRefused
+	default:
+		code = stepCodes[step]
+		if code == "" {
+			code = apitypes.InstallFailureInternal
+		}
+	}
+	return step, code, message, detail
+}
+
+// stepOutcome is how a step ended well.
+type stepOutcome struct {
+	note    string
+	skipped bool
+}
+
+// work is one run of a job.
+type work struct {
+	in           *Installer
+	j            *job
+	ch           Channel
+	version      string
+	makeDefault  bool
+	final        string
+	staging      string
+	previousRoot string
+
+	archive     Archive
+	archivePath string
+	archiveSHA  string
+	root        string
+	libs        []LibraryCopy
+	libsFrom    string
+	uvExe       string
+	uvVersion   string
+	// placed is true while the version folder exists and belongs to this
+	// job.
+	placed bool
+	copyID string
+	// step is the name of the step that runs, for a panic.
+	step string
+}
+
+// run runs the job to its end. It removes what a failed or cancelled job
+// wrote, and sends the last event.
+func (in *Installer) run(ctx context.Context, w *work) {
+	defer in.wg.Done()
+	defer close(w.j.done)
+	defer w.j.cancel()
+	err := w.stepsSafe(ctx)
+	w.cleanup(err)
+	in.finish(ctx, w, err)
+}
+
+// stepsSafe runs the steps. A panic in a step ends the job as a failure of
+// that step with the code internal_error, so the daemon stays up.
+func (w *work) stepsSafe(ctx context.Context) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			w.in.log.Error("an engine install step panicked", "job", w.j.id, "step", w.step, "panic", r)
+			err = &stepError{step: w.step, err: fail(apitypes.InstallFailureInternal,
+				"The install stopped because of a fault in Spork.")}
+		}
+	}()
+	return w.steps(ctx)
+}
+
+// steps runs the steps in their order and stops at the first error.
+func (w *work) steps(ctx context.Context) error {
+	for _, s := range []struct {
+		name string
+		run  func(context.Context) (stepOutcome, error)
+	}{
+		{apitypes.EngineInstallStepRelease, w.release},
+		{apitypes.EngineInstallStepPreflight, w.preflight},
+		{apitypes.EngineInstallStepDownload, w.download},
+		{apitypes.EngineInstallStepUnpack, w.unpack},
+		{apitypes.EngineInstallStepLibraries, w.libraries},
+		{apitypes.EngineInstallStepUV, w.uv},
+		{apitypes.EngineInstallStepPlace, w.place},
+		{apitypes.EngineInstallStepEnvironment, w.environment},
+		{apitypes.EngineInstallStepDoctor, w.doctor},
+		{apitypes.EngineInstallStepRegister, w.register},
+	} {
+		w.step = s.name
+		if err := ctx.Err(); err != nil {
+			return &stepError{step: s.name, err: err}
+		}
+		w.in.change(w.j, func(st *apitypes.EngineInstall) {
+			setStepState(st, s.name, apitypes.EngineStepRunning, "")
+		}, true)
+		out, err := s.run(ctx)
+		if err != nil {
+			return &stepError{step: s.name, err: err}
+		}
+		state := apitypes.EngineStepDone
+		if out.skipped {
+			state = apitypes.EngineStepSkipped
+		}
+		note := w.in.scrub.scrub(out.note)
+		w.in.change(w.j, func(st *apitypes.EngineInstall) { setStepState(st, s.name, state, note) }, true)
+	}
+	return nil
+}
+
+// release reads and verifies the manifest of the release.
+func (w *work) release(ctx context.Context) (stepOutcome, error) {
+	a, err := w.ch.Resolve(ctx, w.in.fetch, w.version, w.in.platform)
+	if err != nil {
+		return stepOutcome{}, err
+	}
+	// The name becomes a file name in the staging folder.
+	if a.Name == "" || filepath.Base(a.Name) != a.Name || strings.ContainsAny(a.Name, `/\:`) {
+		return stepOutcome{}, fail(apitypes.InstallFailureManifestUnreadable, "The manifest names the archive %q, which is not a plain file name.", a.Name)
+	}
+	w.archive = a
+	return stepOutcome{note: fmt.Sprintf("%s, %s, signed.", a.Tag, sizeText(a.Size))}, nil
+}
+
+// preflight checks the free space and the driver before the download.
+func (w *work) preflight(ctx context.Context) (stepOutcome, error) {
+	dir := w.in.layout.EnginesDir()
+	if err := w.in.checkContained(w.final); err != nil {
+		return stepOutcome{}, err
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return stepOutcome{}, fmt.Errorf("make the engines folder: %w", err)
+	}
+	need := uint64(2*w.archive.Size) + envBound
+	if free, err := w.in.freeSpace(dir); err == nil && free < need {
+		return stepOutcome{}, fail(apitypes.InstallFailureNoSpace,
+			"The disk of %s has %s free. The install needs about %s for the archive, the unpacked copy and its Python environment. Free some space, then try again.",
+			dir, sizeText(int64(free)), sizeText(int64(need)))
+	}
+	floor := w.archive.MinDriver
+	if w.in.platform == "windows-arm64" && floor < winArmDriverFloor {
+		floor = winArmDriverFloor
+	}
+	if floor <= 0 {
+		return stepOutcome{note: "The release names no driver floor."}, nil
+	}
+	version := w.in.host.DriverVersion(ctx)
+	branch, ok := driverBranch(version)
+	if !ok {
+		w.in.change(w.j, func(s *apitypes.EngineInstall) {
+			s.Warnings = append(s.Warnings, fmt.Sprintf(
+				"Spork could not read the version of the NVIDIA driver, so it did not check that it is R%d or newer. The doctor of the engine checks the driver at the end.", floor))
+		}, true)
+		return stepOutcome{note: "The driver version is not known."}, nil
+	}
+	if branch < floor {
+		return stepOutcome{}, fail(apitypes.InstallFailureDriverTooOld,
+			"The NVIDIA driver %s is older than the branch R%d that %s %s needs. Update the driver, restart Windows, then try again.",
+			version, floor, w.ch.Engine(), w.version)
+	}
+	return stepOutcome{note: fmt.Sprintf("Driver %s; R%d or newer is needed.", version, floor)}, nil
+}
+
+// download gets the archive and checks its size and SHA-256 against the
+// manifest before the file gets its name.
+func (w *work) download(ctx context.Context) (stepOutcome, error) {
+	if err := os.MkdirAll(w.staging, 0o700); err != nil {
+		return stepOutcome{}, fmt.Errorf("make the staging folder: %w", err)
+	}
+	res, err := w.in.fetch.Download(ctx, fetch.DownloadRequest{
+		URL: w.archive.URL, Dest: filepath.Join(w.staging, w.archive.Name),
+		Size: w.archive.Size, SHA256: w.archive.SHA256,
+		Progress: func(done, total int64) { w.progress(apitypes.EngineInstallStepDownload, done, total) },
+	})
+	if err != nil {
+		return stepOutcome{}, err
+	}
+	w.archivePath, w.archiveSHA = res.Path, res.SHA256
+	return stepOutcome{note: "The size and the SHA-256 match the signed manifest."}, nil
+}
+
+// unpack unpacks the archive with the limits of the unpack and checks the
+// layout of the copy.
+func (w *work) unpack(ctx context.Context) (stepOutcome, error) {
+	dir := filepath.Join(w.staging, "unpacked")
+	if err := w.in.fetch.ExtractZip(ctx, w.archivePath, dir, archiveLimits); err != nil {
+		return stepOutcome{}, err
+	}
+	// The archive takes space and is not needed any more.
+	_ = os.Remove(w.archivePath)
+	root, err := w.ch.CheckLayout(dir, w.version, w.in.platform)
+	if err != nil {
+		return stepOutcome{}, err
+	}
+	w.root = root
+	return stepOutcome{}, nil
+}
+
+// libraries copies the files that the archive lacks from a healthy copy
+// that the record knows, the default copy first, and records their hash.
+// It reads the other copy and writes nothing in it.
+func (w *work) libraries(ctx context.Context) (stepOutcome, error) {
+	names := w.ch.Libraries()
+	if len(names) == 0 {
+		return stepOutcome{note: "This engine needs no files beside its program.", skipped: true}, nil
+	}
+	records, defaultID := w.in.host.Copies(w.ch.Engine())
+	outside := ""
+	for _, r := range sourceOrder(records, defaultID) {
+		if r.Executable == "" || r.Root == "" {
+			continue
+		}
+		from := filepath.Dir(r.Executable)
+		if !filepath.IsAbs(from) {
+			continue
+		}
+		// The libraries come from the bin folder of the copy only. A copy
+		// that keeps them elsewhere is named, unless another copy has them.
+		same, err := sameResolvedFolder(from, filepath.Join(r.Root, "bin"))
+		if err != nil {
+			continue
+		}
+		if !same {
+			outside = from
+			continue
+		}
+		if !allFiles(from, names) {
+			continue
+		}
+		to := w.ch.BinDir(w.root)
+		var copied []LibraryCopy
+		for _, name := range names {
+			sum, err := copyFile(ctx, filepath.Join(from, name), filepath.Join(to, name), w.in.libraryLimit)
+			if err != nil {
+				return stepOutcome{}, fail(apitypes.InstallFailureLibraryCopy, "Spork could not copy %s from %s: %v", name, from, err)
+			}
+			copied = append(copied, LibraryCopy{Name: name, SHA256: sum})
+		}
+		w.libs, w.libsFrom = copied, from
+		return stepOutcome{note: "Copied from " + from + "."}, nil
+	}
+	if outside != "" {
+		return stepOutcome{}, fail(apitypes.InstallFailureCublasNotFound,
+			"Spork found %s beside the program of a recorded copy, but that copy keeps its libraries outside its bin folder. Spork copies them from the bin folder only. Move them into the bin folder of that copy, check it on the Engines page, then install again.",
+			strings.Join(names, " and "))
+	}
+	return stepOutcome{}, fail(apitypes.InstallFailureCublasNotFound,
+		"Spork found no healthy copy of %s with %s beside its program. The engine looks for these files beside its program and in the folders of the search path. Put them beside the program of a copy that Spork knows, check that copy on the Engines page, then install again.",
+		w.ch.Engine(), strings.Join(names, " and "))
+}
+
+// uv gets the pinned uv.
+func (w *work) uv(ctx context.Context) (stepOutcome, error) {
+	if !w.ch.NeedsEnvironment() {
+		return stepOutcome{note: "This engine needs no Python environment.", skipped: true}, nil
+	}
+	exe, version, err := w.in.ensureUV(ctx, func(done, total int64) { w.progress(apitypes.EngineInstallStepUV, done, total) })
+	if err != nil {
+		return stepOutcome{}, err
+	}
+	w.uvExe, w.uvVersion = exe, version
+	return stepOutcome{note: "uv " + version}, nil
+}
+
+// place moves the copy to its version folder with the marker of this job
+// in it. The environment is made there, because a virtual environment
+// holds absolute paths and does not survive a move.
+func (w *work) place(context.Context) (stepOutcome, error) {
+	if err := w.in.checkContained(w.final); err != nil {
+		return stepOutcome{}, err
+	}
+	if err := os.MkdirAll(filepath.Dir(w.final), 0o755); err != nil {
+		return stepOutcome{}, fmt.Errorf("make the folder of the engine: %w", err)
+	}
+	if _, err := os.Lstat(w.final); err == nil {
+		return stepOutcome{}, fail(apitypes.InstallFailureVersionExists, "The folder %s appeared while the install ran. Spork leaves it as it is.", w.final)
+	}
+	if err := os.WriteFile(filepath.Join(w.root, markerName), []byte(w.j.id), 0o600); err != nil {
+		return stepOutcome{}, fmt.Errorf("mark the copy as installing: %w", err)
+	}
+	if err := os.Rename(w.root, w.final); err != nil {
+		return stepOutcome{}, fmt.Errorf("move the copy to %s: %w", w.final, err)
+	}
+	w.placed = true
+	return stepOutcome{note: w.final}, nil
+}
+
+// environment runs "uv sync --locked" in the version folder.
+func (w *work) environment(ctx context.Context) (stepOutcome, error) {
+	if !w.ch.NeedsEnvironment() {
+		return stepOutcome{note: "This engine needs no Python environment.", skipped: true}, nil
+	}
+	env, err := uvEnv(w.in.environ(), w.in.layout)
+	if err != nil {
+		return stepOutcome{}, fmt.Errorf("build the environment of uv: %w", err)
+	}
+	res, err := w.in.runner.Run(ctx, Command{
+		Program: w.uvExe, Args: []string{"sync", "--locked"}, Dir: w.final, Env: env,
+		Timeout: envTimeout, LogFile: w.logFile(apitypes.EngineInstallStepEnvironment), OnTail: w.tail,
+	})
+	w.tail(res.Tail)
+	switch {
+	case ctx.Err() != nil:
+		return stepOutcome{}, ctx.Err()
+	case errors.Is(err, ErrRunTimeout):
+		return stepOutcome{}, &failure{code: apitypes.InstallFailureEnvTimedOut, detail: w.in.scrub.joinTail(res.Tail),
+			message: fmt.Sprintf("uv sync did not end in %d minutes. Spork ended it.", int(envTimeout.Minutes()))}
+	case err != nil:
+		return stepOutcome{}, fail(apitypes.InstallFailureEnvFailed, "uv could not run: %v", err)
+	case res.ExitCode != 0:
+		return stepOutcome{}, &failure{code: apitypes.InstallFailureEnvFailed, detail: w.in.scrub.joinTail(res.Tail),
+			message: fmt.Sprintf("uv sync --locked ended with the code %d. The detail holds the end of its output.", res.ExitCode)}
+	}
+	return stepOutcome{note: "The Python environment is ready."}, nil
+}
+
+// doctor runs the engine's own check of the new copy. The check gets a
+// port that the system gave free, so it touches no port in use.
+func (w *work) doctor(ctx context.Context) (stepOutcome, error) {
+	port, err := w.in.freePort()
+	if err != nil {
+		return stepOutcome{}, fmt.Errorf("find a free port for the check: %w", err)
+	}
+	cmd, err := w.ch.DoctorCommand(w.final, port, w.in.environ())
+	if err != nil {
+		return stepOutcome{}, fmt.Errorf("build the check of the copy: %w", err)
+	}
+	cmd.Timeout, cmd.LogFile, cmd.OnTail = doctorTimeout, w.logFile(apitypes.EngineInstallStepDoctor), w.tail
+	res, err := w.in.runner.Run(ctx, cmd)
+	w.tail(res.Tail)
+	switch {
+	case ctx.Err() != nil:
+		return stepOutcome{}, ctx.Err()
+	case errors.Is(err, ErrRunTimeout):
+		return stepOutcome{}, &failure{code: apitypes.InstallFailureDoctorTimedOut, detail: w.in.scrub.joinTail(res.Tail),
+			message: fmt.Sprintf("The doctor of %s did not end in %d minutes. Spork ended it.", w.ch.Engine(), int(doctorTimeout.Minutes()))}
+	case err != nil:
+		return stepOutcome{}, fail(apitypes.InstallFailureDoctorFailed, "The doctor of %s could not run: %v", w.ch.Engine(), err)
+	case res.ExitCode != 0:
+		return stepOutcome{}, &failure{code: apitypes.InstallFailureDoctorFailed, detail: w.in.scrub.joinTail(res.Tail),
+			message: fmt.Sprintf("The doctor of %s found a problem with the new copy (exit code %d). The detail holds its last lines.", w.ch.Engine(), res.ExitCode)}
+	}
+	return stepOutcome{note: "The doctor of the engine passed."}, nil
+}
+
+// register probes the copy, records it as a managed copy, adds its folder
+// to the engine folders, and removes the marker.
+func (w *work) register(ctx context.Context) (stepOutcome, error) {
+	inst, err := w.ch.Probe(ctx, w.final)
+	if err != nil {
+		return stepOutcome{}, fmt.Errorf("probe the new copy: %w", err)
+	}
+	if inst.Health == engine.HealthBroken {
+		var problems []string
+		for _, p := range inst.Problems {
+			problems = append(problems, p.Message)
+		}
+		return stepOutcome{}, fail(apitypes.InstallFailureCopyBroken, "The new copy cannot run: %s", strings.Join(problems, " "))
+	}
+	inst.Managed = true
+	rec, err := w.in.host.Register(ctx, w.ch.Engine(), w.final, inst, Managed{
+		Channel: "upstream", Tag: w.archive.Tag, Commit: w.archive.Commit,
+		Archive: w.archive.Name, ArchiveSHA256: w.archiveSHA,
+		Libraries: w.libs, LibrariesFrom: w.libsFrom, UVVersion: w.uvVersion,
+		InstalledAt: w.in.now().UTC(),
+	})
+	if err != nil {
+		return stepOutcome{}, fail(apitypes.InstallFailureRegister, "Spork could not record the new copy: %v", err)
+	}
+	w.copyID = rec.ID
+	// The copy is recorded: from here on no cleanup may remove it.
+	w.placed = false
+	if err := os.Remove(filepath.Join(w.final, markerName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		w.in.log.Warn("the marker of a finished install stays", "folder", w.final, "error", err)
+	}
+	return stepOutcome{note: rec.ID}, nil
+}
+
+// cleanup removes the staging folder, and after a failure the version
+// folder when it still holds the marker of this job.
+func (w *work) cleanup(err error) {
+	if rmErr := removeAllRetry(w.staging); rmErr != nil {
+		w.in.log.Warn("the staging folder of an engine install stays", "folder", w.staging, "error", rmErr)
+	}
+	// The staging parent goes when it is empty.
+	_ = os.Remove(filepath.Dir(w.staging))
+	if err != nil && w.placed && markerHolds(w.final, w.j.id) {
+		// A record may name the folder even when Register failed. Then the
+		// copy stays, and only its marker goes.
+		if w.in.recordedAt(w.ch.Engine(), w.final) {
+			w.in.log.Warn("a record names the folder of a failed engine install, so the folder stays", "folder", w.final, "job", w.j.id)
+			if rmErr := os.Remove(filepath.Join(w.final, markerName)); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
+				w.in.log.Warn("the marker of a kept folder stays", "folder", w.final, "error", rmErr)
+			}
+			return
+		}
+		if rmErr := removeAllRetry(w.final); rmErr != nil {
+			w.in.log.Warn("the folder of a failed engine install stays", "folder", w.final, "error", rmErr)
+		}
+	}
+}
+
+// callOnEnd calls the end hook. A panic in the hook is logged, and it does
+// not stop the job from ending.
+func (in *Installer) callOnEnd(snap apitypes.EngineInstall) {
+	defer func() {
+		if r := recover(); r != nil {
+			in.log.Error("the end hook of an engine install panicked", "job", snap.ID, "panic", r)
+		}
+	}()
+	in.onEnd(snap)
+}
+
+// finish switches the default when the request asked for it, records the
+// end of the job, sends the last event and tells the follower.
+func (in *Installer) finish(ctx context.Context, w *work, err error) {
+	cancelled := err != nil && ctx.Err() != nil
+	made, defaultErr := false, ""
+	if err == nil && w.makeDefault {
+		in.change(w.j, func(s *apitypes.EngineInstall) {
+			setStepState(s, apitypes.EngineInstallStepMakeDefault, apitypes.EngineStepRunning, "")
+		}, true)
+		setCtx, end := context.WithTimeout(context.WithoutCancel(ctx), defaultTimeout)
+		if derr := in.host.SetDefault(setCtx, w.ch.Engine(), w.copyID); derr != nil {
+			defaultErr = in.scrub.scrub(cut(derr.Error(), maxMessageBytes))
+		} else {
+			made = true
+		}
+		end()
+	}
+	running := w.previousRoot != "" && in.host.RunsOn(w.ch.Engine(), w.previousRoot)
+	ended := in.now().UTC()
+	in.change(w.j, func(s *apitypes.EngineInstall) {
+		s.EndedAt = &ended
+		s.RunningOnPrevious = running
+		switch {
+		case err == nil:
+			s.State = apitypes.EngineInstallDone
+			s.CopyID, s.Folder = w.copyID, w.final
+			s.MadeDefault, s.DefaultError = made, defaultErr
+			if w.makeDefault && made {
+				setStepState(s, apitypes.EngineInstallStepMakeDefault, apitypes.EngineStepDone, "")
+			} else if w.makeDefault {
+				setStepState(s, apitypes.EngineInstallStepMakeDefault, apitypes.EngineStepFailed, defaultErr)
+			}
+		case cancelled:
+			step, _, _, _ := failureOf(err)
+			s.State = apitypes.EngineInstallCancelled
+			s.FailedStep, s.Code = step, apitypes.InstallFailureCancelled
+			s.Message = "The install was cancelled. Spork removed what it had written."
+			setStepState(s, step, apitypes.EngineStepFailed, "Cancelled.")
+		default:
+			step, code, message, detail := failureOf(err)
+			s.State = apitypes.EngineInstallFailed
+			s.FailedStep, s.Code, s.Message, s.Detail = step, code, in.scrub.scrub(message), detail
+			setStepState(s, step, apitypes.EngineStepFailed, code)
+		}
+	}, true)
+	snap := w.j.snapshot()
+	if in.events != nil {
+		in.events.Publish(apitypes.TopicEngineInstallFinished, snap)
+	}
+	in.log.Info("an engine install ended", "engine", snap.Engine, "version", snap.Version, "job", snap.ID,
+		"state", snap.State, "step", snap.FailedStep, "code", snap.Code, "made_default", snap.MadeDefault)
+	if in.onEnd != nil {
+		in.callOnEnd(snap)
+	}
+}
+
+// progress records the bytes of a download of a step.
+func (w *work) progress(step string, done, total int64) {
+	w.in.change(w.j, func(s *apitypes.EngineInstall) {
+		if st := findStep(s, step); st != nil {
+			st.DoneBytes, st.TotalBytes = done, total
+		}
+	}, false)
+}
+
+// tail records the last lines of the program that runs.
+func (w *work) tail(lines []string) {
+	if len(lines) == 0 {
+		return
+	}
+	w.in.change(w.j, func(s *apitypes.EngineInstall) { s.LogTail = w.in.scrub.boundTail(lines) }, false)
+}
+
+// logFile returns the log of a program of a step.
+func (w *work) logFile(step string) string {
+	return filepath.Join(w.in.layout.LogsDir(), "installs", w.j.id+"-"+step+".log")
+}
+
+// sourceOrder returns the copies that can lend their libraries: the default
+// copy first, then the others, each only when it can run.
+func sourceOrder(records []Record, defaultID string) []Record {
+	var out []Record
+	for _, r := range records {
+		if r.ID == defaultID && healthy(r) {
+			out = append(out, r)
+		}
+	}
+	for _, r := range records {
+		if r.ID != defaultID && healthy(r) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func healthy(r Record) bool { return r.Health == engine.HealthOK || r.Health == engine.HealthDegraded }
+
+// allFiles reports whether dir holds each of the names as a plain file. A
+// link is not a plain file.
+func allFiles(dir string, names []string) bool {
+	for _, name := range names {
+		info, err := os.Lstat(filepath.Join(dir, name))
+		if err != nil || !info.Mode().IsRegular() {
+			return false
+		}
+	}
+	return true
+}
+
+// sameResolvedFolder reports whether two folders are the same after their
+// links are resolved. A folder that does not exist gives an error.
+func sameResolvedFolder(a, b string) (bool, error) {
+	ra, err := filepath.EvalSymlinks(a)
+	if err != nil {
+		return false, err
+	}
+	rb, err := filepath.EvalSymlinks(b)
+	if err != nil {
+		return false, err
+	}
+	return sameFolder(filepath.Clean(ra), filepath.Clean(rb)), nil
+}
+
+// copyFile copies src to the new file dst and returns the SHA-256 of the
+// bytes. The source must be a regular file of at most limit bytes, checked
+// on the open file, and the copy stops at limit+1 bytes, so a file that
+// grows while it is read cannot pass the limit. It stops when ctx ends: a
+// cuBLAS library has hundreds of MB.
+func copyFile(ctx context.Context, src, dst string, limit int64) (string, error) {
+	in, err := os.Open(src)
+	if err != nil {
+		return "", err
+	}
+	defer in.Close()
+	info, err := in.Stat()
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("%s is not a regular file", filepath.Base(src))
+	}
+	if info.Size() > limit {
+		return "", fmt.Errorf("%s is larger than %d bytes", filepath.Base(src), limit)
+	}
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.New()
+	buf := make([]byte, 1<<20)
+	var total int64
+	for {
+		if err := ctx.Err(); err != nil {
+			out.Close()
+			return "", err
+		}
+		n, rerr := in.Read(buf)
+		if n > 0 {
+			total += int64(n)
+			if total > limit {
+				out.Close()
+				return "", fmt.Errorf("%s grew beyond %d bytes while it was copied", filepath.Base(src), limit)
+			}
+			if _, err := out.Write(buf[:n]); err != nil {
+				out.Close()
+				return "", err
+			}
+			sum.Write(buf[:n])
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			out.Close()
+			return "", rerr
+		}
+	}
+	if err := out.Close(); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(sum.Sum(nil)), nil
+}
+
+// hasMarker reports whether dir holds the marker of an install.
+func hasMarker(dir string) bool {
+	info, err := os.Lstat(filepath.Join(dir, markerName))
+	return err == nil && info.Mode().IsRegular()
+}
+
+// markerHolds reports whether the marker in dir names the job.
+func markerHolds(dir, jobID string) bool {
+	b, err := os.ReadFile(filepath.Join(dir, markerName))
+	return err == nil && string(b) == jobID
+}
+
+// removeAllRetry removes path and everything under it. A process that was
+// just ended can hold its files for a moment on Windows (FN-16), so it
+// tries again a few times.
+func removeAllRetry(path string) error {
+	var err error
+	for i := range 5 {
+		if err = os.RemoveAll(path); err == nil {
+			return nil
+		}
+		time.Sleep(time.Duration(i+1) * 200 * time.Millisecond)
+	}
+	return err
+}
+
+// driverBranch returns the branch of an NVIDIA driver version such as
+// "621.12".
+func driverBranch(version string) (int, bool) {
+	branch, _, _ := strings.Cut(strings.TrimSpace(version), ".")
+	n, err := strconv.Atoi(branch)
+	return n, err == nil && n > 0
+}
+
+// sizeText returns a size as the command line shows it.
+func sizeText(n int64) string {
+	if s, ok := units.Bytes(n); ok {
+		return s.String()
+	}
+	return strconv.FormatInt(n, 10) + " bytes"
+}
+
+// resolveExisting returns p with the links of its longest existing part
+// resolved. The part that does not exist yet is added as it is.
+func resolveExisting(p string) (string, error) {
+	p = filepath.Clean(p)
+	var rest []string
+	for {
+		resolved, err := filepath.EvalSymlinks(p)
+		if err == nil {
+			slices.Reverse(rest)
+			return filepath.Join(append([]string{resolved}, rest...)...), nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return "", err
+		}
+		rest = append(rest, filepath.Base(p))
+		p = parent
+	}
+}
+
+// checkContained reports whether dir, with its links resolved, lies inside
+// the home folder of Spork, with the links of the home resolved too. The
+// check runs before anything is written.
+func (in *Installer) checkContained(dir string) error {
+	home, err := resolveExisting(in.layout.Home)
+	if err != nil {
+		return fmt.Errorf("resolve the home folder of Spork: %w", err)
+	}
+	target, err := resolveExisting(dir)
+	if err != nil {
+		return fmt.Errorf("resolve the folder %s: %w", dir, err)
+	}
+	rel, err := filepath.Rel(home, target)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return fail(apitypes.InstallFailurePathOutsideHome,
+			"The folder %s is outside the home folder of Spork, so the install stops. Remove the link that leads out of the home, then try again.", dir)
+	}
+	return nil
+}
