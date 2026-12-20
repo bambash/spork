@@ -111,9 +111,24 @@ A report where everything works is as useful as a report of a problem.
 
 ## Get Spork
 
-Spork has no release yet. Releases will appear on the
-[Releases page](https://github.com/bambash/spork/releases) of this repository. Until then,
-build Spork from source.
+1. Download `spork-windows-arm64.zip` and `SHA256SUMS` from the
+   [latest release](https://github.com/bambash/spork/releases/latest) into the same folder.
+2. In PowerShell, in that folder, print the checksum of the zip file:
+
+   ```
+   Get-FileHash -Algorithm SHA256 spork-windows-arm64.zip
+   ```
+
+   The checksum must match the line of the zip file in `SHA256SUMS`. If they differ, delete
+   the download.
+3. Unpack the zip file:
+
+   ```
+   Expand-Archive .\spork-windows-arm64.zip -DestinationPath spork
+   ```
+
+The program is `spork\spork.exe`. It is not signed, so Windows SmartScreen can warn you the
+first time that you run it. [Install Spork](docs/guide/install.md) has the details.
 
 ### Build from source
 
