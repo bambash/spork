@@ -12,7 +12,7 @@ import (
 )
 
 // The opt-in test starts a real copy of Basalt with a real pack. CI never sets
-// these variables. Only the supervisor sets them, on an RTX Spark.
+// these variables. Only the maintainer sets them, on an RTX Spark.
 const (
 	liveBasaltDirEnv  = "SPORK_TEST_BASALT_DIR"
 	liveBasaltPackEnv = "SPORK_TEST_BASALT_PACK"

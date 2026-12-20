@@ -850,13 +850,22 @@ plays no sound.
   with stubs.
 - The workbench builds with Vite into `internal/webui/dist`, which the Go build embeds.
   A placeholder is committed so the Go build works without Node.
-- CI runs on Varroa from the `Jenkinsfile`: web typecheck, lint, test and build; Go vet,
-  lint, race tests on Linux, a cross-vet for `windows/arm64`, and the release build.
+- CI is GitHub Actions. The `PR` workflow runs on every pull request to `main` that is
+  not a draft: web typecheck, lint, test and build; Go vet, lint and race tests on Linux,
+  a cross-vet for `windows/arm64`; Go build and tests on a hosted Windows on Arm64 runner;
+  the site; the lint of the workflows and the dependency audits. A pull request merges
+  when the `Required checks` job of `PR` and the `Private terms` scan pass.
+- Varroa can also build a commit from the `Jenkinsfile`. It runs the same checks through
+  `tools/ci.sh` and builds `spork.exe`. Its result does not gate a merge.
 - Windows-only behaviour is tested on a real RTX Spark with `tools/preflight.ps1` before
   a pull request that changes it is merged.
 - Tests never touch a real engine, the real home directory, or a real power setting.
   The fake engine and temporary directories stand in.
-- Every merge to `main` publishes a rolling pre-release. Tagged releases are signed.
+- release-please cuts each release from the Conventional Commits on `main`. The `Release`
+  workflow builds the archive, `SHA256SUMS`, the software bill of materials and the
+  winget manifest, and attests their build provenance. The signed manifest that the
+  self-update reads (`release.json` and its signature) comes with the self-update.
+  [releasing.md](releasing.md) has the steps.
 
 ## 10. Decision log
 
@@ -916,4 +925,6 @@ edit old rows; supersede them.
 | D49 | 2026-12-19 | A stop of the daemon lets the gateway replies in flight end first, two minutes by default, and takes no new request meanwhile; then it cuts the rest, and a cut stream ends with an error event with the code `gateway_stopping` in the shape of its API. The daemon does the wait, so every caller of the stop route gets it. A signal waits for nothing. | A restart cut streamed replies with no completion marker, and a client could not tell a stop from a network fault. A wait in the daemon keeps the rule in one place, and a stop by the system must not hang for minutes. |
 | D50 | 2026-12-20 | Each engine follows one repository that the owner sets in `engines.repos.<engine>`: GitHub, or a forge with the release API of Gitea and Forgejo, over HTTPS only. Spork reads the setting at each call. A release is verified only by a key that Spork pins. Spork installs an unverified release only from a repository that the owner accepted from this machine; the acceptance names the repository, so a change asks again. A release without a checksum is never installed. `newer` and the update notice compare only copies of one repository; a copy that Spork did not install compares with the default repository as before. Spork installs releases only and builds nothing from source. | The owner runs forks and custom builds. A checksum from a release list proves a complete download, not the publisher, so the owner takes that risk once per repository, and a session from the network must not point the installer at other code. The version numbers of two repositories do not order. A build from source needs tools that the machine may lack. |
 | D51 | 2026-12-20 | Doctor does not check or change power settings: it has no power checks and offers no power fix. An entry of a power fix in the undo journal can still be undone. | The checks cannot know a setup that the owner tuned by hand, and the right values differ by model and by owner. A write of a power plan makes that plan active again, so Windows applies every stored value of it. The vendor tool of the reference machine changes the active plan with the power mode and the charger, so a fix holds for one plan only. |
+| D52 | 2026-12-20 | The work moved to the public GitHub repository `bambash/spork`: issues, pull requests, CI and releases. GitHub Actions gates a merge with the `Required checks` job of the `PR` workflow and the `Private terms` scan. Varroa builds from the `Jenkinsfile` and gates no merge. release-please cuts the releases, and the rolling pre-release of every merge ends. Adds to D17: Go also builds and tests on a hosted Windows on Arm64 runner; the tests that need an RTX Spark still run with `tools/preflight.ps1` before a merge. | A contributor must see the checks that judge a change and read their logs. Varroa never builds a pull request from a fork, and its logs are not public. A tagged release with checksums and an attestation replaces a pre-release that changed with every merge. |
+| D53 | 2026-12-20 | Replaces D15. The Go module path is `github.com/bambash/spork`. | The public home is chosen (D52). The path names the public repository, so the imports and `go install` work for everyone. |
 

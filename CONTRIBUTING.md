@@ -3,7 +3,8 @@
 Thank you for your interest in Spork. This page says how to build Spork, how to test a
 change, and how a pull request is checked. [AGENTS.md](AGENTS.md) holds the full rules for
 people and for coding agents. Read it, then [docs/design.md](docs/design.md), before you
-change code.
+change code. Section 7 of AGENTS.md describes lanes, the way the maintainer's coding agents
+work. You do not need it to send a change.
 
 ## Before you start
 
@@ -101,10 +102,11 @@ documentation style: short sentences, active voice and present tense. Address th
 3. The `PR` workflow of GitHub Actions runs the jobs that the changed files need: Go on
    Linux, Go on Windows on Arm64, Web, Site, Workflow lint, Vulncheck and npm audit. The
    `Required checks` job collects their results. A pull request merges only when it passes.
-4. The `Security` workflow runs CodeQL and the private-terms scan. The scan skips a pull
-   request from a fork, because a fork gets no secret.
-5. Varroa runs the `Jenkinsfile` on the branches of this repository. It never builds a pull
-   request from a fork.
+4. The `Security` workflow runs CodeQL and the private-terms scan, `Private terms`. A pull
+   request merges only when it passes too. The scan skips a pull request from a fork,
+   because a fork gets no secret.
+5. Varroa can also build the branches of this repository from the `Jenkinsfile`. Its result
+   does not gate a merge, and it never builds a pull request from a fork.
 6. A change to Windows-only code also passes `tools/preflight.ps1` on an RTX Spark before it
    merges. The maintainer runs it.
 

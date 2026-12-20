@@ -1,15 +1,16 @@
-// CI for Spork on Varroa. The organisation folder finds this file and runs it
-// for main and for every pull request.
+// The build of Spork on Varroa. The organisation folder finds this file and
+// runs it for main and for the pull requests of the repository itself. This
+// build gates no merge: the PR workflow of GitHub Actions does.
 //
 //   Web      npm ci, licence check of the packages, typecheck, lint, unit
 //            tests, production build
 //   Go       generated-file check, licence check of the modules, vet (host
 //            and windows/arm64), lint, race tests, then the windows/arm64
-//            release build with CGO off
-//   Publish  main only: the rolling pre-release "latest"
+//            build with CGO off, packed as a zip with its checksums
 //
 // The commands of the Web and Go stages are in tools/ci.sh. GitHub Actions
 // runs the same script in .github/workflows/pr.yaml, so the two cannot drift.
+// The release files come from .github/workflows/release.yaml, not from here.
 //
 // The agents are Linux. The Windows binaries are compiled and checked
 // statically here, and never run. Windows-only behaviour is tested on an
@@ -140,38 +141,10 @@ pipeline {
                                 cp README.md LICENSE NOTICE dist/stage/
                                 (cd dist/stage && zip -q -9 "../out/${APP}-windows-arm64.zip" ./*)
                                 (cd dist/out && sha256sum -- * > SHA256SUMS && cat SHA256SUMS && ls -l)
-                                echo "$VERSION" > dist/out/VERSION
+                                echo "Built version $VERSION"
                             '''
                         }
                         archiveArtifacts artifacts: 'dist/out/*', fingerprint: true
-                        stash name: 'release', includes: 'dist/out/*'
-                    }
-                }
-            }
-        }
-
-        stage('Publish latest') {
-            when { beforeAgent true; branch 'main' }
-            agent { label 'sbsoftware-golang' }
-            // The script deletes the release and makes it again, so a second try is safe.
-            options { retry(count: 2, conditions: [kubernetesAgent()]) }
-            steps {
-                container('golang') { sh 'rm -rf dist' }
-                unstash 'release'
-                container('golang') {
-                    withCredentials([usernamePassword(credentialsId: 'forgejo-ci', usernameVariable: 'FORGEJO_USER', passwordVariable: 'FORGEJO_TOKEN')]) {
-                        sh '''#!/bin/bash
-                            set -euo pipefail
-                            export DEBIAN_FRONTEND=noninteractive
-                            if ! command -v jq >/dev/null; then
-                                apt-get update -qq >/dev/null
-                                apt-get install -y -qq --no-install-recommends jq curl ca-certificates >/dev/null
-                            fi
-                            git config --global --add safe.directory '*'
-                            (cd dist/out && sha256sum -c SHA256SUMS)
-                            RELEASE_NOTE="Version $(cat dist/out/VERSION). Built by Varroa: $JOB_NAME, build $BUILD_NUMBER." \
-                                bash tools/publish-release.sh dist/out "$(git rev-parse HEAD)"
-                        '''
                     }
                 }
             }
