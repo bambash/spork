@@ -14,6 +14,8 @@ import {
   FactSourceNone,
   FactSourceOwner,
   NotifyChangeRaised,
+  ProposalNoRule,
+  ProposalProposed,
   SettingSourceDefaultContext,
   SettingSourceSaved,
   TopicFleetInstance,
@@ -207,6 +209,7 @@ export const fakeModelSettings: ModelSettingsResponse = {
   context_default: contextDefaultOf([{ key: "context", value: 262_144, source: SettingSourceDefaultContext }]),
   saved: {}, saved_problems: [],
   effective: [{ key: "context", value: 262_144, source: SettingSourceDefaultContext }],
+  proposal: { status: ProposalNoRule, reason: "", ignored: false, applies: false, values: [] },
   settings: [
     { key: "context", label: "Context", help: "The context length.", type: "int", group: "simple", unit: "tokens",
       min: 256, max: 1_048_576, choices: [], default: 8192 },
@@ -625,6 +628,8 @@ export class FakeDaemon {
   refuseSettingsClear: { status: number; code: string; message: string } | null = null;
   /** Set to hold the saves and the clears of the launch settings until the promise resolves. */
   settingsGate: Promise<void> | null = null;
+  /** The choices about the proposal of a model, in order: PUT /api/v1/models/{id}/settings/proposal. */
+  readonly proposalChoices: { model: string; ignored: boolean }[] = [];
   /** The facts that the facts route sends for every model. */
   modelFacts: ModelFacts = fakeModelFacts;
   /** The saves of the facts of a model, in order: the model and the body. */
@@ -1099,6 +1104,11 @@ export class FakeDaemon {
           ? json(200, { ...this.modelSettings, model: id })
           : error(404, "model_not_found", "There is no such model."),
       );
+    }
+    const proposalRoute = /^PUT \/api\/v1\/models\/([^/]+)\/settings\/proposal$/.exec(route);
+    if (proposalRoute) {
+      const id = decodeURIComponent(proposalRoute[1] ?? "");
+      return this.#service(this.modelSettingsService, "model_settings", () => this.#proposal(id, init.body));
     }
     const savedSettings = /^(PUT|DELETE) \/api\/v1\/models\/([^/]+)\/settings$/.exec(route);
     if (savedSettings) {
@@ -1868,6 +1878,26 @@ export class FakeDaemon {
         ...Object.entries(saved).map(([key, value]) => ({ key, value, source: SettingSourceSaved })),
         ...kept,
       ],
+    };
+    return json(200, { ...this.modelSettings, model: id });
+  }
+
+  // Records the choice of the owner about the proposal of a model, and
+  // answers the settings of the model after that, as the daemon does.
+  #proposal(id: string, body: BodyInit | null | undefined): Response {
+    if (!this.models.some((model) => model.id === id)) {
+      return error(404, "model_not_found", "There is no such model.");
+    }
+    const ignored = parseBody(body).ignored === true;
+    this.proposalChoices.push({ model: id, ignored });
+    const { proposal, saved } = this.modelSettings;
+    this.modelSettings = {
+      ...this.modelSettings,
+      proposal: {
+        ...proposal,
+        ignored,
+        applies: !ignored && proposal.status === ProposalProposed && Object.keys(saved).length === 0,
+      },
     };
     return json(200, { ...this.modelSettings, model: id });
   }

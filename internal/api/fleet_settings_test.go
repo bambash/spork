@@ -14,6 +14,7 @@ import (
 	"github.com/bambash/spork/internal/engine"
 	"github.com/bambash/spork/internal/engine/fake"
 	"github.com/bambash/spork/internal/fleet"
+	"github.com/bambash/spork/internal/recipe"
 )
 
 // fakeEngineSettings returns the settings of the demo model with the copy of
@@ -247,7 +248,7 @@ func TestModelSettingsWithNothingSavedHasNoNull(t *testing.T) {
 	stub.settingsOut = fakeEngineSettings(t)
 	rec := h.serve(request(http.MethodGet, "/api/v1/models/demo-mirepoix-9b/settings", withBearer(h.token)))
 	wantStatus(t, rec, http.StatusOK)
-	for _, text := range []string{`"saved":{}`, `"saved_problems":[]`, `"effective":[]`} {
+	for _, text := range []string{`"saved":{}`, `"saved_problems":[]`, `"effective":[]`, `"values":[]`} {
 		if !strings.Contains(rec.Body.String(), text) {
 			t.Errorf("body does not hold %s: %s", text, rec.Body.String())
 		}
@@ -305,5 +306,29 @@ func TestModelSettingsAnswersTheContextDefault(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), `"context_default":262144`) {
 		t.Errorf("body does not hold the context default: %s", rec.Body.String())
+	}
+}
+
+func TestModelSettingsAnswersTheProposal(t *testing.T) {
+	h, stub := newFleetHarness(t)
+	settings := fakeEngineSettings(t)
+	settings.Proposal = fleet.Proposal{
+		Result: recipe.Result{Status: apitypes.ProposalProposed, Proposals: []recipe.Proposal{{
+			Key: "load-time", Value: engine.Float(0.5), Rule: "test-load-time", Note: "FN-39", Verified: true,
+			Reason: "A sample reason.", Replaces: engine.Float(2), ReplacesSource: apitypes.ReplacesDefault,
+		}}},
+		Applies: true,
+	}
+	stub.settingsOut = settings
+
+	rec := h.serve(request(http.MethodGet, "/api/v1/models/demo-mirepoix-9b/settings", withBearer(h.token)))
+	wantStatus(t, rec, http.StatusOK)
+	got := decode[apitypes.ModelSettingsResponse](t, rec)
+	want := apitypes.LaunchProposal{Status: apitypes.ProposalProposed, Applies: true, Values: []apitypes.ProposedSetting{{
+		Key: "load-time", Value: 0.5, Rule: "test-load-time", Note: "FN-39", Verified: true,
+		Reason: "A sample reason.", Replaces: 2.0, ReplacesSource: apitypes.ReplacesDefault,
+	}}}
+	if !reflect.DeepEqual(got.Proposal, want) {
+		t.Errorf("proposal = %+v, want %+v", got.Proposal, want)
 	}
 }

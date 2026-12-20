@@ -73,6 +73,25 @@ func settingsResponse(in fleet.ModelSettings) apitypes.ModelSettingsResponse {
 			Source: in.Effective.Sources[key],
 		})
 	}
+	out.Proposal = apitypes.LaunchProposal{
+		Status:  in.Proposal.Status,
+		Reason:  in.Proposal.Reason,
+		Ignored: in.Proposal.Ignored,
+		Applies: in.Proposal.Applies,
+		Values:  make([]apitypes.ProposedSetting, 0, len(in.Proposal.Proposals)),
+	}
+	for _, p := range in.Proposal.Proposals {
+		out.Proposal.Values = append(out.Proposal.Values, apitypes.ProposedSetting{
+			Key:            p.Key,
+			Value:          p.Value.Any(),
+			Rule:           p.Rule,
+			Note:           p.Note,
+			Verified:       p.Verified,
+			Reason:         p.Reason,
+			Replaces:       p.Replaces.Any(),
+			ReplacesSource: p.ReplacesSource,
+		})
+	}
 	return out
 }
 

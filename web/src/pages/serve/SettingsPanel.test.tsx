@@ -3,7 +3,21 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { ApiProvider } from "../../api/provider";
-import { SettingSourceDefaultContext, SettingSourceSaved, type Setting } from "../../api/types.gen";
+import {
+  ProposalMachineUnknown,
+  ProposalModelUnreadable,
+  ProposalNoRule,
+  ProposalNotSpark,
+  ProposalProposed,
+  ProposalRuleResidentBudget30,
+  ReplacesDefault,
+  ReplacesSaved,
+  SettingSourceDefaultContext,
+  SettingSourceProposal,
+  SettingSourceSaved,
+  type ModelSettingsResponse,
+  type Setting,
+} from "../../api/types.gen";
 import { PrefsProvider } from "../../app/prefs";
 import { signedInApi, type TestApi } from "../../test/api";
 import { FakeDaemon, fakeModel, fakeModelSettings } from "../../test/fakeDaemon";
@@ -39,6 +53,23 @@ async function renderPanel(overrides: Partial<SettingsPanelProps> = {}, daemon =
   );
   return { props, daemon };
 }
+
+// The demo model with a proposed load time, in place of the default of the engine. Invented values.
+const proposedSettings: ModelSettingsResponse = {
+  ...fakeModelSettings,
+  proposal: {
+    status: ProposalProposed,
+    reason: "",
+    ignored: false,
+    applies: true,
+    values: [
+      {
+        key: "load-time", value: 0.5, rule: ProposalRuleResidentBudget30, note: "FN-46", verified: true,
+        reason: "A sample reason.", replaces: 2, replaces_source: ReplacesDefault,
+      },
+    ],
+  },
+};
 
 describe("SettingsPanel", () => {
   test("renders a control for each type of setting", async () => {
@@ -379,5 +410,100 @@ describe("SettingsPanel", () => {
       "warm-start": true,
       "chat-template": "chatml",
     });
+  });
+
+  test("shows each proposed value beside its field, with what it replaces and why", async () => {
+    await renderPanel({ settings: proposedSettings });
+    expect(screen.getByRole("textbox", { name: "Load time" })).toHaveAccessibleDescription(
+      expect.stringMatching(/Proposed for this machine: 0\.5\ss, in place of the engine default, 2\ss\./),
+    );
+    expect(screen.getByRole("textbox", { name: "Load time" })).toHaveAccessibleDescription(
+      expect.stringContaining("Measured on the reference machine with 96 GB given to the GPU:"),
+    );
+    expect(
+      screen.getByText("A load that names no settings uses the proposed values. Each field shows its proposal and why."),
+    ).toBeInTheDocument();
+  });
+
+  test("Use the proposed settings fills the fields, and Load sends them", async () => {
+    const user = userEvent.setup();
+    const { props, daemon } = await renderPanel({ settings: proposedSettings });
+    await user.click(screen.getByRole("button", { name: "Use the proposed settings" }));
+    expect(screen.getByRole("textbox", { name: "Load time" })).toHaveValue("0.5");
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    expect(props.onLoad).toHaveBeenCalledWith({ "load-time": 0.5 });
+    expect(daemon.proposalChoices).toEqual([]);
+    expect(daemon.settingsSaves).toEqual([]);
+  });
+
+  test("Ignore the proposal records the choice and loads nothing", async () => {
+    const user = userEvent.setup();
+    const { props, daemon } = await renderPanel({ settings: proposedSettings });
+    await user.click(screen.getByRole("button", { name: "Ignore the proposal" }));
+    await waitFor(() => expect(daemon.proposalChoices).toEqual([{ model: "demo-chat", ignored: true }]));
+    expect(props.onLoad).not.toHaveBeenCalled();
+  });
+
+  test("an ignored proposal leaves the fields alone and offers to show it again", async () => {
+    const user = userEvent.setup();
+    const settings = { ...proposedSettings, proposal: { ...proposedSettings.proposal, ignored: true, applies: false } };
+    const { daemon } = await renderPanel({ settings });
+    expect(screen.getByText("Proposal ignored")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Use the proposed settings" })).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Load time" })).not.toHaveAccessibleDescription(
+      expect.stringMatching(/Proposed for this machine/),
+    );
+    await user.click(screen.getByRole("button", { name: "Show the proposal again" }));
+    await waitFor(() => expect(daemon.proposalChoices).toEqual([{ model: "demo-chat", ignored: false }]));
+  });
+
+  test("says that saved settings come before the proposal", async () => {
+    const [value] = proposedSettings.proposal.values;
+    const settings = {
+      ...proposedSettings,
+      saved: { "load-time": 1 },
+      effective: [{ key: "load-time", value: 1, source: SettingSourceSaved }],
+      proposal: {
+        ...proposedSettings.proposal,
+        applies: false,
+        values: value ? [{ ...value, replaces: 1, replaces_source: ReplacesSaved }] : [],
+      },
+    };
+    await renderPanel({ settings });
+    expect(
+      screen.getByText(
+        "The saved settings of this model come first, so a load does not use the proposed values. Each field shows its proposal and why.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  test("the plan names a proposed value", async () => {
+    const settings = {
+      ...proposedSettings,
+      effective: [
+        { key: "load-time", value: 0.5, source: SettingSourceProposal },
+        { key: "context", value: 262_144, source: SettingSourceDefaultContext },
+      ],
+    };
+    await renderPanel({ settings });
+    expect(screen.getByRole("region", { name: "This load uses" })).toHaveTextContent(
+      /load-time0\.5\ss, proposed for this machine/,
+    );
+  });
+
+  test.each([
+    [ProposalNotSpark, "Spork proposes launch settings only on an RTX Spark, and this machine is not one."],
+    [
+      ProposalMachineUnknown,
+      "Spork could not tell whether this machine is an RTX Spark, so it proposes no launch settings. Doctor shows what it could not read.",
+    ],
+    [ProposalModelUnreadable, "Spork could not read the format of the model files, so it proposes no launch settings."],
+    [ProposalNoRule, "Spork has no proposed settings for this model on this machine."],
+  ])("says in one sentence why there is no proposal: %s", async (status, sentence) => {
+    await renderPanel({
+      settings: { ...fakeModelSettings, proposal: { status, reason: "", ignored: false, applies: false, values: [] } },
+    });
+    expect(screen.getByText(sentence)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Use the proposed settings" })).not.toBeInTheDocument();
   });
 });

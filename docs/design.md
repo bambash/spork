@@ -700,15 +700,43 @@ stays in the file, a start leaves it out, and the settings route reports it.
 Every start follows one rule, whether it comes from the workbench, the command line or the
 load on demand of the gateway:
 
-1. A start that names settings uses those, and nothing of the saved settings.
+1. A start that names settings uses those, and nothing of the saved settings or of the
+   proposal.
 2. A start that names none uses the saved settings of the model.
-3. When the settings then hold no context length and the model states one, Spork sets the
+3. A start that names none, for a model with no saved settings, uses the values that Spork
+   proposes for the machine and the model, unless the owner ignores the proposal.
+4. When the settings then hold no context length and the model states one, Spork sets the
    context length to the full context of the model, but only on an engine whose cache grows
    with the conversation, so that the full context costs no memory at the start. Basalt is
    such an engine. llama.cpp and vLLM already use the context of the model when the setting
    is left out, and they keep their own behaviour.
 
 The instance says where each of its settings came from, and which saved values it left out.
+
+**Proposed settings.** Package `recipe` holds the rules as data. A rule names an engine, one
+setting, the field note that proves its value, and whether the value was measured on the
+reference machine. It reads the machine profile and the model, and proposes a value only when
+the machine verdict says RTX Spark, tested device or not. A rule is silent when the build of the
+engine does not offer its setting or refuses its value. A rule never sets the context length:
+rule 4 owns it, on every machine. Two rules may set one setting in disjoint bands; the first
+that gives a value wins. Spork reads the machine profile only for an engine that a rule covers.
+
+| Rule | Setting and value | When | Field note |
+|---|---|---|---|
+| `basalt-resident-budget-ram30` | `resident-budget-gib` 8 | Windows sees from 29 GiB to 32 GiB (96 GB to the GPU); every Basalt pack | FN-46 |
+| `basalt-resident-budget-ram46` | `resident-budget-gib` 16 | Windows sees from 45 GiB to 48 GiB (80 GB to the GPU); a Basalt pack whose size on disk is larger than the GPU share | FN-46 |
+
+Every other split gets no proposal, because no cap was measured there: Windows RAM under
+29 GiB, from 32 GiB to 45 GiB, and above 48 GiB. At the 80 GB split a pack that fits the share
+gets none either: it loaded without a cap.
+
+The settings route of a model (`GET /api/v1/models/{id}/settings`) gives the proposal: each
+value with its rule, its note, whether it was measured, and what it replaces; or the status that
+says why there is none (no rule, not an RTX Spark, an unknown machine, a model that Spork cannot
+read). The settings form shows each proposed value beside its field. The owner puts the proposal
+into the form, or ignores it (`PUT /api/v1/models/{id}/settings/proposal`). The choice is kept
+in `state\model-settings.json`; saving settings keeps it, and a clear of the saved settings
+forgets it (decision D56).
 
 ### 6.2 Fleet
 
@@ -949,4 +977,5 @@ edit old rows; supersede them.
 | D53 | 2026-12-20 | Replaces D15. The Go module path is `github.com/bambash/spork`. | The public home is chosen (D52). The path names the public repository, so the imports and `go install` work for everyone. |
 | D54 | 2026-12-20 | Demo mode runs in the foreground only (`spork serve --demo`), in a new temporary home folder that it removes when it stops, on ports that the system chooses unless a flag names them. A demo daemon restores no fleet state and stops its own engines when it stops. `spork start` and `spork restart` have no `--demo`. A client command reaches a demo daemon only with `SPORK_HOME` set to its home folder. | A demo must be safe beside a real daemon: it may not read or change the real home folder, end a real engine, or take the default ports. |
 | D55 | 2026-12-20 | When no known copy has the cuBLAS libraries of Basalt, the install downloads them from NVIDIA's CUDA redistributables: one `libcublas` archive per platform, pinned by its address, size and SHA-256 from NVIDIA's manifest, for the CUDA release that the Basalt archive names. Only the two libraries and NVIDIA's licence file leave the archive, each checked by its own size and SHA-256. A known copy stays the first choice. Only Windows on Arm is pinned. The Engines page says, before an install starts, that the install can download NVIDIA software under NVIDIA's licence, and links it; there is no checkbox. | Spork must install Basalt on a laptop with nothing on it (FN-32). NVIDIA publishes the archive with a SHA-256, and Basalt's own install notes name this source. The laptop downloads the files from NVIDIA, so Spork does not redistribute them. The owner learns of NVIDIA's terms before the download, without a step that stops a one-click install. |
+| D56 | 2026-12-20 | Spork proposes launch settings from rules in package `recipe`. A rule sets one setting of one engine, names its field note and says whether it was measured on the reference machine. It proposes only on an RTX Spark, only a value that the build takes, and never the context length. Two rules may set one setting in disjoint bands. A start that names no settings, for a model with no saved settings, sends the proposed values unless the owner ignored them. A proposal never fills a gap in the settings of a request or in the saved settings. The full-context rule of D41 stays as it is and applies after the proposal. The choice to ignore is kept with the saved settings of the model. The first rules cap the experts that Basalt keeps in RAM at the two splits where the cap was measured (FN-46), and every other split gets no proposal. | A new owner should load a model with settings that suit the laptop without reading the documentation of the engine. A value is proposed only where it was measured: the cap that loads depends on the RAM that Windows sees, and two splits give two values, not a formula. A merge key by key would put values into a start that the owner did not choose, beside the ones the owner chose, so the owner's settings stay whole, as the saved settings already do. The choice to ignore must outlast the form, or the next load would bring the proposal back. The full context applies on every machine, also one that is not an RTX Spark, so it is not a rule of the proposal. |
 

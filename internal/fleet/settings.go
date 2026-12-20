@@ -36,12 +36,17 @@ type ModelSettings struct {
 	// where each value comes from. Its LeftOut names the saved values that
 	// the engine no longer takes.
 	Effective LaunchOptions
+	// Proposal is what Spork proposes for the launch settings of the model
+	// on this machine, with the choice of the owner about it.
+	Proposal Proposal
 }
 
 // Settings returns the launch settings of the engine of a model, with the
 // saved settings of the model and what a start with no settings sends now.
 // It finds the copy of the engine as Start does, so the first call for an
-// engine can take as long as the search for that copy. It starts nothing.
+// engine can take as long as the search for that copy. For a model of an
+// engine that a rule of package recipe covers, it also reads the machine
+// profile. It starts nothing.
 //
 // For an ID that the model source does not know it fails with the code
 // model_not_found. For an engine with no adapter or no copy it fails with
@@ -51,7 +56,7 @@ func (m *Manager) Settings(ctx context.Context, modelID string) (ModelSettings, 
 	if err != nil {
 		return ModelSettings{}, err
 	}
-	return m.settingsOf(found), nil
+	return m.settingsOf(ctx, found), nil
 }
 
 // SaveSettings checks the options against the settings of the engine of
@@ -82,12 +87,13 @@ func (m *Manager) SaveSettings(ctx context.Context, modelID string, options map[
 	if err := m.saved.set(found.model.Ref.ID, parsed); err != nil {
 		return ModelSettings{}, err
 	}
-	return m.settingsOf(found), nil
+	return m.settingsOf(ctx, found), nil
 }
 
-// ClearSettings removes the saved launch settings of the model and returns
-// the settings of the model after that. Its errors are those of Settings,
-// and a failed write of the file.
+// ClearSettings removes the saved launch settings of the model, and the
+// choice of the owner about the proposal, and returns the settings of the
+// model after that. Its errors are those of Settings, and a failed write of
+// the file.
 func (m *Manager) ClearSettings(ctx context.Context, modelID string) (ModelSettings, error) {
 	found, err := m.resolve(ctx, modelID)
 	if err != nil {
@@ -96,13 +102,31 @@ func (m *Manager) ClearSettings(ctx context.Context, modelID string) (ModelSetti
 	if err := m.saved.set(found.model.Ref.ID, nil); err != nil {
 		return ModelSettings{}, err
 	}
-	return m.settingsOf(found), nil
+	return m.settingsOf(ctx, found), nil
+}
+
+// IgnoreProposal records whether the owner ignores the launch settings that
+// Spork proposes for the model, and returns the settings of the model after
+// that. While the owner ignores them, a start that names no settings sends
+// no proposed value. The saved settings do not change. ClearSettings
+// forgets the choice. Its errors are those of Settings, and a failed write
+// of the file.
+func (m *Manager) IgnoreProposal(ctx context.Context, modelID string, ignored bool) (ModelSettings, error) {
+	found, err := m.resolve(ctx, modelID)
+	if err != nil {
+		return ModelSettings{}, err
+	}
+	if err := m.saved.setIgnored(found.model.Ref.ID, ignored); err != nil {
+		return ModelSettings{}, err
+	}
+	return m.settingsOf(ctx, found), nil
 }
 
 // settingsOf returns the settings of a model that resolve found.
-func (m *Manager) settingsOf(found launchTarget) ModelSettings {
+func (m *Manager) settingsOf(ctx context.Context, found launchTarget) ModelSettings {
 	schema := found.adapter.Schema(found.capabilities)
 	saved := m.saved.get(found.model.Ref.ID)
+	proposal := m.proposalOf(ctx, found, schema, saved)
 	contextDefault := 0
 	if _, value, ok := fullContext(schema, found.model.Ref.ContextLength); ok {
 		if n, isInt := value.AsInt(); isInt {
@@ -117,7 +141,8 @@ func (m *Manager) settingsOf(found launchTarget) ModelSettings {
 		ContextDefault: contextDefault,
 		Schema:         schema,
 		Saved:          saved,
-		Effective:      launchOptions(nil, saved, schema, found.model.Ref.ContextLength),
+		Effective:      launchOptions(nil, saved, proposal.applied(), schema, found.model.Ref.ContextLength),
+		Proposal:       proposal,
 	}
 }
 

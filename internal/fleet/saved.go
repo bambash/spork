@@ -39,6 +39,9 @@ type savedEntry struct {
 	Options engine.Options `json:"options"`
 	// Changed is when they were saved, in UTC.
 	Changed time.Time `json:"changed"`
+	// IgnoreProposal says that the owner ignores the launch settings that
+	// Spork proposes for the model. An entry can hold it with no options.
+	IgnoreProposal bool `json:"ignore_proposal,omitempty"`
 }
 
 // savedFile is the content of the file.
@@ -77,8 +80,9 @@ type savedSettings struct {
 // openSavedSettings reads the file at path. A missing file gives no saved
 // settings. A file that cannot be read, is larger than 1 MiB, is not JSON
 // or has another version is logged, Spork starts with no saved settings,
-// and the next save replaces the file. An entry with no model ID, with no
-// options, or with options over the limits of a start is dropped, and so is
+// and the next save replaces the file. An entry with no model ID, with
+// neither options nor an ignored proposal, or with options over the limits
+// of a start is dropped, and so is
 // every entry beyond savedSettingsMax, the oldest first; the log gives the
 // number. An entry whose key or value the engine does not take is kept: a
 // start leaves that value out, and the settings route reports it.
@@ -94,7 +98,7 @@ func openSavedSettings(path string, now func() time.Time, log *slog.Logger) *sav
 	}
 	dropped := 0
 	for id, entry := range f.Models {
-		if id == "" || len(entry.Options) == 0 || checkLimits(entry.Options) != nil {
+		if id == "" || (len(entry.Options) == 0 && !entry.IgnoreProposal) || checkLimits(entry.Options) != nil {
 			dropped++
 			continue
 		}
@@ -123,23 +127,55 @@ func (s *savedSettings) get(modelID string) engine.Options {
 }
 
 // set replaces the saved settings of the model and writes the file. No
-// options remove them. When the file would hold more than savedSettingsMax
-// models, or more than savedSettingsMaxBytes, the settings of the other
-// models that changed longest ago leave first. When the write fails,
-// nothing changes and the error comes back. The caller has checked the
-// options with checkLimits. The new map is built first and swapped in only
-// after the write has succeeded, so a reader sees the old settings or the
-// new ones.
+// options remove the entry of the model, with the choice about the
+// proposal. Options keep that choice. The caller has checked the options
+// with checkLimits. See change for the limits of the file and the write.
 func (s *savedSettings) set(modelID string, options engine.Options) error {
+	return s.change(modelID, func(entry savedEntry) (savedEntry, bool) {
+		if len(options) == 0 {
+			return savedEntry{}, false
+		}
+		entry.Options = options.Clone()
+		return entry, true
+	})
+}
+
+// setIgnored records whether the owner ignores the proposed launch settings
+// of the model, and writes the file. The saved options stay.
+func (s *savedSettings) setIgnored(modelID string, ignored bool) error {
+	return s.change(modelID, func(entry savedEntry) (savedEntry, bool) {
+		entry.IgnoreProposal = ignored
+		return entry, len(entry.Options) > 0 || ignored
+	})
+}
+
+// proposalIgnored reports whether the owner ignores the proposed launch
+// settings of the model.
+func (s *savedSettings) proposalIgnored(modelID string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.models[modelID].IgnoreProposal
+}
+
+// change gives edit the entry of the model, or the zero entry when there is
+// none. It keeps the entry that edit returns, or removes the entry when
+// edit returns false, and writes the file. When the file would hold more
+// than savedSettingsMax models, or more than savedSettingsMaxBytes, the
+// entries of the other models that changed longest ago leave first. When
+// the write fails, nothing changes and the error comes back. The new map is
+// built first and swapped in only after the write has succeeded, so a
+// reader sees the old entries or the new ones.
+func (s *savedSettings) change(modelID string, edit func(savedEntry) (savedEntry, bool)) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	s.mu.RLock()
 	next := maps.Clone(s.models)
 	s.mu.RUnlock()
-	if len(options) == 0 {
-		delete(next, modelID)
+	if entry, keep := edit(next[modelID]); keep {
+		entry.Changed = s.now().UTC()
+		next[modelID] = entry
 	} else {
-		next[modelID] = savedEntry{Options: options.Clone(), Changed: s.now().UTC()}
+		delete(next, modelID)
 	}
 	for len(next) > savedSettingsMax {
 		delete(next, oldestSaved(next, modelID))
