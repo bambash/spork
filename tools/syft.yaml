@@ -1,0 +1,5 @@
+# The configuration of Syft for the bill of materials of a release. The
+# development packages of the workbench build and test it. They do not end up
+# in spork.exe, so the bill leaves them out.
+javascript:
+  include-dev-dependencies: false

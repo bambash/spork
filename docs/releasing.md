@@ -28,7 +28,7 @@ A change to `pr.yaml` or `tools/ci.sh` starts every job.
 The Windows on Arm64 job runs every test that needs no RTX Spark. The tests that read the real
 machine skip themselves unless `SPORK_TEST_HARDWARE` is `1`, and only `tools/preflight.ps1` sets it.
 
-Releases are cut by release-please. This page describes them once that work lands.
+Releases are cut by release-please. See [Releases](#releases).
 
 ## Run the checks on your machine
 
@@ -78,6 +78,274 @@ PRIVATE_TERMS="$(cat <file outside the repository>)" python3 tools/scan_terms.py
 - Caches are keyed by the lock files: `go.sum`, `web/package-lock.json` and
   `site/package-lock.json`. `site.yaml` uses no cache, because it publishes.
 - No job runs on a self-hosted runner.
+
+## Releases
+
+release-please cuts the releases of Spork from the Conventional Commits on `main`. GitHub
+Actions builds the release files.
+
+| File | What it does |
+|---|---|
+| `.github/release-please-config.json` | The settings of release-please: the Go release type, tags of the form `v<version>`, the changelog sections, and the first version, `0.1.0`. |
+| `.release-please-manifest.json` | The version of the last release. `0.0.0` means that there is no release yet. |
+| `CHANGELOG.md` | The changes of each release. release-please writes it. Do not edit it by hand. |
+| `.github/workflows/release-please.yaml` (`Release Please`) | On each push to `main` that changes more than documents: keeps the release pull request up to date. After the merge of that pull request, it makes the tag and the release and starts `Release`. |
+| `.github/workflows/release.yaml` (`Release`) | Checks the tag, builds the release files, attests them, uploads them to the release, and starts `Site`. |
+
+### Version numbers
+
+Before 1.0.0, release-please picks the next version from the commits since the last
+release:
+
+| Commits since the last release | Next version after `0.4.2` |
+|---|---|
+| Only `fix` and `perf` | `0.4.3` |
+| At least one `feat` | `0.5.0` |
+| A breaking change: `feat!:`, `fix!:` or a `BREAKING CHANGE:` footer | `0.5.0` |
+
+The first release is `0.1.0`. The manifest starts at `0.0.0`, which release-please reads as
+"no release yet", and the option `initial-version` sets the first version. To choose
+another version, add the footer `Release-As: <version>` to the body of a commit on `main`.
+
+The changelog lists the `feat`, `fix`, `perf` and `revert` commits. It leaves out `docs`,
+`chore`, `ci`, `test`, `build`, `refactor` and `style`. It also leaves out a commit that
+changes only files under `site/`, because the site is not part of the program. A push that
+changes only Markdown files or files under `docs/` does not start `Release Please`. The
+next push that starts it collects those commits too.
+
+### Turn on releases
+
+Do these steps once, after the work has moved to GitHub. While the work still happens on
+another forge, leave releases off: a release pull request merged on GitHub would make the
+two `main` branches differ.
+
+1. In **Actions → General → Workflow permissions**, turn on **Allow GitHub Actions to
+   create and approve pull requests**. release-please opens its pull request with the
+   token of the workflow. This step replaces that setting under [Actions](#actions).
+2. In **Actions → General → Actions permissions**, add these actions to the allowed list,
+   with `@*`: `googleapis/release-please-action`, `actions/upload-artifact`,
+   `actions/download-artifact`, `actions/attest-build-provenance`, `actions/attest` (which
+   `actions/attest-build-provenance` calls), and `anchore/sbom-action`.
+3. Let the workflow create release tags. release-please makes the tag `v<version>` with
+   the token of the workflow, and a tag ruleset that restricts creations blocks it. In the
+   tag ruleset of [Branches and tags](#branches-and-tags), restrict only updates and
+   deletions of `refs/tags/v*`.
+4. Do the [dry run](#dry-run-on-a-pre-release-version).
+5. In **Secrets and variables → Actions → Variables**, set `RELEASES_ENABLED` to `true`.
+
+### Cut a release
+
+1. Merge pull requests to `main` as usual. After each push, `Release Please` opens or
+   updates the release pull request. Its title starts with `chore(main): release`. It
+   holds the new version in `.release-please-manifest.json` and the new part of
+   `CHANGELOG.md`.
+2. Read the release pull request. Check the version and the changelog. To choose another
+   version, see [Version numbers](#version-numbers).
+3. The token of the workflow opened the pull request, so no check has run on it. Close the
+   pull request and reopen it: the `PR` workflow then runs its checks. Do this again after
+   each update by release-please.
+4. Squash-merge the pull request when `Required checks` passes. Keep its title as the
+   commit subject, and keep its label `autorelease: pending`.
+5. The push of the merge starts `Release Please` again. It tags the merge commit
+   `v<version>`, makes the GitHub release with the new part of the changelog as its text,
+   and starts `Release` for the tag.
+6. Watch `Release` in **Actions**. When it passes, the release holds every file in
+   [The release files](#the-release-files), and `Site` runs on `main`, so rtxspork.com
+   shows the new version.
+7. [Check the files](#check-the-files-of-a-release).
+
+If the last step of `Release Please` fails, start `Release` yourself:
+
+```
+gh workflow run release.yaml --ref v<version> --repo bambash/spork
+```
+
+### The release files
+
+| File | What it holds |
+|---|---|
+| `spork-windows-arm64.zip` | `spork.exe` for Windows on Arm64, `LICENSE`, `NOTICE` and `README.md`. |
+| `SHA256SUMS` | The SHA-256 of every other file, in the form that `sha256sum -c` reads. The site reads the checksum of the archive from it. |
+| `spork.spdx.json` | The software bill of materials, in SPDX JSON: the Go modules in `spork.exe` and the npm packages that the workbench ships. |
+| `bambash.Spork.yaml`, `bambash.Spork.installer.yaml`, `bambash.Spork.locale.en-US.yaml` | The winget manifest of the release. |
+
+The jobs of `Release`:
+
+| Job | Runs for | What it does |
+|---|---|---|
+| Check the tag | every run | Reads the version from the tag. Refuses a tag that is not `v<major>.<minor>.<patch>` with an optional `-<pre-release>`, and a tag on a commit that is not on `main`. Checks the notices, runs `go vet`, and tests the release scripts. The full checks ran on the pull request that brought the commit to `main`. |
+| Repository visibility | every run | Reads whether the repository is public. |
+| Build the release files | every run | Builds the workbench and `spork.exe`, packs the archive, and writes the winget manifest, the bill of materials and `SHA256SUMS`. Keeps them for 14 days as the workflow artifact `release-files`. |
+| Attest the build provenance | a tag, in a public repository | Attests each release file. |
+| Upload to the release | a tag | Uploads the files to the release of the tag. When a person pushed the tag, it makes the release first, as a pre-release when the version has a pre-release part. |
+| Rebuild the site | a tag without a pre-release part | Starts `Site` on `main`. |
+
+No job of `Release` uses a cache, because the workflow publishes. The build job has read
+access only. Only the attestation job can get a token that signs, so no npm package that
+the build runs can sign a file.
+
+### Check the files of a release
+
+In Git Bash or a Linux shell:
+
+```
+gh release download v0.1.0 --repo bambash/spork --dir spork-0.1.0
+cd spork-0.1.0
+sha256sum -c SHA256SUMS
+gh attestation verify spork-windows-arm64.zip --repo bambash/spork \
+  --signer-workflow bambash/spork/.github/workflows/release.yaml \
+  --source-ref refs/tags/v0.1.0
+```
+
+`sha256sum -c` prints `OK` for each file. `gh attestation verify` proves that the
+`Release` workflow of `bambash/spork` built the archive from the tag `v0.1.0`. Verify the
+other files in the same way. A release made while the repository was private has no
+attestation.
+
+In PowerShell, compare the checksum of the archive with its line in `SHA256SUMS`:
+
+```
+Get-FileHash .\spork-windows-arm64.zip -Algorithm SHA256
+```
+
+### Run the release workflow again
+
+`Release` can run again for a tag, for example after a network fault. Select **Re-run
+failed jobs** on the failed run, or start a new run:
+
+```
+gh workflow run release.yaml --ref v0.1.0 --repo bambash/spork
+```
+
+The upload replaces the files of the same name. It stops with an error when the release
+already holds an archive with another SHA-256 than the new build, because the site, winget
+and users may already hold that checksum. That happens when the new run uses a newer Go
+patch release than the first run. To replace published files on purpose, delete them
+first, then run `Release` again:
+
+```
+gh release delete-asset v0.1.0 spork-windows-arm64.zip --repo bambash/spork --yes
+gh release delete-asset v0.1.0 SHA256SUMS --repo bambash/spork --yes
+```
+
+### Dry run on a pre-release version
+
+A dry run proves the release workflow without a real release. Use a pre-release version
+above the last release, for example `0.1.0-rc.1` before the first release. A pre-release
+is never the latest release, so the site does not show it, and `Rebuild the site` skips.
+The dry run does not need `RELEASES_ENABLED`.
+
+1. Tag a commit of `main` on GitHub and push the tag. In these commands, `github` is the
+   name of your remote for `bambash/spork`. The tag ruleset limits who can push a tag.
+
+   ```
+   git fetch github main
+   git tag -a v0.1.0-rc.1 -m "Dry run of the release workflow" FETCH_HEAD
+   git push github v0.1.0-rc.1
+   ```
+
+   The push starts `Release`. If no run starts within a minute, start it:
+   `gh workflow run release.yaml --ref v0.1.0-rc.1 --repo bambash/spork`.
+2. Wait until `Release` passes. `Upload to the release` makes the pre-release
+   `v0.1.0-rc.1` with the files.
+3. Check the files as in [Check the files of a release](#check-the-files-of-a-release),
+   with the tag `v0.1.0-rc.1`. In a private repository, `Attest the build provenance`
+   skips, and `gh attestation verify` has nothing to verify.
+4. Start `Release` again for the tag, and check that it passes. The second build gives the
+   same archive, so the upload accepts it.
+5. Remove the dry run:
+
+   ```
+   gh release delete v0.1.0-rc.1 --cleanup-tag --yes --repo bambash/spork
+   git tag -d v0.1.0-rc.1
+   ```
+
+   The attestations of the dry run stay on GitHub. They name the files of the dry run
+   only, so they verify no file of a real release.
+
+### Build the files without a release
+
+To try the build without a tag, run `Release` on a branch:
+
+```
+gh workflow run release.yaml --ref main --repo bambash/spork
+gh run download <run id> --name release-files --repo bambash/spork
+```
+
+The run checks and builds with the version `0.0.0-dev+<commit>` and publishes nothing.
+
+### Build the same bytes again
+
+`spork.exe` and the archive of a tag can be built again with the same bytes. The workflow
+fixes what would otherwise change from one build to the next:
+
+- `CGO_ENABLED=0`, `-trimpath` and `-buildvcs=false` keep the paths and the state of the
+  build machine out of `spork.exe`.
+- The version comes from the tag, the commit from the checkout, and the date from the
+  commit time, not from the clock.
+- `npm ci` installs the workbench packages from `web/package-lock.json`.
+- `tools/release_files.py` writes the entries of the archive in a fixed order, with the
+  commit time and fixed attributes.
+
+A second build matches only when these are also the same:
+
+- The Go version. The build takes the newest patch release of the Go version that `go.mod`
+  names, at the time of the run. `go version spork.exe` prints the version of a release.
+- The Node.js 24 release of the runner, which runs the workbench build.
+- The Python and the zlib of the runner, which compress the archive.
+- The line ends of `LICENSE`, `NOTICE` and `README.md`. The runner checks them out with
+  LF.
+
+The bill of materials holds the time of the run and a random document name, so it differs
+on each run.
+
+To build `spork.exe` of a release again on Linux, with Node.js 24 and Go:
+
+```
+git checkout v0.1.0
+(cd web && npm ci && npm run build)
+export GOTOOLCHAIN=go1.26.N   # the version that `go version spork.exe` prints
+module="$(go list -m)"
+commit="$(git rev-parse HEAD)"
+date="$(TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ HEAD)"
+CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -trimpath -buildvcs=false \
+  -ldflags "-s -w -X ${module}/internal/version.Version=0.1.0 -X ${module}/internal/version.Commit=${commit} -X ${module}/internal/version.Date=${date}" \
+  -o spork.exe ./cmd/spork
+sha256sum spork.exe
+unzip -p spork-windows-arm64.zip spork.exe | sha256sum
+```
+
+The two checksums are the same.
+
+### Code signing
+
+`spork.exe` is not code-signed yet. When a user starts a downloaded unsigned program for
+the first time, Windows SmartScreen can show **Windows protected your PC**. The user then
+selects **More info** and **Run anyway**. With Smart App Control on, Windows can block an
+unsigned program. Check the checksum and the attestation of a download before you run it.
+
+The build job has a placeholder for the signing step. It runs only when the repository
+variable `CODE_SIGNING_ENABLED` is `true`, and then it fails the build on purpose, because
+no signing step exists yet. Leave the variable unset. Signing needs a certificate and a
+signing service. When they exist, a signing step takes the place of the placeholder,
+before the archive is packed, and the certificate lives in an Actions environment with a
+required reviewer.
+
+### Submit the winget manifest
+
+`Release` writes the winget manifest. It does not submit it. To submit a release, copy the
+three files to `manifests/b/bambash/Spork/<version>/` in a fork of `microsoft/winget-pkgs`,
+check them with `winget validate --manifest <folder>` on Windows, and open a pull request
+there.
+
+### Later: the signed manifest of the self-update
+
+The self-update reads `release.json` and `release.json.minisig` of a release, the form that
+Spork checks for a Basalt release ([design.md](design.md) section 4.2). Releases before the
+self-update do not have them. With the self-update, one more job of `Release` writes
+`release.json` and signs it with a key that lives only in an Actions environment with a
+required reviewer. The upload job waits for that job, so each release then also waits for
+the approval of the reviewer.
 
 ## Repository settings
 
@@ -147,10 +415,10 @@ gh label create device-report --repo bambash/spork --color 0e8a16 \
   Add the status that Varroa posts once it posts one on commits of this repository.
   Set this ruleset when the work moves to GitHub. Until then, direct pushes to `main` are the
   way of working, and the ruleset refuses them.
-- **Rulesets → New tag ruleset** named `release tags`, for `refs/tags/v*`: restrict
-  creations, updates and deletions, with the role **Repository admin** as the only bypass. A
-  release workflow that creates tags needs a bypass entry of its own. The change that adds the
-  workflow adds the entry here.
+- **Rulesets → New tag ruleset** named `release tags`, for `refs/tags/v*`: restrict updates
+  and deletions, with the role **Repository admin** as the only bypass. Do not restrict
+  creations: release-please makes the tag `v<version>` with the token of the workflow, and a
+  creation rule blocks it.
 
 ```
 gh api -X POST repos/bambash/spork/rulesets --input - <<'EOF'
@@ -189,7 +457,7 @@ gh api -X POST repos/bambash/spork/rulesets --input - <<'EOF'
   "enforcement": "active",
   "conditions": {"ref_name": {"include": ["refs/tags/v*"], "exclude": []}},
   "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}],
-  "rules": [{"type": "creation"}, {"type": "update"}, {"type": "deletion"}]
+  "rules": [{"type": "update"}, {"type": "deletion"}]
 }
 EOF
 ```
@@ -225,13 +493,16 @@ In **Actions → General**:
 - **Actions permissions**: "Allow OWNER, and select non-OWNER, actions and reusable workflows".
   Allow exactly these, with `@*`: `actions/checkout`, `actions/setup-go`, `actions/setup-node`,
   `actions/upload-pages-artifact`, `actions/deploy-pages`, `github/codeql-action/init`,
-  `github/codeql-action/analyze`, `dorny/paths-filter`. Turn on "Require actions to be pinned to a
+  `github/codeql-action/analyze`, `dorny/paths-filter`, `googleapis/release-please-action`,
+  `actions/upload-artifact`, `actions/download-artifact`, `actions/attest-build-provenance`,
+  `actions/attest`, `anchore/sbom-action`. Turn on "Require actions to be pinned to a
   full-length commit SHA". When a workflow starts to use another action, the same change adds it
   to this list.
 - **Approval for running fork pull request workflows from contributors**: "Require approval for
   first-time contributors".
-- **Workflow permissions**: read access for the contents and packages permissions. Turn off
-  "Allow GitHub Actions to create and approve pull requests".
+- **Workflow permissions**: read access for the contents and packages permissions. Turn on
+  "Allow GitHub Actions to create and approve pull requests". release-please opens its
+  release pull request with the token of the workflow, and this setting lets it do so.
 
 ```
 gh api -X PUT repos/bambash/spork/actions/permissions \
@@ -248,14 +519,20 @@ gh api -X PUT repos/bambash/spork/actions/permissions/selected-actions --input -
     "actions/deploy-pages@*",
     "github/codeql-action/init@*",
     "github/codeql-action/analyze@*",
-    "dorny/paths-filter@*"
+    "dorny/paths-filter@*",
+    "googleapis/release-please-action@*",
+    "actions/upload-artifact@*",
+    "actions/download-artifact@*",
+    "actions/attest-build-provenance@*",
+    "actions/attest@*",
+    "anchore/sbom-action@*"
   ]
 }
 EOF
 gh api -X PUT repos/bambash/spork/actions/permissions/fork-pr-contributor-approval \
   -f approval_policy=first_time_contributors
 gh api -X PUT repos/bambash/spork/actions/permissions/workflow \
-  -f default_workflow_permissions=read -F can_approve_pull_request_reviews=false
+  -f default_workflow_permissions=read -F can_approve_pull_request_reviews=true
 ```
 
 ### Check the settings
