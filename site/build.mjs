@@ -32,9 +32,16 @@ export const LINKS = {
   varroa: "https://varroa.dev",
 };
 
-// DRAFT. The licence and notices work writes the final text. Change only this line.
-export const NON_AFFILIATION =
-  "Spork is an independent project. It is not affiliated with or endorsed by NVIDIA, Microsoft or the makers of the engines it runs. Product names belong to their owners.";
+// The README, NOTICE and the About page of the workbench copy the same file, so
+// the statement has one source.
+const NON_AFFILIATION_FILE = join(REPO, "docs", "non-affiliation.txt");
+
+// nonAffiliation returns the non-affiliation statement as one line of text.
+export function nonAffiliation() {
+  const text = readFileSync(NON_AFFILIATION_FILE, "utf8").trim();
+  if (text === "" || text.includes("\n")) throw new Error("docs/non-affiliation.txt must hold one line of text");
+  return text;
+}
 
 function read(path) {
   return readFileSync(path, "utf8");
@@ -140,7 +147,7 @@ export function buildSite({ outDir = join(SITE, "dist"), release = null, include
   const shared = {
     site_url: SITE_URL,
     mark: markSvg(),
-    non_affiliation: escapeHtml(NON_AFFILIATION),
+    non_affiliation: escapeHtml(nonAffiliation()),
     get: renderGet(release, LINKS),
     guide_item: LINKS.guide ? `<li><a class="link" href="${escapeHtml(LINKS.guide)}">User guide</a></li>` : "",
   };

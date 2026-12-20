@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { buildSite, loadRelease, markSvg } from "../build.mjs";
+import { buildSite, loadRelease, markSvg, nonAffiliation } from "../build.mjs";
 import { checkSite } from "../check.mjs";
 
 const ready = existsSync(fileURLToPath(new URL("../../web/node_modules/@fontsource-variable", import.meta.url)));
@@ -28,6 +28,7 @@ test("the build gives plain files that pass the checks", { skip }, (t) => {
   const html = readFileSync(join(out, "index.html"), "utf8");
   assert.match(html, /No release yet/);
   assert.doesNotMatch(html, /\{\{/);
+  assert.ok(html.includes(`<p>${nonAffiliation()}</p>`), "the footer holds the statement");
   assert.ok(!existsSync(join(out, "share.html")));
   assert.deepEqual(checkSite(out), []);
 });
@@ -42,6 +43,12 @@ test("the build shows a release", { skip }, (t) => {
 test("no release file means no release", () => {
   assert.equal(loadRelease(undefined), null);
   assert.equal(loadRelease(""), null);
+});
+
+test("the statement comes from docs/non-affiliation.txt", () => {
+  const source = fileURLToPath(new URL("../../docs/non-affiliation.txt", import.meta.url));
+  assert.equal(nonAffiliation(), readFileSync(source, "utf8").trim());
+  assert.match(nonAffiliation(), /^Spork is an independent open-source project\./);
 });
 
 test("the mark comes from Mark.tsx", () => {
