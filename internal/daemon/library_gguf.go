@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"spork/internal/engine"
-	"spork/internal/fleet"
-	"spork/internal/models/gguf"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/fleet"
+	"github.com/bambash/spork/internal/models/gguf"
 )
 
 // ggufRecord reads a GGUF file. A model in one file, or the first file of a

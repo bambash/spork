@@ -18,7 +18,7 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // Key is the engine key of the contract test. It is not a real key.

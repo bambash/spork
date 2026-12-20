@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // optMoECacheMiB is the option that sizes the GPU cache of experts.

@@ -15,9 +15,9 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/config"
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // wslVMProcess is the process that holds the memory of the WSL 2 virtual

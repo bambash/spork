@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // TestEveryRecordedOptionIsSorted fails when a long spelling of a recorded

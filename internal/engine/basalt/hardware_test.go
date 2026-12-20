@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // hardwareEnv names an install root of a real copy of Basalt. CI does not

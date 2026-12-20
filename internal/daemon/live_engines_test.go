@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/engine/vllm"
-	"spork/internal/models/checkpoint"
-	"spork/internal/models/gguf"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/engine/vllm"
+	"github.com/bambash/spork/internal/models/checkpoint"
+	"github.com/bambash/spork/internal/models/gguf"
 )
 
 // The opt-in tests start a real copy of an engine with a real model. CI never

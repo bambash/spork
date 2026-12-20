@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/engine"
-	"spork/internal/engine/fake"
-	"spork/internal/fleet"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/engine/fake"
+	"github.com/bambash/spork/internal/fleet"
 )
 
 // fakeEngineSettings returns the settings of the demo model with the copy of

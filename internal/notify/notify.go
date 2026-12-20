@@ -36,9 +36,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/events"
-	"spork/internal/store"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/events"
+	"github.com/bambash/spork/internal/store"
 )
 
 const (

@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/engine"
-	"spork/internal/enginemgr"
-	"spork/internal/fleet"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/enginemgr"
+	"github.com/bambash/spork/internal/fleet"
 )
 
 // probeEngine is an adapter that knows a fixed set of copies. It answers ID,

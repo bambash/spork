@@ -1,6 +1,6 @@
 package vllm
 
-import "spork/internal/engine"
+import "github.com/bambash/spork/internal/engine"
 
 // AdmissionKind says how much of the GPU a start takes.
 type AdmissionKind string

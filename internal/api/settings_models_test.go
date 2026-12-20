@@ -9,8 +9,8 @@ import (
 	"sync"
 	"testing"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/config"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
 )
 
 // stubModelFolders is the model folders service of a test. It records the

@@ -12,7 +12,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // needAccessLists returns a temporary folder on a volume that keeps access

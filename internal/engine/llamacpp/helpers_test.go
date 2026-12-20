@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // The recorded help texts of two builds. See testdata/README.md.

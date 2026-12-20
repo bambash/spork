@@ -20,11 +20,11 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/events"
-	"spork/internal/fetch"
-	"spork/internal/models"
-	"spork/internal/store"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/events"
+	"github.com/bambash/spork/internal/fetch"
+	"github.com/bambash/spork/internal/models"
+	"github.com/bambash/spork/internal/store"
 )
 
 const (

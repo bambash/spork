@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"time"
 
-	"spork/internal/httpguard"
+	"github.com/bambash/spork/internal/httpguard"
 )
 
 // kind says how the gateway answers a path of the allow-list.

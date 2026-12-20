@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/api/proof"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/proof"
 )
 
 // The machine of the network tests. Invented values from the documentation

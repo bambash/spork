@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/apitypes"
 )
 
 // hostileRepoIDs are IDs that the client refuses before it sends anything.

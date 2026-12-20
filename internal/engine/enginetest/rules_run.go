@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // callTimeout bounds one question to an adapter, so an adapter that hangs

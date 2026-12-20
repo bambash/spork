@@ -8,7 +8,7 @@ import (
 	"math"
 	"net/http"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // Limits on the replies that the adapter reads from a running engine.

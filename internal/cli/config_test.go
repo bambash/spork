@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/config"
+	"github.com/bambash/spork/internal/config"
 )
 
 // configHome points SPORK_HOME at a folder that does not exist yet, inside a

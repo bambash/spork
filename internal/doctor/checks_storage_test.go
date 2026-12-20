@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/machine"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/machine"
 )
 
 // TestStorageSpace checks the grade of storage.space for each set of disks.

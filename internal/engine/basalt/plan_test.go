@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 func planOf(t *testing.T, mutate func(req *engine.LaunchRequest)) (engine.LaunchRequest, engine.LaunchPlan, error) {

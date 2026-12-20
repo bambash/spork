@@ -11,12 +11,12 @@ import (
 	"strings"
 	"sync"
 
-	"spork/internal/api"
-	"spork/internal/api/apitypes"
-	"spork/internal/config"
-	"spork/internal/engine"
-	"spork/internal/enginemgr"
-	"spork/internal/fleet"
+	"github.com/bambash/spork/internal/api"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/enginemgr"
+	"github.com/bambash/spork/internal/fleet"
 )
 
 // keyEnginesDirs is the key of the engine folders in the config file.

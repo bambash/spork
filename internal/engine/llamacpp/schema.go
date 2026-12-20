@@ -1,6 +1,6 @@
 package llamacpp
 
-import "spork/internal/engine"
+import "github.com/bambash/spork/internal/engine"
 
 // Schema returns the settings that a recipe may set on a build. A setting is
 // there only when the build prints its option. It holds no managed key and no

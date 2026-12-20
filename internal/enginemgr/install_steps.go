@@ -15,10 +15,10 @@ import (
 	"strings"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/engine"
-	"spork/internal/fetch"
-	"spork/internal/units"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/fetch"
+	"github.com/bambash/spork/internal/units"
 )
 
 const (

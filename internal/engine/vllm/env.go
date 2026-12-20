@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // envClass says what a recipe may do with an environment variable.

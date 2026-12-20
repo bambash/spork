@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/hub"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/hub"
 )
 
 // hubFeature is the name of the Hub client in Meta.Features.

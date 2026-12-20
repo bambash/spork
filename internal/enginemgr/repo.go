@@ -9,11 +9,11 @@ import (
 	"slices"
 	"strings"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/config"
-	"spork/internal/engine"
-	"spork/internal/engine/basalt"
-	"spork/internal/fetch"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/engine/basalt"
+	"github.com/bambash/spork/internal/fetch"
 )
 
 // Repo is the repository that an engine follows at the time of a call.

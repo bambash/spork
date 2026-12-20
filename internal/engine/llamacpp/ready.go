@@ -9,7 +9,7 @@ import (
 	"math"
 	"net/http"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // notThisServer is the text of an error for an answer that llama-server does

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 func TestFailureDetail(t *testing.T) {

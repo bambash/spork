@@ -10,8 +10,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/fetch"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/fetch"
 )
 
 const (

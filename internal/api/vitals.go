@@ -3,7 +3,7 @@ package api
 import (
 	"net/http"
 
-	"spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/apitypes"
 )
 
 // vitalsFeature is the name of the vitals sampler in Meta.Features.

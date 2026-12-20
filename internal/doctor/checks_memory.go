@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"strings"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/machine"
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/machine"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // bytesPerMB is the unit of the page file sizes in the settings of Windows.

@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 func TestLaunchLeavesTheJobOfTheCallerWhenItCan(t *testing.T) {

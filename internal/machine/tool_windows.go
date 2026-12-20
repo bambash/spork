@@ -4,7 +4,7 @@ import (
 	"os/exec"
 	"syscall"
 
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // hideWindow makes cmd start without a window. The tool is a console

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // The metrics of the engine that the adapter reads. Each counter has the

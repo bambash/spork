@@ -8,10 +8,10 @@ import (
 	"os"
 	"time"
 
-	"spork/internal/api/client"
-	"spork/internal/config"
-	"spork/internal/proc"
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/api/client"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/proc"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 const (

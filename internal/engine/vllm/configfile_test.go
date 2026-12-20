@@ -8,7 +8,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // readConfig reads a config file as the server does, for the subset of YAML

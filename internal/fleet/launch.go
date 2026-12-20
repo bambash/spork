@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"unicode/utf8"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // LaunchOptions are the launch settings that a start sends to the engine

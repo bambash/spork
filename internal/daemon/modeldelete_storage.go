@@ -13,15 +13,15 @@ import (
 	"sync"
 	"time"
 
-	"spork/internal/api"
-	"spork/internal/api/apitypes"
-	"spork/internal/config"
-	"spork/internal/engine"
-	"spork/internal/events"
-	"spork/internal/fleet"
-	hubclient "spork/internal/hub"
-	"spork/internal/models"
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/api"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/events"
+	"github.com/bambash/spork/internal/fleet"
+	hubclient "github.com/bambash/spork/internal/hub"
+	"github.com/bambash/spork/internal/models"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 const (

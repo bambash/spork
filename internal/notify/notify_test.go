@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/apitypes"
 )
 
 // testClock is a clock that a test moves.

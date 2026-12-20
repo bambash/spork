@@ -5,8 +5,8 @@ import (
 	"errors"
 	"net/http"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/gateway"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/gateway"
 )
 
 // gatewayKeysFeature is the name of the API keys in Meta.Features.

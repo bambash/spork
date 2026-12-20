@@ -6,8 +6,8 @@ import (
 	"io/fs"
 	"time"
 
-	"spork/internal/config"
-	"spork/internal/store"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/store"
 )
 
 // runFileMode is the mode of the run file. Nobody but the owner has a

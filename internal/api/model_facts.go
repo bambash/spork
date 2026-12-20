@@ -3,8 +3,8 @@ package api
 import (
 	"net/http"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/fleet"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/fleet"
 )
 
 // handleModelFacts sends what the model list of the gateway states about a

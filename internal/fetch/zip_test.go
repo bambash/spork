@@ -20,7 +20,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // zipEntry is one entry of an archive that a test builds.

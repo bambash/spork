@@ -11,7 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"spork/internal/config"
+	"github.com/bambash/spork/internal/config"
 )
 
 // newConfigCmd builds "spork config". Its commands read and write the config

@@ -4,7 +4,7 @@ import (
 	"os/exec"
 	"syscall"
 
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // hide gives the program a console with no window.

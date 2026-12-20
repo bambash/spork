@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"spork/internal/notify"
+	"github.com/bambash/spork/internal/notify"
 )
 
 // notifyBuffer is the room of the subscription of the notifications. A burst

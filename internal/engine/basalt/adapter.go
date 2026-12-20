@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // ExecutableName is the file name of the launcher, in the bin folder of an

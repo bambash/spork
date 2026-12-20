@@ -1,6 +1,6 @@
 package doctor
 
-import "spork/internal/winsys"
+import "github.com/bambash/spork/internal/winsys"
 
 // PowerStore reads and writes the two values of a power plan that the
 // retired fixes changed. SystemPower gives the real store; tests pass a

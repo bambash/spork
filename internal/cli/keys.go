@@ -9,8 +9,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"spork/internal/config"
-	"spork/internal/gateway"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/gateway"
 )
 
 // openKeys opens the key store of this user's home and reads the config for

@@ -23,13 +23,13 @@ import (
 	"testing/iotest"
 	"time"
 
-	"spork/internal/api"
-	"spork/internal/api/apitypes"
-	"spork/internal/api/client"
-	"spork/internal/api/proof"
-	"spork/internal/config"
-	"spork/internal/events"
-	"spork/internal/version"
+	"github.com/bambash/spork/internal/api"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/client"
+	"github.com/bambash/spork/internal/api/proof"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/events"
+	"github.com/bambash/spork/internal/version"
 )
 
 // fixtureToken stands in for an admin token where no real daemon checks it.

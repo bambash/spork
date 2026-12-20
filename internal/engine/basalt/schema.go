@@ -1,6 +1,6 @@
 package basalt
 
-import "spork/internal/engine"
+import "github.com/bambash/spork/internal/engine"
 
 // Schema returns the settings that a build with these capabilities accepts.
 // It holds the settings of allSettings that the build prints, and a switch

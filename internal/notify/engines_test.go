@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/apitypes"
 )
 
 // fakeSource is an UpdateSource. It fails the test on any call when forbid

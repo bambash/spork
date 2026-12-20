@@ -5,8 +5,8 @@ import (
 	"errors"
 	"net/http"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/bench"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/bench"
 )
 
 // benchFeature is the name of the bench in Meta.Features.

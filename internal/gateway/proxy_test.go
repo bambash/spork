@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/engine"
-	"spork/internal/gateway"
-	"spork/internal/gateway/gatewaytest"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/gateway"
+	"github.com/bambash/spork/internal/gateway/gatewaytest"
 )
 
 // oneEngine is a rig with one fake engine.

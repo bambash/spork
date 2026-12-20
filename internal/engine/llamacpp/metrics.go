@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"net/http"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // The metrics of llama-server. Its counters move when a request ends, and

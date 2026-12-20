@@ -4,9 +4,9 @@ import (
 	"context"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/api/client"
-	"spork/internal/gateway"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/client"
+	"github.com/bambash/spork/internal/gateway"
 )
 
 // drainPoll is the time between two looks at the count of the gateway

@@ -27,13 +27,13 @@ import (
 	"strings"
 	"time"
 
-	"spork/internal/api/client"
-	"spork/internal/api/password"
-	"spork/internal/config"
-	"spork/internal/proc"
-	"spork/internal/store"
-	"spork/internal/telemetry"
-	"spork/internal/version"
+	"github.com/bambash/spork/internal/api/client"
+	"github.com/bambash/spork/internal/api/password"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/proc"
+	"github.com/bambash/spork/internal/store"
+	"github.com/bambash/spork/internal/telemetry"
+	"github.com/bambash/spork/internal/version"
 )
 
 const (

@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"strings"
 
-	"spork/internal/engine/enginetest"
+	"github.com/bambash/spork/internal/engine/enginetest"
 )
 
 // A server that answers as llama-server does in each state. Every handler

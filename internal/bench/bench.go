@@ -14,7 +14,7 @@ import (
 	"slices"
 	"sync"
 
-	"spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/apitypes"
 )
 
 // DefaultKeep is the number of ended runs that the bench keeps on disk. A

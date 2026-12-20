@@ -19,11 +19,11 @@ import (
 	"time"
 	"unicode"
 
-	"spork/internal/engine"
-	"spork/internal/fleet"
-	"spork/internal/models/basaltpack"
-	"spork/internal/models/checkpoint"
-	"spork/internal/models/gguf"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/fleet"
+	"github.com/bambash/spork/internal/models/basaltpack"
+	"github.com/bambash/spork/internal/models/checkpoint"
+	"github.com/bambash/spork/internal/models/gguf"
 )
 
 const (

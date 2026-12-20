@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // recordOfFinal is a record of the copy in the version folder of the test.

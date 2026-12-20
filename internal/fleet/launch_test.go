@@ -8,8 +8,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // The schemas of the table stand for the engines: their context key and

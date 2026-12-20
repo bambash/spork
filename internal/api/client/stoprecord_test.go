@@ -6,8 +6,8 @@ import (
 	"os"
 	"testing"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/api/client"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/client"
 )
 
 func TestStopRecordRoundTrip(t *testing.T) {

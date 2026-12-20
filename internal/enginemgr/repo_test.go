@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/config"
-	"spork/internal/engine"
-	"spork/internal/engine/basalt"
-	"spork/internal/fetch"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/engine/basalt"
+	"github.com/bambash/spork/internal/fetch"
 )
 
 // forkRepo is the name of a repository that the tests of this file use as a

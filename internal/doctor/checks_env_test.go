@@ -12,9 +12,9 @@ import (
 	"testing"
 	"unicode/utf16"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/config"
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // fakeEnv is an EnvFacts of fixed facts. A nil wsl means that the file does

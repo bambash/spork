@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 func TestCPUPercent(t *testing.T) {

@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/api/password"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/password"
 )
 
 const (

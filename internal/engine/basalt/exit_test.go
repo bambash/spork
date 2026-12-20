@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // The log tails are invented. They have the shape of the lines that Basalt

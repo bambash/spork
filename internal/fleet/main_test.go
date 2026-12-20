@@ -9,8 +9,8 @@ import (
 	"syscall"
 	"testing"
 
-	"spork/internal/engine/fake"
-	"spork/internal/proc"
+	"github.com/bambash/spork/internal/engine/fake"
+	"github.com/bambash/spork/internal/proc"
 )
 
 // TestMain makes the test program stand in for the Spork program in the

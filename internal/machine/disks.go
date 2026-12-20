@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"spork/internal/config"
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // Folders names the folders of Spork whose disks the profile shows. The

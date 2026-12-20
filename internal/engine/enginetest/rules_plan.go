@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"strings"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // plan returns the plan for the request of the fixtures. It reports a

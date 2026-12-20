@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/proc"
+	"github.com/bambash/spork/internal/proc"
 )
 
 func TestProcRunnerGivesTheExitCodeAndTheTail(t *testing.T) {

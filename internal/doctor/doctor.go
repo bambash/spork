@@ -24,10 +24,10 @@ import (
 	"sync"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/config"
-	"spork/internal/machine"
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/machine"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // DefaultTimeout is the time limit of one check when Deps.Timeout is zero.

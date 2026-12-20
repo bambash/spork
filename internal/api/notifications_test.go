@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/notify"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/notify"
 )
 
 // The real Center is the service that the routes are written for.

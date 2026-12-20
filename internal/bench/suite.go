@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/apitypes"
 )
 
 // Suite names the version of the cases and of their fixed texts. Change it

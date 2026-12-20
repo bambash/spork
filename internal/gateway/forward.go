@@ -16,7 +16,7 @@ import (
 	"syscall"
 	"time"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // dialTimeout is how long the gateway waits for a connection to an engine.

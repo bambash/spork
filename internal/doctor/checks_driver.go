@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/apitypes"
 )
 
 // minDriverBranch is the oldest NVIDIA driver branch with which CUDA works

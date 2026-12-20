@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // writeKeyFile writes a key file for a test and returns its path.

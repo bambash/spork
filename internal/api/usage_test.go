@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/apitypes"
 )
 
 // fakeUsage records the calls of the usage routes and answers with what it

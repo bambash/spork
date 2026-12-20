@@ -9,9 +9,9 @@ import (
 	"sync"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/machine"
-	"spork/internal/units"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/machine"
+	"github.com/bambash/spork/internal/units"
 )
 
 // profileMaxAge is how long the checks share one read of the machine

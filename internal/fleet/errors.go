@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // Error is an error of the fleet that the caller can act on. The admin API

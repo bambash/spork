@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/apitypes"
 )
 
 // testCommit is an invented commit.

@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 func readyOf(t *testing.T, status int, body string) (engine.Readiness, error) {

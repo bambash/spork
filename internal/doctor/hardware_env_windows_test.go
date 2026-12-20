@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/config"
-	"spork/internal/machine"
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/machine"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // hardwareEnv reads the process table and the table of listening ports of

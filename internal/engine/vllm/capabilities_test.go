@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // roleRunner runs the test binary again with a role. The real runner runs

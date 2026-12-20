@@ -22,11 +22,11 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/config"
-	"spork/internal/engine"
-	"spork/internal/engine/fake"
-	"spork/internal/proc"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/engine/fake"
+	"github.com/bambash/spork/internal/proc"
 )
 
 // testWait is the real time after which a test stops waiting. It is far

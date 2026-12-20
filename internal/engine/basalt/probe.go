@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // The codes of the problems that Probe finds.

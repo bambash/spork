@@ -4,7 +4,7 @@ import (
 	"context"
 	"net/http"
 
-	"spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/apitypes"
 )
 
 // Machine is what the API asks of the machine reader.

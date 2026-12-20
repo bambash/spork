@@ -8,8 +8,8 @@ import (
 	"slices"
 	"time"
 
-	"spork/internal/config"
-	"spork/internal/store"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/store"
 )
 
 // journalName is the name of the integrations journal in the state folder.

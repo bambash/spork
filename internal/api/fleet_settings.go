@@ -6,9 +6,9 @@ import (
 	"slices"
 	"strings"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/engine"
-	"spork/internal/fleet"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/fleet"
 )
 
 // handleModelSettings sends the launch settings of the engine of a model,

@@ -3,8 +3,8 @@ package daemon
 import (
 	"slices"
 
-	"spork/internal/fleet"
-	"spork/internal/gateway"
+	"github.com/bambash/spork/internal/fleet"
+	"github.com/bambash/spork/internal/gateway"
 )
 
 // gatewayModelOf returns a model of the fleet with its facts, as the model

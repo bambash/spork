@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/engine/basalt"
-	"spork/internal/models/basaltpack"
+	"github.com/bambash/spork/internal/engine/basalt"
+	"github.com/bambash/spork/internal/models/basaltpack"
 )
 
 // The opt-in test starts a real copy of Basalt with a real pack. CI never sets

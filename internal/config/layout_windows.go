@@ -3,7 +3,7 @@ package config
 import (
 	"os"
 
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // systemFolderOps gives the steps of Ensure on Windows. A folder mode does

@@ -12,9 +12,9 @@ import (
 	"strconv"
 	"strings"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/engine"
-	"spork/internal/fetch"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/fetch"
 )
 
 // The facts of the release channel of Basalt. They are product data: where

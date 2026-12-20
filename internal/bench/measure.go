@@ -9,7 +9,7 @@ import (
 	"slices"
 	"time"
 
-	"spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/apitypes"
 )
 
 // Clock is the time source of the bench. fake.ManualClock fits it.

@@ -6,7 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"spork/internal/proc"
+	"github.com/bambash/spork/internal/proc"
 )
 
 // newProcSignalCmd builds the helper command that asks a process to stop.

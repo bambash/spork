@@ -5,7 +5,7 @@ package proc
 import (
 	"fmt"
 
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // SendBreak is the body of the hidden command "spork proc-signal", which

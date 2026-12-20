@@ -12,9 +12,9 @@ import (
 	"slices"
 	"strings"
 
-	"spork/internal/engine"
-	"spork/internal/fleet"
-	"spork/internal/models/checkpoint"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/fleet"
+	"github.com/bambash/spork/internal/models/checkpoint"
 )
 
 const (

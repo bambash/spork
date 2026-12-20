@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"strings"
 
-	"spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/apitypes"
 )
 
 // routes registers every route of the control plane, one line for each

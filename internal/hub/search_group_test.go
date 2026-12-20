@@ -3,7 +3,7 @@ package hub
 import (
 	"testing"
 
-	"spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/apitypes"
 )
 
 // weightFile returns a file of weights with a size in bytes, and sizes it

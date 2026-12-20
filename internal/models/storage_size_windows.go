@@ -4,7 +4,7 @@ import (
 	"io/fs"
 	"math"
 
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // sizeOnDisk returns the space that a regular file takes on its volume.

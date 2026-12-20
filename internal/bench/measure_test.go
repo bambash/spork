@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/apitypes"
 )
 
 // stepClock returns t0 plus n seconds on the n-th call, from 0.

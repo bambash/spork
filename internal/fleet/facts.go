@@ -8,8 +8,8 @@ import (
 	"slices"
 	"strings"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // OwnerFacts are the facts of a model that the owner set for the model list

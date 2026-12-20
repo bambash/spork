@@ -7,13 +7,13 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api"
-	"spork/internal/api/apitypes"
-	"spork/internal/config"
-	"spork/internal/engine"
-	"spork/internal/enginemgr"
-	"spork/internal/events"
-	"spork/internal/notify"
+	"github.com/bambash/spork/internal/api"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/enginemgr"
+	"github.com/bambash/spork/internal/events"
+	"github.com/bambash/spork/internal/notify"
 )
 
 // forbiddenReleases fails the test on any call: the check must not read.

@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/engine"
-	"spork/internal/models/gguf"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/models/gguf"
 )
 
 // ggufKV is one key and value of a test GGUF file. The value is a string, a

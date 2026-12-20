@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // planRequest returns a valid launch request for the recorded build.

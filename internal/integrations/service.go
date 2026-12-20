@@ -20,10 +20,10 @@ import (
 	"sync"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/config"
-	"spork/internal/gateway"
-	"spork/internal/store"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/gateway"
+	"github.com/bambash/spork/internal/store"
 )
 
 // PreviewLifetime is how long the token of a preview can apply it.

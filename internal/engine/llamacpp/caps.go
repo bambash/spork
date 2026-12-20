@@ -7,7 +7,7 @@ import (
 	"slices"
 	"time"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // Codes of the adapter's own errors. They are stable.

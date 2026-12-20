@@ -17,10 +17,10 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/config"
-	"spork/internal/engine"
-	"spork/internal/fleet"
-	"spork/internal/models/basaltpack"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/fleet"
+	"github.com/bambash/spork/internal/models/basaltpack"
 )
 
 // writeTestPack writes a version-2, one-file pack and returns its size. With

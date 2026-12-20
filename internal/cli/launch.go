@@ -16,10 +16,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/api/client"
-	"spork/internal/config"
-	"spork/internal/integrations"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/client"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/integrations"
 )
 
 // launchAPI is what launch asks of the daemon. *client.Client has these

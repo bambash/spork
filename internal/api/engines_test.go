@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/enginemgr"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/enginemgr"
 )
 
 // stubEngines is the engine list of a test.

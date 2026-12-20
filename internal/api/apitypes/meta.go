@@ -19,7 +19,7 @@ const PingSessionParameter = "session"
 //
 // A caller that sends a challenge gets a proof that the daemon knows a
 // secret, before the caller sends that secret. The comment of the Go package
-// spork/internal/api/proof defines the challenge, the proofs and the public
+// github.com/bambash/spork/internal/api/proof defines the challenge, the proofs and the public
 // ID of a session, byte for byte.
 type Ping struct {
 	// App is always AppName.

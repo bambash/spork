@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/apitypes"
 )
 
 // waitTime is the longest wait for something that must happen. A test that

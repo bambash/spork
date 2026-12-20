@@ -32,7 +32,7 @@ import (
 	"strings"
 	"time"
 
-	"spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/apitypes"
 )
 
 const (

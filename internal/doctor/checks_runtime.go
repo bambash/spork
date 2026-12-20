@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"strings"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/machine"
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/machine"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // vcRuntimeDownload is the address of the installer of the Visual C++

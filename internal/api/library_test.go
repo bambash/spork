@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/models"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/models"
 )
 
 // fakeModelDelete records the calls of the delete routes.

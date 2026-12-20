@@ -3,7 +3,7 @@ package doctor
 import (
 	"fmt"
 
-	"spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/apitypes"
 )
 
 // WarnsForC is the number of warn findings that makes the grade C without a

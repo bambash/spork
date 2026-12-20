@@ -3,7 +3,7 @@ package gateway_test
 import (
 	"testing"
 
-	"spork/internal/gateway"
+	"github.com/bambash/spork/internal/gateway"
 )
 
 // SystemAddrs reads the interface list only. It keeps no address that another

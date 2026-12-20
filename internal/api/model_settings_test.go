@@ -11,9 +11,9 @@ import (
 	"sync"
 	"testing"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/engine"
-	"spork/internal/fleet"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/fleet"
 )
 
 // The real fleet is the service that the routes are written for.

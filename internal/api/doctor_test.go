@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/doctor"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/doctor"
 )
 
 // fakeDoctor is the Doctor service of the tests.

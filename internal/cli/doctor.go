@@ -13,13 +13,13 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/api/client"
-	"spork/internal/config"
-	"spork/internal/doctor"
-	"spork/internal/machine"
-	"spork/internal/proc"
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/client"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/doctor"
+	"github.com/bambash/spork/internal/machine"
+	"github.com/bambash/spork/internal/proc"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // doctorService is what the doctor command asks of the doctor.

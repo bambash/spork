@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // stub is a small and correct adapter. With a defect it breaks one rule, so

@@ -11,7 +11,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"spork/internal/store"
+	"github.com/bambash/spork/internal/store"
 )
 
 // fileHeader starts every config file that Spork writes.

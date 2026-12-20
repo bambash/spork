@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/enginemgr"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/enginemgr"
 )
 
 // stubEngineInstalls is the install service of a test. It records each call.

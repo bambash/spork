@@ -5,8 +5,8 @@ import (
 	"errors"
 	"net/http"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/integrations"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/integrations"
 )
 
 // integrationsFeature is the name of the integrations in Meta.Features.

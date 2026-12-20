@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // checkIdentity: an engine has a plain ID, a name and at least one format.

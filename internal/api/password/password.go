@@ -27,7 +27,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"spork/internal/store"
+	"github.com/bambash/spork/internal/store"
 )
 
 const (

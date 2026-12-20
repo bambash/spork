@@ -8,11 +8,11 @@ import (
 	"strings"
 	"time"
 
-	"spork/internal/api"
-	"spork/internal/api/apitypes"
-	"spork/internal/config"
-	"spork/internal/enginemgr"
-	"spork/internal/notify"
+	"github.com/bambash/spork/internal/api"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/enginemgr"
+	"github.com/bambash/spork/internal/notify"
 )
 
 // installReleases is what the update check needs of the installs: the

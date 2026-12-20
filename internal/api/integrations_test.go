@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/integrations"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/integrations"
 )
 
 // fakeIntegrations is the integrations service of the tests. It records the

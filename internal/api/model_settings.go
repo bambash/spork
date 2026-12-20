@@ -4,8 +4,8 @@ import (
 	"context"
 	"net/http"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/fleet"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/fleet"
 )
 
 // modelSettingsFeature is the name of the saved launch settings in

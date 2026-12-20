@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/engine"
-	"spork/internal/engine/fake"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/engine/fake"
 )
 
 // Key is the engine key of the tests. It is not a real key.

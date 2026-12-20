@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/usage"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/usage"
 )
 
 // hourLine turns a row of the history into one line of text, to compare.

@@ -8,9 +8,9 @@ import (
 	"sync"
 	"testing"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/engine"
-	"spork/internal/engine/fake"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/engine/fake"
 )
 
 // scannedModels is a model source whose list a test changes, as a scan of

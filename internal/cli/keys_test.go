@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/config"
-	"spork/internal/gateway"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/gateway"
 )
 
 // keysHome points the command line at a temporary home and returns it.

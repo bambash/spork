@@ -22,7 +22,7 @@ pipeline {
     }
     environment {
         APP = 'spork'
-        MODULE = 'spork'
+        MODULE = 'github.com/bambash/spork'
         WEB_DIST = 'internal/webui/dist'
         GOFLAGS = '-p=2'
         CI = 'true'

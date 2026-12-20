@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/api/proof"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/proof"
 )
 
 // newChallenge returns a challenge as the Go client and the workbench make

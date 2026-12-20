@@ -1,6 +1,6 @@
 package fake
 
-import "spork/internal/engine"
+import "github.com/bambash/spork/internal/engine"
 
 // DemoModel is a model that only the fake engine can serve. It has no
 // files, so a demo and a screenshot need no download.

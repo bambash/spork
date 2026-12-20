@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/fetch"
+	"github.com/bambash/spork/internal/fetch"
 )
 
 // TestReleasePublicKeyParsesAndTheSpecIsSound checks the pinned key with the

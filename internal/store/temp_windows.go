@@ -4,7 +4,7 @@ import (
 	"math/rand/v2"
 	"os"
 
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // createTempFile creates the temporary file of a write. For ownerOnly it

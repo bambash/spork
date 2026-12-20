@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/config"
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 func TestVolumeName(t *testing.T) {

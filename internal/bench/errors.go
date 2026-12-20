@@ -1,6 +1,6 @@
 package bench
 
-import "spork/internal/api/apitypes"
+import "github.com/bambash/spork/internal/api/apitypes"
 
 // Error is an error of the bench that the caller can act on. The admin API
 // passes its code and its message to the client.

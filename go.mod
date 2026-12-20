@@ -1,4 +1,4 @@
-module spork
+module github.com/bambash/spork
 
 go 1.26.0
 

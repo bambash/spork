@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/engine"
-	"spork/internal/engine/enginetest"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/engine/enginetest"
 )
 
 func ask[T any](t *testing.T, handler http.Handler, call func(ctx context.Context, a *Adapter, ep engine.Endpoint) (T, error)) (T, error) {

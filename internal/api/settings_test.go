@@ -9,9 +9,9 @@ import (
 	"sync"
 	"testing"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/config"
-	"spork/internal/gateway"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/gateway"
 )
 
 // stubGatewaySettings is the gateway settings service of a test. It records

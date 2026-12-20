@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // DefaultBodyLimit is the largest request body that the gateway reads, in

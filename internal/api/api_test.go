@@ -22,10 +22,10 @@ import (
 	"testing/iotest"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/config"
-	"spork/internal/events"
-	"spork/internal/version"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/events"
+	"github.com/bambash/spork/internal/version"
 )
 
 // The address of the server under test. Most tests open no port: a request
