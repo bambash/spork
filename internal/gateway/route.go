@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -285,9 +286,24 @@ func writeJSON(w http.ResponseWriter, v any) {
 	_, _ = w.Write(append(body, '\n'))
 }
 
+// forwardReady forwards the request to a ready target and counts it while the
+// request runs. It returns false, and forwards nothing, when a swap is about
+// to stop the target.
+func (g *Gateway) forwardReady(w http.ResponseWriter, r *http.Request, c *call, route string, body []byte, t Target) bool {
+	if !g.demand.acquire(t.InstanceID) {
+		return false
+	}
+	defer g.demand.release(t.InstanceID)
+	c.instance = t.InstanceID
+	g.forward(w, r, c, route, body, t)
+	return true
+}
+
 // serveProxy reads the body, picks the target and forwards the request.
 // With load on demand, a request that names a servable model that is not
-// loaded loads it first.
+// loaded loads it first, when the engine of the model loads on demand. A
+// request for a model of another engine only waits for a load of the model
+// that runs already; without one it gets its answer at once.
 func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, route string) {
 	body, p := g.readBody(r)
 	if p != nil {
@@ -300,20 +316,18 @@ func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, ro
 		return
 	}
 	t, p := g.pick(name, named)
+	retiring := false
 	if p == nil {
 		if g.demand == nil {
 			c.instance = t.InstanceID
 			g.forward(w, r, c, route, body, t)
 			return
 		}
-		if g.demand.acquire(t.InstanceID) {
-			defer g.demand.release(t.InstanceID)
-			c.instance = t.InstanceID
-			g.forward(w, r, c, route, body, t)
+		if g.forwardReady(w, r, c, route, body, t) {
 			return
 		}
 		// A swap is about to stop this instance.
-		p = &swapping
+		p, retiring = &swapping, true
 	}
 	if g.demand == nil || !g.demand.enabled || !named {
 		refuse(w, r, c, *p)
@@ -324,10 +338,35 @@ func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, ro
 		refuse(w, r, c, *p)
 		return
 	}
+	// A model of an engine that does not load on demand is never loaded
+	// here. This check comes before the scope, the record of a failed load
+	// and any drain, so such a request starts, stops, drains and waits for
+	// nothing, unless a load of the model runs already.
+	loading := ""
+	if !g.demand.onDemand(m) {
+		if retiring {
+			refuse(w, r, c, *p)
+			return
+		}
+		if loading = g.demand.fleet.Loading(m.ID); loading == "" {
+			// The load can have become ready between the first pick and this check.
+			if t, p := g.pick(name, named); p == nil && g.forwardReady(w, r, c, route, body, t) {
+				return
+			}
+			refuse(w, r, c, g.demand.notOnDemand())
+			return
+		}
+	}
 	// A load can stop the model that runs, which a key of the scope
 	// inference may not do.
 	if c.scope == ScopeInference {
 		refuse(w, r, c, refusedLoadScope)
+		return
+	}
+	if loading != "" {
+		g.serveLoad(w, r, c, route, body, name, func(ctx context.Context) error {
+			return g.demand.awaitReady(ctx, m.ID, loading)
+		})
 		return
 	}
 	// A load that the fleet does not try gets its answer at once, also for
@@ -336,7 +375,9 @@ func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, ro
 		endFailedLoad(w, r, c, false, failed)
 		return
 	}
-	g.serveLoad(w, r, c, route, body, name, m)
+	g.serveLoad(w, r, c, route, body, name, func(ctx context.Context) error {
+		return g.demand.await(ctx, m.ID)
+	})
 }
 
 // readBody reads the body up to the limit. A body of one byte more is too

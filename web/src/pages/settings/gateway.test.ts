@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import { ApiError } from "../../api/errors";
-import { fieldOf, hostOf, modeOf, parsePort } from "./gateway";
+import { fieldOf, hostOf, modeOf, parsePort, toggleEngine } from "./gateway";
 
 describe("gateway settings helpers", () => {
   test("modeOf maps a saved host to its choice", () => {
@@ -32,5 +32,21 @@ describe("gateway settings helpers", () => {
     expect(fieldOf(new ApiError(400, "invalid_host", "m", { field: "host" }))).toBe("host");
     expect(fieldOf(new ApiError(400, "invalid_host", "m", {}))).toBeNull();
     expect(fieldOf(new Error("x"))).toBeNull();
+  });
+
+  test("fieldOf names the list of engines", () => {
+    expect(fieldOf(new ApiError(400, "invalid_choice", "m", { field: "on_demand_engines" }))).toBe("engines");
+  });
+
+  test("toggleEngine keeps the order of the choices and the engines without a box", () => {
+    const choices = [
+      { id: "basalt", name: "Basalt" },
+      { id: "llamacpp", name: "llama.cpp" },
+      { id: "vllm", name: "vLLM" },
+    ];
+    expect(toggleEngine(["basalt"], choices, "vllm", true)).toEqual(["basalt", "vllm"]);
+    expect(toggleEngine(["vllm", "basalt"], choices, "llamacpp", true)).toEqual(["basalt", "llamacpp", "vllm"]);
+    expect(toggleEngine(["basalt"], choices, "basalt", false)).toEqual([]);
+    expect(toggleEngine(["basalt", "other"], choices.slice(1), "vllm", true)).toEqual(["vllm", "basalt", "other"]);
   });
 });

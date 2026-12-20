@@ -21,8 +21,9 @@ type KeyInfo struct {
 	List bool
 	// Default is the default value, as Get gives it.
 	Default string
-	// Choices are the only values that the setting takes. It is empty for a
-	// setting that is not limited to a fixed list.
+	// Choices are the only values that the setting takes. For a list, each
+	// entry is one of them, and no entry repeats. It is empty for a setting
+	// that is not limited to a fixed list.
 	Choices []string
 	// Min is the least that a number takes. It is nil for a number without
 	// such a limit and for a setting that is not a number.
@@ -79,15 +80,16 @@ func limitsByKey() map[string]limits {
 	port := between(1, 65535)
 	port.port = true
 	return map[string]limits{
-		"control.port":           port,
-		"gateway.port":           port,
-		"engines.port_min":       port,
-		"engines.port_max":       port,
-		"power.lid_policy":       oneOf(LidWarn, LidUnload, LidIgnore),
-		"ui.theme":               oneOf(ThemeSystem, ThemeLinen, ThemeCastIron),
-		"logs.max_size_mb":       atLeast(1),
-		"logs.max_files":         atLeast(1),
-		"history.retention_days": between(1, maxRetentionDays),
+		"control.port":              port,
+		"gateway.port":              port,
+		"engines.port_min":          port,
+		"engines.port_max":          port,
+		"power.lid_policy":          oneOf(LidWarn, LidUnload, LidIgnore),
+		"ui.theme":                  oneOf(ThemeSystem, ThemeLinen, ThemeCastIron),
+		"gateway.on_demand_engines": oneOf(OnDemandEngineChoices()...),
+		"logs.max_size_mb":          atLeast(1),
+		"logs.max_files":            atLeast(1),
+		"history.retention_days":    between(1, maxRetentionDays),
 	}
 }
 

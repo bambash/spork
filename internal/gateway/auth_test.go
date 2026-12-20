@@ -134,7 +134,8 @@ func TestAnInferenceKeyCannotLoadAModel(t *testing.T) {
 	f.freeAll()
 	d, err := gateway.NewDemand(gateway.DemandOptions{
 		Fleet: f, Enabled: true, Poll: time.Millisecond, KeepAlive: 20 * time.Millisecond,
-		Logger: slog.New(slog.DiscardHandler),
+		OnDemandEngines: []string{"fake"},
+		Logger:          slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		t.Fatal(err)

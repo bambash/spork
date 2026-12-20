@@ -36,12 +36,13 @@ func TestDescribeHasEveryKeyInOrder(t *testing.T) {
 }
 
 // The description of a setting holds only the limits that its type can
-// have. Validate reads the choices of a single string and the limits of a
-// number; a limit anywhere else would be reported and never enforced.
+// have. Validate reads the choices of a string or a list of strings, and the
+// limits of a number; a limit anywhere else would be reported and never
+// enforced.
 func TestDescribeGivesEachTypeItsOwnLimits(t *testing.T) {
 	for _, info := range Describe() {
-		if len(info.Choices) > 0 && (info.Type != TypeString || info.List) {
-			t.Errorf("%s has choices, and it is not a single string", info.Key)
+		if len(info.Choices) > 0 && info.Type != TypeString {
+			t.Errorf("%s has choices, and it is not a string or a list of strings", info.Key)
 		}
 		if (info.Min != nil || info.Max != nil) && info.Type != TypeInt {
 			t.Errorf("%s has a least or a most, and it is not a number", info.Key)
@@ -76,28 +77,29 @@ func TestDescribeGivesTheDocumentedLimits(t *testing.T) {
 	}
 	const none = -1
 	want := map[string]entry{
-		"control.host":           {TypeString, false, nil, none, none},
-		"control.port":           {TypeInt, false, nil, 1, 65535},
-		"control.lan":            {TypeBool, false, nil, none, none},
-		"gateway.host":           {TypeString, false, nil, none, none},
-		"gateway.port":           {TypeInt, false, nil, 1, 65535},
-		"gateway.lan":            {TypeBool, false, nil, none, none},
-		"gateway.load_on_demand": {TypeBool, false, nil, none, none},
-		"models.dir":             {TypeString, false, nil, none, none},
-		"models.extra_dirs":      {TypeString, true, nil, none, none},
-		"engines.port_min":       {TypeInt, false, nil, 1, 65535},
-		"engines.port_max":       {TypeInt, false, nil, 1, 65535},
-		"engines.dirs":           {TypeString, true, nil, none, none},
-		"updates.check":          {TypeBool, false, nil, none, none},
-		"power.sleep_guard":      {TypeBool, false, nil, none, none},
-		"power.throttle_guard":   {TypeBool, false, nil, none, none},
-		"power.lid_policy":       {TypeString, false, []string{"warn", "unload", "ignore"}, none, none},
-		"ui.theme":               {TypeString, false, []string{"system", "linen", "cast-iron"}, none, none},
-		"ui.plain_speech":        {TypeBool, false, nil, none, none},
-		"logs.max_size_mb":       {TypeInt, false, nil, 1, none},
-		"logs.max_files":         {TypeInt, false, nil, 1, none},
-		"history.enabled":        {TypeBool, false, nil, none, none},
-		"history.retention_days": {TypeInt, false, nil, 1, 36500},
+		"control.host":              {TypeString, false, nil, none, none},
+		"control.port":              {TypeInt, false, nil, 1, 65535},
+		"control.lan":               {TypeBool, false, nil, none, none},
+		"gateway.host":              {TypeString, false, nil, none, none},
+		"gateway.port":              {TypeInt, false, nil, 1, 65535},
+		"gateway.lan":               {TypeBool, false, nil, none, none},
+		"gateway.load_on_demand":    {TypeBool, false, nil, none, none},
+		"gateway.on_demand_engines": {TypeString, true, []string{"basalt", "llamacpp", "vllm"}, none, none},
+		"models.dir":                {TypeString, false, nil, none, none},
+		"models.extra_dirs":         {TypeString, true, nil, none, none},
+		"engines.port_min":          {TypeInt, false, nil, 1, 65535},
+		"engines.port_max":          {TypeInt, false, nil, 1, 65535},
+		"engines.dirs":              {TypeString, true, nil, none, none},
+		"updates.check":             {TypeBool, false, nil, none, none},
+		"power.sleep_guard":         {TypeBool, false, nil, none, none},
+		"power.throttle_guard":      {TypeBool, false, nil, none, none},
+		"power.lid_policy":          {TypeString, false, []string{"warn", "unload", "ignore"}, none, none},
+		"ui.theme":                  {TypeString, false, []string{"system", "linen", "cast-iron"}, none, none},
+		"ui.plain_speech":           {TypeBool, false, nil, none, none},
+		"logs.max_size_mb":          {TypeInt, false, nil, 1, none},
+		"logs.max_files":            {TypeInt, false, nil, 1, none},
+		"history.enabled":           {TypeBool, false, nil, none, none},
+		"history.retention_days":    {TypeInt, false, nil, 1, 36500},
 	}
 	number := func(limit *int) int {
 		if limit == nil {
@@ -184,9 +186,9 @@ func TestValidateEnforcesWhatDescribeReports(t *testing.T) {
 		}
 	}
 	// 4 ports with two limits, 2 log numbers with one, the retention with
-	// two, and 2 settings with choices.
-	if checked != 14 {
-		t.Errorf("the test checked %d limits, want 14: the description changed, so look at this test", checked)
+	// two, and 3 settings with choices.
+	if checked != 15 {
+		t.Errorf("the test checked %d limits, want 15: the description changed, so look at this test", checked)
 	}
 }
 

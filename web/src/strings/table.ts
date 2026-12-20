@@ -1124,6 +1124,12 @@ export const table = {
   "serve.settings.problem": "{key}: {message}",
   "serve.settings.noOptions":
     "The form names no setting, so the load uses the saved settings of the model. To load without them, clear the saved settings first.",
+
+  // The Settings page: the engines whose models the gateway loads on demand.
+  "settings.gateway.onDemand.title": "Load on demand",
+  "settings.gateway.onDemand.body":
+    "A request that names a model that is not loaded makes Spork load it, and unload the model that runs. Spork does this only for the engines that are ticked. A model of another engine is loaded from the workbench.",
+  "settings.gateway.savedOnDemand": "Saved. The gateway loads on demand only the models of the ticked engines.",
 } as const satisfies Record<string, Entry>;
 
 /** A key of the string table. */

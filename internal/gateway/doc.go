@@ -39,7 +39,11 @@
 // need the scope inference+models. The internal handler needs no key.
 //
 // When Options.Targets is a *Demand, a request whose model field names a
-// servable model that is not loaded loads it first. The fleet has one
+// servable model that is not loaded loads it first, when the engine of the
+// model is one of DemandOptions.OnDemandEngines. A request for a model of
+// another engine that is not loaded gets 409 with the code
+// model_not_on_demand at once, and nothing starts, stops or drains, unless
+// a load of that model runs already: then it waits for it. The fleet has one
 // place, so the load stops the model that runs, but only after the gateway
 // requests for it have ended. A streaming request gets keep-alive comments
 // while it waits; any other request waits for a set time and then gets 503

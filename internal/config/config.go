@@ -55,6 +55,13 @@ type Gateway struct {
 	// a fleet with one place the model that runs stops first, once no
 	// gateway request for it is in flight. The daemon reads it at start.
 	LoadOnDemand bool `toml:"load_on_demand" json:"load_on_demand"`
+	// OnDemandEngines are the IDs of the engines whose models the gateway
+	// loads on demand, each once: values of OnDemandEngineChoices. A request
+	// for a model of another engine that is not loaded starts nothing and
+	// unloads nothing. An empty list turns the load on demand off, as
+	// LoadOnDemand false does. The daemon reads it at start, and the Settings
+	// page changes it while the daemon runs.
+	OnDemandEngines []string `toml:"on_demand_engines" json:"on_demand_engines"`
 }
 
 // Models names the folders that hold models.
@@ -104,6 +111,23 @@ const (
 	LidIgnore = "ignore"
 )
 
+// The engine IDs that Gateway.OnDemandEngines takes. They are the IDs of the
+// engines in package engine. This package sits below that one and cannot
+// import it, so a test of the daemon checks that the two agree. The fake
+// engine is not among them: in demo mode the daemon adds it by itself.
+const (
+	EngineBasalt   = "basalt"
+	EngineLlamaCpp = "llamacpp"
+	EngineVLLM     = "vllm"
+)
+
+// OnDemandEngineChoices returns the engine IDs that gateway.on_demand_engines
+// takes, in the order of the engines of Spork. Every call returns a new
+// slice.
+func OnDemandEngineChoices() []string {
+	return []string{EngineBasalt, EngineLlamaCpp, EngineVLLM}
+}
+
 // UI is the look and the voice of the workbench.
 type UI struct {
 	// Theme is ThemeSystem, ThemeLinen or ThemeCastIron.
@@ -143,7 +167,7 @@ type History struct {
 func Default() Config {
 	return Config{
 		Control: Control{Host: "127.0.0.1", Port: 7776, LAN: false},
-		Gateway: Gateway{Host: "127.0.0.1", Port: 7775, LAN: false, LoadOnDemand: true},
+		Gateway: Gateway{Host: "127.0.0.1", Port: 7775, LAN: false, LoadOnDemand: true, OnDemandEngines: []string{EngineBasalt}},
 		Models:  Models{Dir: "", ExtraDirs: []string{}},
 		Engines: Engines{PortMin: 7781, PortMax: 7799, Dirs: []string{}},
 		Updates: Updates{Check: true},

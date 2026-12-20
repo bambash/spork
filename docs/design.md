@@ -319,16 +319,26 @@ retention. There is no database (decision D7).
   `/v1/models`. Anthropic: `/v1/messages`, `/v1/messages/count_tokens`.
 - The gateway routes by the `model` field to an engine process and streams the reply
   through unchanged. It forwards only an allow-list of paths.
-- A request for a model that is known but not loaded starts a load, and the request
-  waits. Streaming requests get keep-alive comments while they wait.
+- A request for a model that is known but not loaded starts a load when the engine of
+  the model is in `gateway.on_demand_engines` (default: Basalt alone), and the request
+  waits. Streaming requests get keep-alive comments while they wait. The load unloads
+  the model that runs, of any engine, unless it is pinned or answers a request: pin a
+  model that must stay.
+- A request for a model of another engine that is not loaded starts, unloads, drains
+  and waits for nothing, unless a load of that model runs already, such as one from the
+  workbench: then it waits for it. Otherwise it gets 409 with the code
+  `model_not_on_demand` at once, also when it asks for a stream, with no `Retry-After`.
+  An empty list turns the load on demand off. The Settings page changes the list, and
+  the gateway follows it at the next request (decision D44).
 - A load on demand that fails answers 503 with the code `model_load_failed`. The error
   object holds the failure class and code of the fleet as `failure_class` and
   `failure_code`, the time as `failed_at`, and one sentence that names no path, host or
   log line. While the fleet remembers the failed load of a model (section 6.2), a request
   for that model gets this answer at once, without `Retry-After`, also when it asks for
   a stream, and nothing is loaded or unloaded.
-- `/v1/models` lists every model that can be served, with its real context length, not
-  only the loaded ones.
+- `/v1/models` lists the loaded model, of any engine, and every model that the gateway
+  loads on demand, each with its real context length. A key of the scope `inference`
+  cannot list the models.
 - The gateway strips the client's credentials and adds the engine's own key.
 - On loopback the gateway holds both loopback addresses, `127.0.0.1` and `[::1]`, with
   its port. Clients are set up with `localhost` more often than with an address, and a
@@ -552,6 +562,9 @@ classified reason and the log tail.
   whole GPU is exclusive. Memory used by processes Spork did not start is counted.
 - **Eviction**: least recently used first, never a pinned model, never a model with a
   request in flight.
+- **Load on demand** of the gateway loads only models of the engines in
+  `gateway.on_demand_engines`, Basalt by default. It unloads the model that runs, of any
+  engine, by the eviction rule above, so a pin protects a model that must stay.
 - **Idle unload**: one idle time for every model, off until the user sets it on the Serve page. A request in flight counts as a use. A pinned model is never unloaded for idleness and never evicted; a person can still unload it. The fleet names the reason of a stop that it made by itself.
 - **Re-attach** after a daemon restart: a ready engine is taken over when its process ID,
   creation time and program name match the state file, its adapter exists, the fleet's
@@ -750,3 +763,4 @@ edit old rows; supersede them.
 | D41 | 2026-12-19 | A start with no settings uses the saved settings of the model. On an engine whose cache grows with the conversation, a start whose settings hold no context length gets the full context of the model. A start with settings uses those alone. | A model that states a context of a million tokens started with the engine default of 8,192 tokens and refused a prompt of 40,000. On such an engine the full context costs no memory at the start, so the default takes nothing from the owner. An engine that may hold memory for the whole context keeps its own default until the owner decides. |
 | D42 | 2026-12-19 | A load on demand that fails before its model is ready brings back the model that its swap unloaded, once. The fleet remembers the failed load in memory for 15 minutes, keyed by the model files, the engine copy and the launch settings; while the record holds, the gateway answers a request for that model at once and starts and stops nothing. A load from the workbench always tries. | A client that sends the same request again unloaded the working model and started the engine at each try, and left nothing loaded. The record lives in memory only, so a restart of the daemon, a change of the files, the engine or the settings, or a load by the owner gives the model a new try. |
 | D43 | 2026-12-19 | The daemon keeps the notifications of the workbench and sends each as a kind with parameters. The workbench writes the words. A key per fact stops duplicates, and a dismissed key is remembered for 30 days. | The words follow the string table and plain speech, and no text of the server is shown as markup. A check that runs every day must not raise the same fact every day. |
+| D44 | 2026-12-19 | The gateway loads a model on demand only when its engine is in `gateway.on_demand_engines`, Basalt alone by default. A request for a model of another engine that is not loaded gets `model_not_on_demand` at once and changes nothing; the owner loads that model from the workbench. Which model a load on demand unloads does not change. | Basalt is the fastest engine on the machine and its loads take seconds. A load of another engine can take minutes, or fail for reasons that Spork cannot see before the start, and a client that names such a model by mistake must not unload the model that works. |

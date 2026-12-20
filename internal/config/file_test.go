@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -142,7 +143,7 @@ func TestLoadRefusesWhatIsNotASetting(t *testing.T) {
 		{
 			name: "a key that nothing is close to",
 			text: "# c\n\n[gateway]\ncolour = \"red\"\n",
-			want: []string{`"gateway.colour"`, "line 4", "did you mean gateway.host, gateway.port, gateway.lan, gateway.load_on_demand?"},
+			want: []string{`"gateway.colour"`, "line 4", "did you mean gateway.host, gateway.port, gateway.lan, gateway.load_on_demand, gateway.on_demand_engines?"},
 		},
 		{
 			name: "a mistyped section",
@@ -670,6 +671,45 @@ func TestSaveKeepsTheOldFileWhenTheSettingsHaveNoTOMLForm(t *testing.T) {
 				t.Errorf("the failed save changed the file:\n%s", data)
 			}
 		})
+	}
+}
+
+func TestOnDemandEnginesDefaultToBasaltAndAnEmptyListStays(t *testing.T) {
+	cfg, err := Load(writeConfig(t, "[gateway]\nport = 9000\n"))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got := cfg.Gateway.OnDemandEngines; !slices.Equal(got, []string{EngineBasalt}) {
+		t.Errorf("a file without the key gives %q, want the default [basalt]", got)
+	}
+
+	cfg, err = Load(writeConfig(t, "[gateway]\non_demand_engines = []\n"))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got := cfg.Gateway.OnDemandEngines; got == nil || len(got) != 0 {
+		t.Errorf("on_demand_engines = [] gives %#v, want the empty list", got)
+	}
+
+	path := filepath.Join(t.TempDir(), "config.toml")
+	off := Default()
+	off.Gateway.OnDemandEngines = []string{}
+	if err := Save(path, off); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "on_demand_engines = []\n") {
+		t.Errorf("the file does not hold the empty list:\n%s", data)
+	}
+	back, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got := back.Gateway.OnDemandEngines; got == nil || len(got) != 0 {
+		t.Errorf("the saved empty list reads back as %#v", got)
 	}
 }
 

@@ -88,6 +88,9 @@ const (
 	// CodeInvalidChoice: a setting with a fixed list of values has another
 	// value.
 	CodeInvalidChoice = "invalid_choice"
+	// CodeRepeatedEntry: a list with a fixed list of values names one value
+	// twice.
+	CodeRepeatedEntry = "repeated_entry"
 	// CodeInvalidHost: the gateway host is not an IP address, or the control
 	// host is not a loopback IPv4 address or 0.0.0.0.
 	CodeInvalidHost = "invalid_host"

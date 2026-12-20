@@ -176,7 +176,7 @@ func TestSetDoesNotShareAListWithACopy(t *testing.T) {
 
 func TestIsList(t *testing.T) {
 	for _, key := range Keys() {
-		if got, want := IsList(key), key == "models.extra_dirs" || key == "engines.dirs"; got != want {
+		if got, want := IsList(key), key == "models.extra_dirs" || key == "engines.dirs" || key == "gateway.on_demand_engines"; got != want {
 			t.Errorf("IsList(%s) = %v, want %v", key, got, want)
 		}
 	}
@@ -204,7 +204,7 @@ func TestNearKeys(t *testing.T) {
 		{"gateway.lan_mode", []string{"gateway.lan"}},
 		{"logs.max_size", []string{"logs.max_size_mb"}},
 		{"power.lid", []string{"power.lid_policy"}},
-		{"gateway.", []string{"gateway.host", "gateway.port", "gateway.lan", "gateway.load_on_demand"}},
+		{"gateway.", []string{"gateway.host", "gateway.port", "gateway.lan", "gateway.load_on_demand", "gateway.on_demand_engines"}},
 		// One key is one slip away and another is two away: only the first.
 		{"engines.port_mim", []string{"engines.port_min"}},
 		// Two keys are one slip away.
@@ -216,8 +216,8 @@ func TestNearKeys(t *testing.T) {
 		// A name or a section without the other half.
 		{"port", []string{"control.port", "gateway.port"}},
 		{"theme", []string{"ui.theme"}},
-		{"gateway", []string{"gateway.host", "gateway.port", "gateway.lan", "gateway.load_on_demand"}},
-		{"gatway", []string{"gateway.host", "gateway.port", "gateway.lan", "gateway.load_on_demand"}},
+		{"gateway", []string{"gateway.host", "gateway.port", "gateway.lan", "gateway.load_on_demand", "gateway.on_demand_engines"}},
+		{"gatway", []string{"gateway.host", "gateway.port", "gateway.lan", "gateway.load_on_demand", "gateway.on_demand_engines"}},
 		{"ui", []string{"ui.theme", "ui.plain_speech"}},
 		{"log", []string{"logs.max_size_mb", "logs.max_files"}},
 		// Only the section exists.

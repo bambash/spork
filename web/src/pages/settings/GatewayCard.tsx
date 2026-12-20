@@ -4,6 +4,7 @@ import type { GatewaySettings } from "../../api/types.gen";
 import { useT } from "../../strings";
 import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
+import { Checkbox } from "../../ui/Checkbox";
 import { Command } from "../../ui/Command";
 import { Notice } from "../../ui/Notice";
 import { Segmented } from "../../ui/Segmented";
@@ -11,7 +12,16 @@ import { Spinner } from "../../ui/Spinner";
 import { TextField } from "../../ui/TextField";
 import { isNotAvailable } from "../serve/fleet";
 import { messageOf } from "../serve/Serve";
-import { fieldOf, hostOf, modeOf, parsePort, useGatewaySettings, useSaveGateway, type AddressMode } from "./gateway";
+import {
+  fieldOf,
+  hostOf,
+  modeOf,
+  parsePort,
+  toggleEngine,
+  useGatewaySettings,
+  useSaveGateway,
+  type AddressMode,
+} from "./gateway";
 import { useGatewayKeys } from "./keys";
 import styles from "./Settings.module.css";
 
@@ -47,6 +57,9 @@ function GatewayForm({ saved }: { readonly saved: GatewaySettings }) {
   const [mode, setMode] = useState<AddressMode>(() => modeOf(saved.host));
   const [typed, setTyped] = useState(() => (modeOf(saved.host) === "address" ? saved.host : ""));
   const [portText, setPortText] = useState(() => String(saved.port));
+  const [engines, setEngines] = useState<readonly string[]>(() => saved.on_demand_engines);
+  // Whether the last save sent another address. It picks the success notice.
+  const [moved, setMoved] = useState(true);
   const [local, setLocal] = useState<LocalProblem | null>(null);
 
   const onSubmit = (event: FormEvent<HTMLFormElement>): void => {
@@ -66,7 +79,8 @@ function GatewayForm({ saved }: { readonly saved: GatewaySettings }) {
       return;
     }
     setLocal(null);
-    save.mutate({ host, port });
+    setMoved(host !== saved.host || port !== saved.port);
+    save.mutate({ host, port, on_demand_engines: [...engines] });
   };
 
   const onMode = (next: AddressMode): void => {
@@ -75,14 +89,21 @@ function GatewayForm({ saved }: { readonly saved: GatewaySettings }) {
     save.reset();
   };
 
+  const onEngine = (id: string, on: boolean): void => {
+    setEngines(toggleEngine(engines, saved.on_demand_choices, id, on));
+    save.reset();
+  };
+
   const serverField = save.isError ? fieldOf(save.error) : null;
   // An error of the host shows beside the typed address. With another choice
   // there is no field to show it beside, so it goes into the notice.
-  const besideField = serverField === "port" || (serverField === "host" && mode === "address");
+  const besideField =
+    serverField === "port" || serverField === "engines" || (serverField === "host" && mode === "address");
   const hostError =
     local?.field === "host" ? local.message : serverField === "host" ? messageOf(t, save.error) : undefined;
   const portError =
     local?.field === "port" ? local.message : serverField === "port" ? messageOf(t, save.error) : undefined;
+  const enginesError = serverField === "engines" ? messageOf(t, save.error) : undefined;
 
   return (
     <form className={styles.form} onSubmit={onSubmit} noValidate>
@@ -123,6 +144,21 @@ function GatewayForm({ saved }: { readonly saved: GatewaySettings }) {
         onChange={(event) => setPortText(event.target.value)}
         className={styles.port}
       />
+      {saved.on_demand_choices.length > 0 ? (
+        <fieldset className={styles.engines}>
+          <legend className={styles.legend}>{t("settings.gateway.onDemand.title")}</legend>
+          <p className={styles.quiet}>{t("settings.gateway.onDemand.body")}</p>
+          {saved.on_demand_choices.map((choice) => (
+            <Checkbox
+              key={choice.id}
+              label={choice.name}
+              checked={engines.includes(choice.id)}
+              onChange={(event) => onEngine(choice.id, event.currentTarget.checked)}
+            />
+          ))}
+          {enginesError !== undefined ? <Notice kind="failure" live title={enginesError} /> : null}
+        </fieldset>
+      ) : null}
       {mode !== "local" && noKey ? (
         <Notice kind="caution" title={t("settings.gateway.lan.noKey.title")}>
           {t("settings.gateway.lan.noKey.body")}
@@ -138,7 +174,9 @@ function GatewayForm({ saved }: { readonly saved: GatewaySettings }) {
           {t("action.save")}
         </Button>
       </div>
-      {save.isSuccess ? <Notice kind="success" live title={t("settings.gateway.saved")} /> : null}
+      {save.isSuccess ? (
+        <Notice kind="success" live title={t(moved ? "settings.gateway.saved" : "settings.gateway.savedOnDemand")} />
+      ) : null}
       {save.isError && !besideField ? (
         <Notice kind="failure" live title={t("settings.gateway.saveFailed")}>
           {messageOf(t, save.error)}

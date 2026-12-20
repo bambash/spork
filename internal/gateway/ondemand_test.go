@@ -48,10 +48,13 @@ type fakeFleet struct {
 	// checkErr is the answer of CheckLoad, and readyErr the answer of Ready
 	// for the instance that loads.
 	checkErr, readyErr error
-	swaps              int
-	stopped            []string
-	swapCtx            context.Context
-	next               int
+	// onLoading, when set, runs at the start of each Loading call, before
+	// the mutex is taken. It lets a test change the fleet between two calls.
+	onLoading func()
+	swaps     int
+	stopped   []string
+	swapCtx   context.Context
+	next      int
 }
 
 func newFakeFleet(t *testing.T, models ...gateway.Model) *fakeFleet {
@@ -113,6 +116,30 @@ func (f *fakeFleet) Swap(ctx context.Context, modelID, replace string) (string, 
 	target := f.targetLocked("inst-"+strconv.Itoa(f.next), modelID)
 	f.loading = &target
 	return target.InstanceID, nil
+}
+
+func (f *fakeFleet) Loading(modelID string) string {
+	f.mu.Lock()
+	hook := f.onLoading
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.loading != nil && f.loading.ModelID == modelID {
+		return f.loading.InstanceID
+	}
+	return ""
+}
+
+// startLoad starts a load of the model as the workbench does: no swap. The
+// instance is ready when the gate opens.
+func (f *fakeFleet) startLoad(modelID, instanceID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	target := f.targetLocked(instanceID, modelID)
+	f.loading = &target
 }
 
 func (f *fakeFleet) Ready(id string) (bool, error) {
@@ -181,6 +208,7 @@ func demandRig(t *testing.T, f *fakeFleet, change ...func(*gateway.DemandOptions
 	t.Helper()
 	opts := gateway.DemandOptions{
 		Fleet: f, Enabled: true, Poll: time.Millisecond, KeepAlive: 20 * time.Millisecond,
+		OnDemandEngines: []string{"fake"}, EngineNames: testEngineNames,
 		Logger: slog.New(slog.DiscardHandler),
 	}
 	for _, c := range change {

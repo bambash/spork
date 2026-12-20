@@ -151,8 +151,8 @@ type Services struct {
 	Chat http.Handler `feature:"chat"`
 	// Vitals holds the samples of the vitals sampler.
 	Vitals Vitals `feature:"vitals"`
-	// GatewaySettings reads and changes the address and the port of the
-	// gateway while the daemon runs.
+	// GatewaySettings reads and changes the address, the port and the
+	// engines of the load on demand of the gateway while the daemon runs.
 	GatewaySettings GatewaySettings `feature:"gateway_settings"`
 	// Doctor runs the health checks and applies and undoes their fixes.
 	Doctor Doctor `feature:"doctor"`

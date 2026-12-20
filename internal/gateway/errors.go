@@ -72,6 +72,7 @@ const (
 	codeModelLoading       = "model_loading"
 	codeModelBusy          = "model_busy"
 	codeLoadFailed         = "model_load_failed"
+	codeModelNotOnDemand   = "model_not_on_demand"
 	codeInvalidKey         = "invalid_api_key"
 	codeKeyScope           = "key_scope"
 	codeKeysUnreadable     = "keys_unreadable"
