@@ -56,9 +56,21 @@ type Model struct {
 	Engine string
 	// Format is the format of the model files.
 	Format string
-	// ContextLength is the context length of the model in tokens, or 0 when
-	// it is not known.
+	// ContextLength is the context length in tokens that a request gets:
+	// the context of the instance when the model is loaded or loading, else
+	// the one that a start with no settings gives. It is 0 when it is not
+	// known.
 	ContextLength int
+	// MaxOutputTokens is the longest reply in tokens that the model list
+	// states, or 0 when it states none.
+	MaxOutputTokens int
+	// Vision says that the model takes images.
+	Vision bool
+	// Reasoning says whether the model reasons, or nil when it is not known.
+	Reasoning *bool
+	// ReasoningLevels are the reasoning levels of the model, such as "low".
+	// The model list states them only when Reasoning is true.
+	ReasoningLevels []string
 }
 
 // Fleet is what load on demand asks of the fleet. The daemon adapts the
@@ -414,14 +426,7 @@ func (d *Demand) list(ctx context.Context, targets []Target, created int64) []ma
 		if loaded[m.ID] {
 			state = stateLoaded
 		}
-		entry := map[string]any{
-			"id": ids[m.ID], "object": "model", "created": created, "owned_by": "spork",
-			"state": state, "engine": m.Engine, "format": m.Format,
-		}
-		if m.ContextLength > 0 {
-			entry["context_length"] = m.ContextLength
-		}
-		data = append(data, entry)
+		data = append(data, listEntry(m, ids[m.ID], state, created))
 	}
 	var others []Target
 	for _, t := range targets {

@@ -48,7 +48,7 @@ type Fleet interface {
 // fleet routes.
 func fleetStatus(code string) (int, bool) {
 	switch code {
-	case apitypes.CodeInvalidRequest, apitypes.CodeOptionValueInvalid:
+	case apitypes.CodeInvalidRequest, apitypes.CodeOptionValueInvalid, apitypes.CodeFactInvalid:
 		return http.StatusBadRequest, true
 	case apitypes.CodeModelNotFound, apitypes.CodeInstanceNotFound:
 		return http.StatusNotFound, true

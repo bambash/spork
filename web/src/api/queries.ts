@@ -25,6 +25,8 @@ export const queryKeys = {
   models: ["models"],
   /** GET /api/v1/models/{id}/settings. The query adds the model ID. */
   modelSettings: ["models.settings"],
+  /** GET /api/v1/models/{id}/facts: what the model list of the gateway states. The query adds the model ID. */
+  modelFacts: ["models.facts"],
   /** GET /api/v1/fleet. */
   fleet: ["fleet"],
   /** GET /api/v1/fleet/instances/{id}/log. The query adds the instance ID. */
@@ -90,7 +92,8 @@ export const queryKeys = {
  */
 export const topicQueries: Readonly<Record<string, readonly QueryKey[]>> = {
   // Every change of an instance: its state, its progress, its end.
-  [TopicFleetInstance]: [queryKeys.fleet, queryKeys.fleetLog],
+  // A load or an unload also changes the context that the model list states.
+  [TopicFleetInstance]: [queryKeys.fleet, queryKeys.fleetLog, queryKeys.modelFacts],
   // A change of the idle time or of the pinned models.
   [TopicFleetPolicy]: [queryKeys.fleetPolicy],
   // A change of a download: its state, a file, its progress while it runs.

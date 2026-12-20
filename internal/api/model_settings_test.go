@@ -32,6 +32,11 @@ type stubModelSettings struct {
 	clears []string
 	out    fleet.ModelSettings
 	err    error
+	// The facts that the facts methods answer, and their calls.
+	factsOut    fleet.ModelFacts
+	factsErr    error
+	factsSaves  []factsCall
+	factsClears []string
 }
 
 var _ ModelSettings = (*stubModelSettings)(nil)
@@ -48,6 +53,32 @@ func (s *stubModelSettings) ClearSettings(_ context.Context, modelID string) (fl
 	defer s.mu.Unlock()
 	s.clears = append(s.clears, modelID)
 	return s.out, s.err
+}
+
+// factsCall is one call of SaveFacts.
+type factsCall struct {
+	model string
+	facts fleet.OwnerFacts
+}
+
+func (s *stubModelSettings) Facts(_ context.Context, _ string) (fleet.ModelFacts, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.factsOut, s.factsErr
+}
+
+func (s *stubModelSettings) SaveFacts(_ context.Context, modelID string, facts fleet.OwnerFacts) (fleet.ModelFacts, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.factsSaves = append(s.factsSaves, factsCall{model: modelID, facts: facts})
+	return s.factsOut, s.factsErr
+}
+
+func (s *stubModelSettings) ClearFacts(_ context.Context, modelID string) (fleet.ModelFacts, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.factsClears = append(s.factsClears, modelID)
+	return s.factsOut, s.factsErr
 }
 
 // newModelSettingsHarness builds a server whose ModelSettings service is a
