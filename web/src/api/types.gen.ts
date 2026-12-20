@@ -1249,10 +1249,27 @@ export interface EngineRelease {
    */
   installed: boolean;
   /**
-   * Newer is true when the version is newer than the version of the
-   * default copy. It is false when the engine has no default copy.
+   * Newer is true when the release is newer than the default copy by the
+   * order of its repository. It is false when the engine has no default
+   * copy, or when DefaultComparable of the answer is false.
    */
   newer: boolean;
+  /**
+   * Verified is true when Spork checks the release with a key that it pins:
+   * the release has its signed manifest and comes from the default
+   * repository of the engine. An install from another repository can still
+   * find a valid signature of that key; the job then counts it verified.
+   */
+  verified: boolean;
+  /**
+   * Installable is true when Spork can install the release now.
+   */
+  installable: boolean;
+  /**
+   * Blocked says why Installable is false: one of the EngineReleaseBlocked
+   * values. It is empty when Installable is true.
+   */
+  blocked: string;
 }
 /**
  * EngineReleases is the answer of GET /api/v1/engines/{engine}/releases.
@@ -1284,6 +1301,28 @@ export interface EngineReleases {
    */
   default_version: string;
   /**
+   * Repository is the repository that the list comes from, in its
+   * canonical form, such as "jesdga95/basalt".
+   */
+  repository: string;
+  /**
+   * Trust is the trust state of Repository: one of the EngineRepo states.
+   */
+  trust: string;
+  /**
+   * DefaultComparable is true when the releases order against the default
+   * copy: it came from Repository, or it is a copy that Spork did not
+   * install and Repository is the default repository of the engine. When
+   * it is false, no release is Newer and the daily check raises no notice.
+   */
+  default_comparable: boolean;
+  /**
+   * Latest is the version of the newest release that is not a pre-release
+   * and that Spork can install, now or once the repository is accepted. It
+   * is empty when there is none.
+   */
+  latest: string;
+  /**
    * CanInstall is false for a session that was made from another machine:
    * it cannot start or cancel an install.
    */
@@ -1293,6 +1332,107 @@ export interface EngineReleases {
    */
   releases: EngineRelease[];
 }
+/**
+ * EngineReleaseBlockedNoArchive: the release has no archive for this
+ * platform.
+ */
+export const EngineReleaseBlockedNoArchive = "no_archive";
+/**
+ * EngineReleaseBlockedNoChecksum: the release lacks a file that the
+ * install checks the archive with, such as its manifest. Spork never
+ * installs such a release.
+ */
+export const EngineReleaseBlockedNoChecksum = "no_checksum";
+/**
+ * EngineReleaseBlockedNotAccepted: Spork cannot verify the release, and
+ * the owner has not accepted its repository.
+ */
+export const EngineReleaseBlockedNotAccepted = "not_accepted";
+/**
+ * EngineRepoVerified: Spork checks the releases of the repository with a
+ * key that it pins. Today that is the default repository of Basalt.
+ */
+export const EngineRepoVerified = "verified";
+/**
+ * EngineRepoAccepted: Spork cannot verify the releases, and the owner
+ * accepted installs from this repository.
+ */
+export const EngineRepoAccepted = "accepted";
+/**
+ * EngineRepoNotAccepted: Spork cannot verify the releases, and the owner
+ * has not accepted the repository. Spork installs none of its releases
+ * that are not verified.
+ */
+export const EngineRepoNotAccepted = "not_accepted";
+/**
+ * EngineRepository is the answer of GET and PUT
+ * /api/v1/engines/{engine}/repository.
+ */
+export interface EngineRepository {
+  /**
+   * Engine is the ID of the engine.
+   */
+  engine: string;
+  /**
+   * Saved is engines.repos.<engine>.repo as the config file holds it.
+   * Empty means the default repository.
+   */
+  saved: string;
+  /**
+   * Default is the default repository of the engine.
+   */
+  default: string;
+  /**
+   * Effective is the repository that Spork follows now, in its canonical
+   * form. It is empty when Problem is set.
+   */
+  effective: string;
+  /**
+   * URL is the address of the page of Effective, or empty.
+   */
+  url: string;
+  /**
+   * Trust is one of the EngineRepo trust states.
+   */
+  trust: string;
+  /**
+   * HasChannel is false while Spork cannot install the engine: it then
+   * reads no release of the repository.
+   */
+  has_channel: boolean;
+  /**
+   * Problem says why Spork cannot use the saved repository, or is empty.
+   * Spork reads no release of the engine until the owner corrects it.
+   */
+  problem: string;
+  /**
+   * CanChange is false for a session that was made from another machine.
+   */
+  can_change: boolean;
+}
+/**
+ * EngineRepositoryRequest is the body of PUT
+ * /api/v1/engines/{engine}/repository. It replaces both parts of the
+ * setting.
+ */
+export interface EngineRepositoryRequest {
+  /**
+   * Repo is the repository to follow: owner/name for GitHub, or
+   * https://host/owner/name. Empty, or the default repository, means the
+   * default repository.
+   */
+  repo: string;
+  /**
+   * Accept accepts installs that Spork cannot verify from Repo. False
+   * withdraws an earlier acceptance.
+   */
+  accept: boolean;
+}
+/**
+ * EngineRepositoryFieldRepo is the field of a refusal of the repository
+ * route, in the detail "field".
+ */
+export const EngineRepositoryFieldRepo = "repo";
 /**
  * EngineInstallRequest is the body of POST /api/v1/engines/{engine}/installs.
  */
@@ -1523,6 +1663,14 @@ export const InstallFailureInternal = "internal_error";
  */
 export const InstallFailurePathOutsideHome = "path_outside_home";
 /**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailureChecksumMissing = "checksum_missing";
+/**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailureRepoNotAccepted = "repository_not_accepted";
+/**
  * EngineInstallStep is one step of an install job.
  */
 export interface EngineInstallStep {
@@ -1687,6 +1835,11 @@ export const CodeEngineFeedFailed = "engine_feed_failed";
  * The status is 409.
  */
 export const CodeEngineCopyDefault = "engine_copy_default";
+/**
+ * CodeEngineRepoInvalid: the config file names a repository for the
+ * engine that Spork cannot follow. The status is 409.
+ */
+export const CodeEngineRepoInvalid = "engine_repo_invalid";
 
 //////////
 // source: engines.go

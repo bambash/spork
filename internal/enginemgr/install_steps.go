@@ -134,9 +134,12 @@ type stepOutcome struct {
 
 // work is one run of a job.
 type work struct {
-	in           *Installer
-	j            *job
-	ch           Channel
+	in *Installer
+	j  *job
+	ch Channel
+	// repo is the repository that the job installs from, as it was when the
+	// job started.
+	repo         Repo
 	version      string
 	makeDefault  bool
 	final        string
@@ -221,9 +224,11 @@ func (w *work) steps(ctx context.Context) error {
 	return nil
 }
 
-// release reads and verifies the manifest of the release.
+// release reads the manifest of the release and checks it. A release without
+// a checksum, and a release that Spork cannot verify from a repository that
+// the owner has not accepted, stop here, before any download of the archive.
 func (w *work) release(ctx context.Context) (stepOutcome, error) {
-	a, err := w.ch.Resolve(ctx, w.in.fetch, w.version, w.in.platform)
+	a, err := w.ch.Resolve(ctx, w.in.fetch, w.repo, w.version, w.in.platform)
 	if err != nil {
 		return stepOutcome{}, err
 	}
@@ -231,7 +236,20 @@ func (w *work) release(ctx context.Context) (stepOutcome, error) {
 	if a.Name == "" || filepath.Base(a.Name) != a.Name || strings.ContainsAny(a.Name, `/\:`) {
 		return stepOutcome{}, fail(apitypes.InstallFailureManifestUnreadable, "The manifest names the archive %q, which is not a plain file name.", a.Name)
 	}
+	if a.SHA256 == "" {
+		return stepOutcome{}, fail(apitypes.InstallFailureChecksumMissing,
+			"%s %s from %s names no SHA-256 for its archive, so Spork cannot check the download. Spork does not install a release without a checksum.",
+			w.ch.Engine(), w.version, w.repo.Name)
+	}
+	if !a.Verified && !w.repo.Accepted {
+		return stepOutcome{}, fail(apitypes.InstallFailureRepoNotAccepted,
+			"No key that Spork pins signs %s %s from %s, so Spork cannot verify it. Spork installs it only after you accept this repository on the Engines page.",
+			w.ch.Engine(), w.version, w.repo.Name)
+	}
 	w.archive = a
+	if !a.Verified {
+		return stepOutcome{note: fmt.Sprintf("%s, %s, not verified: the checksum comes from the release, not from a key that Spork pins.", a.Tag, sizeText(a.Size))}, nil
+	}
 	return stepOutcome{note: fmt.Sprintf("%s, %s, signed.", a.Tag, sizeText(a.Size))}, nil
 }
 
@@ -289,7 +307,10 @@ func (w *work) download(ctx context.Context) (stepOutcome, error) {
 		return stepOutcome{}, err
 	}
 	w.archivePath, w.archiveSHA = res.Path, res.SHA256
-	return stepOutcome{note: "The size and the SHA-256 match the signed manifest."}, nil
+	if w.archive.Verified {
+		return stepOutcome{note: "The size and the SHA-256 match the signed manifest."}, nil
+	}
+	return stepOutcome{note: "The size and the SHA-256 match the manifest of the release."}, nil
 }
 
 // unpack unpacks the archive with the limits of the unpack and checks the
@@ -472,7 +493,7 @@ func (w *work) register(ctx context.Context) (stepOutcome, error) {
 	}
 	inst.Managed = true
 	rec, err := w.in.host.Register(ctx, w.ch.Engine(), w.final, inst, Managed{
-		Channel: "upstream", Tag: w.archive.Tag, Commit: w.archive.Commit,
+		Channel: "upstream", Repo: w.repo.Name, Tag: w.archive.Tag, Commit: w.archive.Commit,
 		Archive: w.archive.Name, ArchiveSHA256: w.archiveSHA,
 		Libraries: w.libs, LibrariesFrom: w.libsFrom, UVVersion: w.uvVersion,
 		InstalledAt: w.in.now().UTC(),

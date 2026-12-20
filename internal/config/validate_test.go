@@ -625,3 +625,46 @@ func TestCodesAreStable(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateRefusesABadEngineRepository(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(*Config)
+		want   []found
+	}{
+		{
+			name:   "a repository over plain HTTP",
+			change: func(c *Config) { c.Engines.Repos.Basalt.Repo = "http://forge.example/a/b" },
+			want:   []found{{CodeRepoNotHTTPS, "engines.repos.basalt.repo"}},
+		},
+		{
+			name:   "an accepted repository that is not a repository",
+			change: func(c *Config) { c.Engines.Repos.VLLM.Accepted = "nope" },
+			want:   []found{{CodeRepoInvalid, "engines.repos.vllm.accepted"}},
+		},
+		{
+			name: "a GitHub repository and empty values",
+			change: func(c *Config) {
+				c.Engines.Repos.LlamaCpp.Repo = "someone/llama.cpp"
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := Default()
+			tt.change(&cfg)
+			problems := cfg.validate("linux")
+			if len(problems) != len(tt.want) {
+				t.Fatalf("problems = %+v, want %d", problems, len(tt.want))
+			}
+			for i, p := range problems {
+				if p.Code != tt.want[i].code || p.Key != tt.want[i].key {
+					t.Errorf("problem %d = {%s %s}, want {%s %s}", i, p.Code, p.Key, tt.want[i].code, tt.want[i].key)
+				}
+				if !strings.HasSuffix(p.Message, ".") || strings.Contains(p.Message, "\n") {
+					t.Errorf("message %q is not one line that ends with a period", p.Message)
+				}
+			}
+		})
+	}
+}

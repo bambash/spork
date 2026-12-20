@@ -25,6 +25,14 @@ type EngineInstalls interface {
 	Installs(ctx context.Context, engineID string) (apitypes.EngineInstallList, error)
 	// Cancel ends a running job and returns it.
 	Cancel(ctx context.Context, engineID, jobID string) (apitypes.EngineInstall, error)
+	// Repository returns the repository setting of the engine and the
+	// repository that it follows now.
+	Repository(ctx context.Context, engineID string) (apitypes.EngineRepository, error)
+	// SetRepository saves the repository of the engine and the acceptance of
+	// installs that Spork cannot verify from it. A text that is not a
+	// repository is a config.Problem with the code repo_invalid or
+	// repo_not_https.
+	SetRepository(ctx context.Context, engineID string, req apitypes.EngineRepositoryRequest) (apitypes.EngineRepository, error)
 }
 
 // engineInstallStatus returns the status of the answer for a code of the
@@ -35,7 +43,7 @@ func engineInstallStatus(code string) (int, bool) {
 		return http.StatusNotFound, true
 	case apitypes.CodeEngineVersionInvalid:
 		return http.StatusBadRequest, true
-	case apitypes.CodeEngineVersionInstalled, apitypes.CodeEngineInstallRunning, apitypes.CodeEngineInstallEnded:
+	case apitypes.CodeEngineVersionInstalled, apitypes.CodeEngineInstallRunning, apitypes.CodeEngineInstallEnded, apitypes.CodeEngineRepoInvalid:
 		return http.StatusConflict, true
 	case apitypes.CodeEngineFeedFailed:
 		return http.StatusBadGateway, true

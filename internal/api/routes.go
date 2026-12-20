@@ -55,6 +55,8 @@ func (s *Server) routes() {
 	s.route("GET /api/v1/engines/{engine}/installs", session, s.handleEngineInstalls)
 	s.route("POST /api/v1/engines/{engine}/installs", session, s.handleEngineInstallStart)
 	s.route("DELETE /api/v1/engines/{engine}/installs/{job}", session, s.handleEngineInstallCancel)
+	s.route("GET /api/v1/engines/{engine}/repository", session, s.handleEngineRepository)
+	s.route("PUT /api/v1/engines/{engine}/repository", session, s.handleEngineRepositoryPut)
 	s.route("GET /api/v1/fleet", session, s.handleFleet)
 	s.route("POST /api/v1/fleet/instances", session, s.handleInstanceStart)
 	s.route("DELETE /api/v1/fleet/instances/{id}", session, s.handleInstanceStop)

@@ -659,6 +659,8 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 		request(http.MethodGet, "/api/v1/engines/basalt/installs", at, withBearer(s.token)),
 		request(http.MethodPost, "/api/v1/engines/basalt/installs", at, withBearer(s.token), withJSON(`{"version":"0.10.0"}`)),
 		request(http.MethodDelete, "/api/v1/engines/basalt/installs/j-0a0b0c0d0e0f", at, withBearer(s.token)),
+		request(http.MethodGet, "/api/v1/engines/basalt/repository", at, withBearer(s.token)),
+		request(http.MethodPut, "/api/v1/engines/basalt/repository", at, withBearer(s.token), withJSON(`{"repo":"","accept":false}`)),
 		request(http.MethodGet, "/api/v1/settings/engines", at, withBearer(s.token)),
 		request(http.MethodPut, "/api/v1/settings/engines", at, withBearer(s.token), withJSON(`{"dirs":[]}`)),
 		request(http.MethodGet, "/api/v1/settings/control", at, withBearer(s.token)),

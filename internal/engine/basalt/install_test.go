@@ -107,7 +107,8 @@ func TestVerifyManifestTakesASignedManifestOfTheRelease(t *testing.T) {
 	want := ReleaseArchive{
 		Version: "1.2.0", Tag: "v1.2.0", Commit: strings.Repeat("ab", 20), MinDriver: 580,
 		Name: "basalt-v1.2.0-windows-arm64.zip", Size: 1234, SHA256: strings.Repeat("cd", 32),
-		URL: "https://downloads.example/v1.2.0/basalt-v1.2.0-windows-arm64.zip",
+		URL:      "https://downloads.example/v1.2.0/basalt-v1.2.0-windows-arm64.zip",
+		Verified: true,
 	}
 	if got != want {
 		t.Errorf("archive = %+v, want %+v", got, want)
@@ -285,6 +286,9 @@ func TestReadManifestOverTheNetwork(t *testing.T) {
 	if got.Name != "basalt-v1.2.0-windows-arm64.zip" || got.Tag != "v1.2.0" || got.URL != srv.URL+"/dl/v1.2.0/basalt-v1.2.0-windows-arm64.zip" {
 		t.Errorf("archive = %+v", got)
 	}
+	if !got.Verified {
+		t.Error("a manifest with a valid signature is not verified")
+	}
 	if n := requests.Load(); n != 2 {
 		t.Errorf("requests after the first read = %d, want 2", n)
 	}
@@ -306,4 +310,67 @@ func TestDoctorArgs(t *testing.T) {
 	if got, want := DoctorArgs(45678), []string{"doctor", "--json", "--port", "45678"}; !slices.Equal(got, want) {
 		t.Errorf("DoctorArgs = %q, want %q", got, want)
 	}
+}
+
+func TestReadReleaseWithoutStrict(t *testing.T) {
+	signer := newTestSigner(t)
+	other := newTestSigner(t)
+	body := marshalManifest(t, testManifest("1.2.0", "windows-arm64"))
+	files := map[string][]byte{
+		"/dl/v1.2.0/release.json": body,
+	}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, ok := files[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write(data)
+	}))
+	t.Cleanup(srv.Close)
+	client := fetch.New(fetch.Options{HTTPClient: srv.Client()})
+	spec := InstallSpec{DownloadBase: srv.URL + "/dl", PublicKey: signer.publicKey()}
+	const sigPath = "/dl/v1.2.0/release.json.minisig"
+
+	tests := []struct {
+		name      string
+		signature []byte // nil: no signature file
+		strict    bool
+		verified  bool
+		code      string
+	}{
+		{name: "a signature of the pinned key", signature: signer.sign(body, "basalt v1.2.0"), verified: true},
+		{name: "no signature file", verified: false},
+		{name: "a signature of another key", signature: other.sign(body, "basalt v1.2.0"), verified: false},
+		{name: "a valid signature with another comment", signature: signer.sign(body, "basalt v1.1.0"), code: "manifest_mismatch"},
+		{name: "strict without a signature", strict: true, code: "release_not_found"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			delete(files, sigPath)
+			if tt.signature != nil {
+				files[sigPath] = tt.signature
+			}
+			got, err := spec.ReadRelease(t.Context(), client, "1.2.0", "windows-arm64", tt.strict)
+			if tt.code != "" {
+				wantInstallCode(t, err, tt.code)
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Verified != tt.verified {
+				t.Errorf("Verified = %t, want %t", got.Verified, tt.verified)
+			}
+			if got.Name != "basalt-v1.2.0-windows-arm64.zip" || got.Tag != "v1.2.0" {
+				t.Errorf("archive = %+v", got)
+			}
+		})
+	}
+
+	t.Run("no manifest", func(t *testing.T) {
+		delete(files, "/dl/v1.2.0/release.json")
+		_, err := spec.ReadRelease(t.Context(), client, "1.2.0", "windows-arm64", false)
+		wantInstallCode(t, err, "checksum_missing")
+	})
 }

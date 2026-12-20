@@ -43,9 +43,20 @@ type EngineRelease struct {
 	ArchiveBytes int64 `json:"archive_bytes"`
 	// Installed is true when a copy that Spork knows has this version.
 	Installed bool `json:"installed"`
-	// Newer is true when the version is newer than the version of the
-	// default copy. It is false when the engine has no default copy.
+	// Newer is true when the release is newer than the default copy by the
+	// order of its repository. It is false when the engine has no default
+	// copy, or when DefaultComparable of the answer is false.
 	Newer bool `json:"newer"`
+	// Verified is true when Spork checks the release with a key that it pins:
+	// the release has its signed manifest and comes from the default
+	// repository of the engine. An install from another repository can still
+	// find a valid signature of that key; the job then counts it verified.
+	Verified bool `json:"verified"`
+	// Installable is true when Spork can install the release now.
+	Installable bool `json:"installable"`
+	// Blocked says why Installable is false: one of the EngineReleaseBlocked
+	// values. It is empty when Installable is true.
+	Blocked string `json:"blocked"`
 }
 
 // EngineReleases is the answer of GET /api/v1/engines/{engine}/releases.
@@ -65,12 +76,98 @@ type EngineReleases struct {
 	CheckError string `json:"check_error"`
 	// DefaultVersion is the version of the default copy, or empty.
 	DefaultVersion string `json:"default_version"`
+	// Repository is the repository that the list comes from, in its
+	// canonical form, such as "jesdga95/basalt".
+	Repository string `json:"repository"`
+	// Trust is the trust state of Repository: one of the EngineRepo states.
+	Trust string `json:"trust"`
+	// DefaultComparable is true when the releases order against the default
+	// copy: it came from Repository, or it is a copy that Spork did not
+	// install and Repository is the default repository of the engine. When
+	// it is false, no release is Newer and the daily check raises no notice.
+	DefaultComparable bool `json:"default_comparable"`
+	// Latest is the version of the newest release that is not a pre-release
+	// and that Spork can install, now or once the repository is accepted. It
+	// is empty when there is none.
+	Latest string `json:"latest"`
 	// CanInstall is false for a session that was made from another machine:
 	// it cannot start or cancel an install.
 	CanInstall bool `json:"can_install"`
 	// Releases are the releases, the latest publication first, at most 30.
 	Releases []EngineRelease `json:"releases"`
 }
+
+// The values of EngineRelease.Blocked, checked in this order.
+const (
+	// EngineReleaseBlockedNoArchive: the release has no archive for this
+	// platform.
+	EngineReleaseBlockedNoArchive = "no_archive"
+	// EngineReleaseBlockedNoChecksum: the release lacks a file that the
+	// install checks the archive with, such as its manifest. Spork never
+	// installs such a release.
+	EngineReleaseBlockedNoChecksum = "no_checksum"
+	// EngineReleaseBlockedNotAccepted: Spork cannot verify the release, and
+	// the owner has not accepted its repository.
+	EngineReleaseBlockedNotAccepted = "not_accepted"
+)
+
+// The trust states of the repository of an engine.
+const (
+	// EngineRepoVerified: Spork checks the releases of the repository with a
+	// key that it pins. Today that is the default repository of Basalt.
+	EngineRepoVerified = "verified"
+	// EngineRepoAccepted: Spork cannot verify the releases, and the owner
+	// accepted installs from this repository.
+	EngineRepoAccepted = "accepted"
+	// EngineRepoNotAccepted: Spork cannot verify the releases, and the owner
+	// has not accepted the repository. Spork installs none of its releases
+	// that are not verified.
+	EngineRepoNotAccepted = "not_accepted"
+)
+
+// EngineRepository is the answer of GET and PUT
+// /api/v1/engines/{engine}/repository.
+type EngineRepository struct {
+	// Engine is the ID of the engine.
+	Engine string `json:"engine"`
+	// Saved is engines.repos.<engine>.repo as the config file holds it.
+	// Empty means the default repository.
+	Saved string `json:"saved"`
+	// Default is the default repository of the engine.
+	Default string `json:"default"`
+	// Effective is the repository that Spork follows now, in its canonical
+	// form. It is empty when Problem is set.
+	Effective string `json:"effective"`
+	// URL is the address of the page of Effective, or empty.
+	URL string `json:"url"`
+	// Trust is one of the EngineRepo trust states.
+	Trust string `json:"trust"`
+	// HasChannel is false while Spork cannot install the engine: it then
+	// reads no release of the repository.
+	HasChannel bool `json:"has_channel"`
+	// Problem says why Spork cannot use the saved repository, or is empty.
+	// Spork reads no release of the engine until the owner corrects it.
+	Problem string `json:"problem"`
+	// CanChange is false for a session that was made from another machine.
+	CanChange bool `json:"can_change"`
+}
+
+// EngineRepositoryRequest is the body of PUT
+// /api/v1/engines/{engine}/repository. It replaces both parts of the
+// setting.
+type EngineRepositoryRequest struct {
+	// Repo is the repository to follow: owner/name for GitHub, or
+	// https://host/owner/name. Empty, or the default repository, means the
+	// default repository.
+	Repo string `json:"repo"`
+	// Accept accepts installs that Spork cannot verify from Repo. False
+	// withdraws an earlier acceptance.
+	Accept bool `json:"accept"`
+}
+
+// EngineRepositoryFieldRepo is the field of a refusal of the repository
+// route, in the detail "field".
+const EngineRepositoryFieldRepo = "repo"
 
 // EngineInstallRequest is the body of POST /api/v1/engines/{engine}/installs.
 type EngineInstallRequest struct {
@@ -178,6 +275,8 @@ const (
 	InstallFailureRegister           = "register_failed"
 	InstallFailureInternal           = "internal_error"
 	InstallFailurePathOutsideHome    = "path_outside_home"
+	InstallFailureChecksumMissing    = "checksum_missing"
+	InstallFailureRepoNotAccepted    = "repository_not_accepted"
 )
 
 // EngineInstallStep is one step of an install job.
@@ -280,4 +379,7 @@ const (
 	// default copy, so its removal, which deletes its folder, is refused.
 	// The status is 409.
 	CodeEngineCopyDefault = "engine_copy_default"
+	// CodeEngineRepoInvalid: the config file names a repository for the
+	// engine that Spork cannot follow. The status is 409.
+	CodeEngineRepoInvalid = "engine_repo_invalid"
 )

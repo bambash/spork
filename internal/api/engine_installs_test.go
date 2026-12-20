@@ -19,6 +19,7 @@ type stubEngineInstalls struct {
 	releases apitypes.EngineReleases
 	job      apitypes.EngineInstall
 	list     apitypes.EngineInstallList
+	repo     apitypes.EngineRepository
 	err      error
 }
 
@@ -44,6 +45,16 @@ func (s *stubEngineInstalls) Cancel(_ context.Context, engineID, jobID string) (
 	return s.job, s.err
 }
 
+func (s *stubEngineInstalls) Repository(_ context.Context, engineID string) (apitypes.EngineRepository, error) {
+	s.calls = append(s.calls, "repository "+engineID)
+	return s.repo, s.err
+}
+
+func (s *stubEngineInstalls) SetRepository(_ context.Context, engineID string, req apitypes.EngineRepositoryRequest) (apitypes.EngineRepository, error) {
+	s.calls = append(s.calls, fmt.Sprintf("set-repository %s %s %t", engineID, req.Repo, req.Accept))
+	return s.repo, s.err
+}
+
 // testJobID is an invented job ID.
 const testJobID = "j-0a0b0c0d0e0f"
 
@@ -54,6 +65,8 @@ func installRequests(h *harness) []*http.Request {
 		request(http.MethodPost, "/api/v1/engines/basalt/installs", withBearer(h.token), withHost(h.host), withJSON(`{"version":"0.10.0","make_default":true}`)),
 		request(http.MethodGet, "/api/v1/engines/basalt/installs", withBearer(h.token), withHost(h.host)),
 		request(http.MethodDelete, "/api/v1/engines/basalt/installs/"+testJobID, withBearer(h.token), withHost(h.host)),
+		request(http.MethodGet, "/api/v1/engines/basalt/repository", withBearer(h.token), withHost(h.host)),
+		request(http.MethodPut, "/api/v1/engines/basalt/repository", withBearer(h.token), withHost(h.host), withJSON(`{"repo":"someone/basalt-fork","accept":true}`)),
 	}
 }
 

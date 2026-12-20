@@ -38,6 +38,9 @@ func (f fixedCopies) listCopies(context.Context, engine.Engine) (engineCopies, e
 // and refuses an engine without one, as the installer does.
 type channelReleases struct {
 	versions map[string][]string
+	// otherRepo names the engines whose default copy comes from another
+	// repository, so the releases do not order against it.
+	otherRepo map[string]bool
 }
 
 func (c channelReleases) Releases(_ context.Context, id string, _ bool) (apitypes.EngineReleases, error) {
@@ -45,43 +48,111 @@ func (c channelReleases) Releases(_ context.Context, id string, _ bool) (apitype
 	if !ok {
 		return apitypes.EngineReleases{}, &enginemgr.Error{Code: apitypes.CodeEngineChannelNotFound, Message: "no channel"}
 	}
-	out := apitypes.EngineReleases{Engine: id}
+	out := apitypes.EngineReleases{Engine: id, DefaultComparable: !c.otherRepo[id]}
 	for _, v := range versions {
-		out.Releases = append(out.Releases, apitypes.EngineRelease{Version: v, Tag: "v" + v, Signed: true, ArchiveBytes: 1})
+		out.Releases = append(out.Releases, apitypes.EngineRelease{Version: v, Tag: "v" + v, Signed: true, ArchiveBytes: 1, Installable: true})
 	}
 	return out, nil
 }
 
+// answerReleases answers the same list for every engine.
+type answerReleases struct {
+	out apitypes.EngineReleases
+}
+
+func (a answerReleases) Releases(context.Context, string, bool) (apitypes.EngineReleases, error) {
+	return a.out, nil
+}
+
 func TestTheUpdateCheckOffSendsNoRequest(t *testing.T) {
-	layout := config.Layout{Home: t.TempDir()}
-	if err := os.MkdirAll(filepath.Dir(layout.ConfigFile()), 0o700); err != nil {
-		t.Fatal(err)
+	tests := []struct {
+		name   string
+		config string
+	}{
+		{"the switch alone", "[updates]\ncheck = false\n"},
+		{"the switch with a fork saved", "[updates]\ncheck = false\n\n[engines.repos.basalt]\n" +
+			"repo = \"https://forge.example/team/basalt-fork\"\n" +
+			"accepted = \"https://forge.example/team/basalt-fork\"\n"},
 	}
-	if err := os.WriteFile(layout.ConfigFile(), []byte("[updates]\ncheck = false\n"), 0o600); err != nil {
-		t.Fatal(err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			layout := config.Layout{Home: t.TempDir()}
+			if err := os.MkdirAll(filepath.Dir(layout.ConfigFile()), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(layout.ConfigFile(), []byte(tt.config), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			clk := newFakeClock()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			clk.onSleep = func(n int) {
+				if n == 3 {
+					cancel()
+				}
+			}
+			w := &wiring{layout: layout, clock: clk, log: testLogger(&syncBuffer{})}
+			source := engineUpdateSource{
+				engines:  newEngineList([]engine.Engine{listed(engine.Basalt, "Basalt", engine.FormatBasaltPack, nil)}, fixedCopies{}),
+				installs: forbiddenReleases{t: t},
+			}
+			center := notify.Open(notify.Options{Path: filepath.Join(t.TempDir(), notify.FileName)})
+			checker := startUpdateCheck(ctx, w, center, source)
+			for _, s := range w.stops {
+				if err := s.stop(t.Context()); err != nil {
+					t.Fatalf("stop %s: %v", s.name, err)
+				}
+			}
+			if at, _ := checker.LastCheck(); !at.IsZero() {
+				t.Errorf("last check = %v, want none with the switch off", at)
+			}
+		})
 	}
-	clk := newFakeClock()
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	clk.onSleep = func(n int) {
-		if n == 3 {
-			cancel()
-		}
-	}
-	w := &wiring{layout: layout, clock: clk, log: testLogger(&syncBuffer{})}
+}
+
+// TestADefaultCopyOfAnotherRepositoryRaisesNothing: a default copy from
+// another repository does not order against the releases, so the check
+// raises no notice for the engine.
+func TestADefaultCopyOfAnotherRepositoryRaisesNothing(t *testing.T) {
 	source := engineUpdateSource{
-		engines:  newEngineList([]engine.Engine{listed(engine.Basalt, "Basalt", engine.FormatBasaltPack, nil)}, fixedCopies{}),
-		installs: forbiddenReleases{t: t},
+		engines:  newEngineList([]engine.Engine{listed(engine.Basalt, "Basalt", engine.FormatBasaltPack, nil)}, fixedCopies{c: basaltCopies()}),
+		installs: channelReleases{versions: map[string][]string{"basalt": {"0.10.0"}}, otherRepo: map[string]bool{"basalt": true}},
+	}
+	got, err := source.Engines(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].DefaultVersion != "" {
+		t.Fatalf("engines = %+v, want basalt with no default version", got)
 	}
 	center := notify.Open(notify.Options{Path: filepath.Join(t.TempDir(), notify.FileName)})
-	checker := startUpdateCheck(ctx, w, center, source)
-	for _, s := range w.stops {
-		if err := s.stop(t.Context()); err != nil {
-			t.Fatalf("stop %s: %v", s.name, err)
-		}
+	checker := notify.NewChecker(notify.CheckerOptions{
+		Center: center, Source: source, Enabled: func() bool { return true },
+		Now: time.Now, Sleep: func(context.Context, time.Duration) error { return nil },
+		Logger: testLogger(&syncBuffer{}),
+	})
+	checker.Check(t.Context())
+	if n := len(center.List(t.Context()).Notifications); n != 0 {
+		t.Errorf("notifications = %d, want none", n)
 	}
-	if at, _ := checker.LastCheck(); !at.IsZero() {
-		t.Errorf("last check = %v, want none with the switch off", at)
+}
+
+// TestAReleaseOfARepositoryThatIsNotAcceptedStillCounts: the notice of such a
+// release opens the Engines page, so the release counts for the source, and
+// the releases that cannot install do not.
+func TestAReleaseOfARepositoryThatIsNotAcceptedStillCounts(t *testing.T) {
+	source := engineUpdateSource{
+		installs: answerReleases{out: apitypes.EngineReleases{Releases: []apitypes.EngineRelease{
+			{Version: "0.10.0", Tag: "v0.10.0", Installable: false, Blocked: apitypes.EngineReleaseBlockedNotAccepted},
+			{Version: "0.11.0", Tag: "v0.11.0", Installable: false, Blocked: apitypes.EngineReleaseBlockedNoArchive},
+		}}},
+	}
+	got, err := source.Releases(t.Context(), "basalt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || !got[0].Installable || got[1].Installable {
+		t.Errorf("releases = %+v, want the not-accepted release installable and the one without an archive not", got)
 	}
 }
 
@@ -174,7 +245,7 @@ func (f *savedFeed) Releases(_ context.Context, id string, refresh bool) (apityp
 
 func TestTheFeedIsAskedAtMostOncePerDay(t *testing.T) {
 	now := time.Date(2031, 3, 4, 5, 6, 7, 0, time.UTC)
-	offered := []apitypes.EngineRelease{{Version: "0.10.0", Tag: "v0.10.0", Signed: true, ArchiveBytes: 1}}
+	offered := []apitypes.EngineRelease{{Version: "0.10.0", Tag: "v0.10.0", Signed: true, ArchiveBytes: 1, Installable: true}}
 	cases := []struct {
 		name          string
 		checkedAt     time.Time
@@ -193,6 +264,7 @@ func TestTheFeedIsAskedAtMostOncePerDay(t *testing.T) {
 				feed.saved.CheckedAt = &at
 			}
 			feed.saved.Releases = offered
+			feed.saved.DefaultComparable = true
 			center := notify.Open(notify.Options{Path: filepath.Join(t.TempDir(), notify.FileName)})
 			source := engineUpdateSource{
 				engines:  newEngineList([]engine.Engine{listed(engine.Basalt, "Basalt", engine.FormatBasaltPack, nil)}, fixedCopies{c: basaltCopies()}),

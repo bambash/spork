@@ -1,0 +1,512 @@
+package enginemgr
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"spork/internal/api/apitypes"
+	"spork/internal/config"
+	"spork/internal/engine"
+	"spork/internal/engine/basalt"
+	"spork/internal/fetch"
+)
+
+// forkRepo is the name of a repository that the tests of this file use as a
+// fork of Basalt. Its feed and files are served by the fixture server.
+const forkRepo = "basalt-fork"
+
+// forkFeed is the path of the release feed of forkRepo.
+const forkFeed = "/api/v1/repos/" + testOwner + "/" + forkRepo + "/releases"
+
+// forkAsset returns the path of a file of a release of forkRepo.
+func forkAsset(version, name string) string {
+	return "/" + testOwner + "/" + forkRepo + "/releases/download/v" + version + "/" + name
+}
+
+// forkName returns the repository setting that names forkRepo on the fixture
+// server.
+func (fx *fixture) forkName() string {
+	return fx.srv.URL + "/" + testOwner + "/" + forkRepo
+}
+
+// saveRepo writes the repository setting of Basalt to the config file.
+func (fx *fixture) saveRepo(set config.EngineRepo) {
+	fx.t.Helper()
+	if err := os.MkdirAll(filepath.Dir(fx.layout.ConfigFile()), 0o700); err != nil {
+		fx.t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.Engines.Repos.Basalt = set
+	if err := config.Save(fx.layout.ConfigFile(), cfg); err != nil {
+		fx.t.Fatal(err)
+	}
+}
+
+// publishFork serves the manifest of the test release for forkRepo, and its
+// archive. A non-nil signature is served too. It returns the manifest bytes so
+// that a test can sign them.
+func (fx *fixture) publishFork(signature []byte) []byte {
+	fx.t.Helper()
+	body, err := json.Marshal(fx.manifest())
+	if err != nil {
+		fx.t.Fatal(err)
+	}
+	fx.setFile(forkAsset(testVersion, basalt.ManifestName), body)
+	fx.setFile(forkAsset(testVersion, basalt.ArchiveName(testVersion, testPlatform)), fx.archive)
+	if signature != nil {
+		fx.setFile(forkAsset(testVersion, basalt.SignatureName), signature)
+	}
+	return body
+}
+
+// feedAsset is one asset of a release in a feed body.
+func feedAsset(name string, size int64) map[string]any {
+	return map[string]any{"name": name, "size": size, "browser_download_url": "https://example.invalid/" + name}
+}
+
+// feedBody returns the JSON of a release feed.
+func feedBody(t *testing.T, feed []map[string]any) []byte {
+	t.Helper()
+	if feed == nil {
+		feed = []map[string]any{}
+	}
+	body, err := json.Marshal(feed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+func TestResolveRepo(t *testing.T) {
+	type want struct {
+		name     string
+		def, acc bool
+		feed     fetch.Feed
+		dl       string
+	}
+	basaltDefault := want{
+		name: "jesdga95/basalt", def: true,
+		feed: fetch.Feed{BaseURL: "https://api.github.com", Owner: "jesdga95", Repo: "basalt"},
+		dl:   "https://github.com/jesdga95/basalt/releases/download",
+	}
+	tests := []struct {
+		name  string
+		id    engine.ID
+		set   config.EngineRepo
+		want  *want
+		codes string // the code of the refusal, when want is nil
+	}{
+		{name: "basalt with no setting", id: engine.Basalt, set: config.EngineRepo{}, want: &basaltDefault},
+		{name: "basalt named in another case", id: engine.Basalt, set: config.EngineRepo{Repo: "https://github.com/JesDGA95/Basalt"},
+			want: &want{name: "JesDGA95/Basalt", def: true,
+				feed: fetch.Feed{BaseURL: "https://api.github.com", Owner: "JesDGA95", Repo: "Basalt"},
+				dl:   "https://github.com/JesDGA95/Basalt/releases/download"}},
+		{name: "a fork that is accepted", id: engine.Basalt,
+			set: config.EngineRepo{Repo: "someone/basalt-fork", Accepted: "SOMEONE/basalt-fork"},
+			want: &want{name: "someone/basalt-fork", acc: true,
+				feed: fetch.Feed{BaseURL: "https://api.github.com", Owner: "someone", Repo: "basalt-fork"},
+				dl:   "https://github.com/someone/basalt-fork/releases/download"}},
+		{name: "a fork accepted for another repository", id: engine.Basalt,
+			set:  config.EngineRepo{Repo: "someone/basalt-fork", Accepted: "jesdga95/basalt"},
+			want: &want{name: "someone/basalt-fork", feed: fetch.Feed{BaseURL: "https://api.github.com", Owner: "someone", Repo: "basalt-fork"}, dl: "https://github.com/someone/basalt-fork/releases/download"}},
+		{name: "llamacpp accepted at its default", id: engine.LlamaCpp,
+			set: config.EngineRepo{Accepted: "ggml-org/llama.cpp"},
+			want: &want{name: "ggml-org/llama.cpp", def: true, acc: true,
+				feed: fetch.Feed{BaseURL: "https://api.github.com", Owner: "ggml-org", Repo: "llama.cpp"},
+				dl:   "https://github.com/ggml-org/llama.cpp/releases/download"}},
+		{name: "vllm with no setting", id: engine.VLLM, set: config.EngineRepo{},
+			want: &want{name: "devjeonghwan/vllm-for-rtx-spark", def: true,
+				feed: fetch.Feed{BaseURL: "https://api.github.com", Owner: "devjeonghwan", Repo: "vllm-for-rtx-spark"},
+				dl:   "https://github.com/devjeonghwan/vllm-for-rtx-spark/releases/download"}},
+		{name: "a plain-HTTP repository", id: engine.Basalt, set: config.EngineRepo{Repo: "http://x.example/a/b"},
+			codes: apitypes.CodeEngineRepoInvalid},
+		{name: "an engine without a setting", id: engine.ID("fake"), set: config.EngineRepo{},
+			codes: apitypes.CodeEngineChannelNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ResolveRepo(tt.id, tt.set)
+			if tt.want == nil {
+				var e *Error
+				if !errors.As(err, &e) || e.Code != tt.codes {
+					t.Fatalf("error = %v, want code %s", err, tt.codes)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Name != tt.want.name || got.Default != tt.want.def || got.Accepted != tt.want.acc {
+				t.Errorf("repo = %+v, want name %q default %t accepted %t", got, tt.want.name, tt.want.def, tt.want.acc)
+			}
+			if got.Feed != tt.want.feed || got.DownloadBase != tt.want.dl {
+				t.Errorf("feed = %+v, download %q; want %+v, %q", got.Feed, got.DownloadBase, tt.want.feed, tt.want.dl)
+			}
+		})
+	}
+}
+
+func TestDefaultComparable(t *testing.T) {
+	def := Repo{Name: "jesdga95/basalt", Default: true}
+	fork := Repo{Name: "someone/basalt-fork"}
+	tests := []struct {
+		name string
+		rec  Record
+		repo Repo
+		want bool
+	}{
+		{name: "an adopted copy and the default repository", rec: Record{ID: "c1", Adopted: true}, repo: def, want: true},
+		{name: "an adopted copy and a fork", rec: Record{ID: "c1", Adopted: true}, repo: fork, want: false},
+		{name: "a managed copy with no repository and the default", rec: Record{ID: "c1", Managed: &Managed{}}, repo: def, want: true},
+		{name: "a managed copy with no repository and a fork", rec: Record{ID: "c1", Managed: &Managed{}}, repo: fork, want: false},
+		{name: "a managed fork and the fork", rec: Record{ID: "c1", Managed: &Managed{Repo: "someone/basalt-fork"}}, repo: fork, want: true},
+		{name: "a managed fork and the default", rec: Record{ID: "c1", Managed: &Managed{Repo: "someone/basalt-fork"}}, repo: def, want: false},
+		{name: "a fork in other case", rec: Record{ID: "c1", Managed: &Managed{Repo: "SOMEONE/basalt-fork"}},
+			repo: Repo{Name: "someone/basalt-fork"}, want: true},
+		{name: "no default copy", rec: Record{}, repo: def, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := defaultComparable(tt.rec, tt.repo); got != tt.want {
+				t.Errorf("defaultComparable = %t, want %t", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCompareInRepo(t *testing.T) {
+	january := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	march := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	if got := compareInRepo(fetch.Release{Tag: "v1.10.0", PublishedAt: january}, fetch.Release{Tag: "v1.9.0", PublishedAt: march}); got <= 0 {
+		t.Errorf("v1.10.0 against v1.9.0 = %d, want newer: numbers decide when both tags have three numbers", got)
+	}
+	if got := compareInRepo(fetch.Release{Tag: "b200", PublishedAt: january}, fetch.Release{Tag: "b100", PublishedAt: march}); got >= 0 {
+		t.Errorf("b200 against b100 = %d, want older: the time decides for other tags", got)
+	}
+	if got := compareInRepo(fetch.Release{Tag: "b100"}, fetch.Release{Tag: "b200", PublishedAt: january}); got != 0 {
+		t.Errorf("b100 with no time against b200 = %d, want 0", got)
+	}
+}
+
+func TestReleasesOfACustomRepositoryAreNotVerified(t *testing.T) {
+	fx := newFixture(t)
+	fx.saveRepo(config.EngineRepo{Repo: fx.forkName()})
+	fx.setFile(forkFeed, feedBody(t, []map[string]any{
+		{"tag_name": "v1.2.0", "published_at": "2026-02-02T00:00:00Z",
+			"assets": []map[string]any{feedAsset("release.json", 10), feedAsset("release.json.minisig", 10), feedAsset("basalt-v1.2.0-windows-arm64.zip", 1234)}},
+		{"tag_name": "v1.1.0", "published_at": "2026-01-02T00:00:00Z",
+			"assets": []map[string]any{feedAsset("basalt-v1.1.0-windows-arm64.zip", 1234)}},
+		{"tag_name": "v1.0.5", "published_at": "2025-12-02T00:00:00Z",
+			"assets": []map[string]any{feedAsset("release.json", 10)}},
+	}))
+	in := fx.installer()
+	out, err := in.Releases(t.Context(), "basalt", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Repository != fx.forkName() || out.Trust != apitypes.EngineRepoNotAccepted || out.DefaultComparable || out.Latest != "1.2.0" {
+		t.Errorf("answer = repository %q, trust %q, comparable %t, latest %q", out.Repository, out.Trust, out.DefaultComparable, out.Latest)
+	}
+	byVersion := map[string]apitypes.EngineRelease{}
+	for _, r := range out.Releases {
+		byVersion[r.Version] = r
+	}
+	if v := byVersion["1.2.0"]; !v.Signed || v.Verified || v.Installable || v.Blocked != apitypes.EngineReleaseBlockedNotAccepted || v.Newer {
+		t.Errorf("v1.2.0 = %+v, want signed, not verified, blocked as not accepted, not newer", v)
+	}
+	if v := byVersion["1.1.0"]; v.Blocked != apitypes.EngineReleaseBlockedNoChecksum {
+		t.Errorf("v1.1.0 blocked = %q, want no_checksum", v.Blocked)
+	}
+	if v := byVersion["1.0.5"]; v.Blocked != apitypes.EngineReleaseBlockedNoArchive {
+		t.Errorf("v1.0.5 blocked = %q, want no_archive", v.Blocked)
+	}
+	if n := fx.hitsOf(feedPath); n != 0 {
+		t.Errorf("the default feed was asked %d times, want 0", n)
+	}
+
+	fx.saveRepo(config.EngineRepo{Repo: fx.forkName(), Accepted: fx.forkName()})
+	out, err = in.Releases(t.Context(), "basalt", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := byVersion["1.2.0"]
+	for _, r := range out.Releases {
+		if r.Version == "1.2.0" {
+			v = r
+		}
+	}
+	if !v.Installable || v.Blocked != "" || out.Trust != apitypes.EngineRepoAccepted {
+		t.Errorf("after the acceptance: v1.2.0 installable %t, blocked %q, trust %q", v.Installable, v.Blocked, out.Trust)
+	}
+	if n := fx.hitsOf(forkFeed); n != 1 {
+		t.Errorf("the fork feed was asked %d times, want 1: the cache answers the second read", n)
+	}
+}
+
+func TestNewerComparesOnlyCopiesOfTheSameRepository(t *testing.T) {
+	fx := newFixture(t)
+	fx.host.records[0].Adopted = false
+	fx.host.records[0].Managed = &Managed{Repo: fx.forkName(), Tag: "v1.0.0"}
+	body := feedBody(t, []map[string]any{
+		{"tag_name": "v1.2.0", "published_at": "2026-02-02T00:00:00Z",
+			"assets": []map[string]any{feedAsset("release.json", 10), feedAsset("release.json.minisig", 10), feedAsset("basalt-v1.2.0-windows-arm64.zip", 1234)}},
+	})
+	fx.setFile(feedPath, body)
+	fx.setFile(forkFeed, body)
+	in := fx.installer()
+
+	out, err := in.Releases(t.Context(), "basalt", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.DefaultComparable || len(out.Releases) != 1 || out.Releases[0].Newer {
+		t.Errorf("with no setting: comparable %t, v1.2.0 newer %t; want not comparable and not newer", out.DefaultComparable, out.Releases[0].Newer)
+	}
+
+	fx.saveRepo(config.EngineRepo{Repo: fx.forkName()})
+	out, err = in.Releases(t.Context(), "basalt", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !out.DefaultComparable || len(out.Releases) != 1 || !out.Releases[0].Newer {
+		t.Errorf("with the fork: comparable %t, v1.2.0 newer %t; want comparable and newer", out.DefaultComparable, out.Releases[0].Newer)
+	}
+}
+
+func TestAChangeOfTheRepositoryTakesEffectWithoutARestart(t *testing.T) {
+	fx := newFixture(t)
+	fx.setFile(feedPath, feedBody(t, nil))
+	fx.setFile(forkFeed, feedBody(t, nil))
+	in := fx.installer()
+	ctx := t.Context()
+
+	if _, err := in.Releases(ctx, "basalt", true); err != nil {
+		t.Fatal(err)
+	}
+	if n := fx.hitsOf(feedPath); n != 1 {
+		t.Fatalf("the default feed was asked %d times, want 1", n)
+	}
+	if _, err := in.SetRepository(ctx, "basalt", apitypes.EngineRepositoryRequest{Repo: fx.forkName()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := in.Releases(ctx, "basalt", true); err != nil {
+		t.Fatal(err)
+	}
+	if n := fx.hitsOf(forkFeed); n != 1 {
+		t.Errorf("the fork feed was asked %d times, want 1", n)
+	}
+	if n := fx.hitsOf(feedPath); n != 1 {
+		t.Errorf("the default feed was asked %d times in all, want still 1", n)
+	}
+}
+
+func TestAnUnverifiedInstallFromARepositoryThatIsNotAcceptedIsRefused(t *testing.T) {
+	fx := newFixture(t)
+	fx.saveRepo(config.EngineRepo{Repo: fx.forkName()})
+	fx.publishFork(nil)
+	in := fx.installer()
+	if _, err := in.Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion}); err != nil {
+		t.Fatal(err)
+	}
+	end := fx.wait()
+	if end.State != apitypes.EngineInstallFailed || end.FailedStep != "release" || end.Code != apitypes.InstallFailureRepoNotAccepted {
+		t.Fatalf("state %s, failed step %q, code %q; want failed at release with repository_not_accepted", end.State, end.FailedStep, end.Code)
+	}
+	if n := fx.hitsOf(forkAsset(testVersion, basalt.ArchiveName(testVersion, testPlatform))); n != 0 {
+		t.Errorf("the archive was asked %d times, want 0", n)
+	}
+	fx.assertNothingLeft()
+}
+
+func TestABadSignatureFromACustomRepositoryCountsAsNotVerified(t *testing.T) {
+	fx := newFixture(t)
+	fx.saveRepo(config.EngineRepo{Repo: fx.forkName()})
+	other := newTestSigner(t)
+	body, err := json.Marshal(fx.manifest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.publishFork(other.sign(body, "basalt v"+testVersion))
+	in := fx.installer()
+	if _, err := in.Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion}); err != nil {
+		t.Fatal(err)
+	}
+	end := fx.wait()
+	if end.State != apitypes.EngineInstallFailed || end.Code != apitypes.InstallFailureRepoNotAccepted {
+		t.Fatalf("state %s, code %q; want failed with repository_not_accepted", end.State, end.Code)
+	}
+	if n := fx.hitsOf(forkAsset(testVersion, basalt.ArchiveName(testVersion, testPlatform))); n != 0 {
+		t.Errorf("the archive was asked %d times, want 0", n)
+	}
+}
+
+func TestAnAcceptedRepositoryInstallsAnUnverifiedCopy(t *testing.T) {
+	fx := newFixture(t)
+	fx.saveRepo(config.EngineRepo{Repo: fx.forkName(), Accepted: fx.forkName()})
+	fx.publishFork(nil)
+	in := fx.installer()
+	if _, err := in.Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion}); err != nil {
+		t.Fatal(err)
+	}
+	end := fx.wait()
+	if end.State != apitypes.EngineInstallDone {
+		t.Fatalf("state %s, code %q: %s", end.State, end.Code, end.Message)
+	}
+	for _, s := range end.Steps {
+		if s.Name == "release" && !strings.Contains(s.Note, "not verified") {
+			t.Errorf("the release note = %q, want it to say not verified", s.Note)
+		}
+	}
+	fx.host.mu.Lock()
+	defer fx.host.mu.Unlock()
+	if len(fx.host.registered) != 1 || fx.host.registered[0].Managed == nil || fx.host.registered[0].Managed.Repo != fx.forkName() {
+		t.Errorf("registered = %+v, want one copy from the fork", fx.host.registered)
+	}
+}
+
+func TestAMirrorWithTheSignedManifestIsVerified(t *testing.T) {
+	fx := newFixture(t)
+	fx.saveRepo(config.EngineRepo{Repo: fx.forkName()})
+	body := fx.publishFork(nil)
+	fx.setFile(forkAsset(testVersion, basalt.SignatureName), fx.signer.sign(body, "basalt v"+testVersion))
+	in := fx.installer()
+	if _, err := in.Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion}); err != nil {
+		t.Fatal(err)
+	}
+	end := fx.wait()
+	if end.State != apitypes.EngineInstallDone {
+		t.Fatalf("state %s, code %q: %s", end.State, end.Code, end.Message)
+	}
+	for _, s := range end.Steps {
+		if s.Name == "release" && !strings.Contains(s.Note, "signed") {
+			t.Errorf("the release note = %q, want it to say signed", s.Note)
+		}
+	}
+}
+
+func TestAReleaseWithoutAManifestIsRefused(t *testing.T) {
+	fx := newFixture(t)
+	fx.saveRepo(config.EngineRepo{Repo: fx.forkName(), Accepted: fx.forkName()})
+	fx.setFile(forkAsset(testVersion, basalt.ArchiveName(testVersion, testPlatform)), fx.archive)
+	in := fx.installer()
+	if _, err := in.Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion}); err != nil {
+		t.Fatal(err)
+	}
+	end := fx.wait()
+	if end.State != apitypes.EngineInstallFailed || end.FailedStep != "release" || end.Code != apitypes.InstallFailureChecksumMissing {
+		t.Fatalf("state %s, failed step %q, code %q; want failed at release with checksum_missing", end.State, end.FailedStep, end.Code)
+	}
+	if n := fx.hitsOf(forkAsset(testVersion, basalt.ArchiveName(testVersion, testPlatform))); n != 0 {
+		t.Errorf("the archive was asked %d times, want 0", n)
+	}
+}
+
+func TestAcceptanceDoesNotRelaxTheDefaultRepository(t *testing.T) {
+	fx := newFixture(t)
+	fx.saveRepo(config.EngineRepo{Accepted: "jesdga95/basalt"})
+	fx.publish(fx.manifest(), "basalt v"+testVersion, newTestSigner(t))
+	in := fx.installer()
+	if _, err := in.Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion}); err != nil {
+		t.Fatal(err)
+	}
+	end := fx.wait()
+	if end.State != apitypes.EngineInstallFailed || end.Code != apitypes.InstallFailureSignatureBad {
+		t.Fatalf("state %s, code %q; want failed with signature_bad", end.State, end.Code)
+	}
+}
+
+func TestRepositoryAndSetRepository(t *testing.T) {
+	fx := newFixture(t)
+	in := fx.installer()
+	ctx := t.Context()
+
+	got, err := in.Repository(ctx, "basalt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Saved != "" || got.Effective != "jesdga95/basalt" || got.URL != "https://github.com/jesdga95/basalt" ||
+		got.Trust != apitypes.EngineRepoVerified || !got.HasChannel {
+		t.Errorf("no setting = %+v", got)
+	}
+
+	got, err = in.SetRepository(ctx, "basalt", apitypes.EngineRepositoryRequest{Repo: " https://Forge.Example/team/basalt-fork/ "})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const forkURL = "https://forge.example/team/basalt-fork"
+	if got.Effective != forkURL || got.Trust != apitypes.EngineRepoNotAccepted {
+		t.Errorf("fork = effective %q, trust %q", got.Effective, got.Trust)
+	}
+	cfg, err := config.Load(fx.layout.ConfigFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Engines.Repos.Basalt != (config.EngineRepo{Repo: forkURL}) {
+		t.Errorf("saved = %+v, want the fork only", cfg.Engines.Repos.Basalt)
+	}
+
+	got, err = in.SetRepository(ctx, "basalt", apitypes.EngineRepositoryRequest{Repo: forkURL, Accept: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Trust != apitypes.EngineRepoAccepted {
+		t.Errorf("accepted fork trust = %q", got.Trust)
+	}
+
+	got, err = in.SetRepository(ctx, "basalt", apitypes.EngineRepositoryRequest{Repo: "jesdga95/basalt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Saved != "" || got.Trust != apitypes.EngineRepoVerified {
+		t.Errorf("the default again = saved %q, trust %q", got.Saved, got.Trust)
+	}
+
+	got, err = in.SetRepository(ctx, "llamacpp", apitypes.EngineRepositoryRequest{Accept: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Effective != "ggml-org/llama.cpp" || got.Trust != apitypes.EngineRepoAccepted || got.HasChannel {
+		t.Errorf("llamacpp = %+v", got)
+	}
+
+	before, err := os.ReadFile(fx.layout.ConfigFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = in.SetRepository(ctx, "basalt", apitypes.EngineRepositoryRequest{Repo: "http://forge.example/team/basalt"})
+	var p config.Problem
+	if !errors.As(err, &p) || p.Code != config.CodeRepoNotHTTPS {
+		t.Errorf("a plain-HTTP repository: error = %v, want repo_not_https", err)
+	}
+	after, err := os.ReadFile(fx.layout.ConfigFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Error("a refused repository changed the config file")
+	}
+
+	var e *Error
+	if _, err := in.SetRepository(ctx, "fake", apitypes.EngineRepositoryRequest{}); !errors.As(err, &e) || e.Code != apitypes.CodeEngineChannelNotFound {
+		t.Errorf("an engine without a setting: error = %v", err)
+	}
+
+	if err := os.WriteFile(fx.layout.ConfigFile(), []byte("[engines.repos.basalt]\nrepo = \"a/b/c\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err = in.Repository(ctx, "basalt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Problem == "" || got.Effective != "" {
+		t.Errorf("a bad hand-written repository = %+v, want a problem and no effective repository", got)
+	}
+	if _, err := in.Releases(ctx, "basalt", false); !errors.As(err, &e) || e.Code != apitypes.CodeEngineRepoInvalid {
+		t.Errorf("releases of a bad repository: error = %v, want engine_repo_invalid", err)
+	}
+}

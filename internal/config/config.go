@@ -9,8 +9,9 @@ package config
 // table for each section.
 //
 // A setting is a field of a section, and its key is the two toml tags joined
-// by a dot, such as gateway.port. A field is an int, a bool, a string or a
-// []string. The key list, Get, Set, Describe and the file writer read the
+// by a dot, such as gateway.port. A field is an int, a bool, a string, a
+// []string, or a struct of such fields whose key adds its own toml tag. The
+// key list, Get, Set, Describe and the file writer read the
 // fields from this struct. A new setting needs a field here and a value in
 // Default. It needs an entry in limitsByKey when it has fixed choices or a
 // range, and a rule in Validate when it depends on another setting.
@@ -73,8 +74,8 @@ type Models struct {
 	ExtraDirs []string `toml:"extra_dirs" json:"extra_dirs"`
 }
 
-// Engines holds the settings of the engine processes and of the engine copies
-// that Spork did not install.
+// Engines holds the settings of the engine processes, of the engine copies
+// that Spork did not install, and of the repository that each engine follows.
 type Engines struct {
 	// PortMin is the first port of the range for engine processes. Each
 	// engine process takes one port of the range.
@@ -85,12 +86,39 @@ type Engines struct {
 	// install: the install root of the copy, or its bin folder. Spork looks
 	// in them before the folders that the engine's own search finds.
 	Dirs []string `toml:"dirs" json:"dirs"`
+	// Repos names the repository that each engine follows for new versions
+	// and installs. The installs read it at each call, so a change takes
+	// effect without a restart.
+	Repos EngineRepos `toml:"repos" json:"repos"`
+}
+
+// EngineRepos holds the repository setting of each engine that Spork can
+// follow. The table names the engines by their IDs.
+type EngineRepos struct {
+	Basalt   EngineRepo `toml:"basalt" json:"basalt"`
+	LlamaCpp EngineRepo `toml:"llamacpp" json:"llamacpp"`
+	VLLM     EngineRepo `toml:"vllm" json:"vllm"`
+}
+
+// EngineRepo is the repository setting of one engine.
+type EngineRepo struct {
+	// Repo is the repository whose releases Spork follows and installs:
+	// owner/name for GitHub, or https://host/owner/name for another forge
+	// with the release API of Gitea and Forgejo. Empty means the default
+	// repository of the engine.
+	Repo string `toml:"repo" json:"repo"`
+	// Accepted is the repository from which the owner accepted installs that
+	// Spork cannot verify. It counts only while it is the repository that
+	// Spork follows, so a change of Repo asks again. Only the admin token or
+	// a session of this machine sets it.
+	Accepted string `toml:"accepted" json:"accepted"`
 }
 
 // Updates controls the look for new versions.
 type Updates struct {
 	// Check turns the daily look for new versions on or off: today the
-	// release feeds of the engines that Spork can install, 2 minutes after
+	// release feeds of the repositories of the engines that Spork can install,
+	// 2 minutes after
 	// the start and then once a day. With it off, no request leaves the
 	// machine for it. The daemon reads it at each check.
 	Check bool `toml:"check" json:"check"`

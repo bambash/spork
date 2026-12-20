@@ -31,6 +31,9 @@ function release(version: string, extra: Partial<EngineRelease> = {}): EngineRel
     archive_bytes: 97_051_989,
     installed: false,
     newer: false,
+    verified: true,
+    installable: true,
+    blocked: "",
     ...extra,
   };
 }

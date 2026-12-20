@@ -100,6 +100,9 @@ type ReleaseArchive struct {
 	Name, URL string
 	Size      int64
 	SHA256    string
+	// Verified is true when a valid signature of the pinned key covers the
+	// manifest that names the archive.
+	Verified bool
 }
 
 // manifest is release.json, Basalt's description of the files of a
@@ -169,6 +172,48 @@ func (s InstallSpec) ReadManifest(ctx context.Context, client *fetch.Client, ver
 	return s.VerifyManifest(body, signature, version, platform)
 }
 
+// ReadRelease reads the manifest of the release of version and returns its
+// archive for platform. With strict it is ReadManifest: the manifest must
+// carry a valid signature of the pinned key. Without strict, the repository
+// is not the default one: a manifest with a valid signature of the pinned key
+// is verified with every check of ReadManifest, and a manifest without a
+// signature file, or with a signature that the pinned key did not make, is
+// read as a list of checksums and is not verified. A release without
+// release.json has no checksum, and the error has the code checksum_missing.
+func (s InstallSpec) ReadRelease(ctx context.Context, client *fetch.Client, version, platform string, strict bool) (ReleaseArchive, error) {
+	if strict {
+		return s.ReadManifest(ctx, client, version, platform)
+	}
+	if !ValidVersion(version) {
+		return ReleaseArchive{}, installErr(apitypes.InstallFailureManifestMismatch, "%q is not a version of Basalt.", version)
+	}
+	body, err := s.read(ctx, client, version, ManifestName, maxManifestBytes)
+	if notFound(err) {
+		return ReleaseArchive{}, installErr(apitypes.InstallFailureChecksumMissing,
+			"Basalt %s has no file %s in this repository, so Spork cannot check the download. Spork does not install a release without a checksum.", version, ManifestName)
+	}
+	if err != nil {
+		return ReleaseArchive{}, err
+	}
+	signature, err := s.read(ctx, client, version, SignatureName, maxSignatureBytes)
+	switch {
+	case err == nil:
+		if _, verr := fetch.VerifyMinisign(s.PublicKey, body, signature); verr == nil {
+			return s.VerifyManifest(body, signature, version, platform)
+		}
+	case !notFound(err):
+		return ReleaseArchive{}, err
+	}
+	return s.readManifest(body, version, platform)
+}
+
+// notFound reports whether err is the refusal of read for a file that the
+// release does not have.
+func notFound(err error) bool {
+	var ie *InstallError
+	return errors.As(err, &ie) && ie.Code == apitypes.InstallFailureReleaseNotFound
+}
+
 // read gets one small file of a release.
 func (s InstallSpec) read(ctx context.Context, client *fetch.Client, version, name string, limit int64) ([]byte, error) {
 	data, err := client.Bytes(ctx, fetch.BytesRequest{URL: s.assetURL(version, name), MaxSize: limit})
@@ -202,6 +247,19 @@ func (s InstallSpec) VerifyManifest(body, signature []byte, version, platform st
 		return ReleaseArchive{}, installErr(apitypes.InstallFailureManifestMismatch,
 			"The signed comment of the manifest is %q, not \"basalt v%s\". Spork does not install the manifest of another release.", comment, version)
 	}
+	a, err := s.readManifest(body, version, platform)
+	if err != nil {
+		return ReleaseArchive{}, err
+	}
+	a.Verified = true
+	return a, nil
+}
+
+// readManifest checks the manifest of the release of version without its
+// signature and returns its archive for platform, not verified. The manifest
+// must have schema 1, name the version and the tag of that release and a
+// commit, and name one archive for platform in the form that Spork takes.
+func (s InstallSpec) readManifest(body []byte, version, platform string) (ReleaseArchive, error) {
 	var m manifest
 	if err := json.Unmarshal(body, &m); err != nil {
 		return ReleaseArchive{}, installErr(apitypes.InstallFailureManifestUnreadable, "The manifest of Basalt %s is not one that Spork can read: %v", version, err)

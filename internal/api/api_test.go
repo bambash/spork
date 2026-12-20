@@ -812,6 +812,8 @@ func TestEveryRouteHasItsAccessLevel(t *testing.T) {
 		"GET /api/v1/engines/{engine}/installs":                  session,
 		"POST /api/v1/engines/{engine}/installs":                 session,
 		"DELETE /api/v1/engines/{engine}/installs/{job}":         session,
+		"GET /api/v1/engines/{engine}/repository":                session,
+		"PUT /api/v1/engines/{engine}/repository":                session,
 		"GET /api/v1/settings/engines":                           session,
 		"PUT /api/v1/settings/engines":                           session,
 		"GET /api/v1/settings/control":                           session,

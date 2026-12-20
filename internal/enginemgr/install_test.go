@@ -114,6 +114,9 @@ func TestInstallPutsAVerifiedCopyBesideTheOldOne(t *testing.T) {
 		t.Fatal("the copy is not managed")
 	}
 	m := r.Managed
+	if m.Repo != "jesdga95/basalt" {
+		t.Errorf("managed repository = %q, want the default repository", m.Repo)
+	}
 	if m.Tag != "v1.2.0" || m.Commit != strings.Repeat("ab", 20) || m.ArchiveSHA256 != sumHex(fx.archive) ||
 		m.LibrariesFrom != filepath.Join(fx.oldRoot, "bin") || len(m.Libraries) != 2 ||
 		m.Libraries[0].SHA256 != sumHex([]byte("invented cublas")) || m.UVVersion != "0.0.1" {
@@ -547,6 +550,15 @@ func TestReleasesReadTheCacheUntilACheck(t *testing.T) {
 	}
 	if !old.Installed || old.Newer || !old.NotesCut || len(old.Notes) != 16384 {
 		t.Errorf("v1.0.0 = %+v", old)
+	}
+	if out.Repository != "jesdga95/basalt" || out.Trust != "verified" || !out.DefaultComparable || out.Latest != "1.2.0" {
+		t.Errorf("repository = %q, trust %q, comparable %t, latest %q", out.Repository, out.Trust, out.DefaultComparable, out.Latest)
+	}
+	if !stable.Verified || !stable.Installable || stable.Blocked != "" {
+		t.Errorf("v1.2.0 install state = verified %t, installable %t, blocked %q", stable.Verified, stable.Installable, stable.Blocked)
+	}
+	if old.Blocked != "no_archive" {
+		t.Errorf("v1.0.0 blocked = %q, want no_archive", old.Blocked)
 	}
 
 	// The cache answers the next read without a request.
