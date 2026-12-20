@@ -53,7 +53,28 @@ import {
 } from "../api/types.gen";
 import type { ControlSettings, DoctorFinding, DoctorFix, DoctorReport, UpdateSettings } from "../api/types.gen";
 import type { Integration, IntegrationList, IntegrationTestResult } from "../api/types.gen";
+import { EngineRepoAccepted, EngineRepoNotAccepted, EngineRepoVerified, type EngineRepository } from "../api/types.gen";
 import { markSecret } from "./fetchLog";
+
+/** The repository settings of the three engines, as a daemon with no setting saved answers them. Invented values. */
+export function fakeEngineRepositories(): Record<string, EngineRepository> {
+  const entry = (engine: string, name: string, trust: string, hasChannel: boolean): EngineRepository => ({
+    engine,
+    saved: "",
+    default: name,
+    effective: name,
+    url: "",
+    trust,
+    has_channel: hasChannel,
+    problem: "",
+    can_change: true,
+  });
+  return {
+    basalt: entry("basalt", "example/basalt", EngineRepoVerified, true),
+    llamacpp: entry("llamacpp", "example/llama.cpp", EngineRepoNotAccepted, false),
+    vllm: entry("vllm", "example/vllm", EngineRepoNotAccepted, false),
+  };
+}
 
 /** One integration of the fake daemon. Invented values. */
 export function fakeIntegration(overrides: Partial<Integration> = {}): Integration {
@@ -695,6 +716,12 @@ export class FakeDaemon {
   refuseInstall: { status: number; code: string; message: string } | null = null;
   /** Set to refuse the next cancel of an install with this error. The job keeps running. */
   refuseCancel: { status: number; code: string; message: string } | null = null;
+  /** The repository setting of each engine that has one. GET answers it with can_change from localSessions. */
+  engineRepositories: Record<string, EngineRepository> = fakeEngineRepositories();
+  /** The bodies of PUT /api/v1/engines/{engine}/repository, parsed, that passed the check of the device. */
+  readonly repositorySaves: unknown[] = [];
+  /** Set to refuse the next save of a repository with this error. A field goes into the detail. */
+  refuseRepository: { status: number; code: string; message: string; field?: string } | null = null;
   /** The lines of the engine log that the log route sends. */
   logLines: string[] = ["fake engine: listening", "fake engine: model read"];
   /** The vitals samples, oldest first. The history route sends them all, the vitals route the last. */
@@ -1115,6 +1142,13 @@ export class FakeDaemon {
     }
     if (url.pathname === "/api/v1/hub/downloads" || url.pathname.startsWith("/api/v1/hub/downloads/")) {
       return this.#downloads(route, init.body);
+    }
+    const engineRepository = /^(GET|PUT) \/api\/v1\/engines\/([^/]+)\/repository$/.exec(route);
+    if (engineRepository) {
+      const [, method = "", rawEngine = ""] = engineRepository;
+      return this.#service(this.engineInstallService, "engine_install", () =>
+        this.#engineRepository(method, decodeURIComponent(rawEngine), init.body),
+      );
     }
     const engineInstall = /^(GET|POST|DELETE) \/api\/v1\/engines\/([^/]+)\/(releases|installs)(?:\/([^/]+))?$/.exec(route);
     if (engineInstall) {
@@ -1709,6 +1743,45 @@ export class FakeDaemon {
       return json(200, cancelled);
     }
     return error(405, "method_not_allowed", `This route does not take the method ${method}.`);
+  }
+
+  // The repository route, as internal/api/engine_repository.go answers it. A
+  // save of another device is refused first. An empty text or the default
+  // name follows the default. Only the default repository of Basalt is
+  // verified; another repository is accepted only when the save asks for it.
+  #engineRepository(method: string, engineId: string, body: BodyInit | null | undefined): Response {
+    const saved = this.engineRepositories[engineId];
+    if (saved === undefined) {
+      return error(404, "engine_channel_not_found", `Spork follows no repository for the engine ${engineId}.`);
+    }
+    if (method === "GET") {
+      return json(200, { ...saved, can_change: this.localSessions });
+    }
+    const refused = this.#refuseRemote();
+    if (refused) {
+      return refused;
+    }
+    const parsed = parseBody(body);
+    this.repositorySaves.push(parsed);
+    if (this.refuseRepository !== null) {
+      const { status, code, message, field } = this.refuseRepository;
+      this.refuseRepository = null;
+      return error(status, code, message, field === undefined ? {} : { field });
+    }
+    const rawRepo = parsed["repo"];
+    const text = typeof rawRepo === "string" ? rawRepo.trim() : "";
+    const accept = parsed["accept"] === true;
+    const isDefault = text === "" || text.toLowerCase() === saved.default.toLowerCase();
+    const verified = isDefault && engineId === "basalt";
+    const next: EngineRepository = {
+      ...saved,
+      saved: isDefault ? "" : text,
+      effective: isDefault ? saved.default : text,
+      problem: "",
+      trust: verified ? EngineRepoVerified : accept ? EngineRepoAccepted : EngineRepoNotAccepted,
+    };
+    this.engineRepositories[engineId] = next;
+    return json(200, { ...next, can_change: true });
   }
 
   /** Changes the last install job of an engine and publishes its event, as a job does. */

@@ -206,6 +206,18 @@ func engineUpdatePrefix(engine string) string {
 	return apitypes.NotifyKindEngineUpdate + "|" + engine + "|"
 }
 
+// ResolveEngineUpdates removes the update notices of the engine and forgets
+// their dismissals. The daemon calls it when the owner changes the repository
+// that the engine follows: the versions of those notices belong to the old
+// repository. It sends no request. The next check raises the notice of the
+// new repository. An empty engine changes nothing.
+func (c *Center) ResolveEngineUpdates(ctx context.Context, engine string) {
+	if engine == "" {
+		return
+	}
+	c.ResolvePrefix(ctx, engineUpdatePrefix(engine))
+}
+
 // noteEngine raises or resolves the update notice of one engine.
 func (k *Checker) noteEngine(ctx context.Context, e EngineInfo, releases []EngineRelease) {
 	prefix := engineUpdatePrefix(e.ID)

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"spork/internal/api"
 	"spork/internal/api/apitypes"
 	"spork/internal/config"
 	"spork/internal/engine"
@@ -293,5 +294,77 @@ func basaltCopies() engineCopies {
 		found:     true,
 		defaultID: "c1",
 		records:   []enginemgr.Record{{ID: "c1", Engine: engine.Basalt, Dir: "/x/old", Version: "0.9.0"}},
+	}
+}
+
+// repoInstalls keeps the repository of the engine installs in memory. A read
+// of the releases fails the test: a change of the repository sends no
+// request. The other methods are not used.
+type repoInstalls struct {
+	api.EngineInstalls
+	t         *testing.T
+	effective string
+}
+
+func (r *repoInstalls) Releases(_ context.Context, id string, refresh bool) (apitypes.EngineReleases, error) {
+	r.t.Fatalf("the save read the releases of %s (refresh %v)", id, refresh)
+	return apitypes.EngineReleases{}, nil
+}
+
+func (r *repoInstalls) Repository(_ context.Context, id string) (apitypes.EngineRepository, error) {
+	return apitypes.EngineRepository{Engine: id, Effective: r.effective}, nil
+}
+
+func (r *repoInstalls) SetRepository(_ context.Context, id string, req apitypes.EngineRepositoryRequest) (apitypes.EngineRepository, error) {
+	r.effective = "example/basalt"
+	if req.Repo != "" {
+		r.effective = req.Repo
+	}
+	return apitypes.EngineRepository{Engine: id, Effective: r.effective}, nil
+}
+
+// TestAChangeOfTheRepositoryResolvesItsUpdateNotices: the notices of the old
+// repository leave at once, with no check and no request, whatever
+// updates.check says. An acceptance of the same repository keeps them, and
+// the notices of another engine stay.
+func TestAChangeOfTheRepositoryResolvesItsUpdateNotices(t *testing.T) {
+	tests := []struct {
+		name       string
+		req        apitypes.EngineRepositoryRequest
+		keepBasalt bool
+	}{
+		{"another repository", apitypes.EngineRepositoryRequest{Repo: "https://forge.example/team/basalt-fork"}, false},
+		{"the same repository, accepted", apitypes.EngineRepositoryRequest{Accept: true}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			center := notify.Open(notify.Options{Path: filepath.Join(t.TempDir(), notify.FileName)})
+			for _, e := range []struct{ id, name string }{{"basalt", "Basalt"}, {"llamacpp", "llama.cpp"}} {
+				_, _, err := center.Raise(t.Context(), notify.Notice{
+					Kind: apitypes.NotifyKindEngineUpdate,
+					Key:  apitypes.NotifyKindEngineUpdate + "|" + e.id + "|0.10.0",
+					Params: map[string]string{
+						apitypes.NotifyParamEngine:         e.id,
+						apitypes.NotifyParamEngineName:     e.name,
+						apitypes.NotifyParamVersion:        "0.10.0",
+						apitypes.NotifyParamCurrentVersion: "0.9.0",
+					},
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			installs := repositoryNotices{EngineInstalls: &repoInstalls{t: t, effective: "example/basalt"}, center: center}
+			if _, err := installs.SetRepository(t.Context(), "basalt", tt.req); err != nil {
+				t.Fatal(err)
+			}
+			left := map[string]bool{}
+			for _, n := range center.List(t.Context()).Notifications {
+				left[n.Params[apitypes.NotifyParamEngine]] = true
+			}
+			if left["basalt"] != tt.keepBasalt || !left["llamacpp"] {
+				t.Errorf("notices left = %v, want basalt %v and llamacpp true", left, tt.keepBasalt)
+			}
+		})
 	}
 }

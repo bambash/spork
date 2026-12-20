@@ -1,0 +1,227 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, test } from "vitest";
+import { Router } from "wouter";
+import { memoryLocation } from "wouter/memory-location";
+
+import { ApiProvider } from "../../api/provider";
+import type { Engine, EngineRepository } from "../../api/types.gen";
+import { PrefsProvider } from "../../app/prefs";
+import { signedInApi, type TestApi } from "../../test/api";
+import { FakeDaemon, fakeMeta } from "../../test/fakeDaemon";
+import { Engines } from "./Engines";
+
+let current: TestApi | null = null;
+
+afterEach(() => {
+  current?.api.stop();
+  current = null;
+});
+
+async function renderEngines(daemon: FakeDaemon) {
+  current = await signedInApi(daemon);
+  const { hook } = memoryLocation({ path: "/engines" });
+  return render(
+    <Router hook={hook}>
+      <PrefsProvider>
+        <ApiProvider api={current.api}>
+          <Engines />
+        </ApiProvider>
+      </PrefsProvider>
+    </Router>,
+  );
+}
+
+/** Basalt and llama.cpp with no copy. Invented values. */
+const basalt: Engine = {
+  id: "basalt", name: "Basalt", formats: ["basalt_pack"], state: "not_found", folder: "", program: "",
+  version: "", problem: "", installations: [],
+};
+const llama: Engine = {
+  id: "llamacpp", name: "llama.cpp", formats: ["gguf"], state: "not_found", folder: "", program: "",
+  version: "", problem: "", installations: [],
+};
+
+/** A fork of Basalt that the tests save. Invented name. */
+const fork = "someone/basalt-fork";
+
+/** The text that a session of another device reads instead of the form. */
+const localOnly =
+  "Only a workbench that signed in on the machine that runs Spork can change the repository of an engine or accept it.";
+
+/** A daemon with the install routes and the given engines. */
+function repoDaemon(engines: Engine[] = [basalt]): FakeDaemon {
+  const daemon = new FakeDaemon();
+  daemon.engines = engines;
+  daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
+  return daemon;
+}
+
+/** Changes the saved repository of Basalt in the daemon. */
+function setBasaltRepo(daemon: FakeDaemon, change: Partial<EngineRepository>): void {
+  const base = daemon.engineRepositories["basalt"];
+  if (base === undefined) {
+    throw new Error("the fake daemon has no repository for Basalt");
+  }
+  daemon.engineRepositories["basalt"] = { ...base, ...change };
+}
+
+/** The repository section of the card of an engine. */
+async function repoRegion(name: string): Promise<HTMLElement> {
+  const card = await screen.findByRole("group", { name });
+  return within(card).findByRole("region", { name: "Repository" });
+}
+
+describe("the repository of an engine", () => {
+  test("shows the default repository of Basalt as verified, with no acceptance", async () => {
+    await renderEngines(repoDaemon());
+    const region = await repoRegion("Basalt");
+    expect(await within(region).findByText("example/basalt")).toBeInTheDocument();
+    expect(within(region).getByText("Default")).toBeInTheDocument();
+    expect(within(region).getByText("Verified")).toBeInTheDocument();
+    expect(
+      within(region).getByText("Spork checks each release of this repository with a signing key that is built into Spork."),
+    ).toBeInTheDocument();
+    expect(within(region).queryByRole("button", { name: "Accept unverified installs" })).not.toBeInTheDocument();
+    expect(within(region).getByRole("button", { name: "Save repository" })).toBeDisabled();
+  });
+
+  test("llama.cpp shows its repository and says that Spork cannot install it yet", async () => {
+    const daemon = repoDaemon([llama]);
+    await renderEngines(daemon);
+    const region = await repoRegion("llama.cpp");
+    expect(await within(region).findByText("example/llama.cpp")).toBeInTheDocument();
+    expect(
+      within(region).getByText(
+        "Spork cannot install llama.cpp yet, so it reads no release of this repository. The setting is kept.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(region).queryByText("Not accepted")).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Releases" })).not.toBeInTheDocument();
+    expect(daemon.releaseReads).toEqual([]);
+  });
+
+  test("an engine without a repository setting shows no repository", async () => {
+    await renderEngines(repoDaemon([{ ...basalt, id: "fake", name: "Fake engine" }]));
+    const card = await screen.findByRole("group", { name: "Fake engine" });
+    await waitFor(() => expect(within(card).queryByRole("region", { name: "Repository" })).not.toBeInTheDocument());
+  });
+
+  test("saves a fork, which is not accepted", async () => {
+    const daemon = repoDaemon();
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    const region = await repoRegion("Basalt");
+    await user.type(await within(region).findByRole("textbox", { name: "Repository to follow" }), fork);
+    await user.click(within(region).getByRole("button", { name: "Save repository" }));
+    await waitFor(() => expect(daemon.repositorySaves).toEqual([{ repo: fork, accept: false }]));
+    expect(
+      await within(region).findByText("Saved. Spork follows someone/basalt-fork from the next check for updates."),
+    ).toBeInTheDocument();
+    expect(within(region).getByText("Not accepted")).toBeInTheDocument();
+    expect(within(region).getByRole("button", { name: "Accept unverified installs" })).toBeInTheDocument();
+  });
+
+  test("an acceptance asks first, says what it means, and holds after Accept", async () => {
+    const daemon = repoDaemon();
+    setBasaltRepo(daemon, { saved: fork, effective: fork, trust: "not_accepted" });
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    const region = await repoRegion("Basalt");
+
+    await user.click(await within(region).findByRole("button", { name: "Accept unverified installs" }));
+    let dialog = await screen.findByRole("alertdialog", { name: "Accept installs from someone/basalt-fork?" });
+    expect(
+      within(dialog).getByText(/It checks only that a download is complete, with a checksum from the same release\./),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText(/It cannot check who published the release\./)).toBeInTheDocument();
+    expect(within(dialog).getByText("Installing a release runs its code on this machine.")).toBeInTheDocument();
+    expect(within(dialog).getByText(/The choice holds for someone\/basalt-fork only\. A change of the repository asks again\./)).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "Do not accept" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(daemon.repositorySaves).toEqual([]);
+
+    await user.click(within(region).getByRole("button", { name: "Accept unverified installs" }));
+    dialog = await screen.findByRole("alertdialog", { name: "Accept installs from someone/basalt-fork?" });
+    await user.click(within(dialog).getByRole("button", { name: "Accept" }));
+    await waitFor(() => expect(daemon.repositorySaves).toEqual([{ repo: fork, accept: true }]));
+    expect(await within(region).findByText("Accepted, not verified")).toBeInTheDocument();
+    expect(within(region).getByRole("button", { name: "Take back the acceptance" })).toBeInTheDocument();
+  });
+
+  test("takes the acceptance back", async () => {
+    const daemon = repoDaemon();
+    setBasaltRepo(daemon, { saved: fork, effective: fork, trust: "accepted" });
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    const region = await repoRegion("Basalt");
+    await user.click(await within(region).findByRole("button", { name: "Take back the acceptance" }));
+    await waitFor(() => expect(daemon.repositorySaves).toEqual([{ repo: fork, accept: false }]));
+    expect(await within(region).findByText("Not accepted")).toBeInTheDocument();
+  });
+
+  test.each([
+    [
+      "repo_not_https",
+      "Spork cannot follow this repository. Spork reads a repository over HTTPS only.",
+      "Spork reads a repository over HTTPS only. Write an address that starts with https, or owner/name for GitHub.",
+    ],
+    [
+      "repo_invalid",
+      "Spork cannot follow this repository. It is not a valid address.",
+      "Spork cannot follow this repository. It is not a valid address.",
+    ],
+  ])("shows the refusal %s beside the field", async (code, message, shown) => {
+    const daemon = repoDaemon();
+    daemon.refuseRepository = { status: 400, code, message, field: "repo" };
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    const region = await repoRegion("Basalt");
+    await user.type(await within(region).findByRole("textbox", { name: "Repository to follow" }), "forge.invalid/team/basalt");
+    await user.click(within(region).getByRole("button", { name: "Save repository" }));
+    expect(await within(region).findByText(shown)).toBeInTheDocument();
+    expect(within(region).queryByText("The repository setting was not saved")).not.toBeInTheDocument();
+  });
+
+  test("a session of another device sees the repository and no form", async () => {
+    const daemon = repoDaemon();
+    daemon.localSessions = false;
+    await renderEngines(daemon);
+    const region = await repoRegion("Basalt");
+    expect(await within(region).findByText(localOnly)).toBeInTheDocument();
+    expect(within(region).getByText("example/basalt")).toBeInTheDocument();
+    expect(within(region).queryByRole("textbox")).not.toBeInTheDocument();
+  });
+
+  test("a refusal of another device hides the form and says why", async () => {
+    const daemon = repoDaemon();
+    daemon.refuseLocalSession = true;
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    const region = await repoRegion("Basalt");
+    await user.type(await within(region).findByRole("textbox", { name: "Repository to follow" }), fork);
+    await user.click(within(region).getByRole("button", { name: "Save repository" }));
+    expect(await within(region).findByText(localOnly)).toBeInTheDocument();
+    expect(within(region).queryByRole("textbox")).not.toBeInTheDocument();
+    expect(daemon.repositorySaves).toEqual([]);
+  });
+
+  test("a saved value that Spork cannot follow shows its problem and no releases, and an empty save returns to the default", async () => {
+    const daemon = repoDaemon();
+    setBasaltRepo(daemon, {
+      saved: "", effective: "", trust: "not_accepted",
+      problem: "The config file names a repository for basalt that Spork cannot follow.",
+    });
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    const region = await repoRegion("Basalt");
+    expect(await within(region).findByText("Spork cannot follow the saved repository")).toBeInTheDocument();
+    expect(within(region).getByText("The config file names a repository for basalt that Spork cannot follow.")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Releases" })).not.toBeInTheDocument();
+
+    await user.click(within(region).getByRole("button", { name: "Save repository" }));
+    await waitFor(() => expect(daemon.repositorySaves).toEqual([{ repo: "", accept: false }]));
+    expect(await screen.findByRole("region", { name: "Releases" })).toBeInTheDocument();
+  });
+});

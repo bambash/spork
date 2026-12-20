@@ -1,14 +1,20 @@
 package api
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"spork/internal/api/apitypes"
 	"spork/internal/config"
+	"spork/internal/engine"
 	"spork/internal/enginemgr"
+	"spork/internal/fetch"
 )
 
 // TestEngineRepositoryRoutesPassTheirValues: a session of this machine reads
@@ -91,5 +97,74 @@ func TestEngineRepositoryRefusalsKeepTheirCodes(t *testing.T) {
 				t.Errorf("detail = %v, want the field repo", info.Detail)
 			}
 		})
+	}
+}
+
+// noCopies is an enginemgr.Host with no copies. The repository routes ask
+// nothing of it.
+type noCopies struct{}
+
+func (noCopies) Copies(engine.ID) ([]enginemgr.Record, string) { return nil, "" }
+
+func (noCopies) Register(context.Context, engine.ID, string, engine.Installation, enginemgr.Managed) (enginemgr.Record, error) {
+	return enginemgr.Record{}, errors.New("this test installs nothing")
+}
+
+func (noCopies) SetDefault(context.Context, engine.ID, string) error {
+	return errors.New("this test has no copies")
+}
+
+func (noCopies) RunsOn(engine.ID, string) bool { return false }
+
+func (noCopies) DriverVersion(context.Context) string { return "" }
+
+// noRuns is an enginemgr.Runner that runs nothing.
+type noRuns struct{}
+
+func (noRuns) Run(context.Context, enginemgr.Command) (enginemgr.RunResult, error) {
+	return enginemgr.RunResult{}, errors.New("this test runs no program")
+}
+
+// TestTheRepositoryRouteNeverReturnsASavedPassword: the config file can be
+// edited by hand, and every session may read the route, so a saved text that
+// Spork cannot follow never leaves through it.
+func TestTheRepositoryRouteNeverReturnsASavedPassword(t *testing.T) {
+	const user, password = "invented-user", "invented-pass-4417"
+	layout := newLayout(t)
+	if err := os.MkdirAll(filepath.Dir(layout.ConfigFile()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	text := "[engines.repos.basalt]\nrepo = \"https://" + user + ":" + password + "@forge.example/team/basalt-fork\"\n"
+	if err := os.WriteFile(layout.ConfigFile(), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cache := t.TempDir()
+	installer, err := enginemgr.NewInstaller(enginemgr.InstallOptions{
+		Layout: layout,
+		Host:   noCopies{},
+		Runner: noRuns{},
+		Fetch:  fetch.New(fetch.Options{CacheDir: cache}),
+		Cached: fetch.New(fetch.Options{CacheDir: cache, Offline: true}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = installer.Close(context.Background()) })
+	h := newHarnessIn(t, layout, func(o *Options) { o.Services.EngineInstalls = installer })
+
+	got := h.serve(request(http.MethodGet, "/api/v1/engines/basalt/repository", withBearer(h.token), withHost(h.host)))
+	wantStatus(t, got, http.StatusOK)
+	body := got.Body.String()
+	for _, secret := range []string{user, password} {
+		if strings.Contains(body, secret) {
+			t.Errorf("the answer holds %q: %s", secret, body)
+		}
+	}
+	var out apitypes.EngineRepository
+	if err := json.Unmarshal(got.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Saved != "" || out.Problem == "" {
+		t.Errorf("answer = saved %q, problem %q; want no saved text and a problem", out.Saved, out.Problem)
 	}
 }

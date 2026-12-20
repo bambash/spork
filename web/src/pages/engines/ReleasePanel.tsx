@@ -1,10 +1,11 @@
-import type { ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import { ApiError } from "../../api/errors";
 import type { Engine, EngineRelease } from "../../api/types.gen";
 import { useT } from "../../strings";
 import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
+import { Dialog } from "../../ui/Dialog";
 import { formatDate, sizeText } from "../../ui/format";
 import { Notice } from "../../ui/Notice";
 import { ModelCard } from "../discover/ModelCard";
@@ -22,6 +23,7 @@ import {
   useStartInstall,
 } from "./installData";
 import { InstallProgress, InstallResult } from "./InstallViews";
+import { blockedKey } from "./repoData";
 import styles from "./Engines.module.css";
 
 /** Props of the releases of one engine. */
@@ -32,12 +34,20 @@ export interface ReleasePanelProps {
 /** The code that the daemon sends when an install of the engine already runs. */
 const RUNNING_CODE = "engine_install_running";
 
+/** A release whose install waits for the answer to the question before an unverified install. */
+interface Pending {
+  readonly release: EngineRelease;
+  readonly isNewest: boolean;
+}
+
 /**
  * The releases of an engine and its installs: a check for updates on
  * request, the newest release with its notes and one button that installs
  * it (and makes it the default when it updates an older default copy), the
  * steps of a running install with Cancel, and the result of the last one.
- * The click on Install or Update is the confirmation.
+ * A release that Spork verifies installs in one click. A release that Spork
+ * cannot verify asks first and says what that means. A release that Spork
+ * cannot install has its button off and the reason beside it.
  */
 export function ReleasePanel({ engine }: ReleasePanelProps) {
   const t = useT();
@@ -46,37 +56,56 @@ export function ReleasePanel({ engine }: ReleasePanelProps) {
   const installs = useEngineInstalls(engine.id);
   const start = useStartInstall(engine.id);
   const cancel = useCancelInstall(engine.id);
+  const [pending, setPending] = useState<Pending | null>(null);
+  const back = useRef<HTMLButtonElement>(null);
 
   const data = releases.data;
   const jobs = installs.data?.installs ?? [];
   const running = currentInstall(jobs);
   const ended = running === null ? lastEnded(jobs) : null;
   const canInstall = data?.can_install ?? false;
-  const newest = data === undefined ? null : newestRelease(data.releases);
+  const newest = data === undefined ? null : newestRelease(data);
   const others = data === undefined ? [] : otherReleases(data.releases, newest);
+  // A mirror of signed releases needs the acceptance, but the install checks the signature.
+  const signedMirror = data?.releases.some((release) => release.signed && !release.verified) ?? false;
   const checkedAt = data?.checked_at ? formatDate(new Date(data.checked_at)) : null;
   // A refusal because a job runs is not a failure: the list is read again and shows that job.
   const startRefused = start.isError && !(start.error instanceof ApiError && start.error.code === RUNNING_CODE);
 
-  const installButton = (release: EngineRelease, isNewest: boolean): ReactNode => {
-    const plan = installPlan(engine, release, isNewest);
-    return (
-      <Button
-        size="small"
-        variant={isNewest ? "primary" : "plain"}
-        disabled={!canInstall || running !== null}
-        busy={start.isPending && start.variables?.version === release.version}
-        onClick={() => {
-          start.reset();
-          start.mutate(plan.request);
-        }}
-      >
-        {plan.kind === "update"
-          ? t("engines.release.update", { engine: engine.name, version: release.version })
-          : t("engines.release.install", { version: release.version })}
-      </Button>
-    );
+  const startInstall = (release: EngineRelease, isNewest: boolean): void => {
+    start.reset();
+    start.mutate(installPlan(engine, release, isNewest).request);
   };
+
+  const buttonText = (release: EngineRelease, isNewest: boolean): string =>
+    installPlan(engine, release, isNewest).kind === "update"
+      ? t("engines.release.update", { engine: engine.name, version: release.version })
+      : t("engines.release.install", { version: release.version });
+
+  const installButton = (release: EngineRelease, isNewest: boolean): ReactNode => (
+    <Button
+      size="small"
+      variant={isNewest ? "primary" : "plain"}
+      disabled={!canInstall || running !== null || !release.installable}
+      busy={start.isPending && start.variables?.version === release.version}
+      onClick={() => {
+        if (release.verified) {
+          startInstall(release, isNewest);
+        } else {
+          setPending({ release, isNewest });
+        }
+      }}
+    >
+      {buttonText(release, isNewest)}
+    </Button>
+  );
+
+  const trustBadge = (release: EngineRelease): ReactNode =>
+    release.verified ? (
+      <Badge tone="good">{t("engines.release.verified")}</Badge>
+    ) : (
+      <Badge tone="caution">{t("engines.release.notVerified")}</Badge>
+    );
 
   const sizeOf = (release: EngineRelease): string =>
     sizeText(t, release.archive_bytes > 0 ? release.archive_bytes : null) ?? t("engines.unknown");
@@ -105,21 +134,28 @@ export function ReleasePanel({ engine }: ReleasePanelProps) {
         </Notice>
       ) : null}
 
-      {newest !== null ? (
+      {newest !== null && data !== undefined ? (
         <div className={styles.release}>
           <p className={styles.text}>
-            {t("engines.release.newest", { version: newest.version })}{" "}
+            {data.default_comparable
+              ? t("engines.release.newest", { version: newest.version })
+              : t("engines.release.latestOf", { repo: data.repository, version: newest.version })}{" "}
             {newest.published_at ? t("engines.release.published", { date: formatDate(new Date(newest.published_at)) ?? "" }) : null}
           </p>
           {newest.installed ? (
             <p className={styles.quiet}>{t("engines.release.installed", { engine: engine.name, version: newest.version })}</p>
           ) : (
             <>
-              <div className={styles.actions}>{installButton(newest, true)}</div>
+              <div className={styles.actions}>
+                {installButton(newest, true)}
+                {trustBadge(newest)}
+              </div>
               <p className={styles.quiet}>
-                {installPlan(engine, newest, true).kind === "update"
-                  ? t("engines.release.update.hint", { size: sizeOf(newest) })
-                  : t("engines.release.install.hint", { size: sizeOf(newest) })}
+                {!newest.installable
+                  ? t(blockedKey(newest.blocked))
+                  : installPlan(engine, newest, true).kind === "update"
+                    ? t("engines.release.update.hint", { size: sizeOf(newest) })
+                    : t("engines.release.install.hint", { size: sizeOf(newest) })}
               </p>
             </>
           )}
@@ -134,6 +170,7 @@ export function ReleasePanel({ engine }: ReleasePanelProps) {
       ) : data !== undefined && data.checked_at !== null ? (
         <p className={styles.quiet}>{t("engines.release.none")}</p>
       ) : null}
+      {signedMirror ? <p className={styles.quiet}>{t("engines.release.signedMirror")}</p> : null}
 
       {others.length > 0 ? (
         <div className={styles.release}>
@@ -143,6 +180,8 @@ export function ReleasePanel({ engine }: ReleasePanelProps) {
               <li key={release.tag} className={styles.aside}>
                 {installButton(release, false)}
                 {release.prerelease ? <Badge>{t("engines.release.prerelease")}</Badge> : null}
+                {trustBadge(release)}
+                {release.installable ? null : <span className={styles.quiet}>{t(blockedKey(release.blocked))}</span>}
               </li>
             ))}
           </ul>
@@ -170,6 +209,42 @@ export function ReleasePanel({ engine }: ReleasePanelProps) {
       ) : null}
       {ended !== null ? <InstallResult engine={engine} job={ended} /> : null}
       {data !== undefined && !canInstall ? <p className={styles.quiet}>{t("engines.release.localOnly")}</p> : null}
+
+      {pending !== null ? (
+        <Dialog
+          open
+          onClose={() => setPending(null)}
+          kind="confirm"
+          title={t("engines.release.confirm.title")}
+          initialFocus={back}
+          actions={
+            <>
+              <Button ref={back} onClick={() => setPending(null)}>
+                {t("engines.release.confirm.back")}
+              </Button>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setPending(null);
+                  startInstall(pending.release, pending.isNewest);
+                }}
+              >
+                {buttonText(pending.release, pending.isNewest)}
+              </Button>
+            </>
+          }
+        >
+          <p className={styles.text}>
+            {t("engines.release.confirm.body", {
+              engine: engine.name,
+              version: pending.release.version,
+              repo: data?.repository ?? "",
+            })}
+          </p>
+          <p className={styles.text}>{t("engines.release.confirm.runs")}</p>
+          {pending.release.signed ? <p className={styles.text}>{t("engines.release.confirm.signed")}</p> : null}
+        </Dialog>
+      ) : null}
     </section>
   );
 }

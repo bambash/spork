@@ -206,8 +206,9 @@ func installability(archiveBytes int64, hasChecksums, verified, accepted bool) (
 
 // Repository returns the repository setting of the engine and the repository
 // that it follows now. A saved value that Spork cannot follow is reported in
-// Problem, not as an error, so the owner can correct it. The refusal:
-// engine_channel_not_found for an engine without a repository setting.
+// Problem, not as an error, so the owner can correct it, and its text is left
+// out of Saved. The refusal: engine_channel_not_found for an engine without a
+// repository setting.
 func (in *Installer) Repository(_ context.Context, engineID string) (apitypes.EngineRepository, error) {
 	id := engine.ID(engineID)
 	def, ok := DefaultRepo(id)
@@ -224,15 +225,19 @@ func (in *Installer) Repository(_ context.Context, engineID string) (apitypes.En
 }
 
 // repositoryOf returns the answer for the repository setting set of the engine.
+// Saved holds the text of the setting only when Spork can follow it.
 func (in *Installer) repositoryOf(id engine.ID, def string, set config.EngineRepo) apitypes.EngineRepository {
-	out := apitypes.EngineRepository{Engine: string(id), Saved: set.Repo, Default: def, HasChannel: in.channels[id] != nil}
+	out := apitypes.EngineRepository{Engine: string(id), Default: def, HasChannel: in.channels[id] != nil}
 	repo, err := ResolveRepo(id, set)
 	if err != nil {
+		// The saved text stays out of the answer: a hand edit can put a user
+		// name or a password into it, and every session may read the route.
+		// The message of the error never repeats the text.
 		out.Trust, out.Problem = apitypes.EngineRepoNotAccepted, err.Error()
 		return out
 	}
 	r, _ := config.ParseRepository(repo.Name)
-	out.Effective, out.URL, out.Trust = repo.Name, r.URL(), trustOf(in.channels[id], repo)
+	out.Saved, out.Effective, out.URL, out.Trust = set.Repo, repo.Name, r.URL(), trustOf(in.channels[id], repo)
 	return out
 }
 

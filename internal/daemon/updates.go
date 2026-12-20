@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
+	"spork/internal/api"
 	"spork/internal/api/apitypes"
 	"spork/internal/config"
 	"spork/internal/enginemgr"
@@ -78,6 +80,34 @@ func (s engineUpdateSource) Engines(ctx context.Context) ([]notify.EngineInfo, e
 func hasNoChannel(err error) bool {
 	var ie *enginemgr.Error
 	return errors.As(err, &ie) && ie.Code == apitypes.CodeEngineChannelNotFound
+}
+
+// repositoryNotices is the engine installs as the API sees them, with one
+// addition: a save that changes the repository in effect resolves the update
+// notices of the engine at once. Those notices name releases of the old
+// repository. The next check may be a day away, or switched off by
+// updates.check, so the checker cannot be the one that removes them. The
+// save and the resolve send no request.
+type repositoryNotices struct {
+	api.EngineInstalls
+	center *notify.Center
+}
+
+var _ api.EngineInstalls = repositoryNotices{}
+
+// SetRepository saves the repository of the engine through the installs.
+// When the repository in effect after the save is another one, or could not
+// be read before it, the update notices of the engine leave.
+func (r repositoryNotices) SetRepository(ctx context.Context, engineID string, req apitypes.EngineRepositoryRequest) (apitypes.EngineRepository, error) {
+	before, beforeErr := r.Repository(ctx, engineID)
+	out, err := r.EngineInstalls.SetRepository(ctx, engineID, req)
+	if err != nil {
+		return apitypes.EngineRepository{}, err
+	}
+	if beforeErr != nil || !strings.EqualFold(before.Effective, out.Effective) {
+		r.center.ResolveEngineUpdates(ctx, engineID)
+	}
+	return out, nil
 }
 
 // savedAnswer reads the saved answer of the feed of an engine, which sends

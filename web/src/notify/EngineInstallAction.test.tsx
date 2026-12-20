@@ -5,7 +5,7 @@ import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
 import { App } from "../App";
-import { type EngineInstall, type NotificationEntry } from "../api/types.gen";
+import { type EngineInstall, type EngineRelease, type EngineReleases, type NotificationEntry } from "../api/types.gen";
 import { signedInApi, type TestApi } from "../test/api";
 import { FakeDaemon, fakeMeta, fakeNotification } from "../test/fakeDaemon";
 
@@ -16,13 +16,32 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-/** A daemon that keeps notifications and the install routes. */
+/** The cached releases of Basalt with the given releases. Invented values. */
+function cachedReleases(releases: EngineRelease[]): EngineReleases {
+  return {
+    engine: "basalt", platform: "windows-arm64", checked_at: "2026-01-01T00:00:00Z", check_error: "",
+    default_version: "0.9.0", repository: "example/basalt", trust: "verified", default_comparable: true,
+    latest: "0.10.0", can_install: true, releases,
+  };
+}
+
+/** A release of Basalt that Spork verifies. Invented values. */
+function verifiedRelease(version: string): EngineRelease {
+  return {
+    version, tag: `v${version}`, published_at: "2026-01-01T00:00:00Z", prerelease: false, notes: "",
+    notes_cut: false, signed: true, archive_bytes: 1_048_576, installed: false, newer: true, verified: true,
+    installable: true, blocked: "",
+  };
+}
+
+/** A daemon that keeps notifications and the install routes. Basalt 0.10.0 is cached and verified. */
 function withNotifications(): FakeDaemon {
   const daemon = new FakeDaemon();
   daemon.meta = {
     ...fakeMeta,
     features: [...fakeMeta.features, "notifications"],
   };
+  daemon.engineReleases.basalt = cachedReleases([verifiedRelease("0.10.0")]);
   return daemon;
 }
 
@@ -364,5 +383,107 @@ describe("the engine update notice, continued", () => {
     const user = userEvent.setup();
     await user.click(within(region).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(daemon.notifications[0]?.read).toBe(true));
+  });
+
+  test("an unverified release offers no one-click install", async () => {
+    const daemon = withNotifications();
+    daemon.notifications = [updateNote()];
+    daemon.engineReleases.basalt = {
+      engine: "basalt", platform: "windows-arm64", checked_at: "2026-01-01T00:00:00Z", check_error: "",
+      default_version: "0.9.0", repository: "someone/basalt-fork", trust: "accepted", default_comparable: true,
+      latest: "0.10.0", can_install: true,
+      releases: [
+        {
+          version: "0.10.0", tag: "v0.10.0", published_at: "2026-01-01T00:00:00Z", prerelease: false, notes: "",
+          notes_cut: false, signed: false, archive_bytes: 1_048_576, installed: false, newer: true, verified: false,
+          installable: true, blocked: "",
+        },
+      ],
+    };
+    await renderApp(daemon);
+    const region = await popupRegion();
+    expect(await within(region).findByText(/^Spork cannot verify this release, so it does not install it from here\./)).toBeInTheDocument();
+    expect(within(region).queryByRole("button", { name: "Update Basalt to 0.10.0" })).not.toBeInTheDocument();
+    expect(daemon.installRequests).toEqual([]);
+  });
+});
+
+describe("the one-click update needs a release that is known to be verified", () => {
+  test("a version that the cached list does not hold gets no install button and the note", async () => {
+    const daemon = withNotifications();
+    daemon.notifications = [updateNote()];
+    daemon.engineReleases.basalt = cachedReleases([verifiedRelease("0.9.0")]);
+    await renderApp(daemon);
+    const region = await popupRegion();
+    expect(
+      await within(region).findByText(/^Spork cannot tell here whether this release is verified\./),
+    ).toBeInTheDocument();
+    expect(within(region).queryByRole("button", { name: "Update Basalt to 0.10.0" })).not.toBeInTheDocument();
+    expect(within(region).getByRole("link", { name: "View" })).toBeInTheDocument();
+    expect(daemon.installRequests).toEqual([]);
+  });
+
+  test("an empty cached list gets no install button and the note", async () => {
+    const daemon = withNotifications();
+    daemon.notifications = [updateNote()];
+    daemon.engineReleases.basalt = cachedReleases([]);
+    await renderApp(daemon);
+    const region = await popupRegion();
+    expect(
+      await within(region).findByText(/^Spork cannot tell here whether this release is verified\./),
+    ).toBeInTheDocument();
+    expect(within(region).queryByRole("button", { name: "Update Basalt to 0.10.0" })).not.toBeInTheDocument();
+    expect(daemon.installRequests).toEqual([]);
+  });
+
+  test("a failed read of the releases gets no install button and the note", async () => {
+    const daemon = withNotifications();
+    daemon.notifications = [updateNote()];
+    daemon.engineInstallService = "off";
+    await renderApp(daemon);
+    const region = await popupRegion();
+    expect(
+      await within(region).findByText(/^Spork cannot tell here whether this release is verified\./),
+    ).toBeInTheDocument();
+    expect(within(region).queryByRole("button", { name: "Update Basalt to 0.10.0" })).not.toBeInTheDocument();
+    expect(daemon.installRequests).toEqual([]);
+  });
+
+  test("a verified release in the cached list keeps the one-click button and posts the install", async () => {
+    const daemon = withNotifications();
+    daemon.notifications = [updateNote()];
+    await renderApp(daemon);
+    const region = await popupRegion();
+    const user = userEvent.setup();
+    await user.click(await within(region).findByRole("button", { name: "Update Basalt to 0.10.0" }));
+    await waitFor(() => expect(daemon.installRequests).toEqual([{ version: "0.10.0", make_default: true }]));
+  });
+
+  test("the retry of a failed update with a version the cached list does not hold has no button", async () => {
+    const daemon = withNotifications();
+    daemon.notifications = [
+      fakeNotification({
+        id: "n-fail",
+        kind: "engine_update_failed",
+        severity: "problem",
+        target: "engines",
+        action: "engine_install",
+        params: {
+          engine: "basalt",
+          engine_name: "Basalt",
+          version: "0.10.0",
+          step: "verify",
+          code: "checksum_mismatch",
+        },
+      }),
+    ];
+    daemon.engineReleases.basalt = cachedReleases([]);
+    await renderApp(daemon);
+    const region = await popupRegion();
+    expect(
+      await within(region).findByText(/^Spork cannot tell here whether this release is verified\./),
+    ).toBeInTheDocument();
+    expect(within(region).queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+    expect(daemon.installRequests).toEqual([]);
   });
 });
