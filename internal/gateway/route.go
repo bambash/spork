@@ -330,6 +330,12 @@ func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, ro
 		refuse(w, r, c, refusedLoadScope)
 		return
 	}
+	// A load that the fleet does not try gets its answer at once, also for
+	// a stream: nothing waits.
+	if failed := g.demand.refusal(r.Context(), m.ID); failed != nil {
+		endFailedLoad(w, r, c, false, failed)
+		return
+	}
 	g.serveLoad(w, r, c, route, body, name, m)
 }
 

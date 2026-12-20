@@ -27,12 +27,14 @@ import { Section } from "../../ui/Section";
 import { Spinner } from "../../ui/Spinner";
 import { Table, TBody, TD, TH, THead, TR } from "../../ui/Table";
 import {
+  type Comeback,
   canUnload,
   currentInstance,
   formatClockTime,
   isActive,
   isNotAvailable,
   lastAutoUnload,
+  lastComeback,
   useFleet,
   useInstanceLog,
   useLoadModel,
@@ -128,6 +130,14 @@ function unloadedText(t: Translate, instance: Instance): string {
   }
 }
 
+// The line that says which model Spork loaded again by itself, and why.
+function comebackText(t: Translate, comeback: Comeback): string {
+  const vars = { model: comeback.instance.model_name, time: formatClockTime(comeback.instance.started_at) ?? "" };
+  return comeback.failed === null
+    ? t("serve.comeback.other", vars)
+    : t("serve.comeback.named", { ...vars, failed: comeback.failed.model_name });
+}
+
 /** The page that loads a model, shows the running one, and unloads it. */
 export function Serve() {
   const t = useT();
@@ -147,6 +157,7 @@ export function Serve() {
 
   const current = fleet.data ? currentInstance(fleet.data.instances) : null;
   const unloaded = fleet.data ? lastAutoUnload(fleet.data.instances) : null;
+  const comeback = fleet.data ? lastComeback(fleet.data.instances) : null;
   const anyActive = fleet.data?.instances.some(isActive) ?? false;
   const fleetOff = fleet.isError && isNotAvailable(fleet.error);
   const modelsOff = fleetOff || (models.isError && isNotAvailable(models.error));
@@ -414,6 +425,7 @@ export function Serve() {
   return (
     <div className={styles.serve}>
       <Section title={t("serve.instance.title")}>
+        {comeback !== null ? <p className={styles.quiet}>{comebackText(t, comeback)}</p> : null}
         {unloaded !== null ? <p className={styles.quiet}>{unloadedText(t, unloaded)}</p> : null}
         {running}
         {fleet.isSuccess ? <UnloadRules instance={current !== null && isActive(current) ? current : null} /> : null}

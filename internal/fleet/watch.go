@@ -288,6 +288,9 @@ func (m *Manager) record(in *instance, readiness engine.Readiness) engine.State 
 		}
 	case engine.StateReady:
 		next = apitypes.InstanceReady
+		// A load that became ready clears the mark of a failed load of the
+		// model.
+		delete(m.marks, in.snap.Model)
 		readyAt := now.UTC()
 		seconds := math.Round(now.Sub(in.started).Seconds()*1000) / 1000
 		in.snap.ReadyAt = &readyAt
@@ -326,6 +329,10 @@ func (m *Manager) record(in *instance, readiness engine.Readiness) engine.State 
 //
 // A failed instance whose engine gave no detail takes its detail from the
 // end of the engine log, as failureDetail says.
+//
+// A load on demand that failed before its model was ready marks the model
+// (see marksLoad), and the model that its swap stopped starts again (see
+// bringBack).
 func (m *Manager) finish(in *instance, why cause, ended *exit, stopErr error) {
 	now := m.clock.Now()
 
@@ -386,6 +393,18 @@ func (m *Manager) finish(in *instance, why cause, ended *exit, stopErr error) {
 		in.snap.Detail = failureDetail(in.Key, failure.LogTail)
 	}
 	in.stopErr = stopErr
+	// A load that failed before its model was ready: a load on demand marks
+	// the model, and the model that its swap stopped comes back, unless
+	// another start took the place since.
+	var comeback *comebackTarget
+	if state == apitypes.InstanceFailed && !wasReady {
+		if in.onDemand && marksLoad(failure) {
+			m.markLocked(in.snap.Model, loadMark{basis: in.basis, failure: *loadErrorOf(in.snap)})
+		}
+		if in.comeback != nil && in.seq == m.startSeq && !m.closed {
+			comeback = in.comeback
+		}
+	}
 	m.trimLocked()
 	m.queueLocked(in, now, true)
 	m.mu.Unlock()
@@ -396,6 +415,11 @@ func (m *Manager) finish(in *instance, why cause, ended *exit, stopErr error) {
 	}
 	m.log.Info("an instance has ended", attrs...)
 	m.commit()
+	if comeback != nil {
+		// The failure is out already, so the gateway request that caused
+		// the swap gets its answer while the model comes back.
+		m.bringBack(comeback, in.seq)
+	}
 }
 
 // failure builds the failure of an instance: the class of the exit, the

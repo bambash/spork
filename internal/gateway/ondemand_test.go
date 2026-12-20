@@ -45,10 +45,13 @@ type fakeFleet struct {
 	// gate holds every load until it is closed. A nil gate holds none.
 	gate    chan struct{}
 	swapErr error
-	swaps   int
-	stopped []string
-	swapCtx context.Context
-	next    int
+	// checkErr is the answer of CheckLoad, and readyErr the answer of Ready
+	// for the instance that loads.
+	checkErr, readyErr error
+	swaps              int
+	stopped            []string
+	swapCtx            context.Context
+	next               int
 }
 
 func newFakeFleet(t *testing.T, models ...gateway.Model) *fakeFleet {
@@ -80,6 +83,12 @@ func (f *fakeFleet) Models(context.Context) ([]gateway.Model, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.models), nil
+}
+
+func (f *fakeFleet) CheckLoad(context.Context, string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.checkErr
 }
 
 func (f *fakeFleet) Swap(ctx context.Context, modelID, replace string) (string, error) {
@@ -114,6 +123,10 @@ func (f *fakeFleet) Ready(id string) (bool, error) {
 	}
 	if f.loading == nil || f.loading.InstanceID != id {
 		return false, errors.New("the instance has ended")
+	}
+	if f.readyErr != nil {
+		f.loading = nil
+		return false, f.readyErr
 	}
 	if f.gate != nil {
 		select {
@@ -694,5 +707,122 @@ func TestAFailedLoadAnswersInTheShapeOfTheAPI(t *testing.T) {
 	}
 	if strings.Contains(string(streamBody)+string(anthBody), "pretend fleet refuses") {
 		t.Error("a stream answer holds the cause")
+	}
+}
+
+// failedAt is the time of the failed loads of the tests.
+var failedAt = time.Date(2031, time.March, 4, 5, 6, 7, 0, time.UTC)
+
+// refusedLoad is the failure of a load whose engine cannot run the model.
+func refusedLoad(marked bool) *gateway.LoadFailure {
+	return &gateway.LoadFailure{
+		Class: "refused_setting", Code: "engine_exited",
+		Reason: "The engine refused the model or its launch settings, so the same load fails again.",
+		At:     failedAt, Marked: marked,
+	}
+}
+
+// failureFieldsOf decodes the fields of a failed load from an error body of
+// either shape.
+func failureFieldsOf(t *testing.T, body string) (class, code, at string) {
+	t.Helper()
+	var shape struct {
+		Error struct {
+			FailureClass string `json:"failure_class"`
+			FailureCode  string `json:"failure_code"`
+			FailedAt     string `json:"failed_at"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(body), &shape); err != nil {
+		t.Fatalf("decode the error body %q: %v", body, err)
+	}
+	return shape.Error.FailureClass, shape.Error.FailureCode, shape.Error.FailedAt
+}
+
+func TestAFailedLoadNamesTheFailureClass(t *testing.T) {
+	f := newFakeFleet(t, modelAlpha, modelBeta)
+	f.freeAll()
+	f.change(func(f *fakeFleet) { f.readyErr = refusedLoad(false) })
+	r, _ := demandRig(t, f)
+
+	resp, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody("beta-3b", false, 4))
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("status %d, want 503", resp.StatusCode)
+	}
+	if ra := resp.Header.Get("Retry-After"); ra != "10" {
+		t.Errorf("Retry-After = %q, want 10", ra)
+	}
+	message, _, code := openAIError(t, body)
+	if code != "model_load_failed" {
+		t.Errorf("code = %q, want model_load_failed", code)
+	}
+	if !strings.Contains(message, "refused_setting") || !strings.Contains(message, "the same load fails again") {
+		t.Errorf("message = %q, want the failure class and the reason", message)
+	}
+	if class, fcode, at := failureFieldsOf(t, body); class != "refused_setting" || fcode != "engine_exited" || at != "2031-03-04T05:06:07Z" {
+		t.Errorf("failure fields = %q, %q, %q; want refused_setting, engine_exited and the time", class, fcode, at)
+	}
+
+	resp, body = r.send(http.MethodPost, "/v1/messages", messagesBody("beta-3b", false, 4))
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("Anthropic status %d, want 503", resp.StatusCode)
+	}
+	if message, _ := anthropicError(t, body); !strings.Contains(message, "refused_setting") {
+		t.Errorf("Anthropic message = %q, want the failure class", message)
+	}
+	if class, _, _ := failureFieldsOf(t, body); class != "refused_setting" {
+		t.Errorf("Anthropic failure_class = %q, want refused_setting", class)
+	}
+
+	stream := r.open(context.Background(), http.MethodPost, "/v1/chat/completions", chatBody("beta-3b", true, 4))
+	streamBody, err := io.ReadAll(stream.Body)
+	stream.Body.Close()
+	if err != nil {
+		t.Fatalf("read the stream: %v", err)
+	}
+	if !strings.Contains(string(streamBody), `"failure_class":"refused_setting"`) {
+		t.Errorf("the stream does not end with the failure class: %s", streamBody)
+	}
+}
+
+func TestAMarkedModelIsAnsweredAtOnceWithoutASwap(t *testing.T) {
+	f := newFakeFleet(t, modelAlpha, modelBeta)
+	f.freeAll()
+	f.run(modelAlpha.ID, "inst-alpha")
+	f.change(func(f *fakeFleet) { f.checkErr = refusedLoad(true) })
+	r, d := demandRig(t, f)
+
+	for _, stream := range []bool{false, true} {
+		resp, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody("beta-3b", stream, 4))
+		if resp.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("stream %v: status %d, want 503", stream, resp.StatusCode)
+		}
+		if ct := resp.Header.Get("Content-Type"); ct != "application/json" {
+			t.Errorf("stream %v: Content-Type = %q, want application/json: nothing waits", stream, ct)
+		}
+		if ra := resp.Header.Get("Retry-After"); ra != "" {
+			t.Errorf("stream %v: Retry-After = %q, want none for a load that is not tried", stream, ra)
+		}
+		message, _, code := openAIError(t, body)
+		if code != "model_load_failed" {
+			t.Errorf("stream %v: code = %q, want model_load_failed", stream, code)
+		}
+		for _, part := range []string{"2031-03-04T05:06:07Z", "refused_setting", "Load the model in the Spork workbench to try again."} {
+			if !strings.Contains(message, part) {
+				t.Errorf("stream %v: message = %q, want it to hold %q", stream, message, part)
+			}
+		}
+		if class, fcode, at := failureFieldsOf(t, body); class != "refused_setting" || fcode != "engine_exited" || at == "" {
+			t.Errorf("stream %v: failure fields = %q, %q, %q", stream, class, fcode, at)
+		}
+	}
+	if swaps, stopped := f.counts(); swaps != 0 || len(stopped) != 0 {
+		t.Errorf("%d swaps, stopped %v; want none", swaps, stopped)
+	}
+	if n := gateway.Waiting(d); n != 0 {
+		t.Errorf("%d requests wait for a load, want none", n)
+	}
+	if st, _ := r.send(http.MethodPost, "/v1/chat/completions", chatBody("alpha-7b", false, 4)); st.StatusCode != http.StatusOK {
+		t.Errorf("the loaded model: status %d, want 200", st.StatusCode)
 	}
 }

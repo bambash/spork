@@ -55,6 +55,20 @@
 // it. An instance that the fleet stopped by itself names the reason in its
 // snapshot.
 //
+// # A load on demand that fails
+//
+// Swap stops the ready model in the place of the new one. When the new load
+// fails before its model is ready, the fleet starts the stopped model again
+// with the launch settings that it ran with: once, and only when no other
+// start took the place in between. A load on demand whose engine ended
+// before the model was ready marks the model: while the model files, the
+// engine copy and the launch settings stay the same, and for markAge at
+// most, Swap and CheckLoad refuse a load on demand of the model with a
+// *LoadError, and start and stop nothing. A load on demand whose start the
+// engine adapter refuses before a process starts marks the model too. The
+// marks live in memory only. A start from the workbench always tries, and a
+// load that becomes ready clears the mark.
+//
 // # Locks
 //
 // One mutex guards the table of instances. It is never held across a call to

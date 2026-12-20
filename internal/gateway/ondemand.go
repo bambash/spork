@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
@@ -72,8 +73,15 @@ type Fleet interface {
 	// instance it fails.
 	Swap(ctx context.Context, modelID, replace string) (string, error)
 	// Ready reports whether the instance is ready. It returns an error when
-	// the instance has ended or is not known: its load failed.
+	// the instance has ended or is not known: its load failed. The error
+	// is a *LoadFailure when the fleet can name the failure.
 	Ready(id string) (bool, error)
+	// CheckLoad returns a *LoadFailure with Marked set when the fleet does
+	// not try a load on demand of the model now: the same load failed a
+	// short time before, and nothing has changed since. It returns nil when
+	// the load is tried, and another error when the fleet cannot tell. It
+	// starts and stops nothing.
+	CheckLoad(ctx context.Context, modelID string) error
 }
 
 // DemandOptions is what NewDemand needs.
@@ -134,6 +142,30 @@ var (
 	// errLoadTooLong is the end of a load that ran past loadLimit.
 	errLoadTooLong = errors.New("the load did not end within the limit")
 )
+
+// LoadFailure is the error of a load on demand whose failure the fleet can
+// name: the engine failed before the model was ready, or the fleet did not
+// try the load because the same load failed a short time before. The daemon
+// builds it from the error of the fleet. Every field is safe to show to a
+// client: none holds a path, a host name or a line of the engine log.
+type LoadFailure struct {
+	// Class is why the engine ended, such as "refused_setting".
+	Class string
+	// Code is the failure code of the fleet, such as "engine_exited".
+	Code string
+	// Reason is one sentence for people.
+	Reason string
+	// At is when the load failed. It is zero when it is not known.
+	At time.Time
+	// Marked says that nothing was loaded or unloaded: the answer comes from
+	// the record of the failed load.
+	Marked bool
+}
+
+// Error says what failed, for the log.
+func (f *LoadFailure) Error() string {
+	return "the load of the model failed with the code " + f.Code + " and the class " + f.Class
+}
 
 // The answers of load on demand.
 var (
@@ -215,6 +247,16 @@ func (d *Demand) release(instanceID string) {
 	if d.inFlight[instanceID]--; d.inFlight[instanceID] <= 0 {
 		delete(d.inFlight, instanceID)
 	}
+}
+
+// refusal returns the failure of the last load on demand of the model when
+// the fleet does not try the load now, or nil.
+func (d *Demand) refusal(ctx context.Context, modelID string) *LoadFailure {
+	var failed *LoadFailure
+	if errors.As(d.fleet.CheckLoad(ctx, modelID), &failed) {
+		return failed
+	}
+	return nil
 }
 
 // find returns the servable model that a name in the model field names.
@@ -372,11 +414,15 @@ func (d *Demand) run(l *load) {
 	close(l.done)
 }
 
-// swap waits until the requests in flight of the model that runs have
-// ended, has the fleet swap the models, and waits until the new instance
-// is ready.
+// swap asks the fleet whether it tries the load, waits until the requests in
+// flight of the model that runs have ended, has the fleet swap the models,
+// and waits until the new instance is ready.
 func (d *Demand) swap(modelID string) error {
 	ctx := context.Background()
+	// A load that the fleet does not try must not drain the model that runs.
+	if err := d.fleet.CheckLoad(ctx, modelID); err != nil {
+		return err
+	}
 	replace := ""
 	for _, t := range d.fleet.Targets() {
 		if t.ModelID != modelID {
@@ -470,11 +516,15 @@ func (g *Gateway) serveLoad(w http.ResponseWriter, r *http.Request, c *call, rou
 				return
 			}
 			if err != nil {
-				p := loadFailed
-				if errors.Is(err, errInFlight) {
-					p = busyModel
+				var failed *LoadFailure
+				switch {
+				case errors.As(err, &failed):
+					endFailedLoad(w, r, c, stream, failed)
+				case errors.Is(err, errInFlight):
+					endLoad(w, r, c, stream, busyModel)
+				default:
+					endLoad(w, r, c, stream, loadFailed)
 				}
-				endLoad(w, r, c, stream, p)
 				return
 			}
 			g.forwardLoaded(w, r, c, route, body, name, stream)
@@ -524,6 +574,46 @@ func endLoad(w http.ResponseWriter, r *http.Request, c *call, stream bool, p pro
 	}
 	c.code = p.code
 	writeStreamProblem(w, r, p)
+}
+
+// endFailedLoad answers a request whose load on demand failed, or that the
+// fleet did not try, with the failure that the fleet names.
+func endFailedLoad(w http.ResponseWriter, r *http.Request, c *call, stream bool, f *LoadFailure) {
+	p := failedLoadProblem(f)
+	c.code = p.code
+	if !stream {
+		writeProblemWith(w, r, p, f)
+		return
+	}
+	writeStreamProblemWith(w, r, p, f)
+}
+
+// failedLoadProblem returns the answer for a failed load: the status and the
+// code of every failed load, and a message with the class and the reason
+// that the fleet gives. A marked failure says when the load failed, and that
+// a load from the workbench tries again.
+func failedLoadProblem(f *LoadFailure) problem {
+	class := f.Class
+	if class == "" {
+		class = "unknown"
+	}
+	reason := strings.TrimSpace(f.Reason)
+	if reason != "" {
+		reason = " " + reason
+	}
+	if f.Marked {
+		when := "a short time ago"
+		if !f.At.IsZero() {
+			when = "at " + f.At.UTC().Format(time.RFC3339)
+		}
+		return problem{http.StatusServiceUnavailable, codeLoadFailed,
+			"The last load of the model in the model field failed " + when + ", with the failure class " + class + "." + reason +
+				" Spork does not load it on demand again until the model files, the engine or the launch settings change. " +
+				"Load the model in the Spork workbench to try again."}
+	}
+	return problem{http.StatusServiceUnavailable, codeLoadFailed,
+		"Spork could not load the model in the model field: the failure class is " + class + "." + reason +
+			" The Spork workbench shows the log."}
 }
 
 // wantsStream reports whether the body asks for a stream: its top-level

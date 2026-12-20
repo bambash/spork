@@ -206,6 +206,12 @@ type Manager struct {
 	// queuedSeq numbers the events in the order of the changes. savedSeq is
 	// the number of the last event whose change a finished save covers.
 	queuedSeq, savedSeq uint64
+	// startSeq is the number of the last start that took the place. reserve
+	// counts it up.
+	startSeq uint64
+	// marks holds the failed loads on demand that the fleet remembers, by
+	// model ID. See CheckLoad. They live in memory only.
+	marks map[string]loadMark
 }
 
 // queued is one event in the outbox.
@@ -276,6 +282,19 @@ type instance struct {
 	// its start, and attachedAt is when. Such an engine is ready already.
 	attached   bool
 	attachedAt time.Time
+	// options are the launch settings that the start sent. They are nil for
+	// an instance that this daemon did not start.
+	options engine.Options
+	// basis is what the load depended on, for the mark of a failed load on
+	// demand.
+	basis loadBasis
+	// onDemand says that the gateway asked for the load.
+	onDemand bool
+	// comeback is the model to start again when this load fails before its
+	// model is ready, or nil.
+	comeback *comebackTarget
+	// seq is the number of the start among the starts that took the place.
+	seq uint64
 
 	// wakeCtx ends when the watcher must stop its wait: the process has
 	// ended, somebody asked for the stop, or the Manager closes. wake ends
@@ -327,6 +346,7 @@ func New(deps Deps) (*Manager, error) {
 		log:         deps.Logger,
 		stopOnClose: deps.StopOnClose,
 		inFlight:    deps.InFlight,
+		marks:       map[string]loadMark{},
 	}
 	if m.clock == nil {
 		m.clock = systemClock{}

@@ -124,6 +124,11 @@ type Instance struct {
 	// stopped, and for one that a person, a client or the end of the daemon
 	// stopped.
 	StopReason string `json:"stop_reason"`
+	// StartReason says why the instance started when no person asked for
+	// it: one of the StartReason constants. It is empty for a start from the
+	// workbench or the command line, and for an instance of an earlier
+	// version of Spork.
+	StartReason string `json:"start_reason"`
 }
 
 // InstanceFailure says why an instance ended.
@@ -172,6 +177,18 @@ const (
 	StopReasonIdle = "idle"
 	// StopReasonSwap: a load on demand of another model took its place.
 	StopReasonSwap = "swap"
+)
+
+// The values of Instance.StartReason.
+const (
+	// StartReasonOnDemand: a request of the gateway named the model, and
+	// Spork loaded it on demand.
+	StartReasonOnDemand = "on_demand"
+	// StartReasonSwapFailed: Spork had unloaded this model for a load on
+	// demand of another model, that load failed before its model was ready,
+	// and Spork loaded this model again with the launch settings that it ran
+	// with.
+	StartReasonSwapFailed = "swap_failed"
 )
 
 // FleetPolicy is when the fleet unloads a model by itself. It is the answer

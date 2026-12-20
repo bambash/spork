@@ -266,4 +266,24 @@ describe("Serve", () => {
     expect(within(running).getByText("Nothing is loaded.")).toBeInTheDocument();
     expect(await within(running).findByLabelText("Unload when idle")).toBeInTheDocument();
   });
+
+  test("says which model Spork loaded again after a failed load on demand", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [
+      fakeInstance({
+        id: "i-test0003", state: "ready", start_reason: "swap_failed",
+        started_at: "2026-01-01T01:00:01Z", ready_at: "2026-01-01T01:00:03Z",
+      }),
+      fakeInstance({
+        id: "i-test0002", model: "demo-other", model_name: "Other Demo 3B", state: "failed",
+        start_reason: "on_demand", stopped_at: "2026-01-01T01:00:00Z",
+        failure: { class: "refused_setting", code: "engine_exited", message: "The engine process ended before the model was ready, with the exit code 78.", log_tail: [] },
+      }),
+    ];
+    await renderServe(daemon);
+    const running = await screen.findByRole("region", { name: "Running model" });
+    expect(
+      await within(running).findByText(/Spork loaded Demo Chat 1B again at .+, because the load of Other Demo 3B on demand failed\./),
+    ).toBeInTheDocument();
+  });
 });

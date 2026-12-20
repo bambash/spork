@@ -101,6 +101,12 @@ func (s stamp) same(o stamp) bool {
 	return s.size == o.size && s.modTime.Equal(o.modTime) && s.digest == o.digest
 }
 
+// text returns the stamp as the text of fleet.ModelEntry.Stamp. Two stamps
+// give the same text when they are the same.
+func (s stamp) text() string {
+	return fmt.Sprintf("%d:%d:%x", s.size, s.modTime.UnixNano(), s.digest)
+}
+
 // record is what a scan read from one file or one checkpoint folder.
 type record struct {
 	format engine.Format
@@ -251,7 +257,9 @@ func (l *modelLibrary) scan(ctx context.Context) (*fleet.StaticModels, error) {
 			continue
 		}
 		ids[rec.entry.Ref.ID] = c.path
-		entries = append(entries, rec.entry)
+		entry := rec.entry
+		entry.Stamp = rec.stamp.text()
+		entries = append(entries, entry)
 	}
 	// This drops what is gone, so the cache never grows past one scan.
 	l.files = seen

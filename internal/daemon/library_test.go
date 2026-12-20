@@ -485,3 +485,43 @@ func TestModelLibrarySetDirsDuringScans(t *testing.T) {
 		t.Errorf("List after setDirs = %+v, %v; want the model of the new folder only", got, err)
 	}
 }
+
+func TestPackLibraryGivesAStampThatChangesWithTheFile(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "tern.basalt")
+	writeTestPack(t, path, testMeta("Tern 9B", "tern", 4096))
+	ctx := context.Background()
+	l := newModelLibrary([]string{root}, testLogger(&syncBuffer{}))
+	stampNow := func() (id, stamp string) {
+		t.Helper()
+		got, err := l.List(ctx)
+		if err != nil || len(got) != 1 {
+			t.Fatalf("List = %+v, %v; want one model", got, err)
+		}
+		return got[0].Ref.ID, got[0].Stamp
+	}
+
+	id, before := stampNow()
+	if before == "" {
+		t.Fatal("the model has no stamp")
+	}
+	if _, again := stampNow(); again != before {
+		t.Errorf("the stamp changed from %q to %q with no change of the file", before, again)
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := st.ModTime().Add(time.Minute)
+	if err := os.Chtimes(path, later, later); err != nil {
+		t.Fatal(err)
+	}
+	_, after := stampNow()
+	if after == before {
+		t.Error("the stamp did not change with the change time of the file")
+	}
+	resolved, err := l.Resolve(ctx, id)
+	if err != nil || resolved.Stamp != after {
+		t.Errorf("Resolve = stamp %q, %v; want %q", resolved.Stamp, err, after)
+	}
+}
