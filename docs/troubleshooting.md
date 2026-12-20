@@ -148,6 +148,10 @@ machine is busy, most often with the load of a model, which can make Windows pag
   `SPORK_HOME` to a full path.
 - **`[home_unwritable]`**: Spork cannot create its folders. Check the access rights, or set
   `SPORK_HOME` to another folder.
+- **`[home_unprotected]`**: Spork cannot make its `run` folder private to your account, so other
+  accounts might read the admin token. The folder is a link, another account owns it, or its volume
+  keeps no access lists, such as a FAT volume. Set `SPORK_HOME` to a folder on an NTFS volume that
+  your account owns.
 - When `spork start` fails, it prints what the daemon wrote, and the path of the start log,
   `logs\daemon-start.log`. The daemon log is `logs\daemon.log` in the home folder.
 

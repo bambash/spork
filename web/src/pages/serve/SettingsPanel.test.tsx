@@ -492,18 +492,27 @@ describe("SettingsPanel", () => {
   });
 
   test.each([
-    [ProposalNotSpark, "Spork proposes launch settings only on an RTX Spark, and this machine is not one."],
     [
       ProposalMachineUnknown,
       "Spork could not tell whether this machine is an RTX Spark, so it proposes no launch settings. Doctor shows what it could not read.",
     ],
     [ProposalModelUnreadable, "Spork could not read the format of the model files, so it proposes no launch settings."],
-    [ProposalNoRule, "Spork has no proposed settings for this model on this machine."],
   ])("says in one sentence why there is no proposal: %s", async (status, sentence) => {
     await renderPanel({
       settings: { ...fakeModelSettings, proposal: { status, reason: "", ignored: false, applies: false, values: [] } },
     });
     expect(screen.getByText(sentence)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Use the proposed settings" })).not.toBeInTheDocument();
+  });
+
+  test.each([ProposalNotSpark, ProposalNoRule])("shows nothing for a model without a proposal: %s", async (status) => {
+    await renderPanel({
+      settings: { ...fakeModelSettings, proposal: { status, reason: "", ignored: false, applies: false, values: [] } },
+    });
+    expect(await screen.findByRole("heading", { name: "What clients are told" })).toBeInTheDocument();
+    expect(screen.queryByText(/RTX Spark/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/no proposed settings/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Use the proposed settings" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Ignore the proposal" })).not.toBeInTheDocument();
   });
 });

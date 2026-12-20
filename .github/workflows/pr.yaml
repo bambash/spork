@@ -35,6 +35,7 @@ jobs:
       go: ${{ steps.base.outputs.go == 'true' || steps.paths.outputs.goextra == 'true' }}
       web: ${{ steps.paths.outputs.web }}
       site: ${{ steps.paths.outputs.site }}
+      docs: ${{ steps.paths.outputs.docs }}
       workflows: ${{ steps.paths.outputs.workflows }}
     steps:
       # A changed file sets "go" only when it matches every rule. The negated
@@ -87,6 +88,13 @@ jobs:
               - 'tools/ci.sh'
               - 'tools/site-shots/**'
               - 'docs/non-affiliation.txt'
+              - '.github/workflows/pr.yaml'
+            docs:
+              - '*.md'
+              - '**/*.md'
+              - 'tools/ci.sh'
+              - 'tools/check_links.py'
+              - 'tools/test_check_links.py'
               - '.github/workflows/pr.yaml'
             workflows:
               - '.github/**'
@@ -204,6 +212,21 @@ jobs:
           SITE_BROWSER: /usr/bin/google-chrome
         run: bash tools/ci.sh site
 
+  docs:
+    name: Docs
+    needs: changes
+    if: needs.changes.outputs.docs == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the links of the Markdown files
+        run: bash tools/ci.sh docs
+
   workflow-lint:
     name: Workflow lint
     needs: changes
@@ -267,7 +290,7 @@ jobs:
   required:
     name: Required checks
     if: always()
-    needs: [changes, go-linux, go-windows-arm64, web, site, workflow-lint, vulncheck, npm-audit]
+    needs: [changes, go-linux, go-windows-arm64, web, site, docs, workflow-lint, vulncheck, npm-audit]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
