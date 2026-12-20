@@ -23,6 +23,7 @@ import (
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/api/client"
 	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/daemon"
 	"github.com/bambash/spork/internal/proc"
 )
 
@@ -117,6 +118,12 @@ type daemonDeps struct {
 	interrupts func() (<-chan struct{}, func())
 	now        func() time.Time
 	sleep      func(ctx context.Context, d time.Duration) error
+	// tempDir returns the temporary folder of the system. "spork serve
+	// --demo" makes the folder of its run in it.
+	tempDir func() string
+	// daemonOptions, when not nil, changes the options of a daemon that
+	// "spork serve" runs in this process. Tests use it.
+	daemonOptions func(*daemon.Options)
 }
 
 // defaultDaemonDeps returns the real dependencies.
@@ -151,6 +158,7 @@ func defaultDaemonDeps() *daemonDeps {
 		interrupts:  watchInterrupt,
 		now:         time.Now,
 		sleep:       sleepContext,
+		tempDir:     os.TempDir,
 	}
 }
 
@@ -463,7 +471,6 @@ func newStartCmd(deps *daemonDeps) *cobra.Command {
 	if deps == nil {
 		deps = defaultDaemonDeps()
 	}
-	var demo bool
 	cmd := &cobra.Command{
 		Use:   "start",
 		Short: "Start the Spork daemon in the background",
@@ -475,15 +482,14 @@ func newStartCmd(deps *daemonDeps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return deps.startCmd(cmd, layout, demo)
+			return deps.startCmd(cmd, layout)
 		},
 	}
-	cmd.Flags().BoolVar(&demo, "demo", false, "run with the pretend engine and pretend models")
 	return cmd
 }
 
 // startCmd is "spork start" after the home is known.
-func (d *daemonDeps) startCmd(cmd *cobra.Command, layout config.Layout, demo bool) error {
+func (d *daemonDeps) startCmd(cmd *cobra.Command, layout config.Layout) error {
 	out := cmd.OutOrStdout()
 	p, err := d.probe(cmd.Context(), layout)
 	if err != nil {
@@ -500,7 +506,7 @@ func (d *daemonDeps) startCmd(cmd *cobra.Command, layout config.Layout, demo boo
 		return nil
 	}
 	writeOther(cmd.ErrOrStderr(), p)
-	info, err := d.start(cmd.Context(), layout, demo)
+	info, err := d.start(cmd.Context(), layout)
 	if err != nil {
 		return err
 	}
@@ -510,7 +516,7 @@ func (d *daemonDeps) startCmd(cmd *cobra.Command, layout config.Layout, demo boo
 
 // start starts a detached daemon and waits until it answers. While it
 // waits, "not running" and "no answer" both mean "not yet".
-func (d *daemonDeps) start(ctx context.Context, layout config.Layout, demo bool) (client.RunInfo, error) {
+func (d *daemonDeps) start(ctx context.Context, layout config.Layout) (client.RunInfo, error) {
 	if err := layout.Ensure(); err != nil {
 		return client.RunInfo{}, withCode(err)
 	}
@@ -519,9 +525,6 @@ func (d *daemonDeps) start(ctx context.Context, layout config.Layout, demo bool)
 		return client.RunInfo{}, err
 	}
 	args = append(args, "serve", "--"+detachedFlag)
-	if demo {
-		args = append(args, "--demo")
-	}
 	args = append(args, d.serveFlags...)
 	logPath := filepath.Join(layout.LogsDir(), startLogName)
 	// The start log is appended to. Only what this start adds is of
@@ -863,8 +866,8 @@ func newRestartCmd(deps *daemonDeps) *cobra.Command {
 		deps = defaultDaemonDeps()
 	}
 	var (
-		demo, now bool
-		wait      time.Duration
+		now  bool
+		wait time.Duration
 	)
 	cmd := &cobra.Command{
 		Use:   "restart",
@@ -885,10 +888,9 @@ func newRestartCmd(deps *daemonDeps) *cobra.Command {
 			if _, err := deps.stop(cmd, layout, stopOptions{wait: limit}); err != nil {
 				return err
 			}
-			return deps.startCmd(cmd, layout, demo)
+			return deps.startCmd(cmd, layout)
 		},
 	}
-	cmd.Flags().BoolVar(&demo, "demo", false, "run with the pretend engine and pretend models")
 	addStopFlags(cmd, &wait, &now)
 	return cmd
 }
@@ -929,7 +931,7 @@ func (d *daemonDeps) open(cmd *cobra.Command, layout config.Layout) error {
 	case stateStopped:
 		fmt.Fprintln(out, "Spork is not running. Starting it.")
 		writeOther(out, p)
-		if _, err := d.start(ctx, layout, false); err != nil {
+		if _, err := d.start(ctx, layout); err != nil {
 			return err
 		}
 		if c, err = d.newClient(layout); err != nil {
@@ -937,6 +939,13 @@ func (d *daemonDeps) open(cmd *cobra.Command, layout config.Layout) error {
 		}
 	}
 	defer c.Close()
+	return d.signIn(ctx, out, c, layout)
+}
+
+// signIn asks the daemon of the layout for a login code and opens the
+// workbench in the browser, signed in. When no browser opens, it prints the
+// sign-in address, which works once, within 60 seconds.
+func (d *daemonDeps) signIn(ctx context.Context, out io.Writer, c daemonClient, layout config.Layout) error {
 	callCtx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	nonce, err := c.Nonce(callCtx)

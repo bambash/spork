@@ -21,7 +21,10 @@ import (
 const detachedFlag = "detached"
 
 // newServeCmd builds "spork serve", the daemon in the foreground.
-func newServeCmd() *cobra.Command {
+func newServeCmd(deps *daemonDeps) *cobra.Command {
+	if deps == nil {
+		deps = defaultDaemonDeps()
+	}
 	var (
 		demo                     bool
 		controlPort, gatewayPort int
@@ -32,19 +35,15 @@ func newServeCmd() *cobra.Command {
 		Short: "Run the Spork daemon in the foreground",
 		Long: "Run the Spork daemon in this terminal, with its log on the screen.\n" +
 			"Press Ctrl+C to stop it. 'spork start' runs it in the background instead.\n\n" +
+			"With --demo, Spork runs with a pretend engine and pretend models in a new\n" +
+			"home folder in the temporary folder of the system, on ports that the system\n" +
+			"chooses. It opens the workbench in the browser, signed in, and removes the\n" +
+			"folder when it stops. It reads nothing in the home folder of Spork, and it\n" +
+			"does not touch a Spork daemon that runs or its engines.\n\n" +
 			"A port of 0 lets the system choose a free port.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			layout, cfg, err := loadConfig()
-			if err != nil {
-				return err
-			}
-			opts := daemon.Options{
-				Layout:  layout,
-				Config:  cfg,
-				Demo:    demo,
-				Version: version.Get(),
-			}
+			opts := daemon.Options{Version: version.Get()}
 			if cmd.Flags().Changed("control-port") {
 				opts.ControlPort = &controlPort
 			}
@@ -54,26 +53,43 @@ func newServeCmd() *cobra.Command {
 			if !detached {
 				opts.Console = cmd.ErrOrStderr()
 			}
-			// Ctrl+C, a break event, and the close, sign-out and shutdown
-			// events of Windows end the context, and the daemon shuts down
-			// cleanly. A second one ends the process at once.
-			ctx, cancel := context.WithCancel(cmd.Context())
-			defer cancel()
-			signals := make(chan os.Signal, 2)
-			signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
-			defer signal.Stop(signals)
-			done := make(chan struct{})
-			defer close(done)
-			go watchSignals(signals, done, cancel, cmd.ErrOrStderr(), os.Exit)
-			return daemonError(daemon.Run(ctx, opts))
+			if demo {
+				return deps.serveDemo(cmd, opts)
+			}
+			layout, cfg, err := loadConfig()
+			if err != nil {
+				return err
+			}
+			opts.Layout, opts.Config = layout, cfg
+			return deps.runDaemon(cmd, opts)
 		},
 	}
-	cmd.Flags().BoolVar(&demo, "demo", false, "run with the pretend engine and pretend models")
-	cmd.Flags().IntVar(&controlPort, "control-port", 0, "the port of the workbench and the admin API (default: control.port)")
-	cmd.Flags().IntVar(&gatewayPort, "gateway-port", 0, "the port of the gateway (default: gateway.port)")
+	cmd.Flags().BoolVar(&demo, "demo", false, "run with the pretend engine and pretend models, in a temporary home folder of its own")
+	cmd.Flags().IntVar(&controlPort, "control-port", 0, "the port of the workbench and the admin API (default: control.port; with --demo, a free port)")
+	cmd.Flags().IntVar(&gatewayPort, "gateway-port", 0, "the port of the gateway (default: gateway.port; with --demo, a free port)")
 	cmd.Flags().BoolVar(&detached, detachedFlag, false, "run without a console")
 	_ = cmd.Flags().MarkHidden(detachedFlag)
 	return cmd
+}
+
+// runDaemon runs the daemon in the foreground until a signal or a stop
+// request ends it.
+func (d *daemonDeps) runDaemon(cmd *cobra.Command, opts daemon.Options) error {
+	if d.daemonOptions != nil {
+		d.daemonOptions(&opts)
+	}
+	// Ctrl+C, a break event, and the close, sign-out and shutdown events of
+	// Windows end the context, and the daemon shuts down cleanly. A second
+	// one ends the process at once.
+	ctx, cancel := context.WithCancel(cmd.Context())
+	defer cancel()
+	signals := make(chan os.Signal, 2)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(signals)
+	done := make(chan struct{})
+	defer close(done)
+	go watchSignals(signals, done, cancel, cmd.ErrOrStderr(), os.Exit)
+	return daemonError(daemon.Run(ctx, opts))
 }
 
 // exitInterrupted is the exit code of a daemon that a second interrupt

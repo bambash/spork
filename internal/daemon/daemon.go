@@ -67,7 +67,10 @@ type Options struct {
 	Layout config.Layout
 	// Config holds the settings, as config.Load returned them.
 	Config config.Config
-	// Demo runs the daemon with the fake engine and pretend models.
+	// Demo runs the daemon with the fake engine and pretend models. A demo
+	// daemon restores no saved fleet state, so it never takes over or stops
+	// a process that it did not start, and its shutdown stops every engine
+	// that it started: the home folder of a demo belongs to one run.
 	Demo bool
 	// ControlPort, when not nil, takes the place of control.port. Zero
 	// lets the system choose a free port, for tests.
@@ -92,6 +95,11 @@ type Options struct {
 	// next daemon takes it over. Tests set it, so that no engine outlives a
 	// test.
 	StopEngines bool
+	// Ready, when not nil, is called once the run file is written and the
+	// control API serves. The daemon watches for its stop only after Ready
+	// returns, so Ready must return soon. Its context ends when a signal or
+	// a cancel stops the daemon.
+	Ready func(ctx context.Context, info client.RunInfo)
 }
 
 // system is what Run takes from the machine. Tests replace it.
@@ -109,6 +117,10 @@ type system struct {
 	// listen binds the control listener. Tests replace it, so that no test
 	// binds an address that other machines reach.
 	listen func(ctx context.Context, clk clock, host string, port int, setting string) (net.Listener, error)
+	// demoTakesOver lets a demo daemon restore the saved fleet state and
+	// leave its ready engines running at its end, as a daemon outside demo
+	// mode does. Only the tests of the take-over set it.
+	demoTakesOver bool
 }
 
 func realSystem() system {
@@ -186,11 +198,15 @@ func run(ctx context.Context, opts Options, sys system) error {
 
 	runCtx, endRun := context.WithCancel(context.WithoutCancel(ctx))
 	defer endRun()
+	// The home folder of a demo belongs to one run: nothing in it is there
+	// to take over, and nothing that the demo starts may outlive it.
+	fresh := opts.Demo && !sys.demoTakesOver
 	w := &wiring{
 		layout:       layout,
 		cfg:          cfg,
 		demo:         opts.Demo,
-		stopEngines:  opts.StopEngines,
+		stopEngines:  opts.StopEngines || fresh,
+		noRestore:    fresh,
 		version:      opts.Version,
 		log:          log,
 		clock:        sys.clock,
@@ -243,6 +259,9 @@ func run(ctx context.Context, opts Options, sys system) error {
 		}
 		log.InfoContext(ctx, "the daemon is running",
 			"control", "http://"+info.ControlAddr, "listens", bind.host, "pid", info.PID, "version", info.Version, "demo", opts.Demo)
+		if opts.Ready != nil {
+			opts.Ready(ctx, info)
+		}
 		select {
 		case <-ctx.Done():
 			log.InfoContext(ctx, "the daemon is stopping", "reason", "signal or cancel")

@@ -118,8 +118,12 @@ Try Spork with no GPU first. Demo mode runs a pretend engine with pretend models
 bin/spork serve --demo
 ```
 
-Then run `bin/spork open` in a second terminal. The workbench opens in your browser. Press
-Ctrl+C in the first terminal to stop Spork.
+The workbench opens in your browser, signed in. The command also prints the address of the
+workbench and of the gateway. Press Ctrl+C to stop the demo.
+
+The demo runs in a new temporary home folder, on ports that the system chooses, and removes
+the folder when it stops. It does not read or change your Spork settings, and it does not
+touch a Spork daemon that runs or the models that it has loaded.
 
 On an RTX Spark laptop:
 

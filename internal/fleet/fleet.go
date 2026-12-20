@@ -111,6 +111,11 @@ type Deps struct {
 	// to take over. Tests of the daemon set it, so that no engine outlives
 	// a test.
 	StopOnClose bool
+	// NoRestore makes New skip the state file. The fleet starts empty: it
+	// neither takes over nor stops a process that an earlier daemon
+	// started, and it leaves the folder of the instances as it is. A demo
+	// daemon sets it, because its home folder belongs to one run.
+	NoRestore bool
 }
 
 // StartRequest names the model to start and its launch settings.
@@ -315,7 +320,8 @@ type instance struct {
 	done chan struct{}
 }
 
-// New builds the fleet and reads the state file of the home directory.
+// New builds the fleet and reads the state file of the home directory,
+// unless Deps.NoRestore is set.
 //
 // An instance that the state file names as running belongs to an earlier
 // daemon. New takes a ready engine over when it can prove that the engine is
@@ -382,7 +388,9 @@ func New(deps Deps) (*Manager, error) {
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	m.policy = apitypes.FleetPolicy{Pinned: []string{}}
 	m.policyCtx, m.endPolicyCtx = context.WithCancel(m.ctx)
-	m.restore()
+	if !deps.NoRestore {
+		m.restore()
+	}
 	return m, nil
 }
 
