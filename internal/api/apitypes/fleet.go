@@ -383,6 +383,9 @@ type ModelSettingsResponse struct {
 	// ContextKey is the key of the setting that sets the context size, or
 	// empty when the engine has none.
 	ContextKey string `json:"context_key"`
+	// ContextDefault is the context length, in tokens, that a start gets
+	// when its settings name none, or 0 when the engine decides.
+	ContextDefault int `json:"context_default"`
 	// Settings are the settings, in the order of the engine adapter.
 	Settings []Setting `json:"settings"`
 	// Saved are the launch settings that were saved for the model, by

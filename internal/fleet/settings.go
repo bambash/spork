@@ -21,6 +21,10 @@ type ModelSettings struct {
 	// ContextLength is the context length that the model states, in tokens,
 	// or 0 when it is not known.
 	ContextLength int
+	// ContextDefault is the context length that a start gets when its
+	// settings name none: the full context of the model, on an engine whose
+	// cache grows with the conversation. It is 0 when the engine decides.
+	ContextDefault int
 	// Schema holds the settings that the copy accepts, in the order of the
 	// adapter.
 	Schema engine.Schema
@@ -99,14 +103,21 @@ func (m *Manager) ClearSettings(ctx context.Context, modelID string) (ModelSetti
 func (m *Manager) settingsOf(found launchTarget) ModelSettings {
 	schema := found.adapter.Schema(found.capabilities)
 	saved := m.saved.get(found.model.Ref.ID)
+	contextDefault := 0
+	if _, value, ok := fullContext(schema, found.model.Ref.ContextLength); ok {
+		if n, isInt := value.AsInt(); isInt {
+			contextDefault = int(n)
+		}
+	}
 	return ModelSettings{
-		Model:         found.model.Ref.ID,
-		Engine:        found.model.Engine,
-		EngineName:    found.adapter.Name(),
-		ContextLength: found.model.Ref.ContextLength,
-		Schema:        schema,
-		Saved:         saved,
-		Effective:     launchOptions(nil, saved, schema, found.model.Ref.ContextLength),
+		Model:          found.model.Ref.ID,
+		Engine:         found.model.Engine,
+		EngineName:     found.adapter.Name(),
+		ContextLength:  found.model.Ref.ContextLength,
+		ContextDefault: contextDefault,
+		Schema:         schema,
+		Saved:          saved,
+		Effective:      launchOptions(nil, saved, schema, found.model.Ref.ContextLength),
 	}
 }
 

@@ -305,3 +305,48 @@ func TestSettingsGiveTheEffectiveSettings(t *testing.T) {
 		t.Errorf("saved = %v, want %v", got.Saved, want)
 	}
 }
+
+func TestSettingsGiveTheContextDefault(t *testing.T) {
+	const demoContext = 32768
+	noContext := func(t *testing.T) func(*Deps) {
+		return func(d *Deps) {
+			var entries []ModelEntry
+			for _, m := range fake.DemoModels() {
+				m.Ref.ContextLength = 0
+				entries = append(entries, ModelEntry{Engine: engine.Fake, Ref: m.Ref, Title: m.Title, SizeBytes: m.SizeBytes, Demo: true})
+			}
+			models, err := NewStaticModels(entries)
+			if err != nil {
+				t.Fatalf("build the model source: %v", err)
+			}
+			d.Models = models
+		}
+	}
+	tests := []struct {
+		name    string
+		changes []func(*Deps)
+		saved   map[string]any
+		want    int
+	}{
+		{"growing engine, no saved settings", []func(*Deps){growingContext(t)}, nil, demoContext},
+		{"growing engine, saved context", []func(*Deps){growingContext(t)}, map[string]any{"context": 4096}, demoContext},
+		{"growing engine, saved settings without context", []func(*Deps){growingContext(t)}, map[string]any{"load-time": 0.5}, demoContext},
+		{"engine that does not grow", nil, nil, 0},
+		{"growing engine, model states no context length", []func(*Deps){growingContext(t), noContext(t)}, nil, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t, tt.changes...)
+			if tt.saved != nil {
+				h.save(tt.saved)
+			}
+			got, err := h.m.Settings(t.Context(), demoModel)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.ContextDefault != tt.want {
+				t.Errorf("context default = %d, want %d", got.ContextDefault, tt.want)
+			}
+		})
+	}
+}

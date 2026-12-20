@@ -2019,6 +2019,11 @@ export interface ModelSettingsResponse {
    */
   context_key: string;
   /**
+   * ContextDefault is the context length, in tokens, that a start gets
+   * when its settings name none, or 0 when the engine decides.
+   */
+  context_default: number /* int */;
+  /**
    * Settings are the settings, in the order of the engine adapter.
    */
   settings: Setting[];

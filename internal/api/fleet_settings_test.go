@@ -287,3 +287,23 @@ func TestTheWireConstantsMatchTheEngine(t *testing.T) {
 		}
 	}
 }
+
+func TestModelSettingsAnswersTheContextDefault(t *testing.T) {
+	h, stub := newFleetHarness(t)
+	settings := fakeEngineSettings(t)
+	settings.ContextDefault = 262144
+	stub.settingsOut = settings
+
+	rec := h.serve(request(http.MethodGet, "/api/v1/models/demo-mirepoix-9b/settings", withBearer(h.token)))
+	wantStatus(t, rec, http.StatusOK)
+	var got apitypes.ModelSettingsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.ContextDefault != 262144 {
+		t.Errorf("context default = %d, want 262144", got.ContextDefault)
+	}
+	if !strings.Contains(rec.Body.String(), `"context_default":262144`) {
+		t.Errorf("body does not hold the context default: %s", rec.Body.String())
+	}
+}

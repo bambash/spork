@@ -136,7 +136,7 @@ describe("launch settings", () => {
     expect(context).toContain(t("serve.settings.emptyFull", { value: tokens("262,144") }));
     expect(placeholderOf(t, fakeModelSettings, byKey("context"))).toBe(tokens("262,144"));
     expect(placeholderOf(t, fakeModelSettings, byKey("load-time"))).toBeUndefined();
-    const noFull = { ...fakeModelSettings, effective: [] };
+    const noFull = { ...fakeModelSettings, context_default: 0, effective: [] };
     expect(hintOf(t, noFull, byKey("context"))).toContain(t("serve.settings.emptyDefault", { value: tokens("8,192") }));
     expect(placeholderOf(t, noFull, byKey("context"))).toBe(tokens("8,192"));
     const engineDecides = { ...byKey("context"), default: null };
@@ -151,5 +151,32 @@ describe("launch settings", () => {
 
     const loadTime = hintOf(t, fakeModelSettings, byKey("load-time"));
     expect(loadTime).toContain(t("serve.settings.default", { value: t("amount.unit", { amount: "2", unit: "s" }) }));
+  });
+
+  test("says the full context of the model for an empty context field with a saved context", () => {
+    const saved = {
+      ...fakeModelSettings,
+      saved: { context: 4096 },
+      effective: [{ key: "context", value: 4096, source: SettingSourceSaved }],
+    };
+    const tokens = (amount: string) => t("amount.unit", { amount, unit: "tokens" });
+    expect(hintOf(t, saved, byKey("context"))).toContain(t("serve.settings.emptyFull", { value: tokens("262,144") }));
+    expect(hintOf(t, saved, byKey("context"))).not.toContain(t("serve.settings.emptyDefault", { value: tokens("8,192") }));
+    expect(placeholderOf(t, saved, byKey("context"))).toBe(tokens("262,144"));
+  });
+
+  test("says the default of the engine when the engine does not grow its context", () => {
+    const fixed = { ...fakeModelSettings, context_default: 0 };
+    expect(hintOf(t, fixed, byKey("context"))).toContain(
+      t("serve.settings.emptyDefault", { value: t("amount.unit", { amount: "8,192", unit: "tokens" }) }),
+    );
+    expect(placeholderOf(t, fixed, byKey("context"))).toBe(t("amount.unit", { amount: "8,192", unit: "tokens" }));
+  });
+
+  test("says the engine decides when neither a context default nor an engine default exists", () => {
+    const decides = { ...fakeModelSettings, context_default: 0 };
+    const engineDecides = { ...byKey("context"), default: null };
+    expect(hintOf(t, decides, engineDecides)).toContain("Empty: the engine decides.");
+    expect(placeholderOf(t, decides, engineDecides)).toBeUndefined();
   });
 });

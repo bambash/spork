@@ -38,15 +38,16 @@ func (s *Server) handleModelSettings(w http.ResponseWriter, r *http.Request) {
 // list and object in it is a list or an object, never null.
 func settingsResponse(in fleet.ModelSettings) apitypes.ModelSettingsResponse {
 	out := apitypes.ModelSettingsResponse{
-		Model:         in.Model,
-		Engine:        string(in.Engine),
-		EngineName:    in.EngineName,
-		ContextLength: in.ContextLength,
-		ContextKey:    in.Schema.ContextKey,
-		Settings:      make([]apitypes.Setting, 0, len(in.Schema.Settings)),
-		Saved:         make(map[string]any, len(in.Saved)),
-		SavedProblems: append([]apitypes.LaunchProblem{}, in.Effective.LeftOut...),
-		Effective:     make([]apitypes.EffectiveSetting, 0, len(in.Effective.Options)),
+		Model:          in.Model,
+		Engine:         string(in.Engine),
+		EngineName:     in.EngineName,
+		ContextLength:  in.ContextLength,
+		ContextKey:     in.Schema.ContextKey,
+		ContextDefault: in.ContextDefault,
+		Settings:       make([]apitypes.Setting, 0, len(in.Schema.Settings)),
+		Saved:          make(map[string]any, len(in.Saved)),
+		SavedProblems:  append([]apitypes.LaunchProblem{}, in.Effective.LeftOut...),
+		Effective:      make([]apitypes.EffectiveSetting, 0, len(in.Effective.Options)),
 	}
 	for _, st := range in.Schema.Settings {
 		out.Settings = append(out.Settings, apitypes.Setting{
