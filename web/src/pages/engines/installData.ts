@@ -20,6 +20,7 @@ import {
   EngineInstallStepRelease,
   EngineInstallStepUnpack,
   EngineInstallStepUV,
+  EngineReleaseBlockedNotAccepted,
   EngineStepDone,
   EngineStepFailed,
   EngineStepRunning,
@@ -38,11 +39,6 @@ export const ENGINE_INSTALL_FEATURE = "engine_install";
 
 /** The most other releases that the page offers. */
 const MAX_OTHER_RELEASES = 5;
-
-/** Reports whether Spork has a release channel for the engine. Only Basalt has one. */
-export function hasChannel(engineId: string): boolean {
-  return engineId === "basalt";
-}
 
 /** Returns the path of the routes of one engine, under /api/v1. */
 function enginePath(engineId: string): string {
@@ -110,15 +106,35 @@ export function useCancelInstall(engineId: string): UseMutationResult<EngineInst
   });
 }
 
-/** Returns the newest release that can be installed: signed and not a pre-release. The list comes latest first. */
-export function newestRelease(releases: readonly EngineRelease[]): EngineRelease | null {
-  return releases.find((release) => release.signed && !release.prerelease) ?? null;
+/** Reports whether the page offers a release first: Spork can install it now, or once the repository is accepted. */
+function isOffered(release: EngineRelease): boolean {
+  return release.installable || release.blocked === EngineReleaseBlockedNotAccepted;
 }
 
-/** Returns the other releases that can be installed: signed, not installed, not the newest. At most five. */
+/**
+ * Returns the release that the page offers first: the release that the
+ * daemon names as the latest, or else the first release that is not a
+ * pre-release and that Spork can install now or once the repository is
+ * accepted. The list comes latest first.
+ */
+export function newestRelease(answer: EngineReleases): EngineRelease | null {
+  if (answer.latest !== "") {
+    const named = answer.releases.find((release) => release.version === answer.latest);
+    if (named !== undefined) {
+      return named;
+    }
+  }
+  return answer.releases.find((release) => !release.prerelease && isOffered(release)) ?? null;
+}
+
+/**
+ * Returns the other releases: not installed and not the newest, at most
+ * five. A release that Spork cannot install stays in the list, so the page
+ * can say why.
+ */
 export function otherReleases(releases: readonly EngineRelease[], newest: EngineRelease | null): EngineRelease[] {
   return releases
-    .filter((release) => release.signed && !release.installed && release.version !== newest?.version)
+    .filter((release) => !release.installed && release.version !== newest?.version)
     .slice(0, MAX_OTHER_RELEASES);
 }
 

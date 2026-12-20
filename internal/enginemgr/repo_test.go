@@ -510,3 +510,36 @@ func TestRepositoryAndSetRepository(t *testing.T) {
 		t.Errorf("releases of a bad repository: error = %v, want engine_repo_invalid", err)
 	}
 }
+
+// TestRepositoryNeverReturnsASavedTextThatItCannotFollow: a hand edit can put
+// a user name or a password into the setting, and every session may read the
+// answer, so a text that Spork cannot follow stays out of it.
+func TestRepositoryNeverReturnsASavedTextThatItCannotFollow(t *testing.T) {
+	fx := newFixture(t)
+	in := fx.installer()
+	if err := os.MkdirAll(filepath.Dir(fx.layout.ConfigFile()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"a/b/c", "https://invented-user:invented-pass-4417@forge.example/team/basalt-fork"} {
+		body := "[engines.repos.basalt]\nrepo = \"" + text + "\"\n"
+		if err := os.WriteFile(fx.layout.ConfigFile(), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := in.Repository(t.Context(), "basalt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Saved != "" || got.Effective != "" || got.Problem == "" {
+			t.Errorf("%s: answer = %+v, want no saved text, no effective repository and a problem", text, got)
+		}
+		answer, err := json.Marshal(got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, secret := range []string{"invented-user", "invented-pass-4417"} {
+			if strings.Contains(string(answer), secret) {
+				t.Errorf("%s: the answer holds %q: %s", text, secret, answer)
+			}
+		}
+	}
+}

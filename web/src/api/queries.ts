@@ -49,6 +49,8 @@ export const queryKeys = {
   engineReleases: ["engines.releases"],
   /** GET /api/v1/engines/{engine}/installs. The query adds the engine ID. The event stream says when it changes. */
   engineInstalls: ["engines.installs"],
+  /** GET /api/v1/engines/{engine}/repository: the repository that an engine follows. The query adds the engine ID. */
+  engineRepository: ["engines.repository"],
   /**
    * GET /api/v1/vitals/history. Home appends each vitals.sample event to it,
    * so the topic has no row in topicQueries.

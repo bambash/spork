@@ -307,3 +307,84 @@ describe("the install views", () => {
     expect(screen.getByText(/Installing Basalt 0.10.0/)).toBeInTheDocument();
   });
 });
+
+describe("releases that Spork cannot verify or install", () => {
+  test("a release that Spork cannot install has its button off and says why", async () => {
+    const daemon = installDaemon(
+      releasesOf(
+        [
+          { ...newer, verified: false, installable: false, blocked: "not_accepted" },
+          { ...older, verified: false, installable: false, blocked: "no_archive", archive_bytes: 0 },
+        ],
+        { trust: "not_accepted" },
+      ),
+    );
+    await renderEngines(daemon);
+    expect(await screen.findByRole("button", { name: "Update Basalt to 0.10.0" })).toBeDisabled();
+    const panel = screen.getByRole("region", { name: "Releases" });
+    expect(
+      within(panel).getByText(
+        "Spork cannot verify this release, and the repository is not accepted. Accept the repository to install it.",
+      ),
+    ).toBeInTheDocument();
+    const list = within(panel).getByRole("list", { name: "Other releases" });
+    expect(within(list).getByRole("button", { name: "Install 0.9.0" })).toBeDisabled();
+    expect(within(list).getByText("This release has no archive for this machine.")).toBeInTheDocument();
+  });
+
+  test("an unverified install asks first and says that the release is not verified", async () => {
+    const daemon = installDaemon(
+      releasesOf([{ ...newer, verified: false, signed: false }, older], {
+        trust: "accepted",
+        repository: "someone/basalt-fork",
+      }),
+    );
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    await user.click(await screen.findByRole("button", { name: "Update Basalt to 0.10.0" }));
+    let dialog = await screen.findByRole("alertdialog", { name: "Install a release that Spork cannot verify?" });
+    expect(
+      within(dialog).getByText(/^Basalt 0\.10\.0 comes from someone\/basalt-fork\. Spork cannot verify this release\./),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText("Installing it runs its code on this machine.")).toBeInTheDocument();
+    expect(within(dialog).queryByText(/signed manifest/)).not.toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "Do not install" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(daemon.installRequests).toEqual([]);
+
+    await user.click(screen.getByRole("button", { name: "Update Basalt to 0.10.0" }));
+    dialog = await screen.findByRole("alertdialog", { name: "Install a release that Spork cannot verify?" });
+    await user.click(within(dialog).getByRole("button", { name: "Update Basalt to 0.10.0" }));
+    await waitFor(() => expect(daemon.installRequests).toEqual([{ version: "0.10.0", make_default: true }]));
+  });
+
+  test("offers the latest release of another repository, not as an update", async () => {
+    const daemon = installDaemon(
+      releasesOf([{ ...newer, newer: false }], {
+        default_comparable: false,
+        repository: "someone/basalt-fork",
+        latest: "0.10.0",
+      }),
+    );
+    await renderEngines(daemon);
+    expect(await screen.findByText(/^Latest release of someone\/basalt-fork: 0\.10\.0\./)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Install 0.10.0" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Update/ })).not.toBeInTheDocument();
+  });
+
+  test("says that Spork checks the signature of a signed release from another repository", async () => {
+    const daemon = installDaemon(
+      releasesOf([{ ...newer, verified: false, installable: false, blocked: "not_accepted" }], {
+        trust: "not_accepted",
+        repository: "someone/basalt-mirror",
+      }),
+    );
+    await renderEngines(daemon);
+    expect(
+      await screen.findByText(
+        "Releases here carry a signed manifest. Spork checks the signature during the install, and an install whose signature passes counts as verified.",
+      ),
+    ).toBeInTheDocument();
+  });
+});

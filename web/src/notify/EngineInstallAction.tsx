@@ -7,6 +7,7 @@ import {
   stepKey,
   useCancelInstall,
   useEngineInstalls,
+  useEngineReleases,
   useStartInstall,
 } from "../pages/engines/installData";
 import { InstallProgress } from "../pages/engines/InstallViews";
@@ -22,8 +23,10 @@ function isRunningRefusal(error: unknown): boolean {
 }
 
 /**
- * The one-click update of an engine. The click is the confirmation: it
- * installs the version of the notification and makes it the default. While
+ * The one-click update of an engine. For a release that Spork verifies, the
+ * click is the confirmation: it installs the version of the notification and
+ * makes it the default. A release that Spork cannot verify gets a note that
+ * sends the owner to the Engines page instead. While
  * the job runs, the card shows its progress and holds the popup in sight.
  * A model that runs keeps its engine until it is loaded again.
  */
@@ -34,6 +37,8 @@ export function EngineInstallAction({ entry, onHold }: ActionProps) {
   const version = entry.params["version"] ?? "";
   const control = useControlSettings();
   const installs = useEngineInstalls(engine);
+  // The cached release list says whether Spork verifies the release. The read asks nobody.
+  const releases = useEngineReleases(engine);
   const start = useStartInstall(engine);
   const cancel = useCancelInstall(engine);
   const running = currentInstall(installs.data?.installs ?? []);
@@ -46,7 +51,7 @@ export function EngineInstallAction({ entry, onHold }: ActionProps) {
   }, [holding, onHold]);
 
   // The button waits for the jobs and the setting, so it never shows for a job that runs.
-  if (installs.isPending || control.isPending) {
+  if (installs.isPending || control.isPending || releases.isPending) {
     return null;
   }
 
@@ -82,6 +87,16 @@ export function EngineInstallAction({ entry, onHold }: ActionProps) {
   // words of the notice say so, and there is nothing to install again.
   if (entry.kind === NotifyKindEngineUpdateFailed && entry.params["step"] === "make_default") {
     return null;
+  }
+
+  // The one-click button needs a release that the cached list names as verified. Any other case
+  // (the version is missing, the list is empty, or its read failed) leads to the Engines page instead.
+  const release = releases.data?.releases.find((candidate) => candidate.version === version);
+  if (release === undefined) {
+    return <p className={styles.note}>{t("notify.engineInstall.unknown")}</p>;
+  }
+  if (!release.verified) {
+    return <p className={styles.note}>{t("notify.engineInstall.unverified")}</p>;
   }
 
   // A refusal that is not a running job shows the reason of the daemon.

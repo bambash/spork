@@ -16,10 +16,10 @@ import { isNotAvailable, useModels } from "../serve/fleet";
 import { messageOf } from "../serve/Serve";
 import { CopyList } from "./CopyList";
 import { ENGINE_COPIES_FEATURE, isAdvanced, modelCount, purposeKey, stateLabel, useEngines } from "./engineData";
-import { ENGINE_INSTALL_FEATURE, hasChannel } from "./installData";
+import { ENGINE_INSTALL_FEATURE } from "./installData";
 import styles from "./Engines.module.css";
 import { FolderSettings } from "./FolderSettings";
-import { ReleasePanel } from "./ReleasePanel";
+import { RepositoryPanel } from "./RepositoryPanel";
 
 /** One engine: what it is for, the copy that Spork found, and the models it would serve. */
 function EngineCard({
@@ -63,7 +63,7 @@ function EngineCard({
       <LeaderList items={facts} unknownText={t("engines.unknown")} />
       {engine.problem !== "" && engine.installations.length === 0 ? <p className={styles.text}>{engine.problem}</p> : null}
       <CopyList engine={engine} actions={copyActions} />
-      {installs && hasChannel(engine.id) ? <ReleasePanel engine={engine} /> : null}
+      {installs ? <RepositoryPanel engine={engine} /> : null}
       {found ? null : <p className={styles.quiet}>{t("engines.notFound.hint")}</p>}
       {models === null ? null : (
         <p className={styles.quiet}>

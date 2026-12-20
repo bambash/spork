@@ -437,7 +437,9 @@ func buildServices(ctx context.Context, w *wiring) error {
 			w.log.WarnContext(ctx, "the engine installs are not available", "error", err)
 		} else {
 			w.onShutdown("engine installs", installer.Close)
-			w.services.EngineInstalls = installer
+			// A change of the repository resolves the update notices of the
+			// old repository at once, also with the daily check off.
+			w.services.EngineInstalls = repositoryNotices{EngineInstalls: installer, center: notes}
 			// The finished installs become notifications, whichever page
 			// started them: a new default, or a failure.
 			followInstalls(ctx, w, notes, w.engines)

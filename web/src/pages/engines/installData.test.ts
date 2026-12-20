@@ -8,6 +8,7 @@ import {
   type Engine,
   type EngineInstall,
   type EngineRelease,
+  type EngineReleases,
 } from "../../api/types.gen";
 import {
   currentInstall,
@@ -90,37 +91,56 @@ function job(id: string, state: string): EngineInstall {
   };
 }
 
+/** A releases answer with invented values. */
+function answerOf(releases: EngineRelease[], latest = ""): EngineReleases {
+  return {
+    engine: "basalt", platform: "windows-arm64", checked_at: "2026-01-01T00:00:00Z", check_error: "",
+    default_version: "0.8.0", repository: "example/basalt", trust: "verified", default_comparable: true,
+    latest, can_install: true, releases,
+  };
+}
+
 describe("newestRelease", () => {
-  test("skips an unsigned release and a pre-release", () => {
+  test("takes the release that the daemon names as the latest", () => {
+    const releases = [release("0.11.0-rc.1", { prerelease: true }), release("0.10.0"), release("0.10.1")];
+    expect(newestRelease(answerOf(releases, "0.10.1"))?.version).toBe("0.10.1");
+  });
+
+  test("without a latest, skips a pre-release and a release that cannot install for a reason other than its repository", () => {
     const releases = [
-      release("0.11.0", { signed: false }),
+      release("0.11.0", { installable: false, blocked: "no_checksum" }),
+      release("0.10.2", { installable: false, blocked: "no_archive" }),
       release("0.10.1", { prerelease: true }),
-      release("0.10.0"),
+      release("0.10.0", { installable: false, blocked: "not_accepted", verified: false }),
     ];
-    expect(newestRelease(releases)?.version).toBe("0.10.0");
+    expect(newestRelease(answerOf(releases))?.version).toBe("0.10.0");
   });
 
   test("gives null for an empty list", () => {
-    expect(newestRelease([])).toBeNull();
+    expect(newestRelease(answerOf([]))).toBeNull();
   });
 });
 
 describe("otherReleases", () => {
-  test("leaves out the newest, the installed and the unsigned, and keeps at most five", () => {
+  test("leaves out the newest and the installed, keeps a release that cannot install, and keeps at most five", () => {
     const newest = release("0.10.0");
     const releases = [
       newest,
       release("0.9.9", { installed: true }),
-      release("0.9.8", { signed: false }),
+      release("0.9.8", { installable: false, blocked: "no_archive" }),
       release("0.9.7"),
       release("0.9.6"),
       release("0.9.5"),
       release("0.9.4"),
       release("0.9.3"),
-      release("0.9.2"),
     ];
-    const others = otherReleases(releases, newest).map((entry) => entry.version);
-    expect(others).toEqual(["0.9.7", "0.9.6", "0.9.5", "0.9.4", "0.9.3"]);
+    expect(otherReleases(releases, newest).map((entry) => entry.version)).toEqual([
+      "0.9.8",
+      "0.9.7",
+      "0.9.6",
+      "0.9.5",
+      "0.9.4",
+    ]);
   });
 });
 

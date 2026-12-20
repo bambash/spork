@@ -1333,6 +1333,72 @@ export const table = {
   "settings.updates.saveFailed": "The setting was not saved.",
   "instance.answering.one": "Answering 1 request",
   "instance.answering.other": "Answering {count} requests",
+
+  // The repository that an engine follows, on the Engines page. These are
+  // settings, safety texts and confirmations: every string is literal.
+  "engines.repo.title": "Repository",
+  "engines.repo.reading": "Reading the repository",
+  "engines.repo.readFailed": "Spork could not read the repository of this engine",
+  "engines.repo.follows": "Follows",
+  "engines.repo.isDefault": "Default",
+  "engines.repo.default": "Default repository",
+  "engines.repo.trust": "Trust",
+  "engines.repo.trust.verified": "Verified",
+  "engines.repo.trust.accepted": "Accepted, not verified",
+  "engines.repo.trust.notAccepted": "Not accepted",
+  "engines.repo.trust.verified.text":
+    "Spork checks each release of this repository with a signing key that is built into Spork.",
+  "engines.repo.trust.accepted.text":
+    "Spork cannot verify the releases of this repository. You accepted installs from it. A change of the repository takes the acceptance back.",
+  "engines.repo.trust.notAccepted.text":
+    "Spork cannot verify the releases of this repository. It installs none of them until you accept the repository.",
+  "engines.repo.noChannel":
+    "Spork cannot install {engine} yet, so it reads no release of this repository. The setting is kept.",
+  "engines.repo.problem.title": "Spork cannot follow the saved repository",
+  "engines.repo.localOnly.title": "Only on this machine",
+  "engines.repo.localOnly":
+    "Only a workbench that signed in on the machine that runs Spork can change the repository of an engine or accept it.",
+  "engines.repo.field": "Repository to follow",
+  "engines.repo.field.hint":
+    "Write owner/name for a repository on GitHub, or the address of the repository page on another forge, starting with https. Leave it empty to follow the default, {default}.",
+  "engines.repo.save": "Save repository",
+  "engines.repo.saved": "Saved. Spork follows {repo} from the next check for updates.",
+  "engines.repo.saveFailed": "The repository setting was not saved",
+  "engines.repo.error.notHttps":
+    "Spork reads a repository over HTTPS only. Write an address that starts with https, or owner/name for GitHub.",
+  "engines.repo.accept.open": "Accept unverified installs",
+  "engines.repo.accept.title": "Accept installs from {repo}?",
+  "engines.repo.accept.body.check":
+    "Spork cannot verify the releases of this repository. It checks only that a download is complete, with a checksum from the same release. It cannot check who published the release.",
+  "engines.repo.accept.body.runs": "Installing a release runs its code on this machine.",
+  "engines.repo.accept.body.scope":
+    "The choice holds for {repo} only. A change of the repository asks again. You can take the acceptance back on this page.",
+  "engines.repo.accept.keepOff": "Do not accept",
+  "engines.repo.accept.confirm": "Accept",
+  "engines.repo.accepted": "Accepted. You can install releases of {repo} that Spork cannot verify.",
+  "engines.repo.withdraw": "Take back the acceptance",
+  "engines.repo.withdrawn": "The acceptance is taken back. Spork installs no release of {repo} that it cannot verify.",
+  "engines.release.latestOf": "Latest release of {repo}: {version}.",
+  "engines.release.verified": "Verified",
+  "engines.release.notVerified": "Not verified",
+  "engines.release.blocked.noArchive": "This release has no archive for this machine.",
+  "engines.release.blocked.noChecksum":
+    "This release has no checksum file, so Spork cannot check the download. Spork never installs such a release.",
+  "engines.release.blocked.notAccepted":
+    "Spork cannot verify this release, and the repository is not accepted. Accept the repository to install it.",
+  "engines.release.blocked.other": "Spork cannot install this release.",
+  "engines.release.signedMirror":
+    "Releases here carry a signed manifest. Spork checks the signature during the install, and an install whose signature passes counts as verified.",
+  "engines.release.confirm.title": "Install a release that Spork cannot verify?",
+  "engines.release.confirm.body":
+    "{engine} {version} comes from {repo}. Spork cannot verify this release. It checks only that the download is complete, with a checksum from the same release. It cannot check who published it.",
+  "engines.release.confirm.runs": "Installing it runs its code on this machine.",
+  "engines.release.confirm.signed": "The release carries a signed manifest. Spork checks the signature during the install.",
+  "engines.release.confirm.back": "Do not install",
+  "notify.engineInstall.unverified":
+    "Spork cannot verify this release, so it does not install it from here. View opens the Engines page, which asks before an install.",
+  "notify.engineInstall.unknown":
+    "Spork cannot tell here whether this release is verified. View opens the Engines page, which shows the release and asks before an install.",
 } as const satisfies Record<string, Entry>;
 
 /** A key of the string table. */

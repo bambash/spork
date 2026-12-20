@@ -1375,7 +1375,9 @@ export interface EngineRepository {
   engine: string;
   /**
    * Saved is engines.repos.<engine>.repo as the config file holds it.
-   * Empty means the default repository.
+   * Empty means the default repository. It is empty too when Problem is
+   * set: a text that Spork cannot follow can hold a user name or a
+   * password, and every session may read this answer.
    */
   saved: string;
   /**

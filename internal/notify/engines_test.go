@@ -507,3 +507,48 @@ func TestADefaultThatCouldNotBeMadeIsAFailureWithItsReason(t *testing.T) {
 		t.Errorf("notifications = %+v, want a failure at the step make_default with the reason", got)
 	}
 }
+
+func TestResolveEngineUpdatesLeavesTheOtherEnginesAndAsksNothing(t *testing.T) {
+	llama := EngineInfo{ID: "llama", Name: "llama.cpp", DefaultVersion: "1.0.0", Versions: []string{"1.0.0"}}
+	src := &fakeSource{engines: []EngineInfo{basalt, llama}, releases: map[string][]EngineRelease{
+		"basalt": {rel("v0.10.0")},
+		"llama":  {rel("v1.1.0")},
+	}}
+	k, c, _, _ := checkerFixture(t, src, true)
+	ctx := context.Background()
+	k.Check(ctx)
+	calls := src.calls
+	c.ResolveEngineUpdates(ctx, "basalt")
+	got := listed(c)
+	if len(got) != 1 || got[0].Params[apitypes.NotifyParamEngine] != "llama" {
+		t.Errorf("notifications = %+v, want the notice of llama only", got)
+	}
+	if src.calls != calls {
+		t.Errorf("the resolve asked the source %d times, want none", src.calls-calls)
+	}
+}
+
+func TestResolveEngineUpdatesForgetsTheDismissal(t *testing.T) {
+	src := &fakeSource{engines: []EngineInfo{basalt}, releases: map[string][]EngineRelease{"basalt": {rel("v0.10.0")}}}
+	k, c, _, _ := checkerFixture(t, src, true)
+	ctx := context.Background()
+	k.Check(ctx)
+	if _, err := c.Dismiss(ctx, listed(c)[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	c.ResolveEngineUpdates(ctx, "basalt")
+	k.Check(ctx)
+	if n := len(listed(c)); n != 1 {
+		t.Errorf("after the resolve and a check: notifications = %d, want 1", n)
+	}
+}
+
+func TestResolveEngineUpdatesOfNoEngineChangesNothing(t *testing.T) {
+	src := &fakeSource{engines: []EngineInfo{basalt}, releases: map[string][]EngineRelease{"basalt": {rel("v0.10.0")}}}
+	k, c, _, _ := checkerFixture(t, src, true)
+	k.Check(context.Background())
+	c.ResolveEngineUpdates(context.Background(), "")
+	if n := len(listed(c)); n != 1 {
+		t.Errorf("notifications = %d, want 1", n)
+	}
+}
