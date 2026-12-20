@@ -145,6 +145,11 @@ connection that it makes.
 
 | Document | Content |
 |---|---|
+| [docs/guide/README.md](docs/guide/README.md) | The user guide: install, first run, engines, models, serving, coding agents, commands |
+| [docs/troubleshooting.md](docs/troubleshooting.md) | What to do when something goes wrong |
+| [docs/security.md](docs/security.md) | The security model: what listens where, what Spork keeps, what it sends out |
+| [docs/api.md](docs/api.md) | The gateway API, and the control API |
+| [docs/devices.md](docs/devices.md) | The devices that Spork was tried on, and how to report yours |
 | [docs/design.md](docs/design.md) | Product definition, architecture, security model, decision log |
 | [docs/roadmap.md](docs/roadmap.md) | Milestones, issues, order of work |
 | [docs/field-notes.md](docs/field-notes.md) | What RTX Spark machines taught us |

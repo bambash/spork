@@ -1,0 +1,175 @@
+# API reference
+
+This page describes the gateway API, which programs use to reach a model, and lists the control API
+of the workbench, which can change.
+
+## The gateway API
+
+The gateway serves the OpenAI API and the Anthropic API on one port, `127.0.0.1:7775` by default.
+The routes, the authentication, the model name rule and the error codes on this page stay the same
+within the 0.x releases. The fields of a request and of a reply are those of the engine: the gateway
+passes them through unchanged.
+
+### Routes
+
+| Method | Path | API | Key scope |
+|---|---|---|---|
+| `POST` | `/v1/chat/completions` | OpenAI | `inference` |
+| `POST` | `/v1/completions` | OpenAI | `inference` |
+| `POST` | `/v1/responses` | OpenAI | `inference` |
+| `POST` | `/v1/embeddings` | OpenAI | `inference` |
+| `POST` | `/v1/messages` | Anthropic | `inference` |
+| `POST` | `/v1/messages/count_tokens` | Anthropic | `inference` |
+| `GET` | `/v1/models` | OpenAI | `inference+models` |
+| `GET` | `/health` | Spork | No key |
+
+The gateway answers every other path itself, with `not_found`, and sends it to no engine. A route
+that the engine of the model lacks gets the answer of that engine. Basalt, for example, has no
+embeddings route.
+
+`/health` answers `{"status": "ok", "instances": <n>}`, where `<n>` is the number of loaded models.
+
+### Authentication
+
+- While no API key exists, a request from this machine needs no key.
+- Once a key exists, every request needs one, except `/health`.
+- While the gateway listens on a network address, every request needs a key, except `/health`.
+
+Send the key as `Authorization: Bearer <key>` or as `x-api-key: <key>`. A key starts with
+`spork_`. A key of the scope `inference` reaches a loaded model. A key of the scope
+`inference+models` also lists the models and starts a load on demand.
+
+The gateway removes your key before it passes a request on, and adds the key of the engine.
+
+### Request rules
+
+- The body is a JSON object, at most 64 MiB. Send `Content-Type: application/json`.
+- The request head has at most 100 header lines.
+- A request from a web page is refused: the gateway answers no `OPTIONS` request and refuses a
+  foreign `Origin`.
+- The `Host` header must name an address that the gateway holds. On a network address, use the IP
+  address of the machine, not a host name.
+
+### The model name rule
+
+The `model` field at the top level of the body picks the model:
+
+- A loaded model answers to its served name and to its model ID.
+- The served name comes from the name of the model file or folder: lower case letters, digits and
+  dots, with single dashes, at most 64 characters.
+- When two models share a served name, use the model ID.
+- A request without a `model` field goes to the one loaded model. With more than one loaded model,
+  it gets `invalid_request`.
+
+`GET /v1/models` lists the loaded models and every model that loads on demand. Each entry has the
+`id` to send, `"state"` (`loaded` or `not_loaded`), `engine` and `format`. When Spork knows them,
+it adds `context_length`, `context_window`, `max_output_tokens`, `max_completion_tokens`,
+`architecture`, `top_provider`, and the reasoning keys. A fact that Spork does not know is left out.
+
+### Load on demand
+
+A request for a model that is not loaded, of an engine in `gateway.on_demand_engines`, loads the
+model and waits:
+
+- A request with `"stream": true` gets the status 200 at once, a comment line
+  `: spork is loading the model` every 5 seconds, and then the reply.
+- Another request waits up to 2 minutes, then gets `model_loading` with `Retry-After: 10`.
+
+A client that goes away does not stop the load.
+
+### Streaming
+
+A stream passes through as the engine sends it, one whole event at a time. When a client closes
+the connection, the gateway closes the connection to the engine, which stops the generation.
+
+When Spork stops while a reply runs, it waits for the time of `spork stop --wait`, and then cuts the
+reply. A cut stream ends with one last event that holds an error with the code `gateway_stopping`:
+a `data:` line in the OpenAI API, and an `event: error` in the Anthropic API.
+
+### Errors
+
+The gateway writes its own errors in the shape of the API of the path. An error of the engine passes
+through unchanged.
+
+OpenAI paths:
+
+```json
+{"error": {"message": "...", "type": "invalid_request_error", "param": null, "code": "model_not_found"}}
+```
+
+`type` is `server_error` for a status of 500 or more, and `invalid_request_error` otherwise.
+
+Anthropic paths:
+
+```json
+{"type": "error", "error": {"type": "not_found_error", "message": "...", "code": "model_not_found"}}
+```
+
+`type` follows the status: `authentication_error` (401), `permission_error` (403),
+`not_found_error` (404), `request_too_large` (413), `overloaded_error` (503), `api_error` (other
+5xx), and `invalid_request_error` otherwise.
+
+| Code | Status | Meaning |
+|---|---|---|
+| `invalid_request` | 400 | The body is not a JSON object, the `model` field is not text, the body nests deeper than 128 levels, or more than one model is loaded and the body names none. |
+| `invalid_api_key` | 401 | The request needs a valid key. |
+| `key_scope` | 403 | The key may not list the models or start a load. |
+| `forbidden_host` | 403 | The `Host` header names an address that the gateway does not hold. |
+| `forbidden_origin` | 403 | The request comes from a web page. |
+| `not_found` | 404 | The gateway has no such route. |
+| `model_not_found` | 404 | No loaded model has the name in the `model` field. |
+| `method_not_allowed` | 405 | The route takes another method. The `Allow` header names it. |
+| `model_not_on_demand` | 409 | The model is not loaded, and its engine does not load on demand. |
+| `body_too_large` | 413 | The body is larger than 64 MiB. |
+| `unsupported_media_type` | 415 | The body is not sent as `application/json`. |
+| `headers_too_many` | 431 | The request has more than 100 header lines. |
+| `keys_unreadable` | 500 | Spork could not read its key file. The daemon log has the details. |
+| `upstream_unreachable` | 502 | Spork could not reach the engine. |
+| `no_model_running` | 503 | No model is loaded. |
+| `model_loading` | 503 | The model is still loading. |
+| `model_busy` | 503 | A swap of the model is about to happen, or the loaded model still answers another request. |
+| `model_load_failed` | 503 | The load on demand failed. The error adds `failure_class`, `failure_code` and `failed_at`. |
+| `gateway_stopping` | 503 | Spork is stopping. |
+
+`model_loading`, `model_busy`, `model_load_failed` and `gateway_stopping` carry `Retry-After: 10`.
+`model_load_failed` has no `Retry-After` while Spork remembers the failure: it answers the same at
+once until something changes, for at most 15 minutes.
+
+## The control API
+
+The workbench and the `spork` command use the control API. **It is not stable.** A route, a field
+or a code can change in any release. To script Spork, prefer the `spork` command and its `--json`
+output.
+
+The control API is on the control listener, `127.0.0.1:8765` by default, under `/api/v1`. It takes
+and gives JSON. An error has the shape
+`{"error": {"code": "...", "message": "...", "detail": {}}}`, where `code` is the stable part.
+Live data comes as server-sent events from `/api/v1/events`.
+
+Every route needs `Authorization: Bearer` with the admin token or a workbench session token, except
+where the table says otherwise. The wire types are in
+[`internal/api/apitypes`](../internal/api/apitypes) and in the generated
+[`web/src/api/types.gen.ts`](../web/src/api/types.gen.ts). The routes are in
+[`internal/api/routes.go`](../internal/api/routes.go).
+
+| Area | Routes |
+|---|---|
+| Daemon | `GET /api/v1/ping` (no token), `GET /api/v1/meta`, `GET /api/v1/events`, `POST /api/v1/daemon/stop` |
+| Sign-in | `POST /api/v1/auth/nonce` (admin token only), `POST /api/v1/auth/session` (no token: the one-time code is the secret), `POST /api/v1/auth/logout`, `POST /api/v1/auth/password` (no token: the password is the secret), `PUT` and `DELETE /api/v1/auth/password` |
+| Machine | `GET /api/v1/machine`, `GET /api/v1/vitals`, `GET /api/v1/vitals/history` |
+| Models | `GET /api/v1/models`, `GET`, `PUT` and `DELETE /api/v1/models/{id}/settings`, `GET`, `PUT` and `DELETE /api/v1/models/{id}/facts` |
+| Library | `POST /api/v1/library/{id}/delete/preview`, `POST /api/v1/library/{id}/delete`, `GET /api/v1/library/storage` |
+| Engines | `GET /api/v1/engines`, `POST /api/v1/engines/{engine}/default`, `POST /api/v1/engines/{engine}/installations/{id}/check`, `DELETE /api/v1/engines/{engine}/installations/{id}`, `GET /api/v1/engines/{engine}/releases`, `GET` and `POST /api/v1/engines/{engine}/installs`, `DELETE /api/v1/engines/{engine}/installs/{job}`, `GET` and `PUT /api/v1/engines/{engine}/repository` |
+| Fleet | `GET /api/v1/fleet`, `POST /api/v1/fleet/instances`, `DELETE /api/v1/fleet/instances/{id}`, `GET /api/v1/fleet/instances/{id}/log`, `GET` and `PUT /api/v1/fleet/policy` |
+| Chat | `POST /api/v1/chat/completions` (errors in the shape of the OpenAI API) |
+| Gateway | `GET` and `PUT /api/v1/settings/gateway`, `GET` and `POST /api/v1/gateway/keys`, `DELETE /api/v1/gateway/keys/{id}` |
+| Settings | `GET` and `PUT /api/v1/settings/models`, `GET` and `PUT /api/v1/settings/engines`, `GET` and `PUT /api/v1/settings/control`, `GET` and `PUT /api/v1/settings/updates` |
+| Doctor | `GET /api/v1/doctor`, `POST /api/v1/doctor/fixes/{id}/preview`, `POST /api/v1/doctor/fixes/{id}/apply`, `POST /api/v1/doctor/fixes/{id}/undo` |
+| Usage | `GET /api/v1/usage/requests`, `GET /api/v1/usage/history`, `POST /api/v1/usage/clear` |
+| Bench | `GET` and `POST /api/v1/bench`, `GET /api/v1/bench/{id}`, `POST /api/v1/bench/{id}/cancel` |
+| Hugging Face | `GET /api/v1/hub/search`, `GET /api/v1/hub/repo`, `GET /api/v1/hub/card`, `GET` and `POST /api/v1/hub/downloads`, `POST /api/v1/hub/downloads/{id}/pause`, `.../resume`, `.../retry` and `.../cancel` |
+| Catalog | `GET /api/v1/catalog` |
+| Integrations | `GET /api/v1/integrations`, `POST /api/v1/integrations/{id}/preview`, `.../apply`, `.../undo` and `.../test` |
+| Notifications | `GET /api/v1/notifications`, `POST /api/v1/notifications/read`, `POST /api/v1/notifications/{id}/read`, `DELETE /api/v1/notifications`, `DELETE /api/v1/notifications/{id}` |
+
+A route of a service that this daemon does not have answers 503 with the code `not_available`.

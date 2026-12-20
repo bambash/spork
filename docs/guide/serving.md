@@ -1,0 +1,174 @@
+# Serving
+
+This page explains the gateway: its address, API keys, load on demand, idle unload, a first request,
+and use from another machine.
+
+## The gateway
+
+The gateway is the one address through which your programs reach a loaded model. It speaks the
+OpenAI API and the Anthropic API. It reads the `model` field of each request and passes the request
+to the engine that serves that model.
+
+By default the gateway listens on this machine only, on port 7775:
+
+| API | Base address |
+|---|---|
+| OpenAI | `http://127.0.0.1:7775/v1` |
+| Anthropic | `http://127.0.0.1:7775` (the client adds `/v1/messages`) |
+
+The gateway also answers on `localhost` and `[::1]` with the same port. `spork status` and the
+Settings page show the address. To change the port, use the Settings page, or run
+`spork config set gateway.port <port>` and restart Spork.
+
+## Load a model
+
+1. Open the Serve page.
+2. In **Models to serve**, select **Load** on a model. The model shows with its state and its load
+   progress.
+3. Wait until the state is ready.
+
+Spork loads one model at a time. Other loads wait in a queue.
+
+## API keys
+
+While no API key exists, a program on this machine can use the gateway without a key. Once a key
+exists, every request needs a valid key, except the health check.
+
+A program sends the key in one of two headers:
+
+- `Authorization: Bearer <key>`, as OpenAI clients do.
+- `x-api-key: <key>`, as Anthropic clients do.
+
+A key has one of two scopes:
+
+| Scope | What it reaches |
+|---|---|
+| `inference` | The routes that send a request to a loaded model. |
+| `inference+models` | The same, the list of models, and a load on demand. |
+
+Most coding agents list the models first. Give them a key with the scope `inference+models`.
+
+To create a key:
+
+```
+spork keys create my-agent --scope inference+models
+```
+
+The command prints the key once. Copy it then: Spork keeps only a salted hash of it and cannot show
+it again. The Settings page, under **API keys**, does the same.
+
+To list the keys, with their IDs and their last use:
+
+```
+spork keys list
+```
+
+To revoke a key, pass its ID. Requests with it are refused at once:
+
+```
+spork keys revoke <id>
+```
+
+The `keys` commands work whether Spork runs or not.
+
+## Load on demand
+
+A request can name a model that is not loaded. When the engine of that model is in the setting
+`gateway.on_demand_engines`, the gateway loads it, and the request waits. By default only Basalt
+models load on demand. To choose the engines, use **Load on demand** on the Settings page.
+
+A load on demand unloads the model that runs, once no request for it is in flight. It never unloads
+a pinned model. While the model loads:
+
+- A streaming request gets keep-alive comments every 5 seconds, and then the reply.
+- Another request waits up to 2 minutes. It then gets the error `model_loading` with
+  `Retry-After: 10`, and the load goes on.
+
+A request for a model of another engine gets the error `model_not_on_demand`. Load that model on the
+Serve page first. A key with the scope `inference` cannot start a load.
+
+## Idle unload and pins
+
+On the Serve page, under **When Spork unloads a model**:
+
+- **Unload when idle** unloads a model when no request has reached it for the time that you set,
+  up to one day. It is off until you set it. A request in flight counts as a use.
+- **Keep <model> loaded** pins the model. Spork never unloads a pinned model for idleness, and never
+  to load another model on demand. You can still unload it yourself.
+
+## Send a request
+
+These examples use `curl.exe`, which Windows 11 includes. They send the body from a file, which
+works the same in PowerShell and in the Command Prompt. Replace `spork_EXAMPLE` with your key, and
+`example-model-7b` with the name of your model. Leave out the key header while no key exists.
+
+The gateway takes JSON only. Always send `Content-Type: application/json`.
+
+### The OpenAI API
+
+1. Save this as `chat.json`:
+
+   ```json
+   {"model": "example-model-7b", "messages": [{"role": "user", "content": "Say hello."}]}
+   ```
+
+2. Send it:
+
+   ```
+   curl.exe http://127.0.0.1:7775/v1/chat/completions -H "Authorization: Bearer spork_EXAMPLE" -H "Content-Type: application/json" --data-binary "@chat.json"
+   ```
+
+### The Anthropic API
+
+1. Save this as `messages.json`:
+
+   ```json
+   {"model": "example-model-7b", "max_tokens": 256, "messages": [{"role": "user", "content": "Say hello."}]}
+   ```
+
+2. Send it:
+
+   ```
+   curl.exe http://127.0.0.1:7775/v1/messages -H "x-api-key: spork_EXAMPLE" -H "Content-Type: application/json" --data-binary "@messages.json"
+   ```
+
+To see the names that the gateway serves, call `GET /v1/models` with a key of the scope
+`inference+models`:
+
+```
+curl.exe http://127.0.0.1:7775/v1/models -H "Authorization: Bearer spork_EXAMPLE"
+```
+
+In demo mode the pretend models answer these requests: `GET /v1/models` lists their names. The
+[API reference](../api.md) describes every route and error.
+
+## Use the gateway from another machine
+
+The gateway can listen on an address that other machines on your network reach. Then every request
+needs a key, also from this machine, except the health check.
+
+**The connection is not encrypted.** Anybody who can watch the network can read the keys, the
+prompts and the replies. Use this only on a network that you trust.
+
+1. Create a key, if none exists. Spork refuses a network address while no key exists.
+2. Open the Settings page. Under **Gateway**, set **Address** to **Every address**, or to **One
+   address** with an IP address of this machine. Save.
+
+   Spork listens on the new address at once. **Base URL for clients** shows the addresses to use.
+
+3. If Windows asks whether Spork may use the network, allow it for the networks that you trust.
+   Spork changes no firewall rule.
+4. On the other machine, use the IP address of this machine, such as
+   `http://192.0.2.10:7775/v1`. The gateway does not answer under a host name.
+
+To do the same from the command line, run these commands in this order, then restart Spork:
+
+```
+spork config set gateway.lan true
+spork config set gateway.host 0.0.0.0
+```
+
+If Spork starts with a network address and no key, it listens on `127.0.0.1` only, and the Settings
+page says why. While the gateway listens on a network address, Spork refuses to revoke the last key.
+
+To return to this machine only, set **Address** to **This machine only**.
