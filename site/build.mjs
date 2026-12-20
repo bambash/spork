@@ -28,6 +28,7 @@ export const LINKS = {
   security: `${REPO_URL}/blob/main/docs/design.md#7-security-and-privacy`,
   field_notes: `${REPO_URL}/blob/main/docs/field-notes.md`,
   issues: `${REPO_URL}/issues`,
+  device_report: `${REPO_URL}/issues/new?template=device.yml`,
   licence: `${REPO_URL}/blob/main/LICENSE`,
   varroa: "https://varroa.dev",
 };

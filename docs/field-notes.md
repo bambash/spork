@@ -108,3 +108,30 @@ conversation, a structured task and prose, then prompt processing.
 | DeepSeek V4.1 Flash, IQ1_M (larger than memory) | 25 | 54 | 23 | 880 |
 
 The Qwen4 NVFP4 pack (19.6 GiB on the GPU) loads in 13 to 16 seconds from an NVMe disk.
+
+## Engine comparison
+
+Measured on the reference machine in December 2026. Each number is the speed of one
+request, in tokens per second.
+
+| Model | Engine | Conversation | Prompt | Load time |
+|---|---|---:|---:|---|
+| Qwen4 35B-A3B | Basalt 0.8.0, NVFP4 | 124 | 6,300 to 7,400 | 13 to 16 s |
+| Qwen4 35B-A3B | Basalt 0.8.0, MXFP8 | 98 | 4,500 to 5,400 | 25 to 34 s |
+| Qwen4 35B-A3B | vLLM 0.32.0 (Windows Arm64 port), FP8 | 48 | 2,500 to 3,800 | Minutes |
+| DeepSeek V4.1 Flash, IQ1_M | Basalt 0.8.0 | 25 | 880 | 20 s |
+| DeepSeek V4.1 Flash, IQ1_M | llama.cpp (Unsloth build, GPU expert cache) | 15 to 18.5 | 40 to 96 | 32 to 56 s |
+
+Conditions:
+
+- The DeepSeek rows use the same weights. The Basalt pack was converted from the GGUF
+  files. The model is larger than memory on both engines. Both conversation speeds use 96 GB for
+  the GPU. The llama.cpp prompt speed and load time were measured with 80 GB for the GPU.
+- The Qwen4 rows use different quantisations, so the weights differ. MXFP8 is the closest
+  match to FP8.
+- The Basalt numbers come from single benchmark runs with drafting on. With drafting off,
+  Basalt runs Qwen4 at 70 (NVFP4) and 61 (MXFP8) tokens per second in conversation.
+- The vLLM number is the median of real requests with a one-token draft head, not a
+  benchmark run. The vLLM load time was not measured.
+- No measurement compares the quality of the output.
+- No measurement covers Qwen4 on llama.cpp, DeepSeek on vLLM, or vLLM with batching.

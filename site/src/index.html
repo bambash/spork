@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light dark">
     <title>Spork: the local inference workshoppe for RTX Spark</title>
-    <meta name="description" content="Spork checks your RTX Spark laptop, installs inference engines, manages models and serves them to your coding tools. Open source, no telemetry.">
+    <meta name="description" content="The first thing to install on an RTX Spark laptop. Spork sets up the Basalt engine, downloads models from Hugging Face and loads them on request. Open source, no telemetry.">
     <link rel="canonical" href="{{site_url}}">
     <link rel="icon" href="{{root}}favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="{{root}}assets/site.css">
@@ -14,7 +14,7 @@
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="Spork">
     <meta property="og:title" content="Spork: the local inference workshoppe for RTX Spark">
-    <meta property="og:description" content="Spork checks your RTX Spark laptop, installs inference engines, manages models and serves them to your coding tools. Open source, no telemetry.">
+    <meta property="og:description" content="The first thing to install on an RTX Spark laptop. Spork sets up the Basalt engine, downloads models from Hugging Face and loads them on request. Open source, no telemetry.">
     <meta property="og:url" content="{{site_url}}">
     <meta property="og:image" content="{{site_url}}share.png">
     <meta property="og:image:width" content="1200">
@@ -29,7 +29,7 @@
       <section class="hero wrap" aria-labelledby="hero-title">
         <p class="strap">One utensil, every model.</p>
         <h1 class="display" id="hero-title">The local inference workshoppe for RTX&nbsp;Spark.</h1>
-        <p class="lead">Spork is one program that checks your RTX Spark laptop, installs and updates inference engines, manages your models, and serves them to your coding agents and chat clients.</p>
+        <p class="lead">Spork is the first thing to install on a new RTX Spark laptop. It checks the machine, installs and maintains the Basalt engine, downloads models straight from Hugging Face, and loads a model the moment a request names it.</p>
         <p class="facts">Windows 11 on Arm · MIT licence · No telemetry</p>
         <div class="actions">
           <a class="button button-primary" href="#get">Get Spork</a>
@@ -71,8 +71,8 @@
           <li class="feature">
             <div class="feature-text">
               <p class="feature-num" aria-hidden="true">02</p>
-              <h3>Installs and updates the engines</h3>
-              <p>Spork runs three inference engines. It finds the copies that are already on your disk and reports whether each one works. It installs Basalt releases for you, checks each download before anything runs, and puts a new version beside the one you use.</p>
+              <h3>Sets up Basalt and keeps it current</h3>
+              <p>Basalt is the fastest engine that we measured on RTX Spark for the model families it supports. Spork installs it for you: it checks the signature and the checksum of each release, builds the Python environment that Basalt needs, and puts a new version beside the one you use. Spork also runs the copies of llama.cpp and vLLM that are on your disk.</p>
               <ul class="feature-points">
                 <li>Basalt for packs, llama.cpp for GGUF, vLLM for safetensors</li>
                 <li>A notice when an engine has a new release</li>
@@ -89,8 +89,8 @@
           <li class="feature">
             <div class="feature-text">
               <p class="feature-num" aria-hidden="true">03</p>
-              <h3>Manages your models</h3>
-              <p>One library shows the models in all your model folders. Find more in a curated catalog, or search Hugging Face from the workbench. A download resumes after a stop and is verified when it ends.</p>
+              <h3>Brings models straight from Hugging Face</h3>
+              <p>Search the Hugging Face Hub from the workbench, by format and by task. Spork sorts the files of a repo into choices, so you pick a model, not a file. A download resumes after a stop and is verified when it ends. One library then shows the models in all your model folders.</p>
               <ul class="feature-points">
                 <li>Basalt packs, GGUF files and safetensors checkpoints in one list</li>
                 <li>A curated catalog and Hugging Face search</li>
@@ -107,8 +107,8 @@
           <li class="feature">
             <div class="feature-text">
               <p class="feature-num" aria-hidden="true">04</p>
-              <h3>Serves them to your coding tools</h3>
-              <p>A local gateway speaks the OpenAI and Anthropic APIs and asks for an API key. It loads a model when a request names it, and unloads the model when it sits idle. Spork sets up your coding agent in one step: it shows the change first, keeps a backup, and can undo it.</p>
+              <h3>Loads the model that a request names</h3>
+              <p>A local gateway speaks the OpenAI and Anthropic APIs and asks for an API key. Name a model in a request, and Spork loads it, makes room for it, and unloads it when it sits idle. You switch models from your coding agent. Spork sets up that agent in one step: it shows the change first, keeps a backup, and can undo it.</p>
               <ul class="feature-points">
                 <li>Claude Code, Codex and OpenCode</li>
                 <li>Load on demand, and unload when idle</li>
@@ -157,7 +157,7 @@
       <section class="section wrap" id="get" aria-labelledby="get-title">
         <header class="section-head">
           <h2 id="get-title">Get it</h2>
-          <p>Spork is free and open source under the <a class="link" href="{{link_licence}}">MIT licence</a>.</p>
+          <p>Spork is free and open source under the <a class="link" href="{{link_licence}}">MIT licence</a>. It is an alpha release: it is under active development, and things may break in future releases.</p>
         </header>
         {{get}}
       </section>
@@ -166,6 +166,7 @@
         <header class="section-head">
           <h2 id="notes-title">Built on a real machine</h2>
           <p>Every check and rule in Spork comes from a lesson on an RTX Spark laptop. The field notes record each lesson and how it was found: measured on the reference machine, stated in the documentation of an engine or of Windows, or reported by other owners.</p>
+          <p>Spork has run on one laptop so far, the ASUS ProArt P16. If you own another RTX Spark laptop, run a benchmark and <a class="link" href="{{link_device_report}}">send a device report</a>. The reports become the support list of RTX Spark laptops.</p>
         </header>
         <ol class="notes">
           <li class="note">
