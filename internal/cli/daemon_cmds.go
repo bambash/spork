@@ -658,16 +658,19 @@ func replies(n int) string {
 	return fmt.Sprintf("%d replies", n)
 }
 
-// writeStopped says how the stop ended. asked is the number of replies in
-// flight when the stop was asked, and last the number at the last look.
-func writeStopped(out io.Writer, asked, last int) {
+// writeStopped says how the stop ended. The last line comes from the stop
+// record of the daemon that the stop ended, because only the daemon knows
+// how many replies its wait cut. A record that is missing, unreadable or of
+// another process gives the plain line, which makes no claim about replies.
+func writeStopped(out io.Writer, layout config.Layout, pid int) {
+	rec, err := client.ReadStopRecord(layout)
 	switch {
-	case asked == 0:
+	case err != nil || rec.PID != pid, rec.InFlight == 0:
 		fmt.Fprintln(out, "Spork stopped.")
-	case last == 0:
+	case rec.Cut == 0:
 		fmt.Fprintln(out, "Spork waited for the replies in flight to end, and stopped.")
 	default:
-		fmt.Fprintf(out, "Spork stopped and cut %s.\n", replies(last))
+		fmt.Fprintf(out, "Spork stopped and cut %s.\n", replies(rec.Cut))
 	}
 }
 
@@ -816,14 +819,14 @@ func (d *daemonDeps) stop(cmd *cobra.Command, layout config.Layout, opts stopOpt
 	for {
 		// Lstat opens no handle, which on Windows would block the removal.
 		if _, err := os.Lstat(layout.DaemonFile()); errors.Is(err, fs.ErrNotExist) {
-			writeStopped(out, answer.InFlight, last)
+			writeStopped(out, layout, p.info.PID)
 			return stopDone, nil
 		}
 		// The daemon removes its run file before it ends. A process that
 		// has ended with its run file still there could not remove it. A
 		// run file without a creation stamp names no process for sure.
 		if id.Created != 0 && !d.alive(id) {
-			writeStopped(out, answer.InFlight, last)
+			writeStopped(out, layout, p.info.PID)
 			fmt.Fprintf(out, "Its run file could not be removed: %s. The next start replaces it.\n", layout.DaemonFile())
 			return stopDone, nil
 		}

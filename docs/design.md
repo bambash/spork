@@ -103,6 +103,9 @@ spork.exe <command>  (the CLI, talks to the daemon over the admin API)
   command that waits, cuts them at once. A stop by a signal or a console close waits for
   nothing and cuts the same way. With no reply in flight a stop takes no longer than
   before. A whole stop takes at most the wait and the 10 seconds of the shutdown.
+  The daemon writes the outcome of the wait to `stop.json` in the run folder before it
+  removes the run file. The command builds its last line from that file, and the polled
+  count is used only for the progress line.
 - Every engine listens on loopback only. The gateway is the only door for other
   machines.
 
@@ -175,6 +178,7 @@ set.
 ```
 config.toml            user settings
 run\daemon.json        process ID and creation time, ports, start time of the running daemon
+run\stop.json          outcome of the last stop: process ID, replies in flight, replies cut, time waited (written at each stop, removed by the next start)
 run\daemon.lock        held by the running daemon, so a second one does not start
 run\admin.token        admin API token (readable by the user only)
 run\sessions.json      the workbench sessions, as digests (readable by the user only)
