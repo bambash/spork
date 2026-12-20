@@ -48,7 +48,7 @@ did not install.
 Spork installs releases of Basalt for you. It installs a new version beside the version that you
 use, so a switch back is a click and not a download.
 
-Spork installs Basalt on a laptop with no copy of Basalt. The Basalt release holds no cuBLAS
+Spork installs Basalt on an RTX Spark laptop that has no copy of Basalt. The Basalt release holds no cuBLAS
 libraries, so Spork gets `cublas64_13.dll` and `cublasLt64_13.dll` in one of two ways:
 
 - If a copy of Basalt that Spork knows has the cuBLAS libraries, Spork copies them from that copy.

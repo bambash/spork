@@ -39,7 +39,7 @@ func TestLiveLibraryPin(t *testing.T) {
 				files = append(files, fetch.ZipFile{Entry: f.Entry, Name: f.Name})
 			}
 			out := filepath.Join(dir, "unpacked")
-			if err := client.ExtractZipFiles(t.Context(), res.Path, out, files, libraryLimits); err != nil {
+			if err := client.ExtractZipFiles(t.Context(), res.Path, out, files, libraryLimits()); err != nil {
 				t.Fatal(err)
 			}
 			for _, f := range pin.Files {

@@ -84,7 +84,9 @@ func DefaultLibraryPins() map[string]LibraryPin {
 
 // libraryLimits bounds the unpack of a library archive. The pinned cuBLAS
 // archive holds 27 entries and about 380 MB of files.
-var libraryLimits = fetch.Limits{MaxTotalBytes: 2 << 30, MaxFileBytes: 1 << 30, MaxEntries: 1_000}
+func libraryLimits() fetch.Limits {
+	return fetch.Limits{MaxTotalBytes: 2 << 30, MaxFileBytes: 1 << 30, MaxEntries: 1_000}
+}
 
 // pinnedSHA256 is a SHA-256 as lower-case hexadecimal text.
 var pinnedSHA256 = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -178,7 +180,7 @@ func (w *work) downloadLibraries(ctx context.Context, pin LibraryPin, names []st
 	for _, f := range pin.Files {
 		files = append(files, fetch.ZipFile{Entry: f.Entry, Name: f.Name})
 	}
-	err = w.in.fetch.ExtractZipFiles(ctx, res.Path, unpacked, files, libraryLimits)
+	err = w.in.fetch.ExtractZipFiles(ctx, res.Path, unpacked, files, libraryLimits())
 	// The archive takes space and is not needed any more.
 	_ = os.Remove(res.Path)
 	if err != nil {
