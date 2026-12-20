@@ -526,9 +526,9 @@ func TestTheLoadedModelAndNoModelFieldWorkAsBefore(t *testing.T) {
 	if swaps, _ := f.counts(); swaps != 0 {
 		t.Errorf("%d swaps for the loaded model, want none", swaps)
 	}
-	if n := d.InFlight("inst-alpha"); n != 0 {
-		t.Errorf("in flight after the requests = %d, want 0", n)
-	}
+	// The client has the whole reply before the handler of the gateway
+	// returns and gives up its count.
+	gatewaytest.Eventually(t, "no request is in flight after the requests", func() bool { return d.InFlight("inst-alpha") == 0 })
 
 	f.change(func(f *fakeFleet) { f.running = nil })
 	resp, body := r.send(http.MethodPost, "/v1/chat/completions", `{"messages":[{"role":"user","content":"hi"}]}`)
