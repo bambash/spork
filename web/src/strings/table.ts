@@ -1296,6 +1296,8 @@ export const table = {
   "settings.updates.loading": "Reading the update setting",
   "settings.updates.readFailed": "Spork could not read the update setting.",
   "settings.updates.saveFailed": "The setting was not saved.",
+  "instance.answering.one": "Answering 1 request",
+  "instance.answering.other": "Answering {count} requests",
 } as const satisfies Record<string, Entry>;
 
 /** A key of the string table. */

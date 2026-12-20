@@ -95,6 +95,14 @@ spork.exe <command>  (the CLI, talks to the daemon over the admin API)
   Spork update must not unload a model. A daemon that stops leaves a ready engine
   running and stops an engine that is still loading. The next daemon takes a ready
   engine over (section 6.2). `spork stop --engines` unloads every model first.
+- A stop lets the replies in flight end first. `spork stop` and `spork restart` wait up to
+  two minutes by default (`--wait <duration>`, at most one hour; `--now` waits for
+  nothing). From the stop request on, the gateway takes no new request for a model. When
+  the wait ends, the gateway cuts the replies that still run, and a streamed one ends with
+  an error event with the code `gateway_stopping`. A second stop request, or Ctrl+C in the
+  command that waits, cuts them at once. A stop by a signal or a console close waits for
+  nothing and cuts the same way. With no reply in flight a stop takes no longer than
+  before. A whole stop takes at most the wait and the 10 seconds of the shutdown.
 - Every engine listens on loopback only. The gateway is the only door for other
   machines.
 
@@ -239,6 +247,11 @@ retention. There is no database (decision D7).
   amount in MB has none. A size that cannot be right shows as no number at all.
 - The `meta` route lists the services that this daemon has. A route of a service that
   the daemon does not have answers 503 with the code `not_available`.
+- `POST /api/v1/daemon/stop` takes an optional body `{"wait_seconds": n}`, from 0 to
+  3600; without a body the wait is 120 seconds. It answers 202 with the number of gateway
+  requests in flight and the wait that applies. A stop request while a stop waits ends
+  the wait. The command line follows the count through the field `in_flight` of the
+  instances of `GET /api/v1/fleet`.
 - Every route under `/api/v1` needs a bearer token, except the ping, the exchange of a
   one-time code and the sign-in with the password. Those three still pass the request checks of section 7.1. The only
   credential is the `Authorization: Bearer` header: the server reads no token from an
@@ -368,6 +381,22 @@ retention. There is no database (decision D7).
   saved fact, a saved launch setting, a load, an unload and a scan of the library show
   at the next request (decision D47).
 - The gateway strips the client's credentials and adds the engine's own key.
+- The gateway counts the requests in flight of each instance, those of the workbench Chat
+  and the bench included. A request that waits for a load is not in the count. The fleet
+  snapshot of an instance carries the count as `in_flight`. An event of a new count goes
+  out at most once a second for each instance, and the last count always goes out. The
+  workbench shows "Answering N requests" on the ticket of the instance.
+- While the daemon stops, a request for a model gets 503 with the code `gateway_stopping`
+  and `Retry-After`. `/v1/models` and `/health` still answer, and no load on demand
+  starts. A request that waits for a load gets that answer at once. A reply that the stop
+  cuts ends as its API ends an error: a stream gets a last event with an error object
+  after its last whole event (a `data:` line in the OpenAI APIs, `event: error` in the
+  Anthropic API, both with the code `gateway_stopping`); a reply of which no byte was sent
+  gets 503 with the code; any other reply loses its connection. The gateway holds the
+  bytes of a stream event until its blank line, so the last event never splits an event
+  of the engine. An event longer than 1 MiB passes as it arrives, and a cut then ends that
+  stream without the last event. The log line of a cut request names the instance, the
+  route and the age of the request.
 - On loopback the gateway holds both loopback addresses, `127.0.0.1` and `[::1]`, with
   its port. Clients are set up with `localhost` more often than with an address, and a
   client may pick either one. No other program can then answer for that name while the
@@ -849,4 +878,5 @@ edit old rows; supersede them.
 | D46 | 2026-12-19 | Spork installs Basalt into `engines\basalt\<version>`, adds the folder to `engines.dirs` and records the copy as managed. The Python environment is made after the copy is in that folder. The default can change while a model runs: it applies at the next start. `enginemgr` imports the Basalt adapter for its channel. | `engines.dirs` is already the one list that a start reads, so a managed copy needs no second path. A virtual environment holds absolute paths and does not survive a move. An update must not stop a running model, and the owner wants one click to update. The checks of a release are the adapter's knowledge, and `enginemgr` sits above the adapters in section 2.2. Supersedes the rule of 4.3 that the switch waits until no model runs. |
 | D47 | 2026-12-19 | The model list of the gateway states the context that a request gets (the loaded instance, else the saved context setting, else the model files) under `context_length` and `context_window`, the longest reply under `max_output_tokens` and `max_completion_tokens`, the input modalities under `architecture`, and the owner's reasoning facts. The owner sets the longest reply, images, reasoning and the reasoning levels of each model in Spork; the facts change no start. | A harness sizes its prompts and its replies from the model list, so the list must state what the engine holds, not what the model file says. A proxy in front of Spork passes on only what the list states in the keys that it knows, and one known proxy reads `context_window` and nothing else. The longest reply by default leaves three quarters of the context for the prompt, so an engine does not refuse a request for the sum of the two. |
 | D48 | 2026-12-19 | Adds to D46; it replaces nothing that D46 did not already replace. The workbench starts an install that also makes the new copy the default with one click on "Update <engine> to <version>", and the click is the confirmation. A check once a day, while `updates.check` is true (on by default), raises that notice. The check asks an engine's feed at most once a day: a saved answer younger than a day serves it, and a switch turned on runs the check at once, still under that floor. | The owner wants one click from the notice to the new version. A running model is not stopped by an update (D46), so making the new copy the default costs nothing until the next load. The once-a-day floor keeps a daemon that starts often from asking the publisher often. |
+| D49 | 2026-12-19 | A stop of the daemon lets the gateway replies in flight end first, two minutes by default, and takes no new request meanwhile; then it cuts the rest, and a cut stream ends with an error event with the code `gateway_stopping` in the shape of its API. The daemon does the wait, so every caller of the stop route gets it. A signal waits for nothing. | A restart cut streamed replies with no completion marker, and a client could not tell a stop from a network fault. A wait in the daemon keeps the rule in one place, and a stop by the system must not hang for minutes. |
 

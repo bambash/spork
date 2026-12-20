@@ -116,8 +116,12 @@ func (m *Manager) save() error {
 // saved returns the form of the instance in the state file. The caller
 // holds the mutex of the Manager.
 func (in *instance) saved() savedInstance {
+	snap := cloneSnapshot(in.snap)
+	// The requests in flight belong to the daemon that runs. The next
+	// daemon starts with none.
+	snap.InFlight = 0
 	return savedInstance{
-		Instance:  cloneSnapshot(in.snap),
+		Instance:  snap,
 		Process:   in.identity,
 		FromStart: in.fromStart,
 		Program:   in.program,

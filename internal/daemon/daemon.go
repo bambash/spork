@@ -9,7 +9,8 @@
 // therefore belongs to a daemon that did not stop cleanly.
 //
 // Engine processes outlive the daemon (design 2.1). The shutdown never stops
-// them.
+// them. A stop first lets the gateway requests in flight end, up to the wait
+// of the stop request, and cuts the rest with an error event.
 package daemon
 
 import (
@@ -45,8 +46,10 @@ const (
 	// address of the machine.
 	controlEveryAddress = "0.0.0.0"
 	// shutdownGrace is the time of the whole shutdown: the requests finish
-	// in it, and then the services shut down in what is left. The run file
-	// goes after both, so "spork stop" sees it go within its own wait.
+	// in it, and then the services shut down in what is left. It begins
+	// after the wait for the gateway requests in flight (drain), which a
+	// stop request sets. The run file goes after both, so "spork stop" sees
+	// it go within its own wait.
 	shutdownGrace = 10 * time.Second
 	// staleTempAge is the age after which a temporary file of an atomic
 	// write is a leftover of a crash. No write takes that long.
@@ -245,6 +248,9 @@ func run(ctx context.Context, opts Options, sys system) error {
 		}
 	}
 
+	// The replies in flight get their time before anything shuts down.
+	w.drain(ctx)
+	w.unloadEngines(ctx)
 	endRun()
 	shutdownErr := w.shutdown(srv, served)
 	if wroteRunFile {

@@ -156,6 +156,7 @@ func buildServices(ctx context.Context, w *wiring) error {
 		return err
 	}
 	w.onShutdown("fleet", fleetMgr.Close)
+	w.daemon.setUnloader(fleetMgr.StopAll)
 	w.services.Fleet = fleetMgr
 
 	// The model folders, which the workbench changes while the daemon runs.
@@ -587,6 +588,7 @@ func buildGateway(ctx context.Context, w *wiring, fleetMgr *fleet.Manager) error
 		Enabled:         w.cfg.Gateway.LoadOnDemand,
 		OnDemandEngines: onDemandFor(w.cfg.Gateway.OnDemandEngines, w.demo),
 		EngineNames:     names,
+		Changed:         fleetMgr.InFlightChanged,
 		Clock:           w.clock,
 		Logger:          w.log,
 	})
@@ -594,6 +596,7 @@ func buildGateway(ctx context.Context, w *wiring, fleetMgr *fleet.Manager) error
 		return fmt.Errorf("build the load on demand of the gateway: %w", err)
 	}
 	w.demand.store(demand)
+	w.daemon.setGateway(demand)
 	keys := gateway.NewKeys(gateway.KeysOptions{Dir: w.layout.StateDir(), Now: w.clock.Now, Logger: w.log})
 	host := newGatewayHost(w, demand, keys)
 	host.observer = w.usage
@@ -891,17 +894,117 @@ func portOf(addr string) int {
 // stopper is the part of the daemon that the API asks to stop. It satisfies
 // api.Daemon.
 type stopper struct {
-	once      sync.Once
+	// requested closes at the first stop request.
 	requested chan struct{}
+	// cutNow closes when the wait for the gateway requests in flight must
+	// end at once: a stop with no wait, or a second stop request.
+	cutNow chan struct{}
+
+	mu        sync.Mutex
+	asked     bool
+	endedWait bool
+	// wait is the wait that the first stop request got, decided once.
+	wait time.Duration
+	// engines is true when a stop request asked for the unload of every
+	// instance after the wait.
+	engines bool
+	// gateway counts and cuts the gateway requests. It is nil while the
+	// daemon has no gateway.
+	gateway drainer
+	// unload stops every instance. It is nil while the fleet is not built.
+	unload func(ctx context.Context) error
 }
 
 func newStopper() *stopper {
-	return &stopper{requested: make(chan struct{})}
+	return &stopper{requested: make(chan struct{}), cutNow: make(chan struct{})}
 }
 
-// RequestStop asks the daemon to shut down, and returns at once.
-func (s *stopper) RequestStop() {
-	s.once.Do(func() { close(s.requested) })
+// setGateway gives the stop the requests of the gateway. The gateway block
+// calls it.
+func (s *stopper) setGateway(g drainer) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.gateway = g
+}
+
+// drainerOf returns the requests of the gateway, or nil.
+func (s *stopper) drainerOf() drainer {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.gateway
+}
+
+// setUnloader gives the stop the function that stops every instance. The
+// fleet block calls it.
+func (s *stopper) setUnloader(unload func(ctx context.Context) error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.unload = unload
+}
+
+// unloaderIfAsked returns the function that unloads every instance when a
+// stop asked for it, else nil.
+func (s *stopper) unloaderIfAsked() func(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.engines {
+		return nil
+	}
+	return s.unload
+}
+
+// RequestStop decides the wait of a stop request. It refuses the new gateway
+// requests first, and only then reads the requests in flight, so nothing can
+// start after the count. The wait is 0 when nothing is in flight, and when a
+// stop waits already: then the request ends that wait. The first request
+// asks the daemon to shut down, and returns the count and the wait that the
+// drain uses. It returns at once.
+func (s *stopper) RequestStop(wait time.Duration, engines bool) (int, time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.engines = s.engines || engines
+	if s.gateway != nil {
+		s.gateway.BeginStop()
+	}
+	inFlight := 0
+	if s.gateway != nil {
+		inFlight = s.gateway.Total()
+	}
+	if s.asked {
+		s.endWaitLocked()
+		return inFlight, 0
+	}
+	s.asked = true
+	s.wait = max(wait, 0)
+	if inFlight == 0 {
+		s.wait = 0
+	}
+	close(s.requested)
+	if s.wait <= 0 {
+		s.endWaitLocked()
+	}
+	return inFlight, s.wait
+}
+
+// endWaitLocked ends the wait for the requests in flight. The caller holds
+// the mutex.
+func (s *stopper) endWaitLocked() {
+	if !s.endedWait {
+		s.endedWait = true
+		close(s.cutNow)
+	}
+}
+
+// waitLimit returns how long the stop may wait for the requests in flight:
+// the wait of the stop request, or 0 when no stop request came or its wait
+// has ended.
+func (s *stopper) waitLimit() time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.asked || s.endedWait {
+		return 0
+	}
+	return s.wait
 }
 
 var _ api.Daemon = (*stopper)(nil)

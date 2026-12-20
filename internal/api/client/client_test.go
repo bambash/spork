@@ -53,17 +53,37 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
-// stopCounter is the daemon service of the tests.
+// stopCounter is the daemon service of the tests. It records each stop
+// request, and answers with the requests in flight that the test sets.
 type stopCounter struct {
-	mu    sync.Mutex
-	stops int
+	mu       sync.Mutex
+	stops    int
+	waits    []time.Duration
+	engines  []bool
+	inFlight int
 }
 
-func (s *stopCounter) RequestStop() {
+func (s *stopCounter) RequestStop(wait time.Duration, engines bool) (int, time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.stops++
+	s.waits = append(s.waits, wait)
+	s.engines = append(s.engines, engines)
+	if s.inFlight == 0 {
+		return 0, 0
+	}
+	return s.inFlight, wait
 }
+
+// setInFlight sets the requests in flight that a stop request finds.
+func (s *stopCounter) setInFlight(n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.inFlight = n
+}
+
+// stopError keeps the error of a StopDaemon call, for a table of calls.
+func stopError(_ apitypes.DaemonStopAnswer, err error) error { return err }
 
 func (s *stopCounter) Stops() int {
 	s.mu.Lock()
@@ -618,11 +638,38 @@ func TestEndSessions(t *testing.T) {
 func TestStopDaemon(t *testing.T) {
 	d := startDaemon(t)
 	c := newClient(t, d.layout)
-	if err := c.StopDaemon(testContext(t)); err != nil {
+	if _, err := c.StopDaemon(testContext(t), 0, false); err != nil {
 		t.Fatalf("StopDaemon: %v", err)
 	}
 	if got := d.stops.Stops(); got != 1 {
 		t.Errorf("the daemon was asked to stop %d times, want 1", got)
+	}
+}
+
+// TestStopDaemonSendsTheWaitAndDecodesTheAnswer checks the body of a stop
+// request: a wait is sent in whole seconds, an explicit 0 is sent for "now",
+// and the answer of the daemon is decoded.
+func TestStopDaemonSendsTheWaitAndDecodesTheAnswer(t *testing.T) {
+	d := startDaemon(t)
+	c := newClient(t, d.layout)
+	d.stops.setInFlight(2)
+	answer, err := c.StopDaemon(testContext(t), 90*time.Second+time.Millisecond, true)
+	if err != nil {
+		t.Fatalf("StopDaemon with a wait: %v", err)
+	}
+	if want := (apitypes.DaemonStopAnswer{InFlight: 2, WaitSeconds: 91}); answer != want {
+		t.Errorf("answer = %+v, want %+v", answer, want)
+	}
+	if _, err := c.StopDaemon(testContext(t), 0, false); err != nil {
+		t.Fatalf("StopDaemon for now: %v", err)
+	}
+	d.stops.mu.Lock()
+	defer d.stops.mu.Unlock()
+	if !slices.Equal(d.stops.waits[:1], []time.Duration{91 * time.Second}) || !slices.Equal(d.stops.waits[1:], []time.Duration{0}) {
+		t.Errorf("waits = %v, want [91s 0s] (the wait rounded up, then an explicit 0)", d.stops.waits)
+	}
+	if !slices.Equal(d.stops.engines, []bool{true, false}) {
+		t.Errorf("engines = %v, want [true false]", d.stops.engines)
 	}
 }
 
@@ -683,7 +730,7 @@ func TestServerWithAnotherTokenFileGetsNoToken(t *testing.T) {
 	ctx := testContext(t)
 
 	_, metaErr := c.Meta(ctx)
-	for call, err := range map[string]error{"Meta": metaErr, "StopDaemon": c.StopDaemon(ctx), "Ping": c.Ping(ctx)} {
+	for call, err := range map[string]error{"Meta": metaErr, "StopDaemon": stopError(c.StopDaemon(ctx, 0, false)), "Ping": c.Ping(ctx)} {
 		if !errors.Is(err, client.ErrNotRunning) || !errors.Is(err, client.ErrOtherProgram) {
 			t.Fatalf("%s: error = %v, want ErrNotRunning and ErrOtherProgram", call, err)
 		}
@@ -832,7 +879,7 @@ func TestNothingListensAtTheAddress(t *testing.T) {
 	c := newClient(t, stubLayout(t, addr))
 	ctx := testContext(t)
 	_, metaErr := c.Meta(ctx)
-	for call, err := range map[string]error{"Meta": metaErr, "StopDaemon": c.StopDaemon(ctx), "Ping": c.Ping(ctx)} {
+	for call, err := range map[string]error{"Meta": metaErr, "StopDaemon": stopError(c.StopDaemon(ctx, 0, false)), "Ping": c.Ping(ctx)} {
 		wantNotRunning(t, call, err)
 		if err != nil && !strings.Contains(err.Error(), "nothing listens at "+addr) {
 			t.Errorf("%s: error = %q, want it to say that nothing listens at %s", call, err, addr)
@@ -860,7 +907,7 @@ func TestConnectionThatDoesNotOpenInTimeIsNoAnswer(t *testing.T) {
 	c.SetTimeouts(-time.Second, client.ProofTimeout)
 	ctx := testContext(t)
 	_, metaErr := c.Meta(ctx)
-	for call, err := range map[string]error{"Meta": metaErr, "StopDaemon": c.StopDaemon(ctx), "Ping": c.Ping(ctx)} {
+	for call, err := range map[string]error{"Meta": metaErr, "StopDaemon": stopError(c.StopDaemon(ctx, 0, false)), "Ping": c.Ping(ctx)} {
 		wantNoAnswer(t, call, err)
 		if want := "no connection to " + d.addr + " opened within"; err != nil && !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: error = %q, want it to say %q", call, err, want)
@@ -954,7 +1001,7 @@ func TestTokenDoesNotGoToAProgramThatIsNotSpork(t *testing.T) {
 			calls := map[string]error{
 				"Meta":        metaErr,
 				"Nonce":       nonceErr,
-				"StopDaemon":  c.StopDaemon(ctx),
+				"StopDaemon":  stopError(c.StopDaemon(ctx, 0, false)),
 				"EndSessions": c.EndSessions(ctx),
 				"Ping":        c.Ping(ctx),
 				"Do":          c.Do(ctx, http.MethodPost, "/api/v1/test/things?x=1", map[string]string{"name": "ask"}, nil),
@@ -1131,7 +1178,7 @@ func TestTokenDoesNotGoToAProgramThatDoesNotSpeakHTTP(t *testing.T) {
 			ctx := testContext(t)
 
 			_, metaErr := c.Meta(ctx)
-			for call, err := range map[string]error{"Meta": metaErr, "StopDaemon": c.StopDaemon(ctx), "Ping": c.Ping(ctx)} {
+			for call, err := range map[string]error{"Meta": metaErr, "StopDaemon": stopError(c.StopDaemon(ctx, 0, false)), "Ping": c.Ping(ctx)} {
 				program.want(t, call, err)
 				if other := strings.Contains(program.wantText, "another program"); errors.Is(err, client.ErrOtherProgram) != other {
 					t.Errorf("%s: errors.Is(%v, ErrOtherProgram) = %v, want %v", call, err, !other, other)
@@ -1218,7 +1265,7 @@ func TestProofRelayedFromTheDaemonOnAnotherPortFails(t *testing.T) {
 			ctx := testContext(t)
 
 			_, metaErr := c.Meta(ctx)
-			for call, err := range map[string]error{"Meta": metaErr, "StopDaemon": c.StopDaemon(ctx), "Ping": c.Ping(ctx)} {
+			for call, err := range map[string]error{"Meta": metaErr, "StopDaemon": stopError(c.StopDaemon(ctx, 0, false)), "Ping": c.Ping(ctx)} {
 				if !errors.Is(err, client.ErrNotRunning) {
 					t.Fatalf("%s: error = %v, want ErrNotRunning", call, err)
 				}
@@ -1269,7 +1316,7 @@ func TestSecondCallUsesTheProvedConnection(t *testing.T) {
 			t.Fatalf("Meta: %v", err)
 		}
 	}
-	if err := c.StopDaemon(ctx); err != nil {
+	if _, err := c.StopDaemon(ctx, 0, false); err != nil {
 		t.Fatalf("StopDaemon: %v", err)
 	}
 
@@ -1988,7 +2035,7 @@ func TestTokenIsInNoErrorAndNoLog(t *testing.T) {
 	keep(c.Do(ctx, http.MethodGet, "/api/v1/meta\x7f", nil, nil))
 	keep(c.Do(ctx, "BAD METHOD", "/api/v1/meta", nil, nil))
 	keep(c.Do(canceled, http.MethodGet, "/api/v1/meta", nil, nil))
-	keep(c.StopDaemon(ctx))
+	keep(stopError(c.StopDaemon(ctx, 0, false)))
 
 	hexToken := fmt.Sprintf("%x", d.token)
 	for _, text := range texts {

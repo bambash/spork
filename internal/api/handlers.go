@@ -1,7 +1,9 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
+	"time"
 
 	"spork/internal/api/apitypes"
 )
@@ -158,8 +160,24 @@ func (s *Server) handleDaemonStop(w http.ResponseWriter, r *http.Request) {
 		writeNotAvailable(w, "daemon")
 		return
 	}
-	// The answer goes out first, because the stop closes the connection.
-	w.WriteHeader(http.StatusAccepted)
+	var in apitypes.DaemonStopRequest
+	if !decodeJSON(w, r, &in, bodyCanBeLeftOut) {
+		return
+	}
+	wait := apitypes.DaemonStopWaitDefault
+	if in.WaitSeconds != nil {
+		wait = *in.WaitSeconds
+	}
+	if wait < 0 || wait > apitypes.DaemonStopWaitMax {
+		WriteErrorDetail(w, http.StatusBadRequest, apitypes.CodeInvalidRequest,
+			fmt.Sprintf("The wait must be from 0 to %d seconds.", apitypes.DaemonStopWaitMax),
+			map[string]any{"field": "wait_seconds"})
+		return
+	}
+	inFlight, waitFor := daemon.RequestStop(time.Duration(wait)*time.Second, in.Engines)
+	answer := apitypes.DaemonStopAnswer{InFlight: inFlight, WaitSeconds: int(waitFor / time.Second)}
+	// The graceful shutdown of the daemon waits for this handler, so the
+	// answer leaves before the connection closes.
+	WriteJSON(w, http.StatusAccepted, answer)
 	_ = http.NewResponseController(w).Flush()
-	daemon.RequestStop()
 }

@@ -52,6 +52,8 @@ var allowed = map[string]entry{
 // call is the record of one request, for the log. An observer of the
 // gateway, such as the request log, reads it too.
 type call struct {
+	// start is when the gateway received the request.
+	start    time.Time
 	instance string
 	code     string
 	listed   bool
@@ -99,7 +101,7 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, public bool) {
 	start := g.clock.Now()
 	tp := g.tapFor(w)
 	rec := &recorder{ResponseWriter: tp.writerOr(w)}
-	c := &call{}
+	c := &call{start: start}
 	finished := false
 	defer func() {
 		status := rec.status
@@ -186,6 +188,12 @@ func (g *Gateway) handle(w http.ResponseWriter, r *http.Request, c *call, public
 		return
 	}
 
+	// A gateway that stops takes no new request for a model. The model list
+	// and the health route still answer.
+	if ent.kind == kindProxy && g.demand != nil && g.demand.isStopping() {
+		refuse(w, r, c, gatewayStopping)
+		return
+	}
 	switch ent.kind {
 	case kindHealth:
 		g.serveHealth(w)
@@ -326,6 +334,10 @@ func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, ro
 		if g.forwardReady(w, r, c, route, body, t) {
 			return
 		}
+		if g.demand.isStopping() {
+			refuse(w, r, c, gatewayStopping)
+			return
+		}
 		// A swap is about to stop this instance.
 		p, retiring = &swapping, true
 	}
@@ -351,6 +363,10 @@ func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, ro
 		if loading = g.demand.fleet.Loading(m.ID); loading == "" {
 			// The load can have become ready between the first pick and this check.
 			if t, p := g.pick(name, named); p == nil && g.forwardReady(w, r, c, route, body, t) {
+				return
+			}
+			if g.demand.isStopping() {
+				refuse(w, r, c, gatewayStopping)
 				return
 			}
 			refuse(w, r, c, g.demand.notOnDemand())

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -37,6 +38,14 @@ const (
 	stopWait = 15 * time.Second
 	// pollStep is the wait between two looks while a command waits.
 	pollStep = 100 * time.Millisecond
+	// defaultStopWait is how long "spork stop" lets the replies in flight
+	// run by default.
+	defaultStopWait = 2 * time.Minute
+	// maxStopWait is the longest --wait: the limit of the daemon.
+	maxStopWait = apitypes.DaemonStopWaitMax * time.Second
+	// progressStep is the time between two looks at the replies in flight
+	// while a stop waits for them.
+	progressStep = 500 * time.Millisecond
 	// startLogName is the file in the logs folder that takes what a
 	// detached daemon writes to its standard output and standard error.
 	startLogName = "daemon-start.log"
@@ -80,7 +89,7 @@ type daemonClient interface {
 	Ping(ctx context.Context) error
 	Meta(ctx context.Context) (apitypes.Meta, error)
 	Nonce(ctx context.Context) (apitypes.NonceResponse, error)
-	StopDaemon(ctx context.Context) error
+	StopDaemon(ctx context.Context, wait time.Duration, engines bool) (apitypes.DaemonStopAnswer, error)
 	// Do sends one request to the admin API, as client.Client.Do does.
 	Do(ctx context.Context, method, path string, in, out any) error
 	Close()
@@ -102,8 +111,12 @@ type daemonDeps struct {
 	// alive reports whether the process with an identity runs.
 	alive       func(id proc.Identity) bool
 	openBrowser func(ctx context.Context, address string) error
-	now         func() time.Time
-	sleep       func(ctx context.Context, d time.Duration) error
+	// interrupts returns a channel that closes at the first Ctrl+C, and a
+	// function that ends the watch. After the end, Ctrl+C ends the process
+	// as usual. Nil watches nothing.
+	interrupts func() (<-chan struct{}, func())
+	now        func() time.Time
+	sleep      func(ctx context.Context, d time.Duration) error
 }
 
 // defaultDaemonDeps returns the real dependencies.
@@ -135,8 +148,31 @@ func defaultDaemonDeps() *daemonDeps {
 		},
 		alive:       func(id proc.Identity) bool { return manager().Alive(id) },
 		openBrowser: openBrowser,
+		interrupts:  watchInterrupt,
 		now:         time.Now,
 		sleep:       sleepContext,
+	}
+}
+
+// watchInterrupt watches for the first Ctrl+C.
+func watchInterrupt() (<-chan struct{}, func()) {
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt)
+	fired := make(chan struct{})
+	quit := make(chan struct{})
+	go func() {
+		select {
+		case <-signals:
+			close(fired)
+		case <-quit:
+		}
+	}()
+	var once sync.Once
+	return fired, func() {
+		once.Do(func() {
+			signal.Stop(signals)
+			close(quit)
+		})
 	}
 }
 
@@ -586,24 +622,110 @@ func indent(text string) string {
 	return "  " + strings.ReplaceAll(text, "\n", "\n  ")
 }
 
+// stopOptions are the choices of stop and restart.
+type stopOptions struct {
+	// engines unloads every model first.
+	engines bool
+	// wait is the longest time that the replies in flight may run. 0 cuts
+	// them at once.
+	wait time.Duration
+}
+
+// addStopFlags adds --wait and --now to a command.
+func addStopFlags(cmd *cobra.Command, wait *time.Duration, now *bool) {
+	cmd.Flags().DurationVar(wait, "wait", defaultStopWait,
+		"how long the replies in flight may run before Spork cuts them, up to 1h; 0 cuts them at once")
+	cmd.Flags().BoolVar(now, "now", false, "stop at once and cut the replies in flight")
+	cmd.MarkFlagsMutuallyExclusive("wait", "now")
+}
+
+// stopWaitOf checks --wait and --now and returns the wait.
+func stopWaitOf(wait time.Duration, now bool) (time.Duration, error) {
+	if now {
+		return 0, nil
+	}
+	if wait < 0 || wait > maxStopWait {
+		return 0, usageError{fmt.Errorf("--wait must be from 0s to %s, and it is %s", maxStopWait, wait)}
+	}
+	return wait, nil
+}
+
+// replies returns "1 reply" or "n replies".
+func replies(n int) string {
+	if n == 1 {
+		return "1 reply"
+	}
+	return fmt.Sprintf("%d replies", n)
+}
+
+// writeStopped says how the stop ended. asked is the number of replies in
+// flight when the stop was asked, and last the number at the last look.
+func writeStopped(out io.Writer, asked, last int) {
+	switch {
+	case asked == 0:
+		fmt.Fprintln(out, "Spork stopped.")
+	case last == 0:
+		fmt.Fprintln(out, "Spork waited for the replies in flight to end, and stopped.")
+	default:
+		fmt.Fprintf(out, "Spork stopped and cut %s.\n", replies(last))
+	}
+}
+
+// inFlightNow returns the number of gateway requests in flight, from the
+// instances of the fleet. It returns false when the daemon gives no answer,
+// as at the end of a stop.
+func inFlightNow(ctx context.Context, c daemonClient) (int, bool) {
+	callCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	var fleet apitypes.FleetResponse
+	if err := c.Do(callCtx, http.MethodGet, "/api/v1/fleet", nil, &fleet); err != nil {
+		return 0, false
+	}
+	n := 0
+	for _, in := range fleet.Instances {
+		n += in.InFlight
+	}
+	return n, true
+}
+
+// cutNow asks the daemon to end the wait of its stop at once. A daemon that
+// is gone or going needs no second request, so an error is not reported.
+func cutNow(ctx context.Context, c daemonClient) {
+	callCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callTimeout)
+	defer cancel()
+	_, _ = c.StopDaemon(callCtx, 0, false)
+}
+
 func newStopCmd(deps *daemonDeps) *cobra.Command {
 	if deps == nil {
 		deps = defaultDaemonDeps()
 	}
-	var engines bool
+	var (
+		engines, now bool
+		wait         time.Duration
+	)
 	cmd := &cobra.Command{
 		Use:   "stop",
 		Short: "Stop the Spork daemon",
 		Long: "Ask the Spork daemon to stop, and wait until it has stopped.\n" +
 			"A loaded model keeps running: the next daemon takes it over. A model that\n" +
-			"is still loading is stopped. With --engines, every model is unloaded first." + exitCodesHelp,
+			"is still loading is stopped. With --engines, every model is unloaded after the\n" +
+			"replies in flight end; the unload is the last step, so no reply is cut by it.\n\n" +
+			"Replies that the gateway is sending get time to end: Spork takes no new\n" +
+			"request and waits up to --wait for them, then cuts the rest. A cut reply\n" +
+			"ends with an error with the code gateway_stopping. --now, or Ctrl+C while\n" +
+			"Spork waits, cuts them at once." + exitCodesHelp,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			limit, err := stopWaitOf(wait, now)
+			if err != nil {
+				return err
+			}
 			layout, err := resolveLayout()
 			if err != nil {
 				return err
 			}
-			result, err := deps.stop(cmd, layout, engines)
+			result, err := deps.stop(cmd, layout, stopOptions{engines: engines, wait: limit})
 			if err != nil {
 				return err
 			}
@@ -613,7 +735,9 @@ func newStopCmd(deps *daemonDeps) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&engines, "engines", false, "unload every model first, so no engine keeps running")
+	cmd.Flags().BoolVar(&engines, "engines", false,
+		"unload every model after the replies in flight end, so no engine keeps running; --now unloads at once")
+	addStopFlags(cmd, &wait, &now)
 	return cmd
 }
 
@@ -630,8 +754,10 @@ const (
 // stop asks the daemon to stop and waits until its run file is gone, or
 // until the process that the run file names has ended. With engines, it
 // first asks the daemon to stop every instance: the daemon waits for a stop
-// that is under way before it ends. It says what it did.
-func (d *daemonDeps) stop(cmd *cobra.Command, layout config.Layout, engines bool) (stopResult, error) {
+// that is under way before it ends. While the daemon lets the replies in
+// flight run, stop says how many remain, and the first Ctrl+C asks the
+// daemon to cut them at once. It says what it did.
+func (d *daemonDeps) stop(cmd *cobra.Command, layout config.Layout, opts stopOptions) (stopResult, error) {
 	ctx := cmd.Context()
 	out := cmd.OutOrStdout()
 	p, err := d.probe(ctx, layout)
@@ -647,39 +773,81 @@ func (d *daemonDeps) stop(cmd *cobra.Command, layout config.Layout, engines bool
 		return 0, busyError(p)
 	}
 	defer p.client.Close()
-	if engines {
-		if err := unloadAll(ctx, p.client, out); err != nil {
-			return 0, err
-		}
-	}
 	callCtx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	// A daemon that shuts down already counts as not running. It is then
-	// on its way, so wait for it all the same.
-	if err := p.client.StopDaemon(callCtx); err != nil && !errors.Is(err, client.ErrNotRunning) {
+	// on its way, so wait for it all the same. With engines, the daemon
+	// unloads the instances after its wait, because it cannot be asked once
+	// it has stopped.
+	answer, err := p.client.StopDaemon(callCtx, opts.wait, opts.engines)
+	if err != nil && !errors.Is(err, client.ErrNotRunning) {
 		if noAnswer(err) {
 			return 0, noAnswerError(err)
 		}
 		return 0, fmt.Errorf("ask the daemon to stop: %w", err)
 	}
+	wait := time.Duration(answer.WaitSeconds) * time.Second
+	waiting := answer.InFlight > 0 && wait > 0
+	switch {
+	case waiting:
+		fmt.Fprintf(out, "%s in flight. Spork takes no new request and waits up to %s before it cuts what still runs. "+
+			"Press Ctrl+C or run 'spork stop --now' to stop at once.\n", replies(answer.InFlight), wait)
+	case answer.InFlight > 0:
+		fmt.Fprintf(out, "%s in flight. Spork stops at once and cuts what still runs.\n", replies(answer.InFlight))
+	}
+	if opts.engines {
+		if wait > 0 {
+			fmt.Fprintln(out, "Spork unloads every model when the replies in flight end.")
+		} else {
+			fmt.Fprintln(out, "Spork unloads every model at once.")
+		}
+	}
+	interrupted, endWatch := (<-chan struct{})(nil), func() {}
+	if waiting && d.interrupts != nil {
+		interrupted, endWatch = d.interrupts()
+	}
+	defer endWatch()
+
+	last := answer.InFlight
+	begin := d.now()
+	nextLook := begin.Add(progressStep)
+	deadline := begin.Add(wait + stopWait)
 	id := proc.Identity{PID: p.info.PID, Created: p.info.Created}
-	deadline := d.now().Add(stopWait)
 	for {
 		// Lstat opens no handle, which on Windows would block the removal.
 		if _, err := os.Lstat(layout.DaemonFile()); errors.Is(err, fs.ErrNotExist) {
-			fmt.Fprintln(out, "Spork stopped.")
+			writeStopped(out, answer.InFlight, last)
 			return stopDone, nil
 		}
 		// The daemon removes its run file before it ends. A process that
 		// has ended with its run file still there could not remove it. A
 		// run file without a creation stamp names no process for sure.
 		if id.Created != 0 && !d.alive(id) {
-			fmt.Fprintln(out, "Spork stopped.")
+			writeStopped(out, answer.InFlight, last)
 			fmt.Fprintf(out, "Its run file could not be removed: %s. The next start replaces it.\n", layout.DaemonFile())
 			return stopDone, nil
 		}
+		select {
+		case <-interrupted:
+			interrupted, waiting = nil, false
+			endWatch()
+			fmt.Fprintln(out, "Stopping at once.")
+			cutNow(ctx, p.client)
+			deadline = d.now().Add(stopWait)
+		default:
+		}
+		if waiting && !d.now().Before(nextLook) {
+			nextLook = d.now().Add(progressStep)
+			if n, ok := inFlightNow(ctx, p.client); ok && n != last {
+				last = n
+				if n > 0 {
+					fmt.Fprintf(out, "Waiting for %s.\n", replies(n))
+				}
+			}
+		}
 		if !d.now().Before(deadline) {
-			return 0, fmt.Errorf("the Spork daemon was asked to stop and still runs after %d seconds. Run 'spork stop' again, or look at the daemon log in %s", int(stopWait/time.Second), layout.LogsDir())
+			return 0, fmt.Errorf("the Spork daemon was asked to stop and still runs after %d seconds. Run 'spork stop' again, or look at the daemon log in %s",
+				int(d.now().Sub(begin)/time.Second), layout.LogsDir())
 		}
 		if err := d.sleep(ctx, pollStep); err != nil {
 			return 0, err
@@ -687,53 +855,38 @@ func (d *daemonDeps) stop(cmd *cobra.Command, layout config.Layout, engines bool
 	}
 }
 
-// unloadAll asks the daemon to stop every instance that has not ended. It
-// does not wait for the engines to end.
-func unloadAll(ctx context.Context, c daemonClient, out io.Writer) error {
-	callCtx, cancel := context.WithTimeout(ctx, callTimeout)
-	defer cancel()
-	var fleet apitypes.FleetResponse
-	if err := c.Do(callCtx, http.MethodGet, "/api/v1/fleet", nil, &fleet); err != nil {
-		if noAnswer(err) {
-			return noAnswerError(err)
-		}
-		return fmt.Errorf("list the loaded models: %w", err)
-	}
-	for _, in := range fleet.Instances {
-		if in.State == apitypes.InstanceStopped || in.State == apitypes.InstanceFailed {
-			continue
-		}
-		if err := c.Do(callCtx, http.MethodDelete, "/api/v1/fleet/instances/"+url.PathEscape(in.ID), nil, nil); err != nil {
-			return fmt.Errorf("unload %s: %w", in.ModelName, err)
-		}
-		fmt.Fprintf(out, "Unloading %s.\n", in.ModelName)
-	}
-	return nil
-}
-
 func newRestartCmd(deps *daemonDeps) *cobra.Command {
 	if deps == nil {
 		deps = defaultDaemonDeps()
 	}
-	var demo bool
+	var (
+		demo, now bool
+		wait      time.Duration
+	)
 	cmd := &cobra.Command{
 		Use:   "restart",
 		Short: "Stop the Spork daemon and start it again",
 		Long: "Stop the Spork daemon, then start it again in the background. When it\n" +
-			"is not running, start it. Loaded models keep running." + exitCodesHelp,
+			"is not running, start it. Loaded models keep running.\n\n" +
+			"Replies in flight get time to end, as with 'spork stop'." + exitCodesHelp,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			limit, err := stopWaitOf(wait, now)
+			if err != nil {
+				return err
+			}
 			layout, err := resolveLayout()
 			if err != nil {
 				return err
 			}
-			if _, err := deps.stop(cmd, layout, false); err != nil {
+			if _, err := deps.stop(cmd, layout, stopOptions{wait: limit}); err != nil {
 				return err
 			}
 			return deps.startCmd(cmd, layout, demo)
 		},
 	}
 	cmd.Flags().BoolVar(&demo, "demo", false, "run with the pretend engine and pretend models")
+	addStopFlags(cmd, &wait, &now)
 	return cmd
 }
 

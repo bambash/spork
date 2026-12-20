@@ -85,19 +85,34 @@ func (b *logBuffer) Reset() {
 
 // fakeDaemon is the Daemon service of the tests.
 type fakeDaemon struct {
-	mu     sync.Mutex
-	stops  int
-	onStop func()
+	mu       sync.Mutex
+	stops    int
+	waits    []time.Duration
+	engines  []bool
+	inFlight int
+	// stopping is true when a stop asked already: the wait is then 0.
+	stopping bool
+	onStop   func()
 }
 
-func (d *fakeDaemon) RequestStop() {
+// RequestStop answers as the daemon does: the wait is 0 when nothing is in
+// flight, or when a stop asked already.
+func (d *fakeDaemon) RequestStop(wait time.Duration, engines bool) (int, time.Duration) {
 	d.mu.Lock()
 	d.stops++
+	d.waits = append(d.waits, wait)
+	d.engines = append(d.engines, engines)
+	inFlight, waitFor := d.inFlight, wait
+	if inFlight == 0 || d.stopping {
+		waitFor = 0
+	}
+	d.stopping = true
 	onStop := d.onStop
 	d.mu.Unlock()
 	if onStop != nil {
 		onStop()
 	}
+	return inFlight, waitFor
 }
 
 func (d *fakeDaemon) Stops() int {
@@ -603,24 +618,74 @@ func TestEveryServiceHasAFeatureName(t *testing.T) {
 	}
 }
 
-func TestDaemonStopAnswersBeforeItStops(t *testing.T) {
+func TestDaemonStopAnswersWithItsDecision(t *testing.T) {
 	h := newHarness(t)
 	rec := httptest.NewRecorder()
-	// The stop can end the process. So the answer must be out before it.
-	var answeredFirst bool
-	h.daemon.onStop = func() { answeredFirst = rec.Code == http.StatusAccepted && rec.Flushed }
-
+	// The answer carries the decision of the stop, so the stop is asked
+	// before the answer is written. The daemon's graceful shutdown waits for
+	// this handler to return, so the answer still leaves.
 	h.srv.Handler().ServeHTTP(rec, request(http.MethodPost, "/api/v1/daemon/stop", withBearer(h.token)))
 
 	wantStatus(t, rec, http.StatusAccepted)
 	if got := h.daemon.Stops(); got != 1 {
 		t.Fatalf("RequestStop ran %d times, want 1", got)
 	}
-	if !answeredFirst {
-		t.Error("RequestStop ran before the answer was sent")
+	var answer apitypes.DaemonStopAnswer
+	if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil || answer != (apitypes.DaemonStopAnswer{}) {
+		t.Errorf("body = %q, want no request in flight and no wait", rec.Body.String())
 	}
-	if rec.Body.Len() != 0 {
-		t.Errorf("body = %q, want none", rec.Body.String())
+}
+
+func TestDaemonStopTakesAWait(t *testing.T) {
+	tests := []struct {
+		name     string
+		body     string
+		inFlight int
+		stopping bool
+		status   int
+		code     string
+		wait     time.Duration
+		answer   apitypes.DaemonStopAnswer
+	}{
+		{"no body waits two minutes", "", 2, false, http.StatusAccepted, "", 2 * time.Minute, apitypes.DaemonStopAnswer{InFlight: 2, WaitSeconds: 120}},
+		{"an empty body waits two minutes", "{}", 2, false, http.StatusAccepted, "", 2 * time.Minute, apitypes.DaemonStopAnswer{InFlight: 2, WaitSeconds: 120}},
+		{"a wait of 0 cuts at once", `{"wait_seconds":0}`, 2, false, http.StatusAccepted, "", 0, apitypes.DaemonStopAnswer{InFlight: 2}},
+		{"nothing in flight waits for nothing", `{"wait_seconds":30}`, 0, false, http.StatusAccepted, "", 30 * time.Second, apitypes.DaemonStopAnswer{}},
+		{"a second stop ends the wait", "", 1, true, http.StatusAccepted, "", 2 * time.Minute, apitypes.DaemonStopAnswer{InFlight: 1}},
+		{"a wait below 0", `{"wait_seconds":-1}`, 0, false, http.StatusBadRequest, apitypes.CodeInvalidRequest, 0, apitypes.DaemonStopAnswer{}},
+		{"a wait above the limit", `{"wait_seconds":3601}`, 0, false, http.StatusBadRequest, apitypes.CodeInvalidRequest, 0, apitypes.DaemonStopAnswer{}},
+		{"an unknown field", `{"wait":1}`, 0, false, http.StatusBadRequest, apitypes.CodeInvalidJSON, 0, apitypes.DaemonStopAnswer{}},
+		{"engines ask for the unload", `{"wait_seconds":30,"engines":true}`, 1, false, http.StatusAccepted, "", 30 * time.Second, apitypes.DaemonStopAnswer{InFlight: 1, WaitSeconds: 30}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.daemon.inFlight, h.daemon.stopping = tt.inFlight, tt.stopping
+			opts := []func(*http.Request){withBearer(h.token)}
+			if tt.body != "" {
+				opts = append(opts, withJSON(tt.body))
+			}
+			rec := h.serve(request(http.MethodPost, "/api/v1/daemon/stop", opts...))
+			if tt.status != http.StatusAccepted {
+				wantError(t, rec, tt.status, tt.code)
+				if h.daemon.Stops() != 0 {
+					t.Error("a refused stop stopped the daemon")
+				}
+				return
+			}
+			wantStatus(t, rec, http.StatusAccepted)
+			var answer apitypes.DaemonStopAnswer
+			if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil || answer != tt.answer {
+				t.Errorf("answer = %q, want %+v", rec.Body.String(), tt.answer)
+			}
+			if len(h.daemon.waits) != 1 || h.daemon.waits[0] != tt.wait {
+				t.Errorf("waits = %v, want [%v]", h.daemon.waits, tt.wait)
+			}
+			wantEngines := strings.Contains(tt.name, "engines")
+			if len(h.daemon.engines) != 1 || h.daemon.engines[0] != wantEngines {
+				t.Errorf("engines = %v, want [%v]", h.daemon.engines, wantEngines)
+			}
+		})
 	}
 }
 

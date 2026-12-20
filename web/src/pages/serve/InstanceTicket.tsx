@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 import type { Instance } from "../../api/types.gen";
-import { useT, type StringKey } from "../../strings";
+import { useT, type StringKey, type Translate } from "../../strings";
 import { Status, type StatusTone } from "../../ui/Badge";
 import { formatAmount } from "../../ui/format";
 import { Ticket } from "../../ui/Ticket";
@@ -38,15 +38,27 @@ export interface InstanceTicketProps {
   readonly children?: ReactNode;
 }
 
+/** The status words of an instance: how many requests it answers while it answers some, else its state. */
+function statusText(instance: Instance, view: StateView, t: Translate): string {
+  if (instance.state !== "ready" || instance.in_flight <= 0) {
+    return t(view.text);
+  }
+  if (instance.in_flight === 1) {
+    return t("instance.answering.one");
+  }
+  return t("instance.answering.other", { count: instance.in_flight });
+}
+
 /**
- * One loaded model, as a ticket: its ID, its name, its state and, while it
- * loads, its progress. The full form also shows the engine and the load time,
- * and it takes the controls of the page.
+ * One loaded model, as a ticket: its ID, its name, its state, or how many
+ * requests it answers, and, while it loads, its progress. The full form also
+ * shows the engine and the load time, and it takes the controls of the page.
  */
 export function InstanceTicket({ instance, compact = false, children }: InstanceTicketProps) {
   const t = useT();
   const view = stateView[instance.state] ?? unknownView;
-  const status = <Status tone={view.tone}>{t(view.text)}</Status>;
+  const answering = instance.state === "ready" && instance.in_flight > 0;
+  const status = <Status tone={answering ? "live" : view.tone}>{statusText(instance, view, t)}</Status>;
   const progress = view.loads ? { progress: instance.state === "loading" ? instance.progress : null } : {};
 
   if (compact) {

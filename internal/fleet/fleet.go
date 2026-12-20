@@ -100,7 +100,10 @@ type Deps struct {
 	Logger *slog.Logger
 	// InFlight returns the number of gateway requests that an instance
 	// answers now. Idle unload and Swap leave an instance alone while it
-	// answers one. Nil means that no request is ever in flight.
+	// answers one, and InFlightChanged puts it into the snapshot. Nil means
+	// that no request is ever in flight. InFlightChanged calls it with the
+	// mutex of the Manager held, so it must take no lock that is held while
+	// the fleet is called.
 	InFlight func(instanceID string) int
 	// StopOnClose makes Close stop every instance that has not ended, a
 	// ready one too. Without it Close stops only an instance whose model is
@@ -230,7 +233,7 @@ type queued struct {
 // instance is one engine start.
 //
 // The mutex of the Manager guards snap, stopAsked, stopErr, retrying,
-// changed and lastEvent. The other fields are set before any other goroutine can reach
+// changed, lastEvent and inFlightDue. The other fields are set before any other goroutine can reach
 // the instance, and they never change.
 type instance struct {
 	// id is the ID of the instance, and started is when its process
@@ -255,6 +258,9 @@ type instance struct {
 	changed bool
 	// lastEvent is when the last event of this instance entered the queue.
 	lastEvent time.Time
+	// inFlightDue is true while a later event of a new count of requests in
+	// flight is planned.
+	inFlightDue bool
 
 	engineID engine.ID
 	adapter  engine.Engine

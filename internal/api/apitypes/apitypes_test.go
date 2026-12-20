@@ -53,6 +53,21 @@ func TestWireForm(t *testing.T) {
 			`{"app":"spork","proof":"oSI7C_Ae5nlfwGCmnlQRsXVps9KER0wZSfSquO25qO8","session_proof":"qA2IeCV_mU1k42vi5Edf7lCIOLbLWQYHOfEroXAZ_Bo"}`,
 		},
 		{
+			"a stop request",
+			DaemonStopRequest{WaitSeconds: ptr(120)},
+			`{"wait_seconds":120}`,
+		},
+		{
+			"a stop request with no wait",
+			DaemonStopRequest{},
+			`{}`,
+		},
+		{
+			"the answer to a stop request",
+			DaemonStopAnswer{InFlight: 2, WaitSeconds: 120},
+			`{"in_flight":2,"wait_seconds":120}`,
+		},
+		{
 			"the ping of a daemon with a workbench password",
 			Ping{App: AppName, PasswordSignIn: true},
 			`{"app":"spork","password_sign_in":true}`,
@@ -155,7 +170,7 @@ func TestWireForm(t *testing.T) {
 				`"detail":"reading layers","port":40100,"pid":4321,"started_at":"2031-03-04T05:06:07Z",` +
 				`"ready_at":null,"stopped_at":null,"load_seconds":null,"ready_timeout_seconds":14,` +
 				`"context_length":32768,"failure":null,"settings":{"load-time":2.5},"setting_sources":{"load-time":"request"},"left_out":[],` +
-				`"command_line":"fake-engine --load-time 2.5","last_used_at":null,"stop_reason":"","start_reason":""}`,
+				`"command_line":"fake-engine --load-time 2.5","last_used_at":null,"stop_reason":"","start_reason":"","in_flight":0}`,
 		},
 		{
 			"an instance whose load failed",
@@ -171,7 +186,7 @@ func TestWireForm(t *testing.T) {
 				`"detail":"","port":40100,"pid":4321,"started_at":"2031-03-04T05:06:07Z",` +
 				`"ready_at":null,"stopped_at":"2031-03-04T05:06:07Z","load_seconds":null,"ready_timeout_seconds":14,` +
 				`"context_length":32768,"failure":{"class":"out_of_memory","code":"engine_exited",` +
-				`"message":"The engine ended.","log_tail":["out of memory"]},"settings":{},"setting_sources":{},"left_out":[],"command_line":"","last_used_at":null,"stop_reason":"","start_reason":""}`,
+				`"message":"The engine ended.","log_tail":["out of memory"]},"settings":{},"setting_sources":{},"left_out":[],"command_line":"","last_used_at":null,"stop_reason":"","start_reason":"","in_flight":0}`,
 		},
 		{
 			"the models",
