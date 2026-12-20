@@ -316,6 +316,12 @@ retention. There is no database (decision D7).
   through unchanged. It forwards only an allow-list of paths.
 - A request for a model that is known but not loaded starts a load, and the request
   waits. Streaming requests get keep-alive comments while they wait.
+- A load on demand that fails answers 503 with the code `model_load_failed`. The error
+  object holds the failure class and code of the fleet as `failure_class` and
+  `failure_code`, the time as `failed_at`, and one sentence that names no path, host or
+  log line. While the fleet remembers the failed load of a model (section 6.2), a request
+  for that model gets this answer at once, without `Retry-After`, also when it asks for
+  a stream, and nothing is loaded or unloaded.
 - `/v1/models` lists every model that can be served, with its real context length, not
   only the loaded ones.
 - The gateway strips the client's credentials and adds the engine's own key.
@@ -550,6 +556,26 @@ classified reason and the log tail.
   the take-over at the earliest.
 - A failed start is classified (out of memory, missing library, bad setting, port in
   use, crash) and the user gets the next step, not only the log.
+- **A swap that fails.** A load on demand unloads the ready model in its place (stop
+  reason `swap`). When the new model fails before it is ready, the fleet starts the
+  unloaded model again with the launch settings that its instance ran with, sent as named
+  settings, so a change of the saved settings does not change them. It does so once, only
+  for a load on demand, and only when no other start took the place in between. The
+  instance that comes back has the start reason `swap_failed`; an instance of a load on
+  demand has `on_demand`. The gateway request that caused the swap gets its failure answer
+  without waiting for the model to come back. A load that a person starts in the workbench
+  or with the command line brings nothing back.
+- **A failed load on demand is remembered**, in memory only, by model: the failure class
+  and code, the time, and what the load depended on: the stamp and the size of the model
+  files as the library last read them, the engine copy (program and version), and the
+  launch settings. While these stay the same and the failure is younger than 15 minutes, a
+  load on demand of the model starts and stops nothing. Only a failure that repeats marks
+  a model: the engine ended, or reported a failed load, before the model was ready, and
+  the class is not `port_in_use`. A readiness timeout, a stop and a busy fleet never mark.
+  A load on demand whose start the engine adapter refuses before a process starts marks the model too.
+  A start from the workbench or the command line always tries; a start that becomes ready
+  clears the mark; a restart of the daemon clears all marks. The fleet keeps 256 marks at
+  most, and the oldest leaves first.
 
 ### 6.3 Gateway
 
@@ -706,3 +732,4 @@ edit old rows; supersede them.
 | D39 | 2026-12-19 | Replaces D35. A daemon that stops leaves a ready engine running, and the next daemon takes it over (section 6.2). An engine that is still loading is stopped. `spork stop --engines` unloads every model first. The fleet keeps the engine key in a file of its own in the instance folder, for the owner only. | A rebuild or an update of Spork must not cost a model load (D6). An adapter can give the key to its engine by the environment alone, so the next daemon needs a copy that it can read. A key file is already how two engines get their key, and the folder and the file admit the owner only. |
 | D40 | 2026-12-19 | Replaces the loopback-only rule of D3 for the control listener. The control listener may bind every IPv4 address with `control.host` = `0.0.0.0`, `control.lan` true and a workbench password; a start without a password falls back to `127.0.0.1` and reports it. A device on the network signs in with the password. A session made on the network cannot change the workbench address or the password, and setting or clearing the password ends every such session. There is no TLS. | The owner wants the workbench on other devices without a command on the machine. A password is the least that keeps the admin surface from every device on the network, and a slow salted hash makes a copied file slow to crack. A session made on the network is limited so that a password read off the network cannot lock the owner out. TLS needs a certificate that a browser trusts on a local address, which is a feature of its own. |
 | D41 | 2026-12-19 | A start with no settings uses the saved settings of the model. On an engine whose cache grows with the conversation, a start whose settings hold no context length gets the full context of the model. A start with settings uses those alone. | A model that states a context of a million tokens started with the engine default of 8,192 tokens and refused a prompt of 40,000. On such an engine the full context costs no memory at the start, so the default takes nothing from the owner. An engine that may hold memory for the whole context keeps its own default until the owner decides. |
+| D42 | 2026-12-19 | A load on demand that fails before its model is ready brings back the model that its swap unloaded, once. The fleet remembers the failed load in memory for 15 minutes, keyed by the model files, the engine copy and the launch settings; while the record holds, the gateway answers a request for that model at once and starts and stops nothing. A load from the workbench always tries. | A client that sends the same request again unloaded the working model and started the engine at each try, and left nothing loaded. The record lives in memory only, so a restart of the daemon, a change of the files, the engine or the settings, or a load by the owner gives the model a new try. |

@@ -760,6 +760,8 @@ export const table = {
   "serve.unloaded.idle": "Spork unloaded {model} at {time} because no request reached it for the idle time.",
   "serve.unloaded.swap": "Spork unloaded {model} at {time} to load another model on demand.",
   "serve.unloaded.other": "Spork unloaded {model} at {time}.",
+  "serve.comeback.named": "Spork loaded {model} again at {time}, because the load of {failed} on demand failed.",
+  "serve.comeback.other": "Spork loaded {model} again at {time}, because a load on demand failed.",
   // The Integrations page.
   "integrations.reading": "Reading the integrations",
   "integrations.readFailed": "The integrations could not be read.",

@@ -11,6 +11,7 @@ import {
   isNotAvailable,
   isPinned,
   lastAutoUnload,
+  lastComeback,
   loadingInstance,
   readyInstance,
   withPin,
@@ -128,6 +129,19 @@ describe("unload rules", () => {
     const byHand = fakeInstance({ id: "i-test0003", state: "stopped", stopped_at: "2026-01-01T02:00:00Z" });
     expect(lastAutoUnload([byHand, swapped])).toBeNull();
     expect(lastAutoUnload([])).toBeNull();
+  });
+
+  test("lastComeback names the model that Spork loaded again and the load that failed", () => {
+    const swapped = fakeInstance({ id: "i-test0001", state: "stopped", stop_reason: "swap", stopped_at: "2026-01-01T00:59:00Z" });
+    const failed = fakeInstance({
+      id: "i-test0002", model: "demo-other", model_name: "Other Demo 3B", state: "failed",
+      start_reason: "on_demand", stopped_at: "2026-01-01T01:00:00Z",
+    });
+    const back = fakeInstance({ id: "i-test0003", state: "starting", start_reason: "swap_failed", started_at: "2026-01-01T01:00:01Z" });
+    expect(lastComeback([back, failed, swapped])).toEqual({ instance: back, failed });
+    expect(lastComeback([back, swapped])).toEqual({ instance: back, failed: null });
+    expect(lastComeback([failed, swapped])).toBeNull();
+    expect(lastComeback([])).toBeNull();
   });
 
   test("formatClockTime gives the time of day, or null", () => {

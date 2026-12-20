@@ -152,7 +152,7 @@ func TestWireForm(t *testing.T) {
 				`"detail":"reading layers","port":40100,"pid":4321,"started_at":"2031-03-04T05:06:07Z",` +
 				`"ready_at":null,"stopped_at":null,"load_seconds":null,"ready_timeout_seconds":14,` +
 				`"context_length":32768,"failure":null,"settings":{"load-time":2.5},"setting_sources":{"load-time":"request"},"left_out":[],` +
-				`"command_line":"fake-engine --load-time 2.5","last_used_at":null,"stop_reason":""}`,
+				`"command_line":"fake-engine --load-time 2.5","last_used_at":null,"stop_reason":"","start_reason":""}`,
 		},
 		{
 			"an instance whose load failed",
@@ -168,7 +168,7 @@ func TestWireForm(t *testing.T) {
 				`"detail":"","port":40100,"pid":4321,"started_at":"2031-03-04T05:06:07Z",` +
 				`"ready_at":null,"stopped_at":"2031-03-04T05:06:07Z","load_seconds":null,"ready_timeout_seconds":14,` +
 				`"context_length":32768,"failure":{"class":"out_of_memory","code":"engine_exited",` +
-				`"message":"The engine ended.","log_tail":["out of memory"]},"settings":{},"setting_sources":{},"left_out":[],"command_line":"","last_used_at":null,"stop_reason":""}`,
+				`"message":"The engine ended.","log_tail":["out of memory"]},"settings":{},"setting_sources":{},"left_out":[],"command_line":"","last_used_at":null,"stop_reason":"","start_reason":""}`,
 		},
 		{
 			"the models",

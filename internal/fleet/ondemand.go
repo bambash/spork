@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"spork/internal/api/apitypes"
+	"spork/internal/engine"
 )
 
 // Servable returns the models that the fleet can serve, in the order of the
@@ -22,27 +23,45 @@ func (m *Manager) Servable(ctx context.Context) ([]ModelEntry, error) {
 // its instance. It does not wait for the load: Ready tells when it is over.
 //
 // When an instance of the model has not ended and is not stopping, Swap
-// starts nothing and returns that instance. When an instance of another
-// model has not ended, Swap evicts it: it stops it with the stop reason swap
-// and waits for its end first. It evicts only the instance whose ID is
-// replace, so a load that somebody started in the workbench is never cut;
-// any other instance makes Swap fail with the code busy. It never evicts an
-// instance of a pinned model (code model_pinned) or one that answers a
-// gateway request (code busy). The fleet holds one instance at a time, so
-// the instance to evict is the least recently used one there is.
+// starts nothing and returns that instance. When the last load on demand of
+// the model failed a short time ago and nothing has changed since (see
+// CheckLoad), Swap starts and stops nothing and returns that *LoadError.
+// When an instance of another model has not ended, Swap evicts it: it stops
+// it with the stop reason swap and waits for its end first. It evicts only
+// the instance whose ID is replace, so a load that somebody started in the
+// workbench is never cut; any other instance makes Swap fail with the code
+// busy. It never evicts an instance of a pinned model (code model_pinned) or
+// one that answers a gateway request (code busy). The fleet holds one
+// instance at a time, so the instance to evict is the least recently used
+// one there is.
+//
+// The new instance has the start reason on_demand. When the evicted instance
+// was ready and the new load fails before its model is ready, the fleet
+// starts the evicted model again with the launch settings that it ran with
+// (see bringBack). A load on demand whose start the engine adapter refuses
+// before a process starts marks the model too.
 func (m *Manager) Swap(ctx context.Context, modelID, replace string) (apitypes.Instance, error) {
 	m.mu.Lock()
 	var active apitypes.Instance
+	var sent engine.Options
 	found, pinned := false, false
 	if in := m.activeLocked(); in != nil {
 		active, found = cloneSnapshot(in.snap), true
+		if in.options != nil {
+			sent = in.options.Clone()
+		}
 		pinned = m.pinnedLocked(in.snap.Model)
 	}
 	m.mu.Unlock()
+	if found && active.Model == modelID && active.State != apitypes.InstanceStopping {
+		return active, nil
+	}
+	if err := m.checkMark(ctx, modelID); err != nil {
+		return apitypes.Instance{}, err
+	}
+	note := startNote{reason: apitypes.StartReasonOnDemand, onDemand: true}
 	if found {
 		switch {
-		case active.Model == modelID && active.State != apitypes.InstanceStopping:
-			return active, nil
 		case replace == "" || active.ID != replace:
 			return apitypes.Instance{}, errBusy(active.ID)
 		case pinned:
@@ -53,13 +72,24 @@ func (m *Manager) Swap(ctx context.Context, modelID, replace string) (apitypes.I
 		if err := m.stopFor(ctx, active.ID, apitypes.StopReasonSwap); err != nil {
 			return apitypes.Instance{}, err
 		}
+		if active.ReadyAt != nil {
+			options, exact := comebackOptions(sent, active.Settings)
+			note.comeback = &comebackTarget{model: active.Model, options: options, exact: exact}
+		}
 	}
-	return m.Start(ctx, StartRequest{Model: modelID})
+	snap, seq, err := m.start(ctx, StartRequest{Model: modelID}, note)
+	if err != nil && seq != 0 && note.comeback != nil {
+		// The start took the place and failed before it had an instance, so
+		// no watcher brings the evicted model back.
+		m.bringBack(note.comeback, seq)
+	}
+	return snap, err
 }
 
 // Ready reports whether the instance is in the state ready. It fails when
 // the fleet knows no such instance, and when the instance has ended: its
-// load failed, or somebody stopped it.
+// load failed, or somebody stopped it. For an instance in the state failed
+// the error is a *LoadError.
 func (m *Manager) Ready(id string) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -71,6 +101,8 @@ func (m *Manager) Ready(id string) (bool, error) {
 		return true, nil
 	case isActive(in.snap.State):
 		return false, nil
+	case in.snap.State == apitypes.InstanceFailed && in.snap.Failure != nil:
+		return false, loadErrorOf(in.snap)
 	case in.snap.Failure != nil:
 		return false, fmt.Errorf("the instance %s has ended: %s", id, in.snap.Failure.Message)
 	}

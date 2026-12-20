@@ -49,14 +49,23 @@ var idEncoding = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadd
 // A step that fails undoes the steps before it. A failed Start leaves no
 // process, no key file and no instance.
 func (m *Manager) Start(ctx context.Context, req StartRequest) (apitypes.Instance, error) {
+	snap, _, err := m.start(ctx, req, startNote{})
+	return snap, err
+}
+
+// start is Start with what the fleet knows about the start beyond its
+// request. It also returns the number of the start among the starts that
+// took the place, or 0 when it failed before it took the place.
+func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (apitypes.Instance, uint64, error) {
 	found, err := m.resolve(ctx, req.Model)
 	if err != nil {
-		return apitypes.Instance{}, err
+		return apitypes.Instance{}, 0, err
 	}
 	model, adapter, installation, capabilities := found.model, found.adapter, found.installation, found.capabilities
 
-	if err := m.reserve(); err != nil {
-		return apitypes.Instance{}, err
+	seq, err := m.reserve(note.expectSeq)
+	if err != nil {
+		return apitypes.Instance{}, 0, err
 	}
 	defer m.work.Done()
 	// undo holds what a failed step must take back, in the order of the
@@ -80,27 +89,27 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (apitypes.Instanc
 
 	id, err := m.newID()
 	if err != nil {
-		return apitypes.Instance{}, err
+		return apitypes.Instance{}, seq, err
 	}
 	port, err := m.pickPort()
 	if err != nil {
-		return apitypes.Instance{}, err
+		return apitypes.Instance{}, seq, err
 	}
 	// The key goes into a Secret at once, so nothing prints it by accident.
 	key, err := newKey(m.random)
 	if err != nil {
-		return apitypes.Instance{}, err
+		return apitypes.Instance{}, seq, err
 	}
 
 	// The instance folder is in the run folder: it holds the key file.
 	dir := filepath.Join(m.layout.InstancesDir(), id)
 	if err := os.MkdirAll(m.layout.InstancesDir(), 0o700); err != nil {
-		return apitypes.Instance{}, fmt.Errorf("create the folder of the instances: %w", err)
+		return apitypes.Instance{}, seq, fmt.Errorf("create the folder of the instances: %w", err)
 	}
 	// Mkdir fails for a folder that exists, so the folder is new and all of
 	// it belongs to this start.
 	if err := os.Mkdir(dir, 0o700); err != nil {
-		return apitypes.Instance{}, fmt.Errorf("create the instance folder: %w", err)
+		return apitypes.Instance{}, seq, fmt.Errorf("create the instance folder: %w", err)
 	}
 	undo = append(undo, func() {
 		if kept {
@@ -113,11 +122,17 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (apitypes.Instanc
 
 	requested, err := engine.OptionsFrom(req.Options)
 	if err != nil {
-		return apitypes.Instance{}, refusedOr(err, key, "read the launch settings")
+		return apitypes.Instance{}, seq, refusedOr(err, key, "read the launch settings")
 	}
 	// Every start follows one rule for its settings: see launchOptions.
 	schema := adapter.Schema(capabilities)
-	resolved := launchOptions(requested, m.saved.get(model.Ref.ID), schema, model.Ref.ContextLength)
+	saved := m.saved.get(model.Ref.ID)
+	if note.exact {
+		// The model comes back with the settings that its instance ran with,
+		// and with nothing of the saved settings of now.
+		saved = nil
+	}
+	resolved := launchOptions(requested, saved, schema, model.Ref.ContextLength)
 	options := resolved.Options
 	if len(resolved.LeftOut) > 0 {
 		m.log.InfoContext(ctx, "the start leaves out saved launch settings that the engine does not take",
@@ -136,22 +151,28 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (apitypes.Instanc
 	}
 	plan, err := adapter.Plan(ctx, launch)
 	if err != nil {
-		return apitypes.Instance{}, refusedOr(err, key, "plan the start of the engine")
+		if errLaunchRefused(err, key) != nil {
+			m.markRefusedStart(note, found, options)
+		}
+		return apitypes.Instance{}, seq, refusedOr(err, key, "plan the start of the engine")
 	}
 	if err := engine.CheckPlan(launch, plan); err != nil {
-		return apitypes.Instance{}, refusedOr(err, key, "check the plan of the engine")
+		if errLaunchRefused(err, key) != nil {
+			m.markRefusedStart(note, found, options)
+		}
+		return apitypes.Instance{}, seq, refusedOr(err, key, "check the plan of the engine")
 	}
 	// WriteFiles runs also for a plan with no files. It and CheckPlan refuse
 	// a plan that was masked or read back from a file, and an engine that
 	// started from such a plan would have the mask as its key.
 	if err := plan.WriteFiles(dir); err != nil {
-		return apitypes.Instance{}, refusedOr(err, key, "write the files of the plan")
+		return apitypes.Instance{}, seq, refusedOr(err, key, "write the files of the plan")
 	}
 	// The fleet keeps its own copy of the key, for the owner only, so a
 	// daemon that starts again can reach the engine once it is ready.
 	fleetKey, err := writeFleetKey(dir, key)
 	if err != nil {
-		return apitypes.Instance{}, maskedError{doing: "keep the engine key", err: err, key: key}
+		return apitypes.Instance{}, seq, maskedError{doing: "keep the engine key", err: err, key: key}
 	}
 
 	started := m.clock.Now()
@@ -167,6 +188,11 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (apitypes.Instanc
 		fromStart:    true,
 		stopRule:     plan.Stop,
 		readyTimeout: plan.ReadyTimeout,
+		options:      options.Clone(),
+		basis:        basisOf(found, options),
+		onDemand:     note.onDemand,
+		comeback:     note.comeback,
+		seq:          seq,
 		// The log is named for the model, so the logs of one model can be
 		// told from the logs of another when old logs are removed.
 		logFile: filepath.Join(m.layout.LogsDir(), proc.LogName(model.Ref.ID, started)),
@@ -188,7 +214,7 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (apitypes.Instanc
 		LogFile: in.logFile,
 	})
 	if err != nil {
-		return apitypes.Instance{}, fmt.Errorf("start the engine process: %w", err)
+		return apitypes.Instance{}, seq, fmt.Errorf("start the engine process: %w", err)
 	}
 
 	in.snap = apitypes.Instance{
@@ -208,6 +234,7 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (apitypes.Instanc
 		SettingSources:      resolved.Sources,
 		LeftOut:             resolved.LeftOut,
 		CommandLine:         shownCommand(plan, key),
+		StartReason:         note.reason,
 	}
 
 	// The state file names the process before anything shows the instance.
@@ -237,13 +264,13 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (apitypes.Instanc
 		}
 	})
 	if err := m.save(); err != nil {
-		return apitypes.Instance{}, err
+		return apitypes.Instance{}, seq, err
 	}
 
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
-		return apitypes.Instance{}, ErrClosed
+		return apitypes.Instance{}, seq, ErrClosed
 	}
 	committed = true
 	m.pending = nil
@@ -259,36 +286,43 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (apitypes.Instanc
 		"model", model.Ref.ID, "port", port, "pid", in.identity.PID)
 	go m.watch(in)
 	m.commit()
-	return snap, nil
+	return snap, seq, nil
 }
 
-// reserve takes the one place for a start. It fails as busy while an
-// instance has not ended or another start is under way. The caller calls
-// m.work.Done when its start is over.
-func (m *Manager) reserve() error {
+// reserve takes the one place for a start and returns the number of the
+// start: one more than the start that took the place before. It fails as
+// busy while an instance has not ended or another start is under way, and
+// when expectSeq is not 0 and another start took the place after the start
+// with that number. The caller calls m.work.Done when its start is over.
+func (m *Manager) reserve(expectSeq uint64) (uint64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	switch {
 	case m.closed:
-		return ErrClosed
+		return 0, ErrClosed
 	case m.reserved:
-		return errBusy("")
+		return 0, errBusy("")
+	case expectSeq != 0 && m.startSeq != expectSeq:
+		// Another start took the place after the start that this one
+		// follows.
+		return 0, errBusy("")
 	}
 	if active := m.activeLocked(); active != nil {
-		return errBusy(active.id)
+		return 0, errBusy(active.id)
 	}
 	// A second model must not load beside an engine that may still hold
 	// its share of the memory.
 	for _, in := range m.list {
 		if in.stopErr != nil {
-			return errUnconfirmed(in.id)
+			return 0, errUnconfirmed(in.id)
 		}
 	}
 	m.reserved = true
+	m.startSeq++
 	// Close waits for the starts that are under way. The count goes up
 	// under the mutex and before Close sets closed, so Close sees it.
 	m.work.Add(1)
-	return nil
+	return m.startSeq, nil
 }
 
 // newID returns an instance ID that no instance of the list and no instance

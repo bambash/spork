@@ -20,6 +20,12 @@ type ModelEntry struct {
 	Title string
 	// SizeBytes is the size of the model on the disk.
 	SizeBytes int64
+	// Stamp changes when the files of the model change: the model source
+	// builds it from the size and the change time of the files that it
+	// reads, so it costs no extra look at the disk. It is empty when the
+	// source does not know them. The fleet compares it to tell that a load
+	// that failed would read the same files again.
+	Stamp string
 	// Demo says that the model is a pretend model of the fake engine.
 	Demo bool
 }

@@ -10,6 +10,7 @@ import { queryKeys } from "../../api/queries";
 import {
   CodeNotAvailable,
   FailureStopFailed,
+  InstanceFailed,
   InstanceLoading,
   InstanceLogLinesParameter,
   InstanceQueued,
@@ -17,6 +18,8 @@ import {
   InstanceStarting,
   InstanceStopped,
   InstanceStopping,
+  StartReasonOnDemand,
+  StartReasonSwapFailed,
   type FleetPolicy,
   type FleetResponse,
   type Instance,
@@ -244,6 +247,26 @@ export function withPin(policy: FleetPolicy, model: string, pinned: boolean): Fl
 export function lastAutoUnload(instances: readonly Instance[]): Instance | null {
   const ended = instances.find((instance) => !isActive(instance));
   return ended !== undefined && ended.stop_reason !== "" && ended.stopped_at !== null ? ended : null;
+}
+
+/** What Serve says about a model that Spork loaded again by itself. */
+export interface Comeback {
+  /** The instance that Spork started again. */
+  readonly instance: Instance;
+  /** The load on demand that failed and made Spork start it again, when the list still holds it. */
+  readonly failed: Instance | null;
+}
+
+/** The newest instance, when Spork loaded its model again after a failed load on demand took its place; null otherwise. */
+export function lastComeback(instances: readonly Instance[]): Comeback | null {
+  const newest = instances[0];
+  if (newest === undefined || newest.start_reason !== StartReasonSwapFailed) {
+    return null;
+  }
+  const failed =
+    instances.find((instance) => instance.state === InstanceFailed && instance.start_reason === StartReasonOnDemand) ??
+    null;
+  return { instance: newest, failed };
 }
 
 const clockTime = new Intl.DateTimeFormat("en", { hour: "2-digit", minute: "2-digit", hour12: false });

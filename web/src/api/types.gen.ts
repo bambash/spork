@@ -1655,6 +1655,13 @@ export interface Instance {
    * stopped.
    */
   stop_reason: string;
+  /**
+   * StartReason says why the instance started when no person asked for
+   * it: one of the StartReason constants. It is empty for a start from the
+   * workbench or the command line, and for an instance of an earlier
+   * version of Spork.
+   */
+  start_reason: string;
 }
 /**
  * InstanceFailure says why an instance ended.
@@ -1721,6 +1728,18 @@ export const StopReasonIdle = "idle";
  * StopReasonSwap: a load on demand of another model took its place.
  */
 export const StopReasonSwap = "swap";
+/**
+ * StartReasonOnDemand: a request of the gateway named the model, and
+ * Spork loaded it on demand.
+ */
+export const StartReasonOnDemand = "on_demand";
+/**
+ * StartReasonSwapFailed: Spork had unloaded this model for a load on
+ * demand of another model, that load failed before its model was ready,
+ * and Spork loaded this model again with the launch settings that it ran
+ * with.
+ */
+export const StartReasonSwapFailed = "swap_failed";
 /**
  * FleetPolicy is when the fleet unloads a model by itself. It is the answer
  * of GET and PUT /api/v1/fleet/policy, the body of the PUT, and the data of

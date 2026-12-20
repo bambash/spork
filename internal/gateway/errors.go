@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // Code is the stable, machine-readable part of an error of this package.
@@ -92,6 +93,14 @@ func isAnthropic(path string) bool {
 	return path == anthropicPrefix || strings.HasPrefix(path, anthropicPrefix+"/")
 }
 
+// failureFields are the fields of an error body that name a failed load on
+// demand. They are empty, and left out, in every other answer.
+type failureFields struct {
+	FailureClass string `json:"failure_class,omitempty"`
+	FailureCode  string `json:"failure_code,omitempty"`
+	FailedAt     string `json:"failed_at,omitempty"`
+}
+
 // openAIError is the body of an error in the shape of the OpenAI API.
 type openAIError struct {
 	Error struct {
@@ -99,6 +108,7 @@ type openAIError struct {
 		Type    string  `json:"type"`
 		Param   *string `json:"param"`
 		Code    string  `json:"code"`
+		failureFields
 	} `json:"error"`
 }
 
@@ -108,25 +118,35 @@ type anthropicError struct {
 	Error struct {
 		Type    string `json:"type"`
 		Message string `json:"message"`
+		failureFields
 	} `json:"error"`
 }
 
 // problemBody returns the body of a problem in the shape of the API that the
-// path belongs to. The message never holds a secret, a prompt or a part of
-// the request.
-func problemBody(r *http.Request, p problem) ([]byte, error) {
+// path belongs to, with the fields of a failed load when f is not nil. The
+// message never holds a secret, a prompt or a part of the request.
+func problemBody(r *http.Request, p problem, f *LoadFailure) ([]byte, error) {
+	var extra failureFields
+	if f != nil {
+		extra.FailureClass, extra.FailureCode = f.Class, f.Code
+		if !f.At.IsZero() {
+			extra.FailedAt = f.At.UTC().Format(time.RFC3339)
+		}
+	}
 	var body any
 	if isAnthropic(r.URL.Path) {
 		var e anthropicError
 		e.Type = "error"
 		e.Error.Type = anthropicType(p.status)
 		e.Error.Message = p.message
+		e.Error.failureFields = extra
 		body = e
 	} else {
 		var e openAIError
 		e.Error.Message = p.message
 		e.Error.Type = openAIType(p.status)
 		e.Error.Code = p.code
+		e.Error.failureFields = extra
 		body = e
 	}
 	return json.Marshal(body)
@@ -135,7 +155,14 @@ func problemBody(r *http.Request, p problem) ([]byte, error) {
 // writeProblem answers with a problem in the shape of the API that the path
 // belongs to.
 func writeProblem(w http.ResponseWriter, r *http.Request, p problem) {
-	data, err := problemBody(r, p)
+	writeProblemWith(w, r, p, nil)
+}
+
+// writeProblemWith is writeProblem with the fields of a failed load when f
+// is not nil. A load that the fleet did not try gets no Retry-After: it
+// fails the same way until something changes.
+func writeProblemWith(w http.ResponseWriter, r *http.Request, p problem, f *LoadFailure) {
+	data, err := problemBody(r, p, f)
 	if err != nil {
 		// Both bodies are made of strings, so this does not happen.
 		http.Error(w, p.message, p.status)
@@ -150,7 +177,7 @@ func writeProblem(w http.ResponseWriter, r *http.Request, p problem) {
 		// another request.
 		h.Set("Connection", "close")
 	}
-	if retryable(p.code) {
+	if retryable(p.code) && (f == nil || !f.Marked) {
 		h.Set("Retry-After", retryAfterSeconds)
 	}
 	w.WriteHeader(p.status)
@@ -161,7 +188,13 @@ func writeProblem(w http.ResponseWriter, r *http.Request, p problem) {
 // its last event: a data line in the OpenAI API, and an event named error
 // in the Anthropic API.
 func writeStreamProblem(w http.ResponseWriter, r *http.Request, p problem) {
-	data, err := problemBody(r, p)
+	writeStreamProblemWith(w, r, p, nil)
+}
+
+// writeStreamProblemWith is writeStreamProblem with the fields of a failed
+// load when f is not nil.
+func writeStreamProblemWith(w http.ResponseWriter, r *http.Request, p problem, f *LoadFailure) {
+	data, err := problemBody(r, p, f)
 	if err != nil {
 		return
 	}

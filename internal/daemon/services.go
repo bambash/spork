@@ -649,11 +649,32 @@ func (d demandFleet) Models(ctx context.Context) ([]gateway.Model, error) {
 // Swap has the fleet swap the models, and returns the ID of the instance.
 func (d demandFleet) Swap(ctx context.Context, modelID, replace string) (string, error) {
 	in, err := d.fleet.Swap(ctx, modelID, replace)
-	return in.ID, err
+	return in.ID, loadFailureOf(err)
 }
 
 // Ready reports whether the instance is ready.
-func (d demandFleet) Ready(id string) (bool, error) { return d.fleet.Ready(id) }
+func (d demandFleet) Ready(id string) (bool, error) {
+	ready, err := d.fleet.Ready(id)
+	return ready, loadFailureOf(err)
+}
+
+// CheckLoad asks the fleet whether a load on demand of the model is tried
+// now.
+func (d demandFleet) CheckLoad(ctx context.Context, modelID string) error {
+	return loadFailureOf(d.fleet.CheckLoad(ctx, modelID))
+}
+
+// loadFailureOf turns the error of the fleet for a failed load into the
+// error that the gateway shows, and passes any other error on as it is.
+func loadFailureOf(err error) error {
+	var failed *fleet.LoadError
+	if !errors.As(err, &failed) {
+		return err
+	}
+	return &gateway.LoadFailure{
+		Class: failed.Class, Code: failed.Code, Reason: failed.Reason, At: failed.FailedAt, Marked: failed.Marked,
+	}
+}
 
 // instanceFinder names the instance that answered a request.
 // *fleet.Manager has this method.
