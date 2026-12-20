@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -385,5 +386,131 @@ func TestFixIsNotOfferedWithoutOfferFix(t *testing.T) {
 	}
 	if f := report.Groups[0].Findings[0]; f.Fix != nil {
 		t.Errorf("finding fix = %+v, want none", f.Fix)
+	}
+}
+
+// targetFix is a fix with a value per target. Its Target returns current.
+type targetFix struct {
+	mu      sync.Mutex
+	current string
+	values  map[string]string
+}
+
+func (m *targetFix) setCurrent(target string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.current = target
+}
+
+func (m *targetFix) value(target string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.values[target]
+}
+
+// check is a warn check that offers the target fix.
+func (m *targetFix) check() Check {
+	f := &Fix{
+		ID: "example-target-fix", Change: "Sets the example value of the current target to on.", Proposed: "on",
+		Target: func(context.Context) (string, error) {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			return m.current, nil
+		},
+		Read: func(_ context.Context, target string) (string, error) { return m.value(target), nil },
+		Apply: func(_ context.Context, target string) error {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			m.values[target] = "on"
+			return nil
+		},
+		Restore: func(_ context.Context, target, previous string) error {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			m.values[target] = previous
+			return nil
+		},
+	}
+	return Check{ID: "example-target", Title: "Example target", Group: GroupSpork, Fix: f,
+		Run: func(context.Context) Result {
+			return Result{Status: apitypes.DoctorWarn, Summary: "Off.", OfferFix: true}
+		}}
+}
+
+// newTargetFix returns a target fix on the target "first", with "first" off
+// and "second" at "other".
+func newTargetFix() *targetFix {
+	return &targetFix{current: "first", values: map[string]string{"first": "off", "second": "other"}}
+}
+
+// applyTargetFix previews the target fix and applies it with the new token.
+func applyTargetFix(t *testing.T, d *Doctor) error {
+	t.Helper()
+	p, err := d.Preview(context.Background(), "example-target-fix")
+	if err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	_, err = d.Apply(context.Background(), "example-target-fix", p.Token)
+	return err
+}
+
+func TestApplyRefusesATargetThatChangedSincePreview(t *testing.T) {
+	m := newTargetFix()
+	d, err := NewWith(testDeps(t), m.check())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	p, err := d.Preview(ctx, "example-target-fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.setCurrent("second")
+	_, err = d.Apply(ctx, "example-target-fix", p.Token)
+	wantCode(t, err, apitypes.CodeFixRefused)
+	if m.value("first") != "off" || m.value("second") != "other" {
+		t.Errorf("values = %q and %q, want off and other", m.value("first"), m.value("second"))
+	}
+}
+
+func TestApplyRefusesAnotherTargetThanTheJournal(t *testing.T) {
+	m := newTargetFix()
+	deps := testDeps(t)
+	d, err := NewWith(deps, m.check())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applyTargetFix(t, d); err != nil {
+		t.Fatalf("first apply: %v", err)
+	}
+	m.setCurrent("second")
+	wantCode(t, applyTargetFix(t, d), apitypes.CodeFixRefused)
+	if m.value("second") != "other" {
+		t.Errorf("value of second = %q, want other", m.value("second"))
+	}
+	if entries := journalOnDisk(t, deps.Layout.Home); len(entries) != 1 || entries[0].Target != "first" {
+		t.Errorf("journal = %+v, want one entry on first", entries)
+	}
+}
+
+func TestUndoRestoresTheTargetOfTheApply(t *testing.T) {
+	m := newTargetFix()
+	deps := testDeps(t)
+	d, err := NewWith(deps, m.check())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applyTargetFix(t, d); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	m.setCurrent("second")
+	if _, err := d.Undo(context.Background(), "example-target-fix"); err != nil {
+		t.Fatalf("undo: %v", err)
+	}
+	if m.value("first") != "off" || m.value("second") != "other" {
+		t.Errorf("values = %q and %q, want off and other", m.value("first"), m.value("second"))
+	}
+	if left := journalOnDisk(t, deps.Layout.Home); len(left) != 0 {
+		t.Errorf("journal after undo = %+v, want no entry", left)
 	}
 }

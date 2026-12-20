@@ -326,11 +326,6 @@ func TestRegistryHasTheBuiltInChecks(t *testing.T) {
 		{"memory.share", GroupMemory},
 		{"memory.pagefile", GroupMemory},
 		{"memory.headroom", GroupMemory},
-		{"power.sleep", GroupPower},
-		{"power.lid", GroupPower},
-		{"power.mode", GroupPower},
-		{"power.states", GroupPower},
-		{"power.uptime", GroupPower},
 		{"runtime.vcredist", GroupRuntimes},
 		{"runtime.webview2", GroupRuntimes},
 		{"storage.space", GroupStorage},
@@ -349,12 +344,23 @@ func TestRegistryHasTheBuiltInChecks(t *testing.T) {
 			t.Errorf("check %d = %s in %s, want %s in %s", i, checks[i].ID, checks[i].Group, w.id, w.group)
 		}
 	}
-	for _, g := range []string{GroupMachine, GroupMemory, GroupRuntimes, GroupPower, GroupStorage, GroupEnv} {
+	for _, g := range []string{GroupMachine, GroupMemory, GroupRuntimes, GroupStorage, GroupEnv} {
 		if groupTitle(g) == g {
 			t.Errorf("the group %s has no title", g)
 		}
 	}
 	if _, err := New(testDeps(t)); err != nil {
 		t.Errorf("New: %v", err)
+	}
+}
+
+func TestRegistryHasNoPowerCheck(t *testing.T) {
+	for _, c := range Registry(testDeps(t)) {
+		if strings.HasPrefix(c.ID, "power.") || c.Group == "power" {
+			t.Errorf("the registry has the check %s in the group %s; Doctor does not report on power settings", c.ID, c.Group)
+		}
+		if c.Fix != nil {
+			t.Errorf("the check %s offers the fix %s; no built-in check offers a fix", c.ID, c.Fix.ID)
+		}
 	}
 }

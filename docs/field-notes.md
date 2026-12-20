@@ -19,10 +19,10 @@ another machine.
 
 | ID | Lesson | Evidence | What Spork does |
 |---|---|---|---|
-| FN-01 | The laptop crashes when it enters Modern Standby with a model in memory: bugcheck `0x19C` (`WIN32K_POWER_WATCHDOG_TIMEOUT`), logged as Kernel-Power 41 with connected standby in progress. The trigger on battery was the idle sleep timeout. | Measured, more than once | Sleep guard (design 3.2). Doctor check `power.sleep`. |
+| FN-01 | The laptop crashes when it enters Modern Standby with a model in memory: bugcheck `0x19C` (`WIN32K_POWER_WATCHDOG_TIMEOUT`), logged as Kernel-Power 41 with connected standby in progress. The trigger on battery was the idle sleep timeout. | Measured, more than once | Sleep guard (design 3.2). |
 | FN-02 | Holding the display awake all the time would also stop the screen saver, which an OLED panel needs. Holding it only in the last 45 seconds before the display would turn off is enough. | Measured | The sleep guard's display rule. |
-| FN-03 | Closing the lid and pressing the power button are not stopped by a power request. | Measured | Lid and suspend policy. Doctor check `power.lid`. The UI says so before the user relies on it. |
-| FN-04 | S3 sleep does not exist on this platform. The only sleep is Modern Standby. | Measured | Doctor reports the available sleep states. Spork never offers S3 as a fix. |
+| FN-03 | Closing the lid and pressing the power button are not stopped by a power request. | Measured | Lid and suspend policy. The UI says so before the user relies on it. |
+| FN-04 | S3 sleep does not exist on this platform. The only sleep is Modern Standby. | Measured | Spork never relies on S3 sleep and never offers it. |
 | FN-05 | Windows power throttling (EcoQoS) runs an engine's CPU-side decode loop at about a third of its speed: 16 tokens per second instead of 45 to 50. It applies to background processes and to every process the engine starts later. | Measured | Throttle guard on the whole process tree, repeated while the engine lives. |
 | FN-06 | The firmware gives the GPU a fixed share of memory. Windows sees only the rest: about 30.5 GB of 128 GB with a 96 GB share. A change needs a restart. The setting lives in the OEM tool (MyASUS on the reference machine) or in the NVIDIA app. | Measured; other devices Reported | Machine identity reads the share from the driver. Doctor check `memory.share` explains the trade and names the tool. |
 | FN-07 | Windows charges GPU allocations and page-locked RAM to the commit limit (RAM plus page file). With a 96 GB share the page file needs at least 98,304 MB initial size, or loads fail with free GPU memory. | Upstream (vLLM port, Basalt) and Measured | Doctor check `memory.pagefile`. The fit model includes commit. |
@@ -30,14 +30,15 @@ another machine.
 | FN-09 | Free Windows RAM matters even when every weight is on the GPU. When available RAM fell to the engine's floor, prompt speed dropped from about 6,300 to 790 tokens per second. | Measured | Home shows RAM headroom against the engine's floor. Doctor names the largest RAM users. |
 | FN-10 | WSL takes its memory from Windows RAM, not from the GPU share. A 20 GB cap in `.wslconfig` can leave Windows with almost nothing while a model is loaded. | Measured | Doctor check `env.wsl`. |
 | FN-11 | `nvidia-smi` lists two devices: the GPU, then the NPU with empty fields. | Measured | Telemetry takes the GPU by name and never by position. |
-| FN-12 | "Shut down" with Fast Startup is not a cold start. Some stuck power states clear only after a real restart. | Measured; Reported | Doctor shows the time since the last full start. |
-| FN-13 | The Windows power mode changes GPU throughput. One owner measured 54.7 against 66.4 TFLOPS. | Reported | Doctor check `power.mode`. |
+| FN-12 | "Shut down" with Fast Startup is not a cold start. Some stuck power states clear only after a real restart. | Measured; Reported | No check: Doctor does not report on power settings (design D51). |
+| FN-13 | The Windows power mode changes GPU throughput. One owner measured 54.7 against 66.4 TFLOPS. | Reported | No check: Doctor does not report on power settings (design D51). |
 | FN-14 | The Wi-Fi adapter of the reference machine can stop with device error code 10 after many standby cycles. A restart fixes it. | Measured (this device only) | Doctor check `device.wifi`, shown only when the adapter reports a problem. |
 | FN-15 | Python on Windows writes to a legacy code page by default, and engine logs hold progress-bar characters. | Measured | Spork sets UTF-8 for every Python child and splits log lines on carriage returns too. |
 | FN-16 | A process that was just stopped can hold its files for a moment. | Measured | Deletes after a stop are retried. |
 | FN-17 | Symbolic links need Developer Mode or administrator rights. | Measured | Spork never needs links. Downloads are plain folders. |
 | FN-18 | Stopping the antivirus changed no benchmark. | Measured | Spork never suggests turning protection off. |
 | FN-19 | A display-attached GPU can hit the driver timeout (TDR) under long kernels. | Upstream (Basalt) | Doctor information only. |
+| FN-20 | A power request that requires the display stops a blank screen saver from starting. A request that requires only the system does not stop it. | Measured | The sleep guard (design 3.2) holds a system request while a model is loaded, and a display request only as FN-02 says. An engine can hold the display request itself, and Spork cannot release that request. |
 
 ## Basalt
 

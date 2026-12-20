@@ -49,9 +49,6 @@ const (
 	// GroupRuntimes holds the checks of the runtimes that engines and the
 	// app window need.
 	GroupRuntimes = "runtimes"
-	// GroupPower holds the checks of the power plan, the power mode and
-	// the sleep states.
-	GroupPower = "power"
 	// GroupStorage holds the checks of the disks and the caches.
 	GroupStorage = "storage"
 	// GroupEnv holds the checks of the programs and settings around
@@ -70,8 +67,6 @@ func groupTitle(id string) string {
 		return "Memory"
 	case GroupRuntimes:
 		return "Runtimes"
-	case GroupPower:
-		return "Power"
 	case GroupStorage:
 		return "Storage"
 	case GroupEnv:
@@ -108,9 +103,8 @@ type Deps struct {
 	// NetAdapters lists the network adapters that are present, as
 	// winsys.NetAdapters. Nil means that device.wifi cannot tell.
 	NetAdapters func() ([]winsys.NetAdapter, error)
-	// Power reads the power settings of Windows, and the power fixes write
-	// through it. Nil means that the power checks cannot tell and offer no
-	// fix.
+	// Power reads and writes the values of a power plan for the undo of a
+	// retired fix. Nil means that such an undo fails and changes nothing.
 	Power PowerStore
 	// Env reads the process table, the listening TCP ports, the WSL
 	// settings file, the environment variables and the presence of a
@@ -235,11 +229,6 @@ func Registry(deps Deps) []Check {
 		memoryShare(profile),
 		memoryPagefile(profile),
 		memoryHeadroom(deps.Memory),
-		powerSleep(deps.Power, deps.Config.Power.SleepGuard),
-		powerLid(deps.Power),
-		powerMode(deps.Power),
-		powerStates(deps.Power),
-		powerUptime(deps.Power),
 		runtimeVCRedist(profile, deps.VCRuntime),
 		runtimeWebView2(deps.WebView2),
 		storageSpace(profile),
@@ -260,6 +249,9 @@ type Doctor struct {
 	timeout time.Duration
 	checks  []Check
 	fixes   map[string]*Fix
+	// retired are the fixes that Doctor no longer offers. Only Undo finds
+	// them.
+	retired []*Fix
 	journal journal
 
 	// mu guards last and previews.
@@ -291,7 +283,8 @@ func New(deps Deps) (*Doctor, error) {
 // NewWith builds a Doctor with the given checks. It fails when the home
 // directory is not a full path, when a check has no ID, title, group or
 // run function, when a fix has no ID, change text or one of its
-// functions, and when two checks or two fixes share an ID.
+// functions, and when two checks or two fixes share an ID. A fix may not
+// have the ID of a retired fix.
 func NewWith(deps Deps, checks ...Check) (*Doctor, error) {
 	if !filepath.IsAbs(deps.Layout.Home) {
 		return nil, fmt.Errorf("build the doctor: the home directory %q is not a full path", deps.Layout.Home)
@@ -303,6 +296,7 @@ func NewWith(deps Deps, checks ...Check) (*Doctor, error) {
 		timeout:  deps.Timeout,
 		checks:   slices.Clone(checks),
 		fixes:    make(map[string]*Fix),
+		retired:  retiredFixes(deps.Power),
 		journal:  journal{layout: deps.Layout},
 		previews: make(map[string]preview),
 	}
@@ -334,7 +328,7 @@ func NewWith(deps Deps, checks ...Check) (*Doctor, error) {
 		if f.ID == "" || f.Change == "" || f.Read == nil || f.Apply == nil || f.Restore == nil {
 			return nil, fmt.Errorf("build the doctor: the fix %q of the check %q needs an ID, a change text, and Read, Apply and Restore", f.ID, c.ID)
 		}
-		if _, dup := d.fixes[f.ID]; dup {
+		if _, dup := d.fixes[f.ID]; dup || d.retiredFix(f.ID) != nil {
 			return nil, fmt.Errorf("build the doctor: two fixes have the ID %q", f.ID)
 		}
 		d.fixes[f.ID] = f

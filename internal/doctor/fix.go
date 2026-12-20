@@ -13,13 +13,26 @@ import (
 // tokenBytes is the number of random bytes in a preview token.
 const tokenBytes = 32
 
-// fix returns the fix with an ID, or an *Error with the code fix_not_found.
+// fix returns a fix that Doctor offers. A retired fix is an *Error with the
+// code fix_refused, and an unknown ID one with the code fix_not_found.
 func (d *Doctor) fix(id string) (*Fix, error) {
-	f, ok := d.fixes[id]
-	if !ok {
-		return nil, &Error{Code: apitypes.CodeFixNotFound, Message: fmt.Sprintf("Spork has no fix with the ID %q.", id)}
+	if f, ok := d.fixes[id]; ok {
+		return f, nil
 	}
-	return f, nil
+	if d.retiredFix(id) != nil {
+		return nil, &Error{Code: apitypes.CodeFixRefused, Message: fmt.Sprintf(
+			"Spork no longer offers the fix %s, so it does not preview or apply it. If the report shows it as applied, run 'spork doctor --undo %s' to put back the value from before the fix.", id, id)}
+	}
+	return nil, &Error{Code: apitypes.CodeFixNotFound, Message: fmt.Sprintf("Spork has no fix with the ID %q.", id)}
+}
+
+// undoable returns a fix that Undo can put back: a fix that Doctor offers,
+// or a retired fix.
+func (d *Doctor) undoable(id string) (*Fix, error) {
+	if f := d.retiredFix(id); f != nil {
+		return f, nil
+	}
+	return d.fix(id)
 }
 
 // Preview reads the value that a fix would change, and returns it with the
@@ -140,9 +153,10 @@ func (d *Doctor) takeToken(id, token string) (preview, error) {
 // recorded target, and removes the entry. A fix that is not in the journal
 // is an *Error with the code fix_not_applied. When the value is no longer the
 // one that the fix set, something else changed it: Undo changes nothing,
-// drops the entry, and returns an *Error with the code fix_refused.
+// drops the entry, and returns an *Error with the code fix_refused. Undo
+// also puts back a retired fix.
 func (d *Doctor) Undo(ctx context.Context, id string) (apitypes.DoctorFixResult, error) {
-	f, err := d.fix(id)
+	f, err := d.undoable(id)
 	if err != nil {
 		return apitypes.DoctorFixResult{}, err
 	}
