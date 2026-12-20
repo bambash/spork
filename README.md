@@ -2,14 +2,14 @@
 
 **The local inference workshoppe for RTX Spark.** One utensil, every model.
 
-Spork is the first tool to install on an RTX Spark laptop. It checks the machine, installs
-and updates the inference engines, finds models that fit, serves them to your agents and
-chat clients, and keeps the laptop from hurting itself while a model is loaded.
+Spork checks your RTX Spark laptop, installs and updates inference engines, finds models
+that fit, and serves them to your agents and chat clients. It also keeps the laptop safe
+while a model runs. One utensil, two jobs. That is the trick.
 
-> **Status: early development.** Nothing here is ready for daily use yet. The plan is in
-> [docs/roadmap.md](docs/roadmap.md).
+> **Status: early development.** Spork is not ready for daily use yet. See the
+> [roadmap](docs/roadmap.md) for the plan.
 
-## What it will do
+## What Spork will do
 
 - **Doctor**: a health inspection of the machine (memory share, page file, driver, power
   and sleep, storage) with plain explanations and fixes you can undo.
@@ -28,7 +28,7 @@ Spork sends no telemetry. The network traffic it makes is listed in
 
 ## Build from source
 
-Requirements: Go 1.26 and Node 24 or newer.
+You need Go 1.26 and Node 24 or newer.
 
 ```
 cd web && npm ci && npm run build && cd ..
@@ -37,11 +37,11 @@ bin/spork version
 bin/spork serve --demo
 ```
 
-`spork serve --demo` runs Spork in the terminal with a pretend engine and pretend models,
-and needs no GPU. Press Ctrl+C to stop it. `spork open` opens the workbench.
+`spork serve --demo` starts Spork with a pretend engine and pretend models. You need no GPU.
+Press Ctrl+C to stop it. Run `spork open` to open the workbench.
 
-On Windows, `tools\build.ps1` does the same with limits that suit a machine with a model
-loaded.
+On Windows, `tools\build.ps1` runs the same build with limits for a laptop that already
+has a model loaded.
 
 ## Documents
 
@@ -55,5 +55,5 @@ loaded.
 
 ## Names
 
-Spork is an independent project. It is not made or endorsed by NVIDIA or by any laptop
-maker. RTX Spark, Basalt, llama.cpp, vLLM and other names belong to their owners.
+Spork is independent. It is not made or endorsed by NVIDIA or a laptop maker. RTX Spark,
+Basalt, llama.cpp, vLLM and other names belong to their owners.

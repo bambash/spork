@@ -54,7 +54,7 @@ describe("a page that fails", () => {
     expect(screen.getByRole("navigation", { name: "Main" })).toBeInTheDocument();
     const main = screen.getByRole("main");
     expect(within(main).getByRole("heading", { level: 1 })).toHaveTextContent("Home");
-    expect(within(main).getByRole("alert")).toHaveTextContent("This page stopped working");
+    expect(within(main).getByRole("alert")).toHaveTextContent("Workbench page failed");
     expect(within(main).getByRole("alert")).toHaveTextContent("The sample page failed");
   });
 

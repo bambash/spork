@@ -38,8 +38,8 @@ describe("PageBoundary", () => {
       </PageBoundary>,
     );
     const notice = screen.getByRole("alert");
-    expect(notice).toHaveTextContent("This page stopped working");
-    expect(notice).toHaveTextContent("The rest of the workbench still works.");
+    expect(notice).toHaveTextContent("Workbench page failed");
+    expect(notice).toHaveTextContent("Other workbench pages still work.");
     expect(screen.queryByText("Before")).not.toBeInTheDocument();
   });
 
@@ -69,7 +69,7 @@ describe("PageBoundary", () => {
         <Broken message="" />
       </PageBoundary>,
     );
-    expect(screen.getByRole("alert")).toHaveTextContent("This page stopped working");
+    expect(screen.getByRole("alert")).toHaveTextContent("Workbench page failed");
     expect(screen.getByRole("alert")).not.toHaveTextContent("The error was");
   });
 
@@ -107,6 +107,6 @@ describe("PageBoundary", () => {
         </PageBoundary>
       </PrefsProvider>,
     );
-    expect(screen.getByRole("alert")).toHaveTextContent("This page stopped working");
+    expect(screen.getByRole("alert")).toHaveTextContent("Workbench page failed");
   });
 });

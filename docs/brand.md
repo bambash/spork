@@ -1,8 +1,7 @@
 # Spork brand and voice
 
-Spork is a serious tool with a funny name. A spork is one utensil that does two jobs, and
-the name is one letter away from the machine it is made for. The brand leans on both
-facts and then gets out of the way.
+Spork is a serious tool with a funny name. One utensil does two jobs. The name also sits
+one letter from the machine it serves. Lead with the facts. Keep the kitchen joke small.
 
 **Line**: The local inference workshoppe for RTX Spark.
 **Short line**: One utensil, every model.
@@ -13,8 +12,8 @@ typeface as if it were ours.
 
 ## 1. Character
 
-A line cook who is also a careful engineer: calm, dry, exact, generous with what they
-know. Distinguished first, playful second.
+A line cook who is also a careful engineer: calm, dry, exact, and generous with what they
+know. Clear first, playful second. Keep the joke short.
 
 | Spork is | Spork is not |
 |---|---|
@@ -25,7 +24,9 @@ know. Distinguished first, playful second.
 
 ## 2. Voice
 
-1. **Say the literal thing first.** A flourish may follow. It is short.
+1. **Say the literal thing first.** Use short sentences, active voice and present tense.
+   Follow Google developer documentation style. Add a flourish only when it helps. Keep
+   it short.
 2. **Controls are literal verbs**: Load, Unload, Download, Install, Undo. A button never
    says "Fire it up".
 3. **Numbers carry units and a reference**: "19.6 GB of 96 GB GPU memory". Every number
@@ -329,7 +330,7 @@ larger spark. It is used up to 24 pixels, and it is the favicon
 
 ## 5. Check before you ship a screen
 
-- Could this screen belong to any other AI product? If yes, it is not finished.
+- Could this screen belong to any other local inference tool? If yes, it is not finished.
 - Is there more than one copper element competing for attention?
 - Does every flavoured string have a literal twin, and does plain speech show it?
 - Does it read correctly with no colour (greyscale) and with a screen reader?

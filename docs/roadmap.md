@@ -1,13 +1,12 @@
 # Spork roadmap
 
-The plan from an empty repository to the first public release. The tracker on the forge is
-the source of truth for the state of each issue. This file holds the shape: milestones,
-exit gates, the order of work, and the open decisions.
+This roadmap takes Spork from an empty repository to the first public release. The forge
+tracks each issue. This file lists milestones, exit gates, work order and open decisions.
 
 - Design: [design.md](design.md). Machine knowledge: [field-notes.md](field-notes.md).
   Look and voice: [brand.md](brand.md). Working rules: [../AGENTS.md](../AGENTS.md).
-- An issue in a later milestone is short on purpose. It gets its detailed plan as a
-  comment when its wave starts, against the code as it is then.
+- Later milestones stay short. Add the detailed plan as an issue comment when the wave
+  starts. Plan against the code at that time.
 
 ## Milestones
 
@@ -171,20 +170,18 @@ a check on a real RTX Spark before it is merged.
 
 ## Order of work
 
-A wave lists the issues that can start when the waves before it are merged. Only a few
-lanes build at once (the reference machine has little free RAM while a model is
-loaded), so a large wave runs in parts. Inside a wave, an issue that depends on another
-issue of the same wave starts after it.
+A wave lists the issues that can start after the earlier waves merge. Only a few lanes build
+at once because the reference machine has little free RAM while a model is loaded. Large
+waves run in parts. Within a wave, an issue starts after its dependencies in that wave.
 
-An issue that builds a library and adds one block to the daemon can start before the
-daemon lands. Its lane builds and tests the library, then rebases and adds the block.
-Issues 8, 9, 13 and 25 work this way. The package of an adapter (issues 26, 28 and 30)
-needs only the engine contract. The last part of an adapter is its one line in the
-daemon's wiring, which waits for the daemon and the engine manager.
+An issue can build a library and add one block to the daemon before the daemon lands. Its
+lane builds and tests the library, then rebases and adds the block. Issues 8, 9, 13 and 25
+work this way. An adapter package (issues 26, 28 and 30) needs only the engine contract.
+Its last part is one line in the daemon wiring, which waits for the daemon and engine
+manager.
 
-The "Depends on" column of the tables above lists the issues that must be merged before
-the last part of an issue can merge. The wave table lists when the first part of an
-issue can start.
+The "Depends on" column lists the issues that must merge before the last part of an issue
+can merge. The wave table lists when the first part can start.
 
 | Wave | Issues | Why together |
 |---|---|---|

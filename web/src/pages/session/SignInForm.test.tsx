@@ -93,7 +93,7 @@ describe("the password form of the sign-in page", () => {
     const field = await screen.findByLabelText("Workbench password");
     await user.type(field, "a wrong invented password");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
-    expect(await screen.findByText("This password does not work. Check it and try again.")).toBeInTheDocument();
+    expect(await screen.findByText("Password refused. Check it and try again.")).toBeInTheDocument();
     expect(field).toHaveValue("");
   });
 
@@ -127,10 +127,10 @@ describe("the password form of the sign-in page", () => {
     await user.type(await screen.findByLabelText("Workbench password"), PASSWORD);
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     expect(await screen.findByText("Spork is checking another password. Try again in a moment.")).toBeInTheDocument();
-    expect(screen.queryByText("This password does not work. Check it and try again.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Password refused. Check it and try again.")).not.toBeInTheDocument();
   });
 
-  test("says that Spork did not answer when the request gets no answer", async () => {
+  test("reports no response when the request gets no answer", async () => {
     const daemon = new FakeDaemon();
     daemon.password = PASSWORD;
     await renderGate(daemon);
@@ -138,7 +138,7 @@ describe("the password form of the sign-in page", () => {
     await user.type(await screen.findByLabelText("Workbench password"), PASSWORD);
     daemon.mode = "down";
     await user.click(screen.getByRole("button", { name: "Sign in" }));
-    expect(await screen.findByText("Spork did not answer. Try again.")).toBeInTheDocument();
+    expect(await screen.findByText("No response from Spork. Try again.")).toBeInTheDocument();
   });
 
   test("two submits in a row send one request", async () => {

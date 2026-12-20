@@ -49,8 +49,7 @@ export default function Gallery() {
     <div className={styles.gallery}>
       <div className={styles.top}>
         <p className={styles.sample}>
-          Every model, engine and reading on this page is sample data. Nothing here is read from
-          this machine.
+          All gallery models, engines and readings are sample data. No local data is read.
         </p>
         <nav aria-label="Sections of the gallery" className={styles.index}>
           <ul>

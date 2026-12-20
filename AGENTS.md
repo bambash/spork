@@ -96,9 +96,13 @@ is green.
 
 ### Comments and prose
 
-Write plain technical English: short sentences, active voice, one instruction per
-sentence, the same word for the same thing. This applies to comments, docs, commit
-messages, issues and pull requests. Product copy follows brand.md instead.
+Use Google developer documentation style: short sentences, active voice and present tense.
+Address the reader as "you" in guides. Use one idea per sentence and the same term for the
+same thing. Keep the Spork kitchen joke dry and rare. Never put a joke in a safety rule,
+error, confirmation, setting label or scripted CLI output.
+
+This applies to comments, docs, commit messages, issues and pull requests. Product copy
+follows brand.md instead.
 
 A comment states a constraint or a reason that the code cannot show. It never names an
 issue or pull-request number, and never tells the history of a change.

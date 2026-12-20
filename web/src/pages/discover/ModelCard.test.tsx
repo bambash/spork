@@ -3,7 +3,7 @@ import { describe, expect, test } from "vitest";
 
 import { ModelCard } from "./ModelCard";
 
-const SHORTENED = "Spork shows only the first part of this model card, because it is very long.";
+const SHORTENED = "Spork shows the first part of this long model card.";
 
 // The longest time that one hostile card may take to render. A regression fails here instead of hanging the run.
 const RENDER_BUDGET_MS = 2_000;

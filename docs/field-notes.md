@@ -1,7 +1,7 @@
 # RTX Spark field notes
 
-What running local models on an RTX Spark laptop taught us, and what Spork does about each
-lesson. A note gets an ID so code, checks and issues can point at it.
+These notes record what local models taught us on an RTX Spark laptop and what Spork does
+about each lesson. Each note has an ID so code, checks and issues can reference it.
 
 Each note names its evidence:
 

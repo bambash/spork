@@ -278,7 +278,7 @@ describe("the catalog on the Discover page", () => {
 
     const variant = within(catalog).getByRole("article", { name: "Q4_K_M, GGUF" });
     expect(text(variant)).toContain("Download size: 4.7 GB");
-    expect(within(variant).getByText("This Spork runs without downloads. Demo mode has none.")).toBeInTheDocument();
+    expect(within(variant).getByText("Downloads are unavailable. Demo mode includes no download client.")).toBeInTheDocument();
     expect(within(variant).queryByRole("button", { name: /download/i })).not.toBeInTheDocument();
     expect(screen.getByText("Hub search is not available")).toBeInTheDocument();
     expect(screen.queryByRole("search", { name: "Search the Hub" })).not.toBeInTheDocument();

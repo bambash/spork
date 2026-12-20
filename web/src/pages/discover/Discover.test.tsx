@@ -99,7 +99,7 @@ describe("Discover page", () => {
     expect(text(choices)).toContain("7.6 GB");
     expect(screen.getAllByText("mmproj-F16.gguf")).toHaveLength(2);
     expect(screen.getByText("apache-2.0")).toBeInTheDocument();
-    expect(screen.getByText("This Spork runs without downloads. Demo mode has none.")).toBeInTheDocument();
+    expect(screen.getByText("Downloads are unavailable. Demo mode includes no download client.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /download/i })).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Heron 7B", level: 3 })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Back to the results" })).toHaveFocus();

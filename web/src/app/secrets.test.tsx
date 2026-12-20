@@ -122,7 +122,7 @@ describe("no secret in a failure", () => {
 
     await userEvent.type(document.querySelector<HTMLInputElement>('input[type="password"]')!, wrong);
     await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
-    await settleUntil(() => document.body.textContent?.includes("This password does not work") === true);
+    await settleUntil(() => document.body.textContent?.includes("Password refused. Check it and try again.") === true);
 
     expect(api.session.getState()).toEqual({ kind: "signedOut", reason: "none" });
     expect(window.localStorage.getItem(SESSION_KEY)).toBeNull();

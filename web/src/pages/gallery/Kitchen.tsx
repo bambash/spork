@@ -202,8 +202,8 @@ function Plates() {
         </div>
       </Group>
       <Group
-        title="Over the limit, without a reading, and not read yet"
-        note="An amount that is missing or cannot be right says so in its row. The sum is then the least the true sum can be, and it says so."
+        title="Over limit and missing readings"
+        note="Missing or invalid amounts say so in their rows. The total shows a lower bound."
       >
         <div className={styles.plates}>
           <Plate label="Memory, other states">
@@ -245,15 +245,15 @@ function Plates() {
             value={gb(498)}
             max={gb(512)}
             tone="failure"
-            note="A download of 8.6 GB does not fit."
+            note="8.6 GB download: over the disk limit."
           />
           <Meter label="Cache" value={mb(310)} max={gb(2)} note="A size below 1 GB shows in MB." />
-          <Meter label="Power" value={41} max={140} unit="W" note="A value that is not a size names its unit." />
+          <Meter label="Power" value={41} max={140} unit="W" note="Power uses watts, not bytes." />
           <Meter
             label="Windows RAM"
             value={null}
             max={gb(32)}
-            note="A value that is not read yet shows no number."
+            note="Missing readings show no number."
           />
         </div>
       </Group>
@@ -264,7 +264,7 @@ function Plates() {
 function Grades() {
   return (
     <Group
-      note="The result of the Doctor: a framed card with a large serif letter and the date, like the inspection notice in a restaurant window. The grade is a prompt to look, not a score, so the letter is ink."
+      note="Doctor result: a framed card with a grade letter and date. The grade invites review; it is not a score."
     >
       <Specimens>
         <Specimen label="A">
