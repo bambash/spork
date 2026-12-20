@@ -336,3 +336,29 @@ larger spark. It is used up to 24 pixels, and it is the favicon
 - Does it read correctly with no colour (greyscale) and with a screen reader?
 - Is every number given a unit and a reference?
 - Does it hold up at 1280 by 720 and at 200 percent zoom?
+
+## 6. The site
+
+The site at rtxspork.com uses the tokens, the faces and the element defaults of the
+workbench. Its source is in `site/`. These rules add to sections 1 to 5, for the site only.
+
+- **Text is larger.** Running text is `--type-lead`. The display line of a page is Fraunces
+  at `--site-display`, the heading of a section is Fraunces at `--site-heading`, and a
+  button is `--site-button` high. These sizes live in `site/src/site.css`.
+- **A flavoured line stands beside its literal twin.** The site has no plain-speech
+  setting, so a flavoured line shows only next to a literal line that says the same thing:
+  "One utensil, every model." above the line of the product, and "Not on the menu." above
+  "This page does not exist." A page has at most one flavoured line. No flavour in the
+  requirements, the download part, a caption or the footer.
+- **Copper is the spark of the masthead.** The mark in the footer is ink only. The primary
+  button is ink, as in the workbench.
+- **The site follows the system theme.** It runs no script, so it has no theme switch.
+  Every screenshot exists in Linen and in Cast iron, and the page picks one with
+  `prefers-color-scheme`.
+- **Screenshots come from the fake daemon.** `tools/site-shots` renders the workbench
+  against the fake daemon of the tests, with invented names and numbers. The only real
+  names are public product names. The page says next to the screenshots that the values are
+  invented.
+- **Nothing comes from another server.** No script, no cookie, no analytics, and no font,
+  image or style sheet from another server. A link to another site is fine.
+  `site/check.mjs` checks this.
