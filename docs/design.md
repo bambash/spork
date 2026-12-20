@@ -805,12 +805,17 @@ arguments, logs, error messages, API responses or the UI after creation.
 
 | Traffic | When | Can be turned off |
 |---|---|---|
-| Hugging Face API and downloads | When the user searches or downloads | Not used unless the user acts |
-| Engine release feeds | Daily, and on request | Yes |
-| Spork release feed | Daily, and on request | Yes |
-| Catalog refresh | Daily, and on request | Yes |
+| Engine release feeds: `api.github.com`, or the host of the repository that the owner sets for an engine | 2 minutes after the daemon starts and then daily; and when the user asks on the Engines page. The only traffic without a user action | Yes: `updates.check` turns off the daily check |
+| Hugging Face API: search, repos, model cards | When the user searches or opens a repo | Not used unless the user acts |
+| Hugging Face downloads, and the file-storage hosts that the Hub redirects a download to | When the user downloads. A download that was running or queued resumes when the daemon starts | Pause or cancel the download |
+| Engine archives from the release pages of the repository of the engine on `github.com`, or the host of the repository that the owner sets | When the user installs or updates an engine | Not used unless the user acts |
+| The pinned `uv` from `github.com/astral-sh`, and the Python and packages that `uv sync` fetches for the lock file of a Basalt release | During a Basalt install | Not used unless the user acts |
+| Spork release feed | Planned, not built (issue 65) | |
+| Catalog refresh | Planned, not built (issue 38) | |
 
-Nothing else. No analytics, no crash reports, no identifiers.
+Every request of Spork sends the user agent `spork/<version>` and nothing about the machine or the
+user. The Hugging Face token goes only to the host of the Hub, never after a redirect to another
+host. Nothing else: no analytics, no crash reports, no identifiers.
 
 ## 8. Workbench
 
