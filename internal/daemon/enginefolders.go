@@ -29,6 +29,9 @@ type engineFolderSettings struct {
 	layout   config.Layout
 	installs *foundInstalls
 	log      *slog.Logger
+	// deleteFolder deletes the folder of a managed copy. The constructor
+	// sets deleteManagedFolder; a test replaces it to make a delete fail.
+	deleteFolder func(enginesDir string, r enginemgr.Record) error
 	// mu lets one change run at a time, so two saves that read the same
 	// file do not undo each other.
 	mu sync.Mutex
@@ -39,7 +42,7 @@ var _ api.EngineFolders = (*engineFolderSettings)(nil)
 // newEngineFolderSettings returns the engine folders of the config file of
 // layout. A change goes to installs.
 func newEngineFolderSettings(layout config.Layout, installs *foundInstalls, log *slog.Logger) *engineFolderSettings {
-	return &engineFolderSettings{layout: layout, installs: installs, log: log}
+	return &engineFolderSettings{layout: layout, installs: installs, log: log, deleteFolder: deleteManagedFolder}
 }
 
 // EngineFolders returns engines.dirs of the config file.
@@ -80,15 +83,25 @@ func (f *engineFolderSettings) ApplyEngineFolders(ctx context.Context, req apity
 	return engineFoldersOf(want.Engines), nil
 }
 
-// removeCopy takes the copy with the ID out of Spork. It removes the folder
-// of the copy from engines.dirs, and with it the record of every copy in
-// that folder. It deletes nothing on the disk: every copy is adopted, and
-// Spork never deletes an adopted copy. The removal is refused with the code
-// engine_copy_in_use while an instance of any engine runs from that folder
-// or from a folder under it. uses names the copies that the instances run.
-// A start that begins right after the check can still run from the folder;
-// the engine then runs until it is unloaded.
-func (f *engineFolderSettings) removeCopy(ctx context.Context, id engine.ID, copyID string, uses func() []fleet.Use) error {
+// removeCopy takes the copy with the ID out of Spork. The order matters. The
+// guards come first: the in-use guard, the guard of the default copy, and the
+// guard of an install into the folder that still runs. Then a copy that Spork
+// installed has its folder deleted. Only after that does the record leave: the
+// folder leaves engines.dirs, with the record of every copy in it. So a failed
+// delete keeps the record, and the owner can remove the copy again.
+//
+// An adopted copy deletes nothing on the disk. A managed copy's folder is
+// deleted under the rules of deleteManagedFolder. A refusal of those rules is
+// returned as it is, and nothing changes. Any other failure of the delete
+// gives the code engine_copy_in_use: a program may hold a file in the folder.
+//
+// uses names the copies that the instances run. installing reports whether an
+// install into the folder of the engine still runs; nil means none does. The
+// removal is refused with the code engine_copy_in_use while an instance of any
+// engine runs from that folder or from a folder under it. A start that begins
+// right after the check can still run from the folder; the engine then runs
+// until it is unloaded.
+func (f *engineFolderSettings) removeCopy(ctx context.Context, id engine.ID, copyID string, uses func() []fleet.Use, installing func(engine.ID, string) bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	r, inFolder, ok := f.installs.copyFolder(id, copyID)
@@ -98,6 +111,25 @@ func (f *engineFolderSettings) removeCopy(ctx context.Context, id engine.ID, cop
 	if use, busy := usedBy(uses(), r.Dir, inFolder); busy {
 		return &enginemgr.Error{Code: apitypes.CodeEngineCopyInUse, Message: fmt.Sprintf(
 			"The instance %s runs a copy in the folder %s. Stop the instance, then remove the copy.", use.InstanceID, r.Dir)}
+	}
+	if r.Managed != nil && f.installs.records.Default(id) == r.ID {
+		return &enginemgr.Error{Code: apitypes.CodeEngineCopyDefault, Message: "Spork installed this copy and it is the default, " +
+			"so a removal would delete the copy that a start uses. Make another copy the default first."}
+	}
+	if installing != nil && installing(id, r.Dir) {
+		return &enginemgr.Error{Code: apitypes.CodeEngineInstallRunning, Message: fmt.Sprintf(
+			"An install into the folder %s still runs. Wait for it, or cancel it, then remove the copy.", r.Dir)}
+	}
+	if r.Managed != nil {
+		if err := f.deleteFolder(f.layout.EnginesDir(), r); err != nil {
+			var refused *folderRefusal
+			if errors.As(err, &refused) {
+				return err
+			}
+			f.log.WarnContext(ctx, "the folder of a managed copy could not be deleted, so the copy stays", "engine", id, "folder", r.Dir, "error", err)
+			return &enginemgr.Error{Code: apitypes.CodeEngineCopyInUse, Message: fmt.Sprintf(
+				"Spork could not delete the folder %s of the copy: %v. A program may hold a file in it. Close that program, then remove the copy again.", r.Dir, err)}
+		}
 	}
 	cfg, err := config.Load(f.layout.ConfigFile())
 	if err != nil {
@@ -109,7 +141,11 @@ func (f *engineFolderSettings) removeCopy(ctx context.Context, id engine.ID, cop
 		return fmt.Errorf("save the engine folders: %w", err)
 	}
 	f.installs.setDirs(want.Engines.Dirs)
-	f.log.InfoContext(ctx, "an engine copy left Spork; its folder stays on the disk", "engine", id, "folder", r.Dir)
+	if r.Managed == nil {
+		f.log.InfoContext(ctx, "an engine copy left Spork; its folder stays on the disk", "engine", id, "folder", r.Dir)
+		return nil
+	}
+	f.log.InfoContext(ctx, "an engine copy that Spork installed left Spork, and its folder was deleted", "engine", id, "folder", r.Dir)
 	return nil
 }
 

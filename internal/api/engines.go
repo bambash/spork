@@ -66,8 +66,10 @@ type EngineCopies interface {
 	// ends within the time limit of a check.
 	Check(ctx context.Context, engineID, id string) (apitypes.EngineInstallation, error)
 	// Remove takes the copy out of Spork: its folder leaves engines.dirs,
-	// with the record of every copy in it. It deletes nothing on the disk.
-	// A copy that an instance uses is refused.
+	// with the record of every copy in it. It deletes nothing of an adopted
+	// copy. It deletes the folder of a copy that Spork installed, and
+	// refuses such a copy while it is the default. A copy that an instance
+	// uses is refused.
 	Remove(ctx context.Context, engineID, id string) error
 }
 
@@ -77,7 +79,7 @@ func engineCopyStatus(code string) (int, bool) {
 	switch code {
 	case apitypes.CodeEngineCopyNotFound:
 		return http.StatusNotFound, true
-	case apitypes.CodeEngineCopyBroken, apitypes.CodeEngineCopyInUse:
+	case apitypes.CodeEngineCopyBroken, apitypes.CodeEngineCopyInUse, apitypes.CodeEngineCopyDefault:
 		return http.StatusConflict, true
 	}
 	return 0, false
@@ -153,7 +155,8 @@ func (s *Server) handleEngineCheck(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, out)
 }
 
-// handleEngineRemove takes one copy out of Spork. It deletes no file.
+// handleEngineRemove takes one copy out of Spork. It deletes the folder of a
+// copy that Spork installed, and no file of an adopted copy.
 func (s *Server) handleEngineRemove(w http.ResponseWriter, r *http.Request) {
 	service := s.services.EngineCopies
 	if service == nil {
@@ -164,9 +167,40 @@ func (s *Server) handleEngineRemove(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// The remove of a copy that Spork installed deletes its folder, so it
+	// needs a session of this machine. The remove of a copy that the owner
+	// registered only forgets it.
+	if !s.copyKnownAdopted(r, engineID, id) && !requireLocal(w, r, "remove a copy that Spork installed") {
+		return
+	}
 	if err := service.Remove(r.Context(), engineID, id); err != nil {
 		writeEngineCopyError(w, err, "Spork could not remove the copy.")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// copyKnownAdopted reports whether the list of the engines names the copy as
+// one that the owner registered. Any doubt, such as no list, a failed list or
+// no such copy, returns false: the remove then needs a session of this
+// machine.
+func (s *Server) copyKnownAdopted(r *http.Request, engineID, id string) bool {
+	if s.services.Engines == nil {
+		return false
+	}
+	out, err := s.services.Engines.Engines(r.Context())
+	if err != nil {
+		return false
+	}
+	for _, e := range out.Engines {
+		if e.ID != engineID {
+			continue
+		}
+		for _, c := range e.Installations {
+			if c.ID == id {
+				return c.Adopted
+			}
+		}
+	}
+	return false
 }

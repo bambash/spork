@@ -176,9 +176,12 @@ state\*.json           fleet, the saved launch settings of each model (model-set
 <file>.spork-backup-<UTC time>   a copy beside a settings file of another program, made before Spork changes that file on an applied integration (owner only); Undo puts it back and removes it
 recipes\*.toml         launch settings per model
 engines\<engine>\<version>\   managed engine installs
-tools\uv\              the Python tool Spork manages for engines that need Python
+engines\.staging\<job>\   the download and the unpack of an install that runs
+tools\uv\<version>\    the pinned uv that Spork manages, with the SHA-256 of its program
+tools\python\          the Pythons that uv installs for the environments of engines
 logs\                  daemon log, one log per engine start, job logs (rotated)
-cache\                 release feeds, catalog, model cards
+logs\installs\         the output of uv and of the doctor of an engine, per install
+cache\                 release feeds (cache\releases), the cache of uv (cache\uv), catalog, model cards
 history\               request log, usage history, benchmark results (bench\, one JSON file per run)
 ```
 
@@ -465,12 +468,57 @@ Each engine has a **channel** per source (for example llama.cpp has `upstream` a
 
 Spork provides `uv` itself (one verified download) and never uses the system Python.
 
+Spork installs Basalt now. llama.cpp and vLLM are adopted only. An install is a job of these steps,
+each with a stable failure code:
+
+1. Read `release.json` and `release.json.minisig` of the release at the pinned address, check the
+   signature with the pinned key, and check that the trusted comment is `basalt v<version>` and that
+   the manifest names that version and its tag. A signed manifest of another release is refused, so
+   a mirror cannot serve an older release in place of the one asked for.
+2. Check the free space (twice the archive and 4 GB for the Python environment) and the driver:
+   branch R616 or newer on Windows on Arm (FN-32), otherwise the minimum of the manifest. The driver
+   version comes from the machine profile. A version that Spork cannot read is a warning.
+3. Download the archive and check its size and SHA-256 from the manifest before the file gets its
+   name.
+4. Unpack it in `engines\.staging\<job>` under the limits of the unpack, and check the layout: one
+   top folder with `bin\basalt.exe`, `pyproject.toml` and `uv.lock` (FN-44).
+5. Copy `cublas64_13.dll` and `cublasLt64_13.dll` from a healthy copy that Spork knows, the default
+   copy first, and record their SHA-256 and the folder they came from.
+6. Get the pinned `uv` into `tools\uv\<version>` once, checked by its size and SHA-256. The hash of
+   its program is checked again before each use.
+7. Move the copy to `engines\basalt\<version>` with a marker file in it, and run `uv sync --locked`
+   there. A virtual environment holds absolute paths, so it is made in the folder where it stays
+   (FN-44). `uv` gets only the system variables and the proxy settings, its cache in `cache\uv`, and
+   only managed Pythons in `tools\python`; it reads no config file of the user.
+8. Run `basalt doctor --json` in the copy with a port that the system chose free, so the check
+   touches no port that a running engine holds. A failed check fails the install.
+9. Add the folder to `engines.dirs`, record the copy as managed with the tag, the commit, the
+   SHA-256 of the archive, the source of cuBLAS and the version of `uv`, and remove the marker. With
+   `make_default` the job then makes the copy the default.
+
+A failed or cancelled install removes the staging folder and the version folder. A start of the
+daemon removes the staging folder and every version folder that still holds the marker and has no
+record. One install of an engine runs at a time, and a job does not survive a restart. Starting or
+cancelling an install needs the admin token or a session of this machine, because an install runs
+downloaded code.
+
+The removal of a managed copy deletes its folder, only when the folder is
+`engines\<engine>\<version>` inside the home, also after links are resolved, and only when the copy
+is not the default. Spork never deletes an adopted copy. The folder goes first, and the record
+leaves only after it: a failed delete keeps the record, so the owner can remove the copy again. A
+folder that is already gone counts as deleted. No remove runs while an instance runs from the copy
+or while an install into its folder still runs. A remove that deletes files of a managed copy needs
+a session of this machine; the remove of a registered copy, which only forgets it, does not.
+
 ### 4.3 Updates and rollback
 
-- Spork reads each channel's release feed on a schedule (default once a day) and when the
-  user asks. The check can be turned off.
-- An update installs **beside** the current version. The switch happens only when no model
-  is running on that engine, and only when the user confirms.
+- Spork reads a channel's release feed when the user asks ("Check for updates"). A read of the
+  releases without that request answers from the cache and sends nothing. The scheduled check is
+  not built yet.
+- An update installs **beside** the current version. "Update" on the Engines page installs the
+  newest release and makes it the default in one click; "Install" leaves the default alone. A
+  switch of the default stops nothing: a model that runs keeps its copy until it is loaded again,
+  and the next start uses the new default (decision D46).
 - The previous version stays until the user removes it. Rollback is a switch, not a
   download.
 - A recipe records the engine version it was last verified with. Spork says so when the
@@ -765,3 +813,4 @@ edit old rows; supersede them.
 | D43 | 2026-12-19 | The daemon keeps the notifications of the workbench and sends each as a kind with parameters. The workbench writes the words. A key per fact stops duplicates, and a dismissed key is remembered for 30 days. | The words follow the string table and plain speech, and no text of the server is shown as markup. A check that runs every day must not raise the same fact every day. |
 | D44 | 2026-12-19 | The gateway loads a model on demand only when its engine is in `gateway.on_demand_engines`, Basalt alone by default. A request for a model of another engine that is not loaded gets `model_not_on_demand` at once and changes nothing; the owner loads that model from the workbench. Which model a load on demand unloads does not change. | Basalt is the fastest engine on the machine and its loads take seconds. A load of another engine can take minutes, or fail for reasons that Spork cannot see before the start, and a client that names such a model by mistake must not unload the model that works. |
 | D45 | 2026-12-19 | The default port of the control listener is 8765. It replaces the 7776 of D3; the gateway default stays 7775. | The owner chose 8765 as the management port of Spork. A config file that sets control.port keeps its value. |
+| D46 | 2026-12-19 | Spork installs Basalt into `engines\basalt\<version>`, adds the folder to `engines.dirs` and records the copy as managed. The Python environment is made after the copy is in that folder. The default can change while a model runs: it applies at the next start. `enginemgr` imports the Basalt adapter for its channel. | `engines.dirs` is already the one list that a start reads, so a managed copy needs no second path. A virtual environment holds absolute paths and does not survive a move. An update must not stop a running model, and the owner wants one click to update. The checks of a release are the adapter's knowledge, and `enginemgr` sits above the adapters in section 2.2. Supersedes the rule of 4.3 that the switch waits until no model runs. |

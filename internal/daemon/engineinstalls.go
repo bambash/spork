@@ -1,0 +1,232 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"time"
+
+	"spork/internal/api"
+	"spork/internal/config"
+	"spork/internal/engine"
+	"spork/internal/engine/basalt"
+	"spork/internal/enginemgr"
+	"spork/internal/fetch"
+	"spork/internal/fleet"
+)
+
+// installHost is the daemon side of the engine installs: the record of the
+// copies, the engine folders, the default and the instances. It satisfies
+// enginemgr.Host. It has no way to stop, start or probe an instance.
+type installHost struct {
+	installs *foundInstalls
+	folders  *engineFolderSettings
+	copies   *engineCopyService
+	users    copyUsers
+	// machine reads the driver version of the machine profile. It can be
+	// nil.
+	machine api.Machine
+}
+
+var _ enginemgr.Host = (*installHost)(nil)
+
+// Copies returns the records of the copies of the engine in the folders of
+// engines.dirs, and the ID of the default copy.
+func (h *installHost) Copies(id engine.ID) ([]enginemgr.Record, string) {
+	return h.installs.copiesOf(id)
+}
+
+// Register adds the folder of a new managed copy to engines.dirs and
+// records the copy.
+func (h *installHost) Register(ctx context.Context, id engine.ID, dir string, inst engine.Installation, m enginemgr.Managed) (enginemgr.Record, error) {
+	return h.folders.addManaged(ctx, id, dir, inst, m)
+}
+
+// SetDefault makes the copy the default, as POST /api/v1/engines/{engine}/default does.
+func (h *installHost) SetDefault(ctx context.Context, id engine.ID, copyID string) error {
+	return h.copies.SetDefault(ctx, string(id), copyID)
+}
+
+// RunsOn reports whether an instance of the engine runs from root.
+func (h *installHost) RunsOn(id engine.ID, root string) bool {
+	for _, use := range h.users.InUse() {
+		if use.Engine == id && sameFolder(filepath.Clean(use.Root), filepath.Clean(root)) {
+			return true
+		}
+	}
+	return false
+}
+
+// DriverVersion returns the NVIDIA driver version of the machine profile,
+// which the profile reads with the probe it already has. It returns "" when
+// the profile has no GPU or the read fails.
+func (h *installHost) DriverVersion(ctx context.Context) string {
+	if h.machine == nil {
+		return ""
+	}
+	p, err := h.machine.Read(ctx)
+	if err != nil || p.GPU == nil {
+		return ""
+	}
+	return p.GPU.DriverVersion
+}
+
+// copiesOf returns the records of the copies of the engine in the folders
+// of engines.dirs, in the order of the folders, and the default copy.
+func (f *foundInstalls) copiesOf(id engine.ID) ([]enginemgr.Record, string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []enginemgr.Record
+	for _, dir := range f.dirs {
+		if r, ok := f.records.Get(enginemgr.RecordID(id, dir)); ok {
+			out = append(out, r)
+		}
+	}
+	return out, f.records.Default(id)
+}
+
+// recordManaged takes the new folders and records the managed copy in dir.
+// It keeps the copy that a start kept: the default did not change.
+func (f *foundInstalls) recordManaged(id engine.ID, dirs []string, dir string, inst engine.Installation, m enginemgr.Managed) (enginemgr.Record, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.dirs = cleanFolders(dirs)
+	f.forgetEmpty(filepath.Clean(dir))
+	return f.records.NoteManaged(id, dir, inst, m)
+}
+
+// holdsRecord reports whether the record holds a copy in dir.
+func (f *foundInstalls) holdsRecord(dir string) bool {
+	return len(f.records.InFolder(dir)) > 0
+}
+
+// addManaged adds dir to engines.dirs of the config file when it is not
+// there, and records the managed copy in it. It holds the lock of the
+// engine folder settings, so it never races a save of the folders.
+func (f *engineFolderSettings) addManaged(_ context.Context, id engine.ID, dir string, inst engine.Installation, m enginemgr.Managed) (enginemgr.Record, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	cfg, err := config.Load(f.layout.ConfigFile())
+	if err != nil {
+		return enginemgr.Record{}, fmt.Errorf("read the config file: %w", err)
+	}
+	dirs := cfg.Engines.Dirs
+	clean := filepath.Clean(dir)
+	if !slices.ContainsFunc(cleanFolders(dirs), func(d string) bool { return sameFolder(d, clean) }) {
+		want := cfg
+		want.Engines.Dirs = append(slices.Clone(cfg.Engines.Dirs), clean)
+		if err := config.Save(f.layout.ConfigFile(), want); err != nil {
+			return enginemgr.Record{}, fmt.Errorf("save the engine folders: %w", err)
+		}
+		dirs = want.Engines.Dirs
+	}
+	r, err := f.installs.recordManaged(id, dirs, clean, inst, m)
+	if err != nil {
+		return enginemgr.Record{}, fmt.Errorf("record the new copy: %w", err)
+	}
+	f.log.Info("Spork installed an engine copy", "engine", id, "folder", clean, "version", inst.Version)
+	return r, nil
+}
+
+// folderRefusal is a refusal of deleteManagedFolder: the folder is not one
+// that Spork may delete. Nothing was deleted.
+type folderRefusal struct {
+	msg string
+}
+
+func (e *folderRefusal) Error() string { return e.msg }
+
+// deleteManagedFolder deletes the folder of a copy that Spork installed. It
+// deletes only a plain folder engines\<engine>\<version> directly inside
+// the engines folder of the home, also after links are resolved. Any other
+// path is refused with a *folderRefusal and nothing is deleted: the record
+// file can be edited. A folder that is already gone counts as deleted.
+func deleteManagedFolder(enginesDir string, r enginemgr.Record) error {
+	base := filepath.Base(r.Dir)
+	want := filepath.Join(filepath.Clean(enginesDir), string(r.Engine), base)
+	if !enginemgr.ValidVersion(base) || !sameFolder(filepath.Clean(r.Dir), want) {
+		return &folderRefusal{msg: fmt.Sprintf("the folder %s is not a version folder inside %s", r.Dir, enginesDir)}
+	}
+	info, err := os.Lstat(r.Dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("look at the folder of the copy: %w", err)
+	}
+	if !info.IsDir() {
+		return &folderRefusal{msg: fmt.Sprintf("%s is not a plain folder", r.Dir)}
+	}
+	realBase, err := filepath.EvalSymlinks(enginesDir)
+	if err != nil {
+		return fmt.Errorf("resolve the engines folder: %w", err)
+	}
+	realDir, err := filepath.EvalSymlinks(r.Dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("resolve the folder of the copy: %w", err)
+	}
+	if !sameFolder(filepath.Clean(realDir), filepath.Join(filepath.Clean(realBase), string(r.Engine), base)) {
+		return &folderRefusal{msg: fmt.Sprintf("the folder %s leads outside %s", r.Dir, enginesDir)}
+	}
+	// A process that was just ended can hold its files for a moment on
+	// Windows (FN-16).
+	for i := range 5 {
+		if err = os.RemoveAll(r.Dir); err == nil {
+			return nil
+		}
+		time.Sleep(time.Duration(i+1) * 200 * time.Millisecond)
+	}
+	return err
+}
+
+// buildInstaller builds the engine installs over the engine copies, and
+// removes what an install that did not end left. The release feeds are
+// read through a cache in cache\releases; a read without the request of
+// the user answers from it and sends nothing.
+func buildInstaller(w *wiring, fleetMgr *fleet.Manager) (*enginemgr.Installer, error) {
+	folders, ok := w.services.EngineFolders.(*engineFolderSettings)
+	copies, ok2 := w.services.EngineCopies.(*engineCopyService)
+	if !ok || !ok2 || w.installs == nil {
+		return nil, errors.New("the engine copies are not available")
+	}
+	fopts := fetch.Options{
+		UserAgent:   "spork/" + w.version.Version,
+		Logger:      w.log,
+		CacheDir:    filepath.Join(w.layout.CacheDir(), "releases"),
+		ReadTimeout: 30 * time.Second,
+	}
+	online := fetch.New(fopts)
+	fopts.Offline = true
+	cached := fetch.New(fopts)
+	installer, err := enginemgr.NewInstaller(enginemgr.InstallOptions{
+		Layout: w.layout,
+		Channels: []enginemgr.Channel{
+			enginemgr.NewBasaltChannel(basalt.DefaultInstallSpec(), basalt.New(basalt.Options{Logger: w.log})),
+		},
+		Host: &installHost{
+			installs: w.installs, folders: folders, copies: copies, users: fleetMgr, machine: w.services.Machine,
+		},
+		Fetch:  online,
+		Cached: cached,
+		Procs:  w.procs,
+		Events: w.hub,
+		Now:    w.clock.Now,
+		Logger: w.log,
+	})
+	if err != nil {
+		return nil, err
+	}
+	// A remove refuses a copy into whose folder an install still runs.
+	copies.jobs = installer
+	if err := installer.Cleanup(w.installs.holdsRecord); err != nil {
+		w.log.Warn("some files of an engine install that did not end stay", "error", err)
+	}
+	return installer, nil
+}

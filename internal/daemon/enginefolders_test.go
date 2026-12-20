@@ -186,7 +186,7 @@ func TestRemoveCopyTakesTheFolderOutAndDeletesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := s.removeCopy(ctx, engine.Basalt, goneID, func() []fleet.Use { return nil }); err != nil {
+	if err := s.removeCopy(ctx, engine.Basalt, goneID, func() []fleet.Use { return nil }, nil); err != nil {
 		t.Fatalf("removeCopy: %v", err)
 	}
 	cfg, err := config.Load(layout.ConfigFile())
@@ -206,7 +206,7 @@ func TestRemoveCopyTakesTheFolderOutAndDeletesNothing(t *testing.T) {
 		t.Errorf("a file of the removed copy is gone: %v", err)
 	}
 
-	err = s.removeCopy(ctx, engine.Basalt, goneID, func() []fleet.Use { return nil })
+	err = s.removeCopy(ctx, engine.Basalt, goneID, func() []fleet.Use { return nil }, nil)
 	var coded *enginemgr.Error
 	if !errors.As(err, &coded) || coded.Code != apitypes.CodeEngineCopyNotFound {
 		t.Errorf("a second removal = %v, want engine_copy_not_found", err)
@@ -224,7 +224,7 @@ func TestRemoveCopyRefusesACopyInUse(t *testing.T) {
 	id := enginemgr.RecordID(engine.Basalt, dir)
 	uses := []fleet.Use{{InstanceID: "i-abcd2345", Engine: engine.Basalt, Root: dir}}
 
-	err := s.removeCopy(ctx, engine.Basalt, id, func() []fleet.Use { return uses })
+	err := s.removeCopy(ctx, engine.Basalt, id, func() []fleet.Use { return uses }, nil)
 	var coded *enginemgr.Error
 	if !errors.As(err, &coded) || coded.Code != apitypes.CodeEngineCopyInUse || !strings.Contains(coded.Message, "i-abcd2345") {
 		t.Fatalf("removeCopy = %v, want engine_copy_in_use naming the instance", err)
@@ -259,7 +259,7 @@ func TestRemoveCopyRefusesAnInstanceOfAnotherEngineUnderTheFolder(t *testing.T) 
 	id := enginemgr.RecordID(engine.Basalt, dir)
 	uses := []fleet.Use{{InstanceID: "i-abcd2345", Engine: engine.LlamaCpp, Root: filepath.Join(dir, "bin")}}
 
-	err := s.removeCopy(ctx, engine.Basalt, id, func() []fleet.Use { return uses })
+	err := s.removeCopy(ctx, engine.Basalt, id, func() []fleet.Use { return uses }, nil)
 	var coded *enginemgr.Error
 	if !errors.As(err, &coded) || coded.Code != apitypes.CodeEngineCopyInUse {
 		t.Fatalf("removeCopy = %v, want engine_copy_in_use for an instance of another engine under the folder", err)

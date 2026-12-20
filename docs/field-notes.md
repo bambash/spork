@@ -57,6 +57,7 @@ another machine.
 | FN-41 | The converter ships only in the source tree. `--force` overwrites a pack and `--stream-shards` deletes the source files. | Upstream | Prep never passes either flag and never overwrites a pack. |
 | FN-42 | Forks add flags that the official binary refuses. | Measured | The adapter reads the build's own flag table and offers only what the build accepts. |
 | FN-43 | The server has no embeddings route. | Upstream | The gateway reports capabilities per model. |
+| FN-44 | A release has a signed manifest `release.json` (minisign) whose trusted comment is `basalt v<version>`. The archive unpacks to one top folder `basalt-v<version>-<platform>` with `bin`, `serve`, `pyproject.toml` and `uv.lock`, and no `.venv`. A virtual environment that `uv` makes holds absolute paths, so it does not survive a move of its folder. | Upstream | The managed install checks the comment and the version against the release asked for, checks the layout, and makes the environment in the final folder. |
 
 ## llama.cpp
 
