@@ -8,7 +8,7 @@
 
 /**
  * LoginCodeParameter is the name of the login code in the fragment of the
- * login address, as in http://127.0.0.1:7776/#code=abc. A browser sends the
+ * login address, as in http://127.0.0.1:8765/#code=abc. A browser sends the
  * fragment of an address to no server, so the code is in no request line, no
  * Referer header and no log.
  */
@@ -4894,7 +4894,7 @@ export interface ControlSettings {
   lan: boolean;
   /**
    * BoundAddr is where the control listener listens now, as host:port,
-   * such as 127.0.0.1:7776 or 0.0.0.0:7776.
+   * such as 127.0.0.1:8765 or 0.0.0.0:8765.
    */
   bound_addr: string;
   /**

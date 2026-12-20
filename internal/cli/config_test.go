@@ -62,7 +62,7 @@ func wantNoHome(t *testing.T, home string) {
 }
 
 const defaultSettings = `control.host = 127.0.0.1
-control.port = 7776
+control.port = 8765
 control.lan = false
 gateway.host = 127.0.0.1
 gateway.port = 7775
@@ -185,7 +185,7 @@ func TestConfigGet(t *testing.T) {
 		want string
 	}{
 		{"gateway.port", "9000\n"},
-		{"control.port", "7776\n"},
+		{"control.port", "8765\n"},
 		{"gateway.lan", "false\n"},
 		{"ui.theme", "system\n"},
 		{"models.dir", "/srv/my models\n"},

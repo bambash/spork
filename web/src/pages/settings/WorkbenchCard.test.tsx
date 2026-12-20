@@ -84,7 +84,7 @@ describe("Settings: Workbench address", () => {
     await user.clear(port);
     await user.type(port, "abc");
     await user.click(screen.getByRole("button", { name: "Save" }));
-    expect(await screen.findByText("Type the port as a whole number, such as 7776.")).toBeInTheDocument();
+    expect(await screen.findByText("Type the port as a whole number, such as 8765.")).toBeInTheDocument();
     expect(daemon.controlPuts).toEqual([]);
   });
 

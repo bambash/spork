@@ -8,7 +8,7 @@ import { daemonAddress, daemonProxy, devProofHost } from "./devProxy.ts";
 
 // The control listener of the daemon (docs/design.md 2.1). SPORK_DEV_DAEMON
 // names another one, such as a daemon of a test home on a port of its own.
-const DAEMON = "http://127.0.0.1:7776";
+const DAEMON = "http://127.0.0.1:8765";
 
 // The build goes straight into the directory that the Go build embeds.
 // public/.gitkeep is copied there, so emptying the directory keeps the

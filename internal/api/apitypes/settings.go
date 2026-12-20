@@ -123,7 +123,7 @@ type ControlSettings struct {
 	// is not a loopback address.
 	LAN bool `json:"lan"`
 	// BoundAddr is where the control listener listens now, as host:port,
-	// such as 127.0.0.1:7776 or 0.0.0.0:7776.
+	// such as 127.0.0.1:8765 or 0.0.0.0:8765.
 	BoundAddr string `json:"bound_addr"`
 	// WorkbenchURLs are the addresses at which a browser opens the
 	// workbench now: http://127.0.0.1:<port>/, and on every address one for

@@ -239,7 +239,7 @@ type Server struct {
 	// request of this machine from one of the network.
 	hosts *hostRules
 	// origin is the one origin of the server, such as
-	// "http://127.0.0.1:7776".
+	// "http://127.0.0.1:8765".
 	origin string
 	// aliases are the hosts that a person may type in place of the host of
 	// the server: localhost with the control port. A request for a page

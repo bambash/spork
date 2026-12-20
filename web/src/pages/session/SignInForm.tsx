@@ -13,7 +13,7 @@ type Problem = Exclude<PasswordOutcome, { kind: "signedIn" }> | { readonly kind:
 
 /** Props of the form. */
 export interface SignInFormProps {
-  /** The address of the page, such as "192.0.2.10:7776". */
+  /** The address of the page, such as "192.0.2.10:8765". */
   readonly host: string;
 }
 

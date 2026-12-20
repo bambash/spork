@@ -21,7 +21,7 @@ import (
 
 // AllowedHost reports whether host, the value of the Host header, is one of
 // the allowed hosts. A host is a name or an address with its port, such as
-// "127.0.0.1:7776", and the comparison ignores the case of ASCII letters.
+// "127.0.0.1:8765", and the comparison ignores the case of ASCII letters.
 // An empty value is never allowed.
 //
 // The check stops DNS rebinding: a web page makes a name of its own resolve
@@ -38,7 +38,7 @@ func AllowedHost(host string, allowed []string) bool {
 
 // AllowedOrigin reports whether origin, the value of the Origin header, is
 // one of the allowed origins. An origin is a scheme, a host and a port, such
-// as "http://127.0.0.1:7776", and the comparison ignores the case of ASCII
+// as "http://127.0.0.1:8765", and the comparison ignores the case of ASCII
 // letters.
 //
 // Another port of the same machine is another origin. So is the same host

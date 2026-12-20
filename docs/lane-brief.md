@@ -108,6 +108,8 @@ Do not run the full `go test ./...` more than once, at the end.
 ## Safety, in short (AGENTS.md section 1 is the full text)
 
 - No request to ports 8000, 8001 or 8765. They belong to the owner's running tools.
+  8765 is also the default control port of Spork. A test never uses it: a test
+  takes its port from the system.
 - No real engine or model: do not run `basalt.exe`, `llama-server.exe` or `vllm.exe`.
 - No change to a system setting. No stop of a process you did not start.
 - Put temporary files (the plan, the pull-request text) in the system temp folder, never

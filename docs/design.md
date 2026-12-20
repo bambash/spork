@@ -80,7 +80,7 @@ spork-app.exe  (tray icon and window, GUI subsystem)
      |  starts and watches
      v
 spork.exe serve  (the daemon, one per user)
-     |-- control listener   127.0.0.1:7776   workbench UI + admin API (loopback only)
+     |-- control listener   127.0.0.1:8765   workbench UI + admin API (loopback only)
      |-- gateway listener   127.0.0.1:7775   OpenAI + Anthropic API (LAN only by opt-in)
      |-- engine processes   127.0.0.1:778x   one model per engine process
      |-- job workers        downloads, installs, conversions, benchmarks
@@ -764,3 +764,4 @@ edit old rows; supersede them.
 | D42 | 2026-12-19 | A load on demand that fails before its model is ready brings back the model that its swap unloaded, once. The fleet remembers the failed load in memory for 15 minutes, keyed by the model files, the engine copy and the launch settings; while the record holds, the gateway answers a request for that model at once and starts and stops nothing. A load from the workbench always tries. | A client that sends the same request again unloaded the working model and started the engine at each try, and left nothing loaded. The record lives in memory only, so a restart of the daemon, a change of the files, the engine or the settings, or a load by the owner gives the model a new try. |
 | D43 | 2026-12-19 | The daemon keeps the notifications of the workbench and sends each as a kind with parameters. The workbench writes the words. A key per fact stops duplicates, and a dismissed key is remembered for 30 days. | The words follow the string table and plain speech, and no text of the server is shown as markup. A check that runs every day must not raise the same fact every day. |
 | D44 | 2026-12-19 | The gateway loads a model on demand only when its engine is in `gateway.on_demand_engines`, Basalt alone by default. A request for a model of another engine that is not loaded gets `model_not_on_demand` at once and changes nothing; the owner loads that model from the workbench. Which model a load on demand unloads does not change. | Basalt is the fastest engine on the machine and its loads take seconds. A load of another engine can take minutes, or fail for reasons that Spork cannot see before the start, and a client that names such a model by mistake must not unload the model that works. |
+| D45 | 2026-12-19 | The default port of the control listener is 8765. It replaces the 7776 of D3; the gateway default stays 7775. | The owner chose 8765 as the management port of Spork. A config file that sets control.port keeps its value. |

@@ -48,7 +48,7 @@ export function CodeRefusedPage() {
 
 /** Props of the pages that offer to ask again. */
 export interface RetryProps {
-  /** The address of the page, which is the address of the daemon: "127.0.0.1:7776". */
+  /** The address of the page, which is the address of the daemon: "127.0.0.1:8765". */
   readonly host: string;
   readonly onRetry: () => void;
 }

@@ -76,6 +76,35 @@ func TestLoadSetsOnlyTheKeysOfTheFile(t *testing.T) {
 	}
 }
 
+// TestLoadControlPortDefault checks the default port of the control listener:
+// a file without the key gets 8765, and a file that sets the key keeps it.
+func TestLoadControlPortDefault(t *testing.T) {
+	tests := []struct {
+		name string
+		text string
+		want int
+	}{
+		{"no file", "", 8765},
+		{"a file without the key", "[gateway]\nport = 9000\n", 8765},
+		{"a file that sets the old port", "[control]\nport = 7776\n", 7776},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.toml")
+			if tt.text != "" {
+				path = writeConfig(t, tt.text)
+			}
+			cfg, err := Load(path)
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if cfg.Control.Port != tt.want {
+				t.Errorf("control.port = %d, want %d", cfg.Control.Port, tt.want)
+			}
+		})
+	}
+}
+
 func TestLoadAcceptsTheFormsOfTOML(t *testing.T) {
 	want := Default()
 	want.Gateway.Port = 9000

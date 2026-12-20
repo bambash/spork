@@ -77,7 +77,7 @@ function single(value: string | readonly string[] | undefined): string | undefin
  * @param origin The Origin header of the browser's request.
  * @param host The Host header of the browser's request: the address of the
  *   development server, as the browser knows it.
- * @param daemon The address of the daemon, such as `http://127.0.0.1:7776`.
+ * @param daemon The address of the daemon, such as `http://127.0.0.1:8765`.
  */
 export function originForDaemon(
   origin: string | undefined,
@@ -105,7 +105,7 @@ export function originForDaemon(
  * and, when it has an Origin header, in that too. The browser names the
  * development server in both, so the rule rewrites them.
  *
- * @param daemon The address of the daemon, such as `http://127.0.0.1:7776`.
+ * @param daemon The address of the daemon, such as `http://127.0.0.1:8765`.
  */
 export function daemonProxy(daemon: string): ProxyOptions {
   return {

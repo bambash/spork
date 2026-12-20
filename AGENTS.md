@@ -17,6 +17,8 @@ in the conversation.
 
 - **Do not send a request to ports 8000, 8001 or 8765**, or to any engine that Spork did
   not start in the current test. They belong to the owner's running tools.
+  8765 is also the default control port of Spork. A test never uses it: a test
+  takes its port from the system.
 - **Do not start, stop or load a real engine or model.** Do not run `basalt.exe`,
   `llama-server.exe` or `vllm.exe` except with `--version` or `--help`. Use the fake
   engine.

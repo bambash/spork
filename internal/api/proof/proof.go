@@ -23,7 +23,7 @@
 //	"spork-proof-v1\n" + challenge + "\n" + host
 //
 // where challenge is the text that the caller sent, and host is the value
-// of the Host header of the ping request, such as "127.0.0.1:7776", with
+// of the Host header of the ping request, such as "127.0.0.1:8765", with
 // the letters A to Z in lower case. The caller uses the host and the port
 // that it connected to. The proof is the HMAC in base64url.
 //

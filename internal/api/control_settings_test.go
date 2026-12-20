@@ -27,7 +27,7 @@ func TestControlSettingsOnLoopback(t *testing.T) {
 	got := controlSettingsOfServer(t, h, withBearer(h.token))
 	want := apitypes.ControlSettings{
 		Host:          "127.0.0.1",
-		Port:          7776,
+		Port:          8765,
 		LAN:           false,
 		BoundAddr:     "127.0.0.1:7776",
 		WorkbenchURLs: []string{"http://127.0.0.1:7776/"},
