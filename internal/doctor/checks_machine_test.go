@@ -246,7 +246,7 @@ func TestSparkWithGoodFactsGetsGradeA(t *testing.T) {
 	for _, g := range report.Groups {
 		ids = append(ids, g.ID)
 	}
-	if !slices.Equal(ids, []string{GroupMachine, GroupMemory, GroupPower, GroupRuntimes, GroupStorage, GroupEnv}) {
-		t.Errorf("groups = %v, want machine, memory, power, runtimes, storage, environment", ids)
+	if !slices.Equal(ids, []string{GroupMachine, GroupMemory, GroupRuntimes, GroupStorage, GroupEnv}) {
+		t.Errorf("groups = %v, want machine, memory, runtimes, storage, environment", ids)
 	}
 }

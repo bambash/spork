@@ -30,7 +30,11 @@ func (d *Doctor) Run(ctx context.Context, only ...string) (apitypes.DoctorReport
 	if err := ctx.Err(); err != nil {
 		return apitypes.DoctorReport{}, fmt.Errorf("run the doctor checks: %w", err)
 	}
-	report := d.report(ranAt, checks, results, d.appliedFixes())
+	var retired []apitypes.DoctorFinding
+	if len(only) == 0 {
+		retired = d.retiredFindings()
+	}
+	report := d.report(ranAt, checks, results, d.appliedFixes(), retired)
 	if len(only) == 0 {
 		d.mu.Lock()
 		d.last = &report
@@ -139,21 +143,29 @@ func (d *Doctor) appliedFixes() map[string]bool {
 }
 
 // report builds the report of a run: the findings in groups, in the order
-// of the checks, and the grade.
-func (d *Doctor) report(ranAt time.Time, checks []Check, results []Result, applied map[string]bool) apitypes.DoctorReport {
+// of the checks, then the findings of the applied retired fixes, and the
+// grade.
+func (d *Doctor) report(ranAt time.Time, checks []Check, results []Result, applied map[string]bool, retired []apitypes.DoctorFinding) apitypes.DoctorReport {
 	groups := []apitypes.DoctorGroup{}
 	index := make(map[string]int)
-	findings := make([]apitypes.DoctorFinding, 0, len(checks))
-	for i, c := range checks {
-		f := finding(c, results[i], applied)
+	findings := make([]apitypes.DoctorFinding, 0, len(checks)+len(retired))
+	add := func(group string, f apitypes.DoctorFinding) {
 		findings = append(findings, f)
-		g, ok := index[c.Group]
+		g, ok := index[group]
 		if !ok {
 			g = len(groups)
-			index[c.Group] = g
-			groups = append(groups, apitypes.DoctorGroup{ID: c.Group, Title: groupTitle(c.Group), Findings: []apitypes.DoctorFinding{}})
+			index[group] = g
+			groups = append(groups, apitypes.DoctorGroup{ID: group, Title: groupTitle(group), Findings: []apitypes.DoctorFinding{}})
 		}
 		groups[g].Findings = append(groups[g].Findings, f)
+	}
+	for i, c := range checks {
+		add(c.Group, finding(c, results[i], applied))
+	}
+	// A retired fix belongs to no check. Its finding joins the group of
+	// Spork itself, so its undo stays in view.
+	for _, f := range retired {
+		add(GroupSpork, f)
 	}
 	grade, reason, deductions := Grade(findings)
 	return apitypes.DoctorReport{

@@ -236,9 +236,8 @@ func buildServices(ctx context.Context, w *wiring) error {
 	// fine. The gateway port is read from the gateway host, because a bind
 	// of the gateway can change it while the daemon runs. The machine checks
 	// read the profile of the machine service and the memory reader of the
-	// vitals, so they see the same facts as the workbench. The power checks
-	// read the power plan through doctor.SystemPower; only an explicit apply
-	// or undo of a power fix writes through it.
+	// vitals, so they see the same facts as the workbench. Only the undo of a
+	// retired power fix reads and writes the power plan, through doctor.SystemPower.
 	// The environment checks read the process table, the table of listening
 	// ports, the WSL settings file and the Hugging Face cache through
 	// doctor.SystemEnv. A port of an engine that this fleet started is not

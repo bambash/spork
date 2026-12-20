@@ -111,8 +111,8 @@ function doctorReport(): DoctorReport {
             evidence: [{ label: "driver", value: "620.40" }], field_note: "",
           },
           {
-            check: "power.sleep", title: "Sleep", status: "ok",
-            summary: "The laptop does not sleep on its own while it is plugged in.", explanation: "",
+            check: "device.wifi", title: "Network adapters", status: "ok",
+            summary: "Every network adapter works.", explanation: "",
             evidence: [], field_note: "",
           },
           {

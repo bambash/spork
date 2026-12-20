@@ -23,7 +23,7 @@ is on the disk.
 
 | Pillar | What the user gets |
 |---|---|
-| **Doctor** | A health inspection of the machine: memory share, page file, driver, power and sleep settings, runtimes, disk, caches. Each finding has a plain explanation and, where safe, a fix the user can apply and undo. |
+| **Doctor** | A health inspection of the machine: memory share, page file, driver, runtimes, disk, caches. Each finding has a plain explanation and, where safe, a fix the user can apply and undo. |
 | **Guardrails** | While a model is loaded, Spork keeps the machine out of the sleep states that crash it, and stops Windows from throttling the engine. |
 | **Engines** | Spork installs Basalt, llama.cpp and vLLM, or adopts copies already on the disk. It verifies each download, records the version, watches for new releases, shows what changed, and keeps the previous version for rollback. |
 | **Models** | One library across formats (Basalt packs, GGUF, safetensors). A curated catalog of models verified on RTX Spark. Hugging Face search and downloads that resume and verify. Honest labels for fit and speed. |
@@ -458,6 +458,12 @@ explanation, and the evidence it used.
 - The grade (A, B or C) is a summary of the findings. It is a prompt to look, not a score
   to chase. Every deduction links to its finding.
 - `spork doctor` prints the same findings. `--json` is stable for scripts.
+- Doctor does not check or change power settings (D51). The guards of section 3.2 act
+  while a model runs and change no power plan.
+- The undo journal can hold an entry of a fix that Doctor no longer offers: a retired fix.
+  A full run of the report shows each such entry as an `info` finding in the Spork group,
+  with its undo. Doctor never previews or applies a retired fix, and
+  `spork doctor --undo <id>` puts its old value back.
 
 ## 4. Engine layer
 
@@ -909,4 +915,5 @@ edit old rows; supersede them.
 | D48 | 2026-12-19 | Adds to D46; it replaces nothing that D46 did not already replace. The workbench starts an install that also makes the new copy the default with one click on "Update <engine> to <version>", and the click is the confirmation. A check once a day, while `updates.check` is true (on by default), raises that notice. The check asks an engine's feed at most once a day: a saved answer younger than a day serves it, and a switch turned on runs the check at once, still under that floor. | The owner wants one click from the notice to the new version. A running model is not stopped by an update (D46), so making the new copy the default costs nothing until the next load. The once-a-day floor keeps a daemon that starts often from asking the publisher often. |
 | D49 | 2026-12-19 | A stop of the daemon lets the gateway replies in flight end first, two minutes by default, and takes no new request meanwhile; then it cuts the rest, and a cut stream ends with an error event with the code `gateway_stopping` in the shape of its API. The daemon does the wait, so every caller of the stop route gets it. A signal waits for nothing. | A restart cut streamed replies with no completion marker, and a client could not tell a stop from a network fault. A wait in the daemon keeps the rule in one place, and a stop by the system must not hang for minutes. |
 | D50 | 2026-12-20 | Each engine follows one repository that the owner sets in `engines.repos.<engine>`: GitHub, or a forge with the release API of Gitea and Forgejo, over HTTPS only. Spork reads the setting at each call. A release is verified only by a key that Spork pins. Spork installs an unverified release only from a repository that the owner accepted from this machine; the acceptance names the repository, so a change asks again. A release without a checksum is never installed. `newer` and the update notice compare only copies of one repository; a copy that Spork did not install compares with the default repository as before. Spork installs releases only and builds nothing from source. | The owner runs forks and custom builds. A checksum from a release list proves a complete download, not the publisher, so the owner takes that risk once per repository, and a session from the network must not point the installer at other code. The version numbers of two repositories do not order. A build from source needs tools that the machine may lack. |
+| D51 | 2026-12-20 | Doctor does not check or change power settings: it has no power checks and offers no power fix. An entry of a power fix in the undo journal can still be undone. | The checks cannot know a setup that the owner tuned by hand, and the right values differ by model and by owner. A write of a power plan makes that plan active again, so Windows applies every stored value of it. The vendor tool of the reference machine changes the active plan with the power mode and the charger, so a fix holds for one plan only. |
 
