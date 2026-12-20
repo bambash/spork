@@ -1,11 +1,16 @@
 package enginemgr
 
 import (
+	"bytes"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 )
@@ -142,6 +147,10 @@ func TestLibraryDownloadFailuresLeaveNothing(t *testing.T) {
 			fx.serveLibraries(libraryFiles())
 			fx.editPin(func(p *LibraryPin) { p.Files[1].SHA256 = strings.Repeat("ef", 32) })
 		}, 1},
+		{"a library whose size differs from the pin", apitypes.InstallFailureSizeMismatch, func(fx *fixture) {
+			fx.serveLibraries(libraryFiles())
+			fx.editPin(func(p *LibraryPin) { p.Files[0].Size++ })
+		}, 1},
 		{"an archive entry that leaves the folder", apitypes.InstallFailureArchiveRefused, func(fx *fixture) {
 			files := libraryFiles()
 			files["../evil.dll"] = "invented"
@@ -177,6 +186,55 @@ func TestLibraryDownloadFailuresLeaveNothing(t *testing.T) {
 			}
 			if n := fx.hitsOf(libPath); tc.wantHits >= 0 && n != tc.wantHits {
 				t.Errorf("requests for the archive = %d, want %d", n, tc.wantHits)
+			}
+			fx.assertNothingWritten("")
+		})
+	}
+}
+
+func TestARedirectOfTheLibraryArchiveToAnotherBodyIsRefused(t *testing.T) {
+	cases := []struct {
+		name, code string
+		// wrong returns the body that the other host serves.
+		wrong func(archive []byte) []byte
+	}{
+		{"the same size with other bytes", apitypes.InstallFailureHashMismatch, func(archive []byte) []byte {
+			b := bytes.Clone(archive)
+			b[len(b)-1] ^= 0xff
+			return b
+		}},
+		{"another size", apitypes.InstallFailureSizeMismatch, func(archive []byte) []byte {
+			return append(bytes.Clone(archive), "invented extra bytes"...)
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newFixture(t)
+			fx.dropCopies()
+			archive := fx.serveLibraries(libraryFiles())
+			wrong := tc.wrong(archive)
+			var otherHits atomic.Int32
+			// Another server is another host to the client. The fixture's
+			// client trusts it, because every test server uses the same certificate.
+			other := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				otherHits.Add(1)
+				http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(wrong))
+			}))
+			t.Cleanup(other.Close)
+			fx.redirect(libPath, other.URL+"/elsewhere/archive.zip")
+
+			in := fx.installer()
+			if _, err := in.Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion}); err != nil {
+				t.Fatal(err)
+			}
+			end := fx.wait()
+			if end.State != apitypes.EngineInstallFailed || end.FailedStep != apitypes.EngineInstallStepLibraries ||
+				end.Code != tc.code || end.Message == "" {
+				t.Errorf("end = state %s, step %q, code %q (%s); want failed at libraries with %s",
+					end.State, end.FailedStep, end.Code, end.Message, tc.code)
+			}
+			if fx.hitsOf(libPath) < 1 || otherHits.Load() < 1 {
+				t.Errorf("requests: fixture = %d, other host = %d; want the redirect followed", fx.hitsOf(libPath), otherHits.Load())
 			}
 			fx.assertNothingWritten("")
 		})
