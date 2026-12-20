@@ -907,7 +907,17 @@ func TestStartReportsADaemonThatEndsAtOnce(t *testing.T) {
 		_, _ = f.WriteString("spork: Port 7 is in use [port_in_use]\n")
 		return proc.Identity{PID: 1, Created: 1}, nil
 	}
-	deps.waitProcess = func(context.Context, proc.Identity) {}
+	waited := make(chan struct{})
+	deps.waitProcess = func(context.Context, proc.Identity) { close(waited) }
+	// The command watches the process on another goroutine. The fake clock
+	// passes the whole wait in no real time, so each sleep gives that
+	// goroutine the time to report the end of the process first.
+	sleep := deps.sleep
+	deps.sleep = func(ctx context.Context, d time.Duration) error {
+		<-waited
+		time.Sleep(time.Millisecond)
+		return sleep(ctx, d)
+	}
 
 	code, _, errOut := runDaemonCmd(t, deps, "start")
 	if code != ExitError || !strings.Contains(errOut, "[port_in_use]") || strings.Contains(errOut, "an old line") || !strings.Contains(errOut, logPath) {
