@@ -9,11 +9,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
 
 	"spork/internal/api/apitypes"
+	"spork/internal/notify"
 	"spork/internal/webui"
 )
 
@@ -575,6 +577,15 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 	s.srv.services.EngineCopies = &stubEngineCopies{}
 	s.srv.services.Catalog = &fakeCatalog{}
 	s.srv.services.ModelSettings = &stubModelSettings{out: fakeEngineSettings(t)}
+	notes := notify.Open(notify.Options{Path: filepath.Join(t.TempDir(), notify.FileName)})
+	note, _, err := notes.Raise(t.Context(), notify.Notice{
+		Kind: apitypes.NotifyKindDownloadFinished, Key: "download_finished|d-1a2b3c4d",
+		Params: map[string]string{apitypes.NotifyParamRepo: "example/tern-9b", apitypes.NotifyParamLabel: "Q4_K_M"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.srv.services.Notifications = notes
 	first, second := s.signIn(), s.signIn()
 	at := withHost(s.host)
 	asWorkbench := func(r *http.Request) {
@@ -668,6 +679,11 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 		request(http.MethodPost, "/api/v1/library/gguf-tern-9b-0a1b2c3d/delete", at, withBearer(s.token), withJSON(`{"token":"example-token"}`)),
 		request(http.MethodGet, "/api/v1/library/storage", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/catalog", at, withBearer(s.token)),
+		request(http.MethodGet, "/api/v1/notifications", at, withBearer(s.token)),
+		request(http.MethodPost, "/api/v1/notifications/"+note.ID+"/read", at, withBearer(s.token)),
+		request(http.MethodPost, "/api/v1/notifications/read", at, withBearer(s.token)),
+		request(http.MethodDelete, "/api/v1/notifications/"+note.ID, at, withBearer(s.token)),
+		request(http.MethodDelete, "/api/v1/notifications", at, withBearer(s.token)),
 
 		request(http.MethodGet, "/api/v1/nothing", at, withBearer(s.token)),
 		request(http.MethodDelete, "/api/v1/meta", at, withBearer(s.token)),

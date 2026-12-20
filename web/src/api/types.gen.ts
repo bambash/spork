@@ -4024,6 +4024,185 @@ export interface Meta {
 }
 
 //////////
+// source: notifications.go
+
+/**
+ * TopicNotification is the topic of the event that the daemon sends when
+ * the list of the notifications changes. Its data is a NotificationChange.
+ */
+export const TopicNotification = "notification";
+/**
+ * NotifyKindLoadFailed: a model did not load. The engine ended before
+ * the model was ready. Parameters: model_name, class.
+ */
+export const NotifyKindLoadFailed = "load_failed";
+/**
+ * NotifyKindDownloadFinished: a download of the Hub has every file, and
+ * the library lists its model. Parameters: repo, label.
+ */
+export const NotifyKindDownloadFinished = "download_finished";
+/**
+ * NotifyKindDownloadFailed: a download of the Hub failed. Parameters:
+ * repo, label, code.
+ */
+export const NotifyKindDownloadFailed = "download_failed";
+/**
+ * NotifySeverityInfo: something ended well. Its popup leaves by itself.
+ */
+export const NotifySeverityInfo = "info";
+/**
+ * NotifySeverityWarning: something needs a look. Its popup stays until
+ * it is closed.
+ */
+export const NotifySeverityWarning = "warning";
+/**
+ * NotifySeverityProblem: something failed. Its popup stays until it is
+ * closed.
+ */
+export const NotifySeverityProblem = "problem";
+/**
+ * The pages that a notification leads to: the IDs of the routes of the
+ * workbench.
+ */
+export const NotifyTargetServe = "serve";
+/**
+ * The pages that a notification leads to: the IDs of the routes of the
+ * workbench.
+ */
+export const NotifyTargetModels = "models";
+/**
+ * The pages that a notification leads to: the IDs of the routes of the
+ * workbench.
+ */
+export const NotifyTargetDiscover = "discover";
+/**
+ * The pages that a notification leads to: the IDs of the routes of the
+ * workbench.
+ */
+export const NotifyTargetEngines = "engines";
+/**
+ * NotifyParamModelName is the name of a model as the Serve page shows
+ * it.
+ */
+export const NotifyParamModelName = "model_name";
+/**
+ * NotifyParamClass is why an engine ended: InstanceFailure.Class.
+ */
+export const NotifyParamClass = "class";
+/**
+ * NotifyParamRepo is the repo ID of a download: owner/name.
+ */
+export const NotifyParamRepo = "repo";
+/**
+ * NotifyParamLabel is the label of the choice of a download. It is
+ * empty for a checkpoint.
+ */
+export const NotifyParamLabel = "label";
+/**
+ * NotifyParamCode is the code of a failure.
+ */
+export const NotifyParamCode = "code";
+/**
+ * NotifyChangeRaised: a new notification. Entry holds it.
+ */
+export const NotifyChangeRaised = "raised";
+/**
+ * NotifyChangeRead: a notification was read. An empty ID means all of
+ * them.
+ */
+export const NotifyChangeRead = "read";
+/**
+ * NotifyChangeDismissed: a notification was dismissed. An empty ID
+ * means all of them.
+ */
+export const NotifyChangeDismissed = "dismissed";
+/**
+ * NotifyChangeResolved: a notification left the list because its fact
+ * is no longer true.
+ */
+export const NotifyChangeResolved = "resolved";
+/**
+ * CodeNotificationNotFound is the code of the error for an ID that names no
+ * notification. The list holds no such notification: it may have been
+ * dismissed. The status is 404.
+ */
+export const CodeNotificationNotFound = "notification_not_found";
+/**
+ * NotificationEntry is one notification. The daemon sends no words: the
+ * workbench writes them from Kind and Params.
+ */
+export interface NotificationEntry {
+  /**
+   * ID names the notification in the routes, such as "n-1a2b3c4d".
+   */
+  id: string;
+  /**
+   * Kind is one of the NotifyKind constants. A newer daemon can send a
+   * kind that a workbench does not know.
+   */
+  kind: string;
+  /**
+   * Severity is one of the NotifySeverity constants.
+   */
+  severity: string;
+  /**
+   * Params are the values of the words of the kind, by NotifyParam name.
+   * Each value is a text of at most 200 bytes.
+   */
+  params: { [key: string]: string};
+  /**
+   * CreatedAt is when the notification was raised.
+   */
+  created_at: string /* RFC 3339 */;
+  /**
+   * Read is true after the owner saw it.
+   */
+  read: boolean;
+  /**
+   * Target is the page that the notification leads to: one of the
+   * NotifyTarget constants.
+   */
+  target: string;
+  /**
+   * Action is the action that the workbench offers on the notification,
+   * or empty for none.
+   */
+  action: string;
+}
+/**
+ * NotificationList is the answer of GET /api/v1/notifications and of the
+ * routes that read or dismiss notifications.
+ */
+export interface NotificationList {
+  /**
+   * Notifications are the notifications, the newest first.
+   */
+  notifications: NotificationEntry[];
+  /**
+   * Unread is the number of notifications that are not read.
+   */
+  unread: number /* int */;
+}
+/**
+ * NotificationChange is the data of the event TopicNotification.
+ */
+export interface NotificationChange {
+  /**
+   * Change is one of the NotifyChange constants.
+   */
+  change: string;
+  /**
+   * ID names the notification. It is empty for a change of all of them.
+   */
+  id: string;
+  /**
+   * Entry is the new notification for NotifyChangeRaised, and null
+   * otherwise.
+   */
+  entry: NotificationEntry | null;
+}
+
+//////////
 // source: settings.go
 
 /**

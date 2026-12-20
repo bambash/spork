@@ -233,6 +233,14 @@ func TestWireForm(t *testing.T) {
 			`{"id":"gguf:heron-7b-Q4_K_M.gguf","kind":"gguf","label":"Q4_K_M","quant":"Q4_K_M","size_bytes":null,"complete":true,` +
 				`"files":[{"path":"heron-7b-Q4_K_M.gguf","size_bytes":null,"sha256":"","role":"weights"}]}`,
 		},
+		{
+			"a notification change",
+			NotificationChange{Change: NotifyChangeRaised, ID: "n-1a2b3c4d", Entry: &NotificationEntry{
+				ID: "n-1a2b3c4d", Kind: NotifyKindDownloadFailed, Severity: NotifySeverityProblem,
+				Params: map[string]string{"repo": "example/tern-9b"}, CreatedAt: at, Target: NotifyTargetDiscover,
+			}},
+			`{"change":"raised","id":"n-1a2b3c4d","entry":{"id":"n-1a2b3c4d","kind":"download_failed","severity":"problem","params":{"repo":"example/tern-9b"},"created_at":"2031-03-04T05:06:07Z","read":false,"target":"discover","action":""}}`,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

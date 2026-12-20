@@ -115,6 +115,7 @@ The table is in layer order: entry points first, leaf packages last.
 | `internal/bench` | Benchmarks and results. |
 | `internal/gateway` | The data-plane proxy, keys, load on demand, the request log. |
 | `internal/usage` | Usage history. |
+| `internal/notify` | The notifications of the workbench: the list, its file, the keys that stop duplicates, and the sources that turn the events of other services into notifications. It imports `store`, `events` and `api/apitypes`, and nothing else from Spork. |
 | `internal/fleet` | Instances, admission, the load queue, eviction, re-attach. |
 | `internal/advisor` | Turns a failure into an explanation and next steps. |
 | `internal/doctor` | Checks, findings, fixes, the undo journal, the grade. |
@@ -171,7 +172,7 @@ run\admin.token        admin API token (readable by the user only)
 run\sessions.json      the workbench sessions, as digests (readable by the user only)
 run\password.json      the workbench password as a salted PBKDF2 hash, when one is set (readable by the user only)
 run\instances\<id>\    files of one engine start: its key files (owner only), a rendered config
-state\*.json           fleet, the saved launch settings of each model (model-settings.json, readable by the user only), installations, jobs, doctor journal, integrations journal (integrations-journal.json: one entry for each applied change, with the SHA-256 of what Spork wrote; no key value), API keys as salted hashes (keys.json, readable by the user only) and their last use (keys-used.json)
+state\*.json           fleet, the saved launch settings of each model (model-settings.json, readable by the user only), installations, jobs, doctor journal, integrations journal (integrations-journal.json: one entry for each applied change, with the SHA-256 of what Spork wrote; no key value), API keys as salted hashes (keys.json, readable by the user only) and their last use (keys-used.json), notifications (notifications.json, readable by the user only: at most 200 notifications, and the key of each dismissed one for 30 days)
 <file>.spork-backup-<UTC time>   a copy beside a settings file of another program, made before Spork changes that file on an applied integration (owner only); Undo puts it back and removes it
 recipes\*.toml         launch settings per model
 engines\<engine>\<version>\   managed engine installs
@@ -307,6 +308,10 @@ retention. There is no database (decision D7).
   event-stream client cannot send a bearer token. The topics `hello` and `lagged` belong
   to the stream itself: the first event is `hello`, and a reader that fell behind gets
   `lagged` with the number of events it missed.
+- The notifications of the workbench are under `/api/v1/notifications`: the list, read and
+  dismiss, for one or all. Every change of the list sends the topic `notification`. A new
+  notification carries itself, so an open page shows it at once. A session of the network
+  may read and dismiss notifications.
 
 ### 2.5 The data plane
 
@@ -669,6 +674,17 @@ and scripts are in the binary. It is the same in the native window and in a brow
 Design rules are in brand.md. The short form: labels on controls are literal; personality
 lives in headings, empty states and status lines; a plain-speech switch removes it.
 
+**Notifications.** A fact that the owner should act on, such as a load that failed or a
+download that ended, becomes a notification. A new one shows as a popup on the page that is
+open, and stays in the list of the notification button until it is dismissed. The daemon
+sends a kind and parameters, never words: the workbench writes the title, the text and the
+button of each kind from its string table, so every word follows brand.md and no text of
+the server becomes markup. A notification has a key that names its fact. The same fact
+raises one notification, and a dismissed key keeps it away for 30 days. A source withdraws
+a notification whose fact is no longer true. A parameter is a name of at most 200 bytes,
+never a path, a secret or a prompt. Spork shows no notification of the operating system and
+plays no sound.
+
 ## 9. Build, test and release
 
 - Go 1.26, `CGO_ENABLED=0` for release builds, target `windows/arm64`. All packages also
@@ -733,3 +749,4 @@ edit old rows; supersede them.
 | D40 | 2026-12-19 | Replaces the loopback-only rule of D3 for the control listener. The control listener may bind every IPv4 address with `control.host` = `0.0.0.0`, `control.lan` true and a workbench password; a start without a password falls back to `127.0.0.1` and reports it. A device on the network signs in with the password. A session made on the network cannot change the workbench address or the password, and setting or clearing the password ends every such session. There is no TLS. | The owner wants the workbench on other devices without a command on the machine. A password is the least that keeps the admin surface from every device on the network, and a slow salted hash makes a copied file slow to crack. A session made on the network is limited so that a password read off the network cannot lock the owner out. TLS needs a certificate that a browser trusts on a local address, which is a feature of its own. |
 | D41 | 2026-12-19 | A start with no settings uses the saved settings of the model. On an engine whose cache grows with the conversation, a start whose settings hold no context length gets the full context of the model. A start with settings uses those alone. | A model that states a context of a million tokens started with the engine default of 8,192 tokens and refused a prompt of 40,000. On such an engine the full context costs no memory at the start, so the default takes nothing from the owner. An engine that may hold memory for the whole context keeps its own default until the owner decides. |
 | D42 | 2026-12-19 | A load on demand that fails before its model is ready brings back the model that its swap unloaded, once. The fleet remembers the failed load in memory for 15 minutes, keyed by the model files, the engine copy and the launch settings; while the record holds, the gateway answers a request for that model at once and starts and stops nothing. A load from the workbench always tries. | A client that sends the same request again unloaded the working model and started the engine at each try, and left nothing loaded. The record lives in memory only, so a restart of the daemon, a change of the files, the engine or the settings, or a load by the owner gives the model a new try. |
+| D43 | 2026-12-19 | The daemon keeps the notifications of the workbench and sends each as a kind with parameters. The workbench writes the words. A key per fact stops duplicates, and a dismissed key is remembered for 30 days. | The words follow the string table and plain speech, and no text of the server is shown as markup. A check that runs every day must not raise the same fact every day. |

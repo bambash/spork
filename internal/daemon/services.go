@@ -413,6 +413,12 @@ func buildServices(ctx context.Context, w *wiring) error {
 	// uses them for every start that names no settings.
 	w.services.ModelSettings = fleetMgr
 
+	// The notifications of the workbench. They learn of a load that failed
+	// and of a download that ended from the events of the fleet and of the
+	// downloads, and keep their list in the state folder. Demo mode has them
+	// too: a load of the fake engine can fail.
+	w.services.Notifications = startNotifications(ctx, w)
+
 	// Add a new service above this line.
 
 	// The control API.
