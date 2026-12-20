@@ -794,3 +794,36 @@ func FuzzStringsSurviveTheFile(f *testing.F) {
 		}
 	})
 }
+
+func TestEngineReposRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	cfg := Default()
+	cfg.Engines.Repos.Basalt = EngineRepo{Repo: "https://forge.example/team/basalt", Accepted: "https://forge.example/team/basalt"}
+	if err := Save(path, cfg); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	if !strings.Contains(text, "[engines]") || !strings.Contains(text, `repos.basalt.repo = "https://forge.example/team/basalt"`) {
+		t.Errorf("the file does not hold the repository as dotted keys under [engines]:\n%s", text)
+	}
+	back, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !reflect.DeepEqual(back, cfg) {
+		t.Errorf("Load after Save = %+v, want %+v", back.Engines.Repos, cfg.Engines.Repos)
+	}
+
+	if got, err := Load(writeConfig(t, "[engines.repos.llamacpp]\nrepo = \"someone/llama.cpp\"\n")); err != nil || got.Engines.Repos.LlamaCpp.Repo != "someone/llama.cpp" {
+		t.Errorf("a hand-written repository = %+v, %v; want someone/llama.cpp", got.Engines.Repos, err)
+	}
+	_, err = Load(writeConfig(t, "[engines.repos.fake]\nrepo = \"a/b\"\n"))
+	var p Problem
+	if !errors.As(err, &p) || p.Code != CodeInvalidFile {
+		t.Errorf("an unknown engine in the file: error = %v, want %s", err, CodeInvalidFile)
+	}
+}

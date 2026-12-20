@@ -330,3 +330,35 @@ func TestNoteManagedKeepsTheFactsOfTheInstall(t *testing.T) {
 		t.Errorf("new copy = %+v, want adopted and no managed facts", o)
 	}
 }
+
+func TestTheRecordKeepsTheRepositoryOfAManagedCopy(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	s := Open(path, nil, nil, nil)
+	dir := filepath.Join(t.TempDir(), "engines", "basalt", "1.2.0")
+	inst := engine.Installation{Engine: engine.Basalt, Version: "1.2.0", Root: dir, Health: engine.HealthOK}
+	r, err := s.NoteManaged(engine.Basalt, dir, inst, Managed{Channel: "upstream", Repo: "someone/basalt-fork", Tag: "v1.2.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Managed == nil || r.Managed.Repo != "someone/basalt-fork" {
+		t.Fatalf("record = %+v, want the repository kept", r)
+	}
+	if again := Open(path, nil, nil, nil); again.Records() == nil {
+		t.Fatal("reopen lost the records")
+	} else if got, ok := again.Get(r.ID); !ok || got.Managed == nil || got.Managed.Repo != "someone/basalt-fork" {
+		t.Errorf("after a restart the record = %+v, want the repository kept", got)
+	}
+
+	// A record that names no repository came from the default one.
+	bare := filepath.Join(t.TempDir(), "engines", "basalt", "1.1.0")
+	if _, err := s.NoteManaged(engine.Basalt, bare, inst, Managed{Channel: "upstream", Tag: "v1.1.0"}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(data), `"repo"`) != 1 {
+		t.Errorf("the file holds %d repo keys, want 1: a copy without a repository writes none", strings.Count(string(data), `"repo"`))
+	}
+}

@@ -48,7 +48,8 @@ func (s engineUpdateSource) Engines(ctx context.Context) ([]notify.EngineInfo, e
 	}
 	var out []notify.EngineInfo
 	for _, e := range list.Engines {
-		if _, err := s.installs.Releases(ctx, e.ID, false); hasNoChannel(err) {
+		res, err := s.installs.Releases(ctx, e.ID, false)
+		if hasNoChannel(err) {
 			continue
 		}
 		info := notify.EngineInfo{ID: e.ID, Name: e.Name}
@@ -60,6 +61,12 @@ func (s engineUpdateSource) Engines(ctx context.Context) ([]notify.EngineInfo, e
 		}
 		if info.DefaultVersion == "" {
 			info.DefaultVersion = e.Version
+		}
+		// A default copy from another repository does not order against these
+		// releases: the check offers nothing, and the notices of the engine
+		// leave.
+		if err == nil && !res.DefaultComparable {
+			info.DefaultVersion = ""
 		}
 		out = append(out, info)
 	}
@@ -90,9 +97,10 @@ func (s engineUpdateSource) savedAnswer(ctx context.Context, id string) (apitype
 }
 
 // Releases reads the releases of one engine from its feed. A feed that
-// could not be read is an error, so the checker raises nothing. An
-// engine's releases that can be installed are signed and have an archive
-// for this platform.
+// could not be read is an error, so the checker raises nothing. A release
+// counts when it has an archive for this platform and the files that hold
+// its checksums. A release of a repository that is not accepted counts too:
+// its notice opens the Engines page, which says why it cannot install yet.
 func (s engineUpdateSource) Releases(ctx context.Context, id string) ([]notify.EngineRelease, error) {
 	res, saved := s.savedAnswer(ctx, id)
 	if !saved {
@@ -110,7 +118,7 @@ func (s engineUpdateSource) Releases(ctx context.Context, id string) ([]notify.E
 		out = append(out, notify.EngineRelease{
 			Version:     r.Version,
 			Prerelease:  r.Prerelease,
-			Installable: r.Signed && r.ArchiveBytes > 0,
+			Installable: r.Installable || r.Blocked == apitypes.EngineReleaseBlockedNotAccepted,
 		})
 	}
 	return out, nil

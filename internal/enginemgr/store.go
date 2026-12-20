@@ -98,7 +98,11 @@ type Record struct {
 type Managed struct {
 	// Channel names the source, such as "upstream".
 	Channel string `json:"channel"`
-	// Tag and Commit are the release as its signed manifest names it.
+	// Repo is the repository that the copy came from, in its canonical form.
+	// A record that Spork wrote before it kept the repository has none: such
+	// a copy came from the default repository of its engine.
+	Repo string `json:"repo,omitempty"`
+	// Tag and Commit are the release as its manifest names it.
 	Tag    string `json:"tag"`
 	Commit string `json:"commit"`
 	// Archive is the file name of the archive, and ArchiveSHA256 its hash.

@@ -20,27 +20,40 @@ type Archive struct {
 	Name, URL string
 	Size      int64
 	SHA256    string
+	// Verified is true when a key that Spork pins signed the manifest that
+	// names the archive.
+	Verified bool
 }
 
 // Channel is what an install job needs to know of one engine: where its
 // releases are, how to check a release, and how its copy is laid out. The
 // knowledge is the adapter's; this interface keeps the job the same for
-// every engine.
+// every engine. The repository comes with each call, so a change of the
+// setting needs no new channel. A new engine adds a channel and nothing else
+// in this package.
 type Channel interface {
 	// Engine is the ID of the engine.
 	Engine() engine.ID
-	// Feed is the release feed of the engine.
-	Feed() fetch.Feed
-	// ManifestAssets are the files that a release needs for an install,
-	// such as the manifest and its signature.
-	ManifestAssets() []string
+	// Feed is the release feed of the repository repo. A channel may keep a
+	// feed of its own for the default repository.
+	Feed(repo Repo) fetch.Feed
+	// ChecksumAssets are the files of a release that hold the checksums of
+	// its archives, such as a manifest. A release that lacks one is never
+	// installed. Empty means that Resolve finds the checksums elsewhere.
+	ChecksumAssets() []string
+	// SignatureAssets are the files of a release that carry a signature of a
+	// key that Spork pins. Empty means that the engine has no pinned key, so
+	// no release of it is verified.
+	SignatureAssets() []string
 	// ArchiveName is the file name of the archive of a version for a
 	// platform.
 	ArchiveName(version, platform string) string
-	// Resolve reads and verifies the manifest of the release of version
-	// and returns its archive for platform. An error that is a refusal has
-	// an InstallCode method.
-	Resolve(ctx context.Context, client *fetch.Client, version, platform string) (Archive, error)
+	// Resolve reads the release of version from repo and returns its archive
+	// for platform, with Verified set when a pinned key checked it. From the
+	// default repository a channel with a pinned key refuses a release that
+	// the key does not check. An error that is a refusal has an InstallCode
+	// method.
+	Resolve(ctx context.Context, client *fetch.Client, repo Repo, version, platform string) (Archive, error)
 	// CheckLayout checks the unpacked archive in dir and returns the root
 	// of the copy in it.
 	CheckLayout(dir, version, platform string) (string, error)
@@ -73,28 +86,41 @@ func NewBasaltChannel(spec basalt.InstallSpec, adapter *basalt.Adapter) Channel 
 // Engine returns engine.Basalt.
 func (c basaltChannel) Engine() engine.ID { return engine.Basalt }
 
-// Feed returns the release feed of Basalt.
-func (c basaltChannel) Feed() fetch.Feed { return c.spec.Feed }
-
-// ManifestAssets returns the manifest and its signature.
-func (c basaltChannel) ManifestAssets() []string {
-	return []string{basalt.ManifestName, basalt.SignatureName}
+// Feed returns the feed of the spec for the default repository, and the feed
+// of repo otherwise.
+func (c basaltChannel) Feed(repo Repo) fetch.Feed {
+	if repo.Default {
+		return c.spec.Feed
+	}
+	return repo.Feed
 }
+
+// ChecksumAssets returns the manifest.
+func (c basaltChannel) ChecksumAssets() []string { return []string{basalt.ManifestName} }
+
+// SignatureAssets returns the signature of the manifest.
+func (c basaltChannel) SignatureAssets() []string { return []string{basalt.SignatureName} }
 
 // ArchiveName returns the file name of the archive of Basalt.
 func (c basaltChannel) ArchiveName(version, platform string) string {
 	return basalt.ArchiveName(version, platform)
 }
 
-// Resolve reads and verifies the signed manifest of the release.
-func (c basaltChannel) Resolve(ctx context.Context, client *fetch.Client, version, platform string) (Archive, error) {
-	a, err := c.spec.ReadManifest(ctx, client, version, platform)
+// Resolve reads the manifest of the release. From the default repository the
+// signature must be valid; from another one a manifest without a valid
+// signature counts as not verified.
+func (c basaltChannel) Resolve(ctx context.Context, client *fetch.Client, repo Repo, version, platform string) (Archive, error) {
+	spec := c.spec
+	if !repo.Default {
+		spec.Feed, spec.DownloadBase = repo.Feed, repo.DownloadBase
+	}
+	a, err := spec.ReadRelease(ctx, client, version, platform, repo.Default)
 	if err != nil {
 		return Archive{}, err
 	}
 	return Archive{
 		Version: a.Version, Tag: a.Tag, Commit: a.Commit, MinDriver: a.MinDriver,
-		Name: a.Name, URL: a.URL, Size: a.Size, SHA256: a.SHA256,
+		Name: a.Name, URL: a.URL, Size: a.Size, SHA256: a.SHA256, Verified: a.Verified,
 	}, nil
 }
 

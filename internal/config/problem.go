@@ -104,6 +104,12 @@ const (
 	// CodeOutOfRange: a number that is not a port is below the least or above
 	// the most that its setting takes.
 	CodeOutOfRange = "out_of_range"
+	// CodeRepoInvalid: the repository of an engine is not owner/name or the
+	// address of a repository.
+	CodeRepoInvalid = "repo_invalid"
+	// CodeRepoNotHTTPS: the address of the repository of an engine does not
+	// use HTTPS.
+	CodeRepoNotHTTPS = "repo_not_https"
 )
 
 // The codes of the errors from Load, Save, Get, Set, ResolveHome and

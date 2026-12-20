@@ -146,6 +146,16 @@ func (c Config) validate(goos string) []Problem {
 			for n, dir := range c.Engines.Dirs {
 				folder(d.Key, fmt.Sprintf("Entry %d of %s", n+1, d.Key), dir)
 			}
+
+		default:
+			// The repository of an engine. Empty means the default repository.
+			if strings.HasPrefix(d.Key, "engines.repos.") {
+				if text, ok := values[i].value.Interface().(string); ok {
+					if p, bad := repositoryProblem(d.Key, text); bad {
+						problems = append(problems, p)
+					}
+				}
+			}
 		}
 	}
 

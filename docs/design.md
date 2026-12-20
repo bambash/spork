@@ -282,7 +282,7 @@ retention. There is no database (decision D7).
   it; `spork password clear` and `DELETE /api/v1/auth/password` clear it. It is in no log, no error and no answer.
 - A session records where it was made: on this machine (a request from a loopback address or from an address
   of the machine) or on the network. Only the admin token and a session of this machine may change the
-  workbench address or set or clear the password; a session of the network gets `local_session_required`.
+  workbench address or the repository of an engine, or set or clear the password; a session of the network gets `local_session_required`.
   Setting or clearing the password ends every session of the network, also when the command line does it
   while the daemon runs: such a session keeps a stamp of the password that it was made under.
 - The connection is plain HTTP. On the network, anybody who can watch the network can read the password and
@@ -514,8 +514,14 @@ An installation is one copy of one engine version.
 - **Adopted**: the user pointed Spork at a copy that already exists. Spork reads it and
   runs it, and never changes or removes it.
 
-Each engine has a **channel** per source (for example llama.cpp has `upstream` and
-`unsloth`). The install steps for each engine are in field-notes.md. In short:
+Each engine follows one repository, which `engines.repos.<engine>.repo` names: `owner/name` for GitHub, or
+`https://host/owner/name` for another forge with the release API of Gitea and Forgejo. Empty means the default
+repository of the engine: `jesdga95/basalt`, `ggml-org/llama.cpp` or `devjeonghwan/vllm-for-rtx-spark`. Spork
+takes HTTPS addresses only, and an address with a user name or a password is refused. The install reads the
+setting at each call, so a change takes effect at the next read of the releases, with no restart.
+`GET` and `PUT /api/v1/engines/{engine}/repository` read and change it; a change needs the admin token or a
+session of this machine. A **channel** holds what an install needs to know of one engine; the repository comes
+with each call. The install steps for each engine are in field-notes.md. In short:
 
 | Engine | Source | Verification | Extra steps |
 |---|---|---|---|
@@ -523,15 +529,26 @@ Each engine has a **channel** per source (for example llama.cpp has `upstream` a
 | llama.cpp | Release archive | SHA-256 from the release manifest | CUDA runtime libraries beside the binary |
 | vLLM port | Release archive with a wheel | SHA-256 of the wheel from the archive | A Python 3.13 Arm64 environment made with `uv`; packages from the NVIDIA index |
 
+A release is **verified** when its manifest carries a valid signature of a key that Spork pins. Today that is
+Basalt from its default repository, or from a mirror that serves the same signed files. Every other release is
+**unverified**: its checksum proves that the download is complete, and it does not prove who published it. Spork
+installs an unverified release only from a repository that the owner accepted. `engines.repos.<engine>.accepted`
+holds that repository, and it counts only while it equals the repository that Spork follows, so a change of the
+repository asks again. The install refuses an unverified release from a repository that is not accepted with
+`repository_not_accepted`, and a release without a checksum with `checksum_missing`, before it downloads the
+archive. From its default repository Basalt still needs the signature: acceptance does not relax it.
+
 Spork provides `uv` itself (one verified download) and never uses the system Python.
 
-Spork installs Basalt now. llama.cpp and vLLM are adopted only. An install is a job of these steps,
+Spork installs Basalt now, from any repository. llama.cpp and vLLM have a repository setting and are adopted only
+until they have a channel. An install is a job of these steps,
 each with a stable failure code:
 
-1. Read `release.json` and `release.json.minisig` of the release at the pinned address, check the
-   signature with the pinned key, and check that the trusted comment is `basalt v<version>` and that
-   the manifest names that version and its tag. A signed manifest of another release is refused, so
-   a mirror cannot serve an older release in place of the one asked for.
+1. Read `release.json` of the release from the repository, and `release.json.minisig` when the release has one.
+   From the default repository the signature of the pinned key must be valid. From another repository a valid
+   signature makes the release verified, and otherwise the manifest is read as a list of checksums and the release
+   is unverified. A valid signature must have the trusted comment `basalt v<version>`, and the manifest must name
+   that version and its tag, so a mirror cannot serve an older release in place of the one asked for.
 2. Check the free space (twice the archive and 4 GB for the Python environment) and the driver:
    branch R616 or newer on Windows on Arm (FN-32), otherwise the minimum of the manifest. The driver
    version comes from the machine profile. A version that Spork cannot read is a warning.
@@ -549,7 +566,7 @@ each with a stable failure code:
    only managed Pythons in `tools\python`; it reads no config file of the user.
 8. Run `basalt doctor --json` in the copy with a port that the system chose free, so the check
    touches no port that a running engine holds. A failed check fails the install.
-9. Add the folder to `engines.dirs`, record the copy as managed with the tag, the commit, the
+9. Add the folder to `engines.dirs`, record the copy as managed with the repository, the tag, the commit, the
    SHA-256 of the archive, the source of cuBLAS and the version of `uv`, and remove the marker. With
    `make_default` the job then makes the copy the default.
 
@@ -569,15 +586,23 @@ a session of this machine; the remove of a registered copy, which only forgets i
 
 ### 4.3 Updates and rollback
 
-- Spork reads the release feed of each engine that it can install 2 minutes after the daemon
+- Spork reads the release feed of the repository of each engine that it can install 2 minutes after the daemon
   starts and then once a day, while `updates.check` is true, which is the default. A saved
   answer younger than a day serves the check without a request (D48). The Settings
   page turns it off and shows when the last check ran. With it off, no request leaves the machine
-  for it. The Engines page also reads a feed when the user asks. A read of the releases without
+  for it, for any repository. The Engines page also reads a feed when the user asks. A read of the releases without
   that request answers from the cache and sends nothing.
-- A release that is newer than the default copy, is not a pre-release, has a signed manifest and
-  an asset for this machine, and is not installed yet raises the notification "Update <engine> to
-  <version>" (section 8). The same release raises it once. A check that fails raises nothing.
+- `newer` and the update notification compare a release only with a default copy of the same repository. A managed
+  copy records the repository that it came from; a record without one came from the default repository of its
+  engine. When the default copy comes from another repository, or is a copy that Spork did not install while the
+  engine follows another repository than its default, the Engines page offers the latest release (`latest`) and the
+  check raises no notification. A copy that Spork did not install compares by version with the releases of the
+  default repository, as before. Within one repository, two tags of three numbers order by number, and other tags
+  order by the time of publication.
+- A release that is newer than the default copy, is not a pre-release, has an asset for this machine and the files
+  that hold its checksums, and is not installed yet raises the notification "Update <engine> to <version>"
+  (section 8). For a repository that is not accepted, the notification opens the Engines page and installs nothing.
+  The same release raises it once. A check that fails raises nothing.
 - The button of that notification is the confirmation. It installs the release **beside** the
   current version and makes it the default when the install ends well. Nothing is stopped: a model
   that runs keeps the copy it started with until it is loaded again, and the notification that
@@ -882,4 +907,5 @@ edit old rows; supersede them.
 | D47 | 2026-12-19 | The model list of the gateway states the context that a request gets (the loaded instance, else the saved context setting, else the model files) under `context_length` and `context_window`, the longest reply under `max_output_tokens` and `max_completion_tokens`, the input modalities under `architecture`, and the owner's reasoning facts. The owner sets the longest reply, images, reasoning and the reasoning levels of each model in Spork; the facts change no start. | A harness sizes its prompts and its replies from the model list, so the list must state what the engine holds, not what the model file says. A proxy in front of Spork passes on only what the list states in the keys that it knows, and one known proxy reads `context_window` and nothing else. The longest reply by default leaves three quarters of the context for the prompt, so an engine does not refuse a request for the sum of the two. |
 | D48 | 2026-12-19 | Adds to D46; it replaces nothing that D46 did not already replace. The workbench starts an install that also makes the new copy the default with one click on "Update <engine> to <version>", and the click is the confirmation. A check once a day, while `updates.check` is true (on by default), raises that notice. The check asks an engine's feed at most once a day: a saved answer younger than a day serves it, and a switch turned on runs the check at once, still under that floor. | The owner wants one click from the notice to the new version. A running model is not stopped by an update (D46), so making the new copy the default costs nothing until the next load. The once-a-day floor keeps a daemon that starts often from asking the publisher often. |
 | D49 | 2026-12-19 | A stop of the daemon lets the gateway replies in flight end first, two minutes by default, and takes no new request meanwhile; then it cuts the rest, and a cut stream ends with an error event with the code `gateway_stopping` in the shape of its API. The daemon does the wait, so every caller of the stop route gets it. A signal waits for nothing. | A restart cut streamed replies with no completion marker, and a client could not tell a stop from a network fault. A wait in the daemon keeps the rule in one place, and a stop by the system must not hang for minutes. |
+| D50 | 2026-12-20 | Each engine follows one repository that the owner sets in `engines.repos.<engine>`: GitHub, or a forge with the release API of Gitea and Forgejo, over HTTPS only. Spork reads the setting at each call. A release is verified only by a key that Spork pins. Spork installs an unverified release only from a repository that the owner accepted from this machine; the acceptance names the repository, so a change asks again. A release without a checksum is never installed. `newer` and the update notice compare only copies of one repository; a copy that Spork did not install compares with the default repository as before. Spork installs releases only and builds nothing from source. | The owner runs forks and custom builds. A checksum from a release list proves a complete download, not the publisher, so the owner takes that risk once per repository, and a session from the network must not point the installer at other code. The version numbers of two repositories do not order. A build from source needs tools that the machine may lack. |
 

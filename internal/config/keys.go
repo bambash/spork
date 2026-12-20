@@ -16,17 +16,27 @@ type setting struct {
 }
 
 // settings lists the settings of cfg in the order of the struct. That is the
-// order of the config file and of every listing. The values can be set.
+// order of the config file and of every listing. The values can be set. A
+// field that is a struct is a table of settings: its key adds the toml tag of
+// each of its fields, as in engines.repos.basalt.repo.
 func settings(cfg *Config) []setting {
 	root := reflect.ValueOf(cfg).Elem()
 	var out []setting
 	for i := range root.NumField() {
-		section := root.Field(i)
-		sectionName := root.Type().Field(i).Tag.Get("toml")
-		for j := range section.NumField() {
-			name := section.Type().Field(j).Tag.Get("toml")
-			out = append(out, setting{key: sectionName + "." + name, value: section.Field(j)})
+		out = appendSettings(out, root.Type().Field(i).Tag.Get("toml"), root.Field(i))
+	}
+	return out
+}
+
+// appendSettings adds the fields of the struct v under the key prefix.
+func appendSettings(out []setting, prefix string, v reflect.Value) []setting {
+	for j := range v.NumField() {
+		key := prefix + "." + v.Type().Field(j).Tag.Get("toml")
+		if field := v.Field(j); field.Kind() == reflect.Struct {
+			out = appendSettings(out, key, field)
+			continue
 		}
+		out = append(out, setting{key: key, value: v.Field(j)})
 	}
 	return out
 }
@@ -45,7 +55,7 @@ func find(cfg *Config, key string) (setting, bool) {
 // handle. Only a change to Config can cause it, and the tests of this
 // package then fail at once.
 func (s setting) unsupported() string {
-	return fmt.Sprintf("config: the setting %s has the type %s; a setting is an int, a bool, a string or a []string", s.key, s.value.Type())
+	return fmt.Sprintf("config: the setting %s has the type %s; a setting is an int, a bool, a string, a []string or a struct of them", s.key, s.value.Type())
 }
 
 // isList reports whether the setting holds a list.

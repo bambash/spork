@@ -172,6 +172,8 @@ type Installer struct {
 	wg   sync.WaitGroup
 	// uvMu lets one job at a time get uv.
 	uvMu sync.Mutex
+	// cfgMu lets one save of a repository setting run at a time.
+	cfgMu sync.Mutex
 
 	// mu guards jobs and the start of a job.
 	mu   sync.Mutex
@@ -271,12 +273,17 @@ func (in *Installer) finalDir(id engine.ID, version string) string {
 	return filepath.Join(in.layout.EnginesDir(), string(id), version)
 }
 
-// Releases returns the releases of the channel of the engine. Without
-// refresh it reads the cache of the feed only and sends no request; before
-// the first check the list is empty and CheckedAt is null. With refresh it
-// asks the publisher, and keeps the last good list when that fails.
+// Releases returns the releases of the channel of the engine. The list comes
+// from the repository that the engine follows at the time of the call. Without
+// refresh it reads the cache of the feed only and sends no request; before the
+// first check the list is empty and CheckedAt is null. With refresh it asks the
+// publisher, and keeps the last good list when that fails.
 func (in *Installer) Releases(ctx context.Context, engineID string, refresh bool) (apitypes.EngineReleases, error) {
 	ch, err := in.channel(engineID)
+	if err != nil {
+		return apitypes.EngineReleases{}, err
+	}
+	repo, err := in.repoOf(ch.Engine())
 	if err != nil {
 		return apitypes.EngineReleases{}, err
 	}
@@ -284,8 +291,11 @@ func (in *Installer) Releases(ctx context.Context, engineID string, refresh bool
 	if refresh {
 		client = in.fetch
 	}
-	res, feedErr := client.Releases(ctx, ch.Feed())
-	out := apitypes.EngineReleases{Engine: engineID, Platform: in.platform, Releases: []apitypes.EngineRelease{}}
+	res, feedErr := client.Releases(ctx, ch.Feed(repo))
+	out := apitypes.EngineReleases{
+		Engine: engineID, Platform: in.platform, Repository: repo.Name, Trust: trustOf(ch, repo),
+		Releases: []apitypes.EngineRelease{},
+	}
 	switch {
 	case feedErr == nil, errors.Is(feedErr, fetch.ErrOffline):
 	case ctx.Err() != nil:
@@ -307,7 +317,17 @@ func (in *Installer) Releases(ctx context.Context, engineID string, refresh bool
 			installed[strings.TrimPrefix(r.Version, "v")] = true
 		}
 	}
-	out.DefaultVersion = strings.TrimPrefix(recordByID(records, defaultID).Version, "v")
+	def := recordByID(records, defaultID)
+	out.DefaultVersion = strings.TrimPrefix(def.Version, "v")
+	out.DefaultComparable = defaultComparable(def, repo)
+	defRel := defaultRelease(def, res.Releases)
+	required := ch.ChecksumAssets()
+	if repo.Default {
+		// From the default repository a channel with a pinned key needs the
+		// signature too: the install refuses a release without it.
+		required = append(slices.Clone(required), ch.SignatureAssets()...)
+	}
+	var latest fetch.Release
 	for _, r := range res.Releases {
 		if len(out.Releases) == maxReleases {
 			break
@@ -326,19 +346,21 @@ func (in *Installer) Releases(ctx context.Context, engineID string, refresh bool
 		}
 		e.Notes = cut(r.Notes, maxNotesBytes)
 		e.NotesCut = len(e.Notes) < len(r.Notes)
-		e.Signed = true
-		for _, name := range ch.ManifestAssets() {
-			if !slices.ContainsFunc(r.Assets, func(a fetch.Asset) bool { return a.Name == name }) {
-				e.Signed = false
-			}
-		}
+		signatures := ch.SignatureAssets()
+		e.Signed = len(signatures) > 0 && hasAll(r.Assets, ch.ChecksumAssets()) && hasAll(r.Assets, signatures)
+		e.Verified = e.Signed && repo.Default
 		archive := ch.ArchiveName(version, in.platform)
 		for _, a := range r.Assets {
 			if a.Name == archive {
 				e.ArchiveBytes = a.Size
 			}
 		}
-		e.Newer = out.DefaultVersion != "" && fetch.CompareTags(fetch.VersionTags, version, out.DefaultVersion) > 0
+		e.Installable, e.Blocked = installability(e.ArchiveBytes, hasAll(r.Assets, required), e.Verified, repo.Accepted)
+		e.Newer = out.DefaultComparable && newerThanDefault(r, def, defRel)
+		if !e.Prerelease && (e.Installable || e.Blocked == apitypes.EngineReleaseBlockedNotAccepted) &&
+			(out.Latest == "" || compareInRepo(r, latest) > 0) {
+			out.Latest, latest = version, r
+		}
 		out.Releases = append(out.Releases, e)
 	}
 	return out, nil
@@ -346,9 +368,10 @@ func (in *Installer) Releases(ctx context.Context, engineID string, refresh bool
 
 // Install starts a job that installs the version of the engine, and
 // returns the job as it starts. An empty version means the newest release
-// that is not a pre-release. The refusals: engine_channel_not_found,
-// engine_version_invalid, engine_release_not_found, engine_feed_failed,
-// engine_install_running (with the job in the detail) and
+// that is not a pre-release. The job takes the repository that the engine
+// follows when it starts. The refusals: engine_channel_not_found,
+// engine_repo_invalid, engine_version_invalid, engine_release_not_found,
+// engine_feed_failed, engine_install_running (with the job in the detail) and
 // engine_version_installed. A version folder that holds the marker of an
 // install that did not end is removed first.
 func (in *Installer) Install(ctx context.Context, engineID string, req apitypes.EngineInstallRequest) (apitypes.EngineInstall, error) {
@@ -356,9 +379,13 @@ func (in *Installer) Install(ctx context.Context, engineID string, req apitypes.
 	if err != nil {
 		return apitypes.EngineInstall{}, err
 	}
+	repo, err := in.repoOf(ch.Engine())
+	if err != nil {
+		return apitypes.EngineInstall{}, err
+	}
 	version := strings.TrimPrefix(strings.TrimSpace(req.Version), "v")
 	if version == "" {
-		if version, err = in.newestVersion(ctx, ch); err != nil {
+		if version, err = in.newestVersion(ctx, ch, repo); err != nil {
 			return apitypes.EngineInstall{}, err
 		}
 	}
@@ -414,7 +441,7 @@ func (in *Installer) Install(ctx context.Context, engineID string, req apitypes.
 	in.trimJobsLocked()
 	snap := cloneInstall(j.state)
 	w := &work{
-		in: in, j: j, ch: ch, version: version, makeDefault: req.MakeDefault, final: final,
+		in: in, j: j, ch: ch, repo: repo, version: version, makeDefault: req.MakeDefault, final: final,
 		staging: filepath.Join(in.layout.EnginesDir(), stagingName, j.id), previousRoot: prev.Root,
 	}
 	in.wg.Add(1)
@@ -426,16 +453,16 @@ func (in *Installer) Install(ctx context.Context, engineID string, req apitypes.
 	return snap, nil
 }
 
-// newestVersion asks the feed for the newest release that is not a
-// pre-release.
-func (in *Installer) newestVersion(ctx context.Context, ch Channel) (string, error) {
-	res, err := in.fetch.Releases(ctx, ch.Feed())
+// newestVersion asks the feed of the repository for the newest release that
+// is not a pre-release.
+func (in *Installer) newestVersion(ctx context.Context, ch Channel, repo Repo) (string, error) {
+	res, err := in.fetch.Releases(ctx, ch.Feed(repo))
 	if err != nil && len(res.Releases) == 0 {
 		return "", &Error{Code: apitypes.CodeEngineFeedFailed, Message: fmt.Sprintf("Spork could not read the releases of %s: %v", ch.Engine(), err)}
 	}
 	newest, ok := fetch.Newest(res.Releases, fetch.VersionTags, false)
 	if !ok {
-		return "", &Error{Code: apitypes.CodeEngineReleaseNotFound, Message: fmt.Sprintf("The channel of %s has no release to install.", ch.Engine())}
+		return "", &Error{Code: apitypes.CodeEngineReleaseNotFound, Message: fmt.Sprintf("The repository %s of %s has no release to install.", repo.Name, ch.Engine())}
 	}
 	return strings.TrimPrefix(newest.Tag, "v"), nil
 }

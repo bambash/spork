@@ -1645,7 +1645,8 @@ export class FakeDaemon {
       this.releaseReads.push(refresh ? "refresh" : "cache");
       const saved = this.engineReleases[engineId] ?? {
         engine: engineId, platform: "windows-arm64", checked_at: null, check_error: "",
-        default_version: "", can_install: true, releases: [],
+        default_version: "", repository: "example/basalt", trust: "verified", default_comparable: true,
+        latest: "", can_install: true, releases: [],
       };
       const answer = refresh ? { ...saved, checked_at: "2026-01-01T00:00:00Z" } : saved;
       this.engineReleases[engineId] = answer;

@@ -641,17 +641,18 @@ type testReleaseChannel struct {
 
 var _ enginemgr.Channel = testReleaseChannel{}
 
-func (c testReleaseChannel) Engine() engine.ID         { return engine.Basalt }
-func (c testReleaseChannel) Feed() fetch.Feed          { return c.feed }
-func (c testReleaseChannel) ManifestAssets() []string  { return nil }
-func (c testReleaseChannel) Libraries() []string       { return nil }
-func (c testReleaseChannel) BinDir(root string) string { return root }
-func (c testReleaseChannel) NeedsEnvironment() bool    { return false }
+func (c testReleaseChannel) Engine() engine.ID              { return engine.Basalt }
+func (c testReleaseChannel) Feed(enginemgr.Repo) fetch.Feed { return c.feed }
+func (c testReleaseChannel) ChecksumAssets() []string       { return nil }
+func (c testReleaseChannel) SignatureAssets() []string      { return nil }
+func (c testReleaseChannel) Libraries() []string            { return nil }
+func (c testReleaseChannel) BinDir(root string) string      { return root }
+func (c testReleaseChannel) NeedsEnvironment() bool         { return false }
 func (c testReleaseChannel) ArchiveName(version, platform string) string {
 	return "basalt-v" + version + "-" + platform + ".zip"
 }
 
-func (c testReleaseChannel) Resolve(context.Context, *fetch.Client, string, string) (enginemgr.Archive, error) {
+func (c testReleaseChannel) Resolve(context.Context, *fetch.Client, enginemgr.Repo, string, string) (enginemgr.Archive, error) {
 	return enginemgr.Archive{}, errors.New("invented: the test channel has no archive")
 }
 
