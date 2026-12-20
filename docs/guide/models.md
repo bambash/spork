@@ -9,6 +9,10 @@ The **Models** page lists every model in your model folders: Basalt packs, GGUF 
 checkpoints. Spork reads each folder and its subfolders, two levels deep. It scans only the folders
 that you name, never the whole disk.
 
+One scan reads at most 10,000 files and folders, over all model folders together. When the folders
+hold more, some models can be missing from the **Models** page, and the daemon log says so. Keep
+other files out of the model folders.
+
 Spork has two kinds of model folder:
 
 - The **main folder**. Spork downloads into it, and can delete models in it. It has no default:

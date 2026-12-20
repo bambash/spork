@@ -185,7 +185,9 @@ measurement that [Field notes](../field-notes.md) FN-46 records.
 | Basalt | `resident-budget-gib` | 8 | Windows sees 29 to 32 GiB of RAM (96 GB given to the GPU). |
 | Basalt | `resident-budget-gib` | 16 | Windows sees 45 to 48 GiB of RAM (80 GB given to the GPU), and the model is larger than the GPU share. |
 
-Other memory splits get no proposal.
+Other memory splits get no proposal. A model without a proposal shows none on the **Serve** page.
+When Spork cannot tell whether the machine is an RTX Spark, or cannot read the model files, the
+**Serve** page says so.
 
 Spork shows a proposal on the **Serve** page, beside each field of the model settings. A proposal
 shows its value, the value that it replaces, and its field note.

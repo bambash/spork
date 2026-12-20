@@ -8,7 +8,7 @@ import { PrefsProvider } from "../../app/prefs";
 import { signedInApi, testApi, type TestApi } from "../../test/api";
 import { FakeDaemon } from "../../test/fakeDaemon";
 import { About } from "./About";
-import { engines, programComponents, spork, workbenchComponents } from "./notices";
+import { cublas, engines, programComponents, spork, workbenchComponents } from "./notices";
 
 let current: TestApi | null = null;
 
@@ -63,7 +63,7 @@ describe("the About page", () => {
     expect(within(section).getByText(/Spork downloads them from NVIDIA/)).toBeInTheDocument();
     expect(within(section).getByRole("link", { name: /The NVIDIA CUDA Toolkit licence/ })).toHaveAttribute(
       "href",
-      "https://docs.nvidia.com/cuda/eula/index.html",
+      cublas.licence,
     );
   });
 

@@ -1176,8 +1176,6 @@ export const table = {
   "serve.proposal.ignoredBody": "A load of this model does not use the settings that Spork proposes for this machine.",
   "serve.proposal.showAgain": "Show the proposal again",
   "serve.proposal.changeFailed": "The choice was not saved.",
-  "serve.proposal.noRule": "Spork has no proposed settings for this model on this machine.",
-  "serve.proposal.notSpark": "Spork proposes launch settings only on an RTX Spark, and this machine is not one.",
   "serve.proposal.machineUnknown":
     "Spork could not tell whether this machine is an RTX Spark, so it proposes no launch settings. Doctor shows what it could not read.",
   "serve.proposal.modelUnreadable":

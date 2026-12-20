@@ -48,7 +48,7 @@ Repository: [jesdga95/basalt](https://github.com/jesdga95/basalt).
 |---|---|---|---|
 | FN-30 | `basalt serve` is three processes: a launcher, a Python server, and one engine per loaded model. The launcher's job object stops the others when it ends. | Upstream; Measured | The adapter owns and stops the launcher. The throttle guard covers the tree. |
 | FN-31 | `/health` answers 200 before the load starts. Ready means `loaded` is true and `loading` is false. | Upstream; Measured | The adapter's readiness rule. Spork starts the server with `--health-loading 503`. |
-| FN-32 | The release archive holds no cuBLAS libraries and no Python environment. It needs `cublas64_13.dll` and `cublasLt64_13.dll` beside the binary, and `uv sync`. Windows on Arm needs driver branch R616 or newer, whatever the manifest's minimum says. | Upstream; Measured | Managed install performs each step and runs the engine's `doctor`. It copies the two libraries from a healthy copy that Spork knows. When no copy has them, it downloads the `libcublas` archive that Spork pins from NVIDIA's CUDA redistributables (FN-45) and takes only the two libraries and NVIDIA's licence file from it. Doctor check `engine.basalt`. |
+| FN-32 | The release archive holds no cuBLAS libraries and no Python environment. It needs `cublas64_13.dll` and `cublasLt64_13.dll` beside the binary, and `uv sync`. Windows on Arm needs driver branch R616 or newer, whatever the manifest's minimum says. | Upstream; Measured | Managed install performs each step and runs the engine's `doctor`. It copies the two libraries from a healthy copy that Spork knows. When no copy has them, it downloads the `libcublas` archive that Spork pins from NVIDIA's CUDA redistributables (FN-45) and takes only the two libraries and NVIDIA's licence file from it. Doctor has no check of the engine copies yet. |
 | FN-33 | The server takes its key from an argument or a file. Behind a gateway every request looks local, so the server would read any local file named as an image. | Upstream | Key by file only. `--image-remote-only` always. |
 | FN-34 | Metrics need the key, and the Prometheus form needs `?format=prometheus`. | Upstream; Measured | The adapter's metrics reader. |
 | FN-35 | Idle sleep and parking a model in RAM work on Linux only. | Upstream | Spork's own idle unload. The settings form hides the Linux-only keys. |
@@ -70,7 +70,7 @@ Repository: [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp).
 
 | ID | Lesson | Evidence | What Spork does |
 |---|---|---|---|
-| FN-50 | The CUDA runtime libraries must sit beside `llama-server.exe`. | Reported (NVIDIA guide); Measured | Managed install lays them out. Doctor check `engine.llamacpp`. |
+| FN-50 | The CUDA runtime libraries must sit beside `llama-server.exe`. | Reported (NVIDIA guide); Measured | Spork does not install llama.cpp, and Doctor has no check of the engine copies yet. A load without the libraries fails with `missing_library`. |
 | FN-51 | A MoE model larger than memory runs with the Unsloth build's GPU expert cache: `cache-ram 0`, `load-mode mmap`, `lazy-mode on`, `cpu-moe`, and an expert cache of the GPU share minus a reserve (15,000 MiB for 1-bit, 18,000 MiB for 2-bit). Without `LLAMA_MOE_CACHE_DEVICE=0` the load ran out of memory. | Measured | Catalog rules that need the build's capability. The reserve is relative, so a recipe survives a change of the share. |
 | FN-52 | Speed climbs over the first requests as the expert cache fills: 8.5 to 15.8 tokens per second. | Measured | Bench runs a warm-up and says so. |
 | FN-53 | `llama-server` has no config file. Every setting is an argument, and each argument has an environment twin (`LLAMA_ARG_*`). | Upstream | Recipes render to arguments. The key goes in `LLAMA_API_KEY`. The twins are refused in a recipe's environment. |
@@ -87,7 +87,7 @@ Repository: [devjeonghwan/vllm-for-rtx-spark](https://github.com/devjeonghwan/vl
 | FN-61 | Most models need `attention-backend: TRITON_ATTN`. | Measured | The vLLM adapter sets it when a start names no backend. |
 | FN-62 | The FP8 linear kernel needs a module the wheel lacks. FP8-at-load and ModelOpt checkpoints need `VLLM_DISABLED_KERNELS=B12xTensorFP8ScaledMMLinearKernel`. | Measured | Catalog rule (environment). |
 | FN-63 | The n-gram embedding table must stay on the GPU. In RAM it is page-locked and the start fails. | Measured | Catalog rule. |
-| FN-64 | The port builds a disk cache of about 29 GB per checkpoint and leaves old ones behind. | Measured | Doctor check `storage.caches` finds the ones no model uses and offers to remove them. |
+| FN-64 | The port builds a disk cache of about 29 GB per checkpoint and leaves old ones behind. | Measured | Spork does not manage this cache yet, and Doctor has no check of it. |
 | FN-65 | Loads can take most of an hour. A manager that gives up before the engine's own timeout kills a healthy load. | Measured | The readiness timeout is never shorter than the engine's. |
 | FN-66 | The port's install script fails on Windows PowerShell 5.1. | Measured | Managed install performs the steps itself. |
 | FN-67 | Without a fixed KV cache size the engine takes the whole GPU. With one, two small models can share. | Measured | Admission: exclusive or budgeted. |

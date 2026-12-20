@@ -1,8 +1,6 @@
 import {
   ProposalMachineUnknown,
   ProposalModelUnreadable,
-  ProposalNoRule,
-  ProposalNotSpark,
   ProposalProposed,
   type ModelSettingsResponse,
 } from "../../api/types.gen";
@@ -22,10 +20,10 @@ export interface ProposalNoticeProps {
   readonly onUse: () => void;
 }
 
-// Why Spork proposes nothing, by the status of the proposal.
+// Why Spork proposes nothing, for the statuses that the owner can act on. A
+// model with no rule, and every model on a machine that is not an RTX Spark,
+// shows nothing: that is the usual case, not a fault.
 const WHY_NONE: Readonly<Record<string, StringKey>> = {
-  [ProposalNoRule]: "serve.proposal.noRule",
-  [ProposalNotSpark]: "serve.proposal.notSpark",
   [ProposalMachineUnknown]: "serve.proposal.machineUnknown",
   [ProposalModelUnreadable]: "serve.proposal.modelUnreadable",
 };
@@ -33,8 +31,10 @@ const WHY_NONE: Readonly<Record<string, StringKey>> = {
 /**
  * What Spork proposes for the launch settings of a model on this machine:
  * whether a load uses it, one action that puts it into the fields and one
- * that ignores it; or one sentence that says why there is none. Each field
- * shows its own proposed value and the reason (hintOf).
+ * that ignores it; or, when Spork could not read the machine or the model
+ * files, one sentence that says so. Otherwise a model without a proposal
+ * shows nothing. Each field shows its own proposed value and the reason
+ * (hintOf).
  */
 export function ProposalNotice({ settings, describeError, onUse }: ProposalNoticeProps) {
   const t = useT();
