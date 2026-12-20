@@ -24,5 +24,8 @@
       "licence": "Apache-2.0",
       "spork": "adopts"
     }
-  ]
+  ],
+  "cublas": {
+    "licence": "https://docs.nvidia.com/cuda/eula/index.html"
+  }
 }

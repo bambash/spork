@@ -119,6 +119,10 @@ type InstallOptions struct {
 	// UVPins are the pinned uv archives by platform. Nil means
 	// DefaultUVPins().
 	UVPins map[string]UVPin
+	// LibraryPins are the pinned archives of the libraries that a channel
+	// needs beside its program, by platform. The install downloads one only
+	// when no known copy has the libraries. Nil means DefaultLibraryPins().
+	LibraryPins map[string]LibraryPin
 	// FreeSpace returns the free bytes of the volume of a folder. Nil asks
 	// the system. An error skips the check.
 	FreeSpace func(dir string) (uint64, error)
@@ -158,6 +162,7 @@ type Installer struct {
 	runner       Runner
 	platform     string
 	uvPins       map[string]UVPin
+	libraryPins  map[string]LibraryPin
 	freeSpace    func(string) (uint64, error)
 	freePort     func() (int, error)
 	environ      func() []string
@@ -199,7 +204,7 @@ func NewInstaller(opts InstallOptions) (*Installer, error) {
 		scrub: newScrubber(opts.Layout.Home), libraryLimit: maxLibraryBytes,
 		layout: opts.Layout, channels: make(map[engine.ID]Channel), host: opts.Host,
 		fetch: opts.Fetch, cached: opts.Cached, runner: runner, platform: opts.Platform,
-		uvPins: opts.UVPins, freeSpace: opts.FreeSpace, freePort: opts.FreePort,
+		uvPins: opts.UVPins, libraryPins: opts.LibraryPins, freeSpace: opts.FreeSpace, freePort: opts.FreePort,
 		environ: opts.Environ, events: opts.Events, onEnd: opts.OnEnd, now: opts.Now, log: opts.Logger,
 	}
 	for _, c := range opts.Channels {
@@ -210,6 +215,9 @@ func NewInstaller(opts InstallOptions) (*Installer, error) {
 	}
 	if in.uvPins == nil {
 		in.uvPins = DefaultUVPins()
+	}
+	if in.libraryPins == nil {
+		in.libraryPins = DefaultLibraryPins()
 	}
 	if in.freeSpace == nil {
 		in.freeSpace = systemFreeSpace
@@ -294,7 +302,7 @@ func (in *Installer) Releases(ctx context.Context, engineID string, refresh bool
 	res, feedErr := client.Releases(ctx, ch.Feed(repo))
 	out := apitypes.EngineReleases{
 		Engine: engineID, Platform: in.platform, Repository: repo.Name, Trust: trustOf(ch, repo),
-		Releases: []apitypes.EngineRelease{},
+		LibrariesLicence: in.librariesLicence(ch), Releases: []apitypes.EngineRelease{},
 	}
 	switch {
 	case feedErr == nil, errors.Is(feedErr, fetch.ErrOffline):

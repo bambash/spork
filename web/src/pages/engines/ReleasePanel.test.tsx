@@ -142,6 +142,22 @@ describe("the releases of Basalt", () => {
     expect(await screen.findByText("The install of Basalt 0.10.0 was cancelled")).toBeInTheDocument();
   });
 
+  test("shows the progress of the download of the libraries", async () => {
+    const daemon = installDaemon();
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    await user.click(await screen.findByRole("button", { name: "Update Basalt to 0.10.0" }));
+    await screen.findByText(/Installing Basalt 0.10.0/);
+
+    daemon.updateInstall("basalt", {
+      steps: [
+        { name: "release", state: "done", done_bytes: 0, total_bytes: 0, note: "" },
+        { name: "libraries", state: "running", done_bytes: 25, total_bytes: 100, note: "" },
+      ],
+    });
+    expect(await screen.findByRole("meter", { name: "Get the cuBLAS libraries" })).toBeInTheDocument();
+  });
+
   test("shows the result of a done update", async () => {
     const daemon = installDaemon();
     const user = userEvent.setup();
@@ -386,5 +402,31 @@ describe("releases that Spork cannot verify or install", () => {
         "Releases here carry a signed manifest. Spork checks the signature during the install, and an install whose signature passes counts as verified.",
       ),
     ).toBeInTheDocument();
+  });
+});
+
+describe("the licence of the libraries that an install downloads", () => {
+  test("shows the line and the link before an install of Basalt", async () => {
+    const daemon = installDaemon(
+      releasesOf([newer, older], { libraries_licence: "https://docs.nvidia.com/cuda/eula/index.html" }),
+    );
+    await renderEngines(daemon);
+    expect(
+      await screen.findByText(/If no copy of Basalt on this laptop has the cuBLAS libraries, Spork downloads them from NVIDIA/),
+    ).toBeInTheDocument();
+    const link = screen.getByRole("link", { name: /Read the licence/ });
+    expect(link).toHaveAttribute("href", "https://docs.nvidia.com/cuda/eula/index.html");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noreferrer noopener");
+    // The line is there before any install has started.
+    expect(screen.getByRole("button", { name: "Update Basalt to 0.10.0" })).toBeEnabled();
+  });
+
+  test("shows no line for an engine whose install downloads no libraries", async () => {
+    // The daemon leaves libraries_licence out for such an engine.
+    await renderEngines(installDaemon(releasesOf([newer, older])));
+    expect(await screen.findByRole("button", { name: "Update Basalt to 0.10.0" })).toBeInTheDocument();
+    expect(screen.queryByText(/Spork downloads them from NVIDIA/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Read the licence/ })).not.toBeInTheDocument();
   });
 });

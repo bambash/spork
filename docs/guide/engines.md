@@ -48,9 +48,16 @@ did not install.
 Spork installs releases of Basalt for you. It installs a new version beside the version that you
 use, so a switch back is a click and not a download.
 
-Before you install, Spork needs one copy of Basalt that it already knows and that has the cuBLAS
-libraries `cublas64_13.dll` and `cublasLt64_13.dll` beside its program. The Basalt release holds
-no such libraries, so Spork copies them from that copy.
+Spork installs Basalt on a laptop with no copy of Basalt. The Basalt release holds no cuBLAS
+libraries, so Spork gets `cublas64_13.dll` and `cublasLt64_13.dll` in one of two ways:
+
+- If a copy of Basalt that Spork knows has the cuBLAS libraries, Spork copies them from that copy.
+  An update needs no download.
+- If no copy of Basalt on the laptop has the cuBLAS libraries, Spork downloads them from NVIDIA,
+  checks their hashes, and puts them beside the program. The NVIDIA CUDA licence applies to them.
+
+Before you install, the **Engines** page links the NVIDIA licence when the install can download the
+libraries.
 
 To install a release:
 
@@ -59,7 +66,7 @@ To install a release:
 3. Select **Update Basalt to <version>** to install the release and make it the default. Select
    **Install <version>** to install it and keep the current default.
 4. Follow the steps of the install on the page. Spork reads and verifies the release, checks the
-   disk and the driver, downloads and checks the archive, unpacks it, copies the cuBLAS libraries,
+   disk and the driver, downloads and checks the archive, unpacks it, gets the cuBLAS libraries,
    makes the Python environment, and runs the Basalt self-check.
 
 If a step fails, Spork removes what it wrote and names the step. An install ends when Spork stops,

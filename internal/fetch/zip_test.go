@@ -1103,3 +1103,76 @@ func TestArchiveErrorNamesTheEntrySafely(t *testing.T) {
 		t.Errorf("the error for an unknown reason is %q", got)
 	}
 }
+
+func TestExtractZipFilesWritesOnlyTheNamedFiles(t *testing.T) {
+	l := newLayout(t)
+	archive := writeZip(t, l.dir,
+		zipEntry{name: "pkg/bin/arm64/pear.dll", data: []byte("an invented library")},
+		zipEntry{name: "pkg/bin/arm64/plum.dll", data: []byte("another invented library")},
+		zipEntry{name: "pkg/LICENSE", data: []byte("an invented licence")},
+		zipEntry{name: "pkg/include/pear.h", data: []byte("/* invented */")},
+	)
+	err := New(Options{FreeSpace: plentyOfSpace}).ExtractZipFiles(context.Background(), archive, l.dest, []ZipFile{
+		{Entry: "pkg/bin/arm64/pear.dll", Name: "pear.dll"},
+		{Entry: "pkg/LICENSE", Name: "LICENSE-pear.txt"},
+	}, Limits{})
+	if err != nil {
+		t.Fatalf("ExtractZipFiles: %v", err)
+	}
+	want := map[string]string{"pear.dll": "an invented library", "LICENSE-pear.txt": "an invented licence"}
+	if got := tree(t, l.dest); !maps.Equal(got, want) {
+		t.Errorf("unpacked = %q, want %q", got, want)
+	}
+	mustHoldOnly(t, l.dir, "archive.zip", "engine")
+}
+
+func TestExtractZipFilesNeedsEveryNamedEntry(t *testing.T) {
+	l := newLayout(t)
+	archive := writeZip(t, l.dir, zipEntry{name: "pkg/bin/pear.dll", data: []byte("x")})
+	client := New(Options{FreeSpace: plentyOfSpace})
+	for _, entry := range []string{"pkg/bin/plum.dll", "pkg/bin/PEAR.dll", "pkg/bin", "pear.dll"} {
+		err := client.ExtractZipFiles(context.Background(), archive, l.dest, []ZipFile{{Entry: entry, Name: "pear.dll"}}, Limits{})
+		var missing *MissingEntryError
+		if !errors.As(err, &missing) || missing.Entry != entry {
+			t.Errorf("entry %q: err = %v, want a *MissingEntryError", entry, err)
+		}
+	}
+	mustHoldOnly(t, l.dir, "archive.zip")
+}
+
+func TestExtractZipFilesChecksEveryEntry(t *testing.T) {
+	l := newLayout(t)
+	archive := writeZip(t, l.dir,
+		zipEntry{name: "pkg/pear.dll", data: []byte("x")},
+		zipEntry{name: "../evil.dll", data: []byte("x")},
+	)
+	err := New(Options{FreeSpace: plentyOfSpace}).ExtractZipFiles(context.Background(), archive, l.dest,
+		[]ZipFile{{Entry: "pkg/pear.dll", Name: "pear.dll"}}, Limits{})
+	var refused *ArchiveError
+	if !errors.As(err, &refused) || refused.Reason != ReasonParentPath {
+		t.Fatalf("err = %v, want an *ArchiveError for the parent path", err)
+	}
+	mustHoldOnly(t, l.dir, "archive.zip")
+	mustHoldOnly(t, l.outer, "engines")
+}
+
+func TestExtractZipFilesRefusesANameThatIsNotPlain(t *testing.T) {
+	l := newLayout(t)
+	archive := writeZip(t, l.dir, zipEntry{name: "pkg/pear.dll", data: []byte("x")})
+	client := New(Options{FreeSpace: plentyOfSpace})
+	for _, files := range [][]ZipFile{
+		nil,
+		{{Entry: "pkg/pear.dll", Name: ""}},
+		{{Entry: "pkg/pear.dll", Name: "bin/pear.dll"}},
+		{{Entry: "pkg/pear.dll", Name: `bin\pear.dll`}},
+		{{Entry: "pkg/pear.dll", Name: ".."}},
+		{{Entry: "pkg/pear.dll", Name: "C:pear.dll"}},
+		{{Entry: "pkg/pear.dll", Name: "NUL.dll"}},
+		{{Entry: "pkg/pear.dll", Name: "pear.dll"}, {Entry: "pkg/pear.dll", Name: "PEAR.dll"}},
+	} {
+		if err := client.ExtractZipFiles(context.Background(), archive, l.dest, files, Limits{}); err == nil {
+			t.Errorf("the files %+v were accepted", files)
+		}
+	}
+	mustHoldOnly(t, l.dir, "archive.zip")
+}

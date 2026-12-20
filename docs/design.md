@@ -532,7 +532,7 @@ with each call. The install steps for each engine are in field-notes.md. In shor
 
 | Engine | Source | Verification | Extra steps |
 |---|---|---|---|
-| Basalt | Release archive and a signed manifest | Signature of the manifest with the pinned public key, then SHA-256 of the archive | cuBLAS libraries beside the binary; a Python environment made with `uv sync --locked`; the engine's own `doctor` |
+| Basalt | Release archive and a signed manifest | Signature of the manifest with the pinned public key, then SHA-256 of the archive | cuBLAS libraries beside the binary, from a known copy or from NVIDIA's pinned archive; a Python environment made with `uv sync --locked`; the engine's own `doctor` |
 | llama.cpp | Release archive | SHA-256 from the release manifest | CUDA runtime libraries beside the binary |
 | vLLM port | Release archive with a wheel | SHA-256 of the wheel from the archive | A Python 3.13 Arm64 environment made with `uv`; packages from the NVIDIA index |
 
@@ -545,7 +545,9 @@ repository asks again. The install refuses an unverified release from a reposito
 `repository_not_accepted`, and a release without a checksum with `checksum_missing`, before it downloads the
 archive. From its default repository Basalt still needs the signature: acceptance does not relax it.
 
-Spork provides `uv` itself (one verified download) and never uses the system Python.
+Spork provides `uv` itself (one verified download) and never uses the system Python. It gets the cuBLAS
+libraries of Basalt from NVIDIA itself when no copy on the machine has them, so a first install needs nothing
+on the disk.
 
 Spork installs Basalt now, from any repository. llama.cpp and vLLM have a repository setting and are adopted only
 until they have a channel. An install is a job of these steps,
@@ -563,8 +565,19 @@ each with a stable failure code:
    name.
 4. Unpack it in `engines\.staging\<job>` under the limits of the unpack, and check the layout: one
    top folder with `bin\basalt.exe`, `pyproject.toml` and `uv.lock` (FN-44).
-5. Copy `cublas64_13.dll` and `cublasLt64_13.dll` from a healthy copy that Spork knows, the default
-   copy first, and record their SHA-256 and the folder they came from.
+5. Put `cublas64_13.dll` and `cublasLt64_13.dll` beside the program. A healthy copy that Spork knows
+   lends them first, the default copy first, so an update needs no download. When no copy has them,
+   download the `libcublas` archive that Spork pins for the platform from NVIDIA's CUDA
+   redistributables: the address, the size and the SHA-256 from NVIDIA's manifest, of the CUDA release
+   that the Basalt archive names. Check its size and SHA-256 before the file gets its name. Unpack only
+   the two libraries and NVIDIA's licence file (as `LICENSE-cublas.txt`), each under a name that Spork
+   gives, never a path from the archive, with every entry checked as the unpack checks it. Check the
+   size and the SHA-256 of each file against the pin. Only Windows on Arm is pinned; on another
+   platform the step fails with `cublas_not_found`. Record the SHA-256 of each file and the folder or
+   the address that they came from, and for a download the package and the SHA-256 of the archive.
+   Before an install starts, the Engines page says that the install can download NVIDIA software
+   under NVIDIA's licence, and links the licence. The releases answer names that licence in
+   `libraries_licence` only when an install of the engine can download libraries on this system.
 6. Get the pinned `uv` into `tools\uv\<version>` once, checked by its size and SHA-256. The hash of
    its program is checked again before each use.
 7. Move the copy to `engines\basalt\<version>` with a marker file in it, and run `uv sync --locked`
@@ -810,6 +823,7 @@ arguments, logs, error messages, API responses or the UI after creation.
 | Hugging Face downloads, and the file-storage hosts that the Hub redirects a download to | When the user downloads. A download that was running or queued resumes when the daemon starts | Pause or cancel the download |
 | Engine archives from the release pages of the repository of the engine on `github.com`, or the host of the repository that the owner sets | When the user installs or updates an engine | Not used unless the user acts |
 | The pinned `uv` from `github.com/astral-sh`, and the Python and packages that `uv sync` fetches for the lock file of a Basalt release | During a Basalt install | Not used unless the user acts |
+| NVIDIA CUDA redistributables (`developer.download.nvidia.com`): the cuBLAS archive of Basalt | During an install of Basalt that the user starts, only when no known copy has the libraries | Not used unless the user acts |
 | Spork release feed | Planned, not built (issue 65) | |
 | Catalog refresh | Planned, not built (issue 38) | |
 
@@ -934,4 +948,5 @@ edit old rows; supersede them.
 | D52 | 2026-12-20 | The work moved to the public GitHub repository `bambash/spork`: issues, pull requests, CI and releases. GitHub Actions gates a merge with the `Required checks` job of the `PR` workflow and the `Private terms` scan. Varroa builds from the `Jenkinsfile` and gates no merge. release-please cuts the releases, and the rolling pre-release of every merge ends. Adds to D17: Go also builds and tests on a hosted Windows on Arm64 runner; the tests that need an RTX Spark still run with `tools/preflight.ps1` before a merge. | A contributor must see the checks that judge a change and read their logs. Varroa never builds a pull request from a fork, and its logs are not public. A tagged release with checksums and an attestation replaces a pre-release that changed with every merge. |
 | D53 | 2026-12-20 | Replaces D15. The Go module path is `github.com/bambash/spork`. | The public home is chosen (D52). The path names the public repository, so the imports and `go install` work for everyone. |
 | D54 | 2026-12-20 | Demo mode runs in the foreground only (`spork serve --demo`), in a new temporary home folder that it removes when it stops, on ports that the system chooses unless a flag names them. A demo daemon restores no fleet state and stops its own engines when it stops. `spork start` and `spork restart` have no `--demo`. A client command reaches a demo daemon only with `SPORK_HOME` set to its home folder. | A demo must be safe beside a real daemon: it may not read or change the real home folder, end a real engine, or take the default ports. |
+| D55 | 2026-12-20 | When no known copy has the cuBLAS libraries of Basalt, the install downloads them from NVIDIA's CUDA redistributables: one `libcublas` archive per platform, pinned by its address, size and SHA-256 from NVIDIA's manifest, for the CUDA release that the Basalt archive names. Only the two libraries and NVIDIA's licence file leave the archive, each checked by its own size and SHA-256. A known copy stays the first choice. Only Windows on Arm is pinned. The Engines page says, before an install starts, that the install can download NVIDIA software under NVIDIA's licence, and links it; there is no checkbox. | Spork must install Basalt on a laptop with nothing on it (FN-32). NVIDIA publishes the archive with a SHA-256, and Basalt's own install notes name this source. The laptop downloads the files from NVIDIA, so Spork does not redistribute them. The owner learns of NVIDIA's terms before the download, without a step that stops a one-click install. |
 

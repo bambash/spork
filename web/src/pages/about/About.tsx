@@ -4,7 +4,7 @@ import { LeaderList } from "../../ui/LeaderList";
 import { Link } from "../../ui/Link";
 import { Section } from "../../ui/Section";
 import { Table, TBody, TD, TH, THead, TR } from "../../ui/Table";
-import { engines, programComponents, spork, workbenchComponents, type Component } from "./notices";
+import { cublas, engines, programComponents, spork, workbenchComponents, type Component } from "./notices";
 import styles from "./About.module.css";
 
 interface ComponentTableProps {
@@ -126,6 +126,12 @@ export function About() {
       <Section id="engines" title={t("about.engines.title")}>
         <p className={styles.prose}>{t("about.engines.intro")}</p>
         <EngineTable />
+        <p className={styles.prose}>
+          {t("about.engines.cublas")}{" "}
+          <Link href={cublas.licence} external>
+            {t("about.engines.cublasLicence")}
+          </Link>
+        </p>
       </Section>
       <Section id="components" title={t("about.components.title")}>
         <p className={styles.prose}>{t("about.components.intro")}</p>
