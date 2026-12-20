@@ -108,6 +108,11 @@ The first release is `0.1.0`. The manifest starts at `0.0.0`, which release-plea
 "no release yet", and the option `initial-version` sets the first version. To choose
 another version, add the footer `Release-As: <version>` to the body of a commit on `main`.
 
+The changelog of the first release starts after the commit that the option `bootstrap-sha`
+names: the last commit before the work moved to GitHub. The older commit subjects carry
+numbers of another tracker, and a changelog would link each to a wrong issue. release-please
+reads `bootstrap-sha` only while there is no release.
+
 The changelog lists the `feat`, `fix`, `perf` and `revert` commits. It leaves out `docs`,
 `chore`, `ci`, `test`, `build`, `refactor` and `style`. It also leaves out a commit that
 changes only files under `site/`, because the site is not part of the program. A push that
