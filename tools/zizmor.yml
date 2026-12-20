@@ -1,0 +1,7 @@
+# The configuration of zizmor for the workflows of Spork.
+rules:
+  self-repository:
+    # Every job checks out the repository before it uses a local action, so
+    # the form ./.github/actions/... reads the action of the same commit.
+    # actionlint reads this form.
+    disable: true
