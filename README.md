@@ -27,7 +27,7 @@ page file and the engine are right. We did that work on real hardware and wrote 
 we learned in the [field notes](docs/field-notes.md). Spork is those lessons as a program,
 so you start from the setup that works.
 
-### Basalt, set up and kept up for you
+### Built for Basalt
 
 Basalt is the engine to run on RTX Spark. It is the fastest engine that we measured for the
 model families it supports. On the reference machine it runs Qwen4 35B-A3B at 124 tokens
@@ -50,7 +50,7 @@ Spork takes over the setup and the upkeep of Basalt:
 - **Speed you can see.** The workbench shows the speed of each reply and keeps your
   benchmark runs.
 
-### Models that load themselves
+### Auto-loading, hot swapping Models
 
 Point a client at the gateway and name a model. Spork does the rest.
 
@@ -66,7 +66,7 @@ So you switch models from your agent: change the model name, and the next reques
 that model up. Load on demand is on from the start for Basalt models. The setting
 `gateway.on_demand_engines` adds the other engines.
 
-### Hugging Face, direct
+### Hugging Face
 
 Spork talks to the Hugging Face Hub itself. You need no Python and no other download
 tool.
