@@ -46,3 +46,8 @@
   padding-left: var(--space-4);
   overflow-wrap: anywhere;
 }
+
+.proposal {
+  display: grid;
+  gap: var(--space-3);
+}

@@ -532,7 +532,7 @@ func TestMarkRefusedStartMarksOnlyALoadOnDemand(t *testing.T) {
 		t.Fatalf("resolve: %v", err)
 	}
 	schema := found.adapter.Schema(found.capabilities)
-	options := launchOptions(nil, h.m.saved.get(found.model.Ref.ID), schema, found.model.Ref.ContextLength).Options
+	options := launchOptions(nil, h.m.saved.get(found.model.Ref.ID), nil, schema, found.model.Ref.ContextLength).Options
 
 	h.m.markRefusedStart(startNote{}, found, options)
 	if err := h.m.CheckLoad(t.Context(), otherModel); err != nil {

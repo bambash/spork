@@ -4,16 +4,23 @@
 
 import { ApiError } from "../../api/errors";
 import {
+  ProposalProposed,
+  ProposalRuleResidentBudget30,
+  ProposalRuleResidentBudget46,
+  ReplacesDefault,
+  ReplacesSaved,
   SettingBool,
   SettingFloat,
   SettingInt,
   SettingSourceDefaultContext,
+  SettingSourceProposal,
   SettingSourceRequest,
   SettingSourceSaved,
   type ModelSettingsResponse,
+  type ProposedSetting,
   type Setting,
 } from "../../api/types.gen";
-import type { Translate } from "../../strings";
+import type { StringKey, Translate } from "../../strings";
 import { formatAmount } from "../../ui/format";
 
 /** One value of a launch setting, as the start route takes it. */
@@ -151,6 +158,60 @@ export function valueText(t: Translate, value: unknown, unit = ""): string {
   return String(value);
 }
 
+// The words of each rule of the proposed launch settings, by the ID of the rule.
+const RULE_TEXT: Readonly<Record<string, StringKey>> = {
+  [ProposalRuleResidentBudget30]: "serve.proposal.rule.residentBudget30",
+  [ProposalRuleResidentBudget46]: "serve.proposal.rule.residentBudget46",
+};
+
+/** Returns the proposed values that the panel shows: none when Spork proposes nothing or the owner ignores the proposal. */
+export function shownProposal(settings: ModelSettingsResponse): readonly ProposedSetting[] {
+  const { proposal } = settings;
+  return proposal.status === ProposalProposed && !proposal.ignored ? proposal.values : [];
+}
+
+/** Returns the fields with the proposed value in each field that has one. */
+export function withProposal(settings: ModelSettingsResponse, draft: Draft): Draft {
+  const out: Draft = { ...draft };
+  for (const entry of shownProposal(settings)) {
+    const setting = settings.settings.find((candidate) => candidate.key === entry.key);
+    if (setting !== undefined) {
+      out[entry.key] = draftOf(setting, entry.value);
+    }
+  }
+  return out;
+}
+
+function replacedText(t: Translate, proposed: ProposedSetting, unit: string): string {
+  if (proposed.replaces !== null && proposed.replaces_source === ReplacesSaved) {
+    return t("serve.proposal.replaces.saved", { value: valueText(t, proposed.replaces, unit) });
+  }
+  if (proposed.replaces !== null && proposed.replaces_source === ReplacesDefault) {
+    return t("serve.proposal.replaces.default", { value: valueText(t, proposed.replaces, unit) });
+  }
+  return t("serve.proposal.replaces.none");
+}
+
+/**
+ * Returns what a field says about its proposed value: the value, what it
+ * replaces, why, and its field note. It returns null for a field with no
+ * proposed value.
+ */
+export function proposalHint(t: Translate, settings: ModelSettingsResponse, setting: Setting): string | null {
+  const proposed = shownProposal(settings).find((entry) => entry.key === setting.key);
+  if (proposed === undefined) {
+    return null;
+  }
+  return [
+    t("serve.proposal.field", {
+      value: valueText(t, proposed.value, setting.unit),
+      replaced: replacedText(t, proposed, setting.unit),
+    }),
+    t(RULE_TEXT[proposed.rule] ?? "serve.proposal.rule.other"),
+    t(proposed.verified ? "serve.proposal.verified" : "serve.proposal.notVerified", { note: proposed.note }),
+  ].join(" ");
+}
+
 function rangeText(t: Translate, setting: Setting): string | null {
   if (setting.type !== SettingInt && setting.type !== SettingFloat) {
     return null;
@@ -168,7 +229,7 @@ function rangeText(t: Translate, setting: Setting): string | null {
   return null;
 }
 
-/** Returns the hint of a field: what the setting does, its range, its default, and for the context size the context length of the model. */
+/** Returns the hint of a field: what the setting does, its range, its default, for the context size the context length of the model, and the proposed value. */
 export function hintOf(t: Translate, settings: ModelSettingsResponse, setting: Setting): string {
   const parts: string[] = [];
   if (setting.help !== "") {
@@ -194,6 +255,10 @@ export function hintOf(t: Translate, settings: ModelSettingsResponse, setting: S
   }
   if (setting.key === settings.context_key) {
     parts.push(emptyText(t, settings, setting));
+  }
+  const proposed = proposalHint(t, settings, setting);
+  if (proposed !== null) {
+    parts.push(proposed);
   }
   return parts.join(" ");
 }
@@ -298,6 +363,8 @@ export function sourceLabel(t: Translate, source: string): string | null {
       return t("serve.launch.source.saved");
     case SettingSourceDefaultContext:
       return t("serve.launch.source.defaultContext");
+    case SettingSourceProposal:
+      return t("serve.launch.source.proposal");
     case SOURCE_FORM:
       return t("serve.settings.source.form");
     default:

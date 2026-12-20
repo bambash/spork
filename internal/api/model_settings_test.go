@@ -37,6 +37,8 @@ type stubModelSettings struct {
 	factsErr    error
 	factsSaves  []factsCall
 	factsClears []string
+	// ignores holds the calls of IgnoreProposal.
+	ignores []ignoreCall
 }
 
 var _ ModelSettings = (*stubModelSettings)(nil)
@@ -52,6 +54,19 @@ func (s *stubModelSettings) ClearSettings(_ context.Context, modelID string) (fl
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.clears = append(s.clears, modelID)
+	return s.out, s.err
+}
+
+// ignoreCall is one call of IgnoreProposal.
+type ignoreCall struct {
+	model   string
+	ignored bool
+}
+
+func (s *stubModelSettings) IgnoreProposal(_ context.Context, modelID string, ignored bool) (fleet.ModelSettings, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ignores = append(s.ignores, ignoreCall{model: modelID, ignored: ignored})
 	return s.out, s.err
 }
 
@@ -197,4 +212,43 @@ func TestModelSettingsDeleteClearsThem(t *testing.T) {
 	if !reflect.DeepEqual(stub.clears, []string{"demo-mirepoix-9b"}) {
 		t.Errorf("clears = %v, want the one model", stub.clears)
 	}
+}
+
+const proposalPath = settingsPath + "/proposal"
+
+func TestModelProposalPutRecordsTheChoice(t *testing.T) {
+	for _, ignored := range []bool{true, false} {
+		h, stub := newModelSettingsHarness(t)
+		body := `{"ignored":` + strconv.FormatBool(ignored) + `}`
+		rec := h.serve(request(http.MethodPut, proposalPath, withBearer(h.token), withJSON(body)))
+		wantStatus(t, rec, http.StatusOK)
+		if want := []ignoreCall{{model: "demo-mirepoix-9b", ignored: ignored}}; !reflect.DeepEqual(stub.ignores, want) {
+			t.Errorf("calls = %+v, want %+v", stub.ignores, want)
+		}
+		if got := decode[apitypes.ModelSettingsResponse](t, rec); got.Model != "demo-mirepoix-9b" {
+			t.Errorf("model = %q, want the settings of the model", got.Model)
+		}
+	}
+}
+
+func TestModelProposalPutWithoutTheServiceOrASignIn(t *testing.T) {
+	h := newHarness(t)
+	rec := h.serve(request(http.MethodPut, proposalPath, withBearer(h.token), withJSON(`{"ignored":true}`)))
+	info := wantError(t, rec, http.StatusServiceUnavailable, apitypes.CodeNotAvailable)
+	if info.Detail["feature"] != "model_settings" {
+		t.Errorf("detail = %v, want the feature model_settings", info.Detail)
+	}
+
+	signedOut, stub := newModelSettingsHarness(t)
+	wantError(t, signedOut.serve(request(http.MethodPut, proposalPath, withJSON(`{"ignored":true}`))), http.StatusUnauthorized, apitypes.CodeUnauthorized)
+	if len(stub.ignores) != 0 {
+		t.Errorf("the service was called without a sign-in: %+v", stub.ignores)
+	}
+}
+
+func TestModelProposalPutPassesTheErrorOfTheFleet(t *testing.T) {
+	h, stub := newModelSettingsHarness(t)
+	stub.err = &fleet.Error{Code: apitypes.CodeModelNotFound, Message: "no model"}
+	rec := h.serve(request(http.MethodPut, proposalPath, withBearer(h.token), withJSON(`{"ignored":true}`)))
+	wantError(t, rec, http.StatusNotFound, apitypes.CodeModelNotFound)
 }

@@ -196,7 +196,10 @@ func (m *Manager) checkMark(ctx context.Context, modelID string) error {
 		return err
 	}
 	schema := found.adapter.Schema(found.capabilities)
-	options := launchOptions(nil, m.saved.get(found.model.Ref.ID), schema, found.model.Ref.ContextLength).Options
+	// The options are those that a load on demand sends, the proposal
+	// included, so a mark compares what the failed load sent.
+	saved := m.saved.get(found.model.Ref.ID)
+	options := launchOptions(nil, saved, m.startProposals(ctx, found, schema, saved), schema, found.model.Ref.ContextLength).Options
 	current := basisOf(found, options)
 	now := m.clock.Now()
 

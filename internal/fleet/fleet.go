@@ -20,7 +20,9 @@ import (
 	"github.com/bambash/spork/internal/config"
 	"github.com/bambash/spork/internal/engine"
 	"github.com/bambash/spork/internal/events"
+	"github.com/bambash/spork/internal/machine"
 	"github.com/bambash/spork/internal/proc"
+	"github.com/bambash/spork/internal/recipe"
 )
 
 const (
@@ -116,6 +118,14 @@ type Deps struct {
 	// started, and it leaves the folder of the instances as it is. A demo
 	// daemon sets it, because its home folder belongs to one run.
 	NoRestore bool
+	// Machine reads the profile of the machine, for the launch settings
+	// that Spork proposes. The fleet calls it only for a model of an engine
+	// that a rule covers. Nil means that Spork proposes nothing: such a
+	// model gets the status machine_unknown.
+	Machine func(ctx context.Context) (machine.Profile, error)
+	// Recipes are the rules that propose launch settings. Nil means
+	// recipe.Builtin().
+	Recipes *recipe.Rules
 }
 
 // StartRequest names the model to start and its launch settings.
@@ -171,6 +181,11 @@ type Manager struct {
 	log         *slog.Logger
 	stopOnClose bool
 	inFlight    func(instanceID string) int
+	// readMachine reads the machine profile for the proposed launch
+	// settings. It is nil when the fleet proposes nothing.
+	readMachine func(ctx context.Context) (machine.Profile, error)
+	// recipes are the rules of the proposed launch settings.
+	recipes recipe.Rules
 	// saved holds the launch settings that were saved for each model.
 	saved *savedSettings
 	// facts holds the facts that the owner set for each model, for the
@@ -361,6 +376,7 @@ func New(deps Deps) (*Manager, error) {
 		log:         deps.Logger,
 		stopOnClose: deps.StopOnClose,
 		inFlight:    deps.InFlight,
+		readMachine: deps.Machine,
 		marks:       map[string]loadMark{},
 	}
 	if m.clock == nil {
@@ -383,6 +399,10 @@ func New(deps Deps) (*Manager, error) {
 	}
 	m.saved = openSavedSettings(filepath.Join(deps.Layout.StateDir(), savedSettingsFile), m.clock.Now, m.log)
 	m.facts = openSavedFacts(filepath.Join(deps.Layout.StateDir(), factsFile), m.clock.Now, m.log)
+	m.recipes = recipe.Builtin()
+	if deps.Recipes != nil {
+		m.recipes = *deps.Recipes
+	}
 	// The watchers outlive every call that starts one, so no context of a
 	// caller covers them.
 	m.ctx, m.cancel = context.WithCancel(context.Background())

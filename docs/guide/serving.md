@@ -174,3 +174,37 @@ If Spork starts with a network address and no key, it listens on `127.0.0.1` onl
 page says why. While the gateway listens on a network address, Spork refuses to revoke the last key.
 
 To return to this machine only, set **Address** to **This machine only**.
+
+## Proposed settings
+
+On an RTX Spark, Spork proposes launch settings for some models. Each value comes from a
+measurement that [Field notes](../field-notes.md) FN-46 records.
+
+| Engine | Setting | Value | When |
+|---|---|---|---|
+| Basalt | `resident-budget-gib` | 8 | Windows sees 29 to 32 GiB of RAM (96 GB given to the GPU). |
+| Basalt | `resident-budget-gib` | 16 | Windows sees 45 to 48 GiB of RAM (80 GB given to the GPU), and the model is larger than the GPU share. |
+
+Other memory splits get no proposal.
+
+Spork shows a proposal on the **Serve** page, beside each field of the model settings. A proposal
+shows its value, the value that it replaces, and its field note.
+
+When you load a model, Spork uses the first of items 1 to 3 that has any setting, as a whole, and
+ignores the rest.
+
+1. The settings that you send with the load.
+2. The saved settings of the model.
+3. The proposal, when the model has no saved settings and you do not ignore it.
+4. The engine default for each setting that items 1 to 3 do not set. On an engine whose cache grows
+   with the conversation, the context length defaults to the full context of the model.
+
+To manage a proposal:
+
+- To put the proposed values into the form, select **Use the proposed settings**. Spork does not
+  load the model when you select it.
+- To stop the proposal for one model, select **Ignore the proposal**. The saved settings of the
+  model do not change. Saving at least one setting keeps the choice. Saving no setting clears the
+  saved settings and the choice, as a clear does.
+- To get the proposal back, select **Show the proposal again**, or clear the saved settings of the
+  model.

@@ -25,6 +25,10 @@ type ModelSettings interface {
 	// ClearSettings removes the saved settings of the model and returns the
 	// settings of the model after that.
 	ClearSettings(ctx context.Context, modelID string) (fleet.ModelSettings, error)
+	// IgnoreProposal records whether the owner ignores the launch settings
+	// that Spork proposes for the model, and returns the settings of the
+	// model after that.
+	IgnoreProposal(ctx context.Context, modelID string, ignored bool) (fleet.ModelSettings, error)
 	// Facts returns the facts that the model list of the gateway states
 	// about the model, with what the owner set. It probes no engine copy.
 	Facts(ctx context.Context, modelID string) (fleet.ModelFacts, error)
@@ -83,6 +87,31 @@ func (s *Server) handleModelSettingsDelete(w http.ResponseWriter, r *http.Reques
 	settings, err := service.ClearSettings(r.Context(), id)
 	if err != nil {
 		writeFleetError(w, err, "Spork could not clear the launch settings of the model.")
+		return
+	}
+	WriteJSON(w, http.StatusOK, settingsResponse(settings))
+}
+
+// handleModelProposalPut records whether the owner ignores the launch
+// settings that Spork proposes for a model. The answer is the settings of
+// the model as the GET route gives them after the change.
+func (s *Server) handleModelProposalPut(w http.ResponseWriter, r *http.Request) {
+	service := s.services.ModelSettings
+	if service == nil {
+		writeNotAvailable(w, modelSettingsFeature)
+		return
+	}
+	id, ok := PathValue(w, r, "id")
+	if !ok {
+		return
+	}
+	var in apitypes.ProposalRequest
+	if !DecodeJSON(w, r, &in) {
+		return
+	}
+	settings, err := service.IgnoreProposal(r.Context(), id, in.Ignored)
+	if err != nil {
+		writeFleetError(w, err, "Spork could not save the choice about the proposed launch settings.")
 		return
 	}
 	WriteJSON(w, http.StatusOK, settingsResponse(settings))

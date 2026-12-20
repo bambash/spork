@@ -1,7 +1,17 @@
 import { describe, expect, test } from "vitest";
 
 import { ApiError } from "../../api/errors";
-import { SettingSourceDefaultContext, SettingSourceSaved } from "../../api/types.gen";
+import {
+  ProposalProposed,
+  ProposalRuleResidentBudget30,
+  ProposalRuleResidentBudget46,
+  ReplacesDefault,
+  ReplacesSaved,
+  SettingSourceDefaultContext,
+  SettingSourceProposal,
+  SettingSourceSaved,
+  type ModelSettingsResponse,
+} from "../../api/types.gen";
 import { translate } from "../../strings";
 import { fakeModelSettings } from "../../test/fakeDaemon";
 import {
@@ -11,8 +21,10 @@ import {
   optionsOf,
   placeholderOf,
   plannedValues,
+  proposalHint,
   savedOptions,
   sourcedText,
+  withProposal,
   type Draft,
 } from "./settings";
 
@@ -178,5 +190,82 @@ describe("launch settings", () => {
     const engineDecides = { ...byKey("context"), default: null };
     expect(hintOf(t, decides, engineDecides)).toContain("Empty: the engine decides.");
     expect(placeholderOf(t, decides, engineDecides)).toBeUndefined();
+  });
+});
+
+// The demo model with a proposed load time, in place of the default of the engine. Invented values.
+const proposed: ModelSettingsResponse = {
+  ...fakeModelSettings,
+  proposal: {
+    status: ProposalProposed,
+    reason: "",
+    ignored: false,
+    applies: true,
+    values: [
+      {
+        key: "load-time", value: 0.5, rule: ProposalRuleResidentBudget30, note: "FN-46", verified: true,
+        reason: "A sample reason.", replaces: 2, replaces_source: ReplacesDefault,
+      },
+    ],
+  },
+};
+
+describe("proposed launch settings", () => {
+  test("a field says its proposed value, what it replaces, why, and its field note", () => {
+    const hint = hintOf(t, proposed, byKey("load-time"));
+    expect(hint).toContain("Proposed for this machine: 0.5\u00a0s, in place of the engine default, 2\u00a0s.");
+    expect(hint).toContain("Measured on the reference machine with 96 GB given to the GPU:");
+    expect(hint).toContain("Field note FN-46.");
+  });
+
+  test("the rule of the 80 GB split says what it was measured with", () => {
+    const [value] = proposed.proposal.values;
+    const settings = {
+      ...proposed,
+      proposal: { ...proposed.proposal, values: value ? [{ ...value, rule: ProposalRuleResidentBudget46 }] : [] },
+    };
+    expect(proposalHint(t, settings, byKey("load-time"))).toContain(
+      "Measured on the reference machine with 80 GB given to the GPU: a model larger than the GPU share",
+    );
+  });
+
+  test("names the saved value that a proposal replaces", () => {
+    const [value] = proposed.proposal.values;
+    const settings = {
+      ...proposed,
+      proposal: { ...proposed.proposal, values: value ? [{ ...value, replaces: 1, replaces_source: ReplacesSaved }] : [] },
+    };
+    expect(proposalHint(t, settings, byKey("load-time"))).toContain("in place of the saved value, 1\u00a0s.");
+  });
+
+  test("an unknown rule gets a general reason, and a rule not measured on hardware says so", () => {
+    const [value] = proposed.proposal.values;
+    const settings = {
+      ...proposed,
+      proposal: { ...proposed.proposal, values: value ? [{ ...value, rule: "future-rule", verified: false }] : [] },
+    };
+    const hint = proposalHint(t, settings, byKey("load-time"));
+    expect(hint).toContain("A rule of Spork proposes this value.");
+    expect(hint).toContain("Field note FN-46, not measured on hardware yet.");
+  });
+
+  test("a field without a proposed value, or an ignored proposal, adds nothing", () => {
+    expect(proposalHint(t, proposed, byKey("context"))).toBeNull();
+    const ignored = { ...proposed, proposal: { ...proposed.proposal, ignored: true } };
+    expect(proposalHint(t, ignored, byKey("load-time"))).toBeNull();
+  });
+
+  test("puts the proposed values into the fields and keeps the others", () => {
+    const draft = initialDraft(settings, {}, "context");
+    const next = withProposal(proposed, draft);
+    expect(next["load-time"]).toBe("0.5");
+    expect(next["context"]).toBe("");
+    expect(draft["load-time"]).toBe("2");
+    const ignored = { ...proposed, proposal: { ...proposed.proposal, ignored: true } };
+    expect(withProposal(ignored, draft)).toEqual(draft);
+  });
+
+  test("says where a proposed value of a load comes from", () => {
+    expect(sourcedText(t, 0.5, "s", SettingSourceProposal)).toBe("0.5\u00a0s, proposed for this machine");
   });
 });

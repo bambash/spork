@@ -29,6 +29,7 @@ import {
   type ModelSettingsRequest,
   type ModelSettingsResponse,
   type ModelsResponse,
+  type ProposalRequest,
   type StartInstanceRequest,
 } from "../../api/types.gen";
 import type { StartOptions } from "./settings";
@@ -200,6 +201,27 @@ export function useClearModelSettings(): UseMutationResult<ModelSettingsResponse
       queryClient.setQueryData([...queryKeys.modelSettings, answer.model], answer);
       // A saved context changes the context that the model list states.
       void queryClient.invalidateQueries({ queryKey: [...queryKeys.modelFacts, answer.model] });
+    },
+  });
+}
+
+/** The variables of a change of the choice about the proposal of a model. */
+export interface ProposalChoice {
+  readonly model: string;
+  readonly ignored: boolean;
+}
+
+/** PUT /api/v1/models/{id}/settings/proposal. The answer replaces the settings of the model in the cache. */
+export function useIgnoreProposal(): UseMutationResult<ModelSettingsResponse, unknown, ProposalChoice> {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ model, ignored }: ProposalChoice) =>
+      client.request<ModelSettingsResponse>("PUT", `/models/${encodeURIComponent(model)}/settings/proposal`, {
+        body: { ignored } satisfies ProposalRequest,
+      }),
+    onSuccess: (answer) => {
+      queryClient.setQueryData([...queryKeys.modelSettings, answer.model], answer);
     },
   });
 }

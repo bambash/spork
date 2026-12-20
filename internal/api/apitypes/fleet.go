@@ -388,6 +388,10 @@ const (
 	// cache grows with the conversation, so the full context costs no memory
 	// at the start.
 	SettingSourceDefaultContext = "default_context"
+	// SettingSourceProposal: the start named no settings, the model has no
+	// saved settings, and a rule of Spork proposed the value for this
+	// machine and this model (LaunchProposal).
+	SettingSourceProposal = "proposal"
 )
 
 // ModelSettingsResponse is the answer of GET, PUT and DELETE
@@ -423,6 +427,9 @@ type ModelSettingsResponse struct {
 	// Effective lists what a start that names no settings sends now, in the
 	// order of the option names, each with where it comes from.
 	Effective []EffectiveSetting `json:"effective"`
+	// Proposal is what Spork proposes for the launch settings of the model
+	// on this machine, with the choice of the owner about it.
+	Proposal LaunchProposal `json:"proposal"`
 }
 
 // EffectiveSetting is one launch setting that a start with no settings
@@ -432,10 +439,108 @@ type EffectiveSetting struct {
 	Key string `json:"key"`
 	// Value is the value: a string, a number or a boolean.
 	Value any `json:"value" tstype:"string | number | boolean,required"`
-	// Source is where the value comes from: SettingSourceSaved or
-	// SettingSourceDefaultContext.
+	// Source is where the value comes from: SettingSourceSaved,
+	// SettingSourceProposal or SettingSourceDefaultContext.
 	Source string `json:"source"`
 }
+
+// LaunchProposal is what Spork proposes for the launch settings of a model
+// on this machine. Each value comes from a rule that names its field note
+// (docs/field-notes.md). A start that names no settings sends the values
+// only while Applies is true.
+type LaunchProposal struct {
+	// Status is ProposalProposed when Values holds a value. Otherwise it
+	// says why Spork proposes nothing: one of the Proposal constants.
+	Status string `json:"status"`
+	// Reason says why Spork proposes nothing, in English, for people who
+	// read the API. It is empty for ProposalProposed. The workbench writes
+	// its own words from Status.
+	Reason string `json:"reason"`
+	// Ignored says that the owner ignores the proposal for this model
+	// (PUT /api/v1/models/{id}/settings/proposal). A clear of the saved
+	// settings of the model forgets it.
+	Ignored bool `json:"ignored"`
+	// Applies says that a start that names no settings sends the values
+	// now: Spork proposes values, the owner does not ignore them, and no
+	// settings are saved for the model.
+	Applies bool `json:"applies"`
+	// Values are the proposed values, in the order of the rules. It is
+	// empty unless Status is ProposalProposed.
+	Values []ProposedSetting `json:"values"`
+}
+
+// ProposedSetting is one value that a rule proposes.
+type ProposedSetting struct {
+	// Key is the option name.
+	Key string `json:"key"`
+	// Value is the proposed value: a string, a number or a boolean.
+	Value any `json:"value" tstype:"string | number | boolean,required"`
+	// Rule names the rule: one of the ProposalRule constants.
+	Rule string `json:"rule"`
+	// Note is the ID of the field note that proves the value, such as
+	// "FN-46".
+	Note string `json:"note"`
+	// Verified says that the value was measured on the reference machine of
+	// the field notes.
+	Verified bool `json:"verified"`
+	// Reason says why, in English, for people who read the API. The
+	// workbench writes its own words from Rule.
+	Reason string `json:"reason"`
+	// Replaces is the value that the setting has without the proposal: the
+	// saved value, else the default of the engine. It is null when the
+	// engine decides.
+	Replaces any `json:"replaces" tstype:"string | number | boolean | null,required"`
+	// ReplacesSource says what Replaces is: one of the Replaces constants.
+	ReplacesSource string `json:"replaces_source"`
+}
+
+// ProposalRequest is the body of PUT /api/v1/models/{id}/settings/proposal:
+// the choice of the owner about the proposed launch settings of the model.
+// The answer is the ModelSettingsResponse after the change.
+type ProposalRequest struct {
+	// Ignored true ignores the proposal: a start that names no settings
+	// sends no proposed value. False takes the choice back.
+	Ignored bool `json:"ignored"`
+}
+
+// The values of LaunchProposal.Status.
+const (
+	// ProposalProposed: Spork proposes at least one value.
+	ProposalProposed = "proposed"
+	// ProposalNoRule: no rule of Spork applies to this engine, this model
+	// and this machine.
+	ProposalNoRule = "no_rule"
+	// ProposalNotSpark: this machine is not an RTX Spark.
+	ProposalNotSpark = "not_spark"
+	// ProposalMachineUnknown: Spork could not tell whether this machine is
+	// an RTX Spark.
+	ProposalMachineUnknown = "machine_unknown"
+	// ProposalModelUnreadable: Spork could not read what the rules need to
+	// know about the model files.
+	ProposalModelUnreadable = "model_unreadable"
+)
+
+// The values of ProposedSetting.ReplacesSource.
+const (
+	// ReplacesSaved: Replaces is the saved value of the model.
+	ReplacesSaved = "saved"
+	// ReplacesDefault: Replaces is the default of the engine.
+	ReplacesDefault = "default"
+	// ReplacesNone: the engine decides, and Replaces is null.
+	ReplacesNone = "none"
+)
+
+// The rules that propose launch settings: the values of
+// ProposedSetting.Rule.
+const (
+	// ProposalRuleResidentBudget30 caps the experts that Basalt holds in
+	// RAM at 8 GiB while Windows sees from 29 to 32 GiB (field note FN-46).
+	ProposalRuleResidentBudget30 = "basalt-resident-budget-ram30"
+	// ProposalRuleResidentBudget46 caps the experts that Basalt holds in
+	// RAM at 16 GiB while Windows sees from 45 to 48 GiB, for a pack larger
+	// than the GPU share (field note FN-46).
+	ProposalRuleResidentBudget46 = "basalt-resident-budget-ram46"
+)
 
 // ModelSettingsRequest is the body of PUT /api/v1/models/{id}/settings. The
 // options replace the saved launch settings of the model after the checks

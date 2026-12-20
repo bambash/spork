@@ -248,3 +248,52 @@ func TestTheSavedSettingsFileIsOwnerOnly(t *testing.T) {
 		t.Errorf("file mode = %v, want 0600", info.Mode().Perm())
 	}
 }
+
+// The flag of the proposal lives in the same file as the saved options. A
+// file from before the flag has it off, an entry with only the flag is kept,
+// and a clear removes it.
+func TestTheIgnoreFlagInTheStore(t *testing.T) {
+	const id = "demo-alder-3b"
+	tests := []struct {
+		name        string
+		file        map[string]any // written before the store opens, or nil
+		change      func(*savedSettings) error
+		wantIgnored bool
+		wantOptions engine.Options
+	}{
+		{"a file from before the flag has it off",
+			map[string]any{"version": savedSettingsVersion, "models": map[string]any{
+				id: savedJSONEntry(map[string]any{"context": 4096}),
+			}},
+			nil, false, engine.Options{"context": engine.Int(4096)}},
+		{"an entry with only the flag survives a write and a load", nil,
+			func(s *savedSettings) error { return s.setIgnored(id, true) }, true, nil},
+		{"a clear removes the flag with the options",
+			map[string]any{"version": savedSettingsVersion, "models": map[string]any{
+				id: map[string]any{"options": map[string]any{"context": 4096}, "changed": "2031-03-04T05:06:07Z", "ignore_proposal": true},
+			}},
+			func(s *savedSettings) error { return s.set(id, nil) }, false, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if tt.file != nil {
+				writeSavedJSON(t, dir, tt.file)
+			}
+			s, _ := openSavedIn(t, dir)
+			if tt.change != nil {
+				if err := tt.change(s); err != nil {
+					t.Fatalf("change: %v", err)
+				}
+			}
+			again, _ := openSavedIn(t, dir)
+			if got := again.proposalIgnored(id); got != tt.wantIgnored {
+				t.Errorf("proposalIgnored after a new open = %v, want %v", got, tt.wantIgnored)
+			}
+			// A model with no options may read as nil or as an empty map.
+			if got := again.get(id); len(got) != len(tt.wantOptions) || (len(got) > 0 && !reflect.DeepEqual(got, tt.wantOptions)) {
+				t.Errorf("get after a new open = %v, want %v", got, tt.wantOptions)
+			}
+		})
+	}
+}
