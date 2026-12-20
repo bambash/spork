@@ -82,7 +82,7 @@ class RenderTest(unittest.TestCase):
             self.assertEqual(
                 first,
                 "# yaml-language-server: $schema=https://aka.ms/winget-manifest."
-                f"{kinds[name].lower()}.1.12.0.schema.json",
+                f"{kinds[name]}.1.12.0.schema.json",
             )
             self.assertTrue(text.endswith("\n"))
 

@@ -78,9 +78,11 @@ def file_names() -> dict[str, str]:
 
 
 def header(kind: str) -> str:
+    # winget reads the manifest type from this line too, and knows it only
+    # in the spelling of the ManifestType field.
     return (
         "# yaml-language-server: $schema=https://aka.ms/winget-manifest."
-        f"{kind.lower()}.{SCHEMA}.schema.json\n\n"
+        f"{kind}.{SCHEMA}.schema.json\n\n"
     )
 
 
