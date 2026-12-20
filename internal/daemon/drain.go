@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"spork/internal/api/apitypes"
+	"spork/internal/api/client"
 	"spork/internal/gateway"
 )
 
@@ -30,23 +32,40 @@ var _ drainer = (*gateway.Demand)(nil)
 // a signal, which ends the wait at once, as a stop with no wait and a second
 // stop request do. With no request in flight drain returns at once, so such
 // a stop is as fast as one without the wait.
+//
+// drain writes the outcome to the stop record before it returns, for every
+// stop, so the command line can say what the wait did.
 func (w *wiring) drain(ctx context.Context) {
+	start := w.clock.Now()
+	rec := apitypes.DaemonStopRecord{PID: w.pid}
+	defer func() {
+		rec.WaitedMS = w.clock.Now().Sub(start).Milliseconds()
+		w.writeStopRecord(rec)
+	}()
 	g := w.daemon.drainerOf()
 	if g == nil {
 		return
 	}
 	g.BeginStop()
-	start := w.clock.Now()
 	n := g.Total()
+	rec.InFlight = n
 	if limit := w.daemon.waitLimit(); n > 0 && limit > 0 {
 		w.log.InfoContext(ctx, "the daemon waits for the gateway requests in flight before it stops",
 			"in_flight", n, "wait", limit)
 		w.waitForRequests(ctx, g, start, limit)
 	}
-	cut := g.CutAll()
+	rec.Cut = g.CutAll()
 	if n > 0 {
 		w.log.Info("the gateway requests in flight are over",
-			"in_flight_at_stop", n, "cut", cut, "waited", w.clock.Now().Sub(start))
+			"in_flight_at_stop", n, "cut", rec.Cut, "waited", w.clock.Now().Sub(start))
+	}
+}
+
+// writeStopRecord writes the stop record of the home. A failed write does
+// not stop the shutdown: the command line then makes no claim about replies.
+func (w *wiring) writeStopRecord(rec apitypes.DaemonStopRecord) {
+	if err := client.WriteStopRecord(w.layout, rec); err != nil {
+		w.log.Warn("the stop record could not be written", "error", err)
 	}
 }
 

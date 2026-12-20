@@ -432,6 +432,7 @@ func TestStopNowWithEnginesUnloadsAtOnce(t *testing.T) {
 func TestStopWaitsForTheRepliesInFlightAndSaysSo(t *testing.T) {
 	layout := daemonHome(t)
 	writeStaleRun(t, layout, "127.0.0.1:41234")
+	writeStopRecord(t, layout, apitypes.DaemonStopRecord{PID: 4242, InFlight: 2, Cut: 0, WaitedMS: 1900})
 	c := &fakeClient{stopAnswer: apitypes.DaemonStopAnswer{InFlight: 2, WaitSeconds: 120}}
 	looks := 0
 	c.onFleet = func(f *fakeClient) {
@@ -460,6 +461,7 @@ func TestStopWaitsForTheRepliesInFlightAndSaysSo(t *testing.T) {
 func TestStopNowCutsTheRepliesAtOnce(t *testing.T) {
 	layout := daemonHome(t)
 	writeStaleRun(t, layout, "127.0.0.1:41234")
+	writeStopRecord(t, layout, apitypes.DaemonStopRecord{PID: 4242, InFlight: 1, Cut: 1, WaitedMS: 0})
 	c := &fakeClient{stopAnswer: apitypes.DaemonStopAnswer{InFlight: 1}}
 	c.onStop = func() { _ = os.Remove(layout.DaemonFile()) }
 	deps := fakeDeps(t, c)
@@ -483,6 +485,7 @@ func TestStopNowCutsTheRepliesAtOnce(t *testing.T) {
 func TestAnInterruptCutsTheWaitAtOnce(t *testing.T) {
 	layout := daemonHome(t)
 	writeStaleRun(t, layout, "127.0.0.1:41234")
+	writeStopRecord(t, layout, apitypes.DaemonStopRecord{PID: 4242, InFlight: 1, Cut: 1, WaitedMS: 500})
 	c := &fakeClient{stopAnswer: apitypes.DaemonStopAnswer{InFlight: 1, WaitSeconds: 120}}
 	c.fleet = apitypes.FleetResponse{Instances: []apitypes.Instance{{ID: "i-readyaaa", State: apitypes.InstanceReady, InFlight: 1}}}
 	c.onStop = func() {
@@ -505,6 +508,103 @@ func TestAnInterruptCutsTheWaitAtOnce(t *testing.T) {
 	}
 	if !slices.Equal(c.stopWaits, []time.Duration{2 * time.Minute, 0}) {
 		t.Errorf("waits = %v, want [2m0s 0s]", c.stopWaits)
+	}
+}
+
+// writeStopRecord leaves the stop record of a daemon in the home, as the
+// daemon leaves it when its stop ends.
+func writeStopRecord(t *testing.T, layout config.Layout, rec apitypes.DaemonStopRecord) {
+	t.Helper()
+	if err := client.WriteStopRecord(layout, rec); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestStopLastLineComesFromTheDaemonsRecord gives each kind of stop a record
+// and a polled count that disagree. The last line must follow the record.
+// The record of the stopped daemon is PID 4242, the PID of writeStaleRun.
+func TestStopLastLineComesFromTheDaemonsRecord(t *testing.T) {
+	tests := []struct {
+		name   string
+		answer apitypes.DaemonStopAnswer
+		// polled holds the replies in flight at each look at the fleet. The
+		// run file goes at the last look. Nil means no look at all.
+		polled []int
+		// record is the stop record that the daemon leaves. Nil leaves none.
+		record *apitypes.DaemonStopRecord
+		// want is the last line of the stop.
+		want string
+	}{
+		{
+			name:   "a reply ends inside the wait",
+			answer: apitypes.DaemonStopAnswer{InFlight: 1, WaitSeconds: 120},
+			polled: []int{1, 1},
+			record: &apitypes.DaemonStopRecord{PID: 4242, InFlight: 1, Cut: 0, WaitedMS: 1900},
+			want:   "Spork waited for the replies in flight to end, and stopped.",
+		},
+		{
+			name:   "the stop cuts the replies",
+			answer: apitypes.DaemonStopAnswer{InFlight: 3, WaitSeconds: 120},
+			polled: []int{0},
+			record: &apitypes.DaemonStopRecord{PID: 4242, InFlight: 3, Cut: 3, WaitedMS: 120000},
+			want:   "Spork stopped and cut 3 replies.",
+		},
+		{
+			// The stop asked with one reply in flight, so the command looks.
+			// The record says that nothing was in flight at the stop. The
+			// record decides the line, so the last line is the plain one.
+			name:   "the record says nothing was in flight",
+			answer: apitypes.DaemonStopAnswer{InFlight: 1, WaitSeconds: 120},
+			polled: []int{1, 0},
+			record: &apitypes.DaemonStopRecord{PID: 4242},
+			want:   "Spork stopped.",
+		},
+		{
+			name:   "no record",
+			answer: apitypes.DaemonStopAnswer{InFlight: 1, WaitSeconds: 120},
+			polled: []int{1, 1},
+			want:   "Spork stopped.",
+		},
+		{
+			name:   "a record of another process",
+			answer: apitypes.DaemonStopAnswer{InFlight: 1, WaitSeconds: 120},
+			polled: []int{0},
+			record: &apitypes.DaemonStopRecord{PID: 9999, InFlight: 1, Cut: 1, WaitedMS: 1000},
+			want:   "Spork stopped.",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			layout := daemonHome(t)
+			writeStaleRun(t, layout, "127.0.0.1:41234")
+			if tt.record != nil {
+				writeStopRecord(t, layout, *tt.record)
+			}
+			c := &fakeClient{stopAnswer: tt.answer}
+			looks := 0
+			c.onFleet = func(f *fakeClient) {
+				looks++
+				f.fleet = apitypes.FleetResponse{Instances: []apitypes.Instance{{
+					ID: "i-readyaaa", State: apitypes.InstanceReady, InFlight: tt.polled[min(looks, len(tt.polled))-1],
+				}}}
+				if looks >= len(tt.polled) {
+					_ = os.Remove(layout.DaemonFile())
+				}
+			}
+			c.onStop = func() {
+				if len(tt.polled) == 0 {
+					_ = os.Remove(layout.DaemonFile())
+				}
+			}
+			code, out, errOut := runDaemonCmd(t, fakeDeps(t, c), "stop")
+			if code != ExitOK {
+				t.Fatalf("stop: code %d, stdout %q, stderr %q", code, out, errOut)
+			}
+			lines := strings.Split(strings.TrimSpace(out), "\n")
+			if last := lines[len(lines)-1]; last != tt.want {
+				t.Errorf("last line = %q, want %q (stdout %q)", last, tt.want, out)
+			}
+		})
 	}
 }
 

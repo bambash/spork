@@ -167,6 +167,11 @@ func run(ctx context.Context, opts Options, sys system) error {
 	// it stays: it is the only mark of the unclean stop, and the next start
 	// must still see it if this one fails before it ends the sessions.
 	stale, old := staleRunFile(layout)
+	// The command that asked the earlier stop reads its record before it
+	// starts a daemon, so this start may remove it.
+	if err := client.RemoveStopRecord(layout); err != nil {
+		log.WarnContext(ctx, "the stop record of an earlier stop could not be removed", "error", err)
+	}
 
 	bind := controlBindFor(cfg.Control, password.IsSet(layout.WorkbenchPasswordFile()))
 	if bind.fallback {
@@ -228,6 +233,7 @@ func run(ctx context.Context, opts Options, sys system) error {
 		info.PID = os.Getpid()
 		log.WarnContext(ctx, "the creation stamp of the daemon process is not known", "error", err)
 	}
+	w.pid = info.PID
 	runErr := client.WriteRunInfo(layout, info)
 	wroteRunFile := runErr == nil
 	if runErr == nil {

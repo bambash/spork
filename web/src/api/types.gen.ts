@@ -910,6 +910,34 @@ export interface DaemonStopAnswer {
    */
   wait_seconds: number /* int */;
 }
+/**
+ * DaemonStopRecord is the content of the file stop.json in the run folder.
+ * The daemon writes it when its stop has ended its wait and cut the rest,
+ * before it removes the run file. The command line reads it after the
+ * daemon has ended. It is a file, not the answer of a route: no request
+ * carries it.
+ */
+export interface DaemonStopRecord {
+  /**
+   * PID is the process ID of the daemon that wrote the record. The command
+   * line uses it to refuse the record of another daemon.
+   */
+  pid: number /* int */;
+  /**
+   * InFlight is the number of gateway requests in flight when the stop
+   * began.
+   */
+  in_flight: number /* int */;
+  /**
+   * Cut is the number of gateway requests that the stop cut. A request
+   * that ended inside the wait is not counted.
+   */
+  cut: number /* int */;
+  /**
+   * WaitedMS is the time that the daemon waited, in milliseconds.
+   */
+  waited_ms: number /* int64 */;
+}
 
 //////////
 // source: doctor.go

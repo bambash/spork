@@ -3,10 +3,15 @@ package daemon
 import (
 	"context"
 	"log/slog"
+	"os"
 	"slices"
 	"sync"
 	"testing"
 	"time"
+
+	"spork/internal/api/apitypes"
+	"spork/internal/api/client"
+	"spork/internal/config"
 )
 
 // fakeDrainer is the gateway of the drain tests. Total gives the counts in
@@ -46,9 +51,9 @@ func (f *fakeDrainer) CutAll() int {
 }
 
 // drainWiring is a wiring with only what drain reads.
-func drainWiring(s *stopper, g drainer, clk clock) *wiring {
+func drainWiring(t *testing.T, s *stopper, g drainer, clk clock) *wiring {
 	s.setGateway(g)
-	return &wiring{daemon: s, clock: clk, log: slog.New(slog.DiscardHandler)}
+	return &wiring{layout: drainHome(t), daemon: s, clock: clk, log: slog.New(slog.DiscardHandler)}
 }
 
 // The first count of a fakeDrainer belongs to the stop request, which reads
@@ -61,7 +66,7 @@ func TestAStopWithNothingInFlightDoesNotWait(t *testing.T) {
 	g := &fakeDrainer{counts: []int{0}}
 	s.setGateway(g)
 	s.RequestStop(2*time.Minute, false)
-	w := &wiring{daemon: s, clock: clk, log: slog.New(slog.DiscardHandler)}
+	w := &wiring{layout: drainHome(t), daemon: s, clock: clk, log: slog.New(slog.DiscardHandler)}
 	w.drain(context.Background())
 	if clk.count() != 0 {
 		t.Errorf("the stop slept %d times with nothing in flight, want 0", clk.count())
@@ -78,7 +83,7 @@ func TestAStopWaitsUntilTheRequestsInFlightEnd(t *testing.T) {
 	s.setGateway(g)
 	s.RequestStop(time.Minute, false)
 	before := clk.Now()
-	w := &wiring{daemon: s, clock: clk, log: slog.New(slog.DiscardHandler)}
+	w := &wiring{layout: drainHome(t), daemon: s, clock: clk, log: slog.New(slog.DiscardHandler)}
 	w.drain(context.Background())
 	if clk.count() != 2 {
 		t.Errorf("the stop slept %d times, want 2", clk.count())
@@ -98,7 +103,7 @@ func TestAStopCutsWhatStillRunsAfterTheWait(t *testing.T) {
 	s.setGateway(g)
 	s.RequestStop(time.Second, false)
 	before := clk.Now()
-	w := &wiring{daemon: s, clock: clk, log: slog.New(slog.DiscardHandler)}
+	w := &wiring{layout: drainHome(t), daemon: s, clock: clk, log: slog.New(slog.DiscardHandler)}
 	w.drain(context.Background())
 	if got := clk.Now().Sub(before); got != time.Second {
 		t.Errorf("the clock moved %v, want exactly 1s", got)
@@ -122,7 +127,7 @@ func TestASecondStopRequestEndsTheWaitAtOnce(t *testing.T) {
 			s.RequestStop(time.Hour, false)
 		}
 	}
-	w := &wiring{daemon: s, clock: clk, log: slog.New(slog.DiscardHandler)}
+	w := &wiring{layout: drainHome(t), daemon: s, clock: clk, log: slog.New(slog.DiscardHandler)}
 	w.drain(context.Background())
 	if clk.count() != 3 {
 		t.Errorf("the stop slept %d times, want 3", clk.count())
@@ -139,7 +144,7 @@ func TestASignalDoesNotWait(t *testing.T) {
 		g := &fakeDrainer{counts: []int{1}}
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		drainWiring(s, g, clk).drain(ctx)
+		drainWiring(t, s, g, clk).drain(ctx)
 		if clk.count() != 0 {
 			t.Errorf("the signal slept %d times, want 0", clk.count())
 		}
@@ -155,7 +160,7 @@ func TestASignalDoesNotWait(t *testing.T) {
 		s.RequestStop(time.Hour, false)
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		w := &wiring{daemon: s, clock: clk, log: slog.New(slog.DiscardHandler)}
+		w := &wiring{layout: drainHome(t), daemon: s, clock: clk, log: slog.New(slog.DiscardHandler)}
 		w.drain(ctx)
 		if clk.count() != 0 {
 			t.Errorf("the signal slept %d times, want 0", clk.count())
@@ -185,7 +190,7 @@ func TestAStopRequestDecidesTheWaitOnce(t *testing.T) {
 		if got := s.waitLimit(); got != waitFor {
 			t.Errorf("drain waits %v, the answer says %v", got, waitFor)
 		}
-		w := &wiring{daemon: s, clock: clk, log: slog.New(slog.DiscardHandler)}
+		w := &wiring{layout: drainHome(t), daemon: s, clock: clk, log: slog.New(slog.DiscardHandler)}
 		w.drain(context.Background())
 		if clk.count() != 0 {
 			t.Errorf("the stop slept %d times, want 0", clk.count())
@@ -268,7 +273,7 @@ func TestUnloadWaitsForTheDrain(t *testing.T) {
 		g.calls = append(g.calls, "unload")
 		return nil
 	})
-	w := &wiring{daemon: s, clock: clk, log: slog.New(slog.DiscardHandler)}
+	w := &wiring{layout: drainHome(t), daemon: s, clock: clk, log: slog.New(slog.DiscardHandler)}
 	w.drain(context.Background())
 	w.unloadEngines(context.Background())
 	if clk.count() == 0 {
@@ -277,5 +282,105 @@ func TestUnloadWaitsForTheDrain(t *testing.T) {
 	cut, unload := slices.Index(g.calls, "cut"), slices.Index(g.calls, "unload")
 	if cut < 0 || unload < 0 || cut > unload {
 		t.Errorf("calls = %q, want the cut and then the unload", g.calls)
+	}
+}
+
+// drainHome returns a layout in a new temporary home, with the run folder
+// that the stop record goes into.
+func drainHome(t *testing.T) config.Layout {
+	t.Helper()
+	layout := config.Layout{Home: t.TempDir()}
+	if err := os.MkdirAll(layout.RunDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return layout
+}
+
+// readStopRecord reads the stop record that a drain wrote in layout.
+func readStopRecord(t *testing.T, layout config.Layout) apitypes.DaemonStopRecord {
+	t.Helper()
+	rec, err := client.ReadStopRecord(layout)
+	if err != nil {
+		t.Fatalf("read the stop record: %v", err)
+	}
+	return rec
+}
+
+// TestTheStopRecordHoldsTheOutcomeOfTheWait checks the record of each kind
+// of stop: one that a reply ends inside, one that cuts, and one with nothing
+// in flight. The fake clock gives the time the wait took.
+func TestTheStopRecordHoldsTheOutcomeOfTheWait(t *testing.T) {
+	t.Run("a reply ends inside the wait", func(t *testing.T) {
+		clk := newFakeClock()
+		s := newStopper()
+		// The first count belongs to the stop request. Then the drain reads
+		// one request in flight, which ends after one poll.
+		s.setGateway(&fakeDrainer{counts: []int{1, 1, 1, 0}})
+		s.RequestStop(time.Minute, false)
+		layout := drainHome(t)
+		w := &wiring{layout: layout, pid: 4242, daemon: s, clock: clk, log: slog.New(slog.DiscardHandler)}
+		before := clk.Now()
+		w.drain(context.Background())
+		want := apitypes.DaemonStopRecord{PID: 4242, InFlight: 1, Cut: 0, WaitedMS: clk.Now().Sub(before).Milliseconds()}
+		if got := readStopRecord(t, layout); got != want {
+			t.Errorf("record = %+v, want %+v", got, want)
+		}
+		if want.WaitedMS != drainPoll.Milliseconds() {
+			t.Errorf("waited %d ms, want one poll of %v", want.WaitedMS, drainPoll)
+		}
+	})
+	t.Run("the stop cuts the reply", func(t *testing.T) {
+		clk := newFakeClock()
+		s := newStopper()
+		s.setGateway(&fakeDrainer{counts: []int{1}})
+		s.RequestStop(time.Second, false)
+		layout := drainHome(t)
+		w := &wiring{layout: layout, pid: 4242, daemon: s, clock: clk, log: slog.New(slog.DiscardHandler)}
+		w.drain(context.Background())
+		want := apitypes.DaemonStopRecord{PID: 4242, InFlight: 1, Cut: 1, WaitedMS: time.Second.Milliseconds()}
+		if got := readStopRecord(t, layout); got != want {
+			t.Errorf("record = %+v, want %+v", got, want)
+		}
+	})
+	t.Run("nothing in flight", func(t *testing.T) {
+		clk := newFakeClock()
+		s := newStopper()
+		s.setGateway(&fakeDrainer{counts: []int{0}})
+		s.RequestStop(2*time.Minute, false)
+		layout := drainHome(t)
+		w := &wiring{layout: layout, pid: 4242, daemon: s, clock: clk, log: slog.New(slog.DiscardHandler)}
+		w.drain(context.Background())
+		want := apitypes.DaemonStopRecord{PID: 4242}
+		if got := readStopRecord(t, layout); got != want {
+			t.Errorf("record = %+v, want %+v", got, want)
+		}
+	})
+	t.Run("no gateway", func(t *testing.T) {
+		layout := drainHome(t)
+		w := &wiring{layout: layout, pid: 4242, daemon: newStopper(), clock: newFakeClock(), log: slog.New(slog.DiscardHandler)}
+		w.drain(context.Background())
+		want := apitypes.DaemonStopRecord{PID: 4242}
+		if got := readStopRecord(t, layout); got != want {
+			t.Errorf("record = %+v, want %+v", got, want)
+		}
+	})
+}
+
+// TestAFailedStopRecordDoesNotStopTheDrain checks that a stop whose record
+// cannot be written still cuts the replies.
+func TestAFailedStopRecordDoesNotStopTheDrain(t *testing.T) {
+	s := newStopper()
+	g := &fakeDrainer{counts: []int{1}}
+	s.setGateway(g)
+	s.RequestStop(time.Second, false)
+	// The run folder is a file, so the record cannot be written into it.
+	home := t.TempDir()
+	if err := os.WriteFile(config.Layout{Home: home}.RunDir(), []byte("not a folder"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w := &wiring{layout: config.Layout{Home: home}, daemon: s, clock: newFakeClock(), log: slog.New(slog.DiscardHandler)}
+	w.drain(context.Background())
+	if g.cuts != 1 {
+		t.Errorf("cuts = %d, want 1", g.cuts)
 	}
 }

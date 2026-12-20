@@ -62,6 +62,9 @@ type wiring struct {
 	// endSessions says that the daemon before this one did not stop
 	// cleanly, so the control API ends every workbench session.
 	endSessions bool
+	// pid is the process ID of this daemon, as the run file names it. The
+	// stop record names it.
+	pid int
 	// daemon takes the stop request of the API.
 	daemon *stopper
 	// procs starts, finds and stops processes, such as engines. Its log is

@@ -417,6 +417,27 @@ func sessionWorks(t *testing.T, addr, token string) bool {
 	return resp.StatusCode == http.StatusOK
 }
 
+// TestAStartRemovesTheStopRecordOfAnEarlierStop checks that the record of a
+// stop goes when the next daemon starts, and that the command line has had
+// its chance to read it by then.
+func TestAStartRemovesTheStopRecordOfAnEarlierStop(t *testing.T) {
+	opts := testOptions(t)
+	first := start(t, opts)
+	if err := first.stop(t); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(client.StopRecordFile(opts.Layout)); err != nil {
+		t.Fatalf("the stop left no record: %v", err)
+	}
+	second := start(t, opts)
+	if _, err := os.Stat(client.StopRecordFile(opts.Layout)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the start left the record of the earlier stop: %v", err)
+	}
+	if err := second.stop(t); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSessionsLiveThroughACleanStopAndEndAfterAStaleRunFile(t *testing.T) {
 	opts := testOptions(t)
 	first := start(t, opts)
