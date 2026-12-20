@@ -1,0 +1,127 @@
+# Builds the brochure site and publishes it on GitHub Pages at rtxspork.com.
+# A pull request builds the site and keeps it as an artifact. Only a push to
+# main or a run by hand on main deploys, and only when the repository
+# variable PAGES_ENABLED is "true". The check of the live site runs only when
+# SITE_DOMAIN_LIVE is "true". So the workflow passes before Pages and the
+# domain are set up. docs/releasing.md says how to set them.
+name: Site
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "web/src/ui/**"
+      - "web/public/**"
+      - "web/package-lock.json"
+      - "docs/non-affiliation.txt"
+      - "tools/check-site-live.sh"
+      - ".github/workflows/site.yaml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "web/src/ui/**"
+      - "web/public/**"
+      - "web/package-lock.json"
+      - "docs/non-affiliation.txt"
+      - "tools/check-site-live.sh"
+      - ".github/workflows/site.yaml"
+  workflow_dispatch:
+
+permissions: {}
+
+# A pull request cancels its older run. A deploy that has started runs to its end.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build the site
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      index_sha256: ${{ steps.hash.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No cache: this workflow publishes, and a cache that a pull request wrote must not reach the site.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      # The build copies the font files from web/node_modules.
+      - name: Install the workbench packages
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      # The script writes null when the repository has no release yet.
+      - name: Read the latest release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node site/latest-release.mjs "$RUNNER_TEMP/release.json"
+      - name: Build
+        run: node site/build.mjs --release "$RUNNER_TEMP/release.json"
+      # A pull request from a fork gets no secret, so the term check runs only
+      # when the list is set. A push to main fails when it is empty.
+      - name: Check the build
+        env:
+          SITE_FORBIDDEN_TERMS: ${{ secrets.SITE_FORBIDDEN_TERMS }}
+          REQUIRE_TERMS: ${{ github.event_name != 'pull_request' }}
+        run: |
+          if [ "$REQUIRE_TERMS" = "true" ]; then
+            node site/check.mjs --require-terms
+          else
+            node site/check.mjs
+          fi
+      - name: Hash the home page
+        id: hash
+        run: echo "sha256=$(sha256sum site/dist/index.html | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site/dist
+          retention-days: 7
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.PAGES_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    # One deploy at a time. A deploy is never cancelled halfway.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  verify:
+    name: Check the live site
+    needs: [build, deploy]
+    if: vars.SITE_DOMAIN_LIVE == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the page, HTTPS and the redirects
+        env:
+          WANT_SHA256: ${{ needs.build.outputs.index_sha256 }}
+        run: bash tools/check-site-live.sh "$WANT_SHA256"

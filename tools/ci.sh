@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+# Runs one step of the CI checks. The stages of the Jenkinsfile and the jobs
+# of .github/workflows/pr.yaml and .github/workflows/security.yaml call this
+# script, so Varroa and GitHub Actions run the same commands. You can run a
+# step on your machine too. Run it from any folder.
+#
+#   bash tools/ci.sh web            the workbench: install, licence check,
+#                                   typecheck and lint, tests, build
+#   bash tools/ci.sh web-audit      npm audit of the packages that the
+#                                   workbench ships
+#   bash tools/ci.sh site           the brochure site: install, tests, build,
+#                                   check, accessibility check (needs Edge
+#                                   or Chrome)
+#   bash tools/ci.sh go-prepare     download the Go modules
+#   bash tools/ci.sh go-licences    the tests of tools/notices.py, then the
+#                                   licence check of the Go modules
+#   bash tools/ci.sh go-vet         gofmt, then go vet for the host and for
+#                                   windows/arm64
+#   bash tools/ci.sh go-lint        golangci-lint for the host and for
+#                                   windows/arm64; installs it in GOPATH/bin
+#   bash tools/ci.sh go-test        the Go tests with the race detector
+#   bash tools/ci.sh go-vulncheck   govulncheck of the Go code; installs it
+#                                   in GOPATH/bin
+#
+# The check of the generated files is its own script: tools/check-generated.sh.
+#
+#   GOLANGCI_VERSION     the golangci-lint version (default below)
+#   GOVULNCHECK_VERSION  the govulncheck version (default below)
+#
+# The versions are pinned. A new release of a linter or a scanner can fail
+# code that did not change. Change a version on purpose, in its own pull
+# request.
+set -euo pipefail
+
+GOLANGCI_VERSION="${GOLANGCI_VERSION:-v2.12.2}"
+GOVULNCHECK_VERSION="${GOVULNCHECK_VERSION:-v1.11.0}"
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+# retry runs a command up to six times, with a longer wait after each failure.
+# The module proxy sometimes drops a connection.
+retry() {
+    for attempt in 1 2 3 4 5; do
+        if "$@"; then return 0; fi
+        echo "attempt ${attempt} failed: $* -- trying again"
+        sleep $((attempt * 15))
+    done
+    "$@"
+}
+
+step_web() {
+    node --version
+    npm --version
+    cd web
+    npm ci --no-audit --no-fund
+    python3 ../tools/notices.py web --check
+    npm run check
+    npm test
+    npm run build
+    test -f ../internal/webui/dist/index.html
+}
+
+step_web_audit() {
+    cd web
+    # The development packages build and test the workbench. They do not end
+    # up in spork.exe. npm audit reads the lock file and installs nothing.
+    npm audit --omit=dev --audit-level=moderate
+}
+
+step_site() {
+    node --version
+    # The site build copies the font files from web/node_modules.
+    (cd web && npm ci --no-audit --no-fund)
+    (cd site && npm ci --no-audit --no-fund)
+    node --test "site/test/*.test.mjs"
+    node site/build.mjs
+    node site/check.mjs
+    node site/a11y.mjs
+}
+
+step_go_prepare() {
+    go version
+    # The module proxy sometimes drops a connection.
+    for attempt in 1 2 3 4 5; do
+        if go mod download; then break; fi
+        echo "go mod download failed (attempt ${attempt}); trying again"
+        sleep $((attempt * 15))
+    done
+}
+
+step_go_licences() {
+    # The check reads the module cache that go-prepare filled. It makes no
+    # network request.
+    python3 -m unittest discover -s tools -p 'test_notices.py'
+    python3 tools/notices.py go --check
+}
+
+step_go_vet() {
+    test -z "$(gofmt -l cmd internal)" || { echo "gofmt needed:"; gofmt -l cmd internal; exit 1; }
+    go vet ./...
+    GOOS=windows GOARCH=arm64 go vet ./...
+}
+
+step_go_lint() {
+    retry go install "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${GOLANGCI_VERSION}"
+    LINT="$(go env GOPATH)/bin/golangci-lint"
+    "$LINT" run --timeout=20m
+    GOOS=windows GOARCH=arm64 "$LINT" run --timeout=20m
+}
+
+step_go_test() {
+    # The race detector needs cgo. Leave CGO_ENABLED alone here.
+    go test -race -failfast -timeout=20m ./...
+}
+
+step_go_vulncheck() {
+    retry go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
+    local scanner rc
+    scanner="$(go env GOPATH)/bin/govulncheck"
+    # Exit code 3 means that the code calls a vulnerable symbol: the step
+    # fails at once. Another failure means that the scan did not finish, most
+    # often for a network fault: the step tries again.
+    for attempt in 1 2 3; do
+        rc=0
+        "$scanner" ./... || rc=$?
+        case "$rc" in
+            0) return 0 ;;
+            3)
+                echo "The code calls a vulnerable symbol. The report above names the fixed version." >&2
+                return 3
+                ;;
+        esac
+        echo "govulncheck stopped with exit code ${rc} before the scan finished (attempt ${attempt} of 3)." >&2
+        if [ "$attempt" -lt 3 ]; then sleep 30; fi
+    done
+    echo "govulncheck did not finish in 3 attempts." >&2
+    return 1
+}
+
+case "${1:-}" in
+    web) step_web ;;
+    web-audit) step_web_audit ;;
+    site) step_site ;;
+    go-prepare) step_go_prepare ;;
+    go-licences) step_go_licences ;;
+    go-vet) step_go_vet ;;
+    go-lint) step_go_lint ;;
+    go-test) step_go_test ;;
+    go-vulncheck) step_go_vulncheck ;;
+    *)
+        echo "usage: bash tools/ci.sh {web|web-audit|site|go-prepare|go-licences|go-vet|go-lint|go-test|go-vulncheck}" >&2
+        exit 2
+        ;;
+esac

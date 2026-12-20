@@ -62,8 +62,11 @@ python3 tools/notices.py all --check         # licences and NOTICE; needs npm ci
 powershell -ExecutionPolicy Bypass -File tools/preflight.ps1   # Windows-only tests, on an RTX Spark
 ```
 
-CI is the `Jenkinsfile` at the root. It runs on Linux. A pull request merges only when CI
-is green.
+CI has two parts. Varroa runs the `Jenkinsfile` on Linux. GitHub Actions runs the workflows in
+`.github/workflows`: the same Linux checks, the site, Go on Windows on Arm64, the security scans
+and the site deploy. The Linux checks of both call `tools/ci.sh`, so `bash tools/ci.sh <step>`
+runs one of them on your machine. `docs/releasing.md` says what runs where. A pull request
+merges only when CI is green.
 
 ## 5. Code
 

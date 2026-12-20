@@ -1,0 +1,32 @@
+name: Set up Go
+description: >
+  Installs the newest patch release of the Go version that go.mod names,
+  through actions/setup-go. govulncheck then reads the standard library of
+  that patch release, not of the first release of the version.
+
+inputs:
+  cache:
+    description: '"true" turns on the module and build cache of actions/setup-go, keyed by go.sum.'
+    required: false
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - id: version
+      shell: bash
+      run: |
+        set -euo pipefail
+        version="$(awk '/^go /{print $2; exit}' go.mod | cut -d . -f 1,2)"
+        if [ -z "$version" ]; then
+          echo "go.mod names no Go version." >&2
+          exit 1
+        fi
+        echo "version=${version}.x" >> "$GITHUB_OUTPUT"
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version: ${{ steps.version.outputs.version }}
+        cache: ${{ inputs.cache }}
+        cache-dependency-path: go.sum
+        # Without this, the action takes the Go of the runner image, which can lack the latest security fixes.
+        check-latest: true

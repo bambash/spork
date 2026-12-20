@@ -8,6 +8,9 @@
 //            release build with CGO off
 //   Publish  main only: the rolling pre-release "latest"
 //
+// The commands of the Web and Go stages are in tools/ci.sh. GitHub Actions
+// runs the same script in .github/workflows/pr.yaml, so the two cannot drift.
+//
 // The agents are Linux. The Windows binaries are compiled and checked
 // statically here, and never run. Windows-only behaviour is tested on an
 // RTX Spark with tools/preflight.ps1 before a pull request is merged.
@@ -21,7 +24,6 @@ pipeline {
         APP = 'spork'
         MODULE = 'spork'
         WEB_DIST = 'internal/webui/dist'
-        GOLANGCI_VERSION = 'v2.12.2'
         GOFLAGS = '-p=2'
         CI = 'true'
     }
@@ -34,18 +36,7 @@ pipeline {
             options { retry(count: 2, conditions: [kubernetesAgent()]) }
             steps {
                 container('web') {
-                    sh '''#!/bin/bash
-                        set -euo pipefail
-                        node --version
-                        npm --version
-                        cd web
-                        npm ci --no-audit --no-fund
-                        python3 ../tools/notices.py web --check
-                        npm run check
-                        npm test
-                        npm run build
-                        test -f ../internal/webui/dist/index.html
-                    '''
+                    sh 'bash tools/ci.sh web'
                 }
                 stash name: 'web-dist', includes: 'internal/webui/dist/**'
             }
@@ -68,13 +59,7 @@ pipeline {
                             sh '''#!/bin/bash
                                 set -euo pipefail
                                 git config --global --add safe.directory '*'
-                                go version
-                                # The module proxy sometimes drops a connection.
-                                for attempt in 1 2 3 4 5; do
-                                    if go mod download; then break; fi
-                                    echo "go mod download failed (attempt ${attempt}); trying again"
-                                    sleep $((attempt * 15))
-                                done
+                                bash tools/ci.sh go-prepare
                             '''
                         }
                     }
@@ -93,44 +78,21 @@ pipeline {
                         container('golang') {
                             // The check reads the module cache that Prepare
                             // filled. It makes no network request.
-                            sh '''#!/bin/bash
-                                set -euo pipefail
-                                python3 -m unittest discover -s tools -p 'test_notices.py'
-                                python3 tools/notices.py go --check
-                            '''
+                            sh 'bash tools/ci.sh go-licences'
                         }
                     }
                 }
                 stage('Vet') {
                     steps {
                         container('golang') {
-                            sh '''#!/bin/bash
-                                set -euo pipefail
-                                test -z "$(gofmt -l cmd internal)" || { echo "gofmt needed:"; gofmt -l cmd internal; exit 1; }
-                                go vet ./...
-                                GOOS=windows GOARCH=arm64 go vet ./...
-                            '''
+                            sh 'bash tools/ci.sh go-vet'
                         }
                     }
                 }
                 stage('Lint') {
                     steps {
                         container('golang') {
-                            sh '''#!/bin/bash
-                                set -euo pipefail
-                                retry() {
-                                    for attempt in 1 2 3 4 5; do
-                                        if "$@"; then return 0; fi
-                                        echo "attempt ${attempt} failed: $* -- trying again"
-                                        sleep $((attempt * 15))
-                                    done
-                                    "$@"
-                                }
-                                retry go install "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${GOLANGCI_VERSION}"
-                                LINT="$(go env GOPATH)/bin/golangci-lint"
-                                "$LINT" run --timeout=20m
-                                GOOS=windows GOARCH=arm64 "$LINT" run --timeout=20m
-                            '''
+                            sh 'bash tools/ci.sh go-lint'
                         }
                     }
                 }
@@ -138,7 +100,7 @@ pipeline {
                     steps {
                         container('golang') {
                             // The race detector needs cgo. Leave CGO_ENABLED alone here.
-                            sh 'go test -race -failfast -timeout=20m ./...'
+                            sh 'bash tools/ci.sh go-test'
                         }
                     }
                 }
