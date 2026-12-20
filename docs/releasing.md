@@ -127,7 +127,7 @@ that GitHub gives each job.
 
 | Kind | Name | What it holds |
 |---|---|---|
-| Secret | `PRIVATE_TERMS` | The private terms that no tracked file may hold, one per line: the addresses of the private forge and the private CI server, the host names and the account names of the development machine. The `Private terms` job reads it. |
+| Secret | `PRIVATE_TERMS` | The private terms that no tracked file may hold, one per line: the addresses of the private forge and the private CI server, the host names and the account names of the development machine. The `Private terms` job reads it. A term matches as a whole word: a letter, a digit or an underscore must not stand right before or after it. A term that is part of a longer name needs its own entry. |
 | Secret | `SITE_FORBIDDEN_TERMS` | The terms that no file of the site may hold, one per line. `site/check.mjs` reads it. It may hold the same list. |
 | Variable | `PAGES_ENABLED` | `true` turns on the deploy to GitHub Pages. Set it after the Pages source is GitHub Actions. |
 | Variable | `SITE_DOMAIN_LIVE` | `true` turns on the check of the live site after each deploy. Set it after HTTPS works on the domain. |

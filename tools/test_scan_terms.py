@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import scan_terms  # noqa: E402
 
 TERMS = ["pantry-door", "larder.example"]
+WORD_TERMS = ["zorb", "zorb.example"]
 
 
 class ReadTermsTest(unittest.TestCase):
@@ -60,6 +61,46 @@ class ScanTest(unittest.TestCase):
 
     def test_a_clean_file_has_no_problem(self) -> None:
         self.assertEqual(scan_terms.scan("main.go", b"package main\n", TERMS), [])
+
+    def test_a_term_inside_a_longer_word_is_no_hit(self) -> None:
+        for line in (b"absorbzorbing\n", b"prezorb\n", b"zorbXexample\n"):
+            self.assertEqual(scan_terms.scan("notes.txt", line, WORD_TERMS), [], line)
+
+    def test_a_term_next_to_punctuation_or_at_the_line_ends_is_a_hit(self) -> None:
+        for line in (b"zorb.\n", b"(zorb)\n", b"zorb\n", b"the zorb\n", b"zorb at the start\n"):
+            self.assertEqual(
+                scan_terms.scan("notes.txt", line, WORD_TERMS),
+                ["notes.txt:1: holds term number 1"],
+                line,
+            )
+
+    def test_a_term_with_a_dot_matches_literally(self) -> None:
+        # The short term also matches here, because a full stop follows it.
+        self.assertEqual(
+            scan_terms.scan("notes.txt", b"see zorb.example\n", WORD_TERMS),
+            [
+                "notes.txt:1: holds term number 1",
+                "notes.txt:1: holds term number 2",
+            ],
+        )
+        self.assertEqual(
+            scan_terms.scan("notes.txt", b"see zorb.example.\n", ["zorb.example"]),
+            ["notes.txt:1: holds term number 1"],
+        )
+        self.assertEqual(scan_terms.scan("notes.txt", b"zorbXexample\n", WORD_TERMS), [])
+
+    def test_matching_ignores_case(self) -> None:
+        self.assertEqual(
+            scan_terms.scan("notes.txt", b"ZORB here\n", WORD_TERMS),
+            ["notes.txt:1: holds term number 1"],
+        )
+
+    def test_a_path_matches_as_a_whole_word(self) -> None:
+        self.assertEqual(
+            scan_terms.scan("a/zorb/b.txt", b"ok\n", WORD_TERMS),
+            [f"{scan_terms.HIDDEN_PATH}: the path holds term number 1"],
+        )
+        self.assertEqual(scan_terms.scan("a/zorbs/b.txt", b"ok\n", WORD_TERMS), [])
 
 
 class MainTest(unittest.TestCase):

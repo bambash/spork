@@ -2,8 +2,10 @@
 """Fails when a tracked file of the repository holds a private term.
 
 The terms come from the environment variable PRIVATE_TERMS, one per line.
-Blank lines are ignored and case does not matter. The script never prints a
-term. A hit names the file, the line and the number of the term in the list.
+Blank lines are ignored and case does not matter. A term matches as a whole
+word: a letter, a digit or an underscore may not stand directly before or
+after it. The script never prints a term. A hit names the file, the line and
+the number of the term in the list.
 When the path itself holds a term, the hit does not name the path: run the
 scan on your machine to see it.
 
@@ -23,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -37,11 +40,23 @@ def read_terms(text: str | None) -> list[str]:
     return [line.strip().lower() for line in (text or "").splitlines() if line.strip()]
 
 
+def term_pattern(term: str) -> re.Pattern[str]:
+    """Returns the pattern that matches the term as a whole word, in lower case text."""
+    return re.compile(rf"(?<![A-Za-z0-9_]){re.escape(term)}(?![A-Za-z0-9_])")
+
+
 def scan(path: str, data: bytes, terms: list[str]) -> list[str]:
-    """Returns one problem for each term in the path and for each line that holds a term."""
+    """Returns one problem for each term in the path and for each line that holds a term.
+
+    A term matches only as a whole word: no letter, digit or underscore may
+    stand directly before or after it.
+    """
     problems = []
+    patterns = [term_pattern(term) for term in terms]
     lowered_path = path.lower()
-    path_terms = [number for number, term in enumerate(terms, start=1) if term in lowered_path]
+    path_terms = [
+        number for number, pattern in enumerate(patterns, start=1) if pattern.search(lowered_path)
+    ]
     where = HIDDEN_PATH if path_terms else path
     for number in path_terms:
         problems.append(f"{where}: the path holds term number {number}")
@@ -49,8 +64,8 @@ def scan(path: str, data: bytes, terms: list[str]) -> list[str]:
         return problems
     text = data.decode("utf-8", errors="replace").lower()
     for line_number, line in enumerate(text.splitlines(), start=1):
-        for number, term in enumerate(terms, start=1):
-            if term in line:
+        for number, pattern in enumerate(patterns, start=1):
+            if pattern.search(line):
                 problems.append(f"{where}:{line_number}: holds term number {number}")
     return problems
 
