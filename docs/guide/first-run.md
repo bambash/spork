@@ -85,7 +85,8 @@ Demo mode shows invented data with a pretend engine and pretend models, in a tem
 
 1. Run `spork serve --demo`. Spork opens the workbench in your browser, signed in.
 2. Load a pretend model on the **Serve** page, and talk to it on the **Chat** page.
-3. Press Ctrl+C in the terminal to end the demo. Spork removes the temporary folder.
+3. Press Ctrl+C in the terminal to end the demo. Spork removes the temporary folder. If a demo ends
+   another way, such as when its terminal closes, the next demo removes its folder.
 
 ## Stop Spork
 

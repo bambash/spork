@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -11,11 +12,13 @@ import (
 	"reflect"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/bambash/spork/internal/api/client"
 	"github.com/bambash/spork/internal/config"
 	"github.com/bambash/spork/internal/daemon"
 	"github.com/bambash/spork/internal/proc"
@@ -49,6 +52,13 @@ type demoAddresses struct {
 // of the test is a temporary folder too, set with configHome by the caller.
 func startDemo(t *testing.T, args ...string) *demoRun {
 	t.Helper()
+	return startDemoWith(t, nil, args...)
+}
+
+// startDemoWith is startDemo with a change of the dependencies after the
+// test set them. A nil change changes nothing.
+func startDemoWith(t *testing.T, change func(*daemonDeps), args ...string) *demoRun {
+	t.Helper()
 	// The integrations and the machine profile look at the user's folder.
 	profile := t.TempDir()
 	t.Setenv("USERPROFILE", profile)
@@ -71,6 +81,9 @@ func startDemo(t *testing.T, args ...string) *demoRun {
 		return nil
 	}
 	deps.daemonOptions = func(o *daemon.Options) { o.Vitals = &telemetry.Readers{} }
+	if change != nil {
+		change(deps)
+	}
 	root := NewRoot(r.out, r.errOut)
 	for _, c := range root.Commands() {
 		if c.Name() == "serve" {
@@ -137,12 +150,18 @@ func (r *demoRun) addresses() demoAddresses {
 func (r *demoRun) stop() int {
 	r.t.Helper()
 	r.cancel()
+	return r.wait()
+}
+
+// wait waits until the demo ends by itself, and returns its exit code.
+func (r *demoRun) wait() int {
+	r.t.Helper()
 	select {
 	case code := <-r.done:
 		r.done <- code
 		return code
 	case <-time.After(processWait):
-		r.t.Fatal("serve --demo did not end after the cancel")
+		r.t.Fatal("serve --demo did not end")
 		return 0
 	}
 }
@@ -418,5 +437,150 @@ func TestANewDemoFolderIsMarked(t *testing.T) {
 	}
 	if _, err := newDemoHome("relative"); err == nil || !strings.Contains(err.Error(), codeDemoHome) {
 		t.Errorf("a temporary folder that is not a full path gave %v, want the code %s", err, codeDemoHome)
+	}
+}
+
+// A stop request ends the demo even while the browser is still open. The
+// sign-in waits for the browser, so the demo must not wait for the sign-in
+// before it watches for the stop.
+func TestAStopRequestEndsTheDemoWhileTheBrowserOpens(t *testing.T) {
+	configHome(t)
+	opened := make(chan struct{})
+	ended := make(chan struct{})
+	r := startDemoWith(t, func(d *daemonDeps) {
+		d.openBrowser = func(ctx context.Context, _ string) error {
+			close(opened)
+			<-ctx.Done()
+			close(ended)
+			return ctx.Err()
+		}
+	})
+	got := r.addresses()
+	select {
+	case <-opened:
+	case <-time.After(processWait):
+		t.Fatal("the demo did not open the browser")
+	}
+	c, err := client.New(config.Layout{Home: got.home})
+	if err != nil {
+		t.Fatalf("connect to the demo: %v", err)
+	}
+	defer c.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), processWait)
+	defer cancel()
+	if _, err := c.StopDaemon(ctx, 0, false); err != nil {
+		t.Fatalf("ask the demo to stop: %v", err)
+	}
+	if code := r.wait(); code != ExitOK {
+		t.Errorf("serve --demo ended with %d, want %d. stderr:\n%s", code, ExitOK, r.errOut.String())
+	}
+	select {
+	case <-ended:
+	default:
+		t.Error("the sign-in still ran after the demo ended")
+	}
+	if entries, err := os.ReadDir(r.base); err != nil || len(entries) != 0 {
+		t.Errorf("the temporary folder holds %v (%v) after the demo, want nothing", entries, err)
+	}
+}
+
+// A later demo removes the folder of an earlier run only when that run
+// ended without its cleanup: its marker is old, and no process holds the
+// lock of its home.
+func TestALaterDemoRemovesOnlyTheStaleFoldersOfEarlierRuns(t *testing.T) {
+	now := time.Now()
+	old := now.Add(-time.Hour)
+	cases := map[string]struct {
+		change  func(t *testing.T, h demoHome, marker string) string
+		removed bool
+	}{
+		"a stale folder without a lock file": {nil, true},
+		"a stale folder with a free lock file": {func(t *testing.T, h demoHome, _ string) string {
+			if err := os.WriteFile(h.layout.DaemonLock(), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return h.dir
+		}, true},
+		"a folder whose lock a process holds": {func(t *testing.T, h demoHome, _ string) string {
+			unlock, err := winsys.LockFile(h.layout.DaemonLock())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = unlock() })
+			return h.dir
+		}, false},
+		"a marker younger than the stale age": {func(t *testing.T, h demoHome, marker string) string {
+			if err := os.Chtimes(marker, now.Add(-time.Minute), now.Add(-time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			return h.dir
+		}, false},
+		"no marker": {func(t *testing.T, h demoHome, marker string) string {
+			if err := os.Remove(marker); err != nil {
+				t.Fatal(err)
+			}
+			return h.dir
+		}, false},
+		"a marker that is a folder": {func(t *testing.T, h demoHome, marker string) string {
+			if err := os.Remove(marker); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(marker, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			return h.dir
+		}, false},
+		"a marker that is too large": {func(t *testing.T, h demoHome, marker string) string {
+			if err := os.WriteFile(marker, bytes.Repeat([]byte("x"), demoMarkerMaxBytes+1), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(marker, old, old); err != nil {
+				t.Fatal(err)
+			}
+			return h.dir
+		}, false},
+		"a folder without the name of a demo": {func(t *testing.T, h demoHome, _ string) string {
+			kept := filepath.Join(filepath.Dir(h.dir), "kept-"+filepath.Base(h.dir))
+			if err := os.Rename(h.dir, kept); err != nil {
+				t.Fatal(err)
+			}
+			return kept
+		}, false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			base := t.TempDir()
+			h, err := newDemoHome(base)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(h.layout.RunDir(), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(h.layout.Home, "notes.txt"), []byte("an invented note"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			marker := filepath.Join(h.dir, demoMarkerName)
+			if err := os.Chtimes(marker, old, old); err != nil {
+				t.Fatal(err)
+			}
+			dir := h.dir
+			if tc.change != nil {
+				dir = tc.change(t, h, marker)
+			}
+			got := removeStaleDemoHomes(base, now)
+			_, statErr := os.Stat(dir)
+			gone := errors.Is(statErr, fs.ErrNotExist)
+			var want []string
+			if tc.removed {
+				want = []string{dir}
+			}
+			if gone != tc.removed || !slices.Equal(got, want) {
+				t.Errorf("removed %v, the folder is gone: %v; want %v, gone: %v", got, gone, want, tc.removed)
+			}
+		})
+	}
+	if got := removeStaleDemoHomes("relative", now); got != nil {
+		t.Errorf("a temporary folder that is not a full path removed %v, want nothing", got)
 	}
 }
