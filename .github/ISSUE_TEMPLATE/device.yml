@@ -62,6 +62,12 @@ body:
     validations:
       required: true
   - type: textarea
+    id: speeds
+    attributes:
+      label: Benchmark results
+      description: One line for each model that you measured on the Bench page. Give the engine and its version, the model and its quantisation, the speed in tokens per second, and the time that the load took.
+      placeholder: "Basalt 0.10.0, example-model-7b NVFP4: 110 tokens per second in conversation, loads in 15 seconds"
+  - type: textarea
     id: failed
     attributes:
       label: What did not work
