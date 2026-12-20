@@ -4,14 +4,16 @@
 
 [![Built by Varroa](https://img.shields.io/badge/built_by-Varroa-1f2328)](https://varroa.dev)
 
-**Spork is the first thing to install on a new RTX Spark laptop.** It checks the machine,
-installs and maintains the [Basalt](https://github.com/jesdga95/basalt) engine, downloads
-models straight from Hugging Face, and loads a model the moment a request names it. Your
-coding agents and chat clients talk to one local address. You use Spork from a workbench in
-your browser and from the `spork` command. It needs no account and sends no telemetry.
+Spork is the first thing to install on a new RTX Spark laptop. Spork does the following:
 
-> **Spork is an alpha release.** It is under active development, and things may break in
-> future releases.
+- Checks that the laptop is set up to run large models.
+- Installs and updates the [Basalt](https://github.com/jesdga95/basalt) engine.
+- Downloads models from Hugging Face.
+- Loads a model when a request names it, and serves it over the OpenAI and Anthropic APIs.
+
+Spork runs on your laptop, needs no account, and sends no telemetry.
+
+> **Alpha release.** Spork is under active development. Things may break in future releases.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="site/static/shots/home-dark.png">
@@ -20,110 +22,94 @@ your browser and from the `spork` command. It needs no account and sends no tele
 
 *The workbench in demo mode. The names and numbers are invented.*
 
-## Why Spork
-
-An RTX Spark laptop runs large models fast, but only when the driver, the memory share, the
-page file and the engine are right. We did that work on real hardware and wrote down what
-we learned in the [field notes](docs/field-notes.md). Spork is those lessons as a program,
-so you start from the setup that works.
+## Features
 
 ### Built for Basalt
 
-Basalt is the engine to run on RTX Spark. It is the fastest engine that we measured for the
-model families it supports. On the reference machine it runs Qwen4 35B-A3B at 124 tokens
-per second in conversation, and loads the 19.6 GiB pack in 13 to 16 seconds. The
-[reference speeds](docs/field-notes.md#reference-speeds) hold the measurements.
+Basalt is the fastest engine measured on RTX Spark. The table shows the speed of one
+request on the reference machine.
 
-Spork takes over the setup and the upkeep of Basalt:
+| Model | Engine | Conversation (tokens/s) | Prompt (tokens/s) | Load time |
+|---|---|---:|---:|---|
+| Qwen4 35B-A3B | **Basalt**, NVFP4 | **124** | 6,300 to 7,400 | 13 to 16 s |
+| Qwen4 35B-A3B | **Basalt**, MXFP8 | **98** | 4,500 to 5,400 | 25 to 34 s |
+| Qwen4 35B-A3B | vLLM, FP8 | 48 | 2,500 to 3,800 | Minutes |
+| DeepSeek V4.1 Flash, IQ1_M | **Basalt** | **25** | 880 | 20 s |
+| DeepSeek V4.1 Flash, IQ1_M | llama.cpp | 15 to 18.5 | 40 to 96 | 32 to 56 s |
 
-- **Install and update from the Engines page.** Spork downloads the release, checks its
-  signature and its checksum, builds the Python environment that Basalt needs, and runs
-  the self-check of the engine before it offers the copy. It never touches the Python of
-  your system. For now, the first install on a laptop needs the two cuBLAS libraries from
-  a copy of Basalt that is already there
-  ([issue 4](https://github.com/bambash/spork/issues/4)).
-- **Versions side by side.** A new release goes beside the one you use, and you choose
-  when it becomes the default. The Engines page says when a release is out.
-- **The full context from the start.** A Basalt model starts with the whole context
-  length of the model. The cache of Basalt grows with the conversation, so the full
-  context costs no memory up front.
-- **Speed you can see.** The workbench shows the speed of each reply and keeps your
-  benchmark runs.
+The Qwen4 rows use different quantizations. For the conditions of each measurement, see
+[Engine comparison](docs/field-notes.md#engine-comparison).
+
+Spork sets up and maintains Basalt:
+
+- Installs and updates Basalt from the **Engines** page.
+- Verifies the signature and the checksum of each release.
+- Builds the Python environment that Basalt needs. Spork never changes your system Python.
+- Keeps versions side by side. You choose the default version.
+- Starts each model with its full context length.
+
+**Note:** The first install needs the two cuBLAS libraries from an existing copy of
+Basalt. See [issue 4](https://github.com/bambash/spork/issues/4).
 
 ### Auto-loading, hot swapping Models
 
-Point a client at the gateway and name a model. Spork does the rest.
+Name a model in a request, and Spork loads it.
 
-- **One address, two APIs.** The gateway speaks the OpenAI API and the Anthropic API, and
-  asks for an API key.
-- **A request loads its model.** When a request names a model that is not loaded, Spork
-  loads it. The request waits, and a streaming client stays connected while it waits.
-- **Room is made for you.** Spork unloads the model that was running, unless you pinned
-  it or it is in the middle of a reply.
-- **Idle models leave.** Set an idle time, and a model that sits unused frees the GPU.
+- The gateway serves the OpenAI API and the Anthropic API at one local address. It requires
+  an API key.
+- A request for a model that isn't loaded starts the load. The request waits.
+- Spork unloads the running model to make room, unless that model is pinned or is
+  answering a request.
+- An idle model unloads after the idle time that you set.
 
-So you switch models from your agent: change the model name, and the next request brings
-that model up. Load on demand is on from the start for Basalt models. The setting
-`gateway.on_demand_engines` adds the other engines.
+To switch models from a coding agent, change the model name.
+
+Load on demand is on by default for Basalt models. To add other engines, set
+`gateway.on_demand_engines`.
 
 ### Hugging Face
 
-Spork talks to the Hugging Face Hub itself. You need no Python and no other download
+Spork uses the Hugging Face Hub API directly. You don't need Python or another download
 tool.
 
-- **Search from the workbench.** The Discover page searches the Hub by format (Basalt
-  packs, GGUF, safetensors) and by task.
-- **Pick a model, not a file.** Spork reads a repo and sorts its files into choices: one
-  for each pack, quantisation or checkpoint, with a split set kept whole.
-- **Downloads that finish.** A download checks the free space first, resumes after a
-  stop, and is verified against the SHA-256 that the Hub publishes.
-- **Your token stays yours.** Spork reads the Hugging Face token from its standard
-  places. It never prints or logs the token.
+- Search the Hub from the **Discover** page, by format and by task.
+- Choose a pack, a quantization, or a checkpoint. Spork selects the files.
+- A download checks the free space, resumes after a stop, and is verified against the
+  SHA-256 that the Hub publishes.
+- Spork reads your Hugging Face token from its standard location. Spork never prints or
+  logs the token.
 
-The model then appears in your library, ready to load. A curated catalog lists models that
-are known to work on RTX Spark. Spork contacts the Hub only when you search or download.
+### More features
 
-### And the rest
+- **Doctor:** Grades the laptop and explains each finding. Run `spork doctor`.
+- **Engines:** Runs the copies of llama.cpp (GGUF) and vLLM (safetensors) that are on your
+  disk.
+- **Library:** Lists the models in all your model folders.
+- **Coding agents:** Sets up Claude Code, Codex, and OpenCode in one step, with a backup
+  and an undo.
+- **Workbench:** Chat, benchmarks, live GPU and memory readings, and usage history.
 
-- **Doctor** inspects the laptop and gives it a grade: the GPU memory share, the page
-  file, the driver, the disks and more. Each finding says what it found, why it matters
-  and what to do next. Run `spork doctor`, or open the Doctor page.
-- **Three engines.** Beside Basalt, Spork runs llama.cpp for GGUF files and the Windows on
-  Arm port of vLLM for safetensors checkpoints. It finds the copies that are on your disk
-  and reports whether each one works.
-- **One library** shows the models in all your model folders, whatever their format.
-- **Coding agents in one step.** Spork sets up Claude Code, Codex and OpenCode. It shows
-  the change first, keeps a backup, and can undo it. `spork launch claude-code` then
-  starts Claude Code with a model that Spork serves.
-- **The workbench** adds a chat page, benchmarks, live readings of the GPU and the memory,
-  and usage history.
+## Requirements
 
-## What it needs
-
-| Need | What |
+| Requirement | Details |
 |---|---|
-| Device | A laptop with the NVIDIA RTX Spark chip. Spork also starts on other machines. It then says that the machine is not an RTX Spark, and makes no promises. |
+| Device | A laptop with the NVIDIA RTX Spark chip. On another machine, Spork starts and says that the machine isn't an RTX Spark. |
 | System | Windows 11 on Arm. |
-| Driver | NVIDIA driver branch R616 or newer. Older drivers cannot run CUDA on Windows on Arm. Doctor checks the driver for you. |
-| Browser | Edge 123, Chrome 123 or Firefox 121, or newer. The workbench opens in your browser. |
-| Account | None. By itself, Spork goes online only to look for new engine releases, once a day, and the setting `updates.check` turns that off. It talks to Hugging Face only when you search or download. |
+| Driver | NVIDIA driver branch R616 or later. Doctor checks the driver. |
+| Browser | Edge 123, Chrome 123, or Firefox 121, or later. |
+| Account | None. Spork goes online by itself only to check for new engine releases, once a day. To turn off the check, set `updates.check`. Spork contacts Hugging Face only when you search or download. |
 
-## Tell us how it runs on your laptop
+## Report your device
 
-Spork has run on one device so far: the ASUS ProArt P16 (H7607BA), the reference machine of
-the [field notes](docs/field-notes.md). Every other RTX Spark laptop is untested until an
-owner reports on it.
+Spork has run on one device: the ASUS ProArt P16 (H7607BA). To add your RTX Spark laptop to
+the support list:
 
-If you have an RTX Spark laptop, you can change that:
+1. Run `spork doctor`.
+2. Load a model, and run a benchmark on the **Bench** page.
+3. Open a [device report](https://github.com/bambash/spork/issues/new?template=device.yml)
+   with the laptop model, the memory, the driver, and the measured speeds.
 
-1. Run `spork doctor`, and load a model.
-2. Run a benchmark on the Bench page of the workbench.
-3. Send a [device report](https://github.com/bambash/spork/issues/new?template=device.yml)
-   with the laptop model, the memory, the driver, and the speeds that you measured.
-
-A report where everything works helps as much as a report of a problem. The reports become
-the support list of RTX Spark laptops: which devices run Spork, with which driver, and how
-fast.
+A report where everything works is as useful as a report of a problem.
 
 ## Get Spork
 
@@ -201,9 +187,9 @@ connection that it makes.
 - **A security problem**: do not open a public issue. [SECURITY.md](SECURITY.md) says how to
   report it in private.
 
-## Licence
+## License
 
-Spork is under the MIT licence. [LICENSE](LICENSE) holds the text.
+Spork is under the MIT license. [LICENSE](LICENSE) holds the text.
 
 ## Credits
 

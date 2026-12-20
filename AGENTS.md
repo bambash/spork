@@ -108,6 +108,19 @@ error, confirmation, setting label or scripted CLI output.
 This applies to comments, docs, commit messages, issues and pull requests. Product copy
 follows brand.md instead.
 
+**The README and the user documents follow the
+[Google developer documentation style guide](https://developers.google.com/style) and
+nothing else.** The user documents are the guide, the troubleshooting page, the security
+model, the API page and the device list under `docs/`. In them:
+
+- Prefer a list or a table to a paragraph. Keep a paragraph to three sentences or fewer.
+- Use sentence case in headings, the serial comma and American spelling, as the guide says.
+- Put the name of a page or a button in bold, and a command or a setting in code font.
+- Use no brand voice, no joke and no sales language. The line under the title of the README
+  is the one exception.
+- Give a claim about speed with its numbers and a link to their source.
+- Where the guide and brand.md differ, the guide wins.
+
 A comment states a constraint or a reason that the code cannot show. It never names an
 issue or pull-request number, and never tells the history of a change.
 
