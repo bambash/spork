@@ -56,7 +56,7 @@ test("parseSums finds the line of the file", () => {
 test("renderGet without a release says so and shows the build from source", () => {
   const html = renderGet(null, links);
   assert.match(html, /No release yet/);
-  assert.match(html, /bin\/spork serve --demo/);
+  assert.match(html, /bin\\spork\.exe serve --demo/);
   assert.doesNotMatch(html, /Download/);
 });
 
@@ -68,6 +68,7 @@ test("renderGet with a release shows the file, the size and the checksum", () =>
   assert.match(html, /January 15, 2027/);
   assert.ok(html.includes(fixture.sha256));
   assert.ok(html.includes("Get-FileHash .\\spork-windows-arm64.zip -Algorithm SHA256"));
+  assert.ok(html.includes("Expand-Archive .\\spork-windows-arm64.zip -DestinationPath spork"));
   assert.doesNotMatch(html, /winget/);
   assert.match(renderGet({ ...fixture, winget: "Example.Spork" }, links), /winget install --id Example\.Spork --exact/);
 });

@@ -11,7 +11,7 @@ Run `npm ci` in `web/` once, because the build copies the font files from there.
 
 The page is in `site/dist/index.html`. It opens from the folder.
 
-The "Get it" part shows a release when you pass a release file:
+The install part shows a release when you pass a release file:
 
     node site/build.mjs --release <file>
 

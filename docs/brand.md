@@ -342,16 +342,22 @@ larger spark. It is used up to 24 pixels, and it is the favicon
 The site at rtxspork.com uses the tokens, the faces and the element defaults of the
 workbench. Its source is in `site/`. These rules add to sections 1 to 5, for the site only.
 
-- **Text is larger.** Running text is `--type-lead`. The display line of a page is Fraunces
-  at `--site-display`, the heading of a section is Fraunces at `--site-heading`, and a
-  button is `--site-button` high. These sizes live in `site/src/site.css`.
+- **The copy is for developers.** The page shows commands, numbers, tables and short
+  lists. A section has no sentence that restates its heading, and no paragraph has more
+  than two sentences. A speed stands with its conditions or a link to them. The spelling
+  is American, as in the README.
+- **One display line.** The display line of a page is Fraunces at `--site-display`. Every
+  other heading is the text face, as in the workbench: a section at `--site-heading`, a
+  part of a section at `--site-subheading`. Running text is `--site-text`, and a button
+  is `--site-button` high. These sizes live in `site/src/site.css`.
 - **A flavoured line stands beside its literal twin.** The site has no plain-speech
-  setting, so a flavoured line shows only next to a literal line that says the same thing:
-  "One utensil, every model." above the line of the product, and "Not on the menu." above
-  "This page does not exist." A page has at most one flavoured line. No flavour in the
-  requirements, the download part, a caption or the footer.
-- **Copper is the spark of the masthead.** The mark in the footer is ink only. The primary
-  button is ink, as in the workbench.
+  setting, so a flavoured line shows only next to a literal line that says the same thing.
+  The home page has none. The page for a missing address has one: "Not on the menu." above
+  "This page does not exist." No flavour in the requirements, the install part, a caption
+  or the footer.
+- **Copper is the spark of the masthead and the bar of a Basalt row.** In the benchmark
+  table the engine name of such a row is also strong, so the colour never stands alone.
+  The mark in the footer is ink only. The primary button is ink, as in the workbench.
 - **The site follows the system theme.** It runs no script, so it has no theme switch.
   Every screenshot exists in Linen and in Cast iron, and the page picks one with
   `prefers-color-scheme`.

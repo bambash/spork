@@ -1,17 +1,19 @@
 /*
  * The brochure site. The build puts web/src/ui/tokens.css, fonts.css and
  * base.css in front of this file, so every colour here is a token. The sizes
- * that only the site uses are the four --site- values below.
+ * that only the site uses are the --site- values below.
  */
 
 :root {
-  /* The display line and the section headings are larger than any title of
-     the workbench, because the site is read, not worked in. */
-  --site-display: clamp(2.5rem, 1.75rem + 3.4vw, 4.5rem);
-  --site-heading: clamp(1.75rem, 1.5rem + 1.1vw, 2.5rem);
-  --site-feature: 1.375rem;
-  --site-gap: clamp(4rem, 2.75rem + 5vw, 7.5rem);
-  --site-button: 3rem;
+  /* One display line a page, in the face of the workbench titles. Every
+     other heading is the text face, as in the workbench. */
+  --site-display: clamp(2.25rem, 1.55rem + 3vw, 3.75rem);
+  --site-heading: 1.5rem;
+  --site-subheading: 1.125rem;
+  --site-text: 1rem;
+  --site-small: 0.875rem;
+  --site-gap: clamp(3.5rem, 2.5rem + 4vw, 6rem);
+  --site-button: 2.75rem;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -20,9 +22,8 @@
   }
 }
 
-/* Running text on the site is the lead size of the workbench. */
 body {
-  font: var(--type-lead);
+  font: var(--weight-regular) var(--site-text) / 1.6 var(--font-text);
 }
 
 img {
@@ -96,7 +97,7 @@ img {
   border-radius: var(--radius-control);
   background: transparent;
   color: var(--ink);
-  font: var(--weight-medium) var(--text-lead) / 1.25 var(--font-text);
+  font: var(--weight-medium) var(--site-text) / 1.25 var(--font-text);
   text-align: center;
   text-decoration: none;
   transition:
@@ -177,46 +178,91 @@ img {
   text-decoration-thickness: 1px;
 }
 
-/* The hero: the strapline, the display line, the lead, the spec line, the
-   two actions, and the picture of Home at the full width of the content. */
+/* The hero: the line of the product, one sentence, the two actions and the
+   commands of a first run. The picture of Home follows at the full width. */
 .hero {
   padding-top: var(--space-8);
 }
 
+.hero-grid {
+  display: grid;
+  gap: var(--space-6);
+}
+
+.hero-grid > * {
+  min-width: 0;
+}
+
+/* The flavoured line of the page for a missing address. */
 .strap {
   color: var(--ink-2);
   font: var(--type-strapline);
 }
 
 .display {
-  max-width: 15ch;
-  margin-top: var(--space-3);
-  font: 560 var(--site-display) / 1.04 var(--font-display);
+  max-width: 16ch;
+  font: 560 var(--site-display) / 1.05 var(--font-display);
   letter-spacing: -0.02em;
 }
 
-.lead {
-  max-width: 38rem;
-  margin-top: var(--space-5);
-  font: var(--weight-regular) var(--text-strapline) / 1.75rem var(--font-text);
+.strap + .display {
+  margin-top: var(--space-3);
 }
 
-.facts {
-  margin-top: var(--space-4);
-  color: var(--ink-2);
-  font: var(--weight-regular) var(--text-body) / var(--leading-body) var(--font-mono);
+.lead {
+  max-width: 34rem;
+  margin-top: var(--space-5);
+  font: var(--weight-regular) var(--text-strapline) / 1.5 var(--font-text);
 }
 
 .actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-3) var(--space-4);
+  gap: var(--space-3);
   margin-top: var(--space-6);
 }
 
-.hero-shot {
-  margin-top: var(--space-8);
+.facts {
+  margin-top: var(--space-5);
+  color: var(--ink-2);
+  font: var(--weight-regular) var(--site-small) / 1.5 var(--font-mono);
+}
+
+/* A block of commands: a label, then the lines in the mono face. A long
+   line scrolls inside the block. */
+.code {
+  min-width: 0;
+  margin: 0;
+}
+
+.code figcaption {
+  padding: var(--space-2) var(--space-4);
+  border: var(--line) solid var(--rule-strong);
+  border-bottom: 0;
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+  background: var(--pass);
+  color: var(--ink-2);
+  font: var(--weight-regular) var(--text-small) / var(--leading-small) var(--font-mono);
+}
+
+.code pre {
+  margin: 0;
+  padding: var(--space-4);
+  overflow-x: auto;
+  border: var(--line) solid var(--rule-strong);
+  border-radius: 0 0 var(--radius-card) var(--radius-card);
+  background: var(--surface);
+  color: var(--ink);
+  font: var(--weight-regular) var(--site-small) / 1.7 var(--font-mono);
+}
+
+.code pre code {
+  font: inherit;
+}
+
+.code .c {
+  color: var(--ink-2);
 }
 
 /* A screenshot: the picture in a hairline frame, a quiet caption under it. */
@@ -231,235 +277,265 @@ img {
   background: var(--surface);
 }
 
-.shot figcaption {
-  margin-top: var(--space-3);
+.shot figcaption,
+.fineprint {
   color: var(--ink-2);
-  font: var(--type-small);
+  font: var(--weight-regular) var(--site-small) / 1.5 var(--font-text);
 }
 
-/* A section: a rule, the heading, and one line about it. On a wide window
-   the heading and the line sit side by side, five parts to seven. */
+.shot figcaption {
+  margin-top: var(--space-3);
+}
+
+.hero-shot {
+  margin-top: var(--space-7);
+}
+
+/* A section: a rule, then the heading. A section has no line of
+   introduction: a note under a heading states a condition of the content. */
 .section {
   padding-top: var(--site-gap);
 }
 
-.section-head {
-  display: grid;
-  gap: var(--space-3);
+.section > h2 {
   padding-top: var(--space-5);
   border-top: var(--line) solid var(--rule-heavy);
+  font: var(--weight-strong) var(--site-heading) / 1.2 var(--font-text);
 }
 
-.section-head h2 {
-  font: 560 var(--site-heading) / 1.1 var(--font-display);
-  letter-spacing: -0.01em;
-}
-
-.section-head p {
-  max-width: var(--measure);
-  color: var(--ink-2);
-}
-
-/* The features read like a menu: rows, a hairline between them. */
-.features {
-  margin-top: var(--space-6);
-}
-
-.feature {
-  display: grid;
-  gap: var(--space-5);
-  padding-block: var(--space-7);
-  border-top: var(--line) solid var(--rule);
-}
-
-.feature:first-child {
-  padding-top: var(--space-4);
-  border-top: 0;
-}
-
-.feature-num {
-  color: var(--ink-2);
-  font: var(--type-data);
-  letter-spacing: 0.04em;
-}
-
-.feature h3 {
+.section-note {
   margin-top: var(--space-2);
-  font: var(--weight-strong) var(--site-feature) / 1.3 var(--font-text);
+  color: var(--ink-2);
 }
 
-.feature-text > p:not(.feature-num) {
-  max-width: 34rem;
+h3 {
+  font: var(--weight-strong) var(--site-subheading) / 1.3 var(--font-text);
+}
+
+/* Tables: ruled rows, numbers in the mono face. */
+.table-scroll {
+  margin-top: var(--space-5);
+  overflow-x: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9375rem;
+  line-height: 1.4;
+}
+
+th,
+td {
+  padding: var(--space-3) var(--space-5) var(--space-3) 0;
+  border-bottom: var(--line) solid var(--rule);
+  font-weight: var(--weight-regular);
+  text-align: left;
+  vertical-align: baseline;
+}
+
+th:last-child,
+td:last-child {
+  padding-right: 0;
+}
+
+thead th {
+  border-bottom-color: var(--rule-strong);
+  color: var(--ink-2);
+  font: var(--weight-medium) var(--text-small) / var(--leading-small) var(--font-text);
+}
+
+th.num,
+td.num {
+  text-align: right;
+}
+
+td.num,
+.speed-n {
+  font-family: var(--font-mono);
+  font-size: var(--site-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.plain {
+  max-width: 46rem;
+}
+
+/* The second model starts under a stronger rule. */
+.bench .group > * {
+  border-top: var(--line) solid var(--rule-strong);
+}
+
+.bench .is-basalt td:nth-child(2) {
+  font-weight: var(--weight-strong);
+}
+
+/* The speed with a bar: every bar is on the scale of the fastest row. */
+.speed {
+  width: 36%;
+}
+
+.speed-n {
+  display: inline-block;
+  width: 6.5rem;
+}
+
+.speed-bar {
+  display: inline-block;
+  width: calc((100% - 7rem) * var(--f));
+  height: 0.625rem;
+  border-radius: 1px;
+  background: var(--rule-strong);
+}
+
+.is-basalt .speed-bar {
+  background: var(--copper);
+}
+
+/* The conditions of the numbers, and other short lists of notes. */
+.notes {
+  display: grid;
+  gap: var(--space-1);
+  max-width: var(--measure);
+  margin-top: var(--space-4);
+  color: var(--ink-2);
+  font-size: var(--site-small);
+  line-height: 1.5;
+}
+
+/* A list of short points, each after a dash. */
+.points {
+  display: grid;
+  gap: var(--space-2);
   margin-top: var(--space-3);
 }
 
-.feature-points {
-  display: grid;
-  gap: var(--space-2);
-  margin-top: var(--space-4);
-}
-
-.feature-points li {
+.points li {
   position: relative;
+  max-width: 34rem;
   padding-left: var(--space-5);
-  color: var(--ink-2);
-  font: var(--type-body);
 }
 
-.feature-points li::before {
+.points li::before {
   position: absolute;
-  top: 0.68em;
+  top: 0.8em;
   left: 0;
   width: 0.75rem;
   border-top: var(--line) solid var(--rule-heavy);
   content: "";
 }
 
-/* The requirements: a ruled list of a label and its answer. */
-.needs {
-  margin-top: var(--space-6);
-  border-bottom: var(--line) solid var(--rule);
-}
-
-.need {
+/* The gateway: its points beside one request. */
+.gateway {
   display: grid;
-  gap: var(--space-1);
-  padding-block: var(--space-4);
-  border-top: var(--line) solid var(--rule);
-}
-
-.need dt {
-  font: var(--weight-strong) var(--text-lead) / var(--leading-lead) var(--font-text);
-}
-
-.need dd {
-  max-width: var(--measure);
-  margin: 0;
-}
-
-.aside {
-  display: block;
-  margin-top: var(--space-1);
-  color: var(--ink-2);
-  font: var(--type-body);
-}
-
-/* Get it: the one panel of the page, because it is where the reader acts. */
-.get-panel {
-  display: grid;
-  gap: var(--space-6);
+  gap: var(--space-5);
   margin-top: var(--space-6);
-  padding: var(--space-6);
-  border: var(--line) solid var(--rule-strong);
-  border-radius: var(--radius-card);
-  background: var(--surface);
 }
 
-/* The columns may shrink below their content, so a long line scrolls or wraps inside the panel. */
-.get-main,
-.get-side {
+.gateway > * {
   min-width: 0;
 }
 
-.get-main > * + *,
-.get-side > * + * {
+/* The other features: a picture of the page, its name and its points. */
+.features {
+  display: grid;
+  gap: var(--space-7) var(--space-6);
+  margin-top: var(--space-8);
+}
+
+.feature h3 {
+  margin-top: var(--space-4);
+}
+
+.also {
+  margin-top: var(--space-6);
+  color: var(--ink-2);
+}
+
+/* Install: the release or the build from source, beside the requirements. */
+.install {
+  display: grid;
+  gap: var(--space-7);
+  margin-top: var(--space-5);
+}
+
+.install > * {
+  min-width: 0;
+}
+
+.get > * + * {
   margin-top: var(--space-4);
 }
 
 .get-version {
-  font: var(--type-number);
+  font: var(--weight-strong) var(--site-subheading) / 1.3 var(--font-text);
 }
 
-.get-meta {
+.get-version + * {
+  margin-top: var(--space-1);
+}
+
+.get-meta,
+.hash {
   color: var(--ink-2);
-  font: var(--weight-regular) var(--text-body) / var(--leading-body) var(--font-mono);
-}
-
-.get-side h3 {
-  font: var(--type-heading);
-}
-
-.get-side > h3:not(:first-child) {
-  margin-top: var(--space-6);
+  font: var(--weight-regular) var(--site-small) / 1.5 var(--font-mono);
 }
 
 .hash code {
   display: block;
-  padding: var(--space-3) var(--space-4);
-  border: var(--line) solid var(--rule);
-  border-radius: var(--radius-control);
-  background: var(--paper);
-  font: var(--weight-regular) var(--text-body) / 1.6 var(--font-mono);
+  padding: 0;
+  background: none;
+  color: var(--ink);
+  font-size: 1em;
   overflow-wrap: anywhere;
 }
 
-.command {
-  margin: 0;
+/* A specification: a ruled list of a label and its value. */
+.spec {
+  margin-top: var(--space-3);
+  border-bottom: var(--line) solid var(--rule);
 }
 
-.command figcaption {
-  margin-bottom: var(--space-2);
-  color: var(--ink-2);
-  font: var(--type-body);
-}
-
-.command pre {
-  margin: 0;
-  padding: var(--space-3) var(--space-4);
-  overflow-x: auto;
-  border: var(--line) solid var(--rule-strong);
-  border-radius: var(--radius-control);
-  background: var(--paper);
-  color: var(--ink);
-  font: var(--weight-regular) var(--text-body) / 1.6 var(--font-mono);
-}
-
-.command pre code {
-  font: inherit;
-}
-
-.steps {
+.spec > div {
   display: grid;
-  gap: var(--space-2);
-  padding-left: 1.5rem;
-  list-style: decimal outside;
-}
-
-.steps li::marker {
-  color: var(--ink-2);
-  font-family: var(--font-mono);
-}
-
-/* The field notes: the ID in the mono face, the lesson, what Spork does. */
-.notes {
-  margin-top: var(--space-6);
-}
-
-.note {
-  display: grid;
-  gap: var(--space-2);
-  padding-block: var(--space-5);
+  grid-template-columns: 6rem minmax(0, 1fr);
+  gap: var(--space-4);
+  padding-block: var(--space-2);
   border-top: var(--line) solid var(--rule);
 }
 
-.note-id {
+.spec dt {
   color: var(--ink-2);
-  font: var(--type-data);
-  letter-spacing: 0.04em;
 }
 
-.note p {
+.spec dd {
+  margin: 0;
+}
+
+.reqs .fineprint,
+.report {
+  margin-top: var(--space-4);
+}
+
+.report {
   max-width: var(--measure);
 }
 
-.note-what {
-  margin-top: var(--space-2);
-  color: var(--ink-2);
-  font: var(--type-body);
+/* The documents: a name and what it holds. */
+.docs {
+  display: grid;
+  gap: var(--space-5) var(--space-6);
+  margin-top: var(--space-5);
 }
 
-.more {
-  margin-top: var(--space-5);
+.docs a {
+  font-weight: var(--weight-medium);
+}
+
+.docs span {
+  display: block;
+  color: var(--ink-2);
+  font-size: 0.9375rem;
 }
 
 /* The footer: a heavy rule, the lockup in ink and the links, then the small print. */
@@ -524,62 +600,78 @@ img {
     padding-top: var(--space-7);
   }
 
-  .hero-shot {
-    margin-top: var(--space-7);
+  .wide-only,
+  .code .c {
+    display: none;
+  }
+
+  th,
+  td {
+    padding-right: var(--space-3);
+  }
+
+  /* The bar goes under its number. */
+  .speed-n,
+  .speed-bar {
+    display: block;
+  }
+
+  .speed-n {
+    width: auto;
+  }
+
+  .speed-bar {
+    width: calc(100% * var(--f));
+    margin-top: var(--space-1);
   }
 
   .actions .button,
-  .get-main .button {
+  .get .button {
     flex: 1 1 100%;
     width: 100%;
   }
-
-  .get-panel {
-    padding: var(--space-5) var(--space-4);
-  }
 }
 
-/* From 640 pixels: labels beside their answers. */
+/* From 640 pixels: a table keeps each cell on one line, and scrolls in
+   its region when the window is narrower than the table. */
 @media (min-width: 40em) {
-  .need {
-    grid-template-columns: 11rem minmax(0, 1fr);
-    gap: var(--space-5);
+  th,
+  td {
+    white-space: nowrap;
   }
 
-  .note {
-    grid-template-columns: 6rem minmax(0, 1fr);
-    gap: var(--space-5);
+  .bench {
+    min-width: 46rem;
   }
 }
 
-/* From 1024 pixels: five parts to seven, text beside its picture. */
-@media (min-width: 64em) {
-  .section-head {
-    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-    gap: var(--space-7);
-    align-items: baseline;
+/* From 768 pixels: the features two abreast. */
+@media (min-width: 48em) {
+  .features {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .feature {
-    grid-template-columns: minmax(0, 4fr) minmax(0, 8fr);
+  .docs {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* From 1024 pixels: text beside its commands, seven parts to five. */
+@media (min-width: 64em) {
+  .hero-grid {
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+    gap: var(--space-7);
+    align-items: end;
+  }
+
+  .gateway {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
     gap: var(--space-7);
     align-items: start;
   }
 
-  .feature-text {
-    position: sticky;
-    top: var(--space-6);
-  }
-
-  .need {
-    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-    gap: var(--space-7);
-  }
-
-  .get-panel {
-    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-    gap: var(--space-7);
-    padding: var(--space-7);
+  .install {
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
   }
 }
 
@@ -590,5 +682,9 @@ img {
 
   .skip {
     border: var(--line) solid;
+  }
+
+  .speed-bar {
+    background: CanvasText;
   }
 }
