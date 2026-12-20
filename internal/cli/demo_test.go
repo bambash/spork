@@ -435,6 +435,9 @@ func TestANewDemoFolderIsMarked(t *testing.T) {
 	if err != nil || h.mark == "" || string(data) != h.mark {
 		t.Errorf("the marker holds %q (%v), want the text of the run", data, err)
 	}
+	if !demoMarkerShaped([]byte(h.mark)) {
+		t.Errorf("the marker text %q has not the shape that the cleanup accepts, %d characters of A-Z and 2-7", h.mark, demoMarkerLength)
+	}
 	if _, err := newDemoHome("relative"); err == nil || !strings.Contains(err.Error(), codeDemoHome) {
 		t.Errorf("a temporary folder that is not a full path gave %v, want the code %s", err, codeDemoHome)
 	}
@@ -582,5 +585,126 @@ func TestALaterDemoRemovesOnlyTheStaleFoldersOfEarlierRuns(t *testing.T) {
 	}
 	if got := removeStaleDemoHomes("relative", now); got != nil {
 		t.Errorf("a temporary folder that is not a full path removed %v, want nothing", got)
+	}
+}
+
+// staleTestMarker is a marker text of the shape that newDemoHome writes. It
+// is an invented text, not a random one, so a test can name it.
+const staleTestMarker = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+// makeStaleDemoFolder makes a demo folder in base, as a run leaves it when it
+// ends without its cleanup: a marker with the text given, dated mtime, and a
+// home folder with one invented file. It returns the folder.
+func makeStaleDemoFolder(t *testing.T, base, text string, mtime time.Time) demoHome {
+	t.Helper()
+	h, err := newDemoHome(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(h.layout.RunDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(h.layout.Home, "notes.txt"), []byte("an invented note"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(h.dir, demoMarkerName)
+	if err := os.WriteFile(marker, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(marker, mtime, mtime); err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+// requireFile fails the test when the file is gone.
+func requireFile(t *testing.T, path string) {
+	t.Helper()
+	if _, err := os.Stat(path); err != nil {
+		t.Errorf("%s is gone: %v", path, err)
+	}
+}
+
+// A stale-looking demo folder with an entry that Spork does not make stays
+// whole. The cleanup deletes nothing in it.
+func TestAStaleFolderWithAnotherEntryStays(t *testing.T) {
+	now := time.Now()
+	base := t.TempDir()
+	h := makeStaleDemoFolder(t, base, staleTestMarker, now.Add(-time.Hour))
+	extra := filepath.Join(h.dir, "notes.txt")
+	if err := os.WriteFile(extra, []byte("an invented note"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := removeStaleDemoHomes(base, now); got != nil {
+		t.Errorf("removed %v, want nothing", got)
+	}
+	requireFile(t, extra)
+	requireFile(t, filepath.Join(h.layout.Home, "notes.txt"))
+	requireFile(t, filepath.Join(h.dir, demoMarkerName))
+}
+
+// A stale-looking demo folder whose marker does not have the shape of a
+// marker that newDemoHome writes stays whole.
+func TestAStaleFolderWithAMalformedMarkerStays(t *testing.T) {
+	now := time.Now()
+	cases := map[string]string{
+		"lower-case text":     "abcdefghijklmnopqrstuvwxyz",
+		"25 characters":       "ABCDEFGHIJKLMNOPQRSTUVWXY",
+		"27 characters":       "ABCDEFGHIJKLMNOPQRSTUVWXYZ2",
+		"a digit outside 2-7": "ABCDEFGHIJKLMNOPQRSTUVWX0Z",
+		"a line break":        "ABCDEFGHIJKLMNOPQRSTUVWXY\n",
+	}
+	for name, text := range cases {
+		t.Run(name, func(t *testing.T) {
+			base := t.TempDir()
+			h := makeStaleDemoFolder(t, base, text, now.Add(-time.Hour))
+			if got := removeStaleDemoHomes(base, now); got != nil {
+				t.Errorf("removed %v, want nothing", got)
+			}
+			requireFile(t, filepath.Join(h.layout.Home, "notes.txt"))
+		})
+	}
+}
+
+// A link in the temporary folder that is named like a demo folder is not
+// followed, and the folder it points to keeps its files. The test skips when
+// the system refuses to make a symbolic link.
+func TestADemoNameSymlinkIsNotFollowed(t *testing.T) {
+	now := time.Now()
+	target := makeStaleDemoFolder(t, t.TempDir(), staleTestMarker, now.Add(-time.Hour))
+	base := t.TempDir()
+	if err := os.Symlink(target.dir, filepath.Join(base, demoFolderPrefix+"link")); err != nil {
+		t.Skipf("the system refuses to make a symbolic link: %v", err)
+	}
+	if got := removeStaleDemoHomes(base, now); got != nil {
+		t.Errorf("removed %v through a link, want nothing", got)
+	}
+	requireFile(t, filepath.Join(target.layout.Home, "notes.txt"))
+	requireFile(t, filepath.Join(target.dir, demoMarkerName))
+}
+
+// A marker whose time is in the future is not stale, so a clock that moved
+// back does not make a live run look old.
+func TestAFutureMarkerIsNotStale(t *testing.T) {
+	now := time.Now()
+	base := t.TempDir()
+	h := makeStaleDemoFolder(t, base, staleTestMarker, now.Add(time.Hour))
+	if got := removeStaleDemoHomes(base, now); got != nil {
+		t.Errorf("removed %v with a marker in the future, want nothing", got)
+	}
+	requireFile(t, filepath.Join(h.layout.Home, "notes.txt"))
+}
+
+// A stale folder whose marker has the shape of a real marker is removed.
+func TestAStaleFolderWithAMarkerOfTheRightShapeIsRemoved(t *testing.T) {
+	now := time.Now()
+	base := t.TempDir()
+	h := makeStaleDemoFolder(t, base, staleTestMarker, now.Add(-time.Hour))
+	got := removeStaleDemoHomes(base, now)
+	if !slices.Equal(got, []string{h.dir}) {
+		t.Errorf("removed %v, want [%s]", got, h.dir)
+	}
+	if _, err := os.Stat(h.dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the folder stays: %v", err)
 	}
 }

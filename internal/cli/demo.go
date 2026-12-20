@@ -40,6 +40,13 @@ const (
 	// demoRemoveTries is how many times the cleanup tries to remove the
 	// folder of a demo run.
 	demoRemoveTries = 10
+	// demoHomeName is the name of the home folder of the demo daemon in the
+	// folder of a demo run.
+	demoHomeName = "home"
+	// demoMarkerLength is the number of characters of the marker text. The
+	// marker holds rand.Text, which writes 128 random bits in base 32: 26
+	// characters from A-Z and 2-7.
+	demoMarkerLength = 26
 	// codeDemoHome: Spork cannot make or mark the folder of a demo run in
 	// the temporary folder of the system.
 	codeDemoHome = "demo_home_unavailable"
@@ -107,10 +114,11 @@ func (h demoHome) remove(ctx context.Context, sleep func(ctx context.Context, d 
 // removeStaleDemoHomes removes the folders of earlier demo runs in base that
 // ended without their cleanup, for example when their terminal was closed.
 // It returns the folders that it removed. It never fails: a folder that it
-// cannot judge or remove stays for a later start.
+// cannot judge or remove stays for a later start, and it is left whole.
 //
 // A folder goes only when all of these hold:
-//   - its name starts with demoFolderPrefix, and it is a folder, not a link;
+//   - its name starts with demoFolderPrefix, and it is a folder, not a link
+//     or a junction;
 //   - staleDemoFolder accepts it.
 //
 // The home goes first and the folder with the marker last, so a folder whose
@@ -133,7 +141,7 @@ func removeStaleDemoHomes(base string, now time.Time) []string {
 		if !staleDemoFolder(dir, now) {
 			continue
 		}
-		if os.RemoveAll(filepath.Join(dir, "home")) != nil || os.RemoveAll(dir) != nil {
+		if os.RemoveAll(filepath.Join(dir, demoHomeName)) != nil || os.RemoveAll(dir) != nil {
 			continue
 		}
 		removed = append(removed, dir)
@@ -142,17 +150,39 @@ func removeStaleDemoHomes(base string, now time.Time) []string {
 }
 
 // staleDemoFolder reports whether dir is the folder of a demo run that ended
-// without its cleanup. The marker file must be a regular file of 1 to
-// demoMarkerMaxBytes bytes, last changed at least demoStaleAge before now.
-// No process may hold the lock of the home: the lock file is missing, or it
-// is a regular file that LockFile can lock. The lock is released at once.
+// without its cleanup. All of these must hold:
+//   - the marker file is a regular file of 1 to demoMarkerMaxBytes bytes,
+//     last changed at least demoStaleAge before now, and its whole content
+//     has the shape that newDemoHome writes (see demoMarkerShaped);
+//   - the entries of dir are the marker file and the home folder, and no
+//     other entry;
+//   - no process holds the lock of the home: the lock file is missing, or
+//     it is a regular file that LockFile can lock. The lock is released at
+//     once.
+//
+// A folder that fails any of these holds nothing that staleDemoFolder can
+// prove Spork made, so the caller must leave the whole folder.
 func staleDemoFolder(dir string, now time.Time) bool {
-	info, err := os.Lstat(filepath.Join(dir, demoMarkerName))
+	markerPath := filepath.Join(dir, demoMarkerName)
+	info, err := os.Lstat(markerPath)
 	if err != nil || !info.Mode().IsRegular() || info.Size() < 1 || info.Size() > demoMarkerMaxBytes ||
 		now.Sub(info.ModTime()) < demoStaleAge {
 		return false
 	}
-	lock := config.Layout{Home: filepath.Join(dir, "home")}.DaemonLock()
+	marker, err := os.ReadFile(markerPath)
+	if err != nil || !demoMarkerShaped(marker) {
+		return false
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if e.Name() != demoMarkerName && e.Name() != demoHomeName {
+			return false
+		}
+	}
+	lock := config.Layout{Home: filepath.Join(dir, demoHomeName)}.DaemonLock()
 	switch info, err := os.Lstat(lock); {
 	case errors.Is(err, fs.ErrNotExist):
 		return true
@@ -164,6 +194,20 @@ func staleDemoFolder(dir string, now time.Time) bool {
 		return false
 	}
 	return unlock() == nil
+}
+
+// demoMarkerShaped reports whether text has the shape of a marker that
+// newDemoHome writes: demoMarkerLength characters, each one A-Z or 2-7.
+func demoMarkerShaped(text []byte) bool {
+	if len(text) != demoMarkerLength {
+		return false
+	}
+	for _, c := range text {
+		if (c < 'A' || c > 'Z') && (c < '2' || c > '7') {
+			return false
+		}
+	}
+	return true
 }
 
 // serveDemo runs the daemon of "spork serve --demo". The demo has a home
