@@ -821,6 +821,7 @@ and scripts are in the binary. It is the same in the native window and in a brow
 | Engines | Installs, versions, updates, rollback |
 | Doctor | The health inspection |
 | Settings | Folders, network, updates, power policy, appearance |
+| About | The licence of Spork, the statement on names, the engines with their sources and licences, and the third-party components with their licence texts |
 
 Design rules are in brand.md. The short form: labels on controls are literal; personality
 lives in headings, empty states and status lines; a plain-speech switch removes it.
@@ -873,7 +874,7 @@ edit old rows; supersede them.
 | D13 | 2026-12-18 | A fake engine and a demo mode are part of the product. | Tests and UI work must not need a GPU or disturb a loaded model. |
 | D14 | 2026-12-18 | Literal labels on controls; personality in copy; a plain-speech switch. | Friendly and distinct without costing clarity. |
 | D15 | 2026-12-18 | The Go module path is `spork` until the public home is chosen. | A forge host name in the module path would ship inside every binary. |
-| D16 | 2026-12-18 | The licence is the owner's decision; the repository has none until then. | Reversible. Recorded as an open decision in the roadmap. |
+| D16 | 2026-12-20 | Spork is under the MIT licence, with the copyright line "Copyright (c) 2026 The Spork Authors". NOTICE lists the third-party components of the program and the workbench, and CI fails on a licence that `tools/allowed-licences.txt` does not list. | The owner chose MIT. The components are under permissive licences that fit it. No personal name ships in the product. |
 | D17 | 2026-12-18 | CI runs on Linux; Windows-only code is cross-vetted in CI and tested on hardware before merge. | The CI system has no Windows Arm64 agent. |
 | D18 | 2026-12-18 | The Hugging Face client is native Go. | No Python needed for Spork itself; real range-request resume. |
 | D19 | 2026-12-18 | Engines that need Python get it from a Spork-managed `uv`. | The system Python is not Spork's to change, and may be missing or x64. |
