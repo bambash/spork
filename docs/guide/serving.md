@@ -178,7 +178,7 @@ To return to this machine only, set **Address** to **This machine only**.
 ## Proposed settings
 
 On an RTX Spark, Spork proposes launch settings for some models. Each value comes from a
-measurement on the reference machine.
+measurement that [Field notes](../field-notes.md) FN-46 records.
 
 | Engine | Setting | Value | When |
 |---|---|---|---|
@@ -190,19 +190,21 @@ Other memory splits get no proposal.
 Spork shows a proposal on the **Serve** page, beside each field of the model settings. A proposal
 shows its value, the value that it replaces, and its field note.
 
-When you load a model, Spork takes the settings of the first of items 1 to 3 that has any. A lower
-item never fills a gap in a higher one.
+When you load a model, Spork uses the first of items 1 to 3 that has any setting, as a whole, and
+ignores the rest.
 
 1. The settings that you send with the load.
 2. The saved settings of the model.
 3. The proposal, when the model has no saved settings and you do not ignore it.
-4. The default of the engine, for each setting that none of items 1 to 3 sets.
+4. The engine default for each setting that items 1 to 3 do not set. On an engine whose cache grows
+   with the conversation, the context length defaults to the full context of the model.
 
 To manage a proposal:
 
 - To put the proposed values into the form, select **Use the proposed settings**. Spork does not
   load the model when you select it.
 - To stop the proposal for one model, select **Ignore the proposal**. The saved settings of the
-  model do not change.
+  model do not change. Saving at least one setting keeps the choice. Saving no setting clears the
+  saved settings and the choice, as a clear does.
 - To get the proposal back, select **Show the proposal again**, or clear the saved settings of the
   model.

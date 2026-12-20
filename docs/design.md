@@ -695,7 +695,8 @@ Until recipes exist, Spork keeps the launch settings that are saved for each mod
 `state\model-settings.json`: at most 512 models and 1 MiB, and the model whose settings
 changed longest ago leaves first. A save is checked against the schema of the engine, as a
 start is. When the daemon reads the file, a saved value that the engine no longer takes
-stays in the file, a start leaves it out, and the settings route reports it.
+stays in the file, a start leaves it out, and the settings route reports it. An entry that
+holds only the ignore flag of the proposal counts toward these caps, like any other entry.
 
 Every start follows one rule, whether it comes from the workbench, the command line or the
 load on demand of the gateway:
@@ -735,8 +736,8 @@ value with its rule, its note, whether it was measured, and what it replaces; or
 says why there is none (no rule, not an RTX Spark, an unknown machine, a model that Spork cannot
 read). The settings form shows each proposed value beside its field. The owner puts the proposal
 into the form, or ignores it (`PUT /api/v1/models/{id}/settings/proposal`). The choice is kept
-in `state\model-settings.json`; saving settings keeps it, and a clear of the saved settings
-forgets it (decision D56).
+in `state\model-settings.json`. A save with at least one setting keeps it. A save with no setting
+removes the saved settings and the choice, as a clear does (decision D56).
 
 ### 6.2 Fleet
 
