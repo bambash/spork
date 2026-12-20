@@ -14,6 +14,7 @@ import (
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/engine"
 	"github.com/bambash/spork/internal/proc"
+	"github.com/bambash/spork/internal/recipe"
 )
 
 const (
@@ -39,9 +40,11 @@ var idEncoding = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadd
 // instance follows it, and every change arrives as an event.
 //
 // The settings of the start follow launchOptions: the options of the
-// request, or the saved settings of the model when the request names none,
-// and on an engine whose cache grows with the conversation the full context
-// of the model when they hold no context length.
+// request; or the saved settings of the model when the request names none;
+// or, when nothing is saved either, the values that Spork proposes for the
+// machine and the model, unless the owner ignores them; and on an engine
+// whose cache grows with the conversation the full context of the model
+// when they hold no context length.
 //
 // The fleet runs one instance at a time. While another instance has not
 // ended, Start fails with the code busy.
@@ -132,7 +135,13 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 		// and with nothing of the saved settings of now.
 		saved = nil
 	}
-	resolved := launchOptions(requested, saved, schema, model.Ref.ContextLength)
+	// The comeback of a swap repeats what its instance ran with, so it
+	// gets no proposal.
+	var proposed []recipe.Proposal
+	if len(requested) == 0 && !note.exact {
+		proposed = m.startProposals(ctx, found, schema, saved)
+	}
+	resolved := launchOptions(requested, saved, proposed, schema, model.Ref.ContextLength)
 	options := resolved.Options
 	if len(resolved.LeftOut) > 0 {
 		m.log.InfoContext(ctx, "the start leaves out saved launch settings that the engine does not take",

@@ -571,6 +571,7 @@ func buildFleet(w *wiring) (*fleet.Manager, error) {
 		InFlight:    w.demand.InFlight,
 		StopOnClose: w.stopEngines,
 		NoRestore:   w.noRestore,
+		Machine:     w.services.Machine.Read,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("build the fleet: %w", err)

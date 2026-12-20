@@ -628,6 +628,7 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 		request(http.MethodGet, "/api/v1/models/demo-mirepoix-9b/settings", at, withBearer(s.token)),
 		request(http.MethodPut, "/api/v1/models/demo-mirepoix-9b/settings", at, withBearer(s.token), withJSON(`{"options":{"load-time":0.5}}`)),
 		request(http.MethodDelete, "/api/v1/models/demo-mirepoix-9b/settings", at, withBearer(s.token)),
+		request(http.MethodPut, "/api/v1/models/demo-mirepoix-9b/settings/proposal", at, withBearer(s.token), withJSON(`{"ignored":true}`)),
 		request(http.MethodGet, "/api/v1/models/demo-mirepoix-9b/facts", at, withBearer(s.token)),
 		request(http.MethodPut, "/api/v1/models/demo-mirepoix-9b/facts", at, withBearer(s.token), withJSON(`{"max_output_tokens":1024,"vision":null,"reasoning":null,"reasoning_levels":[]}`)),
 		request(http.MethodDelete, "/api/v1/models/demo-mirepoix-9b/facts", at, withBearer(s.token)),

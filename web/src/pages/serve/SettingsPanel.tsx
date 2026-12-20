@@ -22,6 +22,7 @@ import { Switch } from "../../ui/Switch";
 import { TextField } from "../../ui/TextField";
 import { useClearModelSettings, useSaveModelSettings } from "./fleet";
 import { ModelFactsPanel } from "./ModelFacts";
+import { ProposalNotice } from "./ProposalNotice";
 import {
   fieldErrors,
   hintOf,
@@ -31,6 +32,7 @@ import {
   plannedValues,
   savedOptions,
   sourcedText,
+  withProposal,
   type Draft,
   type DraftValue,
   type StartOptions,
@@ -200,6 +202,14 @@ function SettingsForm({ settings, busy, problems, describeError, onLoad, onCance
     });
   };
 
+  // Puts the proposed values into the fields. It saves and loads nothing.
+  const takeProposal = (): void => {
+    if (save.isError) {
+      save.reset();
+    }
+    setDraft((old) => withProposal(settings, old));
+  };
+
   const saveProblems = fieldErrors(save.error);
   const errorOf = (key: string): string | undefined =>
     notNumbers.includes(key) ? t("serve.settings.notANumber") : (saveProblems[key] ?? problems[key]);
@@ -225,6 +235,7 @@ function SettingsForm({ settings, busy, problems, describeError, onLoad, onCance
           </ul>
         </Notice>
       ) : null}
+      <ProposalNotice settings={settings} describeError={describeError} onUse={takeProposal} />
       {groups.map((group) =>
         group.list.length === 0 ? null : (
           <fieldset key={group.id} className={styles.group}>

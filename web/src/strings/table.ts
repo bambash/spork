@@ -1155,6 +1155,7 @@ export const table = {
   "serve.launch.source.request": "set for this load",
   "serve.launch.source.saved": "saved setting",
   "serve.launch.source.defaultContext": "full context of the model",
+  "serve.launch.source.proposal": "proposed for this machine",
   "serve.launch.leftOut": "Saved settings that this load left out",
   "serve.settings.emptyFull": "Empty: the full context of the model, {value}.",
   "serve.settings.emptyDefault": "Empty: the default of the engine, {value}.",
@@ -1162,6 +1163,36 @@ export const table = {
   "serve.settings.problem": "{key}: {message}",
   "serve.settings.noOptions":
     "The form names no setting, so the load uses the saved settings of the model. To load without them, clear the saved settings first.",
+
+  // The Serve page: the launch settings that Spork proposes for this machine.
+  "serve.proposal.title": "Proposed for this machine",
+  "serve.proposal.applies":
+    "A load that names no settings uses the proposed values. Each field shows its proposal and why.",
+  "serve.proposal.savedFirst":
+    "The saved settings of this model come first, so a load does not use the proposed values. Each field shows its proposal and why.",
+  "serve.proposal.use": "Use the proposed settings",
+  "serve.proposal.ignore": "Ignore the proposal",
+  "serve.proposal.ignored": "Proposal ignored",
+  "serve.proposal.ignoredBody": "A load of this model does not use the settings that Spork proposes for this machine.",
+  "serve.proposal.showAgain": "Show the proposal again",
+  "serve.proposal.changeFailed": "The choice was not saved.",
+  "serve.proposal.noRule": "Spork has no proposed settings for this model on this machine.",
+  "serve.proposal.notSpark": "Spork proposes launch settings only on an RTX Spark, and this machine is not one.",
+  "serve.proposal.machineUnknown":
+    "Spork could not tell whether this machine is an RTX Spark, so it proposes no launch settings. Doctor shows what it could not read.",
+  "serve.proposal.modelUnreadable":
+    "Spork could not read the format of the model files, so it proposes no launch settings.",
+  "serve.proposal.field": "Proposed for this machine: {value}, in place of {replaced}.",
+  "serve.proposal.replaces.saved": "the saved value, {value}",
+  "serve.proposal.replaces.default": "the engine default, {value}",
+  "serve.proposal.replaces.none": "the choice of the engine",
+  "serve.proposal.verified": "Field note {note}.",
+  "serve.proposal.notVerified": "Field note {note}, not measured on hardware yet.",
+  "serve.proposal.rule.residentBudget30":
+    "Measured on the reference machine with 96 GB given to the GPU: models failed to load without this cap on the experts in RAM, and with 12 or 16 GiB, and loaded with 8 GiB.",
+  "serve.proposal.rule.residentBudget46":
+    "Measured on the reference machine with 80 GB given to the GPU: a model larger than the GPU share failed to load without this cap and with 20 GiB, and loaded with 16 GiB. A model that fits the share needs no cap.",
+  "serve.proposal.rule.other": "A rule of Spork proposes this value.",
 
   // The Settings page: the engines whose models the gateway loads on demand.
   "settings.gateway.onDemand.title": "Load on demand",

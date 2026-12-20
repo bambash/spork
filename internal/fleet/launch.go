@@ -6,6 +6,7 @@ import (
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/recipe"
 )
 
 // LaunchOptions are the launch settings that a start sends to the engine
@@ -21,13 +22,18 @@ type LaunchOptions struct {
 	LeftOut []apitypes.LaunchProblem
 }
 
-// launchOptions applies the rule of every start. The settings route uses
-// it with no requested options to say what a start with none sends.
+// launchOptions applies the rule of every start (design 6.1). The settings
+// route uses it with no requested options to say what a start with none
+// sends.
 //
 //   - A start that names settings sends those, and nothing of the saved
-//     settings. An empty set names none.
+//     settings or of the proposal. An empty set names none.
 //   - A start that names none sends the saved settings of the model that
 //     the schema takes. LeftOut names the others.
+//   - A start that names none, for a model with no saved settings, sends
+//     the proposed values. The caller passes none when the owner ignores
+//     the proposal. Package recipe has checked each value against the
+//     schema.
 //   - Then, when the settings hold no context key of the schema, the schema
 //     marks the engine as one whose cache grows with the conversation, and
 //     the model states a context length, the start sends that length, cut
@@ -35,14 +41,15 @@ type LaunchOptions struct {
 //
 // The result shares no map with the arguments. Its maps and its list are
 // never nil.
-func launchOptions(requested, saved engine.Options, schema engine.Schema, contextLength int) LaunchOptions {
+func launchOptions(requested, saved engine.Options, proposed []recipe.Proposal, schema engine.Schema, contextLength int) LaunchOptions {
 	out := LaunchOptions{Options: engine.Options{}, Sources: map[string]string{}, LeftOut: []apitypes.LaunchProblem{}}
-	if len(requested) > 0 {
+	switch {
+	case len(requested) > 0:
 		for key, value := range requested {
 			out.Options[key] = value
 			out.Sources[key] = apitypes.SettingSourceRequest
 		}
-	} else {
+	case len(saved) > 0:
 		for _, key := range saved.Keys() {
 			if problem, refused := savedProblem(schema, key, saved[key]); refused {
 				out.LeftOut = append(out.LeftOut, problem)
@@ -50,6 +57,11 @@ func launchOptions(requested, saved engine.Options, schema engine.Schema, contex
 			}
 			out.Options[key] = saved[key]
 			out.Sources[key] = apitypes.SettingSourceSaved
+		}
+	default:
+		for _, p := range proposed {
+			out.Options[p.Key] = p.Value
+			out.Sources[p.Key] = apitypes.SettingSourceProposal
 		}
 	}
 	if key, value, ok := fullContext(schema, contextLength); ok {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/recipe"
 )
 
 // The schemas of the table stand for the engines: their context key and
@@ -113,7 +114,7 @@ func TestLaunchOptions(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			requested := maps.Clone(tt.requested)
 			savedBefore := maps.Clone(tt.saved)
-			got := launchOptions(tt.requested, tt.saved, schemas[tt.engine], tt.contextLength)
+			got := launchOptions(tt.requested, tt.saved, nil, schemas[tt.engine], tt.contextLength)
 			if !reflect.DeepEqual(tt.saved, savedBefore) {
 				t.Errorf("the saved map changed: %v, want %v", tt.saved, savedBefore)
 			}
@@ -144,7 +145,7 @@ func TestALeftOutMessageIsBoundedAndKeepsTheKey(t *testing.T) {
 	schema := engine.Schema{Settings: []engine.Setting{
 		{Key: "kv", Type: engine.TypeChoice, Choices: []string{"fp16", strings.Repeat("z", 300)}},
 	}}
-	got := launchOptions(nil, engine.Options{"kv": engine.String(long)}, schema, 0)
+	got := launchOptions(nil, engine.Options{"kv": engine.String(long)}, nil, schema, 0)
 	if len(got.LeftOut) != 1 {
 		t.Fatalf("left out = %+v, want one problem", got.LeftOut)
 	}
@@ -177,7 +178,7 @@ func TestBoundedMessageCutsOnARuneStart(t *testing.T) {
 
 func TestALeftOutValueSaysWhy(t *testing.T) {
 	saved := engine.Options{"kv": engine.String("nvfp9"), "warp-drive": engine.Bool(true)}
-	got := launchOptions(nil, saved, ruleSchemas()["basalt"], 0)
+	got := launchOptions(nil, saved, nil, ruleSchemas()["basalt"], 0)
 	want := map[string]string{"kv": string(engine.CodeOptionValueInvalid), "warp-drive": string(engine.CodeOptionUnknown)}
 	if len(got.LeftOut) != len(want) {
 		t.Fatalf("left out = %+v, want two problems", got.LeftOut)
@@ -186,5 +187,52 @@ func TestALeftOutValueSaysWhy(t *testing.T) {
 		if p.Code != want[p.Key] || p.Message == "" {
 			t.Errorf("problem %+v, want the code %q and a message", p, want[p.Key])
 		}
+	}
+}
+
+// A proposal fills in only a start that names nothing and finds nothing
+// saved. The owner's request and the owner's saved settings always win.
+func TestLaunchOptionsWithAProposal(t *testing.T) {
+	const (
+		million = 1048576
+		req     = apitypes.SettingSourceRequest
+		saved   = apitypes.SettingSourceSaved
+		prop    = apitypes.SettingSourceProposal
+		full    = apitypes.SettingSourceDefaultContext
+	)
+	proposed := []recipe.Proposal{{Key: "kv", Value: engine.String("int8"), Rule: "test-kv", Note: "FN-39"}}
+	tests := []struct {
+		name             string
+		requested, saved engine.Options
+		want             engine.Options
+		sources          map[string]string
+	}{
+		{"nothing named and nothing saved: the proposal, and the full context", nil, nil,
+			engine.Options{"kv": engine.String("int8"), "max-context": engine.Int(million)},
+			map[string]string{"kv": prop, "max-context": full}},
+		{"a request of the same key wins", engine.Options{"kv": engine.String("fp16")}, nil,
+			engine.Options{"kv": engine.String("fp16"), "max-context": engine.Int(million)},
+			map[string]string{"kv": req, "max-context": full}},
+		{"a request of another key takes nothing of the proposal", engine.Options{"max-context": engine.Int(65536)}, nil,
+			engine.Options{"max-context": engine.Int(65536)}, map[string]string{"max-context": req}},
+		{"a saved value of the same key wins", nil, engine.Options{"kv": engine.String("fp16")},
+			engine.Options{"kv": engine.String("fp16"), "max-context": engine.Int(million)},
+			map[string]string{"kv": saved, "max-context": full}},
+		{"saved settings of another key take nothing of the proposal", nil, engine.Options{"max-context": engine.Int(32768)},
+			engine.Options{"max-context": engine.Int(32768)}, map[string]string{"max-context": saved}},
+		{"saved settings that are all left out take nothing of the proposal", nil, engine.Options{"warp-drive": engine.Bool(true)},
+			engine.Options{"max-context": engine.Int(million)}, map[string]string{"max-context": full}},
+	}
+	schema := ruleSchemas()["basalt"]
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := launchOptions(tt.requested, tt.saved, proposed, schema, million)
+			if !reflect.DeepEqual(got.Options, tt.want) {
+				t.Errorf("options = %v, want %v", got.Options, tt.want)
+			}
+			if !reflect.DeepEqual(got.Sources, tt.sources) {
+				t.Errorf("sources = %v, want %v", got.Sources, tt.sources)
+			}
+		})
 	}
 }
