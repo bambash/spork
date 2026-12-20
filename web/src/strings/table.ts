@@ -1130,6 +1130,33 @@ export const table = {
   "settings.gateway.onDemand.body":
     "A request that names a model that is not loaded makes Spork load it, and unload the model that runs. Spork does this only for the engines that are ticked. A model of another engine is loaded from the workbench.",
   "settings.gateway.savedOnDemand": "Saved. The gateway loads on demand only the models of the ticked engines.",
+  // The notifications: the popups, the button and the list.
+  "notify.region": "New notifications",
+  "notify.button": "Notifications",
+  "notify.button.unread": "Notifications, {count} unread",
+  "notify.panel.title": "Notifications",
+  "notify.view": "View",
+  "notify.dismissOne": "Dismiss: {title}",
+  "notify.dismissAll": "Dismiss all",
+  "notify.openList": "Open the list",
+  "notify.announce": "{title}. {body}",
+  "notify.empty.title": "No notifications",
+  "notify.empty.body": "Spork tells you here when a load fails, a download ends or an engine has a newer release.",
+  "notify.loading": "Reading the notifications",
+  "notify.readFailed": "Spork could not read the notifications. Reload the page to try again.",
+  "notify.age.now": "Just now",
+  "notify.age.minutes": "{minutes}\u00a0min ago",
+  "notify.age.hours": "{hours}\u00a0h ago",
+  "notify.unknown.title": "Spork has a notice",
+  "notify.unknown.body": "This page is older than Spork and cannot show it. Reload the page to read it.",
+  "notify.loadFailed.title": "{model_name} did not load",
+  "notify.loadFailed.body": "The engine stopped before the model was ready. The Serve page has the reason and the log.",
+  "notify.loadFailed.body.memory": "The machine ran out of memory before the model was ready. The Serve page has the log.",
+  "notify.downloadFinished.title": "Download finished: {repo}",
+  "notify.downloadFinished.body": "The model is in the library now.",
+  "notify.downloadFailed.title": "Download failed: {repo}",
+  "notify.downloadFailed.body": "The Discover page has the reason. Retry goes on from where it stopped.",
+  "notify.list.failed": "Spork could not change the notifications. Try again.",
 } as const satisfies Record<string, Entry>;
 
 /** A key of the string table. */

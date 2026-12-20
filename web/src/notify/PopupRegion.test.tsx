@@ -1,0 +1,199 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+
+import type { NotificationEntry } from "../api/types.gen";
+import { PrefsProvider } from "../app/prefs";
+import { fakeNotification } from "../test/fakeDaemon";
+import { INFO_MS, PopupStack } from "./PopupRegion";
+
+function renderStack(popups: NotificationEntry[], latest: NotificationEntry | null = popups[0] ?? null) {
+  const onClose = vi.fn();
+  const onExpire = vi.fn();
+  const onOpenList = vi.fn();
+  const { container } = render(
+    <PrefsProvider>
+      <PopupStack popups={popups} latest={latest} onClose={onClose} onExpire={onExpire} onOpenList={onOpenList} />
+    </PrefsProvider>,
+  );
+  return { onClose, onExpire, onOpenList, container };
+}
+
+const info = fakeNotification({
+  id: "n-info",
+  kind: "download_finished",
+  severity: "info",
+  target: "models",
+  params: { repo: "example/tern-9b", label: "Q4_K_M" },
+});
+
+/** The card that holds a given title. */
+function cardOf(title: string): HTMLElement {
+  const article = screen.getByText(title).closest("article");
+  if (!article) {
+    throw new Error(`no card holds ${title}`);
+  }
+  return article;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("PopupStack", () => {
+  test("an info card leaves after 12 seconds", () => {
+    const { onExpire } = renderStack([info]);
+    act(() => {
+      vi.advanceTimersByTime(INFO_MS - 1);
+    });
+    expect(onExpire).not.toHaveBeenCalled();
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(onExpire).toHaveBeenCalledTimes(1);
+    expect(onExpire).toHaveBeenCalledWith("n-info");
+  });
+
+  test("the pointer holds an info card", () => {
+    const { onExpire } = renderStack([info]);
+    const article = cardOf("Download finished: example/tern-9b");
+    fireEvent.pointerEnter(article);
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(onExpire).not.toHaveBeenCalled();
+    fireEvent.pointerLeave(article);
+    act(() => {
+      vi.advanceTimersByTime(INFO_MS);
+    });
+    expect(onExpire).toHaveBeenCalledWith("n-info");
+  });
+
+  test("the focus holds an info card", () => {
+    const { onExpire } = renderStack([info]);
+    const close = screen.getByRole("button", { name: "Close" });
+    act(() => close.focus());
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(onExpire).not.toHaveBeenCalled();
+    act(() => (document.activeElement as HTMLElement).blur());
+    act(() => {
+      vi.advanceTimersByTime(INFO_MS);
+    });
+    expect(onExpire).toHaveBeenCalledWith("n-info");
+  });
+
+  test("a problem card and a card with an action stay", () => {
+    const withAction = fakeNotification({ ...info, id: "n-action", severity: "info", action: "engine_install" });
+    const { onExpire } = renderStack([fakeNotification(), withAction]);
+    act(() => {
+      vi.advanceTimersByTime(10 * 60_000);
+    });
+    expect(onExpire).not.toHaveBeenCalled();
+  });
+
+  test("Close closes the card and asks to mark it read", () => {
+    const { onClose } = renderStack([fakeNotification()]);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(onClose).toHaveBeenCalledWith("n-1a2b3c4d");
+  });
+
+  test("Escape closes the newest card while the focus is in the region", () => {
+    const newer = fakeNotification({ id: "n-newer", params: { model_name: "Heron 4B", class: "crash" } });
+    const { onClose } = renderStack([newer, fakeNotification()]);
+    const buttons = screen.getAllByRole("button", { name: "Close" });
+    const second = buttons[1];
+    if (!second) {
+      throw new Error("two cards need two Close buttons");
+    }
+    fireEvent.keyDown(second, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledWith("n-newer");
+  });
+
+  test("the region is named and the focus stays where it was", () => {
+    renderStack([fakeNotification()]);
+    expect(screen.getByRole("region", { name: "New notifications" })).toBeInTheDocument();
+    expect(document.activeElement).toBe(document.body);
+    for (const article of document.querySelectorAll("article")) {
+      expect(article.hasAttribute("tabindex")).toBe(false);
+    }
+  });
+
+  test("a problem is read out at once, other news politely", () => {
+    const { container } = renderStack([fakeNotification()]);
+    const assertive = container.querySelector('[data-live="assertive"]');
+    const polite = container.querySelector('[data-live="polite"]');
+    expect(assertive).toHaveAttribute("aria-live", "assertive");
+    expect(polite).toHaveAttribute("aria-live", "polite");
+    expect(assertive).toHaveTextContent(
+      "Mirepoix 9B did not load. The machine ran out of memory before the model was ready. The Serve page has the log.",
+    );
+    expect(polite).toBeEmptyDOMElement();
+  });
+
+  test("other news is read out politely and not at once", () => {
+    const { container } = renderStack([info]);
+    const assertive = container.querySelector('[data-live="assertive"]');
+    const polite = container.querySelector('[data-live="polite"]');
+    expect(polite).toHaveTextContent("Download finished: example/tern-9b. The model is in the library now.");
+    expect(assertive).toBeEmptyDOMElement();
+  });
+
+  test("the severity has a name, not only a colour", () => {
+    renderStack([fakeNotification()]);
+    expect(cardOf("Mirepoix 9B did not load")).toContainElement(screen.getByRole("img", { name: "Failure" }));
+  });
+
+  test("an unknown kind shows the general card and opens the list", () => {
+    const unknown = fakeNotification({ kind: "from_the_future", params: {} });
+    const { onClose, onOpenList } = renderStack([unknown]);
+    expect(screen.getByText("Spork has a notice")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "View" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open the list" }));
+    expect(onClose).toHaveBeenCalledWith("n-1a2b3c4d");
+    expect(onOpenList).toHaveBeenCalledTimes(1);
+  });
+
+  test("a second notification with the same text is read out after the first popup has left", () => {
+    const first = fakeNotification({ id: "n-first" });
+    const second = fakeNotification({ id: "n-second" });
+    const handlers = { onClose: vi.fn(), onExpire: vi.fn(), onOpenList: vi.fn() };
+    const view = (popups: NotificationEntry[], latest: NotificationEntry | null) => (
+      <PrefsProvider>
+        <PopupStack popups={popups} latest={latest} {...handlers} />
+      </PrefsProvider>
+    );
+    const { container, rerender } = render(view([first], first));
+    const assertive = (): HTMLElement => container.querySelector('[data-live="assertive"]') as HTMLElement;
+    expect(assertive()).toHaveTextContent("Mirepoix 9B did not load.");
+
+    rerender(view([], first));
+    expect(assertive()).toBeEmptyDOMElement();
+
+    rerender(view([second], second));
+    expect(assertive()).toHaveTextContent("Mirepoix 9B did not load.");
+  });
+
+  test("a second notification with the same text while the first is still shown is a new text", () => {
+    const first = fakeNotification({ id: "n-first" });
+    const second = fakeNotification({ id: "n-second" });
+    const handlers = { onClose: vi.fn(), onExpire: vi.fn(), onOpenList: vi.fn() };
+    const view = (popups: NotificationEntry[], latest: NotificationEntry | null) => (
+      <PrefsProvider>
+        <PopupStack popups={popups} latest={latest} {...handlers} />
+      </PrefsProvider>
+    );
+    const { container, rerender } = render(view([first], first));
+    const assertive = (): HTMLElement => container.querySelector('[data-live="assertive"]') as HTMLElement;
+    const text = assertive().querySelector("span");
+
+    rerender(view([second, first], second));
+    expect(assertive()).toHaveTextContent("Mirepoix 9B did not load.");
+    expect(assertive().querySelector("span")).not.toBe(text);
+  });
+});

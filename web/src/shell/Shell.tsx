@@ -29,6 +29,10 @@ export interface ShellProps {
   readonly version?: string | null | undefined;
   /** Signs this browser out. The rail shows the control when it is given. */
   readonly onSignOut?: (() => void) | undefined;
+  /** Controls at the end of the band, before the status line, such as the notification button. */
+  readonly tools?: ReactNode;
+  /** What floats above the page, such as the popups of the notifications. */
+  readonly overlay?: ReactNode;
 }
 
 /**
@@ -39,7 +43,17 @@ export interface ShellProps {
  * percent zoom. The navigation then opens from a button in the masthead, as a
  * drawer.
  */
-export function Shell({ children, status, notice, tickets, generating = false, version, onSignOut }: ShellProps) {
+export function Shell({
+  children,
+  status,
+  notice,
+  tickets,
+  generating = false,
+  version,
+  onSignOut,
+  tools,
+  overlay,
+}: ShellProps) {
   const t = useT();
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -84,6 +98,7 @@ export function Shell({ children, status, notice, tickets, generating = false, v
             <span className={styles.navButtonText}>{t("rail.open")}</span>
           </Button>
           <Pass generating={generating}>{tickets}</Pass>
+          {tools ? <div className={styles.tools}>{tools}</div> : null}
           {/* One live region that stays, so a screen reader hears the line
               when it comes. */}
           <div className={status ? styles.status : "visually-hidden"} role="status">
@@ -100,6 +115,7 @@ export function Shell({ children, status, notice, tickets, generating = false, v
         {notice ? <div className={styles.notice}>{notice}</div> : null}
         {children}
       </main>
+      {overlay}
 
       <Dialog
         open={drawerOpen}

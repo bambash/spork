@@ -1,0 +1,74 @@
+import { describe, expect, test } from "vitest";
+
+import { translate, type StringVars, type Translate } from "../strings";
+import { fakeNotification } from "../test/fakeDaemon";
+import { actionViewOf, targetPath, textOf } from "./kinds";
+
+const t: Translate = (key, vars?: StringVars) => translate(key, false, vars);
+
+describe("textOf", () => {
+  test.each([
+    {
+      name: "a load that failed",
+      kind: "load_failed",
+      params: { model_name: "Mirepoix 9B", class: "crash" },
+      title: "Mirepoix 9B did not load",
+      body: "The engine stopped before the model was ready. The Serve page has the reason and the log.",
+    },
+    {
+      name: "a download that finished",
+      kind: "download_finished",
+      params: { repo: "example/tern-9b" },
+      title: "Download finished: example/tern-9b",
+      body: "The model is in the library now.",
+    },
+    {
+      name: "a download that failed",
+      kind: "download_failed",
+      params: { repo: "example/tern-9b" },
+      title: "Download failed: example/tern-9b",
+      body: "The Discover page has the reason. Retry goes on from where it stopped.",
+    },
+  ])("writes the words of $name from its parameters", ({ kind, params, title, body }) => {
+    const text = textOf(t, fakeNotification({ kind, params }));
+    expect(text).toEqual({ title, body, known: true });
+  });
+
+  test("says a load ran out of memory when the class says so", () => {
+    const memory = textOf(t, fakeNotification({ params: { model_name: "Mirepoix 9B", class: "out_of_memory" } }));
+    expect(memory.body).toBe("The machine ran out of memory before the model was ready. The Serve page has the log.");
+    const crash = textOf(t, fakeNotification({ params: { model_name: "Mirepoix 9B", class: "crash" } }));
+    expect(crash.body).toBe("The engine stopped before the model was ready. The Serve page has the reason and the log.");
+  });
+
+  test("gives an unknown kind the general words and no parameter", () => {
+    const entry = fakeNotification({ kind: "from_the_future", params: { x: "<b>" } });
+    const text = textOf(t, entry);
+    expect(text.title).toBe("Spork has a notice");
+    expect(text.known).toBe(false);
+    expect(text.title).not.toContain("<b>");
+    expect(text.body).not.toContain("<b>");
+    expect(targetPath(entry)).toBeNull();
+    expect(actionViewOf(entry)).toBeNull();
+  });
+});
+
+describe("targetPath", () => {
+  test.each([
+    { kind: "load_failed", target: "serve", path: "/serve" },
+    { kind: "download_finished", target: "models", path: "/models" },
+    { kind: "download_failed", target: "discover", path: "/discover" },
+  ])("leads $kind to its page", ({ kind, target, path }) => {
+    expect(targetPath(fakeNotification({ kind, target }))).toBe(path);
+  });
+
+  test("gives null for a target that no route has", () => {
+    expect(targetPath(fakeNotification({ kind: "load_failed", target: "nowhere" }))).toBeNull();
+  });
+});
+
+describe("actionViewOf", () => {
+  test("knows no action yet", () => {
+    expect(actionViewOf(fakeNotification({ action: "engine_install" }))).toBeNull();
+  });
+});

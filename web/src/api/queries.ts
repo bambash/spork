@@ -7,7 +7,13 @@
 import { QueryClient, type QueryKey } from "@tanstack/react-query";
 
 import type { EventStream } from "./events";
-import { TopicFleetInstance, TopicFleetPolicy, TopicHubDownload, TopicHubDownloadFinished } from "./types.gen";
+import {
+  TopicFleetInstance,
+  TopicFleetPolicy,
+  TopicHubDownload,
+  TopicHubDownloadFinished,
+  TopicNotification,
+} from "./types.gen";
 
 /** The keys of the queries. A page lane adds its own here. */
 export const queryKeys = {
@@ -64,6 +70,8 @@ export const queryKeys = {
   controlSettings: ["settings.control"],
   /** GET /api/v1/catalog. The catalog ships inside Spork and does not change while it runs. */
   catalog: ["catalog"],
+  /** GET /api/v1/notifications: the list, newest first, with the unread count. */
+  notifications: ["notifications"],
 } as const satisfies Record<string, QueryKey>;
 
 /**
@@ -83,6 +91,8 @@ export const topicQueries: Readonly<Record<string, readonly QueryKey[]>> = {
   [TopicHubDownload]: [queryKeys.hubDownloads],
   // A download that finished: the library lists its model now.
   [TopicHubDownloadFinished]: [queryKeys.hubDownloads, queryKeys.models, queryKeys.libraryStorage],
+  // A change of the notifications: a new one, read, dismissed or resolved.
+  [TopicNotification]: [queryKeys.notifications],
 };
 
 /**
