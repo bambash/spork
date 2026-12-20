@@ -57,3 +57,11 @@ export const engines: readonly Engine[] = engineData.engines.map(
     spork: engine.spork === "installs" ? "installs" : "adopts",
   }),
 );
+
+/** The NVIDIA libraries that the install of Basalt downloads: the address of their licence. */
+export interface DownloadedLibraries {
+  readonly licence: string;
+}
+
+/** The cuBLAS libraries that the install of Basalt downloads when no copy on the machine has them. */
+export const cublas: DownloadedLibraries = engineData.cublas;

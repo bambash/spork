@@ -347,8 +347,11 @@ func newFixture(t *testing.T) *fixture {
 		Fetch: online, Cached: cached, Runner: fx.runner, Platform: testPlatform,
 		UVPins: map[string]UVPin{testPlatform: {Version: "0.0.1", URL: fx.srv.URL + uvPath,
 			Size: int64(len(fx.uvZip)), SHA256: sumHex(fx.uvZip), Exe: "uv.exe"}},
-		FreeSpace: space,
-		FreePort:  func() (int, error) { return testPort, nil },
+		// No test reaches the real source: a test that needs the download
+		// serves it with serveLibraries.
+		LibraryPins: map[string]LibraryPin{},
+		FreeSpace:   space,
+		FreePort:    func() (int, error) { return testPort, nil },
 		Environ: func() []string {
 			return []string{"PATH=/usr/bin", "EXAMPLE_TOKEN=invented-secret", "UV_INDEX_URL=https://example.invalid/simple"}
 		},

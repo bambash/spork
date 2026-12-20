@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -241,7 +242,14 @@ func (c *Client) ExtractZip(ctx context.Context, zipPath, destDir string, limits
 	if err != nil {
 		return err
 	}
+	return c.writeArchive(ctx, destDir, plans, total)
+}
 
+// writeArchive writes the planned entries into the new folder destDir. They
+// go into a work folder beside destDir, which gets the name destDir only
+// after the last entry. total is the sum of the sizes of the planned files.
+// A failure leaves nothing at destDir and removes the work folder.
+func (c *Client) writeArchive(ctx context.Context, destDir string, plans []entryPlan, total uint64) (err error) {
 	destDir = filepath.Clean(destDir)
 	if _, statErr := os.Lstat(destDir); statErr == nil {
 		return fmt.Errorf("unpack the archive into %s: %w", destDir, fs.ErrExist)
@@ -277,6 +285,92 @@ func (c *Client) ExtractZip(ctx context.Context, zipPath, destDir string, limits
 		return fmt.Errorf("give the unpacked folder its final name: %w", err)
 	}
 	return nil
+}
+
+// ZipFile names one file of an archive that ExtractZipFiles writes.
+type ZipFile struct {
+	// Entry is the exact name of the entry in the archive, with slashes,
+	// such as "pkg/bin/tool.dll". It matches in letter case too, and it
+	// never becomes a path on the disk.
+	Entry string
+	// Name is the plain file name that the file gets in the destination
+	// folder.
+	Name string
+}
+
+// MissingEntryError says that an archive has no file entry with a name that
+// ExtractZipFiles was asked for. Nothing of the archive is at the
+// destination.
+type MissingEntryError struct {
+	Entry string
+}
+
+func (e *MissingEntryError) Error() string {
+	// %q keeps a control character in the name out of a log line.
+	return fmt.Sprintf("the archive has no file %q", e.Entry)
+}
+
+// ExtractZipFiles writes the named files of a zip archive side by side into
+// the new folder destDir, each under its plain Name. No path of the archive
+// becomes a path on the disk.
+//
+// Every entry of the archive is checked as ExtractZip checks it, and the
+// limits apply to the whole archive, so an archive that ExtractZip refuses
+// is refused here too. Only the named files are written, and the free space
+// is measured for them alone. An archive without one of the entries gives a
+// *MissingEntryError. As with ExtractZip, a failure leaves nothing at
+// destDir.
+func (c *Client) ExtractZipFiles(ctx context.Context, zipPath, destDir string, files []ZipFile, limits Limits) error {
+	if len(files) == 0 {
+		return errors.New("unpack files of an archive: no file is named")
+	}
+	names := make(map[string]bool, len(files))
+	for _, f := range files {
+		if f.Name == "" || strings.ContainsAny(f.Name, `/\:`) || checkPart(f.Name) != "" {
+			return fmt.Errorf("unpack files of an archive: %q is not a plain file name", f.Name)
+		}
+		key := foldCase(f.Name)
+		if names[key] {
+			return fmt.Errorf("unpack files of an archive: two files get the name %q", f.Name)
+		}
+		names[key] = true
+	}
+	limits = limits.withDefaults()
+
+	archive, err := os.Open(zipPath)
+	if err != nil {
+		return fmt.Errorf("open the archive: %w", err)
+	}
+	defer archive.Close()
+	info, err := archive.Stat()
+	if err != nil {
+		return fmt.Errorf("open the archive: %w", err)
+	}
+	reader, err := openArchive(archive, info.Size(), limits)
+	if err != nil {
+		var refused *ArchiveError
+		if errors.As(err, &refused) {
+			return err
+		}
+		return fmt.Errorf("read the archive %s: %w", zipPath, err)
+	}
+	plans, _, err := planEntries(reader.File, info.Size(), limits)
+	if err != nil {
+		return err
+	}
+	chosen := make([]entryPlan, 0, len(files))
+	var total uint64
+	for _, f := range files {
+		i := slices.IndexFunc(plans, func(p entryPlan) bool { return !p.dir && p.file.Name == f.Entry })
+		if i < 0 {
+			return &MissingEntryError{Entry: f.Entry}
+		}
+		plan := plans[i]
+		plan.path = f.Name
+		chosen = append(chosen, plan)
+		total += plan.file.UncompressedSize64
+	}
+	return c.writeArchive(ctx, destDir, chosen, total)
 }
 
 // errDirectoryTooLarge ends the reading of an archive directory that is

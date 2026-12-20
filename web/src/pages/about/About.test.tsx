@@ -57,6 +57,16 @@ describe("the About page", () => {
     expect(within(basalt).getByText("Spork installs it")).toBeInTheDocument();
   });
 
+  test("says that the cuBLAS libraries are NVIDIA software and links their licence", () => {
+    renderAbout(testApi());
+    const section = screen.getByRole("region", { name: "Engines" });
+    expect(within(section).getByText(/Spork downloads them from NVIDIA/)).toBeInTheDocument();
+    expect(within(section).getByRole("link", { name: /The NVIDIA CUDA Toolkit licence/ })).toHaveAttribute(
+      "href",
+      "https://docs.nvidia.com/cuda/eula/index.html",
+    );
+  });
+
   test("shows the licence of Spork and the statement on names", () => {
     renderAbout(testApi());
     const section = screen.getByRole("region", { name: "Spork" });

@@ -152,8 +152,12 @@ type work struct {
 	root        string
 	libs        []LibraryCopy
 	libsFrom    string
-	uvExe       string
-	uvVersion   string
+	// libsPackage and libsArchiveSHA name the pinned archive that the
+	// libraries came from. Both are empty when a copy lent them.
+	libsPackage    string
+	libsArchiveSHA string
+	uvExe          string
+	uvVersion      string
 	// placed is true while the version folder exists and belongs to this
 	// job.
 	placed bool
@@ -330,9 +334,11 @@ func (w *work) unpack(ctx context.Context) (stepOutcome, error) {
 	return stepOutcome{}, nil
 }
 
-// libraries copies the files that the archive lacks from a healthy copy
-// that the record knows, the default copy first, and records their hash.
-// It reads the other copy and writes nothing in it.
+// libraries puts the files that the archive lacks beside the program and
+// records their hash. A healthy copy that the record knows lends them
+// first, the default copy first, so an update needs no download. It reads
+// the other copy and writes nothing in it. When no copy has them, the step
+// downloads the archive that this Spork pins for the platform.
 func (w *work) libraries(ctx context.Context) (stepOutcome, error) {
 	names := w.ch.Libraries()
 	if len(names) == 0 {
@@ -372,6 +378,9 @@ func (w *work) libraries(ctx context.Context) (stepOutcome, error) {
 		}
 		w.libs, w.libsFrom = copied, from
 		return stepOutcome{note: "Copied from " + from + "."}, nil
+	}
+	if pin, ok := w.in.libraryPins[w.in.platform]; ok {
+		return w.downloadLibraries(ctx, pin, names)
 	}
 	if outside != "" {
 		return stepOutcome{}, fail(apitypes.InstallFailureCublasNotFound,
@@ -495,7 +504,8 @@ func (w *work) register(ctx context.Context) (stepOutcome, error) {
 	rec, err := w.in.host.Register(ctx, w.ch.Engine(), w.final, inst, Managed{
 		Channel: "upstream", Repo: w.repo.Name, Tag: w.archive.Tag, Commit: w.archive.Commit,
 		Archive: w.archive.Name, ArchiveSHA256: w.archiveSHA,
-		Libraries: w.libs, LibrariesFrom: w.libsFrom, UVVersion: w.uvVersion,
+		Libraries: w.libs, LibrariesFrom: w.libsFrom, LibrariesPackage: w.libsPackage,
+		LibrariesArchiveSHA256: w.libsArchiveSHA, UVVersion: w.uvVersion,
 		InstalledAt: w.in.now().UTC(),
 	})
 	if err != nil {

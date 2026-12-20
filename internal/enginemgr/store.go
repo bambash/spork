@@ -108,17 +108,23 @@ type Managed struct {
 	// Archive is the file name of the archive, and ArchiveSHA256 its hash.
 	Archive       string `json:"archive"`
 	ArchiveSHA256 string `json:"archive_sha256"`
-	// Libraries are the files that the install copied beside the program,
-	// and LibrariesFrom the folder they came from.
+	// Libraries are the files that the install put beside the program.
+	// LibrariesFrom is the folder that they were copied from, or the address
+	// of the archive that they were downloaded from.
 	Libraries     []LibraryCopy `json:"libraries,omitempty"`
 	LibrariesFrom string        `json:"libraries_from,omitempty"`
+	// LibrariesPackage names the pinned package of a download, such as
+	// "libcublas 13.10.0.20", and LibrariesArchiveSHA256 is the SHA-256 of
+	// its archive. Both are empty when a copy lent the libraries.
+	LibrariesPackage       string `json:"libraries_package,omitempty"`
+	LibrariesArchiveSHA256 string `json:"libraries_archive_sha256,omitempty"`
 	// UVVersion is the version of uv that made the Python environment.
 	UVVersion string `json:"uv_version,omitempty"`
 	// InstalledAt is when the install ended, in UTC.
 	InstalledAt time.Time `json:"installed_at"`
 }
 
-// LibraryCopy is one file that an install copied beside the program.
+// LibraryCopy is one file that an install put beside the program.
 type LibraryCopy struct {
 	Name   string `json:"name"`
 	SHA256 string `json:"sha256"`

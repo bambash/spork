@@ -82,7 +82,7 @@ failure says where to look:
 | Class | Likely cause | What to do |
 |---|---|---|
 | `out_of_memory` | The model and its context do not fit in the GPU share, or Windows has too little free RAM or commit. | Close programs that use much RAM. Check `memory.pagefile` in Doctor. Load the model with a shorter context, or choose a smaller variant. |
-| `missing_library` | A library that the engine needs is not beside its program. | Run Doctor. For llama.cpp, copy the CUDA runtime libraries next to `llama-server.exe`. For Basalt, put `cublas64_13.dll` and `cublasLt64_13.dll` beside its program. |
+| `missing_library` | A library that the engine needs is not beside its program. | Run Doctor. For llama.cpp, copy the CUDA runtime libraries next to `llama-server.exe`. For Basalt, install another version on the **Engines** page. The install puts `cublas64_13.dll` and `cublasLt64_13.dll` beside the program of the new copy. For a copy that Spork did not install, copy the two files beside its program yourself. |
 | `refused_setting` | The engine refused a launch setting. | Open the launch settings of the model on the **Serve** page, and remove the setting that the log names. |
 | `port_in_use` | Another program holds a port of the engine range. | Close that program, or move the range with `engines.port_min` and `engines.port_max`. |
 | `crash` | The engine ended by itself. | Read the engine log on the **Serve** page. Run Doctor. |
