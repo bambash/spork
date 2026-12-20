@@ -11,6 +11,8 @@
 #   bash tools/ci.sh site           the brochure site: install, tests, build,
 #                                   check, accessibility check (needs Edge
 #                                   or Chrome)
+#   bash tools/ci.sh docs           the tests of tools/check_links.py, then
+#                                   the links of every tracked Markdown file
 #   bash tools/ci.sh go-prepare     download the Go modules
 #   bash tools/ci.sh go-licences    the tests of tools/notices.py, then the
 #                                   licence check of the Go modules
@@ -78,6 +80,13 @@ step_site() {
     node site/a11y.mjs
 }
 
+step_docs() {
+    python3 --version
+    python3 -m unittest discover -s tools -p 'test_check_links.py'
+    # The check makes no network request: it reads the files of the checkout.
+    git ls-files -z '*.md' | xargs -0 python3 tools/check_links.py
+}
+
 step_go_prepare() {
     go version
     # The module proxy sometimes drops a connection.
@@ -141,6 +150,7 @@ case "${1:-}" in
     web) step_web ;;
     web-audit) step_web_audit ;;
     site) step_site ;;
+    docs) step_docs ;;
     go-prepare) step_go_prepare ;;
     go-licences) step_go_licences ;;
     go-vet) step_go_vet ;;
@@ -148,7 +158,7 @@ case "${1:-}" in
     go-test) step_go_test ;;
     go-vulncheck) step_go_vulncheck ;;
     *)
-        echo "usage: bash tools/ci.sh {web|web-audit|site|go-prepare|go-licences|go-vet|go-lint|go-test|go-vulncheck}" >&2
+        echo "usage: bash tools/ci.sh {web|web-audit|site|docs|go-prepare|go-licences|go-vet|go-lint|go-test|go-vulncheck}" >&2
         exit 2
         ;;
 esac

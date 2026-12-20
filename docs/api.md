@@ -64,7 +64,12 @@ dots, with single dashes, at most 64 characters.
   it gets `invalid_request`.
 
 `GET /v1/models` lists the loaded models and every model that loads on demand. Each entry has the
-`id` to send, `"state"` (`loaded` or `not_loaded`), `engine`, and `format`.
+`id` to send, `object`, `created`, and `owned_by`.
+
+- An entry of a model in the model library also has `state` (`loaded` or `not_loaded`), `engine`,
+  and `format`.
+- A loaded model that the model library does not list has `state` set to `loaded`, and no `engine`
+  or `format`. When Spork cannot read the model library, every loaded model gets such an entry.
 
 When Spork knows them,
 it adds `context_length`, `context_window`, `max_output_tokens`, `max_completion_tokens`,

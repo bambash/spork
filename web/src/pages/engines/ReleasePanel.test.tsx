@@ -406,16 +406,19 @@ describe("releases that Spork cannot verify or install", () => {
 });
 
 describe("the licence of the libraries that an install downloads", () => {
+  // An invented address: the daemon sends the address of the pin, and the page shows it as it is.
+  const librariesLicence = "https://example.invalid/libraries-licence";
+
   test("shows the line and the link before an install of Basalt", async () => {
     const daemon = installDaemon(
-      releasesOf([newer, older], { libraries_licence: "https://docs.nvidia.com/cuda/eula/index.html" }),
+      releasesOf([newer, older], { libraries_licence: librariesLicence }),
     );
     await renderEngines(daemon);
     expect(
       await screen.findByText(/If no copy of Basalt on this laptop has the cuBLAS libraries, Spork downloads them from NVIDIA/),
     ).toBeInTheDocument();
     const link = screen.getByRole("link", { name: /Read the licence/ });
-    expect(link).toHaveAttribute("href", "https://docs.nvidia.com/cuda/eula/index.html");
+    expect(link).toHaveAttribute("href", librariesLicence);
     expect(link).toHaveAttribute("target", "_blank");
     expect(link).toHaveAttribute("rel", "noreferrer noopener");
     // The line is there before any install has started.
