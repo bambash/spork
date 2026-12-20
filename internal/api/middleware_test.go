@@ -577,6 +577,7 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 	s.srv.services.EngineCopies = &stubEngineCopies{}
 	s.srv.services.Catalog = &fakeCatalog{}
 	s.srv.services.ModelSettings = &stubModelSettings{out: fakeEngineSettings(t)}
+	s.srv.services.EngineInstalls = &stubEngineInstalls{}
 	notes := notify.Open(notify.Options{Path: filepath.Join(t.TempDir(), notify.FileName)})
 	note, _, err := notes.Raise(t.Context(), notify.Notice{
 		Kind: apitypes.NotifyKindDownloadFinished, Key: "download_finished|d-1a2b3c4d",
@@ -650,6 +651,10 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 		request(http.MethodPost, "/api/v1/engines/basalt/default", at, withBearer(s.token), withJSON(`{"id":"c-0a0b0c0d0e0f1011"}`)),
 		request(http.MethodPost, "/api/v1/engines/basalt/installations/c-0a0b0c0d0e0f1011/check", at, withBearer(s.token)),
 		request(http.MethodDelete, "/api/v1/engines/basalt/installations/c-0a0b0c0d0e0f1011", at, withBearer(s.token)),
+		request(http.MethodGet, "/api/v1/engines/basalt/releases", at, withBearer(s.token)),
+		request(http.MethodGet, "/api/v1/engines/basalt/installs", at, withBearer(s.token)),
+		request(http.MethodPost, "/api/v1/engines/basalt/installs", at, withBearer(s.token), withJSON(`{"version":"0.10.0"}`)),
+		request(http.MethodDelete, "/api/v1/engines/basalt/installs/j-0a0b0c0d0e0f", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/settings/engines", at, withBearer(s.token)),
 		request(http.MethodPut, "/api/v1/settings/engines", at, withBearer(s.token), withJSON(`{"dirs":[]}`)),
 		request(http.MethodGet, "/api/v1/settings/control", at, withBearer(s.token)),

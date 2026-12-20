@@ -199,6 +199,11 @@ type Services struct {
 	// Notifications lists, reads and dismisses the notifications of the
 	// workbench. A session of the network may read and dismiss them.
 	Notifications Notifications `feature:"notifications"`
+	// EngineInstalls lists the releases of the engines that have a channel,
+	// and installs a release beside the copies that exist. Starting and
+	// cancelling an install needs the admin token or a session of this
+	// machine.
+	EngineInstalls EngineInstalls `feature:"engine_install"`
 }
 
 // Daemon is what the API asks of the daemon process.

@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"path/filepath"
 
 	"spork/internal/api"
 	"spork/internal/api/apitypes"
@@ -22,6 +23,15 @@ type engineCopyService struct {
 	installs *foundInstalls
 	folders  *engineFolderSettings
 	users    copyUsers
+	// jobs lists the install jobs. buildInstaller sets it once the installer
+	// exists; nil in demo mode, where no job runs.
+	jobs installJobs
+}
+
+// installJobs lists the install jobs of an engine. *enginemgr.Installer has
+// this method.
+type installJobs interface {
+	Installs(ctx context.Context, engineID string) (apitypes.EngineInstallList, error)
 }
 
 var _ api.EngineCopies = (*engineCopyService)(nil)
@@ -47,7 +57,33 @@ func (s *engineCopyService) Check(ctx context.Context, engineID, id string) (api
 	return installationEntry(r, isDefault), nil
 }
 
-// Remove takes the copy out of Spork. It deletes no file.
+// Remove takes the copy out of Spork. It deletes the folder of a copy that Spork
+// installed only, and refuses a copy into whose folder an install still runs.
 func (s *engineCopyService) Remove(ctx context.Context, engineID, id string) error {
-	return s.folders.removeCopy(ctx, engine.ID(engineID), id, s.users.InUse)
+	return s.folders.removeCopy(ctx, engine.ID(engineID), id, s.users.InUse, func(id engine.ID, dir string) bool {
+		return s.installRunsInto(ctx, id, dir)
+	})
+}
+
+// installRunsInto reports whether an install job of the engine that has not
+// ended writes into dir. The job's version folder is the folder of the copy
+// it installs, so the job names the folder by its version. A list that fails
+// means the engine has no channel, so no job runs for it.
+func (s *engineCopyService) installRunsInto(ctx context.Context, id engine.ID, dir string) bool {
+	if s.jobs == nil {
+		return false
+	}
+	list, err := s.jobs.Installs(ctx, string(id))
+	if err != nil {
+		return false
+	}
+	for _, j := range list.Installs {
+		if j.State != apitypes.EngineInstallRunning || j.Version == "" {
+			continue
+		}
+		if sameFolder(filepath.Join(s.folders.layout.EnginesDir(), string(id), j.Version), filepath.Clean(dir)) {
+			return true
+		}
+	}
+	return false
 }

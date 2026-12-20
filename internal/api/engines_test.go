@@ -151,6 +151,7 @@ func TestEngineCopyRefusalsKeepTheirCodes(t *testing.T) {
 		{"not found", &enginemgr.Error{Code: apitypes.CodeEngineCopyNotFound, Message: "Example refusal."}, http.StatusNotFound, apitypes.CodeEngineCopyNotFound},
 		{"broken", &enginemgr.Error{Code: apitypes.CodeEngineCopyBroken, Message: "Example refusal."}, http.StatusConflict, apitypes.CodeEngineCopyBroken},
 		{"in use", &enginemgr.Error{Code: apitypes.CodeEngineCopyInUse, Message: "Example refusal."}, http.StatusConflict, apitypes.CodeEngineCopyInUse},
+		{"default", &enginemgr.Error{Code: apitypes.CodeEngineCopyDefault, Message: "Example refusal."}, http.StatusConflict, apitypes.CodeEngineCopyDefault},
 		{"failure", errors.New("example failure"), http.StatusInternalServerError, "internal_error"},
 	}
 	for _, tt := range tests {

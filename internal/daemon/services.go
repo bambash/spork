@@ -419,6 +419,20 @@ func buildServices(ctx context.Context, w *wiring) error {
 	// too: a load of the fake engine can fail.
 	w.services.Notifications = startNotifications(ctx, w)
 
+	// The installs of engine releases. A job downloads a release of an
+	// engine that has a channel, checks it, and records it as a managed
+	// copy beside the others. It stops no instance. At the start it removes
+	// what an install that did not end left. Demo mode has no engine
+	// copies, so it has no installs. A daemon without them still runs.
+	if w.installs != nil {
+		if installer, err := buildInstaller(w, fleetMgr); err != nil {
+			w.log.WarnContext(ctx, "the engine installs are not available", "error", err)
+		} else {
+			w.onShutdown("engine installs", installer.Close)
+			w.services.EngineInstalls = installer
+		}
+	}
+
 	// Add a new service above this line.
 
 	// The control API.
