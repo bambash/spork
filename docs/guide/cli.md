@@ -14,7 +14,7 @@ The commands, in the order that `spork --help` lists them:
 | `spork config` | Show and change the settings. The `config` commands read and write the config file, and work while Spork is stopped. |
 | `spork config get <key>` | Print the value of one setting. A list prints one entry on each line. |
 | `spork config path` | Print the path of the config file. The file does not have to exist. |
-| `spork config set <key> <value>...` | Change one setting and write the config file. A value that Spork cannot run with changes nothing. A list takes one value for each entry. An empty value, `""`, clears a list. |
+| `spork config set <key> <value>...` | Change one setting and write the config file. See the rules under the table. |
 | `spork config show [--json]` | Print every setting and its value, and the problems of the file. |
 | `spork doctor` | Run the checks and print the findings and the grade. Works while Spork is stopped. |
 | `spork help [command]` | Print the help of a command. |
@@ -27,23 +27,29 @@ The commands, in the order that `spork --help` lists them:
 | `spork open` | Open the workbench in the default browser, signed in. Starts Spork first when it is not running. |
 | `spork password clear` | Clear the workbench password. Sign-in from other devices is then off. |
 | `spork password set [--stdin]` | Set the workbench password for sign-in from other devices. It asks twice and shows nothing. |
-| `spork restart [--demo] [--wait DURATION \| --now]` | Stop Spork and start it again in the background. Loaded models keep running. |
+| `spork restart [--wait DURATION \| --now]` | Stop Spork and start it again in the background. Loaded models keep running. |
 | `spork serve [--demo] [--control-port PORT] [--gateway-port PORT]` | Run Spork in the terminal, with its log on the screen. Ctrl+C stops it. |
-| `spork start [--demo]` | Start Spork in the background and wait until it answers. |
+| `spork start` | Start Spork in the background and wait until it answers. |
 | `spork status [--json]` | Show whether Spork runs, its addresses, its version, and its uptime. |
 | `spork stop [--engines] [--wait DURATION \| --now]` | Stop Spork. Loaded models keep running unless you pass `--engines`. |
 | `spork version [--json]` | Print the version of this build. |
+
+The rules of `spork config set`:
+
+- A value that Spork cannot run with changes nothing.
+- A list takes one value for each entry.
+- An empty value, `""`, clears a list.
 
 ## Flags
 
 | Flag | Commands | What it does |
 |---|---|---|
 | `--check ID` | `doctor` | Run only the check with this ID. |
-| `--control-port PORT` | `serve` | The port of the workbench and the control API, in place of `control.port`. `0` lets the system choose. |
-| `--demo` | `serve`, `start`, `restart` | Run with the pretend engine and pretend models. |
+| `--control-port PORT` | `serve` | The port of the workbench and the control API, in place of `control.port`. `0` lets the system choose. With `--demo`, the system chooses unless you name a port. |
+| `--demo` | `serve` | Run with a pretend engine and pretend models, in a temporary home folder that Spork removes when it stops. |
 | `--engines` | `stop` | Unload every model after the replies in flight end. With `--now`, unload at once. |
 | `--fix ID` | `doctor` | Preview the fix with this ID, and apply it after a yes. Doctor offers no fix today. |
-| `--gateway-port PORT` | `serve` | The port of the gateway, in place of `gateway.port`. `0` lets the system choose. |
+| `--gateway-port PORT` | `serve` | The port of the gateway, in place of `gateway.port`. `0` lets the system choose. With `--demo`, the system chooses unless you name a port. |
 | `--json` | `config show`, `doctor`, `status`, `version` | Print JSON for a script. The keys of `status --json` are the same in every state. |
 | `--model MODEL` | `launch` | The model ID or the served name. For Codex and OpenCode it must be the model of their settings file. |
 | `--now` | `stop`, `restart` | Stop at once and cut the replies in flight. |

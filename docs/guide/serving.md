@@ -16,8 +16,7 @@ By default the gateway listens on this machine only, on port 7775:
 | OpenAI | `http://127.0.0.1:7775/v1` |
 | Anthropic | `http://127.0.0.1:7775` (the client adds `/v1/messages`) |
 
-The gateway also answers on `localhost` and `[::1]` with the same port. `spork status` and the
-**Settings** page show the address. To change the port, use the **Settings** page, or run
+The gateway also answers on `localhost` and `[::1]` with the same port. `spork status` and the **Settings** page show the address. To change the port, use the **Settings** page, or run
 `spork config set gateway.port <port>` and restart Spork.
 
 ## Load a model
@@ -76,8 +75,7 @@ The `keys` commands work whether Spork runs or not.
 A request can name a model that is not loaded. When the engine of that model is in the setting
 `gateway.on_demand_engines`, the gateway loads it, and the request waits.
 
-By default only Basalt
-models load on demand. To choose the engines, use **Load on demand** on the **Settings** page.
+By default only Basalt models load on demand. To choose the engines, use **Load on demand** on the **Settings** page.
 
 A load on demand unloads the model that runs, once no request for it is in flight. It never unloads
 a pinned model. While the model loads:
@@ -151,14 +149,14 @@ In demo mode the pretend models answer these requests: `GET /v1/models` lists th
 The gateway can listen on an address that other machines on your network reach. Then every request
 needs a key, also from this machine, except the health check.
 
-**The connection is not encrypted.** Anybody who can watch the network can read the keys, the
-prompts and the replies. Use this only on a network that you trust.
+**The connection is not encrypted.** Anybody who can watch the network can read the keys, the prompts, and the replies. Use this only on a network that you trust.
 
 1. Create a key, if none exists. Spork refuses a network address while no key exists.
 2. Open the **Settings** page. Under **Gateway**, set **Address** to **Every address**, or to **One
-   address** with an IP address of this machine. Save.
-
-   Spork listens on the new address at once. **Base URL for clients** shows the addresses to use.
+   address** with an IP address of this machine.
+   - Save.
+   - Spork listens on the new address at once.
+   - **Base URL for clients** shows the addresses to use.
 
 3. If Windows asks whether Spork may use the network, allow it for the networks that you trust.
    Spork changes no firewall rule.
@@ -172,7 +170,7 @@ spork config set gateway.lan true
 spork config set gateway.host 0.0.0.0
 ```
 
-If Spork starts with a network address and no key, it listens on `127.0.0.1` only, and the Settings
+If Spork starts with a network address and no key, it listens on `127.0.0.1` only, and the **Settings**
 page says why. While the gateway listens on a network address, Spork refuses to revoke the last key.
 
 To return to this machine only, set **Address** to **This machine only**.

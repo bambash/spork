@@ -11,7 +11,7 @@ This page tells you what Spork needs, how to get it, where it keeps its files, a
 | Driver | NVIDIA driver branch R616 or newer. Older drivers cannot run CUDA on Windows on Arm. |
 | Memory | The firmware gives the GPU a fixed share of the memory, and Windows sees only the rest. The page file needs an initial size of at least the GPU share, or loads fail while the GPU still has free memory. Doctor checks both. |
 | Disk | Doctor asks for 32 GB free on the disk of the models folder, and 10 GB free on the disk of the Spork home folder for engine installs. |
-| Browser | Edge 123, Chrome 123 or Firefox 121, or newer. |
+| Browser | Edge 123, Chrome 123, or Firefox 121, or newer. |
 | Account | None. |
 
 [Field notes](../field-notes.md) FN-06, FN-07, and FN-32 explain the memory and driver rules.

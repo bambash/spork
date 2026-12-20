@@ -37,8 +37,7 @@ Both listeners can listen on the network, and each needs two steps:
 **The connection is plain HTTP.** Anybody who can watch the network can read the password, the
 session, the keys, the prompts, and the replies.
 
-Use the network mode only on a network that you
-trust. Spork changes no firewall rule: Windows decides whether another device reaches the port.
+Use the network mode only on a network that you trust. Spork changes no firewall rule: Windows decides whether another device reaches the port.
 
 ## Sign-in and the admin token
 
@@ -48,13 +47,15 @@ reads no token from an address or a cookie.
 - **The admin token.** Spork writes it to `run\admin.token` in its home folder at its first start.
   The `spork` command reads it there. Only your account can read the `run` folder.
 - **Workbench sessions.** `spork open` asks for a one-time code with the admin token, and opens the
-  browser with the code in the address fragment. The fragment reaches no server log. The code works
-  once, for 60 seconds. The workbench trades it for a session token and keeps that in the browser
-  storage of its own address. Sessions end after 30 days without use, and at the latest after 90
-  days.
-- **The workbench password.** It lets a device on the network sign in. Spork allows at most 5 wrong
-  passwords a minute, for all callers together. A session made on the network cannot change the
-  workbench address, the password, or the repository of an engine.
+  browser with the code in the address fragment. Then:
+  - The fragment reaches no server log.
+  - The code works once, for 60 seconds.
+  - The workbench trades it for a session token and keeps that in the browser storage of its own
+    address.
+  - Sessions end after 30 days without use, and at the latest after 90 days.
+- **The workbench password.** It lets a device on the network sign in.
+  - Spork allows at most 5 wrong passwords a minute, for all callers together.
+  - A session made on the network cannot change the workbench address or the password, install or remove an engine, or change the repository of an engine.
 
 Before the `spork` command sends the admin token on a connection, it asks the server to prove that
 it knows the token. A program that took the port of a stopped Spork cannot pass that proof, so it
@@ -97,7 +98,7 @@ about the machine or about you. The requests for Python and its packages come fr
 header of `uv`. Spork sends your Hugging Face token only to the host of the Hub, never to a
 host that a download redirects to.
 
-Spork sends nothing else. It sends no telemetry, no crash report and no identifier.
+Spork sends nothing else. It sends no telemetry, no crash report, and no identifier.
 
 It never sends a prompt, a reply, or the content of your files to anybody. Spork does not look for new releases of
 itself, and it does not fetch a newer catalog.
@@ -105,8 +106,7 @@ itself, and it does not fetch a newer catalog.
 ## What Spork logs
 
 - **The daemon log**, `logs\daemon.log`: one line for each gateway request with the method, the
-  path, the instance, the status, the time, the size of the answer, and the ID of the key. It holds no
-  header, no query, no body, no prompt and no reply. The log is rotated at `logs.max_size_mb`.
+  path, the instance, the status, the time, the size of the answer, and the ID of the key. It holds no header, no query, no body, no prompt, and no reply. The log is rotated at `logs.max_size_mb`.
 - **The engine logs**: what each engine prints. Spork masks the engine key in the lines that it
   shows. What an engine prints is up to the engine.
 - **The usage history**, in `history\`: for each model and hour, the number of requests, tokens, and timings. It keeps no text. `history.enabled` turns it off, and the **Usage** page clears it.
@@ -115,14 +115,18 @@ itself, and it does not fetch a newer catalog.
 
 ## How Spork checks downloads
 
-- **Engines.** Spork reads the manifest of the release before it downloads the archive. A Basalt
-  release from its default repository must carry a valid signature of the key that is built into
-  Spork. Spork then checks the size and the SHA-256 of the archive before it unpacks anything. It
-  unpacks under limits of size and number of files, and checks the layout before anything runs.
+- **Engines.** Spork checks each release in these steps:
+  - Spork reads the manifest of the release before it downloads the archive.
+  - A Basalt release from its default repository must carry a valid signature of the key that is
+    built into Spork.
+  - Spork then checks the size and the SHA-256 of the archive before it unpacks anything.
+  - It unpacks under limits of size and number of files, and checks the layout before anything runs.
 - **Unverified repositories.** A release that Spork cannot verify has only a checksum from the same
-  release. That proves that the download is complete. It does not prove who published it. Spork
-  installs such a release only from a repository that you accepted. Installing a release runs its
-  code on your machine.
+  release. Then:
+  - That proves that the download is complete.
+  - It does not prove who published it.
+  - Spork installs such a release only from a repository that you accepted.
+  - Installing a release runs its code on your machine.
 - **`uv`.** Spork pins the version and the SHA-256 of `uv`, and checks the program again before each
   use.
 - **Models.** Spork checks the size of each file, and its SHA-256 when the Hub states one, before

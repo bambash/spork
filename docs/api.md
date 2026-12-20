@@ -57,8 +57,8 @@ The gateway removes your key before it passes a request on, and adds the key of 
 The `model` field at the top level of the body picks the model:
 
 - A loaded model answers to its served name and to its model ID.
-- The served name comes from the name of the model file or folder: lower case letters, digits and
-  dots, with single dashes, at most 64 characters.
+- The served name comes from the name of the model file or folder: lower case letters, digits, and
+dots, with single dashes, at most 64 characters.
 - When two models share a served name, use the model ID.
 - A request without a `model` field goes to the one loaded model. With more than one loaded model,
   it gets `invalid_request`.
@@ -161,9 +161,9 @@ where the table says otherwise. The wire types are in
 | Area | Routes |
 |---|---|
 | Daemon | `GET /api/v1/ping` (no token), `GET /api/v1/meta`, `GET /api/v1/events`, `POST /api/v1/daemon/stop` |
-| Sign-in | `POST /api/v1/auth/nonce` (admin token only), `POST /api/v1/auth/session` (no token: the one-time code is the secret), `POST /api/v1/auth/logout`, `POST /api/v1/auth/password` (no token: the password is the secret), `PUT` and `DELETE /api/v1/auth/password` |
+| Sign-in | `POST /api/v1/auth/nonce` (admin token only), `POST /api/v1/auth/session` (no token: the one-time code is the secret), `POST /api/v1/auth/logout`, `POST /api/v1/auth/password` (no token: the password is the secret), `PUT`, and `DELETE /api/v1/auth/password` |
 | Machine | `GET /api/v1/machine`, `GET /api/v1/vitals`, `GET /api/v1/vitals/history` |
-| Models | `GET /api/v1/models`, `GET`, `PUT` and `DELETE /api/v1/models/{id}/settings`, `GET`, `PUT` and `DELETE /api/v1/models/{id}/facts` |
+| Models | `GET /api/v1/models`, `GET`, `PUT`, and `DELETE /api/v1/models/{id}/settings`, `GET`, `PUT`, and `DELETE /api/v1/models/{id}/facts` |
 | Library | `POST /api/v1/library/{id}/delete/preview`, `POST /api/v1/library/{id}/delete`, `GET /api/v1/library/storage` |
 | Engines | `GET /api/v1/engines`, `POST /api/v1/engines/{engine}/default`, `POST /api/v1/engines/{engine}/installations/{id}/check`, `DELETE /api/v1/engines/{engine}/installations/{id}`, `GET /api/v1/engines/{engine}/releases`, `GET` and `POST /api/v1/engines/{engine}/installs`, `DELETE /api/v1/engines/{engine}/installs/{job}`, `GET` and `PUT /api/v1/engines/{engine}/repository` |
 | Fleet | `GET /api/v1/fleet`, `POST /api/v1/fleet/instances`, `DELETE /api/v1/fleet/instances/{id}`, `GET /api/v1/fleet/instances/{id}/log`, `GET` and `PUT /api/v1/fleet/policy` |

@@ -17,7 +17,7 @@ ones.
 | Check | Finding | What to do |
 |---|---|---|
 | `driver.version` | The driver is older than the branch R616. | Install the newest driver for your device from the NVIDIA app or from the maker of the device, then restart Windows. CUDA does not work on Windows on Arm with an older driver. |
-| `memory.pagefile` | The page file starts smaller than the GPU share, or Windows chooses its size. | Run `sysdm.cpl`. Choose **Advanced**, **Settings** under **Performance**, **Advanced**, then **Change** under **Virtual memory**. Clear **Automatically manage paging file size for all drives**, choose the system drive, choose **Custom size**, and set the initial and the maximum size to at least the size that the finding names. Choose **Set** and **OK**, then restart Windows. |
+| `memory.pagefile` | The page file starts smaller than the GPU share, or Windows chooses its size. | Set the page file. See the steps under the table. |
 | `memory.headroom` | Windows cannot commit more memory now. | Close programs that use much memory before you load a model. Check the page file. |
 | `memory.share` | Information: the share of the GPU, and what Windows sees. | A larger share holds larger models and leaves Windows less RAM. Change it in the tool of the maker of the device or in the NVIDIA app, then restart. |
 | `env.wsl` | The memory limit of WSL leaves Windows little RAM. | Set `memory` in the `[wsl2]` section of `.wslconfig` in your user folder, then run `wsl --shutdown`. |
@@ -29,16 +29,22 @@ ones.
 | `device.wifi` | A network adapter reports a problem. | Restart Windows. On the reference machine the Wi-Fi adapter can stop after many standby cycles. |
 | `machine.identity` | Information: the machine is not an RTX Spark. | Nothing. The checks for an RTX Spark are skipped. |
 
+To set the page file, follow these steps:
+
+1. Run `sysdm.cpl`. Choose **Advanced**, **Settings** under **Performance**, **Advanced**, then **Change** under **Virtual memory**.
+2. Clear **Automatically manage paging file size for all drives**, choose the system drive, choose **Custom size**, and set the initial and the maximum size to at least the size that the finding names.
+3. Choose **Set** and **OK**, then restart Windows.
+
 A finding about the WebView2 runtime does not matter while you use the workbench in a browser.
 
 ## The laptop crashed while it slept
 
-**Cause.** An RTX Spark laptop can crash when it enters Modern Standby with a model in memory. On
-the reference machine, Windows logged bugcheck `0x19C` and Kernel-Power event 41. On battery, the
-trigger was the idle sleep timeout.
+**Cause.** An RTX Spark laptop can crash when it enters Modern Standby with a model in memory.
 
-Closing the lid and pressing the power button also put the laptop
-to sleep. The sleep guard of Spork is not built yet. See field notes FN-01 and FN-03.
+- On the reference machine, Windows logged bugcheck `0x19C` and Kernel-Power event 41.
+- On battery, the trigger was the idle sleep timeout.
+- Closing the lid and pressing the power button also put the laptop to sleep.
+- The sleep guard of Spork is not built yet. See field notes FN-01 and FN-03.
 
 **What to do.** Do not let the laptop sleep while a model is loaded.
 
@@ -86,9 +92,9 @@ Other answers:
 - **`no_free_port`**: every port of the engine range is taken. Unload a model, or widen the range.
 - **`ready_timeout`**: the engine was not ready in time. A large model can take long to load.
   Try again, and read the engine log.
-- **`model_load_failed`** from the gateway: a load on demand failed. The workbench shows why. While
-  nothing changes, Spork answers this at once for 15 minutes and does not try again. Load the model
-  on the **Serve** page: a load that a person starts always tries.
+- **`model_load_failed`** from the gateway: a load on demand failed. The workbench shows why.
+  - While nothing changes, Spork answers this at once for 15 minutes and does not try again.
+  - Load the model on the **Serve** page: a load that a person starts always tries.
 - **`model_not_on_demand`** from the gateway: the model belongs to an engine that does not load on
   demand. Load it on the **Serve** page, or add its engine under **Load on demand** on the **Settings** page.
 - **`key_scope`** from the gateway: the key has the scope `inference` and cannot start a load. Load
@@ -170,12 +176,14 @@ Check these in order:
 
 1. **Spork runs, and a model is loaded.** Run `spork status`. The gateway answers
    `no_model_running` while no model is loaded.
-2. **The address.** OpenAI clients use `http://127.0.0.1:7775/v1`. Anthropic clients, such as
-   Claude Code, use `http://127.0.0.1:7775` without `/v1`. After a change of the gateway address,
-   apply the setup on the **Integrations** page again.
+2. **The address.**
+   - OpenAI clients use `http://127.0.0.1:7775/v1`.
+   - Anthropic clients, such as Claude Code, use `http://127.0.0.1:7775` without `/v1`.
+   - After a change of the gateway address, apply the setup on the **Integrations** page again.
 3. **The key.** `invalid_api_key` (401) means that keys exist and the request has none, or a wrong
-   or revoked one. Once any key exists, every program needs one. Codex and OpenCode read the key from
-   `SPORK_API_KEY`: set it, or start them with `spork launch`.
+   or revoked one.
+   - Once any key exists, every program needs one.
+   - Codex and OpenCode read the key from `SPORK_API_KEY`: set it, or start them with `spork launch`.
 4. **The scope.** `key_scope` (403) means that a key with the scope `inference` asked for the model
    list or for a load. Create a key with `--scope inference+models`.
 5. **The model name.** `model_not_found` (404) means that no loaded model has the name in the

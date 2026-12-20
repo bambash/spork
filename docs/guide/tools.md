@@ -52,12 +52,9 @@ Before it changes a file, Spork writes a copy of it beside the file, named
 `<file>.spork-backup-<time>`, such as `settings.json.spork-backup-20261220T101500Z`. If the file did
 not exist, Spork creates it.
 
-To undo the change, select **Undo** on the **Integrations** page. Undo puts the copy back, or removes the
-file that Spork created. For Claude Code it also revokes the key.
+To undo the change, select **Undo** on the **Integrations** page. Undo puts the copy back, or removes the file that Spork created. For Claude Code it also revokes the key.
 
-Spork undoes the change only while
-the file still holds what Spork wrote. If you changed the file after the setup, the state is
-**Changed after setup**, and Spork leaves the file to you.
+Spork undoes the change only while the file still holds what Spork wrote. If you changed the file after the setup, the state is **Changed after setup**, and Spork leaves the file to you.
 
 ## Start an agent with `spork launch`
 

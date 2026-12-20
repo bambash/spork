@@ -25,7 +25,7 @@ works helps as much as a report of a problem.
    - The output of `spork version`.
    - The engines that you tried, what worked, with the speed in tokens per second, and what did not.
    - The output of `spork doctor`.
-3. Read everything that you paste. Replace each private path, user name and host name. Never paste a
+3. Read everything that you paste. Replace each private path, user name, and host name. Never paste a
    token, an API key, or a password.
 
 A command that writes such a report for you, `spork report`, is not built yet.

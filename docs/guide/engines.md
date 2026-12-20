@@ -5,8 +5,9 @@ and updates Basalt.
 
 ## What an engine is
 
-An engine is the program that loads a model onto the GPU and generates text. Spork starts and stops
-the engine, and the gateway passes your requests to it. Each loaded model runs in its own engine
+An engine is the program that loads a model onto the GPU and generates text. Spork starts and stops the engine, and the gateway passes your requests to it.
+
+Each loaded model runs in its own engine
 process. The engine listens on `127.0.0.1` with a port from the engine range, 7781 to 7799 by
 default, and takes requests only with a key that Spork gives it.
 
@@ -81,14 +82,13 @@ Each engine follows one repository for its releases. The **Engines** page shows 
 
 To follow another repository, type `owner/name` for GitHub, or the `https://` address of the
 repository on another server that has the release API of Gitea. Leave the field empty to follow
-the default. Only a workbench that signed in on the machine that runs Spork can change the
-repository.
+the default. Only a workbench that signed in on the machine that runs Spork can install an engine or change the repository of an engine.
 
 The page shows the trust of the repository:
 
 | Trust | What it means |
 |---|---|
-| **Verified** | Spork checks each release with a signing key that is built into Spork. Today this is Basalt from its default repository, or from a mirror that serves the same signed files. |
+| **Verified** | Spork checks each release with a signing key that is built into Spork. Today this is Basalt from its default repository. |
 | **Accepted, not verified** | Spork cannot verify the releases. It checks only that a download is complete, with a checksum from the same release. You accepted installs from this repository. |
 | **Not accepted** | Spork cannot verify the releases, and installs none of them until you accept the repository. |
 
@@ -104,6 +104,7 @@ that has no checksum file.
 
 ## What Spork does not install yet
 
-Spork does not install llama.cpp or vLLM. It uses the copies that are already on your disk. The
-repository setting of these engines is kept, but Spork reads no release from it yet. The
+Spork does not install llama.cpp or vLLM. It uses the copies that are already on your disk.
+
+The repository setting of these engines is kept, but Spork reads no release from it yet. The
 [roadmap](../roadmap.md) has the plan.

@@ -10,7 +10,7 @@ Read the pages in this order:
 4. [Models](models.md): the model library, the catalog, Hugging Face search, and downloads.
 5. [Serving](serving.md): the gateway, API keys, load on demand, and idle unload.
 6. [Coding agents](tools.md): set up Claude Code, Codex, and OpenCode, and start them with `spork launch`.
-7. [Command reference](cli.md): every command, flag and setting.
+7. [Command reference](cli.md): every command, flag, and setting.
 
 Other pages:
 
