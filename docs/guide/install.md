@@ -19,7 +19,33 @@ Spork is tested on one RTX Spark laptop. [Devices](../devices.md) lists it.
 
 ## Get Spork
 
-Spork has no release yet. Until the first release, build Spork from source.
+### Download a release
+
+Each release is on the [Releases page](https://github.com/bambash/spork/releases). A release
+holds the program as the zip file `spork-windows-arm64.zip`, and a file named `SHA256SUMS` with
+the checksum of each file.
+
+1. Download `spork-windows-arm64.zip` and `SHA256SUMS` from the
+   [latest release](https://github.com/bambash/spork/releases/latest) into the same folder.
+2. In PowerShell, in that folder, print the checksum of the zip file:
+
+   ```
+   Get-FileHash -Algorithm SHA256 spork-windows-arm64.zip
+   ```
+
+3. Find the line of the zip file in `SHA256SUMS`, and compare the two checksums. Upper and lower
+   case do not matter. If they differ, delete the download and do not run it.
+4. Unpack the zip file into a folder of your choice:
+
+   ```
+   Expand-Archive .\spork-windows-arm64.zip -DestinationPath spork
+   ```
+
+The program is not signed. Windows SmartScreen can warn you the first time that you run it. Run it
+only after the checksum matches.
+
+The examples in this guide write `spork`. Run the program by its path, for example
+`.\spork\spork.exe`, or add its folder to your `Path`.
 
 ### Build from source
 
@@ -37,29 +63,6 @@ Spork has no release yet. Until the first release, build Spork from source.
 
 On a system without PowerShell, the [README](../../README.md#build-from-source) lists the same
 build as plain commands.
-
-The examples in this guide write `spork`. Run the program as `.\bin\spork.exe` from the source
-folder, or add the `bin` folder to your `Path`.
-
-### Download a release
-
-Releases will appear on the [Releases page](https://github.com/bambash/spork/releases). A release
-holds the program as a zip file and a file named `SHA256SUMS` with the checksum of each file.
-
-1. Download the zip file and `SHA256SUMS` into the same folder.
-2. In PowerShell, in that folder, print the checksum of the zip file. Replace `<file>` with the
-   name of the zip file:
-
-   ```
-   Get-FileHash -Algorithm SHA256 <file>
-   ```
-
-3. Find the line of the zip file in `SHA256SUMS`, and compare the two checksums. Upper and lower
-   case do not matter. If they differ, delete the download and do not run it.
-4. Unpack the zip file into a folder of your choice.
-
-The program is not signed. Windows SmartScreen can warn you the first time that you run it. Run it
-only after the checksum matches.
 
 ## Where Spork keeps its files
 

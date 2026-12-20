@@ -111,9 +111,24 @@ A report where everything works is as useful as a report of a problem.
 
 ## Get Spork
 
-Spork has no release yet. Releases will appear on the
-[Releases page](https://github.com/bambash/spork/releases) of this repository. Until then,
-build Spork from source.
+1. Download `spork-windows-arm64.zip` and `SHA256SUMS` from the
+   [latest release](https://github.com/bambash/spork/releases/latest) into the same folder.
+2. In PowerShell, in that folder, print the checksum of the zip file:
+
+   ```
+   Get-FileHash -Algorithm SHA256 spork-windows-arm64.zip
+   ```
+
+   The checksum must match the line of the zip file in `SHA256SUMS`. If they differ, delete
+   the download and do not run it.
+3. Unpack the zip file:
+
+   ```
+   Expand-Archive .\spork-windows-arm64.zip -DestinationPath spork
+   ```
+
+The program is `spork\spork.exe`. It is not signed, so Windows SmartScreen can warn you the
+first time that you run it. [Install Spork](docs/guide/install.md) has the details.
 
 ### Build from source
 
@@ -134,10 +149,13 @@ a time, so a laptop that has a model loaded keeps its memory.
 
 ## First run
 
+The examples write `spork`. Run the program by its path, for example `.\spork\spork.exe`, or
+add its folder to your `Path`. A build from source writes the program to `bin\spork.exe`.
+
 Try Spork with no GPU first. Demo mode runs a pretend engine with pretend models:
 
 ```
-bin/spork serve --demo
+spork serve --demo
 ```
 
 The workbench opens in your browser, signed in. The command also prints the address of the
@@ -150,18 +168,18 @@ touch a Spork daemon that runs or the models that it has loaded.
 On an RTX Spark laptop:
 
 ```
-bin/spork doctor                  # check the machine; works while Spork is stopped
-bin/spork start                   # run Spork in the background
-bin/spork open                    # open the workbench in your browser
-bin/spork keys create my-agent    # make an API key for the gateway; it is shown once
-bin/spork status                  # show whether Spork is running
-bin/spork stop                    # stop Spork
+spork doctor                  # check the machine; works while Spork is stopped
+spork start                   # run Spork in the background
+spork open                    # open the workbench in your browser
+spork keys create my-agent    # make an API key for the gateway; it is shown once
+spork status                  # show whether Spork is running
+spork stop                    # stop Spork
 ```
 
 > **Do not let the laptop sleep while a model is loaded.** An RTX Spark laptop can crash
 > when it sleeps with a model in memory ([field note FN-01](docs/field-notes.md)).
 
-`bin/spork --help` lists every command. `bin/spork config show` prints every setting.
+`spork --help` lists every command. `spork config show` prints every setting.
 
 Spork sends no telemetry. [docs/design.md](docs/design.md#74-network-traffic) lists every
 connection that it makes.
