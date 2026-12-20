@@ -1,0 +1,147 @@
+// A headless Edge or Chrome, driven over the DevTools protocol with the
+// WebSocket of Node. It runs with a fresh profile in a temporary folder, so it
+// never touches the user's browser. The debugging port is picked by the system.
+
+import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+
+function candidates() {
+  const list = [process.env.SITE_BROWSER];
+  for (const base of [process.env["ProgramFiles(x86)"], process.env.ProgramFiles, process.env.LOCALAPPDATA]) {
+    if (base) {
+      list.push(join(base, "Microsoft", "Edge", "Application", "msedge.exe"));
+      list.push(join(base, "Google", "Chrome", "Application", "chrome.exe"));
+    }
+  }
+  list.push("/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/microsoft-edge");
+  return list.filter(Boolean);
+}
+
+/** Returns the path of a Chromium browser, or throws. */
+export function findBrowser() {
+  const found = candidates().find((path) => existsSync(path));
+  if (!found) throw new Error("no Edge or Chrome found: set SITE_BROWSER to the path of the program");
+  return found;
+}
+
+/** Opens a headless browser with one page. Close it when done. */
+export async function openBrowser() {
+  const profile = mkdtempSync(join(tmpdir(), "spork-site-browser-"));
+  const child = spawn(
+    findBrowser(),
+    [
+      "--headless",
+      "--remote-debugging-port=0",
+      `--user-data-dir=${profile}`,
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--disable-extensions",
+      "--disable-sync",
+      "--disable-background-networking",
+      "--disable-component-update",
+      "--hide-scrollbars",
+      "--mute-audio",
+      "about:blank",
+    ],
+    { stdio: "ignore" },
+  );
+  const portFile = join(profile, "DevToolsActivePort");
+  let lines = null;
+  for (let i = 0; i < 150 && lines === null; i++) {
+    if (existsSync(portFile)) {
+      const parts = readFileSync(portFile, "utf8").trim().split(/\r?\n/);
+      if (parts.length >= 2) lines = parts;
+    }
+    if (lines === null) await sleep(100);
+  }
+  if (lines === null) {
+    child.kill();
+    throw new Error("the browser did not open its debugging port");
+  }
+  const socket = new WebSocket(`ws://127.0.0.1:${lines[0].trim()}${lines[1].trim()}`);
+  await new Promise((done, fail) => {
+    socket.onopen = () => done();
+    socket.onerror = () => fail(new Error("cannot connect to the browser"));
+  });
+  let next = 1;
+  const waiting = new Map();
+  socket.onmessage = (event) => {
+    const message = JSON.parse(String(event.data));
+    const entry = message.id ? waiting.get(message.id) : undefined;
+    if (!entry) return;
+    waiting.delete(message.id);
+    if (message.error) entry.fail(new Error(message.error.message));
+    else entry.done(message.result);
+  };
+  const send = (method, params = {}, sessionId = undefined) =>
+    new Promise((done, fail) => {
+      const id = next++;
+      waiting.set(id, { done, fail });
+      socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+    });
+  const { targetId } = await send("Target.createTarget", { url: "about:blank" });
+  const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
+  const page = (method, params = {}) => send(method, params, sessionId);
+  await page("Page.enable");
+  await page("Runtime.enable");
+
+  const evaluate = async (expression, awaitPromise = false) => {
+    const answer = await page("Runtime.evaluate", { expression, returnByValue: true, awaitPromise });
+    if (answer.exceptionDetails) throw new Error(`the page script failed: ${answer.exceptionDetails.text}`);
+    return answer.result.value;
+  };
+
+  return {
+    evaluate,
+    /** Sets the window and the media features, then loads the address. */
+    async open(url, { width, height, scale = 1, scheme = "light", reducedMotion = true }) {
+      await page("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: scale, mobile: false });
+      await page("Emulation.setEmulatedMedia", {
+        media: "screen",
+        features: [
+          { name: "prefers-color-scheme", value: scheme },
+          { name: "prefers-reduced-motion", value: reducedMotion ? "reduce" : "no-preference" },
+        ],
+      });
+      // Marks the old page, so a wait never reads it after the navigation.
+      await evaluate("document.documentElement.setAttribute('data-stale', ''), true").catch(() => {});
+      await page("Page.navigate", { url });
+    },
+    /** Waits until the expression is true on the new page. */
+    async waitFor(expression, limitMs = 20000) {
+      const guarded = `!document.documentElement.hasAttribute("data-stale") && (${expression})`;
+      const start = Date.now();
+      while (Date.now() - start < limitMs) {
+        try {
+          if (await evaluate(guarded)) return;
+        } catch {
+          // The page is still loading.
+        }
+        await sleep(200);
+      }
+      throw new Error(`timed out waiting for: ${expression}`);
+    },
+    /** Writes a PNG of the window, or of the whole page. */
+    async screenshot(path, { fullPage = false } = {}) {
+      const params = { format: "png" };
+      if (fullPage) {
+        const metrics = await page("Page.getLayoutMetrics");
+        const size = metrics.cssContentSize ?? metrics.contentSize;
+        params.clip = { x: 0, y: 0, width: Math.ceil(size.width), height: Math.ceil(size.height), scale: 1 };
+        params.captureBeyondViewport = true;
+      }
+      const shot = await page("Page.captureScreenshot", params);
+      writeFileSync(path, Buffer.from(shot.data, "base64"));
+    },
+    async close() {
+      await send("Browser.close").catch(() => {});
+      socket.close();
+      await sleep(500);
+      child.kill();
+      rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    },
+  };
+}

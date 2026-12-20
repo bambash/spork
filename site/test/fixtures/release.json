@@ -1,0 +1,10 @@
+{
+  "version": "0.1.0",
+  "file": "spork-windows-arm64.zip",
+  "url": "https://github.com/bambash/spork/releases/download/v0.1.0/spork-windows-arm64.zip",
+  "sha256": "3f1c9a07d2b84e6c5a90f7b1e2d3c4b5a6978877665544332211ffeeddccbbaa",
+  "size_bytes": 25165824,
+  "published": "2027-01-15",
+  "notes_url": "https://github.com/bambash/spork/releases/tag/v0.1.0",
+  "winget": ""
+}

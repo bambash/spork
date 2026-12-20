@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en" data-theme="linen">
+  <head>
+    <meta charset="utf-8">
+    <title>Spork share image</title>
+    <link rel="stylesheet" href="{{root}}assets/site.css">
+    <style>
+      body { margin: 0; }
+      .card { box-sizing: border-box; display: grid; grid-template-rows: auto 1fr auto; width: 1200px; height: 630px; padding: 72px 80px 64px; border-top: 8px solid var(--rule-heavy); background: var(--paper); color: var(--ink); }
+      .lockup { display: flex; align-items: center; gap: 24px; }
+      .lockup .mark { width: 112px; height: 112px; }
+      .lockup .name { font: 620 112px / 1 var(--font-display); letter-spacing: -0.015em; }
+      .line { align-self: center; max-width: 20ch; font: italic 400 60px / 1.12 var(--font-display); }
+      .foot { display: flex; justify-content: space-between; padding-top: 24px; border-top: 1px solid var(--rule); color: var(--ink-2); font: 400 26px / 1 var(--font-mono); }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <div class="lockup">{{mark}}<span class="name">Spork</span></div>
+      <p class="line">The local inference workshoppe for RTX Spark.</p>
+      <p class="foot"><span>rtxspork.com</span><span>Open source · No telemetry</span></p>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>Spork: the local inference workshoppe for RTX Spark</title>
+    <meta name="description" content="Spork checks your RTX Spark laptop, installs inference engines, manages models and serves them to your coding tools. Open source, no telemetry.">
+    <link rel="canonical" href="{{site_url}}">
+    <link rel="icon" href="{{root}}favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="{{root}}assets/site.css">
+    <meta name="theme-color" content="#f5f3ed" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#0e0c09" media="(prefers-color-scheme: dark)">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Spork">
+    <meta property="og:title" content="Spork: the local inference workshoppe for RTX Spark">
+    <meta property="og:description" content="Spork checks your RTX Spark laptop, installs inference engines, manages models and serves them to your coding tools. Open source, no telemetry.">
+    <meta property="og:url" content="{{site_url}}">
+    <meta property="og:image" content="{{site_url}}share.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="The Spork mark beside the line: The local inference workshoppe for RTX Spark.">
+    <meta name="twitter:card" content="summary_large_image">
+  </head>
+  <body id="top">
+    <a class="skip" href="#main">Skip to the content</a>
+    {{header}}
+    <main id="main">
+      <section class="hero wrap" aria-labelledby="hero-title">
+        <p class="strap">One utensil, every model.</p>
+        <h1 class="display" id="hero-title">The local inference workshoppe for RTX&nbsp;Spark.</h1>
+        <p class="lead">Spork is one program that checks your RTX Spark laptop, installs and updates inference engines, manages your models, and serves them to your coding agents and chat clients.</p>
+        <p class="facts">Windows 11 on Arm · MIT licence · No telemetry</p>
+        <div class="actions">
+          <a class="button button-primary" href="#get">Get Spork</a>
+          <a class="button" href="{{link_repo}}">View the source</a>
+        </div>
+        <figure class="shot hero-shot">
+          <picture>
+            <source srcset="shots/home-dark.png" media="(prefers-color-scheme: dark)">
+            <img src="shots/home-light.png" width="1280" height="800" fetchpriority="high" alt="The Home page of the Spork workbench: a loaded model at the top, live readings of the GPU and the memory, and the inspection grade.">
+          </picture>
+          <figcaption>The workbench in demo mode. The names and numbers are invented.</figcaption>
+        </figure>
+      </section>
+
+      <section class="section wrap" id="does" aria-labelledby="does-title">
+        <header class="section-head">
+          <h2 id="does-title">What it does</h2>
+          <p>Spork does four jobs from one program. Each picture shows the workbench in demo mode, with invented names and numbers.</p>
+        </header>
+        <ol class="features">
+          <li class="feature">
+            <div class="feature-text">
+              <p class="feature-num" aria-hidden="true">01</p>
+              <h3>Checks the machine</h3>
+              <p>Doctor inspects the laptop and gives it a grade. Each finding says what Doctor found, why it matters and what to do next. Where a fix is safe, Doctor offers it, asks first, and can undo it.</p>
+              <ul class="feature-points">
+                <li>The GPU memory share, the page file and the free memory</li>
+                <li>The NVIDIA driver and the runtimes that the engines need</li>
+                <li>Power, sleep, storage and WSL settings</li>
+              </ul>
+            </div>
+            <figure class="shot">
+              <picture>
+                <source srcset="shots/doctor-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="shots/doctor-light.png" width="1280" height="800" loading="lazy" decoding="async" alt="The Doctor page: the grade B, and findings for the GPU memory share and the page file.">
+              </picture>
+            </figure>
+          </li>
+          <li class="feature">
+            <div class="feature-text">
+              <p class="feature-num" aria-hidden="true">02</p>
+              <h3>Installs and updates the engines</h3>
+              <p>Spork runs three inference engines. It finds the copies that are already on your disk and reports whether each one works. It installs Basalt releases for you, checks each download before anything runs, and puts a new version beside the one you use.</p>
+              <ul class="feature-points">
+                <li>Basalt for packs, llama.cpp for GGUF, vLLM for safetensors</li>
+                <li>A notice when an engine has a new release</li>
+                <li>The old version stays until you remove it</li>
+              </ul>
+            </div>
+            <figure class="shot">
+              <picture>
+                <source srcset="shots/engines-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="shots/engines-light.png" width="1280" height="800" loading="lazy" decoding="async" alt="The Engines page: Basalt and llama.cpp, each with its version and its state.">
+              </picture>
+            </figure>
+          </li>
+          <li class="feature">
+            <div class="feature-text">
+              <p class="feature-num" aria-hidden="true">03</p>
+              <h3>Manages your models</h3>
+              <p>One library shows the models in all your model folders. Find more in a curated catalog, or search Hugging Face from the workbench. A download resumes after a stop and is verified when it ends.</p>
+              <ul class="feature-points">
+                <li>Basalt packs, GGUF files and safetensors checkpoints in one list</li>
+                <li>A curated catalog and Hugging Face search</li>
+                <li>Downloads that resume and verify</li>
+              </ul>
+            </div>
+            <figure class="shot">
+              <picture>
+                <source srcset="shots/models-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="shots/models-light.png" width="1280" height="800" loading="lazy" decoding="async" alt="The Models page: a list of models.">
+              </picture>
+            </figure>
+          </li>
+          <li class="feature">
+            <div class="feature-text">
+              <p class="feature-num" aria-hidden="true">04</p>
+              <h3>Serves them to your coding tools</h3>
+              <p>A local gateway speaks the OpenAI and Anthropic APIs and asks for an API key. It loads a model when a request names it, and unloads the model when it sits idle. Spork sets up your coding agent in one step: it shows the change first, keeps a backup, and can undo it.</p>
+              <ul class="feature-points">
+                <li>Claude Code, Codex and OpenCode</li>
+                <li>Load on demand, and unload when idle</li>
+                <li>Chat, benchmarks and usage history in the workbench</li>
+              </ul>
+            </div>
+            <figure class="shot">
+              <picture>
+                <source srcset="shots/integrations-dark.png" media="(prefers-color-scheme: dark)">
+                <img src="shots/integrations-light.png" width="1280" height="800" loading="lazy" decoding="async" alt="The Integrations page: Claude Code ready to set up.">
+              </picture>
+            </figure>
+          </li>
+        </ol>
+      </section>
+
+      <section class="section wrap" id="needs" aria-labelledby="needs-title">
+        <header class="section-head">
+          <h2 id="needs-title">What it needs</h2>
+          <p>Spork is made for one family of laptops, and it says so.</p>
+        </header>
+        <dl class="needs">
+          <div class="need">
+            <dt>Device</dt>
+            <dd>A laptop with the NVIDIA RTX Spark chip. <span class="aside">Spork also starts on other machines. It then says that the machine is not an RTX Spark, and makes no promises.</span></dd>
+          </div>
+          <div class="need">
+            <dt>System</dt>
+            <dd>Windows 11 on Arm.</dd>
+          </div>
+          <div class="need">
+            <dt>Driver</dt>
+            <dd>NVIDIA driver branch R616 or newer. <span class="aside">Older drivers cannot run CUDA on Windows on Arm. Doctor checks the driver for you.</span></dd>
+          </div>
+          <div class="need">
+            <dt>Browser</dt>
+            <dd>Edge 123, Chrome 123 or Firefox 121, or newer. <span class="aside">The workbench opens in your browser.</span></dd>
+          </div>
+          <div class="need">
+            <dt>Account</dt>
+            <dd>None. <span class="aside">Spork runs on your laptop and sends no telemetry. It goes online to look for new engine releases, and you can turn that off. It talks to Hugging Face only when you search or download.</span></dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="section wrap" id="get" aria-labelledby="get-title">
+        <header class="section-head">
+          <h2 id="get-title">Get it</h2>
+          <p>Spork is free and open source under the <a class="link" href="{{link_licence}}">MIT licence</a>.</p>
+        </header>
+        {{get}}
+      </section>
+
+      <section class="section wrap" id="field-notes" aria-labelledby="notes-title">
+        <header class="section-head">
+          <h2 id="notes-title">Built on a real machine</h2>
+          <p>Every check and rule in Spork comes from a lesson on an RTX Spark laptop. The field notes record each lesson and how it was found: measured on the reference machine, stated in the documentation of an engine or of Windows, or reported by other owners.</p>
+        </header>
+        <ol class="notes">
+          <li class="note">
+            <p class="note-id">FN-01</p>
+            <div>
+              <p>The laptop crashed when it entered Modern Standby with a model in memory.</p>
+              <p class="note-what">Doctor checks the sleep settings that lead there.</p>
+            </div>
+          </li>
+          <li class="note">
+            <p class="note-id">FN-07</p>
+            <div>
+              <p>With 96 GB of memory given to the GPU, the page file needs at least 98,304 MB. With less, a load fails while GPU memory is free.</p>
+              <p class="note-what">Doctor checks the size of the page file.</p>
+            </div>
+          </li>
+          <li class="note">
+            <p class="note-id">FN-10</p>
+            <div>
+              <p>WSL takes its memory from Windows RAM, not from the GPU share. A 20 GB cap for WSL can leave Windows with almost nothing while a model is loaded.</p>
+              <p class="note-what">Doctor checks the memory cap of WSL.</p>
+            </div>
+          </li>
+        </ol>
+        <p class="more"><a class="link" href="{{link_field_notes}}">Read all the field notes</a></p>
+      </section>
+    </main>
+    {{footer}}
+  </body>
+</html>
