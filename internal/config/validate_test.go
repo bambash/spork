@@ -119,7 +119,7 @@ func TestValidate(t *testing.T) {
 		},
 		{
 			name:   "the engine range holds both listeners",
-			change: func(c *Config) { c.Engines.PortMin = 7770 },
+			change: func(c *Config) { c.Engines.PortMin, c.Control.Port = 7770, 7776 },
 			want: []found{
 				{CodePortRangeInvalid, "control.port"},
 				{CodePortRangeInvalid, "gateway.port"},

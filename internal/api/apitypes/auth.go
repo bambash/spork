@@ -3,7 +3,7 @@ package apitypes
 import "time"
 
 // LoginCodeParameter is the name of the login code in the fragment of the
-// login address, as in http://127.0.0.1:7776/#code=abc. A browser sends the
+// login address, as in http://127.0.0.1:8765/#code=abc. A browser sends the
 // fragment of an address to no server, so the code is in no request line, no
 // Referer header and no log.
 const LoginCodeParameter = "code"

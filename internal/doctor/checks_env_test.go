@@ -231,15 +231,15 @@ func TestEnvPorts(t *testing.T) {
 	}{
 		{
 			name:        "another program on the control port",
-			env:         &fakeEnv{procs: procs, listeners: listen(7776, 10)},
+			env:         &fakeEnv{procs: procs, listeners: listen(8765, 10)},
 			want:        apitypes.DoctorInfo,
-			evidence:    []apitypes.DoctorEvidence{{Label: "port 7776", Value: "other.exe, the control port of Spork"}},
+			evidence:    []apitypes.DoctorEvidence{{Label: "port 8765", Value: "other.exe, the control port of Spork"}},
 			explanation: "spork config set",
 		},
 		{
 			name:   "the control port is held by the daemon",
-			env:    &fakeEnv{procs: procs, listeners: listen(7776, 10)},
-			daemon: ports(7776),
+			env:    &fakeEnv{procs: procs, listeners: listen(8765, 10)},
+			daemon: ports(8765),
 			want:   apitypes.DoctorOK,
 		},
 		{

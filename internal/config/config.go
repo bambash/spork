@@ -166,7 +166,7 @@ type History struct {
 // folder, so the user chooses the folder at first run.
 func Default() Config {
 	return Config{
-		Control: Control{Host: "127.0.0.1", Port: 7776, LAN: false},
+		Control: Control{Host: "127.0.0.1", Port: 8765, LAN: false},
 		Gateway: Gateway{Host: "127.0.0.1", Port: 7775, LAN: false, LoadOnDemand: true, OnDemandEngines: []string{EngineBasalt}},
 		Models:  Models{Dir: "", ExtraDirs: []string{}},
 		Engines: Engines{PortMin: 7781, PortMax: 7799, Dirs: []string{}},

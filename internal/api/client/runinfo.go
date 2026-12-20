@@ -31,7 +31,7 @@ type RunInfo struct {
 	// StartedAt is the time at which the daemon started, for people.
 	StartedAt time.Time `json:"started_at"`
 	// ControlAddr is the address of the control listener as host:port, such
-	// as 127.0.0.1:7776. The host is a loopback IP address.
+	// as 127.0.0.1:8765. The host is a loopback IP address.
 	ControlAddr string `json:"control_addr"`
 	// GatewayAddr is the address of the gateway listener as host:port.
 	GatewayAddr string `json:"gateway_addr"`

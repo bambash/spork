@@ -1061,7 +1061,7 @@ export const table = {
   "settings.workbench.address.all": "Every network address",
   "settings.workbench.port": "Port",
   "settings.workbench.port.hint": "A number from 1 to 65535. It cannot be the port of the gateway.",
-  "settings.workbench.port.notNumber": "Type the port as a whole number, such as 7776.",
+  "settings.workbench.port.notNumber": "Type the port as a whole number, such as 8765.",
   "settings.workbench.nextStart": "A change takes effect at the next start of Spork.",
   "settings.workbench.plainHttp.title": "The connection is not encrypted",
   "settings.workbench.plainHttp.body":

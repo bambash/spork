@@ -13,7 +13,7 @@ import {
 } from "./devProxy";
 import makeConfig from "./vite.config";
 
-const DAEMON = "http://127.0.0.1:7776";
+const DAEMON = "http://127.0.0.1:8765";
 
 function configFor(command: "serve" | "build", mode: string): UserConfig {
   return makeConfig({ command, mode, isSsrBuild: false, isPreview: false }) as UserConfig;

@@ -147,7 +147,7 @@ func TestGatewayProblems(t *testing.T) {
 		{"a loopback address on a free port", with("127.0.0.1", 7750, false), 0, nil},
 		{"a host name", with("localhost", 7750, false), 0, []string{config.CodeInvalidHost}},
 		{"port 0", with("127.0.0.1", 0, false), 0, []string{config.CodePortOutOfRange}},
-		{"the port of the control listener in the file", with("127.0.0.1", 7776, false), 0, []string{config.CodePortsEqual}},
+		{"the port of the control listener in the file", with("127.0.0.1", 8765, false), 0, []string{config.CodePortsEqual}},
 		{"the port of the control listener that runs", with("127.0.0.1", 45678, false), 45678, []string{config.CodePortsEqual}},
 		{"an address for other machines without the switch", with("192.0.2.10", 7750, false), 0, []string{config.CodeLANRequiredForHost}},
 		{"a problem of another setting does not count", noLogs, 0, nil},

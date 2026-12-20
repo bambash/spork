@@ -455,7 +455,7 @@ const allowedAddresses: readonly { readonly file: string; readonly address: stri
   },
   {
     file: "/vite.config.ts",
-    address: "http://127.0.0.1:7776",
+    address: "http://127.0.0.1:8765",
     why: "The daemon on the same machine, where the dev server sends the API. The build does not hold it.",
   },
 ];
