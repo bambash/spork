@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/gateway"
+	"github.com/bambash/spork/internal/gateway"
 )
 
 // keyed returns a change of the gateway options that sets the key store.

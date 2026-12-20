@@ -5,7 +5,7 @@ import (
 	"os"
 	"os/signal"
 
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // SendBreak asks the process pid to stop: it sends a break event to the

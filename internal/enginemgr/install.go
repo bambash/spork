@@ -19,13 +19,13 @@ import (
 	"sync"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/config"
-	"spork/internal/engine"
-	"spork/internal/events"
-	"spork/internal/fetch"
-	"spork/internal/proc"
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/events"
+	"github.com/bambash/spork/internal/fetch"
+	"github.com/bambash/spork/internal/proc"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 const (

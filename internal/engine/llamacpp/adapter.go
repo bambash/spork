@@ -12,7 +12,7 @@ import (
 	"slices"
 	"time"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // ExecutableName is the program that serves. The name is the same on every

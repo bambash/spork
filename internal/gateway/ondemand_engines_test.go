@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/gateway"
+	"github.com/bambash/spork/internal/gateway"
 )
 
 // testEngineNames are the names of the engines in the tests. The engine

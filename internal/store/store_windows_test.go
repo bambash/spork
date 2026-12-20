@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 func TestHeldByAnotherProgram(t *testing.T) {

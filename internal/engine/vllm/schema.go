@@ -1,7 +1,7 @@
 package vllm
 
 import (
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // Setting keys that other files of the package use.

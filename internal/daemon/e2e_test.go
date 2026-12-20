@@ -19,10 +19,10 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/engine"
-	"spork/internal/engine/fake"
-	"spork/internal/proc"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/engine/fake"
+	"github.com/bambash/spork/internal/proc"
 )
 
 // TestMain makes the test program stand in for the Spork program, as in the

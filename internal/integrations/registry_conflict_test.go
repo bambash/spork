@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"testing"
 
-	"spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/apitypes"
 )
 
 // TestCodexFileThatDefinesTheTableInAnotherFormIsSetByHand checks the tool

@@ -7,9 +7,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/config"
-	"spork/internal/store"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/store"
 )
 
 // stopRecordName is the name of the stop record in the run folder.

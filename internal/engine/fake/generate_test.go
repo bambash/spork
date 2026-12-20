@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // realServer returns a fake engine on the real clock that is ready at once,

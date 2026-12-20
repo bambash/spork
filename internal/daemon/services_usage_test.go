@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/engine"
-	"spork/internal/gateway"
-	"spork/internal/gateway/gatewaytest"
-	"spork/internal/usage"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/gateway"
+	"github.com/bambash/spork/internal/gateway/gatewaytest"
+	"github.com/bambash/spork/internal/usage"
 )
 
 // usageMarker is a text in the prompt of each request. It must not reach

@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // TestMain makes the test program the engine program of the tests. A plan

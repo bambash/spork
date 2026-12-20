@@ -5,8 +5,8 @@ import (
 	"errors"
 	"net/http"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/config"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
 )
 
 // modelFoldersFeature is the name of the model folders in Meta.Features.

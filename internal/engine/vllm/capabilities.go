@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // The features that a build can have. A catalog rule asks for one by name.

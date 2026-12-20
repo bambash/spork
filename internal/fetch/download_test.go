@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // interrupt runs a download that the test stops after cut bytes, as a user

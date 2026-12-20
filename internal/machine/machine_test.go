@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // referenceProfile is the profile that Read gives for the invented RTX

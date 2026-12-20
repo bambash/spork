@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"spork/internal/proc"
+	"github.com/bambash/spork/internal/proc"
 )
 
 const (

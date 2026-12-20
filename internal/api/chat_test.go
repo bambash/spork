@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/engine"
-	"spork/internal/gateway"
-	"spork/internal/gateway/gatewaytest"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/gateway"
+	"github.com/bambash/spork/internal/gateway/gatewaytest"
 )
 
 type oneTarget struct{ t gateway.Target }

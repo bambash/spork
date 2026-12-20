@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"spork/internal/engine"
-	"spork/internal/version"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/version"
 )
 
 // MarkerName is the name of the file that makes a folder a copy of the fake

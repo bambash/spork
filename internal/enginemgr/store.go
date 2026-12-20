@@ -31,8 +31,8 @@ import (
 	"sync"
 	"time"
 
-	"spork/internal/engine"
-	"spork/internal/store"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/store"
 )
 
 const (

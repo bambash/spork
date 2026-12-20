@@ -15,12 +15,12 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/config"
-	"spork/internal/engine"
-	"spork/internal/enginemgr"
-	"spork/internal/fetch"
-	"spork/internal/fleet"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/enginemgr"
+	"github.com/bambash/spork/internal/fetch"
+	"github.com/bambash/spork/internal/fleet"
 )
 
 // writeBasaltCopyAt writes the files of a copy of Basalt into dir. Nothing

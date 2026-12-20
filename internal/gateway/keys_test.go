@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/gateway"
+	"github.com/bambash/spork/internal/gateway"
 )
 
 // manualNow is a clock that a test moves.

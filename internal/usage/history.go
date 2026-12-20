@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/store"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/store"
 )
 
 // The name of a history file is filePrefix, the day in dayLayout, and

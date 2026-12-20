@@ -4,9 +4,9 @@ import (
 	"context"
 	"path/filepath"
 
-	"spork/internal/engine"
-	"spork/internal/engine/basalt"
-	"spork/internal/fetch"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/engine/basalt"
+	"github.com/bambash/spork/internal/fetch"
 )
 
 // Archive is the archive of one release for one platform, as the verified

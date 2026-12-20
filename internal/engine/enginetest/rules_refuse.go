@@ -6,7 +6,7 @@ import (
 	"math"
 	"strings"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // wantRefusal changes the request of the fixtures and reports a failure

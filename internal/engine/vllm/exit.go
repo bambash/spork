@@ -3,7 +3,7 @@ package vllm
 import (
 	"strings"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // argparseExit is the exit code of Python's argparse for a command line that

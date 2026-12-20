@@ -7,8 +7,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"spork/internal/hub"
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/hub"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // wslConfigMaxBytes is the largest WSL settings file that Spork reads. The

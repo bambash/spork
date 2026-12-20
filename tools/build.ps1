@@ -31,7 +31,7 @@ if (-not $SkipWeb) {
 $commit = (git rev-parse HEAD 2>$null)
 if (-not $commit) { $commit = '' }
 $date = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-$ldflags = "-X spork/internal/version.Commit=$commit -X spork/internal/version.Date=$date"
+$ldflags = "-X github.com/bambash/spork/internal/version.Commit=$commit -X github.com/bambash/spork/internal/version.Date=$date"
 
 $env:GOFLAGS = '-p=2'
 $env:CGO_ENABLED = '0'

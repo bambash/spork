@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/apitypes"
 )
 
 // write makes a file with the content, and the folders above it.

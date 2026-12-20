@@ -3,7 +3,7 @@ package basalt
 import (
 	"testing"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 func TestSchemaMarksTheContextOfBasaltAsGrowing(t *testing.T) {

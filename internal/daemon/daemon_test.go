@@ -17,13 +17,13 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/api/client"
-	"spork/internal/config"
-	"spork/internal/proc"
-	"spork/internal/telemetry"
-	"spork/internal/version"
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/client"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/proc"
+	"github.com/bambash/spork/internal/telemetry"
+	"github.com/bambash/spork/internal/version"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // waitLimit is how long a test waits for the daemon to come up or to end.

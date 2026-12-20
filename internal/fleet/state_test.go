@@ -13,11 +13,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/config"
-	"spork/internal/engine"
-	"spork/internal/proc"
-	"spork/internal/store"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/proc"
+	"github.com/bambash/spork/internal/store"
 )
 
 func TestTheStateFileNamesTheProcessAndHoldsNoKey(t *testing.T) {

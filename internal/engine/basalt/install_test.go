@@ -19,7 +19,7 @@ import (
 
 	"golang.org/x/crypto/blake2b"
 
-	"spork/internal/fetch"
+	"github.com/bambash/spork/internal/fetch"
 )
 
 // testSigner signs as the minisign tool does, with a key of the test.

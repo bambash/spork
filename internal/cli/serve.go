@@ -11,8 +11,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"spork/internal/daemon"
-	"spork/internal/version"
+	"github.com/bambash/spork/internal/daemon"
+	"github.com/bambash/spork/internal/version"
 )
 
 // detachedFlag is the hidden flag that "spork start" gives the daemon it

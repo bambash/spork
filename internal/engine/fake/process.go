@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // Command is the name of the hidden Spork command that runs the fake engine.

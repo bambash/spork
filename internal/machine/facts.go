@@ -6,7 +6,7 @@ import (
 	"math"
 	"strings"
 
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // Facts gives the facts about the machine that Windows holds. SystemDeps

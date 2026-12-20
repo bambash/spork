@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/engine"
-	"spork/internal/engine/basalt"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/engine/basalt"
 )
 
 // envValue returns the value of key in env, and whether env holds it.

@@ -5,9 +5,9 @@ import (
 	"errors"
 	"net/http"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/config"
-	"spork/internal/gateway"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/gateway"
 )
 
 // gatewaySettingsFeature is the name of the gateway settings in

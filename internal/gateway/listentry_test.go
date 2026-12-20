@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"testing"
 
-	"spork/internal/gateway"
+	"github.com/bambash/spork/internal/gateway"
 )
 
 // entriesByID returns the raw entries of a model list by their id.

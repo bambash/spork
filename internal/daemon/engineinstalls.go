@@ -10,13 +10,13 @@ import (
 	"slices"
 	"time"
 
-	"spork/internal/api"
-	"spork/internal/config"
-	"spork/internal/engine"
-	"spork/internal/engine/basalt"
-	"spork/internal/enginemgr"
-	"spork/internal/fetch"
-	"spork/internal/fleet"
+	"github.com/bambash/spork/internal/api"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/engine/basalt"
+	"github.com/bambash/spork/internal/enginemgr"
+	"github.com/bambash/spork/internal/fetch"
+	"github.com/bambash/spork/internal/fleet"
 )
 
 // installHost is the daemon side of the engine installs: the record of the

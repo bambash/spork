@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // TestRealCopy probes a real copy of llama.cpp and reads its option table. It

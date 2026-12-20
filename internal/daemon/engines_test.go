@@ -8,9 +8,9 @@ import (
 	"slices"
 	"testing"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/engine"
-	"spork/internal/enginemgr"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/enginemgr"
 )
 
 // listedEngine is a probeEngine with the name and the formats that the

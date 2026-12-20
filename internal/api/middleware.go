@@ -8,8 +8,8 @@ import (
 	"runtime/debug"
 	"strings"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/httpguard"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/httpguard"
 )
 
 // maxBodyBytes is the largest request body that the API reads: one mebibyte.

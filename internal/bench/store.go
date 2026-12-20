@@ -10,8 +10,8 @@ import (
 	"slices"
 	"strings"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/store"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/store"
 )
 
 // idPattern is the form of a run ID. Only an ID of this form becomes a

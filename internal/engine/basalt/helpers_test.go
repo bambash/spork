@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // testKey is the engine key of the tests. It is not a real key.

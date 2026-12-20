@@ -4,8 +4,8 @@ import (
 	"errors"
 	"net/http"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/config"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
 )
 
 // handleEngineRepository answers GET /api/v1/engines/{engine}/repository.

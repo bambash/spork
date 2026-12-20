@@ -4,10 +4,10 @@ import (
 	"context"
 	"path/filepath"
 
-	"spork/internal/api"
-	"spork/internal/api/apitypes"
-	"spork/internal/engine"
-	"spork/internal/fleet"
+	"github.com/bambash/spork/internal/api"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/fleet"
 )
 
 // copyUsers names the engine copies that the instances run.

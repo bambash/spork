@@ -26,7 +26,7 @@ import (
 	"os"
 	"time"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // The names of the adapter's own error codes. They are stable.

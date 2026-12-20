@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/gateway"
-	"spork/internal/gateway/gatewaytest"
+	"github.com/bambash/spork/internal/gateway"
+	"github.com/bambash/spork/internal/gateway/gatewaytest"
 )
 
 // Each of the proxied paths of the allow-list reaches the engine. The fake

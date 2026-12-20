@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"spork/internal/gateway"
+	"github.com/bambash/spork/internal/gateway"
 )
 
 // recordingObserver keeps the instance of every record that it observes.

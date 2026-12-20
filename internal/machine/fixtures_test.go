@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // The recorded values of the tests.

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/apitypes"
 )
 
 func TestParseDriver(t *testing.T) {

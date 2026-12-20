@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // knownEngines accepts the engines of the tests.

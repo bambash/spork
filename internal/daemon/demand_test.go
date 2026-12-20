@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/fleet"
-	"spork/internal/gateway"
+	"github.com/bambash/spork/internal/fleet"
+	"github.com/bambash/spork/internal/gateway"
 )
 
 func TestLoadFailureOfKeepsTheFieldsOfTheFleet(t *testing.T) {

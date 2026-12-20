@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"testing"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/config"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
 )
 
 // controlSettingsOfServer reads GET /api/v1/settings/control with the bearer

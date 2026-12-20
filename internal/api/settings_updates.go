@@ -4,8 +4,8 @@ import (
 	"net/http"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/config"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
 )
 
 // updateCheckFeature is the name of the daily check of the engine releases

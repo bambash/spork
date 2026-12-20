@@ -14,9 +14,9 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/notify"
-	"spork/internal/webui"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/notify"
+	"github.com/bambash/spork/internal/webui"
 )
 
 // changeRoute adds a route that changes something, and returns a function

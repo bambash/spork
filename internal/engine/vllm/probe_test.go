@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 func probeAdapter(t *testing.T) *Adapter {

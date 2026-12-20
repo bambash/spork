@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/catalog"
-	"spork/internal/hub"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/catalog"
+	"github.com/bambash/spork/internal/hub"
 )
 
 // embedded parses the embedded catalog with the name rules of the Hub

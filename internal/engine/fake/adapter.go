@@ -13,7 +13,7 @@ import (
 	"time"
 	"unicode"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // FeatureFailureInjection is the feature name of the failures that the fake

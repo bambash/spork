@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // tickingNow returns a clock that moves one minute at each call. It starts a

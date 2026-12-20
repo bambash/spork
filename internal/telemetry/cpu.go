@@ -3,7 +3,7 @@ package telemetry
 import (
 	"math"
 
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // cpuPercent returns the use of the processors between two readings, in

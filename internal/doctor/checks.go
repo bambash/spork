@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"strings"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/config"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
 )
 
 // homeWritable checks that Spork can write to its home directory. It writes

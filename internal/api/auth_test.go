@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/apitypes"
 )
 
 // wantSignedIn checks that the request gets the answer of the meta route.

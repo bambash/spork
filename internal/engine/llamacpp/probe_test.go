@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // copyLayout says which files a fake copy of llama.cpp holds.

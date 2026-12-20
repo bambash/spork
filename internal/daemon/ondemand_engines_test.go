@@ -6,9 +6,9 @@ import (
 	"slices"
 	"testing"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/config"
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/engine"
 )
 
 func TestOnDemandChoicesAreTheEnginesOfSpork(t *testing.T) {

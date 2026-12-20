@@ -5,8 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/events"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/events"
 )
 
 // A key is the kind, a bar, and the names of the fact. A model ID can be

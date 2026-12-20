@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/engine/fake"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/engine/fake"
 )
 
 func TestResultsAreListedNewestFirstAndTheOldestRemoved(t *testing.T) {

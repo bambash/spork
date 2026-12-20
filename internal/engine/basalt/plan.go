@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // Times of a plan.

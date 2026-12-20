@@ -3,8 +3,8 @@ package fleet
 import (
 	"strings"
 
-	"spork/internal/engine"
-	"spork/internal/proc"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/proc"
 )
 
 // minKeyPart is the shortest part of a key that maskLines masks at the edge

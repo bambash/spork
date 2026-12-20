@@ -4,7 +4,7 @@ package main
 import (
 	"os"
 
-	"spork/internal/cli"
+	"github.com/bambash/spork/internal/cli"
 )
 
 func main() {

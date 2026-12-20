@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 func TestIsUnder(t *testing.T) {

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/proc"
+	"github.com/bambash/spork/internal/proc"
 )
 
 // The tests that need a real process start this test binary again as a

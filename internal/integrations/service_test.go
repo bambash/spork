@@ -18,9 +18,9 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/config"
-	"spork/internal/gateway"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/gateway"
 )
 
 // fakeKeys is the key store of a test. Values are invented.

@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/machine"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/machine"
 )
 
 // The free space that storage.space asks for. A download or an install that

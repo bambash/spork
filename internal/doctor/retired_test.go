@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // exampleScheme is an invented power scheme GUID.

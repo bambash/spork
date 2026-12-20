@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/config"
-	"spork/internal/engine"
-	"spork/internal/enginemgr"
-	"spork/internal/fetch"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/enginemgr"
+	"github.com/bambash/spork/internal/fetch"
 )
 
 // TestEngineRepositoryRoutesPassTheirValues: a session of this machine reads

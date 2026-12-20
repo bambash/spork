@@ -5,7 +5,7 @@ import (
 	"os"
 	"testing"
 
-	"spork/internal/machine"
+	"github.com/bambash/spork/internal/machine"
 )
 
 // This test reads the real machine. tools/preflight.ps1 runs it on an RTX

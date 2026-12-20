@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 const testKey = "plan-test-not-a-real-key-0123456789"

@@ -3,8 +3,8 @@ package fleet
 import (
 	"maps"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // startNote is what a start knows beyond its request. The zero value is a

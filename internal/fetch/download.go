@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"spork/internal/store"
+	"github.com/bambash/spork/internal/store"
 )
 
 const (

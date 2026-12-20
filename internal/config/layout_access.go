@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // The stable code of the Problem that Ensure returns for a run folder that

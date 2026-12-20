@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/apitypes"
 )
 
 func TestGradeBoundaries(t *testing.T) {

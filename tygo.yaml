@@ -5,7 +5,7 @@
 #
 # The directive in internal/api/apitypes/apitypes.go names the version of tygo.
 packages:
-  - path: "spork/internal/api/apitypes"
+  - path: "github.com/bambash/spork/internal/api/apitypes"
     output_path: "web/src/api/types.gen.ts"
     # Keep the comments of the types and the constants. Leave out the package
     # comment, which is about the Go side.

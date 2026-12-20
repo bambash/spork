@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/api/password"
-	"spork/internal/api/proof"
-	"spork/internal/config"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/password"
+	"github.com/bambash/spork/internal/api/proof"
+	"github.com/bambash/spork/internal/config"
 )
 
 const (

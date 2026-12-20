@@ -21,7 +21,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"spork/internal/store"
+	"github.com/bambash/spork/internal/store"
 )
 
 // KeyPrefix starts every API key, so that a scanner for leaked secrets can

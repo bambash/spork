@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/machine"
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/machine"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // evidenceOf returns the value of the evidence with the label, and whether

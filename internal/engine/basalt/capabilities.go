@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // The features that a catalog rule can ask for. Each one is true when the

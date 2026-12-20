@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // testKey is a key for the tests. It is not a real key.

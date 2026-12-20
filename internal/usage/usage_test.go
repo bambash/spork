@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/usage"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/usage"
 )
 
 // clock is a time source that the test moves by hand.

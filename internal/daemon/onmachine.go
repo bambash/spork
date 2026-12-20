@@ -5,11 +5,11 @@ import (
 	"path/filepath"
 	"slices"
 
-	"spork/internal/config"
-	"spork/internal/engine"
-	"spork/internal/engine/basalt"
-	"spork/internal/engine/llamacpp"
-	"spork/internal/engine/vllm"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/engine/basalt"
+	"github.com/bambash/spork/internal/engine/llamacpp"
+	"github.com/bambash/spork/internal/engine/vllm"
 )
 
 // machineSources are the engines, the engine copies and the models of a

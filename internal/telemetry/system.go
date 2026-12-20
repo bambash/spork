@@ -1,8 +1,8 @@
 package telemetry
 
 import (
-	"spork/internal/machine"
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/machine"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // SystemReaders returns the readers of the real machine: package winsys for

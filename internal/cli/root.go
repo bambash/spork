@@ -9,7 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"spork/internal/version"
+	"github.com/bambash/spork/internal/version"
 )
 
 // Exit codes of the spork command.

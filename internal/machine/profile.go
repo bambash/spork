@@ -1,6 +1,6 @@
 package machine
 
-import "spork/internal/api/apitypes"
+import "github.com/bambash/spork/internal/api/apitypes"
 
 // The types of the profile are the wire types of the admin API. The route
 // sends a Profile as it is, so the workbench sees every part, every reason

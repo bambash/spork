@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/apitypes"
 )
 
 // repoAt returns the path of the repo detail for a repo at main.

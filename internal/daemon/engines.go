@@ -6,10 +6,10 @@ import (
 	"slices"
 	"time"
 
-	"spork/internal/api"
-	"spork/internal/api/apitypes"
-	"spork/internal/engine"
-	"spork/internal/enginemgr"
+	"github.com/bambash/spork/internal/api"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/enginemgr"
 )
 
 // problemProbeFailed is the code of the problem of a folder whose probe

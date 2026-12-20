@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // ModelSettings holds the launch settings of the engine of one model, as

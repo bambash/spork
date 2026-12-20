@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 func recordedEnvNames(t *testing.T) []string {

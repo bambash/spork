@@ -4,9 +4,9 @@ import (
 	"strconv"
 	"strings"
 
-	"spork/internal/integrations/claudecode"
-	"spork/internal/integrations/codex"
-	"spork/internal/integrations/opencode"
+	"github.com/bambash/spork/internal/integrations/claudecode"
+	"github.com/bambash/spork/internal/integrations/codex"
+	"github.com/bambash/spork/internal/integrations/opencode"
 )
 
 // Registry returns every integration, in the order of the page. Add a new

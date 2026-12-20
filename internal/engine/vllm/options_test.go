@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // recordedTable reads the help text that was recorded from a build of the

@@ -9,8 +9,8 @@ import (
 	"slices"
 	"testing"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/config"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
 )
 
 // newTestFolderSettings returns folder settings on a temporary home, over a

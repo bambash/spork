@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // recorder is a test server that keeps the requests it gets and answers

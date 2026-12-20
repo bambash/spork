@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/events"
-	"spork/internal/fetch"
-	hubclient "spork/internal/hub"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/events"
+	"github.com/bambash/spork/internal/fetch"
+	hubclient "github.com/bambash/spork/internal/hub"
 )
 
 // After a download has finished, the model library lists the model from the

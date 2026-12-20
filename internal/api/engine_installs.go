@@ -5,8 +5,8 @@ import (
 	"errors"
 	"net/http"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/enginemgr"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/enginemgr"
 )
 
 // engineInstallFeature is the name of the engine installs in Meta.Features.

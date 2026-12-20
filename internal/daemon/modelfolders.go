@@ -12,9 +12,9 @@ import (
 	"strings"
 	"sync"
 
-	"spork/internal/api"
-	"spork/internal/api/apitypes"
-	"spork/internal/config"
+	"github.com/bambash/spork/internal/api"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
 )
 
 // The keys of the model folders in the config file.

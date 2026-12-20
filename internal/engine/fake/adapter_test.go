@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/engine"
-	"spork/internal/engine/enginetest"
-	"spork/internal/version"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/engine/enginetest"
+	"github.com/bambash/spork/internal/version"
 )
 
 // testAdapter returns an adapter whose program is a path in a temporary

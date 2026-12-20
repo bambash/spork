@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"io"
 
-	"spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/apitypes"
 )
 
 // tokenBytes is the number of random bytes in a preview token.

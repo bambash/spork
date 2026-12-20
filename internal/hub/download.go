@@ -20,12 +20,12 @@ import (
 	"sync"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/events"
-	"spork/internal/fetch"
-	"spork/internal/store"
-	"spork/internal/units"
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/events"
+	"github.com/bambash/spork/internal/fetch"
+	"github.com/bambash/spork/internal/store"
+	"github.com/bambash/spork/internal/units"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // The limits and the timing of the download manager.

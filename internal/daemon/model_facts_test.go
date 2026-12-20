@@ -4,9 +4,9 @@ import (
 	"reflect"
 	"testing"
 
-	"spork/internal/engine"
-	"spork/internal/fleet"
-	"spork/internal/gateway"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/fleet"
+	"github.com/bambash/spork/internal/gateway"
 )
 
 func TestGatewayModelOfCarriesTheFacts(t *testing.T) {

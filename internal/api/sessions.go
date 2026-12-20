@@ -15,8 +15,8 @@ import (
 	"sync"
 	"time"
 
-	"spork/internal/api/proof"
-	"spork/internal/store"
+	"github.com/bambash/spork/internal/api/proof"
+	"github.com/bambash/spork/internal/store"
 )
 
 const (

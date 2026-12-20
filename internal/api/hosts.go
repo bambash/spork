@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"spork/internal/httpguard"
+	"github.com/bambash/spork/internal/httpguard"
 )
 
 // hostCacheLife is how long the addresses and the name of the machine are

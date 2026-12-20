@@ -3,9 +3,9 @@ package daemon
 import (
 	"slices"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/config"
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // Loading returns the ID of an instance of the model that is queued,

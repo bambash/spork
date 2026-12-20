@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // checkRequest returns a request whose installation runs this test binary,

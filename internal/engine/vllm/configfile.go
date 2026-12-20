@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // configHeader is the first line of every config file.

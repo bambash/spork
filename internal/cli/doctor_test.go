@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/api/client"
-	"spork/internal/config"
-	"spork/internal/doctor"
-	"spork/internal/proc"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/client"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/doctor"
+	"github.com/bambash/spork/internal/proc"
 )
 
 var doctorTime = time.Date(2031, 3, 4, 5, 6, 7, 0, time.UTC)

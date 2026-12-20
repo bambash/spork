@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/engine"
-	"spork/internal/proc"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/proc"
 )
 
 // packEnv names one pack file. TestLiveBasalt runs a real engine, so only

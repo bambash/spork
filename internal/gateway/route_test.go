@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/gateway"
-	"spork/internal/gateway/gatewaytest"
+	"github.com/bambash/spork/internal/gateway"
+	"github.com/bambash/spork/internal/gateway/gatewaytest"
 )
 
 func twoEngines(t *testing.T) (*rig, *gatewaytest.Engine, *gatewaytest.Engine) {

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // The codes of the problems that SelfCheck finds. The check names that fail

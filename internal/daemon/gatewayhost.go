@@ -16,11 +16,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"spork/internal/api"
-	"spork/internal/api/apitypes"
-	"spork/internal/api/client"
-	"spork/internal/config"
-	"spork/internal/gateway"
+	"github.com/bambash/spork/internal/api"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/client"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/gateway"
 )
 
 // rebindGrace is how long the old gateway server waits for its requests

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 func TestClassifyExit(t *testing.T) {

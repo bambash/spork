@@ -12,8 +12,8 @@ import (
 	"slices"
 	"strings"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/store"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/store"
 )
 
 // recordName is the name of the source record in the folder of a download.

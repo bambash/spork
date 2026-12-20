@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/events"
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/events"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // diskWait is the time that a sample waits for the disk of a folder. A

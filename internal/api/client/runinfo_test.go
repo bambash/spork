@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api/client"
-	"spork/internal/config"
+	"github.com/bambash/spork/internal/api/client"
+	"github.com/bambash/spork/internal/config"
 )
 
 // newLayout returns a layout in a new temporary home directory with its

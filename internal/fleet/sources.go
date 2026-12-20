@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"slices"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // ModelEntry is one model that the fleet can serve.

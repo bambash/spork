@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // The channels of llama.cpp.

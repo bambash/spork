@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/engine"
-	"spork/internal/models/checkpoint"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/models/checkpoint"
 )
 
 // safetensorsBytes returns a safetensors file whose header names one tensor

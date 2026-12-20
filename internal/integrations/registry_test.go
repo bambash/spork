@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/integrations/claudecode"
+	"github.com/bambash/spork/internal/integrations/claudecode"
 )
 
 func TestEveryToolCitesItsDocs(t *testing.T) {

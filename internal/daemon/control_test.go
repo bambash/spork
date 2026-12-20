@@ -9,9 +9,9 @@ import (
 	"sync"
 	"testing"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/api/password"
-	"spork/internal/config"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/password"
+	"github.com/bambash/spork/internal/config"
 )
 
 func TestControlBindFor(t *testing.T) {

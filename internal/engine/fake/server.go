@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // Failure is a way in which the fake engine fails on purpose.

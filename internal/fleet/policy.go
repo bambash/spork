@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"slices"
 
-	"spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/apitypes"
 )
 
 // Policy returns the rules by which the fleet stops a model by itself: the

@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"time"
 
-	"spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/apitypes"
 )
 
 // usageFeature is the name of the usage recorder in Meta.Features.

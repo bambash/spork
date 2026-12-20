@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/config"
+	"github.com/bambash/spork/internal/config"
 )
 
 func TestEnsureUVKeepsOneVerifiedCopy(t *testing.T) {

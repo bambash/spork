@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/config"
-	"spork/internal/engine"
-	"spork/internal/engine/fake"
-	"spork/internal/proc"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/engine/fake"
+	"github.com/bambash/spork/internal/proc"
 )
 
 // The tests in this file start real processes: the test program itself, as

@@ -3,8 +3,8 @@ package fleet
 import (
 	"testing"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/engine/fake"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/engine/fake"
 )
 
 // otherModel is a second demo model of the fake engine.

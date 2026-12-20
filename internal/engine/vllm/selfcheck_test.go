@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // checkAnswer writes an answer of the port's check to a file and returns an

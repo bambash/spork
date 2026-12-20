@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/hub"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/hub"
 )
 
 // fakeHub is the Hub service of the tests. It records the arguments of the

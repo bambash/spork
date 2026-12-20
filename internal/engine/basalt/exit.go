@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"strings"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // The exit codes of Basalt.

@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/engine"
-	"spork/internal/engine/fake"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/engine/fake"
 )
 
 func TestFindModel(t *testing.T) {

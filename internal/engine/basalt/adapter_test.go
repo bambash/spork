@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"spork/internal/engine"
-	"spork/internal/engine/enginetest"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/engine/enginetest"
 )
 
 // page returns a handler that answers every request with a fixed text.

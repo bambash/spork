@@ -4,7 +4,7 @@ import (
 	"context"
 	"net/http"
 
-	"spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/apitypes"
 )
 
 // catalogFeature is the name of the catalog in Meta.Features.

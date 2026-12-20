@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // metricsPage is a page of the Prometheus form with invented numbers. Every

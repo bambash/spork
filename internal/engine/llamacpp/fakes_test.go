@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // fakeRunner answers the questions to the program from a table, and keeps

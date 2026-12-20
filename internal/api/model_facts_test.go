@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/fleet"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/fleet"
 )
 
 const factsPath = "/api/v1/models/demo-mirepoix-9b/facts"

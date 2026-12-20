@@ -9,7 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"spork/internal/engine/fake"
+	"github.com/bambash/spork/internal/engine/fake"
 )
 
 // exitError is the error of a command that ends the process with a code of

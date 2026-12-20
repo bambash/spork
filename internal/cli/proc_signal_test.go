@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/proc"
+	"github.com/bambash/spork/internal/proc"
 )
 
 // Some tests need the command as a process of its own, and a process for it

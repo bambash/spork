@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"spork/internal/version"
+	"github.com/bambash/spork/internal/version"
 )
 
 func run(t *testing.T, args ...string) (code int, stdout, stderr string) {

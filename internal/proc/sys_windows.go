@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"time"
 
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 const (

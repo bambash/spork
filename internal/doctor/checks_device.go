@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // wifiNote is the field note of device.wifi: the Wi-Fi adapter of an RTX

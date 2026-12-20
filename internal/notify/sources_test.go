@@ -4,8 +4,8 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/events"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/events"
 )
 
 func failedInstance(id, model, name, class string) apitypes.Instance {

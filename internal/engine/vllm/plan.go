@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // configName is the name of the config file in the instance folder. The

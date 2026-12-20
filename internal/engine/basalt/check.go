@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // CodeSettingRefused is the code of a setting that "basalt config check"

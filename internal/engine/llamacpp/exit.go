@@ -3,7 +3,7 @@ package llamacpp
 import (
 	"strings"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // ClassifyExit says why a llama-server process ended. The log lines that the

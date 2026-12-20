@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"time"
 
-	"spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/apitypes"
 )
 
 // writeNotAvailable answers for a route whose service this daemon does not

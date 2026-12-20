@@ -7,8 +7,8 @@ import (
 	"io/fs"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/winsys"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // The IDs of the retired fixes. Each one changed one value of a power plan.

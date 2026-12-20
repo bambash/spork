@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/config"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
 )
 
 var exampleTime = time.Date(2031, 3, 4, 5, 6, 7, 0, time.UTC)

@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/apitypes"
 )
 
 // The name rules here follow the format readers of internal/models, which

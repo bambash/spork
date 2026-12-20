@@ -60,7 +60,7 @@ formatters:
   settings:
     goimports:
       local-prefixes:
-        - spork
+        - github.com/bambash/spork
 
 issues:
   max-issues-per-linter: 0

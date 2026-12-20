@@ -12,7 +12,7 @@ import (
 	"testing/iotest"
 	"time"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 // wireHealth is the health reply as a client reads it.

@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/gateway"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/gateway"
 )
 
 // stubGatewayKeys is the key service of a test. Without err every call

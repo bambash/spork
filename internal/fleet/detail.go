@@ -4,7 +4,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"spork/internal/engine"
+	"github.com/bambash/spork/internal/engine"
 )
 
 const (

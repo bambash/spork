@@ -5,8 +5,8 @@ import (
 	"errors"
 	"net/http"
 
-	"spork/internal/api/apitypes"
-	"spork/internal/models"
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/models"
 )
 
 // modelDeleteFeature is the name of the model delete in Meta.Features.

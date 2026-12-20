@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"spork/internal/engine"
-	"spork/internal/engine/enginetest"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/engine/enginetest"
 )
 
 // endpointOf starts a server on loopback with the handler and returns its
