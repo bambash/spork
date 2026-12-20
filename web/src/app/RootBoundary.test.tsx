@@ -43,7 +43,7 @@ describe("RootBoundary", () => {
     expect(within(main).getByRole("heading", { level: 1 })).toHaveTextContent("Spork stopped working");
     const alert = within(main).getByRole("alert");
     expect(alert).toHaveTextContent("Spork stopped working");
-    expect(alert).toHaveTextContent("The workbench cannot show this window. Reload to try again.");
+    expect(alert).toHaveTextContent("The workbench window failed to render. Reload to try again.");
   });
 
   test("names the browser tab after the failure, not after a page that is gone", () => {

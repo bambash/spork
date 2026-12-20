@@ -73,7 +73,7 @@ function Labels() {
 function Surfaces() {
   return (
     <>
-      <Group title="Card" note="A surface with an edge, for one thing that stands apart from the page. Pages are built from ruled sections, not from a grid of cards. A card never holds a card.">
+      <Group title="Card" note="Cards hold one distinct item. Pages use ruled sections, not card grids. Cards do not nest.">
         <div className={styles.cards}>
           <Card>
             <p>A card without a heading holds one thing.</p>
@@ -90,7 +90,7 @@ function Surfaces() {
           </Card>
         </div>
       </Group>
-      <Group title="Leader list" note="Facts as the lines of a menu: the name, a row of dots, the value. A value that is not known yet shows a dash.">
+      <Group title="Leader list" note="Leader lists show name, dots, and value. Unknown values show a dash.">
         <div className={styles.leaders}>
           <LeaderList
             unknownText="Not known yet"
@@ -104,7 +104,7 @@ function Surfaces() {
           />
         </div>
       </Group>
-      <Group title="Empty state" note="The fact, then what belongs here, then the next step. It invents no data. A flavoured title is set in the serif italic.">
+      <Group title="Empty state" note="Empty states give the fact, expected content, and next step. They never invent data. Flavoured titles use serif italic.">
         <Specimens>
           <Specimen label="Literal">
             <EmptyState title="Nothing is loaded." action={<Link href="/models">Open Models</Link>}>
@@ -197,7 +197,7 @@ function TabSets() {
             label: "Details",
             content: <p>The first tab is open. Press the arrow keys to move.</p>,
           },
-          { id: "recipe", label: "Recipe", content: <p>The settings this model starts with.</p> },
+          { id: "recipe", label: "Recipe", content: <p>Model launch settings.</p> },
           { id: "logs", label: "Logs", content: <p>The engine log.</p> },
           { id: "bench", label: "Benchmarks", content: <p>No runs yet.</p>, disabled: true },
         ]}
@@ -211,7 +211,7 @@ function Notices() {
   return (
     <Group
       title="Notice"
-      note="The first line is the literal fact. Then what happened, why, and what to do next. An error never jokes."
+      note="Notices start with the fact. Add the cause and next step. Errors do not joke."
     >
       <div className={styles.notices}>
         <Notice kind="success" title="The download finished.">
@@ -222,7 +222,7 @@ function Notices() {
           title="Memory is tight."
           actions={<Button size="small">Open Serve</Button>}
         >
-          This model fits with 1.2 GB to spare. A long context can push it over the limit.
+          1.2 GB spare. A longer context uses more memory.
         </Notice>
         <Notice
           kind="failure"
@@ -249,7 +249,7 @@ function Notices() {
             title="An engine update is ready."
             onDismiss={() => setDismissed(true)}
           >
-            sample-engine 1.4.3 is ready to install. The version in use stays until you switch.
+            Install sample-engine 1.4.3. The running version stays until the next load.
           </Notice>
         )}
       </div>
@@ -265,7 +265,7 @@ function Dialogs() {
   return (
     <Group
       title="Dialog"
-      note="Only when the task must stop until the user answers. The focus starts on the first field, or on the safe answer to a question. Tab moves in a loop inside the dialog, Escape closes it, and the focus returns to the control that opened it."
+      note="Use a dialog only for a required answer. Focus starts on the first field or safe action. Tab stays inside the dialog. Escape closes it. Focus returns to the opener."
     >
       <Specimens>
         <Specimen label="Dialog">
@@ -315,7 +315,7 @@ function Dialogs() {
           </>
         }
       >
-        <p>This deletes 8.6 GB from the models folder. A download brings the model back.</p>
+        <p>Delete 8.6 GB from the models folder. Download the model again to restore it.</p>
       </Dialog>
     </Group>
   );

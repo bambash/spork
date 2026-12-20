@@ -1,23 +1,22 @@
 # Spork design
 
-Spork is the local inference workshoppe for RTX Spark laptops. This document holds the
-product definition, the architecture, and the decision log. The roadmap is in
-[roadmap.md](roadmap.md). The machine knowledge behind the decisions is in
-[field-notes.md](field-notes.md). The look and the voice are in [brand.md](brand.md).
+Spork is the local inference workshoppe for RTX Spark laptops. This document defines the
+product, architecture and decisions. See [roadmap.md](roadmap.md) for the plan,
+[field-notes.md](field-notes.md) for the machine knowledge, and [brand.md](brand.md) for
+the look and voice.
 
-When this document and the code disagree, the code is wrong or this document is stale.
-Fix one of them in the same pull request.
+When code and this document disagree, fix one in the same pull request. The code is wrong
+or this document is stale.
 
 ## 1. Product
 
 ### 1.1 Who it is for
 
-An RTX Spark owner. The machine is a Windows 11 on Arm laptop with an NVIDIA N1X system
-on a chip: one pool of memory, part of it given to the GPU by a firmware setting. The
-owner wants to run large language models on the machine and connect coding agents and
-chat clients to them.
+Spork targets RTX Spark owners. The laptop runs Windows 11 on Arm with an NVIDIA N1X SoC.
+Firmware gives part of the shared memory pool to the GPU. The owner runs large language
+models locally and connects coding agents and chat clients to them.
 
-Spork is the first tool that owner installs. It must be useful before any engine or model
+Spork is the first tool an owner installs. It must be useful before any engine or model
 is on the disk.
 
 ### 1.2 What it does

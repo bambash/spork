@@ -30,18 +30,18 @@ Read, then write a plan and post it on the issue before you write code:
 python tools/forge.py comment <n> --body-file <file>
 ```
 
-The plan lists: the files you will add or change, the exported types and functions with
-their signatures, the tests, the risks, and open questions. Keep it under 80 lines. Then
-continue. Do not wait for an answer, unless the issue is wrong or blocked: then stop and
-say so in the issue comment and in your final report.
+List the files you will add or change, the exported types and functions with their
+signatures, the tests, the risks, and open questions. Keep the plan under 80 lines. Then
+continue. If the issue is wrong or blocked, stop. Post the reason on the issue and in your
+final report.
 
 ### 2. Implement
 
-- Your worktree and your branch already exist. Your prompt gives the worktree path
-  (`.worktrees/<issue>-<slug>` under the supervisor's checkout). **Work only inside
-  that folder.** Start every shell command with `cd <your worktree> && ...`, because
-  the shell does not keep the folder between commands. Give the file tools absolute
-  paths inside your worktree. Never change a file in the supervisor's checkout.
+- Your worktree and branch already exist. Your prompt gives the worktree path
+  (`.worktrees/<issue>-<slug>` under the supervisor's checkout). Work only inside that
+  folder. Start every shell command with `cd <your worktree> && ...`, because the shell
+  does not keep the folder between commands. Give file tools absolute paths inside your
+  worktree. Never change a file in the supervisor's checkout.
 - Check where you are before the first change: `git rev-parse --show-toplevel` and
   `git branch --show-current`.
 - Change only the files the issue allows. A test file beside a file that the issue
@@ -64,9 +64,9 @@ say so in the issue comment and in your final report.
 
 ### 3. Check
 
-Run these in your worktree, one after the other, and fix what they find. This machine has a
-model loaded and little free RAM: always set `GOFLAGS=-p=2`, and never run two builds at
-the same time.
+Run these commands in your worktree, one after the other. Fix what they find. This machine
+has a model loaded and little free RAM: always set `GOFLAGS=-p=2`, and never run two builds
+at the same time.
 
 ```
 export GOFLAGS=-p=2
@@ -86,10 +86,9 @@ Do not run the full `go test ./...` more than once, at the end.
 
 ### 4. Deliver
 
-- Commit with a Conventional Commit message. The scope is the package. The body says why.
-  The last line of the body is `Fixes #<n>`. Then a blank line and the `Co-Authored-By`
-  trailer that your own session gives you for commits. It names the model that did the
-  work. If your session gives none, use the trailer in your prompt.
+- Commit with a Conventional Commit message. Use the package as the scope. Explain why in
+  the body. End the body with `Fixes #<n>`. Add the attribution trailer supplied by your
+  session, if it has one.
 - Stage explicit paths. Never `git add -A` or `git add .`.
 - Before you push: `git fetch origin && git rebase origin/main`. If the rebase brought in
   changes to Go files, run the checks again.
@@ -97,8 +96,7 @@ Do not run the full `go test ./...` more than once, at the end.
 - Open the pull request:
   `python tools/forge.py pr-create --head <branch> --title "<commit subject>" --body-file <file>`.
   The body has `## What`, `## Why`, `## How to verify`, `## Notes for the reviewer`, then
-  `Fixes #<n>`, then a last line:
-  `🤖 Generated with [Claude Code](https://claude.com/claude-code)`.
+  `Fixes #<n>`. Include the attribution line supplied by your session, if it has one.
   State what you ran and what you did not run.
 - Wait for CI: `python tools/forge.py pr-ci <pr> --wait --timeout 1500`. If it fails, read
   the failure, fix it, push again. If you cannot see the failure reason, say so in your
@@ -129,4 +127,4 @@ Decisions: <choices the supervisor should know about>
 Needs: <files outside the allowed list, open questions, follow-up issues>
 ```
 
-Write the report as plain text. It is read by the supervisor, not by the user.
+Send the report as plain text for the supervisor. Do not address it to the user.

@@ -122,7 +122,7 @@ function Ratio({ value, min }: { readonly value: number; readonly min: number })
 function Contrast() {
   return (
     <Group
-      note="Every pair that is used together, measured from the tokens. Text needs 4.5 to 1. The edge of a control, an icon and the focus ring need 3 to 1. A test fails the build when a pair falls short."
+      note="Contrast pairs come from the tokens. Text needs 4.5:1. Controls, icons and focus rings need 3:1. Tests fail below those ratios."
     >
       <Table caption="Contrast of every colour pair, in both themes">
         <THead>
@@ -202,7 +202,7 @@ function OnTheLine() {
   return (
     <Group
       title="On the line"
-      note="A control or a label beside text sits on the baseline of that text, with an icon or without one. The hairline is the baseline."
+      note="Align controls and labels with the text baseline. The hairline marks that baseline."
     >
       <div className={styles.lines}>
         <div className={styles.line}>

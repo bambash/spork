@@ -157,7 +157,7 @@ describe("App", () => {
       expect(pageTitle()).toHaveTextContent(translate(route.title, false));
       expect(within(main).getByText(translate(route.strapline, false))).toBeInTheDocument();
       expect(within(main).getByText("Not on the menu yet")).toBeInTheDocument();
-      expect(within(main).getByText("This page is not built yet. It will hold:")).toBeInTheDocument();
+      expect(within(main).getByText("Planned content:")).toBeInTheDocument();
       expect(within(main).getByText(translate(route.summary, false))).toBeInTheDocument();
       expect(within(main).getByRole("link", { name: "Back to Home" })).toHaveAttribute("href", "/");
       expect(document.title).toBe(`${translate(route.title, false)} · Spork`);
@@ -333,9 +333,9 @@ describe("the gallery", () => {
     renderAt("/_gallery");
     const main = screen.getByRole("main");
     const index = await within(main).findByRole("navigation", { name: "Sections of the gallery" });
-    const lines = within(main).getByText(/is sample data/);
+    const lines = within(main).getByText(/are sample data/);
     expect(lines).toHaveTextContent(
-      "Every model, engine and reading on this page is sample data. Nothing here is read from this machine.",
+      "All gallery models, engines and readings are sample data. No local data is read.",
     );
     // Nothing of the gallery comes before these lines: not the index, and no section.
     const after = (other: Element): boolean =>

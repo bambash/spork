@@ -43,7 +43,7 @@ function Buttons() {
     <>
       <Group
         title="Button"
-        note="The label is a literal verb. One view has at most one primary button. The primary button is ink, not copper: copper stays rare."
+        note="Use a literal verb for each label. Keep one primary button per view. Use ink for it and reserve copper for emphasis."
       >
         <Matrix
           caption="Buttons: every variant in every state"
@@ -114,7 +114,7 @@ function Buttons() {
       <Group title="Tooltip" note="A few words on hover and on focus. Escape hides it. It never holds the only copy of a fact.">
         <Specimens>
           <Specimen label="Hover or focus the button">
-            <Tooltip text="Copies the command line that starts this model">
+            <Tooltip text="Copy the model start command">
               <Button icon={<IconCopy />}>Copy the command</Button>
             </Tooltip>
           </Specimen>
@@ -191,7 +191,7 @@ function Fields() {
               label="Variant"
               options={quantOptions}
               defaultValue="q8"
-              error="This variant does not fit in the GPU memory share."
+              error="Variant exceeds the GPU memory share."
             />
           </Specimen>
           <Specimen label="One option disabled" field>

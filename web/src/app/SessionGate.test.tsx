@@ -137,7 +137,7 @@ describe("the pages without a session", () => {
     daemon.mode = "impostor";
     await renderGate(daemon, (kind) => kind === "notSpork");
     expect(screen.getByText(/A program at 127\.0\.0\.1:7776 answered/)).toHaveTextContent(
-      "The workbench sent it nothing: no session and no sign-in.",
+      "Spork sent no session or sign-in data.",
     );
   });
 
@@ -161,7 +161,7 @@ describe("the pages without a session", () => {
     expect(screen.getByText("The workbench")).toBeInTheDocument();
     await current?.api.session.signOut();
     expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent("You signed out");
-    expect(screen.getByText(/The theme and plain speech stay as you set them/)).toBeInTheDocument();
+    expect(screen.getByText(/settings are unchanged/)).toBeInTheDocument();
   });
 
   test("says when the daemon ended the session", async () => {

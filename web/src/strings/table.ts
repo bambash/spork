@@ -115,7 +115,7 @@ export const table = {
 
   // The shared page for a route that has no page yet.
   "notbuilt.headline": { flavoured: "Not on the menu yet", literal: "Not built yet" },
-  "notbuilt.body": "This page is not built yet. It will hold:",
+  "notbuilt.body": "Planned content:",
 
   // An address that matches no route.
   "notfound.title": "Page not found",
@@ -123,13 +123,13 @@ export const table = {
   "notfound.body": "Check the address, or pick a page from the navigation.",
 
   // A page that fails while it shows.
-  "pagefail.title": "This page stopped working",
-  "pagefail.body": "The rest of the workbench still works. Reload to try again.",
+  "pagefail.title": "Workbench page failed",
+  "pagefail.body": "Other workbench pages still work. Reload to try again.",
   "pagefail.detail": "The error was:",
 
   // The whole workbench fails. The page that says so stands alone.
   "appfail.title": "Spork stopped working",
-  "appfail.body": "The workbench cannot show this window. Reload to try again.",
+  "appfail.body": "The workbench window failed to render. Reload to try again.",
 
   // Home.
   "home.serving.title": { flavoured: "Now serving", literal: "Loaded models" },
@@ -196,8 +196,8 @@ export const table = {
   "serve.fleet.failed": "The running model could not be read.",
   "serve.notAvailable.title": "Serving is not available",
   "serve.notAvailable.body":
-    "This Spork runs without the service that loads and serves models. Start Spork again. If this stays, the daemon log says why the service did not start.",
-  "serve.notAvailable.short": "No models can be served while the service is not available.",
+    "Model serving is unavailable. Start Spork again. Check the daemon log for a start failure.",
+  "serve.notAvailable.short": "Model serving is unavailable.",
   "serve.models.title": "Models to serve",
   "serve.models.caption": "Models that this Spork can serve",
   "serve.models.reading": "Reading the list of models",
@@ -439,7 +439,7 @@ export const table = {
   "engines.folders.saveFailed": "The engine folders were not saved.",
 
   // Requests.
-  "request.unknownError": "The workbench met an error it does not know. Reload the page to try again.",
+  "request.unknownError": "Unknown workbench error. Reload the page to try again.",
 
   // The Doctor page, and the findings of the doctor on Home. The grade card
   // keeps its own strings under `grade.`. Every string here is literal.
@@ -508,35 +508,35 @@ export const table = {
   "gate.signedOut.ended.title": "Your session ended",
   "gate.signedOut.strapline": { flavoured: "Staff only", literal: "Sign-in needed" },
   "gate.signedOut.lead":
-    "The workbench needs a session, and this browser has none. The command line signs a browser in with a link that works once.",
+    "The workbench requires a session. Use the command below to sign in with a one-time link.",
   "gate.signedOut.byUser.lead":
-    "This browser holds no session any more. The theme and plain speech stay as you set them.",
+    "Your theme and plain speech settings are unchanged.",
   "gate.signedOut.ended.lead":
-    "Spork does not know the session of this browser any more. A session ends 30 days after its last use, and when Spork did not stop cleanly.",
+    "This session is no longer valid. Sessions expire 30 days after last use or when Spork stops without a clean shutdown.",
   "gate.signedOut.step": "Run this on this machine. It opens the workbench, signed in.",
   "gate.code.title": "This sign-in link did not work",
   "gate.code.strapline": { flavoured: "Already picked up", literal: "Used, or too old" },
   "gate.code.lead":
-    "A sign-in link works once, and for 60 seconds. This one was used already, or it is older than that.",
+    "The link is used or expired. Sign-in links work once and expire after 60 seconds.",
   "gate.code.step": "Run the command again for a new link.",
   "gate.unreachable.title": "Spork does not answer",
   "gate.unreachable.strapline": { flavoured: "The kitchen is dark", literal: "No answer at this address" },
   "gate.unreachable.lead":
-    "Nothing answers at {host}. Spork is most likely not running. A machine that is very busy, such as while a model loads, can also be slow to answer.",
+    "No response from {host}. Start Spork or wait for a model load to finish.",
   "gate.unreachable.step": "Start Spork with this command. The session of this browser is kept.",
   "gate.unreachable.retrying": "Trying again by itself",
   "gate.notSpork.title": "Another program answers at this address",
   "gate.notSpork.strapline": "Nothing was sent to it",
   "gate.notSpork.lead":
-    "A program at {host} answered, but it could not prove that it is your Spork. The workbench sent it nothing: no session and no sign-in.",
+    "A program at {host} answered without proving its identity. Spork sent no session or sign-in data.",
   "gate.notSpork.step": "This command finds your Spork, checks it the same way, and opens the workbench at its own address.",
-  "gate.notSpork.retry": "If Spork has just started again at this address, try again.",
+  "gate.notSpork.retry": "Try again after Spork starts at this address.",
   "gate.unsupported.title": "This browser cannot check Spork",
   "gate.unsupported.strapline": "The browser gives no random numbers",
   "gate.unsupported.lead":
-    "Before the workbench sends its session, it checks that Spork is the program that answers. For that it needs random numbers from the browser, and this browser does not give them to this page.",
+    "The browser cannot verify Spork before sign-in. Random-number support is missing.",
   "gate.unsupported.detail":
-    "The workbench needs Edge 123, Chrome 123, Firefox 121 or Safari 17.5, or a later version.",
+    "Use Edge 123 or later, Chrome 123 or later, Firefox 121 or later, or Safari 17.5 or later.",
   "gate.unsupported.step": "This command opens the workbench at its own address, in the default browser.",
 
   // Actions. A control says what it does, as a literal verb.
@@ -672,7 +672,7 @@ export const table = {
   "usage.clear.failed": "The usage history was not cleared.",
   "usage.notAvailable.title": "Usage is not available",
   "usage.notAvailable.body":
-    "This Spork runs without the service that records usage. Start Spork again. If this stays, the daemon log says why the service did not start.",
+    "Usage recording is unavailable. Start Spork again. Check the daemon log for a start failure.",
   "action.clearUsage": "Clear usage",
   "action.clear": "Clear",
 
@@ -884,7 +884,7 @@ export const table = {
   "discover.card.note":
     "The model card is text from the repo. Spork shows it without pictures, and shows the address of each link as text.",
   "discover.card.table": "Table from the model card",
-  "discover.card.shortened": "Spork shows only the first part of this model card, because it is very long.",
+  "discover.card.shortened": "Spork shows the first part of this long model card.",
   "discover.card.address": "({address})",
   "discover.notAvailable.title": "Hub search is not available",
   "discover.notAvailable.body":
@@ -894,7 +894,7 @@ export const table = {
   "discover.col.download": "Download",
   "discover.choices.folder":
     "Spork downloads a choice into a new folder inside the models folder, checks each file against the Hub, and then lists the model on the Models page.",
-  "discover.choices.noDownloads": "This Spork runs without downloads. Demo mode has none.",
+  "discover.choices.noDownloads": "Downloads are unavailable. Demo mode includes no download client.",
   "discover.download.incomplete": "Parts are missing, so Spork cannot download this choice.",
   "discover.download.inList": "In the download list",
   "discover.downloads.title": { flavoured: "Deliveries", literal: "Downloads" },
@@ -1044,10 +1044,10 @@ export const table = {
   // The sign-in with the workbench password, on the page without a session.
   "gate.password.label": "Workbench password",
   "gate.password.empty": "Type the workbench password.",
-  "gate.password.refused": "This password does not work. Check it and try again.",
+  "gate.password.refused": "Password refused. Check it and try again.",
   "gate.password.tooMany": "Too many wrong passwords in the last minute. Try again in {seconds} seconds.",
-  "gate.password.noAnswer": "Spork did not answer. Try again.",
-  "gate.password.notSpork": "The answer did not come from Spork. Check the address of this page.",
+  "gate.password.noAnswer": "No response from Spork. Try again.",
+  "gate.password.notSpork": "The response is not from Spork. Check the page address.",
   "gate.password.plainHttp.title": "This connection is not encrypted",
   "gate.password.plainHttp.body":
     "Someone who can watch this network can read the password and everything on these pages. Sign in this way only on a network you trust.",
