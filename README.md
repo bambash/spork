@@ -33,9 +33,9 @@ request on the reference machine.
 |---|---|---:|---:|---|
 | Qwen4 35B-A3B | **Basalt**, NVFP4 | **124** | 6,300 to 7,400 | 13 to 16 s |
 | Qwen4 35B-A3B | **Basalt**, MXFP8 | **98** | 4,500 to 5,400 | 25 to 34 s |
-| Qwen4 35B-A3B | vLLM, FP8 | 48 | 2,500 to 3,800 | Minutes |
+| Qwen4 35B-A3B | [vLLM](https://github.com/devjeonghwan/vllm-for-rtx-spark), FP8 | 48 | 2,500 to 3,800 | Minutes |
 | DeepSeek V4.1 Flash, IQ1_M | **Basalt** | **25** | 880 | 20 s |
-| DeepSeek V4.1 Flash, IQ1_M | llama.cpp | 15 to 18.5 | 40 to 96 | 32 to 56 s |
+| DeepSeek V4.1 Flash, IQ1_M | [llama.cpp](https://github.com/ggml-org/llama.cpp) | 15 to 18.5 | 40 to 96 | 32 to 56 s |
 
 The Qwen4 rows use different quantizations. For the conditions of each measurement, see
 [Engine comparison](docs/field-notes.md#engine-comparison).
@@ -82,8 +82,9 @@ tool.
 ### More features
 
 - **Doctor:** Grades the laptop and explains each finding. Run `spork doctor`.
-- **Engines:** Runs the copies of llama.cpp (GGUF) and vLLM (safetensors) that are on your
-  disk.
+- **Engines:** Runs the copies of [llama.cpp](https://github.com/ggml-org/llama.cpp) (GGUF) and
+  [vLLM for RTX Spark](https://github.com/devjeonghwan/vllm-for-rtx-spark) (safetensors) that are on
+  your disk.
 - **Library:** Lists the models in all your model folders.
 - **Coding agents:** Sets up Claude Code, Codex, and OpenCode in one step, with a backup
   and an undo.

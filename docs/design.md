@@ -54,9 +54,9 @@ is on the disk.
 
 | Engine | Role | Formats | Notes |
 |---|---|---|---|
-| **Basalt** | Primary | `.basalt` packs | Fastest measured engine for the supported model families. Its server is Python on top of a C++/CUDA engine. |
-| **llama.cpp** | General purpose | GGUF | Widest model support. Two build channels: the upstream release and the Unsloth build that adds a GPU expert cache for very large MoE models. |
-| **vLLM (Windows Arm64 port)** | Advanced | safetensors | Batching and long context for supported checkpoints. A community port with a heavy install. |
+| **[Basalt](https://github.com/jesdga95/basalt)** | Primary | `.basalt` packs | Fastest measured engine for the supported model families. Its server is Python on top of a C++/CUDA engine. |
+| **[llama.cpp](https://github.com/ggml-org/llama.cpp)** | General purpose | GGUF | Widest model support. Two build channels: the upstream release and the Unsloth build that adds a GPU expert cache for very large MoE models. |
+| **[vLLM (Windows Arm64 port)](https://github.com/devjeonghwan/vllm-for-rtx-spark)** | Advanced | safetensors | Batching and long context for supported checkpoints. A community port with a heavy install. |
 
 The engine contract is in section 4. A fourth engine, the **fake engine**, exists for
 tests, demos and screenshots. It needs no GPU.

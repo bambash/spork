@@ -42,6 +42,8 @@ another machine.
 
 ## Basalt
 
+Repository: [jesdga95/basalt](https://github.com/jesdga95/basalt).
+
 | ID | Lesson | Evidence | What Spork does |
 |---|---|---|---|
 | FN-30 | `basalt serve` is three processes: a launcher, a Python server, and one engine per loaded model. The launcher's job object stops the others when it ends. | Upstream; Measured | The adapter owns and stops the launcher. The throttle guard covers the tree. |
@@ -62,6 +64,8 @@ another machine.
 
 ## llama.cpp
 
+Repository: [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp).
+
 | ID | Lesson | Evidence | What Spork does |
 |---|---|---|---|
 | FN-50 | The CUDA runtime libraries must sit beside `llama-server.exe`. | Reported (NVIDIA guide); Measured | Managed install lays them out. Doctor check `engine.llamacpp`. |
@@ -72,6 +76,8 @@ another machine.
 | FN-55 | The startup memory probe prints an alarming line that is expected. | Reported (NVIDIA guide) | The error advisor ignores it. |
 
 ## vLLM (Windows Arm64 port)
+
+Repository: [devjeonghwan/vllm-for-rtx-spark](https://github.com/devjeonghwan/vllm-for-rtx-spark).
 
 | ID | Lesson | Evidence | What Spork does |
 |---|---|---|---|
