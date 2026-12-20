@@ -116,7 +116,7 @@ next push that starts it collects those commits too.
 ### Turn on releases
 
 Do these steps once, after the work has moved to GitHub. While the work still happens on
-another forge, leave releases off: a release pull request merged on GitHub would make the
+another server, leave releases off: a release pull request merged on GitHub would make the
 two `main` branches differ.
 
 1. In **Actions → General → Workflow permissions**, turn on **Allow GitHub Actions to
@@ -125,7 +125,8 @@ two `main` branches differ.
 2. In **Actions → General → Actions permissions**, add these actions to the allowed list,
    with `@*`: `googleapis/release-please-action`, `actions/upload-artifact`,
    `actions/download-artifact`, `actions/attest-build-provenance`, `actions/attest` (which
-   `actions/attest-build-provenance` calls), and `anchore/sbom-action`.
+   `actions/attest-build-provenance` calls), `anchore/sbom-action`, and
+   `anchore/sbom-action/download-syft`.
 3. Let the workflow create release tags. release-please makes the tag `v<version>` with
    the token of the workflow, and a tag ruleset that restricts creations blocks it. In the
    tag ruleset of [Branches and tags](#branches-and-tags), restrict only updates and
@@ -495,7 +496,7 @@ In **Actions → General**:
   `actions/upload-pages-artifact`, `actions/deploy-pages`, `github/codeql-action/init`,
   `github/codeql-action/analyze`, `dorny/paths-filter`, `googleapis/release-please-action`,
   `actions/upload-artifact`, `actions/download-artifact`, `actions/attest-build-provenance`,
-  `actions/attest`, `anchore/sbom-action`. Turn on "Require actions to be pinned to a
+  `actions/attest`, `anchore/sbom-action`, `anchore/sbom-action/download-syft`. Turn on "Require actions to be pinned to a
   full-length commit SHA". When a workflow starts to use another action, the same change adds it
   to this list.
 - **Approval for running fork pull request workflows from contributors**: "Require approval for
@@ -525,7 +526,8 @@ gh api -X PUT repos/bambash/spork/actions/permissions/selected-actions --input -
     "actions/download-artifact@*",
     "actions/attest-build-provenance@*",
     "actions/attest@*",
-    "anchore/sbom-action@*"
+    "anchore/sbom-action@*",
+    "anchore/sbom-action/download-syft@*"
   ]
 }
 EOF

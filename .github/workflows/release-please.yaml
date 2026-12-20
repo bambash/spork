@@ -4,7 +4,7 @@
 # the GitHub release, and the last step starts release.yaml for the tag.
 #
 # The job runs only when the repository variable RELEASES_ENABLED is "true".
-# While the work happens on another forge, a release pull request merged here
+# While the work happens on another server, a release pull request merged here
 # would make the two main branches differ. docs/releasing.md says when and
 # how to turn it on.
 name: Release Please

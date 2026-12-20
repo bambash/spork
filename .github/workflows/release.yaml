@@ -291,11 +291,11 @@ jobs:
           if assets="$(gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null)"; then
             # A published archive keeps its checksum: the site, winget and
             # users may hold it already.
-            if grep -qx SHA256SUMS <<<"$assets"; then
-              gh release download "$TAG" --pattern SHA256SUMS --dir published
-              old="$(awk -v f="$archive" '$2 == f {print $1}' published/SHA256SUMS)"
-              new="$(awk -v f="$archive" '$2 == f {print $1}' dist/out/SHA256SUMS)"
-              if [ -n "$old" ] && [ "$old" != "$new" ]; then
+            if grep -qx "$archive" <<<"$assets"; then
+              gh release download "$TAG" --pattern "$archive" --dir published
+              old="$(sha256sum "published/$archive" | cut -d ' ' -f 1)"
+              new="$(sha256sum "dist/out/$archive" | cut -d ' ' -f 1)"
+              if [ "$old" != "$new" ]; then
                 echo "::error title=Release files::Release $TAG holds $archive with SHA-256 $old. This run built $new. docs/releasing.md says how to replace published files."
                 exit 1
               fi
