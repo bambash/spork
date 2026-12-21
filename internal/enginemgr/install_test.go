@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -98,6 +99,9 @@ func newLinuxFixture(t *testing.T) *fixture {
 }
 
 func TestInstallLinuxBasalt(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Linux executable bits are not available on Windows")
+	}
 	fx := newLinuxFixture(t)
 	in := fx.installer()
 	_, err := in.Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion})
@@ -145,6 +149,9 @@ func TestInstallLinuxBasalt(t *testing.T) {
 }
 
 func TestInstallLinuxReportsDoctorFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Linux executable bits are not available on Windows")
+	}
 	fx := newLinuxFixture(t)
 	fx.runner.doctorExit = 1
 	in := fx.installer()
@@ -160,6 +167,9 @@ func TestInstallLinuxReportsDoctorFailure(t *testing.T) {
 }
 
 func TestInstallLinuxReportsMissingCublas(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Linux executable bits are not available on Windows")
+	}
 	fx := newLinuxFixture(t)
 	fx.runner.doctorExit = 1
 	fx.runner.extraTail = []string{"error: libcublas.so.13 not found"}

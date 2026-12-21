@@ -619,11 +619,6 @@ func writeEntry(ctx context.Context, root *os.Root, plan entryPlan, buf []byte) 
 		return err
 	}
 	defer src.Close()
-	return writeEntryFromReader(ctx, root, plan, src, buf)
-}
-
-// writeEntryFromReader writes one regular file from src. The caller owns src.
-func writeEntryFromReader(ctx context.Context, root *os.Root, plan entryPlan, src io.Reader, buf []byte) error {
 	perm := fs.FileMode(0o644)
 	if plan.mode&0o111 != 0 {
 		perm = 0o755

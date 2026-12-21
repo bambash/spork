@@ -68,7 +68,6 @@ func (c *Client) writeTarEntries(ctx context.Context, root *os.Root, reader *tar
 		return dir && old.dir && old.name == name
 	}
 
-	buf := make([]byte, copyBuffer)
 	entries := 0
 	var total uint64
 	for {
@@ -128,17 +127,14 @@ func (c *Client) writeTarEntries(ctx context.Context, root *os.Root, reader *tar
 			name: header.Name, mode: mode, size: uint64(header.Size),
 			path: filepath.Join(parts...), dir: dir,
 		}
-		folder := plan.path
-		if !dir {
-			folder = filepath.Dir(plan.path)
-		}
-		if folder != "." {
-			if err := root.MkdirAll(folder, 0o755); err != nil {
-				return fmt.Errorf("unpack the archive entry %q: %w", header.Name, err)
-			}
-		}
 		if dir {
+			if err := writeEntries(ctx, root, []entryPlan{plan}); err != nil {
+				return err
+			}
 			continue
+		}
+		plan.open = func() (io.ReadCloser, error) {
+			return io.NopCloser(tarContentReader{reader}), nil
 		}
 
 		if plan.size > uint64(limits.MaxFileBytes) {
@@ -154,13 +150,8 @@ func (c *Client) writeTarEntries(ctx context.Context, root *os.Root, reader *tar
 		if _, err := c.checkSpace(filepath.Dir(destDir), plan.size); err != nil {
 			return err
 		}
-		if err := writeEntryFromReader(ctx, root, plan, tarContentReader{reader}, buf); err != nil {
-			var refused *ArchiveError
-			if errors.As(err, &refused) {
-				refused.Entry = header.Name
-				return refused
-			}
-			return fmt.Errorf("unpack the archive entry %q: %w", header.Name, err)
+		if err := writeEntries(ctx, root, []entryPlan{plan}); err != nil {
+			return err
 		}
 	}
 }
