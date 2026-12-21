@@ -35,6 +35,11 @@ describe("the route registry", () => {
     expect(routeById("gallery")?.path).toBe("/_gallery");
   });
 
+  test("keeps the setup page at /setup, out of the navigation", () => {
+    expect(routeById("setup")?.path).toBe("/setup");
+    expect(nav.some((entry) => entry.route === "setup")).toBe(false);
+  });
+
   test("keeps the About page at /about, out of the navigation", () => {
     expect(routeById("about")?.path).toBe("/about");
     expect(nav.some((entry) => entry.route === "about")).toBe(false);
