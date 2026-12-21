@@ -710,6 +710,8 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 		request(http.MethodDelete, "/api/v1/notifications", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/settings/updates", at, withBearer(s.token)),
 		request(http.MethodPut, "/api/v1/settings/updates", at, withBearer(s.token), withJSON(`{"check":false}`)),
+		request(http.MethodGet, "/api/v1/setup", at, withBearer(s.token)),
+		request(http.MethodPut, "/api/v1/setup", at, withBearer(s.token), withJSON(`{"replied":false}`)),
 
 		request(http.MethodGet, "/api/v1/nothing", at, withBearer(s.token)),
 		request(http.MethodDelete, "/api/v1/meta", at, withBearer(s.token)),

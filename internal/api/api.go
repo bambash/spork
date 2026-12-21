@@ -300,6 +300,9 @@ type Server struct {
 
 	auth *authenticator
 
+	// setup keeps the choices of the first-run setup in the state folder.
+	setup *setupStore
+
 	// version is the identity of this build. The device report writes it.
 	version version.Info
 	// privateWords returns the words that a device report must not hold.
@@ -400,6 +403,7 @@ func New(opts Options) (*Server, error) {
 		origin:                "http://" + host,
 		aliases:               []string{"localhost:" + strconv.Itoa(opts.ControlPort)},
 		auth:                  auth,
+		setup:                 newSetupStore(opts.Layout, now, log),
 		version:               opts.Version,
 		privateWords:          privateWords,
 		mux:                   http.NewServeMux(),
