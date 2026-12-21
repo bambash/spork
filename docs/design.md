@@ -145,6 +145,7 @@ The table is in layer order: entry points first, leaf packages last.
 | `internal/install` | Per-user install, uninstall, start at sign-in. |
 | `internal/fetch` | Verified downloads, the release-feed client, signature checks. |
 | `internal/proc` | Process start, trees, identity, stop, log capture. |
+| `internal/tlscert` | The certificate authority of Spork and the certificate of the workbench: making, reading and issuing again, and the fingerprints. It imports config and store and nothing else from Spork. |
 | `internal/config` | Home directory, file layout, the config file, defaults, validation. |
 | `internal/store` | Atomic files, JSON files and append-only logs. |
 | `internal/events` | In-process publish and subscribe. Services publish; the API streams it to the workbench. |
@@ -183,6 +184,8 @@ run\daemon.lock        held by the running daemon, so a second one does not star
 run\admin.token        admin API token (readable by the user only)
 run\sessions.json      the workbench sessions, as digests (readable by the user only)
 run\password.json      the workbench password as a salted PBKDF2 hash, when one is set (readable by the user only)
+run\ca.pem, run\ca.key            the certificate authority of Spork and its key (readable by the user only), made at the first start with the workbench on the network
+run\workbench.pem, run\workbench.key   the certificate of the workbench on the network and its key (readable by the user only)
 run\instances\<id>\    files of one engine start: its key files (owner only), a rendered config
 state\*.json           fleet, the saved launch settings of each model (model-settings.json, readable by the user only), the facts that the owner sets for the model list of the gateway (model-facts.json, readable by the user only), installations, jobs, doctor journal, integrations journal (integrations-journal.json: one entry for each applied change, with the SHA-256 of what Spork wrote; no key value), API keys as salted hashes (keys.json, readable by the user only) and their last use (keys-used.json), notifications (notifications.json, readable by the user only: at most 200 notifications, and the key of each dismissed one for 30 days)
 <file>.spork-backup-<UTC time>   a copy beside a settings file of another program, made before Spork changes that file on an applied integration (owner only); Undo puts it back and removes it
