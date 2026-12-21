@@ -169,6 +169,10 @@ type Services struct {
 	Chat http.Handler `feature:"chat"`
 	// Vitals holds the samples of the vitals sampler.
 	Vitals Vitals `feature:"vitals"`
+	// Fit says whether the models fit the machine, before a load. It is nil
+	// when the fit model has no table, and the routes then answer
+	// not_available.
+	Fit Fit `feature:"fit"`
 	// GatewaySettings reads and changes the address, the port and the
 	// engines of the load on demand of the gateway while the daemon runs.
 	GatewaySettings GatewaySettings `feature:"gateway_settings"`

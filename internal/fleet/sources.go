@@ -109,6 +109,14 @@ type Installs interface {
 	Installation(ctx context.Context, id engine.ID) (engine.Installation, engine.Capabilities, error)
 }
 
+// KeptInstalls is an Installs that also says which copy it has already
+// found. The fit route uses it, because it may read no copy that a search
+// would have to find. Kept never searches and never runs a program. It
+// reports false for an engine whose copy is not kept.
+type KeptInstalls interface {
+	Kept(id engine.ID) (Install, bool)
+}
+
 // Install is one copy of an engine, with what it can do.
 type Install struct {
 	// Installation is the copy.
@@ -139,6 +147,12 @@ func NewStaticInstalls(installs ...Install) (*StaticInstalls, error) {
 		s.byEngine[id] = in
 	}
 	return s, nil
+}
+
+// Kept returns the copy of the engine, when the list holds one.
+func (s *StaticInstalls) Kept(id engine.ID) (Install, bool) {
+	in, ok := s.byEngine[id]
+	return in, ok
 }
 
 // Installation returns the copy of the engine.

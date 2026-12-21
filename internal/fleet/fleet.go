@@ -21,6 +21,7 @@ import (
 	"github.com/bambash/spork/internal/config"
 	"github.com/bambash/spork/internal/engine"
 	"github.com/bambash/spork/internal/events"
+	"github.com/bambash/spork/internal/fit"
 	"github.com/bambash/spork/internal/machine"
 	"github.com/bambash/spork/internal/proc"
 	"github.com/bambash/spork/internal/recipe"
@@ -130,6 +131,19 @@ type Deps struct {
 	// Recipes are the rules that propose launch settings. Nil means
 	// recipe.Builtin().
 	Recipes *recipe.Rules
+	// FitCoefficients is the table of the fit model. Nil turns the fit
+	// routes off: FitList and Fit then fail, and the daemon does not offer
+	// them.
+	FitCoefficients *fit.Coefficients
+	// Samples returns the vitals samples, oldest first. The fit model reads
+	// the window of samples since the last instance ended. Nil means that
+	// no sample is ever read, so every verdict is machine_settling.
+	Samples func() []apitypes.Vitals
+	// MachineKept returns the machine profile that any caller read last.
+	// The fit route uses it for the proposed launch settings, so it never
+	// reads the machine itself. Nil, or a false result, means that no
+	// profile is kept, and the proposal gives no value.
+	MachineKept func() (machine.Profile, bool)
 }
 
 // StartRequest names the model to start and its launch settings.
@@ -257,6 +271,19 @@ type Manager struct {
 	// Swap call it with mu held, so it must take no lock that is held while
 	// the fleet is called.
 	prepCheck func() (busy bool, job string)
+	// fitKept is the machine reading that the start of the instance kept. It
+	// lives in memory only. The fit route reads it while an instance has not
+	// ended, and it is dropped when none may still run.
+	fitKept *fit.Machine
+	// fitCoef is the table of the fit model. It is nil when the fit routes
+	// are off.
+	fitCoef *fit.Coefficients
+	// fitSamples, fitMachineKept and fitEvaluate are the inputs of the fit
+	// route. Each is set by New. fitEvaluate is fit.Evaluate unless a test
+	// replaces it.
+	fitSamples     func() []apitypes.Vitals
+	fitMachineKept func() (machine.Profile, bool)
+	fitEvaluate    func(fit.Input, fit.Coefficients) fit.Verdict
 }
 
 // queued is one event in the outbox.
@@ -426,6 +453,10 @@ func New(deps Deps) (*Manager, error) {
 	if deps.Recipes != nil {
 		m.recipes = *deps.Recipes
 	}
+	m.fitCoef = deps.FitCoefficients
+	m.fitSamples = deps.Samples
+	m.fitMachineKept = deps.MachineKept
+	m.fitEvaluate = fit.Evaluate
 	// The watchers outlive every call that starts one, so no context of a
 	// caller covers them.
 	m.ctx, m.cancel = context.WithCancel(context.Background())

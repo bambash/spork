@@ -173,6 +173,18 @@ func (f *foundInstalls) known(id engine.ID) (engine.Installation, bool) {
 	return in.Installation, ok
 }
 
+// Kept returns the copy of the engine that a start or a search kept in this run
+// of the daemon, with what it can do. It never searches and never probes. It
+// takes the same lock as the other methods, so it waits for a search or a list
+// that runs, and the fit route answers after that search ends. It satisfies
+// fleet.KeptInstalls.
+func (f *foundInstalls) Kept(id engine.ID) (fleet.Install, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	in, ok := f.found[id]
+	return in, ok
+}
+
 // listCopies returns what the engine list shows of the engine: the copies
 // that the record holds for the folders of engines.dirs, in the order of
 // the folders, the default copy, and the copy that the card shows. It
