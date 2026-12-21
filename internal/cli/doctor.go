@@ -67,8 +67,8 @@ func defaultDoctorDeps() *doctorDeps {
 			NetAdapters: winsys.NetAdapters,
 			Power:       doctor.SystemPower(),
 			Env:         doctor.SystemEnv(),
-			// The engine checks read the record file only. The command runs
-			// no engine, so it has no release lists and says so.
+			// The engine checks read the record file only. The command starts
+			// no engine and builds no installer, so it has no release lists.
 			Engines: doctor.RecordedEngines(doctorAdapters(),
 				filepath.Join(layout.StateDir(), enginemgr.FileName), cfg.Engines.Dirs),
 		})

@@ -259,7 +259,7 @@ func buildServices(ctx context.Context, w *wiring) error {
 	// checks.
 	var doctorEngines *doctor.EngineSource
 	if w.installs != nil {
-		doctorEngines = newDoctorEngines(w.engines.engines, w.installs.records, func() api.EngineInstalls {
+		doctorEngines = newDoctorEngines(w.engines.engines, w.installs.records, w.cfg.Engines.Dirs, func() api.EngineInstalls {
 			return w.services.EngineInstalls
 		})
 	}
@@ -1131,22 +1131,23 @@ func raiseWorkbenchHTTPS(ctx context.Context, w *wiring, notes *notify.Center) {
 }
 
 // newDoctorEngines gives the doctor the record of the engine copies and the
-// cached release lists. The engines come in the order of the daemon. Copies
-// reads the record and holds no lock of the engine search, so a running
-// search never blocks the doctor. installs is read at each call, because the
-// engine installs are built after the doctor. A nil installs gives an error,
-// and the update state then says that it is not checked.
-func newDoctorEngines(adapters []engine.Engine, records *enginemgr.Store, installs func() api.EngineInstalls) *doctor.EngineSource {
+// release lists read from the installer. Copies follow the order of the
+// engine folders, as the start does (recordsLocked), so the copy that the
+// doctor names is the one a start uses. It reads the record and holds no lock
+// of the engine search, so a running search never blocks the doctor. installs
+// is read at each call, because the installer is set after the doctor is built.
+func newDoctorEngines(adapters []engine.Engine, records *enginemgr.Store, dirs []string, installs func() api.EngineInstalls) *doctor.EngineSource {
 	refs := make([]doctor.EngineRef, 0, len(adapters))
 	for _, a := range adapters {
 		refs = append(refs, doctor.EngineRef{ID: a.ID(), Name: a.Name()})
 	}
+	folders := cleanFolders(dirs)
 	return &doctor.EngineSource{
 		Engines: refs,
 		Copies: func(_ context.Context, id engine.ID) ([]enginemgr.Record, string, error) {
 			var out []enginemgr.Record
-			for _, r := range records.Records() {
-				if r.Engine == id {
+			for _, dir := range folders {
+				if r, ok := records.Get(enginemgr.RecordID(id, dir)); ok {
 					out = append(out, r)
 				}
 			}
@@ -1155,7 +1156,7 @@ func newDoctorEngines(adapters []engine.Engine, records *enginemgr.Store, instal
 		Releases: func(ctx context.Context, id engine.ID) (apitypes.EngineReleases, error) {
 			s := installs()
 			if s == nil {
-				return apitypes.EngineReleases{}, errors.New("the engine installs are not built yet")
+				return apitypes.EngineReleases{}, errors.New("the engine installer is not built yet")
 			}
 			return s.Releases(ctx, string(id), false)
 		},

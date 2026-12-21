@@ -20,7 +20,8 @@ var engRefs = []EngineRef{
 	{ID: engine.VLLM, Name: "vLLM"},
 }
 
-// engRecord returns a recorded copy in a folder under t.TempDir.
+// engRecord returns a recorded copy in a folder under t.TempDir. The health
+// and the problems are the ones that the probe of the engine gives for them.
 func engRecord(t *testing.T, id engine.ID, name string, health engine.Health, version string, problems ...engine.Problem) enginemgr.Record {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), name)
@@ -30,6 +31,18 @@ func engRecord(t *testing.T, id engine.ID, name string, health engine.Health, ve
 		Problems: problems, Checked: exampleTime,
 	}
 }
+
+// Problems as the probes write them, for the codes of the tests.
+var (
+	basaltDLLMissing = engine.Problem{Code: "library_missing",
+		Message: "The library cublas64_13.dll is not beside basalt.exe and not in a folder of the search path. Copy the cuBLAS 13 libraries for Windows on Arm next to basalt.exe, or let Spork repair the install."}
+	basaltVision = engine.Problem{Code: "vision_sidecar_missing",
+		Message: "basalt-vision.exe is missing from the bin folder. Models still serve, and images work with \"vision dynamic\" only."}
+	llamaServerMissing = engine.Problem{Code: "server_library_missing",
+		Message: "llama-server.exe is missing beside llama-server.exe, so the program cannot start. Install the copy again."}
+	llamaCUDARuntime = engine.Problem{Code: "cuda_runtime_missing",
+		Message: "The CUDA runtime libraries (cudart64_13.dll) are not beside llama-server.exe and not in a folder of PATH, so the GPU backend cannot load and the server runs on the CPU only. Copy them next to llama-server.exe."}
+)
 
 // engSource returns a source with the copies of each engine. An engine
 // without copies has none in the map.
@@ -71,7 +84,7 @@ func TestEngineCheckNoEngineInstalled(t *testing.T) {
 }
 
 func TestEngineCheckNoEngineCanRun(t *testing.T) {
-	broken := engRecord(t, engine.LlamaCpp, "llama", engine.HealthBroken, "b5000")
+	broken := engRecord(t, engine.LlamaCpp, "llama", engine.HealthBroken, "b5000", llamaServerMissing)
 	src := engSource(map[engine.ID][]enginemgr.Record{engine.LlamaCpp: {broken}}, nil)
 	if r := engRun(t, src, engine.Basalt); r.Status != apitypes.DoctorWarn || r.Summary != "No engine can run." {
 		t.Errorf("basalt = %s %q, want warn %q", r.Status, r.Summary, "No engine can run.")
@@ -102,9 +115,9 @@ func TestEngineCheckHealthy(t *testing.T) {
 }
 
 func TestEngineCheckMissingLibrary(t *testing.T) {
-	rec := engRecord(t, engine.Basalt, "basalt", engine.HealthBroken, "0.10.0",
-		engine.Problem{Code: "library_missing", Message: "The library cublas64_13.dll is missing."},
-		engine.Problem{Code: "library_missing", Message: "The library cublasLt64_13.dll is missing."})
+	rec := engRecord(t, engine.Basalt, "basalt", engine.HealthBroken, "0.10.0", basaltDLLMissing,
+		engine.Problem{Code: "library_missing",
+			Message: "The library cublasLt64_13.dll is not beside basalt.exe and not in a folder of the search path."})
 	src := engSource(map[engine.ID][]enginemgr.Record{engine.Basalt: {rec}}, nil)
 	r := engRun(t, src, engine.Basalt)
 	if r.Status != apitypes.DoctorWarn {
@@ -126,11 +139,16 @@ func TestEngineCheckMissingLibrary(t *testing.T) {
 	}
 }
 
+// TestEngineCheckLlamaCppRuntimeMissingGivesFN50 uses the health that the
+// llama.cpp probe gives for this code: degraded.
 func TestEngineCheckLlamaCppRuntimeMissingGivesFN50(t *testing.T) {
-	rec := engRecord(t, engine.LlamaCpp, "llama", engine.HealthBroken, "b5000",
-		engine.Problem{Code: "cuda_runtime_missing", Message: "The CUDA runtime is missing."})
+	rec := engRecord(t, engine.LlamaCpp, "llama", engine.HealthDegraded, "b5000", llamaCUDARuntime)
 	src := engSource(map[engine.ID][]enginemgr.Record{engine.LlamaCpp: {rec}}, nil)
-	if r := engRun(t, src, engine.LlamaCpp); r.FieldNote != "FN-50" {
+	r := engRun(t, src, engine.LlamaCpp)
+	if r.Status != apitypes.DoctorInfo {
+		t.Errorf("status = %s, want info", r.Status)
+	}
+	if r.FieldNote != "FN-50" {
 		t.Errorf("field note = %q, want FN-50", r.FieldNote)
 	}
 }
@@ -138,9 +156,8 @@ func TestEngineCheckLlamaCppRuntimeMissingGivesFN50(t *testing.T) {
 func TestEngineCheckIsCalm(t *testing.T) {
 	ok := engRecord(t, engine.Basalt, "basalt-ok", engine.HealthOK, "0.10.0")
 	llama := engRecord(t, engine.LlamaCpp, "llama-ok", engine.HealthOK, "b5000")
-	broken := engRecord(t, engine.Basalt, "basalt-broken", engine.HealthBroken, "0.9.0")
-	degraded := engRecord(t, engine.Basalt, "basalt-degraded", engine.HealthDegraded, "0.10.0",
-		engine.Problem{Code: "slow_disk", Message: "The folder is on a slow disk."})
+	broken := engRecord(t, engine.Basalt, "basalt-broken", engine.HealthBroken, "0.9.0", basaltDLLMissing)
+	degraded := engRecord(t, engine.Basalt, "basalt-degraded", engine.HealthDegraded, "0.10.0", basaltVision)
 	tests := []struct {
 		name   string
 		copies map[engine.ID][]enginemgr.Record
@@ -183,26 +200,38 @@ func TestEngineCheckIsCalm(t *testing.T) {
 			t.Errorf("copies = %q, want 2, 1 can run", v)
 		}
 	})
-	t.Run("a degraded copy gives its first problem as the explanation", func(t *testing.T) {
+	t.Run("a degraded copy gives the message of its problem as the explanation", func(t *testing.T) {
 		src := engSource(map[engine.ID][]enginemgr.Record{engine.Basalt: {degraded}}, nil)
-		if r := engRun(t, src, engine.Basalt); r.Explanation != "The folder is on a slow disk." {
+		if r := engRun(t, src, engine.Basalt); r.Explanation != basaltVision.Message {
 			t.Errorf("explanation = %q", r.Explanation)
 		}
 	})
 }
 
-func TestEngineCheckHidesTheProbeFailedMessage(t *testing.T) {
+// TestEngineCheckShowsOnlyTheCodeOfAnUnknownProblem checks that a message
+// which is not fixed text never reaches the report: an unknown code, a
+// self-check that holds a check's output, and a probe failure that holds a
+// path.
+func TestEngineCheckShowsOnlyTheCodeOfAnUnknownProblem(t *testing.T) {
 	folder := filepath.Join(t.TempDir(), "private", "basalt")
-	rec := engRecord(t, engine.Basalt, "basalt", engine.HealthBroken, "0.10.0",
-		engine.Problem{Code: "probe_failed", Message: "Spork could not start " + filepath.Join(folder, "basalt.exe")})
-	src := engSource(map[engine.ID][]enginemgr.Record{engine.Basalt: {rec}}, nil)
-	r := engRun(t, src, engine.Basalt)
-	assertNoFolder(t, r, folder)
-	if strings.Contains(r.Summary+r.Explanation, folder) {
-		t.Errorf("summary or explanation holds the folder: %q %q", r.Summary, r.Explanation)
+	tests := []struct {
+		name    string
+		problem engine.Problem
+	}{
+		{"an unknown code", engine.Problem{Code: "some_new_code", Message: "Spork found " + filepath.Join(folder, "x.exe")}},
+		{"a self-check with its output", engine.Problem{Code: "self_check_vllm", Message: "The check found " + filepath.Join(folder, "vllm")}},
+		{"a probe failure", engine.Problem{Code: "probe_failed", Message: "Spork could not start " + filepath.Join(folder, "basalt.exe")}},
 	}
-	if v, _ := evidenceOf(r, "problem"); v != "probe_failed: "+probeFailedText {
-		t.Errorf("problem = %q, want the fixed text", v)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := engRecord(t, engine.Basalt, "basalt", engine.HealthBroken, "0.10.0", tt.problem)
+			src := engSource(map[engine.ID][]enginemgr.Record{engine.Basalt: {rec}}, nil)
+			r := engRun(t, src, engine.Basalt)
+			assertNoFolder(t, r, folder)
+			if v, _ := evidenceOf(r, "problem"); v != tt.problem.Code {
+				t.Errorf("problem = %q, want the code alone", v)
+			}
+		})
 	}
 }
 
@@ -261,13 +290,13 @@ func TestMissingLibraries(t *testing.T) {
 		problems []engine.Problem
 		want     []string
 	}{
-		{"none", []engine.Problem{{Code: "other", Message: "Something else."}}, nil},
+		{"none", []engine.Problem{{Code: "not_runnable", Message: "llama-server.exe did not run."}}, nil},
 		{"two names, once each", []engine.Problem{
 			{Code: "library_missing", Message: "cublas64_13.dll is missing."},
-			{Code: "library_missing", Message: "cublasLt64_13.dll and cublas64_13.dll are missing."},
+			{Code: "cuda_libraries_missing", Message: "The CUDA libraries of torch are missing (cublasLt64_13.dll, cublas64_13.dll)."},
 		}, []string{"cublas64_13.dll", "cublasLt64_13.dll"}},
-		{"a probe failure is left out", []engine.Problem{
-			{Code: "probe_failed", Message: "Spork could not read " + filepath.Join("x", "hidden.dll")},
+		{"a code that is not fixed text is left out", []engine.Problem{
+			{Code: "some_new_code", Message: "Spork read hidden.dll."},
 		}, nil},
 	}
 	for _, tt := range tests {
@@ -279,8 +308,8 @@ func TestMissingLibraries(t *testing.T) {
 	}
 }
 
-// assertNoFolder fails when an evidence value, the summary or the
-// explanation holds the folder.
+// assertNoFolder fails when an evidence value, the summary or the explanation
+// holds the folder.
 func assertNoFolder(t *testing.T, r Result, folder string) {
 	t.Helper()
 	if folder == "" {

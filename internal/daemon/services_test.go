@@ -35,17 +35,18 @@ func TestNewDoctorEnginesReadsTheStore(t *testing.T) {
 	dirA := filepath.Join(t.TempDir(), "engines-a")
 	dirB := filepath.Join(t.TempDir(), "engines-b")
 	store := enginemgr.Open("", nil, nil, nil)
-	note := func(id engine.ID, dir, version string, health engine.Health) enginemgr.Record {
+	note := func(id engine.ID, dir, version string, health engine.Health, problems ...engine.Problem) enginemgr.Record {
 		t.Helper()
 		r, err := store.Note(id, dir, engine.Installation{Engine: id, Version: version,
-			Root: dir, Executable: filepath.Join(dir, "program.exe"), Health: health})
+			Root: dir, Executable: filepath.Join(dir, "program.exe"), Health: health, Problems: problems})
 		if err != nil {
 			t.Fatalf("note the copy: %v", err)
 		}
 		return r
 	}
 	note(engine.Basalt, dirA, "0.10.0", engine.HealthOK)
-	saved := note(engine.Basalt, dirB, "0.9.0", engine.HealthBroken)
+	saved := note(engine.Basalt, dirB, "0.9.0", engine.HealthBroken,
+		engine.Problem{Code: "library_missing", Message: "The library cublas64_13.dll is not beside basalt.exe."})
 	note(engine.LlamaCpp, dirA, "b5000", engine.HealthOK)
 	if err := store.SetDefault(engine.Basalt, saved.ID); err != nil {
 		t.Fatalf("set the default: %v", err)
@@ -53,7 +54,7 @@ func TestNewDoctorEnginesReadsTheStore(t *testing.T) {
 
 	adapters := []engine.Engine{basalt.New(basalt.Options{}), llamacpp.New(llamacpp.Deps{})}
 	spy := &releaseSpy{}
-	src := newDoctorEngines(adapters, store, func() api.EngineInstalls { return spy })
+	src := newDoctorEngines(adapters, store, []string{dirA, dirB}, func() api.EngineInstalls { return spy })
 	if len(src.Engines) != 2 || src.Engines[0].ID != engine.Basalt || src.Engines[1].ID != engine.LlamaCpp {
 		t.Fatalf("engines = %v, want Basalt then llama.cpp", src.Engines)
 	}
@@ -71,7 +72,7 @@ func TestNewDoctorEnginesReadsTheStore(t *testing.T) {
 		t.Errorf("the installer got %q with refresh %t, want basalt without a refresh", spy.engineID, spy.refresh)
 	}
 
-	none := newDoctorEngines(adapters, store, func() api.EngineInstalls { return nil })
+	none := newDoctorEngines(adapters, store, []string{dirA, dirB}, func() api.EngineInstalls { return nil })
 	if _, err := none.Releases(ctx, engine.Basalt); err == nil {
 		t.Errorf("releases without installs = %v, want an error", err)
 	}
@@ -132,5 +133,32 @@ func TestBenchTargetOfDropsAnUnusableLoadTime(t *testing.T) {
 				t.Errorf("kept the load time = %v, want %v (value %v)", kept, tt.want, tt.v)
 			}
 		})
+	}
+}
+
+// TestNewDoctorEnginesOrdersCopiesAsAStartDoes checks the rule with two
+// runnable copies in two folders: with no saved default, the copy in the first
+// folder is the one that a start uses.
+func TestNewDoctorEnginesOrdersCopiesAsAStartDoes(t *testing.T) {
+	first := filepath.Join(t.TempDir(), "first")
+	second := filepath.Join(t.TempDir(), "second")
+	store := enginemgr.Open("", nil, nil, nil)
+	for _, dir := range []string{second, first} {
+		if _, err := store.Note(engine.Basalt, dir, engine.Installation{Engine: engine.Basalt, Version: "0.10.0",
+			Root: dir, Executable: filepath.Join(dir, "basalt.exe"), Health: engine.HealthOK}); err != nil {
+			t.Fatalf("note the copy: %v", err)
+		}
+	}
+	src := newDoctorEngines([]engine.Engine{basalt.New(basalt.Options{})}, store, []string{first, second},
+		func() api.EngineInstalls { return nil })
+	records, saved, err := src.Copies(context.Background(), engine.Basalt)
+	if err != nil || len(records) != 2 {
+		t.Fatalf("copies = %d, %v; want 2", len(records), err)
+	}
+	if records[0].Dir != first {
+		t.Errorf("first copy is in %s, want the first folder", records[0].Dir)
+	}
+	if got := startCopyID(records, saved); got != records[0].ID {
+		t.Errorf("the start copy = %s, want the copy in the first folder", got)
 	}
 }

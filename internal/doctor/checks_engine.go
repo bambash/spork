@@ -16,15 +16,42 @@ import (
 // maxEvidenceProblems is the most problems that one engine check lists.
 const maxEvidenceProblems = 5
 
-// probeFailedCode is the problem code of a folder that the probe could not
-// read. Its message can hold a path, so the check shows fixed text instead.
-const probeFailedCode = "probe_failed"
-
-// probeFailedText replaces the message of a probe_failed problem.
-const probeFailedText = "Spork could not probe the folder."
-
 // dllPattern finds the names of library files in a problem message.
 var dllPattern = regexp.MustCompile(`(?i)[\w*.-]+\.dll`)
+
+// fixedTextCode reports whether the adapters write the message of the code as
+// fixed text, with no folder and no program output in it. Only these messages
+// reach the report. A code that is not listed here shows its code alone. The
+// probe of each engine decides the list: the vLLM self-check messages hold the
+// name and the output of a check, and a record error holds a path, so those
+// codes are left out.
+func fixedTextCode(code string) bool {
+	switch code {
+	case
+		// Basalt.
+		"engine_not_running", "engine_no_answer", "engine_exit_error", "engine_version_unreadable",
+		"python_env_missing", "library_missing", "vision_sidecar_missing",
+		// llama.cpp.
+		"server_library_missing", "not_runnable", "no_answer", "version_unreadable",
+		"cuda_backend_missing", "cuda_runtime_missing",
+		// vLLM.
+		"venv_config_unreadable", "python_gone", "python_missing", "python_not_313",
+		"python_not_arm64", "python_unchecked", "package_record_missing",
+		"package_record_ambiguous", "package_record_unreadable", "package_missing",
+		"torch_missing", "cuda_libraries_missing", "self_check_unreadable":
+		return true
+	}
+	return false
+}
+
+// problemDetail returns the message of a problem that the report may show, or
+// an empty text for a code whose message is not fixed text.
+func problemDetail(p engine.Problem) string {
+	if fixedTextCode(p.Code) {
+		return p.Message
+	}
+	return ""
+}
 
 // engineChecks returns one check per engine of src, the primary engine
 // first. A nil source gives no checks.
@@ -72,8 +99,8 @@ func readEngines(ctx context.Context, src *EngineSource) ([]engineRecords, error
 	return out, nil
 }
 
-// engineResult gives the state of one engine, by the states of the plan.
-// The first state that holds wins.
+// engineResult gives the state of one engine. The first state that holds
+// wins.
 func engineResult(ctx context.Context, src *EngineSource, ref EngineRef, primary bool) Result {
 	all, err := readEngines(ctx, src)
 	if err != nil {
@@ -113,23 +140,31 @@ func noCopyResult(ref EngineRef, primary, anyRuns bool, total int) Result {
 		Explanation: fmt.Sprintf(explanation, ref.Name), Evidence: installed}
 }
 
-// copyResult gives the state of an engine whose copy is start, the copy
-// that a start uses.
+// copyResult gives the state of an engine whose copy is start, the copy that
+// a start uses.
 func copyResult(ref EngineRef, start enginemgr.Record, all []enginemgr.Record) Result {
 	name := versioned(ref.Name, start.Version)
 	evidence := engineEvidence(start, all)
+	var r Result
 	switch {
 	case !canRun(start.Health):
-		return cannotRunResult(ref, start, name, evidence)
+		r = cannotRunResult(ref, start, name, evidence)
 	case start.Health == engine.HealthDegraded:
 		explanation := "Open the Engines page to see the problem."
-		if len(start.Problems) > 0 {
-			explanation = problemText(start.Problems[0])
+		if detail := firstDetail(start.Problems); detail != "" {
+			explanation = detail
 		}
-		return Result{Status: apitypes.DoctorInfo, Summary: name + " can run, with a problem.",
+		r = Result{Status: apitypes.DoctorInfo, Summary: name + " can run, with a problem.",
 			Explanation: explanation, Evidence: evidence}
+	default:
+		r = Result{Status: apitypes.DoctorOK, Summary: name + " can run.", Evidence: evidence}
 	}
-	return Result{Status: apitypes.DoctorOK, Summary: name + " can run.", Evidence: evidence}
+	// cuda_runtime_missing is a degraded problem of llama.cpp, so the note
+	// applies to either state.
+	if ref.ID == engine.LlamaCpp && hasProblem(start.Problems, "cuda_runtime_missing") {
+		r.FieldNote = "FN-50"
+	}
+	return r
 }
 
 // cannotRunResult gives the state of a copy that cannot run.
@@ -146,14 +181,11 @@ func cannotRunResult(ref EngineRef, start enginemgr.Record, name string, evidenc
 		r.Summary = name + " cannot run."
 		r.Explanation = explanation
 	}
-	if ref.ID == engine.LlamaCpp && hasProblem(start.Problems, "cuda_runtime_missing") {
-		r.FieldNote = "FN-50"
-	}
 	return r
 }
 
-// engineEvidence lists the values of the copy that a start uses, in the
-// order of the plan. It holds no folder and no program path.
+// engineEvidence lists the values of the copy that a start uses. It holds no
+// folder and no program path.
 func engineEvidence(start enginemgr.Record, all []enginemgr.Record) []apitypes.DoctorEvidence {
 	installed := "yes, added by you"
 	if start.Managed != nil {
@@ -175,7 +207,11 @@ func engineEvidence(start enginemgr.Record, all []enginemgr.Record) []apitypes.D
 		if i == maxEvidenceProblems {
 			break
 		}
-		ev = append(ev, apitypes.DoctorEvidence{Label: "problem", Value: p.Code + ": " + problemText(p)})
+		value := p.Code
+		if detail := problemDetail(p); detail != "" {
+			value += ": " + detail
+		}
+		ev = append(ev, apitypes.DoctorEvidence{Label: "problem", Value: value})
 	}
 	if libs := missingLibraries(start.Problems); len(libs) > 0 {
 		ev = append(ev, apitypes.DoctorEvidence{Label: "missing library", Value: strings.Join(libs, ", ")})
@@ -204,10 +240,10 @@ func installCheckText(m enginemgr.Managed) string {
 	return "not known"
 }
 
-// startCopy returns the copy that a start uses: the saved default when it
-// can run, else the first copy that can run, else the first copy. It returns
-// false when records is empty. The daemon has the same rule in startCopyID;
-// a test in each package pins it.
+// startCopy returns the copy that a start uses: the saved default when it can
+// run, else the first copy that can run, else the first copy. It returns false
+// when records is empty. The daemon has the same rule in startCopyID, and a
+// test in each package pins it.
 func startCopy(records []enginemgr.Record, saved string) (enginemgr.Record, bool) {
 	if saved != "" {
 		for _, r := range records {
@@ -244,15 +280,16 @@ func countRunnable(records []enginemgr.Record) int {
 }
 
 // missingLibraries returns the names of the library files that the problems
-// name, each once, in the order of the problems. A probe_failed problem is
-// left out, because its message can hold a path.
+// name, each once, in the order of the problems. Only the messages of fixed
+// text are read.
 func missingLibraries(problems []engine.Problem) []string {
 	var out []string
 	for _, p := range problems {
-		if p.Code == probeFailedCode {
+		detail := problemDetail(p)
+		if detail == "" {
 			continue
 		}
-		for _, name := range dllPattern.FindAllString(p.Message, -1) {
+		for _, name := range dllPattern.FindAllString(detail, -1) {
 			if !slices.Contains(out, name) {
 				out = append(out, name)
 			}
@@ -261,13 +298,15 @@ func missingLibraries(problems []engine.Problem) []string {
 	return out
 }
 
-// problemText is the message of a problem for the evidence and the
-// explanation.
-func problemText(p engine.Problem) string {
-	if p.Code == probeFailedCode {
-		return probeFailedText
+// firstDetail returns the fixed text of the first problem that has one, or an
+// empty text.
+func firstDetail(problems []engine.Problem) string {
+	for _, p := range problems {
+		if d := problemDetail(p); d != "" {
+			return d
+		}
 	}
-	return p.Message
+	return ""
 }
 
 // hasProblem reports whether a problem has the code.
