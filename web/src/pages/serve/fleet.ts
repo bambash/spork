@@ -25,12 +25,14 @@ import {
   InstanceStarting,
   InstanceStopped,
   InstanceStopping,
+  ModelKindDraft,
   StartReasonOnDemand,
   StartReasonSwapFailed,
   type FleetPolicy,
   type FleetResponse,
   type Instance,
   type InstanceLogResponse,
+  type Model,
   type ModelFacts,
   type ModelFactsRequest,
   type ModelSettingsRequest,
@@ -67,6 +69,20 @@ const ACTIVE: readonly string[] = [
 /** The states in which an instance holds the engine: it hangs on the pass and blocks another load. */
 export function isActive(instance: Instance): boolean {
   return ACTIVE.includes(instance.state);
+}
+
+/**
+ * Reports whether the model is a draft model for speculative decoding. A draft
+ * runs only beside another model, so no page offers it for a load. A model
+ * without a kind, from an older daemon or a fixture, is not a draft.
+ */
+export function isDraft(model: Pick<Model, "kind">): boolean {
+  return model.kind === ModelKindDraft;
+}
+
+/** Returns the models that can load alone: every model that is not a draft, in their order. */
+export function withoutDrafts(models: readonly Model[]): Model[] {
+  return models.filter((model) => !isDraft(model));
 }
 
 /** The instance that Serve shows: the newest, unless it ended cleanly. */

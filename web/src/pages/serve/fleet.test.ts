@@ -1,19 +1,22 @@
 import { describe, expect, test } from "vitest";
 
 import { ApiError, NoAnswerError } from "../../api/errors";
-import { fakeInstance } from "../../test/fakeDaemon";
+import { ModelKindDraft, ModelKindModel } from "../../api/types.gen";
+import { fakeInstance, fakeModel } from "../../test/fakeDaemon";
 import {
   canUnload,
   currentInstance,
   formatClockTime,
   idleChoices,
   isActive,
+  isDraft,
   isNotAvailable,
   isPinned,
   lastAutoUnload,
   lastComeback,
   loadingInstance,
   readyInstance,
+  withoutDrafts,
   withPin,
 } from "./fleet";
 
@@ -148,5 +151,20 @@ describe("unload rules", () => {
     expect(formatClockTime("2026-01-01T01:02:00Z")).toMatch(/^\d\d:\d\d$/);
     expect(formatClockTime("nope")).toBeNull();
     expect(formatClockTime(null)).toBeNull();
+  });
+});
+
+describe("isDraft", () => {
+  const draft = { ...fakeModel, id: "gguf-kestrel-draft-0b5-2b3c4d5e", name: "Kestrel Draft 0.5B", kind: ModelKindDraft };
+
+  test("only the kind draft is a draft; a missing kind is a model", () => {
+    expect(isDraft(draft)).toBe(true);
+    expect(isDraft({ ...fakeModel, kind: ModelKindModel })).toBe(false);
+    expect(isDraft(fakeModel)).toBe(false);
+  });
+
+  test("withoutDrafts keeps the models in their order", () => {
+    const other = { ...fakeModel, id: "tern-9b", name: "Tern 9B" };
+    expect(withoutDrafts([draft, fakeModel, other]).map((m) => m.id)).toEqual(["demo-chat", "tern-9b"]);
   });
 });

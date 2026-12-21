@@ -5,6 +5,7 @@ import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
 import type { FailureAdvice } from "../../api/types.gen";
+import { ModelKindDraft } from "../../api/types.gen";
 import { SESSION_KEY } from "../../api/session";
 import { ApiProvider } from "../../api/provider";
 import { PLAIN_SPEECH_KEY, PrefsProvider } from "../../app/prefs";
@@ -88,6 +89,12 @@ async function startLoad(user: User) {
 
 const otherModel = { ...fakeModel, id: "demo-other", name: "Other Demo 3B", demo: false };
 
+/** A draft model for speculative decoding. Invented values. */
+const draftModel = {
+  ...fakeModel, id: "gguf-kestrel-draft-0b5-2b3c4d5e", name: "Kestrel Draft 0.5B", demo: false,
+  path: "/models/main/kestrel-draft-0.5b.gguf", kind: ModelKindDraft,
+};
+
 /** Reports whether a load request of the page is waiting: the Load of a row is busy. */
 function loadIsBusy(name = /^Demo Chat 1B/): boolean {
   return rowRegion(name).querySelector('button[aria-busy="true"]') !== null;
@@ -109,6 +116,35 @@ function rowRegion(name = /^Demo Chat 1B/) {
 }
 
 describe("Serve", () => {
+  test("leaves draft models out of the list and says how many there are", async () => {
+    const daemon = new FakeDaemon();
+    daemon.models = [draftModel, fakeModel];
+    await renderServe(daemon);
+    const row = await screen.findByRole("button", { name: /^Demo Chat 1B/ });
+    const models = screen.getByRole("region", { name: "Models to serve" });
+    expect(within(models).queryByRole("button", { name: /Kestrel/ })).not.toBeInTheDocument();
+    expect(within(models).getAllByRole("button")).toEqual([row]);
+    expect(
+      within(models).getByText(/Draft models not listed here, because they do not load alone: 1/),
+    ).toBeInTheDocument();
+    expect(within(models).getByRole("link", { name: "Open Models" })).toHaveAttribute("href", "/models");
+  });
+
+  test("a library of only draft models says so and links to Models", async () => {
+    const daemon = new FakeDaemon();
+    daemon.models = [draftModel];
+    await renderServe(daemon);
+    const models = await screen.findByRole("region", { name: "Models to serve" });
+    expect(await within(models).findByText("No model to load yet.")).toBeInTheDocument();
+    expect(
+      within(models).getByText(
+        "Spork found only draft models. A draft model runs only beside another model, so it does not load alone.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(models).getByRole("link", { name: "Open Models" })).toHaveAttribute("href", "/models");
+    expect(within(models).queryByRole("button")).not.toBeInTheDocument();
+  });
+
   test("lists the models that can be served", async () => {
     await renderServe();
     const row = await screen.findByRole("button", { name: /^Demo Chat 1B/ });

@@ -1,7 +1,7 @@
 import type { Instance, Model } from "../../api/types.gen";
 import type { Translate } from "../../strings";
 import { formatAmount, sizeText } from "../../ui/format";
-import { isActive } from "./fleet";
+import { isActive, isDraft } from "./fleet";
 
 /** The list shows its filter when it holds more models than this. */
 export const FILTER_ABOVE = 8;
@@ -11,11 +11,15 @@ export function activeInstanceOf(instances: readonly Instance[], model: string):
   return instances.find((instance) => instance.model === model && isActive(instance)) ?? null;
 }
 
-/** Returns the models with an active instance first. Each part keeps the order of the daemon. */
+/**
+ * Returns the models with an active instance first, then the other models,
+ * then the drafts. Each part keeps the order of the daemon.
+ */
 export function orderModels(models: readonly Model[], instances: readonly Instance[]): Model[] {
-  const active = models.filter((model) => activeInstanceOf(instances, model.id) !== null);
-  const rest = models.filter((model) => activeInstanceOf(instances, model.id) === null);
-  return [...active, ...rest];
+  const loadable = models.filter((model) => !isDraft(model));
+  const active = loadable.filter((model) => activeInstanceOf(instances, model.id) !== null);
+  const rest = loadable.filter((model) => activeInstanceOf(instances, model.id) === null);
+  return [...active, ...rest, ...models.filter((model) => isDraft(model))];
 }
 
 /** Reports whether the name, the engine or the format holds the text, in any case. An empty text matches every model. */

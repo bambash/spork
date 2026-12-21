@@ -1,10 +1,12 @@
 import { describe, expect, test } from "vitest";
 
 import type { Catalog, CatalogFamily, CatalogVariant, Engine, Integration, Instance, Model } from "../../api/types.gen";
+import { ModelKindDraft } from "../../api/types.gen";
 import { fakeCatalog, fakeEngine, fakeIntegration, fakeInstance, fakeMachine, fakeMeta, fakeModel } from "../../test/fakeDaemon";
 import {
   catalogPicks,
   freeBytesOf,
+  loadOrder,
   pickView,
   setupView,
   type Read,
@@ -106,6 +108,32 @@ describe("setupView", () => {
       }),
     );
     expect(stateOf(view, "model")).toBe("current");
+  });
+
+  const draftModel: Model = { ...servedModel, id: "kestrel-draft", name: "Kestrel Draft 0.5B", kind: ModelKindDraft };
+
+  test("a draft model does not make the model step done", () => {
+    const view = setupView(
+      firstRun({
+        engines: answered({ engines: [working] }),
+        folders: answered({ dir: "/models/main", extra_dirs: [] }),
+        models: answered({ models: [draftModel] }),
+      }),
+    );
+    expect(stateOf(view, "model")).toBe("current");
+    expect(steps(view).facts.served).toEqual([]);
+  });
+
+  test("the load step never offers a draft model, also when the draft is listed first", () => {
+    const view = setupView(
+      firstRun({
+        engines: answered({ engines: [working] }),
+        folders: answered({ dir: "/models/main", extra_dirs: [] }),
+        models: answered({ models: [draftModel, servedModel] }),
+      }),
+    );
+    expect(steps(view).facts.served.map((model) => model.id)).toEqual(["heron"]);
+    expect(loadOrder(steps(view).facts.served, [])[0]?.id).toBe("heron");
   });
 
   test("a served model makes the load step current", () => {

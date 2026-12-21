@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 
 import { ApiError } from "../../api/errors";
 import type { Model } from "../../api/types.gen";
+import { ModelKindDraft } from "../../api/types.gen";
 import {
   healthLabel,
   isFolderRefusal,
@@ -46,6 +47,11 @@ describe("the Engines page helpers", () => {
     const models = [model("tern", "llamacpp"), model("plover", "basalt"), model("gull", "llamacpp")];
     expect(modelCount(models, "llamacpp")).toBe(2);
     expect(modelCount(models, "vllm")).toBe(0);
+  });
+
+  test("modelCount leaves out draft models", () => {
+    const models = [model("tern", "llamacpp"), { ...model("kestrel-draft", "llamacpp"), kind: ModelKindDraft }];
+    expect(modelCount(models, "llamacpp")).toBe(1);
   });
 
   test("the folder requests keep the rest of the list and trim the typed path", () => {

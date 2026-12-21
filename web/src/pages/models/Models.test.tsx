@@ -6,7 +6,7 @@ import { memoryLocation } from "wouter/memory-location";
 
 import { SESSION_KEY } from "../../api/session";
 import { ApiProvider } from "../../api/provider";
-import { TopicPrepJob, type Model, type PrepJob } from "../../api/types.gen";
+import { ModelKindDraft, TopicPrepJob, type Model, type PrepJob } from "../../api/types.gen";
 import { PrefsProvider } from "../../app/prefs";
 import { signedInApi, testApi, type TestApi } from "../../test/api";
 import { FakeDaemon, fakeInstance, fakeModel } from "../../test/fakeDaemon";
@@ -72,6 +72,13 @@ const tern: Model = {
 const plover: Model = {
   id: "basalt-plover-3b-1a2b3c4d", name: "Plover 3B", engine: "basalt", format: "basalt_pack",
   size_bytes: 2 * GB, context_length: 0, vision: false, demo: false, path: "/models/more/plover-3b.basalt",
+};
+
+/** A draft model for speculative decoding in the main folder. Invented values. */
+const kestrel: Model = {
+  id: "gguf-kestrel-draft-0b5-2b3c4d5e", name: "Kestrel Draft 0.5B", engine: "llamacpp", format: "gguf",
+  size_bytes: 3 * GB, context_length: 0, vision: false, demo: false,
+  path: "/models/main/kestrel-draft-0.5b.gguf", kind: ModelKindDraft,
 };
 
 /** A library of the given size. Two in three models are GGUF files. Invented values. */
@@ -206,6 +213,31 @@ describe("Models", () => {
     const demo = document.getElementById((await rowButton("Demo Chat 1B")).getAttribute("aria-controls") ?? "");
     expect(demo).toHaveTextContent("No files: a demo model");
     expect(screen.getByText("Showing 3 of 3")).toBeInTheDocument();
+  });
+
+  test("a draft row shows the draft badge, its size, its files and Delete, and no Load or settings, after the models", async () => {
+    const daemon = libraryDaemon();
+    daemon.models = [kestrel, fakeModel, tern, plover];
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    const list = await screen.findByRole("list", { name: LIST });
+    const row = await rowButton("Kestrel Draft 0.5B");
+    expect(row).toHaveTextContent("Draft model");
+    expect(row).toHaveTextContent("Runs only beside another model, for speculative decoding.");
+    expect(row).toHaveTextContent("3 GB");
+    const names = Array.from(list.querySelectorAll(":scope > li > button")).map((button) => button.textContent ?? "");
+    expect(names).toHaveLength(4);
+    expect(names[3]).toContain("Kestrel Draft 0.5B");
+    await user.click(row);
+    const region = document.getElementById(row.getAttribute("aria-controls") ?? "");
+    if (region === null) {
+      throw new Error("no region for the draft");
+    }
+    expect(region).toHaveTextContent("/models/main/kestrel-draft-0.5b.gguf");
+    expect(await within(region).findByRole("button", { name: "Delete Kestrel Draft 0.5B" })).toBeInTheDocument();
+    expect(within(region).queryByRole("button", { name: "Load" })).not.toBeInTheDocument();
+    expect(within(region).queryByRole("button", { name: /^Advanced settings/ })).not.toBeInTheDocument();
+    expect(screen.getByText("Showing 4 of 4")).toBeInTheDocument();
   });
 
   test("sums the storage by format", async () => {

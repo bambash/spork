@@ -101,6 +101,14 @@
   padding-inline: var(--space-2);
 }
 
+/* The line that says what a draft model is for. It takes a line of its own
+   under the facts and wraps, so it fits a 360 CSS px page. */
+.note {
+  flex-basis: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .chevron {
   grid-area: chevron;
   color: var(--ink-2);
