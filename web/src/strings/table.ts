@@ -428,7 +428,7 @@ export const table = {
   "serve.fit.line.fits": "Fits this machine with these settings.",
   "serve.fit.line.streams": "Fits, but {size} of the model is read from the disk while it runs. Replies are slower.",
   "serve.fit.line.tight": "This load may fail.",
-  "serve.fit.line.willNotFit": "This load will fail.",
+  "serve.fit.line.willNotFit": "This load needs more memory than the machine has.",
   "serve.fit.besideLoad": "Spork expects this load to fail. You can still load it.",
   "serve.fit.nextStep": "Next step:",
   "serve.fit.basis.current": "Spork uses the lowest free memory of the last minute.",

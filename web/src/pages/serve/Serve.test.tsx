@@ -892,7 +892,7 @@ describe("Serve: the fit of a model before a load", () => {
       releaseOld();
       await vi.advanceTimersByTimeAsync(FIT_DEBOUNCE_MS);
       expect(screen.getByText("This load may fail.")).toBeInTheDocument();
-      expect(screen.queryByText("This load will fail.")).not.toBeInTheDocument();
+      expect(screen.queryByText("This load needs more memory than the machine has.")).not.toBeInTheDocument();
       expect(screen.queryByText("Checking…")).not.toBeInTheDocument();
     } finally {
       vi.useRealTimers();
@@ -930,7 +930,7 @@ describe("Serve: the fit of a model before a load", () => {
       await user.clear(box);
       await user.type(box, "4096");
       await vi.advanceTimersByTimeAsync(FIT_DEBOUNCE_MS);
-      await screen.findByText("This load will fail.");
+      await screen.findByText("This load needs more memory than the machine has.");
 
       // Save: the form now holds the saved settings, so it sends {} again. Its verdict must be asked again.
       nextLabel = "tight";

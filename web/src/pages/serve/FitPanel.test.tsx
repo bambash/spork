@@ -142,7 +142,7 @@ describe("FitPanel", () => {
       }),
     );
     expect(screen.getByText("Will not fit")).toBeInTheDocument();
-    expect(screen.getByText("This load will fail.")).toBeInTheDocument();
+    expect(screen.getByText("This load needs more memory than the machine has.")).toBeInTheDocument();
     expect(screen.getByText(t("serve.fit.besideLoad"))).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
