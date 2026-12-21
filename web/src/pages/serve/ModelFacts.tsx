@@ -1,9 +1,10 @@
-import { useId, useState, type FormEvent, type ReactNode } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 
 import { FactFieldMaxOutputTokens, FactFieldReasoningLevels, type ModelFacts } from "../../api/types.gen";
 import { useT } from "../../strings";
 import { Button } from "../../ui/Button";
 import { Checkbox } from "../../ui/Checkbox";
+import { Disclosure } from "../../ui/Disclosure";
 import { LeaderList } from "../../ui/LeaderList";
 import { Notice } from "../../ui/Notice";
 import { Segmented, type SegmentedOption } from "../../ui/Segmented";
@@ -193,7 +194,17 @@ function FactsForm({ facts, describeError }: FactsFormProps) {
  */
 export function ModelFactsPanel({ model, describeError }: ModelFactsPanelProps) {
   const t = useT();
-  const titleId = useId();
+  // The query runs at the first open only: a closed section sends no request.
+  return (
+    <Disclosure label={t("serve.facts.title")} description={t("serve.facts.intro")} lazy>
+      <ModelFactsBody model={model} describeError={describeError} />
+    </Disclosure>
+  );
+}
+
+// The facts of one model, read when the section first opens.
+function ModelFactsBody({ model, describeError }: ModelFactsPanelProps) {
+  const t = useT();
   const query = useModelFacts(model);
   let body: ReactNode;
   if (query.isError) {
@@ -211,13 +222,5 @@ export function ModelFactsPanel({ model, describeError }: ModelFactsPanelProps) 
   } else {
     body = <FactsForm key={query.data.model} facts={query.data} describeError={describeError} />;
   }
-  return (
-    <section className={styles.plan} aria-labelledby={titleId}>
-      <h3 id={titleId} className={styles.planTitle}>
-        {t("serve.facts.title")}
-      </h3>
-      <p className={styles.quiet}>{t("serve.facts.intro")}</p>
-      {body}
-    </section>
-  );
+  return <div className={styles.plan}>{body}</div>;
 }

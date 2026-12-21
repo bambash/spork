@@ -3,11 +3,6 @@
   gap: var(--space-3);
 }
 
-.title {
-  font: var(--type-subheading);
-  margin: var(--space-4) 0 0;
-}
-
 .quiet {
   color: var(--ink-2);
   margin: 0;

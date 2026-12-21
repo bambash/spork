@@ -19,6 +19,7 @@ import {
   fieldErrors,
   hintOf,
   initialDraft,
+  loadSummary,
   optionsOf,
   placeholderOf,
   plannedValues,
@@ -303,5 +304,43 @@ describe("JSON launch settings", () => {
   test("sameDraft compares a JSON text by its exact text", () => {
     expect(sameDraft({ "kernel-config": '{"a":1}' }, { "kernel-config": '{"a":1}' })).toBe(true);
     expect(sameDraft({ "kernel-config": '{"a":1}' }, { "kernel-config": '{ "a": 1 }' })).toBe(false);
+  });
+});
+
+describe("loadSummary", () => {
+  const plain = (key: Parameters<typeof translate>[0], vars?: Parameters<typeof translate>[2]) => translate(key, true, vars);
+  const withSaved: ModelSettingsResponse = { ...fakeModelSettings, saved: { context: 4096 } };
+  const withProposal: ModelSettingsResponse = {
+    ...fakeModelSettings,
+    proposal: {
+      status: ProposalProposed, reason: "", ignored: false, applies: true,
+      values: [
+        { key: "load-time", value: 0.5, rule: ProposalRuleResidentBudget30, note: "FN-46", verified: true,
+          reason: "A sample reason.", replaces: 2, replaces_source: ReplacesDefault },
+      ],
+    },
+  };
+
+  test("names the engine defaults first when nothing is changed, saved or proposed", () => {
+    expect(loadSummary(plain, fakeModelSettings, false, {})).toMatch(
+      /^Spork loads this model with the default settings of Fake engine\. Context length: 262,144/,
+    );
+  });
+
+  test("names the saved settings, then a proposal, then changed values, in that order", () => {
+    expect(loadSummary(plain, withSaved, false, {})).toMatch(/^Spork loads this model with the settings that you saved for it\./);
+    expect(loadSummary(plain, withProposal, false, {})).toMatch(/^Spork loads this model with the settings it proposes/);
+    expect(loadSummary(plain, withSaved, true, { context: 2048 })).toMatch(/^Spork loads this model with the values that you changed/);
+    expect(loadSummary(plain, withProposal, true, { context: 2048 })).toMatch(/^Spork loads this model with the values that you changed/);
+    expect(loadSummary(plain, { ...withProposal, saved: { context: 4096 } }, false, {})).toMatch(/saved for it\./);
+  });
+
+  test("gives the context length of the plan, with the value that the plan holds", () => {
+    expect(loadSummary(plain, fakeModelSettings, true, { context: 4096 })).toMatch(/Context length: 4,096/);
+  });
+
+  test("gives no context length when the plan holds none", () => {
+    const none: ModelSettingsResponse = { ...fakeModelSettings, effective: [], context_key: "" };
+    expect(loadSummary(plain, none, false, {})).toBe("Spork loads this model with the default settings of Fake engine.");
   });
 });

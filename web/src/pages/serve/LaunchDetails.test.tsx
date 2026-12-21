@@ -26,6 +26,14 @@ describe("LaunchDetails", () => {
     expect(screen.getByText("Command line").closest("details")).not.toHaveAttribute("open");
   });
 
+  test("names each launch setting in plain words, with its engine name", () => {
+    renderDetails({ settings: { context: 4096, "warm-start": true }, command_line: "" });
+    const terms = screen.getAllByRole("term");
+    expect(terms[0]).toHaveTextContent("Context length");
+    expect(terms[0]).toHaveTextContent("context");
+    expect(terms[1]).toHaveTextContent("warm-start");
+  });
+
   test("says that the engine runs with its defaults", () => {
     renderDetails({ settings: {}, command_line: "fake-engine --host 127.0.0.1" });
     expect(screen.getByText("The engine runs with its default settings.")).toBeInTheDocument();

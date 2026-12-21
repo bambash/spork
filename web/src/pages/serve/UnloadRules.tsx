@@ -66,7 +66,6 @@ export function UnloadRules({ instance }: UnloadRulesProps) {
 
   return (
     <div className={styles.rules}>
-      <h3 className={styles.title}>{t("serve.rules.title")}</h3>
       {status !== null ? <p className={styles.quiet}>{status}</p> : null}
       <Select
         label={t("serve.rules.idle")}

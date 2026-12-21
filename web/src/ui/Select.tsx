@@ -1,7 +1,7 @@
 import { useId, type Ref, type SelectHTMLAttributes } from "react";
 
 import { cx } from "./cx";
-import { FieldShell, describedBy, type FieldProps } from "./Field";
+import { FieldShell, codeIdOf, describedBy, joinIds, type FieldProps } from "./Field";
 import styles from "./Field.module.css";
 import { IconChevronDown } from "./icons";
 
@@ -27,6 +27,7 @@ export interface SelectProps
 export function Select({
   label,
   hideLabel,
+  code,
   hint,
   error,
   options,
@@ -43,6 +44,7 @@ export function Select({
     <FieldShell
       label={label}
       hideLabel={hideLabel ?? false}
+      code={code}
       hint={hint}
       error={error}
       controlId={controlId}
@@ -56,7 +58,7 @@ export function Select({
           id={controlId}
           className={cx(styles.input, styles.select)}
           aria-invalid={error ? true : undefined}
-          aria-describedby={describedBy({ hint, error }, hintId, errorId, describedByOther)}
+          aria-describedby={describedBy({ hint, error }, hintId, errorId, joinIds(describedByOther, code ? codeIdOf(controlId) : undefined))}
         >
           {options.map((option) => (
             <option key={option.value} value={option.value} disabled={option.disabled}>

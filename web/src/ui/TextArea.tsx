@@ -7,7 +7,7 @@ import {
   type TextareaHTMLAttributes,
 } from "react";
 
-import { FieldShell, describedBy, type FieldProps } from "./Field";
+import { FieldShell, codeIdOf, describedBy, joinIds, type FieldProps } from "./Field";
 import fieldStyles from "./Field.module.css";
 import styles from "./TextArea.module.css";
 
@@ -25,6 +25,7 @@ export interface TextAreaProps extends FieldProps, TextareaHTMLAttributes<HTMLTe
 export function TextArea({
   label,
   hideLabel,
+  code,
   hint,
   error,
   id,
@@ -59,6 +60,7 @@ export function TextArea({
     <FieldShell
       label={label}
       hideLabel={hideLabel ?? false}
+      code={code}
       hint={hint}
       error={error}
       controlId={controlId}
@@ -75,7 +77,7 @@ export function TextArea({
           value={value}
           className={styles.area}
           aria-invalid={error ? true : undefined}
-          aria-describedby={describedBy({ hint, error }, hintId, errorId, describedByOther)}
+          aria-describedby={describedBy({ hint, error }, hintId, errorId, joinIds(describedByOther, code ? codeIdOf(controlId) : undefined))}
         />
       </div>
     </FieldShell>
