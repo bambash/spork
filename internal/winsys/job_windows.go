@@ -18,6 +18,12 @@ var (
 	procIsProcessInJob   = kernel32.NewProc("IsProcessInJob")
 )
 
+// closedJob returns ErrJobClosed with what the method was doing. Only the
+// Windows methods use the handle, so the helper lives in this file.
+func closedJob(doing string) error {
+	return fmt.Errorf("%s: %w", doing, ErrJobClosed)
+}
+
 // jobQuery is the access right that OpenJob asks for, and the only right that
 // InheritableHandle duplicates. With it a handle can read the job, list its
 // members and test membership. It cannot assign a process or end the job.

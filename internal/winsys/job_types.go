@@ -2,7 +2,6 @@ package winsys
 
 import (
 	"errors"
-	"fmt"
 	"strings"
 )
 
@@ -26,11 +25,6 @@ var ErrJobClosed = errors.New("winsys: the job handle is closed or was never ope
 // ErrJobNotOwned is the error of Terminate on a job that OpenJob opened. Only
 // the job that CreateJob made can be ended through its handle.
 var ErrJobNotOwned = errors.New("winsys: the job was opened by name, so it cannot be ended here")
-
-// closedJob returns ErrJobClosed with what the method was doing.
-func closedJob(doing string) error {
-	return fmt.Errorf("%s: %w", doing, ErrJobClosed)
-}
 
 // Prefix and length of the name of a job. The name is the prefix and the
 // digits of 128 random bits.
