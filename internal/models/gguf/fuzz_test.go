@@ -5,15 +5,20 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
 	"testing"
 )
 
 // FuzzParse checks that Parse does not panic on any input, that every error
 // has one of the four kinds, and that the facts of an accepted file agree
-// with each other and with the limits of the reader.
+// with each other and with the limits of the reader, and that the size that
+// a file states agrees with Complete.
 func FuzzParse(f *testing.F) {
 	model := modelFile(3).bytes()
 	inner := encArray(TypeUint8, 2, []byte{1, 2})
+	unknown := newTestFile(3)
+	unknown.table = []testTensor{{name: "w", dims: []uint64{7}, typ: 40}}
+	unknown.data = 16
 	seeds := []struct {
 		data []byte
 		name string
@@ -23,12 +28,15 @@ func FuzzParse(f *testing.F) {
 		{model[:len(model)/2], "Tern-9B-Q4_K_M.gguf"},
 		{model[:headerSize+3], ""},
 		{shardFile(1, 3).bytes(), "Osprey-70B-Q8_0-00002-of-00003.gguf"},
+		{unknown.bytes(), ""},
 		{modelFile(3).u16("split.no", 0).u16("split.count", 3).bytes(), "Osprey-70B-UD-IQ1_M-00001-of-00003.gguf"},
 		{newTestFile(3).text("general.architecture", "clip").text("general.type", "mmproj").bytes(), "mmproj-Tern-9B-f16.gguf"},
 		{newTestFile(3).u8("a", 1).i8("b", -1).u16("c", 2).i16("d", -2).u64("e", 3).i64("f", -3).f64("g", 0.5).flag("h", true).bytes(), ""},
 		{newTestFile(3).raw("nested", TypeArray, encArray(TypeArray, 2, append(inner, inner...))).u32s("short", 1, 2).bytes(), ""},
 		{newTestFile(3).u32("general.file_type", 999).u16("split.count", 2000).bytes(), "Tern-9B-BF16.gguf"},
 		{newTestFile(3).f32("nan", float32(math.NaN())).f64("inf", math.Inf(1)).raw("infs", TypeArray, encArray(TypeFloat32, 1, []byte{0, 0, 0x80, 0x7f})).bytes(), ""},
+		{mixedFile().bytes(), "Tern-9B-Q4_K_M.gguf"},
+		{mixedFile().bytes()[:mixedFile().tableEnd()+10], ""},
 		{rawHeader(3, 0, math.MaxUint64), ""},
 		{rawHeader(3, math.MaxUint64, 0), ""},
 		{rawHeader(1, 0, 0), ""},
@@ -58,6 +66,50 @@ func FuzzParse(f *testing.F) {
 		if _, err := Parse(t.Context(), bytes.NewReader(data), int64(len(data))+1+int64(len(name)), name); err != nil {
 			checkError(t, err)
 		}
+	})
+}
+
+// FuzzTensorTable checks the walk of the tensor table: Parse does not panic
+// on any table, every error has one of the kinds of the package, and the
+// size that an accepted file states agrees with the file and the limits.
+func FuzzTensorTable(f *testing.F) {
+	entry := func(dims []uint64, typ uint32, offset uint64) []byte {
+		return testTensor{name: "w", dims: dims, typ: typ, offset: offset}.encode()
+	}
+	seeds := []struct {
+		table     []byte
+		count     uint16
+		alignment uint32
+	}{
+		{append(modelFile(3).tableBytes(), make([]byte, 192)...), 5, 0},
+		{slices.Concat(entry([]uint64{256, 2}, 12, 0), entry([]uint64{64}, 8, 288), make([]byte, 400)), 2, 64},
+		{entry([]uint64{7}, 40, 0), 1, 0},
+		{entry([]uint64{1 << 62}, 0, 0), 1, 0},
+		{entry([]uint64{1 << 32, 1 << 32}, 0, 0), 1, 0},
+		{entry([]uint64{8}, 0, math.MaxUint64), 1, 0},
+		{entry([]uint64{1, 1, 1, 1, 1}, 0, 0), 1, 0},
+		{entry([]uint64{33}, 2, 0), 1, 0},
+		{entry([]uint64{8}, 0, 0), 1, 48},
+		{nil, 1, 0},
+		{make([]byte, 24*100), 100, 0},
+	}
+	for _, seed := range seeds {
+		f.Add(seed.table, seed.count, seed.alignment)
+	}
+
+	f.Fuzz(func(t *testing.T, table []byte, count uint16, alignment uint32) {
+		file := newTestFile(3).text("general.architecture", "tern")
+		if alignment != 0 {
+			file.u32("general.alignment", alignment)
+		}
+		file.tensors = uint64(count)
+		data := append(file.head(), table...)
+		info, err := parseBytes(data, "")
+		if err != nil {
+			checkError(t, err)
+			return
+		}
+		checkInfo(t, info, data, "")
 	})
 }
 
@@ -132,8 +184,14 @@ func checkInfo(t *testing.T, info *Info, data []byte, name string) {
 	if len(info.Files) > 1 {
 		this = info.Files[info.SplitNo]
 	}
-	if want := (File{Path: name, Present: true, DiskBytes: size}); this != want {
-		t.Fatalf("the entry of the input is %+v, want %+v", this, want)
+	if this.Path != name || !this.Present || this.DiskBytes != size || this.Problem != "" {
+		t.Fatalf("the entry of the input is %+v, want the name %q, present, %d bytes and no problem", this, name, size)
+	}
+	if this.StatedBytes < headerSize || this.StatedBytes > maxStatedBytes {
+		t.Fatalf("StatedBytes = %d, want from %d to %d", this.StatedBytes, headerSize, int64(maxStatedBytes))
+	}
+	if info.TensorCount == 0 && (this.StatedBytes > size || !this.StatedExact) {
+		t.Fatalf("a file with no tensor states %d bytes (exact: %v) and has %d", this.StatedBytes, this.StatedExact, size)
 	}
 	present := 0
 	for _, file := range info.Files {
@@ -141,11 +199,14 @@ func checkInfo(t *testing.T, info *Info, data []byte, name string) {
 			present++
 		}
 	}
-	if present != 1 || info.DiskBytes != size || info.StatedBytes != 0 {
-		t.Fatalf("%d files present, DiskBytes = %d, StatedBytes = %d, want 1, %d and 0", present, info.DiskBytes, info.StatedBytes, size)
+	if present != 1 || info.DiskBytes != size || info.StatedBytes != this.StatedBytes {
+		t.Fatalf("%d files present, DiskBytes = %d, StatedBytes = %d, want 1, %d and %d", present, info.DiskBytes, info.StatedBytes, size, this.StatedBytes)
 	}
-	if info.Complete() != (info.SplitCount <= 1) {
-		t.Fatalf("Complete() = %v for a set of %d files", info.Complete(), info.SplitCount)
+	if want := info.SplitCount <= 1 && this.StatedExact; info.StatedExact != want {
+		t.Fatalf("StatedExact = %v, want %v", info.StatedExact, want)
+	}
+	if want := info.SplitCount <= 1 && size >= this.StatedBytes; info.Complete() != want {
+		t.Fatalf("Complete() = %v for a set of %d files, %d bytes of %d stated", info.Complete(), info.SplitCount, size, this.StatedBytes)
 	}
 
 	for _, v := range []*float64{info.Sampling.Temperature, info.Sampling.TopP, info.Sampling.MinP} {

@@ -89,17 +89,6 @@ func TestInfoEncodesAsJSON(t *testing.T) {
 	}
 }
 
-func TestStatedBytesIsNotKnown(t *testing.T) {
-	data := modelFile(3).bytes()
-	info, err := parseBytes(data, "Tern-9B-Q4_K_M.gguf")
-	if err != nil {
-		t.Fatalf("Parse: %v", err)
-	}
-	if info.StatedBytes != 0 || info.DiskBytes != int64(len(data)) {
-		t.Errorf("StatedBytes, DiskBytes = %d, %d, want 0 and %d", info.StatedBytes, info.DiskBytes, len(data))
-	}
-}
-
 // cancelAfter is a reader that ends a context after a number of reads.
 type cancelAfter struct {
 	r      *bytes.Reader

@@ -17,17 +17,97 @@ type testFile struct {
 	tensors uint64
 	pairs   uint64
 	body    []byte // the key-value block
+	// table, when set, is the tensor table, and data is the number of bytes
+	// of tensor data after it. When table is nil, the file has tensors
+	// tensors of 8 float32 values each, one after the other.
+	table []testTensor
+	data  uint64
+	// align is the alignment of the tensor data in the bytes that the test
+	// builds; 0 means 32. A test that sets it also adds the key
+	// general.alignment, or leaves the key out on purpose.
+	align uint64
+}
+
+// testTensor is one entry of a tensor table.
+type testTensor struct {
+	name   string
+	dims   []uint64
+	typ    uint32
+	offset uint64 // from the start of the tensor data
+}
+
+// encode returns the entry as the tensor table holds it.
+func (t testTensor) encode() []byte {
+	le := binary.LittleEndian
+	out := encString(t.name)
+	out = le.AppendUint32(out, uint32(len(t.dims)))
+	for _, d := range t.dims {
+		out = le.AppendUint64(out, d)
+	}
+	out = le.AppendUint32(out, t.typ)
+	return le.AppendUint64(out, t.offset)
 }
 
 func newTestFile(version uint32) *testFile {
 	return &testFile{version: version}
 }
 
-// bytes returns the file: the header, the key-value block, and zero bytes
-// in place of the tensor table, as many as the smallest table would take.
+// bytes returns the whole file: the header, the key-value block, the
+// tensor table, zero bytes up to the alignment, and zero bytes in place of
+// the tensor data. A file with no tensor ends with its key-value block.
 func (f *testFile) bytes() []byte {
-	out := f.head()
-	return append(out, make([]byte, f.tensors*minTensorInfoBytes)...)
+	out := append(f.head(), f.tableBytes()...)
+	if f.count() == 0 {
+		return out
+	}
+	align := f.align
+	if align == 0 {
+		align = 32
+	}
+	pad := (align - uint64(len(out))%align) % align
+	return append(out, make([]byte, pad+f.dataBytes())...)
+}
+
+// count returns the number of tensors that the header states.
+func (f *testFile) count() uint64 {
+	if f.table != nil {
+		return uint64(len(f.table))
+	}
+	return f.tensors
+}
+
+// tableBytes returns the tensor table.
+func (f *testFile) tableBytes() []byte {
+	var out []byte
+	if f.table != nil {
+		for _, t := range f.table {
+			out = append(out, t.encode()...)
+		}
+		return out
+	}
+	for n := range f.tensors {
+		t := testTensor{name: fmt.Sprintf("blk.%d.weight", n), dims: []uint64{8}, offset: n * 32}
+		out = append(out, t.encode()...)
+	}
+	return out
+}
+
+// dataBytes returns the number of bytes of tensor data.
+func (f *testFile) dataBytes() uint64 {
+	if f.table != nil {
+		return f.data
+	}
+	return f.tensors * 32
+}
+
+// tableEnd returns the offset where the tensor table ends.
+func (f *testFile) tableEnd() int {
+	return len(f.head()) + len(f.tableBytes())
+}
+
+// dataStart returns the offset where the tensor data starts in bytes().
+func (f *testFile) dataStart() int {
+	return len(f.bytes()) - int(f.dataBytes())
 }
 
 // head returns the file up to the end of the key-value block.
@@ -36,7 +116,7 @@ func (f *testFile) head() []byte {
 	out := make([]byte, headerSize, headerSize+len(f.body))
 	copy(out, magic)
 	le.PutUint32(out[4:], f.version)
-	le.PutUint64(out[8:], f.tensors)
+	le.PutUint64(out[8:], f.count())
 	le.PutUint64(out[16:], f.pairs)
 	return append(out, f.body...)
 }
@@ -178,6 +258,20 @@ func shardFile(no, count uint16) *testFile {
 	f.u16("split.count", count)
 	f.i32("split.tensors.count", 12)
 	f.tensors = 4
+	return f
+}
+
+// mixedFile is a test model whose tensors have three types with different
+// block sizes, at offsets aligned to 32 bytes.
+func mixedFile() *testFile {
+	f := newTestFile(3)
+	f.text("general.architecture", "tern")
+	f.table = []testTensor{
+		{name: "token_embd.weight", dims: []uint64{256, 4}, typ: 12, offset: 0},   // Q4_K: 4 blocks of 144 bytes
+		{name: "blk.0.attn_q.weight", dims: []uint64{64, 2}, typ: 8, offset: 576}, // Q8_0: 4 blocks of 34 bytes
+		{name: "output_norm.weight", dims: []uint64{16}, typ: 0, offset: 736},     // F32: 16 values of 4 bytes
+	}
+	f.data = 800
 	return f
 }
 

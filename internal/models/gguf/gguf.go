@@ -1,10 +1,12 @@
-// Package gguf reads what a GGUF file is without loading it: the header and
-// the key-value block.
+// Package gguf reads what a GGUF file is without loading it: the header,
+// the key-value block and the tensor table.
 //
-// The reader walks the key-value block through a small window and stops
-// before the tensor table. It stores scalars, strings and short arrays, and
-// walks past a long array such as the tokenizer vocabulary without storing
-// it. Every count and length from the file is checked against a limit and
+// The reader walks the key-value block and the tensor table through a small
+// window and stops before the tensor data. It stores scalars, strings and
+// short arrays, and walks past a long array such as the tokenizer vocabulary
+// without storing it. From the tensor table it works out where the tensor
+// data ends, so a file that was cut inside its tensor data is not complete.
+// Every count and length from the file is checked against a limit and
 // against the size of the file before it is used, so a damaged or hostile
 // file gives an error and not a large allocation.
 package gguf
@@ -126,10 +128,13 @@ type Info struct {
 	Files []File
 	// DiskBytes is the sum of the sizes of the files that are present.
 	DiskBytes int64
-	// StatedBytes is the size that the format states for the model. It is
-	// always 0, which means not known: the part of a GGUF file that this
-	// reader reads states no size.
+	// StatedBytes is the sum of the sizes that the files of the set state:
+	// File.StatedBytes of each file. A file that was not read adds 0.
 	StatedBytes int64
+	// StatedExact reports that StatedBytes is exact: every file of the set
+	// is present and was read, and the reader knows the type of every
+	// tensor.
+	StatedExact bool
 
 	// Metadata holds the key-value pairs that the reader stored.
 	Metadata Metadata
@@ -145,6 +150,19 @@ type File struct {
 	Present bool
 	// DiskBytes is the size of the file when it is present.
 	DiskBytes int64
+	// StatedBytes is the size that the file must have: where its tensor
+	// data ends, from its tensor table. A file with no tensor ends with its
+	// tensor table. A file may be larger. It is 0 when the file was not
+	// read.
+	StatedBytes int64
+	// StatedExact reports that StatedBytes is exact. It is false when a
+	// tensor has a type that the reader cannot size: StatedBytes then counts
+	// only the start of that tensor, and is a lower limit.
+	StatedExact bool
+	// Problem says why a file that is present cannot be used: the error of
+	// its read. It is empty when the file was read, and for a file that is
+	// not present.
+	Problem string
 }
 
 // Sampling holds the sampling defaults of a model. A nil field is not set.
@@ -155,18 +173,20 @@ type Sampling struct {
 	MinP        *float64
 }
 
-// Complete reports whether every file of the split set is present: Files
-// has the number of files that split.count states, and each one is on disk.
-// A model in one file is complete.
+// Complete reports whether the model is whole: Files has the number of
+// files that split.count states, and each one is on disk, was read up to
+// its tensor data, and is at least as large as its tensor table states.
+// A model in one file needs only that file.
 //
-// Complete does not check the size of a file. The reader does not read the
-// tensor table, so it cannot tell that a file is cut inside the tensor data.
+// Complete does not read the tensor data, so it does not find damage
+// inside it. When StatedExact is false, the size it checks is a lower
+// limit.
 func (i *Info) Complete() bool {
 	if len(i.Files) != max(1, i.SplitCount) {
 		return false
 	}
 	for _, f := range i.Files {
-		if !f.Present {
+		if !f.Present || f.Problem != "" || f.DiskBytes < f.StatedBytes {
 			return false
 		}
 	}
@@ -174,8 +194,10 @@ func (i *Info) Complete() bool {
 }
 
 // Read reads the GGUF file at path. When the file belongs to a split set,
-// Read looks beside it for the other files of the set and reports which of
-// them are present.
+// Read looks beside it for the other files of the set, reports which of them
+// are present, and reads each one up to its tensor data to learn the size
+// that it states. A file of the set that cannot be read gets a Problem and
+// does not fail Read.
 //
 // Read stops with the error of ctx when ctx ends.
 func Read(ctx context.Context, path string) (*Info, error) {
@@ -221,14 +243,37 @@ func Read(ctx context.Context, path string) (*Info, error) {
 			file.Present = true
 			file.DiskBytes = other.Size()
 			info.DiskBytes += other.Size()
+			file.StatedBytes, file.StatedExact, file.Problem = readPart(ctx, file.Path, file.DiskBytes)
+			if err := ctx.Err(); err != nil {
+				return nil, fmt.Errorf("read file %d of the split set: %w", n+1, err)
+			}
 		}
 	}
+	info.setStated()
 	return info, nil
+}
+
+// readPart reads another file of a split set up to its tensor data and
+// returns the size that its tensor table states. When the file cannot be
+// read, it returns the reason as a problem: the set is then incomplete,
+// and the file that was asked for still reads.
+func readPart(ctx context.Context, path string, size int64) (stated int64, exact bool, problem string) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, false, fmt.Sprintf("open GGUF file: %v", err)
+	}
+	defer f.Close()
+	head, _, err := readMetadata(ctx, f, size)
+	if err != nil {
+		return 0, false, err.Error()
+	}
+	return head.data.end, head.data.exact, ""
 }
 
 // Parse reads a GGUF file from r, which holds size bytes. It does not touch
 // the file system. name is the name of the file and is used only for the
-// facts that the name holds; it can be empty.
+// facts that the name holds; it can be empty. Parse reads the tensor table
+// of r and states where its tensor data ends; it reads no tensor data.
 //
 // Parse cannot see the other files of a split set. It lists them by name and
 // reports them as not present.
@@ -273,9 +318,10 @@ func Parse(ctx context.Context, r io.ReaderAt, size int64, name string) (*Info, 
 
 	info.setKind(name)
 	info.setQuant()
-	if err := info.setSplit(name, size); err != nil {
+	if err := info.setSplit(name, size, head.data); err != nil {
 		return nil, err
 	}
+	info.setStated()
 	return info, nil
 }
 
@@ -318,7 +364,7 @@ func (i *Info) setQuant() {
 }
 
 // setSplit reads the split keys and lists the files of the set.
-func (i *Info) setSplit(name string, size int64) error {
+func (i *Info) setSplit(name string, size int64, data tensorData) error {
 	no, _ := i.Metadata.Uint("split.no")
 	count, _ := i.Metadata.Uint("split.count")
 	if count > maxSplitFiles {
@@ -329,7 +375,7 @@ func (i *Info) setSplit(name string, size int64) error {
 	}
 	i.SplitNo, i.SplitCount = int(no), int(count)
 
-	this := File{Path: name, Present: true, DiskBytes: size}
+	this := File{Path: name, Present: true, DiskBytes: size, StatedBytes: data.end, StatedExact: data.exact}
 	names, ok := splitNames(name, i.SplitNo, i.SplitCount)
 	if !ok {
 		i.Files = []File{this}
@@ -341,6 +387,18 @@ func (i *Info) setSplit(name string, size int64) error {
 	}
 	i.Files[i.SplitNo] = this
 	return nil
+}
+
+// setStated sums the sizes that the files state. Each is at most
+// maxStatedBytes and a set has at most maxSplitFiles files, so the sum
+// fits in an int64.
+func (i *Info) setStated() {
+	i.StatedBytes = 0
+	i.StatedExact = len(i.Files) == max(1, i.SplitCount)
+	for _, f := range i.Files {
+		i.StatedBytes += f.StatedBytes
+		i.StatedExact = i.StatedExact && f.Present && f.Problem == "" && f.StatedExact
+	}
 }
 
 // optional returns a pointer to f, or nil when the value is absent. The

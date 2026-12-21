@@ -57,9 +57,10 @@ type realReport struct {
 // runs only when the environment variable SPORK_TEST_MODEL_DIRS names the
 // folders. CI does not set it.
 //
-// The test reads headers only: Read takes the header and the key-value block
-// of a file and never the tensor data. It prints counts, and for a failure
-// the number of the read and the kind of the error. It prints the base name
+// The test reads headers only: Read takes the header, the key-value block and
+// the tensor table of a file and never the tensor data. It prints counts, and
+// for a failure the number of the read and the kind of the error. It prints
+// the base name
 // of that file only when SPORK_TEST_MODEL_NAMES is also set to 1, so that a
 // developer can find the file on their own machine. It never prints a full
 // path.
@@ -157,6 +158,13 @@ func (r *realReport) readOne(ctx context.Context, path string) {
 	}
 	if info.HasChatTemplate {
 		r.facts["chat template"]++
+	}
+	this := info.Files[0]
+	if len(info.Files) > 1 {
+		this = info.Files[info.SplitNo]
+	}
+	if !this.StatedExact {
+		r.facts["size is a lower limit"]++
 	}
 }
 

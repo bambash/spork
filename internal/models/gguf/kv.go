@@ -16,7 +16,10 @@ import (
 //
 //	magic[4] version:u32 tensor_count:u64 kv_count:u64
 //	kv_count pairs: key (length:u64 and bytes), type:u32, value
-//	the tensor table and the tensor data, which this reader does not read
+//	tensor_count entries: name (length:u64 and bytes), n_dims:u32,
+//	n_dims dimensions:u64, type:u32, offset:u64
+//	padding to general.alignment, then the tensor data, which this
+//	reader does not read
 //
 // A string value is a length:u64 and bytes. An array value is an element
 // type:u32, a count:u64 and the elements.
@@ -216,13 +219,14 @@ func widen(f float32) float64 {
 	return wide
 }
 
-// header is the fixed start of a GGUF file.
+// header is the fixed start of a GGUF file, and where its tensor data ends.
 type header struct {
 	version uint32
 	tensors int64
+	data    tensorData
 }
 
-// readMetadata reads the header and walks the key-value block.
+// readMetadata reads the header, walks the key-value block and walks the tensor table.
 func readMetadata(ctx context.Context, r io.ReaderAt, size int64) (header, Metadata, error) {
 	le := binary.LittleEndian
 	head := make([]byte, min(size, headerSize))
@@ -261,12 +265,14 @@ func readMetadata(ctx context.Context, r io.ReaderAt, size int64) (header, Metad
 
 	p := parser{
 		c: cursor{
-			ctx:   ctx,
-			r:     r,
-			size:  size,
-			limit: min(size, headerSize+maxKVBytes),
-			off:   headerSize,
-			win:   make([]byte, 0, windowSize),
+			ctx:      ctx,
+			r:        r,
+			size:     size,
+			limit:    min(size, headerSize+maxKVBytes),
+			off:      headerSize,
+			win:      make([]byte, 0, windowSize),
+			block:    "the key-value block",
+			blockMax: maxKVBytes,
 		},
 		md: make(Metadata),
 	}
@@ -275,25 +281,38 @@ func readMetadata(ctx context.Context, r io.ReaderAt, size int64) (header, Metad
 			return header{}, nil, fmt.Errorf("key-value pair %d of %d: %w", n+1, pairs, err)
 		}
 	}
-	// The tensor table follows. The reader does not read it, but a count
-	// that cannot fit in the rest of the file means the file was cut.
+	// The tensor table follows. A count that cannot fit in the rest of the
+	// file means the file was cut. The check also bounds the walk of the
+	// table by the size of the file.
 	if rest := uint64(size - p.c.off); tensors > rest/minTensorInfoBytes {
 		return header{}, nil, fmt.Errorf("%w: the header names %d tensors, the file has %d bytes after the key-value block", ErrTruncated, tensors, rest)
 	}
-	return header{version: version, tensors: int64(tensors)}, p.md, nil
+	alignment, err := tensorAlignment(p.md)
+	if err != nil {
+		return header{}, nil, err
+	}
+	p.c.block, p.c.blockMax = "the tensor table", maxTensorTableBytes
+	p.c.limit = min(size, p.c.off+maxTensorTableBytes)
+	data, err := p.c.tensorTable(tensors, alignment)
+	if err != nil {
+		return header{}, nil, err
+	}
+	return header{version: version, tensors: int64(tensors), data: data}, p.md, nil
 }
 
 // cursor reads the file forward through a window. It never reads past limit.
 type cursor struct {
 	// ctx ends the walk early. The cursor checks it each time it fills the
 	// window, and every loop of the walk takes its bytes from the window.
-	ctx    context.Context
-	r      io.ReaderAt
-	size   int64  // size of the file
-	limit  int64  // end of what the cursor may read; at most size
-	off    int64  // offset of the next byte; at most limit
-	win    []byte // the bytes of the file from winOff
-	winOff int64
+	ctx      context.Context
+	r        io.ReaderAt
+	size     int64  // size of the file
+	limit    int64  // end of what the cursor may read; at most size
+	off      int64  // offset of the next byte; at most limit
+	win      []byte // the bytes of the file from winOff
+	winOff   int64
+	block    string // what the cursor walks, for its errors
+	blockMax int64  // the limit of the reader for that block
 }
 
 // check reports whether the next n bytes are inside the file and inside the
@@ -306,7 +325,7 @@ func (c *cursor) check(n uint64) error {
 	case n > uint64(c.size-c.off):
 		return fmt.Errorf("%w: %d bytes are needed at offset %d, the file has %d", ErrTruncated, n, c.off, c.size)
 	case n > uint64(c.limit-c.off):
-		return fmt.Errorf("%w: the key-value block is larger than %d bytes", ErrCorrupt, maxKVBytes)
+		return fmt.Errorf("%w: %s is larger than %d bytes", ErrCorrupt, c.block, c.blockMax)
 	}
 	return nil
 }
@@ -319,13 +338,13 @@ func (c *cursor) take(n int) ([]byte, error) {
 	}
 	if c.off < c.winOff || c.off+int64(n) > c.winOff+int64(len(c.win)) {
 		if err := c.ctx.Err(); err != nil {
-			return nil, fmt.Errorf("read the key-value block: %w", err)
+			return nil, fmt.Errorf("read %s: %w", c.block, err)
 		}
 		c.winOff = c.off
 		c.win = c.win[:min(int64(cap(c.win)), c.limit-c.off)]
 		if err := readAt(c.r, c.win, c.off); err != nil {
 			c.win = c.win[:0]
-			return nil, fmt.Errorf("read the key-value block: %w", err)
+			return nil, fmt.Errorf("read %s: %w", c.block, err)
 		}
 	}
 	start := c.off - c.winOff
