@@ -157,6 +157,14 @@ An error has the shape
 `{"error": {"code": "...", "message": "...", "detail": {}}}`, where `code` is the stable part.
 Live data comes as server-sent events from `/api/v1/events`.
 
+In network mode, another device reaches the control API over HTTPS only. Use `https://` with the
+same address and port.
+
+| Code | Status | Meaning |
+|---|---|---|
+| `https_required` | 403 | A plain HTTP request from another device. A page load is redirected to `https://`. Other requests get this error. |
+| `local_session_required` | 403 | A session that is limited: it signed in over plain HTTP from another device, or its request came over plain HTTP from another device. |
+
 Every route needs `Authorization: Bearer` with the admin token or a workbench session token, except
 where the table says otherwise. The wire types are in
 [`internal/api/apitypes`](../internal/api/apitypes) and in the generated

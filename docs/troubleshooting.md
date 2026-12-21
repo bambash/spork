@@ -166,6 +166,89 @@ machine is busy, most often with the load of a model, which can make Windows pag
 - When `spork start` fails, it prints what the daemon wrote, and the path of the start log,
   `logs\daemon-start.log`. The daemon log is `logs\daemon.log` in the home folder.
 
+## The browser warns about the certificate
+
+**Cause.** The device does not trust the certificate of the authority yet. This is the case for the
+first visit from another device. Other causes:
+
+- The device accepted the warning for an older certificate of the workbench.
+- The address that you open is not one that the certificate names. Spork names only private IPv4
+  addresses of the laptop and `127.0.0.1`.
+
+**What to do.**
+
+1. Open the workbench by its IP address, such as `https://192.168.1.20:8765/`. A host name gets no
+   answer in network mode.
+2. Compare the SHA-256 fingerprint of **Spork local authority** with the one from `spork cert show`.
+   If they differ, stop.
+3. Install the certificate of the authority on the device. See
+   [Use the workbench from another device](guide/network.md#install-the-certificate-of-the-authority).
+
+## The workbench answers forbidden_host to another device
+
+**Cause.** The address in the request is not one that Spork holds in network mode. A public IPv4
+address of the laptop is one example: Spork names only private addresses.
+
+**What to do.** Open the **Network** address from `spork status`. A public address is not used.
+
+## The workbench answers https_required
+
+**Cause.** A device sent a plain HTTP request that is not a page load. Spork answers a page load
+over plain HTTP from another device with a redirect to HTTPS. Any other plain request, such as a
+sign-in or an API call, gets `https_required`, so the password never crosses the network in the
+clear.
+
+**What to do.** Use `https://` with the same address and port. A script must use HTTPS too, and
+trust the certificate of the authority:
+
+```
+curl --cacert spork-ca.crt https://192.168.1.20:8765/api/v1/ping
+```
+
+## A device warns again after an install
+
+**Cause.** The warning returns in one of these cases:
+
+- The device accepted the warning, not the authority. The warning returns when the certificate of
+  the workbench changes.
+- Spork made the authority again. It does this when its files are missing or unusable, or when it
+  ends too soon. The workbench shows the notice **The certificate authority of Spork is new**, and
+  the daemon log has a warning with the reason.
+
+**What to do.** Compare the fingerprint of the authority with `spork cert show`. If it is a new
+authority, export it with `spork cert export spork-ca.crt`, install it on the device, and remove
+the old one from the same place.
+
+## A device refuses the certificate after the install
+
+Some devices refuse a certificate even after you install the certificate of the authority. Check
+these in order:
+
+1. **The address.** The address is the **Network** address from `spork status`. It is a private
+   IPv4 address of the laptop, and the certificate names it. Run `spork cert show` and check the
+   **Addresses** row.
+2. **The date and time.** The clock of the device is right. A device with a wrong clock sees the
+   certificate as not yet valid, or as ended.
+3. **The fingerprint.** The **Spork local authority** on the device has the fingerprint that
+   `spork cert show` prints. Another fingerprint means that you installed another file.
+
+If the device still refuses the install, you can accept the warning for this device. Compare the
+fingerprint first, and do not continue past the warning when the fingerprints differ.
+
+## The workbench listens on this machine only
+
+**Cause.** Spork could not make or read its certificate, so it kept the workbench on `127.0.0.1`.
+The Settings page says **The workbench listens on this machine only**, and `spork status` shows no
+**Network** row. The daemon log has the warning **the certificate of the workbench could not be made
+or read, so the workbench listens on 127.0.0.1 only**, with the error.
+
+**What to do.**
+
+1. Read the error in `logs\daemon.log`.
+2. Check that `run\` is a folder that your account owns, and that `run\ca.pem` and `run\ca.key` are
+   files, not folders.
+3. Run `spork restart`.
+
 ## The workbench asks to sign in again
 
 The workbench shows **This browser is not signed in**, **Your session ended**, or **This sign-in link
@@ -178,10 +261,14 @@ A session ends:
 - When Spork did not stop cleanly the last time, such as after a crash or a power loss.
 - When Spork makes a new admin token, such as after you deleted the `run` folder.
 - For a device on the network: when somebody sets or clears the workbench password.
+- For a device on the network that signed in over plain HTTP: at the first start after the update
+  to HTTPS. That device signs in again over `https://`.
 
 The session belongs to the address of the workbench. A browser that opens another address or port,
 such as after a change of `control.port`, has no session there. Spork answers a page load at
 `localhost` by sending the browser to `127.0.0.1`.
+
+The `https` address has its own session. A session of `http://127.0.0.1:8765` does not carry over to it.
 
 A sign-in link works once, and for 60 seconds. If it did not work, run `spork open` again.
 

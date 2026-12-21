@@ -10,7 +10,7 @@ and what it sends out of the machine.
 
 | Listener | Default address | Who can reach it | Settings |
 |---|---|---|---|
-| The workbench and the control API | `127.0.0.1:8765` | Programs on this machine. | `control.host`, `control.port`, `control.lan` |
+| The workbench and the control API | `127.0.0.1:8765` | Programs on this machine. In network mode, other devices over HTTPS. | `control.host`, `control.port`, `control.lan` |
 | The gateway | `127.0.0.1:7775` and `[::1]:7775` | Programs on this machine. | `gateway.host`, `gateway.port`, `gateway.lan` |
 | Each engine process | `127.0.0.1`, a port from 7781 to 7799 | Programs on this machine that have the key of the engine. Spork holds that key. | `engines.port_min`, `engines.port_max` |
 
@@ -34,10 +34,35 @@ Both listeners can listen on the network, and each needs two steps:
 - The gateway listens on a network address only with `gateway.lan` set to `true` and at least one
   API key. Then every request needs a key, except the health check.
 
-**The connection is plain HTTP.** Anybody who can watch the network can read the password, the
-session, the keys, the prompts, and the replies.
+The network traffic of each listener differs:
+
+- The workbench and the control API use HTTPS on the network. The gateway on the network uses plain HTTP, so a gateway key, the prompts, and the replies cross the network in the clear.
+- The control port answers plain HTTP only to this machine. A page load over plain HTTP from another device goes to the `https://` address of the same port. Any other plain request from another device gets `https_required`, so a password or a session token never crosses the network in the clear.
 
 Use the network mode only on a network that you trust. Spork changes no firewall rule: Windows decides whether another device reaches the port.
+
+## The certificate of the workbench
+
+Spork makes the certificate on the first start with the workbench on the network.
+
+| Question | Answer |
+|---|---|
+| Who makes it | Spork. It makes the certificate authority once. It makes the workbench certificate again when the machine has a new address, and 30 days before the certificate ends. |
+| Where | `run\ca.pem` and `run\ca.key` hold the authority. `run\workbench.pem` and `run\workbench.key` hold the workbench certificate. Only your account can read the `run` folder. |
+| What the workbench certificate names | The private IPv4 addresses of the machine, and `127.0.0.1`. It names no host name. |
+| What the authority can sign | Certificates for private IPv4 addresses and `127.0.0.1`. Its name constraints limit it to these addresses, and it names no host name. |
+| What a device that trusts the authority learns | That the workbench answers at one of these addresses, with a key that is in the `run` folder of this machine. |
+| What it does not prove | That the program is Spork. A copy of the `run` folder gives the same proof. |
+| When the authority is replaced | When its files are missing or unusable, or when it ends too soon to sign a workbench certificate. The workbench then shows a notice, and each device must trust the new authority. |
+
+Trust the authority on a device only when you want that device to use the workbench over HTTPS
+without the browser warning. Then:
+
+- The authority can sign for private IPv4 addresses only. A browser that enforces its name
+  constraints refuses it for a public address.
+- Not every device enforces the name constraints. Spork does not test every device.
+- HTTPS does not protect a device that is itself compromised.
+- The key stays in `run\ca.key` on this machine. Only your account can read it.
 
 ## Sign-in and the admin token
 
@@ -55,11 +80,11 @@ reads no token from an address or a cookie.
   - Sessions end after 30 days without use, and at the latest after 90 days.
 - **The workbench password.** It lets a device on the network sign in.
   - Spork allows at most 5 wrong passwords a minute, for all callers together.
-  - A session made on the network manages Spork, not the machine.
-    - It can manage models, downloads, launch settings, benchmarks, usage, the update check, the model folders, and stop.
-    - It needs the machine to change what Spork runs or who can connect: engine folders, engine installs and removals, engine repositories, gateway keys, the gateway address, the workbench address, and the password.
-    - It needs the machine to change other programs: the setup of a coding agent, and Doctor fixes.
-    - A device that signs in sees the folder paths that the workbench shows.
+  - A session that signs in over HTTPS can do everything that a session on the machine can do.
+  - Spork keeps at most 8 sessions from other devices. A new one ends the least recently used of them.
+  - Setting or clearing the password ends every session of another device.
+  - A device signs out with **Sign out** in the workbench. That ends its session.
+  - A device that signs in sees the folder paths that the workbench shows.
 
 Before the `spork` command sends the admin token on a connection, it asks the server to prove that
 it knows the token. A program that took the port of a stopped Spork cannot pass that proof, so it
@@ -74,6 +99,8 @@ people use, open the workbench with `spork open`, which makes the full check.
 |---|---|---|
 | Admin token | `run\admin.token` | The token. Only your account can read it. |
 | Workbench sessions | `run\sessions.json` | Digests of the session tokens. |
+| Certificate authority key | `run\ca.key` | The key in PEM. Only your account can read it. Spork never shows it or sends it. |
+| Workbench certificate key | `run\workbench.key` | The key in PEM. Only your account can read it. Spork never shows it or sends it. |
 | Workbench password | `run\password.json` | A PBKDF2-HMAC-SHA-256 hash with a random 16-byte salt and 600,000 iterations. |
 | Gateway API keys | `state\keys.json` | A salted SHA-256 hash of each key. Spork shows a key once, when it creates it. |
 | Engine keys | `run\instances\<id>\` | A file that only your account can read. An engine gets its key from a file or the environment, never from its command line. |
@@ -147,7 +174,10 @@ you changed the file since. See [Coding agents](guide/tools.md).
 ## What Spork does not defend against
 
 - Software that already runs as your user. It can read the files that Spork can read.
-- Anybody who can watch the network while you use the network mode.
+- A device that accepts the browser warning without comparing the fingerprint. Anybody on the
+  network path can then show their own certificate, and read the password and the session.
+- Anybody who copies the `run` folder. They can show a certificate that a device which trusts the
+  authority accepts, for a private IPv4 address.
 - A proxy or a tunnel on this machine in front of the workbench. Every caller behind it counts as a
   caller on this machine. Do not put one in front of the workbench.
 
