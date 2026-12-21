@@ -50,6 +50,7 @@ import {
   type ModelFolders,
   type ModelSettingsResponse,
   type NotificationEntry,
+  type SetupState,
   type UsageHour,
   type UsageRequest,
   type Vitals,
@@ -941,6 +942,14 @@ export class FakeDaemon {
   refuseControlRead: { status: number; code: string; message: string } | null = null;
   /** A refusal that PUT /api/v1/settings/control gives, or null. */
   refuseControl: { status: number; code: string; message: string; field: string } | null = null;
+  /** The answer of GET /api/v1/setup. PUT /api/v1/setup replaces it, as internal/api/setup.go does. */
+  setupState: SetupState = { dismissed: false, finished: false, replied: false, skipped: [], updated_at: null };
+  /** The bodies of PUT /api/v1/setup, parsed. */
+  readonly setupSaves: unknown[] = [];
+  /** A refusal that GET /api/v1/setup gives, or null. */
+  refuseSetupRead: { status: number; code: string; message: string } | null = null;
+  /** A refusal that PUT /api/v1/setup gives, or null. The state then stays as it was. */
+  refuseSetupSave: { status: number; code: string; message: string } | null = null;
   /** The tokens of the sessions that the daemon knows. */
   readonly sessions = new Set<string>();
   readonly #codes = new Set<string>();
@@ -1176,6 +1185,14 @@ export class FakeDaemon {
           return error(status, code, message);
         }
         return this.#service(this.catalogService, "catalog", () => json(200, this.catalog));
+      case "GET /api/v1/setup":
+        if (this.refuseSetupRead) {
+          const { status, code, message } = this.refuseSetupRead;
+          return error(status, code, message);
+        }
+        return json(200, this.setupState);
+      case "PUT /api/v1/setup":
+        return this.#saveSetup(init.body);
     }
     const settings = /^GET \/api\/v1\/models\/([^/]+)\/settings$/.exec(route);
     if (settings) {
@@ -1600,6 +1617,27 @@ export class FakeDaemon {
       extra_dirs: extra.filter((dir): dir is string => typeof dir === "string"),
     };
     return json(200, this.modelFolders);
+  }
+
+  // PUT /api/v1/setup, as internal/api/setup.go answers it: the body
+  // replaces the whole state, and the skipped steps come back in step order.
+  #saveSetup(body: BodyInit | null | undefined): Response {
+    const parsed = parseBody(body);
+    this.setupSaves.push(parsed);
+    if (this.refuseSetupSave) {
+      const { status, code, message } = this.refuseSetupSave;
+      return error(status, code, message);
+    }
+    const order = ["engine", "folder", "model", "load", "reply", "connect"];
+    const named = Array.isArray(parsed["skipped"]) ? parsed["skipped"] : [];
+    this.setupState = {
+      dismissed: parsed["dismissed"] === true,
+      finished: parsed["finished"] === true,
+      replied: parsed["replied"] === true,
+      skipped: order.filter((step) => named.includes(step)),
+      updated_at: "2026-01-01T00:00:00Z",
+    };
+    return json(200, this.setupState);
   }
 
   // The bench routes, as internal/api/bench.go answers them. A start makes

@@ -95,6 +95,9 @@ export function Settings() {
         <KeysCard />
       </Section>
       <UpdatesCard />
+      <p className={styles.quiet}>
+        {t("settings.setup.line")} <Link href="/setup">{t("settings.setup.run")}</Link>
+      </p>
       <Disclosure
         variant="section"
         label={t("settings.network.title")}

@@ -1,6 +1,8 @@
 // The setup page: the first run in six steps. Each step works in place with
-// the hooks, routes and components of its own page. The page stores nothing:
-// a skip holds for this visit, and a reply counts for this visit.
+// the hooks, routes and components of its own page. The person's choices
+// (the skipped steps, a first reply here, and Finish) live on the daemon, so
+// a reload, a restart or another device shows the same state. A choice shows
+// once the daemon has saved it. A failed save says so and changes no step.
 
 import { useState, type ReactNode } from "react";
 import { useLocation } from "wouter";
@@ -27,8 +29,9 @@ import { LoadStep } from "./steps/LoadStep";
 import { ModelStep } from "./steps/ModelStep";
 import { ReplyStep } from "./steps/ReplyStep";
 import { StepFrame, type StepView } from "./steps/StepFrame";
-import { SETUP_ENGINE, type SetupFacts, type SetupStep, type StepId } from "./setupData";
+import { SETUP_ENGINE, type SetupFacts, type SetupStep, type SetupView, type StepId } from "./setupData";
 import { useSetupReads } from "./setupReads";
+import { markFinished, markReplied, skippedOf, useSaveSetupState, useSetupState, withSkipped } from "./setupState";
 import styles from "./Setup.module.css";
 
 /** The one line about the machine check, with a link to Doctor. A failed read says so, and reads again. */
@@ -99,7 +102,7 @@ function DoctorResult({ report, link }: { readonly report: DoctorReport; readonl
   );
 }
 
-/** The reply of this visit: the model that replied, and its text. */
+/** The reply of this visit: the model that replied, and its text. Only the fact of a reply is saved. */
 interface Reply {
   readonly model: string;
   readonly text: string;
@@ -110,19 +113,48 @@ export function Setup() {
   const t = useT();
   const [, navigate] = useLocation();
   const meta = useMeta();
-  const [skipped, setSkipped] = useState<readonly StepId[]>([]);
+  const saved = useSetupState();
+  const save = useSaveSetupState();
   const [reply, setReply] = useState<Reply | null>(null);
-  const reads = useSetupReads(skipped, reply !== null);
-  const view = reads.view;
+  const skipped = skippedOf(saved.data);
+  const reads = useSetupReads(skipped, saved.data?.replied === true);
+  // The saved choices decide the current step, so the steps wait for their
+  // read. A failed read shows the steps with no choice made.
+  const choicesWaiting = saved.data === undefined && !saved.isError;
+  const view: SetupView = choicesWaiting && reads.view.kind === "steps" ? { kind: "loading" } : reads.view;
   const features = meta.data?.features ?? [];
   const installs = features.includes(ENGINE_INSTALL_FEATURE);
 
-  const skip = (id: StepId): void => setSkipped((current) => (current.includes(id) ? current : [...current, id]));
-  const doStep = (id: StepId): void => setSkipped((current) => current.filter((item) => item !== id));
+  const skip = (id: StepId): void => save.mutate(withSkipped(id, true));
+  const doStep = (id: StepId): void => save.mutate(withSkipped(id, false));
+  const finish = (): void => save.mutate(markFinished, { onSuccess: () => navigate("/") });
+  const replied = (model: string, text: string): void => {
+    setReply({ model, text });
+    save.mutate(markReplied);
+  };
 
   return (
     <div className={styles.setup}>
       <DoctorLine />
+      {saved.isError ? (
+        <Notice
+          kind="failure"
+          live
+          title={t("setup.state.failed")}
+          actions={
+            <Button size="small" onClick={() => void saved.refetch()}>
+              {t("action.tryAgain")}
+            </Button>
+          }
+        >
+          {messageOf(t, saved.error)}
+        </Notice>
+      ) : null}
+      {save.isError ? (
+        <Notice kind="failure" live title={t("setup.save.failed")}>
+          {messageOf(t, save.error)}
+        </Notice>
+      ) : null}
       {view.kind === "loading" ? (
         <p className={styles.quiet}>
           <Spinner size={16} /> {t("setup.reading")}
@@ -153,7 +185,7 @@ export function Setup() {
                   id={step.id}
                   view={stepView}
                   doneText={doneText(t, step.id, view.facts, reply)}
-                  footer={footerOf(t, step.id, view.current, reply, navigate)}
+                  footer={footerOf(t, step.id, view.current, reply, finish)}
                   failure={step.failure === undefined ? undefined : { error: step.failure.error, retry: reads.retry[step.id] }}
                   onSkip={() => skip(step.id)}
                   onDo={() => doStep(step.id)}
@@ -165,7 +197,7 @@ export function Setup() {
                       installs={installs}
                       features={features}
                       onDo={doStep}
-                      onReplied={(model, text) => setReply({ model, text })}
+                      onReplied={replied}
                     />
                   ) : null}
                 </StepFrame>
@@ -181,7 +213,7 @@ export function Setup() {
   );
 }
 
-/** The view of a step: done, not offered by this daemon, current, skipped for this visit, or later. */
+/** The view of a step: done, not offered by this daemon, current, skipped, or later. */
 function viewOf(step: SetupStep, current: StepId | null, skipped: readonly StepId[]): StepView {
   if (step.done) {
     return "done";
@@ -229,14 +261,15 @@ function doneText(t: Translate, id: StepId, facts: SetupFacts, reply: Reply | nu
 /**
  * What a step keeps under its line: the reply of this visit under its done
  * line, and Finish on the connect step. Finish is the one primary button only
- * when no step is current, or when the current step is Connect.
+ * when no step is current, or when the current step is Connect. Finish
+ * saves the choice, then opens Home.
  */
 function footerOf(
   t: Translate,
   id: StepId,
   current: StepId | null,
   reply: Reply | null,
-  navigate: (to: string) => void,
+  onFinish: () => void,
 ): ReactNode {
   if (id === "reply" && reply !== null) {
     return <Markdown text={splitThinking(reply.text).reply} />;
@@ -245,7 +278,7 @@ function footerOf(
     const primary = current === null || current === "connect";
     return (
       <div className={styles.actions}>
-        <Button variant={primary ? "primary" : "plain"} onClick={() => navigate("/")}>
+        <Button variant={primary ? "primary" : "plain"} onClick={onFinish}>
           {t("setup.connect.finish")}
         </Button>
       </div>
