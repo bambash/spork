@@ -157,7 +157,7 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 	// resolved text.
 	folders := m.folderFor(ctx, schema, options)
 	if len(pathOptionKeys(schema, options)) > 0 {
-		checked, err := resolvePathOptions(schema, options, folders)
+		checked, err := resolvePathOptions(schema, options, folders, filepath.EvalSymlinks)
 		if err != nil {
 			if errLaunchRefused(err, key) != nil {
 				m.markRefusedStart(note, found, options)
@@ -589,7 +589,7 @@ func hasPathField(spec engine.JSONSpec) bool {
 // resolve, or that resolves outside the folders, is refused with the code
 // option_path_refused and its key. The message names neither the value nor
 // a folder, and the file-system error is left out.
-func resolvePathOptions(schema engine.Schema, options engine.Options, folders []string) (engine.Options, error) {
+func resolvePathOptions(schema engine.Schema, options engine.Options, folders []string, resolve resolveFunc) (engine.Options, error) {
 	out := options.Clone()
 	for _, key := range pathOptionKeys(schema, options) {
 		st, _ := schema.Lookup(key)
@@ -598,14 +598,14 @@ func resolvePathOptions(schema engine.Schema, options engine.Options, folders []
 			continue
 		}
 		if st.Type == engine.TypePath {
-			resolved, inside := resolveInside(text, folders)
+			resolved, inside := resolveInside(text, folders, resolve)
 			if !inside {
 				return nil, errPathOutside(key)
 			}
 			out[key] = engine.String(resolved)
 			continue
 		}
-		written, err := resolveJSONPaths(*st.JSON, text, folders)
+		written, err := resolveJSONPaths(*st.JSON, text, folders, resolve)
 		switch {
 		case errors.Is(err, errUnparsedJSON):
 			continue
@@ -633,7 +633,7 @@ var errNotInFolders = errors.New("the path is not in a model folder")
 // value with each path resolved. It returns "" when the value holds no path
 // field to change. It returns errUnparsedJSON for a value that does not parse,
 // and errNotInFolders for a path that is not in a folder.
-func resolveJSONPaths(spec engine.JSONSpec, text string, folders []string) (string, error) {
+func resolveJSONPaths(spec engine.JSONSpec, text string, folders []string, resolve resolveFunc) (string, error) {
 	canonical, err := spec.Canonical(text)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", errUnparsedJSON, err)
@@ -653,7 +653,7 @@ func resolveJSONPaths(spec engine.JSONSpec, text string, folders []string) (stri
 		if !ok {
 			continue
 		}
-		resolved, inside := resolveInside(value, folders)
+		resolved, inside := resolveInside(value, folders, resolve)
 		if !inside {
 			return "", errNotInFolders
 		}
@@ -672,10 +672,21 @@ func resolveJSONPaths(spec engine.JSONSpec, text string, folders []string) (stri
 	return strings.TrimSpace(buf.String()), nil
 }
 
-// resolveInside resolves a path with its links and reports whether it is one
-// of the folders or lies inside one.
-func resolveInside(text string, folders []string) (string, bool) {
-	resolved, err := filepath.EvalSymlinks(text)
+// resolveFunc resolves the links of a path. The fleet passes
+// filepath.EvalSymlinks, and a test passes a function that fails when it is
+// called, to show that a path was refused before the file system was asked.
+type resolveFunc func(string) (string, error)
+
+// resolveInside reports whether a path is one of the folders or lies inside
+// one. The text is checked first with engine.CheckPath, so a network share, a
+// device, a relative path or a path with a .. part is refused from its text
+// alone, and the file system is not asked about it. The resolve step runs
+// only for a path that passes that check.
+func resolveInside(text string, folders []string, resolve resolveFunc) (string, bool) {
+	if engine.CheckPath(text) != nil {
+		return "", false
+	}
+	resolved, err := resolve(text)
 	if err != nil {
 		return "", false
 	}

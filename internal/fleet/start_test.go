@@ -1369,3 +1369,62 @@ func TestModelFoldersIsTheRuleOfAStart(t *testing.T) {
 		t.Errorf("the field of the start = %q, want the exported rule %q", got, exported)
 	}
 }
+
+func TestPathTextIsCheckedBeforeTheFileSystem(t *testing.T) {
+	schema := engine.Schema{Settings: []engine.Setting{
+		{Key: pathKey, Type: engine.TypePath, Group: engine.GroupAdvanced, Help: "A model folder."},
+	}}
+	folders := []string{resolvedDir(t, t.TempDir())}
+	// asked fails the test when the file system is asked about a path.
+	asked := func(p string) (string, error) {
+		t.Errorf("the file system was asked about a path that its text refuses: %q", p)
+		return p, nil
+	}
+	cases := []struct {
+		name, text string
+	}{
+		{"a share with backslashes", `\\host\share\x`},
+		{"a share with slashes", "//host/share/x"},
+		{"a device path", `\\?\C:\x`},
+		{"a relative path", "models/x"},
+		{"a path with a .. part", "/models/../x"},
+		{"an empty text", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := resolvePathOptions(schema, engine.Options{pathKey: engine.String(tc.text)}, folders, asked)
+			found := engine.Errors(err)
+			if len(found) != 1 {
+				t.Fatalf("errors = %v, want one refusal", err)
+			}
+			if found[0].Code != engine.CodeOptionPathRefused || found[0].Key != pathKey {
+				t.Errorf("refusal = code %q key %q, want %s and %q", found[0].Code, found[0].Key, engine.CodeOptionPathRefused, pathKey)
+			}
+		})
+	}
+}
+
+func TestPathTextInsideAFolderIsResolved(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "garnish", "shards")
+	makeFiles(t, []string{dir}, nil)
+	schema := engine.Schema{Settings: []engine.Setting{
+		{Key: pathKey, Type: engine.TypePath, Group: engine.GroupAdvanced, Help: "A model folder."},
+	}}
+	folders := []string{resolvedDir(t, filepath.Join(root, "garnish"))}
+	calls := 0
+	counted := func(p string) (string, error) {
+		calls++
+		return filepath.EvalSymlinks(p)
+	}
+	out, err := resolvePathOptions(schema, engine.Options{pathKey: engine.String(dir)}, folders, counted)
+	if err != nil {
+		t.Fatalf("resolvePathOptions: %v", err)
+	}
+	if calls != 1 {
+		t.Errorf("the resolve step ran %d times, want 1", calls)
+	}
+	if got, want := out[pathKey], engine.String(resolvedDir(t, dir)); got != want {
+		t.Errorf("the path = %v, want the resolved folder %v", got, want)
+	}
+}
