@@ -1726,7 +1726,8 @@ export class FakeDaemon {
     params: URLSearchParams,
     body: BodyInit | null | undefined,
   ): Response {
-    if (engineId !== "basalt") {
+    // Only Basalt has a channel here, unless a test saves the releases of another engine.
+    if (engineId !== "basalt" && this.engineReleases[engineId] === undefined) {
       return error(404, "engine_channel_not_found", `Spork cannot install the engine ${engineId}.`);
     }
     if (kind === "releases" && method === "GET" && job === undefined) {

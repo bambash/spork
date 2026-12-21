@@ -588,3 +588,23 @@ describe("the licence of the libraries that an install downloads", () => {
     expect(screen.queryByRole("link", { name: /Read the licence/ })).not.toBeInTheDocument();
   });
 });
+
+describe("the end of an install", () => {
+  test("shows a skipped check as a note, not as a failure", async () => {
+    const daemon = installDaemon();
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    await user.click(await screen.findByRole("button", { name: "Update Basalt to 0.10.0" }));
+    await screen.findByText(/Installing Basalt 0.10.0/);
+    const running = daemon.engineInstalls["basalt"]?.at(-1);
+    const steps = (running?.steps ?? []).map((step) =>
+      step.name === "doctor"
+        ? { ...step, state: "skipped", note: "" }
+        : { ...step, state: "done" },
+    );
+    daemon.updateInstall("basalt", { state: "done", made_default: true, steps, ended_at: "2026-01-01T00:05:00Z" }, true);
+    expect(await screen.findByText("A model is loaded, so the check did not run.")).toBeInTheDocument();
+    expect(screen.getByText("Basalt 0.10.0 is installed")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});

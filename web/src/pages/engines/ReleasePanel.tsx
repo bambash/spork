@@ -13,6 +13,7 @@ import { ModelCard } from "../discover/ModelCard";
 import { messageOf } from "../serve/Serve";
 import {
   currentInstall,
+  failureKey,
   installPlan,
   lastEnded,
   newestRelease,
@@ -24,6 +25,7 @@ import {
   useEngineReleases,
   useStartInstall,
 } from "./installData";
+import { InstallConfirm } from "./InstallConfirm";
 import { InstallProgress, InstallResult } from "./InstallViews";
 import { checksumKey, sourceNameKey, unavailableKey } from "./repoData";
 import styles from "./Engines.module.css";
@@ -71,6 +73,8 @@ export function ReleasePanel({ engine }: ReleasePanelProps) {
   const running = currentInstall(jobs);
   const ended = running === null ? lastEnded(jobs) : null;
   const canInstall = data?.can_install ?? false;
+  // An engine whose facts say it needs a confirmation asks in one dialog, for every release of it.
+  const confirmFacts = data?.install.needs_confirm === true ? data.install : undefined;
   const newest = data === undefined ? null : newestRelease(data);
   const newestChecksum = newest === null ? undefined : checksumKey(newest.checksum);
   const pendingChecksum = pending === null ? undefined : checksumKey(pending.release.checksum);
@@ -82,10 +86,14 @@ export function ReleasePanel({ engine }: ReleasePanelProps) {
   const checkedAt = data?.checked_at ? formatDate(new Date(data.checked_at)) : null;
   // A refusal because a job runs is not a failure: the list is read again and shows that job.
   const startRefused = start.isError && !(start.error instanceof ApiError && start.error.code === RUNNING_CODE);
+  // A refusal that names a confirmation shows the plain words of the page, not the daemon's message.
+  const refusalKey = start.error instanceof ApiError ? failureKey(start.error.code) : null;
 
-  const startInstall = (release: EngineRelease, isNewest: boolean): void => {
+  // Only the dialog of an engine that needs a confirmation sends confirm: true.
+  const startInstall = (release: EngineRelease, isNewest: boolean, confirmed = false): void => {
     start.reset();
-    start.mutate(installPlan(engine, release, isNewest).request);
+    const request = installPlan(engine, release, isNewest).request;
+    start.mutate(confirmed ? { ...request, confirm: true } : request);
   };
 
   const buttonText = (release: EngineRelease, isNewest: boolean): string =>
@@ -100,7 +108,7 @@ export function ReleasePanel({ engine }: ReleasePanelProps) {
       disabled={!canInstall || running !== null || !releaseInstallable(release)}
       busy={start.isPending && start.variables?.version === release.version}
       onClick={() => {
-        if (release.verified) {
+        if (confirmFacts === undefined && release.verified) {
           startInstall(release, isNewest);
         } else {
           setPending({ release, isNewest, repository: data?.repository ?? "" });
@@ -213,7 +221,7 @@ export function ReleasePanel({ engine }: ReleasePanelProps) {
 
       {startRefused ? (
         <Notice kind="failure" live title={t("engines.install.startFailed")} onDismiss={() => start.reset()}>
-          {messageOf(t, start.error)}
+          {refusalKey === null ? messageOf(t, start.error) : t(refusalKey)}
         </Notice>
       ) : null}
       {running !== null ? (
@@ -233,7 +241,21 @@ export function ReleasePanel({ engine }: ReleasePanelProps) {
       {ended !== null ? <InstallResult engine={engine} job={ended} /> : null}
       {data !== undefined && !canInstall ? <p className={styles.quiet}>{t("engines.release.localOnly")}</p> : null}
 
-      {pending !== null ? (
+      {pending !== null && confirmFacts !== undefined ? (
+        <InstallConfirm
+          engineName={engine.name}
+          release={pending.release}
+          facts={confirmFacts}
+          repository={pending.repository}
+          checksum={checksumKey(pending.release.checksum)}
+          onCancel={() => setPending(null)}
+          onInstall={() => {
+            setPending(null);
+            startInstall(pending.release, pending.isNewest, true);
+          }}
+        />
+      ) : null}
+      {pending !== null && confirmFacts === undefined ? (
         <Dialog
           open
           onClose={() => setPending(null)}

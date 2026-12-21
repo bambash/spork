@@ -94,17 +94,19 @@ type CheckChannel interface {
 }
 
 // InstallFacts are the facts that a channel gives for a confirmation before an
-// install. The install checks them; nothing reads them yet.
+// install. The releases answer and the install read them: the answer shows
+// them, and the install refuses an engine that needs a confirmation without
+// one. The byte and minute fields are estimates.
 type InstallFacts struct {
 	// Advanced marks an engine that the owner must choose on purpose.
 	Advanced bool
 	// NeedsConfirm says that the owner confirms the install before it starts.
 	NeedsConfirm bool
-	// PackageBytes is the download of the packages, and DiskBytes the space
-	// that the copy takes. Neither is negative.
+	// PackageBytes is the estimated download of the packages, and DiskBytes
+	// the estimated space that the copy takes. Neither is negative.
 	PackageBytes int64
 	DiskBytes    int64
-	// Minutes is the time that the install takes. It is not negative.
+	// Minutes is the estimated time that the install takes. It is not negative.
 	Minutes int
 	// Hosts are the host names that the install contacts, at most 16.
 	Hosts []string

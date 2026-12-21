@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -859,14 +860,19 @@ func TestInstallConfirmedStarts(t *testing.T) {
 }
 
 // TestBasaltNeedsNoConfirm: Basalt installs without confirm, as it did before
-// the facts, and a confirm on it changes nothing.
+// the facts, and a confirm on it changes nothing: both requests end the same.
 func TestBasaltNeedsNoConfirm(t *testing.T) {
-	fx := newFixture(t)
-	if _, err := fx.installer().Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion}); err != nil {
-		t.Fatalf("Install without confirm: %v", err)
-	}
-	if end := fx.wait(); end.State != apitypes.EngineInstallDone {
-		t.Errorf("state = %s, code %s", end.State, end.Code)
+	for _, confirm := range []bool{false, true} {
+		t.Run(fmt.Sprintf("confirm=%t", confirm), func(t *testing.T) {
+			fx := newFixture(t)
+			req := apitypes.EngineInstallRequest{Version: testVersion, Confirm: confirm}
+			if _, err := fx.installer().Install(t.Context(), "basalt", req); err != nil {
+				t.Fatalf("Install with confirm %t: %v", confirm, err)
+			}
+			if end := fx.wait(); end.State != apitypes.EngineInstallDone {
+				t.Errorf("state = %s, code %s", end.State, end.Code)
+			}
+		})
 	}
 }
 

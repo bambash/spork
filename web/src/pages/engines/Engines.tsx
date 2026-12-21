@@ -15,11 +15,18 @@ import { Spinner } from "../../ui/Spinner";
 import { isNotAvailable, useModels } from "../serve/fleet";
 import { messageOf } from "../serve/Serve";
 import { CopyList } from "./CopyList";
-import { ENGINE_COPIES_FEATURE, isAdvanced, modelCount, purposeKey, stateLabel, useEngines } from "./engineData";
-import { ENGINE_INSTALL_FEATURE } from "./installData";
+import { ENGINE_COPIES_FEATURE, modelCount, purposeKey, stateLabel, useEngines } from "./engineData";
+import { ENGINE_INSTALL_FEATURE, useEngineReleases } from "./installData";
 import styles from "./Engines.module.css";
 import { FolderSettings } from "./FolderSettings";
 import { RepositoryPanel } from "./RepositoryPanel";
+
+/** The Advanced badge of an engine whose install facts say it suits users who know it. The facts come with the releases. */
+function AdvancedBadge({ engineId }: { readonly engineId: string }) {
+  const t = useT();
+  const releases = useEngineReleases(engineId);
+  return releases.data?.install.advanced === true ? <Badge>{t("engines.advanced")}</Badge> : null;
+}
 
 /** One engine: what it is for, the copy that Spork found, and the models it would serve. */
 function EngineCard({
@@ -54,7 +61,7 @@ function EngineCard({
       title={engine.name}
       aside={
         <span className={styles.aside}>
-          {isAdvanced(engine.id) ? <Badge>{t("engines.advanced")}</Badge> : null}
+          {installs ? <AdvancedBadge engineId={engine.id} /> : null}
           <Status tone={state.tone}>{t(state.key)}</Status>
         </span>
       }

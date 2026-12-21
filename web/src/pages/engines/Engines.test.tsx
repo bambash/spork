@@ -5,7 +5,7 @@ import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
 import { ApiProvider } from "../../api/provider";
-import type { Engine, EngineInstallation, Model } from "../../api/types.gen";
+import type { Engine, EngineInstallation, EngineReleases, Model } from "../../api/types.gen";
 import { PrefsProvider } from "../../app/prefs";
 import { signedInApi, type TestApi } from "../../test/api";
 import { FakeDaemon, fakeMeta, fakeModel } from "../../test/fakeDaemon";
@@ -57,6 +57,15 @@ function model(id: string, engine: string): Model {
   };
 }
 
+/** The answer of the releases of vLLM with the install facts that mark it advanced. Invented values. */
+const vllmAdvanced: EngineReleases = {
+  channel: "", engine: "vllm", platform: "windows-arm64", checked_at: null, check_error: "",
+  default_version: "", repository: "example/vllm", trust: "verified", default_comparable: false,
+  latest: "", can_install: false,
+  install: { advanced: true, needs_confirm: true, download_bytes: 0, disk_bytes: 0, minutes: 0, hosts: [], unpinned_packages: false },
+  releases: [],
+};
+
 function machineDaemon(): FakeDaemon {
   const daemon = new FakeDaemon();
   daemon.engines = [basalt, llama, vllm];
@@ -66,7 +75,10 @@ function machineDaemon(): FakeDaemon {
 
 describe("Engines", () => {
   test("shows one card per engine with what Spork found, Basalt first", async () => {
-    await renderEngines(machineDaemon());
+    const daemon = machineDaemon();
+    daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
+    daemon.engineReleases.vllm = vllmAdvanced;
+    await renderEngines(daemon);
     const region = await screen.findByRole("region", { name: "Known engines" });
     const cards = await within(region).findAllByRole("group");
     expect(cards.map((card) => within(card).getByRole("heading").textContent)).toEqual(["Basalt", "llama.cpp", "vLLM"]);
@@ -80,6 +92,7 @@ describe("Engines", () => {
     expect(within(basaltCard).getByText("/engines/basalt")).toBeInTheDocument();
     expect(within(basaltCard).getByText("/engines/basalt/bin/basalt")).toBeInTheDocument();
     expect(within(basaltCard).getByText("0.8.0")).toBeInTheDocument();
+    expect(within(basaltCard).queryByText("Advanced")).not.toBeInTheDocument();
 
     const llamaCard = screen.getByRole("group", { name: "llama.cpp" });
     expect(within(llamaCard).getByText("Found, but the probe failed")).toBeInTheDocument();
@@ -88,7 +101,7 @@ describe("Engines", () => {
 
     const vllmCard = screen.getByRole("group", { name: "vLLM" });
     expect(within(vllmCard).getByText("Not found")).toBeInTheDocument();
-    expect(within(vllmCard).getByText("Advanced")).toBeInTheDocument();
+    expect(await within(vllmCard).findByText("Advanced")).toBeInTheDocument();
     expect(within(vllmCard).getByText(/Add the folder that holds a copy of this engine/)).toBeInTheDocument();
     expect(within(vllmCard).queryByText("Folder")).not.toBeInTheDocument();
 
@@ -391,5 +404,17 @@ describe("the copies of an engine", () => {
     );
     expect(screen.getByRole("button", { name: "Check the copy in /engines/basalt-old again" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Check the copy in /engines/basalt again" })).toBeEnabled();
+  });
+});
+
+describe("the Advanced badge", () => {
+  test("shows the Advanced badge for an engine whose facts say advanced", async () => {
+    const daemon = machineDaemon();
+    daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
+    daemon.engineReleases.vllm = vllmAdvanced;
+    await renderEngines(daemon);
+    const vllmCard = await screen.findByRole("group", { name: "vLLM" });
+    expect(await within(vllmCard).findByText("Advanced")).toBeInTheDocument();
+    expect(within(screen.getByRole("group", { name: "Basalt" })).queryByText("Advanced")).not.toBeInTheDocument();
   });
 });

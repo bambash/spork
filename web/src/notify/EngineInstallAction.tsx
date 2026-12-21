@@ -28,7 +28,8 @@ function isRunningRefusal(error: unknown): boolean {
  * The one-click update of an engine. For a release that Spork verifies, the
  * click is the confirmation: it installs the version of the notification and
  * makes it the default. A release that Spork cannot verify gets a note that
- * sends the owner to the Engines page instead. While
+ * sends the owner to the Engines page instead. An engine that needs a
+ * confirmation gets the same note, because only its dialog sends one. While
  * the job runs, the card shows its progress and holds the popup in sight.
  * A model that runs keeps its engine until it is loaded again.
  */
@@ -89,6 +90,11 @@ export function EngineInstallAction({ entry, onHold }: ActionProps) {
   // words of the notice say so, and there is nothing to install again.
   if (entry.kind === NotifyKindEngineUpdateFailed && entry.params["step"] === "make_default") {
     return null;
+  }
+
+  // An engine whose facts say it needs a confirmation installs on the Engines page only: View opens it.
+  if (releases.data?.install.needs_confirm === true) {
+    return <p className={styles.note}>{t("notify.engineInstall.confirm")}</p>;
   }
 
   // The one-click button needs a release that the cached list names as verified. Any other case
