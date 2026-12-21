@@ -4,19 +4,28 @@
   display: grid;
   gap: var(--space-6);
   max-width: var(--content-max);
+  min-width: 0;
 }
 
+/* One column that is as wide as the page, so a long line inside a card
+   cannot widen the card or the page. */
 .cards {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-5);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
+.cards > li {
+  min-width: 0;
+}
+
 .card {
   display: grid;
   gap: var(--space-4);
+  min-width: 0;
 }
 
 .quiet {
@@ -26,6 +35,7 @@
 .preview {
   display: grid;
   gap: var(--space-3);
+  min-width: 0;
   padding: var(--space-3);
   border: var(--line) solid var(--rule);
 }
@@ -43,11 +53,21 @@
   color: var(--ink-2);
 }
 
+/* The snippet keeps its lines and its indentation, and wraps inside its
+   slip. The copy button keeps the row beside the text. */
+.snippet {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .snippet code {
-  white-space: pre;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .diff {
+  min-width: 0;
+  max-width: 100%;
   margin: 0;
   overflow-x: auto;
   white-space: pre;

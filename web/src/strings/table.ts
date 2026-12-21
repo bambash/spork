@@ -387,6 +387,13 @@ export const table = {
   "settings.gateway.fallback.body":
     "The saved address is {host}, but no API key existed when Spork started, so the gateway listens on 127.0.0.1. Create a key, then save the address again.",
 
+  // The Settings page: the client address first, the network settings in a disclosure.
+  "settings.connect.title": "Connect a client",
+  "settings.connect.integrations": "To set up a coding agent, use the Integrations page.",
+  "settings.network.title": "Gateway and network settings",
+  "settings.network.description": "Address, port, load on demand, use from other devices, password and certificate.",
+  "settings.network.open": "Other devices can reach this Spork. The gateway or the workbench listens on the network.",
+
   // The Settings page: the API keys of the gateway.
   "settings.keys.title": "API keys",
   "settings.keys.intro":
@@ -654,6 +661,8 @@ export const table = {
   "doctor.notAvailable.title": "Doctor is not available",
   "doctor.notAvailable.body": "This Spork runs without the doctor, so it cannot check this machine.",
   "doctor.runFailed": "The checks did not run again.",
+  "doctor.attention.title": "Needs attention",
+  "doctor.attention.none": "No finding needs attention.",
   "doctor.empty": "The report holds no findings.",
   "doctor.counts": "Findings by status",
   "doctor.status.ok": "OK",
@@ -998,6 +1007,8 @@ export const table = {
   "integrations.intro":
     "Spork changes the settings of another program only after you see the change. It keeps a copy of the file first, and Undo puts the copy back.",
   "integrations.gateway": "Gateway address: {url}",
+  "integrations.notFound.title": "Agents that are not on this machine ({count})",
+  "integrations.noModel": "Load a model on Serve first. The setup writes the name of the loaded model.",
   "integrations.empty": "Spork knows no integrations yet.",
   "integrations.state.ready": "Found, not set up",
   "integrations.state.applied": "Set up",
