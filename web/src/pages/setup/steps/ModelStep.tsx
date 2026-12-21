@@ -1,0 +1,305 @@
+import type { ReactNode } from "react";
+import { useLocation } from "wouter";
+
+import type { CatalogProvenance, Engine, HubDownload } from "../../../api/types.gen";
+import { useT, type Translate } from "../../../strings";
+import { Button } from "../../../ui/Button";
+import { Disclosure } from "../../../ui/Disclosure";
+import { formatAmount, sizeText } from "../../../ui/format";
+import { Notice } from "../../../ui/Notice";
+import { Spinner } from "../../../ui/Spinner";
+import { CATALOG_FEATURE, catalogRequest, sourceName, sourceText, useCatalog, variantTitle } from "../../discover/catalogData";
+import {
+  DOWNLOADS_FEATURE,
+  actionKey,
+  actionsOf,
+  nameOf,
+  progressText,
+  speedText,
+  timeLeftText,
+  type DownloadAction,
+  useAddDownload,
+  useDownloadAction,
+  useHubDownloads,
+} from "../../discover/downloadData";
+import { isNotAvailable } from "../../serve/fleet";
+import { messageOf } from "../../serve/messages";
+import {
+  catalogPicks,
+  isActiveJob,
+  jobOf,
+  measuredSpeed,
+  pickView,
+  type CatalogPick,
+} from "../setupData";
+import styles from "../Setup.module.css";
+
+/**
+ * The model step: the first catalog pick that fits the models disk, with one
+ * download button, and the other picks behind a closed disclosure. The pick
+ * shows facts only: the size, the free space and the measured speed. No fit
+ * label is given before a download. While one pick downloads, no pick starts
+ * a second download from this page.
+ */
+export function ModelStep({
+  engines,
+  freeBytes,
+  features,
+}: {
+  readonly engines: readonly Engine[];
+  readonly freeBytes: number | null;
+  readonly features: readonly string[];
+}) {
+  const t = useT();
+  const [, navigate] = useLocation();
+  const catalogOn = features.includes(CATALOG_FEATURE);
+  const downloadsOn = features.includes(DOWNLOADS_FEATURE);
+  const catalog = useCatalog(catalogOn);
+  const list = useHubDownloads(downloadsOn);
+  const add = useAddDownload();
+  const action = useDownloadAction();
+  const toDiscover = (
+    <Button variant="primary" onClick={() => navigate("/discover")}>
+      {t("setup.model.openDiscover")}
+    </Button>
+  );
+
+  if (!catalogOn || (catalog.isError && isNotAvailable(catalog.error))) {
+    return (
+      <>
+        <p className={styles.quiet}>{t("setup.model.none")}</p>
+        <div className={styles.actions}>{toDiscover}</div>
+      </>
+    );
+  }
+  if (catalog.isPending) {
+    return (
+      <p className={styles.quiet}>
+        <Spinner size={16} /> {t("setup.model.reading")}
+      </p>
+    );
+  }
+  if (catalog.isError) {
+    return (
+      <Notice
+        kind="failure"
+        live
+        title={t("catalog.error")}
+        actions={
+          <Button size="small" onClick={() => void catalog.refetch()}>
+            {t("action.tryAgain")}
+          </Button>
+        }
+      >
+        {messageOf(t, catalog.error)}
+      </Notice>
+    );
+  }
+
+  const picks = catalogPicks(catalog.data, engines, freeBytes);
+  const view = pickView(picks);
+  const jobs = new Map(picks.map((pick) => [pick.variant.id, jobOf(list.data, catalogRequest(pick.download))] as const));
+  const busy = [...jobs.values()].some((job) => job !== null && isActiveJob(job));
+  const addError = add.isError ? (
+    <Notice kind="failure" live title={t("downloads.addFailed")}>
+      {messageOf(t, add.error)}
+    </Notice>
+  ) : null;
+  const actionError = action.isError ? (
+    <Notice kind="failure" live title={t("downloads.actionFailed")}>
+      {messageOf(t, action.error)}
+    </Notice>
+  ) : null;
+  const onAction = (id: string, act: DownloadAction): void => action.mutate({ id, action: act });
+
+  const pick = view.primary;
+  if (pick === null) {
+    return (
+      <>
+        <p className={styles.quiet}>{t(picks.length === 0 ? "setup.model.none" : "setup.model.noRoom")}</p>
+        <div className={styles.actions}>{toDiscover}</div>
+      </>
+    );
+  }
+
+  const primaryJob = jobs.get(pick.variant.id) ?? null;
+  const free = freeBytes === null ? null : sizeText(t, freeBytes);
+  const speed = measuredSpeed(pick.variant);
+  const title = pickTitle(t, pick);
+  const size = sizeText(t, pick.download.size_bytes) ?? t("reading.none");
+  const otherJobs = view.others.some((other) => jobs.get(other.variant.id) !== null);
+
+  return (
+    <>
+      <p className={styles.text}>{title}</p>
+      <p className={styles.quiet}>
+        {free === null ? t("setup.model.size", { size }) : t("setup.model.sizeFree", { size, free })}
+      </p>
+      {speed === null ? null : <p className={styles.quiet}>{measuredText(t, speed)}</p>}
+
+      {primaryJob === null ? (
+        <>
+          {downloadsOn ? null : <p className={styles.quiet}>{t("setup.model.noDownloads")}</p>}
+          <div className={styles.actions}>
+            <Button
+              variant="primary"
+              disabled={!downloadsOn || busy}
+              busy={add.isPending}
+              onClick={() => add.mutate(catalogRequest(pick.download))}
+            >
+              {t("setup.model.download", { model: title, size })}
+            </Button>
+          </div>
+        </>
+      ) : (
+        <DownloadJob job={primaryJob} onAction={onAction} busy={action.isPending} />
+      )}
+      {addError}
+      {actionError}
+
+      {view.others.length === 0 ? null : (
+        <Disclosure label={t("setup.model.other", { count: formatAmount(view.others.length) })} defaultOpen={otherJobs}>
+          <OtherPicks
+            picks={view.others}
+            free={free}
+            jobs={jobs}
+            enabled={downloadsOn}
+            busy={busy}
+            pending={add.isPending}
+            onDownload={(p) => add.mutate(catalogRequest(p.download))}
+            onAction={onAction}
+            actionBusy={action.isPending}
+          />
+        </Disclosure>
+      )}
+    </>
+  );
+}
+
+/** The name of a pick: its family, and its variant as the catalog titles it. */
+function pickTitle(t: Translate, pick: CatalogPick): string {
+  return [pick.family.name, variantTitle(t, pick.variant)].filter((part) => part !== "").join(" ");
+}
+
+/**
+ * The measured speed of a pick, with the device and the source when the
+ * catalog gives them. A device or a source that is empty is left out, so the
+ * line never shows a label with no value.
+ */
+function measuredText(t: Translate, speed: { readonly device: string; readonly tokens: number; readonly source: CatalogProvenance }): string {
+  const tokens = formatAmount(speed.tokens);
+  const source = sourceName(speed.source);
+  if (speed.device === "") {
+    return t("setup.model.measuredBare", { tokens });
+  }
+  if (source === "") {
+    return t("setup.model.measuredNoSource", { device: speed.device, tokens });
+  }
+  return t("setup.model.measured", { device: speed.device, tokens, source: sourceText(t, speed.source) });
+}
+
+/** The line of a running download: its name, then its details. A trailing period in the details is not doubled. */
+function lineOf(t: Translate, name: string, details: readonly string[]): string {
+  const text = details.join(" ").replace(/\.$/, "");
+  return text === "" ? name : t("setup.model.line", { name, details: text });
+}
+
+/** A download of a pick: its progress, its speed and time left, its failure with the reason, and its actions. */
+function DownloadJob({
+  job,
+  onAction,
+  busy,
+}: {
+  readonly job: HubDownload;
+  readonly onAction: (id: string, action: DownloadAction) => void;
+  readonly busy: boolean;
+}) {
+  const t = useT();
+  const failed = job.state === "failed";
+  const details = [progressText(t, job), speedText(t, job), timeLeftText(t, job)].filter((text) => text !== "");
+  const name = nameOf(t, job);
+  return (
+    <>
+      {failed ? (
+        <Notice kind="failure" live title={t("setup.model.failed")}>
+          {job.failure?.message ?? name}
+        </Notice>
+      ) : (
+        <>
+          <p className={styles.quiet}>{lineOf(t, name, details)}</p>
+          <p className={styles.quiet}>{t("setup.model.running")}</p>
+        </>
+      )}
+      <div className={styles.actions}>
+        {actionsOf(job.state).map((act) => (
+          <Button
+            key={act}
+            size="small"
+            variant={act === "cancel" ? "quiet" : "plain"}
+            busy={busy}
+            onClick={() => onAction(job.id, act)}
+          >
+            {t(actionKey(act))}
+          </Button>
+        ))}
+      </div>
+    </>
+  );
+}
+
+/** The other picks: each with its size, and its job or its download button. A pick that does not fit is off. */
+function OtherPicks({
+  picks,
+  free,
+  jobs,
+  enabled,
+  busy,
+  pending,
+  onDownload,
+  onAction,
+  actionBusy,
+}: {
+  readonly picks: readonly CatalogPick[];
+  /** The free space of the disk as text, or null when it is not known. */
+  readonly free: string | null;
+  readonly jobs: ReadonlyMap<string, HubDownload | null>;
+  readonly enabled: boolean;
+  readonly busy: boolean;
+  readonly pending: boolean;
+  readonly onDownload: (pick: CatalogPick) => void;
+  readonly onAction: (id: string, action: DownloadAction) => void;
+  readonly actionBusy: boolean;
+}) {
+  const t = useT();
+  return (
+    <ul className={styles.picks}>
+      {picks.map((pick) => {
+        const size = sizeText(t, pick.download.size_bytes) ?? t("reading.none");
+        const title = pickTitle(t, pick);
+        const job = jobs.get(pick.variant.id) ?? null;
+        const row: ReactNode =
+          job === null ? (
+            <Button
+              size="small"
+              disabled={!enabled || !pick.fits || busy}
+              busy={pending}
+              onClick={() => onDownload(pick)}
+            >
+              {t("setup.model.download", { model: title, size })}
+            </Button>
+          ) : (
+            <DownloadJob job={job} onAction={onAction} busy={actionBusy} />
+          );
+        return (
+          <li key={pick.variant.id} className={styles.pick}>
+            <span className={styles.text}>{title}</span>
+            <span className={styles.quiet}>
+              {pick.fits || free === null ? size : t("setup.model.needs", { size, free })}
+            </span>
+            {row}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}

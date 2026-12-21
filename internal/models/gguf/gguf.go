@@ -86,6 +86,9 @@ type Info struct {
 
 	// Architecture is general.architecture.
 	Architecture string
+	// Draft reports that Architecture is the architecture of a draft head for
+	// speculative decoding. Such a file runs only beside another model.
+	Draft bool
 	// Name is general.name.
 	Name string
 	// SizeLabel is general.size_label, for example "9B".
@@ -301,6 +304,7 @@ func Parse(ctx context.Context, r io.ReaderAt, size int64, name string) (*Info, 
 		DiskBytes:   size,
 	}
 	info.Architecture, _ = md.Text("general.architecture")
+	info.Draft = IsDraftArchitecture(info.Architecture)
 	info.Name, _ = md.Text("general.name")
 	info.SizeLabel, _ = md.Text("general.size_label")
 	if info.Architecture != "" {
