@@ -75,19 +75,20 @@ cd ..
 go build -o bin/ ./cmd/...
 ```
 
-## Basalt on linux and WSL2
+## Linux and WSL2
 
-A source build can install and run Basalt on Linux x86-64 with WSL2. This path does not change
-the RTX Spark target of the rest of Spork.
+A source build can install and run Basalt on Linux x86-64, also under WSL2. No release of Spork
+is built for Linux, and Spork has not been measured on this path ([FN-49](../field-notes.md)).
+The rest of Spork still targets RTX Spark.
 
 | Need | Requirement |
 |---|---|
-| System | Linux x86-64 (AMD64), including WSL2, and the NVIDIA WSL driver. |
+| System | Linux x86-64, also under WSL2. Under WSL2, the NVIDIA driver for WSL. |
 | Driver | NVIDIA driver branch R580 or newer. Use a current driver for WSL2. |
 | System libraries | glibc 2.38 or newer, and a libstdc++ that provides `GLIBCXX_3.4.32`. |
-| CUDA | CUDA 13 cuBLAS and cuBLASLt in the `ldconfig` cache. Spork does not pass `LD_LIBRARY_PATH` to Basalt. |
-| GPU | An NVIDIA Blackwell GPU. The upstream platform guide names `sm_120` for Linux x64. |
-| Python | Python 3.12 through 3.14. Spork manages `uv` and the Python environment for the install. |
+| CUDA | The CUDA 13 cuBLAS libraries, `libcublas.so.13` and `libcublasLt.so.13`, in the `ldconfig` cache. Spork does not download them and does not pass `LD_LIBRARY_PATH` to Basalt. |
+| GPU | An NVIDIA Blackwell GPU. The upstream platform guide names `sm_120` for Linux x86-64. |
+| Python | None to install. Spork downloads `uv`, and `uv` installs a Python from 3.12 through 3.14 for the engine. |
 
 The [upstream platform guide](https://github.com/jesdga95/basalt/blob/v0.10.0/docs/platforms.md#wsl2)
 lists the WSL2 driver-library and pinned-memory limitations. Spork does not change the driver,

@@ -99,7 +99,7 @@ The **Serve** page shows why a load failed, and one next step. Open **Details** 
 | Windows reached its commit limit. The RAM and the page file together are too small for this load. | Read the page file finding. Spork does not change the page file for you. | [FN-07](field-notes.md) | `commit_limit` |
 | Windows probably ran out of free RAM while the engine loaded the model. | Close programs that use much RAM, and load the model again. | | `windows_ram` |
 | The vLLM install probably lacks a Python module that this model needs. | Report it on GitHub with the vLLM version and the module that the log names. | [FN-62](field-notes.md) | `python_module_missing` |
-| Basalt cannot load its cuBLAS libraries. | Install Basalt again. The install puts the two libraries beside the program. | [FN-32](field-notes.md) | `cublas_missing` |
+| Basalt cannot load its cuBLAS libraries. | On Windows on Arm, install Basalt again. The install puts the two libraries beside the program. On Linux, install the CUDA 13 cuBLAS package of your system, then load again. | [FN-32](field-notes.md), [FN-49](field-notes.md) | `cublas_missing` |
 | The NVIDIA driver is too old for this engine. Windows on Arm needs driver branch R616 or newer. | Update the NVIDIA driver, then load again. | [FN-32](field-notes.md) | `driver_too_old` |
 | The NVIDIA driver is probably too old for this engine. Windows on Arm needs driver branch R616 or newer. | If Doctor also marks the driver, update the NVIDIA driver, then load again. | [FN-32](field-notes.md) | `driver_too_old` |
 | Basalt probably kept too much of the model in RAM. A large pack needs a cap on the RAM that Basalt keeps. | Set the RAM tier (`resident-budget-gib`) to the proposed value in the launch settings, and load again. | [FN-39](field-notes.md) | `basalt_ram_tier` |
@@ -129,7 +129,8 @@ Other facts for the rows above:
 - For `out_of_memory` and `gpu_memory`, you can also close programs that use much RAM, check `memory.pagefile` in Doctor, or choose a smaller variant of the model.
 - The driver check in Doctor is `driver.version`.
 - For llama.cpp, the CUDA runtime libraries must sit beside `llama-server.exe` ([FN-50](field-notes.md)).
-- The two Basalt libraries are `cublas64_13.dll` and `cublasLt64_13.dll`. For a copy that Spork did not install, copy the two files beside its program yourself.
+- On Windows on Arm, the two Basalt libraries are `cublas64_13.dll` and `cublasLt64_13.dll`. For a copy that Spork did not install, copy the two files beside its program yourself.
+- On Linux, the two Basalt libraries are `libcublas.so.13` and `libcublasLt.so.13`. Spork does not download them. The command `ldconfig -p` must list both, because Spork does not pass `LD_LIBRARY_PATH` to Basalt.
 - For `port_in_use`, close the program that holds the port, or move the engine range with `engines.port_min` and `engines.port_max`.
 - For `crash`, you can also run Doctor.
 

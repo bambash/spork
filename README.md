@@ -46,7 +46,9 @@ Spork needs a laptop with the NVIDIA RTX Spark chip, Windows 11 on Arm, and NVID
 branch R616 or later. It has run on one device: the ASUS ProArt P16 (H7607BA). To add your
 laptop to the support list, see [Devices](docs/devices.md).
 
-A source build can also manage Basalt on Linux x86-64 with WSL2. See [Basalt on Linux and WSL2](docs/guide/install.md#basalt-on-linux-and-wsl2) for its requirements. The full product target remains RTX Spark.
+A source build can also install and run Basalt on Linux x86-64, also under WSL2. For the
+requirements, see [Linux and WSL2](docs/guide/install.md#linux-and-wsl2).
+No release of Spork is built for Linux.
 
 1. Download `spork-windows-arm64.zip` and `SHA256SUMS` from the
    [latest release](https://github.com/bambash/spork/releases/latest) into the same folder.
