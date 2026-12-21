@@ -51,6 +51,10 @@ func (s *Server) handleGatewaySettings(w http.ResponseWriter, r *http.Request) {
 // The answer goes out after the new bind, so the workbench shows where the
 // gateway listens.
 func (s *Server) handleGatewaySettingsPut(w http.ResponseWriter, r *http.Request) {
+	// The address of the gateway says who can connect to Spork, so only this machine changes it.
+	if !requireLocal(w, r, "change the address of the gateway") {
+		return
+	}
 	service := s.services.GatewaySettings
 	if service == nil {
 		writeNotAvailable(w, gatewaySettingsFeature)

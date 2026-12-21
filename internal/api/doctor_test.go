@@ -20,6 +20,8 @@ type fakeDoctor struct {
 	fresh []bool
 	// fixID and token are the arguments of the last fix call.
 	fixID, token string
+	// called lists the fix calls in order.
+	called []string
 }
 
 func (f *fakeDoctor) Report(_ context.Context, fresh bool) (apitypes.DoctorReport, error) {
@@ -28,16 +30,19 @@ func (f *fakeDoctor) Report(_ context.Context, fresh bool) (apitypes.DoctorRepor
 }
 
 func (f *fakeDoctor) Preview(_ context.Context, id string) (apitypes.DoctorFixPreview, error) {
+	f.called = append(f.called, "preview")
 	f.fixID = id
 	return apitypes.DoctorFixPreview{Fix: apitypes.DoctorFix{ID: id}, Token: "example-token"}, f.err
 }
 
 func (f *fakeDoctor) Apply(_ context.Context, id, token string) (apitypes.DoctorFixResult, error) {
+	f.called = append(f.called, "apply")
 	f.fixID, f.token = id, token
 	return apitypes.DoctorFixResult{Fix: apitypes.DoctorFix{ID: id, Applied: true}}, f.err
 }
 
 func (f *fakeDoctor) Undo(_ context.Context, id string) (apitypes.DoctorFixResult, error) {
+	f.called = append(f.called, "undo")
 	f.fixID = id
 	return apitypes.DoctorFixResult{Fix: apitypes.DoctorFix{ID: id}}, f.err
 }
@@ -152,5 +157,36 @@ func TestDoctorNeedsASignIn(t *testing.T) {
 	wantError(t, h.serve(request(http.MethodGet, "/api/v1/doctor")), http.StatusUnauthorized, apitypes.CodeUnauthorized)
 	if len(fake.fresh) != 0 {
 		t.Errorf("the doctor ran without a sign-in")
+	}
+}
+
+// TestANetworkSessionCannotPreviewApplyOrUndoAFix: a fix of Doctor changes a
+// setting of Windows, so only this machine previews, applies or undoes one. A
+// network session may read the report.
+func TestANetworkSessionCannotPreviewApplyOrUndoAFix(t *testing.T) {
+	m := newNetworkMachine()
+	fake := &fakeDoctor{}
+	h := newHarness(t, onEveryAddress(m), func(o *Options) { o.Services.Doctor = fake })
+	network := h.signInFrom(testRemote)
+	local := h.signInFrom("127.0.0.1:4000")
+
+	routes := []struct{ method, path, body string }{
+		{http.MethodPost, "/api/v1/doctor/fixes/example-fix/preview", ""},
+		{http.MethodPost, "/api/v1/doctor/fixes/example-fix/apply", `{"token":"example-token"}`},
+		{http.MethodPost, "/api/v1/doctor/fixes/example-fix/undo", ""},
+	}
+	for _, tt := range routes {
+		rec := h.serve(requestWithBody(tt.method, tt.path, tt.body, withBearer(network), withRemote(testRemote)))
+		wantError(t, rec, http.StatusForbidden, apitypes.CodeLocalSessionRequired)
+	}
+	if len(fake.called) != 0 {
+		t.Errorf("the service got %v, want no call", fake.called)
+	}
+	get := h.serve(request(http.MethodGet, "/api/v1/doctor", withBearer(network), withRemote(testRemote)))
+	wantStatus(t, get, http.StatusOK)
+
+	for _, tt := range routes {
+		wantSuccess(t, h.serve(requestWithBody(tt.method, tt.path, tt.body, withBearer(h.token), withHost(h.host))))
+		wantSuccess(t, h.serve(requestWithBody(tt.method, tt.path, tt.body, withBearer(local), withRemote("127.0.0.1:4000"))))
 	}
 }

@@ -180,3 +180,33 @@ func TestGatewayKeyErrors(t *testing.T) {
 		t.Fatalf("the answer is not JSON: %v", err)
 	}
 }
+
+// TestANetworkSessionCannotCreateOrRevokeAKey: a key of the gateway lets a
+// program connect, so only this machine makes or revokes one. A network
+// session may list the keys.
+func TestANetworkSessionCannotCreateOrRevokeAKey(t *testing.T) {
+	m := newNetworkMachine()
+	stub := &stubGatewayKeys{}
+	h := newHarness(t, onEveryAddress(m), func(o *Options) { o.Services.GatewayKeys = stub })
+	network := h.signInFrom(testRemote)
+	local := h.signInFrom("127.0.0.1:4000")
+
+	routes := []struct{ method, path, body string }{
+		{http.MethodPost, "/api/v1/gateway/keys", `{"name":"ci-runner","scope":"inference"}`},
+		{http.MethodDelete, "/api/v1/gateway/keys/a1b2c3d4e5f6", ""},
+	}
+	for _, tt := range routes {
+		rec := h.serve(requestWithBody(tt.method, tt.path, tt.body, withBearer(network), withRemote(testRemote)))
+		wantError(t, rec, http.StatusForbidden, apitypes.CodeLocalSessionRequired)
+	}
+	if created, revoked := stub.requests(); len(created) != 0 || len(revoked) != 0 {
+		t.Errorf("the service got %d creates and %d revokes, want none", len(created), len(revoked))
+	}
+	get := h.serve(request(http.MethodGet, "/api/v1/gateway/keys", withBearer(network), withRemote(testRemote)))
+	wantStatus(t, get, http.StatusOK)
+
+	for _, tt := range routes {
+		wantSuccess(t, h.serve(requestWithBody(tt.method, tt.path, tt.body, withBearer(h.token), withHost(h.host))))
+		wantSuccess(t, h.serve(requestWithBody(tt.method, tt.path, tt.body, withBearer(local), withRemote("127.0.0.1:4000"))))
+	}
+}

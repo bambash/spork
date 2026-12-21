@@ -85,13 +85,17 @@ func (s *Server) handleDoctor(w http.ResponseWriter, r *http.Request) {
 // handleDoctorPreview previews a fix. It changes nothing on the machine. It
 // is a POST because it makes a token.
 func (s *Server) handleDoctorPreview(w http.ResponseWriter, r *http.Request) {
+	id, ok := PathValue(w, r, "id")
+	if !ok {
+		return
+	}
+	// A fix of Doctor changes a setting of Windows, so it needs this machine.
+	if !requireLocal(w, r, "preview a fix of Doctor") {
+		return
+	}
 	service := s.services.Doctor
 	if service == nil {
 		writeNotAvailable(w, doctorFeature)
-		return
-	}
-	id, ok := PathValue(w, r, "id")
-	if !ok {
 		return
 	}
 	preview, err := service.Preview(r.Context(), id)
@@ -104,13 +108,17 @@ func (s *Server) handleDoctorPreview(w http.ResponseWriter, r *http.Request) {
 
 // handleDoctorApply applies a fix with the token of its last preview.
 func (s *Server) handleDoctorApply(w http.ResponseWriter, r *http.Request) {
+	id, ok := PathValue(w, r, "id")
+	if !ok {
+		return
+	}
+	// A fix of Doctor changes a setting of Windows, so it needs this machine.
+	if !requireLocal(w, r, "change a setting of Windows") {
+		return
+	}
 	service := s.services.Doctor
 	if service == nil {
 		writeNotAvailable(w, doctorFeature)
-		return
-	}
-	id, ok := PathValue(w, r, "id")
-	if !ok {
 		return
 	}
 	var in apitypes.DoctorFixApplyRequest
@@ -127,13 +135,17 @@ func (s *Server) handleDoctorApply(w http.ResponseWriter, r *http.Request) {
 
 // handleDoctorUndo undoes an applied fix.
 func (s *Server) handleDoctorUndo(w http.ResponseWriter, r *http.Request) {
+	id, ok := PathValue(w, r, "id")
+	if !ok {
+		return
+	}
+	// Undo changes a setting of Windows again, so it needs this machine.
+	if !requireLocal(w, r, "change a setting of Windows") {
+		return
+	}
 	service := s.services.Doctor
 	if service == nil {
 		writeNotAvailable(w, doctorFeature)
-		return
-	}
-	id, ok := PathValue(w, r, "id")
-	if !ok {
 		return
 	}
 	result, err := service.Undo(r.Context(), id)

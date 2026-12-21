@@ -55,7 +55,11 @@ reads no token from an address or a cookie.
   - Sessions end after 30 days without use, and at the latest after 90 days.
 - **The workbench password.** It lets a device on the network sign in.
   - Spork allows at most 5 wrong passwords a minute, for all callers together.
-  - A session made on the network cannot change the workbench address or the password, install or remove an engine, change the repository of an engine, or change the engine folders or the model folders.
+  - A session made on the network manages Spork, not the machine.
+    - It can manage models, downloads, launch settings, benchmarks, usage, the update check, the model folders, and stop.
+    - It needs the machine to change what Spork runs or who can connect: engine folders, engine installs and removals, engine repositories, gateway keys, the gateway address, the workbench address, and the password.
+    - It needs the machine to change other programs: the setup of a coding agent, and Doctor fixes.
+    - A device that signs in sees the folder paths that the workbench shows.
 
 Before the `spork` command sends the admin token on a connection, it asks the server to prove that
 it knows the token. A program that took the port of a stopped Spork cannot pass that proof, so it

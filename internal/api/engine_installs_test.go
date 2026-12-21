@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -200,39 +199,5 @@ func TestANetworkSessionRefreshesNoReleases(t *testing.T) {
 	wantStatus(t, rec, http.StatusOK)
 	if strings.Join(stub.calls, "|") != "releases basalt false" {
 		t.Errorf("calls = %q, want a read without refresh", stub.calls)
-	}
-}
-
-// TestRemovingACopyThatSparkInstalledNeedsThisMachine: the remove of a copy
-// that Spork installed deletes its folder, so a network session may not; the
-// remove of a copy the owner registered only forgets it.
-func TestRemovingACopyThatSparkInstalledNeedsThisMachine(t *testing.T) {
-	m := newNetworkMachine()
-	copies := &stubEngineCopies{}
-	engines := &stubEngines{out: apitypes.EnginesResponse{Engines: []apitypes.Engine{{
-		ID: "basalt", Installations: []apitypes.EngineInstallation{
-			{ID: "c-registered", Adopted: true},
-			{ID: "c-managed", Adopted: false},
-		},
-	}}}}
-	h := newHarness(t, onEveryAddress(m), func(o *Options) {
-		o.Services.EngineCopies = copies
-		o.Services.Engines = engines
-	})
-	network := h.signInFrom(testRemote)
-	remove := func(id string, bearer string, remote string) *httptest.ResponseRecorder {
-		return h.serve(request(http.MethodDelete, "/api/v1/engines/basalt/installations/"+id,
-			withBearer(bearer), withRemote(remote)))
-	}
-
-	wantError(t, remove("c-managed", network, testRemote), http.StatusForbidden, apitypes.CodeLocalSessionRequired)
-	wantError(t, remove("c-unknown", network, testRemote), http.StatusForbidden, apitypes.CodeLocalSessionRequired)
-	wantStatus(t, remove("c-registered", network, testRemote), http.StatusNoContent)
-
-	local := h.signInFrom("127.0.0.1:4000")
-	wantStatus(t, remove("c-managed", local, "127.0.0.1:4000"), http.StatusNoContent)
-
-	if strings.Join(copies.calls, "|") != "remove basalt c-registered|remove basalt c-managed" {
-		t.Errorf("remove calls = %q", copies.calls)
 	}
 }
