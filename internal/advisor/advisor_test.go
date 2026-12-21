@@ -6,12 +6,17 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/engine"
 )
 
 const exitWrongProcessor = 0xC000007B
+
+// marker is a text that the privacy tests put in a log line. No advice may
+// hold it.
+const marker = "spork-marker-7f3a-probe"
 
 // excerpt returns the lines of the built log excerpt of a rule.
 func excerpt(t *testing.T, code Code) []string {
@@ -23,21 +28,28 @@ func excerpt(t *testing.T, code Code) []string {
 	return strings.Split(strings.TrimRight(string(b), "\n"), "\n")
 }
 
-// ruleCase is one input that a rule must match, with its excerpt as the log.
-type ruleCase struct {
-	code    Code
-	in      Input
-	certain bool
+// allCodes lists the rules in the order of Rules. A test checks it.
+var allCodes = []Code{
+	"library_wrong_processor", "model_not_supported", "ready_timeout", "model_file",
+	"expert_cache_memory", "gpu_memory", "vllm_host_memory", "locked_ram", "commit_limit",
+	"windows_ram", "python_module_missing", "cublas_missing", "driver_too_old",
+	"basalt_ram_tier", "out_of_memory", "cuda_runtime_missing", "library_missing",
+	"setting_refused", "port_in_use", "crash", "unknown",
 }
 
 func TestAdviseEveryRule(t *testing.T) {
-	tests := []ruleCase{
+	tests := []struct {
+		code    Code
+		in      Input
+		certain bool
+	}{
 		{"library_wrong_processor", Input{Engine: engine.LlamaCpp, Class: engine.ExitMissingLibrary, ExitCode: exitWrongProcessor, ExitKnown: true}, true},
 		{"model_not_supported", Input{Engine: engine.Basalt, Class: engine.ExitRefusedSetting, ExitCode: 2, ExitKnown: true}, false},
 		{"ready_timeout", Input{Engine: engine.Basalt, Failure: apitypes.FailureReadyTimeout, Class: engine.ExitUnknown}, true},
 		{"model_file", Input{Engine: engine.LlamaCpp, Class: engine.ExitRefusedSetting, ExitCode: 1, ExitKnown: true}, true},
 		{"expert_cache_memory", Input{Engine: engine.LlamaCpp, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true, Settings: []string{"moe-cache-mib"}}, false},
-		{"gpu_memory", Input{Engine: engine.LlamaCpp, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true}, true},
+		{"gpu_memory", Input{Engine: engine.LlamaCpp, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true}, false},
+		{"vllm_host_memory", Input{Engine: engine.VLLM, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true}, false},
 		{"locked_ram", Input{Engine: engine.Basalt, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true}, true},
 		{"commit_limit", Input{Engine: engine.Basalt, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true}, true},
 		{"windows_ram", Input{Engine: engine.LlamaCpp, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true}, false},
@@ -50,7 +62,7 @@ func TestAdviseEveryRule(t *testing.T) {
 		{"library_missing", Input{Engine: engine.Basalt, Class: engine.ExitMissingLibrary, ExitCode: 1, ExitKnown: true}, false},
 		{"setting_refused", Input{Engine: engine.LlamaCpp, Class: engine.ExitRefusedSetting, ExitCode: 1, ExitKnown: true, Settings: []string{"ctx-size-limit"}}, true},
 		{"port_in_use", Input{Engine: engine.LlamaCpp, Class: engine.ExitPortInUse, ExitCode: 1, ExitKnown: true}, true},
-		{"crash", Input{Engine: engine.LlamaCpp, Class: engine.ExitCrash, ExitCode: -1, ExitKnown: true}, false},
+		{"crash", Input{Engine: engine.LlamaCpp, Class: engine.ExitCrash, ExitCode: -1, ExitKnown: true}, true},
 		{"unknown", Input{Engine: engine.Basalt, Class: engine.ExitUnknown, ExitCode: 1, ExitKnown: true}, false},
 	}
 	for _, tc := range tests {
@@ -71,7 +83,7 @@ func TestAdviseEveryRule(t *testing.T) {
 	}
 }
 
-// nearMiss is an input that is close to a rule and must not get it.
+// nearMiss is an input that is close to a rule. It must get the code want.
 type nearMiss struct {
 	name string
 	in   Input
@@ -85,11 +97,16 @@ func TestNearMissDoesNotMatch(t *testing.T) {
 	tests := []nearMiss{
 		{"exit 0xC0000135 is not the wrong processor", Input{Engine: engine.LlamaCpp, Class: engine.ExitMissingLibrary, ExitCode: 0xC0000135, ExitKnown: true}, excerpt(t, "library_wrong_processor"), "cuda_runtime_missing"},
 		{"a pack line keeps exit 2 out of model_not_supported", Input{Engine: engine.Basalt, Class: engine.ExitRefusedSetting, ExitCode: 2, ExitKnown: true}, []string{"basalt: not a basalt model"}, "model_file"},
+		{"a named option keeps exit 2 out of model_not_supported", Input{Engine: engine.Basalt, Class: engine.ExitRefusedSetting, ExitCode: 2, ExitKnown: true}, []string{"error: unrecognized option --ctx-size-limit"}, "setting_refused"},
+		{"an unreadable command line is a refused setting, not a model", Input{Engine: engine.Basalt, Class: engine.ExitRefusedSetting, ExitCode: 2, ExitKnown: true}, []string{"error: unrecognized option"}, "setting_refused"},
 		{"a timeout code is needed for ready_timeout", Input{Engine: engine.Basalt, Failure: "engine_exited", Class: engine.ExitUnknown}, excerpt(t, "ready_timeout"), "unknown"},
 		{"a refused setting is not a bad model file", Input{Engine: engine.LlamaCpp, Class: engine.ExitRefusedSetting, ExitCode: 1, ExitKnown: true, Settings: []string{"ctx-size-limit"}}, excerpt(t, "setting_refused"), "setting_refused"},
 		{"expert cache needs the setting", Input{Engine: engine.LlamaCpp, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true}, excerpt(t, "expert_cache_memory"), "gpu_memory"},
 		{"a GPU line under a crash is a crash", Input{Engine: engine.LlamaCpp, Class: engine.ExitCrash, ExitCode: 1, ExitKnown: true}, excerpt(t, "gpu_memory"), "crash"},
+		{"a host allocation line is not the GPU rule on Basalt", Input{Engine: engine.Basalt, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true}, excerpt(t, "vllm_host_memory"), "basalt_ram_tier"},
 		{"generic memory line is not locked RAM", Input{Engine: engine.Basalt, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true}, []string{"basalt: out of memory while it loaded the weights"}, "basalt_ram_tier"},
+		{"a healthy status line with a locking phrase is not locked RAM", Input{Engine: engine.Basalt, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true}, []string{"basalt: page-lock limit 12288 MiB"}, "unknown"},
+		{"a healthy status line with a commit phrase is not a commit limit", Input{Engine: engine.Basalt, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true}, []string{"basalt: commit limit 98304 MiB", "basalt: ready"}, "unknown"},
 		{"generic memory line is not a commit limit", Input{Engine: engine.LlamaCpp, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true}, []string{"llama_model_load: out of memory"}, "out_of_memory"},
 		{"an unable-to-allocate line is the generic out of memory", Input{Engine: engine.LlamaCpp, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true}, excerpt(t, "out_of_memory"), "out_of_memory"},
 		{"a vLLM library error is not a module", Input{Engine: engine.VLLM, Class: engine.ExitMissingLibrary, ExitCode: 1, ExitKnown: true}, []string{"error while loading shared libraries: libexample.so"}, "library_missing"},
@@ -125,13 +142,7 @@ func TestEveryRuleHasACase(t *testing.T) {
 			t.Errorf("rule %s has no excerpt: %v", r.Code, err)
 		}
 	}
-	for _, code := range []Code{
-		"library_wrong_processor", "model_not_supported", "ready_timeout", "model_file",
-		"expert_cache_memory", "gpu_memory", "locked_ram", "commit_limit", "windows_ram",
-		"python_module_missing", "cublas_missing", "driver_too_old", "basalt_ram_tier",
-		"out_of_memory", "cuda_runtime_missing", "library_missing", "setting_refused",
-		"port_in_use", "crash", "unknown",
-	} {
+	for _, code := range allCodes {
 		if !seen[code] {
 			t.Errorf("code %s is not a rule", code)
 		}
@@ -139,19 +150,12 @@ func TestEveryRuleHasACase(t *testing.T) {
 }
 
 func TestCodesAreUniqueAndStable(t *testing.T) {
-	want := []Code{
-		"library_wrong_processor", "model_not_supported", "ready_timeout", "model_file",
-		"expert_cache_memory", "gpu_memory", "locked_ram", "commit_limit", "windows_ram",
-		"python_module_missing", "cublas_missing", "driver_too_old", "basalt_ram_tier",
-		"out_of_memory", "cuda_runtime_missing", "library_missing", "setting_refused",
-		"port_in_use", "crash", "unknown",
-	}
 	var got []Code
 	for _, r := range Rules() {
 		got = append(got, r.Code)
 	}
-	if !slices.Equal(got, want) {
-		t.Errorf("codes = %v\nwant    %v", got, want)
+	if !slices.Equal(got, allCodes) {
+		t.Errorf("codes = %v\nwant    %v", got, allCodes)
 	}
 	seen := map[Code]bool{}
 	for _, c := range got {
@@ -170,8 +174,60 @@ func TestEveryRuleCitesASource(t *testing.T) {
 		if r.Cause == "" || r.NextStep == "" || r.Action == ActionNone {
 			t.Errorf("rule %s is incomplete", r.Code)
 		}
-		if !r.Certain && !strings.Contains(r.Cause, "probably") && r.Code != "crash" && r.Code != "unknown" {
-			t.Errorf("rule %s is not certain, so its cause must say probably", r.Code)
+	}
+}
+
+// TestNotCertainSaysProbably holds for every rule: a cause that is not
+// certain says "probably", except the rule unknown, which says that Spork
+// does not know.
+func TestNotCertainSaysProbably(t *testing.T) {
+	for _, r := range Rules() {
+		if r.Certain {
+			continue
+		}
+		texts := []string{r.Cause, r.CauseProbably}
+		said := false
+		for _, text := range texts {
+			if strings.Contains(text, "probably") || strings.Contains(text, "does not know") {
+				said = true
+			}
+		}
+		if !said {
+			t.Errorf("rule %s is not certain, so its cause must say probably or that Spork does not know", r.Code)
+		}
+	}
+}
+
+func TestCrashIsTheFact(t *testing.T) {
+	var crash Rule
+	for _, r := range Rules() {
+		if r.Code == "crash" {
+			crash = r
+		}
+	}
+	if !crash.Certain || strings.Contains(crash.Cause, "probably") {
+		t.Errorf("crash = %+v, want a certain cause with no probably", crash)
+	}
+	if strings.Contains(crash.Cause, "log") {
+		t.Errorf("crash cause %q claims something about the log", crash.Cause)
+	}
+}
+
+func TestRulesReturnCopies(t *testing.T) {
+	first := Rules()
+	for i := range first {
+		for j := range first[i].Patterns {
+			first[i].Patterns[j] = "changed"
+		}
+		for j := range first[i].WordPatterns {
+			first[i].WordPatterns[j] = "changed"
+		}
+	}
+	for _, r := range Rules() {
+		for _, p := range append(r.Patterns, r.WordPatterns...) {
+			if p == "changed" {
+				t.Fatalf("rule %s shares a pattern slice with the caller", r.Code)
+			}
 		}
 	}
 }
@@ -229,12 +285,18 @@ func TestNoiseOnlyForLlamaCpp(t *testing.T) {
 	}
 }
 
+func TestHarmlessIsNeverNil(t *testing.T) {
+	if got := Advise(Input{Engine: engine.Basalt}); got.Harmless == nil {
+		t.Error("harmless is nil, want an empty slice")
+	}
+}
+
 func TestUnknownIsHonest(t *testing.T) {
 	got := Advise(Input{Engine: engine.Basalt, Class: engine.ExitUnknown})
 	if got.Code != "unknown" || got.Certain {
 		t.Errorf("advice = %+v, want uncertain unknown", got)
 	}
-	if !strings.Contains(got.Cause, "cannot tell") {
+	if !strings.Contains(got.Cause, "does not know") {
 		t.Errorf("cause = %q, want the honest cause", got.Cause)
 	}
 	if got.Action != ActionReport {
@@ -267,6 +329,55 @@ func TestLastCauseWins(t *testing.T) {
 				t.Errorf("code = %q, want %q", got.Code, tc.want)
 			}
 		})
+	}
+}
+
+// TestHostAllocationOutranksGPU holds in both line orders.
+func TestHostAllocationOutranksGPU(t *testing.T) {
+	host := "RuntimeError: cumemHostAlloc failed"
+	gpu := "cuda out of memory"
+	for _, log := range [][]string{{host, gpu}, {gpu, host}} {
+		in := Input{Engine: engine.VLLM, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true, LogTail: log}
+		if got := Advise(in); got.Code != "vllm_host_memory" {
+			t.Errorf("log %q: code = %q, want vllm_host_memory", log, got.Code)
+		}
+	}
+}
+
+// TestPortThenMemoryFollowsTheClass holds in both line orders: the class decides
+// which rules may match.
+func TestPortThenMemoryFollowsTheClass(t *testing.T) {
+	port := "couldn't bind HTTP server socket, port: 9"
+	gpu := "cudaMalloc failed: out of memory"
+	tests := []struct {
+		name  string
+		class engine.ExitClass
+		want  Code
+	}{
+		{"a port class with a memory line", engine.ExitPortInUse, "port_in_use"},
+		{"a memory class with a port line", engine.ExitOutOfMemory, "gpu_memory"},
+	}
+	for _, tc := range tests {
+		for _, log := range [][]string{{port, gpu}, {gpu, port}} {
+			in := Input{Engine: engine.LlamaCpp, Class: tc.class, ExitCode: 1, ExitKnown: true, LogTail: log}
+			if got := Advise(in); got.Code != tc.want {
+				t.Errorf("%s, log %q: code = %q, want %q", tc.name, log, got.Code, tc.want)
+			}
+		}
+	}
+}
+
+// TestExplicitCauseSurvivesTheMemoryGuard holds for a timeout and an exit code
+// when the class says out of memory and the log has only noise.
+func TestExplicitCauseSurvivesTheMemoryGuard(t *testing.T) {
+	noise := []string{"llama_params_fit: trying 40960 MiB: out of memory"}
+	timeout := Input{Engine: engine.LlamaCpp, Failure: apitypes.FailureReadyTimeout, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true, LogTail: noise}
+	if got := Advise(timeout); got.Code != "ready_timeout" {
+		t.Errorf("timeout: code = %q, want ready_timeout", got.Code)
+	}
+	wrong := Input{Engine: engine.LlamaCpp, Class: engine.ExitOutOfMemory, ExitCode: exitWrongProcessor, ExitKnown: true, LogTail: noise}
+	if got := Advise(wrong); got.Code != "library_wrong_processor" {
+		t.Errorf("wrong processor: code = %q, want library_wrong_processor", got.Code)
 	}
 }
 
@@ -313,6 +424,27 @@ func TestRuleOrder(t *testing.T) {
 	}
 }
 
+// TestBarePhraseAfterARealErrorIsNotTheCause: a healthy status line that holds
+// a bare phrase does not change the cause that a real error line names.
+func TestBarePhraseAfterARealErrorIsNotTheCause(t *testing.T) {
+	in := Input{Engine: engine.Basalt, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true,
+		LogTail: []string{"basalt: cannot pin 6144 MiB of host memory", "basalt: free commit 4096 MiB"}}
+	if got := Advise(in); got.Code != "locked_ram" {
+		t.Errorf("code = %q, want locked_ram", got.Code)
+	}
+}
+
+func TestNoBlameFallsToSettingWhenNoOptionIsNamed(t *testing.T) {
+	in := Input{Engine: engine.Basalt, Class: engine.ExitRefusedSetting, ExitCode: 2, ExitKnown: true, LogTail: []string{"error: unrecognized option"}}
+	got := Advise(in)
+	if got.Code != "setting_refused" {
+		t.Errorf("code = %q, want setting_refused", got.Code)
+	}
+	if got.Setting != "" {
+		t.Errorf("setting = %q, want none: the start sent no key", got.Setting)
+	}
+}
+
 func TestSettingNamedOnlyWhenSent(t *testing.T) {
 	log := []string{"error: invalid argument: --ctx-size-limit"}
 	base := Input{Engine: engine.LlamaCpp, Class: engine.ExitRefusedSetting, ExitCode: 1, ExitKnown: true, LogTail: log}
@@ -324,8 +456,7 @@ func TestSettingNamedOnlyWhenSent(t *testing.T) {
 		t.Errorf("sent: setting = %q, cause = %q; want the name", got.Setting, got.Cause)
 	}
 
-	notSent := base
-	got = Advise(notSent)
+	got = Advise(base)
 	if got.Setting != "" || strings.Contains(got.Cause, "ctx-size-limit") || strings.Contains(got.NextStep, "ctx-size-limit") {
 		t.Errorf("not sent: setting = %q; the name must not appear", got.Setting)
 	}
@@ -339,11 +470,25 @@ func TestSystemAdviceLinksDoctor(t *testing.T) {
 		if r.Action != ActionDoctor {
 			t.Errorf("rule %s action = %q, want doctor", r.Code, r.Action)
 		}
-		for _, text := range []string{r.NextStep, r.NextStepNamed} {
+		for _, text := range []string{r.NextStep, r.NextStepProbably, r.NextStepNamed} {
 			if strings.Contains(text, "Spork changes") || strings.Contains(text, "Spork will change") {
 				t.Errorf("rule %s says that Spork changes a system setting: %q", r.Code, text)
 			}
 		}
+	}
+}
+
+func TestDriverByVersionIsProbableAndConditional(t *testing.T) {
+	in := Input{Engine: engine.Basalt, Class: engine.ExitMissingLibrary, ExitCode: 1, ExitKnown: true, Facts: Facts{DriverVersion: "612.40"}, LogTail: []string{"basalt: starting"}}
+	got := Advise(in)
+	if got.Code != "driver_too_old" || got.Certain {
+		t.Fatalf("advice = %+v, want an uncertain driver_too_old", got)
+	}
+	if !strings.Contains(got.Cause, "probably") {
+		t.Errorf("cause = %q, want the word probably", got.Cause)
+	}
+	if !strings.Contains(got.NextStep, "If Doctor also marks the driver") {
+		t.Errorf("next step = %q, want the condition", got.NextStep)
 	}
 }
 
@@ -384,20 +529,7 @@ func TestDriverBranch(t *testing.T) {
 	}
 }
 
-func TestDriverByVersionIsProbable(t *testing.T) {
-	in := Input{Engine: engine.Basalt, Class: engine.ExitMissingLibrary, ExitCode: 1, ExitKnown: true, Facts: Facts{DriverVersion: "612.40"}, LogTail: []string{"basalt: starting"}}
-	got := Advise(in)
-	if got.Code != "driver_too_old" || got.Certain {
-		t.Fatalf("advice = %+v, want an uncertain driver_too_old", got)
-	}
-	if !strings.Contains(got.Cause, "probably") {
-		t.Errorf("cause = %q, want the word probably", got.Cause)
-	}
-}
-
-// marker is a text that the test puts in a log line. No advice may hold it.
-const marker = "spork-marker-7f3a-probe"
-
+// TestAdviceHoldsNoLogText puts the marker on the line that the rule matches.
 func TestAdviceHoldsNoLogText(t *testing.T) {
 	for _, r := range Rules() {
 		in := Input{Engine: engine.LlamaCpp, Class: engine.ExitUnknown, ExitCode: 1, ExitKnown: true,
@@ -414,7 +546,10 @@ func TestAdviceHoldsNoLogText(t *testing.T) {
 		if len(r.Failures) > 0 {
 			in.Failure = r.Failures[0]
 		}
-		in.LogTail = append(excerpt(t, r.Code), marker, "error: invalid argument: --"+marker)
+		lines := excerpt(t, r.Code)
+		lines[0] += " " + marker
+		lines = append(lines, "error: invalid argument: --"+marker)
+		in.LogTail = lines
 		got := Advise(in)
 		fields := []string{string(got.Code), got.Cause, got.NextStep, string(got.Action), got.FieldNote, got.Setting}
 		for _, f := range fields {
@@ -425,6 +560,53 @@ func TestAdviceHoldsNoLogText(t *testing.T) {
 	}
 }
 
+func TestBoundsKeepTheLastLinesAndOffsetHarmless(t *testing.T) {
+	tail := make([]string, 250)
+	for i := range tail {
+		tail[i] = "basalt: starting"
+	}
+	tail[10] = "llama_params_fit: dropped by the bound"
+	tail[100] = "llama_params_fit: kept by the bound"
+	in := Input{Engine: engine.LlamaCpp, Class: engine.ExitCrash, ExitCode: 1, ExitKnown: true, LogTail: tail}
+	got := Advise(in)
+	if want := []int{100}; !slices.Equal(got.Harmless, want) {
+		t.Errorf("harmless = %v, want %v: the index must point into the caller's slice", got.Harmless, want)
+	}
+}
+
+func TestManyNoiseLinesAndOneHugeLine(t *testing.T) {
+	tail := make([]string, 0, 1001)
+	for range 1000 {
+		tail = append(tail, "llama_params_fit: trial")
+	}
+	huge := "cudaMalloc failed: out of memory " + strings.Repeat("x", 1<<20)
+	tail = append(tail, huge)
+	in := Input{Engine: engine.LlamaCpp, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true, LogTail: tail}
+	got := Advise(in)
+	if got.Code != "gpu_memory" {
+		t.Errorf("code = %q, want gpu_memory", got.Code)
+	}
+	for _, i := range got.Harmless {
+		if i < 0 || i >= len(tail) {
+			t.Fatalf("harmless index %d is out of range", i)
+		}
+	}
+	if len(got.Harmless) > maxLogLines {
+		t.Errorf("harmless holds %d lines, want at most %d", len(got.Harmless), maxLogLines)
+	}
+}
+
+func TestLongLinesAreCutOnARuneBoundary(t *testing.T) {
+	line := strings.Repeat("é", maxLineBytes) // two bytes each
+	cut := cutLine(line)
+	if len(cut) > maxLineBytes {
+		t.Errorf("cut length = %d, want at most %d", len(cut), maxLineBytes)
+	}
+	if !utf8.ValidString(cut) {
+		t.Error("the cut line is not valid UTF-8")
+	}
+}
+
 func TestAdviseAcceptsOddLogs(t *testing.T) {
 	for _, tail := range [][]string{nil, {""}, {"\x00", "--", "-- --"}} {
 		Advise(Input{Engine: engine.Basalt, Class: engine.ExitCrash, LogTail: tail})
@@ -432,22 +614,43 @@ func TestAdviseAcceptsOddLogs(t *testing.T) {
 }
 
 func FuzzAdvise(f *testing.F) {
-	f.Add("cudaMalloc failed: out of memory", 1, "out_of_memory")
-	f.Add("basalt: not a basalt model", 2, "refused_setting")
-	f.Add("", 0, "unknown")
-	f.Add("error: invalid argument: --ctx-size", -1073741819, "crash")
-	f.Fuzz(func(t *testing.T, tail string, code int, class string) {
+	f.Add("cudaMalloc failed: out of memory", 1, "out_of_memory", uint8(1), "", true, false)
+	f.Add("basalt: not a basalt model", 2, "refused_setting", uint8(0), "", false, true)
+	f.Add("", 0, "unknown", uint8(3), "ready_timeout", false, false)
+	f.Add("error: invalid argument: --ctx-size", -1073741819, "crash", uint8(2), "", true, true)
+	engines := []engine.ID{engine.Basalt, engine.LlamaCpp, engine.VLLM, engine.Fake}
+	f.Fuzz(func(t *testing.T, tail string, code int, class string, eng uint8, failure string, sentRAM, sentMoe bool) {
+		var sent []string
+		if sentRAM {
+			sent = append(sent, "resident-budget-gib")
+		}
+		if sentMoe {
+			sent = append(sent, "moe-cache-mib")
+		}
+		lines := append(strings.Split(tail, "\n"), marker)
 		in := Input{
-			Engine:    engine.Basalt,
+			Engine:    engines[int(eng)%len(engines)],
+			Failure:   failure,
 			Class:     engine.ExitClass(class),
 			ExitCode:  code,
 			ExitKnown: true,
-			LogTail:   strings.Split(tail, "\n"),
-			Settings:  []string{"resident-budget-gib"},
+			LogTail:   lines,
+			Settings:  sent,
 		}
 		got := Advise(in)
 		if got.Code == "" || got.Cause == "" || got.NextStep == "" || got.Action == ActionNone {
 			t.Fatalf("advice is incomplete: %+v", got)
+		}
+		for _, i := range got.Harmless {
+			if i < 0 || i >= len(in.LogTail) {
+				t.Fatalf("harmless index %d is outside the %d lines", i, len(in.LogTail))
+			}
+		}
+		fields := []string{string(got.Code), got.Cause, got.NextStep, string(got.Action), got.FieldNote, got.Setting}
+		for _, f := range fields {
+			if strings.Contains(f, marker) {
+				t.Fatalf("advice field holds log text: %q", f)
+			}
 		}
 	})
 }

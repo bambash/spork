@@ -25,11 +25,18 @@ type Rule struct {
 	ExitCodes []int
 	// Patterns are log patterns in lower case. A line of the log holds one.
 	Patterns []string
+	// WordPatterns are log patterns in lower case that count only on a line
+	// that also holds a failure word, such as "cannot" or "failed". A healthy
+	// status line can hold the same phrase.
+	WordPatterns []string
 	// FailureLine is a text that a line must hold together with one failure
 	// word, such as "cublas" with "not found".
 	FailureLine string
 	// Unless stops the rule when a line holds one of these patterns.
 	Unless []string
+	// NoBlame stops the rule when the log names a command-line option on an
+	// error line. The option finder is the same as the Basalt adapter's.
+	NoBlame bool
 	// NeedsSetting is a key that the start must have sent.
 	NeedsSetting string
 	// LacksSetting is a key that the start must not have sent.
@@ -48,42 +55,62 @@ type Rule struct {
 	CauseNamed string
 	// NextStep is the next step text.
 	NextStep string
+	// NextStepProbably replaces NextStep when the match is not certain.
+	NextStepProbably string
 	// NextStepNamed replaces NextStep when a setting is named.
 	NextStepNamed string
 	// Action is the one action of the rule.
 	Action Action
-	// FieldNote names the field note that supports the rule.
+	// FieldNote names a field note that says what the rule says. It is empty
+	// when no note says it.
 	FieldNote string
-	// Source names the file and line of the code that the rule follows, when
-	// no field note covers it.
+	// Source names the file and line of the code that the rule follows.
 	Source string
 }
 
-// Shared pattern lists. They are in lower case.
-var (
-	gpuMemoryPatterns = []string{
+// The pattern lists. Each call returns a new slice, so a caller cannot change
+// a rule by changing a list that it got.
+
+func gpuMemoryPatterns() []string {
+	return []string{
 		"cudamalloc failed", "cuda error: out of memory", "cuda out of memory", "outofmemoryerror",
 		"cudaerrormemoryallocation", "no available memory for the cache blocks",
 		"less than desired gpu memory utilization",
 	}
-	basaltPackPatterns = []string{
+}
+
+func basaltPackPatterns() []string {
+	return []string{
 		"not a basalt model", "bad magic", "basaltmf", "cannot read the pack", "cannot read the model file",
 		"could not read the model file", "cannot open the model file", "cannot open model", "model file not found",
 		"no such model file", "truncated model file",
 	}
-	llamaModelFilePatterns = []string{
+}
+
+func llamaModelFilePatterns() []string {
+	return []string{
 		"invalid magic characters", "failed to read magic", "failed to open gguf file",
 		"illegal split file", "invalid split file", "missing split file",
 		"is not within the file bounds", "corrupted or incomplete",
 	}
-	driverPatterns = []string{
+}
+
+// commandLinePatterns are the messages that Basalt prints when it cannot read
+// the command line. Such an exit 2 is a refused setting, not a model problem.
+func commandLinePatterns() []string {
+	return []string{"unrecognized", "unknown option", "invalid option", "unknown argument", "expected one argument"}
+}
+
+func driverPatterns() []string {
+	return []string{
 		"driver version is insufficient", "driver is too old", "driver too old", "cuda driver version is insufficient",
 		"requires a newer driver", "update the nvidia driver",
 	}
-)
+}
 
 // Rules returns the rules in the order that they are applied. The order
-// breaks a tie, so a rule that is more specific comes first.
+// breaks a tie, so a rule that is more specific comes first. Each call returns
+// new slices.
 func Rules() []Rule {
 	return []Rule{
 		// Explicit: an exit code or a failure code.
@@ -92,7 +119,7 @@ func Rules() []Rule {
 			ExitCodes: []int{0xC000007B},
 			Certain:   true,
 			Cause:     "A library of the engine is built for another processor.",
-			NextStep:  "Install the engine again on the Engines page, from a build for Windows on Arm.",
+			NextStep:  "Install the engine again, from a build for Windows on Arm.",
 			Action:    ActionEngines,
 			Source:    "internal/engine/status.go:179",
 		},
@@ -100,10 +127,11 @@ func Rules() []Rule {
 			Code:      "model_not_supported",
 			Engines:   []engine.ID{engine.Basalt},
 			ExitCodes: []int{2},
-			Unless:    basaltPackPatterns,
+			Unless:    slices.Concat(basaltPackPatterns(), commandLinePatterns()),
+			NoBlame:   true,
 			Certain:   false,
-			Cause:     "No model passed the checks of Basalt. This copy of Basalt probably does not run the architecture of this model.",
-			NextStep:  "Update Basalt on the Engines page, or choose another model.",
+			Cause:     "No model passed the checks of Basalt. Basalt probably does not run the architecture of this model.",
+			NextStep:  "Update Basalt, or choose another model.",
 			Action:    ActionEngines,
 			Source:    "internal/engine/basalt/exit.go:69",
 		},
@@ -112,16 +140,17 @@ func Rules() []Rule {
 			Failures:  []string{apitypes.FailureReadyTimeout},
 			Certain:   true,
 			Cause:     "The model was not ready in the time that this engine gets for a load, so Spork ended the engine.",
-			NextStep:  "Load it again. A large model can take long to load. If it times out again, read the engine log under Details.",
+			NextStep:  "Load the model again, because a large model can take a long time to load.",
 			Action:    ActionLoadAgain,
 			FieldNote: "FN-65",
+			Source:    "internal/fleet/watch.go:365",
 		},
 
 		// Pattern: the last pattern that the log names wins.
 		{
 			Code:      "model_file",
 			Classes:   []engine.ExitClass{engine.ExitRefusedSetting},
-			Patterns:  slices.Concat(llamaModelFilePatterns, basaltPackPatterns),
+			Patterns:  append(llamaModelFilePatterns(), basaltPackPatterns()...),
 			Certain:   true,
 			Cause:     "The engine cannot read the model file. The file is incomplete or damaged, or this engine does not read its format.",
 			NextStep:  "Download the model again, then load it.",
@@ -133,58 +162,73 @@ func Rules() []Rule {
 			Code:         "expert_cache_memory",
 			Engines:      []engine.ID{engine.LlamaCpp},
 			Classes:      []engine.ExitClass{engine.ExitOutOfMemory},
-			Patterns:     gpuMemoryPatterns,
+			Patterns:     gpuMemoryPatterns(),
 			NeedsSetting: "moe-cache-mib",
 			Certain:      false,
 			Cause:        "The expert cache probably did not fit in the GPU memory that was free.",
 			NextStep:     "Lower the expert cache size (moe-cache-mib) in the launch settings, and load again.",
 			Action:       ActionLaunchSettings,
-			FieldNote:    "FN-51",
 			Source:       "internal/engine/llamacpp/exit.go:17-18",
 		},
 		{
+			// A page-locked host allocation outranks the GPU pattern, so the
+			// order of the two lines does not matter.
 			Code:      "gpu_memory",
 			Classes:   []engine.ExitClass{engine.ExitOutOfMemory},
-			Patterns:  gpuMemoryPatterns,
-			Certain:   true,
-			Cause:     "The model and its context did not fit in the GPU memory.",
-			NextStep:  "Load it with a shorter context, or choose a smaller variant of the model.",
+			Patterns:  gpuMemoryPatterns(),
+			Unless:    []string{"cumemhostalloc"},
+			Certain:   false,
+			Cause:     "The model and its context probably did not fit in the GPU memory. Or Windows could not promise the GPU memory, because the page file is too small.",
+			NextStep:  "Load it again with a shorter context.",
 			Action:    ActionLaunchSettings,
-			FieldNote: "FN-06",
+			FieldNote: "FN-07",
 			Source:    "internal/engine/llamacpp/exit.go:39; internal/engine/vllm/exit.go:46",
 		},
 		{
-			Code:      "locked_ram",
+			Code:      "vllm_host_memory",
+			Engines:   []engine.ID{engine.VLLM},
 			Classes:   []engine.ExitClass{engine.ExitOutOfMemory},
-			Patterns:  []string{"cannot pin", "failed to pin", "page-lock", "cumemhostalloc"},
-			Certain:   true,
-			Cause:     "The driver refused to lock the RAM that the engine asked for. It locks only part of the RAM that Windows sees.",
-			NextStep:  "Lower the RAM that the engine keeps (the RAM tier) in the launch settings, and load again.",
-			Action:    ActionLaunchSettings,
-			FieldNote: "FN-08",
-			Source:    "internal/engine/basalt/exit.go:123; internal/engine/vllm/exit.go:46",
-		},
-		{
-			Code:      "commit_limit",
-			Classes:   []engine.ExitClass{engine.ExitOutOfMemory},
-			Patterns:  []string{"paging file is too small", "free commit", "commit limit"},
-			Certain:   true,
-			Cause:     "Windows reached its commit limit. The RAM and the page file together are too small for this load.",
-			NextStep:  "Open Doctor and read the page file finding. Spork does not change the page file for you.",
-			Action:    ActionDoctor,
-			FieldNote: "FN-07",
-			Source:    "internal/engine/status.go:218; internal/engine/basalt/exit.go:123",
-		},
-		{
-			Code:      "windows_ram",
-			Classes:   []engine.ExitClass{engine.ExitOutOfMemory},
-			Patterns:  []string{"bad_alloc", "cannot allocate memory", "not enough memory", "insufficient memory"},
+			Patterns:  []string{"cumemhostalloc"},
 			Certain:   false,
-			Cause:     "Windows probably ran out of free RAM while the engine loaded the model.",
-			NextStep:  "Close programs that use much RAM, and load the model again.",
-			Action:    ActionLoadAgain,
-			FieldNote: "FN-09",
-			Source:    "internal/engine/status.go:218",
+			Cause:     "The engine probably tried to page-lock host memory for a table that must stay on the GPU, and the start failed.",
+			NextStep:  "Report it on GitHub with the vLLM version.",
+			Action:    ActionReport,
+			FieldNote: "FN-63",
+			Source:    "internal/engine/vllm/exit.go:46",
+		},
+		{
+			Code:         "locked_ram",
+			Engines:      []engine.ID{engine.Basalt},
+			Classes:      []engine.ExitClass{engine.ExitOutOfMemory},
+			WordPatterns: []string{"cannot pin", "failed to pin", "page-lock"},
+			Certain:      true,
+			Cause:        "The driver refused to lock the RAM that the engine asked for. It locks only part of the RAM that Windows sees.",
+			NextStep:     "Lower the RAM tier (resident-budget-gib) in the launch settings, and load again.",
+			Action:       ActionLaunchSettings,
+			FieldNote:    "FN-08",
+			Source:       "internal/engine/basalt/exit.go:123",
+		},
+		{
+			Code:         "commit_limit",
+			Classes:      []engine.ExitClass{engine.ExitOutOfMemory},
+			Patterns:     []string{"paging file is too small"},
+			WordPatterns: []string{"free commit", "commit limit"},
+			Certain:      true,
+			Cause:        "Windows reached its commit limit. The RAM and the page file together are too small for this load.",
+			NextStep:     "Read the page file finding. Spork does not change the page file for you.",
+			Action:       ActionDoctor,
+			FieldNote:    "FN-07",
+			Source:       "internal/engine/status.go:218; internal/engine/basalt/exit.go:123",
+		},
+		{
+			Code:     "windows_ram",
+			Classes:  []engine.ExitClass{engine.ExitOutOfMemory},
+			Patterns: []string{"bad_alloc", "cannot allocate memory", "not enough memory", "insufficient memory"},
+			Certain:  false,
+			Cause:    "Windows probably ran out of free RAM while the engine loaded the model.",
+			NextStep: "Close programs that use much RAM, and load the model again.",
+			Action:   ActionLoadAgain,
+			Source:   "internal/engine/status.go:218",
 		},
 		{
 			Code:      "python_module_missing",
@@ -193,8 +237,8 @@ func Rules() []Rule {
 			Patterns:  []string{"modulenotfounderror", "no module named", "importerror: cannot import name"},
 			Certain:   false,
 			Cause:     "The vLLM install probably lacks a Python module that this model needs.",
-			NextStep:  "Install vLLM again on the Engines page. If the load fails again, report it on GitHub.",
-			Action:    ActionEngines,
+			NextStep:  "Report it on GitHub with the vLLM version and the module that the log names.",
+			Action:    ActionReport,
 			FieldNote: "FN-62",
 			Source:    "internal/engine/vllm/exit.go:52",
 		},
@@ -205,24 +249,25 @@ func Rules() []Rule {
 			FailureLine: "cublas",
 			Certain:     true,
 			Cause:       "Basalt cannot load its cuBLAS libraries.",
-			NextStep:    "Install Basalt again on the Engines page. The install puts the two libraries beside the program.",
+			NextStep:    "Install Basalt again. The install puts the two libraries beside the program.",
 			Action:      ActionEngines,
 			FieldNote:   "FN-32",
-			Source:      "internal/engine/basalt/exit.go:184; D55",
+			Source:      "internal/engine/basalt/exit.go:184",
 		},
 		{
-			Code:          "driver_too_old",
-			Engines:       []engine.ID{engine.Basalt},
-			Classes:       []engine.ExitClass{engine.ExitMissingLibrary},
-			Patterns:      driverPatterns,
-			ByDriver:      true,
-			Certain:       true,
-			Cause:         "The NVIDIA driver is too old for this engine. Windows on Arm needs driver branch R616 or newer.",
-			CauseProbably: "The NVIDIA driver is probably too old for this engine. Windows on Arm needs driver branch R616 or newer.",
-			NextStep:      "Update the NVIDIA driver, then load again. Doctor shows the driver that you have.",
-			Action:        ActionDoctor,
-			FieldNote:     "FN-32",
-			Source:        "internal/engine/basalt/exit.go:133; internal/doctor/checks_driver.go:14",
+			Code:             "driver_too_old",
+			Engines:          []engine.ID{engine.Basalt},
+			Classes:          []engine.ExitClass{engine.ExitMissingLibrary},
+			Patterns:         driverPatterns(),
+			ByDriver:         true,
+			Certain:          true,
+			Cause:            "The NVIDIA driver is too old for this engine. Windows on Arm needs driver branch R616 or newer.",
+			CauseProbably:    "The NVIDIA driver is probably too old for this engine. Windows on Arm needs driver branch R616 or newer.",
+			NextStep:         "Update the NVIDIA driver, then load again.",
+			NextStepProbably: "If Doctor also marks the driver, update the NVIDIA driver, then load again.",
+			Action:           ActionDoctor,
+			FieldNote:        "FN-32",
+			Source:           "internal/engine/basalt/exit.go:133; internal/doctor/checks_driver.go:14",
 		},
 
 		// Class: the rules that need only the class of the exit.
@@ -233,20 +278,19 @@ func Rules() []Rule {
 			LacksSetting: "resident-budget-gib",
 			Certain:      false,
 			Cause:        "Basalt probably kept too much of the model in RAM. A large pack needs a cap on the RAM that Basalt keeps.",
-			NextStep:     "Open the launch settings, set the RAM tier (resident-budget-gib) to the proposed value, and load again.",
+			NextStep:     "Set the RAM tier (resident-budget-gib) to the proposed value in the launch settings, and load again.",
 			Action:       ActionLaunchSettings,
 			FieldNote:    "FN-39",
-			Source:       "FN-46; D56",
+			Source:       "internal/engine/basalt/exit.go:123; FN-46",
 		},
 		{
-			Code:      "out_of_memory",
-			Classes:   []engine.ExitClass{engine.ExitOutOfMemory},
-			Certain:   false,
-			Cause:     "The engine probably ran out of memory while it loaded the model. The log does not say which memory.",
-			NextStep:  "Load it with a shorter context or a smaller variant, and close programs that use much RAM.",
-			Action:    ActionLaunchSettings,
-			FieldNote: "FN-06",
-			Source:    "FN-07; FN-08; FN-09",
+			Code:     "out_of_memory",
+			Classes:  []engine.ExitClass{engine.ExitOutOfMemory},
+			Certain:  false,
+			Cause:    "The engine probably ran out of memory while it loaded the model. The log does not say which memory.",
+			NextStep: "Load it with a shorter context or a smaller variant, and close programs that use much RAM.",
+			Action:   ActionLaunchSettings,
+			Source:   "internal/engine/status.go:218; internal/engine/llamacpp/exit.go:39",
 		},
 		{
 			Code:      "cuda_runtime_missing",
@@ -254,17 +298,17 @@ func Rules() []Rule {
 			Classes:   []engine.ExitClass{engine.ExitMissingLibrary},
 			Certain:   false,
 			Cause:     "A CUDA runtime library is probably missing beside the llama.cpp program.",
-			NextStep:  "Install llama.cpp again on the Engines page. The install puts the runtime files beside the program.",
+			NextStep:  "Install llama.cpp again. The install puts the runtime files beside the program.",
 			Action:    ActionEngines,
 			FieldNote: "FN-50",
-			Source:    "internal/engine/llamacpp/exit.go:52; D72",
+			Source:    "internal/engine/llamacpp/exit.go:52",
 		},
 		{
 			Code:     "library_missing",
 			Classes:  []engine.ExitClass{engine.ExitMissingLibrary},
 			Certain:  false,
 			Cause:    "The engine probably could not load a library that it needs.",
-			NextStep: "Install the engine again on the Engines page.",
+			NextStep: "Install the engine again.",
 			Action:   ActionEngines,
 			Source:   "internal/engine/status.go:201; internal/engine/status.go:227",
 		},
@@ -292,17 +336,17 @@ func Rules() []Rule {
 		{
 			Code:     "crash",
 			Classes:  []engine.ExitClass{engine.ExitCrash},
-			Certain:  false,
-			Cause:    "The engine crashed, and its log does not say why.",
-			NextStep: "Load the model again. If it crashes again, report it on GitHub with the last lines of the log.",
+			Certain:  true,
+			Cause:    "The engine stopped suddenly.",
+			NextStep: "Report it on GitHub, after you remove folder names from the log lines.",
 			Action:   ActionReport,
 			Source:   "internal/engine/status.go:206; internal/engine/vllm/exit.go:54",
 		},
 		{
 			Code:     "unknown",
 			Certain:  false,
-			Cause:    "Spork cannot tell why the load failed. The last lines of the engine log are under Details.",
-			NextStep: "Load the model again. If it fails again, report it on GitHub with the last lines of the log.",
+			Cause:    "Spork does not know why the load failed.",
+			NextStep: "Report it on GitHub, after you remove folder names from the log lines.",
 			Action:   ActionReport,
 			Source:   "advisor fallback",
 		},
@@ -316,21 +360,28 @@ func (r Rule) explicit() bool {
 
 // patterned reports whether the rule matches on a log pattern.
 func (r Rule) patterned() bool {
-	return len(r.Patterns) > 0 || r.FailureLine != ""
+	return len(r.Patterns) > 0 || len(r.WordPatterns) > 0 || r.FailureLine != ""
+}
+
+// view is the part of the log that the rules read: the lines that are not
+// noise, and the same lines in lower case, joined.
+type view struct {
+	lines []string
+	text  string
 }
 
 // match reports whether the rule applies to the input. It returns the
 // position of the last pattern in the log, or -1 when no pattern decides, and
 // whether the match is certain.
-func (r Rule) match(in Input, text string) (pos int, certain, ok bool) {
-	if !r.inScope(in, text) {
+func (r Rule) match(in Input, v view) (pos int, certain, ok bool) {
+	if !r.inScope(in, v) {
 		return -1, false, false
 	}
 	switch {
 	case r.explicit():
 		return -1, r.Certain, true
 	case r.patterned():
-		if at, found := r.logPos(text); found {
+		if at, found := r.logPos(v.text); found {
 			return at, r.Certain, true
 		}
 		if r.ByDriver && driverTooOld(in.Facts) {
@@ -343,7 +394,7 @@ func (r Rule) match(in Input, text string) (pos int, certain, ok bool) {
 }
 
 // inScope checks the conditions of the input that every rule has.
-func (r Rule) inScope(in Input, text string) bool {
+func (r Rule) inScope(in Input, v view) bool {
 	if len(r.Engines) > 0 && !slices.Contains(r.Engines, in.Engine) {
 		return false
 	}
@@ -362,7 +413,10 @@ func (r Rule) inScope(in Input, text string) bool {
 	if r.LacksSetting != "" && slices.Contains(in.Settings, r.LacksSetting) {
 		return false
 	}
-	return !anyIn(text, r.Unless)
+	if r.NoBlame && namesOption(v.lines) {
+		return false
+	}
+	return !anyIn(v.text, r.Unless)
 }
 
 // exitMatches reports whether the exit code of the input is one of the rule's.
@@ -387,6 +441,11 @@ func (r Rule) logPos(text string) (int, bool) {
 			at = i
 		}
 	}
+	for _, p := range r.WordPatterns {
+		if i := lastOnFailureLine(text, p); i > at {
+			at = i
+		}
+	}
 	if r.FailureLine != "" {
 		if i := lastFailureLine(text, r.FailureLine); i > at {
 			at = i
@@ -406,6 +465,19 @@ func lastFailureLine(text, word string) int {
 	for _, line := range strings.Split(text, "\n") {
 		if strings.Contains(line, word) && anyIn(line, failureWords) {
 			at = offset
+		}
+		offset += len(line) + 1
+	}
+	return at
+}
+
+// lastOnFailureLine returns the position of the last phrase that sits on a
+// line with a failure word, or -1.
+func lastOnFailureLine(text, phrase string) int {
+	at, offset := -1, 0
+	for _, line := range strings.Split(text, "\n") {
+		if i := strings.LastIndex(line, phrase); i >= 0 && anyIn(line, failureWords) {
+			at = offset + i
 		}
 		offset += len(line) + 1
 	}

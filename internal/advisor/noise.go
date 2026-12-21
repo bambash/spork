@@ -8,16 +8,17 @@ import (
 )
 
 // harmless returns the indexes of the log lines that the engine prints at its
-// start and that are not a problem (FN-55). Only llama.cpp has such lines.
+// start and that are not a problem (FN-55). Only llama.cpp has such lines. The
+// result is never nil.
 func harmless(engineID engine.ID, tail []string) []int {
+	out := []int{}
 	if engineID != engine.LlamaCpp {
-		return nil
+		return out
 	}
 	var patterns []string
 	for _, n := range llamacpp.ExpectedNoise() {
 		patterns = append(patterns, strings.ToLower(n.Pattern))
 	}
-	var out []int
 	for i, line := range tail {
 		if anyIn(strings.ToLower(line), patterns) {
 			out = append(out, i)

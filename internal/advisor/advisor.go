@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/bambash/spork/internal/engine"
 )
@@ -38,7 +39,7 @@ type Advice struct {
 	// Code is the cause. It is stable.
 	Code Code
 	// Certain is false when the cause is inferred. The cause text then says
-	// "probably".
+	// "probably", or, for the rule unknown, that Spork does not know.
 	Certain bool
 	// Cause is one or two sentences in plain words. It holds no log text.
 	Cause string
@@ -46,14 +47,14 @@ type Advice struct {
 	NextStep string
 	// Action is the one action that the page offers.
 	Action Action
-	// FieldNote names the field note that supports the rule, such as "FN-06".
-	// It is empty when the source is the code.
+	// FieldNote names a field note that says what the rule says, such as
+	// "FN-07". It is empty when no note says it.
 	FieldNote string
 	// Setting is the launch setting that the log names, when the start sent
 	// that key. It is empty otherwise. It is set only for a refused setting.
 	Setting string
-	// Harmless holds the indexes of the log lines that are expected noise.
-	// The advisor never reads them as a cause.
+	// Harmless holds the indexes of the log lines that are expected noise,
+	// into the LogTail of the input. It is never nil.
 	Harmless []int
 }
 
@@ -86,16 +87,49 @@ type Facts struct {
 	DriverVersion string
 }
 
+// The bounds of the log that the advisor reads. The advisor reads at most the
+// last maxLogLines lines, and each line at most maxLineBytes bytes.
+const (
+	maxLogLines  = 200
+	maxLineBytes = 4 << 10
+)
+
 // Advise returns the advice for a failed start. It always returns a code, a
 // cause and a next step. An input that matches no rule gets the rule
 // "unknown".
+//
+// Advise reads only the last 200 lines of in.LogTail, and it cuts each of them
+// to 4 KiB on a rune boundary. Harmless holds indexes into in.LogTail, and
+// every index is inside it.
 func Advise(in Input) Advice {
-	noise := harmless(in.Engine, in.LogTail)
-	lines := keepLines(in.LogTail, noise)
-	text := strings.ToLower(strings.Join(lines, "\n"))
-	advice := choose(in, lines, text)
-	advice.Harmless = noise
+	start := 0
+	if n := len(in.LogTail); n > maxLogLines {
+		start = n - maxLogLines
+	}
+	lines := make([]string, 0, len(in.LogTail)-start)
+	for _, line := range in.LogTail[start:] {
+		lines = append(lines, cutLine(line))
+	}
+	rel := harmless(in.Engine, lines)
+	kept := keepLines(lines, rel)
+	advice := choose(in, view{lines: kept, text: strings.ToLower(strings.Join(kept, "\n"))})
+	advice.Harmless = make([]int, len(rel))
+	for i, r := range rel {
+		advice.Harmless[i] = r + start
+	}
 	return advice
+}
+
+// cutLine returns the line cut to maxLineBytes, on a rune boundary.
+func cutLine(s string) string {
+	if len(s) <= maxLineBytes {
+		return s
+	}
+	cut := maxLineBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
 }
 
 // choose applies the rules in three stages. The first stage holds the rules
@@ -103,50 +137,54 @@ func Advise(in Input) Advice {
 // pattern: the pattern that the log names last wins, and on a tie the rule
 // that comes first in Rules wins. The third holds the rules of a class alone,
 // which come in the order of Rules.
-func choose(in Input, lines []string, text string) Advice {
+//
+// The memory guard runs after the first stage, so an explicit cause is kept
+// even when the class says out of memory and the log has no memory line that
+// is not noise.
+func choose(in Input, v view) Advice {
 	rules := Rules()
-	// Expected noise is never the cause: an out of memory class with no
-	// memory line that is not noise is unknown.
-	if in.Class == engine.ExitOutOfMemory && !hasOOMEvidence(rules, text) {
-		return build(ruleOf(rules, "unknown"), in, lines, false)
-	}
 	for _, r := range rules {
 		if !r.explicit() {
 			continue
 		}
-		if _, certain, ok := r.match(in, text); ok {
-			return build(r, in, lines, certain)
+		if _, certain, ok := r.match(in, v); ok {
+			return build(r, in, v, certain)
 		}
+	}
+	// Expected noise is never the cause: an out of memory class with no
+	// memory line that is not noise is unknown.
+	if in.Class == engine.ExitOutOfMemory && !hasOOMEvidence(rules, v.text) {
+		return build(ruleOf(rules, "unknown"), in, v, false)
 	}
 	var best *Rule
 	bestCertain, bestPos := false, -2
 	for i := range rules {
 		r := rules[i]
-		if !r.patterned() {
+		if !r.patterned() || r.explicit() {
 			continue
 		}
-		pos, certain, ok := r.match(in, text)
+		pos, certain, ok := r.match(in, v)
 		if ok && pos > bestPos {
 			best, bestCertain, bestPos = &rules[i], certain, pos
 		}
 	}
 	if best != nil {
-		return build(*best, in, lines, bestCertain)
+		return build(*best, in, v, bestCertain)
 	}
 	for _, r := range rules {
 		if r.explicit() || r.patterned() {
 			continue
 		}
-		if _, certain, ok := r.match(in, text); ok {
-			return build(r, in, lines, certain)
+		if _, certain, ok := r.match(in, v); ok {
+			return build(r, in, v, certain)
 		}
 	}
-	return build(ruleOf(rules, "unknown"), in, lines, false)
+	return build(ruleOf(rules, "unknown"), in, v, false)
 }
 
 // build makes the advice of a rule. The setting name enters the text only when
 // the log names it and the start sent it.
-func build(r Rule, in Input, lines []string, certain bool) Advice {
+func build(r Rule, in Input, v view, certain bool) Advice {
 	a := Advice{
 		Code:      r.Code,
 		Certain:   certain,
@@ -158,8 +196,11 @@ func build(r Rule, in Input, lines []string, certain bool) Advice {
 	if !certain && r.CauseProbably != "" {
 		a.Cause = r.CauseProbably
 	}
+	if !certain && r.NextStepProbably != "" {
+		a.NextStep = r.NextStepProbably
+	}
 	if r.Code == "setting_refused" {
-		a.Setting = blamedSetting(lines, in.Settings)
+		a.Setting = blamedSetting(v.lines, in.Settings)
 		if a.Setting != "" {
 			a.Cause = strings.ReplaceAll(r.CauseNamed, "{setting}", a.Setting)
 			a.NextStep = strings.ReplaceAll(r.NextStepNamed, "{setting}", a.Setting)
@@ -186,8 +227,16 @@ func hasOOMEvidence(rules []Rule, text string) bool {
 		return true
 	}
 	for _, r := range rules {
-		if slices.Contains(r.Classes, engine.ExitOutOfMemory) && anyIn(text, r.Patterns) {
+		if !slices.Contains(r.Classes, engine.ExitOutOfMemory) {
+			continue
+		}
+		if anyIn(text, r.Patterns) {
 			return true
+		}
+		for _, p := range r.WordPatterns {
+			if lastOnFailureLine(text, p) >= 0 {
+				return true
+			}
 		}
 	}
 	return false
@@ -201,8 +250,25 @@ var genericOOM = []string{
 }
 
 // optionInLog finds an option name after a blank, a quote, a colon or an equal
-// sign. A path with dashes in it does not match.
+// sign. A path with dashes in it does not match. It is the same pattern as the
+// Basalt adapter's blamedOption, which is not exported.
 var optionInLog = regexp.MustCompile("(?:^|[\\s'\"`(:=])--([a-z][a-z0-9]*(?:-[a-z0-9]+)*)(?:$|[^A-Za-z0-9_-])")
+
+// namesOption reports whether an error line of the log names a plain option.
+// It does not look at the settings that the start sent.
+func namesOption(lines []string) bool {
+	for _, line := range lines {
+		if !hasErrorWord(strings.ToLower(line)) {
+			continue
+		}
+		for _, m := range optionInLog.FindAllStringSubmatch(line, -1) {
+			if engine.CheckKey(m[1]) == nil {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // blamedSetting returns the first option that the log names on an error line,
 // when the start sent that option. It returns an empty text otherwise.
@@ -256,11 +322,16 @@ func driverTooOld(f Facts) bool {
 	return ok && branch < minDriverBranch
 }
 
-// keepLines returns the lines that are not expected noise.
-func keepLines(tail []string, noise []int) []string {
-	out := make([]string, 0, len(tail))
-	for i, line := range tail {
-		if !slices.Contains(noise, i) {
+// keepLines returns the lines that are not expected noise. The drop indexes
+// are indexes into lines.
+func keepLines(lines []string, drop []int) []string {
+	gone := make([]bool, len(lines))
+	for _, i := range drop {
+		gone[i] = true
+	}
+	out := make([]string, 0, len(lines))
+	for i, line := range lines {
+		if !gone[i] {
 			out = append(out, line)
 		}
 	}
