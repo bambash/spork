@@ -51,6 +51,8 @@ after you signed in. To sign in again, run `spork open` again.
 The workbench has no password while you use it on the machine that runs Spork. A password is for
 sign-in from another device only. See [Security model](../security.md#sign-in-and-the-admin-token).
 
+To open the workbench from another device, see [Use the workbench from another device](network.md).
+
 ## Run Doctor
 
 Doctor inspects the machine and Spork, and gives a grade. It changes nothing.

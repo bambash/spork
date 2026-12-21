@@ -72,7 +72,7 @@ the environment variable `SPORK_HOME` to its full path. `spork status` prints th
 | Path in the home folder | What it holds |
 |---|---|
 | `config.toml` | Your settings. It holds only the settings that differ from the defaults. |
-| `run\` | The files of the running daemon, the admin token, the workbench sessions, the workbench password hash, and the files of each engine start. Only your account can read this folder. |
+| `run\` | The files of the running daemon, the admin token, the workbench sessions, the workbench password hash, the certificate authority and the workbench certificate for HTTPS on the network, and the files of each engine start. Only your account can read this folder. |
 | `state\` | The state of Spork as JSON files: the API keys as salted hashes, the saved launch settings of each model, the downloads, the engine copies, the notifications, and the journals of Doctor and of the integrations. |
 | `recipes\` | Created by Spork. It holds nothing yet. |
 | `engines\` | The engine copies that Spork installed. |

@@ -105,9 +105,9 @@ func newCertShowCmd(deps *certDeps) *cobra.Command {
 		Short: "Show the fingerprints, the validity and the addresses of the certificates",
 		Long: "Show the fingerprint of the certificate authority and of the workbench certificate,\n" +
 			"the end of their validity, the addresses that the workbench certificate names and\n" +
-			"the https addresses for other devices. Compare the fingerprint of the authority with\n" +
-			"the one that the browser of another device shows. With --json, print the same facts\n" +
-			"as JSON.",
+			"the https addresses for other devices. On a browser warning, compare the workbench\n" +
+			"certificate fingerprint. When you install the certificate authority on a device,\n" +
+			"compare the authority fingerprint. With --json, print the same facts as JSON.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runCertShow(deps, cmd.OutOrStdout(), asJSON)
@@ -249,7 +249,10 @@ func runCertShow(deps *certDeps, out io.Writer, asJSON bool) error {
 			writeCertRow(out, label, u)
 		}
 	}
-	_, err = fmt.Fprintln(out, "Compare the fingerprint of the authority with the one that the browser of the other device shows.")
+	if _, err := fmt.Fprintln(out, "On a browser warning page, compare the workbench certificate fingerprint."); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(out, "When you install the certificate authority on a device, compare the authority fingerprint.")
 	return err
 }
 

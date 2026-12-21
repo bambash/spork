@@ -12,6 +12,10 @@ Read the pages in this order:
 6. [Coding agents](tools.md): set up Claude Code, Codex, OpenCode, Pi, OpenClaw, and Hermes Agent, and start them with `spork launch`.
 7. [Command reference](cli.md): every command, flag, and setting.
 
+Task pages:
+
+- [Use the workbench from another device](network.md): turn on network mode, and trust the certificate of Spork on another device.
+
 Other pages:
 
 - [Troubleshooting](../troubleshooting.md): what to do when something goes wrong.
