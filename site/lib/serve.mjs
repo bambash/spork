@@ -24,7 +24,15 @@ const RESERVED = new Set([8000, 8001, 8765]);
 export async function serveFolder(dir, { fallback = null } = {}) {
   const root = resolve(dir);
   const server = createServer(async (request, response) => {
-    const path = decodeURIComponent(new URL(request.url ?? "/", "http://127.0.0.1").pathname);
+    let path;
+    try {
+      path = decodeURIComponent(new URL(request.url ?? "/", "http://127.0.0.1").pathname);
+    } catch {
+      // A broken percent escape is a bad request, not a reason to stop.
+      response.writeHead(400, { "Content-Type": TYPES[".txt"] }).end("Bad request: the path is not valid.\n");
+      return;
+    }
+    // The decoded path must stay inside the folder: a path with "..", after decoding, gets 403.
     let file = resolve(root, `.${path}`);
     if (file !== root && !file.startsWith(root + sep)) {
       response.writeHead(403).end();
