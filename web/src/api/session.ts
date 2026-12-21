@@ -26,6 +26,7 @@ import { checkProof, newChallenge, sessionDigest, sessionId, sessionKey, type Se
 import {
   AppName,
   CodeBusy,
+  CodeHTTPSRequired,
   CodePasswordRefused,
   CodeTooManyTries,
   LoginCodeParameter,
@@ -71,6 +72,8 @@ export type SessionState =
   | { readonly kind: "unreachable" }
   /** A program answers, but it could not prove that it is this Spork. The token was not sent. */
   | { readonly kind: "notSpork" }
+  /** Spork answers this address over HTTPS only. The page is plain HTTP from another machine. Nothing was sent to it. */
+  | { readonly kind: "httpsRequired" }
   /** The browser gives the page no random numbers, so it cannot make a challenge for the proof. */
   | { readonly kind: "unsupported" };
 
@@ -126,7 +129,9 @@ export type PasswordOutcome =
   /** No answer came in time, or the request failed on the way. */
   | { readonly kind: "noAnswer" }
   /** An answer came that Spork does not give. */
-  | { readonly kind: "notSpork" };
+  | { readonly kind: "notSpork" }
+  /** Spork answers over HTTPS only. The page shows the state that offers the https address. */
+  | { readonly kind: "httpsRequired" };
 
 function isPing(value: unknown): value is Ping {
   if (typeof value !== "object" || value === null) {
@@ -333,6 +338,10 @@ export class Session implements Gate {
       });
     } catch (error) {
       if (error instanceof ApiError) {
+        if (error.code === CodeHTTPSRequired) {
+          this.#set({ kind: "httpsRequired" });
+          return { kind: "httpsRequired" };
+        }
         if (error.code === CodePasswordRefused) {
           return { kind: "refused" };
         }
@@ -447,6 +456,10 @@ export class Session implements Gate {
         return null;
       }
       this.#code = null;
+      if (error instanceof ApiError && error.code === CodeHTTPSRequired) {
+        this.#set({ kind: "httpsRequired" });
+        return null;
+      }
       if (error instanceof ApiError) {
         // A wrong, used or late code. A token that this browser holds
         // already may still work.
@@ -495,6 +508,8 @@ export class Session implements Gate {
       }
       if (error instanceof NoAnswerError) {
         this.#unanswered();
+      } else if (error instanceof ApiError && error.code === CodeHTTPSRequired) {
+        this.#set({ kind: "httpsRequired" });
       } else {
         this.#set({ kind: "notSpork" });
       }

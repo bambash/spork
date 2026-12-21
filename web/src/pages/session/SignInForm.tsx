@@ -5,13 +5,13 @@ import { useT } from "../../strings";
 import { Button } from "../../ui/Button";
 import { Notice } from "../../ui/Notice";
 import { TextField } from "../../ui/TextField";
-import { isLoopbackHost, usePasswordSignInOn, useSignInWithPassword } from "./signIn";
+import { usePasswordSignInOn, useSignInWithPassword } from "./signIn";
 import styles from "./SessionPages.module.css";
 
 /** Why the last try did not sign in. */
 type Problem = Exclude<PasswordOutcome, { kind: "signedIn" }> | { readonly kind: "empty" };
 
-/** Props of the form. */
+/** Props of the form. The form shows no notice about the address, so it reads none. */
 export interface SignInFormProps {
   /** The address of the page, such as "192.0.2.10:8765". */
   readonly host: string;
@@ -19,11 +19,12 @@ export interface SignInFormProps {
 
 /**
  * The password form of the sign-in page. It shows only when the daemon takes
- * a password. On an address of the network it says first that the
- * connection is not encrypted. The field is emptied after each try, so the
- * password stays on the page no longer than needed.
+ * a password. The field is emptied after each try, so the password stays on
+ * the page no longer than needed.
  */
-export function SignInForm({ host }: SignInFormProps) {
+// The caller still passes the address. The form reads none, since it shows no notice about it.
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export function SignInForm(_props: SignInFormProps) {
   const t = useT();
   const on = usePasswordSignInOn();
   const signIn = useSignInWithPassword();
@@ -85,11 +86,6 @@ export function SignInForm({ host }: SignInFormProps) {
 
   return (
     <form className={styles.signIn} onSubmit={onSubmit} noValidate>
-      {isLoopbackHost(host) ? null : (
-        <Notice kind="caution" title={t("gate.password.plainHttp.title")}>
-          {t("gate.password.plainHttp.body")}
-        </Notice>
-      )}
       <TextField
         label={t("gate.password.label")}
         type="password"

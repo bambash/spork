@@ -39,21 +39,3 @@ export function useSignInWithPassword(): (password: string) => Promise<PasswordO
   const { session } = useApi();
   return useCallback((password: string) => session.signInWithPassword(password), [session]);
 }
-
-/** The shape of an IPv4 address in the 127 network: four numbers of one to three digits. */
-const LOOPBACK_IPV4 = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
-
-/**
- * Reports whether the host of the page is a loopback address, where nobody
- * else can watch the connection. The comparison is case sensitive: a browser
- * writes a host name in lower case, so an upper-case name counts as not loopback,
- * which only means the warning shows.
- */
-export function isLoopbackHost(host: string): boolean {
-  const name = host.startsWith("[") ? host.slice(0, host.indexOf("]") + 1) : host.replace(/:\d+$/, "");
-  if (name === "localhost" || name === "[::1]") {
-    return true;
-  }
-  const match = LOOPBACK_IPV4.exec(name);
-  return match !== null && match.slice(1).every((part) => Number(part) <= 255);
-}

@@ -5,6 +5,7 @@ import { useRetry, useSessionState } from "../api/provider";
 import { StartingFrame } from "../pages/session/SessionFrame";
 import {
   CodeRefusedPage,
+  HTTPSRequiredPage,
   NotSporkPage,
   SignedOutPage,
   UnreachablePage,
@@ -49,6 +50,8 @@ export function SessionGate({ children, host = window.location.host }: SessionGa
       return <UnreachablePage host={host} onRetry={retry} />;
     case "notSpork":
       return <NotSporkPage host={host} onRetry={retry} />;
+    case "httpsRequired":
+      return <HTTPSRequiredPage />;
     case "unsupported":
       return <UnsupportedPage />;
   }
