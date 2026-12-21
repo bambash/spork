@@ -69,6 +69,8 @@ type Channel interface {
 	Sources() []Source
 	// ChecksumSource is the source of the checksum of an archive of repo, as
 	// the release list labels it: one of the apitypes.EngineChecksum values.
+	// The label may claim less than the install later proves, never more. Where
+	// the install could prove more, the label names the weaker source.
 	ChecksumSource(repo Repo) string
 	// ChecksumAssets are the files of a release that hold the checksums of
 	// its archives, such as a manifest. A release that lacks one is never

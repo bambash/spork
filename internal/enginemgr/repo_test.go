@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -620,9 +622,6 @@ func TestReleasesNamesTheSourceAndTheChecksum(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.Channel != "upstream" {
-		t.Errorf("channel = %q, want upstream: the default repository is the source of Basalt", out.Channel)
-	}
 	byVersion := map[string]apitypes.EngineRelease{}
 	for _, r := range out.Releases {
 		byVersion[r.Version] = r
@@ -715,5 +714,156 @@ func TestLlamaCppChecksumLabelsFollowTheSource(t *testing.T) {
 	}
 	if got := ch.ChecksumSource(Repo{Name: "unslothai/llama.cpp"}); got != apitypes.EngineChecksumPublisher {
 		t.Errorf("Unsloth checksum = %q, want publisher_manifest", got)
+	}
+}
+
+// TestReleasesOfBasaltNameNoChannel: Basalt has one source and lists no
+// choices, so its release list names no channel. The label still follows the
+// signature of the default repository.
+func TestReleasesOfBasaltNameNoChannel(t *testing.T) {
+	fx := newFixture(t)
+	archive := feedAsset(basalt.ArchiveName(testVersion, testPlatform), 1234)
+	fx.setFile(feedPath, feedBody(t, []map[string]any{
+		{"tag_name": "v" + testVersion, "published_at": "2026-02-02T00:00:00Z",
+			"assets": []map[string]any{feedAsset(basalt.ManifestName, 10), feedAsset(basalt.SignatureName, 10), archive}},
+	}))
+	out, err := fx.installer().Releases(t.Context(), "basalt", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Channel != "" {
+		t.Errorf("channel = %q, want empty: Basalt lists no choices", out.Channel)
+	}
+	if len(out.Releases) != 1 || out.Releases[0].Checksum != apitypes.EngineChecksumSigned {
+		t.Errorf("releases = %+v, want one release with signed_manifest", out.Releases)
+	}
+}
+
+// hostRewrite sends the requests of the GitHub hosts to the test server, so that
+// a test of a GitHub repository reads its feed without the network. The URL that
+// the code checks is still the GitHub URL.
+type hostRewrite struct {
+	base http.RoundTripper
+	to   *url.URL
+}
+
+// RoundTrip rewrites the host of a GitHub request, then sends it.
+func (h hostRewrite) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Host == "api.github.com" || r.URL.Host == "github.com" {
+		r = r.Clone(r.Context())
+		r.URL.Scheme, r.URL.Host, r.Host = h.to.Scheme, h.to.Host, h.to.Host
+	}
+	return h.base.RoundTrip(r)
+}
+
+// useGitHub makes the fixture's fetch clients read GitHub hosts from its server.
+func (fx *lcFixture) useGitHub(set config.EngineRepo) {
+	fx.t.Helper()
+	to, err := url.Parse(fx.srv.url(""))
+	if err != nil {
+		fx.t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.Engines.Repos.LlamaCpp = set
+	if err := config.Save(fx.layout.ConfigFile(), cfg); err != nil {
+		fx.t.Fatal(err)
+	}
+	hc := &http.Client{Transport: hostRewrite{base: fx.srv.srv.Client().Transport, to: to}}
+	space := func(string) (uint64, error) { return 1 << 40, nil }
+	fopts := fetch.Options{HTTPClient: hc, CacheDir: filepath.Join(fx.layout.CacheDir(), "releases"), FreeSpace: space}
+	fx.opts.Fetch = fetch.New(fopts)
+	fopts.Offline = true
+	fx.opts.Cached = fetch.New(fopts)
+}
+
+// ghAsset is a feed asset of a GitHub release. Its digest is invented; a
+// digested asset carries one, and an undigested one has none.
+func ghAsset(owner, tag, name string, digested bool) map[string]any {
+	a := map[string]any{
+		"name": name, "size": 1000,
+		"browser_download_url": "https://github.com/" + owner + "/llama.cpp/releases/download/" + tag + "/" + name,
+	}
+	if digested {
+		a["digest"] = "sha256:" + strings.Repeat("a", 64)
+	}
+	return a
+}
+
+// ghRelease is a feed entry of a GitHub release of owner/llama.cpp with the
+// named assets.
+func ghRelease(owner, tag string, prerelease, digested bool, names ...string) map[string]any {
+	assets := []map[string]any{}
+	for _, n := range names {
+		assets = append(assets, ghAsset(owner, tag, n, digested))
+	}
+	return map[string]any{
+		"tag_name": tag, "published_at": "2026-12-01T00:00:00Z", "prerelease": prerelease,
+		"assets": assets,
+	}
+}
+
+// The asset names of the llama.cpp releases that the tests list.
+const (
+	lcTestUpstreamTag     = "b13504"
+	lcTestUnslothTag      = "b13171-mix-ed41b12"
+	lcTestUpstreamProgram = "llama-b13504-bin-win-cuda-13.5-arm64.zip"
+	lcTestUpstreamRuntime = "cudart-llama-bin-win-cuda-13.5-arm64.zip"
+	lcTestUnslothProgram  = "app-b13171-mix-ed41b12-windows-arm64-cuda13-portable.zip"
+)
+
+// TestLlamaCppReleasesNameTheSourceAndTheChecksum lists releases through
+// Releases, from a repository that the owner set, and checks the channel and the
+// checksum label of each.
+func TestLlamaCppReleasesNameTheSourceAndTheChecksum(t *testing.T) {
+	upstream := ghRelease("ggml-org", lcTestUpstreamTag, true, true, lcTestUpstreamProgram, lcTestUpstreamRuntime)
+	unsloth := ghRelease("unslothai", lcTestUnslothTag, false, false, lcTestUnslothProgram, "llama-prebuilt-sha256.json")
+	unslothNoFile := ghRelease("unslothai", lcTestUnslothTag, false, false, lcTestUnslothProgram)
+	fork := ghRelease("someone", lcTestUpstreamTag, true, true, lcTestUpstreamProgram, lcTestUpstreamRuntime)
+
+	tests := []struct {
+		name, tag, wantChannel, wantChecksum string
+		set                                  config.EngineRepo
+		feed                                 []map[string]any
+	}{
+		{"upstream default", lcTestUpstreamTag, "upstream", apitypes.EngineChecksumForge, config.EngineRepo{},
+			[]map[string]any{upstream}},
+		{"default written as a URL with .git and other case", lcTestUpstreamTag, "upstream", apitypes.EngineChecksumForge,
+			config.EngineRepo{Repo: "https://GitHub.com/GGML-org/llama.cpp.git"}, []map[string]any{upstream}},
+		{"Unsloth with its checksum file", lcTestUnslothTag, "unsloth", apitypes.EngineChecksumPublisher,
+			config.EngineRepo{Repo: "unslothai/llama.cpp"}, []map[string]any{unsloth}},
+		{"Unsloth without its checksum file", lcTestUnslothTag, "unsloth", "",
+			config.EngineRepo{Repo: "unslothai/llama.cpp"}, []map[string]any{unslothNoFile}},
+		{"a fork of llama.cpp", lcTestUpstreamTag, "", apitypes.EngineChecksumForge,
+			config.EngineRepo{Repo: "someone/llama.cpp"}, []map[string]any{fork}},
+		{"another repository of the Unsloth owner", lcTestUnslothTag, "", apitypes.EngineChecksumPublisher,
+			config.EngineRepo{Repo: "unslothai/other"}, []map[string]any{unsloth}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newLCFixture(t, "ggml-org", true, lcUpstreamText)
+			fx.useGitHub(tc.set)
+			fx.srv.mu.Lock()
+			fx.srv.feed = tc.feed
+			fx.srv.mu.Unlock()
+			out, err := fx.installer().Releases(t.Context(), string(engine.LlamaCpp), true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if out.Channel != tc.wantChannel {
+				t.Errorf("channel = %q, want %q", out.Channel, tc.wantChannel)
+			}
+			var got *apitypes.EngineRelease
+			for i := range out.Releases {
+				if out.Releases[i].Tag == tc.tag {
+					got = &out.Releases[i]
+				}
+			}
+			if got == nil {
+				t.Fatalf("release %s is not listed: %+v", tc.tag, out.Releases)
+			}
+			if got.Checksum != tc.wantChecksum {
+				t.Errorf("checksum = %q, want %q (blocked %q)", got.Checksum, tc.wantChecksum, got.Blocked)
+			}
+		})
 	}
 }

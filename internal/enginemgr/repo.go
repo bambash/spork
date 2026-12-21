@@ -109,10 +109,15 @@ func trustOf(ch Channel, repo Repo) string {
 }
 
 // sourceNaming returns the ID of the source of ch that names repo. The ID is the
-// fixed value of the channel. A repository that matches no source gives "": a
-// repository that the owner typed is never echoed as an ID.
+// fixed value of the channel. An engine with one source gives "", as does a
+// repository that matches no source: a repository that the owner typed is never
+// echoed as an ID.
 func sourceNaming(ch Channel, repo Repo) string {
-	for _, s := range ch.Sources() {
+	sources := ch.Sources()
+	if len(sources) < 2 {
+		return ""
+	}
+	for _, s := range sources {
 		if sameRepoName(s.Repository, repo.Name) {
 			return s.ID
 		}

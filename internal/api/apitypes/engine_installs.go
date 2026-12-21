@@ -41,9 +41,13 @@ type EngineRelease struct {
 	// ArchiveBytes is the size of the archive of this platform as the feed
 	// states it, or 0 when the release has none.
 	ArchiveBytes int64 `json:"archive_bytes"`
-	// Checksum says where the SHA-256 of the archive of this release comes
-	// from: one of the EngineChecksum values. It is empty when the release has
-	// no archive for this platform, or lacks the file that holds its checksum.
+	// Checksum says how the SHA-256 of the archive of this release is checked:
+	// one of the EngineChecksum values. signed_manifest: a file list that a key
+	// which Spork pins has signed. publisher_manifest: a checksum file from the
+	// publisher; an install must still find the archive in it, and it refuses
+	// the install when it does not. forge_digest: the digest that the release
+	// host reports for the file; the publisher signs nothing. Empty means that
+	// Spork cannot install the release.
 	Checksum string `json:"checksum"`
 	// Installed is true when a copy that Spork knows has this version.
 	Installed bool `json:"installed"`
@@ -102,10 +106,12 @@ type EngineReleases struct {
 	// cuBLAS for Basalt. The Engines page links it before an install starts.
 	// It is absent when an install of the engine downloads no libraries.
 	LibrariesLicence string `json:"libraries_licence,omitempty"`
-	// Channel is the ID of the source that Repository is, such as "unsloth". It
-	// is one of the ID values of EngineRepository.Channels, or empty when no
-	// source names Repository. The workbench then shows the repository alone and
-	// offers no source name.
+	// Channel is the ID of the source that names Repository, such as "unsloth".
+	// It is one of the ID values of EngineRepository.Channels. It is empty when
+	// the engine lists no choices, or when Repository is not one of the listed
+	// repositories. Empty is not an error: the page shows the repository and no
+	// source name. For llama.cpp, an install from such a repository still uses
+	// the source of its owner: unslothai is Unsloth, any other owner is upstream.
 	Channel string `json:"channel"`
 	// Releases are the releases, the latest publication first, at most 30.
 	Releases []EngineRelease `json:"releases"`

@@ -28,9 +28,6 @@ func (c llamaCppChannel) Engine() engine.ID { return engine.LlamaCpp }
 // Feed returns the feed of the repository. The source has no feed of its own.
 func (c llamaCppChannel) Feed(repo Repo) fetch.Feed { return repo.Feed }
 
-// unslothRepository is the repository that the Unsloth source follows.
-const unslothRepository = llamacpp.UnslothOwner + "/llama.cpp"
-
 // SourceOf returns the source of the repository: "unsloth" or "upstream".
 func (c llamaCppChannel) SourceOf(repo Repo) string { return llamacpp.SourceFor(repo.Name) }
 
@@ -40,7 +37,7 @@ func (c llamaCppChannel) Sources() []Source {
 	upstream, _ := DefaultRepo(engine.LlamaCpp)
 	return []Source{
 		{ID: llamacpp.ChannelUpstream, Repository: upstream},
-		{ID: llamacpp.ChannelUnsloth, Repository: unslothRepository},
+		{ID: llamacpp.ChannelUnsloth, Repository: llamacpp.UnslothRepo},
 	}
 }
 

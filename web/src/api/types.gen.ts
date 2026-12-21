@@ -1300,9 +1300,13 @@ export interface EngineRelease {
    */
   archive_bytes: number /* int64 */;
   /**
-   * Checksum says where the SHA-256 of the archive of this release comes
-   * from: one of the EngineChecksum values. It is empty when the release has
-   * no archive for this platform, or lacks the file that holds its checksum.
+   * Checksum says how the SHA-256 of the archive of this release is checked:
+   * one of the EngineChecksum values. signed_manifest: a file list that a key
+   * which Spork pins has signed. publisher_manifest: a checksum file from the
+   * publisher; an install must still find the archive in it, and it refuses
+   * the install when it does not. forge_digest: the digest that the release
+   * host reports for the file; the publisher signs nothing. Empty means that
+   * Spork cannot install the release.
    */
   checksum: string;
   /**
@@ -1396,10 +1400,12 @@ export interface EngineReleases {
    */
   libraries_licence?: string;
   /**
-   * Channel is the ID of the source that Repository is, such as "unsloth". It
-   * is one of the ID values of EngineRepository.Channels, or empty when no
-   * source names Repository. The workbench then shows the repository alone and
-   * offers no source name.
+   * Channel is the ID of the source that names Repository, such as "unsloth".
+   * It is one of the ID values of EngineRepository.Channels. It is empty when
+   * the engine lists no choices, or when Repository is not one of the listed
+   * repositories. Empty is not an error: the page shows the repository and no
+   * source name. For llama.cpp, an install from such a repository still uses
+   * the source of its owner: unslothai is Unsloth, any other owner is upstream.
    */
   channel: string;
   /**
