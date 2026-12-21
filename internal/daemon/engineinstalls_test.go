@@ -21,6 +21,7 @@ import (
 	"github.com/bambash/spork/internal/enginemgr"
 	"github.com/bambash/spork/internal/fetch"
 	"github.com/bambash/spork/internal/fleet"
+	"github.com/bambash/spork/internal/proc"
 )
 
 // writeBasaltCopyAt writes the files of a copy of Basalt into dir. Nothing
@@ -1011,5 +1012,28 @@ func TestRemoveCopyWritesAfterAContextEndsDuringTheDelete(t *testing.T) {
 	cfg, err := config.Load(s.layout.ConfigFile())
 	if err != nil || strings.Join(cfg.Engines.Dirs, "|") != s.oldRoot {
 		t.Errorf("engines.dirs = %q, %v; want the old copy only", cfg.Engines.Dirs, err)
+	}
+}
+
+// TestEngineInstallsHaveTheLlamaCppChannel checks that the installer of the
+// daemon has a channel for llama.cpp. Without one, the answer is
+// engine_channel_not_found. The read uses the cache only and sends no request.
+func TestEngineInstallsHaveTheLlamaCppChannel(t *testing.T) {
+	buf := &syncBuffer{}
+	log := testLogger(buf)
+	s := newInstallSetup(t, stubUsers(nil), log, nil)
+	w := &wiring{layout: s.layout, log: log, clock: realClock{}, installs: s.src.installs, procs: proc.New(log)}
+	w.services.EngineFolders = s.folders
+	w.services.EngineCopies = s.copies
+	in, err := buildInstaller(w, nil)
+	if err != nil {
+		t.Fatalf("buildInstaller: %v", err)
+	}
+	out, err := in.Releases(t.Context(), "llamacpp", false)
+	if err != nil {
+		t.Fatalf("Releases(llamacpp): %v", err)
+	}
+	if out.Engine != "llamacpp" || out.Repository != "ggml-org/llama.cpp" {
+		t.Errorf("answer = engine %q, repository %q", out.Engine, out.Repository)
 	}
 }

@@ -16,16 +16,13 @@ import {
   StopReasonSwap,
 } from "../../api/types.gen";
 import { useT, type Translate } from "../../strings";
-import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
-import { formatAmount, sizeText } from "../../ui/format";
-import { IconLoad, IconUnload } from "../../ui/icons";
+import { IconUnload } from "../../ui/icons";
 import { Link } from "../../ui/Link";
 import { Notice } from "../../ui/Notice";
 import { Section } from "../../ui/Section";
 import { Spinner } from "../../ui/Spinner";
-import { Table, TBody, TD, TH, THead, TR } from "../../ui/Table";
 import {
   type Comeback,
   canUnload,
@@ -44,8 +41,10 @@ import {
 } from "./fleet";
 import { InstanceTicket } from "./InstanceTicket";
 import { LaunchDetails } from "./LaunchDetails";
+import { ModelFactsPanel } from "./ModelFacts";
+import { ModelList } from "./ModelList";
 import styles from "./Serve.module.css";
-import { SettingsPanel } from "./SettingsPanel";
+import { LaunchSettings } from "./SettingsPanel";
 import { fieldErrors, type StartOptions } from "./settings";
 import { UnloadRules } from "./UnloadRules";
 
@@ -149,9 +148,26 @@ export function Serve() {
   const [startedId, setStartedId] = useState<string | null>(null);
   /** The model whose Load runs now. */
   const [loadingModel, setLoadingModel] = useState<string | null>(null);
-  /** The model whose settings panel is open. */
-  const [settingsFor, setSettingsFor] = useState<Model | null>(null);
-  const modelSettings = useModelSettings(settingsFor?.id ?? null);
+  /** The ID of the open row of the list, or null. */
+  const [openId, setOpenId] = useState<string | null>(null);
+  const modelSettings = useModelSettings(openId);
+  /** The name of the model whose load started last, for the polite announcement. */
+  const [announced, setAnnounced] = useState<string | null>(null);
+  const failedModel = load.isError ? (load.variables?.model ?? null) : null;
+  const loadText = load.isError ? (isBusy(load.error) ? t("serve.oneAtATime") : messageOf(t, load.error)) : null;
+  const loadTitle = load.isError
+    ? t(isBusy(load.error) ? "serve.busy.title" : load.variables?.options !== undefined ? "serve.settings.loadFailed" : "serve.failed.load")
+    : "";
+  // A model that leaves the list takes its open row with it, so a model with the same ID does not open by itself.
+  // The list is compared while it renders, the way React suggests for a value that depends on a previous one.
+  const listed = models.data?.models;
+  const [seenList, setSeenList] = useState(listed);
+  if (listed !== seenList) {
+    setSeenList(listed);
+    if (openId !== null && listed !== undefined && !listed.some((model) => model.id === openId)) {
+      setOpenId(null);
+    }
+  }
   const emptyRef = useRef<HTMLDivElement>(null);
   const focusEmpty = useRef(false);
 
@@ -178,21 +194,25 @@ export function Serve() {
     }
     load.reset();
     unload.reset();
+    setAnnounced(null);
     setLoadingModel(model.id);
     load.mutate(options === undefined ? { model: model.id } : { model: model.id, options }, {
       onSuccess: (instance) => {
         setStartedId(instance.id);
-        if (options !== undefined) {
-          setSettingsFor(null);
-        }
+        // Only the row of this load closes: another row that the user opened meanwhile keeps its edits.
+        setOpenId((old) => (old === model.id ? null : old));
+        setAnnounced(model.name);
       },
       onSettled: () => setLoadingModel(null),
     });
   };
 
-  const onOpenSettings = (model: Model): void => {
-    load.reset();
-    setSettingsFor(model);
+  const onToggle = (model: Model): void => {
+    // A reset during a load would drop the callbacks of the load.
+    if (!load.isPending) {
+      load.reset();
+    }
+    setOpenId((old) => (old === model.id ? null : model.id));
   };
 
   const onUnload = (instance: Instance): void => {
@@ -334,7 +354,7 @@ export function Serve() {
     modelList = (
       <>
         {anyActive ? <p className={styles.quiet}>{t("serve.oneAtATime")}</p> : null}
-        {load.isError && settingsFor === null ? (
+        {load.isError && failedModel !== openId ? (
           <Notice
             kind="failure"
             live
@@ -344,80 +364,36 @@ export function Serve() {
             {isBusy(load.error) ? t("serve.oneAtATime") : messageOf(t, load.error)}
           </Notice>
         ) : null}
-        <Table caption={t("serve.models.caption")}>
-          <THead>
-            <TR>
-              <TH>{t("serve.col.name")}</TH>
-              <TH>{t("serve.col.engine")}</TH>
-              <TH>{t("serve.col.format")}</TH>
-              <TH numeric>{t("serve.col.size")}</TH>
-              <TH numeric>{t("serve.col.context")}</TH>
-              <TH>
-                <span className="visually-hidden">{t("serve.col.action")}</span>
-              </TH>
-            </TR>
-          </THead>
-          <TBody>
-            {list.map((model) => (
-              <TR key={model.id}>
-                <TD>
-                  {model.name}
-                  {model.demo ? (
-                    <>
-                      {" "}
-                      <Badge>{t("serve.demo")}</Badge>
-                    </>
-                  ) : null}
-                </TD>
-                <TD>{model.engine}</TD>
-                <TD>{model.format.toUpperCase()}</TD>
-                <TD numeric>{sizeText(t, model.size_bytes) ?? t("reading.none")}</TD>
-                <TD numeric>
-                  {model.context_length > 0
-                    ? t("serve.context.tokens", { amount: formatAmount(model.context_length) })
-                    : t("reading.none")}
-                </TD>
-                <TD>
-                  <span className={styles.actions}>
-                    <Button
-                      size="small"
-                      variant="plain"
-                      icon={<IconLoad />}
-                      busy={loadingModel === model.id}
-                      aria-label={t("serve.loadModel", { model: model.name })}
-                      onClick={() => onLoad(model)}
-                    >
-                      {t("action.load")}
-                    </Button>
-                    <Button
-                      size="small"
-                      variant="quiet"
-                      aria-label={t("serve.settings.openModel", { model: model.name })}
-                      onClick={() => onOpenSettings(model)}
-                    >
-                      {t("serve.settings.open")}
-                    </Button>
-                  </span>
-                </TD>
-              </TR>
-            ))}
-          </TBody>
-        </Table>
-        {settingsFor !== null ? (
-          <SettingsPanel
-            model={settingsFor}
-            settings={modelSettings.data}
-            readError={modelSettings.isError ? messageOf(t, modelSettings.error) : null}
-            busy={load.isPending}
-            problems={fieldErrors(load.error)}
-            loadMessage={
-              load.isError ? (isBusy(load.error) ? t("serve.oneAtATime") : messageOf(t, load.error)) : null
-            }
-            describeError={(error) => messageOf(t, error)}
-            onLoad={(options) => onLoad(settingsFor, options)}
-            onClose={() => setSettingsFor(null)}
-          />
-        ) : null}
+        <p className="visually-hidden" aria-live="polite">
+          {announced === null ? "" : t("models.loadStarted", { model: announced })}
+        </p>
+        <ModelList
+          models={list}
+          instances={fleet.data?.instances ?? []}
+          openId={openId}
+          label={t("serve.models.caption")}
+          onToggle={onToggle}
+          onClose={() => setOpenId(null)}
+          renderBody={(model) => (
+            <>
+              <LaunchSettings
+                variant="row"
+                settings={modelSettings.data}
+                readError={modelSettings.isError ? messageOf(t, modelSettings.error) : null}
+                busy={loadingModel === model.id}
+                locked={load.isPending && loadingModel !== model.id}
+                problems={failedModel === model.id ? fieldErrors(load.error) : {}}
+                loadMessage={failedModel === model.id ? loadText : null}
+                loadTitle={loadTitle}
+                describeError={(error) => messageOf(t, error)}
+                onLoad={(options, changed) => (changed ? onLoad(model, options) : onLoad(model))}
+              />
+              <div className={styles.factsPart}>
+                <ModelFactsPanel model={model.id} describeError={(error) => messageOf(t, error)} />
+              </div>
+            </>
+          )}
+        />
       </>
     );
   }

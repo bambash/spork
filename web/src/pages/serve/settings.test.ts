@@ -22,6 +22,7 @@ import {
   placeholderOf,
   plannedValues,
   proposalHint,
+  sameDraft,
   savedOptions,
   sourcedText,
   withProposal,
@@ -267,5 +268,16 @@ describe("proposed launch settings", () => {
 
   test("says where a proposed value of a load comes from", () => {
     expect(sourcedText(t, 0.5, "s", SettingSourceProposal)).toBe("0.5\u00a0s, proposed for this machine");
+  });
+});
+
+describe("sameDraft", () => {
+  test("sameDraft compares every field", () => {
+    const base: Draft = { context: "", warm: true };
+    expect(sameDraft(base, { context: "", warm: true })).toBe(true);
+    expect(sameDraft(base, { context: "4096", warm: true })).toBe(false);
+    expect(sameDraft(base, { context: "" })).toBe(false);
+    expect(sameDraft({ context: "" }, base)).toBe(false);
+    expect(sameDraft({ fail: false }, { fail: "" })).toBe(false);
   });
 });
