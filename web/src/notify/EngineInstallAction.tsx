@@ -99,8 +99,9 @@ export function EngineInstallAction({ entry, onHold }: ActionProps) {
 
   // The one-click button needs a release that the cached list names as verified. Any other case
   // (the version is missing, the list is empty, or its read failed) leads to the Engines page instead.
-  const release = releases.data?.releases.find((candidate) => candidate.version === version);
-  if (release === undefined) {
+  const cached = releases.data;
+  const release = cached?.releases.find((candidate) => candidate.version === version);
+  if (cached === undefined || release === undefined) {
     return <p className={styles.note}>{t("notify.engineInstall.unknown")}</p>;
   }
   // A release with an empty checksum label never gets the button: the page says why it cannot install.
@@ -128,8 +129,9 @@ export function EngineInstallAction({ entry, onHold }: ActionProps) {
             return;
           }
           sending.current = true;
+          // The repository is the one that the cached list showed, so the daemon refuses the start if it changed.
           start.mutate(
-            { version, make_default: true },
+            { version, make_default: true, repository: cached.repository },
             {
               onSettled: () => {
                 sending.current = false;

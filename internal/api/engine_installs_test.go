@@ -144,6 +144,7 @@ func TestEngineInstallRefusalsKeepTheirCodes(t *testing.T) {
 		{"installed", &enginemgr.Error{Code: apitypes.CodeEngineVersionInstalled, Message: "Example refusal."}, http.StatusConflict, apitypes.CodeEngineVersionInstalled},
 		{"ended", &enginemgr.Error{Code: apitypes.CodeEngineInstallEnded, Message: "Example refusal."}, http.StatusConflict, apitypes.CodeEngineInstallEnded},
 		{"feed", &enginemgr.Error{Code: apitypes.CodeEngineFeedFailed, Message: "Example refusal."}, http.StatusBadGateway, apitypes.CodeEngineFeedFailed},
+		{"repository", &enginemgr.Error{Code: apitypes.CodeEngineRepositoryChanged, Message: "Example refusal."}, http.StatusConflict, apitypes.CodeEngineRepositoryChanged},
 		{"failure", errors.New("example failure"), http.StatusInternalServerError, "internal_error"},
 	}
 	for _, tt := range tests {
@@ -239,6 +240,26 @@ func TestInstallUnconfirmedStatusIs409(t *testing.T) {
 	err := &enginemgr.Error{Code: apitypes.CodeEngineInstallUnconfirmed, Message: "Example refusal."}
 	h := newHarness(t, func(o *Options) { o.Services.EngineInstalls = &stubEngineInstalls{err: err} })
 	wantError(t, h.serve(installRequests(h)[1]), http.StatusConflict, apitypes.CodeEngineInstallUnconfirmed)
+}
+
+// TestInstallRepositoryReachesTheService: the repository that the request
+// names reaches the service, and a request without it reaches the service
+// with an empty repository.
+func TestInstallRepositoryReachesTheService(t *testing.T) {
+	stub := &stubEngineInstalls{job: apitypes.EngineInstall{ID: testJobID, Engine: "basalt", Version: "0.10.0", State: apitypes.EngineInstallRunning}}
+	h := newHarness(t, func(o *Options) { o.Services.EngineInstalls = stub })
+	named := h.serve(request(http.MethodPost, "/api/v1/engines/basalt/installs", withBearer(h.token), withHost(h.host),
+		withJSON(`{"version":"0.10.0","repository":"example-owner/example-repo"}`)))
+	wantStatus(t, named, http.StatusAccepted)
+	if stub.req.Repository != "example-owner/example-repo" {
+		t.Errorf("the service got repository %q, want the named one", stub.req.Repository)
+	}
+	plain := h.serve(request(http.MethodPost, "/api/v1/engines/basalt/installs", withBearer(h.token), withHost(h.host),
+		withJSON(`{"version":"0.10.0"}`)))
+	wantStatus(t, plain, http.StatusAccepted)
+	if stub.req.Repository != "" {
+		t.Errorf("the service got repository %q, want none", stub.req.Repository)
+	}
 }
 
 // TestInstallConfirmedStarts: confirm: true reaches the service, and a request

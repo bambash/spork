@@ -734,6 +734,8 @@ export class FakeDaemon {
   /** The bodies of the install requests, parsed, and the release reads ("cache" or "refresh"). */
   readonly installRequests: unknown[] = [];
   readonly releaseReads: string[] = [];
+  /** The number of GET reads of the repository route, by engine. */
+  readonly repositoryReads: Record<string, number> = {};
   /** Set to refuse the next install request with this error. */
   refuseInstall: { status: number; code: string; message: string } | null = null;
   /** Set to refuse the next cancel of an install with this error. The job keeps running. */
@@ -1832,6 +1834,7 @@ export class FakeDaemon {
       return error(404, "engine_channel_not_found", `Spork follows no repository for the engine ${engineId}.`);
     }
     if (method === "GET") {
+      this.repositoryReads[engineId] = (this.repositoryReads[engineId] ?? 0) + 1;
       if (this.failRepositoryRead) {
         return error(500, "engine_repository_unreadable", "Invented: the config file cannot be read.");
       }

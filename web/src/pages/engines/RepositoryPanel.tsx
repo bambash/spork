@@ -38,6 +38,12 @@ export interface RepositoryPanelProps {
 /** The control that sent the last save, so its result shows beside it. */
 type Action = "repo" | "accept" | "withdraw";
 
+/** What the acceptance dialog showed when it opened. */
+interface AcceptAsk {
+  readonly saved: string;
+  readonly effective: string;
+}
+
 /**
  * The repository of one engine and its controls. A session of this machine
  * changes the repository, accepts a repository that Spork cannot verify
@@ -56,9 +62,12 @@ function RepositoryView({
 }) {
   const t = useT();
   const save = useSaveEngineRepository(engine.id);
-  const [text, setText] = useState(repo.saved);
+  // The text that the owner typed. Until the owner types, the field shows the saved text, so a read that changes it shows here.
+  const [typed, setTyped] = useState<string | null>(null);
+  const text = typed ?? repo.saved;
   const [action, setAction] = useState<Action | null>(null);
-  const [asking, setAsking] = useState(false);
+  // The repository that the acceptance dialog showed when it opened. Its confirm sends this one, not the current data.
+  const [asking, setAsking] = useState<AcceptAsk | null>(null);
   const keepOff = useRef<HTMLButtonElement>(null);
 
   // A refusal of another device: the controls go, and the calm notice says why.
@@ -87,7 +96,7 @@ function RepositoryView({
       return;
     }
     // A change of the repository always asks again: the acceptance does not move to the new one.
-    send("repo", { repo: text.trim(), accept: false }, (data) => setText(data.saved));
+    send("repo", { repo: text.trim(), accept: false }, () => setTyped(null));
   };
 
   const facts: LeaderItem[] = [
@@ -122,7 +131,7 @@ function RepositoryView({
                 ref={acceptRef}
                 size="small"
                 busy={save.isPending && action === "accept"}
-                onClick={() => setAsking(true)}
+                onClick={() => setAsking({ saved: repo.saved, effective: repo.effective })}
               >
                 {t("engines.repo.accept.open")}
               </Button>
@@ -149,7 +158,7 @@ function RepositoryView({
                   onChange={(id) => {
                     const choice = repo.channels.find((entry) => entry.id === id);
                     if (choice !== undefined) {
-                      setText(choice.repository);
+                      setTyped(choice.repository);
                     }
                   }}
                 />
@@ -165,7 +174,7 @@ function RepositoryView({
               error={fieldError}
               mono
               value={text}
-              onChange={(event) => setText(event.target.value)}
+              onChange={(event) => setTyped(event.target.value)}
               autoComplete="off"
               spellCheck={false}
             />
@@ -197,23 +206,23 @@ function RepositoryView({
         </Notice>
       ) : null}
 
-      {asking ? (
+      {asking !== null ? (
         <Dialog
           open
-          onClose={() => setAsking(false)}
+          onClose={() => setAsking(null)}
           kind="confirm"
-          title={t("engines.repo.accept.title", { repo: repo.effective })}
+          title={t("engines.repo.accept.title", { repo: asking.effective })}
           initialFocus={keepOff}
           actions={
             <>
-              <Button ref={keepOff} onClick={() => setAsking(false)}>
+              <Button ref={keepOff} onClick={() => setAsking(null)}>
                 {t("engines.repo.accept.keepOff")}
               </Button>
               <Button
                 variant="primary"
                 onClick={() => {
-                  setAsking(false);
-                  send("accept", { repo: repo.saved, accept: true });
+                  setAsking(null);
+                  send("accept", { repo: asking.saved, accept: true });
                 }}
               >
                 {t("engines.repo.accept.confirm")}
@@ -223,7 +232,7 @@ function RepositoryView({
         >
           <p className={styles.text}>{t("engines.repo.accept.body.check")}</p>
           <p className={styles.text}>{t("engines.repo.accept.body.runs")}</p>
-          <p className={styles.text}>{t("engines.repo.accept.body.scope", { repo: repo.effective })}</p>
+          <p className={styles.text}>{t("engines.repo.accept.body.scope", { repo: asking.effective })}</p>
         </Dialog>
       ) : null}
     </div>
