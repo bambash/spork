@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import type { Engine, Instance, Integration, Meta, Model } from "../../api/types.gen";
+import { ModelKindDraft } from "../../api/types.gen";
 import { fakeEngine, fakeInstance, fakeIntegration, fakeMeta, fakeModel } from "../../test/fakeDaemon";
 import {
   firstSteps,
@@ -248,6 +249,20 @@ test("a read that has data uses its data, even when a refetch failed", () => {
     expect(statesOf(view)).toEqual(["done", "next", "later", "later"]);
     expect(stepOf(view, "model").detail).toEqual({ key: "home.start.model.noEngine", vars: { engine: "llamacpp" } });
     expect(stepOf(view, "model").action).toEqual({ key: "prep.engine.open", href: "/engines" });
+  });
+
+  test("a library of only draft models has no model to serve", () => {
+    const draft: Model = { ...fakeModel, id: "gguf-kestrel-draft-0b5-2b3c4d5e", name: "Kestrel Draft 0.5B", demo: false, kind: ModelKindDraft };
+    const view = firstSteps(
+      firstRun({
+        engines: answered({ engines: [working] }),
+        folders: answered({ dir: "/models/main", extra_dirs: [] }),
+        models: answered({ models: [draft, { ...draft, id: "gguf-kestrel-draft-other", engine: "vllm" }] }),
+      }),
+    );
+    expect(statesOf(view)).toEqual(["done", "next", "later", "later"]);
+    expect(stepOf(view, "model").detail).toEqual({ key: "home.start.model.todo" });
+    expect(servable(view)).toBe(false);
   });
 
   test("a model that a working engine serves counts, and the other models do not add to the count", () => {

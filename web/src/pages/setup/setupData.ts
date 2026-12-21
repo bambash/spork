@@ -38,7 +38,7 @@ import {
   type ModelsResponse,
 } from "../../api/types.gen";
 import { speedOf } from "../discover/catalogData";
-import { readyInstance, loadingInstance, currentInstance } from "../serve/fleet";
+import { readyInstance, loadingInstance, currentInstance, withoutDrafts } from "../serve/fleet";
 import { orderModels } from "../serve/list";
 
 /** The steps, in the order of the path. */
@@ -158,7 +158,8 @@ export function setupView(input: SetupInput): SetupView {
   const engineList = engines.data?.engines ?? [];
   const working = engineList.filter((engine) => engine.state === EngineStateWorking);
   const workingIds = new Set(working.map((engine) => engine.id));
-  const served = (models.data?.models ?? []).filter((model) => workingIds.has(model.engine));
+  // A draft model does not load alone: it never makes the model step done, and the load step never picks it.
+  const served = withoutDrafts(models.data?.models ?? []).filter((model) => workingIds.has(model.engine));
   const instances = fleet.data?.instances ?? [];
   const newest = currentInstance(instances);
   const folderData = folders.data ?? { dir: "", extra_dirs: [] };

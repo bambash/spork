@@ -13,7 +13,7 @@ import { Select } from "../../ui/Select";
 import { Spinner } from "../../ui/Spinner";
 import { Table, TBody, TD, TH, THead, TR } from "../../ui/Table";
 import { TextField } from "../../ui/TextField";
-import { isActive, isNotAvailable, useFleet, useModels } from "../serve/fleet";
+import { isActive, isDraft, isNotAvailable, useFleet, useModels } from "../serve/fleet";
 import { ModelFactsPanel } from "../serve/ModelFacts";
 import { ModelList } from "../serve/ModelList";
 import { FILTER_ABOVE } from "../serve/list";
@@ -450,29 +450,48 @@ export function Models() {
             openId={openId}
             onToggle={rows.onToggle}
             onClose={rows.close}
-            renderBody={(model) => (
-              <>
-                <p className={styles.where}>
-                  <span>{t("models.path.label")}</span>
-                  <span className={styles.path}>{model.path !== "" ? model.path : t("models.path.none")}</span>
-                </p>
-                <LaunchSettings
-                  settings={modelSettings.data}
-                  readError={modelSettings.isError ? messageOf(t, modelSettings.error) : null}
-                  busy={loadingModel === model.id}
-                  locked={load.isPending && loadingModel !== model.id}
-                  problems={failedModel === model.id ? fieldErrors(load.error) : {}}
-                  loadMessage={failedModel === model.id ? loadText : null}
-                  loadTitle={loadTitle}
-                  describeError={(error) => messageOf(t, error)}
-                  onLoad={(options, changed) => (changed ? onLoad(model, options) : onLoad(model, undefined))}
-                  endActions={deleteActions(model)}
-                />
-                <div className={styles.factsPart}>
-                  <ModelFactsPanel model={model.id} describeError={(error) => messageOf(t, error)} />
-                </div>
-              </>
-            )}
+            renderBody={(model) => {
+              if (isDraft(model)) {
+                // A draft does not load alone: its row has its files and Delete, and no settings, Load or facts.
+                const actions = deleteActions(model);
+                return (
+                  <>
+                    <p className={styles.where}>
+                      <span>{t("models.path.label")}</span>
+                      <span className={styles.path}>{model.path !== "" ? model.path : t("models.path.none")}</span>
+                    </p>
+                    {actions === null ? null : (
+                      <div className={styles.actions} data-row-actions="true">
+                        {actions}
+                      </div>
+                    )}
+                  </>
+                );
+              }
+              return (
+                <>
+                  <p className={styles.where}>
+                    <span>{t("models.path.label")}</span>
+                    <span className={styles.path}>{model.path !== "" ? model.path : t("models.path.none")}</span>
+                  </p>
+                  <LaunchSettings
+                    settings={modelSettings.data}
+                    readError={modelSettings.isError ? messageOf(t, modelSettings.error) : null}
+                    busy={loadingModel === model.id}
+                    locked={load.isPending && loadingModel !== model.id}
+                    problems={failedModel === model.id ? fieldErrors(load.error) : {}}
+                    loadMessage={failedModel === model.id ? loadText : null}
+                    loadTitle={loadTitle}
+                    describeError={(error) => messageOf(t, error)}
+                    onLoad={(options, changed) => (changed ? onLoad(model, options) : onLoad(model, undefined))}
+                    endActions={deleteActions(model)}
+                  />
+                  <div className={styles.factsPart}>
+                    <ModelFactsPanel model={model.id} describeError={(error) => messageOf(t, error)} />
+                  </div>
+                </>
+              );
+            }}
           />
         )}
       </>

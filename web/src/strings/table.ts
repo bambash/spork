@@ -669,6 +669,8 @@ export const table = {
   "models.col.action": "Action",
   "models.path.none": "No files: a demo model",
   "models.path.label": "Files",
+  "models.draft.badge": "Draft model",
+  "models.draft.note": "Runs only beside another model, for speculative decoding.",
   "models.loadStarted": "{model} is loading.",
   "models.loadStarted.body": "Serve shows its progress and the engine log.",
   "models.storage.title": "Disk space",
@@ -1598,6 +1600,9 @@ export const table = {
   "serve.summary.engineMissing": "{engine} is not installed, so this model cannot load yet.",
   "serve.models.noEngine": "Spork needs an engine first. Basalt is the recommended engine.",
   "serve.models.noModel": "Download a model, or add a folder that already holds models.",
+  "serve.models.onlyDrafts":
+    "Spork found only draft models. A draft model runs only beside another model, so it does not load alone.",
+  "serve.models.drafts": "Draft models not listed here, because they do not load alone: {count}",
   "action.openEngines": "Open Engines",
 
   // The plain labels of the launch settings. The engine's own name stays beside each.

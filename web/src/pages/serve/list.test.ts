@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import type { Instance, Model } from "../../api/types.gen";
+import { ModelKindDraft } from "../../api/types.gen";
 import { translate, type Translate } from "../../strings";
 import { fakeInstance, fakeModel } from "../../test/fakeDaemon";
 import { activeInstanceOf, factParts, matchesModel, orderModels } from "./list";
@@ -23,6 +24,12 @@ describe("list helpers", () => {
       "heron-4b",
     ]);
     expect(orderModels([tern, heron], []).map((m) => m.id)).toEqual(["tern-9b", "heron-4b"]);
+  });
+
+  test("orderModels puts the drafts last, also a draft with an active instance", () => {
+    const draft = modelOf({ id: "kestrel-draft", name: "Kestrel Draft 0.5B", kind: ModelKindDraft, demo: false });
+    const instances: Instance[] = [fakeInstance({ id: "i-1", model: "kestrel-draft", state: "ready" })];
+    expect(orderModels([draft, tern, heron], instances).map((m) => m.id)).toEqual(["tern-9b", "heron-4b", "kestrel-draft"]);
   });
 
   test("orderModels ignores a stopped or failed instance", () => {

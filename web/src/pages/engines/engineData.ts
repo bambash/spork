@@ -21,6 +21,7 @@ import {
 } from "../../api/types.gen";
 import type { StringKey } from "../../strings";
 import type { StatusTone } from "../../ui/Badge";
+import { isDraft } from "../serve/fleet";
 
 /** Returns the key of the sentence that says what an engine is for. */
 export function purposeKey(id: string): StringKey {
@@ -50,9 +51,9 @@ export function stateLabel(state: string): { readonly key: StringKey; readonly t
   }
 }
 
-/** Returns the number of models that the engine would serve. */
+/** Returns the number of models that the engine would serve. A draft model does not load alone, so it does not count. */
 export function modelCount(models: readonly Model[], engineId: string): number {
-  return models.filter((model) => model.engine === engineId).length;
+  return models.filter((model) => model.engine === engineId && !isDraft(model)).length;
 }
 
 /** Returns the request that adds a folder at the end of the list. The typed path is trimmed. */

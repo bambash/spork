@@ -14,6 +14,7 @@ import { useT, type Translate } from "../../strings";
 import { Button } from "../../ui/Button";
 import { Disclosure } from "../../ui/Disclosure";
 import { EmptyState } from "../../ui/EmptyState";
+import { formatAmount } from "../../ui/format";
 import { IconUnload } from "../../ui/icons";
 import { Link } from "../../ui/Link";
 import { Notice } from "../../ui/Notice";
@@ -34,6 +35,7 @@ import {
   useInstanceLog,
   useModels,
   useUnloadInstance,
+  withoutDrafts,
 } from "./fleet";
 import { adviceOf } from "./advice";
 import { FailureAdvice } from "./FailureAdvice";
@@ -152,7 +154,13 @@ export function Serve() {
   const models = useModels();
   const fleet = useFleet();
   const unload = useUnloadInstance();
-  const rows = useModelRows(models.data?.models);
+  // A draft model does not load alone, so the list, the fit reads and Load again leave it out.
+  // The list keeps its identity between renders: useModelRows compares it to the last one.
+  const servable = useMemo(
+    () => (models.data === undefined ? undefined : withoutDrafts(models.data.models)),
+    [models.data],
+  );
+  const rows = useModelRows(servable);
   const { load, failedModel, loadText, loadTitle, modelSettings, openId, loadingModel } = rows;
   /** The instance that a Load of this page started: its ready notice shows on this page. */
   const [startedId, setStartedId] = useState<string | null>(null);
@@ -166,7 +174,7 @@ export function Serve() {
 
   const current = fleet.data ? currentInstance(fleet.data.instances) : null;
   // The model of the failed instance, when the list holds it. The list may still be read.
-  const listed = current?.state === "failed" ? models.data?.models.find((m) => m.id === current.model) : undefined;
+  const listed = current?.state === "failed" ? servable?.find((m) => m.id === current.model) : undefined;
   const unloaded = fleet.data ? lastAutoUnload(fleet.data.instances) : null;
   const comeback = fleet.data ? lastComeback(fleet.data.instances) : null;
   const anyActive = fleet.data?.instances.some(isActive) ?? false;
@@ -185,10 +193,10 @@ export function Serve() {
   const fitRequest = useMemo(() => (fitDraft !== null && fitDraft.id === openId ? fitDraft : null), [fitDraft, openId]);
   const shownRequest = useDebounced(fitRequest, FIT_DEBOUNCE_MS);
   const fitList = useFitList(
-    models.data?.models.map((model) => model.id),
+    servable?.map((model) => model.id),
     anyActive,
   );
-  useEngineChecks(models.data?.models, fitList.data);
+  useEngineChecks(servable, fitList.data);
   const fitModel = useModelFit(
     shownRequest?.id ?? null,
     shownRequest?.key ?? null,
@@ -360,7 +368,8 @@ export function Serve() {
     );
   }
 
-  const list: Model[] = models.data?.models ?? [];
+  const list: Model[] = servable ?? [];
+  const drafts = (models.data?.models.length ?? 0) - list.length;
   let modelList: ReactNode;
   if (modelsOff) {
     modelList = <p className={styles.quiet}>{t("serve.notAvailable.short")}</p>;
@@ -383,6 +392,12 @@ export function Serve() {
       >
         {messageOf(t, models.error)}
       </Notice>
+    );
+  } else if (list.length === 0 && drafts > 0) {
+    modelList = (
+      <EmptyState title={t("serve.models.empty")} action={<Link href="/models">{t("action.openModels")}</Link>}>
+        {t("serve.models.onlyDrafts")}
+      </EmptyState>
     );
   } else if (list.length === 0) {
     // One next step: an engine when none works, else a model to download or add.
@@ -452,6 +467,11 @@ export function Serve() {
             </div>
           )}
         />
+        {drafts > 0 ? (
+          <p className={styles.quiet}>
+            {t("serve.models.drafts", { count: formatAmount(drafts) })} <Link href="/models">{t("action.openModels")}</Link>
+          </p>
+        ) : null}
       </>
     );
   }

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { ApiError } from "../../api/errors";
 import { CodeBusy, type Instance, type Model } from "../../api/types.gen";
 import { type Translate, useT } from "../../strings";
-import { useLoadModel, useModelSettings, type LoadRequest } from "./fleet";
+import { isDraft, useLoadModel, useModelSettings, type LoadRequest } from "./fleet";
 import { refusalAdvice } from "./advice";
 import { messageOf } from "./messages";
 import type { StartOptions } from "./settings";
@@ -64,7 +64,9 @@ export function useModelRows(list: readonly Model[] | undefined): ModelRows {
   const load = useLoadModel();
   const [openId, setOpenId] = useState<string | null>(null);
   const [loadingModel, setLoadingModel] = useState<string | null>(null);
-  const modelSettings = useModelSettings(openId);
+  // A draft has no launch settings: its open row reads none.
+  const openModel = openId === null ? undefined : list?.find((model) => model.id === openId);
+  const modelSettings = useModelSettings(openModel !== undefined && isDraft(openModel) ? null : openId);
 
   // A model that leaves the list takes its open row with it, so a model with the same ID does not open by itself.
   // The list is compared while it renders, the way React suggests for a value that depends on a previous one.

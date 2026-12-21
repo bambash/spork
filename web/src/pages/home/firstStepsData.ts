@@ -15,7 +15,7 @@ import {
   type ModelsResponse,
 } from "../../api/types.gen";
 import type { StringKey, StringVars } from "../../strings";
-import { readyInstance } from "../serve/fleet";
+import { readyInstance, withoutDrafts } from "../serve/fleet";
 
 /** The four steps, in the order of the path. */
 export type StepId = "engine" | "model" | "load" | "connect";
@@ -109,9 +109,11 @@ export function firstSteps(input: FirstStepsInput): FirstStepsView {
   const workingIds = new Set(working.map((engine) => engine.id));
   const workingEngine = working[0] ?? null;
   const broken = engineData.engines.find((engine) => engine.state === EngineStateFailed) ?? null;
-  // A model counts only when a working engine serves it.
-  const served = modelData.models.filter((model) => workingIds.has(model.engine));
-  const unserved = modelData.models.filter((model) => !workingIds.has(model.engine));
+  // A model counts only when a working engine serves it. A draft model does
+  // not load alone, so it never counts, and it never asks for an engine.
+  const loadable = withoutDrafts(modelData.models);
+  const served = loadable.filter((model) => workingIds.has(model.engine));
+  const unserved = loadable.filter((model) => !workingIds.has(model.engine));
   const neededEngine = unserved[0];
   const neededName = neededEngine
     ? (engineData.engines.find((engine) => engine.id === neededEngine.engine)?.name ?? neededEngine.engine)
