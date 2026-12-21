@@ -74,8 +74,12 @@ export interface ReleaseFlow {
   readonly confirmFacts: EngineInstallFacts | undefined;
   readonly pending: Pending | null;
   readonly setPending: (pending: Pending | null) => void;
-  /** Starts an install. Only the dialog of an engine that needs a confirmation sends confirmed. */
-  readonly startInstall: (release: EngineRelease, isNewest: boolean, confirmed?: boolean) => void;
+  /**
+   * Starts an install from the repository that the page showed: the request
+   * names it, so the daemon refuses the install when the repository changed.
+   * Only the dialog of an engine that needs a confirmation sends confirmed.
+   */
+  readonly startInstall: (release: EngineRelease, isNewest: boolean, repository: string, confirmed?: boolean) => void;
   /** The words of the install button of a release. */
   readonly buttonText: (release: EngineRelease, isNewest: boolean) => string;
   /** Installs at once, or asks first. */
@@ -112,10 +116,10 @@ export function useReleaseFlow(engine: Engine, active: boolean, offered: boolean
   // A refusal that names a confirmation shows the plain words of the page, not the daemon's message.
   const refusalKey = start.error instanceof ApiError ? failureKey(start.error.code) : null;
 
-  const startInstall = (release: EngineRelease, isNewest: boolean, confirmed = false): void => {
+  const startInstall = (release: EngineRelease, isNewest: boolean, repository: string, confirmed = false): void => {
     start.reset();
     const request = installPlan(engine, release, isNewest).request;
-    start.mutate(confirmed ? { ...request, confirm: true } : request);
+    start.mutate({ ...request, repository, ...(confirmed ? { confirm: true } : {}) });
   };
 
   const buttonText = (release: EngineRelease, isNewest: boolean): string =>
@@ -125,7 +129,7 @@ export function useReleaseFlow(engine: Engine, active: boolean, offered: boolean
 
   const askInstall = (release: EngineRelease, isNewest: boolean): void => {
     if (confirmFacts === undefined && release.verified) {
-      startInstall(release, isNewest);
+      startInstall(release, isNewest, data?.repository ?? "");
     } else {
       setPending({ release, isNewest, repository: data?.repository ?? "" });
     }
@@ -302,7 +306,7 @@ export function ReleaseAction({
 
       {flow.startRefused ? (
         <Notice kind="failure" live title={t("engines.install.startFailed")} onDismiss={() => flow.start.reset()}>
-          {flow.refusalKey === null ? messageOf(t, flow.startError) : t(flow.refusalKey)}
+          {flow.refusalKey === null ? messageOf(t, flow.startError) : t(flow.refusalKey, { engine: engine.name })}
         </Notice>
       ) : null}
       {running !== null ? (
@@ -348,7 +352,7 @@ export function ReleaseDialogs({ flow }: { readonly flow: ReleaseFlow }) {
         onCancel={() => setPending(null)}
         onInstall={() => {
           setPending(null);
-          startInstall(pending.release, pending.isNewest, true);
+          startInstall(pending.release, pending.isNewest, pending.repository, true);
         }}
       />
     );
@@ -370,7 +374,7 @@ export function ReleaseDialogs({ flow }: { readonly flow: ReleaseFlow }) {
             variant="primary"
             onClick={() => {
               setPending(null);
-              startInstall(pending.release, pending.isNewest);
+              startInstall(pending.release, pending.isNewest, pending.repository);
             }}
           >
             {buttonText(pending.release, pending.isNewest)}

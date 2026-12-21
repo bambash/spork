@@ -8,6 +8,7 @@ import { useApiClient, useSessionState } from "../../api/provider";
 import { queryKeys } from "../../api/queries";
 import {
   CodeEngineInstallUnconfirmed,
+  CodeEngineRepositoryChanged,
   EngineInstallCancelled,
   EngineInstallDone,
   EngineInstallRunning,
@@ -59,6 +60,8 @@ export function useEngineReleases(engineId: string, enabled = true): UseQueryRes
     queryKey: [...queryKeys.engineReleases, engineId],
     queryFn: ({ signal }) => client.request<EngineReleases>("GET", `${enginePath(engineId)}/releases`, { signal }),
     enabled: enabled && state.kind === "signedIn",
+    // A window that gets focus reads the cache again: the repository may have changed elsewhere.
+    refetchOnWindowFocus: "always",
   });
 }
 
@@ -96,6 +99,12 @@ export function useStartInstall(engineId: string): UseMutationResult<EngineInsta
     onError: (error) => {
       // A refusal for a missing confirmation means the page held stale facts: the next read brings the current ones.
       if (error instanceof ApiError && error.code === CodeEngineInstallUnconfirmed) {
+        void queryClient.invalidateQueries({ queryKey: [...queryKeys.engineReleases, engineId] });
+      }
+      // A repository that changed since the page read it: the page reads the repository and its releases again.
+      // Nothing installs until the owner clicks again.
+      if (error instanceof ApiError && error.code === CodeEngineRepositoryChanged) {
+        void queryClient.invalidateQueries({ queryKey: [...queryKeys.engineRepository, engineId] });
         void queryClient.invalidateQueries({ queryKey: [...queryKeys.engineReleases, engineId] });
       }
     },
@@ -251,6 +260,8 @@ export function failureKey(code: string): StringKey | null {
   switch (code) {
     case CodeEngineInstallUnconfirmed:
       return "engines.install.failure.engine_install_unconfirmed";
+    case CodeEngineRepositoryChanged:
+      return "engines.install.failure.repository_changed";
     case InstallFailureRequirementsRefused:
       return "engines.install.failure.requirements_refused";
     default:

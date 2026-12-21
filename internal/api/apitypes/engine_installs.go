@@ -259,6 +259,13 @@ type EngineInstallRequest struct {
 	// An engine whose EngineInstallFacts need a confirmation is refused
 	// without it. An engine that needs none ignores it. Absent means false.
 	Confirm bool `json:"confirm,omitempty"`
+	// Repository is the repository that the page showed: the same text as
+	// EngineReleases.Repository. The install starts only when the repository
+	// in effect for the engine is this one; otherwise it is refused with
+	// repository_changed, and nothing is fetched. Empty means absent. An
+	// absent field skips the check, so a client that sends none (an older
+	// workbench, a script, the CLI) installs from the repository in effect.
+	Repository string `json:"repository,omitempty"`
 }
 
 // The states of an install job.
@@ -472,4 +479,8 @@ const (
 	// CodeEngineRepoInvalid: the config file names a repository for the
 	// engine that Spork cannot follow. The status is 409.
 	CodeEngineRepoInvalid = "engine_repo_invalid"
+	// CodeEngineRepositoryChanged: the repository in effect for the engine is
+	// not the repository that the request names. Nothing started and nothing
+	// was fetched. The status is 409.
+	CodeEngineRepositoryChanged = "repository_changed"
 )

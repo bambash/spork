@@ -1562,6 +1562,7 @@ export const table = {
   "engines.install.checkSkipped": "A model is loaded, so the check did not run.",
   "engines.install.failure.requirements_refused": "A requirement file of the release holds a line that Spork does not accept.",
   "engines.install.failure.engine_install_unconfirmed": "Confirm the install first.",
+  "engines.install.failure.repository_changed": "The repository of {engine} changed since this page read it. Read the page again.",
 
   // What the model list of the gateway tells clients about a model, in the launch settings panel.
   "serve.facts.title": "What clients are told",

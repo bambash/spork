@@ -401,15 +401,17 @@ func (in *Installer) Releases(ctx context.Context, engineID string, refresh bool
 // returns the job as it starts. An empty version means the newest release
 // that is not a pre-release. The job takes the repository that the engine
 // follows when it starts. The refusals: engine_channel_not_found,
-// engine_repo_invalid, engine_install_unconfirmed, engine_version_invalid,
-// engine_release_not_found, engine_feed_failed, engine_install_running (with
-// the job in the detail) and engine_version_installed. A version folder that
-// holds the marker of an install that did not end is removed first.
+// engine_repo_invalid, repository_changed, engine_install_unconfirmed,
+// engine_version_invalid, engine_release_not_found, engine_feed_failed,
+// engine_install_running (with the job in the detail) and
+// engine_version_installed. A version folder that holds the marker of an
+// install that did not end is removed first.
 //
-// The confirmation is checked after the engine and its repository setting, and
-// before the feed is read: a refused install sends no request and starts no
-// job. The acceptance of an unverified repository is checked by the job, so an
-// install that lacks both gets the confirmation refusal first.
+// The repository check comes right after the repository is read, and the
+// confirmation is checked before the feed is read: a refused install sends no
+// request and starts no job. The acceptance of an unverified repository is
+// checked by the job, so an install that lacks both gets the confirmation
+// refusal first.
 func (in *Installer) Install(ctx context.Context, engineID string, req apitypes.EngineInstallRequest) (apitypes.EngineInstall, error) {
 	ch, err := in.channel(engineID)
 	if err != nil {
@@ -418,6 +420,14 @@ func (in *Installer) Install(ctx context.Context, engineID string, req apitypes.
 	repo, err := in.repoOf(ch.Engine())
 	if err != nil {
 		return apitypes.EngineInstall{}, err
+	}
+	// The repository is compared with the one that the job takes: repo is the
+	// value that the job starts from, so a change after this read does not
+	// reach the job. An absent repository skips the check.
+	if req.Repository != "" && req.Repository != repo.Name {
+		in.log.InfoContext(ctx, "an engine install refused", "engine", ch.Engine(), "code", apitypes.CodeEngineRepositoryChanged)
+		return apitypes.EngineInstall{}, &Error{Code: apitypes.CodeEngineRepositoryChanged,
+			Message: fmt.Sprintf("The repository of %s changed since this page read it. Read the page again.", ch.Engine())}
 	}
 	// The facts are read once, here, and the job checks this copy. A channel
 	// whose facts fail the check gets no refusal here: its job stops at that
