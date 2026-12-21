@@ -2,9 +2,11 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"reflect"
 	"sync"
 	"testing"
@@ -277,5 +279,88 @@ func TestANetworkSessionCannotMoveTheGateway(t *testing.T) {
 	for _, tt := range routes {
 		wantSuccess(t, h.serveBelowTransport(requestWithBody(tt.method, tt.path, tt.body, withBearer(h.token), withHost(h.host))))
 		wantSuccess(t, h.serveBelowTransport(requestWithBody(tt.method, tt.path, tt.body, withBearer(local), withRemote("127.0.0.1:4000"))))
+	}
+}
+
+// fakePortHolders is a gateway.PortHolders that returns what a test sets.
+type fakePortHolders struct {
+	found []gateway.PortHolder
+	err   error
+}
+
+func (f fakePortHolders) Holders(context.Context, netip.Addr, int) ([]gateway.PortHolder, error) {
+	return f.found, f.err
+}
+
+// TestGatewaySettingsPortInUseNamesTheHolders: a settings change to an
+// address that another program holds answers 409 with the holders in the
+// detail. The entries hold "pid", and "image" when the system knows it, and
+// nothing else. A change with no known holder has no "holders" key.
+func TestGatewaySettingsPortInUseNamesTheHolders(t *testing.T) {
+	bind := errors.New("bind: address already in use")
+	tests := []struct {
+		name   string
+		holder fakePortHolders
+		want   any // the decoded "holders" value; nil means no key
+	}{
+		{
+			"a named program",
+			fakePortHolders{found: []gateway.PortHolder{{PID: 4120, Image: "node.exe"}}},
+			[]any{map[string]any{"pid": float64(4120), "image": "node.exe"}},
+		},
+		{
+			"an unnamed program",
+			fakePortHolders{found: []gateway.PortHolder{{PID: 4120}}},
+			[]any{map[string]any{"pid": float64(4120)}},
+		},
+		{
+			"two programs, the first is the likeliest",
+			fakePortHolders{found: []gateway.PortHolder{{PID: 10, Image: "a.exe"}, {PID: 11, Image: "b.exe"}}},
+			[]any{map[string]any{"pid": float64(10), "image": "a.exe"}, map[string]any{"pid": float64(11), "image": "b.exe"}},
+		},
+		{
+			"no program is known",
+			fakePortHolders{},
+			nil,
+		},
+		{
+			"the lookup fails",
+			fakePortHolders{err: errors.New("snapshot closed")},
+			nil,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, stub := newSettingsHarness(t)
+			addr := netip.MustParseAddr("127.0.0.1")
+			stub.mu.Lock()
+			stub.err = &gateway.Error{
+				Code:    gateway.CodePortInUse,
+				Message: "The address 127.0.0.1:7790 is in use.",
+				Err:     gateway.HeldBy(context.Background(), tt.holder, addr, 7790, bind),
+			}
+			stub.mu.Unlock()
+			rec := h.serve(request(http.MethodPut, "/api/v1/settings/gateway", withBearer(h.token), withHost(h.host),
+				withJSON(`{"host":"127.0.0.1","port":7790}`)))
+			wantError(t, rec, http.StatusConflict, "port_in_use")
+			var raw struct {
+				Error struct {
+					Detail map[string]any `json:"detail"`
+				} `json:"error"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+				t.Fatalf("decode body: %v", err)
+			}
+			got, has := raw.Error.Detail["holders"]
+			switch {
+			case tt.want == nil && has:
+				t.Errorf("detail holders = %v, want no key", got)
+			case tt.want != nil && !reflect.DeepEqual(got, tt.want):
+				t.Errorf("detail holders = %v, want %v", got, tt.want)
+			}
+			if raw.Error.Detail["field"] != "port" {
+				t.Errorf("detail field = %v, want port", raw.Error.Detail["field"])
+			}
+		})
 	}
 }
