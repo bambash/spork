@@ -1,0 +1,2 @@
+basalt: allocating the weights
+basalt: cannot pin 6144 MiB of host memory for the weights

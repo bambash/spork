@@ -17,13 +17,42 @@ import (
 //
 // An out of memory error at the load of a model with a large expert cache
 // means that the cache is too large for the memory that is free now (FN-51).
+//
+// The lines that ExpectedNoise describes are set aside first. They are
+// printed at a healthy start, so a failure must not be classed by them.
 func (a *Adapter) ClassifyExit(code int, logTail string) engine.ExitClass {
+	logTail = withoutExpectedNoise(logTail)
 	if code != 0 {
 		if class, ok := classifyLog(logTail); ok {
 			return class
 		}
 	}
 	return engine.ClassifyExit(code, logTail)
+}
+
+// withoutExpectedNoise returns the log tail without the lines that hold an
+// expected pattern. A line is set aside only when it holds a pattern of
+// ExpectedNoise, as a plain substring. Every other line stays, in its order.
+func withoutExpectedNoise(logTail string) string {
+	noise := ExpectedNoise()
+	lines := strings.Split(logTail, "\n")
+	kept := lines[:0]
+	for _, line := range lines {
+		if !isExpectedNoise(line, noise) {
+			kept = append(kept, line)
+		}
+	}
+	return strings.Join(kept, "\n")
+}
+
+// isExpectedNoise reports whether a line holds one of the patterns.
+func isExpectedNoise(line string, noise []Noise) bool {
+	for _, n := range noise {
+		if strings.Contains(line, n.Pattern) {
+			return true
+		}
+	}
+	return false
 }
 
 // causes returns the log patterns of each cause, in lower case. They are the

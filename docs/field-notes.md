@@ -75,7 +75,7 @@ Repository: [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp).
 | FN-52 | Speed climbs over the first requests as the expert cache fills: 8.5 to 15.8 tokens per second. | Measured | Bench runs a warm-up and says so. |
 | FN-53 | `llama-server` has no config file. Every setting is an argument, and each argument has an environment twin (`LLAMA_ARG_*`). | Upstream | Recipes render to arguments. The key goes in `LLAMA_API_KEY`. The twins are refused in a recipe's environment. |
 | FN-54 | Its counters move only when a request ends, and it has no request counter. The context length is under `meta.n_ctx`. | Measured | The metrics normaliser. Speeds show the last finished request. |
-| FN-55 | The startup memory probe prints an alarming line that is expected. | Reported (NVIDIA guide) | The error advisor ignores it. |
+| FN-55 | The startup memory probe prints an alarming line that is expected. | Reported (NVIDIA guide) | The error advisor ignores it. The adapter sets it aside when it classes a failed start. |
 | FN-56 | A live install of the upstream build, release `b13563`, from an empty folder took 12 s. The copy reports version `b13563-cf11ccf42` and health `ok`. It holds `llama-server.exe`, and `cublas64_13.dll`, `cublasLt64_13.dll` and `cudart64_13.dll` beside it. Not measured: the Unsloth build, a model load with the copy, and an install from the **Engines** page. | Measured (December 2026, reference machine) | The managed install of the upstream build checks both archives, puts the runtime files beside the program, and runs the program with `--version` only. |
 
 ## vLLM (Windows Arm64 port)
