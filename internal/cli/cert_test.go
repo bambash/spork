@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -10,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bambash/spork/internal/config"
 	"github.com/bambash/spork/internal/tlscert"
@@ -55,6 +58,7 @@ func certBlocks(text string) int {
 
 func TestCertShowPrintsBothFingerprints(t *testing.T) {
 	layout, info := certHome(t)
+	writeConfigFile(t, layout.Home, networkConfig)
 	writeStaleRun(t, layout, "127.0.0.1:41234")
 
 	code, out, _ := run(t, "cert", "show")
@@ -298,4 +302,271 @@ func anyStrings(v any) []string {
 		out = append(out, s)
 	}
 	return out
+}
+
+// networkConfig binds the workbench to every address, as network mode does.
+const networkConfig = "[control]\nhost = \"0.0.0.0\"\nlan = true\n"
+
+// notOnNetwork is the line of cert show for a workbench that is not on the network.
+const notOnNetwork = "  The workbench is not on the network now.\n"
+
+func TestCertShowNetworkRowsNeedANetworkAndARun(t *testing.T) {
+	const row = "  Network      https://192.168.1.20:41234/\n"
+	cases := map[string]struct {
+		network, run, wantRow bool
+	}{
+		"network mode with a run file":          {network: true, run: true, wantRow: true},
+		"loopback mode with an old certificate": {network: false, run: true},
+		"no run file":                           {network: true, run: false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			layout, _ := certHome(t)
+			if tc.network {
+				writeConfigFile(t, layout.Home, networkConfig)
+			}
+			if tc.run {
+				writeStaleRun(t, layout, "127.0.0.1:41234")
+			}
+			code, out, errOut := run(t, "cert", "show")
+			if code != ExitOK {
+				t.Fatalf("exit code = %d; stderr %q", code, errOut)
+			}
+			if got := strings.Contains(out, row); got != tc.wantRow {
+				t.Errorf("the Network row is present = %v, want %v; output %q", got, tc.wantRow, out)
+			}
+			if got := strings.Contains(out, notOnNetwork); got == tc.wantRow {
+				t.Errorf("the not-on-network line is present = %v, want %v; output %q", got, !tc.wantRow, out)
+			}
+		})
+	}
+}
+
+// dirFiles reads the files of a folder, by name.
+func dirFiles(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[e.Name()] = string(data)
+	}
+	return out
+}
+
+const sporkFileRefusal = "The path is inside the folder of Spork's own certificates. Pick a path in another folder. Nothing was written."
+
+func TestCertExportRefusesTheFolderOfItsOwnCertificates(t *testing.T) {
+	layout, _ := certHome(t)
+	for _, name := range []string{"ca.pem", "workbench.pem", "new-name.crt"} {
+		for _, force := range []bool{false, true} {
+			args := []string{"cert", "export"}
+			if force {
+				args = append(args, "--force")
+			}
+			args = append(args, filepath.Join(layout.RunDir(), name))
+			t.Run(strings.Join(args, " "), func(t *testing.T) {
+				before := dirFiles(t, layout.RunDir())
+				code, out, errOut := run(t, args...)
+				if code != ExitError {
+					t.Errorf("exit code = %d, want %d", code, ExitError)
+				}
+				if !strings.Contains(errOut, sporkFileRefusal) || !strings.Contains(errOut, "[is_spork_file]") {
+					t.Errorf("stderr = %q, want the refusal with its code", errOut)
+				}
+				if out != "" {
+					t.Errorf("stdout = %q, want nothing", out)
+				}
+				if after := dirFiles(t, layout.RunDir()); !maps.Equal(before, after) {
+					t.Error("a file of the folder of Spork changed")
+				}
+			})
+		}
+	}
+}
+
+func TestCertExportRefusesAPathThroughALinkToTheFolder(t *testing.T) {
+	layout, _ := certHome(t)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(layout.RunDir(), link); err != nil {
+		t.Skipf("this system cannot make a symbolic link here: %v", err)
+	}
+	for _, name := range []string{"ca.pem", "new-name.crt"} {
+		for _, force := range []bool{false, true} {
+			args := []string{"cert", "export"}
+			if force {
+				args = append(args, "--force")
+			}
+			args = append(args, filepath.Join(link, name))
+			before := dirFiles(t, layout.RunDir())
+			code, _, errOut := run(t, args...)
+			if code != ExitError || !strings.Contains(errOut, "[is_spork_file]") {
+				t.Errorf("%v: exit code %d, stderr %q; want the refusal", args, code, errOut)
+			}
+			if after := dirFiles(t, layout.RunDir()); !maps.Equal(before, after) {
+				t.Errorf("%v: a file of the folder of Spork changed", args)
+			}
+		}
+	}
+}
+
+func TestCertExportRefusesEveryKeyPath(t *testing.T) {
+	layout, _ := certHome(t)
+	outside := t.TempDir()
+	caKey, wbKey := layout.CAKeyFile(), layout.WorkbenchKeyFile()
+	cases := map[string]func() (string, error){
+		"the authority key": func() (string, error) { return caKey, nil },
+		"the workbench key": func() (string, error) { return wbKey, nil },
+		"a symbolic link to the authority key": func() (string, error) {
+			p := filepath.Join(outside, "ca-link.key")
+			return p, os.Symlink(caKey, p)
+		},
+		"a hard link to the authority key": func() (string, error) {
+			p := filepath.Join(outside, "ca-hard.key")
+			return p, os.Link(caKey, p)
+		},
+		"a symbolic link to the workbench key": func() (string, error) {
+			p := filepath.Join(outside, "wb-link.key")
+			return p, os.Symlink(wbKey, p)
+		},
+		"a hard link to the workbench key": func() (string, error) {
+			p := filepath.Join(outside, "wb-hard.key")
+			return p, os.Link(wbKey, p)
+		},
+	}
+	for name, make := range cases {
+		t.Run(name, func(t *testing.T) {
+			target, err := make()
+			if err != nil {
+				t.Skipf("this system cannot make it: %v", err)
+			}
+			keysBefore := []string{readText(t, caKey), readText(t, wbKey)}
+			code, _, errOut := run(t, "cert", "export", "--force", target)
+			if code != ExitError || !strings.Contains(errOut, "[is_key_file]") {
+				t.Errorf("exit code %d, stderr %q; want the refusal with is_key_file", code, errOut)
+			}
+			if keysAfter := []string{readText(t, caKey), readText(t, wbKey)}; !slices.Equal(keysBefore, keysAfter) {
+				t.Error("a key file changed")
+			}
+		})
+	}
+}
+
+func readText(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestCertUnusableFilesAreNamed(t *testing.T) {
+	cases := map[string]struct {
+		file   string
+		mutate func(data []byte) []byte
+		want   string
+	}{
+		"the authority holds junk": {"ca.pem", func([]byte) []byte { return []byte("junk") },
+			"ca.pem is not usable. The next start with the workbench on the network replaces it, and devices must then trust the new certificate."},
+		"the workbench certificate holds junk": {"workbench.pem", func([]byte) []byte { return []byte("junk") },
+			"workbench.pem is not usable. The next start with the workbench on the network makes a new one."},
+		"the authority holds two blocks": {"ca.pem", func(d []byte) []byte { return append(append([]byte{}, d...), d...) },
+			"ca.pem is not usable. The next start with the workbench on the network replaces it, and devices must then trust the new certificate."},
+		"the workbench certificate holds two blocks": {"workbench.pem", func(d []byte) []byte { return append(append([]byte{}, d...), d...) },
+			"workbench.pem is not usable. The next start with the workbench on the network makes a new one."},
+	}
+	for name, tc := range cases {
+		for _, command := range []string{"show", "show --json", "export"} {
+			t.Run(name+" / "+command, func(t *testing.T) {
+				layout, _ := certHome(t)
+				path := filepath.Join(layout.RunDir(), tc.file)
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, tc.mutate(data), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				args := strings.Fields(command)
+				args = append([]string{"cert"}, args...)
+				if command == "export" {
+					args = append(args, filepath.Join(t.TempDir(), "out.crt"))
+				}
+				code, out, errOut := run(t, args...)
+				if code != ExitError {
+					t.Errorf("exit code = %d, want %d", code, ExitError)
+				}
+				if !strings.Contains(errOut, "Spork cannot read its certificate: "+tc.want) || !strings.Contains(errOut, "[certificate_unreadable]") {
+					t.Errorf("stderr = %q, want the named file and its code", errOut)
+				}
+				if out != "" {
+					t.Errorf("stdout = %q, want nothing", out)
+				}
+				if strings.Contains(errOut, "junk") || strings.Contains(errOut, layout.Home) {
+					t.Errorf("stderr = %q, want no content and no folder", errOut)
+				}
+			})
+		}
+	}
+}
+
+func TestCertEndedCertificatesAreMarked(t *testing.T) {
+	layout, info := certHome(t)
+	writeStaleRun(t, layout, "127.0.0.1:41234")
+	authEnd, err := authorityNotAfter(info.AuthorityPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dateText := authEnd.UTC().Format("2006-01-02")
+
+	live := &certDeps{read: tlscert.Read, now: func() time.Time { return info.NotAfter.Add(-time.Hour) }}
+	var out bytes.Buffer
+	if err := runCertShow(live, &out, false); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "(ended)") {
+		t.Errorf("before the end: output %q holds the ended mark", out.String())
+	}
+
+	ended := &certDeps{read: tlscert.Read, now: func() time.Time { return authEnd.Add(24 * time.Hour) }}
+	out.Reset()
+	if err := runCertShow(ended, &out, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "  Valid until  "+dateText+" (ended)\n") {
+		t.Errorf("after the end: output %q, want the authority marked ended", out.String())
+	}
+	if !strings.Contains(out.String(), "(ended)\n  Addresses") {
+		t.Errorf("after the end: output %q, want the workbench certificate marked ended", out.String())
+	}
+
+	file := filepath.Join(t.TempDir(), "spork-ca.crt")
+	out.Reset()
+	if err := runCertExport(ended, &out, file, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "This certificate ended on "+dateText+".\n") {
+		t.Errorf("export output %q, want the ended line", out.String())
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Errorf("an ended authority is not written: %v", err)
+	}
+
+	out.Reset()
+	if err := runCertExport(live, &out, filepath.Join(t.TempDir(), "live.crt"), false); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "ended") {
+		t.Errorf("live export output %q holds the ended line", out.String())
+	}
 }

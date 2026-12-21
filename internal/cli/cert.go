@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -31,6 +32,9 @@ const (
 	codeIsFolder = "is_folder"
 	// codeIsKeyFile: the path of spork cert export is a key file of Spork.
 	codeIsKeyFile = "is_key_file"
+	// codeIsSporkFile: the path of spork cert export is in the folder of
+	// the certificates of Spork.
+	codeIsSporkFile = "is_spork_file"
 	// codeUnreadable: a certificate file of Spork cannot be read.
 	codeUnreadable = "certificate_unreadable"
 )
@@ -138,9 +142,27 @@ func readCerts(deps *certDeps, layout config.Layout) (info tlscert.Info, found b
 		return tlscert.Info{}, false, nil
 	}
 	if err != nil {
-		return tlscert.Info{}, false, certError{codeUnreadable, "Spork cannot read its certificate: " + err.Error()}
+		return tlscert.Info{}, false, unreadableError(err, layout)
 	}
 	return info, true, nil
+}
+
+// unreadableError says which certificate file is not usable, by its base name,
+// and what the next start does about it. It quotes no content and no folder.
+func unreadableError(err error, layout config.Layout) error {
+	var fe *tlscert.FileError
+	if !errors.As(err, &fe) {
+		return certError{codeUnreadable, "Spork cannot read its certificate."}
+	}
+	switch fe.Name {
+	case filepath.Base(layout.CAFile()):
+		return certError{codeUnreadable, "Spork cannot read its certificate: " + fe.Name + " is not usable. " +
+			"The next start with the workbench on the network replaces it, and devices must then trust the new certificate."}
+	case filepath.Base(layout.WorkbenchCertFile()):
+		return certError{codeUnreadable, "Spork cannot read its certificate: " + fe.Name + " is not usable. " +
+			"The next start with the workbench on the network makes a new one."}
+	}
+	return certError{codeUnreadable, "Spork cannot read its certificate: " + fe.Name + " is not usable."}
 }
 
 // authorityNotAfter returns the end of the validity of the certificate of the
@@ -216,6 +238,9 @@ func runCertShow(deps *certDeps, out io.Writer, asJSON bool) error {
 		writeCertRow(out, "Valid until", untilText(info.NotAfter, now))
 		writeCertRow(out, "Addresses", addressList(info.Addresses))
 		urls := networkURLs(layout, info.Addresses)
+		if len(urls) == 0 {
+			fmt.Fprintln(out, "  The workbench is not on the network now.")
+		}
 		for i, u := range urls {
 			label := ""
 			if i == 0 {
@@ -257,11 +282,24 @@ func addressList(addrs []netip.Addr) string {
 }
 
 // networkURLs returns the https addresses at which another device opens the
-// workbench, one for each address that is not a loopback address. The port is
-// the one of the run file, or of the setting when no run file exists.
+// workbench now: one for each address that the certificate names and that is
+// not a loopback address. It returns none unless the settings bind every
+// address and the run file names the port of a running daemon. The port comes
+// from the run file only.
 func networkURLs(layout config.Layout, addrs []netip.Addr) []string {
-	port := controlPortOf(layout)
-	if port == "" {
+	cfg, err := config.Load(layout.ConfigFile())
+	if err != nil {
+		return nil
+	}
+	if addr, err := netip.ParseAddr(cfg.Control.Host); err != nil || !addr.IsUnspecified() || !cfg.Control.LAN {
+		return nil
+	}
+	info, err := client.ReadRunInfo(layout)
+	if err != nil {
+		return nil
+	}
+	_, port, err := net.SplitHostPort(info.ControlAddr)
+	if err != nil || port == "" {
 		return nil
 	}
 	var out []string
@@ -272,21 +310,6 @@ func networkURLs(layout config.Layout, addrs []netip.Addr) []string {
 		out = append(out, "https://"+net.JoinHostPort(a.String(), port)+"/")
 	}
 	return out
-}
-
-// controlPortOf returns the port of the control listener, or empty when
-// neither the run file nor the settings give one.
-func controlPortOf(layout config.Layout) string {
-	if info, err := client.ReadRunInfo(layout); err == nil {
-		if _, port, err := net.SplitHostPort(info.ControlAddr); err == nil {
-			return port
-		}
-	}
-	cfg, err := config.Load(layout.ConfigFile())
-	if err != nil || cfg.Control.Port == 0 {
-		return ""
-	}
-	return fmt.Sprint(cfg.Control.Port)
 }
 
 func runCertExport(deps *certDeps, out io.Writer, file string, force bool) error {
@@ -309,12 +332,21 @@ func runCertExport(deps *certDeps, out io.Writer, file string, force bool) error
 	}
 	fmt.Fprintf(out, "Wrote the certificate of the authority to %s. It holds no key.\n", file)
 	writeCertRow(out, "Fingerprint", info.AuthorityFingerprint)
+	authEnd, err := authorityNotAfter(info.AuthorityPEM)
+	if err != nil {
+		return certError{codeUnreadable, "Spork cannot read its certificate."}
+	}
+	if authEnd.Before(deps.now()) {
+		fmt.Fprintf(out, "This certificate ended on %s.\n", authEnd.UTC().Format("2006-01-02"))
+	}
 	_, err = fmt.Fprintln(out, "Install it as a trusted root on the other device, then compare the fingerprint with the one that spork cert show prints.")
 	return err
 }
 
-// refuseTarget checks the path of spork cert export. It refuses a folder, a
-// key file of Spork at any time, and an existing file unless force is given.
+// refuseTarget checks the path of spork cert export. It refuses a key file of
+// Spork, a path inside the folder of the certificates of Spork, a folder, and
+// an existing file unless force is given. The first two refusals hold with
+// --force too.
 func refuseTarget(file string, force bool, layout config.Layout) error {
 	for _, key := range []string{layout.CAKeyFile(), layout.WorkbenchKeyFile()} {
 		keyInfo, err := os.Stat(key)
@@ -324,6 +356,9 @@ func refuseTarget(file string, force bool, layout config.Layout) error {
 		if target, err := os.Stat(file); err == nil && os.SameFile(keyInfo, target) {
 			return exitWithError{ExitError, certError{codeIsKeyFile, "The path is a key file of Spork. Pick another name. Nothing was written."}}
 		}
+	}
+	if inFolder(file, layout.RunDir()) {
+		return exitWithError{ExitError, certError{codeIsSporkFile, "The path is inside the folder of Spork's own certificates. Pick a path in another folder. Nothing was written."}}
 	}
 	info, err := os.Lstat(file)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -339,4 +374,20 @@ func refuseTarget(file string, force bool, layout config.Layout) error {
 		return exitWithError{ExitUsage, certError{codeFileExists, "The file exists. Add --force to replace it."}}
 	}
 	return nil
+}
+
+// inFolder reports whether the folder that holds file is dir. Both are compared
+// as files, so a link to the folder and another spelling of its name match. A
+// folder that does not exist holds nothing, so the write fails as it would
+// without this check.
+func inFolder(file, dir string) bool {
+	dirInfo, err := os.Stat(dir)
+	if err != nil {
+		return false
+	}
+	parentInfo, err := os.Stat(filepath.Dir(file))
+	if err != nil {
+		return false
+	}
+	return os.SameFile(dirInfo, parentInfo)
 }
