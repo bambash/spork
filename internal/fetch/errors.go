@@ -17,9 +17,15 @@ var (
 	// address, or an address that holds a user name.
 	ErrInsecureURL = errors.New("address refused")
 
-	// ErrDownloadRunning is the error of Download when the same Client
-	// already downloads to the same destination.
+	// ErrDownloadRunning is the error of Download when another download to
+	// the same destination runs: in this Client, in another Client, or in
+	// another process.
 	ErrDownloadRunning = errors.New("a download to this destination is running")
+
+	// ErrUnpackRunning is the error of ExtractZip and ExtractZipFiles when
+	// another unpack into the same folder runs, in this process or in
+	// another one.
+	ErrUnpackRunning = errors.New("an unpack into this folder is running")
 
 	// ErrNoSizeBound is in the chain of the error for a request that sets
 	// neither Size nor MaxSize. Without one of them a server can send data

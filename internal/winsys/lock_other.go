@@ -84,6 +84,100 @@ func lockDescriptor(path string) (int, error) {
 	return fd, nil
 }
 
+// LockTransientFile takes an exclusive lock on the file at path, as LockFile
+// does, and removes the file when it unlocks. It creates the file when there
+// is none. The folder of path must exist. Use it for a lock file in a folder
+// that must not collect files.
+//
+// LockTransientFile does not wait. When another holder has the file, the
+// error is ErrLockHeld. The lock lasts until unlock is called or the process
+// ends. A process that ends without unlock leaves the file without a holder,
+// and the next call takes it.
+//
+// The removal is safe against a second caller: a caller that opened the
+// file before the holder removed it finds, after its lock, that path names
+// no file or another file, and opens path again.
+//
+// The lock binds callers of LockTransientFile only. Do not lock one path
+// with both LockFile and LockTransientFile.
+//
+// unlock can be called more than once. It releases the lock also when it
+// cannot remove the file, and then returns that error.
+func LockTransientFile(path string) (unlock func() error, err error) {
+	return lockTransient(path, nil)
+}
+
+// lockTransient is LockTransientFile. afterLock, when set, runs after each
+// lock and before the check of the path. Tests replace the file in it.
+func lockTransient(path string, afterLock func()) (func() error, error) {
+	for range transientTries {
+		fd, err := lockDescriptor(path)
+		if err != nil {
+			return nil, err
+		}
+		if afterLock != nil {
+			afterLock()
+		}
+		same, err := namesDescriptor(path, fd)
+		if err != nil {
+			_ = syscall.Close(fd)
+			return nil, fmt.Errorf("lock file %s: %w", path, err)
+		}
+		if same {
+			return transientUnlock(path, fd), nil
+		}
+		// The holder before removed the file after this open. The name can
+		// belong to a new file with a holder of its own.
+		_ = syscall.Close(fd)
+	}
+	return nil, fmt.Errorf("lock file %s: the file was replaced %d times: %w", path, transientTries, ErrLockHeld)
+}
+
+// namesDescriptor reports whether path names the file that fd has open.
+func namesDescriptor(path string, fd int) (bool, error) {
+	var held, named syscall.Stat_t
+	if _, err := retryInterrupted(func() (int, error) { return 0, syscall.Fstat(fd, &held) }); err != nil {
+		return false, err
+	}
+	_, err := retryInterrupted(func() (int, error) { return 0, syscall.Stat(path, &named) })
+	if errors.Is(err, syscall.ENOENT) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return held.Dev == named.Dev && held.Ino == named.Ino, nil
+}
+
+// transientUnlock returns the unlock function of LockTransientFile.
+func transientUnlock(path string, fd int) func() error {
+	var once sync.Once
+	var unlockErr error
+	return func() error {
+		once.Do(func() {
+			// The file goes while the lock is held, so no caller can lock
+			// it after this and take it for the current file.
+			_, removeErr := retryInterrupted(func() (int, error) { return 0, syscall.Unlink(path) })
+			if errors.Is(removeErr, syscall.ENOENT) {
+				removeErr = nil
+			}
+			if removeErr != nil {
+				removeErr = fmt.Errorf("remove: %w", removeErr)
+			}
+			_, err := retryInterrupted(func() (int, error) {
+				return 0, syscall.Flock(fd, syscall.LOCK_UN)
+			})
+			if closeErr := syscall.Close(fd); err == nil && !errors.Is(closeErr, syscall.EINTR) {
+				err = closeErr
+			}
+			if err = errors.Join(removeErr, err); err != nil {
+				unlockErr = fmt.Errorf("unlock file %s: %w", path, err)
+			}
+		})
+		return unlockErr
+	}
+}
+
 // retryInterrupted makes a system call again while a signal interrupts it.
 func retryInterrupted(call func() (int, error)) (int, error) {
 	for {

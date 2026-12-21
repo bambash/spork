@@ -27,6 +27,10 @@ const (
 	partSuffix = ".part"
 	sideSuffix = ".part.json"
 
+	// lockSuffix names the file beside the destination whose lock marks a
+	// running download across processes. The call removes it when it ends.
+	lockSuffix = ".part.lock"
+
 	// maxRestarts is how often one call starts again from zero because the
 	// file on the server changed.
 	maxRestarts = 3
@@ -48,7 +52,8 @@ type DownloadRequest struct {
 
 	// Dest is the path of the finished file. Its folder must exist. While
 	// the download is not complete, the bytes are in Dest+".part" and
-	// Dest+".part.json" says which file on the server they belong to.
+	// Dest+".part.json" says which file on the server they belong to. While
+	// a call runs, Dest+".part.lock" holds its lock.
 	Dest string
 
 	// SHA256 is the expected SHA-256 of the file as hexadecimal text. Leave
@@ -243,13 +248,12 @@ func (e *restartError) Error() string { return e.reason }
 // Redirects are followed, at most ten. Every hop must use https. The error
 // for another address is in the chain of ErrInsecureURL.
 //
-// One Client runs one download to a destination at a time. A second call
-// for the same destination returns ErrDownloadRunning. That guards one
-// Client only. Two Clients, or two processes, must not download to the same
-// destination at the same time: both write the same part file, and each
-// takes the hash from the bytes that it wrote, not from the file. A file
-// that holds bytes of both, and that neither of them hashed, can then get
-// the final name.
+// One download to a destination runs at a time, in one Client, across
+// Clients and across processes. A second call for the same destination
+// returns ErrDownloadRunning at once: it does not wait. The lock is the file
+// Dest+".part.lock", which the call removes when it ends. The system
+// releases the lock of a process that ends, also by a crash, and a lock
+// file that such a process left does not block a later call.
 func (c *Client) Download(ctx context.Context, req DownloadRequest) (DownloadResult, error) {
 	t, err := c.newTransfer(req)
 	if err != nil {
@@ -260,6 +264,11 @@ func (c *Client) Download(ctx context.Context, req DownloadRequest) (DownloadRes
 		return DownloadResult{}, fmt.Errorf("download %s: %w", t.shown, err)
 	}
 	defer release()
+	unlock, err := c.lockAcross(req.Dest+lockSuffix, ErrDownloadRunning)
+	if err != nil {
+		return DownloadResult{}, fmt.Errorf("download %s: %w", t.shown, err)
+	}
+	defer unlock()
 
 	sum, err := t.run(ctx)
 	if err != nil {
@@ -268,8 +277,8 @@ func (c *Client) Download(ctx context.Context, req DownloadRequest) (DownloadRes
 	return DownloadResult{Path: req.Dest, Size: t.written, SHA256: sum, Resumed: t.resumed}, nil
 }
 
-// claim marks dest as the target of a running download. Two downloads that
-// write one part file would mix their bytes.
+// claim marks dest as the target of a running download in this Client. It
+// answers before the lock across processes touches the disk.
 func (c *Client) claim(dest string) (release func(), err error) {
 	key, err := filepath.Abs(dest)
 	if err != nil {

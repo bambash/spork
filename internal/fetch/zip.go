@@ -45,6 +45,11 @@ const (
 	// unpacked into, from the name of its final folder. It is the form of
 	// the temporary names of internal/store: <name>.spork-<number>.tmp.
 	workDirPattern = ".spork-*.tmp"
+
+	// unpackLockSuffix names the file beside the destination folder whose
+	// lock marks a running unpack across processes. The call removes it
+	// when it ends.
+	unpackLockSuffix = ".unpack.lock"
 )
 
 // Limits bounds what ExtractZip writes. A field that is zero or less means
@@ -192,6 +197,11 @@ func (e *ArchiveError) Error() string {
 // removes the unfinished folder. Only a process that dies in the middle
 // leaves a folder behind, named <destDir>.spork-<number>.tmp.
 //
+// One unpack into destDir runs at a time, in this process and across
+// processes. A second call returns ErrUnpackRunning at once. The lock is the
+// file <destDir>.unpack.lock beside destDir, which the call removes when it
+// ends. A lock file that a crashed process left does not block a later call.
+//
 // The archive is refused, with an *ArchiveError, when an entry
 //
 //   - has an absolute path, or a path with a ".." part;
@@ -251,6 +261,11 @@ func (c *Client) ExtractZip(ctx context.Context, zipPath, destDir string, limits
 // A failure leaves nothing at destDir and removes the work folder.
 func (c *Client) writeArchive(ctx context.Context, destDir string, plans []entryPlan, total uint64) (err error) {
 	destDir = filepath.Clean(destDir)
+	unlock, err := c.lockAcross(destDir+unpackLockSuffix, ErrUnpackRunning)
+	if err != nil {
+		return fmt.Errorf("unpack the archive into %s: %w", destDir, err)
+	}
+	defer unlock()
 	if _, statErr := os.Lstat(destDir); statErr == nil {
 		return fmt.Errorf("unpack the archive into %s: %w", destDir, fs.ErrExist)
 	} else if !errors.Is(statErr, fs.ErrNotExist) {
@@ -340,7 +355,8 @@ func (e *EntrySizeError) Error() string {
 // is measured for them alone. An archive without one of the entries gives a
 // *MissingEntryError. A file with a Size that differs from the size that the
 // archive states gives an *EntrySizeError, before anything is written. As
-// with ExtractZip, a failure leaves nothing at destDir.
+// with ExtractZip, a failure leaves nothing at destDir. It takes the lock of
+// ExtractZip for destDir.
 func (c *Client) ExtractZipFiles(ctx context.Context, zipPath, destDir string, files []ZipFile, limits Limits) error {
 	if len(files) == 0 {
 		return errors.New("unpack files of an archive: no file is named")

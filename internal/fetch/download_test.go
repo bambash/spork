@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -2644,4 +2645,210 @@ func TestStrongETag(t *testing.T) {
 			t.Errorf("strongETag(%q) is accepted = %v, want %v", tt.tag, got, tt.want)
 		}
 	}
+}
+
+const (
+	// The helper process reads the request from these.
+	helperURLEnv  = "SPORK_FETCH_TEST_HELPER_URL"
+	helperDestEnv = "SPORK_FETCH_TEST_HELPER_DEST"
+	helperSumEnv  = "SPORK_FETCH_TEST_HELPER_SHA256"
+	// helperRun selects TestDownloadHelperProcess in the test binary.
+	helperRun = "-test.run=^TestDownloadHelperProcess$"
+)
+
+// TestDownloadHelperProcess is not a test. With helperURLEnv set, it is a
+// program that downloads one file, prints the result and ends.
+func TestDownloadHelperProcess(t *testing.T) {
+	url := os.Getenv(helperURLEnv)
+	if url == "" {
+		return
+	}
+	client := allowPlainHTTP(New(Options{FreeSpace: plentyOfSpace}))
+	res, err := client.Download(context.Background(), DownloadRequest{
+		URL: url, Dest: os.Getenv(helperDestEnv), SHA256: os.Getenv(helperSumEnv), MaxSize: testMaxSize,
+	})
+	if err != nil {
+		fmt.Println("error:", err)
+		os.Exit(1)
+	}
+	fmt.Println("done", res.SHA256)
+	os.Exit(0)
+}
+
+// startDownloadHelper starts this test binary again as a process that
+// downloads url to dest. wait returns the end of the process; it can be
+// called more than once.
+func startDownloadHelper(t *testing.T, url, dest, sum string) (cmd *exec.Cmd, out *syncBuffer, wait func() error) {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("find the test binary: %v", err)
+	}
+	cmd = exec.Command(exe, helperRun)
+	cmd.Env = append(os.Environ(), helperURLEnv+"="+url, helperDestEnv+"="+dest, helperSumEnv+"="+sum)
+	out = &syncBuffer{}
+	cmd.Stdout, cmd.Stderr = out, out
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start the helper process: %v", err)
+	}
+	wait = sync.OnceValue(cmd.Wait)
+	// The helper must go also when the test fails.
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = wait()
+	})
+	return cmd, out, wait
+}
+
+// holdFirstRequest makes the first request to srv wait until release
+// closes or its client goes. started closes when the request arrives: the
+// download has its lock by then.
+func holdFirstRequest(srv *fileServer, started, release chan struct{}) {
+	srv.setBefore(func(_ http.ResponseWriter, r *http.Request, n int) bool {
+		if n != 1 {
+			return false
+		}
+		close(started)
+		select {
+		case <-release:
+			return false
+		case <-r.Context().Done():
+			return true
+		}
+	})
+}
+
+// waitForHelperRequest fails the test unless the helper process has sent its
+// request within 30 seconds.
+func waitForHelperRequest(t *testing.T, started chan struct{}) {
+	t.Helper()
+	select {
+	case <-started:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the helper process sent no request")
+	}
+}
+
+func TestDownloadLockOfAnotherProcess(t *testing.T) {
+	data := testData(200_000, 41)
+	srv := newFileServer(t, data, `"v1"`)
+	started, release := make(chan struct{}), make(chan struct{})
+	holdFirstRequest(srv, started, release)
+	free := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(free)
+
+	dest := filepath.Join(t.TempDir(), "pear.gguf")
+	_, out, wait := startDownloadHelper(t, srv.URL+"/pear.gguf", dest, sumOf(data))
+	waitForHelperRequest(t, started)
+
+	env := newTestEnv(t)
+	req := DownloadRequest{URL: srv.URL + "/pear.gguf", Dest: dest, SHA256: sumOf(data), MaxSize: testMaxSize}
+	if _, err := env.client.Download(context.Background(), req); !errors.Is(err, ErrDownloadRunning) {
+		t.Fatalf("Download while another process downloads to the destination: error = %v, want ErrDownloadRunning", err)
+	}
+	if n := len(srv.seen()); n != 1 {
+		t.Errorf("the server saw %d requests, want 1: the refused call sends none", n)
+	}
+
+	free()
+	if err := wait(); err != nil {
+		t.Fatalf("the helper process: %v; its output: %q", err, out.String())
+	}
+	if want := "done " + sumOf(data); !strings.Contains(out.String(), want) {
+		t.Errorf("the helper process said %q, want %q", out.String(), want)
+	}
+	mustHold(t, dest, data)
+	mustNotExist(t, dest+lockSuffix)
+	mustNotExist(t, dest+partSuffix)
+	mustNotExist(t, dest+sideSuffix)
+
+	if _, err := env.client.Download(context.Background(), req); err != nil {
+		t.Fatalf("Download after the helper process ended: %v", err)
+	}
+}
+
+func TestDownloadLockAfterAProcessThatEnded(t *testing.T) {
+	data := testData(200_000, 43)
+	srv := newFileServer(t, data, `"v1"`)
+	started, release := make(chan struct{}), make(chan struct{})
+	holdFirstRequest(srv, started, release)
+	free := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(free)
+
+	dest := filepath.Join(t.TempDir(), "pear.gguf")
+	cmd, _, wait := startDownloadHelper(t, srv.URL+"/pear.gguf", dest, sumOf(data))
+	waitForHelperRequest(t, started)
+
+	// The helper never unlocks. The system releases its lock, and its lock
+	// file stays behind.
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatalf("end the helper process: %v", err)
+	}
+	_ = wait()
+	free()
+	if _, err := os.Stat(dest + lockSuffix); err != nil {
+		t.Fatalf("the ended process left no lock file: %v", err)
+	}
+
+	env := newTestEnv(t)
+	req := DownloadRequest{URL: srv.URL + "/pear.gguf", Dest: dest, SHA256: sumOf(data), MaxSize: testMaxSize}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		_, err := env.client.Download(context.Background(), req)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, ErrDownloadRunning) || time.Now().After(deadline) {
+			t.Fatalf("Download after the ended process: %v", err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	mustHold(t, dest, data)
+	mustNotExist(t, dest+lockSuffix)
+}
+
+func TestDownloadLockHeldInThisProcess(t *testing.T) {
+	data := testData(30_000, 42)
+	srv := newFileServer(t, data, `"v1"`)
+	dest := filepath.Join(t.TempDir(), "pear.gguf")
+
+	// Another process holds the lock: this test takes it the same way.
+	unlock, err := winsys.LockTransientFile(dest + lockSuffix)
+	if err != nil {
+		t.Fatalf("lock the destination: %v", err)
+	}
+	env := newTestEnv(t)
+	req := DownloadRequest{URL: srv.URL + "/pear.gguf", Dest: dest, SHA256: sumOf(data), MaxSize: testMaxSize}
+	if _, err := env.client.Download(context.Background(), req); !errors.Is(err, ErrDownloadRunning) {
+		t.Fatalf("Download while the lock is held: error = %v, want ErrDownloadRunning", err)
+	}
+	if n := len(srv.seen()); n != 0 {
+		t.Errorf("the server saw %d requests, want none", n)
+	}
+	mustNotExist(t, dest+partSuffix)
+
+	if err := unlock(); err != nil {
+		t.Fatalf("unlock: %v", err)
+	}
+	if _, err := env.client.Download(context.Background(), req); err != nil {
+		t.Fatalf("Download after the unlock: %v", err)
+	}
+	mustHold(t, dest, data)
+	mustNotExist(t, dest+lockSuffix)
+}
+
+func TestDownloadLockFileWithoutAHolder(t *testing.T) {
+	data := testData(30_000, 44)
+	srv := newFileServer(t, data, `"v1"`)
+	dest := filepath.Join(t.TempDir(), "pear.gguf")
+	if err := os.WriteFile(dest+lockSuffix, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := newTestEnv(t)
+	req := DownloadRequest{URL: srv.URL + "/pear.gguf", Dest: dest, SHA256: sumOf(data), MaxSize: testMaxSize}
+	if _, err := env.client.Download(context.Background(), req); err != nil {
+		t.Fatalf("Download over a lock file without a holder: %v", err)
+	}
+	mustHold(t, dest, data)
+	mustNotExist(t, dest+lockSuffix)
 }

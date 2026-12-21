@@ -4,10 +4,11 @@
 //
 // Every function has a stub for other systems that returns ErrUnsupported, so
 // the packages that use winsys compile and run their tests anywhere.
-// Two functions are not stubs on other systems. ControlExclusive does nothing
+// Three functions are not stubs on other systems. ControlExclusive does nothing
 // and returns nil there, because the other systems refuse a second listener on
-// the same address and port by themselves. LockFile locks with flock there, so
-// the code that needs one holder for a file is the same everywhere. The
+// the same address and port by themselves. LockFile and LockTransientFile lock
+// with flock there, so the code that needs one holder for a file is the same
+// everywhere. The
 // package imports nothing else from Spork.
 package winsys
 
