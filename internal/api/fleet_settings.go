@@ -3,10 +3,8 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"maps"
 	"net/http"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -196,11 +194,7 @@ func checkLaunchValues(ctx context.Context, w http.ResponseWriter, service Fleet
 		paths = append(paths, values...)
 	}
 	if len(paths) > 0 {
-		folders, err := modelFolders(ctx, service)
-		if err != nil {
-			writeFleetError(w, err, failure)
-			return false
-		}
+		folders := service.ModelFolders(ctx)
 		for _, p := range paths {
 			if !inModelFolders(p.value, folders) {
 				found = append(found, p.refusal())
@@ -270,36 +264,6 @@ func pathsOf(st engine.Setting, v engine.Value) ([]pathValue, error) {
 		return out, nil
 	}
 	return nil, nil
-}
-
-// modelFolders returns the folders of the models that the fleet lists, with
-// their links resolved. A model file counts as its folder. A model whose
-// path cannot be read is left out, so it holds no path.
-func modelFolders(ctx context.Context, service Fleet) ([]string, error) {
-	models, err := service.Models(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("list the models: %w", err)
-	}
-	folders := make([]string, 0, len(models))
-	for _, m := range models {
-		if m.Path == "" {
-			continue
-		}
-		dir := m.Path
-		info, err := os.Stat(dir)
-		if err != nil {
-			continue
-		}
-		if !info.IsDir() {
-			dir = filepath.Dir(dir)
-		}
-		resolved, err := filepath.EvalSymlinks(dir)
-		if err != nil {
-			continue
-		}
-		folders = append(folders, resolved)
-	}
-	return folders, nil
 }
 
 // inModelFolders reports whether p is a plain absolute path that exists, and

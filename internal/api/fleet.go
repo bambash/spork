@@ -18,6 +18,12 @@ const fleetFeature = "fleet"
 type Fleet interface {
 	// Models returns the models that the daemon can serve.
 	Models(ctx context.Context) ([]apitypes.Model, error)
+	// ModelFolders returns the folders that a path setting of a launch
+	// request may lie in, with their links resolved. A folder is listed for
+	// a model that is one. The fleet decides at a start. The API uses the
+	// same list for its early check. It is nil when the listing fails, so
+	// every path setting is refused then.
+	ModelFolders(ctx context.Context) []string
 	// Settings returns the launch settings of the engine of a model, as the
 	// copy of the engine on the machine offers them, with the saved
 	// settings of the model and what a start with no settings sends now.
