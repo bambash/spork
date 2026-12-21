@@ -24,6 +24,7 @@ import { TextArea } from "../../ui/TextArea";
 import { isNotAvailable, loadingInstance, readyInstance, useFleet } from "../serve/fleet";
 import { messageOf } from "../serve/Serve";
 import { chatRequest, splitThinking, streamChat, type ChatOutcome } from "./chatStream";
+import { useChatDraft } from "./chatDraft";
 import { Markdown } from "./Markdown";
 import { animationFrame, type FrameScheduler } from "./replyReader";
 import styles from "./Chat.module.css";
@@ -46,10 +47,10 @@ export interface ChatProps {
 export function Chat({ now = defaultNow, frame = animationFrame }: ChatProps) {
   const t = useT();
   const fleet = useFleet();
-  // The draft lives here, in memory, so a model swap, a load and a failed
-  // fleet read keep it. It is not stored anywhere else. Signing out or leaving
-  // the page unmounts this component, and the draft goes with it.
-  const [draft, setDraft] = useState("");
+  // The draft lives above the page, in memory, so a model swap, a load, a
+  // failed fleet read and a visit to another page keep it. Signing out empties
+  // it. It is not stored anywhere else.
+  const { draft, setDraft } = useChatDraft();
   let body: ReactNode;
   if (fleet.isPending) {
     body = (
