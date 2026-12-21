@@ -113,6 +113,31 @@ describe("checkJSONSetting", () => {
     expect(checkJSONSetting(setting, '{"a":1,"b":2}')).toBeNull();
   });
 
+  test("checkJSONSetting refuses a null value", () => {
+    const setting = jsonSetting(OPEN);
+    expect(checkJSONSetting(setting, '{"ok":{"deep":null}}')).toEqual({
+      key: "serve.settings.json.fieldInvalid",
+      vars: { key: "deep" },
+    });
+    expect(checkJSONSetting(jsonSetting(), '{"steps":null}')).toEqual({
+      key: "serve.settings.json.fieldInvalid",
+      vars: { key: "steps" },
+    });
+  });
+
+  test("checkJSONSetting refuses an object inside a list", () => {
+    const setting = jsonSetting(OPEN);
+    expect(checkJSONSetting(setting, '{"list":[{"a":1}]}')).toEqual({
+      key: "serve.settings.json.fieldInvalid",
+      vars: { key: "list" },
+    });
+    expect(checkJSONSetting(setting, '{"list":[[1,[{}]]]}')).toEqual({
+      key: "serve.settings.json.fieldInvalid",
+      vars: { key: "list" },
+    });
+    expect(checkJSONSetting(setting, '{"list":[1,2]}')).toBeNull();
+  });
+
   test("checkJSONSetting accepts any key of an open object", () => {
     const setting = jsonSetting(OPEN);
     expect(checkJSONSetting(setting, '{"any_key":true,"other":{"nested":[1,2]}}')).toBeNull();

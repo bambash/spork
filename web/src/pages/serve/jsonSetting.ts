@@ -72,6 +72,28 @@ function tooManyKeys(object: Record<string, unknown>, bounds: SettingJSONBounds)
   return null;
 }
 
+// A list that holds an object or a null, at any depth of lists. It returns true for such a list.
+function listHoldsObjectOrNull(list: readonly unknown[]): boolean {
+  return list.some((item) => item === null || isObject(item) || (Array.isArray(item) && listHoldsObjectOrNull(item)));
+}
+
+// The key of the first entry, in any object of the tree, whose value is null or
+// is a list that holds an object or a null. It returns null when none is.
+function keyOfNullOrObjectInList(root: Record<string, unknown>): string | null {
+  const pending: Record<string, unknown>[] = [root];
+  for (let object = pending.pop(); object !== undefined; object = pending.pop()) {
+    for (const [key, inner] of Object.entries(object)) {
+      if (inner === null || (Array.isArray(inner) && listHoldsObjectOrNull(inner))) {
+        return key;
+      }
+      if (isObject(inner)) {
+        pending.push(inner);
+      }
+    }
+  }
+  return null;
+}
+
 function keyRefused(key: string): JSONProblem {
   return { key: "serve.settings.json.keyRefused", vars: { key } };
 }
@@ -199,6 +221,11 @@ export function checkJSONSetting(setting: Setting, text: string): JSONProblem | 
   }
   if (bounds.max_depth > 0 && depthOf(value) > bounds.max_depth) {
     return { key: "serve.settings.json.tooDeep", vars: { depth: bounds.max_depth } };
+  }
+  // The daemon refuses a null at any depth, and an object in a list. Neither has a field type.
+  const invalidKey = keyOfNullOrObjectInList(value);
+  if (invalidKey !== null) {
+    return { key: "serve.settings.json.fieldInvalid", vars: { key: invalidKey } };
   }
   return bounds.open ? checkOpen(value, bounds) : checkClosed(value, bounds);
 }

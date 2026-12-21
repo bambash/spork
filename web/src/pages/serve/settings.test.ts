@@ -304,12 +304,4 @@ describe("JSON launch settings", () => {
     expect(sameDraft({ "kernel-config": '{"a":1}' }, { "kernel-config": '{"a":1}' })).toBe(true);
     expect(sameDraft({ "kernel-config": '{"a":1}' }, { "kernel-config": '{ "a": 1 }' })).toBe(false);
   });
-
-  test("savedOptions gives a saved object as JSON text with sorted keys and two-space indentation", () => {
-    const saved = savedOptions({
-      ...fakeModelSettings,
-      saved: { "kernel-config": { z: 1, a: { d: true, c: [2] } } as unknown as string },
-    });
-    expect(saved["kernel-config"]).toBe('{\n  "a": {\n    "c": [\n      2\n    ],\n    "d": true\n  },\n  "z": 1\n}');
-  });
 });

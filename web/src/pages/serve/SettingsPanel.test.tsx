@@ -726,15 +726,37 @@ describe("JSON and path launch settings", () => {
     expect(field).toHaveAccessibleDescription(expect.stringContaining("The folder of a model in your library."));
   });
 
-  test("an unchanged Load of a row with a saved JSON value reports no change", async () => {
+  test("an unchanged Load with a saved JSON text sends no options", async () => {
     const user = userEvent.setup();
-    const saved = { "kernel-config": { steps: 4, mode: "safe" } as unknown as string };
     const onLoad = vi.fn();
-    await renderPanel({ settings: { ...withJSON, saved }, onLoad });
+    await renderPanel({ settings: { ...withJSON, saved: { "kernel-config": '{"a":1}' } }, onLoad });
     const area = screen.getByRole("textbox", { name: "Kernel config" });
-    expect(area).toHaveValue('{\n  "mode": "safe",\n  "steps": 4\n}');
+    expect(area).toHaveValue('{"a":1}');
     await user.click(screen.getByRole("button", { name: "Load" }));
     expect(onLoad).toHaveBeenCalledTimes(1);
     expect(onLoad.mock.calls[0]?.[1]).toBe(false);
+  });
+
+  test("Check does not submit the form", async () => {
+    const user = userEvent.setup();
+    const onLoad = vi.fn();
+    await renderPanel({ settings: withJSON, onLoad });
+    const area = screen.getByRole("textbox", { name: "Kernel config" });
+    await replaceText(user, area, '{"mode":"slow"}');
+    await user.click(screen.getByRole("button", { name: "Check" }));
+    expect(await screen.findByText("The value of mode is not allowed in this setting.")).toBeInTheDocument();
+    expect(onLoad).not.toHaveBeenCalled();
+  });
+
+  test("a clean check does not show beside a refusal of the daemon", async () => {
+    const user = userEvent.setup();
+    const message = 'option "kernel-config" must be an object of the listed keys';
+    await renderPanel({ settings: withJSON, problems: { "kernel-config": message } });
+    const area = screen.getByRole("textbox", { name: "Kernel config" });
+    await replaceText(user, area, '{"mode":"fast","steps":4}');
+    await user.click(screen.getByRole("button", { name: "Check" }));
+    expect(screen.queryByText("The JSON is valid. Spork checks it again when you save.")).not.toBeInTheDocument();
+    expect(area).toHaveAttribute("aria-invalid", "true");
+    expect(area).toHaveAccessibleDescription(expect.stringContaining(message));
   });
 });

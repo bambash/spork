@@ -76,11 +76,14 @@ function JSONSettingField({ setting, value, hint, error, onChange }: JSONSetting
   const [result, setResult] = useState<CheckResult | null>(null);
   // A result for an older text does not show: the text changed without a click.
   const shown = result !== null && result.text === value ? result : null;
+  // A clean check says nothing while the daemon's refusal shows: the refusal stays until the next Load or Save.
   const status =
     shown === null
       ? null
       : shown.problem === null
-        ? t("serve.settings.json.valid")
+        ? error === undefined
+          ? t("serve.settings.json.valid")
+          : null
         : t(shown.problem.key, shown.problem.vars);
   return (
     <>

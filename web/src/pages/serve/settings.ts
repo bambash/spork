@@ -53,28 +53,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/**
- * Returns a JSON value as text with two-space indentation and sorted keys. The
- * panel shows a saved object in this form, so an unchanged form stays unchanged.
- */
-export function canonicalJSON(value: unknown): string {
-  return JSON.stringify(sortKeys(value), null, 2);
-}
-
-function sortKeys(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map(sortKeys);
-  }
-  if (isRecord(value)) {
-    return Object.fromEntries(
-      Object.keys(value)
-        .sort()
-        .map((key) => [key, sortKeys(value[key])]),
-    );
-  }
-  return value;
-}
-
 function draftOf(setting: Setting, value: unknown): DraftValue {
   if (setting.type === SettingBool) {
     return value === true;
@@ -348,21 +326,12 @@ export interface PlannedValue {
   readonly source: string;
 }
 
-// A saved value as the form holds it: a scalar as it is, and an object as its JSON text.
-function savedValueOf(value: unknown): SettingValue | undefined {
-  if (isValue(value)) {
-    return value;
-  }
-  return isRecord(value) ? canonicalJSON(value) : undefined;
-}
-
 /** Returns the saved launch settings of a model as a start takes them. */
 export function savedOptions(settings: ModelSettingsResponse): StartOptions {
   const out: StartOptions = {};
   for (const [key, value] of Object.entries(settings.saved)) {
-    const saved = savedValueOf(value);
-    if (saved !== undefined) {
-      out[key] = saved;
+    if (isValue(value)) {
+      out[key] = value;
     }
   }
   return out;
