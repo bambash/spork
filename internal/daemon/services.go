@@ -254,6 +254,15 @@ func buildServices(ctx context.Context, w *wiring) error {
 	// doctor.SystemEnv. A port of an engine that this fleet started is not
 	// another program's. device.wifi lists the network adapters through
 	// winsys.NetAdapters.
+	// The engine checks read the record of the engine copies and the cached
+	// release lists. Demo mode has no engine copies, so it has no engine
+	// checks.
+	var doctorEngines *doctor.EngineSource
+	if w.installs != nil {
+		doctorEngines = newDoctorEngines(w.engines.engines, w.installs.records, func() api.EngineInstalls {
+			return w.services.EngineInstalls
+		})
+	}
 	doc, err := doctor.New(doctor.Deps{
 		Layout: w.layout,
 		Config: w.cfg,
@@ -267,6 +276,7 @@ func buildServices(ctx context.Context, w *wiring) error {
 		NetAdapters: winsys.NetAdapters,
 		Power:       doctor.SystemPower(),
 		Env:         doctor.SystemEnv(),
+		Engines:     doctorEngines,
 		EnginePorts: func(context.Context) []int {
 			var ports []int
 			for _, in := range fleetMgr.List() {
@@ -1117,5 +1127,37 @@ func raiseWorkbenchHTTPS(ctx context.Context, w *wiring, notes *notify.Center) {
 	})
 	if err != nil {
 		w.log.WarnContext(ctx, "the notice of the workbench certificate could not be raised", "error", err)
+	}
+}
+
+// newDoctorEngines gives the doctor the record of the engine copies and the
+// cached release lists. The engines come in the order of the daemon. Copies
+// reads the record and holds no lock of the engine search, so a running
+// search never blocks the doctor. installs is read at each call, because the
+// engine installs are built after the doctor. A nil installs gives an error,
+// and the update state then says that it is not checked.
+func newDoctorEngines(adapters []engine.Engine, records *enginemgr.Store, installs func() api.EngineInstalls) *doctor.EngineSource {
+	refs := make([]doctor.EngineRef, 0, len(adapters))
+	for _, a := range adapters {
+		refs = append(refs, doctor.EngineRef{ID: a.ID(), Name: a.Name()})
+	}
+	return &doctor.EngineSource{
+		Engines: refs,
+		Copies: func(_ context.Context, id engine.ID) ([]enginemgr.Record, string, error) {
+			var out []enginemgr.Record
+			for _, r := range records.Records() {
+				if r.Engine == id {
+					out = append(out, r)
+				}
+			}
+			return out, records.Default(id), nil
+		},
+		Releases: func(ctx context.Context, id engine.ID) (apitypes.EngineReleases, error) {
+			s := installs()
+			if s == nil {
+				return apitypes.EngineReleases{}, errors.New("the engine installs are not built yet")
+			}
+			return s.Releases(ctx, string(id), false)
+		},
 	}
 }

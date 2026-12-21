@@ -1,11 +1,81 @@
 package daemon
 
 import (
+	"context"
 	"math"
+	"path/filepath"
 	"testing"
 
+	"github.com/bambash/spork/internal/api"
 	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/engine/basalt"
+	"github.com/bambash/spork/internal/engine/llamacpp"
+	"github.com/bambash/spork/internal/enginemgr"
 )
+
+// releaseSpy is an installer that records the engine and the refresh of a
+// Releases call. Its other methods are never called.
+type releaseSpy struct {
+	api.EngineInstalls
+	engineID string
+	refresh  bool
+}
+
+func (s *releaseSpy) Releases(_ context.Context, engineID string, refresh bool) (apitypes.EngineReleases, error) {
+	s.engineID, s.refresh = engineID, refresh
+	return apitypes.EngineReleases{}, nil
+}
+
+// TestNewDoctorEnginesReadsTheStore checks that the engine checks read the
+// copies of the record in the folders, the saved default, and the cached
+// release lists of the installer, without a refresh.
+func TestNewDoctorEnginesReadsTheStore(t *testing.T) {
+	ctx := context.Background()
+	dirA := filepath.Join(t.TempDir(), "engines-a")
+	dirB := filepath.Join(t.TempDir(), "engines-b")
+	store := enginemgr.Open("", nil, nil, nil)
+	note := func(id engine.ID, dir, version string, health engine.Health) enginemgr.Record {
+		t.Helper()
+		r, err := store.Note(id, dir, engine.Installation{Engine: id, Version: version,
+			Root: dir, Executable: filepath.Join(dir, "program.exe"), Health: health})
+		if err != nil {
+			t.Fatalf("note the copy: %v", err)
+		}
+		return r
+	}
+	note(engine.Basalt, dirA, "0.10.0", engine.HealthOK)
+	saved := note(engine.Basalt, dirB, "0.9.0", engine.HealthBroken)
+	note(engine.LlamaCpp, dirA, "b5000", engine.HealthOK)
+	if err := store.SetDefault(engine.Basalt, saved.ID); err != nil {
+		t.Fatalf("set the default: %v", err)
+	}
+
+	adapters := []engine.Engine{basalt.New(basalt.Options{}), llamacpp.New(llamacpp.Deps{})}
+	spy := &releaseSpy{}
+	src := newDoctorEngines(adapters, store, func() api.EngineInstalls { return spy })
+	if len(src.Engines) != 2 || src.Engines[0].ID != engine.Basalt || src.Engines[1].ID != engine.LlamaCpp {
+		t.Fatalf("engines = %v, want Basalt then llama.cpp", src.Engines)
+	}
+	records, got, err := src.Copies(ctx, engine.Basalt)
+	if err != nil || len(records) != 2 || got != saved.ID {
+		t.Errorf("Basalt copies = %d, default %q, %v; want 2 copies and the saved default", len(records), got, err)
+	}
+	if records, _, _ := src.Copies(ctx, engine.LlamaCpp); len(records) != 1 {
+		t.Errorf("llama.cpp copies = %d, want 1", len(records))
+	}
+	if _, err := src.Releases(ctx, engine.Basalt); err != nil {
+		t.Fatalf("releases: %v", err)
+	}
+	if spy.engineID != string(engine.Basalt) || spy.refresh {
+		t.Errorf("the installer got %q with refresh %t, want basalt without a refresh", spy.engineID, spy.refresh)
+	}
+
+	none := newDoctorEngines(adapters, store, func() api.EngineInstalls { return nil })
+	if _, err := none.Releases(ctx, engine.Basalt); err == nil {
+		t.Errorf("releases without installs = %v, want an error", err)
+	}
+}
 
 // TestBenchTargetOfKeepsTheLoadTime checks that the target of a run copies
 // the load time of the instance, so the saved run keeps it.
