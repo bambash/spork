@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"math"
@@ -56,7 +57,7 @@ func TestParseModel(t *testing.T) {
 		if info.SplitNo != 0 || info.SplitCount != 0 {
 			t.Errorf("SplitNo, SplitCount = %d, %d, want 0, 0", info.SplitNo, info.SplitCount)
 		}
-		wantFiles := []File{{Path: "Tern-9B-Q4_K_M.gguf", Present: true, DiskBytes: int64(len(data))}}
+		wantFiles := []File{{Path: "Tern-9B-Q4_K_M.gguf", Present: true, DiskBytes: int64(len(data)), StatedBytes: int64(len(data)), StatedExact: true}}
 		if !slices.Equal(info.Files, wantFiles) || info.DiskBytes != int64(len(data)) || !info.Complete() {
 			t.Errorf("Files = %+v, DiskBytes = %d, Complete = %v", info.Files, info.DiskBytes, info.Complete())
 		}
@@ -346,17 +347,27 @@ func TestLongArraysAreNotStored(t *testing.T) {
 	}
 }
 
-func TestParseStopsBeforeTheTensorTable(t *testing.T) {
+func TestParseReadsNoTensorData(t *testing.T) {
 	f := modelFile(3)
-	f.tensors = 100_000
+	f.table = nil
+	for n := range 4 {
+		f.table = append(f.table, testTensor{name: fmt.Sprintf("blk.%d.ffn.weight", n), dims: []uint64{1 << 20}, typ: 0, offset: uint64(n) << 22})
+	}
+	f.data = 16 << 20
 	data := f.bytes()
-	head := int64(len(f.head()))
 	counter := &countingReader{r: bytes.NewReader(data)}
-	if _, err := Parse(t.Context(), counter, int64(len(data)), ""); err != nil {
+	info, err := Parse(t.Context(), counter, int64(len(data)), "")
+	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	if limit := head + 2*windowSize; counter.bytes > limit {
-		t.Errorf("Parse read %d bytes, the key-value block ends at %d", counter.bytes, head)
+	if !info.Complete() {
+		t.Error("Complete() = false for a whole file")
+	}
+	if limit := int64(f.tableEnd()) + 2*windowSize; counter.bytes > limit {
+		t.Errorf("Parse read %d bytes, the tensor table ends at %d", counter.bytes, f.tableEnd())
+	}
+	if len(data) <= f.tableEnd()+15<<20 {
+		t.Fatalf("the file has %d bytes, too few after the tensor table for the test to mean anything", len(data))
 	}
 }
 
@@ -526,7 +537,7 @@ func TestParseSplitSet(t *testing.T) {
 		t.Errorf("SplitNo, SplitCount = %d, %d, want 0, 3", info.SplitNo, info.SplitCount)
 	}
 	want := []File{
-		{Path: "Osprey-70B-Q4_K_M-00001-of-00003.gguf", Present: true, DiskBytes: int64(len(first))},
+		{Path: "Osprey-70B-Q4_K_M-00001-of-00003.gguf", Present: true, DiskBytes: int64(len(first)), StatedBytes: int64(len(first)), StatedExact: true},
 		{Path: "Osprey-70B-Q4_K_M-00002-of-00003.gguf"},
 		{Path: "Osprey-70B-Q4_K_M-00003-of-00003.gguf"},
 	}
@@ -551,6 +562,9 @@ func TestParseSplitSet(t *testing.T) {
 	}
 	if len(info.Files) != 3 || info.Files[0].Path != "Osprey-70B-Q4_K_M-00001-of-00003.GGUF" || !info.Files[1].Present {
 		t.Errorf("Files = %+v, want the set in order with the second present", info.Files)
+	}
+	if f := info.Files[1]; f.StatedBytes != int64(len(second)) || !f.StatedExact {
+		t.Errorf("Files[1] states %d bytes (exact: %v), want %d and exact", f.StatedBytes, f.StatedExact, len(second))
 	}
 }
 
@@ -624,15 +638,18 @@ func TestReadSplitSet(t *testing.T) {
 			t.Fatalf("Read: %v", err)
 		}
 		want := []File{
-			{Path: filepath.Join(dir, names[0]), Present: true, DiskBytes: int64(len(first))},
-			{Path: filepath.Join(dir, names[1]), Present: true, DiskBytes: int64(len(second))},
-			{Path: filepath.Join(dir, names[2]), Present: true, DiskBytes: int64(len(third))},
+			{Path: filepath.Join(dir, names[0]), Present: true, DiskBytes: int64(len(first)), StatedBytes: int64(len(first)), StatedExact: true},
+			{Path: filepath.Join(dir, names[1]), Present: true, DiskBytes: int64(len(second)), StatedBytes: int64(len(second)), StatedExact: true},
+			{Path: filepath.Join(dir, names[2]), Present: true, DiskBytes: int64(len(third)), StatedBytes: int64(len(third)), StatedExact: true},
 		}
 		if !slices.Equal(info.Files, want) {
 			t.Errorf("Files = %+v, want %+v", info.Files, want)
 		}
 		if total := int64(len(first) + len(second) + len(third)); info.DiskBytes != total || !info.Complete() {
 			t.Errorf("DiskBytes = %d, Complete = %v, want %d, true", info.DiskBytes, info.Complete(), total)
+		}
+		if total := int64(len(first) + len(second) + len(third)); info.StatedBytes != total || !info.StatedExact {
+			t.Errorf("StatedBytes = %d (exact: %v), want %d and exact", info.StatedBytes, info.StatedExact, total)
 		}
 		if info.Name != "Tern 9B" || info.NameQuant != "IQ1_M" {
 			t.Errorf("Name = %q, NameQuant = %q", info.Name, info.NameQuant)
@@ -687,7 +704,7 @@ func TestReadOneFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Read: %v", err)
 	}
-	want := []File{{Path: path, Present: true, DiskBytes: int64(len(data))}}
+	want := []File{{Path: path, Present: true, DiskBytes: int64(len(data)), StatedBytes: int64(len(data)), StatedExact: true}}
 	if !slices.Equal(info.Files, want) || !info.Complete() || info.DiskBytes != int64(len(data)) {
 		t.Errorf("Files = %+v, Complete = %v, DiskBytes = %d", info.Files, info.Complete(), info.DiskBytes)
 	}
@@ -850,8 +867,9 @@ func (r repeating) ReadAt(p []byte, off int64) (int, error) {
 	return n, nil
 }
 
-// Every cut of a valid file must be reported as truncated: the header names
-// the tensors and the pairs that the rest of the file has to hold.
+// Every cut of a valid file is found: a cut before the end of the tensor
+// table is an error, and a cut in the padding or the tensor data leaves the
+// file incomplete.
 func TestParseEveryTruncation(t *testing.T) {
 	f := newTestFile(3)
 	f.text("general.architecture", "tern").u32("tern.context_length", 4096)
@@ -862,12 +880,27 @@ func TestParseEveryTruncation(t *testing.T) {
 	f.text("tokenizer.chat_template", "{{ messages }}")
 	f.tensors = 2
 	data := f.bytes()
-	if _, err := parseBytes(data, ""); err != nil {
+	whole, err := parseBytes(data, "")
+	if err != nil {
 		t.Fatalf("Parse of the whole file: %v", err)
 	}
+	if !whole.Complete() {
+		t.Fatal("Complete() = false for the whole file")
+	}
+	end := f.tableEnd()
 	for n := range len(data) {
-		if _, err := parseBytes(data[:n], ""); !errors.Is(err, ErrTruncated) {
-			t.Fatalf("cut at %d of %d: error = %v, want ErrTruncated", n, len(data), err)
+		info, err := parseBytes(data[:n], "")
+		if n < end {
+			if !errors.Is(err, ErrTruncated) {
+				t.Fatalf("cut at %d of %d: error = %v, want ErrTruncated", n, len(data), err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("cut at %d of %d: Parse: %v", n, len(data), err)
+		}
+		if info.Complete() || info.Files[0].StatedBytes != int64(len(data)) {
+			t.Fatalf("cut at %d of %d: Complete() = %v, StatedBytes = %d", n, len(data), info.Complete(), info.Files[0].StatedBytes)
 		}
 	}
 }
