@@ -62,7 +62,8 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (apitypes.Instanc
 
 // start is Start with what the fleet knows about the start beyond its
 // request. It also returns the number of the start among the starts that
-// took the place, or 0 when it failed before it took the place.
+// took the place, or 0 when it failed before it took the place, or when the
+// stop of the instance that it replaces failed.
 func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (apitypes.Instance, uint64, error) {
 	found, err := m.resolve(ctx, req.Model)
 	if err != nil {
@@ -70,7 +71,7 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 	}
 	model, adapter, installation, capabilities := found.model, found.adapter, found.installation, found.capabilities
 
-	seq, err := m.reserve(note.expectSeq)
+	seq, err := m.reserve(note.expectSeq, note.evict)
 	if err != nil {
 		return apitypes.Instance{}, 0, err
 	}
@@ -93,6 +94,15 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 		m.reserved = false
 		m.mu.Unlock()
 	}()
+
+	// A swap stops the instance that it replaces only now, with the place
+	// reserved, so no prep job can start between the stop and this start.
+	// The stop returns only when the end of that instance is confirmed.
+	if note.evict != "" {
+		if err := m.stopFor(ctx, note.evict, apitypes.StopReasonSwap); err != nil {
+			return apitypes.Instance{}, 0, err
+		}
+	}
 
 	id, err := m.newID()
 	if err != nil {
@@ -322,8 +332,13 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 // start: one more than the start that took the place before. It fails as
 // busy while an instance has not ended or another start is under way, and
 // when expectSeq is not 0 and another start took the place after the start
-// with that number. The caller calls m.work.Done when its start is over.
-func (m *Manager) reserve(expectSeq uint64) (uint64, error) {
+// with that number. When evict is not empty, the instance with that ID does
+// not make the start busy. The caller calls m.work.Done when its start is
+// over.
+//
+// Lock order: reserve holds m.mu while it asks the prep check. The check takes
+// no lock that is held while the fleet is called, so no cycle forms.
+func (m *Manager) reserve(expectSeq uint64, evict string) (uint64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	switch {
@@ -341,7 +356,7 @@ func (m *Manager) reserve(expectSeq uint64) (uint64, error) {
 	if job, busy := m.prepRunningLocked(); busy {
 		return 0, errPrepRunning(job)
 	}
-	if active := m.activeLocked(); active != nil {
+	if active := m.activeLocked(); active != nil && active.id != evict {
 		return 0, errBusy(active.id)
 	}
 	// A second model must not load beside an engine that may still hold

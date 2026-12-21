@@ -57,8 +57,10 @@
 //
 // # A load on demand that fails
 //
-// Swap stops the ready model in the place of the new one. When the new load
-// fails before its model is ready, the fleet starts the stopped model again
+// Swap stops the ready model in the place of the new one. Swap reserves the
+// start of the new model before it stops the old one, so no prep job can
+// start between the two. When the new load fails before its model is ready,
+// the fleet starts the stopped model again
 // with the launch settings that it ran with: once, and only when no other
 // start took the place in between. A load on demand whose engine ended
 // before the model was ready marks the model: while the model files, the
