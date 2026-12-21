@@ -811,3 +811,54 @@ func TestAFailedStartHasADetail(t *testing.T) {
 		}
 	})
 }
+
+func TestFailureCarriesAdvice(t *testing.T) {
+	h := newHarness(t)
+	started := h.start(map[string]any{"fail": "refuse"})
+	failed := h.ended(started.ID)
+
+	wantFailure(t, failed, apitypes.FailureEngineExited, engine.ExitRefusedSetting)
+	advice := failed.Failure.Advice
+	if advice == nil {
+		t.Fatal("the failure has no advice, want the advice of a refused setting")
+	}
+	if advice.Code != "setting_refused" || !advice.Certain {
+		t.Errorf("advice = %+v, want a certain setting_refused", advice)
+	}
+	if advice.Action != apitypes.AdviceActionLaunchSettings || advice.FieldNote != "FN-37" {
+		t.Errorf("advice = %+v, want the action launch_settings and the note FN-37", advice)
+	}
+	if advice.HarmlessLines == nil {
+		t.Error("harmless_lines is nil, want an empty list")
+	}
+}
+
+func TestTimeoutCarriesAdvice(t *testing.T) {
+	h := newHarness(t)
+	started := h.start(map[string]any{"fail": "slow"})
+	failed := h.ended(started.ID)
+
+	wantFailure(t, failed, apitypes.FailureReadyTimeout, engine.ExitUnknown)
+	advice := failed.Failure.Advice
+	if advice == nil {
+		t.Fatal("the timeout has no advice")
+	}
+	if advice.Code != "ready_timeout" || advice.Action != apitypes.AdviceActionLoadAgain || advice.FieldNote != "FN-65" {
+		t.Errorf("advice = %+v, want ready_timeout with the action load_again and the note FN-65", advice)
+	}
+}
+
+func TestStoppedHasNoAdvice(t *testing.T) {
+	h := newHarness(t)
+	started := h.start(map[string]any{})
+	if err := h.m.Stop(t.Context(), started.ID); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	stopped := h.ended(started.ID)
+	if stopped.State != apitypes.InstanceStopped {
+		t.Fatalf("state = %s, want stopped", stopped.State)
+	}
+	if stopped.Failure != nil && stopped.Failure.Advice != nil {
+		t.Errorf("a stopped instance has advice %+v, want none", stopped.Failure.Advice)
+	}
+}

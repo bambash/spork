@@ -184,6 +184,9 @@ type Manager struct {
 	// readMachine reads the machine profile for the proposed launch
 	// settings. It is nil when the fleet proposes nothing.
 	readMachine func(ctx context.Context) (machine.Profile, error)
+	// factsTimeout bounds the read of readMachine for the advice of a
+	// failure. Zero means adviceFactsTimeout.
+	factsTimeout time.Duration
 	// recipes are the rules of the proposed launch settings.
 	recipes recipe.Rules
 	// saved holds the launch settings that were saved for each model.
@@ -823,6 +826,11 @@ func cloneSnapshot(snap apitypes.Instance) apitypes.Instance {
 	if snap.Failure != nil {
 		failure := *snap.Failure
 		failure.LogTail = append([]string{}, failure.LogTail...)
+		if failure.Advice != nil {
+			advice := *failure.Advice
+			advice.HarmlessLines = append([]int{}, advice.HarmlessLines...)
+			failure.Advice = &advice
+		}
 		snap.Failure = &failure
 	}
 	return snap

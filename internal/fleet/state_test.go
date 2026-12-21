@@ -471,8 +471,18 @@ func TestANewFleetKeepsTheInstancesThatHadEnded(t *testing.T) {
 	// The processes "run": an ended instance is never a reason to stop one.
 	h := newHarnessIn(t, layout, adopt(failed, stopped))
 
-	want := []apitypes.Instance{failed.Instance, stopped.Instance}
-	if got := h.m.List(); !reflect.DeepEqual(got, want) {
+	got := h.m.List()
+	// A record of an earlier build has no advice. The fleet gives the
+	// failure its advice when it restores the record, and keeps it.
+	if len(got) != 2 || got[0].Failure == nil || got[0].Failure.Advice == nil || got[0].Failure.Advice.Code == "" {
+		t.Fatalf("List = %+v, want the failed instance with advice", got)
+	}
+	failedWithAdvice := *failed.Instance.Failure
+	failedWithAdvice.Advice = got[0].Failure.Advice
+	kept := failed.Instance
+	kept.Failure = &failedWithAdvice
+	want := []apitypes.Instance{kept, stopped.Instance}
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("List = %+v, want %+v", got, want)
 	}
 	if n := len(h.procs.stops()); n != 0 {

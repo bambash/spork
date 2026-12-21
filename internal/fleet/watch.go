@@ -444,6 +444,7 @@ func (m *Manager) failure(in *instance, code string, ended *exit, message string
 		Code:    code,
 		Message: message,
 		LogTail: tail,
+		Advice:  m.adviceOfFailure(in, code, class, ended, tail),
 	}
 }
 

@@ -252,6 +252,7 @@ func (m *Manager) restored(saved savedInstance) *instance {
 	if in.snap.SettingSources == nil {
 		in.snap.SettingSources = map[string]string{}
 	}
+	in.fillRestoredAdvice()
 	if in.snap.LeftOut == nil {
 		in.snap.LeftOut = []apitypes.LaunchProblem{}
 	}
