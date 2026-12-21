@@ -107,6 +107,10 @@ type Host interface {
 	// DriverVersion returns the NVIDIA driver version that the machine
 	// profile reports, or "" when it is not known.
 	DriverVersion(ctx context.Context) string
+	// Busy reports whether an instance of any engine runs, loads or is queued.
+	// It only reads: the job calls it before a check that needs an idle GPU,
+	// and it never waits for the instances.
+	Busy(ctx context.Context) bool
 }
 
 // InstallOptions are the dependencies of an Installer.
@@ -176,19 +180,22 @@ type Installer struct {
 	// unpackLimits is the budget of one install for the unpack of all its
 	// archives together. NewInstaller sets archiveLimits.
 	unpackLimits fetch.Limits
-	fetch        *fetch.Client
-	cached       *fetch.Client
-	runner       Runner
-	platform     string
-	uvPins       map[string]UVPin
-	libraryPins  map[string]LibraryPin
-	freeSpace    func(string) (uint64, error)
-	freePort     func() (int, error)
-	environ      func() []string
-	events       events.Publisher
-	onEnd        func(apitypes.EngineInstall)
-	now          func() time.Time
-	log          *slog.Logger
+	// envMinTimeout is the lowest time limit that a channel may give for its
+	// environment. NewInstaller sets minEnvTimeout; a test may lower it.
+	envMinTimeout time.Duration
+	fetch         *fetch.Client
+	cached        *fetch.Client
+	runner        Runner
+	platform      string
+	uvPins        map[string]UVPin
+	libraryPins   map[string]LibraryPin
+	freeSpace     func(string) (uint64, error)
+	freePort      func() (int, error)
+	environ       func() []string
+	events        events.Publisher
+	onEnd         func(apitypes.EngineInstall)
+	now           func() time.Time
+	log           *slog.Logger
 
 	// base is the parent of every job; Close ends it.
 	base context.Context
@@ -219,7 +226,8 @@ func NewInstaller(opts InstallOptions) (*Installer, error) {
 	}
 	in := &Installer{
 		scrub: newScrubber(opts.Layout.Home), libraryLimit: maxLibraryBytes, unpackLimits: archiveLimits,
-		layout: opts.Layout, channels: make(map[engine.ID]Channel), host: opts.Host,
+		envMinTimeout: minEnvTimeout,
+		layout:        opts.Layout, channels: make(map[engine.ID]Channel), host: opts.Host,
 		fetch: opts.Fetch, cached: opts.Cached, runner: runner, platform: opts.Platform,
 		uvPins: opts.UVPins, libraryPins: opts.LibraryPins, freeSpace: opts.FreeSpace, freePort: opts.FreePort,
 		environ: opts.Environ, events: opts.Events, onEnd: opts.OnEnd, now: opts.Now, log: opts.Logger,

@@ -35,6 +35,9 @@ type Archive struct {
 	// Extras are the archives of the same release. Each is downloaded with
 	// its own SHA-256 and unpacked beside the program.
 	Extras []ArchiveFile
+	// Inner are the files that the archive must hold inside the copy, each
+	// with its SHA-256. Empty means that the archive names none.
+	Inner []InnerFile
 }
 
 // ArchiveFile is an archive that a release ships beside the archive of its

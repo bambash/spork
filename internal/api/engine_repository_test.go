@@ -118,6 +118,8 @@ func (noCopies) RunsOn(engine.ID, string) bool { return false }
 
 func (noCopies) DriverVersion(context.Context) string { return "" }
 
+func (noCopies) Busy(context.Context) bool { return false }
+
 // noRuns is an enginemgr.Runner that runs nothing.
 type noRuns struct{}
 
