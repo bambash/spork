@@ -109,6 +109,8 @@ documentation style: short sentences, active voice and present tense. Address th
    does not gate a merge, and it never builds a pull request from a fork.
 6. A change to Windows-only code also passes `tools/preflight.ps1` on an RTX Spark before it
    merges. The maintainer runs it.
+7. A change to a page of the README, the user documents or the site follows the rules in
+   [docs/prose.md](docs/prose.md). The `docs` and `site` checks of CI run the prose checks.
 
 Write the description of the pull request in these parts: `## What`, `## Why`,
 `## How to verify` and `## Notes for the reviewer`. Say what you ran and what you did not

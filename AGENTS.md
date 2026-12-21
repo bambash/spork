@@ -103,6 +103,8 @@ from the `Jenkinsfile` with the same script. Its result does not gate a merge.
 
 ### Comments and prose
 
+**The prose rules are in [docs/prose.md](docs/prose.md).** CI checks them with `tools/check_prose.py` and `site/check.mjs`. When text fails a check, change the text. Only the owner changes a rule, a limit, or a list in `tools/prose-rules.json`.
+
 Use Google developer documentation style: short sentences, active voice and present tense.
 Address the reader as "you" in guides. Use one idea per sentence and the same term for the
 same thing. Keep the Spork kitchen joke dry and rare. Never put a joke in a safety rule,

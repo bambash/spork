@@ -16,6 +16,7 @@ on:
       - "web/package-lock.json"
       - "docs/non-affiliation.txt"
       - "tools/check-site-live.sh"
+      - "tools/prose-rules.json"
       - ".github/workflows/site.yaml"
   pull_request:
     branches: [main]
@@ -26,6 +27,7 @@ on:
       - "web/package-lock.json"
       - "docs/non-affiliation.txt"
       - "tools/check-site-live.sh"
+      - "tools/prose-rules.json"
       - ".github/workflows/site.yaml"
   workflow_dispatch:
 

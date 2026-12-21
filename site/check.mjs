@@ -42,7 +42,7 @@ function plainLink(tag, attr, attrs) {
 }
 
 /** Returns the problems of the build in dist. An empty list means it passed. */
-export function checkSite(dist) {
+export function checkSite(dist, rules = readProseRules()) {
   const problems = [];
   const files = walk(dist, new Set());
   const name = (file) => relative(dist, file).split(sep).join("/");
@@ -50,6 +50,8 @@ export function checkSite(dist) {
 
   for (const [file, html] of pages) {
     const where = name(file);
+    problems.push(...prosePhraseProblems(visibleText(html), rules, where));
+    if (file === join(dist, "index.html")) problems.push(...homeWordProblems(html, rules.site, where));
     if (/<script\b/i.test(html)) problems.push(`${where}: has a script`);
     if (/<(iframe|object|embed)\b/i.test(html)) problems.push(`${where}: embeds another document`);
     if (/http:\/\//i.test(html)) problems.push(`${where}: has an http:// address`);
@@ -128,21 +130,215 @@ export function readTerms(text = process.env.SITE_FORBIDDEN_TERMS) {
     .filter(Boolean);
 }
 
-/** Returns a problem for every text file under the roots that holds a term. Case does not matter. */
+/**
+ * Returns a problem for every text file under the roots that holds a term.
+ * Case does not matter. A term matches under the rule of termPattern.
+ */
 export function checkTerms(roots, terms) {
   const problems = [];
-  const lowered = terms.map((term) => term.toLowerCase());
+  const patterns = terms.map((term) => termPattern(term.toLowerCase()));
   for (const root of roots) {
     if (!existsSync(root)) continue;
     for (const file of walk(root)) {
       if (!TEXT.has(extname(file))) continue;
       const text = readFileSync(file, "utf8").toLowerCase();
-      lowered.forEach((term, index) => {
-        if (text.includes(term)) problems.push(`${file}: holds forbidden term number ${index + 1}`);
+      patterns.forEach((pattern, index) => {
+        if (pattern.test(text)) problems.push(`${file}: holds forbidden term number ${index + 1}`);
       });
     }
   }
   return problems;
+}
+
+/**
+ * Returns the pattern that matches a lower-case term in lower-case text.
+ *
+ * An ASCII letter may not stand before the term when the term starts with a
+ * letter, and may not stand after it when the term ends with a letter. A term
+ * that starts or ends with another character has no condition on that side.
+ * The same rule is in tools/scan_terms.py, in term_pattern. Keep the two in step.
+ */
+export function termPattern(term) {
+  const before = /^[A-Za-z]/.test(term) ? "(?<![A-Za-z])" : "";
+  const after = /[A-Za-z]$/.test(term) ? "(?![A-Za-z])" : "";
+  return new RegExp(`${before}${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${after}`);
+}
+
+const NAMED_ENTITIES = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: "\u00a0",
+  mdash: "\u2014",
+  ndash: "\u2013",
+  rsquo: "\u2019",
+  lsquo: "\u2018",
+  rdquo: "\u201d",
+  ldquo: "\u201c",
+  hellip: "\u2026",
+  middot: "\u00b7",
+};
+
+/**
+ * Decodes the named and the numeric character references of a text, each in one
+ * pass, so that "&amp;mdash;" stays the text "&mdash;". An unknown name stays as it is.
+ */
+export function decodeEntities(text) {
+  return text.replace(/&(#x[0-9a-fA-F]+|#\d+|[A-Za-z]+);/g, (whole, name) => {
+    if (name[0] === "#") {
+      const code = name[1] === "x" || name[1] === "X" ? parseInt(name.slice(2), 16) : Number(name.slice(1));
+      return code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+    }
+    return NAMED_ENTITIES[name] ?? whole;
+  });
+}
+
+/** Reads the prose rules that tools/check_prose.py shares with this check. */
+export function readProseRules(path = join(REPO, "tools", "prose-rules.json")) {
+  return JSON.parse(readFileSync(path, "utf8"));
+}
+
+const WORD = /[\p{L}\p{N}]/u;
+const EDGE = /^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu;
+const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
+const TEXT_OFF = new Set(["code", "pre", "script", "style"]);
+const TOKEN = /<!--[\s\S]*?-->|<![^>]*>|<(\/?)([A-Za-z][A-Za-z0-9-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>|[^<]+|</g;
+
+/**
+ * Returns the visible text of a page: no code, no figure of code, no attribute
+ * and no tag. Character references are decoded, so &amp;mdash; is not a dash.
+ */
+export function visibleText(html) {
+  const tagless = html
+    .replace(/<figure\b[^>]*class="(?:[^"]*\s)?code(?:\s[^"]*)?"[\s\S]*?<\/figure>/g, " ")
+    .replace(/<(code|pre|script|style)\b[\s\S]*?<\/\1>/g, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<[^>]*>/g, " ");
+  return decodeEntities(tagless).replace(/\s+/g, " ").trim();
+}
+
+/** Counts the words of a text. A word is a token with a letter or a digit. */
+export function countWords(text) {
+  return text.split(/\s+/).filter((token) => WORD.test(token)).length;
+}
+
+/**
+ * Returns the elements of a page, each with its tag, its classes, its open
+ * ancestors, its text and its prose. The prose leaves out code and preformatted text.
+ */
+export function parseElements(html) {
+  const done = [];
+  const stack = [];
+  const finish = (el) => done.push(el);
+  for (const match of html.matchAll(TOKEN)) {
+    const [whole, slash, rawTag, attrs = ""] = match;
+    if (rawTag === undefined) {
+      if (whole.startsWith("<!") || whole.startsWith("<?")) continue;
+      const inCode = stack.some((el) => TEXT_OFF.has(el.tag));
+      const chunk = decodeEntities(whole);
+      for (const el of stack) {
+        el.text += chunk;
+        if (!inCode) el.prose += chunk;
+      }
+      continue;
+    }
+    const tag = rawTag.toLowerCase();
+    if (slash) {
+      const at = stack.findLastIndex((el) => el.tag === tag);
+      if (at >= 0) while (stack.length > at) finish(stack.pop());
+      continue;
+    }
+    const cls = /\sclass="([^"]*)"/.exec(attrs)?.[1] ?? "";
+    const el = {
+      tag,
+      classes: cls.split(/\s+/).filter(Boolean),
+      parents: stack.map(({ tag: t, classes }) => ({ tag: t, classes })),
+      text: "",
+      prose: "",
+    };
+    if (VOID.has(tag) || /\/\s*$/.test(attrs)) {
+      finish(el);
+    } else {
+      stack.push(el);
+    }
+  }
+  while (stack.length > 0) finish(stack.pop());
+  return done;
+}
+
+/** Returns the feature points of a page: each li of a ul with class points. */
+export function featurePoints(html) {
+  return parseElements(html).filter((el) => el.tag === "li" && isPointList(el.parents.at(-1)));
+}
+
+function isPointList(parent) {
+  return parent?.tag === "ul" && parent.classes.includes("points");
+}
+
+const OUTSIDE_RUNNING_TEXT = new Set(["figure", "table", "ul", "ol", "li", "dl", "header", "footer"]);
+
+/** Returns the prose of the running text of a page: each p outside a figure, a table, a list, a header or a footer. */
+export function runningText(html) {
+  return parseElements(html)
+    .filter((el) => el.tag === "p" && !el.parents.some((p) => OUTSIDE_RUNNING_TEXT.has(p.tag)))
+    .map((el) => el.prose);
+}
+
+/** Returns a problem for each banned phrase or pattern, and for an em dash when the rules forbid it. */
+export function prosePhraseProblems(raw, rules, where) {
+  const text = raw.replaceAll("\u2019", "'");
+  const problems = [];
+  for (const phrase of rules.banned_phrases) {
+    const words = phrase.split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+");
+    if (new RegExp(`(?<![A-Za-z])${words}(?![A-Za-z])`, "i").test(text)) {
+      problems.push(`${where}: has the banned phrase "${phrase}"`);
+    }
+  }
+  const sentences = text.split(/(?<=[.?!])\s+/);
+  for (const source of rules.banned_patterns) {
+    const pattern = new RegExp(source, "i");
+    if (sentences.some((sentence) => pattern.test(sentence))) {
+      problems.push(`${where}: has the banned pattern ${source}`);
+    }
+  }
+  if (!rules.em_dash && text.includes("\u2014")) {
+    problems.push(`${where}: has an em dash`);
+  }
+  return problems;
+}
+
+/** Returns the problems of the words of the home page: feature points and running text. */
+export function homeWordProblems(html, site, where) {
+  const problems = [];
+  for (const point of featurePoints(html)) {
+    const text = point.text.replace(/\s+/g, " ").trim();
+    const words = countWords(text);
+    if (words > site.point_max_words) {
+      problems.push(`${where}: a feature point has ${words} words; the limit is ${site.point_max_words}: "${text}"`);
+    }
+    const tokens = text.toLowerCase().split(/\s+/).map((token) => token.replace(EDGE, ""));
+    for (const word of site.point_condition_words) {
+      if (tokens.includes(word.toLowerCase())) {
+        problems.push(`${where}: a feature point has the condition word "${word}": "${text}"`);
+      }
+    }
+    if (text.endsWith(".")) problems.push(`${where}: a feature point ends with a period: "${text}"`);
+  }
+  const total = runningText(html).reduce((sum, text) => sum + countWords(text), 0);
+  if (total > site.home_running_text_max_words) {
+    problems.push(`${where}: the running text has ${total} words; the limit is ${site.home_running_text_max_words}`);
+  }
+  return problems;
+}
+
+/**
+ * Returns the problems of a build: the page checks and the term check. The
+ * command line runs this function, so a test of it tests the command line.
+ */
+export function siteProblems(dist, terms, rules = readProseRules(), roots = [dist, SITE, join(REPO, "tools", "site-shots")]) {
+  return [...checkSite(dist, rules), ...checkTerms(roots, terms)];
 }
 
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
@@ -155,7 +351,7 @@ if (isMain) {
     process.exit(2);
   }
   const terms = readTerms();
-  const problems = [...checkSite(dist), ...checkTerms([dist, SITE, join(REPO, "tools", "site-shots")], terms)];
+  const problems = siteProblems(dist, terms);
   if (terms.length === 0) {
     if (args.includes("--require-terms")) problems.push("SITE_FORBIDDEN_TERMS is empty, so the term check cannot run.");
     else console.log("Note: SITE_FORBIDDEN_TERMS is empty, so the term check did not run.");

@@ -16,6 +16,7 @@ Lanes are how the maintainer's coding agents work. A person who sends a change f
 3. The sections of `docs/design.md` that the issue names, and section 2 (architecture).
 4. The field notes that the issue names, in `docs/field-notes.md`.
 5. The existing code your work touches. Match its style.
+6. [prose.md](prose.md), when your work writes a page. Such a lane runs both prose checks: `python3 tools/check_prose.py` and `node site/check.mjs`.
 
 ## Package dependency rule
 
