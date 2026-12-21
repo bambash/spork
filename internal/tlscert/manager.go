@@ -176,20 +176,40 @@ func (m *Manager) Info() Info {
 	return info
 }
 
+// FileError says that one certificate file of Spork cannot be read. Name is its
+// base name, such as "ca.pem", and Err is the cause. Err never holds the
+// content of the file. Read returns a FileError for each file it reads, so a
+// caller names the file that failed.
+type FileError struct {
+	Name string
+	Err  error
+}
+
+func (e *FileError) Error() string { return e.Name + ": " + e.Err.Error() }
+
+// Unwrap returns the cause, so errors.Is sees fs.ErrNotExist and the reasons.
+func (e *FileError) Unwrap() error { return e.Err }
+
+// fileErr wraps err with the base name of path.
+func fileErr(path string, err error) error {
+	return &FileError{Name: filepath.Base(path), Err: err}
+}
+
 // Read reads the authority and the leaf without making or changing anything. It
 // returns an error that wraps fs.ErrNotExist when there is no authority. The
-// leaf fields stay empty when there is no leaf. The command line uses it.
+// leaf fields stay empty when there is no leaf. The command line uses it. An
+// unusable file gives a *FileError that names it.
 func Read(files Files) (Info, error) {
 	caFile, err := readPEMFile(files.CA, false)
 	if err != nil {
-		return Info{}, err
+		return Info{}, fileErr(files.CA, err)
 	}
 	caDER, err := decodeOne(caFile, "CERTIFICATE")
 	if err != nil {
-		return Info{}, err
+		return Info{}, fileErr(files.CA, err)
 	}
 	if _, err := parseAuthority(caDER); err != nil {
-		return Info{}, err
+		return Info{}, fileErr(files.CA, err)
 	}
 	info := Info{
 		AuthorityFingerprint: Fingerprint(caDER),
@@ -200,15 +220,15 @@ func Read(files Files) (Info, error) {
 		return info, nil
 	}
 	if err != nil {
-		return Info{}, err
+		return Info{}, fileErr(files.Cert, err)
 	}
 	leafDER, err := decodeOne(leafFile, "CERTIFICATE")
 	if err != nil {
-		return Info{}, err
+		return Info{}, fileErr(files.Cert, err)
 	}
 	leaf, err := x509.ParseCertificate(leafDER)
 	if err != nil {
-		return Info{}, unusable(ReasonUnusable, "the workbench certificate does not parse")
+		return Info{}, fileErr(files.Cert, unusable(ReasonUnusable, "the workbench certificate does not parse"))
 	}
 	info.Fingerprint = Fingerprint(leafDER)
 	info.NotAfter = leaf.NotAfter

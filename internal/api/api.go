@@ -293,10 +293,6 @@ type Server struct {
 	controlPort int
 	// controlFallback is Options.ControlFallback.
 	controlFallback bool
-	// controlMu lets one save of the workbench address run at a time.
-	controlMu sync.Mutex
-	// updatesMu lets one save of updates.check run at a time.
-	updatesMu sync.Mutex
 
 	auth *authenticator
 
