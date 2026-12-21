@@ -107,3 +107,79 @@ func TestExpectedNoise(t *testing.T) {
 		}
 	}
 }
+
+// expectedLine builds a line of the startup probe that holds an out of memory
+// phrase. The line is built from the pattern, not recorded from a server: the
+// repository holds no log of the probe.
+func expectedLine() string {
+	return ExpectedNoise()[0].Pattern + ": trial 51200 MiB: failed to allocate 51200 MiB"
+}
+
+// A line that the probe prints is set aside, so a failure is classed by its
+// own cause. A line that does not hold the pattern is not set aside.
+func TestClassifyExitSetsExpectedLinesAside(t *testing.T) {
+	const crash = -1073741819 // 0xC0000005
+	const portLine = "main: couldn't bind HTTP server socket, hostname: 127.0.0.1, port: 8081"
+	const oomLine = "cudaMalloc failed: out of memory"
+	expected := expectedLine()
+	tests := []struct {
+		name string
+		code int
+		log  string
+		want engine.ExitClass
+	}{
+		{"an expected line and a port line", 1, expected + "\n" + portLine, engine.ExitPortInUse},
+		{"a port line and an expected line after it", 1, portLine + "\n" + expected, engine.ExitPortInUse},
+		{"an expected line with a crash code", crash, expected, engine.ExitCrash},
+		{"an expected line alone, with a failure", 1, expected, engine.ExitUnknown},
+		{"a real out of memory line alone", 1, oomLine, engine.ExitOutOfMemory},
+		{"a real out of memory line after an expected line", 1, expected + "\n" + oomLine, engine.ExitOutOfMemory},
+		{"a real out of memory line before an expected line", 1, oomLine + "\n" + expected, engine.ExitOutOfMemory},
+		{"a real out of memory line between expected lines", 1, expected + "\n" + oomLine + "\n" + expected, engine.ExitOutOfMemory},
+		{"a line with a failure phrase and no pattern", 1, "llama_params: trial 51200 MiB: failed to allocate 51200 MiB", engine.ExitOutOfMemory},
+		{"a line with a failure phrase and no pattern, with a crash", crash, "llama_params: trial 51200 MiB: failed to allocate 51200 MiB", engine.ExitOutOfMemory},
+	}
+	a := New(Deps{})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := a.ClassifyExit(tt.code, tt.log); got != tt.want {
+				t.Errorf("ClassifyExit(%d, %q) = %q, want %q", tt.code, tt.log, got, tt.want)
+			}
+		})
+	}
+}
+
+// An expected line alone gives the class that a tail with no pattern gives.
+func TestExpectedLineAloneGivesTheNoPatternClass(t *testing.T) {
+	const crash = -1073741819 // 0xC0000005
+	a := New(Deps{})
+	for _, code := range []int{1, crash} {
+		want := a.ClassifyExit(code, "")
+		if got := a.ClassifyExit(code, expectedLine()); got != want {
+			t.Errorf("code %d: class = %q, want %q (the class with no pattern)", code, got, want)
+		}
+		if want == engine.ExitOutOfMemory {
+			t.Errorf("code %d: the no-pattern class is out of memory", code)
+		}
+	}
+}
+
+func TestWithoutExpectedNoise(t *testing.T) {
+	expected := expectedLine()
+	tests := []struct {
+		name, log, want string
+	}{
+		{"empty", "", ""},
+		{"no expected line", "a\nb", "a\nb"},
+		{"a line is set aside", "a\n" + expected + "\nb", "a\nb"},
+		{"the order stays", expected + "\na\n" + expected + "\nb", "a\nb"},
+		{"a line that resembles it stays", "llama_params: x", "llama_params: x"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := withoutExpectedNoise(tt.log); got != tt.want {
+				t.Errorf("withoutExpectedNoise(%q) = %q, want %q", tt.log, got, tt.want)
+			}
+		})
+	}
+}
