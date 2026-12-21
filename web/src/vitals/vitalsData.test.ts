@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 
-import { fakeVitals } from "../../test/fakeDaemon";
-import { appendSample, commitCharge, gpuMemory, seriesOf, usedOf, windowsRam } from "./vitalsData";
+import { fakeVitals } from "../test/fakeDaemon";
+import { appendSample, commitCharge, gpuMemory, isStaleSince, seriesOf, usedOf, VITALS_MAX_GAP_MS, windowsRam } from "./vitalsData";
 
 const GIB = 2 ** 30;
 
@@ -60,5 +60,19 @@ describe("the plate readings", () => {
   test("usedOf refuses a negative use", () => {
     expect(usedOf(-1, 10)).toBeNull();
     expect(usedOf(0, 10)).toEqual({ used: 0, total: 10 });
+  });
+});
+
+describe("isStaleSince", () => {
+  // Both times are on the browser's clock. The daemon's clock is not read here.
+  const arrived = 5_000;
+
+  test("a sample that arrived within the gap is current", () => {
+    expect(isStaleSince(arrived, arrived)).toBe(false);
+    expect(isStaleSince(arrived, arrived + VITALS_MAX_GAP_MS)).toBe(false);
+  });
+
+  test("a sample that arrived longer ago than the gap is stale", () => {
+    expect(isStaleSince(arrived, arrived + VITALS_MAX_GAP_MS + 1)).toBe(true);
   });
 });

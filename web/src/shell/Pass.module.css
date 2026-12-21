@@ -1,3 +1,5 @@
+/* The pass lays out its parts at their natural width first: the tickets, or
+   the empty line. The machine readings take the room that is left. */
 .pass {
   display: flex;
   flex: 1;
@@ -10,7 +12,7 @@
 
 /* The empty pass speaks in the serif: it is a flavoured line. */
 .empty {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   color: var(--ink);
@@ -27,11 +29,12 @@
   white-space: nowrap;
 }
 
-/* Tickets hang in a row. A row that is too long scrolls sideways, and a thin
-   scrollbar then shows that more tickets exist. */
+/* Tickets hang in a row. They keep their natural width. A row that has no
+   room for them even so scrolls sideways, and a thin scrollbar then shows
+   that more tickets exist. */
 .tickets {
   display: flex;
-  flex: 1;
+  flex: 0 1 auto;
   gap: var(--space-3);
   align-items: center;
   min-width: 0;

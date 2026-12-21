@@ -11,7 +11,7 @@ import { EmptyState } from "../../ui/EmptyState";
 import { formatAmount, formatPercent, sizeText } from "../../ui/format";
 import { Spark } from "../../ui/spark/Spark";
 import { sparkRange, sparkTop } from "../../ui/spark/sparkLine";
-import { seriesOf, VITALS_MAX_GAP_MS, VITALS_WINDOW_MS } from "./vitalsData";
+import { seriesOf, VITALS_MAX_GAP_MS, VITALS_WINDOW_MS } from "../../vitals/vitalsData";
 import styles from "./VitalsReadings.module.css";
 
 /** A reading with a history line. */

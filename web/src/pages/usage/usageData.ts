@@ -24,7 +24,7 @@ import {
   type UsageRequestsResponse,
 } from "../../api/types.gen";
 import type { StringKey } from "../../strings";
-import { usePageVisible } from "../home/vitalsData";
+import { usePageVisible } from "../../vitals/vitalsData";
 
 /** The spans that the page offers. */
 export type Span = "today" | "week" | "month";
