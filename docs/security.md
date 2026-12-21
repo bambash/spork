@@ -187,11 +187,16 @@ itself, and it does not fetch a newer catalog.
     built into Spork.
   - Spork then checks the size and the SHA-256 of the archive before it unpacks anything.
   - It unpacks under limits of size and number of files, and checks the layout before anything runs.
-  - The vLLM port has no signature. Spork checks the SHA-256 digests that the release API gives for its
-    archive and its wheel, and the wheel inside the archive. Spork checks the requirement files before
-    any `uv` command runs, and stops at a line that it does not accept.
-  - The packages of the vLLM environment are pinned by version, not by hash. `uv` checks the hash that
-    each index gives.
+  - The vLLM port has no signature. Spork checks these:
+    - The SHA-256 digest of the archive and of the wheel, from the release API.
+    - The wheel inside the archive, against the digest of the wheel asset.
+    - The three requirement files, before any `uv` command runs. A line that Spork does not accept
+      stops the install.
+  - One wheel comes from `github.com` by a direct link. Its requirement line holds its SHA-256.
+  - The vLLM environment pins each package by version, not by hash. A package that the requirement
+    files do not list resolves when the install runs.
+  - `uv` checks each file against the hash that its index gives. That check does not show a file
+    that someone replaced at the index.
 - **Unverified repositories.** A release that Spork cannot verify has only a checksum from the same
   release. Then:
   - That proves that the download is complete.

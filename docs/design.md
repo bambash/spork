@@ -566,17 +566,18 @@ Spork provides `uv` itself (one verified download) and never uses the system Pyt
 libraries of Basalt from NVIDIA itself when no copy on the machine has them, so a first install needs nothing
 on the disk.
 
-Spork installs Basalt now, from any repository. The vLLM port has a channel too (D65, D66): it is not signed, so
-its install takes the digests of the release API, checks the wheel inside the archive, and checks the requirement
-files before any `uv` command runs. An install is a job of these steps,
-each with a stable failure code:
+Spork installs Basalt from any repository. It installs llama.cpp and the vLLM port from the repository that their
+settings name. The vLLM port is not signed (D65), so its install takes the digests of the release API, checks the
+wheel inside the archive, and checks the requirement files before any `uv` command runs. The Python environment
+needs 4 GB for Basalt and about 10 GiB for the vLLM port, an estimate until its hardware run. An install is a job
+of these steps, each with a stable failure code:
 
 1. Read `release.json` of the release from the repository, and `release.json.minisig` when the release has one.
    From the default repository the signature of the pinned key must be valid. From another repository a valid
    signature makes the release verified, and otherwise the manifest is read as a list of checksums and the release
    is unverified. A valid signature must have the trusted comment `basalt v<version>`, and the manifest must name
    that version and its tag, so a mirror cannot serve an older release in place of the one asked for.
-2. Check the free space (twice the archive and 4 GB for the Python environment) and the driver:
+2. Check the free space (twice the archive, plus the Python environment of the engine: 4 GB for Basalt) and the driver:
    branch R616 or newer on Windows on Arm (FN-32), otherwise the minimum of the manifest. The driver
    version comes from the machine profile. A version that Spork cannot read is a warning.
 3. Download the archive and check its size and SHA-256 from the manifest before the file gets its

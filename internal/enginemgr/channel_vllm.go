@@ -3,6 +3,7 @@ package enginemgr
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -53,7 +54,9 @@ const (
 // vllmHosts are the host names that an install of the port contacts: the
 // release of the repository, the two package indexes, the files of the
 // package index, and the managed Python that uv downloads.
-var vllmHosts = []string{"github.com", "pypi.nvidia.com", "pypi.org", "files.pythonhosted.org"}
+func vllmHosts() []string {
+	return []string{"github.com", "pypi.nvidia.com", "pypi.org", "files.pythonhosted.org"}
+}
 
 // vllmChannel is the channel of the vLLM port. The adapter probes the new copy
 // at the end of an install.
@@ -200,7 +203,7 @@ func (c vllmChannel) Resolve(ctx context.Context, client *fetch.Client, repo Rep
 func (c vllmChannel) checkHome(home string) error {
 	if _, err := vllm.InstallEnv(nil, home, home); err != nil {
 		return fail(apitypes.InstallFailurePreflight,
-			"The Spork home holds a character that the vLLM install cannot take, so the install stops before the download. Move the home to a folder whose path has no quote, then try again.")
+			"The Spork home holds a character or a form in its path that the vLLM install cannot take, so the install stops before the download. Move the home to a folder whose path uses plain characters, then try again.")
 	}
 	return nil
 }
@@ -320,7 +323,7 @@ func (c vllmChannel) InstallFacts() InstallFacts {
 	return InstallFacts{
 		Advanced: true, NeedsConfirm: true,
 		PackageBytes: vllmDownloadBytes, DiskBytes: vllmDiskBytes,
-		Minutes: vllmMinutes, Hosts: append([]string(nil), vllmHosts...),
+		Minutes: vllmMinutes, Hosts: vllmHosts(),
 	}
 }
 
@@ -389,4 +392,25 @@ func readCapped(p string, limit int64) ([]byte, error) {
 	}
 	defer f.Close()
 	return io.ReadAll(io.LimitReader(f, limit+1))
+}
+
+// checkAnswer reads the answer of the port's check. An answer that is not the
+// check's JSON, or that names a failed check, fails the install with
+// doctor_failed. The detail names the failed checks by their codes.
+func (c vllmChannel) checkAnswer(stdout []byte) error {
+	problems, err := vllm.ReadCheckAnswer(stdout)
+	if err != nil {
+		return &failure{code: apitypes.InstallFailureDoctorFailed,
+			message: "The check of the port ended with code 0, but its answer cannot be read, so Spork does not record the copy as checked."}
+	}
+	if len(problems) == 0 {
+		return nil
+	}
+	codes := make([]string, 0, len(problems))
+	for _, p := range problems {
+		codes = append(codes, p.Code)
+	}
+	return &failure{code: apitypes.InstallFailureDoctorFailed,
+		message: fmt.Sprintf("The check of the port found %d failed checks. The detail names them.", len(problems)),
+		detail:  strings.Join(codes, ", ")}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -38,6 +39,9 @@ type Command struct {
 	Timeout time.Duration
 	// LogFile gets the output of the program.
 	LogFile string
+	// StdoutFile, when set, gets the standard output of the program instead of
+	// LogFile, and the run reads its first maxStdoutBytes into RunResult.Stdout.
+	StdoutFile string
 	// OnTail, when set, gets the last lines of the log every two seconds
 	// while the program runs.
 	OnTail func(lines []string)
@@ -48,6 +52,9 @@ type RunResult struct {
 	ExitCode int
 	// Tail holds the last lines of the output, at most 20.
 	Tail []string
+	// Stdout holds the standard output of the run, at most maxStdoutBytes, when
+	// the command named a StdoutFile. It is empty otherwise.
+	Stdout []byte
 }
 
 // Runner runs a program to its end. A program that ended, with any exit
@@ -75,7 +82,7 @@ func (r procRunner) Run(ctx context.Context, c Command) (RunResult, error) {
 	if err := os.MkdirAll(filepath.Dir(c.LogFile), 0o700); err != nil {
 		return RunResult{}, fmt.Errorf("make the log folder: %w", err)
 	}
-	id, err := r.procs.Start(ctx, proc.Spec{Program: c.Program, Args: c.Args, Env: c.Env, Dir: c.Dir, LogFile: c.LogFile})
+	id, err := r.procs.Start(ctx, proc.Spec{Program: c.Program, Args: c.Args, Env: c.Env, Dir: c.Dir, LogFile: c.LogFile, StdoutFile: c.StdoutFile})
 	if err != nil {
 		return RunResult{}, err
 	}
@@ -120,5 +127,24 @@ func (r procRunner) Run(ctx context.Context, c Command) (RunResult, error) {
 	if !known {
 		return RunResult{Tail: tail}, fmt.Errorf("the exit code of %s is not known", filepath.Base(c.Program))
 	}
-	return RunResult{ExitCode: code, Tail: tail}, nil
+	return RunResult{ExitCode: code, Tail: tail, Stdout: readStdout(c.StdoutFile)}, nil
+}
+
+// maxStdoutBytes bounds the standard output that a run keeps. The answer of
+// the port's check is a few kilobytes.
+const maxStdoutBytes = 1 << 20
+
+// readStdout returns the first maxStdoutBytes of the file at path. An empty
+// path, or a file that cannot be read, gives nothing.
+func readStdout(path string) []byte {
+	if path == "" {
+		return nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	data, _ := io.ReadAll(io.LimitReader(f, maxStdoutBytes))
+	return data
 }

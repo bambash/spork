@@ -795,6 +795,10 @@ func (w *work) doctor(ctx context.Context) (stepOutcome, error) {
 		return stepOutcome{}, fmt.Errorf("build the check of the copy: %w", err)
 	}
 	cmd.Timeout, cmd.LogFile, cmd.OnTail = timeout, w.logFile(apitypes.EngineInstallStepDoctor), w.tail
+	if _, ok := w.ch.(answerChannel); ok {
+		// The answer is read from standard output, which the log does not hold.
+		cmd.StdoutFile = filepath.Join(w.in.layout.LogsDir(), "installs", w.j.id+"-"+apitypes.EngineInstallStepDoctor+".out")
+	}
 	res, err := w.in.runner.Run(ctx, cmd)
 	w.tail(res.Tail)
 	switch {
@@ -808,6 +812,11 @@ func (w *work) doctor(ctx context.Context) (stepOutcome, error) {
 	case res.ExitCode != 0:
 		return stepOutcome{}, &failure{code: apitypes.InstallFailureDoctorFailed, detail: w.in.scrub.joinTail(res.Tail),
 			message: fmt.Sprintf("The doctor of %s found a problem with the new copy (exit code %d). The detail holds its last lines.", w.ch.Engine(), res.ExitCode)}
+	}
+	if ac, ok := w.ch.(answerChannel); ok {
+		if err := ac.checkAnswer(res.Stdout); err != nil {
+			return stepOutcome{}, err
+		}
 	}
 	w.checkState, w.checkAt = checkPassed, w.in.now().UTC()
 	return stepOutcome{note: "The doctor of the engine passed."}, nil

@@ -3,6 +3,7 @@ package enginemgr
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -100,7 +101,7 @@ func newVLFixture(t *testing.T, mutate func(*vlSetup)) *vlFixture {
 	fx := &vlFixture{
 		t: t, srv: srv, layout: layout,
 		host:   &fakeHost{driver: "621.12", runsOn: map[string]bool{}},
-		runner: &vlRunner{started: make(chan struct{}, 4), release: make(chan struct{}), home: layout.Home},
+		runner: &vlRunner{started: make(chan struct{}, 4), release: make(chan struct{}), home: layout.Home, answer: vlGoodAnswer},
 		ended:  make(chan apitypes.EngineInstall, 8),
 		free:   1 << 40,
 	}
@@ -250,10 +251,14 @@ type vlRunner struct {
 	failAt     int
 	hold       int
 	doctorExit int
-	started    chan struct{}
-	release    chan struct{}
+	// answer is the standard output of the check.
+	answer  string
+	started chan struct{}
+	release chan struct{}
 	// home is the folder that the fake environment names in pyvenv.cfg.
 	home string
+	// noPyvenv leaves pyvenv.cfg out of the environment, so the probe is broken.
+	noPyvenv bool
 }
 
 // Run answers the fake commands. A uv command creates the files of the
@@ -265,7 +270,7 @@ func (r *vlRunner) Run(ctx context.Context, c Command) (RunResult, error) {
 	if !isUV {
 		exit := r.doctorExit
 		r.mu.Unlock()
-		return RunResult{ExitCode: exit, Tail: []string{"invented check output"}}, nil
+		return RunResult{ExitCode: exit, Tail: []string{"invented check output"}, Stdout: []byte(r.answer)}, nil
 	}
 	r.uvRuns++
 	n := r.uvRuns
@@ -282,7 +287,7 @@ func (r *vlRunner) Run(ctx context.Context, c Command) (RunResult, error) {
 		return RunResult{ExitCode: 1, Tail: []string{"invented failure of uv"}}, nil
 	}
 	if c.Args[0] == "venv" {
-		if err := vlMakeVenv(c.Args[len(c.Args)-1], r.home); err != nil {
+		if err := vlMakeVenv(c.Args[len(c.Args)-1], r.home, !r.noPyvenv); err != nil {
 			return RunResult{}, err
 		}
 	}
@@ -292,7 +297,7 @@ func (r *vlRunner) Run(ctx context.Context, c Command) (RunResult, error) {
 // vlMakeVenv writes the files that the port's probe reads: the Python with an
 // Arm64 header, pyvenv.cfg, the vllm record and the torch libraries. The home
 // is the folder that pyvenv.cfg names, and it exists.
-func vlMakeVenv(venv, home string) error {
+func vlMakeVenv(venv, home string, pyvenv bool) error {
 	scripts := filepath.Join(venv, "Scripts")
 	site := filepath.Join(venv, "Lib", "site-packages")
 	files := map[string][]byte{
@@ -303,6 +308,9 @@ func vlMakeVenv(venv, home string) error {
 		filepath.Join(site, "torch", "lib", "cudart64_13.dll"):              []byte("invented"),
 		filepath.Join(site, "torch", "lib", "cublas64_13.dll"):              []byte("invented"),
 		filepath.Join(site, "vllm", "__init__.py"):                          []byte("invented"),
+	}
+	if !pyvenv {
+		delete(files, filepath.Join(venv, "pyvenv.cfg"))
 	}
 	for p, data := range files {
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -446,6 +454,9 @@ func TestVLLMWheelDigestMismatch(t *testing.T) {
 	fx := newVLFixture(t, func(s *vlSetup) { s.wheelInside = []byte("another wheel") })
 	job := fx.install()
 	wantInstallStop(t, job, "unpack", apitypes.InstallFailureHashMismatch)
+	if n := len(vlCommands(fx.runner)); n != 0 {
+		t.Errorf("the runner ran %d times, want none", n)
+	}
 	fx.assertNothingLeft()
 }
 
@@ -535,6 +546,30 @@ func TestVLLMResumeKeepsCache(t *testing.T) {
 		if data, err := os.ReadFile(p); err != nil || string(data) != "kept" {
 			t.Errorf("%s changed: %q, %v", p, data, err)
 		}
+	}
+	// A second try of the same version keeps the same folders and the files in
+	// them, and then it ends well.
+	cacheDir, pythonDir := filepath.Dir(cache), filepath.Dir(python)
+	beforeCache, err := os.Stat(cacheDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforePython, err := os.Stat(pythonDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.runner.failAt = 0
+	if again := fx.install(); again.State != apitypes.EngineInstallDone {
+		t.Fatalf("the second try: state %s, code %s (%s)", again.State, again.Code, again.Message)
+	}
+	if after, err := os.Stat(cacheDir); err != nil || !os.SameFile(beforeCache, after) {
+		t.Error("the uv cache folder is not the same folder after the second try")
+	}
+	if after, err := os.Stat(pythonDir); err != nil || !os.SameFile(beforePython, after) {
+		t.Error("the managed Python folder is not the same folder after the second try")
+	}
+	if data, err := os.ReadFile(cache); err != nil || string(data) != "kept" {
+		t.Errorf("the uv cache file changed after the second try: %q, %v", data, err)
 	}
 }
 
@@ -644,7 +679,7 @@ func vlRepoConfig(srv *lcServer) config.Config {
 func TestVLLMUVEnvKeepsTheSharedNames(t *testing.T) {
 	layout := config.Layout{Home: t.TempDir()}
 	var base []string
-	for _, name := range vllm.InstallInheritedNames() {
+	for _, name := range engine.InstallInheritedNames() {
 		base = append(base, name+"=invented")
 	}
 	base = append(base, "HF_TOKEN=invented", "UV_INDEX_URL=invented", "PIP_INDEX_URL=invented")
@@ -652,7 +687,7 @@ func TestVLLMUVEnvKeepsTheSharedNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range vllm.InstallInheritedNames() {
+	for _, name := range engine.InstallInheritedNames() {
 		if _, ok := envValue(env, name); !ok {
 			t.Errorf("uvEnv drops %s, which the port's install keeps", name)
 		}
@@ -690,4 +725,130 @@ func TestVLLMReleaseWithDigestsIsListedAsNewest(t *testing.T) {
 	if e := list.Releases[0]; !e.Installable || e.Blocked != "" || e.ArchiveBytes <= 0 {
 		t.Errorf("release = %+v, want installable with its archive size", e)
 	}
+}
+
+// vlGoodAnswer is the answer of a check that passed, in the form the port gives.
+const vlGoodAnswer = `{"ok": true, "checks": [{"name": "python", "ok": true, "detail": "invented"}]}`
+
+// TestVLLMCheckAnswerNotOKFailsTheInstall checks that an answer that says not
+// ok fails the install, even when the exit code is 0, and leaves no folder.
+func TestVLLMCheckAnswerNotOKFailsTheInstall(t *testing.T) {
+	fx := newVLFixture(t, nil)
+	fx.runner.answer = `{"ok": false, "checks": [{"name": "python", "ok": false, "detail": "invented"}]}`
+	job := fx.install()
+	wantInstallStop(t, job, "doctor", apitypes.InstallFailureDoctorFailed)
+	if !strings.Contains(job.Detail, "self_check_python") {
+		t.Errorf("detail %q does not name the failed check", job.Detail)
+	}
+	fx.assertNothingLeft()
+}
+
+// TestVLLMCheckAnswerUnreadableFailsTheInstall checks that an exit code 0 with
+// text that is not the answer fails the install, and leaves no folder.
+func TestVLLMCheckAnswerUnreadableFailsTheInstall(t *testing.T) {
+	fx := newVLFixture(t, nil)
+	fx.runner.answer = "the check printed something else"
+	job := fx.install()
+	wantInstallStop(t, job, "doctor", apitypes.InstallFailureDoctorFailed)
+	fx.assertNothingLeft()
+}
+
+// TestVLLMCheckAnswerOKRecordsPassed checks that an answer that says ok records
+// the check as passed.
+func TestVLLMCheckAnswerOKRecordsPassed(t *testing.T) {
+	fx := newVLFixture(t, nil)
+	fx.runner.answer = vlGoodAnswer
+	job := fx.install()
+	if job.State != apitypes.EngineInstallDone {
+		t.Fatalf("state %s, code %s (%s)", job.State, job.Code, job.Message)
+	}
+	if len(fx.host.registered) != 1 || fx.host.registered[0].Managed.Check != checkPassed {
+		t.Errorf("the record does not say that the check passed")
+	}
+}
+
+// TestVLLMExactNamesReachEachCommand checks the names of the environment that
+// reach each uv command and the check of the port: no other name reaches them.
+func TestVLLMExactNamesReachEachCommand(t *testing.T) {
+	fx := newVLFixture(t, nil)
+	if job := fx.install(); job.State != apitypes.EngineInstallDone {
+		t.Fatalf("state %s, code %s (%s)", job.State, job.Code, job.Message)
+	}
+	cmds := vlCommands(fx.runner)
+	if len(cmds) != 4 {
+		t.Fatalf("the runner saw %d commands, want 4", len(cmds))
+	}
+	wantUV := []string{"HTTPS_PROXY", "NO_COLOR", "PATH", "UV_CACHE_DIR", "UV_NO_CONFIG",
+		"UV_NO_PROGRESS", "UV_PYTHON_INSTALL_DIR", "UV_PYTHON_PREFERENCE"}
+	wantCheck := []string{"HF_HUB_OFFLINE", "PATH", "PYTHONIOENCODING", "PYTHONUNBUFFERED",
+		"VLLM_ENGINE_READY_TIMEOUT_S", "VLLM_NO_USAGE_STATS"}
+	for i, c := range cmds {
+		want := wantUV
+		if i == 3 {
+			want = wantCheck
+		}
+		if got := envNames(c.Env); !slices.Equal(got, want) {
+			t.Errorf("command %d names = %q, want %q", i+1, got, want)
+		}
+	}
+}
+
+// envNames returns the sorted names of NAME=value entries.
+func envNames(env []string) []string {
+	var names []string
+	for _, e := range env {
+		name, _, _ := strings.Cut(e, "=")
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// badUVEnvChannel is the vLLM channel with an environment for uv that names
+// an index, which the install must refuse.
+type badUVEnvChannel struct{ vllmChannel }
+
+func (c badUVEnvChannel) uvEnvironment(base []string, layout config.Layout) ([]string, error) {
+	env, err := c.vllmChannel.uvEnvironment(base, layout)
+	return append(env, "UV_INDEX_URL=https://example.invalid/simple"), err
+}
+
+// TestCommandEnvRefusesANameOutsideTheList checks that an environment of uv
+// that a channel gives with a name outside the list stops the install before uv
+// runs, and that the message names the variable and no value.
+func TestCommandEnvRefusesANameOutsideTheList(t *testing.T) {
+	layout := config.Layout{Home: t.TempDir()}
+	in := &Installer{environ: vlEnviron, layout: layout}
+	w := &work{in: in}
+	_, err := w.commandEnv(badUVEnvChannel{})
+	if err == nil {
+		t.Fatal("the environment with UV_INDEX_URL was accepted")
+	}
+	if !strings.Contains(err.Error(), "UV_INDEX_URL") || strings.Contains(err.Error(), "example.invalid") {
+		t.Errorf("message %q does not name the variable alone", err)
+	}
+	var coded interface{ InstallCode() string }
+	if !errors.As(err, &coded) || coded.InstallCode() != apitypes.InstallFailureInternal {
+		t.Errorf("error %v has no internal code", err)
+	}
+}
+
+// TestVLLMBrokenProbeLeavesNoFolder checks that a copy that the probe reports
+// as broken fails the install at register, and leaves no version folder.
+func TestVLLMBrokenProbeLeavesNoFolder(t *testing.T) {
+	fx := newVLFixture(t, nil)
+	fx.runner.noPyvenv = true
+	job := fx.install()
+	wantInstallStop(t, job, "register", apitypes.InstallFailureCopyBroken)
+	fx.assertNothingLeft()
+}
+
+// TestVLLMFailedRegisterLeavesNoFolder checks that a register that fails before
+// it records the copy leaves no version folder.
+func TestVLLMFailedRegisterLeavesNoFolder(t *testing.T) {
+	fx := newVLFixture(t, nil)
+	fx.host.registerFails = true
+	job := fx.install()
+	wantInstallStop(t, job, "register", apitypes.InstallFailureRegister)
+	fx.assertNothingLeft()
 }
