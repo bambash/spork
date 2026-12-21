@@ -22,9 +22,16 @@ The gateway also answers on `localhost` and `[::1]` with the same port. `spork s
 ## Load a model
 
 1. Open the **Serve** page.
-2. In **Models to serve**, select **Load** on a model. The model shows with its state and its load
-   progress.
-3. Wait until the state is ready.
+2. In **Models to serve**, select the model. Its row opens and shows the launch settings of the model.
+3. Optional: change the launch settings. To keep them for later loads, select **Save as the settings of this model**.
+4. Select **Load**. The model shows under **Running model** with its state and its load progress.
+5. Wait until the state is **Ready**.
+
+If you change no setting, **Load** sends no settings. Spork then uses the saved settings of the model, the proposal, or the engine defaults, as [Proposed settings](#proposed-settings) explains.
+
+To close a row without loading, select the model again. You can also press Esc when the focus is on the model or on a button of the row. Changes that you did not save are dropped.
+
+With more than eight models, the **Filter models** field narrows the list by name, engine, or format.
 
 Spork loads one model at a time. Other loads wait in a queue.
 
@@ -203,7 +210,7 @@ ignores the rest.
 
 To manage a proposal:
 
-- To put the proposed values into the form, select **Use the proposed settings**. Spork does not
+- To put the proposed values into the launch settings of the model, select **Use the proposed settings**. Spork does not
   load the model when you select it.
 - To stop the proposal for one model, select **Ignore the proposal**. The saved settings of the
   model do not change.

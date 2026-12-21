@@ -76,6 +76,17 @@ export function initialDraft(settings: readonly Setting[], saved: StartOptions, 
   return draft;
 }
 
+/** Reports whether two sets of fields hold the same values. */
+export function sameDraft(a: Draft, b: Draft): boolean {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  for (const key of keys) {
+    if (a[key] !== b[key]) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** The settings that the fields give, and the fields whose text is no number. */
 export interface ReadDraft {
   readonly options: StartOptions;
