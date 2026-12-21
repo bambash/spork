@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.4.0](https://github.com/bambash/spork/compare/v0.3.0...v0.4.0) (2026-12-21)
+
+
+### Features
+
+* **doctor:** report a home folder that other accounts can change ([#237](https://github.com/bambash/spork/issues/237)) ([5b30d1f](https://github.com/bambash/spork/commit/5b30d1f27a4c7c76f54fbb7b940dd0e7a5c9bcda))
+* **proc:** start an engine in a group and end its members with proof ([#236](https://github.com/bambash/spork/issues/236)) ([90b3f57](https://github.com/bambash/spork/commit/90b3f576feadc2172affebfa09aa9982c956b30b))
+* **web:** keep setup choices and invite a new owner from Home ([#247](https://github.com/bambash/spork/issues/247)) ([f0f962a](https://github.com/bambash/spork/commit/f0f962af49d3e445c887610b11514c48b1b1a79c))
+* **web:** show on the Serve page whether a model fits ([#231](https://github.com/bambash/spork/issues/231)) ([8e18ca3](https://github.com/bambash/spork/commit/8e18ca3298c09ef8aa411691c34cf7b5a8bbb376)), refs [#211](https://github.com/bambash/spork/issues/211)
+* **web:** show on the setup load step whether the model fits ([#249](https://github.com/bambash/spork/issues/249)) ([5c20be1](https://github.com/bambash/spork/commit/5c20be1c68398ed6d6dbbc4c516921322cbef845)), refs [#67](https://github.com/bambash/spork/issues/67)
+
+
+### Fixes
+
+* **cli:** leave a draft model out of load, run and their completion ([#251](https://github.com/bambash/spork/issues/251)) ([0451779](https://github.com/bambash/spork/commit/0451779649c862f9a11ce04e3da145bb784aa5d4))
+* **config:** refuse a home folder that other accounts can change ([#248](https://github.com/bambash/spork/issues/248)) ([cd91742](https://github.com/bambash/spork/commit/cd917423b26c1570dcc1ab1d45267f8d52dac357)), refs [#36](https://github.com/bambash/spork/issues/36)
+* **daemon:** read the machine once at the start so the fit check has a profile ([#262](https://github.com/bambash/spork/issues/262)) ([e5b1599](https://github.com/bambash/spork/commit/e5b159935e3b1f2141173c8aa6093d9d861a7b46)), refs [#261](https://github.com/bambash/spork/issues/261)
+* **engine:** write key files with the private write of store ([#235](https://github.com/bambash/spork/issues/235)) ([c1d0610](https://github.com/bambash/spork/commit/c1d0610c5c57a230a5a1945a88c5be54c5309477))
+* **fit:** do not report a Basalt pack that loads as one that will not fit ([#257](https://github.com/bambash/spork/issues/257)) ([c23202f](https://github.com/bambash/spork/commit/c23202fc0d9ce40b698ff4100caa7e0cb8384e07)), refs [#254](https://github.com/bambash/spork/issues/254)
+* **fit:** size the RAM tier of a Basalt pack from its placement and choose a step that helps ([#260](https://github.com/bambash/spork/issues/260)) ([e0d6620](https://github.com/bambash/spork/commit/e0d6620a3387d795b0d61824876fa778298684cb)), refs [#258](https://github.com/bambash/spork/issues/258)
+* **fleet:** refuse to load a draft model alone ([#250](https://github.com/bambash/spork/issues/250)) ([0d13e70](https://github.com/bambash/spork/commit/0d13e701d157f2888051f9be450d67675b1aae0e))
+* **fleet:** start each engine in a group and end what is left of it at a stop ([#253](https://github.com/bambash/spork/issues/253)) ([2c312e9](https://github.com/bambash/spork/commit/2c312e9dc2504a54d934c5f78dbf4b6e6024a6e2)), refs [#37](https://github.com/bambash/spork/issues/37)
+* **gateway:** leave a draft model out of the models a client can ask for ([#234](https://github.com/bambash/spork/issues/234)) ([d1901bc](https://github.com/bambash/spork/commit/d1901bcf0163eb07a3471ae90cf2979f257f1500))
+* **web:** free the event stream of a page that is hidden or put away ([#259](https://github.com/bambash/spork/issues/259)) ([357bedd](https://github.com/bambash/spork/commit/357bedd435e639803c69461244459e8f34fb432e)), refs [#256](https://github.com/bambash/spork/issues/256)
+* **web:** show a draft model as a draft and offer no load for it ([#252](https://github.com/bambash/spork/issues/252)) ([08f0aa9](https://github.com/bambash/spork/commit/08f0aa9f3745b0f26899e456921375fb73a6de53)), refs [#46](https://github.com/bambash/spork/issues/46)
+
 ## [0.3.0](https://github.com/bambash/spork/compare/v0.2.0...v0.3.0) (2026-12-21)
 
 
