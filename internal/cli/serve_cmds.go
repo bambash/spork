@@ -1,0 +1,1283 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"os/signal"
+	"slices"
+	"strings"
+	"text/tabwriter"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/spf13/cobra"
+
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/client"
+	"github.com/bambash/spork/internal/config"
+)
+
+// Exit codes of the commands that serve models. The codes 2, 3, 4, and 130
+// keep the meaning they have in the other commands.
+const (
+	// exitNotFound: no model fits the name, or more than one does.
+	exitNotFound = 5
+	// exitRefused: the daemon refused the request.
+	exitRefused = 6
+	// exitFailed: a load or an unload failed, or ended without an answer.
+	exitFailed = 7
+)
+
+// The stable codes of the errors of these commands. The daemon's own codes
+// are in apitypes.
+const (
+	codeNoAnswer      = "no_answer"
+	codePinFailed     = "pin_failed"
+	codeLoadMissing   = "load_missing"
+	codeLoadTimeout   = "load_timeout"
+	codeLoadStopped   = "load_stopped"
+	codeLoadFailed    = "load_failed"
+	codeUnloadTimeout = "unload_timeout"
+	codeUnloadFailed  = "unload_failed"
+	codeInterrupted   = "interrupted"
+)
+
+const (
+	// pollInterval is the time between two looks at the fleet while a
+	// command waits. Tests set a shorter one.
+	pollInterval = 500 * time.Millisecond
+	// pollCallTimeout is the longest wait for one look at the fleet.
+	pollCallTimeout = 10 * time.Second
+	// instanceMissingLimit is the number of looks in a row without the instance
+	// before a load counts as lost.
+	instanceMissingLimit = 5
+	// quietLimit is the time without a change, beyond the time that the
+	// engine allows for its load, before a wait gives up.
+	quietLimit = 2 * time.Minute
+	// unloadLimit is the longest wait for an instance to stop.
+	unloadLimit = 2 * time.Minute
+	// listLimit is the most candidates that a refusal of a model name lists.
+	listLimit = 10
+)
+
+// serveError is a message for the user with its exit code and its stable
+// code. detail follows the code, on lines of its own.
+type serveError struct {
+	exit          int
+	code, message string
+	detail        string
+}
+
+// Error returns the message, the code in brackets, and the detail.
+func (e serveError) Error() string { return e.message + " [" + e.code + "]" + e.detail }
+
+// ExitCode returns the exit code of the error.
+func (e serveError) ExitCode() int { return e.exit }
+
+// fleetAPI is what the serve commands ask of the daemon. *client.Client has
+// these methods.
+type fleetAPI interface {
+	Models(ctx context.Context) ([]apitypes.Model, error)
+	Fleet(ctx context.Context) ([]apitypes.Instance, error)
+	StartInstance(ctx context.Context, req apitypes.StartInstanceRequest) (apitypes.Instance, error)
+	StopInstance(ctx context.Context, id string) (apitypes.Instance, error)
+	FleetPolicy(ctx context.Context) (apitypes.FleetPolicy, error)
+	SetFleetPolicy(ctx context.Context, p apitypes.FleetPolicy) (apitypes.FleetPolicy, error)
+	Close()
+}
+
+// serveDeps are the parts of the serve commands that tests replace.
+type serveDeps struct {
+	layout func() (config.Layout, error)
+	api    func(config.Layout) (fleetAPI, error)
+	now    func() time.Time
+	// poll is the time between two looks at the fleet.
+	poll time.Duration
+	// interrupts delivers one value for each Ctrl+C until stop is called.
+	interrupts func() (ch <-chan struct{}, stop func())
+	// isTerminal reports whether a reader or a writer is a terminal.
+	isTerminal func(f any) bool
+}
+
+// defaultServeDeps returns the real dependencies.
+func defaultServeDeps() *serveDeps {
+	return &serveDeps{
+		layout: func() (config.Layout, error) {
+			layout, _, err := loadConfig()
+			return layout, err
+		},
+		api: func(layout config.Layout) (fleetAPI, error) {
+			c, err := client.New(layout)
+			if err != nil {
+				return nil, err
+			}
+			return c, nil
+		},
+		now:        time.Now,
+		poll:       pollInterval,
+		interrupts: notifyInterrupts,
+		isTerminal: func(f any) bool {
+			file, ok := f.(*os.File)
+			return ok && isTerminal(file)
+		},
+	}
+}
+
+// notifyInterrupts sends one value on the channel for each Ctrl+C. The stop
+// function gives the interrupt back to the system.
+func notifyInterrupts() (<-chan struct{}, func()) {
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt)
+	done := make(chan struct{})
+	out := make(chan struct{}, 1)
+	go func() {
+		for {
+			select {
+			case <-sig:
+				select {
+				case out <- struct{}{}:
+				default:
+				}
+			case <-done:
+				return
+			}
+		}
+	}()
+	return out, func() {
+		signal.Stop(sig)
+		close(done)
+	}
+}
+
+// psEntry is one instance as the JSON of the serve commands shows it. It is
+// the CLI's own shape, so a new field of apitypes.Instance does not change it.
+type psEntry struct {
+	Instance   string     `json:"instance"`
+	Model      string     `json:"model"`
+	ModelName  string     `json:"model_name"`
+	ServedName string     `json:"served_name"`
+	Engine     string     `json:"engine"`
+	State      string     `json:"state"`
+	Progress   *float64   `json:"progress"` // 0 to 1, or null
+	Port       int        `json:"port"`
+	StartedAt  time.Time  `json:"started_at"`
+	ReadyAt    *time.Time `json:"ready_at"` // null until ready
+	Pinned     bool       `json:"pinned"`
+	InFlight   int        `json:"in_flight"`
+	Failure    *psFailure `json:"failure"` // null unless the instance failed
+}
+
+// psFailure is why an instance failed, with the advice of the daemon.
+type psFailure struct {
+	Code     string `json:"code"`
+	Message  string `json:"message"`
+	Cause    string `json:"cause"`
+	NextStep string `json:"next_step"`
+	Action   string `json:"action"`
+}
+
+// entryOf returns the JSON shape of an instance.
+func entryOf(in apitypes.Instance, pinned bool) psEntry {
+	e := psEntry{
+		Instance:   in.ID,
+		Model:      in.Model,
+		ModelName:  in.ModelName,
+		ServedName: in.ServedName,
+		Engine:     in.EngineName,
+		State:      string(in.State),
+		Progress:   in.Progress,
+		Port:       in.Port,
+		StartedAt:  in.StartedAt,
+		ReadyAt:    in.ReadyAt,
+		Pinned:     pinned,
+		InFlight:   in.InFlight,
+	}
+	if f := in.Failure; f != nil {
+		e.Failure = &psFailure{Code: f.Code, Message: f.Message}
+		if a := f.Advice; a != nil {
+			e.Failure.Cause, e.Failure.NextStep, e.Failure.Action = a.Cause, a.NextStep, a.Action
+		}
+	}
+	return e
+}
+
+// modelRef is a model that a command can name: its ID, its name, and, for an
+// instance, the name that the engine serves it under.
+type modelRef struct {
+	ID, Name, ServedName string
+}
+
+// matchModel finds the model that arg names. The first step with exactly one
+// match wins. A step with two or more matches ends the search as ambiguous.
+//
+// The steps are: the ID equals arg; the served name equals arg; the name
+// equals arg without regard to case; the ID or the name starts with arg
+// without regard to case.
+func matchModel(cands []modelRef, arg string) (modelRef, error) {
+	lower := strings.ToLower(arg)
+	steps := []func(modelRef) bool{
+		func(m modelRef) bool { return m.ID == arg },
+		func(m modelRef) bool { return m.ServedName != "" && m.ServedName == arg },
+		func(m modelRef) bool { return strings.EqualFold(m.Name, arg) },
+		func(m modelRef) bool {
+			return strings.HasPrefix(strings.ToLower(m.ID), lower) || strings.HasPrefix(strings.ToLower(m.Name), lower)
+		},
+	}
+	for _, step := range steps {
+		var hits []modelRef
+		for _, c := range cands {
+			if step(c) {
+				hits = append(hits, c)
+			}
+		}
+		switch len(hits) {
+		case 0:
+			continue
+		case 1:
+			return hits[0], nil
+		default:
+			return modelRef{}, ambiguousModel(arg, hits)
+		}
+	}
+	return modelRef{}, unknownModel(arg, cands)
+}
+
+// unknownModel is the refusal for a name that fits no model. It lists up to
+// listLimit candidates.
+func unknownModel(arg string, cands []modelRef) error {
+	return serveError{exit: exitNotFound, code: apitypes.CodeModelNotFound,
+		message: fmt.Sprintf("Spork knows no model %q.", arg),
+		detail:  listModels(cands)}
+}
+
+// ambiguousModel is the refusal for a name that fits more than one model.
+func ambiguousModel(arg string, hits []modelRef) error {
+	return serveError{exit: exitNotFound, code: codeModelAmbiguous,
+		message: fmt.Sprintf("%q fits %d models. Pass more of the ID.", arg, len(hits)),
+		detail:  listModels(hits)}
+}
+
+// apiError turns an error of a call to the daemon into the error of the
+// command, with its exit code and its stable code.
+func apiError(err error) error {
+	if errors.Is(err, client.ErrNotRunning) {
+		return serveError{exit: exitNotRunning, code: codeNotRunning,
+			message: "Spork is not running. Start it with spork start, then run this command again."}
+	}
+	if errors.Is(err, client.ErrNoAnswer) {
+		return serveError{exit: exitNoAnswer, code: codeNoAnswer, message: noAnswerError(err).Error()}
+	}
+	var ce *client.Error
+	if errors.As(err, &ce) && ce.Code != "" {
+		return refusal(ce)
+	}
+	return fmt.Errorf("talk to Spork: %w", err)
+}
+
+// commandContext returns the context of a command, or a background context
+// when the command has none.
+func commandContext(cmd *cobra.Command) context.Context {
+	if ctx := cmd.Context(); ctx != nil {
+		return ctx
+	}
+	return context.Background()
+}
+
+// usageArgs checks the number of arguments of a serve command. A wrong
+// number is a wrong use, with exit code 2.
+func usageArgs(lo, hi int) cobra.PositionalArgs {
+	return func(cmd *cobra.Command, args []string) error {
+		if len(args) < lo || len(args) > hi {
+			return usageError{fmt.Errorf("%s takes %s", cmd.CommandPath(), argsText(lo, hi))}
+		}
+		for _, a := range args {
+			if strings.TrimSpace(a) == "" {
+				return usageError{fmt.Errorf("%s: a MODEL is empty", cmd.CommandPath())}
+			}
+		}
+		return nil
+	}
+}
+
+// argsText describes how many arguments a command takes.
+func argsText(lo, hi int) string {
+	switch {
+	case lo == 1 && hi == 1:
+		return "one MODEL"
+	case lo == hi:
+		return "no arguments"
+	default:
+		return "MODEL or --all"
+	}
+}
+
+// findActive returns the instance of the model that is ready, or else the
+// one that is starting or loading. A stopped or a failed instance is not
+// loaded.
+func findActive(fleet []apitypes.Instance, model string) (apitypes.Instance, bool) {
+	var found apitypes.Instance
+	ok := false
+	for _, in := range fleet {
+		if in.Model != model {
+			continue
+		}
+		if in.State == apitypes.InstanceReady {
+			return in, true
+		}
+		if !ok && (in.State == apitypes.InstanceStarting || in.State == apitypes.InstanceLoading) {
+			found, ok = in, true
+		}
+	}
+	return found, ok
+}
+
+// isEnded reports whether an instance has ended.
+func isEnded(in apitypes.Instance) bool {
+	return in.State == apitypes.InstanceStopped || in.State == apitypes.InstanceFailed
+}
+
+// progressWriter shows one line of progress. On a terminal it rewrites the
+// line. Elsewhere it writes a line for each change.
+type progressWriter struct {
+	w        io.Writer
+	terminal bool
+	last     string
+	width    int
+	drawn    bool
+}
+
+// show shows the line. Nothing is written when the line did not change.
+func (p *progressWriter) show(line string) {
+	if line == p.last {
+		return
+	}
+	p.last = line
+	if !p.terminal {
+		fmt.Fprintln(p.w, line)
+		return
+	}
+	n := utf8.RuneCountInString(line)
+	pad := max(p.width-n, 0)
+	fmt.Fprint(p.w, "\r"+line+strings.Repeat(" ", pad))
+	p.width = n
+	p.drawn = true
+}
+
+// clear removes the progress line of a terminal, so that a result starts on
+// a line of its own.
+func (p *progressWriter) clear() {
+	if p.terminal && p.drawn {
+		fmt.Fprint(p.w, "\r"+strings.Repeat(" ", p.width)+"\r")
+		p.drawn = false
+		p.width = 0
+		p.last = ""
+	}
+}
+
+// progressLine is the line of progress for an instance that loads.
+func progressLine(in apitypes.Instance) string {
+	var parts []string
+	if in.Progress != nil {
+		parts = append(parts, fmt.Sprintf("%d%%", int(math.Round(*in.Progress*100))))
+	}
+	if in.Detail != "" {
+		parts = append(parts, plain(in.Detail))
+	}
+	line := "Loading " + displayName(in)
+	if len(parts) > 0 {
+		line += ": " + strings.Join(parts, " ")
+	}
+	return line
+}
+
+// instanceByID finds the instance with the ID.
+func instanceByID(fleet []apitypes.Instance, id string) (apitypes.Instance, bool) {
+	for _, in := range fleet {
+		if in.ID == id {
+			return in, true
+		}
+	}
+	return apitypes.Instance{}, false
+}
+
+// newLoadCmd builds spork load.
+func newLoadCmd(deps *serveDeps) *cobra.Command {
+	if deps == nil {
+		deps = defaultServeDeps()
+	}
+	var o loadOptions
+	cmd := &cobra.Command{
+		Use:   "load MODEL",
+		Short: "Load a model and wait until Spork serves it",
+		Long: "Load a model. MODEL is the model ID, or its name, or the start of either when\n" +
+			"only one model fits. The command waits until the model is ready, and shows the\n" +
+			"progress on standard error. Spork loads one model at a time: unload the loaded\n" +
+			"model first with spork unload.\n\n" +
+			"Ctrl+C ends the wait only. Spork goes on loading the model.",
+		Args: usageArgs(1, 1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runLoad(commandContext(cmd), deps, args[0], o, cmd.OutOrStdout(), cmd.ErrOrStderr())
+		},
+	}
+	cmd.Flags().BoolVar(&o.pin, "pin", false, "pin the model, so that Spork does not unload it by itself")
+	cmd.Flags().BoolVar(&o.noWait, "no-wait", false, "start the load and return at once")
+	cmd.Flags().BoolVar(&o.json, "json", false, "print the instance as JSON")
+	return cmd
+}
+
+// loadOptions are the flags of spork load.
+type loadOptions struct {
+	pin, noWait, json bool
+}
+
+// newUnloadCmd builds spork unload.
+func newUnloadCmd(deps *serveDeps) *cobra.Command {
+	if deps == nil {
+		deps = defaultServeDeps()
+	}
+	var all, noWait, asJSON bool
+	cmd := &cobra.Command{
+		Use:   "unload [MODEL] [--all]",
+		Short: "Unload a model, or every loaded model",
+		Long: "Unload a model. MODEL is matched against the loaded models first, then against\n" +
+			"the models that Spork knows. Pass --all to unload every loaded model.\n\n" +
+			"The command waits until the model has stopped. Ctrl+C ends the wait, and the\n" +
+			"unload goes on.",
+		Args: usageArgs(0, 1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if all == (len(args) == 1) {
+				return usageError{errors.New("unload takes a MODEL or --all, and not both")}
+			}
+			var arg string
+			if len(args) == 1 {
+				arg = args[0]
+			}
+			return runUnload(commandContext(cmd), deps, arg, all, noWait, asJSON, cmd.OutOrStdout(), cmd.ErrOrStderr())
+		},
+	}
+	cmd.Flags().BoolVar(&all, "all", false, "unload every loaded model")
+	cmd.Flags().BoolVar(&noWait, "no-wait", false, "ask for the unload and return at once")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print the unloaded instances as JSON")
+	return cmd
+}
+
+// loadedTarget is the model that an unload names.
+type loadedTarget struct {
+	id, name string
+}
+
+// newPsCmd builds spork ps.
+func newPsCmd(deps *serveDeps) *cobra.Command {
+	if deps == nil {
+		deps = defaultServeDeps()
+	}
+	var all, asJSON bool
+	cmd := &cobra.Command{
+		Use:   "ps",
+		Short: "List the loaded models and their state",
+		Long: "List the instances of the models that Spork runs: the model, its state, how long\n" +
+			"it has been up, and whether it is pinned. --all adds the instances that ended.",
+		Args: usageArgs(0, 0),
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runPs(commandContext(cmd), deps, all, asJSON, cmd.OutOrStdout())
+		},
+	}
+	cmd.Flags().BoolVar(&all, "all", false, "also list the instances that ended")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print the instances as JSON")
+	return cmd
+}
+
+// upText is the time since the instance became ready, such as 45s, 12m, or
+// 3h05m. It is "-" before the instance is ready.
+func upText(in apitypes.Instance, now time.Time) string {
+	if in.ReadyAt == nil {
+		return "-"
+	}
+	d := max(now.Sub(*in.ReadyAt), 0)
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("%ds", int(d/time.Second))
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d/time.Minute))
+	default:
+		h := int(d / time.Hour)
+		m := int(d%time.Hour) / int(time.Minute)
+		return fmt.Sprintf("%dh%02dm", h, m)
+	}
+}
+
+// displayName is the name that people read for an instance's model.
+func displayName(in apitypes.Instance) string {
+	if in.ModelName != "" {
+		return plain(in.ModelName)
+	}
+	return plain(in.Model)
+}
+
+// listModels writes the candidates, one on each line, up to listLimit.
+func listModels(cands []modelRef) string {
+	var b strings.Builder
+	for i, c := range cands {
+		if i == listLimit {
+			fmt.Fprintf(&b, "\n  and %d more", len(cands)-listLimit)
+			break
+		}
+		fmt.Fprintf(&b, "\n  %s  %s", plain(c.ID), plain(c.Name))
+	}
+	return b.String()
+}
+
+// refusal turns an error answer of the daemon into the error of the command.
+// The advice of the daemon, when it has one, follows on lines of its own.
+func refusal(ce *client.Error) error {
+	message := plain(ce.Message)
+	if ce.Code == apitypes.CodeModelNotFound {
+		return serveError{exit: exitNotFound, code: ce.Code, message: message}
+	}
+	if ce.Status >= 500 && ce.Code != apitypes.CodeNoFreePort {
+		return serveError{exit: ExitError, code: plain(ce.Code), message: message}
+	}
+	detail := ""
+	if a, ok := adviceOf(ce.Detail); ok {
+		detail = fmt.Sprintf("\n  Cause: %s\n  Next step: %s", a.Cause, a.NextStep)
+	}
+	return serveError{exit: exitRefused, code: plain(ce.Code), message: message, detail: detail}
+}
+
+// adviceOf reads the advice of a refusal from its detail. The texts are made
+// safe for a terminal.
+func adviceOf(detail map[string]any) (apitypes.FailureAdvice, bool) {
+	raw, ok := detail["advice"]
+	if !ok || raw == nil {
+		return apitypes.FailureAdvice{}, false
+	}
+	data, err := json.Marshal(raw)
+	if err != nil {
+		return apitypes.FailureAdvice{}, false
+	}
+	var a apitypes.FailureAdvice
+	if err := json.Unmarshal(data, &a); err != nil {
+		return apitypes.FailureAdvice{}, false
+	}
+	a.Cause = plain(a.Cause)
+	a.NextStep = plain(a.NextStep)
+	a.ReportURL = plain(a.ReportURL)
+	return a, a.Cause != "" || a.NextStep != ""
+}
+
+// pinModel adds the model to the pinned models of the policy. It sends no
+// policy when the model is pinned already, and keeps the other values. A
+// failure says that the load goes on, because the daemon keeps it.
+func pinModel(ctx context.Context, api fleetAPI, model string) error {
+	p, err := bounded(ctx, api.FleetPolicy)
+	if err == nil && slices.Contains(p.Pinned, model) {
+		return nil
+	}
+	if err == nil {
+		p.Pinned = append(p.Pinned, model)
+		slices.Sort(p.Pinned)
+		_, err = bounded(ctx, func(c context.Context) (apitypes.FleetPolicy, error) {
+			return api.SetFleetPolicy(c, p)
+		})
+	}
+	if err != nil {
+		return serveError{exit: ExitError, code: codePinFailed, message: fmt.Sprintf(
+			"Spork did not pin %s: %s. Spork goes on loading it. See spork ps.", plain(model), plain(err.Error()))}
+	}
+	return nil
+}
+
+// pinnedFlag reports whether the policy pins the model. A policy that cannot
+// be read pins nothing here.
+func pinnedFlag(ctx context.Context, api fleetAPI, model string) bool {
+	p, err := bounded(ctx, api.FleetPolicy)
+	if err != nil {
+		return false
+	}
+	return slices.Contains(p.Pinned, model)
+}
+
+// loadFailure is the error of a load that ended without a ready engine. The
+// block names the cause and the next step, and never the log of the engine.
+func loadFailure(in apitypes.Instance) error {
+	name := displayName(in)
+	f := in.Failure
+	if f == nil {
+		return serveError{exit: exitFailed, code: codeLoadStopped, message: name + " did not load."}
+	}
+	code := plain(f.Code)
+	if code == "" {
+		code = codeLoadFailed
+	}
+	var b strings.Builder
+	if a := f.Advice; a != nil {
+		fmt.Fprintf(&b, "\n  Cause: %s\n  Next step: %s", plain(a.Cause), plain(a.NextStep))
+		switch a.Action {
+		case apitypes.AdviceActionDoctor:
+			b.WriteString("\n  Run spork doctor.")
+		case apitypes.AdviceActionReport:
+			fmt.Fprintf(&b, "\n  Report it: %s", plain(a.ReportURL))
+		}
+	} else if f.Message != "" {
+		b.WriteString("\n  " + plain(f.Message))
+	}
+	return serveError{exit: exitFailed, code: code, message: name + " did not load.", detail: b.String()}
+}
+
+// waitReady polls the daemon until the started instance is ready. It returns
+// the last instance that it saw, and an error when the load did not end in
+// ready. The seed is the instance that the start answered: it names the model
+// even when the first look at the fleet fails. Ctrl+C cancels the look in
+// flight, and ends the wait; the load goes on in the daemon.
+func waitReady(ctx context.Context, deps *serveDeps, api fleetAPI, seed apitypes.Instance, progress io.Writer) (apitypes.Instance, error) {
+	ictx, done := interruptible(ctx, deps)
+	defer done()
+	show := &progressWriter{w: progress, terminal: deps.isTerminal(progress)}
+	defer show.clear()
+
+	id := seed.ID
+	last := seed
+	var lastKey string
+	changed := deps.now()
+	missing := 0
+	for {
+		callCtx, cancel := context.WithTimeout(ictx, pollCallTimeout)
+		fleet, err := api.Fleet(callCtx)
+		cancel()
+		if ictx.Err() != nil {
+			return last, interruptedLoad(last)
+		}
+		switch {
+		case err == nil:
+			inst, found := instanceByID(fleet, id)
+			if !found {
+				missing++
+				if missing >= instanceMissingLimit {
+					return last, serveError{exit: exitFailed, code: codeLoadMissing,
+						message: fmt.Sprintf("The load of %s ended, and Spork no longer lists it.", displayName(last))}
+				}
+				break
+			}
+			missing = 0
+			last = inst
+			if inst.State == apitypes.InstanceReady {
+				show.clear()
+				return inst, nil
+			}
+			if inst.State == apitypes.InstanceFailed || inst.State == apitypes.InstanceStopped {
+				show.clear()
+				return inst, loadFailure(inst)
+			}
+			line := progressLine(inst)
+			if key := string(inst.State) + "|" + line; key != lastKey {
+				lastKey = key
+				changed = deps.now()
+			}
+			show.show(line)
+		case errors.Is(err, client.ErrNotRunning):
+			return last, serveError{exit: exitNotRunning, code: codeNotRunning,
+				message: fmt.Sprintf("Spork stopped while %s was loading.", displayName(last))}
+		case errors.Is(err, client.ErrNoAnswer) || errors.Is(err, context.DeadlineExceeded):
+			if show.terminal {
+				show.show("Spork is busy. Still waiting.")
+			}
+		default:
+			return last, apiError(err)
+		}
+		// A daemon that reports no ready timeout has no limit of its own, so
+		// the wait ends only with the load or with Ctrl+C.
+		if last.ReadyTimeoutSeconds > 0 &&
+			deps.now().Sub(changed) > time.Duration(last.ReadyTimeoutSeconds*float64(time.Second))+quietLimit {
+			return last, serveError{exit: exitFailed, code: codeLoadTimeout,
+				message: fmt.Sprintf("%s did not finish loading in time. See spork ps.", displayName(last))}
+		}
+		timer := time.NewTimer(deps.poll)
+		select {
+		case <-ictx.Done():
+			timer.Stop()
+			return last, interruptedLoad(last)
+		case <-timer.C:
+		}
+	}
+}
+
+// interruptedLoad is the error of a wait that a Ctrl+C ended.
+func interruptedLoad(last apitypes.Instance) error {
+	return serveError{exit: exitInterrupted, code: codeInterrupted,
+		message: fmt.Sprintf("Stopped waiting. Spork goes on loading %s. Stop it with spork unload %s.", displayName(last), plain(last.Model))}
+}
+
+// busyRefusal is the refusal of a start while another instance runs. It names
+// the model that is loaded, when the daemon gives its instance.
+func busyRefusal(ctx context.Context, api fleetAPI, ce *client.Error) error {
+	id, _ := ce.Detail["instance"].(string)
+	if id != "" {
+		if fleet, err := bounded(ctx, api.Fleet); err == nil {
+			if in, ok := instanceByID(fleet, id); ok {
+				return serveError{exit: exitRefused, code: plain(ce.Code),
+					message: fmt.Sprintf("Another model is loaded: %s. Unload it first with spork unload %s.", displayName(in), plain(in.Model))}
+			}
+		}
+	}
+	return serveError{exit: exitRefused, code: plain(ce.Code),
+		message: "Another model is loaded. Unload it first with spork unload --all."}
+}
+
+// runLoad starts the model, or attaches to its load, and waits for it.
+func runLoad(ctx context.Context, deps *serveDeps, arg string, o loadOptions, stdout, stderr io.Writer) error {
+	layout, err := deps.layout()
+	if err != nil {
+		return err
+	}
+	api, err := deps.api(layout)
+	if err != nil {
+		return apiError(err)
+	}
+	defer api.Close()
+
+	// Human text goes to standard error when the output is JSON.
+	result := stdout
+	if o.json {
+		result = stderr
+	}
+
+	models, err := bounded(ctx, api.Models)
+	if err != nil {
+		return apiError(err)
+	}
+	cands := make([]modelRef, 0, len(models))
+	for _, m := range models {
+		cands = append(cands, modelRef{ID: m.ID, Name: m.Name})
+	}
+	model, err := matchModel(cands, arg)
+	if err != nil {
+		return err
+	}
+
+	fleet, err := bounded(ctx, api.Fleet)
+	if err != nil {
+		return apiError(err)
+	}
+	cur, attached := findActive(fleet, model.ID)
+	if attached && cur.State == apitypes.InstanceReady {
+		fmt.Fprintf(result, "%s is already loaded.\n", plain(model.Name))
+	}
+	if !attached {
+		req := apitypes.StartInstanceRequest{Model: model.ID}
+		started, err := bounded(ctx, func(c context.Context) (apitypes.Instance, error) {
+			return api.StartInstance(c, req)
+		})
+		if err != nil {
+			var ce *client.Error
+			if errors.As(err, &ce) && ce.Code == apitypes.CodeBusy {
+				return busyRefusal(ctx, api, ce)
+			}
+			return apiError(err)
+		}
+		cur = started
+	}
+	if o.pin {
+		if err := pinModel(ctx, api, model.ID); err != nil {
+			if o.json {
+				if werr := writeJSON(stdout, entryOf(cur, false)); werr != nil {
+					return werr
+				}
+			}
+			return err
+		}
+	}
+
+	final := cur
+	var waitErr error
+	switch {
+	case final.State == apitypes.InstanceReady:
+	case o.noWait:
+		fmt.Fprintf(result, "Spork is loading %s. See it with spork ps.\n", displayName(final))
+		if o.json {
+			return writeJSON(stdout, entryOf(final, o.pin))
+		}
+		return nil
+	default:
+		var got apitypes.Instance
+		got, waitErr = waitReady(ctx, deps, api, final, stderr)
+		if got.ID != "" {
+			final = got
+		}
+	}
+
+	pinned := pinnedFlag(ctx, api, model.ID)
+	if o.json && final.ID != "" {
+		if err := writeJSON(stdout, entryOf(final, pinned)); err != nil {
+			return err
+		}
+	}
+	if waitErr != nil {
+		return waitErr
+	}
+	line := fmt.Sprintf("%s is ready. Clients call it as %s.", displayName(final), plain(final.ServedName))
+	if final.LoadSeconds != nil {
+		line += fmt.Sprintf(" It loaded in %.1f s.", *final.LoadSeconds)
+	}
+	fmt.Fprintln(result, line)
+	if pinned {
+		fmt.Fprintln(result, "Pinned: Spork does not unload it by itself.")
+	}
+	return nil
+}
+
+// resolveModel matches MODEL against the models that Spork knows, and the
+// models of the instances that have not ended. The library is searched first
+// by the same steps as load: an exact match on a library model wins over a
+// prefix of a loaded one, and a prefix counts only when it is unique across
+// both.
+func resolveModel(ctx context.Context, api fleetAPI, fleet []apitypes.Instance, arg string) (loadedTarget, error) {
+	models, err := bounded(ctx, api.Models)
+	if err != nil {
+		return loadedTarget{}, apiError(err)
+	}
+	var cands []modelRef
+	index := map[string]int{}
+	for _, m := range models {
+		index[m.ID] = len(cands)
+		cands = append(cands, modelRef{ID: m.ID, Name: m.Name})
+	}
+	for _, in := range fleet {
+		if isEnded(in) {
+			continue
+		}
+		if i, ok := index[in.Model]; ok {
+			cands[i].ServedName = in.ServedName
+			continue
+		}
+		index[in.Model] = len(cands)
+		cands = append(cands, modelRef{ID: in.Model, Name: displayName(in), ServedName: in.ServedName})
+	}
+	ref, err := matchModel(cands, arg)
+	if err != nil {
+		return loadedTarget{}, err
+	}
+	return loadedTarget{id: ref.ID, name: ref.Name}, nil
+}
+
+// waitStopped polls the daemon until the instance has ended. An instance that
+// the daemon no longer lists has ended too. An instance that failed to stop
+// is an error. Ctrl+C cancels the look in flight and ends the wait; the stop
+// goes on in the daemon.
+func waitStopped(ctx context.Context, deps *serveDeps, api fleetAPI, in apitypes.Instance) (apitypes.Instance, error) {
+	ictx, done := interruptible(ctx, deps)
+	defer done()
+	name := displayName(in)
+	deadline := deps.now().Add(unloadLimit)
+	last := in
+	for {
+		callCtx, cancel := context.WithTimeout(ictx, pollCallTimeout)
+		fleet, err := api.Fleet(callCtx)
+		cancel()
+		if ictx.Err() != nil {
+			return last, interruptedUnload(name)
+		}
+		switch {
+		case err == nil:
+			got, found := instanceByID(fleet, in.ID)
+			if !found {
+				return last, nil
+			}
+			last = got
+			if got.State == apitypes.InstanceStopped {
+				return got, nil
+			}
+			if got.State == apitypes.InstanceFailed {
+				detail := ""
+				if got.Failure != nil && got.Failure.Message != "" {
+					detail = "\n  " + plain(got.Failure.Message)
+				}
+				code := codeUnloadFailed
+				if got.Failure != nil && got.Failure.Code != "" {
+					code = plain(got.Failure.Code)
+				}
+				return got, serveError{exit: exitFailed, code: code,
+					message: fmt.Sprintf("Spork could not confirm that %s unloaded.", name), detail: detail}
+			}
+		case errors.Is(err, client.ErrNotRunning):
+			return last, serveError{exit: exitNotRunning, code: codeNotRunning,
+				message: fmt.Sprintf("Spork stopped while %s was unloading.", name)}
+		case errors.Is(err, client.ErrNoAnswer) || errors.Is(err, context.DeadlineExceeded):
+			// A busy daemon: the wait goes on until the limit.
+		default:
+			return last, apiError(err)
+		}
+		if deps.now().After(deadline) {
+			return last, serveError{exit: exitFailed, code: codeUnloadTimeout,
+				message: fmt.Sprintf("%s did not unload in time. See spork ps.", name)}
+		}
+		timer := time.NewTimer(deps.poll)
+		select {
+		case <-ictx.Done():
+			timer.Stop()
+			return last, interruptedUnload(name)
+		case <-timer.C:
+		}
+	}
+}
+
+// interruptedUnload is the error of a wait for an unload that a Ctrl+C ended.
+// The unload goes on in the daemon.
+func interruptedUnload(name string) error {
+	return serveError{exit: exitInterrupted, code: codeInterrupted,
+		message: fmt.Sprintf("Stopped waiting. Spork goes on unloading %s. See spork ps.", name)}
+}
+
+// unloadEntry is one target of spork unload in its JSON: the psEntry of the
+// instance, and what happened to it.
+type unloadEntry struct {
+	psEntry
+	Outcome string `json:"outcome"`
+	Error   string `json:"error,omitempty"`
+}
+
+// The outcomes of one target of spork unload.
+const (
+	outcomeStopped       = "stopped"
+	outcomeRequested     = "requested"
+	outcomeGone          = "gone"
+	outcomeInterrupted   = "interrupted"
+	outcomeFailed        = "failed"
+	outcomeDaemonStopped = "daemon_stopped"
+)
+
+// runUnload stops the instances of the model, or of every model. It asks each
+// target to stop and waits for each, so one failure does not end the others.
+// Every outcome is printed, and the exit code is the worst one.
+func runUnload(ctx context.Context, deps *serveDeps, arg string, all, noWait, asJSON bool, stdout, stderr io.Writer) error {
+	layout, err := deps.layout()
+	if err != nil {
+		return err
+	}
+	api, err := deps.api(layout)
+	if err != nil {
+		return apiError(err)
+	}
+	defer api.Close()
+
+	result := stdout
+	if asJSON {
+		result = stderr
+	}
+	fleet, err := bounded(ctx, api.Fleet)
+	if err != nil {
+		return apiError(err)
+	}
+	var targets []apitypes.Instance
+	if all {
+		for _, in := range fleet {
+			if !isEnded(in) {
+				targets = append(targets, in)
+			}
+		}
+		if len(targets) == 0 {
+			fmt.Fprintln(result, "No model is loaded.")
+			return writeUnloaded(stdout, asJSON, nil)
+		}
+	} else {
+		target, err := resolveModel(ctx, api, fleet, arg)
+		if err != nil {
+			return err
+		}
+		for _, in := range fleet {
+			if !isEnded(in) && in.Model == target.id {
+				targets = append(targets, in)
+			}
+		}
+		if len(targets) == 0 {
+			fmt.Fprintf(result, "%s is not loaded.\n", plain(target.name))
+			return writeUnloaded(stdout, asJSON, nil)
+		}
+	}
+
+	pins := map[string]bool{}
+	pinnedOf := func(model string) bool {
+		v, ok := pins[model]
+		if !ok {
+			v = pinnedFlag(ctx, api, model)
+			pins[model] = v
+		}
+		return v
+	}
+	var entries []unloadEntry
+	var worst error
+	interrupted := false
+loop:
+	for _, in := range targets {
+		name := displayName(in)
+		if in.InFlight > 0 {
+			fmt.Fprintln(stderr, replyLine(name, in.InFlight))
+		}
+		got, err := bounded(ctx, func(c context.Context) (apitypes.Instance, error) {
+			return api.StopInstance(c, in.ID)
+		})
+		if err != nil {
+			var ce *client.Error
+			if errors.As(err, &ce) && ce.Code == apitypes.CodeInstanceNotFound {
+				entries = append(entries, unloadEntry{psEntry: entryOf(in, pinnedOf(in.Model)), Outcome: outcomeGone})
+				continue
+			}
+			reason := apiError(err)
+			var se serveError
+			if errors.As(reason, &se) && se.exit == exitNotRunning {
+				fmt.Fprintln(stderr, "spork: "+reason.Error())
+				entries = append(entries, unloadEntry{psEntry: entryOf(in, false), Outcome: outcomeDaemonStopped, Error: reason.Error()})
+				worst = worseOf(worst, reason)
+				break loop
+			}
+			failure := serveError{exit: exitFailed, code: codeUnloadFailed,
+				message: name + " did not stop.", detail: "\n  " + reason.Error()}
+			fmt.Fprintln(stderr, "spork: "+failure.Error())
+			entries = append(entries, unloadEntry{psEntry: entryOf(in, pinnedOf(in.Model)), Outcome: outcomeFailed, Error: failure.Error()})
+			worst = worseOf(worst, failure)
+			continue
+		}
+		if got.ID == "" || got.Model == "" {
+			got = in
+		}
+		if noWait || interrupted {
+			fmt.Fprintf(result, "Spork is unloading %s.\n", name)
+			if pinnedOf(got.Model) {
+				fmt.Fprintf(result, "%s stays pinned for its next load.\n", name)
+			}
+			entries = append(entries, unloadEntry{psEntry: entryOf(got, pinnedOf(got.Model)), Outcome: outcomeRequested})
+			continue
+		}
+
+		final, werr := waitStopped(ctx, deps, api, got)
+		if final.ID == "" {
+			final = got
+		}
+		pinned := pinnedOf(final.Model)
+		entry := unloadEntry{psEntry: entryOf(final, pinned), Outcome: outcomeStopped}
+		if werr == nil {
+			fmt.Fprintf(result, "Unloaded %s.\n", name)
+			if pinned {
+				fmt.Fprintf(result, "%s stays pinned for its next load.\n", name)
+			}
+			entries = append(entries, entry)
+			continue
+		}
+		var se serveError
+		entry.Error = werr.Error()
+		fmt.Fprintln(stderr, "spork: "+werr.Error())
+		worst = worseOf(worst, werr)
+		switch {
+		case errors.As(werr, &se) && se.exit == exitInterrupted:
+			entry.Outcome = outcomeInterrupted
+			interrupted = true
+		case errors.As(werr, &se) && se.exit == exitNotRunning:
+			entry.Outcome = outcomeDaemonStopped
+			entries = append(entries, entry)
+			break loop
+		default:
+			entry.Outcome = outcomeFailed
+		}
+		entries = append(entries, entry)
+	}
+	if err := writeUnloaded(stdout, asJSON, entries); err != nil {
+		return err
+	}
+	if worst == nil {
+		return nil
+	}
+	return exitOnly(exitOf(worst))
+}
+
+// writeUnloaded prints the JSON of an unload. Without --json it prints nothing.
+func writeUnloaded(w io.Writer, asJSON bool, entries []unloadEntry) error {
+	if !asJSON {
+		return nil
+	}
+	if entries == nil {
+		entries = []unloadEntry{}
+	}
+	return writeJSON(w, map[string][]unloadEntry{"unloaded": entries})
+}
+
+// replyLine says how many replies a stop cuts off.
+func replyLine(name string, n int) string {
+	if n == 1 {
+		return fmt.Sprintf("%s has 1 reply in flight. It ends now.", name)
+	}
+	return fmt.Sprintf("%s has %d replies in flight. They end now.", name, n)
+}
+
+// runPs prints the instances of the daemon.
+func runPs(ctx context.Context, deps *serveDeps, all, asJSON bool, stdout io.Writer) error {
+	layout, err := deps.layout()
+	if err != nil {
+		return err
+	}
+	api, err := deps.api(layout)
+	if err != nil {
+		return apiError(err)
+	}
+	defer api.Close()
+
+	fleet, err := bounded(ctx, api.Fleet)
+	if err != nil {
+		return apiError(err)
+	}
+	// A policy that cannot be read shows as unknown, and the list still runs.
+	policy, policyErr := bounded(ctx, api.FleetPolicy)
+	pinnedOf := func(model string) (bool, bool) {
+		return slices.Contains(policy.Pinned, model), policyErr == nil
+	}
+
+	var rows []apitypes.Instance
+	for _, in := range fleet {
+		if all || !isEnded(in) {
+			rows = append(rows, in)
+		}
+	}
+	if asJSON {
+		entries := make([]psEntry, 0, len(rows))
+		for _, in := range rows {
+			pinned, _ := pinnedOf(in.Model)
+			entries = append(entries, entryOf(in, pinned))
+		}
+		return writeJSON(stdout, map[string][]psEntry{"instances": entries})
+	}
+	if len(rows) == 0 {
+		_, err := fmt.Fprintln(stdout, "No model is loaded. Load one with spork load MODEL.")
+		return err
+	}
+	now := deps.now()
+	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "MODEL\tSERVED AS\tENGINE\tSTATE\tUP\tPINNED\tINSTANCE")
+	for _, in := range rows {
+		pinned, known := pinnedOf(in.Model)
+		pin := "-"
+		switch {
+		case !known:
+			pin = "?"
+		case pinned:
+			pin = "yes"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			plain(in.Model), plain(in.ServedName), plain(in.EngineName), stateText(in), upText(in, now), pin, plain(in.ID))
+	}
+	return tw.Flush()
+}
+
+// stateText is the state of an instance for people: the progress of a load,
+// and the code of a failure.
+func stateText(in apitypes.Instance) string {
+	switch in.State {
+	case apitypes.InstanceStarting, apitypes.InstanceLoading:
+		if in.Progress != nil {
+			return fmt.Sprintf("%s %d%%", in.State, int(math.Round(*in.Progress*100)))
+		}
+	case apitypes.InstanceFailed:
+		if in.Failure != nil && in.Failure.Code != "" {
+			return "failed (" + plain(in.Failure.Code) + ")"
+		}
+	}
+	return string(in.State)
+}
+
+// plain makes a text that comes from the daemon or from a model file safe for
+// a terminal. It writes every control character as a plain escape, such as
+// \u001b, so that no escape sequence reaches the screen.
+func plain(s string) string {
+	if strings.IndexFunc(s, unicode.IsControl) < 0 {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			fmt.Fprintf(&b, `\u%04x`, r)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// bounded runs one call to the daemon with the call timeout, so that a call
+// that hangs cannot hold the command.
+func bounded[T any](ctx context.Context, call func(context.Context) (T, error)) (T, error) {
+	cctx, cancel := context.WithTimeout(ctx, serveCallTimeout)
+	defer cancel()
+	return call(cctx)
+}
+
+// interruptible returns a context that ends at a Ctrl+C, and a function that
+// releases the interrupt. A Ctrl+C is a cancel of the context.
+func interruptible(ctx context.Context, deps *serveDeps) (context.Context, func()) {
+	interrupts, stop := deps.interrupts()
+	ictx, cancel := context.WithCancel(ctx)
+	go func() {
+		select {
+		case <-interrupts:
+			cancel()
+		case <-ictx.Done():
+		}
+	}()
+	return ictx, func() {
+		cancel()
+		stop()
+	}
+}
+
+// exitOnly ends the command with a code. The command has printed its lines,
+// so the error has no text.
+type exitOnly int
+
+// Error returns no text.
+func (e exitOnly) Error() string { return "" }
+
+// ExitCode returns the code.
+func (e exitOnly) ExitCode() int { return int(e) }
+
+// exitOf returns the exit code of an error.
+func exitOf(err error) int {
+	var coded interface{ ExitCode() int }
+	if errors.As(err, &coded) {
+		return coded.ExitCode()
+	}
+	return ExitError
+}
+
+// rankExit orders the exit codes of an unload: a daemon that stopped is the
+// worst, then a failure, then an interrupt.
+func rankExit(code int) int {
+	switch code {
+	case exitNotRunning:
+		return 3
+	case exitFailed:
+		return 2
+	case exitInterrupted:
+		return 1
+	}
+	return 0
+}
+
+// worseOf returns the error whose exit code ranks worse.
+func worseOf(a, b error) error {
+	if a == nil {
+		return b
+	}
+	if b == nil {
+		return a
+	}
+	if rankExit(exitOf(b)) > rankExit(exitOf(a)) {
+		return b
+	}
+	return a
+}
+
+// serveCallTimeout is the longest wait for one call to the daemon that is not a
+// look in a wait.
+const serveCallTimeout = 30 * time.Second

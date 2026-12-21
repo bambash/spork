@@ -25,16 +25,19 @@ The commands, in the order that `spork --help` lists them:
 | `spork keys list` | List the API keys: ID, name, scope, creation time, and last use. |
 | `spork keys revoke ID` | Revoke an API key. Requests with it are refused at once. |
 | `spork launch TOOL [--model MODEL] [-- ARGS...]` | Start a coding agent with the model that Spork serves. `TOOL` is `claude-code`, `codex`, `opencode`, `pi`, `openclaw`, or `hermes`. |
+| `spork load MODEL [--pin] [--no-wait] [--json]` | Load a model and wait until Spork serves it. `--pin` keeps the model loaded. `--no-wait` returns at once. |
 | `spork models rm MODEL [--yes]` | Delete a model of the main models folder, after a preview. Spork must be running. |
 | `spork open` | Open the workbench in the default browser, signed in. Starts Spork first when it is not running. |
 | `spork password clear` | Clear the workbench password. Sign-in from other devices is then off. |
 | `spork password set [--stdin]` | Set the workbench password for sign-in from other devices. It asks twice and shows nothing. |
+| `spork ps [--all] [--json]` | List the models that Spork runs: the state, the time since ready, and whether the model is pinned. `--all` adds the instances that ended. |
 | `spork report [--run ID]... [--json]` | Print a device report of this laptop and its benchmark results, in Markdown. Spork must be running. Spork sends the report nowhere. |
 | `spork restart [--wait DURATION \| --now]` | Stop Spork and start it again in the background. Loaded models keep running. |
 | `spork serve [--demo] [--control-port PORT] [--gateway-port PORT]` | Run Spork in the terminal, with its log on the screen. Ctrl+C stops it. |
 | `spork start` | Start Spork in the background and wait until it answers. |
 | `spork status [--json]` | Show whether Spork runs, its addresses, its version, its uptime, and a newer release of Spork that the daemon knows of. In network mode, it lists each `https://` address under **Network**, and the fingerprint of the authority under **Certificate**. With `--json`, the keys `newer_version` and `newer_url` hold that release, or are empty. |
 | `spork stop [--engines] [--wait DURATION \| --now]` | Stop Spork. Loaded models keep running unless you pass `--engines`. |
+| `spork unload MODEL \| --all [--no-wait] [--json]` | Unload a model, or every loaded model. The command waits until the model stops, unless you pass `--no-wait`. |
 | `spork version [--json]` | Print the version of this build. When the daemon runs and knows of a newer release of Spork, a second line on standard error names it. |
 
 The rules of `spork config set`:
@@ -43,10 +46,67 @@ The rules of `spork config set`:
 - A list takes one value for each entry.
 - An empty value, `""`, clears a list.
 
+### Serve models from the terminal
+
+```
+spork load demo-mirepoix-9b --pin
+spork ps
+spork unload --all
+```
+
+- `MODEL` is a model ID, a served name, or a name. It can also be the start of an ID or a name when one model fits.
+- `load` refuses while another model is loaded. Run `spork unload` first.
+- `unload` names only the model that you pass. A prefix of a loaded model stops nothing when the library holds the name exactly.
+- Ctrl+C during a wait ends the wait. The load or unload goes on, and `spork unload` stops a load.
+
+- Results go to standard output. Progress, notes, and errors go to standard error.
+- With `--json`, standard output holds one JSON document, and the human text moves to standard error.
+- Every error keeps its code in brackets.
+- With `--json`, a failed command still prints the entry of the instance on standard output, when one exists.
+
+`spork load` prints this while the model loads, on standard error. Each change of state gets its own line.
+
+```
+Loading Sourdough 7B: 42% loading tensors
+Loading Sourdough 7B: 97% loading tensors
+```
+
+When the model is ready, `spork load` prints this on standard output.
+
+```
+Sourdough 7B is ready. Clients call it as sourdough-7b. It loaded in 12.4 s.
+Pinned: Spork does not unload it by itself.
+```
+
+A load that fails prints its cause and its next step on standard error, and exits with 7.
+
+```
+spork: Sourdough 7B did not load. [engine_exited]
+  Cause: The engine ran out of memory while it loaded the model.
+  Next step: Lower the context length in the launch settings, then load again.
+```
+
+`spork ps` prints one line for each instance, with a header. It shows `?` in the `PINNED` column when the policy cannot be read.
+
+```
+MODEL         SERVED AS     ENGINE  STATE  UP   PINNED  INSTANCE
+sourdough-7b  sourdough-7b  Basalt  ready  12m  yes     i-k3v9x2ab
+```
+
+`spork unload` prints one line for each model that it unloads. A model with replies in flight gets one line on standard error before the stop.
+
+```
+Unloaded Sourdough 7B.
+Sourdough 7B stays pinned for its next load.
+```
+
+With `--json`, `spork unload` prints `{"unloaded": [...]}`. Each entry holds the fields of `spork ps --json` and an `outcome`: `stopped`, `requested`, `gone`, `interrupted`, `failed`, or `daemon_stopped`. An entry with `failed` also holds `error`.
+
 ## Flags
 
 | Flag | Commands | What it does |
 |---|---|---|
+| `--all` | `unload`, `ps` | `unload`: unload every loaded model. `ps`: also list the instances that ended. |
 | `--check ID` | `doctor` | Run only the check with this ID. |
 | `--control-port PORT` | `serve` | The port of the workbench and the control API, in place of `control.port`. `0` lets the system choose. With `--demo`, the system chooses unless you name a port. |
 | `--demo` | `serve` | Run with a pretend engine and pretend models, in a temporary home folder that Spork removes when it stops. A later demo removes the folder of a demo that ended without this cleanup. |
@@ -54,9 +114,11 @@ The rules of `spork config set`:
 | `--fix ID` | `doctor` | Preview the fix with this ID, and apply it after a yes. Doctor offers no fix today. |
 | `--force` | `cert export` | Replace the file if it exists. |
 | `--gateway-port PORT` | `serve` | The port of the gateway, in place of `gateway.port`. `0` lets the system choose. With `--demo`, the system chooses unless you name a port. |
-| `--json` | `cert show`, `config show`, `doctor`, `report`, `status`, `version` | Print JSON for a script. The keys of `status --json` are the same in every state. |
+| `--json` | `cert show`, `config show`, `doctor`, `load`, `ps`, `report`, `status`, `unload`, `version` | Print JSON for a script. The keys of `status --json` are the same in every state. |
 | `--model MODEL` | `launch` | The model ID or the served name. For every tool except Claude Code, it must be the model of the tool's settings file. |
+| `--no-wait` | `load`, `unload` | Return at once, without waiting for the model to load or stop. |
 | `--now` | `stop`, `restart` | Stop at once and cut the replies in flight. |
+| `--pin` | `load` | Pin the model, so that Spork does not unload it by itself. |
 | `--run ID` | `report` | Put the saved benchmark with this ID in the report. Repeat it for more, up to 10. Without it, the report holds the newest finished benchmark. |
 | `--scope SCOPE` | `keys create` | `inference`, the default, or `inference+models` to also list the models and load one on demand. |
 | `--stdin` | `password set` | Read the password from one line of standard input, for a script. |
@@ -71,11 +133,15 @@ The rules of `spork config set`:
 | Code | Meaning |
 |---|---|
 | 0 | Done. |
-| 1 | An error. The message ends with its code in brackets, such as `[port_in_use]`. |
+| 1 | An error. The message ends with its code in brackets, such as `[port_in_use]`. A `load --pin` that fails ends with 1, and the load goes on. |
 | 2 | The command was called wrongly, such as with an unknown flag. |
-| 3 | Spork is not running. From `status`, `stop`, `open`, `restart`, and `report`. |
-| 4 | Spork did not answer in time. From `status`, `stop`, `open`, `restart`, and `report`. |
+| 3 | Spork is not running. From `status`, `stop`, `open`, `restart`, `report`, `load`, `unload`, and `ps`. |
+| 4 | Spork did not answer in time. From `status`, `stop`, `open`, `restart`, `report`, `load`, `unload`, and `ps`. |
+| 5 | No model fits the name, or more than one does. From `load` and `unload`. |
+| 6 | Spork refused the request, such as when another model is loaded. From `load` and `unload`. |
+| 7 | The load failed, or the wait ran out of time. From `load` and `unload`. |
 | 130 | `spork serve` ended at once at a second Ctrl+C. |
+| 130 | Ctrl+C during the wait of `load` or `unload`. The load or unload goes on. |
 
 `spork launch` ends with the exit code of the agent. `spork doctor` ends with 0 also when a finding
 fails: read the grade.
