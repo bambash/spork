@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -413,5 +414,86 @@ func writeFile(t *testing.T, path, content string) {
 	}
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestStartRefusesWhilePendingProcessRuns: an entry that waits for Recover blocks a
+// start while its converter may still run. Plan says so too.
+func TestStartRefusesWhilePendingProcessRuns(t *testing.T) {
+	h := newHarness(t, blockConverter, nil)
+	id := unfinished(t, h)
+	h.svc.st.Pending = []*running{{JobID: "p-0123456789ab", WorkDir: filepath.Join(h.models, workFolder, "p-0123456789ab"), Process: id}}
+	_, err := h.svc.Start(context.Background(), h.request())
+	var pe *Error
+	if !errors.As(err, &pe) || pe.Code != apitypes.CodePrepJobRunning || pe.Detail["job"] != "p-0123456789ab" {
+		t.Fatalf("Start error = %v, want %s for the pending job", err, apitypes.CodePrepJobRunning)
+	}
+	plan, err := h.svc.Plan(context.Background(), h.request())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Blockers) != 1 || plan.Blockers[0].Code != apitypes.CodePrepJobRunning {
+		t.Errorf("plan blockers = %+v, want job_running", plan.Blockers)
+	}
+}
+
+// TestStartIgnoresAPendingEntryThatIsGone: an entry whose process is gone, or that
+// never had one, does not block a start.
+func TestStartIgnoresAPendingEntryThatIsGone(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	h.svc.st.Pending = []*running{
+		{JobID: "p-0123456789ab", WorkDir: filepath.Join(h.models, workFolder, "p-0123456789ab"), Process: proc.Identity{PID: 9, Created: 9}},
+		{JobID: "p-0123456789ac", WorkDir: filepath.Join(h.models, workFolder, "p-0123456789ac")},
+	}
+	if _, err := h.svc.Start(context.Background(), h.request()); err != nil {
+		t.Fatalf("Start refused for a gone pending entry: %v", err)
+	}
+	if end := h.waitEnd(); end.State != apitypes.PrepJobDone {
+		t.Errorf("job ended with state %q", end.State)
+	}
+}
+
+// TestStartRefusesALinkedWorkArea: a .spork-prep folder that is a link refuses the start
+// before any folder is made under it. The system may refuse to make the link.
+func TestStartRefusesALinkedWorkArea(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	target := t.TempDir()
+	if err := os.Symlink(target, filepath.Join(h.models, workFolder)); err != nil {
+		t.Skipf("the system refuses to make a link, so the case is not run: %v", err)
+	}
+	_, err := h.svc.Start(context.Background(), h.request())
+	if got := errorCode(err); got != apitypes.CodePrepNoHardLink {
+		t.Fatalf("Start error code = %q (%v), want %s", got, err, apitypes.CodePrepNoHardLink)
+	}
+	if n := len(h.procs.startedSpecs()); n != 0 {
+		t.Errorf("a refused start ran %d processes", n)
+	}
+	if entries, _ := os.ReadDir(target); len(entries) != 0 {
+		t.Errorf("the folder the link points at got %d entries", len(entries))
+	}
+}
+
+// TestEstimateSecondsClamps: a rate so small that the estimate does not fit an
+// integer stops at half the largest int64.
+func TestEstimateSecondsClamps(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	h.svc.st.History = []Record{{RecipeID: "gguf-deepseek41", State: apitypes.PrepJobDone, SourceBytes: 1, Seconds: 1e18}}
+	got := h.svc.estimateSeconds("gguf-deepseek41", math.MaxInt64)
+	if got == nil || *got != math.MaxInt64/2 {
+		t.Errorf("estimateSeconds = %v, want the clamp", got)
+	}
+}
+
+// TestPlanCommandUsesTheInterpreterFlags: the command that a plan shows starts with
+// the same flags that a run gets.
+func TestPlanCommandUsesTheInterpreterFlags(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	plan, err := h.svc.Plan(context.Background(), h.request())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := append([]string{h.engines.eng.Python}, interpreterFlags()...)
+	if len(plan.Command) < len(want) || !slices.Equal(plan.Command[:len(want)], want) {
+		t.Errorf("plan command = %q, want to start with %q", plan.Command, want)
 	}
 }

@@ -26,7 +26,7 @@ func TestSpawnArgsStartsWithTheInterpreterFlags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := append([]string{"-I", "-B", "-X", "utf8", script}, args...)
+	want := append(append(interpreterFlags(), script), args...)
 	if !slices.Equal(got, want) {
 		t.Errorf("spawnArgs = %q, want %q", got, want)
 	}
@@ -89,12 +89,7 @@ func TestArgumentsReachTheConverter(t *testing.T) {
 	spec := specs[0]
 	work := filepath.Join(h.models, workFolder, started.ID)
 	out := filepath.Join(work, "out", "Example-7B-Q4_K_M.basalt")
-	want := []string{
-		"-I", "-B", "-X", "utf8", h.convs.conv.Script,
-		"--gguf", h.src.Path,
-		"--out", out,
-		"--name", "Example-7B-Q4_K_M",
-	}
+	want := append(interpreterFlags(), h.convs.conv.Script, "--gguf", h.src.Path, "--out", out, "--name", "Example-7B-Q4_K_M")
 	if !slices.Equal(spec.Args, want) {
 		t.Errorf("Args = %q\nwant %q", spec.Args, want)
 	}
@@ -109,7 +104,7 @@ func TestArgumentsReachTheConverter(t *testing.T) {
 	}
 	for _, kv := range spec.Env {
 		name, _, _ := strings.Cut(kv, "=")
-		for _, bad := range []string{"HF_TOKEN", "GITHUB_TOKEN", "GH_TOKEN", "SPORK_ADMIN_KEY", "LD_PRELOAD", "PYTHONPATH", "PYTHONSTARTUP", "CUDA_INJECTION64_PATH"} {
+		for _, bad := range hostileNames {
 			if strings.EqualFold(name, bad) {
 				t.Errorf("the converter environment holds %s", bad)
 			}
@@ -541,6 +536,27 @@ func TestDoneJobCarriesSlowerPack(t *testing.T) {
 	if !slices.Contains(end.Warnings, apitypes.PrepWarningSlowerPack) {
 		t.Errorf("warnings = %v, want %s", end.Warnings, apitypes.PrepWarningSlowerPack)
 	}
+	// After a restart the history holds the job. Jobs and Overview must agree.
+	again, err := New(h.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := again.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	list, err := again.Jobs(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ov, err := again.Overview(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, jobs := range map[string][]apitypes.PrepJob{"jobs": list.Jobs, "overview": ov.Jobs} {
+		if len(jobs) == 0 || !slices.Contains(jobs[0].Warnings, apitypes.PrepWarningSlowerPack) {
+			t.Errorf("after a restart, %s warnings = %v, want %s", name, jobs, apitypes.PrepWarningSlowerPack)
+		}
+	}
 }
 
 // TestJobRunsWithAStubbedFleetAndRAM is a guard that the fakes give a clean plan.
@@ -552,5 +568,41 @@ func TestPlanIsCleanForTheDefaultHarness(t *testing.T) {
 	}
 	if len(plan.Blockers) != 0 {
 		t.Fatalf("blockers = %+v", plan.Blockers)
+	}
+}
+
+// TestWatchReadsTheLogOnATick drives the tick path of the job: the log line is written
+// before the tick, and the job shows the section only after the tick reads the log.
+func TestWatchReadsTheLogOnATick(t *testing.T) {
+	run := func(ctx context.Context, spec proc.Spec) int {
+		appendLine(spec.LogFile, converterSectionRow("layers/0", 0.001, 100))
+		<-ctx.Done()
+		return 1
+	}
+	h := newHarness(t, run, func(_ *Options, h *harness) {
+		h.clock.tick = make(chan time.Time)
+	})
+	started, err := h.svc.Start(context.Background(), h.request())
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-h.procs.started
+	h.clock.tick <- time.Now()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		list, err := h.svc.Jobs(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(list.Jobs) > 0 && list.Jobs[0].Section == "layers/0" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the tick did not read the log")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if _, err := h.svc.Cancel(context.Background(), started.ID); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -32,6 +32,9 @@ type logReader struct {
 
 // read emits the complete lines that were written since the last read. A missing
 // file is not an error: the process may not have written yet.
+//
+// One pass reads up to the size that Stat gave at its start. A writer that never
+// stops cannot hold the pass; the rest is read on the next tick.
 func (r *logReader) read(emit func(string)) {
 	f, err := os.Open(r.path)
 	if err != nil {
@@ -42,7 +45,8 @@ func (r *logReader) read(emit func(string)) {
 	if err != nil {
 		return
 	}
-	if st.Size() < r.off {
+	size := st.Size()
+	if size < r.off {
 		// The file was truncated or replaced by a shorter one.
 		r.off = 0
 		r.reset()
@@ -53,8 +57,9 @@ func (r *logReader) read(emit func(string)) {
 	if r.buf == nil {
 		r.buf = make([]byte, readBlock)
 	}
-	for {
-		n, err := f.Read(r.buf)
+	for r.off < size {
+		want := min(int64(len(r.buf)), size-r.off)
+		n, err := f.Read(r.buf[:want])
 		if n > 0 {
 			r.off += int64(n)
 			r.feed(r.buf[:n], emit)

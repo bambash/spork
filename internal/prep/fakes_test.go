@@ -21,6 +21,9 @@ import (
 // so a test that needs a stop to time out sets it before the start.
 type fakeClock struct {
 	expireWaits bool
+	// tick, when set, is the channel that the log of a job is read on. A test
+	// sends on it to drive the tick path.
+	tick chan time.Time
 }
 
 func (c *fakeClock) Now() time.Time { return time.Now() }
@@ -36,6 +39,9 @@ func (c *fakeClock) After(time.Duration) <-chan time.Time {
 }
 
 func (c *fakeClock) Every(time.Duration) (<-chan time.Time, func()) {
+	if c.tick != nil {
+		return c.tick, func() {}
+	}
 	return make(chan time.Time), func() {}
 }
 
@@ -410,6 +416,7 @@ type harness struct {
 	mem     *fakeMemory
 	space   *fakeSpace
 	clock   *fakeClock
+	opts    Options
 	ended   chan apitypes.PrepJob
 	svc     *Service
 }
@@ -491,6 +498,7 @@ func newHarness(t *testing.T, run func(context.Context, proc.Spec) int, edit fun
 	if err != nil {
 		t.Fatal(err)
 	}
+	h.opts = opts
 	h.svc = svc
 	return h
 }

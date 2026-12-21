@@ -15,8 +15,7 @@ import (
 const rolePrefix = "prep-role-"
 
 // TestMain runs the fake converter when the script path of the arguments names a
-// role. Otherwise it runs the tests. The fake converter ignores the interpreter
-// flags, as an interpreter runs its script.
+// role. Otherwise it runs the tests.
 func TestMain(m *testing.M) {
 	if role := roleOf(os.Args); role != "" {
 		os.Exit(converterRole(role))
@@ -24,13 +23,13 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// roleOf returns the role named by the script of a converter run, or "".
-// The script is the sixth argument: the interpreter flags come first.
+// roleOf returns the role named by the script of a converter run, or "". The
+// arguments are the program, the six interpreter flags, and then the script.
 func roleOf(args []string) string {
-	if len(args) < 6 || args[1] != "-I" {
+	if len(args) < 8 || args[1] != "-E" {
 		return ""
 	}
-	name := filepath.Base(args[5])
+	name := filepath.Base(args[7])
 	role, ok := strings.CutPrefix(name, rolePrefix)
 	if !ok {
 		return ""

@@ -303,3 +303,160 @@ func TestRecoverRemovesAPendingFolder(t *testing.T) {
 		t.Errorf("pending = %d, want none", len(st.Pending))
 	}
 }
+
+// TestRecoverStopsAliveProcessBeforeTheFolderChecks: the models folder changed after
+// the job started. The converter that the state names is still stopped, its history
+// record is written, and the old folder stays, because the proofs fail.
+func TestRecoverStopsAliveProcessBeforeTheFolderChecks(t *testing.T) {
+	h := newHarness(t, blockConverter, nil)
+	id := unfinished(t, h)
+	r := runningFor(h, "p-0123456789ab")
+	r.Process = id
+	writeFile(t, filepath.Join(r.WorkDir, "out", "x.basalt"), "partial")
+	saveRunning(t, h, r)
+	h.models = filepath.Join(t.TempDir(), "other-models")
+	if err := os.MkdirAll(h.models, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if h.procs.Alive(id) {
+		t.Errorf("the converter of the state still runs")
+	}
+	if stops := h.procs.stopCalls(); len(stops) != 1 || stops[0].id != id {
+		t.Errorf("Stop calls = %+v, want one for the recorded process", stops)
+	}
+	st := stateOf(t, h)
+	if len(st.History) != 1 || st.History[0].State != apitypes.PrepJobInterrupted {
+		t.Errorf("history = %+v, want one interrupted record", st.History)
+	}
+	if _, err := os.Stat(filepath.Join(r.WorkDir, "out", "x.basalt")); err != nil {
+		t.Errorf("the old folder was removed although the proofs failed: %v", err)
+	}
+}
+
+// TestRecoverKeepsACompletePackAfterACrash: every link exists and is the same file as
+// its work copy, but Published was not saved. The pack is complete: it stays, the job
+// is done in the history, and the work folder goes.
+func TestRecoverKeepsACompletePackAfterACrash(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	const jobID = "p-0123456789ab"
+	r := runningFor(h, jobID)
+	work := filepath.Join(r.WorkDir, "out", "Example.basalt")
+	if err := os.MkdirAll(filepath.Dir(work), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeTestPack(t, work, []testSection{{Name: "layers/0", Data: []byte("layer")}}, packOpts{})
+	target := filepath.Join(h.models, "Example.basalt")
+	if err := os.Link(work, target); err != nil {
+		t.Fatal(err)
+	}
+	r.Targets = []string{target}
+	saveRunning(t, h, r)
+
+	if err := h.svc.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(target); err != nil {
+		t.Errorf("the complete pack was removed: %v", err)
+	}
+	if _, err := os.Stat(r.WorkDir); !os.IsNotExist(err) {
+		t.Errorf("the work folder is still there: %v", err)
+	}
+	st := stateOf(t, h)
+	if len(st.History) != 1 || st.History[0].State != apitypes.PrepJobDone || st.History[0].Code != "" {
+		t.Fatalf("history = %+v, want one done record", st.History)
+	}
+	rec := st.History[0]
+	if len(rec.OutputFiles) != 1 || rec.OutputFiles[0] != target || rec.PackBytes == 0 || rec.Sections != 2 {
+		t.Errorf("record = %+v, want the output, the bytes and the section count of the pack", rec)
+	}
+	if st.Running != nil || len(st.Pending) != 0 {
+		t.Errorf("running %v, pending %d; want both empty", st.Running, len(st.Pending))
+	}
+}
+
+// TestRecoverRollsBackAPartialLink: the first name is linked and the second is not.
+// The own link goes; a foreign file at the second name stays.
+func TestRecoverRollsBackAPartialLink(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	r := runningFor(h, "p-0123456789ab")
+	work1 := filepath.Join(r.WorkDir, "out", "Example-01.basalt")
+	work2 := filepath.Join(r.WorkDir, "out", "Example-02.basalt")
+	writeFile(t, work1, "a")
+	writeFile(t, work2, "b")
+	target1 := filepath.Join(h.models, "Example-01.basalt")
+	target2 := filepath.Join(h.models, "Example-02.basalt")
+	if err := os.Link(work1, target1); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, target2, "foreign")
+	r.Targets = []string{target1, target2}
+	saveRunning(t, h, r)
+
+	if err := h.svc.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(target1); !os.IsNotExist(err) {
+		t.Errorf("the own link is still there: %v", err)
+	}
+	if data, err := os.ReadFile(target2); err != nil || string(data) != "foreign" {
+		t.Errorf("the foreign file changed or went: %q, %v", data, err)
+	}
+	if st := stateOf(t, h); len(st.History) != 1 || st.History[0].State != apitypes.PrepJobInterrupted {
+		t.Errorf("history = %+v, want one interrupted record", st.History)
+	}
+}
+
+// TestRecoverRemovesLinkProbeLeftovers: the two probe files with the prefix go. A
+// folder with the prefix and a file without it stay.
+func TestRecoverRemovesLinkProbeLeftovers(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	root := filepath.Join(h.models, workFolder)
+	writeFile(t, filepath.Join(root, linkProbePrefix+"old-a"), "x")
+	writeFile(t, filepath.Join(root, linkProbePrefix+"old-b"), "x")
+	if err := os.MkdirAll(filepath.Join(root, linkProbePrefix+"dir"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(root, "keep.txt"), "keep")
+	if err := h.svc.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, gone := range []string{linkProbePrefix + "old-a", linkProbePrefix + "old-b"} {
+		if _, err := os.Stat(filepath.Join(root, gone)); !os.IsNotExist(err) {
+			t.Errorf("the probe leftover %s is still there", gone)
+		}
+	}
+	for _, kept := range []string{linkProbePrefix + "dir", "keep.txt"} {
+		if _, err := os.Stat(filepath.Join(root, kept)); err != nil {
+			t.Errorf("%s was removed: %v", kept, err)
+		}
+	}
+}
+
+// TestJobFolderPattern: a job ID is used in a path only when it matches the pattern.
+// The table covers the cases that the pattern alone must refuse.
+func TestJobFolderPattern(t *testing.T) {
+	tests := []struct {
+		id   string
+		want bool
+	}{
+		{"p-0123456789ab", true},
+		{"p-0123456789AB", false},
+		{"", false},
+		{"p-0123456789a", false},
+		{"p-0123456789abc", false},
+		{"p-0123456789ab/", false},
+		{"p-0123456789a\\", false},
+		{"p-..23456789ab", false},
+		{"../p-0123456789ab", false},
+		{"p-0123456789ab ", false},
+		{"x-0123456789ab", false},
+	}
+	for _, tt := range tests {
+		if got := jobFolder.MatchString(tt.id); got != tt.want {
+			t.Errorf("jobFolder.MatchString(%q) = %v, want %v", tt.id, got, tt.want)
+		}
+	}
+}

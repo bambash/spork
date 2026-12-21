@@ -6,11 +6,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -206,51 +208,58 @@ func (s *Service) Recover(ctx context.Context) error {
 			st.Pending = append(st.Pending, r)
 		}
 	}
+	s.removeLinkProbes(dir)
 	s.logUnnamed(dir, names)
 	s.st = st
 	return saveState(s.statePath, st)
 }
 
 // settle acts on one entry of the state. It returns true when the entry must
-// wait for a later Recover. When st is not nil, the entry was a running job: its
-// record goes into the history.
+// wait for a later Recover. When st is not nil, the entry was a running job, and
+// its history record goes into st.
+//
+// The order matters. A converter that the state names is stopped first, whatever
+// the folders look like: a converter that runs untracked is worse than a folder
+// that stays. The record of a running job comes next. The folder is removed last,
+// and only when the proofs hold for the models folder that is set now.
 func (s *Service) settle(ctx context.Context, dir string, r *running, st *stateFile) (keep bool) {
 	log := s.opts.Logger
-	if !jobFolder.MatchString(r.JobID) {
-		log.Warn("drop a prep entry whose job ID is not valid")
-		return false
-	}
-	if dir == "" || !filepath.IsAbs(dir) {
-		log.Warn("keep a prep folder until the models folder is set", "job", r.JobID)
-		return true
-	}
-	if r.WorkDir != filepath.Join(dir, workFolder, r.JobID) {
-		log.Warn("refuse a prep entry that names another folder", "job", r.JobID)
-		return false
-	}
-	if st != nil {
-		rec := r.Record
-		rec.EndedAt = s.opts.Clock.Now()
-		rec.State = apitypes.PrepJobInterrupted
-		rec.Code = apitypes.PrepFailureInterrupted
-		if r.Published {
-			rec.State = apitypes.PrepJobDone
-			rec.Code = ""
-			rec.OutputFiles = r.Targets
-		}
-		st.History = appendHistory(st.History, rec)
-	}
 	if r.Process != (proc.Identity{}) && s.opts.Procs.Alive(r.Process) {
 		if err := s.opts.Procs.Stop(ctx, r.Process, proc.StopOptions{}); err != nil {
 			log.Warn("stop the converter of an unfinished prep job", "job", r.JobID, "error", err)
 			return true
 		}
 		if s.opts.Procs.Alive(r.Process) {
-			log.Warn("the converter of an unfinished prep job still runs; its folder stays", "job", r.JobID)
+			log.Warn("the converter of an unfinished prep job still runs; its entry waits", "job", r.JobID)
 			return true
 		}
 	}
-	if !r.Published {
+
+	complete := r.Published || packComplete(r)
+	if st != nil {
+		rec := r.Record
+		rec.EndedAt = s.opts.Clock.Now()
+		rec.State = apitypes.PrepJobInterrupted
+		rec.Code = apitypes.PrepFailureInterrupted
+		if complete {
+			rec.State = apitypes.PrepJobDone
+			rec.Code = ""
+			rec.OutputFiles = r.Targets
+			rec.PackBytes, rec.Sections = packSize(r)
+		}
+		st.History = appendHistory(st.History, rec)
+	}
+
+	if !jobFolder.MatchString(r.JobID) {
+		log.Warn("drop a prep entry whose job ID is not valid")
+		return false
+	}
+	if dir == "" || !filepath.IsAbs(dir) || r.WorkDir != filepath.Join(dir, workFolder, r.JobID) {
+		log.Warn("drop a prep entry whose folder is not the one the models folder gives",
+			"job", r.JobID, "folder", filepath.Base(r.WorkDir))
+		return false
+	}
+	if !complete {
 		for _, t := range r.Targets {
 			if filepath.Dir(t) != filepath.Clean(dir) {
 				log.Warn("skip a pack name outside the models folder", "job", r.JobID)
@@ -264,12 +273,44 @@ func (s *Service) settle(ctx context.Context, dir string, r *running, st *stateF
 	case err == nil:
 		return false
 	case errors.Is(err, errUnsafeFolder):
-		log.Warn("refuse to remove a prep folder", "job", r.JobID)
+		log.Warn("refuse to remove a prep folder", "job", r.JobID, "folder", filepath.Base(r.WorkDir))
 		return false
 	default:
 		log.Warn("the prep work folder stays until the next start", "job", r.JobID, "error", err)
 		return true
 	}
+}
+
+// packComplete reports whether every linked name of a job exists and is the same
+// file as its work copy, and the first part reads as a complete pack. A crash
+// after the last link and before the save of Published leaves exactly this state.
+// It reads the header of the pack only; it does not hash the sections.
+func packComplete(r *running) bool {
+	if len(r.Targets) == 0 {
+		return false
+	}
+	for _, t := range r.Targets {
+		ti, err := os.Stat(t)
+		if err != nil {
+			return false
+		}
+		wi, err := os.Stat(filepath.Join(r.WorkDir, "out", filepath.Base(t)))
+		if err != nil || !os.SameFile(ti, wi) {
+			return false
+		}
+	}
+	info, err := basaltpack.Read(context.Background(), r.Targets[0])
+	return err == nil && info.Complete()
+}
+
+// packSize returns the stated size and the section count of a pack that
+// packComplete accepted. It returns zeros when the header cannot be read.
+func packSize(r *running) (bytes int64, sections int) {
+	info, err := basaltpack.Read(context.Background(), r.Targets[0])
+	if err != nil {
+		return 0, 0
+	}
+	return info.StatedBytes, len(info.Sections)
 }
 
 // logUnnamed logs once how many folders under .spork-prep the state does not name.
@@ -352,10 +393,10 @@ func (s *Service) Start(ctx context.Context, req apitypes.PrepRequest) (apitypes
 		return apitypes.PrepJob{}, &Error{Code: b.Code, Message: blockerMessage(b.Code), Detail: b.Detail}
 	}
 	if err := s.checkLinks(pf.dir); err != nil {
-		s.opts.Logger.Warn("the models folder refuses hard links", "error", err)
+		s.opts.Logger.Warn("the models folder cannot hold a pack that Spork publishes", "error", err)
 		return apitypes.PrepJob{}, &Error{
 			Code:    apitypes.CodePrepNoHardLink,
-			Message: "The models folder cannot hold a pack that Spork publishes safely. Use a folder on a volume that supports hard links.",
+			Message: "The models folder cannot hold a pack that Spork publishes safely. Check its work folder and its volume.",
 		}
 	}
 	id := s.opts.NewID()
@@ -411,13 +452,16 @@ func (s *Service) Start(ctx context.Context, req apitypes.PrepRequest) (apitypes
 // then removes both. A models folder that refuses a hard link cannot hold a pack that
 // Spork publishes. Spork does not fall back to a rename: a rename can replace a file.
 func (s *Service) checkLinks(dir string) error {
+	if err := checkWorkArea(dir); err != nil {
+		return err
+	}
 	root := filepath.Join(dir, workFolder)
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return err
 	}
 	suffix := randomID()
-	a := filepath.Join(root, ".linkcheck-"+suffix+"-a")
-	b := filepath.Join(root, ".linkcheck-"+suffix+"-b")
+	a := filepath.Join(root, linkProbePrefix+suffix+"-a")
+	b := filepath.Join(root, linkProbePrefix+suffix+"-b")
 	if err := os.WriteFile(a, nil, 0o600); err != nil {
 		return err
 	}
@@ -563,9 +607,15 @@ func (s *Service) preflightLocked(ctx context.Context, req apitypes.PrepRequest)
 	if usable(eng) && state == apitypes.PrepConverterNotSupported {
 		block(p, apitypes.CodePrepConverterMissing, map[string]any{"version": eng.Version})
 	}
-	// One job at a time.
+	// One job at a time. A pending entry whose process may still run counts too.
 	if s.cur != nil {
 		block(p, apitypes.CodePrepJobRunning, map[string]any{"job": s.cur.view.ID})
+	}
+	for _, r := range s.st.Pending {
+		if r.Process != (proc.Identity{}) && s.opts.Procs.Alive(r.Process) {
+			block(p, apitypes.CodePrepJobRunning, map[string]any{"job": r.JobID})
+			break
+		}
 	}
 	// The models folder, the name, and no pack with the name.
 	pf.dir = s.opts.ModelsDir()
@@ -675,7 +725,7 @@ func (s *Service) command(pf preflight, state string) []string {
 	if err != nil {
 		return []string{}
 	}
-	return append([]string{pf.engine.Python, "-I", "-B", "-X", "utf8", "<converter>"}, args...)
+	return append(append([]string{pf.engine.Python}, interpreterFlags()...), append([]string{"<converter>"}, args...)...)
 }
 
 // estimateSeconds returns the time that the done jobs of the recipe took for a
@@ -693,8 +743,16 @@ func (s *Service) estimateSeconds(recipeID string, bytes int64) *int64 {
 	if srcBytes <= 0 || secs <= 0 {
 		return nil
 	}
-	est := int64(math.Round(float64(bytes) * secs / float64(srcBytes)))
-	return &est
+	est := float64(bytes) * secs / float64(srcBytes)
+	if math.IsNaN(est) || est < 0 {
+		est = 0
+	}
+	if est >= 1<<62 {
+		limit := int64(math.MaxInt64 / 2)
+		return &limit
+	}
+	out := int64(math.Round(est))
+	return &out
 }
 
 // packExists reports whether a pack with the stem is in dir: the one-file name or
@@ -812,6 +870,9 @@ func jobFromRecord(rec Record) apitypes.PrepJob {
 	if len(rec.OutputFiles) > 0 {
 		job.OutputPath = rec.OutputFiles[0]
 	}
+	if rec.State == apitypes.PrepJobDone {
+		job.Warnings = []string{apitypes.PrepWarningSlowerPack}
+	}
 	return job
 }
 
@@ -833,4 +894,40 @@ func appendHistory(h []Record, rec Record) []Record {
 		h = h[len(h)-maxHistory:]
 	}
 	return h
+}
+
+// linkProbePrefix starts the names of the two files of the link probe. Recover
+// removes the leftovers with this prefix.
+const linkProbePrefix = ".linkcheck-"
+
+// checkWorkArea refuses a .spork-prep folder that is a link, a junction or another
+// reparse point, or a plain file. It creates nothing, and a missing folder passes.
+func checkWorkArea(dir string) error {
+	err := plainDir(filepath.Join(dir, workFolder))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// removeLinkProbes removes the regular files with the link-probe prefix from the
+// .spork-prep folder. It runs only when that folder is a plain folder. Folders
+// and links with the prefix are left alone.
+func (s *Service) removeLinkProbes(dir string) {
+	if dir == "" || !filepath.IsAbs(dir) || checkWorkArea(dir) != nil {
+		return
+	}
+	root := filepath.Join(dir, workFolder)
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), linkProbePrefix) || !e.Type().IsRegular() {
+			continue
+		}
+		if err := os.Remove(filepath.Join(root, e.Name())); err != nil {
+			s.opts.Logger.Warn("remove a leftover of the link probe", "error", err)
+		}
+	}
 }

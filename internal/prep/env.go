@@ -15,13 +15,10 @@ import "github.com/bambash/spork/internal/engine"
 func converterEnv(base []string, tmp string) ([]string, error) {
 	return engine.BuildEnv(base, engine.EnvSpec{
 		Set: map[string]string{
-			"PYTHONUTF8":       "1",
-			"PYTHONIOENCODING": "utf-8",
-			"PYTHONUNBUFFERED": "1",
-			"NO_COLOR":         "1",
-			"TMP":              tmp,
-			"TEMP":             tmp,
-			"TMPDIR":           tmp,
+			"NO_COLOR": "1",
+			"TMP":      tmp,
+			"TEMP":     tmp,
+			"TMPDIR":   tmp,
 		},
 	})
 }

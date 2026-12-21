@@ -20,9 +20,18 @@ import (
 // logPoll is the time between two reads of the converter log.
 const logPoll = 200 * time.Millisecond
 
-// interpreterFlags start every converter run: an isolated interpreter, no byte code
-// cache, and UTF-8 mode. They are compared with the list that spawnArgs builds.
-var interpreterFlags = []string{"-I", "-B", "-X", "utf8"}
+// interpreterFlags returns the flags that start every converter run. A new slice is
+// returned on each call, so no caller can change the flags for another.
+//
+// -E makes Python ignore every PYTHON* variable. -s leaves the user site folder off
+// the import path. -B writes no byte code. -u turns buffering off, so the log file gets
+// each line when it is written. -X utf8 turns on UTF-8 mode.
+//
+// The folder of the script stays on the import path, because the converter's helper
+// files live there. These flags are not verified against a real converter.
+func interpreterFlags() []string {
+	return []string{"-E", "-s", "-B", "-u", "-X", "utf8"}
+}
 
 // job is one run of a conversion. The fields that the service reads while the
 // job runs are guarded by Service.mu. The job goroutine owns the rest.
@@ -110,11 +119,12 @@ func spawnArgs(python, script string, args []string) ([]string, error) {
 	if err := CheckArgs(args); err != nil {
 		return nil, err
 	}
-	out := make([]string, 0, len(interpreterFlags)+1+len(args))
-	out = append(out, interpreterFlags...)
+	flags := interpreterFlags()
+	out := make([]string, 0, len(flags)+1+len(args))
+	out = append(out, flags...)
 	out = append(out, script)
 	out = append(out, args...)
-	if !slices.Equal(out[:len(interpreterFlags)], interpreterFlags) {
+	if !slices.Equal(out[:len(flags)], interpreterFlags()) {
 		return nil, errors.New("the interpreter flags differ from the constants")
 	}
 	return out, nil
