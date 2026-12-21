@@ -101,6 +101,9 @@ func (m *Manager) save() error {
 	m.mu.Unlock()
 
 	err := store.WriteJSON(m.statePath(), state, 0o600)
+	if err == nil && m.afterSave != nil {
+		m.afterSave(state)
+	}
 	// The events of the changes that this save covers may leave now. They
 	// leave also when the write failed: the caller logs that, and a client
 	// must still learn the state.

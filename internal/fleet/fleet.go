@@ -201,6 +201,10 @@ type Manager struct {
 	// saveMu lets one goroutine at a time write the state file, so the file
 	// that is written last holds the newest state. It guards no memory.
 	saveMu sync.Mutex
+	// afterSave, when it is not nil, gets each state file that save has
+	// written, in the order of the writes, with saveMu held. A test sets it
+	// before the first start. The daemon leaves it nil.
+	afterSave func(stateFile)
 
 	// mu guards the fields below, and the fields of an instance that the
 	// comment of instance names. Hold it for a short time only. Never hold
