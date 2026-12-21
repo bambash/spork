@@ -117,7 +117,7 @@ func TestOccupiedCountsAStartUnderWay(t *testing.T) {
 	if n := h.m.Occupied(); n != 0 {
 		t.Fatalf("Occupied = %d, want 0", n)
 	}
-	if _, err := h.m.reserve(0); err != nil {
+	if _, err := h.m.reserve(0, ""); err != nil {
 		t.Fatalf("reserve: %v", err)
 	}
 	if n := h.m.Occupied(); n != 1 {
@@ -134,7 +134,7 @@ func TestOccupiedCountsAStartUnderWay(t *testing.T) {
 func TestReserveSeesAPrepJobThatReservedFirst(t *testing.T) {
 	h := newHarness(t)
 	setPrepBusy(h, true)
-	_, err := h.m.reserve(0)
+	_, err := h.m.reserve(0, "")
 	wantCode(t, err, apitypes.CodePrepJobRunning)
 }
 
@@ -142,7 +142,7 @@ func TestReserveSeesAPrepJobThatReservedFirst(t *testing.T) {
 // counted by Occupied, so prep refuses to run beside it.
 func TestPrepSeesAStartThatReservedFirst(t *testing.T) {
 	h := newHarness(t)
-	if _, err := h.m.reserve(0); err != nil {
+	if _, err := h.m.reserve(0, ""); err != nil {
 		t.Fatalf("reserve: %v", err)
 	}
 	if h.m.Occupied() == 0 {
@@ -187,7 +187,7 @@ func TestPrepAndStartNeverBothRunInRounds(t *testing.T) {
 		go func() { // the fleet
 			defer wg.Done()
 			<-start
-			_, err := h.m.reserve(0)
+			_, err := h.m.reserve(0, "")
 			fleetOK = err == nil
 			decided.Done()
 			decided.Wait()

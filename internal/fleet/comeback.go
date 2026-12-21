@@ -21,6 +21,11 @@ type startNote struct {
 	// ready. The fleet starts it again when this load fails before its model
 	// is ready. It is nil for every other start.
 	comeback *comebackTarget
+	// evict is the ID of the instance that a swap replaces, or "". reserve
+	// lets the start take the place while this instance has not ended, and
+	// the start stops it with the stop reason swap right after the
+	// reservation.
+	evict string
 	// expectSeq, when it is not 0, makes the start fail as busy unless the
 	// last start that took the place has this number.
 	expectSeq uint64
