@@ -251,6 +251,9 @@ const (
 	// FitReasonPageFileBelowShare: the page file is smaller than the GPU share.
 	// The arithmetic of one load cannot show every failure of that kind.
 	FitReasonPageFileBelowShare FitReason = "page_file_below_share"
+	// FitReasonSettingNotModeled: a launch setting holds memory that the fit
+	// model does not count, so the label is at most tight.
+	FitReasonSettingNotModeled FitReason = "setting_not_modeled"
 )
 
 // FitPlanUse says whether the engine's own plan changed a verdict.

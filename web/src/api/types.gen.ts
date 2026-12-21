@@ -3021,6 +3021,11 @@ export const FitReasonLimitIgnoresContext: FitReason = "limit_ignores_context";
  */
 export const FitReasonPageFileBelowShare: FitReason = "page_file_below_share";
 /**
+ * FitReasonSettingNotModeled: a launch setting holds memory that the fit
+ * model does not count, so the label is at most tight.
+ */
+export const FitReasonSettingNotModeled: FitReason = "setting_not_modeled";
+/**
  * FitPlanUse says whether the engine's own plan changed a verdict.
  */
 export type FitPlanUse = string;

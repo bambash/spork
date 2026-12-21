@@ -6,6 +6,7 @@ import (
 	"go/parser"
 	"go/token"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -286,6 +287,13 @@ func TestWireCodeSetsAreEqual(t *testing.T) {
 			if !want[code] {
 				t.Errorf("code %q of apitypes.%s is missing from fit.%s", code, wireType, fitType)
 			}
+		}
+	}
+
+	// The reason of an unmodeled setting must be on both sides, by its string.
+	for side, codes := range map[string][]string{"fit.Reason": fitSide["Reason"], "apitypes.FitReason": wireSide["FitReason"]} {
+		if !slices.Contains(codes, "setting_not_modeled") {
+			t.Errorf("%s lacks setting_not_modeled", side)
 		}
 	}
 }
