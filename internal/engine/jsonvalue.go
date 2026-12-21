@@ -368,10 +368,27 @@ func jsonNumber(key string, lit json.Number) (any, error) {
 	if err != nil || math.IsInf(f, 0) || math.IsNaN(f) {
 		return nil, NewError(CodeOptionJSONInvalid, key, "has the key %q with a number that is not finite", key)
 	}
-	if f == math.Trunc(f) && math.Abs(f) <= maxJSONWhole {
+	// Every float above 2^53 is whole. The encoder would write it as a long
+	// whole literal, which the whole-number branch refuses on the next read.
+	// So it is refused here, on the first read.
+	if math.Abs(f) > maxJSONWhole {
+		return nil, NewError(CodeOptionJSONInvalid, key, "has the key %q with a number above 2^53 in size", key)
+	}
+	// A literal with a non-zero digit that reads as zero is too small to keep.
+	if f == 0 && hasNonZeroDigit(text) {
+		return nil, NewError(CodeOptionJSONInvalid, key, "has the key %q with a number too small to keep", key)
+	}
+	if f == math.Trunc(f) {
 		return int64(f), nil
 	}
 	return f, nil
+}
+
+// hasNonZeroDigit reports whether the mantissa of a number literal has a digit
+// other than zero. It ignores the exponent.
+func hasNonZeroDigit(lit string) bool {
+	mantissa, _, _ := strings.Cut(strings.ToLower(lit), "e")
+	return strings.Trim(mantissa, "-+0.") != ""
 }
 
 // check reports whether the tree of an object fits the spec.

@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // KeyFileName is the name of the file that holds the engine key, in the
@@ -758,7 +759,9 @@ const maxPathBytes = 1024
 // dot, and is in clean form.
 //
 // The check reads only the text. It treats a backslash and a slash alike, so
-// it gives the same answer on every system, and it reads no disk.
+// it gives the same answer on every system, and it reads no disk. The result
+// is about the text of the path only. Code that opens the file must not take
+// it as proof against a link inside the folder.
 func CheckPath(p string) error {
 	switch {
 	case p == "":
@@ -795,16 +798,19 @@ func CheckPath(p string) error {
 			return errors.New("names a device")
 		}
 	}
-	if path.Clean(q) != q {
+	// The root of a drive is clean as "/" after its letter.
+	if path.Clean(rest) != rest {
 		return errors.New("is not in clean form")
 	}
 	return nil
 }
 
-// PathWithin reports whether p is one of the folders or lies inside one. A
-// path that fails CheckPath is never within a folder, and a folder that
-// fails it holds nothing. Case counts on Windows only, the one system whose
-// file names ignore it.
+// PathWithin reports whether p is one of the folders or lies inside one. It
+// judges by the parts of the path, so a folder "C:/" holds every path on that
+// drive. A path that fails CheckPath is never within a folder, and a folder
+// that fails it holds nothing. Like CheckPath, it reads only the text. Case
+// folds only for the ASCII letters, and only on Windows, the one system whose
+// file names ignore case.
 func PathWithin(p string, folders []string) bool {
 	if CheckPath(p) != nil {
 		return false
@@ -839,20 +845,49 @@ func isDriveRoot(q string) bool {
 // holds no extension and ignores case.
 func isReservedName(seg string) bool {
 	base, _, _ := strings.Cut(seg, ".")
-	base = strings.ToUpper(strings.TrimRight(base, " "))
+	base = asciiUpper(strings.TrimRight(base, " "))
 	switch base {
-	case "CON", "PRN", "AUX", "NUL":
+	case "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$":
 		return true
 	}
-	return len(base) == 4 && (strings.HasPrefix(base, "COM") || strings.HasPrefix(base, "LPT")) &&
-		base[3] >= '0' && base[3] <= '9'
+	if len(base) < 4 || (!strings.HasPrefix(base, "COM") && !strings.HasPrefix(base, "LPT")) {
+		return false
+	}
+	// The digit is a digit of ASCII, or one of the superscript digits 1 to 3.
+	digit, size := utf8.DecodeRuneInString(base[3:])
+	return size == len(base)-3 && (digit >= '0' && digit <= '9' || digit == '¹' || digit == '²' || digit == '³')
 }
 
 // foldPath folds the case of a path on Windows, where a name in any case is
-// the same file.
+// the same file. It folds the ASCII letters only. Other letters that have
+// an uppercase form are not folded, because the file system keeps them apart.
 func foldPath(p string) string {
 	if runtime.GOOS == "windows" {
-		return strings.ToLower(p)
+		return asciiLower(p)
 	}
 	return p
+}
+
+// asciiLower maps the ASCII letters A to Z to a to z. Every other byte stays,
+// so the bytes of a non-ASCII rune are never changed.
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
+}
+
+// asciiUpper maps the ASCII letters a to z to A to Z, and leaves every other
+// byte as it is.
+func asciiUpper(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'a' && c <= 'z' {
+			b[i] = c - ('a' - 'A')
+		}
+	}
+	return string(b)
 }

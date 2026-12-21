@@ -29,8 +29,8 @@ const (
 	// value is data: it is checked when it is saved and when a start is
 	// planned, and it reaches the engine in canonical form only.
 	TypeJSON SettingType = "json"
-	// TypePath is the absolute path of a folder. CheckPath checks its
-	// text. A plan also checks that it is a model folder.
+	// TypePath is the absolute path of a folder. CheckPath checks the form
+	// of its text. A later step checks it against the model folders.
 	TypePath SettingType = "path"
 )
 

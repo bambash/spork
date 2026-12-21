@@ -54,7 +54,7 @@ func TestJSONNotJSON(t *testing.T) {
 }
 
 func TestJSONNotObject(t *testing.T) {
-	for _, text := range []string{`[1]`, `"x"`, `3`, `null`} {
+	for _, text := range []string{`[1]`, `[[1]]`, `"x"`, `3`, `null`} {
 		err := checkJSON(t, testJSONSetting(), text)
 		wantJSONCode(t, err, CodeOptionJSONInvalid, "")
 	}
@@ -66,15 +66,81 @@ func TestJSONOverBytes(t *testing.T) {
 }
 
 func TestJSONTooDeep(t *testing.T) {
-	// A value that nests far past the limit must be refused at the limit,
-	// with no more than a few tokens read.
+	// The input is well under the size bound, so only the depth rule can
+	// refuse it. It nests 50 objects, and the walk must stop at the limit.
 	st := testOpenSetting(false)
-	st.JSON.MaxBytes = 4096
-	text := strings.Repeat(`{"a":`, 2000) + `1` + strings.Repeat(`}`, 2000)
+	text := strings.Repeat(`{"a":`, 50) + `1` + strings.Repeat(`}`, 50)
+	if len(text) >= st.JSON.MaxBytes {
+		t.Fatalf("the input is %d bytes, not under the size bound %d", len(text), st.JSON.MaxBytes)
+	}
 	start := time.Now()
-	wantJSONCode(t, checkJSON(t, st, text), CodeOptionJSONTooLarge, "")
+	err := checkJSON(t, st, text)
+	wantJSONCode(t, err, CodeOptionJSONTooLarge, "")
+	if !strings.Contains(err.Error(), "nests deeper") {
+		t.Errorf("message %q does not say the depth is the reason", err.Error())
+	}
 	if d := time.Since(start); d > time.Second {
 		t.Errorf("refusing a deep value took %v", d)
+	}
+}
+
+func TestJSONDuplicateEscapedKey(t *testing.T) {
+	// "\u0061" decodes to "a", so the two keys are the same key.
+	wantJSONCode(t, checkJSON(t, testOpenSetting(false), `{"a":1,"\u0061":2}`), CodeOptionJSONInvalid, "a")
+}
+
+func TestJSONEscapedUnpairedSurrogate(t *testing.T) {
+	// The decoder replaces an unpaired surrogate with U+FFFD, so the value
+	// is accepted, and its canonical form holds U+FFFD in place of it.
+	got, err := testJSONSetting().JSON.Canonical(`{"name":"\ud800"}`)
+	if err != nil {
+		t.Fatalf("refused an escaped surrogate: %v", err)
+	}
+	if want := "{\"name\":\"\uFFFD\"}"; got != want {
+		t.Errorf("Canonical = %q, want %q", got, want)
+	}
+}
+
+func TestJSONInvalidUTF8(t *testing.T) {
+	wantJSONCode(t, checkJSON(t, testJSONSetting(), "{\"name\":\"\xff\"}"), CodeOptionJSONInvalid, "UTF-8")
+}
+
+func TestJSONLargeAndSmallNumbers(t *testing.T) {
+	spec := testOpenSetting(true).JSON
+	tests := []struct {
+		name string
+		text string
+		want string // canonical text, or "" for a refusal
+	}{
+		{"1e18 is above 2^53", `{"x":1e18}`, ""},
+		{"1e20 is above 2^53", `{"x":1e20}`, ""},
+		{"-1e18 is above 2^53", `{"x":-1e18}`, ""},
+		{"1.5e18 is above 2^53", `{"x":1.5e18}`, ""},
+		{"2^53 as a float is kept", `{"x":9007199254740992.0}`, `{"x":9007199254740992}`},
+		{"a whole literal above 2^53", `{"x":9007199254740993}`, ""},
+		{"1e-400 is too small to keep", `{"x":1e-400}`, ""},
+		{"-1e-400 is too small to keep", `{"x":-1e-400}`, ""},
+		{"-0 is zero", `{"x":-0}`, `{"x":0}`},
+		{"-0.0 is zero", `{"x":-0.0}`, `{"x":0}`},
+		{"0.0 is zero", `{"x":0.0}`, `{"x":0}`},
+		{"a small fraction is kept", `{"x":1e-5}`, `{"x":0.00001}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := spec.Canonical(tt.text)
+			if tt.want == "" {
+				wantJSONCode(t, err, CodeOptionJSONInvalid, "x")
+				return
+			}
+			if err != nil || got != tt.want {
+				t.Fatalf("Canonical = %q, %v; want %q", got, err, tt.want)
+			}
+			// The saved form must pass the check again, unchanged.
+			again, err := spec.Canonical(got)
+			if err != nil || again != got {
+				t.Errorf("the saved form %q reads as %q, %v", got, again, err)
+			}
+		})
 	}
 }
 
@@ -297,6 +363,12 @@ func FuzzJSONCanonical(f *testing.F) {
 		`{"x":true}`,
 		`{`,
 		`{"a":{"b":{"c":{"d":1}}}}`,
+		`{"x":1e18}`,
+		`{"x":1e20}`,
+		`{"x":-1e18}`,
+		`{"x":1.5e18}`,
+		`{"x":-0.0}`,
+		`{"x":1e-400}`,
 	} {
 		f.Add(seed)
 	}

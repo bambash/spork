@@ -1235,6 +1235,14 @@ func TestCheckPath(t *testing.T) {
 		{"device name", "/models/CON", false},
 		{"device name with extension", "/models/nul.txt", false},
 		{"numbered device name", "/models/com1", false},
+		{"console input device", "/models/CONIN$", false},
+		{"console output device with extension", "/models/conout$.txt", false},
+		{"COM with a superscript digit", "/models/COM¹", false},
+		{"LPT with a superscript digit", "/models/lpt³", false},
+		{"drive root with a slash", "C:/", true},
+		{"drive root with a backslash", `D:\`, true},
+		{"drive letter alone", "C:", false},
+		{"root", "/", true},
 		{"part ends in a dot", "/models/a.", false},
 		{"part ends in a space", "/models/a ", false},
 		{"control character", "/models/a\x01", false},
@@ -1284,5 +1292,37 @@ func TestPathWithin(t *testing.T) {
 	// there, and another file on every other system.
 	if got, want := PathWithin("/MODELS/A/x", []string{"/models/a"}), runtime.GOOS == "windows"; got != want {
 		t.Errorf("PathWithin in another case = %v, want %v on %s", got, want, runtime.GOOS)
+	}
+	if got, want := PathWithin(`c:\models\a\x`, []string{`C:\models\a`}), runtime.GOOS == "windows"; got != want {
+		t.Errorf("PathWithin with a drive letter in another case = %v, want %v on %s", got, want, runtime.GOOS)
+	}
+}
+
+func TestPathWithinParts(t *testing.T) {
+	tests := []struct {
+		name    string
+		path    string
+		folders []string
+		want    bool
+	}{
+		{"backslashes read as slashes", `\models\a\x`, []string{"/models/a"}, true},
+		{"backslash folder", `D:\library\b\z`, []string{`D:\library\b`}, true},
+		{"drive root holds the drive", "C:/x/y", []string{"C:/"}, true},
+		{"drive root with a backslash", `D:\x`, []string{`D:\`}, true},
+		{"slash root holds every absolute path", "/x/y", []string{"/"}, true},
+		{"drive root is not another drive", "D:/x", []string{"C:/"}, false},
+		{"Kelvin sign is not k", "/models/\u212a/x", []string{"/models/k"}, false},
+		{"empty list", "/models/a", []string{}, false},
+		{"relative folder", "/models/a", []string{"models/a"}, false},
+		{"unclean folder with a trailing slash", "/models/a/x", []string{"/models/a/"}, false},
+		{"unclean folder with a dot dot", "/models/a/x", []string{"/models/../models/a"}, false},
+		{"a bad folder does not hide a good one", "/models/a/x", []string{"models/a", "/models/a"}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := PathWithin(tt.path, tt.folders); got != tt.want {
+				t.Errorf("PathWithin(%q, %q) = %v, want %v", tt.path, tt.folders, got, tt.want)
+			}
+		})
 	}
 }
