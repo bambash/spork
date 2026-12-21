@@ -65,3 +65,13 @@ export interface DownloadedLibraries {
 
 /** The cuBLAS libraries that the install of Basalt downloads when no copy on the machine has them. */
 export const cublas: DownloadedLibraries = engineData.cublas;
+
+/**
+ * The licence that the shared data records for an engine, found by the engine
+ * ID (its name in lower case). Null is a licence that is not recorded yet.
+ * Undefined is an engine that the data has no entry for.
+ */
+export function engineLicence(id: string): string | null | undefined {
+  const entry = engines.find((engine) => engine.name.toLowerCase() === id);
+  return entry === undefined ? undefined : entry.licence;
+}
