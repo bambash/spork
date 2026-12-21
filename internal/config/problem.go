@@ -11,8 +11,10 @@ import (
 // Problem is one thing about the settings or their files that the user has
 // to put right. Validate returns the problems of a Config. Every error of
 // Load, Save, Update, Get, Set, ResolveHome and Layout.Ensure is a Problem or
-// wraps one, so errors.As finds its code. Update also returns the error of
-// its change function and of its context as they are.
+// wraps one, so errors.As finds its code. Update returns the error of its
+// change function as it is. The error of a context that ends during the wait
+// wraps the context's error, so errors.Is finds context.Canceled or
+// context.DeadlineExceeded, and it is not a Problem.
 type Problem struct {
 	// Code is stable and for programs. It is one of the Code constants.
 	Code string

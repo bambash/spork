@@ -64,7 +64,7 @@ func TestConfigHelperProcess(t *testing.T) {
 		fmt.Println("ready")
 		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 		for i := range count {
-			_, err := Update(context.Background(), path, func(c *Config) error {
+			_, err := testLock().update(context.Background(), path, func(c *Config) error {
 				c.Models.ExtraDirs = append(c.Models.ExtraDirs, fmt.Sprintf("child-%d", i))
 				return nil
 			})
@@ -156,6 +156,18 @@ func (c *fakeClock) Sleep(ctx context.Context, d time.Duration) error {
 // heldForever is a lock that another holder never gives up.
 func heldForever(string) (func() error, error) {
 	return nil, fmt.Errorf("lock file: %w", winsys.ErrLockHeld)
+}
+
+// testWait is the bound of the tests that write many times under contention.
+// A slow disk can make a waiter lose the lock for longer than the product's
+// 5 seconds, so these tests use a longer bound. The product's bound is not
+// changed.
+const testWait = time.Minute
+
+// testLock is the lock of the tests that write many times: the real lock
+// with testWait.
+func testLock() fileLock {
+	return fileLock{lock: winsys.LockTransientFile, sleep: sleepContext, now: time.Now, wait: testWait}
 }
 
 // readBytes returns the bytes of the file at path.
@@ -286,7 +298,7 @@ func TestUpdateManyWritersKeepEveryChange(t *testing.T) {
 			defer wg.Done()
 			for i := range each {
 				entry := fmt.Sprintf("w%d-%d", g, i)
-				_, err := Update(context.Background(), path, func(c *Config) error {
+				_, err := testLock().update(context.Background(), path, func(c *Config) error {
 					c.Models.ExtraDirs = append(c.Models.ExtraDirs, entry)
 					return nil
 				})
@@ -326,7 +338,7 @@ func TestUpdateAcrossProcessesKeepsEveryChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := range count {
-		_, err := Update(context.Background(), path, func(c *Config) error {
+		_, err := testLock().update(context.Background(), path, func(c *Config) error {
 			c.Models.ExtraDirs = append(c.Models.ExtraDirs, fmt.Sprintf("parent-%d", i))
 			return nil
 		})
@@ -599,5 +611,102 @@ func TestSaveWaitsForTheLock(t *testing.T) {
 	}
 	if got := mustLoad(t, path).Control.Port; got != 9100 {
 		t.Errorf("control.port = %d, want 9100", got)
+	}
+}
+
+// A context that ends during the wait ends the wait. The lock is held, so
+// the first try fails and the second sleep cancels the context.
+func TestUpdateStopsWhenTheContextEndsDuringTheWait(t *testing.T) {
+	path := writeConfig(t, "[gateway]\nport = 9000\n")
+	before := readBytes(t, path)
+	clk := &fakeClock{now: time.Unix(0, 0)}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sleeps := 0
+	l := fileLock{
+		lock: heldForever,
+		sleep: func(ctx context.Context, d time.Duration) error {
+			sleeps++
+			if sleeps == 2 {
+				cancel()
+			}
+			return clk.Sleep(ctx, d)
+		},
+		now:  clk.Now,
+		wait: lockWait,
+	}
+	ran := false
+	_, err := l.update(ctx, path, func(*Config) error {
+		ran = true
+		return nil
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("error = %v, want one that is context.Canceled", err)
+	}
+	var p Problem
+	if errors.As(err, &p) && p.Code == CodeFileBusy {
+		t.Errorf("error = %#v, want the context's error and not file_busy", err)
+	}
+	if sleeps != 2 {
+		t.Errorf("slept %d times, want 2", sleeps)
+	}
+	if ran {
+		t.Error("change ran after the context ended")
+	}
+	if !bytes.Equal(readBytes(t, path), before) {
+		t.Error("the cancelled Update changed the file")
+	}
+}
+
+// A panic in change must release the lock: the next Update on the same path
+// runs at once, and the first call wrote nothing.
+func TestUpdateReleasesTheLockWhenChangePanics(t *testing.T) {
+	path := writeConfig(t, "# keep me\n[gateway]\nport = 9000\n")
+	before := readBytes(t, path)
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("the panic of change did not reach the caller")
+			}
+		}()
+		_, _ = Update(context.Background(), path, func(c *Config) error {
+			c.Updates.Check = false
+			panic("change failed")
+		})
+	}()
+	if !bytes.Equal(readBytes(t, path), before) {
+		t.Error("a panicking change wrote the file")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if _, err := Update(ctx, path, func(c *Config) error {
+		c.Updates.Check = false
+		return nil
+	}); err != nil {
+		t.Fatalf("Update after a panic: %v", err)
+	}
+	if mustLoad(t, path).Updates.Check {
+		t.Error("the second Update did not write its change")
+	}
+}
+
+// Save waits for the same bound as Update, and then answers file_busy.
+func TestSaveSaysBusyWhenTheLockStaysHeld(t *testing.T) {
+	path := writeConfig(t, "[gateway]\nport = 9000\n")
+	before := readBytes(t, path)
+	clk := &fakeClock{now: time.Unix(0, 0)}
+	l := fileLock{lock: heldForever, sleep: clk.Sleep, now: clk.Now, wait: lockWait}
+	cfg := Default()
+	cfg.Control.Port = 9100
+	err := l.save(context.Background(), path, cfg)
+	var p Problem
+	if !errors.As(err, &p) || p.Code != CodeFileBusy {
+		t.Fatalf("error = %#v, want a Problem with the code %s", err, CodeFileBusy)
+	}
+	if clk.slept != lockWait {
+		t.Errorf("slept %s, want %s", clk.slept, lockWait)
+	}
+	if !bytes.Equal(readBytes(t, path), before) {
+		t.Error("the busy Save changed the file")
 	}
 }
