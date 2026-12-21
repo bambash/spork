@@ -51,6 +51,34 @@ describe("followPage", () => {
     expect(stream.resume).toHaveBeenCalledTimes(1);
   });
 
+  test("closes the stream of a page that loads hidden", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const page = new EventTarget();
+    const doc = new FakeDocument();
+    doc.visibilityState = "hidden";
+    const stream = { pause: vi.fn(), resume: vi.fn() };
+    followPage(stream, page, doc);
+    vi.advanceTimersByTime(HIDDEN_CLOSE_MS - 1);
+    expect(stream.pause).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(stream.pause).toHaveBeenCalledTimes(1);
+  });
+
+  test("a page that loads hidden and shows before the wait is up keeps its stream", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const page = new EventTarget();
+    const doc = new FakeDocument();
+    doc.visibilityState = "hidden";
+    const stream = { pause: vi.fn(), resume: vi.fn() };
+    followPage(stream, page, doc);
+    vi.advanceTimersByTime(HIDDEN_CLOSE_MS - 1000);
+    doc.visibilityState = "visible";
+    doc.dispatchEvent(new Event("visibilitychange"));
+    vi.advanceTimersByTime(HIDDEN_CLOSE_MS * 2);
+    expect(stream.pause).not.toHaveBeenCalled();
+    expect(stream.resume).toHaveBeenCalledTimes(1);
+  });
+
   test("keeps the stream through a quick switch of tabs", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const { stream, setVisibility } = follow();

@@ -19,8 +19,8 @@ export interface PageDocument extends Pick<EventTarget, "addEventListener" | "re
 
 /**
  * Pauses the stream on pagehide, and after the document has been hidden for
- * hiddenMs. Resumes it on pageshow, and when the document shows. Returns the
- * removal of the listeners.
+ * hiddenMs. Resumes it on pageshow, and when the document shows. A page that
+ * loads hidden starts the wait at once. Returns the removal of the listeners.
  */
 export function followPage(
   stream: Pick<EventStream, "pause" | "resume">,
@@ -48,6 +48,10 @@ export function followPage(
   page.addEventListener("pagehide", onPageHide);
   page.addEventListener("pageshow", onPageShow);
   doc.addEventListener("visibilitychange", onVisibility);
+  // No event tells of a page that loads hidden, so the wait starts here.
+  if (doc.visibilityState === "hidden") {
+    timer = setTimeout(() => stream.pause(), hiddenMs);
+  }
   return () => {
     clearTimeout(timer);
     page.removeEventListener("pagehide", onPageHide);
