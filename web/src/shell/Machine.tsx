@@ -77,15 +77,17 @@ export function Machine({ layout = "bar", onNavigate }: MachineProps) {
       aria-label={name}
       onClick={onNavigate}
     >
-      {none ? (
-        <span className={styles.none}>{t("machine.none")}</span>
-      ) : (
-        [
-          reading("memory", t("machine.gpuMemory"), memory),
-          reading("ram", t("machine.ram"), ram),
-          reading("gpu", t("machine.gpuUse"), gpu),
-        ]
-      )}
+      <span className={styles.readings}>
+        {none ? (
+          <span className={styles.none}>{t("machine.none")}</span>
+        ) : (
+          [
+            reading("memory", t("machine.gpuMemory"), memory),
+            reading("ram", t("machine.ram"), ram),
+            reading("gpu", t("machine.gpuUse"), gpu),
+          ]
+        )}
+      </span>
     </Link>
   );
 }

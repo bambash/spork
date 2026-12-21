@@ -1,10 +1,11 @@
-/* The machine readings: one link to Home. The digits take the tabular
-   figures, so the group does not move as a value changes. */
+/* The machine readings: one link to Home. In the pass the link takes the room
+   that the tickets leave. The digits take the tabular figures, so the group
+   does not move as a value changes. */
 .machine {
   display: inline-flex;
-  flex: 0 1 auto;
-  gap: var(--space-3);
+  flex: 1 1 0;
   align-items: center;
+  justify-content: flex-end;
   min-width: 0;
   max-width: 100%;
   padding: var(--space-1) var(--space-2);
@@ -13,7 +14,6 @@
   font: var(--type-small);
   font-variant-numeric: tabular-nums;
   text-decoration: none;
-  white-space: nowrap;
 }
 
 .machine:hover {
@@ -24,6 +24,24 @@
 .machine:focus-visible {
   outline: var(--focus-ring);
   outline-offset: 2px;
+}
+
+/* One line of readings, aligned to the end. A reading that does not fit whole
+   wraps to a second line, and the height of one line cuts that line away. So
+   a reading is shown whole or not at all. The readings are in the order of
+   their priority: GPU memory, Windows RAM, GPU use. */
+.readings {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: baseline;
+  column-gap: var(--space-3);
+  height: 1lh;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
 }
 
 .reading {
@@ -45,36 +63,10 @@
   color: var(--ink-2);
 }
 
-/* The pass drops the readings as its room shrinks, in this order: GPU use,
-   then Windows RAM, then GPU memory. A reading is shown whole or not at all.
-   The widths are the room that the tickets keep: a ticket comes first. The
-   link stays in the accessibility tree at every width, with its name. */
-@container pass (max-width: 51.99rem) {
-  .reading[data-reading="gpu"] {
-    display: none;
-  }
-}
-
-@container pass (max-width: 44.99rem) {
-  .reading[data-reading="ram"] {
-    display: none;
-  }
-}
-
-@container pass (max-width: 31.99rem) {
-  .machine {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-}
-
 /* In the menu drawer: the readings stand one under another, at the foot of
-   the drawer, below the navigation. */
+   the drawer, below the navigation. Nothing is cut there. */
 .stack {
+  flex: none;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -84,6 +76,16 @@
   border-top: var(--line) solid var(--rule);
   border-radius: 0;
   white-space: normal;
+}
+
+.stack .readings {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  align-items: stretch;
+  height: auto;
+  overflow: visible;
+  width: 100%;
 }
 
 .stack .reading {

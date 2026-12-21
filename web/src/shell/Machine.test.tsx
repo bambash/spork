@@ -86,6 +86,16 @@ describe("Machine", () => {
     expect(shown(link)).toBe("GPU memory 12 GB of 64 GB Windows RAM 12 GB of 32 GB GPU use 37%");
   });
 
+  test("lists the readings in the order of their priority, so GPU use gives way first", async () => {
+    const { clock } = fakeClock();
+    const daemon = new FakeDaemon();
+    daemon.vitals = [fakeVitals({ at: sampleAt(0) })];
+    const link = await renderSignedIn(daemon, clock);
+    await waitFor(() => expect(shown(link)).toContain("GPU use 37%"));
+    const order = [...link.querySelectorAll("[data-reading]")].map((node) => node.getAttribute("data-reading"));
+    expect(order).toEqual(["memory", "ram", "gpu"]);
+  });
+
   test("has no live region, so the changes of each period are not read out", async () => {
     const { clock } = fakeClock();
     const daemon = new FakeDaemon();
