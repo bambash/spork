@@ -1,0 +1,162 @@
+package cli
+
+import (
+	"context"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/spf13/cobra"
+)
+
+// completeLimit is the longest wait for the daemon while a shell completes a
+// model name. The shell waits for the list, so a slow daemon gives no list.
+const completeLimit = time.Second
+
+// refLister returns the models that a completion offers. It makes one call of
+// the daemon.
+type refLister func(ctx context.Context, api fleetAPI) ([]modelRef, error)
+
+// libraryRefs lists the models of the library. It serves load and run.
+func libraryRefs(ctx context.Context, api fleetAPI) ([]modelRef, error) {
+	models, err := api.Models(ctx)
+	if err != nil {
+		return nil, err
+	}
+	refs := make([]modelRef, 0, len(models))
+	for _, m := range models {
+		refs = append(refs, modelRef{ID: m.ID, Name: m.Name})
+	}
+	return refs, nil
+}
+
+// instanceRefs lists the models of the instances. Without endedToo, the
+// instances that have ended do not count. unload offers the loaded models,
+// and logs offers the models that have an instance, ended or not.
+func instanceRefs(endedToo bool) refLister {
+	return func(ctx context.Context, api fleetAPI) ([]modelRef, error) {
+		fleet, err := api.Fleet(ctx)
+		if err != nil {
+			return nil, err
+		}
+		var refs []modelRef
+		for _, in := range fleet {
+			if !endedToo && isEnded(in) {
+				continue
+			}
+			refs = append(refs, modelRef{ID: in.Model, Name: displayName(in)})
+		}
+		return refs, nil
+	}
+}
+
+// completeModels returns the ValidArgsFunction of a command whose first
+// argument is a MODEL. Only the first argument is completed. The directive
+// is always "no file completion".
+func completeModels(deps *serveDeps, list refLister) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
+	return func(cmd *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
+		const directive = cobra.ShellCompDirectiveNoFileComp
+		if len(args) > 0 {
+			return nil, directive
+		}
+		return completeEntries(commandContext(cmd), deps, list), directive
+	}
+}
+
+// completeEntries returns the entries of the models that list returns. It
+// returns none when anything fails: Spork is not running, the token is
+// missing, or the answer is late. A completion never starts the daemon and
+// never loads a model, and it prints nothing.
+func completeEntries(ctx context.Context, deps *serveDeps, list refLister) []string {
+	layout, err := deps.layout()
+	if err != nil {
+		return nil
+	}
+	api, err := deps.api(layout)
+	if err != nil {
+		return nil
+	}
+	defer api.Close()
+
+	limit := deps.completeWait
+	if limit <= 0 {
+		limit = completeLimit
+	}
+	cctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	refs, err := list(cctx, api)
+	if err != nil {
+		return nil
+	}
+
+	entries := make([]string, 0, len(refs))
+	seen := map[string]bool{}
+	for _, r := range refs {
+		if seen[r.ID] {
+			continue
+		}
+		seen[r.ID] = true
+		if e, ok := completionEntry(r); ok {
+			entries = append(entries, e)
+		}
+	}
+	return entries
+}
+
+// maxNameRunes is the longest description that a completion entry carries.
+const maxNameRunes = 80
+
+// completionEntry is the text of one entry: the ID, a tab, and the
+// description. The entry is left out when the ID is not safe. The description
+// is dropped, and the entry keeps the ID alone, when it is not safe. A shell
+// expands a word list, braces, a tilde, a dollar sign, and a pattern, so the
+// rules name the characters that pass, and refuse everything else.
+func completionEntry(r modelRef) (string, bool) {
+	if !safeID(r.ID) {
+		return "", false
+	}
+	name := plain(r.Name)
+	if name == "" || !safeName(name) {
+		return r.ID, true
+	}
+	return r.ID + "\t" + name, true
+}
+
+// safeID reports whether every character of id is an ASCII letter, an ASCII
+// digit, '.', '_', or '-', and id is not empty and does not start with '-'.
+// Spork makes its model IDs from these characters, so the rule drops no real
+// model.
+func safeID(id string) bool {
+	if id == "" || strings.HasPrefix(id, "-") {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		switch {
+		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9':
+		case c == '.', c == '_', c == '-':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// safeName reports whether every rune of name is a Unicode letter or digit, a
+// space, '.', '_', '-', or '+', and name is at most maxNameRunes runes.
+func safeName(name string) bool {
+	n := 0
+	for _, r := range name {
+		n++
+		if n > maxNameRunes {
+			return false
+		}
+		switch {
+		case unicode.IsLetter(r), unicode.IsDigit(r):
+		case r == ' ', r == '.', r == '_', r == '-', r == '+':
+		default:
+			return false
+		}
+	}
+	return true
+}

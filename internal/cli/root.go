@@ -79,7 +79,6 @@ func NewRoot(stdout, stderr io.Writer) *cobra.Command {
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
 		return usageError{err}
 	})
-	root.CompletionOptions.HiddenDefaultCmd = true
 
 	root.AddCommand(newServeCmd(nil))
 	root.AddCommand(newStartCmd(nil))
