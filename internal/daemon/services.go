@@ -293,17 +293,23 @@ func buildServices(ctx context.Context, w *wiring) error {
 	w.onShutdown("bench", benchSvc.Close)
 	w.services.Bench = benchSvc
 
-	// The Hugging Face Hub client. It sends a request only when the
-	// workbench searches or opens a repo: nothing at the start and nothing
-	// in the background. Demo mode has none, so it never reaches the
+	// The fetch client that the Hub and the converter downloads share. It
+	// sends a request only when a caller asks: nothing at the start and
+	// nothing in the background. Demo mode has none, so it never reaches the
 	// network.
+	var shared *fetch.Client
+	if !w.demo {
+		shared = fetch.New(fetch.Options{
+			UserAgent:   "spork/" + w.version.Version,
+			Logger:      w.log,
+			ReadTimeout: 20 * time.Second,
+		})
+	}
+
+	// The Hugging Face Hub client. Demo mode has none.
 	if !w.demo {
 		hubClient, err := hubclient.New(hubclient.Options{
-			Fetch: fetch.New(fetch.Options{
-				UserAgent:   "spork/" + w.version.Version,
-				Logger:      w.log,
-				ReadTimeout: 20 * time.Second,
-			}),
+			Fetch:  shared,
 			Token:  hubclient.SystemToken,
 			Logger: w.log,
 		})
@@ -453,6 +459,21 @@ func buildServices(ctx context.Context, w *wiring) error {
 					engineUpdateSource{engines: w.engines, installs: installer, now: w.clock.Now})
 			}
 		}
+	}
+
+	// The conversions of models to Basalt packs. A job reads the library and
+	// the copy of Basalt, and it waits for the fleet and the RAM. It is built
+	// after the installs, which hold the copy of Basalt, and before the control
+	// API. Demo mode has none.
+	if err := buildPrep(ctx, w, prepDeps{
+		library:  w.library,
+		installs: w.installs,
+		repos:    w.services.EngineInstalls,
+		fleet:    fleetMgr,
+		sampler:  sampler,
+		fetch:    shared,
+	}); err != nil {
+		return err
 	}
 
 	// Add a new service above this line.
