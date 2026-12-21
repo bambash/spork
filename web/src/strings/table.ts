@@ -1693,6 +1693,10 @@ export const table = {
   "engines.release.source": "Build: {source}",
   "engines.release.checksum.forgeDigest":
     "The checksum comes from GitHub, not from the publisher. It proves the download is complete. It does not prove who built the files.",
+  "engines.release.checksum.other": "Spork checks the download against a checksum.",
+  "engines.release.confirm.bodyChecksum":
+    "{engine} {version} comes from {repo}. Spork cannot check who published this release.",
+  "engines.repo.source.unsaved": "The list below shows the build you saved. Save to change it.",
   "engines.release.checksum.publisher":
     "The checksum comes from the publisher's manifest in the same release. It proves the download is complete. It does not prove who published it.",
   "notify.engineInstall.unverified":

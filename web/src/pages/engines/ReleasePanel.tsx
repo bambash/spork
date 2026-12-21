@@ -257,8 +257,9 @@ export function ReleasePanel({ engine }: ReleasePanelProps) {
             </>
           }
         >
+          {/* With a checksum sentence, the sentence says where the checksum comes from, so the body does not. */}
           <p className={styles.text}>
-            {t("engines.release.confirm.body", {
+            {t(pendingChecksum === undefined ? "engines.release.confirm.body" : "engines.release.confirm.bodyChecksum", {
               engine: engine.name,
               version: pending.release.version,
               repo: pending.repository,

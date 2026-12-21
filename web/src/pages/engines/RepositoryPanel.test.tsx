@@ -272,6 +272,36 @@ describe("the build of llama.cpp", () => {
     expect(screen.queryByText(/^Build: /)).not.toBeInTheDocument();
   });
 
+  test("with a saved problem, a click on a build marks it and fills the field", async () => {
+    const daemon = repoDaemon();
+    setBasaltRepo(daemon, {
+      channels: builds, saved: "", effective: "", trust: "not_accepted",
+      problem: "The config file names a repository for basalt that Spork cannot follow.",
+    });
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    const region = await repoRegion("Basalt");
+    const unsloth = await within(region).findByRole("radio", { name: "Unsloth: someone/basalt-build" });
+    await user.click(unsloth);
+    expect(unsloth).toBeChecked();
+    expect(within(region).getByRole("textbox", { name: "Repository to follow" })).toHaveValue("someone/basalt-build");
+  });
+
+  test("the hint says the list shows the saved build until the person saves", async () => {
+    const daemon = repoDaemon();
+    setBasaltRepo(daemon, { channels: builds });
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    const region = await repoRegion("Basalt");
+    const unsaved = "The list below shows the build you saved. Save to change it.";
+    await user.click(await within(region).findByRole("radio", { name: "Unsloth: someone/basalt-build" }));
+    expect(within(region).getByText(unsaved)).toBeInTheDocument();
+
+    await user.click(within(region).getByRole("button", { name: "Save repository" }));
+    await waitFor(() => expect(daemon.repositorySaves).toEqual([{ repo: "someone/basalt-build", accept: false }]));
+    await waitFor(() => expect(within(region).queryByText(unsaved)).not.toBeInTheDocument());
+  });
+
   test("an engine with no sources shows no build choice", async () => {
     await renderEngines(repoDaemon());
     const region = await repoRegion("Basalt");

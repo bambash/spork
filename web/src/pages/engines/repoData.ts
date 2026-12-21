@@ -11,6 +11,7 @@ import {
   CodeEngineChannelNotFound,
   EngineChecksumForge,
   EngineChecksumPublisher,
+  EngineChecksumSigned,
   EngineReleaseBlockedNoArchive,
   EngineReleaseBlockedNoChecksum,
   EngineReleaseBlockedNotAccepted,
@@ -65,26 +66,35 @@ export function sourceChoiceLabel(t: Translate, choice: EngineChannelChoice): st
 
 /**
  * Returns the ID of the build that the form names, or "" when no listed
- * build has that repository. Empty text names the default repository. With a
- * saved problem no build is marked, because the form holds no saved text.
+ * build has that repository. Empty text names the default repository, unless
+ * a saved problem leaves the form empty: then no build is marked.
  */
 export function chosenSource(repo: EngineRepository, typed: string): string {
-  if (repo.problem !== "") {
+  const text = typed.trim();
+  if (text === "" && repo.problem !== "") {
     return "";
   }
-  const name = (typed.trim() === "" ? repo.default : typed.trim()).toLowerCase();
+  const name = (text === "" ? repo.default : text).toLowerCase();
   return repo.channels.find((choice) => choice.repository.toLowerCase() === name)?.id ?? "";
 }
 
-/** Returns the key of the sentence that says where the checksum of a release comes from, or undefined for a label that has none on this page. */
+/**
+ * Returns the key of the sentence that says where the checksum of a release
+ * comes from. A signed release keeps the words of its own confirmation, so it
+ * has none here. A label that this page does not know gets one plain line,
+ * and an empty label has none, because the release cannot be installed.
+ */
 export function checksumKey(checksum: string): StringKey | undefined {
   switch (checksum) {
     case EngineChecksumForge:
       return "engines.release.checksum.forgeDigest";
     case EngineChecksumPublisher:
       return "engines.release.checksum.publisher";
-    default:
+    case EngineChecksumSigned:
+    case "":
       return undefined;
+    default:
+      return "engines.release.checksum.other";
   }
 }
 

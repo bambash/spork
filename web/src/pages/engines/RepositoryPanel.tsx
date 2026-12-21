@@ -150,6 +150,9 @@ function RepositoryView({ engine, repo }: { readonly engine: Engine; readonly re
                   }}
                 />
                 <p className={styles.quiet}>{t("engines.repo.source.hint")}</p>
+                {repo.problem === "" && text.trim() !== repo.saved ? (
+                  <p className={styles.quiet}>{t("engines.repo.source.unsaved")}</p>
+                ) : null}
               </>
             ) : null}
             <TextField

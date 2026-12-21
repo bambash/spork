@@ -462,6 +462,80 @@ describe("where the checksum and the build of a release come from", () => {
     expect(within(dialog).getByText(publisherText)).toBeInTheDocument();
   });
 
+  test.each([
+    ["forge_digest", EngineChecksumForge, forgeText],
+    ["publisher_manifest", EngineChecksumPublisher, publisherText],
+  ])("the dialog of a %s release says the checksum source once, in the sentence", async (_name, checksum, sentence) => {
+    const daemon = installDaemon(
+      releasesOf([{ ...newer, checksum, verified: false, signed: false }, older], { trust: "accepted" }),
+    );
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    await user.click(await screen.findByRole("button", { name: "Update Basalt to 0.10.0" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Install a release that Spork cannot verify?" });
+    expect(within(dialog).getByText("Spork cannot check who published this release.", { exact: false })).toBeInTheDocument();
+    expect(within(dialog).getByText(sentence)).toBeInTheDocument();
+    expect(dialog.textContent).not.toContain("from the same release");
+  });
+
+  test("the dialog of an older release row shows its checksum sentence", async () => {
+    const daemon = installDaemon(
+      releasesOf([newer, { ...older, checksum: EngineChecksumForge, verified: false, signed: false }], {
+        channel: "upstream",
+        trust: "accepted",
+      }),
+    );
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    const list = await screen.findByRole("list", { name: "Other releases" });
+    await user.click(within(list).getByRole("button", { name: "Install 0.9.0" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Install a release that Spork cannot verify?" });
+    expect(within(dialog).getByText(forgeText)).toBeInTheDocument();
+    expect(within(dialog).getByText(/^Basalt 0\.9\.0 comes from example\/basalt\./)).toBeInTheDocument();
+  });
+
+  test("a checksum label that the page does not know gets one plain line in the list and in the dialog", async () => {
+    const daemon = installDaemon(
+      releasesOf([{ ...newer, checksum: "a_future_label", verified: false, signed: false }, older], { trust: "accepted" }),
+    );
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    const panel = await screen.findByRole("region", { name: "Releases" });
+    expect(await within(panel).findByText("Spork checks the download against a checksum.")).toBeInTheDocument();
+    await user.click(within(panel).getByRole("button", { name: "Update Basalt to 0.10.0" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Install a release that Spork cannot verify?" });
+    expect(within(dialog).getByText("Spork checks the download against a checksum.")).toBeInTheDocument();
+    expect(within(dialog).getByText(/^Basalt 0\.10\.0 comes from example\/basalt\. Spork cannot check who published this release\./)).toBeInTheDocument();
+  });
+
+  test("a channel that the page does not know names no build", async () => {
+    const daemon = installDaemon(releasesOf([newer, older], { channel: "a_future_source" }));
+    await renderEngines(daemon);
+    const panel = await screen.findByRole("region", { name: "Releases" });
+    expect(await within(panel).findByRole("button", { name: "Update Basalt to 0.10.0" })).toBeEnabled();
+    expect(within(panel).queryByText(/^Build: /)).not.toBeInTheDocument();
+  });
+
+  test("the dialog names the repository it opened with, even after the answer changes under it", async () => {
+    const daemon = installDaemon(
+      releasesOf([{ ...newer, checksum: EngineChecksumForge, verified: false, signed: false }, older], {
+        repository: "ggml-org/llama.cpp",
+        trust: "accepted",
+      }),
+    );
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    await user.click(await screen.findByRole("button", { name: "Update Basalt to 0.10.0" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Install a release that Spork cannot verify?" });
+    expect(within(dialog).getByText(/^Basalt 0\.10\.0 comes from ggml-org\/llama\.cpp\./)).toBeInTheDocument();
+
+    const reads = daemon.releaseReads.length;
+    daemon.engineReleases.basalt = { ...daemon.engineReleases.basalt!, repository: "someone/other-build" };
+    await user.click(screen.getByRole("button", { name: "Check for updates", hidden: true }));
+    await waitFor(() => expect(daemon.releaseReads.length).toBeGreaterThan(reads));
+    expect(within(dialog).getByText(/^Basalt 0\.10\.0 comes from ggml-org\/llama\.cpp\./)).toBeInTheDocument();
+  });
+
   test("a release with an empty checksum label offers no install", async () => {
     const daemon = installDaemon(releasesOf([{ ...newer, checksum: "", verified: true }, older]));
     await renderEngines(daemon);
@@ -474,7 +548,7 @@ describe("where the checksum and the build of a release come from", () => {
     ).toBeInTheDocument();
   });
 
-  test("a release with no checksum label names no checksum source", async () => {
+  test("a release of an engine with no source names no build and no checksum sentence", async () => {
     const daemon = installDaemon(releasesOf([newer, older], { channel: "" }));
     await renderEngines(daemon);
     const panel = await screen.findByRole("region", { name: "Releases" });
