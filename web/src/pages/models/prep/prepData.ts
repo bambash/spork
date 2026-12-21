@@ -22,6 +22,7 @@ import {
   CodePrepRAMLow,
   CodePrepRecipeNotFound,
   CodePrepRecipeNotForSource,
+  CodePrepSourceFileMissing,
   CodePrepSourceNotFound,
   CodePrepSourceNotNVFP4,
   CodePrepSourceShapeUnsupported,
@@ -42,6 +43,7 @@ import {
   PrepJobFailed,
   PrepJobInterrupted,
   PrepJobRunning,
+  PrepNeedNumberedShards,
   PrepNeedNVFP4ModelOptMixed,
   PrepNoticeConverterDownload,
   PrepNoticeNoDrafter,
@@ -279,6 +281,11 @@ export function blockerText(
       return recipeID === "checkpoint-qwen35"
         ? t("prep.blocker.prep_source_shape_unsupported.qwen35")
         : t("prep.blocker.prep_source_shape_unsupported");
+    case CodePrepSourceFileMissing:
+      // The numbered shards come first. A named file is any other need.
+      return detail["need"] === PrepNeedNumberedShards
+        ? t("prep.blocker.prep_source_file_missing.shards")
+        : t("prep.blocker.prep_source_file_missing.file", { file: detailText(t, detail["file"]) });
     case CodePrepSourceUnreadable:
       return t("prep.blocker.prep_source_unreadable", { file: detailText(t, detail["file"]) });
     case CodePrepNameReserved:

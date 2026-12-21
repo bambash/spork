@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -121,6 +122,10 @@ type Service struct {
 	cur      *job      // guarded by mu; nil when no job runs
 	starting string    // guarded by mu; the ID that a Start reserved and has not committed, or ""
 	closed   bool      // guarded by mu; true after Close, and then no job starts
+	// foldNames is true when the file system ignores the case of a name, so the file
+	// check compares the names of a checkpoint folder with their case folded. It is set
+	// once, in New, from the platform.
+	foldNames bool
 }
 
 // New returns a service with the options. It fails when the home folder is not
@@ -176,6 +181,7 @@ func New(opts Options) (*Service, error) {
 		logsDir:   filepath.Join(opts.Layout.LogsDir(), "prep"),
 		life:      life,
 		endLife:   endLife,
+		foldNames: runtime.GOOS == "windows",
 	}, nil
 }
 
@@ -767,19 +773,32 @@ func (s *Service) preflight(ctx context.Context, req apitypes.PrepRequest, v sta
 	// The source comes before the copy, because it is about the model and needs
 	// no Basalt. A checkpoint's config.json is read only when its files are readable.
 	fits := r.Source == src.Kind && slices.Contains(r.Architectures, src.Architecture)
+	configBlocked := false
 	switch {
 	case fits && !r.Config.isZero() && !fileBad:
 		if cfg, err := readCheckpointConfig(src.Path); err != nil {
 			s.opts.Logger.Debug("config.json of a checkpoint cannot be read", "step", configStep(err), "model_id", req.ModelID)
 			block(p, apitypes.CodePrepSourceUnreadable, map[string]any{"file": "config.json"})
+			configBlocked = true
 		} else if code, detail := checkConfig(r.Config, cfg); code != "" {
 			block(p, code, detail)
+			configBlocked = true
 		}
 	case r.refusesGGUF(src, eng.Version):
 		block(p, apitypes.CodePrepSourceNotNVFP4, map[string]any{
 			"need":  needOf(r.Config.Quant),
 			"found": apitypes.PrepFoundGGUF,
 		})
+	}
+	// The files of a checkpoint come after its config, and only when the config passed.
+	// A folder that cannot be listed is not judged here: the converter reports it.
+	if fits && !fileBad && !configBlocked && !r.Files.isZero() {
+		code, detail, err := checkSourceFiles(src.Path, r.Files, s.foldNames)
+		if err != nil {
+			s.opts.Logger.Debug("the folder of a checkpoint cannot be judged", "model_id", req.ModelID)
+		} else if code != "" {
+			block(p, code, detail)
+		}
 	}
 	state := s.converterState(eng)
 	if state == apitypes.PrepConverterDownload {
@@ -991,6 +1010,8 @@ func blockerMessage(code string) string {
 		return "This recipe converts only an NVFP4 checkpoint."
 	case apitypes.CodePrepSourceShapeUnsupported:
 		return "The converter does not support this size of the model family."
+	case apitypes.CodePrepSourceFileMissing:
+		return "The checkpoint folder lacks a file that the converter needs."
 	case apitypes.CodePrepModelLoaded:
 		return "Unload the models before you convert a model."
 	case apitypes.CodePrepRAMLow:

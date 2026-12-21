@@ -502,7 +502,7 @@ func TestPlanCommandUsesTheInterpreterFlags(t *testing.T) {
 }
 
 // familyHarness makes the model of the harness a checkpoint folder of the architecture. Its config.json
-// holds the given text, and it has one invented shard. It returns the request for the
+// holds the given text, and it has one invented shard and the two tokenizer files. It returns the request for the
 // recipe.
 func familyHarness(t *testing.T, h *harness, architecture, recipeID, config string) apitypes.PrepRequest {
 	t.Helper()
@@ -511,6 +511,8 @@ func familyHarness(t *testing.T, h *harness, architecture, recipeID, config stri
 	shard := filepath.Join(dir, "model-00001-of-00001.safetensors")
 	writeFile(t, cfg, config)
 	writeFile(t, shard, "invented")
+	writeFile(t, filepath.Join(dir, "tokenizer.json"), "invented")
+	writeFile(t, filepath.Join(dir, "tokenizer_config.json"), "invented")
 	src := Source{
 		ModelID:      "invented-" + architecture,
 		Title:        "Invented Qwen3.5",
