@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "version": 1,
+  "tight_margin": {
+    "per_mille": 50,
+    "provenance": { "estimate": true }
+  },
+  "locked_ram_points": [
+    { "windows_ram_mib": 31222, "locked_mib": 8192, "loaded": true, "field_note": "FN-46" },
+    { "windows_ram_mib": 31222, "locked_mib": 12288, "loaded": false, "field_note": "FN-46" },
+    { "windows_ram_mib": 31222, "locked_mib": 16384, "loaded": false, "field_note": "FN-46" },
+    { "windows_ram_mib": 47606, "locked_mib": 10240, "loaded": true, "field_note": "FN-46" },
+    { "windows_ram_mib": 47606, "locked_mib": 16384, "loaded": true, "field_note": "FN-46" },
+    { "windows_ram_mib": 47606, "locked_mib": 20480, "loaded": false, "field_note": "FN-46" },
+    { "windows_ram_mib": 31232, "locked_mib": 8499, "loaded": true, "field_note": "FN-08" },
+    { "windows_ram_mib": 31232, "locked_mib": 13004, "loaded": false, "field_note": "FN-08" }
+  ],
+  "engines": [
+    {
+      "engine": "basalt",
+      "gpu_overhead_mib": { "value": 2048, "provenance": { "field_note": "FN-39", "estimate": true } },
+      "engine_process_mib": { "value": 2048, "provenance": { "estimate": true } },
+      "ram_floor_mib": { "value": 2048, "provenance": { "source": "Basalt schema default of ram-reserve-mib" } },
+      "engine_cache_mib": { "value": 0, "provenance": { "source": "No cache known" } },
+      "default_context_tokens": { "value": 8192, "provenance": { "source": "Basalt schema default of max-context" } },
+      "default_max_running": { "value": 1, "provenance": { "source": "Basalt schema default of max-running" } },
+      "default_kv_type": { "value": "fp16", "provenance": { "estimate": true } },
+      "gpu_memory_utilization_per_mille": { "value": 0, "provenance": { "source": "Basalt has no such setting" } },
+      "kv_types": [
+        { "name": "fp16", "num": 2, "den": 1, "provenance": { "source": "Basalt schema help of kv" } },
+        { "name": "int8", "num": 1, "den": 1, "provenance": { "source": "Basalt schema help of kv" } },
+        { "name": "fp8", "num": 1, "den": 1, "provenance": { "estimate": true } },
+        { "name": "nvfp4", "num": 9, "den": 16, "provenance": { "estimate": true } },
+        { "name": "f32", "num": 4, "den": 1, "provenance": { "estimate": true } }
+      ]
+    },
+    {
+      "engine": "llamacpp",
+      "gpu_overhead_mib": { "value": 2048, "provenance": { "estimate": true } },
+      "engine_process_mib": { "value": 512, "provenance": { "estimate": true } },
+      "ram_floor_mib": { "value": 0, "provenance": { "source": "llama.cpp keeps no floor" } },
+      "engine_cache_mib": { "value": 0, "provenance": { "source": "No cache known" } },
+      "default_context_tokens": { "value": 0, "provenance": { "source": "No default: the stated context of the model" } },
+      "default_max_running": { "value": 0, "provenance": { "source": "llama.cpp has no max-running" } },
+      "default_kv_type": { "value": "f16", "provenance": { "source": "llama.cpp documented default of cache-type-k" } },
+      "gpu_memory_utilization_per_mille": { "value": 0, "provenance": { "source": "llama.cpp has no such setting" } },
+      "kv_types": [
+        { "name": "f16", "num": 2, "den": 1, "provenance": { "source": "GGML block size" } },
+        { "name": "bf16", "num": 2, "den": 1, "provenance": { "source": "GGML block size" } },
+        { "name": "f32", "num": 4, "den": 1, "provenance": { "source": "GGML block size" } },
+        { "name": "q8_0", "num": 34, "den": 32, "provenance": { "source": "GGML block size" } },
+        { "name": "q4_0", "num": 18, "den": 32, "provenance": { "source": "GGML block size" } }
+      ],
+      "expert_cache_reserves": [
+        { "quant_prefixes": ["IQ1", "TQ1"], "reserve_mib": 15000, "field_note": "FN-51" },
+        { "quant_prefixes": ["IQ2", "Q2"], "reserve_mib": 18000, "field_note": "FN-51" }
+      ]
+    },
+    {
+      "engine": "vllm",
+      "gpu_overhead_mib": { "value": 4096, "provenance": { "estimate": true } },
+      "engine_process_mib": { "value": 4096, "provenance": { "estimate": true } },
+      "ram_floor_mib": { "value": 0, "provenance": { "source": "vLLM keeps no floor" } },
+      "engine_cache_mib": { "value": 29696, "provenance": { "field_note": "FN-64" } },
+      "default_context_tokens": { "value": 0, "provenance": { "source": "No default: the stated context of the model" } },
+      "default_max_running": { "value": 0, "provenance": { "source": "vLLM has no max-running" } },
+      "default_kv_type": { "value": "auto", "provenance": { "source": "vLLM documented default of kv-cache-dtype" } },
+      "gpu_memory_utilization_per_mille": { "value": 920, "provenance": { "estimate": true } },
+      "kv_types": [
+        { "name": "bfloat16", "num": 2, "den": 1, "provenance": { "source": "vLLM cache dtype" } },
+        { "name": "fp8", "num": 1, "den": 1, "provenance": { "source": "vLLM cache dtype" } },
+        { "name": "auto", "num": 2, "den": 1, "provenance": { "estimate": true } }
+      ]
+    }
+  ]
+}
