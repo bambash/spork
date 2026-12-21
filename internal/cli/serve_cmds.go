@@ -219,9 +219,11 @@ func entryOf(in apitypes.Instance, pinned bool) psEntry {
 }
 
 // modelRef is a model that a command can name: its ID, its name, and, for an
-// instance, the name that the engine serves it under.
+// instance, the name that the engine serves it under. Draft marks a draft
+// model of the library, which runs only beside another model.
 type modelRef struct {
 	ID, Name, ServedName string
+	Draft                bool
 }
 
 // matchModel finds the model that arg names. The first step with exactly one
@@ -230,14 +232,18 @@ type modelRef struct {
 // The steps are: the ID equals arg; the served name equals arg; the name
 // equals arg without regard to case; the ID or the name starts with arg
 // without regard to case.
+//
+// A draft counts only in the first step. A draft never makes a name
+// ambiguous and is never picked by a prefix, and its exact ID reaches the
+// daemon, which refuses it with its own code.
 func matchModel(cands []modelRef, arg string) (modelRef, error) {
 	lower := strings.ToLower(arg)
 	steps := []func(modelRef) bool{
 		func(m modelRef) bool { return m.ID == arg },
-		func(m modelRef) bool { return m.ServedName != "" && m.ServedName == arg },
-		func(m modelRef) bool { return strings.EqualFold(m.Name, arg) },
+		func(m modelRef) bool { return !m.Draft && m.ServedName != "" && m.ServedName == arg },
+		func(m modelRef) bool { return !m.Draft && strings.EqualFold(m.Name, arg) },
 		func(m modelRef) bool {
-			return strings.HasPrefix(strings.ToLower(m.ID), lower) || strings.HasPrefix(strings.ToLower(m.Name), lower)
+			return !m.Draft && (strings.HasPrefix(strings.ToLower(m.ID), lower) || strings.HasPrefix(strings.ToLower(m.Name), lower))
 		},
 	}
 	for _, step := range steps {
@@ -256,7 +262,19 @@ func matchModel(cands []modelRef, arg string) (modelRef, error) {
 			return modelRef{}, ambiguousModel(arg, hits)
 		}
 	}
-	return modelRef{}, unknownModel(arg, cands)
+	return modelRef{}, unknownModel(arg, servable(cands))
+}
+
+// servable returns the candidates that are not drafts, in their order. The
+// refusal of an unknown name lists only models that a load can take.
+func servable(cands []modelRef) []modelRef {
+	var out []modelRef
+	for _, c := range cands {
+		if !c.Draft {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // unknownModel is the refusal for a name that fits no model. It lists up to
@@ -427,9 +445,10 @@ func newLoadCmd(deps *serveDeps) *cobra.Command {
 		Use:   "load MODEL",
 		Short: "Load a model and wait until Spork serves it",
 		Long: "Load a model. MODEL is the model ID, or its name, or the start of either when\n" +
-			"only one model fits. The command waits until the model is ready, and shows the\n" +
-			"progress on standard error. Spork loads one model at a time: unload the loaded\n" +
-			"model first with spork unload.\n\n" +
+			"only one model fits. A draft model for speculative decoding fits only by its\n" +
+			"ID, and Spork refuses to load it alone. The command waits until the model is\n" +
+			"ready, and shows the progress on standard error. Spork loads one model at a\n" +
+			"time: unload the loaded model first with spork unload.\n\n" +
 			"Ctrl+C ends the wait only. Spork goes on loading the model.",
 		Args:              usageArgs(1, 1),
 		ValidArgsFunction: completeModels(deps, libraryRefs),

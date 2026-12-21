@@ -105,6 +105,62 @@ func TestCompletionLogsListsEveryInstanceModelOnce(t *testing.T) {
 	}
 }
 
+// TestLibraryRefsMarksOnlyDrafts checks that only the kind draft marks a draft.
+// An empty kind, from an older daemon, is a model.
+func TestLibraryRefsMarksOnlyDrafts(t *testing.T) {
+	f := &fakeFleet{models: []apitypes.Model{
+		{ID: "demo-empty-kind", Name: "Empty"},
+		{ID: "demo-model-kind", Name: "Model", Kind: apitypes.ModelKindModel},
+		draftModel,
+	}}
+	refs, err := libraryRefs(context.Background(), f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(refs) != 3 {
+		t.Fatalf("refs = %+v, want 3", refs)
+	}
+	want := map[string]bool{"demo-empty-kind": false, "demo-model-kind": false, draftModel.ID: true}
+	for _, r := range refs {
+		if r.Draft != want[r.ID] {
+			t.Errorf("Draft of %s = %v, want %v", r.ID, r.Draft, want[r.ID])
+		}
+	}
+}
+
+// TestCompletionLeavesOutDrafts checks that load and run offer no draft, and
+// that unload still offers a loaded one.
+func TestCompletionLeavesOutDrafts(t *testing.T) {
+	want := "demo-mirepoix-9b\tMirepoix 9B\ndemo-brioche-27b\tBrioche 27B\ndemo-garnish-2b-vision\tGarnish 2B Vision"
+	t.Run("load", func(t *testing.T) {
+		f := &fakeFleet{models: append(demoModels(), draftModel)}
+		got := completeCmd(t, newLoadCmd(fakeServeDeps(f)), "load", "")
+		got.wantCode(t, ExitOK)
+		if lines := completedLines(got); strings.Join(lines, "\n") != want {
+			t.Errorf("entries = %q, want %q", lines, want)
+		}
+	})
+	t.Run("run", func(t *testing.T) {
+		f := &fakeFleet{models: append(demoModels(), draftModel)}
+		got := completeCmd(t, newRunCmd(chatDeps(&fakeChat{fakeFleet: f}, nil)), "run", "")
+		got.wantCode(t, ExitOK)
+		if lines := completedLines(got); strings.Join(lines, "\n") != want {
+			t.Errorf("entries = %q, want %q", lines, want)
+		}
+	})
+	t.Run("unload", func(t *testing.T) {
+		f := &fakeFleet{models: append(demoModels(), draftModel), steps: []fleetStep{{insts: []apitypes.Instance{
+			readyInst("i-1", draftModel.ID),
+		}}}}
+		got := completeCmd(t, newUnloadCmd(fakeServeDeps(f)), "unload", "")
+		got.wantCode(t, ExitOK)
+		lines := completedLines(got)
+		if len(lines) != 1 || !strings.HasPrefix(lines[0], draftModel.ID) {
+			t.Errorf("unload entries = %q, want the loaded draft", lines)
+		}
+	})
+}
+
 // TestCompletionIsSilentWithoutDaemon checks that a completion with Spork not
 // running prints no entry and no error, exits 0, creates no home, and never
 // asks the daemon to start or to load.

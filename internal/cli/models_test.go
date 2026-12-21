@@ -180,6 +180,29 @@ func TestModelsRmFindsAModelByItsName(t *testing.T) {
 	}
 }
 
+// TestModelsRmFindsADraft checks that rm finds a draft by its ID and by its
+// name, as it finds any model.
+func TestModelsRmFindsADraft(t *testing.T) {
+	draft := apitypes.Model{ID: "gguf-heron-draft-3c4d5e6f", Name: "Heron Draft", Engine: "llamacpp", Format: "gguf",
+		SizeBytes: 300 << 20, Path: "/models/main/heron-draft.gguf", Kind: apitypes.ModelKindDraft}
+	for _, arg := range []string{draft.ID, "heron draft"} {
+		t.Run(arg, func(t *testing.T) {
+			r := newModelsRig(t, true)
+			r.fake.models = append(r.fake.models, draft)
+			r.fake.preview.Model, r.fake.preview.Name = draft.ID, draft.Name
+			if err := r.rm(arg, true, ""); err != nil {
+				t.Fatal(err)
+			}
+			want := []string{"GET /api/v1/models",
+				"POST /api/v1/library/" + draft.ID + "/delete/preview",
+				"POST /api/v1/library/" + draft.ID + "/delete"}
+			if !slices.Equal(r.fake.calls, want) {
+				t.Errorf("calls = %q, want %q", r.fake.calls, want)
+			}
+		})
+	}
+}
+
 func TestModelsRmRefusesAnUnknownModel(t *testing.T) {
 	r := newModelsRig(t, true)
 	wantModelsCode(t, r.rm("heron 7b", false, "delete\n"), apitypes.CodeModelNotFound)

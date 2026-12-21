@@ -61,6 +61,7 @@ spork unload --all
 ```
 
 - `MODEL` is a model ID, a served name, or a name. It can also be the start of an ID or a name when one model fits.
+- A draft model for speculative decoding fits `MODEL` only by its full ID, and shell completion leaves it out. `load` and `run` refuse a draft with `[model_is_draft]`, because a draft runs only beside another model.
 - `load` refuses while another model is loaded. Run `spork unload` first.
 - `unload` names only the model that you pass. A prefix of a loaded model stops nothing when the library holds the name exactly.
 - `logs` matches MODEL against the models that Spork knows, as `unload` does.
