@@ -1,14 +1,18 @@
 package fleet
 
 import (
+	"bytes"
 	"context"
 	"encoding/base32"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
@@ -147,10 +151,26 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 		m.log.InfoContext(ctx, "the start leaves out saved launch settings that the engine does not take",
 			"model", model.Ref.ID, "keys", problemKeys(resolved.LeftOut))
 	}
+	// The folders are read from the source here, outside m.mu: the
+	// reservation keeps other starts out. A start with no path value reads
+	// nothing. A path value is resolved and checked, and the plan gets the
+	// resolved text.
+	folders := m.folderFor(ctx, schema, options)
+	if len(pathOptionKeys(schema, options)) > 0 {
+		checked, err := resolvePathOptions(schema, options, folders, filepath.EvalSymlinks)
+		if err != nil {
+			if errLaunchRefused(err, key) != nil {
+				m.markRefusedStart(note, found, options)
+			}
+			return apitypes.Instance{}, seq, refusedOr(err, key, "check the path settings")
+		}
+		options = checked
+	}
 	launch := engine.LaunchRequest{
 		Installation: installation,
 		Capabilities: capabilities,
 		Model:        model.Ref,
+		ModelFolders: folders,
 		Options:      options,
 		BaseEnv:      m.environ(),
 		Host:         engineHost,
@@ -447,4 +467,254 @@ func (m *Manager) keepFailedStart(in *instance, stopErr error) {
 	m.queueLocked(in, now, true)
 	m.mu.Unlock()
 	m.commit()
+}
+
+// maxModelFolders is the most folders that one launch request holds. The
+// folders are sorted before the cut, so the kept folders do not depend on
+// the order of the listing.
+const maxModelFolders = 4096
+
+// ModelFolders returns the folders that a path option of a launch request
+// may name. A folder is listed when it holds a model, which is when the model
+// has a path that resolves to a folder: the model is that folder. A model
+// that is a file gives nothing, because its parent may be shared with other
+// files. A model with no path, a path that does not resolve, a folder that
+// is a root of a file system, and a folder on a UNC share give nothing. A
+// mapped network drive is not told apart from a local drive.
+// Links are resolved first. The result is absolute and clean, has no
+// duplicates, is sorted by its key, and holds at most maxModelFolders
+// folders; the cut comes after the sort. It is nil when the listing fails.
+//
+// The listing reads the disk, so the caller must hold no lock of the fleet.
+// The failure is logged with a fixed text and no error: an error of another
+// model source could hold a path.
+func (m *Manager) ModelFolders(ctx context.Context) []string {
+	entries, err := m.models.List(ctx)
+	if err != nil {
+		m.log.WarnContext(ctx, "the fleet could not list the models, so no path option can match a folder")
+		return nil
+	}
+	folders, cut := modelFoldersOf(entries, maxModelFolders)
+	if cut > 0 {
+		m.log.WarnContext(ctx, "the fleet cut the model folders to the limit", "limit", maxModelFolders, "cut", cut)
+	}
+	return folders
+}
+
+// modelFoldersOf returns the folder of each model that has one, without
+// duplicates, sorted by key. It keeps at most limit of them and returns the
+// number that it cut.
+func modelFoldersOf(entries []ModelEntry, limit int) ([]string, int) {
+	seen := make(map[string]bool, len(entries))
+	var folders []string
+	for _, e := range entries {
+		dir, ok := folderOf(e.Ref.Path)
+		if !ok {
+			continue
+		}
+		key := engine.FoldPath(dir)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		folders = append(folders, dir)
+	}
+	slices.SortFunc(folders, func(a, b string) int {
+		return strings.Compare(engine.FoldPath(a), engine.FoldPath(b))
+	})
+	cut := 0
+	if len(folders) > limit {
+		cut = len(folders) - limit
+		folders = folders[:limit]
+	}
+	return folders, cut
+}
+
+// folderOf returns the folder of a model at p, when p is a folder. Links are
+// resolved first. It reports false for an empty path, a path that cannot be
+// resolved, a path that is not a folder, a root of a file system, and a
+// folder that engine.CheckPath refuses.
+func folderOf(p string) (string, bool) {
+	if p == "" {
+		return "", false
+	}
+	resolved, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return "", false
+	}
+	abs, err := filepath.Abs(resolved)
+	if err != nil {
+		return "", false
+	}
+	info, err := os.Stat(abs)
+	if err != nil || !info.IsDir() {
+		return "", false
+	}
+	dir := filepath.Clean(abs)
+	if filepath.Dir(dir) == dir || engine.CheckPath(dir) != nil {
+		return "", false
+	}
+	return dir, true
+}
+
+// pathOptionKeys returns the keys of the options that hold a path: a path
+// setting, and a JSON setting with a path field. The keys are sorted.
+func pathOptionKeys(schema engine.Schema, options engine.Options) []string {
+	var keys []string
+	for _, key := range options.Keys() {
+		st, ok := schema.Lookup(key)
+		if !ok {
+			continue
+		}
+		if st.Type == engine.TypePath || (st.Type == engine.TypeJSON && st.JSON != nil && hasPathField(*st.JSON)) {
+			keys = append(keys, key)
+		}
+	}
+	return keys
+}
+
+// hasPathField reports whether a JSON spec has a field that holds a path.
+func hasPathField(spec engine.JSONSpec) bool {
+	for _, f := range spec.Fields {
+		if f.Type == engine.JSONPath {
+			return true
+		}
+	}
+	return false
+}
+
+// resolvePathOptions checks each path value of the options against the
+// folders. It returns the options with each path written as the resolved
+// text, so the plan reads the folder that was checked. A path that does not
+// resolve, or that resolves outside the folders, is refused with the code
+// option_path_refused and its key. The message names neither the value nor
+// a folder, and the file-system error is left out.
+func resolvePathOptions(schema engine.Schema, options engine.Options, folders []string, resolve resolveFunc) (engine.Options, error) {
+	out := options.Clone()
+	for _, key := range pathOptionKeys(schema, options) {
+		st, _ := schema.Lookup(key)
+		text, ok := options[key].AsString()
+		if !ok {
+			continue
+		}
+		if st.Type == engine.TypePath {
+			resolved, inside := resolveInside(text, folders, resolve)
+			if !inside {
+				return nil, errPathOutside(key)
+			}
+			out[key] = engine.String(resolved)
+			continue
+		}
+		written, err := resolveJSONPaths(*st.JSON, text, folders, resolve)
+		switch {
+		case errors.Is(err, errUnparsedJSON):
+			continue
+		case errors.Is(err, errNotInFolders):
+			return nil, errPathOutside(key)
+		case err != nil:
+			return nil, fmt.Errorf("resolve the path fields of %q: %w", key, err)
+		}
+		if written != "" {
+			out[key] = engine.String(written)
+		}
+	}
+	return out, nil
+}
+
+// errUnparsedJSON says that a JSON value does not parse. The plan refuses such
+// a value with its own code, so the path check leaves it to the plan.
+var errUnparsedJSON = errors.New("the JSON value does not parse")
+
+// errNotInFolders says that a path is not one of the model folders. The caller
+// turns it into the refusal of its setting.
+var errNotInFolders = errors.New("the path is not in a model folder")
+
+// resolveJSONPaths checks the path fields of one JSON value and returns the
+// value with each path resolved. It returns "" when the value holds no path
+// field to change. It returns errUnparsedJSON for a value that does not parse,
+// and errNotInFolders for a path that is not in a folder.
+func resolveJSONPaths(spec engine.JSONSpec, text string, folders []string, resolve resolveFunc) (string, error) {
+	canonical, err := spec.Canonical(text)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", errUnparsedJSON, err)
+	}
+	dec := json.NewDecoder(strings.NewReader(canonical))
+	dec.UseNumber()
+	var obj map[string]any
+	if err := dec.Decode(&obj); err != nil {
+		return "", fmt.Errorf("%w: %w", errUnparsedJSON, err)
+	}
+	changed := false
+	for _, f := range spec.Fields {
+		if f.Type != engine.JSONPath {
+			continue
+		}
+		value, ok := obj[f.Key].(string)
+		if !ok {
+			continue
+		}
+		resolved, inside := resolveInside(value, folders, resolve)
+		if !inside {
+			return "", errNotInFolders
+		}
+		obj[f.Key] = resolved
+		changed = true
+	}
+	if !changed {
+		return "", nil
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(obj); err != nil {
+		return "", fmt.Errorf("write the resolved JSON: %w", err)
+	}
+	return strings.TrimSpace(buf.String()), nil
+}
+
+// resolveFunc resolves the links of a path. The fleet passes
+// filepath.EvalSymlinks, and a test passes a function that fails when it is
+// called, to show that a path was refused before the file system was asked.
+type resolveFunc func(string) (string, error)
+
+// resolveInside reports whether a path is one of the folders or lies inside
+// one. The text is checked first with engine.CheckPath, so a network share, a
+// device, a relative path or a path with a .. part is refused from its text
+// alone, and the file system is not asked about it. The resolve step runs
+// only for a path that passes that check.
+func resolveInside(text string, folders []string, resolve resolveFunc) (string, bool) {
+	if engine.CheckPath(text) != nil {
+		return "", false
+	}
+	resolved, err := resolve(text)
+	if err != nil {
+		return "", false
+	}
+	abs, err := filepath.Abs(resolved)
+	if err != nil {
+		return "", false
+	}
+	abs = filepath.Clean(abs)
+	if !engine.PathWithin(abs, folders) {
+		return "", false
+	}
+	return abs, true
+}
+
+// errPathOutside is the refusal of a path that is not a model folder. Every
+// path refusal has this one text, so a refusal reveals nothing about the
+// disk.
+func errPathOutside(key string) error {
+	return engine.NewError(engine.CodeOptionPathRefused, key,
+		"the folder is not a model folder of the library")
+}
+
+// folderFor returns the folder list of the start: the folders when one of the
+// options holds a path, and nil otherwise. A start with no path value does
+// not read the library a second time.
+func (m *Manager) folderFor(ctx context.Context, schema engine.Schema, options engine.Options) []string {
+	if len(pathOptionKeys(schema, options)) == 0 {
+		return nil
+	}
+	return m.ModelFolders(ctx)
 }

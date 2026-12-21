@@ -295,4 +295,23 @@ const (
 	CodePrepNoHardLink = "prep_no_hard_link"
 	// CodePrepConverterMissing means that Spork has no converter for the version. It is a 409 with the detail "version".
 	CodePrepConverterMissing = "prep_converter_missing"
+	// CodePrepSourceNotNVFP4 means that config.json of the checkpoint does not name the quantization that the recipe takes, or the source is a GGUF file. It is a 409 with the details "need" and "found". The values are PrepNeedNVFP4, PrepNeedNVFP4ModelOptMixed, and PrepFoundGGUF, PrepFoundNone or PrepFoundOther.
+	CodePrepSourceNotNVFP4 = "prep_source_not_nvfp4"
+	// CodePrepSourceShapeUnsupported means that the checkpoint is a size of the model family that the converter does not take. It is a 409 with the detail "key", the name of the config key that differs.
+	CodePrepSourceShapeUnsupported = "prep_source_shape_unsupported"
+)
+
+// The values of the details of CodePrepSourceNotNVFP4. Each is a fixed word, so no
+// text of a file reaches the answer.
+const (
+	// PrepNeedNVFP4 names an NVFP4 checkpoint of any exporter that the recipe accepts.
+	PrepNeedNVFP4 = "nvfp4"
+	// PrepNeedNVFP4ModelOptMixed names a checkpoint that NVIDIA Model Optimizer exported with MIXED_PRECISION.
+	PrepNeedNVFP4ModelOptMixed = "nvfp4_modelopt_mixed"
+	// PrepFoundGGUF means that the source is a GGUF file.
+	PrepFoundGGUF = "gguf"
+	// PrepFoundNone means that config.json names no quantization.
+	PrepFoundNone = "none"
+	// PrepFoundOther means that config.json names a quantization that the recipe does not take.
+	PrepFoundOther = "other"
 )

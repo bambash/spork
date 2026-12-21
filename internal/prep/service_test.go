@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -495,5 +496,135 @@ func TestPlanCommandUsesTheInterpreterFlags(t *testing.T) {
 	want := append([]string{h.engines.eng.Python}, interpreterFlags()...)
 	if len(plan.Command) < len(want) || !slices.Equal(plan.Command[:len(want)], want) {
 		t.Errorf("plan command = %q, want to start with %q", plan.Command, want)
+	}
+}
+
+// checkpointHarness makes the model of the harness a checkpoint folder. Its config.json
+// holds the given text, and it has one invented shard. It returns the request for the
+// Qwen3.5 recipe.
+func checkpointHarness(t *testing.T, h *harness, config string) apitypes.PrepRequest {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "checkpoint")
+	cfg := filepath.Join(dir, "config.json")
+	shard := filepath.Join(dir, "model-00001-of-00001.safetensors")
+	writeFile(t, cfg, config)
+	writeFile(t, shard, "invented")
+	src := Source{
+		ModelID:      "qwen35-invented",
+		Title:        "Invented Qwen3.5",
+		Kind:         SourceCheckpoint,
+		Path:         dir,
+		Files:        []string{cfg, shard},
+		Bytes:        int64(len(config) + len("invented")),
+		Architecture: "qwen3_5",
+	}
+	h.src = src
+	h.sources.list = []Source{src}
+	return apitypes.PrepRequest{ModelID: src.ModelID, RecipeID: "checkpoint-qwen35"}
+}
+
+// onlyBlocker fails the test unless the plan has exactly one blocker with the code, and
+// returns its detail.
+func onlyBlocker(t *testing.T, plan apitypes.PrepPlan, code string) map[string]any {
+	t.Helper()
+	if len(plan.Blockers) != 1 || plan.Blockers[0].Code != code {
+		t.Fatalf("blockers = %+v, want exactly %s", plan.Blockers, code)
+	}
+	return plan.Blockers[0].Detail
+}
+
+func TestPlanRefusesABF16Checkpoint(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	req := checkpointHarness(t, h, qwen35Config(48, "qwen3_5_text", "", ""))
+	plan, err := h.svc.Plan(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail := onlyBlocker(t, plan, apitypes.CodePrepSourceNotNVFP4)
+	want := map[string]any{"need": apitypes.PrepNeedNVFP4, "found": apitypes.PrepFoundNone}
+	if !reflect.DeepEqual(detail, want) {
+		t.Errorf("detail = %v, want %v", detail, want)
+	}
+}
+
+func TestStartRefusesABF16Checkpoint(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	req := checkpointHarness(t, h, qwen35Config(48, "qwen3_5_text", "", ""))
+	_, err := h.svc.Start(context.Background(), req)
+	if got := errorCode(err); got != apitypes.CodePrepSourceNotNVFP4 {
+		t.Fatalf("Start code = %q, want %s (err %v)", got, apitypes.CodePrepSourceNotNVFP4, err)
+	}
+	var e *Error
+	if !errors.As(err, &e) || !strings.Contains(e.Message, "NVFP4 checkpoint") {
+		t.Errorf("the message = %q, want it to name an NVFP4 checkpoint", e.Message)
+	}
+	if n := len(h.procs.startedSpecs()); n != 0 {
+		t.Errorf("%d converter processes started, want none", n)
+	}
+	if h.svc.cur != nil {
+		t.Errorf("a job exists after the refusal")
+	}
+}
+
+func TestPlanRefusesAGGUFOfACheckpointFamily(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	h.sources.list[0].Architecture = "qwen35"
+	plan, err := h.svc.Plan(context.Background(), apitypes.PrepRequest{ModelID: h.src.ModelID, RecipeID: "checkpoint-qwen35"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail := onlyBlocker(t, plan, apitypes.CodePrepSourceNotNVFP4)
+	if detail["found"] != apitypes.PrepFoundGGUF {
+		t.Errorf("found = %v, want %s", detail["found"], apitypes.PrepFoundGGUF)
+	}
+	if len(plan.Command) != 0 {
+		t.Errorf("command = %q, want none for a GGUF file", plan.Command)
+	}
+}
+
+func TestPlanRefusesAnUnsupportedSize(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	req := checkpointHarness(t, h, qwen35Config(32, "qwen3_5_text", "", quantModelOptMixed))
+	plan, err := h.svc.Plan(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail := onlyBlocker(t, plan, apitypes.CodePrepSourceShapeUnsupported)
+	if detail["key"] != "linear_num_value_heads" {
+		t.Errorf("key = %v, want linear_num_value_heads", detail["key"])
+	}
+}
+
+func TestPlanAcceptsAnNVFP4Qwen35Checkpoint(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	req := checkpointHarness(t, h, qwen35Config(48, "qwen3_5_text", "", quantModelOptMixed))
+	plan, err := h.svc.Plan(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Blockers) != 0 {
+		t.Fatalf("blockers = %+v, want none", plan.Blockers)
+	}
+	if n := len(plan.Command); n < 2 || !slices.Equal(plan.Command[n-2:], []string{"--workers", "4"}) {
+		t.Errorf("command = %q, want it to end in --workers 4", plan.Command)
+	}
+}
+
+func TestPlanReportsAnUnreadableConfig(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	dir := t.TempDir()
+	shard := filepath.Join(dir, "model-00001-of-00001.safetensors")
+	writeFile(t, shard, "invented")
+	src := Source{ModelID: "qwen35-invented", Title: "Invented Qwen3.5", Kind: SourceCheckpoint, Path: dir,
+		Files: []string{shard}, Bytes: 8, Architecture: "qwen3_5"}
+	h.src = src
+	h.sources.list = []Source{src}
+	plan, err := h.svc.Plan(context.Background(), apitypes.PrepRequest{ModelID: src.ModelID, RecipeID: "checkpoint-qwen35"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail := onlyBlocker(t, plan, apitypes.CodePrepSourceUnreadable)
+	if detail["file"] != "config.json" {
+		t.Errorf("file = %v, want config.json", detail["file"])
 	}
 }

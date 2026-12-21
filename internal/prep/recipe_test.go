@@ -38,6 +38,9 @@ func TestRecipesAreValid(t *testing.T) {
 				t.Errorf("recipe %s does not name %s", r.ID, note)
 			}
 		}
+		if len(r.GGUFArchitectures) > 0 && (r.Source != SourceCheckpoint || r.Config.Quant == QuantAny) {
+			t.Errorf("recipe %s names GGUF architectures, but it is not a checkpoint recipe with a quantization", r.ID)
+		}
 		if r.MinFreeRAM <= 0 || r.SizeFactor <= 0 {
 			t.Errorf("recipe %s has no RAM floor or no size factor", r.ID)
 		}
@@ -67,6 +70,11 @@ func TestForSource(t *testing.T) {
 		{"checkpoint qwen4_moe", Source{Kind: SourceCheckpoint, Architecture: "qwen4_moe"}, "0.10.0", []string{"checkpoint-qwen4moe"}},
 		{"gguf deepseek41 at 0.9.0", Source{Kind: SourceGGUF, Architecture: "deepseek41"}, "0.9.0", nil},
 		{"checkpoint with a GGUF architecture", Source{Kind: SourceCheckpoint, Architecture: "deepseek41"}, "0.10.0", nil},
+		{"checkpoint qwen3_5", Source{Kind: SourceCheckpoint, Architecture: "qwen3_5"}, "0.10.0", []string{"checkpoint-qwen35"}},
+		{"checkpoint qwen3_5_text", Source{Kind: SourceCheckpoint, Architecture: "qwen3_5_text"}, "0.10.0", []string{"checkpoint-qwen35"}},
+		{"checkpoint qwen3_5_moe", Source{Kind: SourceCheckpoint, Architecture: "qwen3_5_moe"}, "0.10.0", nil},
+		{"gguf qwen35 at 0.10.0", Source{Kind: SourceGGUF, Architecture: "qwen35"}, "0.10.0", []string{"checkpoint-qwen35"}},
+		{"gguf qwen35 at 0.9.0", Source{Kind: SourceGGUF, Architecture: "qwen35"}, "0.9.0", nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -97,5 +105,29 @@ func TestRecipesReturnsACopy(t *testing.T) {
 	r.Architectures[0] = "changed"
 	if again, _ := RecipeByID("gguf-deepseek41"); again.Architectures[0] != "deepseek41" {
 		t.Errorf("a change to a RecipeByID result changed the table")
+	}
+
+	// The Qwen3.5 row holds a map and two slices that a caller may change.
+	q, ok := RecipeByID("checkpoint-qwen35")
+	if !ok {
+		t.Fatal("RecipeByID did not find checkpoint-qwen35")
+	}
+	q.Config.TextInts["linear_num_value_heads"] = 32
+	q.Config.TextAbsent[0] = "changed"
+	q.GGUFArchitectures[0] = "changed"
+	if again, _ := RecipeByID("checkpoint-qwen35"); again.Config.TextInts["linear_num_value_heads"] != 48 ||
+		again.Config.TextAbsent[0] != "num_experts" || again.GGUFArchitectures[0] != "qwen35" {
+		t.Errorf("a change to a RecipeByID result changed the table: %+v", again)
+	}
+	for _, r := range Recipes() {
+		if r.ID == "checkpoint-qwen35" {
+			r.Config.TextInts["linear_num_value_heads"] = 32
+			r.GGUFArchitectures[0] = "changed"
+		}
+	}
+	for _, r := range Recipes() {
+		if r.ID == "checkpoint-qwen35" && (r.Config.TextInts["linear_num_value_heads"] != 48 || r.GGUFArchitectures[0] != "qwen35") {
+			t.Errorf("a change to a Recipes result changed the table")
+		}
 	}
 }
