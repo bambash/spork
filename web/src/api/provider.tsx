@@ -8,6 +8,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useSyncExter
 import type { ApiClient } from "./client";
 import { proofHost } from "./devHost";
 import { EventStream, type StreamStatus, type TopicListener } from "./events";
+import { followPage } from "./pageLife";
 import { createQueryClient, linkTopics, queryKeys } from "./queries";
 import { Session, type SessionEnv, type SessionState } from "./session";
 import type { Meta } from "./types.gen";
@@ -62,6 +63,8 @@ export function createApi(env: Partial<SessionEnv> = {}, options: { silenceMs?: 
       session.start();
       stops = [
         linkTopics(stream, queries),
+        // A page put away or hidden for a while gives its connection back.
+        followPage(stream, window, document),
         // The data of a session goes with it.
         session.subscribe(() => {
           if (session.getState().kind === "signedOut") {

@@ -158,6 +158,54 @@ describe("EventStream", () => {
     await settleUntil(() => daemon.openStreams === 0);
   });
 
+  test("a pause closes the stream and keeps the session, and a resume proves the daemon, opens again and says that events were missed", async () => {
+    const daemon = new FakeDaemon();
+    const { t, stream, statuses, missed } = await open(daemon);
+    await settleUntil(() => stream.status() === "open");
+
+    stream.pause();
+    expect(stream.status()).toBe("off");
+    await settleUntil(() => daemon.openStreams === 0);
+    expect(t.session.getState()).toEqual({ kind: "signedIn", proved: true });
+    expect(missed).not.toHaveBeenCalled();
+
+    const pingsBefore = fetchCalls().filter((call) => call.url.startsWith("/api/v1/ping")).length;
+    stream.resume();
+    await settleUntil(() => stream.status() === "open");
+
+    expect(statuses).toEqual(["connecting", "open", "off", "connecting", "open"]);
+    expect(streamCalls()).toBe(2);
+    expect(daemon.openStreams).toBe(1);
+    expect(missed).toHaveBeenCalledTimes(1);
+    // The proof was asked for again before the token travelled again.
+    expect(fetchCalls().filter((call) => call.url.startsWith("/api/v1/ping")).length).toBe(pingsBefore + 1);
+    const routes = fetchCalls().map((call) => call.url.split("?")[0]);
+    expect(routes.lastIndexOf("/api/v1/ping")).toBeLessThan(routes.lastIndexOf("/api/v1/events"));
+  });
+
+  test("stays closed while paused, also when the session is proved again", async () => {
+    const daemon = new FakeDaemon();
+    const { t, stream } = await open(daemon);
+    await settleUntil(() => stream.status() === "open");
+
+    stream.pause();
+    stream.pause();
+    t.session.lost();
+    t.session.retry();
+    await settleUntil(() => {
+      const state = t.session.getState();
+      return state.kind === "signedIn" && state.proved;
+    });
+    await settle();
+    expect(stream.status()).toBe("off");
+    expect(streamCalls()).toBe(1);
+
+    stream.resume();
+    stream.resume();
+    await settleUntil(() => stream.status() === "open");
+    expect(streamCalls()).toBe(2);
+  });
+
   test("signs the browser out when the reconnect gets 401", async () => {
     fake();
     const daemon = new FakeDaemon();
