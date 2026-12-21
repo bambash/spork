@@ -32,9 +32,13 @@ type engineFolderSettings struct {
 	// deleteFolder deletes the folder of a managed copy. The constructor
 	// sets deleteManagedFolder; a test replaces it to make a delete fail.
 	deleteFolder func(enginesDir string, r enginemgr.Record) error
-	// mu lets one change run at a time, so two saves that read the same
-	// file do not undo each other.
+	// mu lets one change of the engine folders run at a time: the probe of
+	// new folders, the records of the copies and the delete of a folder. The
+	// lock of the config file guards the file, not mu.
 	mu sync.Mutex
+	// beforeWrite is a test hook: nil in production. It runs after the read
+	// of ApplyEngineFolders and before its write takes the lock.
+	beforeWrite func()
 }
 
 var _ api.EngineFolders = (*engineFolderSettings)(nil)
@@ -59,7 +63,8 @@ func (f *engineFolderSettings) EngineFolders(context.Context) (apitypes.EngineFo
 // the install source. A new folder in which no engine finds a copy is
 // refused, and nothing changes. The order matters: the install source
 // changes only after a save that worked, so the daemon never probes at a
-// start a folder that the config file does not hold.
+// start a folder that the config file does not hold. The refusals run on a
+// read taken before the lock, because the probe must come before the write.
 func (f *engineFolderSettings) ApplyEngineFolders(ctx context.Context, req apitypes.EngineFoldersRequest) (apitypes.EngineFolders, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -75,12 +80,19 @@ func (f *engineFolderSettings) ApplyEngineFolders(ctx context.Context, req apity
 	if err := f.installs.adopt(ctx, newFolders(want.Engines.Dirs, cfg.Engines.Dirs)); err != nil {
 		return apitypes.EngineFolders{}, err
 	}
-	if err := config.Save(f.layout.ConfigFile(), want); err != nil {
+	if f.beforeWrite != nil {
+		f.beforeWrite()
+	}
+	saved, err := config.Update(ctx, f.layout.ConfigFile(), func(c *config.Config) error {
+		c.Engines.Dirs = want.Engines.Dirs
+		return nil
+	})
+	if err != nil {
 		return apitypes.EngineFolders{}, fmt.Errorf("save the engine folders: %w", err)
 	}
-	f.installs.setDirs(want.Engines.Dirs)
-	f.log.InfoContext(ctx, "the engine folders changed", "folders", len(want.Engines.Dirs))
-	return engineFoldersOf(want.Engines), nil
+	f.installs.setDirs(saved.Engines.Dirs)
+	f.log.InfoContext(ctx, "the engine folders changed", "folders", len(saved.Engines.Dirs))
+	return engineFoldersOf(saved.Engines), nil
 }
 
 // removeCopy takes the copy with the ID out of Spork. The order matters. The
@@ -131,16 +143,16 @@ func (f *engineFolderSettings) removeCopy(ctx context.Context, id engine.ID, cop
 				"Spork could not delete the folder %s of the copy: %v. A program may hold a file in it. Close that program, then remove the copy again.", r.Dir, err)}
 		}
 	}
-	cfg, err := config.Load(f.layout.ConfigFile())
+	// The folder is gone, so its record must leave too. The write therefore
+	// ignores a request that ends now. The lock wait is bounded.
+	saved, err := config.Update(context.WithoutCancel(ctx), f.layout.ConfigFile(), func(c *config.Config) error {
+		c.Engines.Dirs = withoutFolder(c.Engines.Dirs, r.Dir)
+		return nil
+	})
 	if err != nil {
-		return fmt.Errorf("read the config file: %w", err)
-	}
-	want := cfg
-	want.Engines.Dirs = withoutFolder(cfg.Engines.Dirs, r.Dir)
-	if err := config.Save(f.layout.ConfigFile(), want); err != nil {
 		return fmt.Errorf("save the engine folders: %w", err)
 	}
-	f.installs.setDirs(want.Engines.Dirs)
+	f.installs.setDirs(saved.Engines.Dirs)
 	if r.Managed == nil {
 		f.log.InfoContext(ctx, "an engine copy left Spork; its folder stays on the disk", "engine", id, "folder", r.Dir)
 		return nil

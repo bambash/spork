@@ -294,3 +294,95 @@ func TestUnderFolder(t *testing.T) {
 		})
 	}
 }
+
+func TestEngineFolderSettingsKeepASavedPathThatIsNotAFolder(t *testing.T) {
+	s, layout := newTestEngineFolderSettings(t)
+	saved := filepath.Join(t.TempDir(), "saved.txt")
+	writeFile(t, saved, []byte("not a folder"))
+	cfg, err := config.Load(layout.ConfigFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Engines.Dirs = []string{saved}
+	if err := config.Save(layout.ConfigFile(), cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.ApplyEngineFolders(t.Context(), apitypes.EngineFoldersRequest{Dirs: []string{saved}})
+	if err != nil {
+		t.Fatalf("ApplyEngineFolders: %v", err)
+	}
+	if !slices.Equal(got.Dirs, []string{saved}) {
+		t.Errorf("answer = %q, want the saved path", got.Dirs)
+	}
+	cfg, err = config.Load(layout.ConfigFile())
+	if err != nil || !slices.Equal(cfg.Engines.Dirs, []string{saved}) {
+		t.Errorf("saved dirs = %q, %v; want the saved path", cfg.Engines.Dirs, err)
+	}
+}
+
+func TestEngineFolderSettingsKeepAChangeOfAnotherKey(t *testing.T) {
+	s, layout := newTestEngineFolderSettings(t)
+	dir := t.TempDir()
+	cfg, err := config.Load(layout.ConfigFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Engines.Dirs = []string{dir}
+	if err := config.Save(layout.ConfigFile(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	// ready closes once ApplyEngineFolders has read the file, so the other
+	// change lands after that read.
+	ready := make(chan struct{})
+	s.beforeWrite = func() { close(ready) }
+	release := holdConfigLock(t, layout.ConfigFile(), func(c *config.Config) { c.Updates.Check = false })
+	result := make(chan error, 1)
+	go func() {
+		_, err := s.ApplyEngineFolders(t.Context(), apitypes.EngineFoldersRequest{Dirs: []string{dir}})
+		result <- err
+	}()
+	<-ready
+	release()
+	if err := <-result; err != nil {
+		t.Fatalf("ApplyEngineFolders: %v", err)
+	}
+	cfg, err = config.Load(layout.ConfigFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(cfg.Engines.Dirs, []string{dir}) {
+		t.Errorf("engines.dirs = %q, want %q", cfg.Engines.Dirs, []string{dir})
+	}
+	if cfg.Updates.Check {
+		t.Error("updates.check = true, want the false that the other change saved")
+	}
+}
+
+func TestRemoveCopyKeepsAChangeOfAnotherKey(t *testing.T) {
+	ctx := t.Context()
+	keep, gone := t.TempDir(), t.TempDir()
+	e := listed(engine.Basalt, "Basalt", engine.FormatBasaltPack,
+		map[string]engine.Installation{keep: okCopy(keep), gone: okCopy(gone)})
+	s, layout := newTestEngineFolderSettings(t, e)
+	if _, err := s.ApplyEngineFolders(ctx, apitypes.EngineFoldersRequest{Dirs: []string{keep, gone}}); err != nil {
+		t.Fatal(err)
+	}
+	goneID := enginemgr.RecordID(engine.Basalt, gone)
+	release := holdConfigLock(t, layout.ConfigFile(), func(c *config.Config) { c.Updates.Check = false })
+	result := make(chan error, 1)
+	go func() {
+		result <- s.removeCopy(ctx, engine.Basalt, goneID, func() []fleet.Use { return nil }, nil)
+	}()
+	release()
+	if err := <-result; err != nil {
+		t.Fatalf("removeCopy: %v", err)
+	}
+	cfg, err := config.Load(layout.ConfigFile())
+	if err != nil || !slices.Equal(cfg.Engines.Dirs, []string{keep}) {
+		t.Errorf("saved dirs = %q, %v; want %q", cfg.Engines.Dirs, err, []string{keep})
+	}
+	if cfg.Updates.Check {
+		t.Error("updates.check = true, want the false that the other change saved")
+	}
+}

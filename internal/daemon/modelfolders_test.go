@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -120,5 +121,110 @@ func TestFolderSettingsKeepASavedFolderThatIsGone(t *testing.T) {
 	}
 	if !slices.Equal(s.library.dirs, []string{more}) {
 		t.Errorf("the library scans %q, want %q", s.library.dirs, []string{more})
+	}
+}
+
+// holdConfigLock starts a change of the config file that holds the lock
+// until release is called. The change sets the settings with set. It
+// returns once the change holds the lock, so a writer that starts after it
+// waits for the lock.
+func holdConfigLock(t *testing.T, path string, set func(*config.Config)) (release func()) {
+	t.Helper()
+	entered := make(chan struct{})
+	gate := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		_, err := config.Update(context.Background(), path, func(c *config.Config) error {
+			close(entered)
+			<-gate
+			set(c)
+			return nil
+		})
+		done <- err
+	}()
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatalf("take the config lock: %v", err)
+	}
+	return func() {
+		close(gate)
+		if err := <-done; err != nil {
+			t.Errorf("hold the config lock: %v", err)
+		}
+	}
+}
+
+func TestFolderSettingsKeepAChangeOfAnotherKey(t *testing.T) {
+	s, layout := newTestFolderSettings(t)
+	dir := t.TempDir()
+	// ready closes once ApplyModelFolders has read the file, so the other
+	// change lands after that read.
+	ready := make(chan struct{})
+	s.beforeWrite = func() { close(ready) }
+	release := holdConfigLock(t, layout.ConfigFile(), func(c *config.Config) { c.Updates.Check = false })
+	result := make(chan error, 1)
+	go func() {
+		_, err := s.ApplyModelFolders(t.Context(), apitypes.ModelFoldersRequest{Dir: dir})
+		result <- err
+	}()
+	<-ready
+	release()
+	if err := <-result; err != nil {
+		t.Fatalf("ApplyModelFolders: %v", err)
+	}
+	cfg, err := config.Load(layout.ConfigFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Models.Dir != dir {
+		t.Errorf("models.dir = %q, want %q", cfg.Models.Dir, dir)
+	}
+	if cfg.Updates.Check {
+		t.Error("updates.check = true, want the false that the other change saved")
+	}
+}
+
+func TestFolderSettingsKeepASavedPathThatIsNotAFolder(t *testing.T) {
+	s, layout := newTestFolderSettings(t)
+	saved := filepath.Join(t.TempDir(), "saved.txt")
+	writeFile(t, saved, []byte("not a folder"))
+	cfg, err := config.Load(layout.ConfigFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Models.ExtraDirs = []string{saved}
+	if err := config.Save(layout.ConfigFile(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	more := t.TempDir()
+
+	got, err := s.ApplyModelFolders(t.Context(), apitypes.ModelFoldersRequest{ExtraDirs: []string{saved, more}})
+	if err != nil {
+		t.Fatalf("ApplyModelFolders: %v", err)
+	}
+	want := []string{saved, more}
+	if !slices.Equal(got.ExtraDirs, want) {
+		t.Errorf("answer = %q, want %q", got.ExtraDirs, want)
+	}
+	cfg, err = config.Load(layout.ConfigFile())
+	if err != nil || !slices.Equal(cfg.Models.ExtraDirs, want) {
+		t.Errorf("saved extra_dirs = %q, %v; want %q", cfg.Models.ExtraDirs, err, want)
+	}
+}
+
+func TestApplyModelFoldersOfAFileItCannotParse(t *testing.T) {
+	s, layout := newTestFolderSettings(t)
+	body := "[models\ndir = \n"
+	writeFile(t, layout.ConfigFile(), []byte(body))
+
+	_, err := s.ApplyModelFolders(t.Context(), apitypes.ModelFoldersRequest{Dir: t.TempDir()})
+	var p config.Problem
+	if !errors.As(err, &p) || p.Code != config.CodeInvalidFile {
+		t.Fatalf("ApplyModelFolders = %v, want invalid_file", err)
+	}
+	got, err := os.ReadFile(layout.ConfigFile())
+	if err != nil || string(got) != body {
+		t.Errorf("the config file = %q, %v; want it unchanged", got, err)
 	}
 }
