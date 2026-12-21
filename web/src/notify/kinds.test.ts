@@ -13,7 +13,7 @@ describe("textOf", () => {
       kind: "load_failed",
       params: { model_name: "Mirepoix 9B", class: "crash" },
       title: "Mirepoix 9B did not load",
-      body: "The engine stopped before the model was ready. The Serve page has the reason and the log.",
+      body: "The Serve page has the cause and the next step.",
     },
     {
       name: "a download that finished",
@@ -34,11 +34,11 @@ describe("textOf", () => {
     expect(text).toEqual({ title, body, known: true });
   });
 
-  test("says a load ran out of memory when the class says so", () => {
+  test("gives a load that ran out of memory the same body as any other class", () => {
     const memory = textOf(t, fakeNotification({ params: { model_name: "Mirepoix 9B", class: "out_of_memory" } }));
-    expect(memory.body).toBe("The machine ran out of memory before the model was ready. The Serve page has the log.");
     const crash = textOf(t, fakeNotification({ params: { model_name: "Mirepoix 9B", class: "crash" } }));
-    expect(crash.body).toBe("The engine stopped before the model was ready. The Serve page has the reason and the log.");
+    expect(memory.body).toBe("The Serve page has the cause and the next step.");
+    expect(memory.body).toBe(crash.body);
   });
 
   test("gives an unknown kind the general words and no parameter", () => {
