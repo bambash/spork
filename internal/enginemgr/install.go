@@ -324,11 +324,12 @@ func (in *Installer) Releases(ctx context.Context, engineID string, refresh bool
 	if refresh {
 		client = in.fetch
 	}
+	facts := engineFacts(ch)
 	res, feedErr := client.Releases(ctx, ch.Feed(repo))
 	out := apitypes.EngineReleases{
 		Engine: engineID, Platform: in.platform, Repository: repo.Name, Trust: trustOf(ch, repo),
 		LibrariesLicence: in.librariesLicence(ch, repo), Releases: []apitypes.EngineRelease{},
-		Channel: sourceNaming(ch, repo),
+		Channel: sourceNaming(ch, repo), Install: facts.wire(),
 	}
 	switch {
 	case feedErr == nil, errors.Is(feedErr, fetch.ErrOffline):
@@ -400,10 +401,15 @@ func (in *Installer) Releases(ctx context.Context, engineID string, refresh bool
 // returns the job as it starts. An empty version means the newest release
 // that is not a pre-release. The job takes the repository that the engine
 // follows when it starts. The refusals: engine_channel_not_found,
-// engine_repo_invalid, engine_version_invalid, engine_release_not_found,
-// engine_feed_failed, engine_install_running (with the job in the detail) and
-// engine_version_installed. A version folder that holds the marker of an
-// install that did not end is removed first.
+// engine_repo_invalid, engine_install_unconfirmed, engine_version_invalid,
+// engine_release_not_found, engine_feed_failed, engine_install_running (with
+// the job in the detail) and engine_version_installed. A version folder that
+// holds the marker of an install that did not end is removed first.
+//
+// The confirmation is checked after the engine and its repository setting, and
+// before the feed is read: a refused install sends no request and starts no
+// job. The acceptance of an unverified repository is checked by the job, so an
+// install that lacks both gets the confirmation refusal first.
 func (in *Installer) Install(ctx context.Context, engineID string, req apitypes.EngineInstallRequest) (apitypes.EngineInstall, error) {
 	ch, err := in.channel(engineID)
 	if err != nil {
@@ -412,6 +418,17 @@ func (in *Installer) Install(ctx context.Context, engineID string, req apitypes.
 	repo, err := in.repoOf(ch.Engine())
 	if err != nil {
 		return apitypes.EngineInstall{}, err
+	}
+	// The facts are read once, here, and the job checks this copy. A channel
+	// whose facts fail the check gets no refusal here: its job stops at that
+	// check before anything is downloaded.
+	var read *InstallFacts
+	if f, ok := readFacts(ch); ok {
+		read = &f
+	}
+	if read != nil && checkInstallFacts(*read) == nil && read.NeedsConfirm && !req.Confirm {
+		return apitypes.EngineInstall{}, &Error{Code: apitypes.CodeEngineInstallUnconfirmed,
+			Message: "This install needs a confirmation. Read what it does, then confirm it."}
 	}
 	version := strings.TrimPrefix(strings.TrimSpace(req.Version), "v")
 	if version == "" {
@@ -473,7 +490,7 @@ func (in *Installer) Install(ctx context.Context, engineID string, req apitypes.
 	in.trimJobsLocked()
 	snap := cloneInstall(j.state)
 	w := &work{
-		in: in, j: j, ch: ch, repo: repo, version: version, makeDefault: req.MakeDefault, final: final,
+		in: in, j: j, ch: ch, repo: repo, version: version, makeDefault: req.MakeDefault, final: final, read: read,
 		staging: filepath.Join(in.layout.EnginesDir(), stagingName, j.id), previousRoot: prev.Root,
 	}
 	in.wg.Add(1)

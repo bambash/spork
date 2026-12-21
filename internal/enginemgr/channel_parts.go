@@ -108,12 +108,53 @@ type InstallFacts struct {
 	Minutes int
 	// Hosts are the host names that the install contacts, at most 16.
 	Hosts []string
+	// UnpinnedPackages is true when the install gets packages that are pinned
+	// by version and not by hash. The index of each package gives its hash,
+	// and uv checks that hash.
+	UnpinnedPackages bool
 }
 
 // InstallFactsChannel is the optional part of Channel that gives the facts of
 // an install.
 type InstallFactsChannel interface {
 	InstallFacts() InstallFacts
+}
+
+// readFacts reads the facts of the channel once. It reports false for a channel
+// without the part.
+func readFacts(ch Channel) (InstallFacts, bool) {
+	fc, ok := ch.(InstallFactsChannel)
+	if !ok {
+		return InstallFacts{}, false
+	}
+	return fc.InstallFacts(), true
+}
+
+// engineFacts returns the facts of the channel when they pass the check. A
+// channel without the part has no facts: nothing needs a confirmation and no
+// host is named. A channel whose facts fail the check gives the zero facts.
+func engineFacts(ch Channel) InstallFacts {
+	f, ok := readFacts(ch)
+	if !ok || checkInstallFacts(f) != nil {
+		return InstallFacts{}
+	}
+	return f
+}
+
+// wire returns the facts in the form of the API. The hosts are sorted, and the
+// list is never null, so the answer holds an empty list for an engine without
+// hosts.
+func (f InstallFacts) wire() apitypes.EngineInstallFacts {
+	hosts := slices.Clone(f.Hosts)
+	if hosts == nil {
+		hosts = []string{}
+	}
+	slices.Sort(hosts)
+	return apitypes.EngineInstallFacts{
+		Advanced: f.Advanced, NeedsConfirm: f.NeedsConfirm,
+		DownloadBytes: f.PackageBytes, DiskBytes: f.DiskBytes, Minutes: f.Minutes,
+		Hosts: hosts, UnpinnedPackages: f.UnpinnedPackages,
+	}
 }
 
 // InnerFile is a file that an archive must hold, at a relative path inside
@@ -142,11 +183,11 @@ func (w *work) checkParts() error {
 		}
 		w.checkTimeout, w.checkIdle, w.hasCheck = timeout, idle, true
 	}
-	if fc, ok := w.ch.(InstallFactsChannel); ok {
-		f := fc.InstallFacts()
-		if err := checkInstallFacts(f); err != nil {
+	if w.read != nil {
+		if err := checkInstallFacts(*w.read); err != nil {
 			return err
 		}
+		f := *w.read
 		w.facts = &f
 	}
 	return nil

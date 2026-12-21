@@ -98,7 +98,9 @@ function answerOf(releases: EngineRelease[], latest = ""): EngineReleases {
     channel: "",
     engine: "basalt", platform: "windows-arm64", checked_at: "2026-01-01T00:00:00Z", check_error: "",
     default_version: "0.8.0", repository: "example/basalt", trust: "verified", default_comparable: true,
-    latest, can_install: true, releases,
+    latest, can_install: true,
+    install: { advanced: false, needs_confirm: false, download_bytes: 0, disk_bytes: 0, minutes: 0, hosts: [], unpinned_packages: false },
+    releases,
   };
 }
 

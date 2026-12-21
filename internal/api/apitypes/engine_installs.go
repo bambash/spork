@@ -113,8 +113,35 @@ type EngineReleases struct {
 	// source name. For llama.cpp, an install from such a repository still uses
 	// the source of its owner: unslothai is Unsloth, any other owner is upstream.
 	Channel string `json:"channel"`
+	// Install holds the facts that an install of the engine shows before it
+	// starts. An engine with no facts has the zero value and an empty Hosts.
+	Install EngineInstallFacts `json:"install"`
 	// Releases are the releases, the latest publication first, at most 30.
 	Releases []EngineRelease `json:"releases"`
+}
+
+// EngineInstallFacts are the facts of an install of an engine that the
+// confirmation shows. They hold for every release of the engine.
+type EngineInstallFacts struct {
+	// Advanced marks an engine that the owner must choose on purpose.
+	Advanced bool `json:"advanced"`
+	// NeedsConfirm is true when an install needs the request to carry
+	// confirm: true. The API refuses the install without it.
+	NeedsConfirm bool `json:"needs_confirm"`
+	// DownloadBytes is the download of the packages that an install takes
+	// beyond the archive, as an estimate. It is 0 when the engine has none.
+	DownloadBytes int64 `json:"download_bytes"`
+	// DiskBytes is the space that the copy takes, as an estimate.
+	DiskBytes int64 `json:"disk_bytes"`
+	// Minutes is the time that the install takes, as an estimate.
+	Minutes int `json:"minutes"`
+	// Hosts are the host names that the install contacts, sorted. Spork sets
+	// them: no text of the owner and no address with a path.
+	Hosts []string `json:"hosts"`
+	// UnpinnedPackages is true when the install gets packages that are
+	// pinned by version and not by hash. The index of each package gives its
+	// hash, and uv checks that hash.
+	UnpinnedPackages bool `json:"unpinned_packages"`
 }
 
 // The values of EngineRelease.Blocked, checked in this order.
@@ -228,6 +255,10 @@ type EngineInstallRequest struct {
 	// runs on the older copy keeps running, and the next start uses the new
 	// default. When the switch fails, the install still counts as done.
 	MakeDefault bool `json:"make_default"`
+	// Confirm says that the owner read what the install does and confirms it.
+	// An engine whose EngineInstallFacts need a confirmation is refused
+	// without it. An engine that needs none ignores it. Absent means false.
+	Confirm bool `json:"confirm,omitempty"`
 }
 
 // The states of an install job.
@@ -434,6 +465,10 @@ const (
 	// default copy, so its removal, which deletes its folder, is refused.
 	// The status is 409.
 	CodeEngineCopyDefault = "engine_copy_default"
+	// CodeEngineInstallUnconfirmed: the engine needs a confirmation of its
+	// install, and the request did not carry confirm: true. Nothing started.
+	// The status is 409.
+	CodeEngineInstallUnconfirmed = "engine_install_unconfirmed"
 	// CodeEngineRepoInvalid: the config file names a repository for the
 	// engine that Spork cannot follow. The status is 409.
 	CodeEngineRepoInvalid = "engine_repo_invalid"

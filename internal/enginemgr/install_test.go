@@ -769,3 +769,155 @@ func TestCleanupKeepsAJobFolderWithAHeldLock(t *testing.T) {
 		t.Errorf("warnings = %d, want 1", n)
 	}
 }
+
+// requestsOf returns the number of requests that the release server got.
+func requestsOf(s *lcServer) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, h := range s.hits {
+		n += h
+	}
+	return n
+}
+
+// refusedWith checks that err is a refusal with the code.
+func refusedWith(t *testing.T, err error, code string) {
+	t.Helper()
+	var coded *Error
+	if !errors.As(err, &coded) || coded.Code != code {
+		t.Fatalf("err = %v, want the refusal %s", err, code)
+	}
+}
+
+// vlJSONFacts is the wire form of the facts of the vLLM channel.
+const vlJSONFacts = `{"advanced":true,"needs_confirm":true,"download_bytes":5368709120,"disk_bytes":10737418240,` +
+	`"minutes":30,"hosts":["files.pythonhosted.org","github.com","pypi.nvidia.com","pypi.org"],"unpinned_packages":true}`
+
+// TestInstallUnconfirmedRefused: an install of an engine that needs a
+// confirmation is refused without one, before the feed is read, a download, a
+// file or a job.
+func TestInstallUnconfirmedRefused(t *testing.T) {
+	fx := newVLFixture(t, nil)
+	in := fx.installer()
+	for _, req := range []apitypes.EngineInstallRequest{
+		{Version: vlVersion},
+		{Version: vlVersion, MakeDefault: true},
+		{Version: vlVersion, Confirm: false},
+		{},
+	} {
+		_, err := in.Install(t.Context(), string(engine.VLLM), req)
+		refusedWith(t, err, apitypes.CodeEngineInstallUnconfirmed)
+	}
+	if n := requestsOf(fx.srv); n != 0 {
+		t.Errorf("the release server got %d requests, want none", n)
+	}
+	if n := len(vlCommands(fx.runner)); n != 0 {
+		t.Errorf("the runner ran %d commands, want none", n)
+	}
+	list, err := in.Installs(t.Context(), string(engine.VLLM))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Installs) != 0 {
+		t.Errorf("the installs hold %d jobs, want none", len(list.Installs))
+	}
+	fx.assertNothingLeft()
+}
+
+// TestOneClickUpdateIsRefusedWithoutConfirm: the one-click update of a notice
+// (D48) sends the version and make_default, and no confirmation. For an engine
+// that needs one it ends in the refusal, not in an install.
+func TestOneClickUpdateIsRefusedWithoutConfirm(t *testing.T) {
+	fx := newVLFixture(t, nil)
+	in := fx.installer()
+	_, err := in.Install(t.Context(), string(engine.VLLM), apitypes.EngineInstallRequest{Version: vlVersion, MakeDefault: true})
+	refusedWith(t, err, apitypes.CodeEngineInstallUnconfirmed)
+	if n := requestsOf(fx.srv); n != 0 {
+		t.Errorf("the release server got %d requests, want none", n)
+	}
+	if list, _ := in.Installs(t.Context(), string(engine.VLLM)); len(list.Installs) != 0 {
+		t.Errorf("the installs hold %d jobs, want none", len(list.Installs))
+	}
+	fx.assertNothingLeft()
+}
+
+// TestInstallConfirmedStarts: the same install with confirm: true starts and
+// ends well.
+func TestInstallConfirmedStarts(t *testing.T) {
+	fx := newVLFixture(t, nil)
+	job, err := fx.installer().Install(t.Context(), string(engine.VLLM), apitypes.EngineInstallRequest{Version: vlVersion, Confirm: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job.State != apitypes.EngineInstallRunning {
+		t.Errorf("state = %s, want running", job.State)
+	}
+	if end := fx.wait(); end.State != apitypes.EngineInstallDone {
+		t.Errorf("state = %s, step %s, code %s: %s", end.State, end.FailedStep, end.Code, end.Message)
+	}
+}
+
+// TestBasaltNeedsNoConfirm: Basalt installs without confirm, as it did before
+// the facts, and a confirm on it changes nothing.
+func TestBasaltNeedsNoConfirm(t *testing.T) {
+	fx := newFixture(t)
+	if _, err := fx.installer().Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion}); err != nil {
+		t.Fatalf("Install without confirm: %v", err)
+	}
+	if end := fx.wait(); end.State != apitypes.EngineInstallDone {
+		t.Errorf("state = %s, code %s", end.State, end.Code)
+	}
+}
+
+// TestReleasesCarryInstallFacts: the vLLM releases answer carries the facts of
+// the channel, with the hosts as names only. Basalt carries the zero facts and
+// an empty list of hosts, which is not null on the wire.
+func TestReleasesCarryInstallFacts(t *testing.T) {
+	t.Run("vllm", func(t *testing.T) {
+		fx := newVLFixture(t, nil)
+		list, err := fx.installer().Releases(t.Context(), string(engine.VLLM), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := json.Marshal(list.Install)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != vlJSONFacts {
+			t.Errorf("install facts = %s, want %s", got, vlJSONFacts)
+		}
+	})
+	t.Run("basalt", func(t *testing.T) {
+		fx := newFixture(t)
+		fx.setFile(feedPath, []byte("[]"))
+		list, err := fx.installer().Releases(t.Context(), "basalt", true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := json.Marshal(list.Install)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const want = `{"advanced":false,"needs_confirm":false,"download_bytes":0,"disk_bytes":0,"minutes":0,"hosts":[],"unpinned_packages":false}`
+		if string(got) != want {
+			t.Errorf("install facts = %s, want %s", got, want)
+		}
+	})
+}
+
+// TestInstallConfirmationComesBeforeAcceptance: an install that lacks both the
+// confirmation and the acceptance of its repository gets the confirmation
+// refusal, because the job checks the acceptance and no job starts. With the
+// confirmation the job refuses the acceptance, as before.
+func TestInstallConfirmationComesBeforeAcceptance(t *testing.T) {
+	fx := newVLFixture(t, func(s *vlSetup) { s.accepted = false })
+	in := fx.installer()
+	_, err := in.Install(t.Context(), string(engine.VLLM), apitypes.EngineInstallRequest{Version: vlVersion})
+	refusedWith(t, err, apitypes.CodeEngineInstallUnconfirmed)
+	if n := requestsOf(fx.srv); n != 0 {
+		t.Errorf("the release server got %d requests, want none", n)
+	}
+	fx.start(in)
+	wantInstallStop(t, fx.wait(), "release", apitypes.InstallFailureRepoNotAccepted)
+}
