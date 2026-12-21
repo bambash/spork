@@ -37,12 +37,18 @@ function renderSteps(view: FirstStepsView) {
 }
 
 describe("FirstSteps", () => {
-  test("only the next step has an action", () => {
+  test("only the next step has an action, and the list links to Setup", () => {
     renderSteps(firstRunView());
     const links = screen.getAllByRole("link");
-    expect(links).toHaveLength(1);
+    expect(links).toHaveLength(2);
     expect(links[0]).toHaveTextContent("Open Engines");
     expect(links[0]).toHaveAttribute("href", "/engines");
+  });
+
+  test("Get started links to Setup", () => {
+    renderSteps(firstRunView());
+    const link = screen.getByRole("link", { name: "Open setup" });
+    expect(link).toHaveAttribute("href", "/setup");
   });
 
   test("each step says its state in a word, and the name of its group holds it", () => {
