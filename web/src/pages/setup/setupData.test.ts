@@ -22,7 +22,7 @@ const notRead = { data: undefined, failed: false };
 /** A machine with no engine and no model: the first run. Invented values. */
 function firstRun(overrides: Partial<SetupInput> = {}): SetupInput {
   return {
-    meta: answered({ ...fakeMeta, demo: false }),
+    meta: answered({ ...fakeMeta, demo: false, features: [...fakeMeta.features, "chat"] }),
     engines: answered({ engines: [{ ...fakeEngine, id: "basalt", name: "Basalt", state: "not_found" }] }),
     models: answered({ models: [] }),
     folders: answered({ dir: "", extra_dirs: [] }),
@@ -139,10 +139,45 @@ describe("setupView", () => {
     expect(stateOf(view, "connect")).toBe("current");
   });
 
-  test("a failed required read gives the failure view, and a pending read gives nothing", () => {
-    expect(setupView(firstRun({ models: { data: undefined, failed: true } })).kind).toBe("failed");
+  test("a failed meta read fails the page, and a pending read gives nothing", () => {
+    expect(setupView(firstRun({ meta: { data: undefined, failed: true } })).kind).toBe("failed");
     expect(setupView(firstRun({ models: notRead })).kind).toBe("loading");
     expect(setupView(firstRun({ fleet: notRead })).kind).toBe("loading");
+  });
+
+  test("a failed read that is offered fails its own step, and the step stays current", () => {
+    const view = steps(
+      setupView(
+        firstRun({
+          engines: answered({ engines: [working] }),
+          folders: answered({ dir: "/models/main", extra_dirs: [] }),
+          models: { data: undefined, failed: true, error: new Error("x") },
+        }),
+      ),
+    );
+    expect(view.steps.find((step) => step.id === "model")?.failure).toBeDefined();
+    expect(view.current).toBe("model");
+  });
+
+  test("a read the daemon does not offer is not a failure: its step is not offered and not current", () => {
+    const view = steps(setupView(firstRun({ folders: { data: undefined, failed: false, off: true } })));
+    const folder = view.steps.find((step) => step.id === "folder");
+    expect(folder?.offered).toBe(false);
+    expect(folder?.failure).toBeUndefined();
+    expect(view.current).toBe("engine");
+  });
+
+  test("a step whose daemon does not offer it is passed over for the next one", () => {
+    const view = steps(
+      setupView(
+        firstRun({
+          engines: answered({ engines: [working] }),
+          folders: { data: undefined, failed: false, off: true },
+          models: answered({ models: [servedModel] }),
+        }),
+      ),
+    );
+    expect(view.current).toBe("load");
   });
 
   test("a failed fleet read does not stop the steps before the load step", () => {

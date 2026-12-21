@@ -5,7 +5,16 @@ import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
 import { ApiProvider } from "../../api/provider";
-import { EngineStateWorking, type Catalog, type Engine } from "../../api/types.gen";
+import {
+  EngineChecksumSigned,
+  EngineStateWorking,
+  TopicFleetInstance,
+  type Catalog,
+  type Engine,
+  type EngineInstall,
+  type EngineRelease,
+  type EngineReleases,
+} from "../../api/types.gen";
 import { PrefsProvider } from "../../app/prefs";
 import { signedInApi, type TestApi } from "../../test/api";
 import {
@@ -19,6 +28,7 @@ import {
   fakeDownload,
   fakeEngine,
   fakeHubRepo,
+  fakeIntegration,
   fakeInstance,
   fakeMeta,
   fakeModel,
@@ -37,7 +47,7 @@ afterEach(() => {
 /** Renders the setup page at /setup, signed in to the fake daemon, once its reads have answered. */
 async function renderSetup(daemon: FakeDaemon) {
   current = await signedInApi(daemon);
-  const { hook } = memoryLocation({ path: "/setup" });
+  const { hook, history } = memoryLocation({ path: "/setup", record: true });
   const result = render(
     <Router hook={hook}>
       <PrefsProvider>
@@ -48,12 +58,12 @@ async function renderSetup(daemon: FakeDaemon) {
     </Router>,
   );
   await waitFor(() => expect(screen.queryByText("Reading the state of this machine")).not.toBeInTheDocument());
-  return result;
+  return { ...result, history };
 }
 
 /** A real machine: not demo mode. Invented values. */
 function realMachine(daemon: FakeDaemon, features: string[] = []): FakeDaemon {
-  daemon.meta = { ...fakeMeta, demo: false, features: [...fakeMeta.features, ...features] };
+  daemon.meta = { ...fakeMeta, demo: false, features: [...fakeMeta.features, "chat", ...features] };
   daemon.modelFolders = { dir: "", extra_dirs: [] };
   daemon.engines = [{ ...fakeEngine, id: "basalt", name: "Basalt", state: "not_found", folder: "", program: "", version: "" }];
   return daemon;
@@ -199,10 +209,12 @@ describe("the setup page: the steps", () => {
         commit: fakeHubRepo.commit,
         choice: "gguf:heron-7b-Q4_K_M.gguf",
         state: "failed",
+        failure: { code: "hub_refused", message: "The Hub refused the file." },
       }),
     ];
     await renderSetup(daemon);
     expect(await screen.findByText("The download did not finish.")).toBeInTheDocument();
+    expect(screen.getByText("The Hub refused the file.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
@@ -288,5 +300,402 @@ describe("the setup page: the steps", () => {
     await renderSetup(daemon);
     expect(screen.getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/engines");
     expect(screen.queryByRole("button", { name: /Install Basalt/ })).not.toBeInTheDocument();
+  });
+});
+
+/** The feature list of the fake demo daemon, as the daemon offers it. */
+const DEMO_FEATURES = [
+  "daemon", "machine", "fleet", "chat", "vitals", "gateway_settings", "doctor", "gateway_keys", "usage",
+  "engines", "bench", "integrations", "catalog", "model_settings", "notifications", "events",
+];
+
+/** A demo profile, as `spork serve --demo` offers it: the listed features, and the folder service off. */
+function demoDaemon(): FakeDaemon {
+  const daemon = new FakeDaemon();
+  daemon.meta = { ...fakeMeta, demo: true, features: DEMO_FEATURES };
+  daemon.folderService = "off";
+  daemon.engineInstallService = "off";
+  return daemon;
+}
+
+describe("the setup page: demo mode", () => {
+  test("a fresh profile in demo mode reaches a first reply through the steps", async () => {
+    const user = userEvent.setup();
+    const daemon = demoDaemon();
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    await renderSetup(daemon);
+    expect(stepOf("1. Install an engine")).toHaveAttribute("data-state", "done");
+    expect(stepOf("2. Choose a models folder")).toHaveAttribute("data-state", "done");
+    expect(stepOf("3. Download a model")).toHaveAttribute("data-state", "done");
+    expect(stepOf("4. Load the model")).toHaveAttribute("data-state", "current");
+
+    await user.click(screen.getByRole("button", { name: "Load Demo Chat 1B" }));
+    await waitFor(() => expect(daemon.starts).toHaveLength(1));
+    const started = daemon.instances[0];
+    if (started === undefined) {
+      throw new Error("the load did not start an instance");
+    }
+    daemon.instances = [{ ...started, state: "ready", in_flight: 0 }];
+    act(() => daemon.publish(TopicFleetInstance, daemon.instances[0]));
+    await waitFor(() => expect(stepOf("5. Get a first reply")).toHaveAttribute("data-state", "current"));
+
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(daemon.chats).toHaveLength(1));
+    stream.send(chatEvent(textChunk("Hello there.")));
+    stream.send(chatEnd(3));
+    expect(await screen.findByText("Demo Chat 1B replied.")).toBeInTheDocument();
+    expect(stepOf("6. Connect a tool")).toHaveAttribute("data-state", "current");
+    expect(screen.getByText("spork launch claude-code")).toBeInTheDocument();
+  });
+
+  test("a daemon without the folder service shows the folder step as not offered, and the next step is current", async () => {
+    const daemon = realMachine(new FakeDaemon());
+    daemon.engines = [basalt];
+    daemon.folderService = "off";
+    await renderSetup(daemon);
+    expect(stepOf("2. Choose a models folder")).toHaveAttribute("data-state", "off");
+    expect(within(stepOf("2. Choose a models folder")).getByText("This Spork does not offer this step. The other steps still work.")).toBeInTheDocument();
+    expect(stepOf("3. Download a model")).toHaveAttribute("data-state", "current");
+  });
+});
+
+describe("the setup page: failures", () => {
+  test("a failed Doctor read says so, and Try again reads it again", async () => {
+    const user = userEvent.setup();
+    const daemon = realMachine(new FakeDaemon());
+    daemon.refuseDoctorRead = { status: 500, code: "internal_error", message: "Spork could not read the report." };
+    await renderSetup(daemon);
+    expect(screen.getByText("Spork could not read the Doctor report.")).toBeInTheDocument();
+    daemon.refuseDoctorRead = null;
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Doctor grade B. 1 finding needs a look.")).toBeInTheDocument();
+  });
+
+  test("a failed load read fails its step, and Try again reads it again", async () => {
+    const user = userEvent.setup();
+    const daemon = readyToLoad();
+    daemon.refuseFleetRead = { status: 500, code: "internal_error", message: "Spork could not read the fleet." };
+    await renderSetup(daemon);
+    const load = stepOf("4. Load the model");
+    expect(within(load).getByText("Spork could not read this step.")).toBeInTheDocument();
+    daemon.refuseFleetRead = null;
+    await user.click(within(load).getByRole("button", { name: "Try again" }));
+    expect(await within(load).findByRole("button", { name: "Load Demo Chat 1B" })).toBeInTheDocument();
+  });
+
+  test("a skip does not hide a failure of a later step", async () => {
+    const user = userEvent.setup();
+    const daemon = realMachine(new FakeDaemon());
+    daemon.engines = [basalt];
+    daemon.modelFolders = { dir: "/models/main", extra_dirs: [] };
+    daemon.models = [];
+    daemon.refuseFleetRead = { status: 500, code: "internal_error", message: "Spork could not read the fleet." };
+    await renderSetup(daemon);
+    await user.click(within(stepOf("3. Download a model")).getByRole("button", { name: "Skip this step" }));
+    expect(stepOf("3. Download a model")).toHaveAttribute("data-state", "skipped");
+    expect(within(stepOf("4. Load the model")).getByText("Spork could not read this step.")).toBeInTheDocument();
+  });
+});
+
+describe("the setup page: a load", () => {
+  test("a load that is loading shows its ticket, and Load is not offered", async () => {
+    const daemon = readyToLoad();
+    daemon.instances = [fakeInstance({ state: "loading", model: "demo-chat", model_name: "Demo Chat 1B", served_name: "demo-chat" })];
+    await renderSetup(daemon);
+    const load = stepOf("4. Load the model");
+    expect(load).toHaveAttribute("data-state", "current");
+    expect(within(load).getByText("Demo Chat 1B")).toBeInTheDocument();
+    expect(within(load).queryByRole("button", { name: /^Load / })).not.toBeInTheDocument();
+  });
+
+  test("a failed load shows the daemon's advice", async () => {
+    const daemon = readyToLoad();
+    daemon.instances = [
+      fakeInstance({
+        state: "failed",
+        model: "demo-chat",
+        model_name: "Demo Chat 1B",
+        served_name: "demo-chat",
+        failure: {
+          class: "out_of_memory",
+          code: "load_failed",
+          message: "The engine ran out of memory while it read the model.",
+          log_tail: [],
+          advice: {
+            code: "load_failed",
+            cause: "The model needs more memory than this laptop has free.",
+            next_step: "Close other programs, then load again.",
+            action: "",
+            field_note: "",
+            setting: "",
+            certain: true,
+            harmless_lines: [],
+          },
+        },
+      }),
+    ];
+    await renderSetup(daemon);
+    expect(screen.getByText("The model needs more memory than this laptop has free.")).toBeInTheDocument();
+    expect(screen.getByText("Close other programs, then load again.")).toBeInTheDocument();
+  });
+
+  test("a load with no model sends the person back to the model step", async () => {
+    const user = userEvent.setup();
+    const daemon = realMachine(new FakeDaemon());
+    daemon.engines = [basalt];
+    daemon.modelFolders = { dir: "/models/main", extra_dirs: [] };
+    daemon.models = [];
+    await renderSetup(daemon);
+    await user.click(within(stepOf("3. Download a model")).getByRole("button", { name: "Skip this step" }));
+    const load = stepOf("4. Load the model");
+    expect(within(load).getByText("Loading needs a model.")).toBeInTheDocument();
+    await user.click(within(load).getByRole("button", { name: "Do this step" }));
+    expect(stepOf("3. Download a model")).toHaveAttribute("data-state", "current");
+  });
+});
+
+describe("the setup page: a reply", () => {
+  /** A machine with a loaded model that can reply. Invented values. */
+  function loadedDaemon(stream: ChatStream): FakeDaemon {
+    const daemon = readyToLoad();
+    daemon.models = [{ ...fakeModel, engine: "fake" }];
+    daemon.engines = [fakeEngine];
+    daemon.instances = [fakeInstance({ state: "ready", model: "demo-chat", model_name: "Demo Chat 1B", served_name: "demo-chat" })];
+    daemon.chatHandler = () => stream.response;
+    return daemon;
+  }
+
+  test("the reply text stays under the done line, and the done line keeps the model name after an unload", async () => {
+    const user = userEvent.setup();
+    const stream = new ChatStream();
+    const daemon = loadedDaemon(stream);
+    await renderSetup(daemon);
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(daemon.chats).toHaveLength(1));
+    stream.send(chatEvent(textChunk("Hello there.")));
+    stream.send(chatEnd(3));
+    expect(await screen.findByText("Demo Chat 1B replied.")).toBeInTheDocument();
+    expect(screen.getByText("Hello there.")).toBeInTheDocument();
+    daemon.instances = [];
+    act(() => daemon.publish(TopicFleetInstance, fakeInstance({ state: "stopped" })));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Send" })).not.toBeInTheDocument());
+    expect(screen.getByText("Demo Chat 1B replied.")).toBeInTheDocument();
+  });
+
+  test("unmounting the page aborts an open reply", async () => {
+    const user = userEvent.setup();
+    const stream = new ChatStream();
+    const daemon = loadedDaemon(stream);
+    const { unmount } = await renderSetup(daemon);
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(daemon.chats).toHaveLength(1));
+    unmount();
+    await waitFor(() => expect(stream.cancelled).toBe(true));
+  });
+
+  test("a reply with no loaded model sends the person back to the load step", async () => {
+    const user = userEvent.setup();
+    const stream = new ChatStream();
+    const daemon = loadedDaemon(stream);
+    daemon.instances = [];
+    await renderSetup(daemon);
+    await user.click(within(stepOf("4. Load the model")).getByRole("button", { name: "Skip this step" }));
+    const reply = stepOf("5. Get a first reply");
+    expect(within(reply).getByText("Load a model first.")).toBeInTheDocument();
+    await user.click(within(reply).getByRole("button", { name: "Do this step" }));
+    expect(stepOf("4. Load the model")).toHaveAttribute("data-state", "current");
+  });
+});
+
+describe("the setup page: skipped steps 3 to 6", () => {
+  test("step 3 skipped shows Do this step, which brings it back", async () => {
+    const user = userEvent.setup();
+    const daemon = realMachine(new FakeDaemon());
+    daemon.engines = [basalt];
+    daemon.modelFolders = { dir: "/models/main", extra_dirs: [] };
+    daemon.models = [];
+    await renderSetup(daemon);
+    await user.click(within(stepOf("3. Download a model")).getByRole("button", { name: "Skip this step" }));
+    expect(stepOf("3. Download a model")).toHaveAttribute("data-state", "skipped");
+    await user.click(within(stepOf("3. Download a model")).getByRole("button", { name: "Do this step" }));
+    expect(stepOf("3. Download a model")).toHaveAttribute("data-state", "current");
+  });
+
+  test("step 4 skipped shows Do this step, which brings it back", async () => {
+    const user = userEvent.setup();
+    const daemon = readyToLoad();
+    await renderSetup(daemon);
+    await user.click(within(stepOf("4. Load the model")).getByRole("button", { name: "Skip this step" }));
+    expect(stepOf("4. Load the model")).toHaveAttribute("data-state", "skipped");
+    await user.click(within(stepOf("4. Load the model")).getByRole("button", { name: "Do this step" }));
+    expect(stepOf("4. Load the model")).toHaveAttribute("data-state", "current");
+  });
+
+  test("step 5 skipped shows Do this step, which brings it back", async () => {
+    const user = userEvent.setup();
+    const daemon = readyToLoad();
+    daemon.models = [{ ...fakeModel, engine: "fake" }];
+    daemon.engines = [fakeEngine];
+    daemon.instances = [fakeInstance({ state: "ready", model: "demo-chat", model_name: "Demo Chat 1B", served_name: "demo-chat" })];
+    await renderSetup(daemon);
+    await user.click(within(stepOf("5. Get a first reply")).getByRole("button", { name: "Skip this step" }));
+    expect(stepOf("5. Get a first reply")).toHaveAttribute("data-state", "skipped");
+    await user.click(within(stepOf("5. Get a first reply")).getByRole("button", { name: "Do this step" }));
+    expect(stepOf("5. Get a first reply")).toHaveAttribute("data-state", "current");
+  });
+
+  test("step 6 skipped shows Do this step, which brings it back", async () => {
+    const user = userEvent.setup();
+    const daemon = readyToLoad();
+    daemon.models = [{ ...fakeModel, engine: "fake" }];
+    daemon.engines = [fakeEngine];
+    daemon.instances = [fakeInstance({ state: "ready", model: "demo-chat", model_name: "Demo Chat 1B", served_name: "demo-chat" })];
+    await renderSetup(daemon);
+    await user.click(within(stepOf("5. Get a first reply")).getByRole("button", { name: "Skip this step" }));
+    await user.click(within(stepOf("6. Connect a tool")).getByRole("button", { name: "Skip this step" }));
+    expect(stepOf("6. Connect a tool")).toHaveAttribute("data-state", "skipped");
+    await user.click(within(stepOf("6. Connect a tool")).getByRole("button", { name: "Do this step" }));
+    expect(stepOf("6. Connect a tool")).toHaveAttribute("data-state", "current");
+  });
+});
+
+describe("the setup page: Finish", () => {
+  test("Finish goes to Home", async () => {
+    const user = userEvent.setup();
+    const daemon = readyToLoad();
+    daemon.models = [{ ...fakeModel, engine: "fake" }];
+    daemon.engines = [fakeEngine];
+    daemon.instances = [fakeInstance({ state: "ready", model: "demo-chat", model_name: "Demo Chat 1B", served_name: "demo-chat" })];
+    const { history } = await renderSetup(daemon);
+    await user.click(within(stepOf("5. Get a first reply")).getByRole("button", { name: "Skip this step" }));
+    await user.click(screen.getByRole("button", { name: "Finish" }));
+    expect(history[history.length - 1]).toBe("/");
+  });
+
+  test("Finish is the one primary button only when Connect is current or no step is current", async () => {
+    const user = userEvent.setup();
+    const daemon = realMachine(new FakeDaemon());
+    daemon.integrationList = { integrations: [fakeIntegration({ state: "applied" })], gateway_url: "", read_only: false };
+    await renderSetup(daemon);
+    // Connect is done, and the engine step is current: Finish shows, plain.
+    expect(screen.getByRole("button", { name: "Finish" }).className).not.toMatch(/primary/);
+    await user.click(within(stepOf("1. Install an engine")).getByRole("button", { name: "Skip this step" }));
+    await user.click(within(stepOf("2. Choose a models folder")).getByRole("button", { name: "Skip this step" }));
+    await user.click(within(stepOf("3. Download a model")).getByRole("button", { name: "Skip this step" }));
+    await user.click(within(stepOf("4. Load the model")).getByRole("button", { name: "Skip this step" }));
+    await user.click(within(stepOf("5. Get a first reply")).getByRole("button", { name: "Skip this step" }));
+    // Connect is current now: Finish is primary.
+    expect(screen.getByRole("button", { name: "Finish" }).className).toMatch(/primary/);
+  });
+});
+
+describe("the setup page: the engine install", () => {
+  /** One release of Basalt, with the fields that the page reads. Invented values. */
+  function releaseOf(version: string, extra: Partial<EngineRelease> = {}): EngineRelease {
+    return {
+      checksum: EngineChecksumSigned, version, tag: `v${version}`, published_at: "2026-01-01T00:00:00Z", prerelease: false,
+      notes: "", notes_cut: false, signed: true, archive_bytes: 97_051_989, installed: false, newer: true, verified: true,
+      installable: true, blocked: "", ...extra,
+    };
+  }
+
+  /** The checked releases of Basalt, from its verified repository. Invented values. */
+  function basaltReleases(releases: EngineRelease[]): EngineReleases {
+    return {
+      channel: "", engine: "basalt", platform: "windows-arm64", checked_at: "2026-01-01T00:00:00Z", check_error: "",
+      default_version: "", repository: "example/basalt", trust: "verified", default_comparable: true, latest: "",
+      can_install: true,
+      install: { advanced: false, needs_confirm: false, download_bytes: 0, disk_bytes: 0, minutes: 0, hosts: [], unpinned_packages: false },
+      releases,
+    };
+  }
+
+  /** One install of Basalt, running its first step. Invented values. */
+  function jobOf(state: string, extra: Partial<EngineInstall> = {}): EngineInstall {
+    return {
+      id: "j-1a2b3c4d5e6f", engine: "basalt", version: "0.9.3", make_default: false, state,
+      steps: [{ name: "release", state: "done", done_bytes: 0, total_bytes: 0, note: "" }, { name: "download", state: state === "running" ? "running" : "failed", done_bytes: 0, total_bytes: 0, note: "" }],
+      log_tail: [], warnings: [], failed_step: "", code: "", message: "", detail: "", copy_id: "", folder: "",
+      previous_default_version: "", made_default: false, default_error: "", running_on_previous: false,
+      started_at: "2026-01-01T00:00:00Z", ended_at: state === "running" ? null : "2026-01-01T00:05:00Z", ...extra,
+    };
+  }
+
+  /** A machine with the install feature on, and Basalt not installed. */
+  function installDaemon(): FakeDaemon {
+    return realMachine(new FakeDaemon(), ["engine_install"]);
+  }
+
+  test("a verified release installs with one press, and the request names the repository", async () => {
+    const user = userEvent.setup();
+    const daemon = installDaemon();
+    daemon.engineReleases.basalt = basaltReleases([releaseOf("0.9.3")]);
+    await renderSetup(daemon);
+    await user.click(await within(stepOf("1. Install an engine")).findByRole("button", { name: "Install Basalt 0.9.3" }));
+    await waitFor(() => expect(daemon.installRequests).toHaveLength(1));
+    expect(daemon.installRequests[0]).toMatchObject({ repository: "example/basalt" });
+  });
+
+  test("an unverified release needs the dialog's confirmation before any request", async () => {
+    const user = userEvent.setup();
+    const daemon = installDaemon();
+    daemon.engineReleases.basalt = basaltReleases([releaseOf("0.9.3", { verified: false })]);
+    await renderSetup(daemon);
+    await user.click(await within(stepOf("1. Install an engine")).findByRole("button", { name: "Install Basalt 0.9.3" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(daemon.installRequests).toHaveLength(0);
+    await user.click(within(dialog).getByRole("button", { name: "Install Basalt 0.9.3" }));
+    await waitFor(() => expect(daemon.installRequests).toHaveLength(1));
+    expect(daemon.installRequests[0]).toMatchObject({ repository: "example/basalt" });
+  });
+
+  test("a running install shows its progress", async () => {
+    const daemon = installDaemon();
+    daemon.engineReleases.basalt = basaltReleases([releaseOf("0.9.3")]);
+    daemon.engineInstalls.basalt = [jobOf("running")];
+    await renderSetup(daemon);
+    expect(await within(stepOf("1. Install an engine")).findByRole("button", { name: /cancel/i })).toBeInTheDocument();
+  });
+
+  test("a failed install shows its failure", async () => {
+    const daemon = installDaemon();
+    daemon.engineReleases.basalt = basaltReleases([releaseOf("0.9.3")]);
+    daemon.engineInstalls.basalt = [jobOf("failed", { message: "The download stopped." })];
+    await renderSetup(daemon);
+    expect(await within(stepOf("1. Install an engine")).findByText("The download stopped.")).toBeInTheDocument();
+  });
+
+  test("with the install feature off the step shows the link to Engines and no install button", async () => {
+    const daemon = realMachine(new FakeDaemon());
+    await renderSetup(daemon);
+    const step = stepOf("1. Install an engine");
+    expect(within(step).getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/engines");
+    expect(within(step).queryByRole("button", { name: /^Install Basalt/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("the setup page: the other models", () => {
+  test("while one pick downloads, no other pick can start a second download", async () => {
+    const user = userEvent.setup();
+    const daemon = readyToLoad(["catalog", "downloads"]);
+    daemon.models = [];
+    const catalog = basaltCatalog();
+    const first = catalog.families[0]?.variants[0];
+    if (first === undefined) {
+      throw new Error("the fake catalog has no variant");
+    }
+    catalog.families[0]?.variants.push({
+      ...first,
+      id: "heron-7b-q8",
+      quant: "Q8_0",
+      download: first.download === null ? null : { ...first.download, choice: "gguf:heron-7b-Q8_0.gguf" },
+    });
+    daemon.catalog = catalog;
+    await renderSetup(daemon);
+    await user.click(await screen.findByRole("button", { name: /^Download Heron 7B/ }));
+    await waitFor(() => expect(daemon.hubDownloads).toHaveLength(1));
+    await user.click(screen.getByRole("button", { name: "Other models (1)" }));
+    expect(screen.getByRole("button", { name: /^Download Heron 7B Q8_0/ })).toBeDisabled();
   });
 });

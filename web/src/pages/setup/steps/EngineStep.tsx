@@ -35,7 +35,11 @@ export function EngineStep({ basalt, installs }: { readonly basalt: Engine | und
     );
   }
   if (!installs) {
-    return <p className={styles.quiet}>{t("setup.engine.noInstall")}</p>;
+    return (
+      <p className={styles.quiet}>
+        {t("setup.engine.noInstall")} <Link href="/engines">{t("prep.engine.open")}</Link>
+      </p>
+    );
   }
   return <BasaltInstall engine={basalt} />;
 }

@@ -1,7 +1,12 @@
 // The first-run setup, worked out from the reads that the workbench already
 // makes. A step is done when the data says so. The only stored choices are
-// the ones that the page passes in: the skipped steps and a first reply of
+// the ones that the page passes in: the skipped steps, and a first reply of
 // this visit. Nothing here reads the network.
+//
+// A read can be off on this daemon: the daemon answers not_available for a
+// service that it does not offer. An off read is not a failure. Its step
+// shows as not offered, and the other steps work. A read that is offered and
+// fails gives its own step the failure.
 
 import {
   CatalogWorkloadConversation,
@@ -17,8 +22,8 @@ import {
   type CatalogFamily,
   type CatalogProvenance,
   type CatalogVariant,
-  type EnginesResponse,
   type Engine,
+  type EnginesResponse,
   type FleetResponse,
   type HubDownload,
   type HubDownloadList,
@@ -43,16 +48,24 @@ export type StepId = (typeof STEP_IDS)[number];
 /** The engine that setup offers. It is the only engine that setup installs. */
 export const SETUP_ENGINE = "basalt";
 
+/** The feature of the chat route in the meta. */
+export const CHAT_FEATURE = "chat";
+
 /** At most this many catalog picks are offered. */
 export const MAX_PICKS = 3;
 
 /** The other picks that show in a closed disclosure. */
 const OTHER_PICKS = 2;
 
-/** The result of one read of the workbench: its data once it answers, and whether it failed. */
+/** The result of one read of the workbench. */
 export interface Read<T> {
   readonly data: T | undefined;
+  /** The read was offered and failed. */
   readonly failed: boolean;
+  /** The daemon does not offer the read's service: it answers not_available. */
+  readonly off?: boolean;
+  /** The error of a failed read, for its message. */
+  readonly error?: unknown;
 }
 
 /** Every read that the steps need, and what the page passes in. */
@@ -78,7 +91,7 @@ export interface SetupFacts {
   /** The first engine that works, or null. */
   readonly workingEngine: Engine | null;
   readonly folder: string;
-  /** The saved folders of the models: the main one and the others. */
+  /** The saved folders of the models. Empty when the read is not there. */
   readonly folders: ModelFolders;
   /** The models that a working engine serves. */
   readonly served: readonly Model[];
@@ -92,21 +105,24 @@ export interface SetupFacts {
   readonly replied: boolean;
 }
 
-/** One step and whether it is done. The page adds the skipped state. */
+/** One step: whether it is done, whether the daemon offers it, and whether its read failed. */
 export interface SetupStep {
   readonly id: StepId;
   readonly done: boolean;
+  readonly offered: boolean;
+  /** The error of the read that failed, or undefined when the step did not fail. */
+  readonly failure: { readonly error: unknown } | undefined;
 }
 
-/** What the page shows: a read that waits, a read that failed, or the steps. */
+/** What the page shows: a read that waits, a failed meta read, or the steps. */
 export type SetupView =
   | { readonly kind: "loading" }
-  | { readonly kind: "failed" }
+  | { readonly kind: "failed"; readonly error: unknown }
   | {
       readonly kind: "steps";
       readonly facts: SetupFacts;
       readonly steps: readonly SetupStep[];
-      /** The first step that is neither done nor skipped, or null when none is left. */
+      /** The first step that is done, skipped or not offered is passed over. Null when none is left. */
       readonly current: StepId | null;
     };
 
@@ -116,39 +132,37 @@ export function freeBytesOf(machine: MachineProfile | undefined): number | null 
   return disk === undefined ? null : disk.free_bytes;
 }
 
+/** Reports whether a read still waits for its answer: not answered, not failed, and offered. */
+function waiting(read: { readonly data: unknown; readonly failed: boolean; readonly off?: boolean }): boolean {
+  return read.data === undefined && !read.failed && read.off !== true;
+}
+
 /**
- * Works out the steps from the reads. A required read that failed with no
- * data gives the failed view. A required read that has not answered gives
- * the loading view, and nothing shows. The machine read is optional: its
- * absence only means that the free space is not known.
+ * Works out the steps from the reads. A failed meta read with no data gives
+ * the failed view: the whole page cannot tell the state. A read that is off
+ * makes its step not offered. A read that failed makes its step fail. A read
+ * that has not answered gives the loading view, and nothing shows.
  */
 export function setupView(input: SetupInput): SetupView {
   const { meta, engines, models, folders, fleet, integrations } = input;
-  const required = [meta, engines, models, folders];
-  if (required.some((read) => read.data === undefined && read.failed)) {
-    return { kind: "failed" };
+  if (meta.data === undefined && meta.failed) {
+    return { kind: "failed", error: meta.error };
   }
-  const engineData = engines.data;
-  const modelData = models.data;
-  const folderData = folders.data;
-  const metaData = meta.data;
-  if (metaData === undefined || !engineData || !modelData || !folderData) {
+  if ([meta, engines, models, folders, fleet, integrations].some((item) => waiting(item)) || meta.data === undefined) {
     return { kind: "loading" };
   }
-  const fleetData = fleet.data;
-  const integrationData = integrations.data;
-  if ((fleetData === undefined && !fleet.failed) || (integrationData === undefined && !integrations.failed)) {
-    return { kind: "loading" };
-  }
-
-  const working = engineData.engines.filter((engine) => engine.state === EngineStateWorking);
+  const demo = meta.data.demo === true;
+  const features = meta.data.features;
+  const engineList = engines.data?.engines ?? [];
+  const working = engineList.filter((engine) => engine.state === EngineStateWorking);
   const workingIds = new Set(working.map((engine) => engine.id));
-  const served = modelData.models.filter((model) => workingIds.has(model.engine));
-  const instances = fleetData?.instances ?? [];
+  const served = (models.data?.models ?? []).filter((model) => workingIds.has(model.engine));
+  const instances = fleet.data?.instances ?? [];
   const newest = currentInstance(instances);
+  const folderData = folders.data ?? { dir: "", extra_dirs: [] };
   const facts: SetupFacts = {
-    demo: metaData.demo === true,
-    engines: engineData.engines,
+    demo,
+    engines: engineList,
     workingEngine: working[0] ?? null,
     folder: folderData.dir,
     folders: folderData,
@@ -157,23 +171,28 @@ export function setupView(input: SetupInput): SetupView {
     loading: loadingInstance(instances),
     failed: newest?.state === "failed" ? newest : null,
     ready: readyInstance(instances),
-    applied: integrationData?.integrations.find((item) => item.state === IntegrationApplied) ?? null,
+    applied: integrations.data?.integrations.find((item) => item.state === IntegrationApplied) ?? null,
     freeBytes: freeBytesOf(input.machine),
     replied: input.replied,
   };
 
   // Demo mode has the pretend engine and models, so its first three steps are done.
-  const done: Readonly<Record<StepId, boolean>> = {
-    engine: facts.demo || facts.workingEngine !== null,
-    folder: facts.demo || facts.folder !== "" || served.length > 0,
-    model: facts.demo || served.length > 0,
-    load: facts.ready !== null,
-    reply: facts.replied,
-    connect: facts.applied !== null,
-  };
-  const steps = STEP_IDS.map((id) => ({ id, done: done[id] }));
-  const current = STEP_IDS.find((id) => !done[id] && !input.skipped.includes(id)) ?? null;
+  const steps: SetupStep[] = [
+    stepOf("engine", facts.demo || facts.workingEngine !== null, engines.off !== true, engines),
+    stepOf("folder", facts.demo || facts.folder !== "" || served.length > 0, folders.off !== true, folders),
+    stepOf("model", facts.demo || served.length > 0, models.off !== true, models),
+    stepOf("load", facts.ready !== null, fleet.off !== true, fleet),
+    stepOf("reply", facts.replied, features.includes(CHAT_FEATURE), undefined),
+    stepOf("connect", facts.applied !== null, integrations.off !== true, integrations),
+  ];
+  const current = steps.find((step) => !step.done && step.offered && !input.skipped.includes(step.id))?.id ?? null;
   return { kind: "steps", facts, steps, current };
+}
+
+/** One step from its done state, whether its daemon offers it, and the read that it shows. */
+function stepOf(id: StepId, done: boolean, offered: boolean, read: { readonly failed: boolean; readonly error?: unknown } | undefined): SetupStep {
+  const failure = read?.failed === true ? { error: read.error } : undefined;
+  return { id, done, offered, failure };
 }
 
 /** One catalog pick that setup offers: a variant with a download source. */
@@ -233,6 +252,11 @@ export function measuredSpeed(variant: CatalogVariant): { readonly device: strin
 
 const ACTIVE: readonly string[] = [HubDownloadQueued, HubDownloadRunning, HubDownloadPaused];
 
+/** Reports whether a download is still under way: queued, running or paused. */
+export function isActiveJob(job: HubDownload): boolean {
+  return ACTIVE.includes(job.state);
+}
+
 /**
  * The download of a request that the list holds: one that is still active
  * first, else one that failed, else null. The repo ID is compared without
@@ -245,7 +269,7 @@ export function jobOf(list: HubDownloadList | undefined, request: HubDownloadReq
     job.commit === request.revision &&
     job.choice === request.choice;
   return (
-    downloads.find((job) => same(job) && ACTIVE.includes(job.state)) ??
+    downloads.find((job) => same(job) && isActiveJob(job)) ??
     downloads.find((job) => same(job) && job.state === HubDownloadFailed) ??
     null
   );

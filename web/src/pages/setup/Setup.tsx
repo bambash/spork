@@ -8,15 +8,18 @@ import { useLocation } from "wouter";
 import { useMeta } from "../../api/provider";
 import { DoctorFail, type DoctorReport } from "../../api/types.gen";
 import { ENGINE_INSTALL_FEATURE } from "../engines/installData";
-import { useT } from "../../strings";
+import { useT, type Translate } from "../../strings";
 import { Button } from "../../ui/Button";
 import { Link } from "../../ui/Link";
-import { Notice } from "../../ui/Notice";
-import { Spinner } from "../../ui/Spinner";
-import { sizeText } from "../../ui/format";
+import { Markdown } from "../chat/Markdown";
+import { splitThinking } from "../chat/chatStream";
 import { AttentionList } from "../doctor/Attention";
 import { attentionFindings, useDoctorReport } from "../doctor/report";
+import { sizeText } from "../../ui/format";
+import { Notice } from "../../ui/Notice";
+import { Spinner } from "../../ui/Spinner";
 import { isNotAvailable } from "../serve/fleet";
+import { messageOf } from "../serve/messages";
 import { ConnectStep } from "./steps/ConnectStep";
 import { EngineStep } from "./steps/EngineStep";
 import { FolderStep } from "./steps/FolderStep";
@@ -24,17 +27,30 @@ import { LoadStep } from "./steps/LoadStep";
 import { ModelStep } from "./steps/ModelStep";
 import { ReplyStep } from "./steps/ReplyStep";
 import { StepFrame, type StepView } from "./steps/StepFrame";
-import { SETUP_ENGINE, STEP_IDS, type SetupFacts, type StepId } from "./setupData";
-import { useSetupView } from "./setupReads";
+import { SETUP_ENGINE, type SetupFacts, type SetupStep, type StepId } from "./setupData";
+import { useSetupReads } from "./setupReads";
 import styles from "./Setup.module.css";
 
-/** The one line about the machine check, with a link to Doctor. A failed read says so plainly. */
+/** The one line about the machine check, with a link to Doctor. A failed read says so, and reads again. */
 function DoctorLine() {
   const t = useT();
   const report = useDoctorReport();
   const link = <Link href="/doctor">{t("action.openDoctor")}</Link>;
   if (report.isError) {
-    return isNotAvailable(report.error) ? null : <Notice kind="failure" title={t("setup.doctor.failed")} />;
+    return isNotAvailable(report.error) ? null : (
+      <Notice
+        kind="failure"
+        live
+        title={t("setup.doctor.failed")}
+        actions={
+          <Button size="small" onClick={() => void report.refetch()}>
+            {t("action.tryAgain")}
+          </Button>
+        }
+      >
+        {messageOf(t, report.error)}
+      </Notice>
+    );
   }
   if (report.data === undefined) {
     return report.isPending ? (
@@ -76,14 +92,21 @@ function DoctorResult({ report, link }: { readonly report: DoctorReport; readonl
   );
 }
 
+/** The reply of this visit: the model that replied, and its text. */
+interface Reply {
+  readonly model: string;
+  readonly text: string;
+}
+
 /** The page: the Doctor line, then the six steps, then a plain link out. */
 export function Setup() {
   const t = useT();
   const [, navigate] = useLocation();
   const meta = useMeta();
   const [skipped, setSkipped] = useState<readonly StepId[]>([]);
-  const [replied, setReplied] = useState(false);
-  const view = useSetupView(skipped, replied);
+  const [reply, setReply] = useState<Reply | null>(null);
+  const reads = useSetupReads(skipped, reply !== null);
+  const view = reads.view;
   const features = meta.data?.features ?? [];
   const installs = features.includes(ENGINE_INSTALL_FEATURE);
 
@@ -98,38 +121,51 @@ export function Setup() {
           <Spinner size={16} /> {t("setup.reading")}
         </p>
       ) : null}
-      {view.kind === "failed" ? <Notice kind="failure" title={t("setup.failed")} /> : null}
+      {view.kind === "failed" ? (
+        <Notice
+          kind="failure"
+          live
+          title={t("setup.failed")}
+          actions={
+            <Button size="small" onClick={reads.retryPage}>
+              {t("action.tryAgain")}
+            </Button>
+          }
+        >
+          {messageOf(t, view.error)}
+        </Notice>
+      ) : null}
       {view.kind === "steps" ? (
-          <ol className={styles.steps}>
-            {STEP_IDS.map((id, index) => {
-              const facts = view.facts;
-              const done = view.steps.find((step) => step.id === id)?.done === true;
-              const stepView: StepView = done
-                ? "done"
-                : view.current === id
-                  ? "current"
-                  : skipped.includes(id)
-                    ? "skipped"
-                    : "later";
-              return (
-                <li key={id}>
-                  <StepFrame
-                    index={index + 1}
-                    id={id}
-                    view={stepView}
-                    doneText={doneText(t, id, facts)}
-                    footer={id === "connect" ? <FinishButton onFinish={() => navigate("/")} /> : undefined}
-                    onSkip={() => skip(id)}
-                    onDo={() => doStep(id)}
-                  >
-                    {stepView === "current" ? (
-                      <CurrentStep id={id} facts={facts} installs={installs} features={features} onDo={doStep} onReplied={() => setReplied(true)} />
-                    ) : null}
-                  </StepFrame>
-                </li>
-              );
-            })}
-          </ol>
+        <ol className={styles.steps}>
+          {view.steps.map((step, index) => {
+            const stepView = viewOf(step, view.current, skipped);
+            return (
+              <li key={step.id}>
+                <StepFrame
+                  index={index + 1}
+                  id={step.id}
+                  view={stepView}
+                  doneText={doneText(t, step.id, view.facts, reply)}
+                  footer={footerOf(t, step.id, view.current, reply, navigate)}
+                  failure={step.failure === undefined ? undefined : { error: step.failure.error, retry: reads.retry[step.id] }}
+                  onSkip={() => skip(step.id)}
+                  onDo={() => doStep(step.id)}
+                >
+                  {stepView === "current" ? (
+                    <CurrentStep
+                      id={step.id}
+                      facts={view.facts}
+                      installs={installs}
+                      features={features}
+                      onDo={doStep}
+                      onReplied={(model, text) => setReply({ model, text })}
+                    />
+                  ) : null}
+                </StepFrame>
+              </li>
+            );
+          })}
+        </ol>
       ) : null}
       <p className={styles.quiet}>
         <Link href="/">{t("setup.leave")}</Link>
@@ -138,27 +174,66 @@ export function Setup() {
   );
 }
 
-/** The one line of a done step, from the facts that show it. */
-function doneText(t: ReturnType<typeof useT>, id: StepId, facts: SetupFacts | undefined): string | undefined {
-  if (facts === undefined) {
-    return undefined;
+/** The view of a step: done, not offered by this daemon, current, skipped for this visit, or later. */
+function viewOf(step: SetupStep, current: StepId | null, skipped: readonly StepId[]): StepView {
+  if (step.done) {
+    return "done";
   }
+  if (!step.offered) {
+    return "off";
+  }
+  if (current === step.id) {
+    return "current";
+  }
+  return skipped.includes(step.id) ? "skipped" : "later";
+}
+
+/** The one line of a done step, from the facts that show it. The reply names the model of this visit, so a later unload does not blank it. */
+function doneText(t: Translate, id: StepId, facts: SetupFacts, reply: Reply | null): string | undefined {
   switch (id) {
     case "engine":
       return t("home.start.engine.done", { engine: facts.workingEngine?.name ?? "" });
     case "folder":
       return facts.freeBytes === null
         ? t("setup.folder.done", { path: facts.folder })
-        : t("setup.folder.doneFree", { path: facts.folder, free: sizeOf(t, facts.freeBytes) });
+        : t("setup.folder.doneFree", { path: facts.folder, free: sizeText(t, facts.freeBytes) ?? t("reading.none") });
     case "model":
       return t("home.start.model.done", { count: facts.served.length });
     case "load":
       return t("home.start.load.done", { model: facts.ready?.model_name ?? "" });
     case "reply":
-      return t("setup.reply.done", { model: facts.ready?.model_name ?? "" });
+      return t("setup.reply.done", { model: reply?.model ?? facts.ready?.model_name ?? "" });
     case "connect":
       return t("home.start.connect.done", { tool: facts.applied?.title ?? "" });
   }
+}
+
+/**
+ * What a step keeps under its line: the reply of this visit under its done
+ * line, and Finish on the connect step. Finish is the one primary button only
+ * when no step is current, or when the current step is Connect.
+ */
+function footerOf(
+  t: Translate,
+  id: StepId,
+  current: StepId | null,
+  reply: Reply | null,
+  navigate: (to: string) => void,
+): ReactNode {
+  if (id === "reply" && reply !== null) {
+    return <Markdown text={splitThinking(reply.text).reply} />;
+  }
+  if (id === "connect") {
+    const primary = current === null || current === "connect";
+    return (
+      <div className={styles.actions}>
+        <Button variant={primary ? "primary" : "plain"} onClick={() => navigate("/")}>
+          {t("setup.connect.finish")}
+        </Button>
+      </div>
+    );
+  }
+  return undefined;
 }
 
 /** The controls of the current step. */
@@ -175,7 +250,7 @@ function CurrentStep({
   readonly installs: boolean;
   readonly features: readonly string[];
   readonly onDo: (id: StepId) => void;
-  readonly onReplied: () => void;
+  readonly onReplied: (model: string, text: string) => void;
 }) {
   switch (id) {
     case "engine":
@@ -187,31 +262,25 @@ function CurrentStep({
     case "load":
       return <LoadStep facts={facts} onDo={onDo} />;
     case "reply":
-      return facts.ready === null ? <ReplyNeedsLoad /> : <ReplyStep instance={facts.ready} onReplied={onReplied} />;
+      return facts.ready === null ? (
+        <ReplyNeedsLoad onDo={() => onDo("load")} />
+      ) : (
+        <ReplyStep instance={facts.ready} onReplied={onReplied} />
+      );
     case "connect":
       return <ConnectStep />;
   }
 }
 
-/** The reply step when no model is loaded: the load step was skipped. */
-function ReplyNeedsLoad() {
-  const t = useT();
-  return <p className={styles.quiet}>{t("setup.reply.needsLoad")}</p>;
-}
-
-/** Finish leaves setup for Home. In this slice nothing is stored. */
-function FinishButton({ onFinish }: { readonly onFinish: () => void }) {
+/** The reply step when no model is loaded: a button goes back to the load step. */
+function ReplyNeedsLoad({ onDo }: { readonly onDo: () => void }) {
   const t = useT();
   return (
-    <div className={styles.actions}>
-      <Button variant="primary" onClick={onFinish}>
-        {t("setup.connect.finish")}
-      </Button>
-    </div>
+    <>
+      <p className={styles.quiet}>{t("setup.reply.needsLoad")}</p>
+      <div className={styles.actions}>
+        <Button onClick={onDo}>{t("setup.do")}</Button>
+      </div>
+    </>
   );
-}
-
-/** The text of a size, for a free space. */
-function sizeOf(t: ReturnType<typeof useT>, bytes: number): string {
-  return sizeText(t, bytes) ?? t("reading.none");
 }

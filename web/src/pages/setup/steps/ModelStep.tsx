@@ -1,7 +1,8 @@
+import type { ReactNode } from "react";
 import { useLocation } from "wouter";
 
 import type { Engine, HubDownload } from "../../../api/types.gen";
-import { useT } from "../../../strings";
+import { useT, type Translate } from "../../../strings";
 import { Button } from "../../../ui/Button";
 import { Disclosure } from "../../../ui/Disclosure";
 import { formatAmount, sizeText } from "../../../ui/format";
@@ -10,27 +11,35 @@ import { Spinner } from "../../../ui/Spinner";
 import { CATALOG_FEATURE, catalogRequest, sourceText, useCatalog, variantTitle } from "../../discover/catalogData";
 import {
   DOWNLOADS_FEATURE,
-  type DownloadAction,
   actionKey,
   actionsOf,
   nameOf,
   progressText,
   speedText,
   timeLeftText,
+  type DownloadAction,
   useAddDownload,
   useDownloadAction,
   useHubDownloads,
 } from "../../discover/downloadData";
 import { isNotAvailable } from "../../serve/fleet";
-import { messageOf } from "../../serve/Serve";
-import { catalogPicks, jobOf, measuredSpeed, pickView, type CatalogPick } from "../setupData";
+import { messageOf } from "../../serve/messages";
+import {
+  catalogPicks,
+  isActiveJob,
+  jobOf,
+  measuredSpeed,
+  pickView,
+  type CatalogPick,
+} from "../setupData";
 import styles from "../Setup.module.css";
 
 /**
  * The model step: the first catalog pick that fits the models disk, with one
- * download button. The pick shows facts only, the size, the free space and the
- * measured speed. No fit label is given before a download. When no pick is
- * there, the step sends the person to Discover.
+ * download button, and the other picks behind a closed disclosure. The pick
+ * shows facts only: the size, the free space and the measured speed. No fit
+ * label is given before a download. While one pick downloads, no pick starts
+ * a second download from this page.
  */
 export function ModelStep({
   engines,
@@ -89,7 +98,22 @@ export function ModelStep({
 
   const picks = catalogPicks(catalog.data, engines, freeBytes);
   const view = pickView(picks);
-  if (view.primary === null) {
+  const jobs = new Map(picks.map((pick) => [pick.variant.id, jobOf(list.data, catalogRequest(pick.download))] as const));
+  const busy = [...jobs.values()].some((job) => job !== null && isActiveJob(job));
+  const addError = add.isError ? (
+    <Notice kind="failure" live title={t("downloads.addFailed")}>
+      {messageOf(t, add.error)}
+    </Notice>
+  ) : null;
+  const actionError = action.isError ? (
+    <Notice kind="failure" live title={t("downloads.actionFailed")}>
+      {messageOf(t, action.error)}
+    </Notice>
+  ) : null;
+  const onAction = (id: string, act: DownloadAction): void => action.mutate({ id, action: act });
+
+  const pick = view.primary;
+  if (pick === null) {
     return (
       <>
         <p className={styles.quiet}>{t(picks.length === 0 ? "setup.model.none" : "setup.model.noRoom")}</p>
@@ -98,13 +122,12 @@ export function ModelStep({
     );
   }
 
-  const pick = view.primary;
-  const request = catalogRequest(pick.download);
-  const job = jobOf(list.data, request);
-  const size = sizeText(t, pick.download.size_bytes) ?? t("reading.none");
+  const primaryJob = jobs.get(pick.variant.id) ?? null;
   const free = freeBytes === null ? null : sizeText(t, freeBytes);
   const speed = measuredSpeed(pick.variant);
-  const title = `${pick.family.name} ${variantTitle(t, pick.variant)}`;
+  const title = pickTitle(t, pick);
+  const size = sizeText(t, pick.download.size_bytes) ?? t("reading.none");
+  const otherJobs = view.others.some((other) => jobs.get(other.variant.id) !== null);
 
   return (
     <>
@@ -122,51 +145,62 @@ export function ModelStep({
         </p>
       )}
 
-      {job === null ? (
+      {primaryJob === null ? (
         <>
           {downloadsOn ? null : <p className={styles.quiet}>{t("setup.model.noDownloads")}</p>}
           <div className={styles.actions}>
             <Button
               variant="primary"
-              disabled={!downloadsOn}
+              disabled={!downloadsOn || busy}
               busy={add.isPending}
-              onClick={() => add.mutate(request)}
+              onClick={() => add.mutate(catalogRequest(pick.download))}
             >
               {t("setup.model.download", { model: title, size })}
             </Button>
           </div>
-          {add.isError ? (
-            <Notice kind="failure" live title={t("downloads.addFailed")}>
-              {messageOf(t, add.error)}
-            </Notice>
-          ) : null}
         </>
       ) : (
-        <DownloadJob
-          name={nameOf(t, job)}
-          job={job}
-          onAction={(id, act) => action.mutate({ id, action: act })}
-          busy={action.isPending}
-        />
+        <DownloadJob job={primaryJob} onAction={onAction} busy={action.isPending} />
       )}
+      {addError}
+      {actionError}
 
       {view.others.length === 0 ? null : (
-        <Disclosure label={t("setup.model.other", { count: formatAmount(view.others.length) })}>
-          <OtherPicks picks={view.others} enabled={downloadsOn} onDownload={(p: CatalogPick) => add.mutate(catalogRequest(p.download))} />
+        <Disclosure label={t("setup.model.other", { count: formatAmount(view.others.length) })} defaultOpen={otherJobs}>
+          <OtherPicks
+            picks={view.others}
+            free={free}
+            jobs={jobs}
+            enabled={downloadsOn}
+            busy={busy}
+            pending={add.isPending}
+            onDownload={(p) => add.mutate(catalogRequest(p.download))}
+            onAction={onAction}
+            actionBusy={action.isPending}
+          />
         </Disclosure>
       )}
     </>
   );
 }
 
-/** A download of the pick: its progress, its speed and time left, and its actions. */
+/** The name of a pick: its family, and its variant as the catalog titles it. */
+function pickTitle(t: Translate, pick: CatalogPick): string {
+  return `${pick.family.name} ${variantTitle(t, pick.variant)}`;
+}
+
+/** The line of a running download: its name, then its details. A trailing period in the details is not doubled. */
+function lineOf(t: Translate, name: string, details: readonly string[]): string {
+  const text = details.join(" ").replace(/\.$/, "");
+  return text === "" ? name : t("setup.model.line", { name, details: text });
+}
+
+/** A download of a pick: its progress, its speed and time left, its failure with the reason, and its actions. */
 function DownloadJob({
-  name,
   job,
   onAction,
   busy,
 }: {
-  readonly name: string;
   readonly job: HubDownload;
   readonly onAction: (id: string, action: DownloadAction) => void;
   readonly busy: boolean;
@@ -174,18 +208,19 @@ function DownloadJob({
   const t = useT();
   const failed = job.state === "failed";
   const details = [progressText(t, job), speedText(t, job), timeLeftText(t, job)].filter((text) => text !== "");
+  const name = nameOf(t, job);
   return (
     <>
       {failed ? (
         <Notice kind="failure" live title={t("setup.model.failed")}>
-          {name}
+          {job.failure?.message ?? name}
         </Notice>
       ) : (
-        <p className={styles.quiet}>
-          {t("setup.model.line", { name, details: details.join(" ") })}
-        </p>
+        <>
+          <p className={styles.quiet}>{lineOf(t, name, details)}</p>
+          <p className={styles.quiet}>{t("setup.model.running")}</p>
+        </>
       )}
-      {failed ? null : <p className={styles.quiet}>{t("setup.model.running")}</p>}
       <div className={styles.actions}>
         {actionsOf(job.state).map((act) => (
           <Button
@@ -203,28 +238,56 @@ function DownloadJob({
   );
 }
 
-/** The other picks, each with its size and its download button. A pick that does not fit is off. */
+/** The other picks: each with its size, and its job or its download button. A pick that does not fit is off. */
 function OtherPicks({
   picks,
+  free,
+  jobs,
   enabled,
+  busy,
+  pending,
   onDownload,
+  onAction,
+  actionBusy,
 }: {
   readonly picks: readonly CatalogPick[];
+  /** The free space of the disk as text, or null when it is not known. */
+  readonly free: string | null;
+  readonly jobs: ReadonlyMap<string, HubDownload | null>;
   readonly enabled: boolean;
+  readonly busy: boolean;
+  readonly pending: boolean;
   readonly onDownload: (pick: CatalogPick) => void;
+  readonly onAction: (id: string, action: DownloadAction) => void;
+  readonly actionBusy: boolean;
 }) {
   const t = useT();
   return (
     <ul className={styles.picks}>
       {picks.map((pick) => {
         const size = sizeText(t, pick.download.size_bytes) ?? t("reading.none");
+        const title = pickTitle(t, pick);
+        const job = jobs.get(pick.variant.id) ?? null;
+        const row: ReactNode =
+          job === null ? (
+            <Button
+              size="small"
+              disabled={!enabled || !pick.fits || busy}
+              busy={pending}
+              onClick={() => onDownload(pick)}
+            >
+              {t("setup.model.download", { model: title, size })}
+            </Button>
+          ) : (
+            <DownloadJob job={job} onAction={onAction} busy={actionBusy} />
+          );
         return (
           <li key={pick.variant.id} className={styles.pick}>
-            <span>{`${pick.family.name} ${variantTitle(t, pick.variant)}`}</span>
-            <span className={styles.quiet}>{size}</span>
-            <Button size="small" disabled={!enabled || !pick.fits} onClick={() => onDownload(pick)}>
-              {t("setup.model.download", { model: `${pick.family.name} ${variantTitle(t, pick.variant)}`, size })}
-            </Button>
+            <span className={styles.text}>{title}</span>
+            <span className={styles.quiet}>
+              {pick.fits || free === null ? size : t("setup.model.needs", { size, free })}
+            </span>
+            {row}
           </li>
         );
       })}

@@ -20,7 +20,14 @@ type Status = "idle" | "streaming" | "stopped" | "failed";
  * streams. The request is the one of the Chat page. A finished reply counts as
  * the first reply of this visit.
  */
-export function ReplyStep({ instance, onReplied }: { readonly instance: Instance; readonly onReplied: () => void }) {
+export function ReplyStep({
+  instance,
+  onReplied,
+}: {
+  readonly instance: Instance;
+  /** Called once with the model name and the text of the finished reply. */
+  readonly onReplied: (model: string, text: string) => void;
+}) {
   const t = useT();
   const client = useApiClient();
   const [text, setText] = useState(() => t("setup.reply.prompt"));
@@ -28,6 +35,8 @@ export function ReplyStep({ instance, onReplied }: { readonly instance: Instance
   const [reply, setReply] = useState("");
   const [failure, setFailure] = useState<string | null>(null);
   const controller = useRef<AbortController | null>(null);
+  // The reply as it streams, for the call when the stream ends.
+  const replyRef = useRef("");
 
   // A reply that is still open stops when the step leaves the page.
   useEffect(() => () => controller.current?.abort(), []);
@@ -41,13 +50,17 @@ export function ReplyStep({ instance, onReplied }: { readonly instance: Instance
     controller.current = abort;
     setStatus("streaming");
     setReply("");
+    replyRef.current = "";
     setFailure(null);
     const outcome = await streamChat({
       client,
       request: chatRequest(instance.served_name, [{ role: "user", content: prompt }]),
       signal: abort.signal,
       now: Date.now,
-      onText: (piece) => setReply((current) => current + piece),
+      onText: (piece) => {
+        replyRef.current += piece;
+        setReply((current) => current + piece);
+      },
     });
     if (controller.current !== abort) {
       return;
@@ -55,7 +68,7 @@ export function ReplyStep({ instance, onReplied }: { readonly instance: Instance
     controller.current = null;
     switch (outcome.kind) {
       case "done":
-        onReplied();
+        onReplied(instance.model_name, splitThinking(replyRef.current).reply);
         return;
       case "stopped":
         setStatus("stopped");

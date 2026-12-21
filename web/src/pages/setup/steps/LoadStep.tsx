@@ -66,13 +66,20 @@ export function LoadStep({ facts, onDo }: { readonly facts: SetupFacts; readonly
     );
   }
   if (target === null) {
-    return null;
+    return (
+      <>
+        <p className={styles.quiet}>{t("setup.load.noModel")}</p>
+        <div className={styles.actions}>
+          <Button onClick={() => onDo("model")}>{t("setup.do")}</Button>
+        </div>
+      </>
+    );
   }
   return (
     <>
       <p className={styles.text}>{target.name}</p>
       <div className={styles.actions}>
-        <Button variant="primary" busy={load.isPending} onClick={start}>
+        <Button variant="primary" busy={load.isPending} disabled={load.isSuccess} onClick={start}>
           {t("setup.load.named", { model: target.name })}
         </Button>
       </div>
