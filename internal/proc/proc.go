@@ -59,6 +59,9 @@ type Spec struct {
 	// makes the file and its folder when they are missing. Empty means
 	// that the output is dropped.
 	LogFile string
+	// StdoutFile, when set, gets standard output in place of the log. It is
+	// created empty for each start. Standard error still goes to LogFile.
+	StdoutFile string
 }
 
 // Info describes one running process of the machine. It holds no command

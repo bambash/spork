@@ -107,7 +107,7 @@ func (m *Manager) startBounded(ctx context.Context, spawn func() (*child, error)
 // spawn starts the process, reads its identity, and begins to wait for its
 // end. ctx is for the log messages only.
 func (m *Manager) spawn(ctx context.Context, spec Spec) (*child, error) {
-	files, closeFiles, err := openStdio(spec.LogFile)
+	files, closeFiles, err := openStdio(spec.LogFile, spec.StdoutFile)
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +142,7 @@ func (m *Manager) spawn(ctx context.Context, spec Spec) (*child, error) {
 
 // openStdio opens the three standard files of a new process: the null device
 // as input, and the log file as both outputs.
-func openStdio(logFile string) (files []*os.File, closeAll func(), err error) {
+func openStdio(logFile, stdoutFile string) (files []*os.File, closeAll func(), err error) {
 	in, err := os.Open(os.DevNull)
 	if err != nil {
 		return nil, nil, fmt.Errorf("open the null device: %w", err)
@@ -163,6 +163,20 @@ func openStdio(logFile string) (files []*os.File, closeAll func(), err error) {
 	closeAll = func() {
 		in.Close()
 		out.Close()
+	}
+	if stdoutFile != "" {
+		stdout, err := openFresh(stdoutFile)
+		if err != nil {
+			in.Close()
+			out.Close()
+			return nil, nil, err
+		}
+		prevClose := closeAll
+		closeAll = func() {
+			prevClose()
+			stdout.Close()
+		}
+		return []*os.File{in, stdout, out}, closeAll, nil
 	}
 	return []*os.File{in, out, out}, closeAll, nil
 }
@@ -257,4 +271,18 @@ func (m *Manager) Wait(ctx context.Context, id Identity) (exitCode int, known bo
 		return 0, false, fmt.Errorf("wait for process %d: %w", id.PID, err)
 	}
 	return exitCode, known, nil
+}
+
+// openFresh creates the file at path, empty, and makes its folder when it is
+// missing. A process that writes into it gets the file from the start, so an
+// earlier answer cannot remain beside a new one. The file is for the user only.
+func openFresh(path string) (*os.File, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, fmt.Errorf("make the output folder: %w", err)
+	}
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open the output file: %w", err)
+	}
+	return file, nil
 }

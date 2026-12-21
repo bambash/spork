@@ -147,6 +147,8 @@ type fakeHost struct {
 	defaultErr error
 	// registerWritesThenFails makes Register record the copy and then fail.
 	registerWritesThenFails bool
+	// registerFails makes Register return an error before it records the copy.
+	registerFails bool
 	// panicDriver makes DriverVersion panic.
 	panicDriver bool
 	// busy is the answer of Busy.
@@ -164,6 +166,9 @@ func (h *fakeHost) Copies(engine.ID) ([]Record, string) {
 func (h *fakeHost) Register(_ context.Context, id engine.ID, dir string, inst engine.Installation, m Managed) (Record, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.registerFails {
+		return Record{}, errors.New("invented refusal before the record")
+	}
 	r := Record{ID: RecordID(id, dir), Engine: id, Dir: dir, Root: inst.Root, Executable: inst.Executable,
 		Version: inst.Version, Health: inst.Health, Managed: &m}
 	h.records = append(h.records, r)

@@ -1759,6 +1759,11 @@ export const InstallFailureRepoNotAccepted = "repository_not_accepted";
  */
 export const InstallFailureRuntimeMissing = "runtime_library_missing";
 /**
+ * InstallFailureRequirementsRefused: a requirement file of the release
+ * holds a line that Spork does not accept, so no tool of the install ran.
+ */
+export const InstallFailureRequirementsRefused = "requirements_refused";
+/**
  * EngineInstallStep is one step of an install job.
  */
 export interface EngineInstallStep {

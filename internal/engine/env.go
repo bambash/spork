@@ -207,3 +207,12 @@ func matchesEnv(patterns []string, upper string) bool {
 	}
 	return false
 }
+
+// InstallInheritedNames returns the variables that an install of an engine keeps
+// from the caller's environment, besides SystemEnv: the proxy settings and the
+// two certificate variables. The uv environment of enginemgr and the install
+// environment of the vLLM port both take this one list, so a change of it
+// reaches each install at once.
+func InstallInheritedNames() []string {
+	return []string{"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "ALL_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR"}
+}

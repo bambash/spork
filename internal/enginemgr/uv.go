@@ -250,7 +250,7 @@ func uvLeftovers(root string) (versions, other []string, err error) {
 // of the user.
 func uvEnv(environ []string, layout config.Layout) ([]string, error) {
 	return engine.BuildEnv(environ, engine.EnvSpec{
-		Inherit: []string{"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "ALL_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR"},
+		Inherit: engine.InstallInheritedNames(),
 		Refuse:  []string{"UV_*", "VIRTUAL_ENV", "CONDA_*"},
 		Set: map[string]string{
 			"UV_CACHE_DIR":          filepath.Join(layout.CacheDir(), "uv"),
