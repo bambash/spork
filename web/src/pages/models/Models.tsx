@@ -1,6 +1,6 @@
 import { useDeferredValue, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 
-import type { Model } from "../../api/types.gen";
+import type { Model, ModelDeleteResult } from "../../api/types.gen";
 import { useT } from "../../strings";
 import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
@@ -15,7 +15,7 @@ import { TextField } from "../../ui/TextField";
 import { isActive, isNotAvailable, useFleet, useModels } from "../serve/fleet";
 import { ModelFactsPanel } from "../serve/ModelFacts";
 import { ModelList } from "../serve/ModelList";
-import { isBusy, useModelRows } from "../serve/openRows";
+import { useModelRows } from "../serve/openRows";
 import { messageOf } from "../serve/Serve";
 import { LaunchSettings } from "../serve/SettingsPanel";
 import { fieldErrors, type StartOptions } from "../serve/settings";
@@ -116,7 +116,7 @@ export function Models() {
   const search = useDeferredValue(filter.search);
   const list = models.data?.models;
   const rows = useModelRows(list);
-  const { load, openId, loadingModel, failedModel, loadTitle, modelSettings } = rows;
+  const { load, openId, loadingModel, failedModel, loadText, loadTitle, modelSettings } = rows;
   /** The model that a Load of this page started: its notice points to Serve. */
   const [started, setStarted] = useState<Model | null>(null);
   /** The model whose delete dialog is open. */
@@ -178,17 +178,22 @@ export function Models() {
   // that model is open: the dialog shows a failure itself.
   const resultModel = target !== null && deleting?.id !== target.id ? target : null;
   const resultRef = useRef<HTMLDivElement>(null);
+  // The result whose focus has moved. Each delete result moves the focus once.
+  const focusedResult = useRef<ModelDeleteResult | null>(null);
   // A delete that removes the open row takes its focus with it. The focus goes
-  // to the result, which also announces the delete.
+  // to the result, which also announces the delete. The list is a dependency
+  // because the row goes away when the list is read again.
   useEffect(() => {
-    if (deleting !== null || resultModel === null) {
+    const result = remove.data ?? null;
+    if (result === null || deleting !== null || resultModel === null || focusedResult.current === result) {
       return;
     }
     const active = document.activeElement;
     if (active === null || active === document.body || !active.isConnected) {
+      focusedResult.current = result;
       resultRef.current?.focus();
     }
-  }, [deleting, resultModel, all]);
+  }, [remove.data, deleting, resultModel, all]);
 
   // The open row stays in the list while the filters do not match it, so
   // typing in a filter never drops the edits of the row.
@@ -197,7 +202,6 @@ export function Models() {
     () => all.filter((model) => model.id === openId || shownIds.has(model.id)),
     [all, openId, shownIds],
   );
-  const loadText = load.isError ? (isBusy(load.error) ? t("serve.oneAtATime") : messageOf(t, load.error)) : null;
   const deleteActions = (model: Model): ReactNode => {
     const reason = folders.data === undefined ? null : noDeleteReason(model, managedDir);
     if (!inManagedFolder(model, managedDir)) {
@@ -278,7 +282,7 @@ export function Models() {
           />
         </div>
         <p className={styles.quiet} aria-live="polite">
-          {t("models.count", { shown: formatAmount(shown.length), total: formatAmount(all.length) })}
+          {t("models.count", { shown: formatAmount(listed.length), total: formatAmount(all.length) })}
         </p>
         {anyActive ? <p className={styles.quiet}>{t("serve.oneAtATime")}</p> : null}
         {started !== null ? (
@@ -299,10 +303,10 @@ export function Models() {
             onDismiss={() => load.reset()}
             title={loadTitle}
           >
-            {isBusy(load.error) ? t("serve.oneAtATime") : messageOf(t, load.error)}
+            {loadText}
           </Notice>
         ) : null}
-        {shown.length === 0 && listed.length === 0 ? (
+        {listed.length === 0 ? (
           <EmptyState
             title={t("models.noMatch")}
             action={

@@ -142,7 +142,6 @@ describe("Delete a model", () => {
     expect(screen.getByText("5 GB of disk space is free again.")).toBeInTheDocument();
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(daemon.deletes).toEqual([{ token: expect.any(String) }]);
-    expect(within(screen.getByRole("list", { name: LIST })).queryByText("Tern 9B", { selector: "button span" })).not.toBeInTheDocument();
     const list = screen.getByRole("list", { name: LIST });
     await waitFor(() => expect(within(list).queryByText("Tern 9B", { selector: "button span" })).not.toBeInTheDocument());
   });
@@ -153,10 +152,16 @@ describe("Delete a model", () => {
     const dialog = await openDelete(user);
     await within(dialog).findByText("/models/main/tern-9b.gguf");
     await user.click(within(dialog).getByRole("button", { name: "Delete" }));
-    await screen.findByText("Tern 9B was deleted.");
+    const notice = await screen.findByText("Tern 9B was deleted.");
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    expect(within(screen.getByRole("list", { name: LIST })).queryByText("Tern 9B", { selector: "button span" })).not.toBeInTheDocument();
-    expect(document.activeElement?.textContent).toContain("Tern 9B was deleted.");
+    const list = screen.getByRole("list", { name: LIST });
+    await waitFor(() => expect(within(list).queryByText("Tern 9B", { selector: "button span" })).not.toBeInTheDocument());
+    // The focus rests on the container of the result, the element with tabIndex -1.
+    const container = notice.closest<HTMLElement>('[tabindex="-1"]');
+    if (container === null) {
+      throw new Error("the result has no focus container");
+    }
+    await waitFor(() => expect(container).toHaveFocus());
   });
 
   test("Keep closes the dialog and deletes nothing", async () => {

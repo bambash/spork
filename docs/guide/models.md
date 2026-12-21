@@ -86,7 +86,8 @@ You can delete a model of the main models folder. Spork never deletes a model in
 1. Unload the model first, on the **Serve** page.
 2. On the **Models** page, under **Library**, select the model. Its row opens.
 3. Select **Delete**.
-4. Read the list of paths and the size. Confirm.
+4. Read the list of paths and the size in the dialog.
+5. Select **Delete** in the dialog.
 
 Or run:
 

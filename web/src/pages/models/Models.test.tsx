@@ -113,6 +113,10 @@ async function rowButton(name: string): Promise<HTMLButtonElement> {
 }
 
 /** Opens the row of the model, and returns its region once the settings are read. */
+async function refetchModels() {
+  await current?.api.queries.invalidateQueries();
+}
+
 async function openRow(user: User, name: string): Promise<HTMLElement> {
   await user.click(await rowButton(name));
   const region = document.getElementById((await rowButton(name)).getAttribute("aria-controls") ?? "");
@@ -283,10 +287,41 @@ describe("Models", () => {
   test("an open row stays while the search does not match it", async () => {
     const user = userEvent.setup();
     await renderModels(libraryDaemon());
+    const region = await openRow(user, "Tern 9B");
+    await user.type(screen.getByRole("searchbox", { name: "Search" }), "plover");
+    // Demo Chat 1B does not match, so its row leaves the list: the filter has applied.
+    await waitFor(() => expect(screen.queryByText("Demo Chat 1B", { selector: "button span" })).not.toBeInTheDocument());
+    expect(await rowButton("Tern 9B")).toHaveAttribute("aria-expanded", "true");
+    expect(within(region).getByRole("textbox", { name: "Context" })).toBeInTheDocument();
+    expect(screen.getByText("Showing 2 of 3")).toBeInTheDocument();
+  });
+
+  test("the count includes an open row that the filters do not match", async () => {
+    const user = userEvent.setup();
+    await renderModels(libraryDaemon());
     await openRow(user, "Tern 9B");
     await user.type(screen.getByRole("searchbox", { name: "Search" }), "plover");
-    await waitFor(() => expect(within(screen.getByRole("list", { name: LIST })).queryByText("Tern 9B", { selector: "button span" })).not.toBeNull());
+    expect(await screen.findByText("Showing 2 of 3")).toBeInTheDocument();
+  });
+
+  test("with no match and an open row, the page shows the row and its count", async () => {
+    const user = userEvent.setup();
+    await renderModels(libraryDaemon());
+    await openRow(user, "Tern 9B");
+    await user.type(screen.getByRole("searchbox", { name: "Search" }), "nothing-like-this");
+    expect(await screen.findByText("Showing 1 of 3")).toBeInTheDocument();
+    expect(screen.queryByText("No model matches.")).not.toBeInTheDocument();
     expect(await rowButton("Tern 9B")).toHaveAttribute("aria-expanded", "true");
+  });
+
+  test("with no match and no open row, the page offers to clear the filters", async () => {
+    const user = userEvent.setup();
+    await renderModels(libraryDaemon());
+    await screen.findByRole("list", { name: LIST });
+    await user.type(screen.getByRole("searchbox", { name: "Search" }), "nothing-like-this");
+    expect(await screen.findByText("No model matches.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(await screen.findByText("Showing 3 of 3")).toBeInTheDocument();
   });
 
   test("Escape on the row button closes the row and returns the focus to it", async () => {
@@ -327,6 +362,55 @@ describe("Models", () => {
     expect(await screen.findByRole("status")).toHaveTextContent("Tern 9B is loading.");
     expect(await rowButton("Plover 3B")).toHaveAttribute("aria-expanded", "true");
     expect(within(other).getByRole("textbox", { name: "Context" })).toHaveValue("2048");
+  });
+
+  test("while a model loads, Load in another row is disabled and says why", async () => {
+    const daemon = libraryDaemon();
+    const hold = holding(daemon, (input, init) => init.method === "POST" && input.endsWith("/fleet/instances"));
+    const user = userEvent.setup();
+    await renderModels(daemon, hold.fetch);
+    const region = await openRow(user, "Tern 9B");
+    await user.click(within(region).getByRole("button", { name: "Load" }));
+    await waitFor(() => expect(region.querySelector('button[aria-busy="true"]')).not.toBeNull());
+
+    const other = await openRow(user, "Plover 3B");
+    expect(within(other).getByRole("button", { name: "Load" })).toBeDisabled();
+    expect(
+      within(other).getByText("Spork serves one model at a time. Unload the running model to load another."),
+    ).toBeInTheDocument();
+    hold.release();
+    expect(await screen.findByRole("status")).toHaveTextContent("Tern 9B is loading.");
+  });
+
+  test("the open row closes when its model leaves the list", async () => {
+    const daemon = libraryDaemon();
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    await openRow(user, "Tern 9B");
+
+    daemon.models = [fakeModel, plover];
+    await refetchModels();
+    await waitFor(() => expect(screen.queryByText("Tern 9B", { selector: "button span" })).not.toBeInTheDocument());
+
+    daemon.models = [fakeModel, tern, plover];
+    await refetchModels();
+    expect(await rowButton("Tern 9B")).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("a load failure of a closed row shows at the page level", async () => {
+    const daemon = libraryDaemon();
+    daemon.refuseStart = { status: 422, code: "launch_refused", message: "The engine refused a launch setting." };
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    const region = await openRow(user, "Tern 9B");
+    await user.click(within(region).getByRole("button", { name: "Load" }));
+    expect(await within(region).findByRole("alert")).toHaveTextContent("The engine refused a launch setting.");
+
+    // Escape closes the row: its failure is no longer in the row, so it shows on the page.
+    await user.keyboard("{Escape}");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("The model did not load.");
+    expect(alert).toHaveTextContent("The engine refused a launch setting.");
   });
 
   test("says when the daemon cannot serve models", async () => {

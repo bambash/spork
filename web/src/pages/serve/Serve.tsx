@@ -1,11 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import {
-  ApiError,
-  NoAnswerError,
-  NotSignedInError,
-  UnexpectedAnswerError,
-} from "../../api/errors";
+import { ApiError } from "../../api/errors";
 import {
   CodeInstanceNotFound,
   FailureStopFailed,
@@ -40,28 +35,15 @@ import { InstanceTicket } from "./InstanceTicket";
 import { LaunchDetails } from "./LaunchDetails";
 import { ModelFactsPanel } from "./ModelFacts";
 import { ModelList } from "./ModelList";
-import { isBusy, useModelRows } from "./openRows";
+import { messageOf } from "./messages";
+import { useModelRows } from "./openRows";
 import styles from "./Serve.module.css";
 import { LaunchSettings } from "./SettingsPanel";
 import { fieldErrors, type StartOptions } from "./settings";
 import { UnloadRules } from "./UnloadRules";
 
-/**
- * The text of an error for a person. The message of these errors is a fixed
- * text of the workbench, or a text of the daemon for people. Any other error
- * shows the generic text.
- */
-export function messageOf(t: Translate, error: unknown): string {
-  if (
-    error instanceof ApiError ||
-    error instanceof NoAnswerError ||
-    error instanceof UnexpectedAnswerError ||
-    error instanceof NotSignedInError
-  ) {
-    return error.message;
-  }
-  return t("request.unknownError");
-}
+// The page of the list of models keeps its import path: other pages take messageOf from here.
+export { messageOf } from "./messages";
 
 // The unload of an instance that the daemon no longer knows needs no notice:
 // the fleet query is refreshed when the unload settles.
@@ -137,12 +119,11 @@ export function Serve() {
   const fleet = useFleet();
   const unload = useUnloadInstance();
   const rows = useModelRows(models.data?.models);
-  const { load, failedModel, loadTitle, modelSettings, openId, loadingModel } = rows;
+  const { load, failedModel, loadText, loadTitle, modelSettings, openId, loadingModel } = rows;
   /** The instance that a Load of this page started: its ready notice shows on this page. */
   const [startedId, setStartedId] = useState<string | null>(null);
   /** The name of the model whose load started last, for the polite announcement. */
   const [announced, setAnnounced] = useState<string | null>(null);
-  const loadText = load.isError ? (isBusy(load.error) ? t("serve.oneAtATime") : messageOf(t, load.error)) : null;
   const emptyRef = useRef<HTMLDivElement>(null);
   const focusEmpty = useRef(false);
 
@@ -315,13 +296,8 @@ export function Serve() {
       <>
         {anyActive ? <p className={styles.quiet}>{t("serve.oneAtATime")}</p> : null}
         {load.isError && failedModel !== openId ? (
-          <Notice
-            kind="failure"
-            live
-            onDismiss={() => load.reset()}
-            title={t(isBusy(load.error) ? "serve.busy.title" : "serve.failed.load")}
-          >
-            {isBusy(load.error) ? t("serve.oneAtATime") : messageOf(t, load.error)}
+          <Notice kind="failure" live onDismiss={() => load.reset()} title={loadTitle}>
+            {loadText}
           </Notice>
         ) : null}
         <p className="visually-hidden" aria-live="polite">

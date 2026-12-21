@@ -4,6 +4,7 @@ import { ApiError } from "../../api/errors";
 import { CodeBusy, type Instance, type Model } from "../../api/types.gen";
 import { useT } from "../../strings";
 import { useLoadModel, useModelSettings, type LoadRequest } from "./fleet";
+import { messageOf } from "./messages";
 import type { StartOptions } from "./settings";
 
 /** A load that the daemon refused because another instance runs. */
@@ -23,6 +24,8 @@ export interface ModelRows {
   readonly loadingModel: string | null;
   /** The model of a failed load, or null. */
   readonly failedModel: string | null;
+  /** The text of the failed load, for people, or null. */
+  readonly loadText: string | null;
   /** The title of the failed load, for the page or the row. */
   readonly loadTitle: string;
   /** Opens the row of the model, or closes it when it is open. */
@@ -62,6 +65,8 @@ export function useModelRows(list: readonly Model[] | undefined): ModelRows {
   }
 
   const failedModel = load.isError ? (load.variables?.model ?? null) : null;
+  // The page and the open row of a model show the same text and title for a failed load.
+  const loadText = load.isError ? (isBusy(load.error) ? t("serve.oneAtATime") : messageOf(t, load.error)) : null;
   const loadTitle = load.isError
     ? t(isBusy(load.error) ? "serve.busy.title" : load.variables?.options !== undefined ? "serve.settings.loadFailed" : "serve.failed.load")
     : "";
@@ -97,6 +102,7 @@ export function useModelRows(list: readonly Model[] | undefined): ModelRows {
     modelSettings,
     loadingModel,
     failedModel,
+    loadText,
     loadTitle,
     onToggle,
     close: () => setOpenId(null),
