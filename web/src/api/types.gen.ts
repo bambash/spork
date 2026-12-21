@@ -6288,6 +6288,23 @@ export const CodePrepSourceNotNVFP4 = "prep_source_not_nvfp4";
  */
 export const CodePrepSourceShapeUnsupported = "prep_source_shape_unsupported";
 /**
+ * CodePrepSourceFileMissing means that the checkpoint folder lacks a file that the converter needs. It is a 409 with the details "file" and "need". The value of "file" is the name of the file, or PrepFileShardPattern for the numbered shards. The values of "need" are PrepNeedNumberedShards and PrepNeedFile.
+ */
+export const CodePrepSourceFileMissing = "prep_source_file_missing";
+/**
+ * PrepFileShardPattern is the "file" detail of a missing numbered shard. It names the pattern of the shards
+ * that the converter reads, with N for each digit.
+ */
+export const PrepFileShardPattern = "model-NNNNN-of-NNNNN.safetensors";
+/**
+ * PrepNeedNumberedShards names the numbered weight shards that the converter reads.
+ */
+export const PrepNeedNumberedShards = "numbered_shards";
+/**
+ * PrepNeedFile names a file that the converter reads by its name.
+ */
+export const PrepNeedFile = "file";
+/**
  * PrepNeedNVFP4 names an NVFP4 checkpoint of any exporter that the recipe accepts.
  */
 export const PrepNeedNVFP4 = "nvfp4";

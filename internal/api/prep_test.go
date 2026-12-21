@@ -143,6 +143,22 @@ func TestPrepCancelAnswersTheJob(t *testing.T) {
 	}
 }
 
+// TestPrepSourceFileMissingAnswersItsDetail checks the answer of a checkpoint folder that
+// lacks a file: the code, the status and the two details.
+func TestPrepSourceFileMissingAnswersItsDetail(t *testing.T) {
+	stub := &stubPrep{err: &prep.Error{
+		Code:    apitypes.CodePrepSourceFileMissing,
+		Message: "The checkpoint folder lacks a file that the converter needs.",
+		Detail:  map[string]any{"file": apitypes.PrepFileShardPattern, "need": apitypes.PrepNeedNumberedShards},
+	}}
+	h := newHarness(t, func(o *Options) { o.Services.Prep = stub })
+	rec := h.serve(prepRequests(h)[3])
+	info := wantError(t, rec, http.StatusConflict, apitypes.CodePrepSourceFileMissing)
+	if info.Detail["file"] != apitypes.PrepFileShardPattern || info.Detail["need"] != apitypes.PrepNeedNumberedShards {
+		t.Errorf("detail = %v, want the shard pattern and numbered_shards", info.Detail)
+	}
+}
+
 // TestPrepErrorStatuses walks every code of the route table. A refusal goes
 // to the caller with its status and its detail. A code that is not a refusal
 // is a failure of the daemon, and the converter text does not reach the caller.
@@ -166,6 +182,7 @@ func TestPrepErrorStatuses(t *testing.T) {
 		apitypes.CodePrepNoHardLink:             http.StatusConflict,
 		apitypes.CodePrepSourceNotNVFP4:         http.StatusConflict,
 		apitypes.CodePrepSourceShapeUnsupported: http.StatusConflict,
+		apitypes.CodePrepSourceFileMissing:      http.StatusConflict,
 	}
 	stub := &stubPrep{}
 	h := newHarness(t, func(o *Options) { o.Services.Prep = stub })

@@ -299,6 +299,20 @@ const (
 	CodePrepSourceNotNVFP4 = "prep_source_not_nvfp4"
 	// CodePrepSourceShapeUnsupported means that the checkpoint is a size of the model family that the converter does not take. It is a 409 with the detail "key", the name of the config key that differs.
 	CodePrepSourceShapeUnsupported = "prep_source_shape_unsupported"
+	// CodePrepSourceFileMissing means that the checkpoint folder lacks a file that the converter needs. It is a 409 with the details "file" and "need". The value of "file" is the name of the file, or PrepFileShardPattern for the numbered shards. The values of "need" are PrepNeedNumberedShards and PrepNeedFile.
+	CodePrepSourceFileMissing = "prep_source_file_missing"
+)
+
+// PrepFileShardPattern is the "file" detail of a missing numbered shard. It names the pattern of the shards
+// that the converter reads, with N for each digit.
+const PrepFileShardPattern = "model-NNNNN-of-NNNNN.safetensors"
+
+// The values of the "need" detail of CodePrepSourceFileMissing.
+const (
+	// PrepNeedNumberedShards names the numbered weight shards that the converter reads.
+	PrepNeedNumberedShards = "numbered_shards"
+	// PrepNeedFile names a file that the converter reads by its name.
+	PrepNeedFile = "file"
 )
 
 // The values of the details of CodePrepSourceNotNVFP4. Each is a fixed word, so no
