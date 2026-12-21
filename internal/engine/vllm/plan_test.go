@@ -546,9 +546,9 @@ func TestPlanRefusesPathOutsideFolders(t *testing.T) {
 	}
 }
 
-// TestPlanRefusesPathWithoutFolders: the fleet does not pass the model folders
-// yet, so a plan refuses every path setting. Without folders no path is inside
-// one, and the refusal is the same as for a path outside.
+// TestPlanRefusesPathWithoutFolders: a path is accepted only when a model
+// folder of the request holds it. With no folders, no path is inside one, so
+// every path is refused with the path code.
 func TestPlanRefusesPathWithoutFolders(t *testing.T) {
 	a, req := structuredRequest(t)
 	req.ModelFolders = nil
@@ -690,4 +690,92 @@ func TestGoldenStructured(t *testing.T) {
 		t.Fatal(err)
 	}
 	golden(t, "config-structured.golden.yaml", plan.Files[0].Content)
+}
+
+// hfOverridesText returns a plan request whose hf-overrides holds the text.
+func hfOverridesText(t *testing.T, a *Adapter, req engine.LaunchRequest, text string) error {
+	t.Helper()
+	req.Options = engine.Options{"hf-overrides": engine.String(text)}
+	_, err := a.Plan(t.Context(), req)
+	return err
+}
+
+// TestHFOverridesTextRule: a text value of hf-overrides holds no path, no
+// address, no module name and no two dots in a row. A plain word is taken.
+func TestHFOverridesTextRule(t *testing.T) {
+	a, req := structuredRequest(t)
+	for _, v := range []string{"NVEmbedModel", "eager", "float16", "1.5"} {
+		if err := hfOverridesText(t, a, req, `{"architecture": "`+v+`"}`); err != nil {
+			t.Errorf("%s: %v", v, err)
+		}
+		if err := hfOverridesText(t, a, req, `{"text_config": {"architecture": "`+v+`"}}`); err != nil {
+			t.Errorf("%s at depth 2: %v", v, err)
+		}
+	}
+	long := strings.Repeat("a", 65)
+	for _, v := range []string{"org/repo", "C:/x", "../x", "~/x", "pkg.mod:Class", "https://x", "a b", `a\b`, "", long} {
+		err := hfOverridesText(t, a, req, `{"architecture": "`+v+`"}`)
+		if !engine.HasCode(err, engine.CodeOptionJSONInvalid) || !strings.Contains(err.Error(), "architecture") {
+			t.Errorf("%q: got %v, want option_json_invalid with the key", v, err)
+		}
+	}
+}
+
+// TestHFOverridesRefusesDunderKeys: a key that starts with two underscores is
+// refused at depth 1 and depth 2.
+func TestHFOverridesRefusesDunderKeys(t *testing.T) {
+	a, req := structuredRequest(t)
+	for _, text := range []string{`{"__class__": "x"}`, `{"text_config": {"__class__": "x"}}`} {
+		err := hfOverridesText(t, a, req, text)
+		if !engine.HasCode(err, engine.CodeOptionJSONKeyRefused) {
+			t.Errorf("%s: got %v", text, err)
+		}
+	}
+}
+
+// TestHFOverridesRefusesDeniedKeys: each denied key is refused with the key
+// code at depth 1 and at depth 2.
+func TestHFOverridesRefusesDeniedKeys(t *testing.T) {
+	a, req := structuredRequest(t)
+	for _, name := range []string{"trust_remote_code", "auto_map", "_name_or_path", "name_or_path", "tokenizer_class", "processor_class"} {
+		for _, text := range []string{`{"` + name + `": "x"}`, `{"text_config": {"` + name + `": "x"}}`} {
+			if err := hfOverridesText(t, a, req, text); !engine.HasCode(err, engine.CodeOptionJSONKeyRefused) {
+				t.Errorf("%s: got %v", text, err)
+			}
+		}
+	}
+}
+
+// TestClosedObjectsRefuseLeftOutKeys: each key that the closed objects leave
+// out is refused with the key code.
+func TestClosedObjectsRefuseLeftOutKeys(t *testing.T) {
+	a, req := structuredRequest(t)
+	cases := []struct{ setting, key string }{
+		{"compilation-config", "custom_ops"},
+		{"compilation-config", "cache_dir"},
+		{"compilation-config", "local_cache_dir"},
+		{"compilation-config", "debug_dump_path"},
+		{"compilation-config", "backend"},
+		{"compilation-config", "inductor_passes"},
+		{"compilation-config", "inductor_compile_config"},
+		{"speculative-config", "revision"},
+		{"speculative-config", "code_revision"},
+	}
+	for _, c := range cases {
+		req.Options = engine.Options{c.setting: engine.String(`{"` + c.key + `": "x"}`)}
+		err := mustFailPlan(t, a, req)
+		if !engine.HasCode(err, engine.CodeOptionJSONKeyRefused) || !strings.Contains(err.Error(), c.key) {
+			t.Errorf("%s key %s: got %v", c.setting, c.key, err)
+		}
+	}
+}
+
+// TestSpeculativeModelRepoNameRefused: a repository name is not a folder, so a
+// path setting or a model path inside a json value refuses it.
+func TestSpeculativeModelRepoNameRefused(t *testing.T) {
+	a, req := structuredRequest(t)
+	req.Options = engine.Options{"speculative-config": engine.String(`{"model": "org/model"}`)}
+	if err := mustFailPlan(t, a, req); !engine.HasCode(err, engine.CodeOptionPathRefused) {
+		t.Errorf("org/model: got %v", err)
+	}
 }

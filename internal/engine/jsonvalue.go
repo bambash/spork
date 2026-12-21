@@ -107,6 +107,13 @@ type OpenKeys struct {
 	// Scalars says that every value is a scalar: true or false, a number or
 	// text. A nested object or a list is then refused.
 	Scalars bool `json:"scalars,omitempty"`
+	// ValuePattern is a regular expression that every text value of the
+	// object must match in full, at any depth and in any list. It is empty
+	// for no rule. A pattern that does not compile fails Validate.
+	ValuePattern string `json:"value_pattern,omitempty"`
+	// ValueNoDoubleDot refuses a text value that holds two dots in a row, at
+	// any depth. A pattern cannot say that, so the rule has its own flag.
+	ValueNoDoubleDot bool `json:"value_no_double_dot,omitempty"`
 }
 
 // Validate reports whether the spec states bounds that Canonical can use.
@@ -189,6 +196,11 @@ func (o OpenKeys) validate() error {
 	}
 	if _, err := regexp.Compile(o.KeyPattern); err != nil {
 		return fmt.Errorf("json spec: the key pattern does not compile: %w", err)
+	}
+	if o.ValuePattern != "" {
+		if _, err := compileWhole(o.ValuePattern); err != nil {
+			return fmt.Errorf("json spec: the value pattern does not compile: %w", err)
+		}
 	}
 	for _, key := range o.Denied {
 		if !plainName(key) {
@@ -556,7 +568,28 @@ func (o OpenKeys) checkValue(key string, v any) error {
 			}
 		}
 	case string:
-		return checkJSONText(key, x)
+		if err := checkJSONText(key, x); err != nil {
+			return err
+		}
+		return o.checkText(key, x)
+	}
+	return nil
+}
+
+// checkText applies the text rules of an open object to one text value.
+func (o OpenKeys) checkText(key, text string) error {
+	if o.ValueNoDoubleDot && strings.Contains(text, "..") {
+		return jsonWrong(key, "is text that holds two dots in a row")
+	}
+	if o.ValuePattern == "" {
+		return nil
+	}
+	re, err := compileWhole(o.ValuePattern)
+	if err != nil {
+		return fmt.Errorf("json spec: the value pattern does not compile: %w", err)
+	}
+	if !re.MatchString(text) {
+		return jsonWrong(key, "is text that does not match the allowed form")
 	}
 	return nil
 }

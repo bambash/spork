@@ -158,9 +158,10 @@ func settings() []engine.Setting {
 		},
 		{
 			Key: "hf-overrides", Type: engine.TypeJSON, Group: advanced,
-			Help: "Values of the model config that change before the model loads, as a JSON object. Keys that name code, a tokenizer class or a remote file are refused.",
+			Help: "Values of the model config that change before the model loads, as a JSON object. These keys are refused: trust_remote_code, auto_map, _name_or_path, name_or_path, tokenizer_class and processor_class, and every key that starts with two underscores. A text value that holds a path, an address or a module name is refused. A text value is up to 64 characters of letters, digits, dots, dashes and underscores.",
 			JSON: &engine.JSONSpec{MaxBytes: 4096, MaxDepth: 3, MaxKeys: 64, Open: &engine.OpenKeys{
-				KeyPattern: configKeyPattern, Denied: hfOverridesDenied()}},
+				KeyPattern: overrideKeyPattern, Denied: hfOverridesDenied(),
+				ValuePattern: overrideValuePattern, ValueNoDoubleDot: true}},
 		},
 		{
 			Key: "hf-config-path", Type: engine.TypePath, Group: advanced,
@@ -222,6 +223,17 @@ const configKeyPattern = `^[A-Za-z_][A-Za-z0-9_]{0,63}$`
 
 // backendNamePattern is the form of a kernel backend name.
 const backendNamePattern = `^[a-z0-9_]{1,32}$`
+
+// overrideKeyPattern is the form of a key of hf-overrides. A key may start with
+// one underscore, but not with two, so the names that Python reads as private
+// or dunder names are refused at any depth.
+const overrideKeyPattern = `^(?:[A-Za-z]|_[A-Za-z0-9])[A-Za-z0-9_]{0,63}$`
+
+// overrideValuePattern is the form of a text value of hf-overrides: up to 64
+// letters, digits, dots, dashes and underscores. A slash, a backslash, a
+// colon, a tilde or a space cannot be in it, so a path, an address and a
+// module name with its class are refused.
+const overrideValuePattern = `^[A-Za-z0-9_.-]{1,64}$`
 
 // hfOverridesDenied are the keys of the model config that name code, a
 // tokenizer or processor class, or a remote or local name for the config. The

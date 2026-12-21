@@ -415,3 +415,21 @@ func TestJSONFieldPattern(t *testing.T) {
 		}
 	}
 }
+
+// TestOpenValuePatternValidate: a value pattern that does not compile fails the
+// spec, and a pattern that compiles is applied to every text value.
+func TestOpenValuePatternValidate(t *testing.T) {
+	bad := JSONSpec{MaxBytes: 64, MaxDepth: 1, MaxKeys: 2, Open: &OpenKeys{KeyPattern: `^[a-z]+$`, ValuePattern: `^[a-z`}}
+	if err := bad.Validate(); err == nil {
+		t.Error("Validate accepted a value pattern that does not compile")
+	}
+	good := JSONSpec{MaxBytes: 256, MaxDepth: 2, MaxKeys: 4, Open: &OpenKeys{KeyPattern: `^[a-z]+$`, ValuePattern: `^[a-z]{1,4}$`, ValueNoDoubleDot: true}}
+	if _, err := good.Canonical(`{"a": {"b": ["cd", "e"]}}`); err != nil {
+		t.Errorf("a matching value: %v", err)
+	}
+	wantJSONCode(t, nilErrOf(good.Canonical(`{"a": "toolong"}`)), CodeOptionJSONInvalid, "a")
+	wantJSONCode(t, nilErrOf(good.Canonical(`{"a": {"b": ["c..d"]}}`)), CodeOptionJSONInvalid, "a")
+}
+
+// nilErrOf returns the error of a Canonical call.
+func nilErrOf(_ string, err error) error { return err }
