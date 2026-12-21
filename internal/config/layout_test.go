@@ -47,6 +47,26 @@ func TestLayoutPaths(t *testing.T) {
 	}
 }
 
+func TestTheCertificateFilesAreInTheRunFolder(t *testing.T) {
+	l := Layout{Home: t.TempDir()}
+	tests := []struct {
+		name string
+		got  string
+		want string
+	}{
+		{"CAFile", l.CAFile(), "ca.pem"},
+		{"CAKeyFile", l.CAKeyFile(), "ca.key"},
+		{"WorkbenchCertFile", l.WorkbenchCertFile(), "workbench.pem"},
+		{"WorkbenchKeyFile", l.WorkbenchKeyFile(), "workbench.key"},
+	}
+	for _, tt := range tests {
+		want := filepath.Join(l.RunDir(), tt.want)
+		if tt.got != want {
+			t.Errorf("%s = %q, want %q", tt.name, tt.got, want)
+		}
+	}
+}
+
 func TestEnsureCreatesTheFolders(t *testing.T) {
 	// The folders that Ensure makes, relative to the home.
 	folders := []string{".", "run", "state", "recipes", "engines", "tools", "logs", "cache", "history"}

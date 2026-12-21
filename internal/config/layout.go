@@ -46,6 +46,20 @@ func (l Layout) SessionsFile() string { return filepath.Join(l.RunDir(), "sessio
 // one is set. It has the access rules of the admin token file.
 func (l Layout) WorkbenchPasswordFile() string { return filepath.Join(l.RunDir(), "password.json") }
 
+// CAFile is the certificate of the certificate authority of Spork.
+func (l Layout) CAFile() string { return filepath.Join(l.RunDir(), "ca.pem") }
+
+// CAKeyFile is the key of the certificate authority. Only the owner reads it.
+func (l Layout) CAKeyFile() string { return filepath.Join(l.RunDir(), "ca.key") }
+
+// WorkbenchCertFile is the certificate that the workbench sends to other
+// devices, followed by the certificate of the authority.
+func (l Layout) WorkbenchCertFile() string { return filepath.Join(l.RunDir(), "workbench.pem") }
+
+// WorkbenchKeyFile is the key of the workbench certificate. Only the owner
+// reads it.
+func (l Layout) WorkbenchKeyFile() string { return filepath.Join(l.RunDir(), "workbench.key") }
+
 // StateDir holds the JSON state files: fleet, installations, jobs and the
 // Doctor journal.
 func (l Layout) StateDir() string { return filepath.Join(l.Home, "state") }
