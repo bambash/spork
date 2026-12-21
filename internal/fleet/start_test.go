@@ -988,10 +988,10 @@ func TestStartPassesModelFolders(t *testing.T) {
 	}
 	// The folders cover the models that the source lists, and no folder above
 	// them.
-	if !engine.PathWithin(filepath.Join(library, "config.json"), got) {
+	if !engine.PathWithin(filepath.Join(resolvedDir(t, library), "config.json"), got) {
 		t.Errorf("a file of the library is not within the model folders %q", got)
 	}
-	if engine.PathWithin(root, got) {
+	if engine.PathWithin(resolvedDir(t, root), got) {
 		t.Errorf("the root %q is within the model folders %q", root, got)
 	}
 }
