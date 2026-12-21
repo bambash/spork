@@ -17,6 +17,7 @@ import (
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/config"
 	"github.com/bambash/spork/internal/integrations"
+	"github.com/bambash/spork/internal/integrations/hermes"
 	"github.com/bambash/spork/internal/integrations/openclaw"
 	"github.com/bambash/spork/internal/integrations/pi"
 )
@@ -147,6 +148,8 @@ const launchOpenCodeConfig = `{"model":"spork/example-model-7b","providers":{"sp
 const launchPiConfig = `{"providers":{"spork":{"baseUrl":"http://127.0.0.1:7775/v1","api":"openai-completions","apiKey":"$SPORK_API_KEY","models":[{"id":"example-model-7b"}]}}}`
 
 const launchOpenClawConfig = `{"agents":{"defaults":{"model":{"primary":"spork/example-model-7b"}}},"models":{"providers":{"spork":{"baseUrl":"http://127.0.0.1:7775/v1"}}}}`
+
+const launchHermesConfig = "model:\n  provider: \"custom\"\n  base_url: \"http://127.0.0.1:7775/v1\"\n  default: \"example-model-7b\"\n  key_env: \"SPORK_API_KEY\"\n"
 
 // envValue returns the value of a variable in the environment of a command,
 // and whether the variable is there.
@@ -286,6 +289,7 @@ func TestLaunchWritesNothingToTheToolFiles(t *testing.T) {
 		{tool: "opencode", files: map[string]string{".config/opencode/opencode.json": launchOpenCodeConfig}},
 		{tool: "pi", files: map[string]string{".pi/agent/models.json": launchPiConfig}},
 		{tool: "openclaw", files: map[string]string{".openclaw/openclaw.json": launchOpenClawConfig}},
+		{tool: "hermes", files: map[string]string{strings.Join(hermes.File(), "/"): launchHermesConfig}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.tool, func(t *testing.T) {
@@ -349,7 +353,7 @@ func TestLaunchUnknownTool(t *testing.T) {
 	if !errors.As(err, &usage) {
 		t.Fatalf("launch error = %v, want a usage error", err)
 	}
-	if !strings.Contains(err.Error(), "claude-code, codex, opencode, pi, openclaw") {
+	if !strings.Contains(err.Error(), "claude-code, codex, opencode, pi, openclaw, hermes") {
 		t.Errorf("the message does not list the tools: %v", err)
 	}
 }
@@ -378,6 +382,10 @@ func TestLaunchNewTools(t *testing.T) {
 		{
 			tool: "openclaw", config: launchOpenClawConfig, keyName: "OpenClaw launch", bin: "/example/bin/openclaw", file: openclaw.File(),
 			args: []string{"chat", "--example-flag"},
+		},
+		{
+			tool: "hermes", config: launchHermesConfig, keyName: "Hermes Agent launch", bin: "/example/bin/hermes", file: hermes.File(),
+			args: []string{"--example-flag"},
 		},
 	}
 	for _, tc := range cases {
@@ -434,7 +442,7 @@ func TestLaunchMissingProgramRevokesTheKey(t *testing.T) {
 }
 
 func TestLaunchNeedsTheFileOfNewTools(t *testing.T) {
-	for _, tool := range []string{"pi", "openclaw"} {
+	for _, tool := range []string{"pi", "openclaw", "hermes"} {
 		t.Run(tool, func(t *testing.T) {
 			r := newLaunchRig(t)
 			err := r.launch(tool, "")
@@ -497,6 +505,20 @@ func TestLaunchDashCheckIsOnlyForToolsWithLaunchArgs(t *testing.T) {
 	r := dashModelRig(t)
 	if err := r.launch("claude-code", ""); err != nil {
 		t.Fatalf("claude-code with a dash name: %v", err)
+	}
+	if len(r.cmds) != 1 {
+		t.Fatalf("the tool ran %d times, want once", len(r.cmds))
+	}
+}
+
+// TestLaunchHermesAcceptsADashName checks that Hermes Agent takes a model name
+// that starts with a dash from its file. The name never reaches a command
+// line, so the dash check of the tools with LaunchArgs does not apply.
+func TestLaunchHermesAcceptsADashName(t *testing.T) {
+	r := dashModelRig(t)
+	r.writeToolFile(t, hermes.File(), strings.Replace(launchHermesConfig, "example-model-7b", "-x", 1))
+	if err := r.launch("hermes", ""); err != nil {
+		t.Fatalf("launch hermes with a dash name: %v", err)
 	}
 	if len(r.cmds) != 1 {
 		t.Fatalf("the tool ran %d times, want once", len(r.cmds))

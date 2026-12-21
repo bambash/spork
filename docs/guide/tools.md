@@ -1,6 +1,6 @@
 # Coding agents
 
-This page shows you how to connect Claude Code, Codex, OpenCode, Pi, and OpenClaw to a model that Spork serves:
+This page shows you how to connect Claude Code, Codex, OpenCode, Pi, OpenClaw, and Hermes Agent to a model that Spork serves:
 with the one-step setup, or with `spork launch`.
 
 ## The two ways
@@ -32,6 +32,7 @@ To change the model later, load the new model and apply the setup again.
 | OpenCode | `%USERPROFILE%\.config\opencode\opencode.json` | `model`, and the provider `spork` under `providers`, with the gateway address and the model. The key comes from the variable `SPORK_API_KEY`. |
 | Pi | `%USERPROFILE%\.pi\agent\models.json` | The provider `spork` under `providers`, with `baseUrl`, `api` set to `openai-completions`, `apiKey` set to `$SPORK_API_KEY`, and the model under `models`. Pi keeps its default model in another file, so Spork does not change it. |
 | OpenClaw | `%USERPROFILE%\.openclaw\openclaw.json` | `agents.defaults.model.primary`, and the provider `spork` under `models.providers`, with `baseUrl`, `api` set to `openai-completions`, `apiKey` set to `${SPORK_API_KEY}`, and the model under `models`. |
+| Hermes Agent | `%LOCALAPPDATA%\hermes\config.yaml` | In the `model` block: `provider` set to `custom`, `base_url`, `default`, `key_env` set to `SPORK_API_KEY`, and `context_length` when the context length is known. |
 
 Spork changes only these keys. Every other setting, the order of the keys and the comments stay as
 they were.
@@ -43,6 +44,8 @@ API keys:
   calls the gateway needs a key from then on.
 - Codex, OpenCode, Pi, and OpenClaw read the key from the variable `SPORK_API_KEY`. The file holds
   no key. Set that variable yourself, or start the agent with `spork launch`, which sets it.
+- Hermes Agent: Spork writes `key_env` set to `SPORK_API_KEY`, and `spork launch hermes` sets that
+  variable. The file holds no key.
 - The OpenClaw Gateway service reads the same file. Give the service the variable `SPORK_API_KEY`
   when the gateway has an API key.
 
@@ -55,11 +58,15 @@ shows the settings for you to copy by hand. The other places are:
 - Pi: `PI_CODING_AGENT_DIR` is set.
 - OpenClaw: `OPENCLAW_CONFIG_PATH`, `OPENCLAW_STATE_DIR`, or `OPENCLAW_HOME` is set, or `HOME`
   names another folder.
+- Hermes Agent: `HERMES_HOME` or `HERMES_DATA_DIR_SUFFIX` is set, or `LOCALAPPDATA` names a folder
+  other than `%USERPROFILE%\AppData\Local`.
 
 Spork cannot read some forms of a settings file. For these forms, Spork changes nothing and shows the entry to copy by hand:
 
 - OpenClaw: `openclaw.json` has an unquoted key or a single-quoted string. Trailing commas are fine.
 - Pi: `models.json` has a comment.
+- Hermes Agent: `config.yaml` indents with tabs, has a `model` block in flow style or with an anchor
+  or an alias, or holds more than one document.
 
 ## The backup and the undo
 
@@ -79,7 +86,7 @@ Spork undoes the change only while the file still holds what Spork wrote. If you
 spork launch claude-code --model example-model-7b
 ```
 
-The tools are `claude-code`, `codex`, `opencode`, `pi`, and `openclaw`. The agent must be installed and on your `Path`.
+The tools are `claude-code`, `codex`, `opencode`, `pi`, `openclaw`, and `hermes`. The agent must be installed and on your `Path`.
 
 The command:
 
@@ -97,6 +104,7 @@ The command:
 | OpenCode | `opencode` | Yes |
 | Pi | `pi --provider spork --model MODEL` | Yes |
 | OpenClaw | `openclaw chat`, the local terminal mode, which starts no Gateway | Yes |
+| Hermes Agent | `hermes` | Yes |
 
 An agent that needs the setup reads the gateway address and the model from its settings file. Set it
 up on the **Integrations** page first. For these agents, `--model` must be the model of the settings

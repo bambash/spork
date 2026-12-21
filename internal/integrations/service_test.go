@@ -946,8 +946,10 @@ func TestNewToolsPreviewApplyUndo(t *testing.T) {
 	}{
 		{id: "pi", sample: piSample, present: true},
 		{id: "openclaw", sample: openClawSample, present: true},
+		{id: "hermes", sample: hermesSample, present: true},
 		{id: "pi", present: false},
 		{id: "openclaw", present: false},
+		{id: "hermes", present: false},
 	}
 	for _, tc := range cases {
 		name := tc.id + " without a file"
@@ -1031,6 +1033,9 @@ func TestUnreadableSettingsAreLeftAlone(t *testing.T) {
 		{"openclaw hex number", "openclaw", "{\n  \"gateway\": {\"port\": 0x4a}\n}\n"},
 		{"openclaw Infinity", "openclaw", "{\n  \"gateway\": {\"timeout\": Infinity}\n}\n"},
 		{"pi comment", "pi", "{\n  // my settings\n  \"providers\": {}\n}\n"},
+		{"hermes tab indent", "hermes", "model:\n\tprovider: \"auto\"\n"},
+		{"hermes flow block", "hermes", "model: {provider: auto}\n"},
+		{"hermes anchor", "hermes", "model: &a\n  provider: x\n"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

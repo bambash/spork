@@ -265,8 +265,9 @@ func TestKeyStaysOutOfFilesOfEnvTools(t *testing.T) {
 		"opencode": openCodeSample,
 		"pi":       piSample,
 		"openclaw": openClawSample,
+		"hermes":   hermesSample,
 	}
-	for _, tool := range []Tool{codexTool(), openCode(), piTool(), openClaw()} {
+	for _, tool := range []Tool{codexTool(), openCode(), piTool(), openClaw(), hermesTool()} {
 		if tool.KeyInFile {
 			t.Errorf("%s: the key must not be written into the file", tool.ID)
 		}
@@ -290,6 +291,7 @@ func TestEnvToolsLaunchSetsOnlyTheirKeyVariable(t *testing.T) {
 		tool Tool
 	}{
 		{"codex", codexTool()}, {"opencode", openCode()}, {"pi", piTool()}, {"openclaw", openClaw()},
+		{"hermes", hermesTool()},
 	}
 	for _, tc := range cases {
 		got := tc.tool.LaunchEnv(set)
@@ -317,5 +319,85 @@ func TestLaunchArgsHoldNoKey(t *testing.T) {
 	}
 	if got := openClaw().LaunchArgs(set); !reflect.DeepEqual(got, []string{"chat"}) {
 		t.Errorf("openclaw launch args = %q", got)
+	}
+}
+
+const hermesSample = `# my settings
+model:
+  default: "example/remote-model"  # mine
+  provider: "auto"
+terminal:
+  cwd: "."
+`
+
+const hermesApplied = `# my settings
+model:
+  default: "example-model-7b"  # mine
+  provider: "custom"
+  base_url: "http://127.0.0.1:7775/v1"
+  key_env: "SPORK_API_KEY"
+  context_length: 32768
+terminal:
+  cwd: "."
+`
+
+func TestHermesSampleFile(t *testing.T) {
+	tool := hermesTool()
+	set := Settings{Origin: "http://127.0.0.1:7775", Key: "example-value-not-a-key-h1", Model: "example-model-7b", ContextLength: 32768}
+	got, err := applyEdits(FormatYAML, []byte(hermesSample), tool.Edits(set))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != hermesApplied {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, hermesApplied)
+	}
+	target, err := tool.TestTarget(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target.Origin != set.Origin || target.Model != set.Model {
+		t.Errorf("target = %+v, want origin %q and model %q", target, set.Origin, set.Model)
+	}
+}
+
+func TestHermesWithoutContextLengthHasNoContextLine(t *testing.T) {
+	got, err := applyEdits(FormatYAML, []byte(hermesSample), hermesTool().Edits(Settings{
+		Origin: "http://127.0.0.1:7775", Key: "example-value-not-a-key-h2", Model: "example-model-7b",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(got), "context_length") {
+		t.Errorf("the file holds a context line without a context length:\n%s", got)
+	}
+}
+
+// TestHermesModelNameIsAStringInTheFile writes model names that YAML could read
+// as something else, and checks that the test reads each one back as written.
+func TestHermesModelNameIsAStringInTheFile(t *testing.T) {
+	tool := hermesTool()
+	for _, name := range []string{"-x", "a: b", "a #b", `a "b"`, "yes", "null", "7", "a b"} {
+		got, err := applyEdits(FormatYAML, []byte(hermesSample), tool.Edits(Settings{
+			Origin: "http://127.0.0.1:7775", Key: "example-value-not-a-key-h3", Model: name,
+		}))
+		if err != nil {
+			t.Fatalf("model %q: %v", name, err)
+		}
+		target, err := tool.TestTarget(got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if target.Model != name {
+			t.Errorf("model %q reads back as %q:\n%s", name, target.Model, got)
+		}
+	}
+}
+
+func TestHermesFlowStyleBlockIsRefused(t *testing.T) {
+	_, err := applyEdits(FormatYAML, []byte("model: {provider: auto}\n"), hermesTool().Edits(Settings{
+		Origin: "http://127.0.0.1:7775", Model: "example-model-7b",
+	}))
+	if err == nil {
+		t.Error("a flow-style model block was changed")
 	}
 }

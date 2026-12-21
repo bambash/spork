@@ -4147,7 +4147,7 @@ export interface IntegrationFile {
    */
   exists: boolean;
   /**
-   * Format is "json", "jsonc" or "toml".
+   * Format is "json", "jsonc", "toml" or "yaml".
    */
   format: string;
 }
