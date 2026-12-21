@@ -600,7 +600,7 @@ func (w *wantValues) object(doc map[string]json.RawMessage, prefix string, depth
 				w.marks++
 			}
 		}
-		if inner, ok := wantObject(raw); ok && depth < maxConfigDepth && (strings.HasSuffix(key, "_config") || key == "rope_scaling") {
+		if inner, ok := wantObject(raw); ok && depth < maxConfigDepth && (strings.HasSuffix(key, "_config") || key == "rope_scaling" || key == "rope_parameters") {
 			w.object(inner, prefix+key+".", depth+1)
 		}
 	}

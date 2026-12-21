@@ -155,10 +155,17 @@ func checkpointFit(info *checkpoint.Info) fit.Model {
 }
 
 // positionScaled reports whether config.json scales the positions of the
-// model by a factor above 1, at the top level or in text_config. A factor
-// that is absent, not a number, or 1 or less does not scale.
+// model by a factor above 1, at the top level or in text_config, under
+// either of the two keys that writers use for the position encoding. A
+// factor that is absent, not a number, or 1 or less does not scale.
 func positionScaled(cfg checkpoint.Values) bool {
-	for _, key := range []string{"rope_scaling.factor", textConfigPrefix + "rope_scaling.factor"} {
+	keys := []string{
+		"rope_scaling.factor",
+		"rope_parameters.factor",
+		"text_config.rope_scaling.factor",
+		"text_config.rope_parameters.factor",
+	}
+	for _, key := range keys {
 		if f, ok := cfg.Float(key); ok && f > 1 {
 			return true
 		}

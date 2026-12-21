@@ -381,6 +381,8 @@ func TestCheckpointContextUnderPositionScaling(t *testing.T) {
 		{"no scaling keeps the context", `{` + base + `}`, 32768},
 		{"a factor that is a string keeps the context", `{` + base + `,"rope_scaling":{"rope_type":"yarn","factor":"4"}}`, 32768},
 		{"a factor below 1 keeps the context", `{` + base + `,"rope_scaling":{"rope_type":"linear","factor":0.5}}`, 32768},
+		{"rope_parameters factor 2 at the top level", `{` + base + `,"rope_parameters":{"rope_type":"yarn","factor":2}}`, 0},
+		{"rope_parameters factor 2 under text_config", `{` + base + `,"text_config":{"rope_parameters":{"rope_type":"yarn","factor":2}}}`, 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

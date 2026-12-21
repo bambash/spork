@@ -141,9 +141,10 @@ type Info struct {
 	// hidden_size, head_dim, sliding_window and layer_types.
 	//
 	// It holds the values of the top level, and the values of each object
-	// whose key ends in "_config" or is "rope_scaling", to two such objects
-	// deep. The key of a value inside an object has the keys of the objects
-	// before it, with a dot after each: "hidden_size",
+	// whose key ends in "_config" or is "rope_scaling" or "rope_parameters",
+	// to two such objects deep. The key of a value inside an object has
+	// the keys of the objects before it, with a dot after each:
+	// "hidden_size",
 	// "text_config.hidden_size", "text_config.rope_scaling.factor",
 	// "thinker_config.text_config.hidden_size". A key with a dot in it is
 	// left out. When a key is in the file twice, the last one counts.
