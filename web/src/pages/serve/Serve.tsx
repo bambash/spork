@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { ApiError } from "../../api/errors";
 import {
@@ -37,7 +37,6 @@ import {
 } from "./fleet";
 import { adviceOf } from "./advice";
 import { FailureAdvice } from "./FailureAdvice";
-import failureStyles from "./FailureAdvice.module.css";
 import { InstanceTicket } from "./InstanceTicket";
 import { LaunchDetails } from "./LaunchDetails";
 import { ModelFactsPanel } from "./ModelFacts";
@@ -71,6 +70,7 @@ interface EngineLogProps {
 // The last lines of the engine log, or what the page knows about them.
 function EngineLog({ lines, reading, failed, onReload, harmless = [] }: EngineLogProps) {
   const t = useT();
+  const noteId = useId();
   let body: ReactNode;
   if (reading) {
     body = <p className={styles.quiet}>{t("serve.log.reading")}</p>;
@@ -79,18 +79,28 @@ function EngineLog({ lines, reading, failed, onReload, harmless = [] }: EngineLo
   } else if (lines.length === 0) {
     body = <p className={styles.quiet}>{t("serve.log.empty")}</p>;
   } else {
-    const quiet = new Set(harmless);
+    // Only an index that names a line of this log dims a line.
+    const quiet = new Set(harmless.filter((index) => index >= 0 && index < lines.length));
     body = (
       <>
-        <pre className={styles.log} tabIndex={0} aria-label={t("serve.log.title")}>
+        <pre
+          className={styles.log}
+          tabIndex={0}
+          aria-label={t("serve.log.title")}
+          aria-describedby={quiet.size > 0 ? noteId : undefined}
+        >
           {lines.map((line, index) => (
-            <span key={index} className={quiet.has(index) ? failureStyles.dimmed : undefined}>
+            <span key={index} className={quiet.has(index) ? styles.dimmed : undefined}>
               {index > 0 ? "\n" : ""}
               {line}
             </span>
           ))}
         </pre>
-        {quiet.size > 0 ? <p className={styles.quiet}>{t("serve.failed.harmless")}</p> : null}
+        {quiet.size > 0 ? (
+          <p id={noteId} className={styles.quiet}>
+            {t("serve.failed.harmless")}
+          </p>
+        ) : null}
         {onReload ? (
           <Button size="small" variant="quiet" onClick={() => void onReload()}>
             {t("action.reloadLog")}
@@ -147,6 +157,8 @@ export function Serve() {
   const settingsRef = useRef<HTMLDivElement | null>(null);
 
   const current = fleet.data ? currentInstance(fleet.data.instances) : null;
+  // The model of the failed instance, when the list holds it. The list may still be read.
+  const listed = current?.state === "failed" ? models.data?.models.find((m) => m.id === current.model) : undefined;
   const unloaded = fleet.data ? lastAutoUnload(fleet.data.instances) : null;
   const comeback = fleet.data ? lastComeback(fleet.data.instances) : null;
   const anyActive = fleet.data?.instances.some(isActive) ?? false;
@@ -167,7 +179,6 @@ export function Serve() {
     }
   }, [current]);
 
-
   const onLoad = (model: Model, options: StartOptions | undefined): void => {
     if (load.isPending) {
       return;
@@ -180,23 +191,12 @@ export function Serve() {
     });
   };
 
-  const onLoadAgain = (instance: Instance): void => {
-    const model = models.data?.models.find((m) => m.id === instance.model);
-    if (model !== undefined) {
-      onLoad(model, undefined);
-    }
-  };
-
   // The first control of the settings panel takes the focus.
   const focusSettings = (): void => {
     settingsRef.current?.querySelector<HTMLElement>("input, select, textarea, button")?.focus();
   };
 
-  const onOpenSettings = (instance: Instance): void => {
-    const model = models.data?.models.find((m) => m.id === instance.model);
-    if (model === undefined) {
-      return;
-    }
+  const onOpenSettings = (model: Model): void => {
     if (openId === model.id) {
       focusSettings();
       return;
@@ -273,13 +273,15 @@ export function Serve() {
           </Notice>
         ) : null}
 
+        {/* An action needs the model in the list. Without it, the action is absent. */}
         {current.state === "failed" ? (
           <FailureAdvice
             instance={current}
             live={started}
             primary={openId === null}
-            onLoadAgain={() => onLoadAgain(current)}
-            onOpenSettings={() => onOpenSettings(current)}
+            loadPending={load.isPending}
+            onLoadAgain={listed === undefined ? undefined : () => onLoad(listed, undefined)}
+            onOpenSettings={listed === undefined ? undefined : () => onOpenSettings(listed)}
             log={
               <EngineLog
                 lines={current.failure?.log_tail ?? []}
@@ -289,7 +291,7 @@ export function Serve() {
               />
             }
           />
-        ) :  current.state === "stopped" && current.failure !== null ? (
+        ) : current.state === "stopped" && current.failure !== null ? (
           <Notice
             kind="caution"
             title={t(

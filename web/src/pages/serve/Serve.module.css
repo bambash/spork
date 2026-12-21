@@ -35,3 +35,9 @@
   padding-top: var(--space-5);
   border-top: var(--line) solid var(--rule);
 }
+
+/* A line that the engine writes at every start. Its text keeps the secondary ink and is slanted, so it does not rely on colour alone. */
+.dimmed {
+  color: var(--ink-2);
+  font-style: italic;
+}

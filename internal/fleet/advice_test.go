@@ -433,3 +433,23 @@ func TestStoredReportAddressIsIgnored(t *testing.T) {
 		t.Errorf("report_url = %q, want the address of the build", got.Failure.Advice.ReportURL)
 	}
 }
+
+// The JSON of an advice carries report_url only for the action report.
+func TestReportURLIsOmittedForOtherActions(t *testing.T) {
+	other := adviceOf(advisor.Advice{Code: "x", Cause: "c", NextStep: "n", Action: advisor.ActionLoadAgain})
+	raw, err := json.Marshal(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "report_url") {
+		t.Errorf("JSON of a load_again advice has report_url: %s", raw)
+	}
+	report := adviceOf(advisor.Advice{Code: "x", Cause: "c", NextStep: "n", Action: advisor.ActionReport})
+	raw, err = json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"report_url":"`) {
+		t.Errorf("JSON of a report advice has no report_url: %s", raw)
+	}
+}

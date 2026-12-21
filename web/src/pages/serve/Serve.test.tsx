@@ -4,13 +4,14 @@ import { afterEach, describe, expect, test } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
+import type { FailureAdvice } from "../../api/types.gen";
 import { SESSION_KEY } from "../../api/session";
 import { ApiProvider } from "../../api/provider";
 import { PLAIN_SPEECH_KEY, PrefsProvider } from "../../app/prefs";
 import { signedInApi, testApi, type TestApi } from "../../test/api";
 import { FakeDaemon, fakeInstance, fakeModel } from "../../test/fakeDaemon";
 import { settleUntil } from "../../test/sessionEnv";
-import failureStyles from "./FailureAdvice.module.css";
+import serveStyles from "./Serve.module.css";
 import { Serve } from "./Serve";
 
 let current: TestApi | null = null;
@@ -582,6 +583,7 @@ describe("Serve", () => {
       await within(runningRegion).findByText(/Spork loaded Demo Chat 1B again at .+, because the load of Other Demo 3B on demand failed\./),
     ).toBeInTheDocument();
   });
+
   /** The advice of a failed load, as the daemon sends it. */
   const refusedAdvice = {
     code: "setting_refused",
@@ -674,9 +676,74 @@ describe("Serve", () => {
       },
     });
     await screen.findByRole("alert");
-    const dimmed = String(failureStyles.dimmed);
+    const dimmed = String(serveStyles.dimmed);
     expect(screen.getByText("expected start line").className).toContain(dimmed);
     expect(screen.getByText("cudamalloc failed").className).not.toContain(dimmed);
-    expect(screen.getByText("The dimmed lines are expected at the start of the engine. They are not the cause.")).toBeInTheDocument();
+    const note = screen.getByText("The dimmed lines are expected at the start of the engine. They are not the cause.");
+    expect(note).toBeInTheDocument();
+    expect(screen.getByLabelText("Engine log")).toHaveAttribute("aria-describedby", note.id);
+  });
+  /** A failed instance of the demo model, shown with the advice given. */
+  function failedDemo(advice: FailureAdvice) {
+    return fakeInstance({
+      id: "i-test0009", state: "failed",
+      failure: { class: "port_in_use", code: "load_failed", message: "The port was in use.", log_tail: [], advice },
+    });
+  }
+
+  const loadAgainAdvice = {
+    ...refusedAdvice, code: "port_in_use", action: "load_again", setting: "",
+    cause: "Another program took the port.", next_step: "Load the model again.",
+  };
+
+  test("a failed load whose model is not listed shows the cause and no action", async () => {
+    const daemon = new FakeDaemon();
+    daemon.models = [otherModel];
+    daemon.instances = [failedDemo(loadAgainAdvice)];
+    await renderServe(daemon);
+    const region = await screen.findByRole("region", { name: "Running model" });
+    expect(await within(region).findByText("Another program took the port.")).toBeInTheDocument();
+    expect(within(region).getByText("Load the model again.")).toBeInTheDocument();
+    expect(within(region).queryByRole("button", { name: "Load again" })).not.toBeInTheDocument();
+
+    daemon.models = [fakeModel, otherModel];
+    await refetchModels();
+    expect(await within(region).findByRole("button", { name: "Load again" })).toBeInTheDocument();
+  });
+
+  test("Open launch settings with the row already open keeps it open", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [
+      failedDemo({ ...refusedAdvice, action: "launch_settings" }),
+    ];
+    const user = userEvent.setup();
+    await renderServe(daemon);
+    await user.click(await screen.findByRole("button", { name: /^Demo Chat 1B/ }));
+    expect(await screen.findByRole("button", { name: /^Demo Chat 1B/ })).toHaveAttribute("aria-expanded", "true");
+    await user.click(within(running()).getByRole("button", { name: "Open launch settings" }));
+    expect(screen.getByRole("button", { name: /^Demo Chat 1B/ })).toHaveAttribute("aria-expanded", "true");
+  });
+
+  test("a failed load with no open row has one primary button, the action", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [failedDemo(loadAgainAdvice)];
+    await renderServe(daemon);
+    const action = await within(running()).findByRole("button", { name: "Load again" });
+    const primary = document.querySelectorAll('button[data-variant="primary"]');
+    expect(primary).toHaveLength(1);
+    expect(primary[0]).toBe(action);
+  });
+
+  test("with a row open, the action is plain and the page keeps one primary button", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [failedDemo(loadAgainAdvice)];
+    const user = userEvent.setup();
+    await renderServe(daemon);
+    await user.click(await screen.findByRole("button", { name: /^Demo Chat 1B/ }));
+    const action = await within(running()).findByRole("button", { name: "Load again" });
+    expect(action).toHaveAttribute("data-variant", "plain");
+    const primary = document.querySelectorAll('button[data-variant="primary"]');
+    expect(primary).toHaveLength(1);
+    expect(primary[0]?.textContent).toBe("Load");
   });
 });

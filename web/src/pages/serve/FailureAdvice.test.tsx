@@ -41,7 +41,7 @@ function failedWith(advice: Advice | null) {
 
 function renderAdvice(
   instance: ReturnType<typeof fakeInstance>,
-  props: { onLoadAgain?: () => void; onOpenSettings?: () => void; primary?: boolean } = {},
+  props: { onLoadAgain?: () => void; onOpenSettings?: () => void; primary?: boolean; loadPending?: boolean } = {},
 ) {
   const { hook } = memoryLocation({ path: "/serve" });
   return render(
@@ -53,6 +53,7 @@ function renderAdvice(
           onLoadAgain={props.onLoadAgain}
           onOpenSettings={props.onOpenSettings}
           primary={props.primary}
+          loadPending={props.loadPending}
           log={<pre aria-label="Engine log">line one</pre>}
         />
       </PrefsProvider>
@@ -120,6 +121,13 @@ describe("FailureAdvice", () => {
     const onLoadAgain = vi.fn();
     renderAdvice(failedWith(advice({ action: "load_again" })), { onLoadAgain, primary: false });
     expect(within(alertOf()).getByRole("button", { name: "Load again" })).toBeInTheDocument();
+  });
+
+  test("FailureAdvice shows Load again busy and off while a load is pending", () => {
+    renderAdvice(failedWith(advice({ action: "load_again" })), { onLoadAgain: () => undefined, loadPending: true });
+    const button = within(alertOf()).getByRole("button", { name: /Load again/ });
+    expect(button).toHaveAttribute("aria-busy", "true");
+    expect(button).toHaveAttribute("aria-disabled", "true");
   });
 
   test("FailureAdvice runs the load again action", async () => {

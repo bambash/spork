@@ -29,6 +29,8 @@ export interface FailureAdviceProps {
   readonly onOpenSettings?: (() => void) | undefined;
   /** Loads the model again with its saved settings. Without it, the action is not shown. */
   readonly onLoadAgain?: (() => void) | undefined;
+  /** A load of the page is pending: Load again shows busy and is off. */
+  readonly loadPending?: boolean | undefined;
   /** The engine log, for the closed Details. */
   readonly log: ReactNode;
 }
@@ -54,60 +56,62 @@ function withCode(template: string, code: string, cls: string): ReactNode {
  * The notice of a failed load: the cause, one next step and one action. The
  * raw detail sits in a closed Details disclosure.
  */
-export function FailureAdvice({ instance, live, primary = true, onOpenSettings, onLoadAgain, log }: FailureAdviceProps) {
+export function FailureAdvice({
+  instance,
+  live,
+  primary = true,
+  loadPending = false,
+  onOpenSettings,
+  onLoadAgain,
+  log,
+}: FailureAdviceProps) {
   const t = useT();
   const advice = adviceOf(instance);
   const failure = instance.failure;
   const title = t(instance.ready_at === null ? "serve.failed.load" : "serve.failed.exited");
   const variant = primary ? "primary" : "plain";
 
-  let action: ReactNode = null;
-  if (advice === null) {
-    if (onLoadAgain) {
-      action = (
-        <Button variant={variant} onClick={onLoadAgain}>
-          {t("action.loadAgain")}
-        </Button>
-      );
-    }
-  } else {
-    switch (advice.action) {
+  // The load again action shows busy and is off while a load of the page is pending.
+  const loadAgain = onLoadAgain ? (
+    <Button variant={variant} busy={loadPending} disabled={loadPending} onClick={onLoadAgain}>
+      {t("action.loadAgain")}
+    </Button>
+  ) : null;
+  const action: ReactNode = advice === null ? loadAgain : actionOf(advice.action);
+
+  // The action of the advice. An unknown action shows none: the page does not guess at it.
+  function actionOf(name: string): ReactNode {
+    switch (name) {
       case AdviceActionLaunchSettings:
-        action = onOpenSettings ? (
+        return onOpenSettings ? (
           <Button variant={variant} onClick={onOpenSettings}>
             {t("action.openLaunchSettings")}
           </Button>
         ) : null;
-        break;
       case AdviceActionLoadAgain:
-        action = onLoadAgain ? (
-          <Button variant={variant} onClick={onLoadAgain}>
-            {t("action.loadAgain")}
-          </Button>
-        ) : null;
-        break;
+        return loadAgain;
       case AdviceActionReport: {
-        const href = actionHref(advice.action, advice.report_url);
-        action = href === null ? null : <Link href={href} external>{t("action.reportProblem")}</Link>;
-        break;
+        const href = actionHref(name, advice?.report_url);
+        return href === null ? null : (
+          <Link href={href} external>
+            {t("action.reportProblem")}
+          </Link>
+        );
       }
       case AdviceActionEngines:
-        action = <Link href="/engines">{t("action.openEngines")}</Link>;
-        break;
+        return <Link href="/engines">{t("action.openEngines")}</Link>;
       case AdviceActionDoctor:
-        action = <Link href="/doctor">{t("action.openDoctor")}</Link>;
-        break;
+        return <Link href="/doctor">{t("action.openDoctor")}</Link>;
       case AdviceActionModels:
-        action = <Link href="/models">{t("action.openModels")}</Link>;
-        break;
+        return <Link href="/models">{t("action.openModels")}</Link>;
       default:
-        // An unknown action shows no action. The page does not guess at it.
-        action = null;
+        return null;
     }
   }
 
-  const cause = advice?.cause ?? t("serve.failed.fallbackCause");
-  const step = advice?.next_step ?? t("serve.failed.fallbackStep");
+  // An empty text on the wire reads as a missing one, so the notice has no empty paragraph.
+  const cause = advice !== null && advice.cause !== "" ? advice.cause : t("serve.failed.fallbackCause");
+  const step = advice !== null && advice.next_step !== "" ? advice.next_step : t("serve.failed.fallbackStep");
   const codeText = t("serve.failed.codes", { code: "\uE000", class: "\uE001" });
 
   return (

@@ -18,8 +18,3 @@
   font-size: var(--text-small);
   overflow-wrap: anywhere;
 }
-
-/* A line that the engine writes at every start. It is dimmed, not hidden. */
-.dimmed {
-  color: var(--ink-3);
-}
