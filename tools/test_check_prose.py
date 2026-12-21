@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -122,6 +123,22 @@ class SentenceLimitTest(unittest.TestCase):
     def test_a_table_row_is_not_a_paragraph(self) -> None:
         row = "| One here. Two here. Three here. Four here. | Five here. |"
         self.assertEqual(problems(f"# Start\n\n| a | b |\n| - | - |\n{row}\n"), [])
+
+    def test_a_verbatim_paragraph_skips_only_the_sentence_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            Path(root, "legal.txt").write_text("One here. Two here.\nThree here. Four here.\n", encoding="utf-8")
+            rules = dict(RULES, verbatim_files=["legal.txt"])
+            same = "# Start\n\nOne here. Two here.\nThree here.   Four here.\n"
+            self.assertEqual(check_prose.check_text("page.md", same, rules, Path(root)), [])
+            longer = "# Start\n\nOne here. Two here. Three here. Four here. Five here.\n"
+            got = check_prose.check_text("page.md", longer, rules, Path(root))
+            self.assertEqual(got, ["page.md:3: a paragraph has 5 sentences; the limit is 3"])
+            Path(root, "copied.txt").write_text("Simply here. Two here. Three here. Four here.\n", encoding="utf-8")
+            rules = dict(rules, verbatim_files=["legal.txt", "copied.txt"])
+            banned = "# Start\n\nSimply here. Two here. Three here. Four here.\n"
+            got = check_prose.check_text("page.md", banned, rules, Path(root))
+            self.assertEqual(len(got), 1, got)
+            self.assertIn("banned phrase", got[0])
 
     def test_a_heading_is_not_a_paragraph(self) -> None:
         self.assertEqual(problems("# Keep it. keep it. keep it. keep it.\n"), [])

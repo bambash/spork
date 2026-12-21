@@ -242,9 +242,25 @@ def heading_problems(text: str, names: list[str]) -> list[str]:
     return problems
 
 
-def check_text(path: str, text: str, rules: dict) -> list[str]:
-    """Returns a line for each problem of a Markdown text. The rules come from prose-rules.json."""
+def verbatim_texts(rules: dict, root: Path = REPO) -> set[str]:
+    """Returns the collapsed text of each file that the verbatim_files rule names.
+
+    A paragraph with one of these texts is skipped by the sentence limit only.
+    """
+    texts = set()
+    for name in rules.get("verbatim_files", []):
+        text = (root / name).read_text(encoding="utf-8")
+        texts.add(" ".join(clean(text).split()))
+    return texts
+
+
+def check_text(path: str, text: str, rules: dict, root: Path = REPO) -> list[str]:
+    """Returns a line for each problem of a Markdown text. The rules come from prose-rules.json.
+
+    root is the folder that the verbatim_files rule names its files in.
+    """
     problems: list[str] = []
+    verbatim = verbatim_texts(rules, root)
     phrases = [(phrase, phrase_pattern(phrase)) for phrase in rules["banned_phrases"]]
     patterns = [(source, re.compile(source, re.IGNORECASE)) for source in rules["banned_patterns"]]
     limit = rules["max_sentences"]
@@ -265,7 +281,8 @@ def check_text(path: str, text: str, rules: dict) -> list[str]:
                     if pattern.search(sentence):
                         problems.append(f"{path}:{block.line}: the banned pattern {source}")
             count = len(sentences(visible))
-            if count > limit:
+            copied = " ".join(visible.split()) in verbatim and block.kind == "paragraph"
+            if count > limit and not copied:
                 what = "a list item" if block.kind == "item" else "a paragraph"
                 problems.append(f"{path}:{block.line}: {what} has {count} sentences; the limit is {limit}")
         if block.kind == "heading":

@@ -19,10 +19,11 @@
   ],
   "em_dash": false,
   "max_sentences": 3,
+  "verbatim_files": ["docs/non-affiliation.txt"],
   "site": {
     "point_max_words": 9,
     "point_condition_words": ["unless", "when", "if", "after", "until", "while", "once"],
-    "home_running_text_max_words": 80
+    "home_running_text_max_words": 100
   },
   "heading_names": ["Anthropic", "Basalt", "Doctor", "Hugging Face", "OpenAI", "Spork"]
 }

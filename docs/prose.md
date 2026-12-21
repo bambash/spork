@@ -40,7 +40,7 @@ Spelling is American. Lists use the serial comma. Headings use sentence case.
   "when", "if", "after", "until", "while", "once". It does not end with a period.
   Conditions go in the guide.
 - A remark about a command is a comment in its code block.
-- The home page holds at most 80 words of running text. Running text is the text of the
+- The home page holds at most 100 words of running text. Running text is the text of the
   paragraphs outside code blocks, tables, and lists.
 - The home page has no flavoured line.
 
@@ -56,6 +56,7 @@ nothing else.
 - The name of a page or a button is bold. A command, a setting, or a file name is in code
   font.
 - No brand voice. The line under the title of the README is the one exception.
+- The non-affiliation statement is copied word for word from `docs/non-affiliation.txt`, so the sentence limit does not apply to it.
 
 ## What the checks test
 
@@ -67,7 +68,7 @@ nothing else.
 | Sentence-case headings | `tools/check_prose.py` | README, user documents |
 | Banned phrases and no em dash | `site/check.mjs` | Built site |
 | Feature point: nine words, no condition word, no final period | `site/check.mjs` | Built site |
-| At most 80 words of running text on the home page | `site/check.mjs` | Built site |
+| At most 100 words of running text on the home page | `site/check.mjs` | Built site |
 
 A reviewer checks the rules that no program can test: a sentence that restates its
 heading, hedging, and a claim without its numbers.

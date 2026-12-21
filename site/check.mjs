@@ -130,21 +130,31 @@ export function readTerms(text = process.env.SITE_FORBIDDEN_TERMS) {
     .filter(Boolean);
 }
 
-/** Returns a problem for every text file under the roots that holds a term. Case does not matter. */
+/**
+ * Returns a problem for every text file under the roots that holds a term.
+ * Case does not matter. A term matches only as a whole word, the rule of
+ * tools/scan_terms.py: no ASCII letter, digit or underscore may stand directly
+ * before or after it. A hyphen, a dot or a slash does not stop a match.
+ */
 export function checkTerms(roots, terms) {
   const problems = [];
-  const lowered = terms.map((term) => term.toLowerCase());
+  const patterns = terms.map((term) => termPattern(term.toLowerCase()));
   for (const root of roots) {
     if (!existsSync(root)) continue;
     for (const file of walk(root)) {
       if (!TEXT.has(extname(file))) continue;
       const text = readFileSync(file, "utf8").toLowerCase();
-      lowered.forEach((term, index) => {
-        if (text.includes(term)) problems.push(`${file}: holds forbidden term number ${index + 1}`);
+      patterns.forEach((pattern, index) => {
+        if (pattern.test(text)) problems.push(`${file}: holds forbidden term number ${index + 1}`);
       });
     }
   }
   return problems;
+}
+
+/** Returns the pattern that matches a lower-case term as a whole word. */
+export function termPattern(term) {
+  return new RegExp(`(?<![A-Za-z0-9_])${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9_])`);
 }
 
 /** Reads the prose rules that tools/check_prose.py shares with this check. */

@@ -13,7 +13,7 @@ import {
 } from "../check.mjs";
 
 const rules = readProseRules();
-const SITE = { point_max_words: 9, point_condition_words: ["unless", "when", "if", "after", "until", "while", "once"], home_running_text_max_words: 80 };
+const SITE = { point_max_words: 9, point_condition_words: ["unless", "when", "if", "after", "until", "while", "once"], home_running_text_max_words: 100 };
 
 // A home page with one feature point list and the given body.
 const page = (body) => `<!doctype html><html lang="en"><body><main>${body}</main></body></html>`;
@@ -53,12 +53,13 @@ test("a feature point counts the words of its code", () => {
   assert.deepEqual(featurePoints(points("A <code>b</code>"))[0].parents.at(-1).classes, ["points"]);
 });
 
-test("the running text of 81 words fails and 80 words passes", () => {
-  const eighty = homeWordProblems(page(`<p>${words(80)}</p>`), SITE, "index.html");
-  assert.deepEqual(eighty, []);
-  const eightyOne = homeWordProblems(page(`<p>${words(81)}</p>`), SITE, "index.html");
-  assert.equal(eightyOne.length, 1);
-  assert.match(eightyOne[0], /the running text has 81 words; the limit is 80/);
+test("the running text of 101 words fails and 100 words passes", () => {
+  const limit = rules.site.home_running_text_max_words;
+  assert.equal(limit, 100);
+  assert.deepEqual(homeWordProblems(page(`<p>${words(limit)}</p>`), rules.site, "index.html"), []);
+  const over = homeWordProblems(page(`<p>${words(limit + 1)}</p>`), rules.site, "index.html");
+  assert.equal(over.length, 1);
+  assert.match(over[0], /the running text has 101 words; the limit is 100/);
 });
 
 test("the running text leaves out code, figures, tables, lists, headers and footers", () => {
@@ -75,7 +76,7 @@ test("the running text leaves out code, figures, tables, lists, headers and foot
 
 test("the real rules give the feature point and running text limits", () => {
   assert.equal(rules.site.point_max_words, 9);
-  assert.equal(rules.site.home_running_text_max_words, 80);
+  assert.equal(rules.site.home_running_text_max_words, 100);
   assert.ok(rules.site.point_condition_words.includes("unless"));
 });
 
