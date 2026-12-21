@@ -77,6 +77,18 @@ export function initialDraft(settings: readonly Setting[], saved: StartOptions, 
   return draft;
 }
 
+/** Returns how many fields hold another value than the one in the baseline. */
+export function changedCount(draft: Draft, baseline: Draft): number {
+  const keys = new Set([...Object.keys(draft), ...Object.keys(baseline)]);
+  let count = 0;
+  for (const key of keys) {
+    if (draft[key] !== baseline[key]) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
 /** Reports whether two sets of fields hold the same values. */
 export function sameDraft(a: Draft, b: Draft): boolean {
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]);

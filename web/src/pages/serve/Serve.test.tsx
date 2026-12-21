@@ -330,6 +330,52 @@ describe("Serve", () => {
     expect(await screen.findByRole("combobox", { name: "Unload when idle" })).toBeVisible();
   });
 
+  test("a Load pressed with Advanced settings closed opens it when the daemon refuses a field", async () => {
+    const daemon = new FakeDaemon();
+    daemon.refuseStart = {
+      status: 400,
+      code: "option_value_invalid",
+      message: "The engine cannot start with these launch settings.",
+      detail: { key: "context", problems: [{ code: "option_value_invalid", key: "context", message: "Too small for this engine." }] },
+    };
+    const user = userEvent.setup();
+    await renderServe(daemon);
+    await user.click(await screen.findByRole("button", { name: /^Demo Chat 1B/ }));
+    const region = rowRegion();
+    const advanced = await within(region).findByRole("button", { name: /^Advanced settings/ });
+    expect(advanced).toHaveAttribute("aria-expanded", "false");
+    await user.click(within(region).getByRole("button", { name: "Load" }));
+    await waitFor(() => expect(advanced).toHaveAttribute("aria-expanded", "true"));
+    expect(advanced).toHaveTextContent("1 to fix");
+    expect(within(region).getByRole("textbox", { name: "Context length" })).toHaveAttribute("aria-invalid", "true");
+  });
+
+  test("unload rules that cannot be read count one problem and open their section", async () => {
+    const daemon = new FakeDaemon();
+    await renderServe(daemon, async (input, init) => {
+      if (input.endsWith("/fleet/policy") && (init.method ?? "GET") === "GET") {
+        return new Response(JSON.stringify({ code: "internal", message: "The rules could not be read." }), {
+          status: 500,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return daemon.fetch(input, init);
+    });
+    const rules = await screen.findByRole("button", { name: /^When Spork unloads a model/ }, { timeout: 10_000 });
+    await waitFor(() => expect(rules).toHaveTextContent("1 to fix"), { timeout: 10_000 });
+    expect(rules).toHaveAttribute("aria-expanded", "true");
+    expect(await screen.findByText("The unload rules could not be read.")).toBeVisible();
+  }, 20_000);
+
+  test("the title of the unload rules shows once, with the section open", async () => {
+    const user = userEvent.setup();
+    await renderServe();
+    await user.click(await screen.findByRole("button", { name: "When Spork unloads a model" }));
+    expect(await screen.findByRole("combobox", { name: "Unload when idle" })).toBeVisible();
+    const occurrences = (document.body.textContent ?? "").split("When Spork unloads a model").length - 1;
+    expect(occurrences).toBe(1);
+  });
+
   test("the running model is the first row and shows its state", async () => {
     const daemon = new FakeDaemon();
     daemon.models = [fakeModel, { ...fakeModel, id: "demo-other", name: "Other Demo 3B", demo: false }];
@@ -348,7 +394,7 @@ describe("Serve", () => {
     await renderServe();
     const row = await screen.findByRole("button", { name: /^Demo Chat 1B/ });
     await user.click(row);
-    await screen.findByRole("button", { name: "Load" });
+    await screen.findByRole("button", { name: /^Advanced settings/ });
     expect(row).toHaveFocus();
     await user.keyboard("{Escape}");
     expect(row).toHaveAttribute("aria-expanded", "false");

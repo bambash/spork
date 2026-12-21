@@ -39,6 +39,7 @@ import {
   optionsOf,
   placeholderOf,
   plannedValues,
+  changedCount,
   sameDraft,
   savedOptions,
   sourcedText,
@@ -276,6 +277,10 @@ function SettingsForm({
   // Changed means that a field holds another value than the one it opened with.
   const baseline = initialDraft(settings.settings, savedOptions(settings), settings.context_key);
   const changed = !sameDraft(draft, baseline);
+  // The count beside Advanced settings: the same comparison that decides what Load sends.
+  const changes = changedCount(draft, baseline);
+  const changesText =
+    changes === 0 ? null : changes === 1 ? t("serve.settings.changed.one") : t("serve.settings.changed.other", { count: formatAmount(changes) });
   const simple = settings.settings.filter((s) => s.group === SettingGroupSimple);
   const advanced = settings.settings.filter((s) => s.group !== SettingGroupSimple);
   const engines = useEngines();
@@ -407,7 +412,7 @@ function SettingsForm({
         </Button>
         {endActions ? <div className={styles.endActions}>{endActions}</div> : null}
       </div>
-      <Disclosure label={t("serve.settings.advanced")} problems={fieldProblems}>
+      <Disclosure label={t("serve.settings.advanced")} problems={fieldProblems} aside={changesText}>
         <ProposalNotice settings={settings} describeError={describeError} onUse={takeProposal} />
         {simple.length > 0 ? (
           <fieldset className={styles.group}>

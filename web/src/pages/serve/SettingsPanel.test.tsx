@@ -111,7 +111,7 @@ describe("LaunchSettings", () => {
     expect(screen.getByRole("textbox", { name: "Chat template" })).toBeInTheDocument();
     expect(Array.from(fail.querySelectorAll("option")).map((o) => o.textContent)).toEqual(["none", "load", "crash"]);
     expect(screen.getByRole("group", { name: "Common settings" })).toBeInTheDocument();
-    expect(screen.getByRole("group", { name: "Advanced settings" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "More engine settings (2)" })).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Context length" })).toHaveAccessibleDescription(
       expect.stringContaining("The model states a context of 262,144 tokens."),
     );
@@ -727,6 +727,39 @@ describe("LaunchSettings in an open row", () => {
     expect(await screen.findByText("Missing engine is not installed, so this model cannot load yet.")).toBeVisible();
     expect(screen.getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/engines");
     expect(screen.getByRole("button", { name: "Load" })).toBeEnabled();
+  });
+
+  test("a typed value is sent by Load after Advanced settings closes", async () => {
+    const user = userEvent.setup();
+    const onLoad = vi.fn();
+    await renderPanel({ onLoad }, undefined, { closed: true });
+    await user.click(screen.getByRole("button", { name: "Advanced settings" }));
+    await user.type(screen.getByRole("textbox", { name: "Context length" }), "4096");
+    await user.click(screen.getByRole("button", { name: "Advanced settings" }));
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    expect(onLoad).toHaveBeenCalledTimes(1);
+    expect(onLoad.mock.calls[0]?.[0]).toEqual({ context: 4096 });
+    expect(onLoad.mock.calls[0]?.[1]).toBe(true);
+  });
+
+  test("Advanced settings says how many values changed: none, one, two, and none again", async () => {
+    const user = userEvent.setup();
+    await renderPanel({}, undefined, { closed: true });
+    const advanced = screen.getByRole("button", { name: "Advanced settings" });
+    const count = () => screen.queryByText(/^\d+ changed$/);
+    expect(count()).not.toBeInTheDocument();
+    await user.click(advanced);
+    await user.type(screen.getByRole("textbox", { name: "Context length" }), "4096");
+    expect(screen.getByText("1 changed")).toBeVisible();
+    const loadTime = screen.getByRole("textbox", { name: "Load time" });
+    await user.clear(loadTime);
+    await user.type(loadTime, "3");
+    expect(screen.getByText("2 changed")).toBeVisible();
+    await user.clear(screen.getByRole("textbox", { name: "Context length" }));
+    expect(screen.getByText("1 changed")).toBeVisible();
+    await user.clear(loadTime);
+    await user.type(loadTime, "2");
+    expect(count()).not.toBeInTheDocument();
   });
 
   test("endActions come last in the action row", async () => {

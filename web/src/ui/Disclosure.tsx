@@ -26,6 +26,8 @@ export interface DisclosureProps {
   /** The heading level of the section variant. Default: 2. */
   readonly headingLevel?: 2 | 3 | 4 | undefined;
   readonly id?: string | undefined;
+  /** Shown beside the button, outside its name: for example, how many values changed. */
+  readonly aside?: ReactNode;
   readonly children?: ReactNode;
 }
 
@@ -46,6 +48,7 @@ export function Disclosure({
   variant = "inline",
   headingLevel = 2,
   id,
+  aside,
   children,
 }: DisclosureProps) {
   const t = useT();
@@ -103,11 +106,13 @@ export function Disclosure({
   );
 
   const Heading = headingLevel === 2 ? "h2" : headingLevel === 3 ? "h3" : "h4";
-  const heading = variant === "section" ? (
-    <Heading className={styles.heading}>{button}</Heading>
-  ) : (
-    button
+  const row = (
+    <div className={styles.row}>
+      {button}
+      {aside ? <span className={styles.aside}>{aside}</span> : null}
+    </div>
   );
+  const heading = variant === "section" ? <Heading className={styles.heading}>{row}</Heading> : row;
 
   return (
     <div className={variant === "section" ? styles.section : styles.inline}>
@@ -117,7 +122,7 @@ export function Disclosure({
           {description}
         </p>
       ) : null}
-      <div id={regionId} role="region" aria-labelledby={buttonId} className={styles.body} hidden={!isOpen}>
+      <div id={regionId} role="group" aria-labelledby={buttonId} className={styles.body} hidden={!isOpen}>
         {lazy && !everOpen ? null : children}
       </div>
     </div>

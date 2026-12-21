@@ -98,7 +98,7 @@ A request for a model of another engine gets the error `model_not_on_demand`. Lo
 
 ## Idle unload and pins
 
-On the **Serve** page, in the section **When Spork unloads a model**. The section is closed until you select it:
+The **Serve** page has a section named **When Spork unloads a model**. It is closed until you select it. It holds two rules:
 
 - **Unload when idle** unloads a model when no request has reached it for the time that you set,
   up to one day. It is off until you set it. A request in flight counts as a use.

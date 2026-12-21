@@ -14,6 +14,19 @@
   font: inherit;
 }
 
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.aside {
+  color: var(--ink-2);
+  font: var(--type-small);
+}
+
 .trigger {
   display: flex;
   flex-wrap: wrap;

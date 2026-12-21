@@ -50,12 +50,12 @@ export function describedBy(
   return joinIds(error ? errorId : hint ? hintId : undefined, other);
 }
 
-/** Lays out the label, the control and the hint or the error. */
 /** The id of the code of a control, from the id of the control. */
 export function codeIdOf(controlId: string): string {
   return `${controlId}-code`;
 }
 
+/** Lays out the label, the control and the hint or the error. */
 export function FieldShell({
   label,
   hideLabel = false,

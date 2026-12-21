@@ -342,7 +342,7 @@ describe("Models", () => {
     await renderModels(libraryDaemon());
     const row = await rowButton("Tern 9B");
     await user.click(row);
-    await screen.findByRole("button", { name: "Load" });
+    await screen.findByRole("button", { name: /^Advanced settings/ });
     expect(row).toHaveFocus();
     await user.keyboard("{Escape}");
     expect(row).toHaveAttribute("aria-expanded", "false");

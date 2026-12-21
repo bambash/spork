@@ -1330,6 +1330,8 @@ export const table = {
   "serve.settings.savedProblems": "Some saved settings are left out, because the engine no longer takes them.",
   "serve.settings.plan.title": "Settings for this load",
   "serve.settings.source.form": "changed here",
+  "serve.settings.changed.one": "1 changed",
+  "serve.settings.changed.other": "{count} changed",
 
   // The summary of a load row, the count of a disclosure and the words of the empty list on Serve.
   "disclosure.problems": "{count} to fix",
@@ -1342,7 +1344,6 @@ export const table = {
   "serve.models.noEngine": "Spork needs an engine first. Basalt is the recommended engine.",
   "serve.models.noModel": "Download a model, or add a folder that already holds models.",
   "action.openEngines": "Open Engines",
-  "action.findModel": "Find a model",
 
   // The plain labels of the launch settings. The engine's own name stays beside each.
   "setting.label.context": "Context length",

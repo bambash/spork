@@ -316,7 +316,6 @@ function Choices() {
   );
 }
 
-/** The controls: buttons, links, fields and choices. */
 function Disclosures() {
   return (
     <Group title="Disclosure" note="A section that a person opens. A problem inside opens it, and the button counts it.">
@@ -341,6 +340,7 @@ function Disclosures() {
   );
 }
 
+/** The controls: buttons, links, fields and choices. */
 export function Controls() {
   return (
     <>
