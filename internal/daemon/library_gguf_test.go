@@ -560,6 +560,8 @@ func TestModelLibraryBoundsTheLaterFilesOfASetByTheBudget(t *testing.T) {
 	for _, name := range []string{"aspen", "birch", "cedar"} {
 		writeGGUF(t, filepath.Join(root, name+"-00001-of-01024.gguf"), append(ggufModel(name, "aspen", 4096), ggufSplit(0, 1024)...)...)
 	}
+	// A later file of a set also makes the reader stat the names of its set.
+	writeGGUF(t, filepath.Join(root, "delta-00002-of-01024.gguf"), ggufSplit(1, 1024)...)
 	ctx := context.Background()
 	l := newModelLibrary([]string{root}, testLogger(buf))
 	l.limit = 100
@@ -616,25 +618,25 @@ func TestModelLibraryKeepsASingleFileModelAtTheBudgetLimit(t *testing.T) {
 	}
 }
 
-func TestGGUFSetSpendsOneUnitForEachLaterFile(t *testing.T) {
+func TestGGUFSetKeepsTheStampsOfTheRead(t *testing.T) {
 	first := "/models/heron-00001-of-00003.gguf"
 	info := &gguf.Info{Files: []gguf.File{
 		{Path: first, Present: true},
 		{Path: "/models/heron-00002-of-00003.gguf", Present: true, DiskBytes: 40, ModTime: time.Unix(100, 0)},
 		{Path: "/models/heron-00003-of-00003.gguf", Present: false},
 	}}
-	budget := 2
-	set, ok := ggufSet(first, info, &budget)
-	if !ok || budget != 0 || len(set) != 2 {
-		t.Fatalf("ggufSet = %+v, %v, budget %d; want two later files, ok, budget 0", set, ok, budget)
+	if got := laterFiles(first, info); len(got) != 2 {
+		t.Fatalf("laterFiles = %d files, want 2", len(got))
+	}
+	set, ok := ggufSet(first, info, 0)
+	if !ok || len(set) != 2 {
+		t.Fatalf("ggufSet = %+v, %v; want two later files and ok", set, ok)
 	}
 	if set[0].stamp != (stamp{size: 40, modTime: time.Unix(100, 0)}) || set[1].present {
 		t.Errorf("set = %+v, want the stamp of the read and an absent third file", set)
 	}
-
-	budget = 1
-	if set, ok := ggufSet(first, info, &budget); ok || set != nil || budget != -1 {
-		t.Errorf("ggufSet over the budget = %+v, %v, budget %d; want nil, not ok, budget -1", set, ok, budget)
+	if set, ok := ggufSet(first, info, -1); ok || set != nil {
+		t.Errorf("ggufSet with a negative budget = %+v, %v; want nil, not ok", set, ok)
 	}
 }
 

@@ -25,12 +25,17 @@ const (
 // out without a warning.
 func (l *modelLibrary) ggufRecord(ctx context.Context, path string, budget *int) record {
 	if *budget < 0 {
-		// Earlier files of this scan spent the budget on later files of their
-		// sets. The reader stats the later files of this set too, so the file
-		// waits for the next scan.
+		// Earlier reads of this scan went past the budget. This read would
+		// stat more names, so the file waits for the next scan.
 		return record{partial: true}
 	}
 	info, err := l.readGGUF(ctx, path)
+	if err == nil {
+		// The reader stats every other file of the set, whatever the kind of
+		// this file. Each costs one unit, and the reads after a negative
+		// budget wait.
+		*budget -= len(laterFiles(path, info))
+	}
 	switch {
 	case ctx.Err() != nil:
 		return record{}
@@ -46,7 +51,7 @@ func (l *modelLibrary) ggufRecord(ctx context.Context, path string, budget *int)
 			"file", path, "kind", string(info.Kind))
 		return record{}
 	case !info.Complete():
-		set, ok := ggufSet(path, info, budget)
+		set, ok := ggufSet(path, info, *budget)
 		if !ok {
 			return record{partial: true}
 		}
@@ -54,7 +59,7 @@ func (l *modelLibrary) ggufRecord(ctx context.Context, path string, budget *int)
 		rec.set = set
 		return rec
 	}
-	set, ok := ggufSet(path, info, budget)
+	set, ok := ggufSet(path, info, *budget)
 	if !ok {
 		return record{partial: true}
 	}
@@ -84,23 +89,26 @@ func ggufIncomplete(info *gguf.Info) record {
 	return record{problem: ggufMissingProblem, attrs: []any{"files", want}}
 }
 
-// ggufSet returns the other files of the split set of path, with the stamps
-// that the read saw. Each later file, present or not, spends one unit of
-// budget, so a file that states many names cannot make the scan check more
-// files than its budget allows. ok is false when the budget ran out: the set
-// is then not complete for this scan, and the caller leaves the model out.
-// The budget may go below zero, which stops the reads of the rest of the scan.
-func ggufSet(path string, info *gguf.Info, budget *int) (set []setFile, ok bool) {
+// laterFiles returns the files of the split set of path other than path.
+func laterFiles(path string, info *gguf.Info) []gguf.File {
 	var names []gguf.File
 	for _, f := range info.Files {
 		if f.Path != path {
 			names = append(names, f)
 		}
 	}
-	*budget -= len(names)
-	if *budget < 0 {
+	return names
+}
+
+// ggufSet returns the other files of the split set of path, with the stamps
+// that the read saw. ok is false when the scan's budget is negative after the
+// read charged its later files: the set is then not complete for this scan,
+// and the caller leaves the model out.
+func ggufSet(path string, info *gguf.Info, budget int) (set []setFile, ok bool) {
+	if budget < 0 {
 		return nil, false
 	}
+	names := laterFiles(path, info)
 	set = make([]setFile, 0, len(names))
 	for _, f := range names {
 		sf := setFile{path: f.Path, present: f.Present}
