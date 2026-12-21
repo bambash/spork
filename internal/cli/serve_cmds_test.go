@@ -59,6 +59,16 @@ func demoModels() []apitypes.Model {
 	}
 }
 
+// draftModel is a draft model of the library: an invented ID and name.
+var draftModel = apitypes.Model{ID: "demo-heron-draft", Name: "Heron Draft", Engine: "basalt", Kind: apitypes.ModelKindDraft}
+
+// draftRefusal is the refusal of the daemon for a start of draftModel.
+func draftRefusal() *client.Error {
+	return &client.Error{Status: http.StatusConflict, Code: apitypes.CodeModelIsDraft,
+		Message: "This model is a draft model for speculative decoding. It runs only beside another model, so Spork does not load it alone.",
+		Detail:  map[string]any{"model": draftModel.ID}}
+}
+
 // fleetInst is an instance of a demo model in a state.
 func fleetInst(id, model string, state apitypes.InstanceState) apitypes.Instance {
 	return apitypes.Instance{
@@ -324,6 +334,46 @@ func TestMatchModelListsAtMostTenCandidates(t *testing.T) {
 	}
 }
 
+// TestMatchModelSkipsDraftsByNameAndPrefix checks that a draft counts only by
+// its exact ID. A draft never makes a name ambiguous, and a prefix never picks it.
+func TestMatchModelSkipsDraftsByNameAndPrefix(t *testing.T) {
+	cands := []modelRef{
+		{ID: "demo-heron-9b", Name: "Heron 9B"},
+		{ID: "demo-heron-9b-draft", Name: "Heron 9B Draft", ServedName: "heron-draft", Draft: true},
+		{ID: "demo-tern-draft", Name: "Tern", Draft: true},
+	}
+	tests := []struct {
+		name   string
+		arg    string
+		wantID string
+	}{
+		{name: "prefix of the name that a draft shares", arg: "heron", wantID: "demo-heron-9b"},
+		{name: "prefix of the ID that a draft shares", arg: "demo-heron", wantID: "demo-heron-9b"},
+		{name: "exact ID of a draft", arg: "demo-heron-9b-draft", wantID: "demo-heron-9b-draft"},
+		{name: "name of a draft", arg: "tern"},
+		{name: "served name of a draft", arg: "heron-draft"},
+		{name: "prefix of a draft only", arg: "demo-tern"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := matchModel(cands, tt.arg)
+			if tt.wantID != "" {
+				if err != nil || got.ID != tt.wantID {
+					t.Fatalf("matchModel(%q) = %+v, %v; want %s", tt.arg, got, err, tt.wantID)
+				}
+				return
+			}
+			var se serveError
+			if !errors.As(err, &se) || se.exit != exitNotFound || se.code != apitypes.CodeModelNotFound {
+				t.Fatalf("matchModel(%q) error = %v, want a not-found refusal", tt.arg, err)
+			}
+			if !strings.Contains(se.detail, "demo-heron-9b") || strings.Contains(se.detail, "draft") {
+				t.Errorf("detail = %q, want the model and no draft", se.detail)
+			}
+		})
+	}
+}
+
 func TestLoadWaitsUntilReady(t *testing.T) {
 	loading := fleetInst("i-1", "demo-mirepoix-9b", apitypes.InstanceLoading)
 	loading.Progress = progressOf(0.42)
@@ -431,6 +481,37 @@ func TestLoadBusyNamesTheLoadedModel(t *testing.T) {
 	if !strings.Contains(got.stderr, want) {
 		t.Errorf("stderr = %q, want %q", got.stderr, want)
 	}
+}
+
+// TestLoadByDraftIDShowsTheRefusal checks that the exact ID of a draft reaches
+// the daemon, and that its refusal ends the command with its code. A name of a
+// draft starts nothing.
+func TestLoadByDraftIDShowsTheRefusal(t *testing.T) {
+	t.Run("exact ID", func(t *testing.T) {
+		f := &fakeFleet{models: append(demoModels(), draftModel), startErr: draftRefusal()}
+		got := runCmd(t, newLoadCmd(fakeServeDeps(f)), draftModel.ID)
+		got.wantCode(t, exitRefused)
+		for _, want := range []string{"draft model for speculative decoding", "[model_is_draft]"} {
+			if !strings.Contains(got.stderr, want) {
+				t.Errorf("stderr lacks %q:\n%s", want, got.stderr)
+			}
+		}
+		started, _, _ := f.calls()
+		if len(started) != 1 || started[0].Model != draftModel.ID {
+			t.Errorf("starts = %+v, want one start of the draft", started)
+		}
+	})
+	t.Run("name", func(t *testing.T) {
+		f := &fakeFleet{models: append(demoModels(), draftModel)}
+		got := runCmd(t, newLoadCmd(fakeServeDeps(f)), "heron")
+		got.wantCode(t, exitNotFound)
+		if !strings.Contains(got.stderr, "[model_not_found]") {
+			t.Errorf("stderr lacks the code:\n%s", got.stderr)
+		}
+		if started, _, _ := f.calls(); len(started) != 0 {
+			t.Errorf("starts = %+v, want none", started)
+		}
+	})
 }
 
 func TestLoadDaemonGoneMidWait(t *testing.T) {

@@ -7,6 +7,8 @@ import (
 	"unicode"
 
 	"github.com/spf13/cobra"
+
+	"github.com/bambash/spork/internal/api/apitypes"
 )
 
 // completeLimit is the longest wait for the daemon while a shell completes a
@@ -17,7 +19,9 @@ const completeLimit = time.Second
 // the daemon.
 type refLister func(ctx context.Context, api fleetAPI) ([]modelRef, error)
 
-// libraryRefs lists the models of the library. It serves load and run.
+// libraryRefs lists the models of the library, drafts marked. It serves load
+// and run. Only the kind draft marks a draft: an empty kind, from an older
+// daemon, is a model.
 func libraryRefs(ctx context.Context, api fleetAPI) ([]modelRef, error) {
 	models, err := api.Models(ctx)
 	if err != nil {
@@ -25,7 +29,7 @@ func libraryRefs(ctx context.Context, api fleetAPI) ([]modelRef, error) {
 	}
 	refs := make([]modelRef, 0, len(models))
 	for _, m := range models {
-		refs = append(refs, modelRef{ID: m.ID, Name: m.Name})
+		refs = append(refs, modelRef{ID: m.ID, Name: m.Name, Draft: m.Kind == apitypes.ModelKindDraft})
 	}
 	return refs, nil
 }
@@ -63,8 +67,8 @@ func completeModels(deps *serveDeps, list refLister) func(*cobra.Command, []stri
 	}
 }
 
-// completeEntries returns the entries of the models that list returns. It
-// returns none when anything fails: Spork is not running, the token is
+// completeEntries returns the entries of the models that list returns,
+// drafts left out. It returns none when anything fails: Spork is not running, the token is
 // missing, or the answer is late. A completion never starts the daemon and
 // never loads a model, and it prints nothing.
 func completeEntries(ctx context.Context, deps *serveDeps, list refLister) []string {
@@ -92,7 +96,8 @@ func completeEntries(ctx context.Context, deps *serveDeps, list refLister) []str
 	entries := make([]string, 0, len(refs))
 	seen := map[string]bool{}
 	for _, r := range refs {
-		if seen[r.ID] {
+		// A completion offers only what a load can take.
+		if r.Draft || seen[r.ID] {
 			continue
 		}
 		seen[r.ID] = true
