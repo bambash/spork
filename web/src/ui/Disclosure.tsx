@@ -63,6 +63,10 @@ export function Disclosure({
   const [everOpen, setEverOpen] = useState(defaultOpen || problems > 0);
   const isControlled = controlled !== undefined;
   const isOpen = isControlled ? controlled : ownOpen;
+  // Open by any means, the section has been open: its content stays mounted after a close.
+  if (isOpen && !everOpen) {
+    setEverOpen(true);
+  }
 
   // A count that goes from zero to more opens the section, once.
   const previous = useRef(problems);
@@ -72,7 +76,6 @@ export function Disclosure({
     previous.current = problems;
     if (problems > 0 && before === 0) {
       setOwnOpen(true);
-      setEverOpen(true);
       onOpenChange?.(true);
     }
   }, [problems, onOpenChange]);
@@ -80,9 +83,6 @@ export function Disclosure({
   const setOpen = (next: boolean): void => {
     if (!isControlled) {
       setOwnOpen(next);
-    }
-    if (next) {
-      setEverOpen(true);
     }
     onOpenChange?.(next);
   };

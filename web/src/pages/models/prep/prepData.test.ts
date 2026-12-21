@@ -16,6 +16,7 @@ import {
   CodePrepRAMLow,
   CodePrepRecipeNotFound,
   CodePrepRecipeNotForSource,
+  CodePrepSourceFileMissing,
   CodePrepSourceNotFound,
   CodePrepSourceNotNVFP4,
   CodePrepSourceShapeUnsupported,
@@ -33,7 +34,10 @@ import {
   PrepFoundOther,
   PrepJobDone,
   PrepJobFailed,
+  PrepFileShardPattern,
   PrepJobRunning,
+  PrepNeedFile,
+  PrepNeedNumberedShards,
   PrepNeedNVFP4,
   PrepNeedNVFP4ModelOptMixed,
   PrepNoticeNoDrafter,
@@ -261,6 +265,29 @@ describe("blockerText", () => {
     expect(blockerText(t, { code: CodePrepSourceShapeUnsupported, detail: {} })).toBe(
       "The converter does not take this size of the model family. Another download of the same size does not convert either.",
     );
+  });
+
+  test("gives the shard refusal with the pattern when the folder has no numbered shard", () => {
+    expect(
+      blockerText(t, {
+        code: CodePrepSourceFileMissing,
+        detail: { file: PrepFileShardPattern, need: PrepNeedNumberedShards },
+      }),
+    ).toBe(
+      "The checkpoint folder has no weight files named model-00001-of-0000N.safetensors. The converter does not read a single model.safetensors file.",
+    );
+  });
+
+  test("names the missing file in the refusal for a named file", () => {
+    expect(
+      blockerText(t, { code: CodePrepSourceFileMissing, detail: { file: "tokenizer.json", need: PrepNeedFile } }),
+    ).toBe("The checkpoint folder has no tokenizer.json.");
+  });
+
+  test("gives the named-file refusal for a need that is not the shards", () => {
+    expect(
+      blockerText(t, { code: CodePrepSourceFileMissing, detail: { file: "model.safetensors.index.json", need: "future" } }),
+    ).toBe("The checkpoint folder has no model.safetensors.index.json.");
   });
 });
 
