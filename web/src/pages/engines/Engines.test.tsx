@@ -1,14 +1,24 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
 import { ApiProvider } from "../../api/provider";
-import type { Engine, EngineInstallation, EngineReleases, Model } from "../../api/types.gen";
+import {
+  EngineChecksumSigned,
+  type Engine,
+  type EngineInstall,
+  type EngineInstallation,
+  type EngineRelease,
+  type EngineReleases,
+  type EngineRepository,
+  type Model,
+} from "../../api/types.gen";
 import { PrefsProvider } from "../../app/prefs";
 import { signedInApi, type TestApi } from "../../test/api";
 import { FakeDaemon, fakeMeta, fakeModel } from "../../test/fakeDaemon";
+import { openParts } from "../../test/openParts";
 import { Engines } from "./Engines";
 
 let current: TestApi | null = null;
@@ -18,10 +28,11 @@ afterEach(() => {
   current = null;
 });
 
-async function renderEngines(daemon = new FakeDaemon()) {
+/** Renders the page. By default every closed part is opened, so a test reads the content; pass false to see the default view. */
+async function renderEngines(daemon = new FakeDaemon(), opened = true) {
   current = await signedInApi(daemon);
   const { hook } = memoryLocation({ path: "/engines" });
-  return render(
+  const result = render(
     <Router hook={hook}>
       <PrefsProvider>
         <ApiProvider api={current.api}>
@@ -30,6 +41,11 @@ async function renderEngines(daemon = new FakeDaemon()) {
       </PrefsProvider>
     </Router>,
   );
+  if (opened) {
+    await waitFor(() => expect(screen.queryByText("Looking for the engine copies")).not.toBeInTheDocument());
+    await openParts();
+  }
+  return result;
 }
 
 /** One engine in each state. Invented values. */
@@ -79,9 +95,13 @@ describe("Engines", () => {
     daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
     daemon.engineReleases.vllm = vllmAdvanced;
     await renderEngines(daemon);
-    const region = await screen.findByRole("region", { name: "Known engines" });
-    const cards = await within(region).findAllByRole("group");
-    expect(cards.map((card) => within(card).getByRole("heading").textContent)).toEqual(["Basalt", "llama.cpp", "vLLM"]);
+    const recommended = await screen.findByRole("region", { name: "Recommended engine" });
+    expect(within(recommended).getByRole("group", { name: "Basalt" })).toBeInTheDocument();
+    const others = screen.getByRole("region", { name: "Other engines" });
+    // Basalt comes first, and the other engines follow it as rows.
+    expect(recommended.compareDocumentPosition(others) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(others).getByRole("button", { name: /^llama\.cpp/ })).toBeInTheDocument();
+    expect(within(others).getByRole("button", { name: /^vLLM/ })).toBeInTheDocument();
 
     const basaltCard = screen.getByRole("group", { name: "Basalt" });
     expect(within(basaltCard).getByText("Found and working")).toBeInTheDocument();
@@ -94,15 +114,15 @@ describe("Engines", () => {
     expect(within(basaltCard).getByText("0.8.0")).toBeInTheDocument();
     expect(within(basaltCard).queryByText("Advanced")).not.toBeInTheDocument();
 
-    const llamaCard = screen.getByRole("group", { name: "llama.cpp" });
-    expect(within(llamaCard).getByText("Found, but the probe failed")).toBeInTheDocument();
+    const llamaCard = screen.getByRole("group", { name: /^llama\.cpp/ });
+    expect(screen.getByRole("button", { name: /^llama\.cpp Found, but it does not run/ })).toBeInTheDocument();
     expect(within(llamaCard).getByText("The program did not answer in time.")).toBeInTheDocument();
     expect(within(llamaCard).getByText("Not known")).toBeInTheDocument();
 
-    const vllmCard = screen.getByRole("group", { name: "vLLM" });
-    expect(within(vllmCard).getByText("Not found")).toBeInTheDocument();
+    const vllmCard = screen.getByRole("group", { name: /^vLLM/ });
+    expect(screen.getByRole("button", { name: /^vLLM Not found/ })).toBeInTheDocument();
     expect(await within(vllmCard).findByText("Advanced")).toBeInTheDocument();
-    expect(within(vllmCard).getByText(/Add the folder that holds a copy of this engine/)).toBeInTheDocument();
+    expect(within(vllmCard).getByText(/Spork uses a copy that is already on this machine/)).toBeInTheDocument();
     expect(within(vllmCard).queryByText("Folder")).not.toBeInTheDocument();
 
     expect(screen.queryByRole("button", { name: /install/i })).not.toBeInTheDocument();
@@ -110,10 +130,10 @@ describe("Engines", () => {
 
   test("counts the models that each engine would serve, with a link to Models", async () => {
     await renderEngines(machineDaemon());
-    const llamaCard = await screen.findByRole("group", { name: "llama.cpp" });
+    const llamaCard = await screen.findByRole("group", { name: /^llama\.cpp/ });
     expect(await within(llamaCard).findByText(/Models on this machine for this engine: 2/)).toBeInTheDocument();
     expect(within(llamaCard).getByRole("link", { name: "Open Models" })).toHaveAttribute("href", "/models");
-    const vllmCard = screen.getByRole("group", { name: "vLLM" });
+    const vllmCard = screen.getByRole("group", { name: /^vLLM/ });
     expect(within(vllmCard).getByText(/Models on this machine for this engine: 0/)).toBeInTheDocument();
   });
 
@@ -251,7 +271,7 @@ describe("the copies of an engine", () => {
     expect(within(items[1] as HTMLElement).getByText("The vision helper is missing.")).toBeInTheDocument();
     expect(within(items[2] as HTMLElement).getByText("Cannot run")).toBeInTheDocument();
     expect(within(items[2] as HTMLElement).getByText("The Python environment is missing.")).toBeInTheDocument();
-    const vllmCard = screen.getByRole("group", { name: "vLLM" });
+    const vllmCard = screen.getByRole("group", { name: /^vLLM/ });
     expect(within(vllmCard).queryByRole("list", { name: /Copies of/ })).not.toBeInTheDocument();
   });
 
@@ -413,8 +433,356 @@ describe("the Advanced badge", () => {
     daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
     daemon.engineReleases.vllm = vllmAdvanced;
     await renderEngines(daemon);
-    const vllmCard = await screen.findByRole("group", { name: "vLLM" });
+    const vllmCard = await screen.findByRole("group", { name: /^vLLM/ });
     expect(await within(vllmCard).findByText("Advanced")).toBeInTheDocument();
     expect(within(screen.getByRole("group", { name: "Basalt" })).queryByText("Advanced")).not.toBeInTheDocument();
+  });
+});
+
+/** A running install of llama.cpp, with one step running. Invented values. */
+function runningLlamaJob(): EngineInstall {
+  return {
+    id: "j-9f8e7d6c5b4a", engine: "llamacpp", version: "0.9.0", make_default: false, state: "running",
+    steps: [
+      { name: "release", state: "done", done_bytes: 0, total_bytes: 0, note: "" },
+      { name: "download", state: "running", done_bytes: 0, total_bytes: 0, note: "" },
+    ],
+    log_tail: [], warnings: [], failed_step: "", code: "", message: "", detail: "",
+    copy_id: "", folder: "", previous_default_version: "", made_default: false, default_error: "",
+    running_on_previous: false, started_at: "2026-01-01T00:00:00Z", ended_at: null,
+  };
+}
+
+describe("the default view", () => {
+  test("Basalt comes first, with one primary action and its details closed", async () => {
+    const daemon = machineDaemon();
+    daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
+    await renderEngines(daemon, false);
+    const recommended = await screen.findByRole("region", { name: "Recommended engine" });
+    expect(within(recommended).getByRole("group", { name: "Basalt" })).toBeInTheDocument();
+    // No copy and no check yet: the one primary action looks for the releases.
+    expect(await within(recommended).findByRole("button", { name: "Check for releases" })).toBeInTheDocument();
+    expect(within(recommended).getByRole("button", { name: "Details and sources", expanded: false })).toBeInTheDocument();
+    expect(within(recommended).queryByRole("button", { name: "Make default" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Engine folders", expanded: false })).toBeInTheDocument();
+  });
+
+  test("llama.cpp and vLLM are rows under Other engines that open in place", async () => {
+    const daemon = machineDaemon();
+    daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
+    // llama.cpp is accepted, so its row starts closed and counts nothing.
+    daemon.engineRepositories.llamacpp = { ...(daemon.engineRepositories.llamacpp as EngineRepository), has_channel: true, trust: "accepted" };
+    const user = userEvent.setup();
+    await renderEngines(daemon, false);
+    const others = await screen.findByRole("region", { name: "Other engines" });
+    expect(within(others).getByRole("button", { name: /^llama\.cpp/, expanded: false })).toBeInTheDocument();
+    expect(within(others).getByRole("button", { name: /^vLLM/, expanded: false })).toBeInTheDocument();
+    // A closed row holds no action and no details.
+    const llamaButton = within(others).getByRole("button", { name: /^llama\.cpp/ });
+    const llamaRow = document.querySelector<HTMLElement>(`[aria-labelledby="${llamaButton.id}"]`);
+    if (llamaRow === null) {
+      throw new Error("the row of llama.cpp has no region");
+    }
+    expect(within(llamaRow).queryByRole("button", { name: "Details and sources" })).not.toBeInTheDocument();
+
+    await user.click(llamaButton);
+    expect(within(llamaRow).getByRole("button", { name: "Details and sources", expanded: false })).toBeInTheDocument();
+    expect(screen.getByText("The program did not answer in time.")).toBeVisible();
+  });
+
+  test("Engine folders is closed, and the link in a card that is Not found opens it", async () => {
+    const daemon = machineDaemon();
+    daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
+    const user = userEvent.setup();
+    await renderEngines(daemon, false);
+    expect(await screen.findByRole("button", { name: "Engine folders", expanded: false })).toBeInTheDocument();
+    const others = await screen.findByRole("region", { name: "Other engines" });
+    await user.click(within(others).getByRole("button", { name: /^vLLM/ }));
+    await user.click(await screen.findByRole("link", { name: "Use a copy that is already on this machine" }));
+    expect(await screen.findByRole("button", { name: "Engine folders", expanded: true })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Folder to add" })).toHaveFocus();
+  });
+
+  test("a link to #folders opens the folders and moves the focus to the Add field", async () => {
+    window.history.replaceState(null, "", "#folders");
+    try {
+      await renderEngines(new FakeDaemon(), false);
+      expect(await screen.findByRole("textbox", { name: "Folder to add" })).toHaveFocus();
+      expect(screen.getByRole("button", { name: "Engine folders", expanded: true })).toBeInTheDocument();
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
+  test("in demo mode the pretend engine is recommended, and Other engines is absent", async () => {
+    await renderEngines(new FakeDaemon(), false);
+    const recommended = await screen.findByRole("region", { name: "Recommended engine" });
+    expect(within(recommended).getByRole("group", { name: "Fake engine" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Other engines" })).not.toBeInTheDocument();
+  });
+
+  test("a repository problem shows outside the details and opens them", async () => {
+    const daemon = machineDaemon();
+    daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
+    daemon.engineRepositories.basalt = {
+      ...(daemon.engineRepositories.basalt as EngineRepository),
+      problem: "The config file names a repository for basalt that Spork cannot follow.",
+    };
+    await renderEngines(daemon, false);
+    expect(await screen.findByText("Spork cannot follow the saved repository")).toBeVisible();
+    // The count on the button says how many problems wait inside, and the details open for them.
+    expect(await screen.findByRole("button", { name: /^Details and sources/, expanded: true })).toBeInTheDocument();
+  });
+
+  test("a running install of a closed row shows its progress above the rows, and not once the row is open", async () => {
+    const daemon = machineDaemon();
+    daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
+    daemon.engineInstalls.llamacpp = [runningLlamaJob()];
+    // A running install needs a release channel, as the daemon has for a real install. The fake daemon answers the install routes only with saved releases.
+    daemon.engineRepositories.llamacpp = { ...(daemon.engineRepositories.llamacpp as EngineRepository), has_channel: true, trust: "accepted" };
+    daemon.engineReleases.llamacpp = {
+      channel: "", engine: "llamacpp", platform: "windows-arm64", checked_at: null, check_error: "",
+      default_version: "", repository: "example/llama", trust: "verified", default_comparable: true,
+      latest: "", can_install: true,
+      install: { advanced: false, needs_confirm: false, download_bytes: 0, disk_bytes: 0, minutes: 0, hosts: [], unpinned_packages: false },
+      releases: [],
+    };
+    const user = userEvent.setup();
+    await renderEngines(daemon, false);
+    expect(await screen.findByText("Installing llama.cpp 0.9.0")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: /^llama\.cpp/ }));
+    await waitFor(() =>
+      expect(screen.getAllByRole("button", { name: "Cancel the install of llama.cpp 0.9.0" })).toHaveLength(1),
+    );
+    expect(screen.queryByText("Installing llama.cpp 0.9.0")).not.toBeInTheDocument();
+  });
+});
+
+describe("a failed install of a closed row", () => {
+  test("shows the failed install above the rows, and the row holds it once it is open", async () => {
+    const daemon = machineDaemon();
+    daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
+    daemon.engineRepositories.llamacpp = { ...(daemon.engineRepositories.llamacpp as EngineRepository), has_channel: true, trust: "accepted" };
+    daemon.engineReleases.llamacpp = {
+      channel: "", engine: "llamacpp", platform: "windows-arm64", checked_at: null, check_error: "",
+      default_version: "", repository: "example/llama", trust: "verified", default_comparable: true,
+      latest: "", can_install: true,
+      install: { advanced: false, needs_confirm: false, download_bytes: 0, disk_bytes: 0, minutes: 0, hosts: [], unpinned_packages: false },
+      releases: [],
+    };
+    daemon.engineInstalls.llamacpp = [
+      {
+        ...runningLlamaJob(), state: "failed", failed_step: "download", code: "", message: "Invented failure of the download.",
+        steps: [{ name: "download", state: "failed", done_bytes: 0, total_bytes: 0, note: "" }],
+      },
+    ];
+    const user = userEvent.setup();
+    await renderEngines(daemon, false);
+    expect(await screen.findByText("The install of llama.cpp 0.9.0 failed")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /^llama\.cpp/ }));
+    await waitFor(() => expect(screen.getAllByText("The install of llama.cpp 0.9.0 failed")).toHaveLength(1));
+  });
+});
+
+describe("a problem inside a closed part", () => {
+  test("a copy that Doctor marks broken counts on Details and sources, which opens", async () => {
+    const daemon = machineDaemon();
+    const broken: EngineInstallation = {
+      id: "c-7a6b5c4d3e2f", folder: "/engines/basalt", program: "/engines/basalt/bin/basalt", version: "0.8.0",
+      adopted: false, health: "broken", problems: [{ code: "invented", message: "Invented problem of the copy." }], default: true,
+    };
+    daemon.engines = [{ ...basalt, installations: [broken] }];
+    await renderEngines(daemon, false);
+    const recommended = await screen.findByRole("region", { name: "Recommended engine" });
+    expect(await within(recommended).findByRole("button", { name: /^Details and sources/, expanded: true })).toBeInTheDocument();
+    expect(screen.getByText("Invented problem of the copy.")).toBeVisible();
+  });
+});
+
+describe("the advanced view", () => {
+  test("Details and sources opens to the copies, the repository and the folder of the engine", async () => {
+    const daemon = machineDaemon();
+    daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install", "engine_copies"] };
+    const defaultCopy: EngineInstallation = {
+      id: "c-1a1b1c1d1e1f2021", folder: "/engines/basalt", program: "/engines/basalt/bin/basalt", version: "0.8.0",
+      adopted: true, health: "ok", problems: [], default: true,
+    };
+    const otherCopy: EngineInstallation = {
+      id: "c-2b2c2d2e2f20", folder: "/opt/invented/basalt", program: "/opt/invented/basalt/bin/basalt", version: "0.7.0",
+      adopted: false, health: "ok", problems: [], default: false,
+    };
+    daemon.engines = [{ ...basalt, installations: [defaultCopy, otherCopy] }];
+    daemon.engineReleases.basalt = checkedReleases("basalt", [releaseOf("0.10.0"), releaseOf("0.9.0", { newer: false })]);
+    const user = userEvent.setup();
+    await renderEngines(daemon, false);
+    const recommended = await screen.findByRole("region", { name: "Recommended engine" });
+    expect(within(recommended).queryByRole("region", { name: "Repository" })).not.toBeInTheDocument();
+
+    await user.click(within(recommended).getByRole("button", { name: "Details and sources" }));
+    expect(await within(recommended).findByRole("list", { name: "Other releases" })).toBeVisible();
+    expect(within(recommended).getByText("/opt/invented/basalt")).toBeVisible();
+    expect(await within(recommended).findByRole("button", { name: "Make the copy in /opt/invented/basalt the default" })).toBeVisible();
+    expect(within(recommended).getByRole("region", { name: "Repository" })).toBeVisible();
+  });
+});
+
+/** A user-event session for one test step. */
+function user() {
+  return userEvent.setup();
+}
+
+/** One release of an engine, with the fields that the page reads. Invented values. */
+function releaseOf(version: string, extra: Partial<EngineRelease> = {}): EngineRelease {
+  return {
+    checksum: EngineChecksumSigned, version, tag: `v${version}`, published_at: "2026-01-01T00:00:00Z", prerelease: false,
+    notes: "", notes_cut: false, signed: true, archive_bytes: 97_051_989, installed: false, newer: true, verified: true,
+    installable: true, blocked: "", ...extra,
+  };
+}
+
+/** The checked releases of an engine, with a channel that is accepted. Invented values. */
+function checkedReleases(engine: string, releases: EngineRelease[], extra: Partial<EngineReleases> = {}): EngineReleases {
+  return {
+    channel: "", engine, platform: "windows-arm64", checked_at: "2026-01-01T00:00:00Z", check_error: "",
+    default_version: "", repository: `example/${engine}`, trust: "accepted", default_comparable: true, latest: "",
+    can_install: true,
+    install: { advanced: false, needs_confirm: false, download_bytes: 0, disk_bytes: 0, minutes: 0, hosts: [], unpinned_packages: false },
+    releases, ...extra,
+  };
+}
+
+/** Makes the channel of llama.cpp accepted, so the page offers its releases. */
+function acceptedLlama(daemon: FakeDaemon): void {
+  daemon.engineRepositories.llamacpp = { ...(daemon.engineRepositories.llamacpp as EngineRepository), has_channel: true, trust: "accepted" };
+}
+
+const installFeature = (daemon: FakeDaemon): void => {
+  daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
+};
+
+describe("the problems that a closed part holds", () => {
+  test("a failed read of the repository shows outside the details, with Try again, on the card and on a closed row", async () => {
+    const daemon = machineDaemon();
+    installFeature(daemon);
+    daemon.failRepositoryRead = true;
+    await renderEngines(daemon, false);
+    const recommended = await screen.findByRole("region", { name: "Recommended engine" });
+    expect(await within(recommended).findByText("Spork could not read the repository of this engine")).toBeVisible();
+    expect(within(recommended).getByRole("button", { name: "Try again" })).toBeVisible();
+    expect(within(recommended).getByRole("button", { name: /^Details and sources/, expanded: true })).toBeInTheDocument();
+
+    const others = screen.getByRole("region", { name: "Other engines" });
+    await waitFor(() => expect(within(others).getAllByRole("button", { name: "Try again" })).toHaveLength(2));
+    // The row opens once for its problem, and its count shows on its button.
+    expect(within(others).getByRole("button", { name: /^llama\.cpp.*1 to fix/, expanded: true })).toBeInTheDocument();
+
+    daemon.failRepositoryRead = false;
+    await user().click(within(recommended).getByRole("button", { name: "Try again" }));
+    await waitFor(() =>
+      expect(within(recommended).queryByText("Spork could not read the repository of this engine")).not.toBeInTheDocument(),
+    );
+  });
+
+  test("a running install of an open row still shows its progress when the repository read fails", async () => {
+    const daemon = machineDaemon();
+    installFeature(daemon);
+    daemon.failRepositoryRead = true;
+    daemon.engineReleases.llamacpp = checkedReleases("llamacpp", []);
+    daemon.engineInstalls.llamacpp = [runningLlamaJob()];
+    await renderEngines(daemon, false);
+    await user().click(await screen.findByRole("button", { name: /^llama\.cpp/ }));
+    expect(await screen.findByRole("button", { name: "Cancel the install of llama.cpp 0.9.0" })).toBeInTheDocument();
+  });
+
+  test("a failed read of the releases shows the notice and Try again, with the details closed", async () => {
+    const daemon = machineDaemon();
+    installFeature(daemon);
+    daemon.failReleaseRead = true;
+    await renderEngines(daemon, false);
+    const recommended = await screen.findByRole("region", { name: "Recommended engine" });
+    expect(await within(recommended).findByText("Spork could not read the releases of this engine.")).toBeVisible();
+    expect(within(recommended).getByRole("button", { name: "Try again" })).toBeVisible();
+    expect(within(recommended).getByRole("button", { name: "Details and sources", expanded: false })).toBeInTheDocument();
+  });
+
+  test("an offline check failure shows the notice, and the check button stays usable", async () => {
+    const daemon = machineDaemon();
+    installFeature(daemon);
+    daemon.failReleaseCheck = true;
+    const user = userEvent.setup();
+    await renderEngines(daemon, false);
+    const recommended = await screen.findByRole("region", { name: "Recommended engine" });
+    await user.click(await within(recommended).findByRole("button", { name: "Check for releases" }));
+    expect(await within(recommended).findByText("Spork could not check for updates")).toBeVisible();
+    expect(within(recommended).getByRole("button", { name: "Check for releases" })).toBeEnabled();
+  });
+});
+
+describe("the buttons of the page", () => {
+  test("with a row open that offers an install, the page holds one primary button, on the recommended engine", async () => {
+    const daemon = machineDaemon();
+    installFeature(daemon);
+    acceptedLlama(daemon);
+    daemon.engineReleases.llamacpp = checkedReleases("llamacpp", [releaseOf("0.9.0")]);
+    await renderEngines(daemon);
+    const recommended = screen.getByRole("region", { name: "Recommended engine" });
+    // The Button component sets data-variant to its variant: only the primary one is counted here.
+    const primaries = Array.from(document.querySelectorAll<HTMLElement>('button[data-variant="primary"]'));
+    expect(primaries).toHaveLength(1);
+    expect(recommended.contains(primaries[0] ?? null)).toBe(true);
+    expect(screen.getByRole("button", { name: "Install llama.cpp 0.9.0" })).toHaveAttribute("data-variant", "plain");
+  });
+
+  test("the hash of the page opens the folders when it changes on a mounted page, and focuses the Add field", async () => {
+    await renderEngines(new FakeDaemon(), false);
+    expect(await screen.findByRole("button", { name: "Engine folders", expanded: false })).toBeInTheDocument();
+    try {
+      window.history.replaceState(null, "", "#folders");
+      act(() => {
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+      });
+      expect(await screen.findByRole("button", { name: "Engine folders", expanded: true })).toBeInTheDocument();
+      expect(await screen.findByRole("textbox", { name: "Folder to add" })).toHaveFocus();
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+});
+
+describe("an install that a closed row keeps", () => {
+  test("an install started from an open row stays visible with Cancel after the row closes", async () => {
+    const daemon = machineDaemon();
+    installFeature(daemon);
+    acceptedLlama(daemon);
+    daemon.engineReleases.llamacpp = checkedReleases("llamacpp", [releaseOf("0.9.0")]);
+    const user = userEvent.setup();
+    await renderEngines(daemon, false);
+    const others = await screen.findByRole("region", { name: "Other engines" });
+    const llamaButton = within(others).getByRole("button", { name: /^llama\.cpp/ });
+    await user.click(llamaButton);
+    await user.click(await screen.findByRole("button", { name: "Install llama.cpp 0.9.0" }));
+    await screen.findByRole("button", { name: "Cancel the install of llama.cpp 0.9.0" });
+
+    await user.click(llamaButton);
+    expect(await screen.findByText("Installing llama.cpp 0.9.0")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Cancel the install of llama.cpp 0.9.0" })).toBeEnabled();
+  });
+
+  test("an engine that needs a confirmation opened from a row sends confirm true only from Install", async () => {
+    const daemon = machineDaemon();
+    installFeature(daemon);
+    acceptedLlama(daemon);
+    daemon.engineReleases.llamacpp = checkedReleases("llamacpp", [releaseOf("0.9.0")], {
+      install: { advanced: false, needs_confirm: true, download_bytes: 0, disk_bytes: 0, minutes: 0, hosts: [], unpinned_packages: false },
+    });
+    const user = userEvent.setup();
+    await renderEngines(daemon, false);
+    await user.click(await screen.findByRole("button", { name: /^llama\.cpp/ }));
+    await user.click(await screen.findByRole("button", { name: "Install llama.cpp 0.9.0" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Install llama.cpp 0.9.0?" });
+    expect(daemon.installRequests).toEqual([]);
+    await user.click(within(dialog).getByRole("button", { name: "Install" }));
+    await waitFor(() => expect(daemon.installRequests).toEqual([{ version: "0.9.0", make_default: false, confirm: true }]));
   });
 });

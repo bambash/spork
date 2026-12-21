@@ -8,6 +8,7 @@ import {
   checksumKey,
   chosenSource,
   fieldErrorOf,
+  offersReleases,
   hasNoRepository,
   isDefaultRepository,
   sourceChoiceLabel,
@@ -139,5 +140,17 @@ describe("the builds of llama.cpp", () => {
     expect(unavailableKey(release)).toBe("engines.release.blocked.noChecksum");
     expect(unavailableKey({ ...release, checksum: EngineChecksumForge, installable: false })).toBe("engines.release.blocked.other");
     expect(unavailableKey({ ...release, installable: false, blocked: "no_archive" })).toBe("engines.release.blocked.noArchive");
+  });
+});
+
+describe("offersReleases", () => {
+  test("the channel is offered only without a repository problem", () => {
+    expect(offersReleases(repoOf({ has_channel: true, problem: "" }))).toBe(true);
+    expect(offersReleases(repoOf({ has_channel: true, problem: "The config file names a repository that cannot be followed." }))).toBe(false);
+    expect(offersReleases(repoOf({ has_channel: false, problem: "" }))).toBe(false);
+  });
+
+  test("offers nothing before the repository is read", () => {
+    expect(offersReleases(undefined)).toBe(false);
   });
 });
