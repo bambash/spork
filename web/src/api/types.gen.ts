@@ -5459,6 +5459,485 @@ export interface UpdateSettingsRequest {
 }
 
 //////////
+// source: prep.go
+
+/**
+ * TopicPrepJob is the topic of the event that a prep job sends when it
+ * changes: a phase starts, the progress moves (at most twice a second), or
+ * the output changes. Its data is a PrepJob.
+ */
+export const TopicPrepJob = "prep.job";
+/**
+ * TopicPrepJobFinished is the topic of the last event of a job, when it is
+ * done, failed, cancelled or interrupted. Its data is the PrepJob.
+ */
+export const TopicPrepJobFinished = "prep.job.finished";
+/**
+ * PrepSourceGGUF is a GGUF model file.
+ */
+export const PrepSourceGGUF = "gguf";
+/**
+ * PrepSourceCheckpoint is a folder of safetensors files.
+ */
+export const PrepSourceCheckpoint = "checkpoint";
+/**
+ * PrepJobRunning is a job that has not ended.
+ */
+export const PrepJobRunning = "running";
+/**
+ * PrepJobDone is a job that published its pack.
+ */
+export const PrepJobDone = "done";
+/**
+ * PrepJobFailed is a job that stopped on an error. Its code says which.
+ */
+export const PrepJobFailed = "failed";
+/**
+ * PrepJobCancelled is a job that the user cancelled.
+ */
+export const PrepJobCancelled = "cancelled";
+/**
+ * PrepJobInterrupted is a job that the daemon found unfinished after a restart.
+ */
+export const PrepJobInterrupted = "interrupted";
+/**
+ * PrepPhasePreflight is the phase before the converter starts.
+ */
+export const PrepPhasePreflight = "preflight";
+/**
+ * PrepPhaseConverter is the phase in which the converter is made ready.
+ */
+export const PrepPhaseConverter = "converter";
+/**
+ * PrepPhaseConvert is the phase in which the converter runs.
+ */
+export const PrepPhaseConvert = "convert";
+/**
+ * PrepPhaseVerify is the phase in which the pack is checked.
+ */
+export const PrepPhaseVerify = "verify";
+/**
+ * PrepPhasePublish is the phase in which the pack gets its names in the
+ * models folder.
+ */
+export const PrepPhasePublish = "publish";
+/**
+ * PrepConverterReady means that a converter for the version is on disk.
+ */
+export const PrepConverterReady = "ready";
+/**
+ * PrepConverterDownload means that a converter needs a download first.
+ */
+export const PrepConverterDownload = "download";
+/**
+ * PrepConverterNotSupported means that Spork has no converter for the version.
+ */
+export const PrepConverterNotSupported = "not_supported";
+/**
+ * PrepConverterNoEngine means that no Basalt copy is installed.
+ */
+export const PrepConverterNoEngine = "no_engine";
+/**
+ * PrepNoticeNoDrafter says that a converted pack has no tuned drafter.
+ */
+export const PrepNoticeNoDrafter = "no_drafter";
+/**
+ * PrepNoticeUnmeasuredRecipe says that the recipe was not run on the reference machine.
+ */
+export const PrepNoticeUnmeasuredRecipe = "unmeasured_recipe";
+/**
+ * PrepNoticeConverterDownload says that the converter is downloaded at the start.
+ */
+export const PrepNoticeConverterDownload = "converter_download";
+/**
+ * PrepNoticeRAMUnknown says that the free RAM could not be read.
+ */
+export const PrepNoticeRAMUnknown = "ram_unknown";
+/**
+ * PrepNoticeSpaceUnknown says that the free space could not be read.
+ */
+export const PrepNoticeSpaceUnknown = "space_unknown";
+/**
+ * PrepFailureCancelled means that the user cancelled the job.
+ */
+export const PrepFailureCancelled = "cancelled";
+/**
+ * PrepFailureInterrupted means that the daemon stopped during the job.
+ */
+export const PrepFailureInterrupted = "interrupted";
+/**
+ * PrepFailureConverterMissing means that no converter exists for the version.
+ */
+export const PrepFailureConverterMissing = "converter_missing";
+/**
+ * PrepFailureConverterDownload means that the converter download failed.
+ */
+export const PrepFailureConverterDownload = "converter_download_failed";
+/**
+ * PrepFailureConverterVerify means that a downloaded converter file does not match its pin.
+ */
+export const PrepFailureConverterVerify = "converter_verify_failed";
+/**
+ * PrepFailureConverter means that the converter stopped with an error.
+ */
+export const PrepFailureConverter = "converter_failed";
+/**
+ * PrepFailureVerify means that the pack did not pass verification.
+ */
+export const PrepFailureVerify = "verify_failed";
+/**
+ * PrepFailurePublish means that the pack could not get its names in the models folder.
+ */
+export const PrepFailurePublish = "publish_failed";
+/**
+ * PrepFailureOutputExists means that a pack with the name is already there.
+ */
+export const PrepFailureOutputExists = "output_exists";
+/**
+ * PrepFailureInternal means that Spork failed for a reason that the user cannot act on.
+ */
+export const PrepFailureInternal = "internal_error";
+/**
+ * PrepWarningSlowerPack is the warning of a job whose pack the converter says is
+ * slower than an official pack. It is the upstream form of the drafter notice.
+ */
+export const PrepWarningSlowerPack = "slower_pack";
+/**
+ * PrepRecipe is one recipe of the table.
+ */
+export interface PrepRecipe {
+  /**
+   * ID names the recipe.
+   */
+  id: string;
+  /**
+   * Source is PrepSourceGGUF or PrepSourceCheckpoint.
+   */
+  source: string;
+  /**
+   * Architectures lists the values of the source that the recipe accepts.
+   */
+  architectures: string[];
+  /**
+   * EngineVersions lists the Basalt versions that the recipe supports.
+   */
+  engine_versions: string[];
+  /**
+   * Measured is true when the recipe ran to a working pack on the reference machine.
+   */
+  measured: boolean;
+  /**
+   * FieldNotes lists the field notes that the recipe depends on.
+   */
+  field_notes: string[];
+}
+/**
+ * PrepSource is a model that prep can convert.
+ */
+export interface PrepSource {
+  /**
+   * ModelID is the ID of the model in the library.
+   */
+  model_id: string;
+  /**
+   * Title is the name that the workbench shows.
+   */
+  title: string;
+  /**
+   * Source is PrepSourceGGUF or PrepSourceCheckpoint.
+   */
+  source: string;
+  /**
+   * SizeBytes is the total size of the files of the model.
+   */
+  size_bytes: number /* int64 */;
+  /**
+   * Architecture is the architecture of the model as the library reads it.
+   */
+  architecture: string;
+  /**
+   * Recipes lists the IDs of the recipes that apply with the default copy.
+   */
+  recipes: string[];
+}
+/**
+ * PrepEngine is the Basalt copy that prep uses.
+ */
+export interface PrepEngine {
+  /**
+   * Version is the version of the copy. It is empty when there is no copy.
+   */
+  version: string;
+  /**
+   * Converter is a PrepConverter value.
+   */
+  converter: string;
+}
+/**
+ * PrepOverview is the state of prep that the workbench shows.
+ */
+export interface PrepOverview {
+  /**
+   * Engine is the Basalt copy and the state of its converter.
+   */
+  engine: PrepEngine;
+  /**
+   * Recipes lists every recipe of the table.
+   */
+  recipes: PrepRecipe[];
+  /**
+   * Sources lists the models that prep can convert.
+   */
+  sources: PrepSource[];
+  /**
+   * Jobs lists the jobs, the running one first.
+   */
+  jobs: PrepJob[];
+}
+/**
+ * PrepRequest asks for a plan or starts a job.
+ */
+export interface PrepRequest {
+  /**
+   * ModelID is the ID of the model to convert.
+   */
+  model_id: string;
+  /**
+   * RecipeID is the ID of the recipe to run.
+   */
+  recipe_id: string;
+}
+/**
+ * PrepBlocker is a reason that a start is refused.
+ */
+export interface PrepBlocker {
+  /**
+   * Code is one of the CodePrep values.
+   */
+  code: string;
+  /**
+   * Detail holds the values of the code, or an empty object.
+   */
+  detail: { [key: string]: unknown};
+}
+/**
+ * PrepPlan is what a start would do. It says what blocks the start.
+ */
+export interface PrepPlan {
+  /**
+   * ModelID is the ID of the model to convert.
+   */
+  model_id: string;
+  /**
+   * RecipeID is the ID of the recipe to run.
+   */
+  recipe_id: string;
+  /**
+   * EngineVersion is the version of the Basalt copy. It is empty when there is no copy.
+   */
+  engine_version: string;
+  /**
+   * OutputName is the stem of the pack.
+   */
+  output_name: string;
+  /**
+   * OutputPath is the path of the first file of the pack in the models folder.
+   */
+  output_path: string;
+  /**
+   * SourceBytes is the total size of the source.
+   */
+  source_bytes: number /* int64 */;
+  /**
+   * EstimateBytes is the expected size of the pack.
+   */
+  estimate_bytes: number /* int64 */;
+  /**
+   * NeedFreeBytes is the free space that a start needs.
+   */
+  need_free_bytes: number /* int64 */;
+  /**
+   * FreeBytes is the free space of the models folder, or null when unknown.
+   */
+  free_bytes: number | null;
+  /**
+   * NeedRAMBytes is the free RAM that a start needs.
+   */
+  need_ram_bytes: number /* int64 */;
+  /**
+   * AvailableRAMBytes is the free RAM, or null when unknown.
+   */
+  available_ram_bytes: number | null;
+  /**
+   * EstimateSeconds is the time that earlier jobs of the recipe took, or null when there is none.
+   */
+  estimate_seconds: number | null;
+  /**
+   * LoadedModels is the number of engine instances that may run.
+   */
+  loaded_models: number /* int */;
+  /**
+   * Command is the converter command line, without secrets.
+   */
+  command: string[];
+  /**
+   * Notices lists the notices of the plan.
+   */
+  notices: string[];
+  /**
+   * Blockers lists the reasons that a start is refused.
+   */
+  blockers: PrepBlocker[];
+}
+/**
+ * PrepJob is one prep job, running or ended.
+ */
+export interface PrepJob {
+  /**
+   * ID names the job.
+   */
+  id: string;
+  /**
+   * ModelID is the ID of the source model.
+   */
+  model_id: string;
+  /**
+   * SourceTitle is the name of the source model.
+   */
+  source_title: string;
+  /**
+   * RecipeID is the ID of the recipe that the job runs.
+   */
+  recipe_id: string;
+  /**
+   * EngineVersion is the version of the Basalt copy that the job used.
+   */
+  engine_version: string;
+  /**
+   * OutputName is the stem of the pack.
+   */
+  output_name: string;
+  /**
+   * OutputPath is the path of the first file of the pack, once it is published.
+   */
+  output_path: string;
+  /**
+   * State is a PrepJob state.
+   */
+  state: string;
+  /**
+   * Phase is a PrepPhase value. It is empty when the job has ended.
+   */
+  phase: string;
+  /**
+   * DoneBytes is the work done in the phase.
+   */
+  done_bytes: number /* int64 */;
+  /**
+   * TotalBytes is the work of the phase: the estimate in convert, the pack
+   * bytes in verify, and the download size in converter.
+   */
+  total_bytes: number /* int64 */;
+  /**
+   * Section is the name of the section that the converter wrote last.
+   */
+  section: string;
+  /**
+   * LogTail holds the last lines of the converter output.
+   */
+  log_tail: string[];
+  /**
+   * Warnings lists the warnings of the job, such as PrepWarningSlowerPack.
+   */
+  warnings: string[];
+  /**
+   * Code is a PrepFailure value. It is empty when the job did not fail.
+   */
+  code: string;
+  /**
+   * Message is the reason for people. It holds no path.
+   */
+  message: string;
+  /**
+   * Detail holds the last lines of the converter output of a failure.
+   */
+  detail: string;
+  /**
+   * PackBytes is the size of the pack when it was verified.
+   */
+  pack_bytes: number /* int64 */;
+  /**
+   * StartedAt is when the job started.
+   */
+  started_at: string /* RFC 3339 */;
+  /**
+   * EndedAt is when the job ended, or null while it runs.
+   */
+  ended_at: string /* RFC 3339 */ | null;
+}
+/**
+ * PrepJobList lists the jobs of prep.
+ */
+export interface PrepJobList {
+  /**
+   * Jobs lists the jobs, newest first, at most 20. The running job comes first.
+   */
+  jobs: PrepJob[];
+}
+/**
+ * CodePrepRecipeNotFound means that no recipe has the ID. It is a 404.
+ */
+export const CodePrepRecipeNotFound = "prep_recipe_not_found";
+/**
+ * CodePrepSourceNotFound means that the library holds no model with the ID. It is a 404.
+ */
+export const CodePrepSourceNotFound = "prep_source_not_found";
+/**
+ * CodePrepRecipeNotForSource means that the recipe does not convert the source. It is a 409.
+ */
+export const CodePrepRecipeNotForSource = "prep_recipe_not_for_source";
+/**
+ * CodePrepJobRunning means that a job runs. It is a 409 with the detail "job".
+ */
+export const CodePrepJobRunning = "prep_job_running";
+/**
+ * CodePrepJobNotFound means that no job has the ID. It is a 404.
+ */
+export const CodePrepJobNotFound = "prep_job_not_found";
+/**
+ * CodePrepJobEnded means that the job has already ended. It is a 409.
+ */
+export const CodePrepJobEnded = "prep_job_ended";
+/**
+ * CodePrepModelLoaded means that an engine instance may run. It is a 409 with the detail "instances".
+ */
+export const CodePrepModelLoaded = "prep_model_loaded";
+/**
+ * CodePrepRAMLow means that the free RAM is below the need. It is a 409 with the details "available_bytes" and "need_bytes".
+ */
+export const CodePrepRAMLow = "prep_ram_low";
+/**
+ * CodePrepNoSpace means that the free space is below the need. It is a 409 with the details "free_bytes" and "need_bytes".
+ */
+export const CodePrepNoSpace = "prep_no_space";
+/**
+ * CodePrepNoModelsFolder means that no models folder is set. It is a 409.
+ */
+export const CodePrepNoModelsFolder = "prep_no_models_folder";
+/**
+ * CodePrepOutputExists means that a pack with the name is already there. It is a 409 with the detail "name".
+ */
+export const CodePrepOutputExists = "prep_output_exists";
+/**
+ * CodePrepNoEngine means that no Basalt copy is installed. It is a 409.
+ */
+export const CodePrepNoEngine = "prep_no_engine";
+/**
+ * CodePrepConverterMissing means that Spork has no converter for the version. It is a 409 with the detail "version".
+ */
+export const CodePrepConverterMissing = "prep_converter_missing";
+
+//////////
 // source: settings.go
 
 /**

@@ -1,0 +1,511 @@
+package prep
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/models/basaltpack"
+	"github.com/bambash/spork/internal/proc"
+)
+
+// blockConverter waits until it is stopped. It writes nothing.
+func blockConverter(ctx context.Context, _ proc.Spec) int {
+	<-ctx.Done()
+	return 1
+}
+
+// stateOf reads the state file of the harness.
+func stateOf(t *testing.T, h *harness) stateFile {
+	t.Helper()
+	st, err := loadState(filepath.Join(h.home, "state", "prep.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+// packFiles returns the names of the .basalt files in the models folder.
+func packFiles(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".basalt") {
+			out = append(out, e.Name())
+		}
+	}
+	return out
+}
+
+func TestPlanListsEveryBlocker(t *testing.T) {
+	tests := []struct {
+		name string
+		edit func(h *harness)
+		code string
+	}{
+		{"no engine", func(h *harness) { h.engines.eng = Engine{} }, apitypes.CodePrepNoEngine},
+		{"recipe not for source", func(h *harness) { h.sources.list[0].Architecture = "llama" }, apitypes.CodePrepRecipeNotForSource},
+		{"converter missing", func(h *harness) { h.convs.state = apitypes.PrepConverterNotSupported }, apitypes.CodePrepConverterMissing},
+		{"job running", func(h *harness) { h.svc.cur = &job{view: apitypes.PrepJob{ID: "p-running"}} }, apitypes.CodePrepJobRunning},
+		{"no models folder", func(h *harness) { h.models = "" }, apitypes.CodePrepNoModelsFolder},
+		{"output exists", func(h *harness) {
+			writeFile(t, filepath.Join(h.models, "Example-7B-Q4_K_M.basalt"), "pack")
+		}, apitypes.CodePrepOutputExists},
+		{"model loaded", func(h *harness) { h.fleet.busy = 1 }, apitypes.CodePrepModelLoaded},
+		{"ram low", func(h *harness) { h.mem.avail = 1 << 30 }, apitypes.CodePrepRAMLow},
+		{"no space", func(h *harness) { h.space.free = 1 << 20 }, apitypes.CodePrepNoSpace},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t, nil, nil)
+			tt.edit(h)
+			plan, err := h.svc.Plan(context.Background(), h.request())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(plan.Blockers) != 1 || plan.Blockers[0].Code != tt.code {
+				t.Fatalf("blockers = %+v, want exactly %s", plan.Blockers, tt.code)
+			}
+			if plan.Blockers[0].Detail == nil {
+				t.Errorf("the blocker has no detail object")
+			}
+		})
+	}
+}
+
+func TestPlanCleanHasNoBlockers(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	plan, err := h.svc.Plan(context.Background(), h.request())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Blockers) != 0 {
+		t.Fatalf("blockers = %+v, want none", plan.Blockers)
+	}
+	for _, want := range []string{apitypes.PrepNoticeNoDrafter, apitypes.PrepNoticeUnmeasuredRecipe} {
+		if !slices.Contains(plan.Notices, want) {
+			t.Errorf("notices %v do not hold %s", plan.Notices, want)
+		}
+	}
+	if len(plan.Command) == 0 {
+		t.Errorf("the plan has no command")
+	}
+	if plan.EstimateSeconds != nil {
+		t.Errorf("EstimateSeconds = %d, want null without history", *plan.EstimateSeconds)
+	}
+}
+
+func TestStartRefusesWithTheBlockerCode(t *testing.T) {
+	tests := []struct {
+		name string
+		edit func(h *harness)
+		code string
+	}{
+		{"no engine", func(h *harness) { h.engines.eng = Engine{} }, apitypes.CodePrepNoEngine},
+		{"recipe not for source", func(h *harness) { h.sources.list[0].Architecture = "llama" }, apitypes.CodePrepRecipeNotForSource},
+		{"converter missing", func(h *harness) { h.convs.state = apitypes.PrepConverterNotSupported }, apitypes.CodePrepConverterMissing},
+		{"no models folder", func(h *harness) { h.models = "" }, apitypes.CodePrepNoModelsFolder},
+		{"model loaded", func(h *harness) { h.fleet.busy = 2 }, apitypes.CodePrepModelLoaded},
+		{"ram low", func(h *harness) { h.mem.avail = 1 << 30 }, apitypes.CodePrepRAMLow},
+		{"no space", func(h *harness) { h.space.free = 1 << 20 }, apitypes.CodePrepNoSpace},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t, nil, nil)
+			tt.edit(h)
+			_, err := h.svc.Start(context.Background(), h.request())
+			if got := errorCode(err); got != tt.code {
+				t.Fatalf("Start error code = %q (%v), want %q", got, err, tt.code)
+			}
+			if h.procs.startedSpecs() != nil {
+				t.Errorf("a refused start ran a process")
+			}
+		})
+	}
+}
+
+func TestStartRefusesUnknownRecipeAndModel(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	ctx := context.Background()
+	_, err := h.svc.Start(ctx, apitypes.PrepRequest{ModelID: h.src.ModelID, RecipeID: "no-such-recipe"})
+	if got := errorCode(err); got != apitypes.CodePrepRecipeNotFound {
+		t.Errorf("unknown recipe: code = %q, want %q", got, apitypes.CodePrepRecipeNotFound)
+	}
+	_, err = h.svc.Start(ctx, apitypes.PrepRequest{ModelID: "no-such-model", RecipeID: "gguf-deepseek41"})
+	if got := errorCode(err); got != apitypes.CodePrepSourceNotFound {
+		t.Errorf("unknown model: code = %q, want %q", got, apitypes.CodePrepSourceNotFound)
+	}
+}
+
+func TestStartRefusesASecondJob(t *testing.T) {
+	h := newHarness(t, blockConverter, nil)
+	ctx := context.Background()
+	first, err := h.svc.Start(ctx, h.request())
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-h.procs.started
+	_, err = h.svc.Start(ctx, h.request())
+	var pe *Error
+	if !errors.As(err, &pe) || pe.Code != apitypes.CodePrepJobRunning {
+		t.Fatalf("second start error = %v, want %s", err, apitypes.CodePrepJobRunning)
+	}
+	if pe.Detail["job"] != first.ID {
+		t.Errorf("detail job = %v, want %s", pe.Detail["job"], first.ID)
+	}
+	if _, err := h.svc.Cancel(ctx, first.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestJobSucceeds(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	started, err := h.svc.Start(context.Background(), h.request())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if started.State != apitypes.PrepJobRunning || started.Phase != apitypes.PrepPhasePreflight {
+		t.Errorf("start returned state %q phase %q", started.State, started.Phase)
+	}
+	end := h.waitEnd()
+	if end.State != apitypes.PrepJobDone || end.Code != "" {
+		t.Fatalf("job ended with state %q code %q (%s)", end.State, end.Code, end.Message)
+	}
+	want := filepath.Join(h.models, "Example-7B-Q4_K_M.basalt")
+	if end.OutputPath != want {
+		t.Errorf("OutputPath = %q, want %q", end.OutputPath, want)
+	}
+	if _, err := os.Stat(want); err != nil {
+		t.Errorf("the pack is not published: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(h.models, workFolder, started.ID)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the work folder is still there: %v", err)
+	}
+	st := stateOf(t, h)
+	if st.Running != nil || len(st.History) != 1 {
+		t.Fatalf("state = running %v, history %d; want none running and one record", st.Running, len(st.History))
+	}
+	rec := st.History[0]
+	if rec.RecipeID != "gguf-deepseek41" || rec.EngineVersion != "0.10.0" || len(rec.SourceFiles) != 1 || rec.PackBytes == 0 || rec.State != apitypes.PrepJobDone {
+		t.Errorf("record = %+v", rec)
+	}
+	if n := h.events.count(apitypes.TopicPrepJob); n < 1 {
+		t.Errorf("prep.job events = %d, want at least one", n)
+	}
+	if n := h.events.count(apitypes.TopicPrepJobFinished); n != 1 {
+		t.Errorf("prep.job.finished events = %d, want one", n)
+	}
+	if holds, releases := h.guard.counts(); holds != 1 || releases != 1 {
+		t.Errorf("guard held %d and released %d times, want once each", holds, releases)
+	}
+	if len(h.ended) != 0 {
+		t.Errorf("OnEnd was called more than once")
+	}
+}
+
+func TestJobPublishesEveryPart(t *testing.T) {
+	run := func(_ context.Context, spec proc.Spec) int {
+		base := strings.TrimSuffix(argValue(spec.Args, "--out"), ".basalt")
+		_ = os.WriteFile(base+"-01.basalt", []byte("a"), 0o600)
+		_ = os.WriteFile(base+"-02.basalt", []byte("b"), 0o600)
+		appendLine(spec.LogFile, "done: 2 sections, 0.001 GiB, 1.0 s -> "+base+"-01.basalt")
+		return 0
+	}
+	verify := func(_ context.Context, path string, _ func(done, total int64)) (*basaltpack.Info, error) {
+		second := filepath.Join(filepath.Dir(path), strings.Replace(filepath.Base(path), "-01", "-02", 1))
+		return &basaltpack.Info{
+			Parts: []basaltpack.Part{
+				{Index: 0, Path: path, StatedBytes: 1, Present: true},
+				{Index: 1, Path: second, StatedBytes: 1, Present: true},
+			},
+			StatedBytes: 2,
+		}, nil
+	}
+	h := newHarness(t, run, func(o *Options, _ *harness) { o.Verify = verify })
+	if _, err := h.svc.Start(context.Background(), h.request()); err != nil {
+		t.Fatal(err)
+	}
+	if end := h.waitEnd(); end.State != apitypes.PrepJobDone {
+		t.Fatalf("job ended with state %q code %q", end.State, end.Code)
+	}
+	for _, name := range []string{"Example-7B-Q4_K_M-01.basalt", "Example-7B-Q4_K_M-02.basalt"} {
+		if _, err := os.Stat(filepath.Join(h.models, name)); err != nil {
+			t.Errorf("part %s is not published: %v", name, err)
+		}
+	}
+}
+
+func TestJobFailsWhenTheConverterFails(t *testing.T) {
+	h := newHarness(t, failConverter, nil)
+	if _, err := h.svc.Start(context.Background(), h.request()); err != nil {
+		t.Fatal(err)
+	}
+	end := h.waitEnd()
+	if end.State != apitypes.PrepJobFailed || end.Code != apitypes.PrepFailureConverter {
+		t.Fatalf("job ended with state %q code %q", end.State, end.Code)
+	}
+	if !strings.Contains(end.Message, "bad input") {
+		t.Errorf("message %q does not hold the converter error", end.Message)
+	}
+	if !strings.Contains(end.Detail, "bad input") {
+		t.Errorf("detail %q does not hold the converter tail", end.Detail)
+	}
+	if got := packFiles(t, h.models); len(got) != 0 {
+		t.Errorf("a failed job left packs %v", got)
+	}
+}
+
+func TestJobFailsVerification(t *testing.T) {
+	verify := func(context.Context, string, func(done, total int64)) (*basaltpack.Info, error) {
+		return nil, fmt.Errorf("%w: section %q", ErrHashMismatch, "layers/0")
+	}
+	h := newHarness(t, nil, func(o *Options, _ *harness) { o.Verify = verify })
+	started, err := h.svc.Start(context.Background(), h.request())
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := h.waitEnd()
+	if end.State != apitypes.PrepJobFailed || end.Code != apitypes.PrepFailureVerify {
+		t.Fatalf("job ended with state %q code %q", end.State, end.Code)
+	}
+	if !strings.Contains(end.Message, "layers/0") {
+		t.Errorf("message %q does not name the section", end.Message)
+	}
+	if got := packFiles(t, h.models); len(got) != 0 {
+		t.Errorf("a pack that failed verification was published: %v", got)
+	}
+	if _, err := os.Stat(filepath.Join(h.models, workFolder, started.ID)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the work folder is still there: %v", err)
+	}
+}
+
+func TestCancelEndsTheTreeAndRemovesThePartialPack(t *testing.T) {
+	h := newHarness(t, hangConverter, nil)
+	ctx := context.Background()
+	started, err := h.svc.Start(ctx, h.request())
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-h.procs.started
+	work := filepath.Join(h.models, workFolder, started.ID)
+	if _, err := os.Stat(filepath.Join(work, "out")); err != nil {
+		t.Fatalf("the converter did not reach its work folder: %v", err)
+	}
+	end, err := h.svc.Cancel(ctx, started.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if end.State != apitypes.PrepJobCancelled || end.Code != apitypes.PrepFailureCancelled {
+		t.Errorf("cancelled job has state %q code %q", end.State, end.Code)
+	}
+	stops := h.procs.stopCalls()
+	if len(stops) != 1 {
+		t.Fatalf("Stop was called %d times, want once", len(stops))
+	}
+	if o := stops[0].opts; o.Grace != 0 || len(o.Helper) != 0 || o.FromStart {
+		t.Errorf("Stop options = %+v, want no grace and no helper", o)
+	}
+	if _, err := os.Stat(work); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the work folder with the partial pack is still there: %v", err)
+	}
+}
+
+func TestCancelRefusesAnEndedJob(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	started, err := h.svc.Start(context.Background(), h.request())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.waitEnd()
+	if _, err := h.svc.Cancel(context.Background(), started.ID); errorCode(err) != apitypes.CodePrepJobEnded {
+		t.Errorf("cancel of an ended job: code = %q, want %q", errorCode(err), apitypes.CodePrepJobEnded)
+	}
+}
+
+func TestCancelRefusesAnUnknownJob(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	if _, err := h.svc.Cancel(context.Background(), "p-000000000999"); errorCode(err) != apitypes.CodePrepJobNotFound {
+		t.Errorf("cancel of an unknown job: code = %q, want %q", errorCode(err), apitypes.CodePrepJobNotFound)
+	}
+}
+
+// fileSnapshot is the content and the modification time of a file.
+type fileSnapshot struct {
+	data []byte
+	mod  time.Time
+}
+
+func snapshotOf(t *testing.T, path string) fileSnapshot {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fileSnapshot{data: data, mod: st.ModTime()}
+}
+
+func TestSourceFilesAreNeverTouched(t *testing.T) {
+	tests := []struct {
+		name   string
+		run    func(context.Context, proc.Spec) int
+		cancel bool
+	}{
+		{"success", okConverter, false},
+		{"failure", failConverter, false},
+		{"cancel", hangConverter, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t, tt.run, nil)
+			before := snapshotOf(t, h.src.Path)
+			started, err := h.svc.Start(context.Background(), h.request())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.cancel {
+				<-h.procs.started
+				if _, err := h.svc.Cancel(context.Background(), started.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h.waitEnd()
+			after := snapshotOf(t, h.src.Path)
+			if !slices.Equal(before.data, after.data) || !before.mod.Equal(after.mod) {
+				t.Errorf("the source file changed")
+			}
+		})
+	}
+}
+
+func TestPublishNeverReplacesAPack(t *testing.T) {
+	var h *harness
+	h = newHarness(t, func(ctx context.Context, spec proc.Spec) int {
+		_ = os.WriteFile(filepath.Join(h.models, "Example-7B-Q4_K_M.basalt"), []byte("mine"), 0o600)
+		return okConverter(ctx, spec)
+	}, nil)
+	if _, err := h.svc.Start(context.Background(), h.request()); err != nil {
+		t.Fatal(err)
+	}
+	end := h.waitEnd()
+	if end.Code != apitypes.PrepFailureOutputExists {
+		t.Fatalf("job code = %q, want %q", end.Code, apitypes.PrepFailureOutputExists)
+	}
+	data, err := os.ReadFile(filepath.Join(h.models, "Example-7B-Q4_K_M.basalt"))
+	if err != nil || string(data) != "mine" {
+		t.Errorf("the existing pack changed: %q, %v", data, err)
+	}
+}
+
+func TestArgumentsReachTheConverter(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	started, err := h.svc.Start(context.Background(), h.request())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.waitEnd()
+	specs := h.procs.startedSpecs()
+	if len(specs) != 1 {
+		t.Fatalf("started %d processes, want one", len(specs))
+	}
+	spec := specs[0]
+	if spec.Program != h.engines.eng.Python {
+		t.Errorf("Program = %q, want the Python of the copy", spec.Program)
+	}
+	if len(spec.Args) < 5 || !slices.Equal(spec.Args[:5], []string{"-I", "-B", "-X", "utf8", h.convs.conv.Script}) {
+		t.Fatalf("Args start = %q", spec.Args)
+	}
+	if err := CheckArgs(spec.Args[5:]); err != nil {
+		t.Errorf("the converter got refused arguments: %v", err)
+	}
+	work := filepath.Join(h.models, workFolder, started.ID)
+	if spec.Dir != work {
+		t.Errorf("Dir = %q, want %q", spec.Dir, work)
+	}
+	if !slices.Contains(spec.Env, "TMP="+filepath.Join(work, "tmp")) {
+		t.Errorf("the environment has no TMP of the work folder")
+	}
+	for _, kv := range spec.Env {
+		if strings.HasPrefix(kv, "PYTHONPATH=") || kv == "TMP=/old" {
+			t.Errorf("the environment holds %q", kv)
+		}
+	}
+}
+
+func TestEstimateSecondsComesFromHistory(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	h.svc.st.History = []Record{
+		{RecipeID: "gguf-deepseek41", State: apitypes.PrepJobDone, SourceBytes: 1000, Seconds: 10},
+		{RecipeID: "gguf-deepseek41", State: apitypes.PrepJobDone, SourceBytes: 3000, Seconds: 30},
+		{RecipeID: "gguf-deepseek41", State: apitypes.PrepJobFailed, SourceBytes: 9000, Seconds: 1},
+	}
+	plan, err := h.svc.Plan(context.Background(), h.request())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 4096 bytes at 4000 bytes in 40 seconds is 40.96 seconds, rounded to 41.
+	if plan.EstimateSeconds == nil || *plan.EstimateSeconds != 41 {
+		t.Errorf("EstimateSeconds = %v, want 41", plan.EstimateSeconds)
+	}
+}
+
+func TestOverviewListsRecipesAndSources(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	ov, err := h.svc.Overview(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ov.Engine.Version != "0.10.0" || ov.Engine.Converter != apitypes.PrepConverterReady {
+		t.Errorf("engine = %+v", ov.Engine)
+	}
+	if len(ov.Recipes) != len(Recipes()) {
+		t.Errorf("recipes = %d, want %d", len(ov.Recipes), len(Recipes()))
+	}
+	if len(ov.Sources) != 1 || !slices.Equal(ov.Sources[0].Recipes, []string{"gguf-deepseek41"}) {
+		t.Errorf("sources = %+v", ov.Sources)
+	}
+}
+
+func TestCloseCancelsTheRunningJob(t *testing.T) {
+	h := newHarness(t, blockConverter, nil)
+	if _, err := h.svc.Start(context.Background(), h.request()); err != nil {
+		t.Fatal(err)
+	}
+	<-h.procs.started
+	if err := h.svc.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	list, err := h.svc.Jobs(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Jobs) != 1 || list.Jobs[0].State != apitypes.PrepJobCancelled {
+		t.Errorf("jobs after Close = %+v", list.Jobs)
+	}
+}
+
+// writeFile writes a small file, and makes its folder first. It fails the test when it
+// cannot write.
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
