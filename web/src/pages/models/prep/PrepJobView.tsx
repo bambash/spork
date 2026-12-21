@@ -1,13 +1,15 @@
 // The job of the Prep section: the running job with its phases, progress,
 // output and Cancel, and the job that ended last.
 
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import {
   PrepJobCancelled,
   PrepJobDone,
   PrepJobFailed,
   PrepJobInterrupted,
+  PrepJobRunning,
+  PrepPhaseConvert,
   type PrepJob,
 } from "../../../api/types.gen";
 import { useT } from "../../../strings";
@@ -15,13 +17,44 @@ import { Button } from "../../../ui/Button";
 import { sizeText } from "../../../ui/format";
 import { Meter } from "../../../ui/Meter";
 import { Notice } from "../../../ui/Notice";
-import { currentPhaseText, failureKey, PHASES, phaseKey, progressPercent, warningKeys } from "./prepData";
+import {
+  currentPhaseText,
+  elapsedText,
+  failureKey,
+  PHASES,
+  phaseKey,
+  progressPercent,
+  shownDoneBytes,
+  warningKeys,
+} from "./prepData";
 import styles from "./Prep.module.css";
 
 /**
- * The running job: its phases, the progress, the last lines of the output,
- * and Cancel. The phase sits in a status line, so a change of phase is read
- * out; the rest is read on demand.
+ * The time since a job started, counted each second while the job runs. The
+ * timer stops when the job ends and is cleared when the view goes away. The
+ * time is plain text, not a live region, so a reader is not told each second.
+ */
+function JobClock({ startedAt, active }: { readonly startedAt: string; readonly active: boolean }) {
+  const t = useT();
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) {
+      return undefined;
+    }
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [active, startedAt]);
+  const time = elapsedText(startedAt, now);
+  if (time === null) {
+    return null;
+  }
+  return <p className={styles.quiet}>{t("prep.job.elapsed", { time })}</p>;
+}
+
+/**
+ * The running job: its phases, the progress, the time since it started, the
+ * last lines of the output, and Cancel. The phase sits in a status line, so a
+ * change of phase is read out; the rest is read on demand.
  */
 export function RunningJob({
   job,
@@ -62,11 +95,13 @@ export function RunningJob({
       {hasTotal ? (
         <p className={styles.quiet}>
           {t("prep.job.progress", {
-            done: sizeText(t, job.done_bytes) ?? t("reading.none"),
+            done: sizeText(t, shownDoneBytes(job)) ?? t("reading.none"),
             total: sizeText(t, job.total_bytes) ?? t("reading.none"),
           })}
         </p>
       ) : null}
+      <JobClock startedAt={job.started_at} active={job.state === PrepJobRunning} />
+      {job.phase === PrepPhaseConvert ? <p className={styles.quiet}>{t("prep.job.patience")}</p> : null}
       {job.section !== "" ? <p className={styles.quiet}>{t("prep.job.section", { name: job.section })}</p> : null}
       {warningKeys(job.warnings).map((key) => (
         <Notice key={key} kind="caution" title={t(key)} />

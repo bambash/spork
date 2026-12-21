@@ -117,7 +117,7 @@ function PlanView({
           return key === null ? null : <Notice key={code} kind="caution" title={t(key)} />;
         })}
       {plan.blockers.map((blocker, index) => (
-        <Notice key={`${blocker.code}-${index}`} kind="failure" title={blockerText(t, blocker)} />
+        <Notice key={`${blocker.code}-${index}`} kind="failure" title={blockerText(t, blocker, plan.recipe_id)} />
       ))}
       <div className={styles.actions}>
         <Button variant="primary" disabled={!canStart} onClick={onStart}>
@@ -291,7 +291,7 @@ function PrepBody({ overview, openedAt }: { readonly overview: PrepOverview; rea
       )}
       {plan.isError ? (
         <Notice kind="failure" live title={t("prep.plan.failed")}>
-          {refusalText(t, plan.error)}
+          {refusalText(t, plan.error, plan.variables?.recipe_id)}
         </Notice>
       ) : null}
       {stale ? <Notice kind="caution" live title={t("prep.plan.stale")} /> : null}
@@ -321,7 +321,7 @@ function PrepBody({ overview, openedAt }: { readonly overview: PrepOverview; rea
           <p>{t("prep.notice.power")}</p>
           {start.isError ? (
             <Notice kind="failure" live title={t("prep.startFailed")}>
-              {refusalText(t, start.error)}
+              {refusalText(t, start.error, start.variables?.recipe_id)}
             </Notice>
           ) : null}
         </Dialog>
