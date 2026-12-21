@@ -49,15 +49,13 @@ func (s *Server) handleUpdateSettingsPut(w http.ResponseWriter, r *http.Request)
 	if !DecodeJSON(w, r, &in) {
 		return
 	}
-	s.updatesMu.Lock()
-	defer s.updatesMu.Unlock()
-	cfg, err := config.Load(s.configFile)
-	if err != nil {
-		writeControlSettingsError(w, err, "Spork could not read the config file.")
-		return
-	}
-	cfg.Updates.Check = in.Check
-	if err := config.Save(s.configFile, cfg); err != nil {
+	if _, err := config.Update(r.Context(), s.configFile, func(c *config.Config) error {
+		if c.Updates.Check == in.Check {
+			return config.ErrNoChange
+		}
+		c.Updates.Check = in.Check
+		return nil
+	}); err != nil {
 		writeControlSettingsError(w, err, "Spork could not save the update setting.")
 		return
 	}

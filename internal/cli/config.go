@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -141,60 +142,13 @@ func newConfigSetCmd() *cobra.Command {
 		Args: configArgs(2, -1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			key, values := args[0], args[1:]
-			layout, cfg, err := loadConfig()
+			layout, err := resolveLayout()
 			if err != nil {
 				return err
 			}
-			before, err := config.Get(cfg, key)
+			cfg, stale, err := setConfig(cmd.Context(), layout, key, values)
 			if err != nil {
 				return withCode(err)
-			}
-			// The usual cause is a path with a space and no quotes. Without
-			// this check the second half of the path would be lost.
-			if len(values) > 1 && !config.IsList(key) {
-				return usageError{fmt.Errorf("%s takes one value, and the command has %d; put quotes around a value that has spaces", key, len(values))}
-			}
-			// The file can hold a problem before this command runs, because
-			// a user can edit it by hand.
-			old := cfg.Validate()
-			if err := config.Set(&cfg, key, strings.Join(values, "\n")); err != nil {
-				return withCode(err)
-			}
-			problems := cfg.Validate()
-			// A fresh problem comes from the new value. A stale problem was
-			// in the file and is about another setting.
-			var fresh, stale []config.Problem
-			for _, p := range problems {
-				if p.Key != key && slices.Contains(old, p) {
-					stale = append(stale, p)
-				} else {
-					fresh = append(fresh, p)
-				}
-			}
-			// A set that ends a problem of the file is written even when
-			// another problem stays. Without this rule the command could not
-			// repair a file with two wrong settings: the set of each one
-			// would fail on the other.
-			repairs := slices.ContainsFunc(old, func(p config.Problem) bool {
-				return !slices.Contains(problems, p)
-			})
-			if len(fresh) > 0 || (len(stale) > 0 && !repairs) {
-				return notChanged(layout.ConfigFile(), fresh, stale)
-			}
-			after, err := config.Get(cfg, key)
-			if err != nil {
-				return withCode(err)
-			}
-			// A value that is already in place needs no write. That keeps a
-			// file the user wrote by hand as it is, and creates no file for
-			// a default.
-			if after != before {
-				if err := layout.Ensure(); err != nil {
-					return withCode(err)
-				}
-				if err := config.Save(layout.ConfigFile(), cfg); err != nil {
-					return withCode(err)
-				}
 			}
 			if err := writeSettings(cmd.OutOrStdout(), cfg, []string{key}); err != nil {
 				return err
@@ -204,6 +158,96 @@ func newConfigSetCmd() *cobra.Command {
 			return nil
 		},
 	}
+}
+
+// setConfig sets key to values in the config file of layout. It returns the
+// settings as the file holds them after the call, and the problems that the
+// file had before and that stay. The file is written only when the value
+// changes. With a home, the decision and the write run under the lock of the
+// file, so a writer that runs at the same time cannot change the file in
+// between.
+func setConfig(ctx context.Context, layout config.Layout, key string, values []string) (config.Config, []config.Problem, error) {
+	path := layout.ConfigFile()
+	var stale []config.Problem
+	// A changed value creates the folders of the home first. Only a value
+	// that changes does, so a set that changes nothing creates nothing.
+	decide := func(c *config.Config) error {
+		s, changed, err := applySet(c, path, key, values)
+		if err != nil {
+			return err
+		}
+		stale = s
+		if !changed {
+			return config.ErrNoChange
+		}
+		return layout.Ensure()
+	}
+	if _, err := os.Stat(layout.Home); !os.IsNotExist(err) {
+		cfg, err := config.Update(ctx, path, decide)
+		return cfg, stale, err
+	}
+	// Without a home there is no file and no writer. The set is decided on
+	// the defaults. A value that changes creates the home, and the write then
+	// runs under the lock.
+	cfg, err := config.Load(path)
+	if err != nil {
+		return config.Config{}, nil, err
+	}
+	if err := decide(&cfg); errors.Is(err, config.ErrNoChange) {
+		return cfg, stale, nil
+	} else if err != nil {
+		return config.Config{}, nil, err
+	}
+	cfg, err = config.Update(ctx, path, decide)
+	return cfg, stale, err
+}
+
+// applySet sets key to values in cfg and checks the result, as "spork config
+// set" does. It returns the problems that the file had before the set and
+// that stay (stale), and whether the value of key changed. An error means
+// that the file must not change; path names the file in the message. The
+// caller adds the code of the error.
+func applySet(cfg *config.Config, path, key string, values []string) (stale []config.Problem, changed bool, err error) {
+	before, err := config.Get(*cfg, key)
+	if err != nil {
+		return nil, false, err
+	}
+	// The usual cause is a path with a space and no quotes. Without this
+	// check the second half of the path would be lost.
+	if len(values) > 1 && !config.IsList(key) {
+		return nil, false, usageError{fmt.Errorf("%s takes one value, and the command has %d; put quotes around a value that has spaces", key, len(values))}
+	}
+	// The file can hold a problem before this command runs, because a user
+	// can edit it by hand.
+	old := cfg.Validate()
+	if err := config.Set(cfg, key, strings.Join(values, "\n")); err != nil {
+		return nil, false, err
+	}
+	problems := cfg.Validate()
+	// A fresh problem comes from the new value. A stale problem was in the
+	// file and is about another setting.
+	var fresh []config.Problem
+	for _, p := range problems {
+		if p.Key != key && slices.Contains(old, p) {
+			stale = append(stale, p)
+		} else {
+			fresh = append(fresh, p)
+		}
+	}
+	// A set that ends a problem of the file is written even when another
+	// problem stays. Without this rule the command could not repair a file
+	// with two wrong settings: the set of each one would fail on the other.
+	repairs := slices.ContainsFunc(old, func(p config.Problem) bool {
+		return !slices.Contains(problems, p)
+	})
+	if len(fresh) > 0 || (len(stale) > 0 && !repairs) {
+		return nil, false, notChanged(path, fresh, stale)
+	}
+	after, err := config.Get(*cfg, key)
+	if err != nil {
+		return nil, false, err
+	}
+	return stale, after != before, nil
 }
 
 // configArgs checks the number of arguments of a config command. A wrong

@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -116,5 +117,27 @@ func TestUpdateSettingsTurnOnWakesTheCheck(t *testing.T) {
 	}
 	if counter.wakes != 1 {
 		t.Errorf("wakes = %d, want 1: only the switch turned on wakes the check", counter.wakes)
+	}
+}
+
+// TestUpdateSettingsPutKeepsTheOtherSettings: a save of updates.check keeps
+// the other settings of the file.
+func TestUpdateSettingsPutKeepsTheOtherSettings(t *testing.T) {
+	h := newHarness(t)
+	h.srv.services.UpdateCheck = stubUpdateCheck{}
+	if err := os.WriteFile(h.layout.ConfigFile(), []byte("[gateway]\nport = 9000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec := h.serve(request(http.MethodPut, "/api/v1/settings/updates", withBearer(h.token), withJSON(`{"check":false}`)))
+	wantStatus(t, rec, http.StatusOK)
+	saved, err := config.Load(h.layout.ConfigFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Gateway.Port != 9000 {
+		t.Errorf("gateway.port = %d, want 9000: the save lost it", saved.Gateway.Port)
+	}
+	if saved.Updates.Check {
+		t.Error("updates.check is true, want false")
 	}
 }

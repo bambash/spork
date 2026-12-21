@@ -1,15 +1,19 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // configHome points SPORK_HOME at a folder that does not exist yet, inside a
@@ -921,5 +925,96 @@ func TestConfigNeedsAHomeThatIsAFullPath(t *testing.T) {
 	}
 	if len(entries) != 0 {
 		t.Errorf("the commands made %d entries in the working directory", len(entries))
+	}
+}
+
+// TestConfigSetWaitsForTheLock: a set waits while another writer holds the
+// lock of the config file, and it writes once the lock is released.
+func TestConfigSetWaitsForTheLock(t *testing.T) {
+	home := configHome(t)
+	path := writeConfigFile(t, home, "")
+	unlock, err := winsys.LockTransientFile(path + ".lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		code   int
+		errOut string
+	}
+	done := make(chan result, 1)
+	go func() {
+		code, _, errOut := run(t, "config", "set", "updates.check", "false")
+		done <- result{code, errOut}
+	}()
+	select {
+	case r := <-done:
+		_ = unlock()
+		t.Fatalf("the set returned while another writer held the lock: exit code %d\n%s", r.code, r.errOut)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if err := unlock(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case r := <-done:
+		if r.code != ExitOK {
+			t.Fatalf("exit code = %d, want %d\n%s", r.code, ExitOK, r.errOut)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("the set did not return after the lock was released")
+	}
+	if got := loadConfigFile(t, home); got.Updates.Check {
+		t.Error("the file holds updates.check true, want false")
+	}
+}
+
+// TestConfigSetAndAnotherWriterKeepBothChanges runs "spork config set" and a
+// config.Update of another key at the same time, for many rounds. Neither
+// writer loses the change of the other.
+func TestConfigSetAndAnotherWriterKeepBothChanges(t *testing.T) {
+	home := configHome(t)
+	writeConfigFile(t, home, "")
+	const rounds = 20
+	retention := []string{"120", "90"}
+	errs := make(chan string, 2*rounds)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := range rounds {
+			code, _, errOut := run(t, "config", "set", "history.retention_days", retention[i%2])
+			if code != ExitOK {
+				errs <- "config set: " + errOut
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		path := filepath.Join(home, "config.toml")
+		for i := range rounds {
+			check := i%2 == 0
+			_, err := config.Update(context.Background(), path, func(c *config.Config) error {
+				if c.Updates.Check == check {
+					return config.ErrNoChange
+				}
+				c.Updates.Check = check
+				return nil
+			})
+			if err != nil {
+				errs <- "config.Update: " + err.Error()
+			}
+		}
+	}()
+	wg.Wait()
+	close(errs)
+	for msg := range errs {
+		t.Error(msg)
+	}
+	got := loadConfigFile(t, home)
+	if got.History.RetentionDays != 90 {
+		t.Errorf("history.retention_days = %d, want 90: the set of the last round", got.History.RetentionDays)
+	}
+	if got.Updates.Check {
+		t.Error("updates.check is true, want false: the last change of the other writer")
 	}
 }
