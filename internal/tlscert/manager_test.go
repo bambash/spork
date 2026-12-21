@@ -815,3 +815,28 @@ func slicesContainsAddr(ips []net.IP, want string) bool {
 	}
 	return false
 }
+
+// TestReadNamesTheUnusableFile checks that Read names the file that it cannot
+// use, by its base name, and does not quote its content.
+func TestReadNamesTheUnusableFile(t *testing.T) {
+	dir := t.TempDir()
+	files := Files{CA: filepath.Join(dir, "ca.pem"), CAKey: filepath.Join(dir, "ca.key"), Cert: filepath.Join(dir, "workbench.pem"), Key: filepath.Join(dir, "workbench.key")}
+	if err := os.WriteFile(files.CA, []byte("junk"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Read(files)
+	var fe *FileError
+	if !errors.As(err, &fe) || fe.Name != "ca.pem" {
+		t.Fatalf("Read error = %v, want a FileError for ca.pem", err)
+	}
+	if strings.Contains(err.Error(), "junk") || strings.Contains(err.Error(), dir) {
+		t.Errorf("error = %q, want no content and no folder", err)
+	}
+	if err := os.Remove(files.CA); err != nil {
+		t.Fatal(err)
+	}
+	_, err = Read(files)
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a missing authority: error = %v, want fs.ErrNotExist", err)
+	}
+}
