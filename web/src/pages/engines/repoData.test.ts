@@ -99,7 +99,7 @@ describe("fieldErrorOf", () => {
 });
 
 describe("the builds of llama.cpp", () => {
-  test("maps each source to its label and its name", () => {
+  test("maps each source to its label", () => {
     expect(sourceChoiceLabel(t, { id: "upstream", repository: "ggml-org/llama.cpp" })).toBe("Upstream: ggml-org/llama.cpp");
     expect(sourceChoiceLabel(t, { id: "unsloth", repository: "unslothai/llama.cpp" })).toBe("Unsloth: unslothai/llama.cpp");
     expect(sourceChoiceLabel(t, { id: "other", repository: "someone/fork" })).toBe("someone/fork");
