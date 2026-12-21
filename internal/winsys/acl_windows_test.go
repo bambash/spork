@@ -28,6 +28,7 @@ var trusteeNames = map[Trustee]string{
 	TrusteeCurrentUser:    "current user",
 	TrusteeSystem:         "system",
 	TrusteeAdministrators: "administrators",
+	TrusteeCreatorOwner:   "creator owner",
 }
 
 // listText writes an access list for a log line.
@@ -895,5 +896,60 @@ func TestCreationCallsNeverChangeTheList(t *testing.T) {
 		if n := count(events, name, actionModified); n != 0 {
 			t.Errorf("%d changes of the list of the %s after its creation, want none", n, name)
 		}
+	}
+}
+
+// setCreatorOwnerEntry gives CREATOR OWNER full control of a path, with the
+// inheritance that the caller passes. It is the entry that a folder of the
+// profile carries, so a folder made below it inherits the entry as it is.
+func setCreatorOwnerEntry(t *testing.T, folder, path string, inheritance uint32) {
+	t.Helper()
+	creator, err := windows.CreateWellKnownSid(windows.WinCreatorOwnerSid)
+	if err != nil {
+		t.Fatalf("CreateWellKnownSid for CREATOR OWNER: %v", err)
+	}
+	var pinner runtime.Pinner
+	pinner.Pin(creator)
+	defer pinner.Unpin()
+	list, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{{
+		AccessPermissions: fileAllAccess,
+		AccessMode:        windows.GRANT_ACCESS,
+		Inheritance:       inheritance,
+		Trustee: windows.TRUSTEE{
+			TrusteeForm:  windows.TRUSTEE_IS_SID,
+			TrusteeValue: windows.TrusteeValueFromSID(creator),
+		},
+	}}, nil)
+	if err != nil {
+		t.Fatalf("SetEntriesInAclW: %v", err)
+	}
+	err = windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION, nil, nil, list, nil)
+	if err != nil {
+		t.Fatalf("SetNamedSecurityInfoW: %s", withoutFolder(err, folder))
+	}
+}
+
+// TestAccessReadsCreatorOwner checks that an inherited entry for CREATOR OWNER
+// reads as TrusteeCreatorOwner, and that the list is not read as owner only.
+func TestAccessReadsCreatorOwner(t *testing.T) {
+	folder := accessListFolder(t)
+
+	parent := filepath.Join(folder, "creator")
+	makeTestFolder(t, folder, parent)
+	setCreatorOwnerEntry(t, folder, parent, windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT)
+
+	child := filepath.Join(parent, "child")
+	makeTestFolder(t, folder, child)
+	list := readAccess(t, folder, child)
+	t.Logf("a folder below an inherited creator entry: %s", listText(list))
+	creator := entriesFor(list, TrusteeCreatorOwner)
+	if len(creator) != 1 || !creator[0].Allow || !creator[0].Inherited {
+		t.Fatalf("the creator entries of the child = %+v, want one inherited allow entry", creator)
+	}
+	if others := entriesFor(list, TrusteeOther); len(others) != 0 {
+		t.Errorf("%d entries for another account in the child, want none", len(others))
+	}
+	if list.OwnerOnly() || list.InheritsOwnerOnly() {
+		t.Error("a list with a creator entry reads as owner only")
 	}
 }

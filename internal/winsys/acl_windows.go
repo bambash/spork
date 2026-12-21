@@ -253,10 +253,11 @@ type trustees struct {
 	user           *windows.SID
 	system         *windows.SID
 	administrators *windows.SID
+	creatorOwner   *windows.SID
 }
 
 // readTrustees returns the SIDs of the user of the calling process, of the
-// system account and of the administrators group.
+// system account, of the administrators group and of CREATOR OWNER.
 func readTrustees() (trustees, error) {
 	// The value stands for the token of the calling process. It is not a
 	// handle that Windows opened, so there is nothing to close.
@@ -278,7 +279,11 @@ func readTrustees() (trustees, error) {
 	if err != nil {
 		return trustees{}, fmt.Errorf("CreateWellKnownSid for the administrators group: %w", err)
 	}
-	return trustees{user: user, system: system, administrators: administrators}, nil
+	creatorOwner, err := windows.CreateWellKnownSid(windows.WinCreatorOwnerSid)
+	if err != nil {
+		return trustees{}, fmt.Errorf("CreateWellKnownSid for CREATOR OWNER: %w", err)
+	}
+	return trustees{user: user, system: system, administrators: administrators, creatorOwner: creatorOwner}, nil
 }
 
 // kind returns the kind of the trustee that a SID names.
@@ -290,6 +295,8 @@ func (t trustees) kind(sid *windows.SID) Trustee {
 		return TrusteeSystem
 	case windows.EqualSid(sid, t.administrators):
 		return TrusteeAdministrators
+	case windows.EqualSid(sid, t.creatorOwner):
+		return TrusteeCreatorOwner
 	default:
 		return TrusteeOther
 	}

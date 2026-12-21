@@ -45,6 +45,8 @@ func TestOwnerOnly(t *testing.T) {
 		{"owned by the system account", AccessList{Owner: TrusteeSystem, Protected: true, Entries: []AccessEntry{user, system, administrators}}, true},
 		{"owned by the administrators group", AccessList{Owner: TrusteeAdministrators, Protected: true, Entries: []AccessEntry{user, system, administrators}}, true},
 		{"owned by another account", AccessList{Owner: TrusteeOther, Protected: true, Entries: []AccessEntry{user, system, administrators}}, false},
+		{"owned by CREATOR OWNER", AccessList{Owner: TrusteeCreatorOwner, Protected: true, Entries: []AccessEntry{user, system, administrators}}, false},
+		{"owned by a kind the package does not know", AccessList{Owner: Trustee(99), Protected: true, Entries: []AccessEntry{user, system, administrators}}, false},
 		{"owner not read", AccessList{Protected: true, Entries: []AccessEntry{user, system, administrators}}, false},
 		{"the zero value", AccessList{}, false},
 		{"an entry that names no trustee", AccessList{Owner: TrusteeCurrentUser, Protected: true, Entries: []AccessEntry{user, {Allow: true, FullControl: true, Mask: fileAllAccess}}}, false},
@@ -70,9 +72,42 @@ func TestTrusteeOtherIsTheZeroValue(t *testing.T) {
 		TrusteeCurrentUser:    "TrusteeCurrentUser",
 		TrusteeSystem:         "TrusteeSystem",
 		TrusteeAdministrators: "TrusteeAdministrators",
+		TrusteeCreatorOwner:   "TrusteeCreatorOwner",
 	}
-	if len(kinds) != 4 {
-		t.Errorf("the four kinds of trustee have %d values, want 4", len(kinds))
+	if len(kinds) != 5 {
+		t.Errorf("the five kinds of trustee have %d values, want 5", len(kinds))
+	}
+}
+
+// CREATOR OWNER is not one of the three trustees of an owner-only list. Its
+// entries are for another account, as far as OwnerOnly and InheritsOwnerOnly
+// are concerned, so a list with such an entry is never owner only.
+func TestTrusteeCreatorOwnerIsNotOwnerOnly(t *testing.T) {
+	inherited := func(entry AccessEntry) AccessEntry {
+		entry.Inherited = true
+		return entry
+	}
+	user, system, administrators := allowFull(TrusteeCurrentUser), allowFull(TrusteeSystem), allowFull(TrusteeAdministrators)
+	creator := allowFull(TrusteeCreatorOwner)
+	tests := []struct {
+		name      string
+		list      AccessList
+		ownerOnly bool
+		inherits  bool
+	}{
+		{"own entry beside the three", AccessList{Owner: TrusteeCurrentUser, Protected: true, Entries: []AccessEntry{user, system, administrators, creator}}, false, false},
+		{"the creator entry alone", AccessList{Owner: TrusteeCurrentUser, Protected: true, Entries: []AccessEntry{creator}}, false, false},
+		{"inherited creator entry beside the three", AccessList{Owner: TrusteeCurrentUser, Entries: []AccessEntry{inherited(user), inherited(system), inherited(administrators), inherited(creator)}}, false, false},
+		{"inherit-only creator entry", AccessList{Owner: TrusteeCurrentUser, Entries: []AccessEntry{inherited(creator)}}, false, false},
+		{"creator entry that allows read only", AccessList{Owner: TrusteeCurrentUser, Entries: []AccessEntry{inherited(AccessEntry{Trustee: TrusteeCreatorOwner, Allow: true, Mask: 0x1})}}, false, false},
+	}
+	for _, tt := range tests {
+		if got := tt.list.OwnerOnly(); got != tt.ownerOnly {
+			t.Errorf("%s: OwnerOnly() = %v, want %v", tt.name, got, tt.ownerOnly)
+		}
+		if got := tt.list.InheritsOwnerOnly(); got != tt.inherits {
+			t.Errorf("%s: InheritsOwnerOnly() = %v, want %v", tt.name, got, tt.inherits)
+		}
 	}
 }
 

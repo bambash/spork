@@ -37,6 +37,12 @@ type folderOps struct {
 	reparse func(path string) (bool, error)
 	// profile returns the folder of the user's profile.
 	profile func() (string, error)
+	// openness reads one folder with the rule of CheckHomeAccess. It does not
+	// follow a link: the caller resolves the link first.
+	openness func(path string) (Openness, error)
+	// resolve returns the folder that a path leads to, with each link on the
+	// way followed.
+	resolve func(path string) (string, error)
 }
 
 // makeHome makes the home folder and its parents. Spork gives the home an

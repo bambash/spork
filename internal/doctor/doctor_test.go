@@ -335,6 +335,7 @@ func TestRegistryHasTheBuiltInChecks(t *testing.T) {
 		{"env.ports", GroupEnv},
 		{"env.hf", GroupEnv},
 		{"home-writable", GroupSpork},
+		{"home-access", GroupSpork},
 		{"ports-free", GroupSpork},
 	}
 	checks := Registry(testDeps(t))

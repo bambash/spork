@@ -409,3 +409,128 @@ func envHF(env EnvFacts, now func() time.Time) Check {
 		},
 	}
 }
+
+// homeAccess reports whether another account can change, or read, the files of
+// the home directory and of the engines and tools folders inside it. Spork
+// starts programs from those folders as the user, so a change right for
+// another account is a warning now. read gives the rule of config; the check
+// changes no list.
+func homeAccess(layout config.Layout, read func(config.Layout) (config.HomeAccess, error)) Check {
+	return Check{
+		ID: "home-access", Title: "Other accounts cannot change the home directory", Group: GroupSpork,
+		Run: func(context.Context) Result {
+			access, err := read(layout)
+			if err != nil {
+				return Result{Status: apitypes.DoctorWarn, Summary: "Spork cannot tell who can change the home directory.",
+					Explanation: "Spork cannot read the folder, so it cannot tell whether another account can change it. Check that your account can read the home directory.",
+					Evidence:    errorEvidence(err)}
+			}
+			return homeAccessResult(access)
+		},
+	}
+}
+
+// homeAccessResult grades the folders of the home. A folder that does not exist
+// yet is not a finding, except the home itself: Spork makes the folders at its
+// first start. A folder whose access cannot be read is a warning, because the
+// check could not finish. Each open folder is a warning too: a fail goes with a
+// refusal of the start, and a refusal is not part of this check yet.
+func homeAccessResult(access config.HomeAccess) Result {
+	var evidence []apitypes.DoctorEvidence
+	var changed, read, unknown *config.FolderAccess
+	for i := range access.Folders {
+		f := &access.Folders[i]
+		name := homeFolderName(f.Role)
+		switch {
+		case f.Err != nil && errors.Is(f.Err, fs.ErrNotExist) && f.Role == config.RoleHome:
+			return Result{Status: apitypes.DoctorInfo, Summary: "The home directory does not exist yet.",
+				Explanation: "Spork makes it at its first start."}
+		case f.Err != nil && errors.Is(f.Err, fs.ErrNotExist):
+			evidence = append(evidence, apitypes.DoctorEvidence{Label: name, Value: "not made yet"})
+		case f.Err != nil:
+			evidence = append(evidence, apitypes.DoctorEvidence{Label: name, Value: "unknown: " + f.Err.Error()})
+			if unknown == nil {
+				unknown = f
+			}
+		case f.Open.Change:
+			evidence = append(evidence, apitypes.DoctorEvidence{Label: name, Value: openWords(f.Open.Reason)})
+			if changed == nil {
+				changed = f
+			}
+		case f.Open.Read:
+			evidence = append(evidence, apitypes.DoctorEvidence{Label: name, Value: openWords(f.Open.Reason)})
+			if read == nil {
+				read = f
+			}
+		default:
+			evidence = append(evidence, apitypes.DoctorEvidence{Label: name, Value: "private"})
+		}
+	}
+	switch {
+	case changed != nil:
+		return Result{Status: apitypes.DoctorWarn,
+			Summary:     fmt.Sprintf("Other accounts can change files in the %s.", homeFolderName(changed.Role)),
+			Explanation: openNextStep(changed) + " Spork runs programs from this folder as you, so another account can make them run code as you.",
+			Evidence:    evidence}
+	case read != nil:
+		return Result{Status: apitypes.DoctorWarn,
+			Summary:     fmt.Sprintf("Other accounts can read files in the %s.", homeFolderName(read.Role)),
+			Explanation: openNextStep(read) + " Spork keeps its secrets in the run folder, which only your account can open.",
+			Evidence:    evidence}
+	case unknown != nil:
+		return Result{Status: apitypes.DoctorWarn,
+			Summary:     fmt.Sprintf("Spork cannot read the access list of the %s.", homeFolderName(unknown.Role)),
+			Explanation: "Spork cannot tell whether another account can change the folder. Check that your account can read it.",
+			Evidence:    evidence}
+	}
+	return Result{Status: apitypes.DoctorOK, Summary: "Other accounts cannot change files in the home directory.", Evidence: evidence}
+}
+
+// homeNextStep is the next step for a folder that other accounts can reach.
+// Engines are in the home, so a new home has none until they are installed
+// again. The models are not in the home, and config.toml is in the home, so
+// the settings stay in the old home.
+const homeNextStep = "Set SPORK_HOME to a folder that does not exist yet, and Spork makes it private to your account. " +
+	"Engines in the old home are not in the new one, so install them again. " +
+	"Your settings in config.toml stay in the old home."
+
+// homeNoListsStep is the next step for a folder on a volume that keeps no access
+// lists. The words match the run folder check.
+const homeNoListsStep = "This volume keeps no access lists, so every account on this computer can change files on it. " +
+	"Set SPORK_HOME to a folder on an NTFS volume."
+
+// openNextStep is the next step for a folder that other accounts can reach.
+func openNextStep(f *config.FolderAccess) string {
+	if f.NoAccessLists {
+		return homeNoListsStep
+	}
+	return homeNextStep
+}
+
+// homeFolderName is the name of a folder of the home in a finding.
+func homeFolderName(role string) string {
+	switch role {
+	case config.RoleEngines:
+		return "engines folder"
+	case config.RoleTools:
+		return "tools folder"
+	default:
+		return "home directory"
+	}
+}
+
+// openWords says which holder makes a folder open, in words that name no
+// account.
+func openWords(r config.Reason) string {
+	if r.Holder == config.HolderOwner {
+		return "its owner is another account"
+	}
+	who := "another account"
+	if r.Holder == config.HolderGroup {
+		who = "a group"
+	}
+	if r.Right == config.RightRead {
+		return who + " can read it"
+	}
+	return who + " can change it"
+}
