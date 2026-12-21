@@ -131,7 +131,17 @@ func checkpointEntry(dir string, info *checkpoint.Info) fleet.ModelEntry {
 		Title:     title,
 		SizeBytes: info.DiskBytes,
 		Fit:       checkpointFit(info),
+		Kind:      checkpointKind(info),
 	}
+}
+
+// checkpointKind returns the kind of a checkpoint. A folder is a draft only
+// when every architecture that config.json names is a draft class.
+func checkpointKind(info *checkpoint.Info) fleet.ModelKind {
+	if info.Draft {
+		return fleet.KindDraft
+	}
+	return fleet.KindModel
 }
 
 // checkpointFit returns the fit facts of a checkpoint from the values of its

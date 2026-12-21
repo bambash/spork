@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -13,6 +14,8 @@ import (
 
 	"github.com/bambash/spork/internal/engine"
 	"github.com/bambash/spork/internal/fit"
+	"github.com/bambash/spork/internal/fleet"
+	"github.com/bambash/spork/internal/models/basaltpack"
 	"github.com/bambash/spork/internal/models/gguf"
 )
 
@@ -820,5 +823,177 @@ func TestGGUFSplitSetFitFactsSumTheShards(t *testing.T) {
 	}
 	if got[0].Fit != want {
 		t.Errorf("Fit = %+v, want %+v", got[0].Fit, want)
+	}
+}
+
+func TestModelLibraryMarksADraftGGUF(t *testing.T) {
+	for _, arch := range []string{"eagle3", "dflash"} {
+		t.Run(arch, func(t *testing.T) {
+			buf := &syncBuffer{}
+			root := t.TempDir()
+			path := filepath.Join(root, "heron-Q8_0.gguf")
+			size := writeGGUF(t, path, ggufModel("Heron", arch, 4096)...)
+
+			got, err := newModelLibrary([]string{root}, testLogger(buf)).List(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 1 {
+				t.Fatalf("List gave %d models, want the draft alone: %+v", len(got), got)
+			}
+			m := got[0]
+			if m.Kind != fleet.KindDraft || !m.Kind.IsDraft() {
+				t.Errorf("kind = %q, want %q", m.Kind, fleet.KindDraft)
+			}
+			if m.Ref.Path != path || m.SizeBytes != size {
+				t.Errorf("path, size = %q, %d; want %q, %d", m.Ref.Path, m.SizeBytes, path, size)
+			}
+			if w := warnLines(buf); len(w) != 0 {
+				t.Errorf("WARN lines for a draft: %q", w)
+			}
+		})
+	}
+}
+
+func TestModelLibraryMarksAnOrdinaryGGUFAModel(t *testing.T) {
+	for _, arch := range []string{"tern", "llama"} {
+		t.Run(arch, func(t *testing.T) {
+			root := t.TempDir()
+			writeGGUF(t, filepath.Join(root, "tern-9b-Q4_K_M.gguf"), ggufModel("Tern 9B", arch, 8192)...)
+
+			got, err := newModelLibrary([]string{root}, testLogger(&syncBuffer{})).List(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 1 {
+				t.Fatalf("List gave %d models, want 1: %+v", len(got), got)
+			}
+			if got[0].Kind != fleet.KindModel || got[0].Kind.IsDraft() {
+				t.Errorf("kind = %q, want %q", got[0].Kind, fleet.KindModel)
+			}
+		})
+	}
+}
+
+func TestModelLibraryDraftKeepsItsPlaceInTheList(t *testing.T) {
+	// The same three files are scanned twice: once with the middle file as an
+	// ordinary model and once as a draft. The order and the size of the draft
+	// must match the scan of the ordinary model and the file on the disk.
+	scan := func(middle string) ([]fleet.ModelEntry, string) {
+		root := t.TempDir()
+		writeGGUF(t, filepath.Join(root, "a-tern.gguf"), ggufModel("A", "tern", 4096)...)
+		middlePath := filepath.Join(root, "b-heron.gguf")
+		writeGGUF(t, middlePath, ggufModel("B", middle, 4096)...)
+		writeGGUF(t, filepath.Join(root, "c-tern.gguf"), ggufModel("C", "tern", 4096)...)
+		got, err := newModelLibrary([]string{root}, testLogger(&syncBuffer{})).List(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got, middlePath
+	}
+	plain, _ := scan("tern")
+	draft, middlePath := scan("eagle3")
+	if len(draft) != 3 || len(plain) != 3 {
+		t.Fatalf("List gave %d and %d models, want 3 and 3", len(plain), len(draft))
+	}
+	for i := range plain {
+		// The two scans use two folders, so the files are compared by name.
+		if filepath.Base(plain[i].Ref.Path) != filepath.Base(draft[i].Ref.Path) {
+			t.Errorf("position %d: file %q, want %q of the ordinary scan",
+				i, filepath.Base(draft[i].Ref.Path), filepath.Base(plain[i].Ref.Path))
+		}
+	}
+	if draft[1].Kind != fleet.KindDraft || draft[0].Kind.IsDraft() || draft[2].Kind.IsDraft() {
+		t.Errorf("kinds = %q, %q, %q; want model, draft, model", draft[0].Kind, draft[1].Kind, draft[2].Kind)
+	}
+	st, err := os.Stat(middlePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if draft[1].SizeBytes != st.Size() {
+		t.Errorf("draft size = %d, want the file size %d", draft[1].SizeBytes, st.Size())
+	}
+}
+
+func TestModelLibraryKeepsAModelNamedLikeADraftAModel(t *testing.T) {
+	root := t.TempDir()
+	writeGGUF(t, filepath.Join(root, "heron-0.5b-draft-Q8_0.gguf"), ggufModel("Heron Draft", "heron", 4096)...)
+	writeGGUF(t, filepath.Join(root, "eagle-mtp-tiny.gguf"), ggufModel("Eagle MTP Tiny", "tern", 4096)...)
+	writeGGUF(t, filepath.Join(root, "draft", "tiny.gguf"), ggufModel("Tiny", "tern", 4096)...)
+
+	got, err := newModelLibrary([]string{root}, testLogger(&syncBuffer{})).List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("List gave %d models, want 3: %+v", len(got), got)
+	}
+	for _, m := range got {
+		if m.Kind != fleet.KindModel {
+			t.Errorf("%s: kind = %q, want %q: a name or a folder marks nothing", m.Ref.Path, m.Kind, fleet.KindModel)
+		}
+	}
+}
+
+// writePackWithDrafter writes a version-2 pack with a meta section and an mtp
+// drafter section, and returns its size.
+func writePackWithDrafter(t *testing.T, path string, meta map[string]any) int64 {
+	t.Helper()
+	data, err := json.Marshal(meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sections := []struct {
+		name string
+		data []byte
+	}{{"meta", data}, {"mtp/head", []byte("drafter")}}
+	total := 64 + 128*len(sections)
+	for _, s := range sections {
+		total += len(s.data)
+	}
+	b := make([]byte, total)
+	copy(b[0:8], "BASALTMF")
+	binary.LittleEndian.PutUint32(b[8:12], 2)
+	binary.LittleEndian.PutUint32(b[12:16], uint32(len(sections)))
+	binary.LittleEndian.PutUint64(b[16:24], uint64(total))
+	off := 64 + 128*len(sections)
+	for i, s := range sections {
+		entry := b[64+128*i : 64+128*(i+1)]
+		copy(entry[0:64], s.name)
+		binary.LittleEndian.PutUint64(entry[64:72], uint64(off))
+		binary.LittleEndian.PutUint64(entry[72:80], uint64(len(s.data)))
+		sum := sha256.Sum256(s.data)
+		copy(entry[80:112], sum[:])
+		copy(b[off:], s.data)
+		off += len(s.data)
+	}
+	writeFile(t, path, b)
+	return int64(total)
+}
+
+func TestModelLibraryPackWithDraftersIsNeverADraft(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "tern-9b.basalt")
+	size := writePackWithDrafter(t, path, testMeta("Tern 9B", "tern", 4096))
+
+	info, err := basaltpack.Read(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(info.Drafters) == 0 {
+		t.Fatal("the fixture pack has no drafter, so the test proves nothing")
+	}
+	got, err := newModelLibrary([]string{root}, testLogger(&syncBuffer{})).List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("List gave %d models, want the pack: %+v", len(got), got)
+	}
+	if got[0].Kind.IsDraft() || got[0].Kind != "" {
+		t.Errorf("kind = %q, want the zero kind of an ordinary model", got[0].Kind)
+	}
+	if got[0].SizeBytes != size {
+		t.Errorf("size = %d, want %d", got[0].SizeBytes, size)
 	}
 }
