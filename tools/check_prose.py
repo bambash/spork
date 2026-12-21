@@ -47,6 +47,9 @@ PAGES = [
 # A code span becomes this private-use character. It counts as a word, and as
 # a back quote for the sentence boundary.
 CODE = "\ue000"
+# A link becomes its text after this private-use character, so a link can start
+# a sentence. The banned phrases and the headings are read without it.
+LINK_START = "\ue001"
 EM_DASH = "\u2014"
 
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
@@ -58,7 +61,9 @@ AUTOLINK = re.compile(r"<[^<>\s]+(?:@|:)[^<>\s]+>")
 BARE_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://\S+")
 TAG = re.compile(r"</?[A-Za-z][^<>]*>")
 ABBREVIATION = re.compile(r"\b(e\.g|i\.e|etc)\.", re.IGNORECASE)
-BOUNDARY = re.compile(r"(?<=[.?!])\s+(?=[A-Z0-9\[*" + CODE + r"])")
+# An acronym of two or more capitals with a plural s, such as GPUs or APIs.
+PLURAL_ACRONYM = re.compile(r"[A-Z][A-Z0-9]*[A-Z]s")
+BOUNDARY = re.compile(r"(?<=[.?!])\s+(?=[A-Z0-9\[*" + CODE + LINK_START + r"])")
 
 
 @dataclass
@@ -81,7 +86,7 @@ class Block:
 def clean(text: str) -> str:
     """Returns the visible text of a line: no code, no link target, no URL, no tag."""
     text = CODE_SPAN.sub(CODE, text)
-    text = LINK.sub(r"\1", text)
+    text = LINK.sub(LINK_START + r"\1", text)
     text = AUTOLINK.sub(" ", text)
     text = BARE_URL.sub(" ", text)
     text = TAG.sub(" ", text)
@@ -236,6 +241,8 @@ def heading_problems(text: str, names: list[str]) -> list[str]:
         letters = sum(ch.isalpha() for ch in word)
         if word.isupper() and letters >= 2:
             continue
+        if PLURAL_ACRONYM.fullmatch(word):
+            continue
         if word == word.lower():
             continue
         problems.append(f'the word "{word}" must be lower case in a heading')
@@ -250,7 +257,7 @@ def verbatim_texts(rules: dict, root: Path = REPO) -> set[str]:
     texts = set()
     for name in rules.get("verbatim_files", []):
         text = (root / name).read_text(encoding="utf-8")
-        texts.add(" ".join(clean(text).split()))
+        texts.add(" ".join(clean(text).replace(LINK_START, "").split()))
     return texts
 
 
@@ -271,16 +278,18 @@ def check_text(path: str, text: str, rules: dict, root: Path = REPO) -> list[str
             for number, line in block.lines:
                 if EM_DASH in line:
                     problems.append(f"{path}:{number}: an em dash; use a period, a comma, or a colon")
-        visible = block.text
+        marked = block.text
+        visible = marked.replace(LINK_START, "")
         for phrase, pattern in phrases:
             if pattern.search(visible):
                 problems.append(f'{path}:{block.line}: the banned phrase "{phrase}"')
         if block.kind in ("paragraph", "item"):
-            for sentence in sentences(visible):
+            split = [sentence.replace(LINK_START, "") for sentence in sentences(marked)]
+            for sentence in split:
                 for source, pattern in patterns:
                     if pattern.search(sentence):
                         problems.append(f"{path}:{block.line}: the banned pattern {source}")
-            count = len(sentences(visible))
+            count = len(split)
             copied = " ".join(visible.split()) in verbatim and block.kind == "paragraph"
             if count > limit and not copied:
                 what = "a list item" if block.kind == "item" else "a paragraph"
