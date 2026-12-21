@@ -320,6 +320,11 @@ func TestLogHoldsNumbersOnly(t *testing.T) {
 	}
 	r.send(http.MethodGet, "/secret-path-PATH-VALUE", "")
 	r.send(http.MethodGet, "/v1/models", "")
+	// The gateway writes the line of a request after the handler returns, and
+	// the proxy flushes the reply before that, so the line can follow the reply.
+	gatewaytest.Eventually(t, "the log has the line of the chat request", func() bool {
+		return strings.Contains(r.logs.String(), "path=/v1/chat/completions")
+	})
 	log := r.logs.String()
 
 	lines := strings.Split(strings.TrimSpace(log), "\n")
