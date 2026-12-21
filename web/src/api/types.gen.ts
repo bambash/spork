@@ -1409,9 +1409,53 @@ export interface EngineReleases {
    */
   channel: string;
   /**
+   * Install holds the facts that an install of the engine shows before it
+   * starts. An engine with no facts has the zero value and an empty Hosts.
+   */
+  install: EngineInstallFacts;
+  /**
    * Releases are the releases, the latest publication first, at most 30.
    */
   releases: EngineRelease[];
+}
+/**
+ * EngineInstallFacts are the facts of an install of an engine that the
+ * confirmation shows. They hold for every release of the engine.
+ */
+export interface EngineInstallFacts {
+  /**
+   * Advanced marks an engine that the owner must choose on purpose.
+   */
+  advanced: boolean;
+  /**
+   * NeedsConfirm is true when an install needs the request to carry
+   * confirm: true. The API refuses the install without it.
+   */
+  needs_confirm: boolean;
+  /**
+   * DownloadBytes is the download of the packages that an install takes
+   * beyond the archive, as an estimate. It is 0 when the engine has none.
+   */
+  download_bytes: number /* int64 */;
+  /**
+   * DiskBytes is the space that the copy takes, as an estimate.
+   */
+  disk_bytes: number /* int64 */;
+  /**
+   * Minutes is the time that the install takes, as an estimate.
+   */
+  minutes: number /* int */;
+  /**
+   * Hosts are the host names that the install contacts, sorted. Spork sets
+   * them: no text of the owner and no address with a path.
+   */
+  hosts: string[];
+  /**
+   * UnpinnedPackages is true when the install gets packages that are
+   * pinned by version and not by hash. The index of each package gives its
+   * hash, and uv checks that hash.
+   */
+  unpinned_packages: boolean;
 }
 /**
  * EngineReleaseBlockedNoArchive: the release has no archive for this
@@ -1568,6 +1612,12 @@ export interface EngineInstallRequest {
    * default. When the switch fails, the install still counts as done.
    */
   make_default: boolean;
+  /**
+   * Confirm says that the owner read what the install does and confirms it.
+   * An engine whose EngineInstallFacts need a confirmation is refused
+   * without it. An engine that needs none ignores it. Absent means false.
+   */
+  confirm?: boolean;
 }
 /**
  * EngineInstallRunning: the job runs. At most one job of an engine runs.
@@ -1968,6 +2018,12 @@ export const CodeEngineFeedFailed = "engine_feed_failed";
  * The status is 409.
  */
 export const CodeEngineCopyDefault = "engine_copy_default";
+/**
+ * CodeEngineInstallUnconfirmed: the engine needs a confirmation of its
+ * install, and the request did not carry confirm: true. Nothing started.
+ * The status is 409.
+ */
+export const CodeEngineInstallUnconfirmed = "engine_install_unconfirmed";
 /**
  * CodeEngineRepoInvalid: the config file names a repository for the
  * engine that Spork cannot follow. The status is 409.

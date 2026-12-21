@@ -43,7 +43,8 @@ func engineInstallStatus(code string) (int, bool) {
 		return http.StatusNotFound, true
 	case apitypes.CodeEngineVersionInvalid:
 		return http.StatusBadRequest, true
-	case apitypes.CodeEngineVersionInstalled, apitypes.CodeEngineInstallRunning, apitypes.CodeEngineInstallEnded, apitypes.CodeEngineRepoInvalid:
+	case apitypes.CodeEngineVersionInstalled, apitypes.CodeEngineInstallRunning, apitypes.CodeEngineInstallEnded,
+		apitypes.CodeEngineRepoInvalid, apitypes.CodeEngineInstallUnconfirmed:
 		return http.StatusConflict, true
 	case apitypes.CodeEngineFeedFailed:
 		return http.StatusBadGateway, true
@@ -113,6 +114,9 @@ func (s *Server) handleEngineReleases(w http.ResponseWriter, r *http.Request) {
 	}
 	if out.Releases == nil {
 		out.Releases = []apitypes.EngineRelease{}
+	}
+	if out.Install.Hosts == nil {
+		out.Install.Hosts = []string{}
 	}
 	out.CanInstall = !limitedCaller(r)
 	WriteJSON(w, http.StatusOK, out)

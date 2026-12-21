@@ -20,6 +20,8 @@ type stubEngineInstalls struct {
 	list     apitypes.EngineInstallList
 	repo     apitypes.EngineRepository
 	err      error
+	// req is the last request that Install got.
+	req apitypes.EngineInstallRequest
 }
 
 var _ EngineInstalls = (*stubEngineInstalls)(nil)
@@ -31,6 +33,7 @@ func (s *stubEngineInstalls) Releases(_ context.Context, engineID string, refres
 
 func (s *stubEngineInstalls) Install(_ context.Context, engineID string, req apitypes.EngineInstallRequest) (apitypes.EngineInstall, error) {
 	s.calls = append(s.calls, fmt.Sprintf("install %s %s %t", engineID, req.Version, req.MakeDefault))
+	s.req = req
 	return s.job, s.err
 }
 
@@ -227,5 +230,70 @@ func TestEngineReleasesCarryTheChannelAndTheChecksum(t *testing.T) {
 		if !strings.Contains(get.Body.String(), want) {
 			t.Errorf("releases body lacks %s: %s", want, get.Body.String())
 		}
+	}
+}
+
+// TestInstallUnconfirmedStatusIs409: the refusal of an install that lacks the
+// confirmation keeps its status and its code.
+func TestInstallUnconfirmedStatusIs409(t *testing.T) {
+	err := &enginemgr.Error{Code: apitypes.CodeEngineInstallUnconfirmed, Message: "Example refusal."}
+	h := newHarness(t, func(o *Options) { o.Services.EngineInstalls = &stubEngineInstalls{err: err} })
+	wantError(t, h.serve(installRequests(h)[1]), http.StatusConflict, apitypes.CodeEngineInstallUnconfirmed)
+}
+
+// TestInstallConfirmedStarts: confirm: true reaches the service, and a request
+// without it reaches the service with confirm false.
+func TestInstallConfirmedStarts(t *testing.T) {
+	stub := &stubEngineInstalls{job: apitypes.EngineInstall{ID: testJobID, Engine: "vllm", Version: "0.2.2", State: apitypes.EngineInstallRunning}}
+	h := newHarness(t, func(o *Options) { o.Services.EngineInstalls = stub })
+	confirmed := h.serve(request(http.MethodPost, "/api/v1/engines/vllm/installs", withBearer(h.token), withHost(h.host),
+		withJSON(`{"version":"0.2.2","confirm":true}`)))
+	wantStatus(t, confirmed, http.StatusAccepted)
+	if !stub.req.Confirm {
+		t.Errorf("the service got confirm false, want true")
+	}
+	plain := h.serve(request(http.MethodPost, "/api/v1/engines/basalt/installs", withBearer(h.token), withHost(h.host),
+		withJSON(`{"version":"0.10.0"}`)))
+	wantStatus(t, plain, http.StatusAccepted)
+	if stub.req.Confirm {
+		t.Errorf("the service got confirm true, want false")
+	}
+}
+
+// TestReleasesCarryInstallFacts: the releases answer carries the install facts
+// of the service, and an empty list of hosts is an empty list, not null.
+func TestReleasesCarryInstallFacts(t *testing.T) {
+	stub := &stubEngineInstalls{releases: apitypes.EngineReleases{Engine: "vllm"}}
+	h := newHarness(t, func(o *Options) { o.Services.EngineInstalls = stub })
+	get := func() string {
+		rec := h.serve(request(http.MethodGet, "/api/v1/engines/vllm/releases", withBearer(h.token), withHost(h.host)))
+		wantStatus(t, rec, http.StatusOK)
+		return rec.Body.String()
+	}
+	const none = `"install":{"advanced":false,"needs_confirm":false,"download_bytes":0,"disk_bytes":0,"minutes":0,"hosts":[],"unpinned_packages":false}`
+	if body := get(); !strings.Contains(body, none) {
+		t.Errorf("releases body lacks %s: %s", none, body)
+	}
+
+	stub.releases.Install = apitypes.EngineInstallFacts{Advanced: true, NeedsConfirm: true, Hosts: []string{"github.com"}, UnpinnedPackages: true}
+	const some = `"install":{"advanced":true,"needs_confirm":true,"download_bytes":0,"disk_bytes":0,"minutes":0,"hosts":["github.com"],"unpinned_packages":true}`
+	if body := get(); !strings.Contains(body, some) {
+		t.Errorf("releases body lacks %s: %s", some, body)
+	}
+}
+
+// TestInstallStillNeedsLocalSession: a session that was made from another
+// machine cannot start an install, even with confirm: true, and the service is
+// not asked.
+func TestInstallStillNeedsLocalSession(t *testing.T) {
+	m := newNetworkMachine()
+	stub := &stubEngineInstalls{}
+	h := newHarness(t, onEveryAddress(m), func(o *Options) { o.Services.EngineInstalls = stub })
+	network := h.signInFrom(testRemote)
+	install := request(http.MethodPost, "/api/v1/engines/vllm/installs", withBearer(network), withRemote(testRemote),
+		withJSON(`{"version":"0.2.2","confirm":true}`))
+	wantError(t, h.serveBelowTransport(install), http.StatusForbidden, apitypes.CodeLocalSessionRequired)
+	if len(stub.calls) != 0 {
+		t.Errorf("calls = %q, want none", stub.calls)
 	}
 }

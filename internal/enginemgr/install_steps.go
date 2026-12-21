@@ -196,7 +196,11 @@ type work struct {
 	envBytes         int64
 	checkTimeout     time.Duration
 	checkIdle        bool
-	facts            *InstallFacts
+	// read holds the facts that Install read from the channel, or nil for a
+	// channel without the part. checkParts checks this copy and never reads
+	// the channel again.
+	read  *InstallFacts
+	facts *InstallFacts
 	// checkState and checkAt say what the check of the copy did, for the
 	// record: checkPassed, or checkNotRun with the time it was decided.
 	checkState string

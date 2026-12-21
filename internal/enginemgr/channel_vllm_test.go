@@ -190,10 +190,12 @@ func (fx *vlFixture) installer() *Installer {
 	return in
 }
 
-// start starts an install of vlVersion and returns the job as it starts.
+// start starts an install of vlVersion, confirmed as the owner confirms it in
+// the dialog, and returns the job as it starts. The tests of the refusal
+// without a confirmation are in install_test.go.
 func (fx *vlFixture) start(in *Installer) apitypes.EngineInstall {
 	fx.t.Helper()
-	job, err := in.Install(context.Background(), string(engine.VLLM), apitypes.EngineInstallRequest{Version: vlVersion})
+	job, err := in.Install(context.Background(), string(engine.VLLM), apitypes.EngineInstallRequest{Version: vlVersion, Confirm: true})
 	if err != nil {
 		fx.t.Fatalf("Install(%s): %v", vlVersion, err)
 	}
