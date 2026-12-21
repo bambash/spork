@@ -103,3 +103,60 @@
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
+
+/* The column name of a cell. It shows only in a stacked table, and a stacked
+   table shows it above the value. In a table the column head names the cell. */
+.label {
+  display: none;
+}
+
+/* A stacked table has an inline-size container of its own, so it stacks by
+   its width, wherever it sits. */
+.stack {
+  container: stacked-table / inline-size;
+}
+
+/* Under 36rem each row is a block: the value of each cell sits under its
+   column name, and the actions of a row wrap under the cells. The head is
+   hidden from the eye, and a screen reader still reads it. */
+@container stacked-table (max-width: 36rem) {
+  .table,
+  .table thead,
+  .table tbody,
+  .table tr,
+  .table th,
+  .table td {
+    display: block;
+  }
+
+  .table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .table tbody tr {
+    padding-block: var(--space-2);
+  }
+
+  .table th,
+  .table td {
+    padding: var(--space-1) 0;
+    overflow-wrap: anywhere;
+    text-align: left;
+    white-space: normal;
+  }
+
+  .table .numeric {
+    text-align: left;
+  }
+
+  .label {
+    display: block;
+    color: var(--ink-2);
+    font: var(--type-micro);
+  }
+}

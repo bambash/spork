@@ -78,7 +78,7 @@ function FolderSpace({
       {folder.models.length === 0 ? (
         <p className={styles.quiet}>{t("models.space.empty")}</p>
       ) : (
-        <Table caption={t("models.space.caption", { path: folder.path })}>
+        <Table caption={t("models.space.caption", { path: folder.path })} stack>
           <THead>
             <TR>
               <TH>{t("models.col.name")}</TH>
@@ -93,11 +93,13 @@ function FolderSpace({
           <TBody>
             {folder.models.map((model) => (
               <TR key={model.id}>
-                <TD>{model.name}</TD>
-                <TD>{formatLabel(model.format)}</TD>
-                <TD numeric>{spaceText(t, model.size_bytes, model.partial)}</TD>
-                <TD>{lastUseText(t, model.last_used_at)}</TD>
-                <TD>
+                <TD label={t("models.col.name")}>{model.name}</TD>
+                <TD label={t("models.col.format")}>{formatLabel(model.format)}</TD>
+                <TD numeric label={t("models.col.size")}>
+                  {spaceText(t, model.size_bytes, model.partial)}
+                </TD>
+                <TD label={t("models.space.col.lastUse")}>{lastUseText(t, model.last_used_at)}</TD>
+                <TD label={t("models.col.action")}>
                   {model.deletable ? (
                     <Button
                       size="small"

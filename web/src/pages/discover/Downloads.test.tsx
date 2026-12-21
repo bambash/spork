@@ -89,6 +89,17 @@ describe("Download list", () => {
     expect(buttons("Q8_0")).toEqual(["Retry"]);
   });
 
+  test("the table is stacked, and its actions keep their names", async () => {
+    const daemon = downloadDaemon();
+    daemon.hubDownloads = [fakeDownload({ state: "running" })];
+    await renderDownloads(daemon);
+    const table = await screen.findByRole("table", { name: "Downloads from the Hugging Face Hub" });
+    const row = within(table).getByRole("row", { name: /Q4_K_M/ });
+    const labels = Array.from(row.children, (cell) => cell.querySelector('[aria-hidden="true"]')?.textContent);
+    expect(labels).toEqual(["Model", "State", "Progress", "Speed and time left", "Actions"]);
+    expect(within(row).getByRole("button", { name: "Pause mapleworks/heron-7b-gguf, Q4_K_M" })).toBeInTheDocument();
+  });
+
   test("pauses a download that runs", async () => {
     const daemon = downloadDaemon();
     daemon.hubDownloads = [fakeDownload({ state: "running" })];

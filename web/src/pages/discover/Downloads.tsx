@@ -67,7 +67,7 @@ export function Downloads() {
     body = <EmptyState title={t("downloads.empty.title")}>{t("downloads.empty.hint")}</EmptyState>;
   } else {
     body = (
-      <Table caption={t("downloads.caption")}>
+      <Table caption={t("downloads.caption")} stack>
         <THead>
           <TR>
             <TH>{t("downloads.col.model")}</TH>
@@ -80,18 +80,20 @@ export function Downloads() {
         <TBody>
           {ordered(list.data.downloads).map((job) => (
             <TR key={job.id}>
-              <TD>
+              <TD label={t("downloads.col.model")}>
                 {nameOf(t, job)}
                 {job.state === HubDownloadFailed && job.failure ? (
                   <p className={styles.hint}>{job.failure.message}</p>
                 ) : null}
               </TD>
-              <TD>
+              <TD label={t("downloads.col.state")}>
                 <Badge tone={stateTone(job.state)}>{t(stateKey(job.state))}</Badge>
               </TD>
-              <TD>{progressText(t, job)}</TD>
-              <TD>{[speedText(t, job), timeLeftText(t, job)].filter((part) => part !== "").join(" · ")}</TD>
-              <TD>
+              <TD label={t("downloads.col.progress")}>{progressText(t, job)}</TD>
+              <TD label={t("downloads.col.speed")}>
+                {[speedText(t, job), timeLeftText(t, job)].filter((part) => part !== "").join(" · ")}
+              </TD>
+              <TD label={t("downloads.col.actions")}>
                 <span className={styles.badges}>
                   {actionsOf(job.state).map((name) => (
                     <Button

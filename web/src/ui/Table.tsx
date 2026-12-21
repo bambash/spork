@@ -1,4 +1,6 @@
 import {
+  createContext,
+  useContext,
   useEffect,
   useId,
   useRef,
@@ -13,12 +15,21 @@ import {
 import { cx } from "./cx";
 import styles from "./Table.module.css";
 
+/** Tells the rows and cells below whether the table stacks. */
+const StackContext = createContext(false);
+
 /** Props of the table. */
 export interface TableProps extends TableHTMLAttributes<HTMLTableElement> {
   /** The caption names the table. A screen reader reads it first. */
   readonly caption: string;
   /** Shows the caption above the table. Without it only a screen reader gets it. */
   readonly showCaption?: boolean;
+  /**
+   * Stacks the rows under a container width of 36rem: each cell is a block
+   * with its column name above it. Use it for a table of items with actions.
+   * A table of figures does not stack, and it scrolls in its own box.
+   */
+  readonly stack?: boolean;
   readonly children: ReactNode;
 }
 
@@ -30,7 +41,14 @@ export interface TableProps extends TableHTMLAttributes<HTMLTableElement> {
  * so the arrow keys can scroll it in every browser. A box that does not
  * scroll is no stop for the Tab key.
  */
-export function Table({ caption, showCaption = false, className, children, ...rest }: TableProps) {
+export function Table({
+  caption,
+  showCaption = false,
+  stack = false,
+  className,
+  children,
+  ...rest
+}: TableProps) {
   const captionId = useId();
   const box = useRef<HTMLDivElement>(null);
   const [scrolls, setScrolls] = useState(false);
@@ -55,14 +73,17 @@ export function Table({ caption, showCaption = false, className, children, ...re
   return (
     <div
       ref={box}
-      className={cx(styles.scroll, className)}
+      className={cx(styles.scroll, stack && styles.stack, className)}
       {...(scrolls ? { tabIndex: 0, role: "group", "aria-labelledby": captionId } : {})}
     >
-      <table {...rest} className={styles.table}>
+      {/* A stacked table is a block in some browsers, which drops the roles
+          of a table. The roles are set below, on the table and its rows and
+          cells, only when it stacks. */}
+      <table {...rest} role={stack ? "table" : undefined} className={styles.table}>
         <caption id={captionId} className={showCaption ? styles.caption : "visually-hidden"}>
           {caption}
         </caption>
-        {children}
+        <StackContext.Provider value={stack}>{children}</StackContext.Provider>
       </table>
     </div>
   );
@@ -90,9 +111,11 @@ export interface TRProps extends HTMLAttributes<HTMLTableRowElement> {
 
 /** A row of a table. */
 export function TR({ current = false, className, ...rest }: TRProps) {
+  const stacked = useContext(StackContext);
   return (
     <tr
       {...rest}
+      role={stacked ? "row" : undefined}
       className={cx(styles.row, className)}
       aria-current={current ? "true" : undefined}
     />
@@ -103,14 +126,38 @@ export function TR({ current = false, className, ...rest }: TRProps) {
 export interface THProps extends ThHTMLAttributes<HTMLTableCellElement> {
   /** Aligns the header with a column of numbers. */
   readonly numeric?: boolean;
+  /** The column name, shown above the value of a stacked table only. */
+  readonly label?: string;
 }
 
 /**
  * A header cell. It names a column. A header at the start of a row takes
  * `scope="row"`.
  */
-export function TH({ numeric = false, scope = "col", className, ...rest }: THProps) {
-  return <th {...rest} scope={scope} className={cx(numeric && styles.numeric, className)} />;
+export function TH({
+  numeric = false,
+  scope = "col",
+  label,
+  className,
+  children,
+  ...rest
+}: THProps) {
+  const stacked = useContext(StackContext);
+  return (
+    <th
+      {...rest}
+      scope={scope}
+      role={stacked ? (scope === "row" ? "rowheader" : "columnheader") : undefined}
+      className={cx(numeric && styles.numeric, className)}
+    >
+      {label === undefined ? null : (
+        <span className={styles.label} aria-hidden="true">
+          {label}
+        </span>
+      )}
+      {children}
+    </th>
+  );
 }
 
 /** Props of a data cell. */
@@ -119,14 +166,28 @@ export interface TDProps extends TdHTMLAttributes<HTMLTableCellElement> {
   readonly numeric?: boolean;
   /** An ID, a path or a command: the data face, aligned to the left. */
   readonly mono?: boolean;
+  /**
+   * The column name. A stacked table shows it above the value. A screen
+   * reader already has it from the column head, so the label is hidden from it.
+   */
+  readonly label?: string;
 }
 
 /** A data cell. */
-export function TD({ numeric = false, mono = false, className, ...rest }: TDProps) {
+export function TD({ numeric = false, mono = false, label, className, children, ...rest }: TDProps) {
+  const stacked = useContext(StackContext);
   return (
     <td
       {...rest}
+      role={stacked ? "cell" : undefined}
       className={cx(numeric && styles.numeric, (numeric || mono) && styles.mono, className)}
-    />
+    >
+      {label === undefined ? null : (
+        <span className={styles.label} aria-hidden="true">
+          {label}
+        </span>
+      )}
+      {children}
+    </td>
   );
 }

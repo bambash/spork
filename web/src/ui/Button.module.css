@@ -12,8 +12,13 @@
   background: transparent;
   color: var(--ink);
   font: var(--type-label);
+  /* A long label wraps inside the button, and the button never grows past
+     its container. A label of one line stays on one line. */
+  max-width: 100%;
+  text-align: center;
   text-decoration: none;
-  white-space: nowrap;
+  white-space: normal;
+  text-wrap: balance;
   cursor: pointer;
   user-select: none;
   transition:
@@ -29,6 +34,8 @@
   display: inline-flex;
   gap: var(--gap);
   align-items: baseline;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .content > svg {

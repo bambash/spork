@@ -5,6 +5,7 @@
   margin: 0;
   padding: 0;
   border: 0;
+  container: segmented / inline-size;
 }
 
 .legend {
@@ -157,5 +158,31 @@
     background-color: GrayText;
     box-shadow: none;
     color: Canvas;
+  }
+}
+
+/* Under 24rem the options stack, one to a row, so each label has the whole
+   width of the control and no option is a narrow column. The query names the
+   container of the root, so the control adapts to its own width wherever it
+   sits. */
+@container segmented (max-width: 24rem) {
+  .track {
+    display: grid;
+    grid-auto-columns: auto;
+    grid-auto-flow: row;
+    justify-self: stretch;
+  }
+
+  .option + .option {
+    border-top: var(--line) solid var(--rule);
+    border-left: 0;
+  }
+
+  .option:first-child .face {
+    border-radius: calc(var(--radius-control) - 1px) calc(var(--radius-control) - 1px) 0 0;
+  }
+
+  .option:last-child .face {
+    border-radius: 0 0 calc(var(--radius-control) - 1px) calc(var(--radius-control) - 1px);
   }
 }

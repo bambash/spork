@@ -182,6 +182,28 @@ function Tables() {
           </TR>
         </TBody>
       </Table>
+      <Table caption="Sample downloads" showCaption stack>
+        <THead>
+          <TR>
+            <TH>Model</TH>
+            <TH>State</TH>
+            <TH>Actions</TH>
+          </TR>
+        </THead>
+        <TBody>
+          <TR>
+            <TH scope="row">sample-code-7b</TH>
+            <TD label="State">
+              <Badge>Downloading</Badge>
+            </TD>
+            <TD label="Actions">
+              <Button size="small" variant="quiet" aria-label="Cancel sample-code-7b">
+                Cancel
+              </Button>
+            </TD>
+          </TR>
+        </TBody>
+      </Table>
     </Group>
   );
 }
