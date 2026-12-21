@@ -367,3 +367,38 @@ func TestCheckpointEntryFitFacts(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckpointContextUnderPositionScaling(t *testing.T) {
+	const base = `"architectures":["TernForCausalLM"],"model_type":"tern","max_position_embeddings":32768,"num_hidden_layers":24,"num_key_value_heads":2,"head_dim":128`
+	cases := []struct {
+		name   string
+		config string
+		want   int64
+	}{
+		{"yarn factor 4 at the top level", `{` + base + `,"rope_scaling":{"rope_type":"yarn","factor":4}}`, 0},
+		{"yarn factor 4 under text_config", `{` + base + `,"text_config":{"rope_scaling":{"rope_type":"yarn","factor":4}}}`, 0},
+		{"factor 1 keeps the context", `{` + base + `,"rope_scaling":{"rope_type":"linear","factor":1}}`, 32768},
+		{"no scaling keeps the context", `{` + base + `}`, 32768},
+		{"a factor that is a string keeps the context", `{` + base + `,"rope_scaling":{"rope_type":"yarn","factor":"4"}}`, 32768},
+		{"a factor below 1 keeps the context", `{` + base + `,"rope_scaling":{"rope_type":"linear","factor":0.5}}`, 32768},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, "gull-1b")
+			writeFile(t, filepath.Join(dir, "config.json"), []byte(tc.config))
+			writeFile(t, filepath.Join(dir, "model.safetensors"), safetensorsBytes(4))
+
+			got, err := newModelLibrary([]string{root}, testLogger(&syncBuffer{})).List(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 1 {
+				t.Fatalf("List gave %d models, want 1", len(got))
+			}
+			if got[0].Fit.ContextTokens != tc.want {
+				t.Errorf("ContextTokens = %d, want %d", got[0].Fit.ContextTokens, tc.want)
+			}
+		})
+	}
+}

@@ -138,13 +138,32 @@ func checkpointEntry(dir string, info *checkpoint.Info) fleet.ModelEntry {
 // config.json that the reader stored. The quantization stays empty: vLLM does
 // not use it.
 func checkpointFit(info *checkpoint.Info) fit.Model {
+	ctx := int64(contextTokens(info.ContextLength))
+	if positionScaled(info.Config) {
+		// The engine can serve more tokens than the stated length when the
+		// positions are scaled, so the stated length is no bound. Unknown is
+		// the safe answer.
+		ctx = 0
+	}
 	return fit.Model{
 		Format:        string(engine.FormatSafetensors),
 		SizeBytes:     info.DiskBytes,
 		OnDisk:        true,
-		ContextTokens: int64(contextTokens(info.ContextLength)),
+		ContextTokens: ctx,
 		Geometry:      configGeometry(info.Config),
 	}
+}
+
+// positionScaled reports whether config.json scales the positions of the
+// model by a factor above 1, at the top level or in text_config. A factor
+// that is absent, not a number, or 1 or less does not scale.
+func positionScaled(cfg checkpoint.Values) bool {
+	for _, key := range []string{"rope_scaling.factor", textConfigPrefix + "rope_scaling.factor"} {
+		if f, ok := cfg.Float(key); ok && f > 1 {
+			return true
+		}
+	}
+	return false
 }
 
 // textConfigPrefix is the key prefix of the values of a multimodal model's

@@ -790,3 +790,35 @@ func TestScanKeepsFitFactsWithoutReading(t *testing.T) {
 		t.Errorf("Fit changed between scans: %+v, then %+v", first[0].Fit, second[0].Fit)
 	}
 }
+
+func TestGGUFSplitSetFitFactsSumTheShards(t *testing.T) {
+	root := t.TempDir()
+	first := filepath.Join(root, "plover", "plover-3b-00001-of-00002.gguf")
+	second := filepath.Join(root, "plover", "plover-3b-00002-of-00002.gguf")
+	size := writeGGUF(t, first, append(ggufModel("Plover 3B", "llama", 4096),
+		append(ggufSplit(0, 2),
+			ggufKV{"llama.block_count", uint32(16)},
+			ggufKV{"llama.attention.head_count_kv", uint32(4)},
+			ggufKV{"llama.attention.key_length", uint32(64)},
+			ggufKV{"llama.attention.value_length", uint32(64)},
+		)...)...)
+	size += writeGGUF(t, second, ggufSplit(1, 2)...)
+
+	got, err := newModelLibrary([]string{root}, testLogger(&syncBuffer{})).List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("List gave %d models, want 1", len(got))
+	}
+	want := fit.Model{
+		Format:        string(engine.FormatGGUF),
+		SizeBytes:     size,
+		OnDisk:        true,
+		ContextTokens: 4096,
+		Geometry:      fit.Geometry{Layers: 16, KVLayers: 16, KVHeads: 4, KeyDim: 64, ValueDim: 64},
+	}
+	if got[0].Fit != want {
+		t.Errorf("Fit = %+v, want %+v", got[0].Fit, want)
+	}
+}
