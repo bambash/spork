@@ -3,11 +3,10 @@ package vllm
 import (
 	"context"
 	"encoding/json"
-	"maps"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/bambash/spork/internal/engine"
 )
@@ -29,38 +28,6 @@ func (a *Adapter) ManagedKeys() []string { return slices.Clone(a.classes.managed
 // not sorted is not in this list and is closed anyway: only the options in
 // Capabilities.Options reach a plan.
 func (a *Adapter) RefusedKeys() []string { return slices.Clone(a.classes.refused) }
-
-// jsonOptions are the options of the schema whose value is a JSON object.
-// The key is the option and the value says which keys it may hold.
-func jsonOptions() map[string]map[string]bool {
-	return map[string]map[string]bool{
-		// The keys of the engine's EngramConfig that need no more than a
-		// switch. A value is true or false.
-		"engram-config": {"cpu_offload": true, "embedding_across_dp": true, "dp_shared_memory": true, "use_thp": true},
-	}
-}
-
-// checkJSONOptions checks the options whose value is JSON: a text that is one
-// JSON object with the allowed keys and a true or false for each.
-func checkJSONOptions(options engine.Options) error {
-	for key, allowed := range jsonOptions() {
-		v, ok := options[key]
-		if !ok {
-			continue
-		}
-		text, _ := v.AsString()
-		var obj map[string]any
-		if err := json.Unmarshal([]byte(text), &obj); err != nil || obj == nil {
-			return engine.NewError(CodeJSONOption, key, "option %q must be one JSON object on one line, such as {\"cpu_offload\": false}", key)
-		}
-		for name, val := range obj {
-			if _, isBool := val.(bool); !isBool || !allowed[name] {
-				return engine.NewError(CodeJSONOption, key, "option %q may hold only these keys, each true or false: %s", key, joinKeys(allowed))
-			}
-		}
-	}
-	return nil
-}
 
 // Plan returns the start of one vLLM process:
 //
@@ -94,9 +61,6 @@ func (a *Adapter) Plan(_ context.Context, req engine.LaunchRequest) (engine.Laun
 	if err := checkNumbers(req.Options); err != nil {
 		return engine.LaunchPlan{}, err
 	}
-	if err := checkJSONOptions(req.Options); err != nil {
-		return engine.LaunchPlan{}, err
-	}
 	recipe, err := recipeEnv(req.Env)
 	if err != nil {
 		return engine.LaunchPlan{}, err
@@ -114,6 +78,9 @@ func (a *Adapter) Plan(_ context.Context, req engine.LaunchRequest) (engine.Laun
 		} else {
 			values[key] = v
 		}
+	}
+	if err := structuredValues(values, schema, req.ModelFolders); err != nil {
+		return engine.LaunchPlan{}, err
 	}
 	withAdapterDefaults(values, schema)
 	file := engine.PlanFile{
@@ -168,6 +135,65 @@ func withAdapterDefaults(values engine.Options, schema engine.Schema) {
 	}
 }
 
-func joinKeys(set map[string]bool) string {
-	return strings.Join(slices.Sorted(maps.Keys(set)), ", ")
+// structuredValues prepares the values that the config file holds. A json
+// value is written in its canonical form, so the text that the user typed
+// never reaches the engine. Each path value must be a folder of a model that
+// the library lists. With no folders, every path is refused.
+func structuredValues(values engine.Options, schema engine.Schema, folders []string) error {
+	for _, key := range values.Keys() {
+		st, ok := schema.Lookup(key)
+		if !ok {
+			continue
+		}
+		text, _ := values[key].AsString()
+		switch st.Type {
+		case engine.TypeJSON:
+			canonical, err := st.JSON.Canonical(text)
+			if err != nil {
+				return fmt.Errorf("option %q: %w", key, err)
+			}
+			if err := checkPathFields(key, *st.JSON, canonical, folders); err != nil {
+				return err
+			}
+			values[key] = engine.String(canonical)
+		case engine.TypePath:
+			if !engine.PathWithin(text, folders) {
+				return modelPathRefused(key, "")
+			}
+		}
+	}
+	return nil
+}
+
+// checkPathFields checks each path field of a canonical JSON value against
+// the model folders. The canonical text is read again, so only the value
+// that is written is checked.
+func checkPathFields(key string, spec engine.JSONSpec, canonical string, folders []string) error {
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(canonical), &obj); err != nil {
+		return fmt.Errorf("option %q: read the canonical JSON: %w", key, err)
+	}
+	for _, f := range spec.Fields {
+		if f.Type != engine.JSONPath {
+			continue
+		}
+		text, ok := obj[f.Key].(string)
+		if !ok {
+			continue
+		}
+		if !engine.PathWithin(text, folders) {
+			return modelPathRefused(key, f.Key)
+		}
+	}
+	return nil
+}
+
+// modelPathRefused is the refusal of a path that is not a model folder. The
+// inner key names the field of a JSON value, and it is empty for a path
+// setting.
+func modelPathRefused(key, inner string) error {
+	if inner == "" {
+		return engine.NewError(engine.CodeOptionPathRefused, key, "option %q is not a folder of a model in your library", key)
+	}
+	return engine.NewError(engine.CodeOptionPathRefused, key, "option %q has the key %q with a path that is not a folder of a model in your library", key, inner)
 }

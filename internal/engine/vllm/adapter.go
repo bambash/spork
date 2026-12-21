@@ -37,9 +37,6 @@ const (
 	// CodeSelfCheckFailed means that the check of the port could not run or
 	// gave no answer.
 	CodeSelfCheckFailed engine.Code = "vllm_self_check_failed"
-	// CodeJSONOption means that an option whose value is JSON holds a text
-	// that is not a JSON object.
-	CodeJSONOption engine.Code = "vllm_json_option_invalid"
 )
 
 // The times of the adapter.
