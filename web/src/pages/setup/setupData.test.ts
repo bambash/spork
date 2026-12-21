@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import type { Catalog, CatalogVariant, Engine, Integration, Instance, Model } from "../../api/types.gen";
+import type { Catalog, CatalogFamily, CatalogVariant, Engine, Integration, Instance, Model } from "../../api/types.gen";
 import { fakeCatalog, fakeEngine, fakeIntegration, fakeInstance, fakeMachine, fakeMeta, fakeModel } from "../../test/fakeDaemon";
 import {
   catalogPicks,
@@ -248,33 +248,70 @@ function catalogOf(...variants: CatalogVariant[]): Catalog {
   return { ...fakeCatalog, families: [{ ...(fakeCatalog.families[0] ?? { id: "", name: "", good_at: "", good_at_provenance: null, variants: [] }), variants }] };
 }
 
+/** A family of the fake catalog with the given variants. Invented values. */
+function familyOf(id: string, ...variants: CatalogVariant[]): CatalogFamily {
+  const base = fakeCatalog.families[0];
+  if (base === undefined) {
+    throw new Error("the fake catalog has no family");
+  }
+  return { ...base, id, name: id, variants };
+}
+
 describe("catalogPicks", () => {
-  test("keeps at most three variants with a download, of a working engine or Basalt, in catalog order", () => {
-    const catalog = catalogOf(
-      variant("a", "basalt", 1),
-      variant("b", "vllm", 2),
-      variant("c", "llamacpp", 3),
-      variant("d", "basalt", null),
-      variant("e", "basalt", 5),
-      variant("f", "llamacpp", 6),
-    );
-    const engines = [working, { ...fakeEngine, id: "llamacpp", state: "working" }];
-    const picks = catalogPicks(catalog, engines, null);
-    expect(picks.map((pick) => pick.variant.id)).toEqual(["a", "c", "e"]);
+  const llamacpp: Engine = { ...fakeEngine, id: "llamacpp", state: "working" };
+
+  test("keeps one pick for each family, at most four, in catalog order", () => {
+    const catalog: Catalog = {
+      ...fakeCatalog,
+      families: [
+        familyOf("f1", variant("a", "basalt", 1), variant("a2", "basalt", 2)),
+        familyOf("f2", variant("b", "basalt", 3)),
+        familyOf("f3", variant("c", "llamacpp", 4)),
+        familyOf("f4", variant("d", "basalt", 5)),
+        familyOf("f5", variant("e", "basalt", 6)),
+      ],
+    };
+    const picks = catalogPicks(catalog, [working, llamacpp], null);
+    expect(picks.map((pick) => pick.variant.id)).toEqual(["a", "b", "c", "d"]);
+    expect(picks.map((pick) => pick.family.id)).toEqual(["f1", "f2", "f3", "f4"]);
   });
 
-  test("leaves out an engine that does not work and is not Basalt", () => {
-    const catalog = catalogOf(variant("a", "vllm", 2));
-    expect(catalogPicks(catalog, [working], null)).toEqual([]);
+  test("takes the first variant of a family that has a source and a working engine", () => {
+    const catalog: Catalog = {
+      ...fakeCatalog,
+      families: [familyOf("f1", variant("no-source", "basalt", null), variant("vllm", "vllm", 2), variant("pick", "basalt", 3))],
+    };
+    expect(catalogPicks(catalog, [working], null).map((pick) => pick.variant.id)).toEqual(["pick"]);
   });
 
-  test("marks a variant larger than the free space, and the next one becomes primary", () => {
-    const catalog = catalogOf(variant("big", "basalt", 900), variant("small", "basalt", 100));
+  test("a family with no source gives no pick", () => {
+    const catalog: Catalog = {
+      ...fakeCatalog,
+      families: [familyOf("none", variant("a", "basalt", null)), familyOf("off", variant("b", "vllm", 2)), familyOf("on", variant("c", "basalt", 3))],
+    };
+    expect(catalogPicks(catalog, [working], null).map((pick) => pick.family.id)).toEqual(["on"]);
+  });
+
+  test("marks a pick larger than the free space, and the first pick that fits becomes primary", () => {
+    const catalog: Catalog = {
+      ...fakeCatalog,
+      families: [familyOf("big", variant("big", "basalt", 900)), familyOf("small", variant("small", "basalt", 100)), familyOf("mid", variant("mid", "basalt", 200)), familyOf("last", variant("last", "basalt", 300))],
+    };
     const picks = catalogPicks(catalog, [working], 500);
-    expect(picks.map((pick) => pick.fits)).toEqual([false, true]);
+    expect(picks.map((pick) => pick.fits)).toEqual([false, true, true, true]);
     const view = pickView(picks);
     expect(view.primary?.variant.id).toBe("small");
-    expect(view.others.map((pick) => pick.variant.id)).toEqual(["big"]);
+    expect(view.others.map((pick) => pick.variant.id)).toEqual(["big", "mid", "last"]);
+  });
+
+  test("gives the primary pick and three others when four families offer a download", () => {
+    const catalog: Catalog = {
+      ...fakeCatalog,
+      families: [familyOf("a", variant("a", "basalt", 1)), familyOf("b", variant("b", "basalt", 2)), familyOf("c", variant("c", "basalt", 3)), familyOf("d", variant("d", "basalt", 4))],
+    };
+    const view = pickView(catalogPicks(catalog, [working], null));
+    expect(view.primary?.variant.id).toBe("a");
+    expect(view.others.map((pick) => pick.variant.id)).toEqual(["b", "c", "d"]);
   });
 
   test("with no variant with a download gives the Discover fallback", () => {
