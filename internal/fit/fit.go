@@ -228,7 +228,8 @@ const (
 	ReasonReadingMissing Reason = "reading_missing"
 	// ReasonSplitUntested: the Windows RAM is outside the measured splits.
 	ReasonSplitUntested Reason = "split_untested"
-	// ReasonKVInsideReserve: the cache of the expert mode lies in the measured reserve.
+	// ReasonKVInsideReserve: the expert-cache mode of llama.cpp. The cache lies in
+	// the measured reserve, which FN-51 gives no context for.
 	ReasonKVInsideReserve Reason = "kv_inside_reserve"
 	// ReasonPlanGPUBusy: the engine's plan was given, but the GPU was not free.
 	ReasonPlanGPUBusy Reason = "plan_gpu_busy"
@@ -239,8 +240,8 @@ const (
 	// ReasonExpertShareUnknown: cpu-moe is set without an expert cache size, so
 	// the expert weights stay in RAM and their share is not known.
 	ReasonExpertShareUnknown Reason = "expert_share_unknown"
-	// ReasonKVCacheTooSmall: the fixed KV cache of vLLM is smaller than the
-	// cache that the model length needs.
+	// ReasonKVCacheTooSmall: the room for the cache is smaller than the cache. That
+	// is the fixed KV cache of vLLM, or the expert-cache reserve of llama.cpp.
 	ReasonKVCacheTooSmall Reason = "kv_cache_too_small"
 	// ReasonNoContextFits: even the smallest context is will_not_fit, and the
 	// binding limit depends on the context.
@@ -299,6 +300,9 @@ type Limit struct {
 	// PageFileBelowShare says the commit limit was made at least tight because
 	// the page file is smaller than the GPU share (ReasonPageFileBelowShare).
 	PageFileBelowShare bool
+	// ReserveTight says the GPU limit is at least tight by the expert-cache rule
+	// (ReasonKVInsideReserve).
+	ReserveTight bool
 }
 
 // ContextFit is the largest context that fits for one cache type.

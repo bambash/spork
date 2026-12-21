@@ -7,4 +7,42 @@
 // Sizes are bytes. Sums use int64 and saturate at math.MaxInt64, and a
 // saturated sum is over every limit it reaches. Comparisons of ratios use
 // 128-bit products, so no rounding enters a verdict.
+//
+// The package trusts its coefficients. A caller passes a table that Validate
+// accepted, and the package does not check the table again.
+//
+// # Rules that are not pure arithmetic
+//
+// A sum alone cannot show some failures that the field notes record. These
+// rules make a label stricter than the arithmetic does:
+//
+//   - Page file below the share. When the commit limit less the Windows RAM
+//     is below the GPU share, the commit limit is at least tight, with
+//     page_file_below_share. FN-07 records loads that fail with free GPU
+//     memory in that case. A commit limit below the RAM counts as a page file
+//     of 0.
+//   - Page-lock band. Outside 29 to 48 GiB of Windows RAM, the locked-RAM limit
+//     with a term is at least tight, with split_untested. The rule is measured
+//     only inside the band.
+//   - cpu-moe without a cache. The expert weights stay in RAM and their share
+//     is not known, so the weights are unknown, with expert_share_unknown.
+//   - Expert cache of llama.cpp with kv-offload on. FN-51 records no context
+//     for its reserve. The engine's default context is assumed, so a cache inside
+//     the reserve is at least tight when the launch context is above the default.
+//     A cache above the reserve adds its excess to the GPU sum, and the limit is
+//     over with kv_cache_too_small. FN-51 also needs LLAMA_MOE_CACHE_DEVICE=0,
+//     which the fit model cannot see.
+//   - Expert cache of llama.cpp with kv-offload off. The cache is a RAM term in
+//     the Windows RAM sum and in the commit sum.
+//   - A partial split of the layers. The even split of the weights across the
+//     layers is a rule of the fit model, so the GPU and RAM weights of a partial
+//     split are estimates. A negative layer count makes the weights unknown.
+//   - An invalid vLLM utilization. A value above 1, at or below 0, or NaN makes
+//     the GPU capacity unknown. It does not fall back to the engine default.
+//
+// # Larger GPU share
+//
+// A larger GPU share can give a worse label. The commit charge grows with the
+// GPU allocations, and the page-file rule applies when the page file falls
+// below the share, so a larger share can make the commit limit tight.
 package fit

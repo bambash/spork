@@ -6,6 +6,10 @@ import "math/bits"
 func (st *evalState) limits(p placement) []Limit {
 	gpuSrc := st.gpuCapSrc
 	gpu := st.finish(LimitGPUMemory, st.gpuCapOK, st.gpuCap, gpuSrc, p.gpu)
+	gpu.ReserveTight = p.reserveTight
+	if p.reserveTight && gpu.Status == StatusPass {
+		gpu.Status = StatusTight
+	}
 
 	avail := st.m.AvailableRAMBytes
 	var availB int64
