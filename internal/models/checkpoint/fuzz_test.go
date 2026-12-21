@@ -478,6 +478,17 @@ func checkConfig(t *testing.T, c *config, doc map[string]json.RawMessage, text [
 	if !slices.Equal(c.architectures, architectures) {
 		t.Fatalf("architectures = %q, encoding/json reads %q", c.architectures, architectures)
 	}
+	// The draft mark judges every element of the list, not only the names
+	// that the reader keeps.
+	wantDraft := len(list) > 0 && len(list) <= maxListLen
+	for _, element := range list {
+		if s, ok := wantName(element); !ok || !isDraftName(s) {
+			wantDraft = false
+		}
+	}
+	if c.archElems != len(list) || (c.archElems > 0 && !c.archOther) != wantDraft {
+		t.Fatalf("archElems = %d, archOther = %v with %d elements, encoding/json reads draft %v", c.archElems, c.archOther, len(list), wantDraft)
+	}
 
 	// The context length: the keys of the model, then those of its text part.
 	textConfig, _ := wantObject(doc["text_config"])
