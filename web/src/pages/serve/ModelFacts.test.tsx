@@ -16,7 +16,8 @@ afterEach(() => {
   current = null;
 });
 
-async function renderFacts(daemon = new FakeDaemon()): Promise<FakeDaemon> {
+/** Renders the facts panel. Its section opens first, unless the test asks for the closed view. */
+async function renderFacts(daemon = new FakeDaemon(), options: { closed?: boolean } = {}): Promise<FakeDaemon> {
   current = await signedInApi(daemon);
   render(
     <PrefsProvider>
@@ -25,10 +26,24 @@ async function renderFacts(daemon = new FakeDaemon()): Promise<FakeDaemon> {
       </ApiProvider>
     </PrefsProvider>,
   );
+  if (options.closed !== true) {
+    await userEvent.setup().click(await screen.findByRole("button", { name: "What clients are told" }));
+  }
   return daemon;
 }
 
 describe("ModelFactsPanel", () => {
+  test("What clients are told is closed and opens to its form", async () => {
+    const user = userEvent.setup();
+    await renderFacts(new FakeDaemon(), { closed: true });
+    const button = screen.getByRole("button", { name: "What clients are told" });
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText(/^The model list of the gateway states these facts/)).toBeVisible();
+    expect(screen.queryByRole("textbox", { name: "Longest reply" })).not.toBeInTheDocument();
+    await user.click(button);
+    expect(await screen.findByRole("textbox", { name: "Longest reply" })).toBeVisible();
+  });
+
   test("shows the context that the list states and the default reply", async () => {
     await renderFacts();
     expect(await screen.findByText("262,144 tokens, from the model file")).toBeInTheDocument();
@@ -127,6 +142,7 @@ describe("ModelFactsPanel", () => {
       </PrefsProvider>
     );
     const view = render(panel("demo-chat"));
+    await user.click(await screen.findByRole("button", { name: "What clients are told" }));
     await user.type(await screen.findByRole("textbox", { name: "Longest reply" }), "4096");
     view.rerender(panel("demo-other"));
     await waitFor(() => expect(screen.getByRole("textbox", { name: "Longest reply" })).toHaveValue(""));

@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type Ref } from "react";
 
 import {
+  EngineStateWorking,
   SettingBool,
   SettingChoice,
   SettingFloat,
@@ -13,29 +14,34 @@ import {
 } from "../../api/types.gen";
 import { useT } from "../../strings";
 import { Button } from "../../ui/Button";
+import { Disclosure } from "../../ui/Disclosure";
 import { cx } from "../../ui/cx";
 import { formatAmount } from "../../ui/format";
-import { IconChevronRight, IconLoad } from "../../ui/icons";
+import { IconLoad } from "../../ui/icons";
 import { LeaderList } from "../../ui/LeaderList";
+import { Link } from "../../ui/Link";
 import { Notice } from "../../ui/Notice";
 import { Select } from "../../ui/Select";
 import { Spinner } from "../../ui/Spinner";
 import { Switch } from "../../ui/Switch";
 import { TextArea } from "../../ui/TextArea";
 import { TextField } from "../../ui/TextField";
+import { useEngines } from "../engines/engineData";
 import { useClearModelSettings, useSaveModelSettings } from "./fleet";
 import { checkJSONSetting, jsonHint, jsonHintVars, type JSONProblem } from "./jsonSetting";
 import { ProposalNotice } from "./ProposalNotice";
+import { plainLabel } from "./settingWords";
 import {
   fieldErrors,
   hintOf,
   initialDraft,
+  loadSummary,
   optionsOf,
   placeholderOf,
   plannedValues,
+  changedCount,
   sameDraft,
   savedOptions,
-  shownProposal,
   sourcedText,
   withProposal,
   type Draft,
@@ -46,6 +52,8 @@ import styles from "./SettingsPanel.module.css";
 
 interface SettingFieldProps {
   readonly setting: Setting;
+  /** The plain label of the setting. */
+  readonly label: string;
   readonly value: DraftValue;
   readonly hint: string;
   readonly error: string | undefined;
@@ -55,6 +63,7 @@ interface SettingFieldProps {
 
 interface JSONSettingFieldProps {
   readonly setting: Setting;
+  readonly label: string;
   readonly value: string;
   readonly hint: string;
   readonly error: string | undefined;
@@ -70,7 +79,7 @@ interface CheckResult {
 // A JSON setting: a text area, and a Check that runs in the browser. Typing
 // clears the result. The daemon's refusal shows in the same place as the other
 // refusals, under the field.
-function JSONSettingField({ setting, value, hint, error, onChange }: JSONSettingFieldProps) {
+function JSONSettingField({ setting, label, value, hint, error, onChange }: JSONSettingFieldProps) {
   const t = useT();
   const resultId = useId();
   const [result, setResult] = useState<CheckResult | null>(null);
@@ -89,7 +98,7 @@ function JSONSettingField({ setting, value, hint, error, onChange }: JSONSetting
     <>
       <TextArea
         className={styles.json}
-        label={setting.label}
+        label={label} code={setting.key}
         hint={[hint, t(jsonHint(setting), jsonHintVars(setting))].join(" ")}
         error={error}
         rows={4}
@@ -122,7 +131,7 @@ function JSONSettingField({ setting, value, hint, error, onChange }: JSONSetting
 }
 
 // One control for one setting, by its type.
-function SettingField({ setting, value, hint, error, placeholder, onChange }: SettingFieldProps) {
+function SettingField({ setting, label, value, hint, error, placeholder, onChange }: SettingFieldProps) {
   const t = useT();
   const text = typeof value === "string" ? value : "";
   switch (setting.type) {
@@ -130,6 +139,7 @@ function SettingField({ setting, value, hint, error, placeholder, onChange }: Se
       return (
         <JSONSettingField
           setting={setting}
+          label={label}
           value={text}
           hint={hint}
           error={error}
@@ -139,7 +149,7 @@ function SettingField({ setting, value, hint, error, placeholder, onChange }: Se
     case SettingPath:
       return (
         <TextField
-          label={setting.label}
+          label={label} code={setting.key}
           hint={[hint, t("serve.settings.path.hint")].join(" ")}
           error={error}
           mono
@@ -152,7 +162,7 @@ function SettingField({ setting, value, hint, error, placeholder, onChange }: Se
       // A switch has no error line: the refusal takes the place of the hint.
       return (
         <Switch
-          label={setting.label}
+          label={label} code={setting.key}
           hint={error ?? hint}
           checked={value === true}
           onChange={(event) => onChange(event.currentTarget.checked)}
@@ -165,7 +175,7 @@ function SettingField({ setting, value, hint, error, placeholder, onChange }: Se
       ];
       return (
         <Select
-          label={setting.label}
+          label={label} code={setting.key}
           hint={hint}
           error={error}
           options={options}
@@ -178,7 +188,7 @@ function SettingField({ setting, value, hint, error, placeholder, onChange }: Se
     case SettingFloat:
       return (
         <TextField
-          label={setting.label}
+          label={label} code={setting.key}
           hint={hint}
           error={error}
           mono
@@ -192,7 +202,7 @@ function SettingField({ setting, value, hint, error, placeholder, onChange }: Se
     default:
       return (
         <TextField
-          label={setting.label}
+          label={label} code={setting.key}
           hint={hint}
           error={error}
           placeholder={placeholder}
@@ -267,11 +277,13 @@ function SettingsForm({
   // Changed means that a field holds another value than the one it opened with.
   const baseline = initialDraft(settings.settings, savedOptions(settings), settings.context_key);
   const changed = !sameDraft(draft, baseline);
+  // The count beside Advanced settings: the same comparison that decides what Load sends.
+  const changes = changedCount(draft, baseline);
+  const changesText =
+    changes === 0 ? null : changes === 1 ? t("serve.settings.changed.one") : t("serve.settings.changed.other", { count: formatAmount(changes) });
   const simple = settings.settings.filter((s) => s.group === SettingGroupSimple);
   const advanced = settings.settings.filter((s) => s.group !== SettingGroupSimple);
-  const advancedId = useId();
-  // Open at the start when a saved value is in it, so the owner sees what a load uses.
-  const [showAdvanced, setShowAdvanced] = useState(() => advanced.some((s) => s.key in settings.saved));
+  const engines = useEngines();
 
   // Reads the fields and marks each field whose text is no number. It
   // returns null when a field has such a text.
@@ -326,9 +338,6 @@ function SettingsForm({
       save.reset();
     }
     setDraft((old) => withProposal(settings, old));
-    if (shownProposal(settings).some((entry) => advanced.some((s) => s.key === entry.key))) {
-      setShowAdvanced(true);
-    }
   };
 
   const saveProblems = fieldErrors(save.error);
@@ -342,12 +351,17 @@ function SettingsForm({
   const noOptions = hasSaved && Object.keys(readNow).length === 0;
   const failed: unknown = save.isError ? save.error : clear.isError ? clear.error : null;
 
-  const advancedHasError = advanced.some((s) => errorOf(s.key) !== undefined);
-  const advancedOpen = showAdvanced || advancedHasError;
+  // The problems of the fields, for the count on the button of Advanced settings.
+  const fieldProblems = settings.settings.filter((s) => errorOf(s.key) !== undefined).length;
+  const advancedProblems = advanced.filter((s) => errorOf(s.key) !== undefined).length;
+  // A model whose engine does not work cannot load now. Load stays on: the daemon decides.
+  const engine = engines.data?.engines.find((candidate) => candidate.id === settings.engine);
+  const engineBroken = engines.data !== undefined && (engine === undefined || engine.state !== EngineStateWorking);
   const renderField = (setting: Setting) => (
     <SettingField
       key={setting.key}
       setting={setting}
+      label={plainLabel(t, settings, setting)}
       value={draft[setting.key] ?? ""}
       hint={hintOf(t, settings, setting)}
       error={errorOf(setting.key)}
@@ -363,6 +377,9 @@ function SettingsForm({
   );
   return (
     <form className={styles.form} onSubmit={submit} noValidate>
+      <p className={styles.summary}>
+        {loadSummary(t, settings, changed, readNow)}
+      </p>
       {settings.saved_problems.length > 0 ? (
         <Notice kind="caution" title={t("serve.settings.savedProblems")}>
           <ul className={styles.problems}>
@@ -372,55 +389,12 @@ function SettingsForm({
           </ul>
         </Notice>
       ) : null}
-      <ProposalNotice settings={settings} describeError={describeError} onUse={takeProposal} />
-      {simple.length > 0 ? (
-        <fieldset className={styles.group}>
-          <legend className={styles.legend}>{t("serve.settings.simple")}</legend>
-          {simple.map(renderField)}
-        </fieldset>
-      ) : null}
-      {advanced.length > 0 ? (
-        <div className={styles.advanced}>
-          <Button
-            variant="quiet"
-            className={styles.disclosure}
-            icon={<IconChevronRight size={16} className={styles.chevron} />}
-            aria-expanded={advancedOpen}
-            aria-controls={advancedId}
-            onClick={() => setShowAdvanced(!advancedOpen)}
-          >
-            {t("serve.settings.advancedCount", { count: formatAmount(advanced.length) })}
-          </Button>
-          <fieldset id={advancedId} className={styles.group} hidden={!advancedOpen}>
-            <legend className="visually-hidden">{t("serve.settings.advanced")}</legend>
-            {advanced.map(renderField)}
-          </fieldset>
-        </div>
-      ) : null}
-      <section className={styles.plan} aria-labelledby={planId}>
-        <h3 id={planId} className={styles.planTitle}>
-          {t("serve.settings.plan.title")}
-        </h3>
-        {planned.length === 0 ? (
-          <p className={styles.quiet}>{t("serve.launch.defaults")}</p>
-        ) : (
-          <LeaderList
-            items={planned.map((entry) => ({
-              label: entry.key,
-              value: sourcedText(t, entry.value, unitOf(entry.key), entry.source),
-            }))}
-            unknownText={t("reading.none")}
-          />
-        )}
-      </section>
-      {outcome === "saved" ? (
-        <Notice kind="success" live title={t("serve.settings.savedRow")} />
-      ) : null}
-      {outcome === "cleared" ? <Notice kind="success" live title={t("serve.settings.cleared")} /> : null}
-      {failed !== null ? (
-        <Notice kind="failure" live title={t("serve.settings.saveFailed")}>
-          {describeError(failed)}
-        </Notice>
+      {engineBroken ? (
+        <Notice
+          kind="caution"
+          title={t("serve.summary.engineMissing", { engine: settings.engine_name })}
+          actions={<Link href="/engines">{t("action.openEngines")}</Link>}
+        />
       ) : null}
       {noOptions ? <Notice kind="info" title={t("serve.settings.noOptions")} /> : null}
       {locked ? <p className={styles.quiet}>{t("serve.oneAtATime")}</p> : null}
@@ -436,16 +410,70 @@ function SettingsForm({
         >
           {t("action.load")}
         </Button>
-        <Button variant="quiet" busy={save.isPending} disabled={clear.isPending || busy} onClick={onSave}>
-          {t("serve.settings.save")}
-        </Button>
-        {hasSaved ? (
-          <Button variant="quiet" busy={clear.isPending} disabled={save.isPending || busy} onClick={onClear}>
-            {t("serve.settings.clear")}
-          </Button>
-        ) : null}
         {endActions ? <div className={styles.endActions}>{endActions}</div> : null}
       </div>
+      <Disclosure label={t("serve.settings.advanced")} problems={fieldProblems} aside={changesText}>
+        <ProposalNotice settings={settings} describeError={describeError} onUse={takeProposal} />
+        {simple.length > 0 ? (
+          <fieldset className={styles.group}>
+            <legend className={styles.legend}>{t("serve.settings.simple")}</legend>
+            {simple.map(renderField)}
+          </fieldset>
+        ) : null}
+        {advanced.length > 0 ? (
+          <Disclosure label={t("serve.settings.advancedCount", { count: formatAmount(advanced.length) })} problems={advancedProblems}>
+            <fieldset className={styles.group}>
+              <legend className="visually-hidden">{t("serve.settings.advanced")}</legend>
+              {advanced.map(renderField)}
+            </fieldset>
+          </Disclosure>
+        ) : null}
+        <section className={styles.plan} aria-labelledby={planId}>
+          <h3 id={planId} className={styles.planTitle}>
+            {t("serve.settings.plan.title")}
+          </h3>
+          {planned.length === 0 ? (
+            <p className={styles.quiet}>{t("serve.launch.defaults")}</p>
+          ) : (
+            <LeaderList
+              items={planned.map((entry) => {
+                const setting = settings.settings.find((candidate) => candidate.key === entry.key);
+                return {
+                  label:
+                    setting === undefined ? (
+                      entry.key
+                    ) : (
+                      <>
+                        {plainLabel(t, settings, setting)} <span className={styles.code}>{entry.key}</span>
+                      </>
+                    ),
+                  value: sourcedText(t, entry.value, unitOf(entry.key), entry.source),
+                };
+              })}
+              unknownText={t("reading.none")}
+            />
+          )}
+        </section>
+        {outcome === "saved" ? (
+          <Notice kind="success" live title={t("serve.settings.savedRow")} />
+        ) : null}
+        {outcome === "cleared" ? <Notice kind="success" live title={t("serve.settings.cleared")} /> : null}
+        {failed !== null ? (
+          <Notice kind="failure" live title={t("serve.settings.saveFailed")}>
+            {describeError(failed)}
+          </Notice>
+        ) : null}
+        <div className={styles.rowActions} data-row-actions="true">
+          <Button variant="quiet" busy={save.isPending} disabled={clear.isPending || busy} onClick={onSave}>
+            {t("serve.settings.save")}
+          </Button>
+          {hasSaved ? (
+            <Button variant="quiet" busy={clear.isPending} disabled={save.isPending || busy} onClick={onClear}>
+              {t("serve.settings.clear")}
+            </Button>
+          ) : null}
+        </div>
+      </Disclosure>
     </form>
   );
 }

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "../../api/errors";
 import {
   CodeInstanceNotFound,
+  EngineStateWorking,
   FailureStopFailed,
   type Instance,
   type Model,
@@ -11,12 +12,14 @@ import {
 } from "../../api/types.gen";
 import { useT, type Translate } from "../../strings";
 import { Button } from "../../ui/Button";
+import { Disclosure } from "../../ui/Disclosure";
 import { EmptyState } from "../../ui/EmptyState";
 import { IconUnload } from "../../ui/icons";
 import { Link } from "../../ui/Link";
 import { Notice } from "../../ui/Notice";
 import { Section } from "../../ui/Section";
 import { Spinner } from "../../ui/Spinner";
+import { useEngines } from "../engines/engineData";
 import {
   type Comeback,
   canUnload,
@@ -27,6 +30,7 @@ import {
   lastAutoUnload,
   lastComeback,
   useFleet,
+  useFleetPolicy,
   useInstanceLog,
   useModels,
   useUnloadInstance,
@@ -131,6 +135,10 @@ export function Serve() {
   const unloaded = fleet.data ? lastAutoUnload(fleet.data.instances) : null;
   const comeback = fleet.data ? lastComeback(fleet.data.instances) : null;
   const anyActive = fleet.data?.instances.some(isActive) ?? false;
+  const engines = useEngines();
+  // A rule that could not be read is a problem: it opens the section that holds it.
+  const policy = useFleetPolicy();
+  const policyFailed = policy.isError && !isNotAvailable(policy.error);
   const fleetOff = fleet.isError && isNotAvailable(fleet.error);
   const modelsOff = fleetOff || (models.isError && isNotAvailable(models.error));
   // Called unconditionally: the log of a failed instance comes from its failure.
@@ -286,9 +294,15 @@ export function Serve() {
       </Notice>
     );
   } else if (list.length === 0) {
-    modelList = (
-      <EmptyState title={t("serve.models.empty")} action={<Link href="/models">{t("action.openModels")}</Link>}>
-        {t("serve.models.emptyHint")}
+    // One next step: an engine when none works, else a model to download or add.
+    const noEngine = engines.data !== undefined && !engines.data.engines.some((e) => e.state === EngineStateWorking);
+    modelList = noEngine ? (
+      <EmptyState title={t("serve.models.empty")} action={<Link href="/engines">{t("action.openEngines")}</Link>}>
+        {t("serve.models.noEngine")}
+      </EmptyState>
+    ) : (
+      <EmptyState title={t("serve.models.empty")} action={<Link href="/discover">{t("action.findModel")}</Link>}>
+        {t("serve.models.noModel")}
       </EmptyState>
     );
   } else {
@@ -339,7 +353,11 @@ export function Serve() {
         {comeback !== null ? <p className={styles.quiet}>{comebackText(t, comeback)}</p> : null}
         {unloaded !== null ? <p className={styles.quiet}>{unloadedText(t, unloaded)}</p> : null}
         {running}
-        {fleet.isSuccess ? <UnloadRules instance={current !== null && isActive(current) ? current : null} /> : null}
+        {fleet.isSuccess ? (
+          <Disclosure label={t("serve.rules.title")} problems={policyFailed ? 1 : 0}>
+            <UnloadRules instance={current !== null && isActive(current) ? current : null} />
+          </Disclosure>
+        ) : null}
       </Section>
       <Section title={t("serve.models.title")}>{modelList}</Section>
     </div>
