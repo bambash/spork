@@ -185,11 +185,14 @@ func randomID() string {
 	return "p-" + hex.EncodeToString(b[:])
 }
 
-// errClosed is the error of a start after Close.
+// errClosed is the error of a start or a commit that meets Close. It occurs only
+// while the daemon stops, so no caller outside the package tells it apart.
 var errClosed = errors.New("prep: the service is closed")
 
 // Running reports whether a job is reserved or runs, and the ID of that job. It
-// takes no lock, so the fleet may call it while it holds its own.
+// takes no lock, so the fleet may call it while it holds its own. A start that
+// checks and is then refused holds the slot while it checks, so Running is true
+// for that time too.
 func (s *Service) Running() (busy bool, job string) {
 	if p := s.busy.Load(); p != nil && *p != "" {
 		return true, *p
@@ -239,7 +242,8 @@ func (s *Service) viewLocked() stateView {
 }
 
 // Recover settles the work of a daemon that stopped during a job. It runs once,
-// before the service is offered, and it refuses to run while a job runs.
+// before the service is offered, and it refuses to run while a job runs or is
+// reserved.
 //
 // It acts only on the entries that the state file names. Each entry must name a
 // folder that the job ID and the models folder give. A converter that still runs

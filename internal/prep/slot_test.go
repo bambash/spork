@@ -366,3 +366,82 @@ func TestCloseEndsTheRemovalWait(t *testing.T) {
 		t.Errorf("pending = %+v, want the job kept for Recover", st.Pending)
 	}
 }
+
+// TestReservedSlotIsSeenByEveryRead: while a start holds the slot and has not
+// committed its job, the other calls see the reservation as a running job, except
+// Overview, which lists only committed jobs. Cancel of the reserved ID answers as for
+// an unknown job, and it leaves the reservation alone.
+func TestReservedSlotIsSeenByEveryRead(t *testing.T) {
+	g := newGate()
+	g.on.Store(true)
+	h := newHarness(t, blockConverter, slowFreeSpace(g))
+	ctx := context.Background()
+	const reserved = "p-000000000001"
+	start := startAsync(h)
+	awaitValue(t, g.entered, "the start reached the free-space check")
+
+	if busy, job := h.svc.Running(); !busy || job != reserved {
+		t.Fatalf("Running = %v, %q; want true, %q", busy, job, reserved)
+	}
+
+	if _, err := h.svc.Cancel(ctx, reserved); errorCode(err) != apitypes.CodePrepJobNotFound {
+		t.Errorf("Cancel of the reserved ID = %v, want %s", err, apitypes.CodePrepJobNotFound)
+	}
+	if _, err := h.svc.Cancel(ctx, "p-00000000ffff"); errorCode(err) != apitypes.CodePrepJobNotFound {
+		t.Errorf("Cancel of an unknown ID = %v, want %s", err, apitypes.CodePrepJobNotFound)
+	}
+	if busy, job := h.svc.Running(); !busy || job != reserved {
+		t.Fatalf("Running after Cancel = %v, %q; the reservation was touched", busy, job)
+	}
+
+	if err := h.svc.Recover(ctx); err == nil {
+		t.Error("Recover ran while a start holds the slot")
+	}
+	if _, err := os.Stat(filepath.Join(h.home, "state", "prep.json")); !os.IsNotExist(err) {
+		t.Errorf("Recover changed the state while a start holds the slot: %v", err)
+	}
+	if busy, job := h.svc.Running(); !busy || job != reserved {
+		t.Fatalf("Running after Recover = %v, %q; the reservation was touched", busy, job)
+	}
+
+	ov, err := h.svc.Overview(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ov.Jobs) != 0 {
+		t.Errorf("Overview jobs = %+v, want none: a reservation is not a job yet", ov.Jobs)
+	}
+	if len(ov.Sources) != 1 {
+		t.Errorf("Overview sources = %d, want 1", len(ov.Sources))
+	}
+
+	// Plan reads the free space too. The gate is off for it, so only the start blocks.
+	g.on.Store(false)
+	plan, err := h.svc.Plan(ctx, h.request())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Blockers) != 1 || plan.Blockers[0].Code != apitypes.CodePrepJobRunning || plan.Blockers[0].Detail["job"] != reserved {
+		t.Errorf("Plan blockers = %+v, want job_running for %s", plan.Blockers, reserved)
+	}
+
+	// A bad recipe or model ID is refused as a running job, before it is looked up.
+	badRecipe := apitypes.PrepRequest{ModelID: h.src.ModelID, RecipeID: "gguf-no-such-recipe"}
+	if _, err := h.svc.Start(ctx, badRecipe); errorCode(err) != apitypes.CodePrepJobRunning {
+		t.Errorf("Start with a bad recipe during a reservation = %v, want %s", err, apitypes.CodePrepJobRunning)
+	}
+	badModel := apitypes.PrepRequest{ModelID: "no-such-model", RecipeID: "gguf-deepseek41"}
+	if _, err := h.svc.Start(ctx, badModel); errorCode(err) != apitypes.CodePrepJobRunning {
+		t.Errorf("Start with a bad model during a reservation = %v, want %s", err, apitypes.CodePrepJobRunning)
+	}
+
+	close(g.open)
+	res := awaitValue(t, start, "the start returned")
+	if res.err != nil || res.job.ID != reserved {
+		t.Fatalf("start = %+v, %v; want job %s", res.job, res.err, reserved)
+	}
+	<-h.procs.started
+	if _, err := h.svc.Cancel(ctx, reserved); err != nil {
+		t.Fatal(err)
+	}
+}
