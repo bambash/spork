@@ -53,6 +53,19 @@ sign-in from another device only. See [Security model](../security.md#sign-in-an
 
 To open the workbench from another device, see [Use the workbench from another device](network.md).
 
+## Follow the get started steps
+
+The **Home** page shows **Get started** until an engine works and a model is on the machine. Each
+step shows its state as **Done**, **Next**, or **Later**. Only the next step has a link.
+
+1. **Install an engine.** Open **Engines**. Basalt is the recommended engine.
+2. **Get a model.** Choose a folder for models on **Models**, then download a model on **Discover**.
+3. **Load a model.** Select **Load** on **Serve**.
+4. **Connect a client.** Open **Integrations** and set up a tool.
+
+The list leaves **Home** when an engine works and a model is on the machine. After that, load a
+model on **Serve**, and set up a client on **Integrations**.
+
 ## Run Doctor
 
 Doctor inspects the machine and Spork, and gives a grade. It changes nothing.

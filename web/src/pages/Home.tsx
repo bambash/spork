@@ -1,6 +1,6 @@
 import { useMeta, useStreamStatus } from "../api/provider";
 import type { StreamStatus } from "../api/events";
-import type { Vitals } from "../api/types.gen";
+import { InstanceReady, type Vitals } from "../api/types.gen";
 import { SporkUpdateLink } from "../notify/SporkUpdateLink";
 import { useT, type StringKey } from "../strings";
 import { Status, type StatusTone } from "../ui/Badge";
@@ -15,6 +15,8 @@ import { Section } from "../ui/Section";
 import { AttentionList } from "./doctor/Attention";
 import { attentionFindings, gradeOf, useDoctorReport } from "./doctor/report";
 import { commitCharge, gpuMemory, useVitals, windowsRam, type UsedOfTotal } from "./home/vitalsData";
+import { FirstSteps, useFirstStepsView } from "./home/FirstSteps";
+import { servable } from "./home/firstStepsData";
 import { VitalsReadings } from "./home/VitalsReadings";
 import { InstanceTicket } from "./serve/InstanceTicket";
 import { currentInstance, useFleet } from "./serve/fleet";
@@ -77,7 +79,7 @@ function AboutSpork() {
  * What the fleet serves: the instance that Serve shows, with links to Serve
  * and to Chat. The empty state shows only when there is no such instance.
  */
-function NowServing() {
+function NowServing({ serveReady }: { readonly serveReady: boolean }) {
   const t = useT();
   const fleet = useFleet();
   const instance = currentInstance(fleet.data?.instances ?? []);
@@ -87,9 +89,15 @@ function NowServing() {
         <InstanceTicket instance={instance}>
           <Link href="/serve">{t("action.openServe")}</Link>
           <Link href="/chat">{t("action.openChat")}</Link>
+          {instance.state === InstanceReady ? <Link href="/integrations">{t("action.connectClient")}</Link> : null}
         </InstanceTicket>
       ) : (
-        <EmptyState title={t("home.serving.empty")} action={<Link href="/models">{t("action.openModels")}</Link>}>
+        <EmptyState
+          title={t("home.serving.empty")}
+          action={
+            serveReady ? <Link href="/serve">{t("action.openServe")}</Link> : <Link href="/models">{t("action.openModels")}</Link>
+          }
+        >
           {t("home.serving.hint")}
         </EmptyState>
       )}
@@ -136,10 +144,13 @@ export function Home() {
   const latest = samples[samples.length - 1] ?? null;
   const report = useDoctorReport().data;
   const findings = attentionFindings(report);
+  const view = useFirstStepsView();
   return (
     <div className={styles.home}>
       <div className={styles.column}>
-        <NowServing />
+        <FirstSteps view={view} />
+
+        <NowServing serveReady={servable(view)} />
 
         <MemoryPlate sample={latest} />
 

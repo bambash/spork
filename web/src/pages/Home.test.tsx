@@ -6,7 +6,15 @@ import { memoryLocation } from "wouter/memory-location";
 import { ApiProvider } from "../api/provider";
 import { PLAIN_SPEECH_KEY, PrefsProvider } from "../app/prefs";
 import { signedInApi, testApi, type TestApi } from "../test/api";
-import { FakeDaemon, fakeCleanReport, fakeDoctorReport, fakeInstance, fakeVitals } from "../test/fakeDaemon";
+import {
+  FakeDaemon,
+  fakeCleanReport,
+  fakeDoctorReport,
+  fakeEngine,
+  fakeInstance,
+  fakeModel,
+  fakeVitals,
+} from "../test/fakeDaemon";
 import { settle, settleUntil } from "../test/sessionEnv";
 import { formatDate } from "../ui/format";
 import { Home } from "./Home";
@@ -287,5 +295,49 @@ describe("Home", () => {
     expect(within(grade).getByText("Not inspected yet")).toBeInTheDocument();
     const attention = screen.getByRole("region", { name: "Needs attention" });
     expect(within(attention).getByText("Nothing to show yet.")).toBeInTheDocument();
+  });
+
+  test("shows Get started first on a new machine, with Install an engine next", async () => {
+    const daemon = new FakeDaemon();
+    daemon.meta = { ...daemon.meta, demo: false };
+    daemon.engines = [{ ...fakeEngine, state: "not_found" }];
+    daemon.models = [];
+    daemon.modelFolders = { dir: "", extra_dirs: [] };
+    daemon.instances = [];
+    await renderSignedIn(daemon);
+    const steps = await screen.findByRole("region", { name: "Get started" });
+    expect(within(steps).getByRole("group", { name: "Install an engine: Next" })).toBeInTheDocument();
+    expect(within(steps).getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/engines");
+    const headings = screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent);
+    expect(headings[0]).toBe("Get started");
+  });
+
+  test("gets Get started out of the way once an engine and a model are there", async () => {
+    const daemon = new FakeDaemon();
+    daemon.meta = { ...daemon.meta, demo: false };
+    daemon.engines = [fakeEngine];
+    daemon.models = [fakeModel];
+    daemon.modelFolders = { dir: "/models/main", extra_dirs: [] };
+    daemon.instances = [];
+    await renderSignedIn(daemon);
+    const serving = screen.getByRole("region", { name: "Now serving" });
+    await waitFor(() => expect(within(serving).getByRole("link", { name: "Open Serve" })).toBeInTheDocument());
+    expect(screen.queryByRole("region", { name: "Get started" })).not.toBeInTheDocument();
+  });
+
+  test("offers Connect a client under a loaded model", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [fakeInstance({ state: "ready" })];
+    await renderSignedIn(daemon);
+    const serving = screen.getByRole("region", { name: "Now serving" });
+    await waitFor(() => expect(within(serving).getByText("Demo Chat 1B")).toBeInTheDocument());
+    expect(within(serving).getByRole("link", { name: "Connect a client" })).toHaveAttribute("href", "/integrations");
+  });
+
+  test("shows no Get started in demo mode", async () => {
+    const daemon = new FakeDaemon();
+    await renderSignedIn(daemon);
+    await act(() => settle());
+    expect(screen.queryByRole("region", { name: "Get started" })).not.toBeInTheDocument();
   });
 });
