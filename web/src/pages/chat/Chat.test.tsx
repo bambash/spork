@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test } from "vitest";
 import { Router } from "wouter";
@@ -209,14 +209,16 @@ describe("Chat", () => {
     stream.send(chatEvent(textChunk(" there")));
     stream.send(chatEnd(2));
     await screen.findByText("Hi there");
+    await user.type(await message(), "Draft only");
 
     const stored = Object.keys(window.localStorage)
       .map((key) => `${key}=${window.localStorage.getItem(key) ?? ""}`)
       .join("\n");
     const logged = consoleLines().join("\n");
-    for (const text of [stored, logged]) {
+    for (const text of [stored, logged, storedText()]) {
       expect(text).not.toContain("Hello");
       expect(text).not.toContain("Hi there");
+      expect(text).not.toContain("Draft only");
     }
   });
 
@@ -308,15 +310,11 @@ describe("Chat", () => {
     expect(within(log).queryByText(/Stopped\. The text above/)).not.toBeInTheDocument();
     expect(within(log).getAllByRole("listitem")).toHaveLength(1);
 
-    await user.click(within(log).getByRole("button", { name: "Send again" }));
-    const box = await message();
-    expect(box).toHaveValue("Hello");
-    expect(document.activeElement).toBe(box);
-
     daemon.chatHandler = () => quickReply("Hi.");
-    await user.keyboard("{Enter}");
+    await user.click(within(log).getByRole("button", { name: "Send again" }));
     await waitFor(() => expect(daemon.chats).toHaveLength(2));
     expect(daemon.chats[1]).toMatchObject({ messages: [{ role: "user", content: "Hello" }] });
+    expect(await message()).toHaveValue("");
   });
 
   test("sends a reply stopped after some text as the assistant turn", async () => {
@@ -361,4 +359,209 @@ describe("Chat", () => {
     expect(daemon.chats[0]).toMatchObject({ messages: [{ role: "user", content: "Line one\nLine two" }] });
     expect(box).toHaveValue("");
   });
+
+  test("sends a message again at once and keeps the draft in the box", async () => {
+    const daemon = readyDaemon();
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    await user.type(await message(), "Hello{Enter}");
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    stream.send(chatEvent(thinkingChunk("Let me think.")));
+    await within(log).findByText("Let me think.");
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(stream.cancelled).toBe(true));
+    await user.type(await message(), "Next one");
+
+    daemon.chatHandler = () => quickReply("Hi.");
+    await user.click(within(log).getByRole("button", { name: "Send again" }));
+    await waitFor(() => expect(daemon.chats).toHaveLength(2));
+    expect(daemon.chats[1]).toMatchObject({ messages: [{ role: "user", content: "Hello" }] });
+    expect(await message()).toHaveValue("Next one");
+  });
+
+  test("refuses Send again while a reply streams", async () => {
+    const daemon = readyDaemon();
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    await user.type(await message(), "Hello{Enter}");
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    stream.send(chatEvent(thinkingChunk("Let me think.")));
+    await within(log).findByText("Let me think.");
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(stream.cancelled).toBe(true));
+
+    const next = new ChatStream();
+    daemon.chatHandler = () => next.response;
+    await user.type(await message(), "Second{Enter}");
+    await waitFor(() => expect(daemon.chats).toHaveLength(2));
+    const again = within(log).getByRole("button", { name: "Send again" });
+    expect(again).toBeDisabled();
+    await user.click(again);
+    expect(daemon.chats).toHaveLength(2);
+  });
+
+  test("keeps the draft when the model is swapped", async () => {
+    const daemon = readyDaemon();
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    await user.type(await message(), "Keep this");
+    act(() => {
+      daemon.instances = [readyOther()];
+      daemon.publish("fleet.instance", daemon.instances[0]);
+    });
+    expect(await screen.findByText(/Demo Chat 2B/)).toBeInTheDocument();
+    expect(await message()).toHaveValue("Keep this");
+  });
+
+  test("keeps the draft while the model loads", async () => {
+    const daemon = readyDaemon();
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    await user.type(await message(), "Keep this");
+    act(() => {
+      daemon.instances = [fakeInstance({ state: "loading", progress: 0.5 })];
+      daemon.publish("fleet.instance", daemon.instances[0]);
+    });
+    expect(await screen.findByText("The model is still loading.")).toBeInTheDocument();
+
+    act(() => {
+      daemon.instances = [readyDaemonInstance()];
+      daemon.publish("fleet.instance", daemon.instances[0]);
+    });
+    expect(await message()).toHaveValue("Keep this");
+  });
+
+  test("keeps the draft when the fleet read fails", async () => {
+    const daemon = readyDaemon();
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    await user.type(await message(), "Keep this");
+    act(() => {
+      daemon.fleet = "off";
+      daemon.publish("fleet.instance", readyDaemonInstance());
+    });
+    expect(await screen.findByText("Serving is not available")).toBeInTheDocument();
+
+    act(() => {
+      daemon.fleet = "on";
+      daemon.publish("fleet.instance", readyDaemonInstance());
+    });
+    expect(await message()).toHaveValue("Keep this");
+  });
+
+  test("stores no draft in browser storage, before Send or after it", async () => {
+    const daemon = readyDaemon();
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    await user.type(await message(), "Draft text");
+    expect(daemon.chats).toHaveLength(0);
+    expect(storedText()).not.toContain("Draft text");
+
+    await user.keyboard("{Enter}");
+    stream.send(chatEvent(textChunk("Hi")));
+    await screen.findByText("Hi");
+    expect(storedText()).not.toContain("Draft text");
+    expect(consoleLines().join("\n")).not.toContain("Draft text");
+    stream.send(chatEnd(1));
+  });
+
+  test("closes the thinking after the reply ends", async () => {
+    const daemon = readyDaemon();
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    await user.type(await message(), "Hello{Enter}");
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    stream.send(chatEvent(thinkingChunk("Let me think.")));
+    await within(log).findByText("Let me think.");
+    const details = log.querySelector("details");
+    expect(details).toHaveAttribute("open");
+
+    stream.send(chatEvent(textChunk("Hi there.")));
+    await within(log).findByText("Hi there.");
+    stream.send(chatEnd(5));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument());
+    expect(details).not.toHaveAttribute("open");
+    expect(within(log).getByText("Thinking before the reply")).toBeInTheDocument();
+  });
+
+  test("keeps the thinking closed after the user closes it during the stream", async () => {
+    const daemon = readyDaemon();
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    await user.type(await message(), "Hello{Enter}");
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    stream.send(chatEvent(thinkingChunk("Let me ")));
+    await within(log).findByText("Let me");
+    const details = log.querySelector("details");
+    expect(details).toHaveAttribute("open");
+
+    await user.click(within(log).getByText("Thinking"));
+    expect(details).not.toHaveAttribute("open");
+    stream.send(chatEvent(thinkingChunk("more.", "reasoning")));
+    await within(log).findByText(/more\./);
+    expect(details).not.toHaveAttribute("open");
+  });
+
+  test("shows a never-closed think block as closed thinking, and offers Send again", async () => {
+    const daemon = readyDaemon();
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    await user.type(await message(), "Hello{Enter}");
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    stream.send(chatEvent(textChunk("<think>Plan the greeting")));
+    await within(log).findByText("Plan the greeting");
+    stream.send(chatEnd(4));
+
+    expect(await within(log).findByText(/^Not answered\./)).toBeInTheDocument();
+    expect(log.querySelector("details")).not.toHaveAttribute("open");
+    expect(within(log).getByText("Thinking before the reply")).toBeInTheDocument();
+    expect(within(log).getByRole("button", { name: "Send again" })).toBeEnabled();
+  });
 });
+
+/** An instance of the fake daemon that is ready, as readyDaemon lists it. */
+function readyDaemonInstance() {
+  return fakeInstance({ state: "ready", progress: 1, ready_at: "2026-01-01T00:00:03Z", load_seconds: 3 });
+}
+
+/** A second ready instance with another model, for a swap. Invented names. */
+function readyOther() {
+  return fakeInstance({
+    id: "i-test0002",
+    model: "demo-chat-2",
+    model_name: "Demo Chat 2B",
+    served_name: "demo-chat-2",
+    state: "ready",
+    progress: 1,
+    ready_at: "2026-01-01T00:00:05Z",
+    load_seconds: 3,
+  });
+}
+
+/** The text that the page could leave in browser storage, the address or the cookies. */
+function storedText(): string {
+  const local = Object.keys(window.localStorage).map((key) => `${key}=${window.localStorage.getItem(key) ?? ""}`);
+  const session = Object.keys(window.sessionStorage).map((key) => `${key}=${window.sessionStorage.getItem(key) ?? ""}`);
+  return [...local, ...session, document.cookie, window.location.href].join("\n");
+}
