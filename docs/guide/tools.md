@@ -56,6 +56,11 @@ shows the settings for you to copy by hand. The other places are:
 - OpenClaw: `OPENCLAW_CONFIG_PATH`, `OPENCLAW_STATE_DIR`, or `OPENCLAW_HOME` is set, or `HOME`
   names another folder.
 
+Spork cannot read some forms of a settings file. For these forms, Spork changes nothing and shows the entry to copy by hand:
+
+- OpenClaw: `openclaw.json` has an unquoted key or a single-quoted string. Trailing commas are fine.
+- Pi: `models.json` has a comment.
+
 ## The backup and the undo
 
 Before it changes a file, Spork writes a copy of it beside the file, named

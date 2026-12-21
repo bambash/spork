@@ -9,8 +9,9 @@
 // https://opencode.ai/docs/providers/ (providers.<id> with name, env,
 // package "@opencode/ai/providers/openai-compatible", settings.baseURL,
 // settings.apiKey, models.<id>.limit.context; an example sets only
-// limit.context). OpenCode 1 used provider, npm and options, which v2
-// retired. To check: the location of the global file on Windows.
+// limit.context). The names must match the v2 format: a provider entry in
+// another format is not read. To check: the location of the global file on
+// Windows.
 package opencode
 
 import (

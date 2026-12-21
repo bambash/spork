@@ -447,3 +447,58 @@ func TestLaunchNeedsTheFileOfNewTools(t *testing.T) {
 		})
 	}
 }
+
+// dashModelRig is a launch whose ready model has the served name -x.
+func dashModelRig(t *testing.T) *launchRig {
+	t.Helper()
+	r := newLaunchRig(t)
+	r.fake.instances = []apitypes.Instance{{
+		ID: "i-ready", Model: "-x", ServedName: "-x", State: apitypes.InstanceReady, ContextLength: 32768,
+	}}
+	r.fake.keys = []apitypes.GatewayKey{{ID: "k-old", Name: "Older"}}
+	return r
+}
+
+func TestLaunchRefusesAModelNameThatStartsWithADash(t *testing.T) {
+	r := dashModelRig(t)
+	r.writeToolFile(t, pi.File(), strings.Replace(launchPiConfig, "example-model-7b", "-x", 1))
+	err := r.launch("pi", "")
+	if err == nil || !strings.Contains(err.Error(), "starts with a dash") {
+		t.Fatalf("launch error = %v, want the sentence about the dash", err)
+	}
+	var exit launchExit
+	if errors.As(err, &exit) {
+		t.Errorf("the refusal is a tool exit: %v", err)
+	}
+	for _, c := range r.fake.calls {
+		if c == "POST /api/v1/gateway/keys" {
+			t.Error("launch made a key before the refusal")
+		}
+	}
+	if len(r.cmds) != 0 {
+		t.Error("the tool started with a model name that starts with a dash")
+	}
+}
+
+func TestLaunchWithANormalNameStillWorks(t *testing.T) {
+	r := dashModelRig(t)
+	r.fake.instances[0].ServedName = "example-model-7b"
+	r.fake.instances[0].Model = "example-model-7b"
+	r.writeToolFile(t, pi.File(), launchPiConfig)
+	if err := r.launch("pi", ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.cmds) != 1 {
+		t.Fatalf("the tool ran %d times, want once", len(r.cmds))
+	}
+}
+
+func TestLaunchDashCheckIsOnlyForToolsWithLaunchArgs(t *testing.T) {
+	r := dashModelRig(t)
+	if err := r.launch("claude-code", ""); err != nil {
+		t.Fatalf("claude-code with a dash name: %v", err)
+	}
+	if len(r.cmds) != 1 {
+		t.Fatalf("the tool ran %d times, want once", len(r.cmds))
+	}
+}

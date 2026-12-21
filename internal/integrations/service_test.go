@@ -1018,3 +1018,87 @@ func TestNewToolsPreviewApplyUndo(t *testing.T) {
 		})
 	}
 }
+
+// TestUnreadableSettingsAreLeftAlone checks the forms of a settings file
+// that the editors refuse. The state is manual, preview and apply change
+// nothing, and no backup is made.
+func TestUnreadableSettingsAreLeftAlone(t *testing.T) {
+	cases := []struct {
+		name, id, text string
+	}{
+		{"openclaw unquoted key", "openclaw", "{\n  gateway: {\"port\": 18789}\n}\n"},
+		{"openclaw single-quoted string", "openclaw", "{\n  \"gateway\": {\"mode\": 'local'}\n}\n"},
+		{"openclaw hex number", "openclaw", "{\n  \"gateway\": {\"port\": 0x4a}\n}\n"},
+		{"openclaw Infinity", "openclaw", "{\n  \"gateway\": {\"timeout\": Infinity}\n}\n"},
+		{"pi comment", "pi", "{\n  // my settings\n  \"providers\": {}\n}\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tool := toolByID(t, tc.id)
+			e := newTestEnv(t, func(d *Deps) {
+				d.LookPath = func(string) (string, error) { return "/example/bin/" + tool.Program, nil }
+			})
+			ctx := context.Background()
+			path := filepath.Join(append([]string{e.home}, tool.File...)...)
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, path, tc.text)
+			before := snapshot(t, e.home)
+
+			list, err := e.svc.List(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, in := range list.Integrations {
+				if in.ID == tc.id && in.State != apitypes.IntegrationManual {
+					t.Errorf("state = %q, want manual", in.State)
+				}
+			}
+			if _, err := e.svc.Preview(ctx, tc.id); codeOf(err) != apitypes.CodeIntegrationCannotApply {
+				t.Errorf("preview error = %v, want the cannot-apply code", err)
+			}
+			if _, err := e.svc.Apply(ctx, tc.id, "example-token-not-issued"); err == nil {
+				t.Error("apply with a token that was never issued succeeded")
+			}
+			if !equalSnapshots(before, snapshot(t, e.home)) {
+				t.Error("a file or folder changed")
+			}
+			if got := readFile(t, path); got != tc.text {
+				t.Errorf("the settings file changed:\n%s", got)
+			}
+			if backups, _ := filepath.Glob(path + ".spork-backup-*"); len(backups) != 0 {
+				t.Errorf("a backup was made: %v", backups)
+			}
+		})
+	}
+}
+
+// TestOpenClawTrailingCommaStaysValid checks that the editor accepts a
+// trailing comma, so the edit goes through and the file is still valid.
+func TestOpenClawTrailingCommaStaysValid(t *testing.T) {
+	tool := toolByID(t, "openclaw")
+	e := newTestEnv(t, func(d *Deps) {
+		d.LookPath = func(string) (string, error) { return "/example/bin/openclaw", nil }
+	})
+	ctx := context.Background()
+	path := filepath.Join(append([]string{e.home}, tool.File...)...)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, "{\n  \"gateway\": {\"port\": 18789,},\n}\n")
+	p, err := e.svc.Preview(ctx, tool.ID)
+	if err != nil {
+		t.Fatalf("preview of a file with trailing commas: %v", err)
+	}
+	if _, err := e.svc.Apply(ctx, tool.ID, p.Token); err != nil {
+		t.Fatal(err)
+	}
+	got := readFile(t, path)
+	if err := checkFormat(tool.Format, []byte(got)); err != nil {
+		t.Errorf("the edited file is not valid: %v\n%s", err, got)
+	}
+	if !strings.Contains(got, `"baseUrl": "http://127.0.0.1:7775/v1"`) {
+		t.Errorf("the edit is missing:\n%s", got)
+	}
+}

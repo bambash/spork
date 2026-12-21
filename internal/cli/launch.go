@@ -212,6 +212,11 @@ func runLaunch(ctx context.Context, deps *launchDeps, toolID, model string, extr
 		return err
 	}
 	served := servedNameOf(in)
+	// A name that starts with a dash would be read as a flag of the tool.
+	// The check comes before the key is made, so no key is left behind.
+	if t.LaunchArgs != nil && strings.HasPrefix(served, "-") {
+		return launchError("The model name " + served + " starts with a dash, so Spork cannot pass it to " + t.Title + " safely. Give the model another served name, then run this command again.")
+	}
 
 	var fleetKeys apitypes.GatewayKeyList
 	if err := api.Do(ctx, http.MethodGet, "/api/v1/gateway/keys", nil, &fleetKeys); err != nil {
