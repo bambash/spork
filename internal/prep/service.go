@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
@@ -98,14 +99,27 @@ type Options struct {
 }
 
 // Service runs prep jobs. It runs one job at a time.
+//
+// mu is held for short steps only. No read of a model file, of the library or of
+// the free space, and no call to the fleet, runs under it. The fleet asks Running
+// while it holds its own lock, so Running takes no lock.
 type Service struct {
 	opts      Options
 	statePath string
 	logsDir   string
+	// life ends when Close gives up its wait. The waits between two tries of a
+	// removal end with it.
+	life    context.Context
+	endLife context.CancelFunc
+	// busy holds the ID of the job that a Start has reserved or that runs, or "".
+	// It is written under mu and read without it.
+	busy atomic.Pointer[string]
 
-	mu  sync.Mutex
-	st  stateFile // guarded by mu
-	cur *job      // guarded by mu; nil when no job runs
+	mu       sync.Mutex
+	st       stateFile // guarded by mu
+	cur      *job      // guarded by mu; nil when no job runs
+	starting string    // guarded by mu; the ID that a Start reserved and has not committed, or ""
+	closed   bool      // guarded by mu; true after Close, and then no job starts
 }
 
 // New returns a service with the options. It fails when the home folder is not
@@ -154,10 +168,13 @@ func New(opts Options) (*Service, error) {
 		opts.RemoveAll = os.RemoveAll
 	}
 	opts.Logger = logger(opts.Logger)
+	life, endLife := context.WithCancel(context.Background())
 	return &Service{
 		opts:      opts,
 		statePath: filepath.Join(opts.Layout.StateDir(), "prep.json"),
 		logsDir:   filepath.Join(opts.Layout.LogsDir(), "prep"),
+		life:      life,
+		endLife:   endLife,
 	}, nil
 }
 
@@ -168,18 +185,78 @@ func randomID() string {
 	return "p-" + hex.EncodeToString(b[:])
 }
 
+// errClosed is the error of a start or a commit that meets Close. It occurs only
+// while the daemon stops, so no caller outside the package tells it apart.
+var errClosed = errors.New("prep: the service is closed")
+
+// Running reports whether a job is reserved or runs, and the ID of that job. It
+// takes no lock, so the fleet may call it while it holds its own. A start that
+// checks and is then refused holds the slot while it checks, so Running is true
+// for that time too.
+func (s *Service) Running() (busy bool, job string) {
+	if p := s.busy.Load(); p != nil && *p != "" {
+		return true, *p
+	}
+	return false, ""
+}
+
+// setBusyLocked records the job that is reserved or runs, or "" for none. The
+// caller holds s.mu.
+func (s *Service) setBusyLocked(id string) { s.busy.Store(&id) }
+
+// busyJobLocked returns the ID of the job that runs or is reserved, or "". The
+// caller holds s.mu.
+func (s *Service) busyJobLocked() string {
+	if s.cur != nil {
+		return s.cur.view.ID
+	}
+	return s.starting
+}
+
+// pendingProc is the converter of a pending entry, as a check reads it.
+type pendingProc struct {
+	jobID   string
+	process proc.Identity
+}
+
+// stateView is what the checks of a start read from the state. It is copied
+// under s.mu, so the slow checks run without the lock.
+type stateView struct {
+	// busyJob is the job that runs or is reserved, or "".
+	busyJob string
+	// pending are the converters of the pending entries that name one.
+	pending []pendingProc
+	// history is a copy of the ended jobs.
+	history []Record
+}
+
+// viewLocked copies the state that the checks read. The caller holds s.mu.
+func (s *Service) viewLocked() stateView {
+	v := stateView{busyJob: s.busyJobLocked(), history: append([]Record(nil), s.st.History...)}
+	for _, r := range s.st.Pending {
+		if r.Process != (proc.Identity{}) {
+			v.pending = append(v.pending, pendingProc{jobID: r.JobID, process: r.Process})
+		}
+	}
+	return v
+}
+
 // Recover settles the work of a daemon that stopped during a job. It runs once,
-// before the service is offered, and it refuses to run while a job runs.
+// before the service is offered, and it refuses to run while a job runs or is
+// reserved.
 //
 // It acts only on the entries that the state file names. Each entry must name a
 // folder that the job ID and the models folder give. A converter that still runs
 // is stopped first. A folder that is still there after that is left, and logged.
 // A folder under .spork-prep that the state does not name is never removed: it
 // may belong to another Spork that shares the models folder.
+//
+// It holds s.mu throughout. It runs before the service is offered, so no Close or
+// Cancel waits on it.
 func (s *Service) Recover(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.cur != nil {
+	if s.cur != nil || s.starting != "" {
 		return errors.New("prep: a job runs; recovery waits for its end")
 	}
 	st, err := loadState(s.statePath)
@@ -225,30 +302,24 @@ func (s *Service) Recover(ctx context.Context) error {
 func (s *Service) settle(ctx context.Context, dir string, r *running, st *stateFile) (keep bool) {
 	log := s.opts.Logger
 	if r.Process != (proc.Identity{}) && s.opts.Procs.Alive(r.Process) {
+		stopped := true
 		if err := s.opts.Procs.Stop(ctx, r.Process, proc.StopOptions{}); err != nil {
 			log.Warn("stop the converter of an unfinished prep job", "job", r.JobID, "error", err)
-			return true
-		}
-		if s.opts.Procs.Alive(r.Process) {
+			stopped = false
+		} else if s.opts.Procs.Alive(r.Process) {
 			log.Warn("the converter of an unfinished prep job still runs; its entry waits", "job", r.JobID)
+			stopped = false
+		}
+		if !stopped {
+			// The record is written now: the entry waits as pending, and a later
+			// Recover settles a pending entry without a record.
+			s.recordInterrupted(r, st, r.Published)
 			return true
 		}
 	}
 
 	complete := r.Published || packComplete(r)
-	if st != nil {
-		rec := r.Record
-		rec.EndedAt = s.opts.Clock.Now()
-		rec.State = apitypes.PrepJobInterrupted
-		rec.Code = apitypes.PrepFailureInterrupted
-		if complete {
-			rec.State = apitypes.PrepJobDone
-			rec.Code = ""
-			rec.OutputFiles = r.Targets
-			rec.PackBytes, rec.Sections = packSize(r)
-		}
-		st.History = appendHistory(st.History, rec)
-	}
+	s.recordInterrupted(r, st, complete)
 
 	if !jobFolder.MatchString(r.JobID) {
 		log.Warn("drop a prep entry whose job ID is not valid")
@@ -268,7 +339,7 @@ func (s *Service) settle(ctx context.Context, dir string, r *running, st *stateF
 			removeOwnLink(t, filepath.Join(r.WorkDir, "out", filepath.Base(t)))
 		}
 	}
-	err := s.removeWork(dir, r.JobID, r.WorkDir)
+	err := s.removeWork(ctx, dir, r.JobID, r.WorkDir)
 	switch {
 	case err == nil:
 		return false
@@ -279,6 +350,26 @@ func (s *Service) settle(ctx context.Context, dir string, r *running, st *stateF
 		log.Warn("the prep work folder stays until the next start", "job", r.JobID, "error", err)
 		return true
 	}
+}
+
+// recordInterrupted adds the history record of a job that was running when the
+// daemon stopped. st is nil for a pending entry, whose record exists already. A
+// complete pack makes the record done.
+func (s *Service) recordInterrupted(r *running, st *stateFile, complete bool) {
+	if st == nil {
+		return
+	}
+	rec := r.Record
+	rec.EndedAt = s.opts.Clock.Now()
+	rec.State = apitypes.PrepJobInterrupted
+	rec.Code = apitypes.PrepFailureInterrupted
+	if complete {
+		rec.State = apitypes.PrepJobDone
+		rec.Code = ""
+		rec.OutputFiles = r.Targets
+		rec.PackBytes, rec.Sections = packSize(r)
+	}
+	st.History = appendHistory(st.History, rec)
 }
 
 // packComplete reports whether every linked name of a job exists and is the same
@@ -337,7 +428,8 @@ func (s *Service) logUnnamed(dir string, names map[string]bool) {
 // Overview returns the state of prep that the workbench shows.
 func (s *Service) Overview(ctx context.Context) (apitypes.PrepOverview, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	jobs := s.jobsLocked()
+	s.mu.Unlock()
 	eng := s.engine(ctx)
 	srcs, err := s.opts.Sources.List(ctx)
 	if err != nil {
@@ -347,7 +439,7 @@ func (s *Service) Overview(ctx context.Context) (apitypes.PrepOverview, error) {
 		Engine:  apitypes.PrepEngine{Version: eng.Version, Converter: s.converterState(eng)},
 		Recipes: recipeWire(),
 		Sources: []apitypes.PrepSource{},
-		Jobs:    s.jobsLocked(),
+		Jobs:    jobs,
 	}
 	for _, src := range srcs {
 		ids := []string{}
@@ -371,8 +463,9 @@ func (s *Service) Overview(ctx context.Context) (apitypes.PrepOverview, error) {
 // Plan returns what a start would do: its notices, its estimate and its blockers.
 func (s *Service) Plan(ctx context.Context, req apitypes.PrepRequest) (apitypes.PrepPlan, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	pf, err := s.preflightLocked(ctx, req)
+	v := s.viewLocked()
+	s.mu.Unlock()
+	pf, err := s.preflight(ctx, req, v)
 	if err != nil {
 		return apitypes.PrepPlan{}, err
 	}
@@ -381,28 +474,80 @@ func (s *Service) Plan(ctx context.Context, req apitypes.PrepRequest) (apitypes.
 
 // Start starts a job when no blocker stops it. The job runs in the background.
 // The result is the job as it is at the start.
+//
+// Start reserves the one job slot under s.mu, runs every slow check without the
+// lock, and commits the job under s.mu. A second Start while the slot is taken is
+// refused at once with prep_job_running. The slot is given back on every path that
+// does not commit the job, also when a check panics.
 func (s *Service) Start(ctx context.Context, req apitypes.PrepRequest) (apitypes.PrepJob, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	pf, err := s.preflightLocked(ctx, req)
+	id, v, err := s.reserve()
 	if err != nil {
 		return apitypes.PrepJob{}, err
 	}
+	defer s.release(id)
+	j, err := s.prepare(ctx, req, id, v)
+	if err != nil {
+		return apitypes.PrepJob{}, err
+	}
+	return s.commit(ctx, j)
+}
+
+// reserve takes the one job slot and returns its job ID and the state that the
+// checks read. It refuses after Close, and while a job runs or is reserved.
+func (s *Service) reserve() (string, stateView, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return "", stateView{}, errClosed
+	}
+	if busy := s.busyJobLocked(); busy != "" {
+		return "", stateView{}, &Error{
+			Code:    apitypes.CodePrepJobRunning,
+			Message: blockerMessage(apitypes.CodePrepJobRunning),
+			Detail:  map[string]any{"job": busy},
+		}
+	}
+	// The view is taken before the slot is marked, so the checks of this start do
+	// not see their own reservation as a running job.
+	v := s.viewLocked()
+	id := s.opts.NewID()
+	s.starting = id
+	s.setBusyLocked(id)
+	return id, v, nil
+}
+
+// release gives up the slot that reserve took for id. It does nothing once commit
+// has taken the job, or when the slot is no longer id's.
+func (s *Service) release(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.starting == id {
+		s.starting = ""
+		s.setBusyLocked("")
+	}
+}
+
+// prepare runs the checks of a start without s.mu and builds the job. A blocker
+// or a models folder that refuses a hard link is an *Error.
+func (s *Service) prepare(ctx context.Context, req apitypes.PrepRequest, id string, v stateView) (*job, error) {
+	pf, err := s.preflight(ctx, req, v)
+	if err != nil {
+		return nil, err
+	}
 	if len(pf.plan.Blockers) > 0 {
 		b := pf.plan.Blockers[0]
-		return apitypes.PrepJob{}, &Error{Code: b.Code, Message: blockerMessage(b.Code), Detail: b.Detail}
+		return nil, &Error{Code: b.Code, Message: blockerMessage(b.Code), Detail: b.Detail}
 	}
 	if err := s.checkLinks(pf.dir); err != nil {
 		s.opts.Logger.Warn("the models folder cannot hold a pack that Spork publishes", "error", err)
-		return apitypes.PrepJob{}, &Error{
+		return nil, &Error{
 			Code:    apitypes.CodePrepNoHardLink,
 			Message: "The models folder cannot hold a pack that Spork publishes safely. Check its work folder and its volume.",
 		}
 	}
-	id := s.opts.NewID()
 	started := s.opts.Clock.Now()
 	workDir := filepath.Join(pf.dir, workFolder, id)
-	j := &job{
+	return &job{
 		pf: pf,
 		view: apitypes.PrepJob{
 			ID:            id,
@@ -434,6 +579,16 @@ func (s *Service) Start(ctx context.Context, req apitypes.PrepRequest) (apitypes
 			},
 		},
 		done: make(chan struct{}),
+	}, nil
+}
+
+// commit saves the job as the running one and starts it. It refuses after Close.
+// The caller has reserved the slot for the job's ID.
+func (s *Service) commit(ctx context.Context, j *job) (apitypes.PrepJob, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return apitypes.PrepJob{}, errClosed
 	}
 	s.st.Running = j.run
 	if err := saveState(s.statePath, s.st); err != nil {
@@ -442,6 +597,7 @@ func (s *Service) Start(ctx context.Context, req apitypes.PrepRequest) (apitypes
 	}
 	jobCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	j.cancel = cancel
+	s.starting = ""
 	s.cur = j
 	s.publishLocked(j, true)
 	go s.runJob(jobCtx, j)
@@ -504,10 +660,13 @@ func (s *Service) Cancel(ctx context.Context, id string) (apitypes.PrepJob, erro
 	return cloneJob(j.final), nil
 }
 
-// Close cancels the running job and waits for its end. It returns the error of
-// ctx when ctx ends first.
+// Close stops new starts, cancels the running job and waits for its end. It returns
+// the error of ctx when ctx ends first. The waits between the removal tries of the
+// job end then too.
 func (s *Service) Close(ctx context.Context) error {
+	defer s.endLife()
 	s.mu.Lock()
+	s.closed = true
 	j := s.cur
 	if j == nil {
 		s.mu.Unlock()
@@ -556,9 +715,10 @@ type preflight struct {
 	plan     apitypes.PrepPlan
 }
 
-// preflightLocked runs the checks of a start and returns the plan. The caller holds
-// s.mu. Each blocker has its code, and the blockers come in the order of the plan.
-func (s *Service) preflightLocked(ctx context.Context, req apitypes.PrepRequest) (preflight, error) {
+// preflight runs the checks of a start and returns the plan. It runs without s.mu:
+// v is the state that it reads. Each blocker has its code, and the blockers come in
+// the order of the plan.
+func (s *Service) preflight(ctx context.Context, req apitypes.PrepRequest, v stateView) (preflight, error) {
 	r, ok := RecipeByID(req.RecipeID)
 	if !ok {
 		return preflight{}, &Error{Code: apitypes.CodePrepRecipeNotFound, Message: "Spork has no recipe with this ID."}
@@ -608,12 +768,12 @@ func (s *Service) preflightLocked(ctx context.Context, req apitypes.PrepRequest)
 		block(p, apitypes.CodePrepConverterMissing, map[string]any{"version": eng.Version})
 	}
 	// One job at a time. A pending entry whose process may still run counts too.
-	if s.cur != nil {
-		block(p, apitypes.CodePrepJobRunning, map[string]any{"job": s.cur.view.ID})
+	if v.busyJob != "" {
+		block(p, apitypes.CodePrepJobRunning, map[string]any{"job": v.busyJob})
 	}
-	for _, r := range s.st.Pending {
-		if r.Process != (proc.Identity{}) && s.opts.Procs.Alive(r.Process) {
-			block(p, apitypes.CodePrepJobRunning, map[string]any{"job": r.JobID})
+	for _, pp := range v.pending {
+		if s.opts.Procs.Alive(pp.process) {
+			block(p, apitypes.CodePrepJobRunning, map[string]any{"job": pp.jobID})
 			break
 		}
 	}
@@ -659,7 +819,7 @@ func (s *Service) preflightLocked(ctx context.Context, req apitypes.PrepRequest)
 			}
 		}
 	}
-	p.EstimateSeconds = s.estimateSeconds(r.ID, src.Bytes)
+	p.EstimateSeconds = estimateSeconds(v.history, r.ID, src.Bytes)
 	p.Command = s.command(pf, state)
 	return pf, nil
 }
@@ -730,11 +890,11 @@ func (s *Service) command(pf preflight, state string) []string {
 
 // estimateSeconds returns the time that the done jobs of the recipe took for a
 // source of this size, from their rate. It returns nil when no job of the recipe
-// is done. The caller holds s.mu.
-func (s *Service) estimateSeconds(recipeID string, bytes int64) *int64 {
+// is done.
+func estimateSeconds(history []Record, recipeID string, bytes int64) *int64 {
 	var srcBytes int64
 	var secs float64
-	for _, rec := range s.st.History {
+	for _, rec := range history {
 		if rec.State == apitypes.PrepJobDone && rec.RecipeID == recipeID {
 			srcBytes += rec.SourceBytes
 			secs += rec.Seconds

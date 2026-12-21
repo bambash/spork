@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,9 +19,11 @@ import (
 )
 
 // fakeClock does not wait. A wait for a stop never ends unless expireWaits is set,
-// so a test that needs a stop to time out sets it before the start.
+// so a test that needs a stop to time out sets it before the start. Every other wait
+// ends at once unless holdWaits is set; then it never ends.
 type fakeClock struct {
 	expireWaits bool
+	holdWaits   bool
 	// tick, when set, is the channel that the log of a job is read on. A test
 	// sends on it to drive the tick path.
 	tick chan time.Time
@@ -30,9 +33,13 @@ func (c *fakeClock) Now() time.Time { return time.Now() }
 
 func (c *fakeClock) Sleep(time.Duration) {}
 
-func (c *fakeClock) After(time.Duration) <-chan time.Time {
+func (c *fakeClock) After(d time.Duration) <-chan time.Time {
 	ch := make(chan time.Time, 1)
-	if c.expireWaits {
+	switch {
+	case c.expireWaits:
+		ch <- time.Now()
+	case d == stopTimeout:
+	case !c.holdWaits:
 		ch <- time.Now()
 	}
 	return ch
@@ -77,11 +84,16 @@ type fakeConverters struct {
 	state string
 	conv  Converter
 	err   error
+	// onEnsure, when set, runs at the start of Ensure.
+	onEnsure func()
 }
 
 func (f *fakeConverters) State(string, Engine) string { return f.state }
 
 func (f *fakeConverters) Ensure(_ context.Context, _ string, _ Engine, onBytes func(done, total int64)) (Converter, error) {
+	if f.onEnsure != nil {
+		f.onEnsure()
+	}
 	if onBytes != nil {
 		onBytes(0, 0)
 	}
@@ -234,10 +246,10 @@ func (f *fakeProcs) stopCalls() []fakeStop {
 	return append([]fakeStop(nil), f.stops...)
 }
 
-// fakeFleet reports a fixed number of running instances.
-type fakeFleet struct{ busy int }
+// fakeFleet reports a number of running instances that a test may change at any time.
+type fakeFleet struct{ busy atomic.Int64 }
 
-func (f *fakeFleet) Busy() int { return f.busy }
+func (f *fakeFleet) Busy() int { return int(f.busy.Load()) }
 
 // fakeMemory reports a fixed amount of free RAM.
 type fakeMemory struct {

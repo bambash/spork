@@ -2,6 +2,7 @@ package prep
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -458,5 +459,70 @@ func TestJobFolderPattern(t *testing.T) {
 		if got := jobFolder.MatchString(tt.id); got != tt.want {
 			t.Errorf("jobFolder.MatchString(%q) = %v, want %v", tt.id, got, tt.want)
 		}
+	}
+}
+
+// TestRecoverRecordsAJobWhoseStopFails: a converter that does not stop keeps its
+// entry for the next Recover, and the job still gets its history record, once.
+func TestRecoverRecordsAJobWhoseStopFails(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(h *harness)
+	}{
+		// The fake Stop ends the process before it returns the error. forceAlive keeps
+		// the converter alive, so the second Recover does not depend on the timing of
+		// that end.
+		{"stop fails", func(h *harness) {
+			h.procs.stopErr = errors.New("invented stop failure")
+			h.procs.forceAlive = true
+		}},
+		{"alive after the stop", func(h *harness) {
+			h.procs.ignoreStop = true
+			h.procs.forceAlive = true
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t, blockConverter, nil)
+			tt.setup(h)
+			id := unfinished(t, h)
+			r := runningFor(h, "p-0123456789ab")
+			r.Process = id
+			writeFile(t, filepath.Join(r.WorkDir, "out", "x.basalt"), "partial")
+			saveRunning(t, h, r)
+
+			if err := h.svc.Recover(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			st := stateOf(t, h)
+			if st.Running != nil || len(st.Pending) != 1 {
+				t.Fatalf("running = %v, pending = %d; want none and one entry", st.Running != nil, len(st.Pending))
+			}
+			if len(st.History) != 1 {
+				t.Fatalf("history = %d records, want 1", len(st.History))
+			}
+			if rec := st.History[0]; rec.JobID != r.JobID || rec.State != apitypes.PrepJobInterrupted || rec.Code != apitypes.PrepFailureInterrupted {
+				t.Errorf("record = %+v, want interrupted for %s", rec, r.JobID)
+			}
+			if _, err := os.Stat(r.WorkDir); err != nil {
+				t.Errorf("the folder of a converter that did not stop was removed: %v", err)
+			}
+
+			h.procs.stopErr, h.procs.ignoreStop, h.procs.forceAlive = nil, false, false
+			h.procs.killAll()
+			if err := h.svc.Recover(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			st = stateOf(t, h)
+			if len(st.History) != 1 {
+				t.Errorf("history = %d records after the second Recover, want still 1", len(st.History))
+			}
+			if len(st.Pending) != 0 {
+				t.Errorf("pending = %d after the second Recover, want none", len(st.Pending))
+			}
+			if _, err := os.Stat(r.WorkDir); !os.IsNotExist(err) {
+				t.Errorf("the folder stayed after the second Recover: %v", err)
+			}
+		})
 	}
 }
