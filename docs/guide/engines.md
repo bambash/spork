@@ -73,8 +73,8 @@ If a step fails, Spork removes what it wrote and names the step. An install ends
 and Spork removes what it left at its next start.
 
 Spork also looks for new Basalt releases 2 minutes after it starts, and then once a day. A new
-release raises a notification. To turn the daily check off, clear **Check for engine updates once a
-day** on the **Settings** page, or run `spork config set updates.check false`.
+release raises a notification. To turn the daily check off, clear **Check for updates once a day**
+on the **Settings** page, or run `spork config set updates.check false`.
 
 ## The repository that an engine follows
 

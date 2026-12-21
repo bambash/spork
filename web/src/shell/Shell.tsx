@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 import { Link } from "wouter";
 
+import type { SporkUpdate } from "../api/types.gen";
 import { useT } from "../strings";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
@@ -27,6 +28,8 @@ export interface ShellProps {
   readonly generating?: boolean;
   /** The version of the daemon, for the foot of the rail. */
   readonly version?: string | null | undefined;
+  /** A newer release of Spork, for the foot of the rail. */
+  readonly sporkUpdate?: SporkUpdate | null | undefined;
   /** Signs this browser out. The rail shows the control when it is given. */
   readonly onSignOut?: (() => void) | undefined;
   /** Controls at the end of the band, before the status line, such as the notification button. */
@@ -50,6 +53,7 @@ export function Shell({
   tickets,
   generating = false,
   version,
+  sporkUpdate,
   onSignOut,
   tools,
   overlay,
@@ -108,7 +112,7 @@ export function Shell({
       </header>
 
       <div className={styles.rail}>
-        <Rail version={version} onSignOut={onSignOut} />
+        <Rail version={version} update={sporkUpdate} onSignOut={onSignOut} />
       </div>
 
       <main id="main" tabIndex={-1} className={styles.main}>
@@ -124,7 +128,12 @@ export function Shell({
         hideTitle
         variant="drawer"
       >
-        <Rail version={version} onSignOut={onSignOut} onNavigate={() => setDrawerOpen(false)} />
+        <Rail
+          version={version}
+          update={sporkUpdate}
+          onSignOut={onSignOut}
+          onNavigate={() => setDrawerOpen(false)}
+        />
       </Dialog>
     </div>
   );

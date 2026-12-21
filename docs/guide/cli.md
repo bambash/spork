@@ -31,9 +31,9 @@ The commands, in the order that `spork --help` lists them:
 | `spork restart [--wait DURATION \| --now]` | Stop Spork and start it again in the background. Loaded models keep running. |
 | `spork serve [--demo] [--control-port PORT] [--gateway-port PORT]` | Run Spork in the terminal, with its log on the screen. Ctrl+C stops it. |
 | `spork start` | Start Spork in the background and wait until it answers. |
-| `spork status [--json]` | Show whether Spork runs, its addresses, its version, and its uptime. |
+| `spork status [--json]` | Show whether Spork runs, its addresses, its version, its uptime, and a newer release of Spork that the daemon knows of. With `--json`, the keys `newer_version` and `newer_url` hold that release, or are empty. |
 | `spork stop [--engines] [--wait DURATION \| --now]` | Stop Spork. Loaded models keep running unless you pass `--engines`. |
-| `spork version [--json]` | Print the version of this build. |
+| `spork version [--json]` | Print the version of this build. When the daemon runs and knows of a newer release of Spork, a second line on standard error names it. |
 
 The rules of `spork config set`:
 
@@ -115,7 +115,7 @@ effect. A change on a page of the workbench takes effect as the page says.
 | `engines.dirs` | empty | Folders that hold a copy of an engine: its install folder or its `bin` folder. |
 | `engines.repos.<engine>.repo` | empty | The repository that the engine follows: `owner/name` on GitHub, or an `https://` address. Empty means the default repository. `<engine>` is `basalt`, `llamacpp`, or `vllm`. |
 | `engines.repos.<engine>.accepted` | empty | The repository from which you accepted installs that Spork cannot verify. It counts only while it equals the repository that the engine follows. |
-| `updates.check` | `true` | Look for new engine releases 2 minutes after the start and then once a day. |
+| `updates.check` | `true` | Look for new releases of the engines and of Spork 2 minutes after the start and then once a day. |
 | `power.sleep_guard` | `true` | Reserved for the sleep guard, which is not built yet. Spork does not read it. |
 | `power.throttle_guard` | `true` | Reserved for the throttle guard, which is not built yet. Spork does not read it. |
 | `power.lid_policy` | `warn` | Reserved for the lid policy, which is not built yet: `warn`, `unload`, or `ignore`. Spork does not read it. |

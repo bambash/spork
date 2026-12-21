@@ -6,18 +6,21 @@ import type { ComponentType } from "react";
 
 import {
   NotifyActionEngineInstall,
+  NotifyActionSporkRelease,
   NotifyKindDownloadFailed,
   NotifyKindDownloadFinished,
   NotifyKindEngineUpdate,
   NotifyKindEngineUpdated,
   NotifyKindEngineUpdateFailed,
   NotifyKindLoadFailed,
+  NotifyKindSporkUpdate,
   NotifyTargetEngines,
   type NotificationEntry,
 } from "../api/types.gen";
 import { routeById } from "../app/routes";
 import type { StringKey, Translate } from "../strings";
 import { EngineInstallAction } from "./EngineInstallAction";
+import { SporkReleaseLinks } from "./SporkReleaseLinks";
 
 /** The parameters of a notification. */
 export type Params = Readonly<Record<string, string>>;
@@ -60,6 +63,10 @@ export const kindWords: Readonly<Record<string, KindWords>> = {
         : params["message"]
           ? "notify.engineUpdateFailed.body.message"
           : "notify.engineUpdateFailed.body",
+  },
+  [NotifyKindSporkUpdate]: {
+    title: "notify.sporkUpdate.title",
+    body: () => "notify.sporkUpdate.body",
   },
 };
 
@@ -117,6 +124,7 @@ export interface ActionProps {
  */
 export const actionViews: Readonly<Record<string, ComponentType<ActionProps>>> = {
   [NotifyActionEngineInstall]: EngineInstallAction,
+  [NotifyActionSporkRelease]: SporkReleaseLinks,
 };
 
 /** Returns the component of the action of a notification, or null. */

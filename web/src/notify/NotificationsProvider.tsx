@@ -7,6 +7,7 @@ import {
   NotifyChangeDismissed,
   NotifyChangeRaised,
   NotifyChangeResolved,
+  NotifyKindSporkUpdate,
   TopicNotification,
   type NotificationEntry,
 } from "../api/types.gen";
@@ -122,6 +123,13 @@ export function NotificationsProvider({ children }: { readonly children: ReactNo
     const change = asChange(event.data);
     if (change === null) {
       return;
+    }
+    // The meta names the newer release of Spork, so a notice of one that comes, or any notice that leaves, reads it again.
+    if (
+      (change.change === NotifyChangeRaised && change.entry?.kind === NotifyKindSporkUpdate) ||
+      change.change === NotifyChangeResolved
+    ) {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.meta });
     }
     if (change.change === NotifyChangeRaised && change.entry) {
       show(change.entry);

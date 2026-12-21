@@ -90,6 +90,37 @@ Spork writes outside its home folder in two cases only:
 - An integration that you apply changes the settings file of a coding agent, and keeps a copy of
   the old file beside it. See [Coding agents](tools.md).
 
+## Update Spork
+
+Spork looks for a newer release of itself 2 minutes after it starts, and then once a day. A build
+from source does not look.
+
+When a newer release is out, Spork shows it in these places:
+
+- A notification with a link to the release page.
+- Beside the version: the foot of the navigation, **About this Spork** on the **Home** page, and
+  the **About** page.
+- The row `Update` of `spork status`, and a second line of `spork version`.
+
+Spork does not install the release. To install it:
+
+1. Download and check the zip file of the new release, as [Download a release](#download-a-release)
+   says.
+2. Stop Spork and its engines: `spork stop --engines`. Loaded models stop too.
+3. Unpack the zip file over the folder of the program:
+
+   ```
+   Expand-Archive .\spork-windows-arm64.zip -DestinationPath spork -Force
+   ```
+
+4. Start Spork: `spork start`.
+
+Unpacking does not change the home folder, so your settings, engines, and state stay. Your models
+are not in the home folder, and they stay too.
+
+To turn the check off, clear **Check for updates once a day** on the **Settings** page, or run
+`spork config set updates.check false`. The same switch turns off the check for engine releases.
+
 ## Remove Spork
 
 1. Undo each integration that you applied: open the **Integrations** page and select **Undo**. Undo
