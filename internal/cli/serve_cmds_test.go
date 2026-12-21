@@ -16,6 +16,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
@@ -45,6 +47,7 @@ var modelNames = map[string]string{
 	"demo-mirepoix-9b":       "Mirepoix 9B",
 	"demo-brioche-27b":       "Brioche 27B",
 	"demo-garnish-2b-vision": "Garnish 2B Vision",
+	"demo-mirepoix-9b-q8":    "Mirepoix 9B Q8",
 }
 
 // demoModels is the list of models that the unit tests start with.
@@ -113,8 +116,13 @@ type fakeFleet struct {
 	startAnswer apitypes.Instance
 	started     []apitypes.StartInstanceRequest
 
-	stopErr error
-	stopped []string
+	stopErrs map[string]error
+	stopped  []string
+
+	// hungFrom is the first call of Fleet that blocks until its context ends;
+	// hung receives one value when such a call starts.
+	hungFrom int
+	hung     chan struct{}
 
 	policy    apitypes.FleetPolicy
 	policyErr error
@@ -125,11 +133,17 @@ func (f *fakeFleet) Models(context.Context) ([]apitypes.Model, error) {
 	return f.models, f.modelsErr
 }
 
-func (f *fakeFleet) Fleet(context.Context) ([]apitypes.Instance, error) {
+func (f *fakeFleet) Fleet(ctx context.Context) ([]apitypes.Instance, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	i := f.fleetCalls
 	f.fleetCalls++
+	if f.hung != nil && i >= f.hungFrom {
+		f.mu.Unlock()
+		f.hung <- struct{}{}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	defer f.mu.Unlock()
 	if len(f.steps) == 0 {
 		return nil, nil
 	}
@@ -153,8 +167,8 @@ func (f *fakeFleet) StopInstance(_ context.Context, id string) (apitypes.Instanc
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.stopped = append(f.stopped, id)
-	if f.stopErr != nil {
-		return apitypes.Instance{}, f.stopErr
+	if err := f.stopErrs[id]; err != nil {
+		return apitypes.Instance{}, err
 	}
 	return apitypes.Instance{ID: id, State: apitypes.InstanceStopping}, nil
 }
@@ -333,13 +347,12 @@ func TestLoadFailedPrintsTheAdvice(t *testing.T) {
 			"  Cause: The engine ran out of memory",
 			"  Next step: Lower the context length",
 			"  Run spork doctor.",
-			"  The engine log: spork logs demo-mirepoix-9b",
 		} {
 			if !strings.Contains(got.stderr, want) {
 				t.Errorf("stderr lacks %q:\n%s", want, got.stderr)
 			}
 		}
-		if strings.Contains(got.stderr, "secret log line") || strings.Contains(got.stderr, "log_tail") {
+		if strings.Contains(got.stderr, "secret log line") || strings.Contains(got.stderr, "log_tail") || strings.Contains(got.stderr, "spork logs") {
 			t.Errorf("stderr prints the log of the engine:\n%s", got.stderr)
 		}
 	})
@@ -558,7 +571,7 @@ func TestUnload(t *testing.T) {
 		name      string
 		args      []string
 		steps     []fleetStep
-		stopErr   error
+		stopErrs  map[string]error
 		pinned    []string
 		wantCode  int
 		wantOut   string
@@ -582,7 +595,7 @@ func TestUnload(t *testing.T) {
 			steps: []fleetStep{{}}, wantCode: ExitUsage},
 		{name: "an instance that is already gone counts as done", args: []string{"demo-mirepoix-9b"},
 			steps:    []fleetStep{{insts: []apitypes.Instance{ready}}},
-			stopErr:  &client.Error{Status: http.StatusNotFound, Code: apitypes.CodeInstanceNotFound, Message: "gone"},
+			stopErrs: map[string]error{"i-1": &client.Error{Status: http.StatusNotFound, Code: apitypes.CodeInstanceNotFound, Message: "gone"}},
 			wantCode: ExitOK, wantStops: 1},
 		{name: "a pinned model stays pinned", args: []string{"demo-mirepoix-9b"},
 			steps:    []fleetStep{{insts: []apitypes.Instance{ready}}, {insts: []apitypes.Instance{stopped}}},
@@ -591,7 +604,7 @@ func TestUnload(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f := &fakeFleet{models: demoModels(), steps: tt.steps, stopErr: tt.stopErr,
+			f := &fakeFleet{models: demoModels(), steps: tt.steps, stopErrs: tt.stopErrs,
 				policy: apitypes.FleetPolicy{Pinned: tt.pinned}}
 			got := runCmd(t, newUnloadCmd(fakeServeDeps(f)), tt.args...)
 			got.wantCode(t, tt.wantCode)
@@ -622,7 +635,7 @@ func TestUnloadJSON(t *testing.T) {
 	if len(obj.Unloaded) != 1 || obj.Unloaded[0]["state"] != "stopped" {
 		t.Errorf("unloaded = %v", obj.Unloaded)
 	}
-	wantKeys(t, obj.Unloaded[0], psKeys)
+	wantKeys(t, obj.Unloaded[0], append(append([]string(nil), psKeys...), "outcome"))
 
 	empty := &fakeFleet{models: demoModels(), steps: []fleetStep{{}}}
 	got = runCmd(t, newUnloadCmd(fakeServeDeps(empty)), "--all", "--json")
@@ -884,5 +897,237 @@ func TestServeCommandsAgainstDemoDaemon(t *testing.T) {
 	failed.wantCode(t, exitFailed)
 	if !strings.Contains(failed.stderr, "Brioche 27B did not load.") {
 		t.Errorf("failed load stderr = %q", failed.stderr)
+	}
+}
+
+// assertNoEscape checks that a text holds no control character, apart from
+// the line feed and the tab.
+func assertNoEscape(t *testing.T, text string) {
+	t.Helper()
+	for _, r := range text {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+			t.Errorf("the output holds the control character %U:\n%q", r, text)
+			return
+		}
+	}
+}
+
+// TestUnloadNamesOnlyTheNamedModel: a prefix of a loaded model must not stop
+// it when the library holds the name exactly.
+func TestUnloadNamesOnlyTheNamedModel(t *testing.T) {
+	loaded := readyInst("i-q8", "demo-mirepoix-9b-q8")
+	stopped := fleetInst("i-q8", "demo-mirepoix-9b-q8", apitypes.InstanceStopped)
+	tests := []struct {
+		name     string
+		arg      string
+		steps    []fleetStep
+		wantCode int
+		wantOut  string
+		wantStop []string
+	}{
+		{name: "an exact library ID that is not loaded wins over a loaded prefix",
+			arg: "demo-mirepoix-9b", steps: []fleetStep{{insts: []apitypes.Instance{loaded}}},
+			wantCode: ExitOK, wantOut: "Mirepoix 9B is not loaded.\n"},
+		{name: "a prefix that fits a library model and a loaded one is ambiguous",
+			arg: "demo-mirepoix", steps: []fleetStep{{insts: []apitypes.Instance{loaded}}},
+			wantCode: exitNotFound},
+		{name: "the exact ID of the loaded model stops it",
+			arg: "demo-mirepoix-9b-q8", steps: []fleetStep{{insts: []apitypes.Instance{loaded}}, {insts: []apitypes.Instance{stopped}}},
+			wantCode: ExitOK, wantOut: "Unloaded Mirepoix 9B Q8.\n", wantStop: []string{"i-q8"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeFleet{models: demoModels(), steps: tt.steps}
+			got := runCmd(t, newUnloadCmd(fakeServeDeps(f)), tt.arg)
+			got.wantCode(t, tt.wantCode)
+			if tt.wantOut != "" && got.stdout != tt.wantOut {
+				t.Errorf("stdout = %q, want %q", got.stdout, tt.wantOut)
+			}
+			if _, stopped, _ := f.calls(); len(stopped) != len(tt.wantStop) || (len(stopped) > 0 && fmt.Sprint(stopped) != fmt.Sprint(tt.wantStop)) {
+				t.Errorf("stops = %v, want %v", stopped, tt.wantStop)
+			}
+		})
+	}
+}
+
+// TestUnloadAllKeepsGoing: a stop that fails does not end the command, and
+// the next target is still asked to stop.
+func TestUnloadAllKeepsGoing(t *testing.T) {
+	a := readyInst("i-1", "demo-mirepoix-9b")
+	b := readyInst("i-2", "demo-brioche-27b")
+	stoppedB := fleetInst("i-2", "demo-brioche-27b", apitypes.InstanceStopped)
+
+	t.Run("a failed stop, then the next stop", func(t *testing.T) {
+		f := &fakeFleet{models: demoModels(),
+			stopErrs: map[string]error{"i-1": errors.New("test: refused")},
+			steps:    []fleetStep{{insts: []apitypes.Instance{a, b}}, {insts: []apitypes.Instance{stoppedB}}}}
+		got := runCmd(t, newUnloadCmd(fakeServeDeps(f)), "--all")
+		got.wantCode(t, exitFailed)
+		if _, stopped, _ := f.calls(); fmt.Sprint(stopped) != "[i-1 i-2]" {
+			t.Errorf("stops = %v, want both targets", stopped)
+		}
+		if !strings.Contains(got.stdout, "Unloaded Brioche 27B.") {
+			t.Errorf("stdout = %q, want the second model unloaded", got.stdout)
+		}
+		if !strings.Contains(got.stderr, "Mirepoix 9B did not stop.") {
+			t.Errorf("stderr = %q, want the failure of the first model", got.stderr)
+		}
+	})
+
+	t.Run("json after a failed wait is valid", func(t *testing.T) {
+		failed := failedInst("i-1", "demo-mirepoix-9b", &apitypes.InstanceFailure{
+			Code: apitypes.FailureStopFailed, Message: "the engine did not end"})
+		f := &fakeFleet{models: demoModels(), steps: []fleetStep{{insts: []apitypes.Instance{a}}, {insts: []apitypes.Instance{failed}}}}
+		got := runCmd(t, newUnloadCmd(fakeServeDeps(f)), "--all", "--json")
+		got.wantCode(t, exitFailed)
+		var obj struct {
+			Unloaded []map[string]any `json:"unloaded"`
+		}
+		if err := json.Unmarshal([]byte(got.stdout), &obj); err != nil {
+			t.Fatalf("stdout is not one JSON document: %v\n%s", err, got.stdout)
+		}
+		if len(obj.Unloaded) != 1 || obj.Unloaded[0]["outcome"] != "failed" {
+			t.Errorf("unloaded = %v, want one failed entry", obj.Unloaded)
+		}
+	})
+}
+
+// TestUnloadReportsRepliesInFlight: the line comes before the stop, and it
+// names the count with the right form.
+func TestUnloadReportsRepliesInFlight(t *testing.T) {
+	tests := []struct {
+		n    int
+		want string
+	}{
+		{2, "Mirepoix 9B has 2 replies in flight. They end now."},
+		{1, "Mirepoix 9B has 1 reply in flight. It ends now."},
+	}
+	for _, tt := range tests {
+		in := readyInst("i-1", "demo-mirepoix-9b")
+		in.InFlight = tt.n
+		f := &fakeFleet{models: demoModels(), steps: []fleetStep{
+			{insts: []apitypes.Instance{in}},
+			{insts: []apitypes.Instance{fleetInst("i-1", "demo-mirepoix-9b", apitypes.InstanceStopped)}},
+		}}
+		got := runCmd(t, newUnloadCmd(fakeServeDeps(f)), "demo-mirepoix-9b")
+		got.wantCode(t, ExitOK)
+		if !strings.Contains(got.stderr, tt.want+"\n") {
+			t.Errorf("stderr = %q, want %q", got.stderr, tt.want)
+		}
+	}
+}
+
+// TestLoadInterruptCancelsAHangingPoll: a look that hangs ends at a Ctrl+C,
+// with exit 130 and no stop.
+func TestLoadInterruptCancelsAHangingPoll(t *testing.T) {
+	intr := make(chan struct{}, 1)
+	f := &fakeFleet{models: demoModels(),
+		startAnswer: fleetInst("i-1", "demo-mirepoix-9b", apitypes.InstanceStarting),
+		steps:       []fleetStep{{}},
+		hungFrom:    1,
+		hung:        make(chan struct{}, 1)}
+	deps := fakeServeDeps(f)
+	deps.interrupts = func() (<-chan struct{}, func()) { return intr, func() {} }
+	done := make(chan result, 1)
+	go func() { done <- runCmd(t, newLoadCmd(deps), "demo-mirepoix-9b") }()
+	<-f.hung
+	intr <- struct{}{}
+	select {
+	case got := <-done:
+		got.wantCode(t, exitInterrupted)
+		if _, stopped, _ := f.calls(); len(stopped) != 0 {
+			t.Errorf("stops = %v, want none", stopped)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the command did not end after the interrupt")
+	}
+}
+
+// TestServeOutputDropsControlCharacters: a name or an advice text from the
+// daemon, or from a model file, prints without its escape bytes.
+func TestServeOutputDropsControlCharacters(t *testing.T) {
+	esc := "\x1b[31m"
+	models := append(demoModels(), apitypes.Model{ID: "demo-sourdough-7b", Name: "Sour" + esc + "dough 7B"})
+
+	t.Run("candidate lists", func(t *testing.T) {
+		f := &fakeFleet{models: models, steps: []fleetStep{{}}}
+		got := runCmd(t, newLoadCmd(fakeServeDeps(f)), "nothing")
+		got.wantCode(t, exitNotFound)
+		assertNoEscape(t, got.stderr)
+		if !strings.Contains(got.stderr, `\u001b`) {
+			t.Errorf("stderr = %q, want the escaped name", got.stderr)
+		}
+	})
+
+	t.Run("a failure with advice", func(t *testing.T) {
+		failure := &apitypes.InstanceFailure{Code: apitypes.FailureEngineExited, Advice: &apitypes.FailureAdvice{
+			Cause: "The engine" + esc + " ended.", NextStep: "Load again" + esc + "."}}
+		in := failedInst("i-1", "demo-sourdough-7b", failure)
+		in.ModelName = "Sour" + esc + "dough 7B"
+		f := &fakeFleet{models: models,
+			startAnswer: fleetInst("i-1", "demo-sourdough-7b", apitypes.InstanceStarting),
+			steps:       []fleetStep{{}, {insts: []apitypes.Instance{in}}}}
+		got := runCmd(t, newLoadCmd(fakeServeDeps(f)), "demo-sourdough-7b")
+		got.wantCode(t, exitFailed)
+		assertNoEscape(t, got.stderr)
+	})
+
+	t.Run("the ps table", func(t *testing.T) {
+		in := readyInst("i-1", "demo-sourdough-7b")
+		in.ModelName = "Sour" + esc + "dough 7B"
+		f := &fakeFleet{models: models, steps: []fleetStep{{insts: []apitypes.Instance{in}}}}
+		got := runCmd(t, newPsCmd(fakeServeDeps(f)))
+		got.wantCode(t, ExitOK)
+		assertNoEscape(t, got.stdout)
+	})
+}
+
+// TestLoadPinFailureSaysTheLoadGoesOn: a failed pin ends with exit 1, names
+// that the load goes on, and with --json prints the entry first.
+func TestLoadPinFailureSaysTheLoadGoesOn(t *testing.T) {
+	f := &fakeFleet{models: demoModels(), policyErr: errors.New("test: policy"),
+		startAnswer: fleetInst("i-1", "demo-mirepoix-9b", apitypes.InstanceStarting),
+		steps:       []fleetStep{{}}}
+	got := runCmd(t, newLoadCmd(fakeServeDeps(f)), "demo-mirepoix-9b", "--pin", "--json")
+	got.wantCode(t, ExitError)
+	if !strings.Contains(got.stderr, "Spork goes on loading it. See spork ps.") {
+		t.Errorf("stderr = %q, want the note that the load goes on", got.stderr)
+	}
+	var entry map[string]any
+	if err := json.Unmarshal([]byte(got.stdout), &entry); err != nil || entry["state"] != "starting" {
+		t.Errorf("stdout = %q, want the entry of the load: %v", got.stdout, err)
+	}
+}
+
+// TestLoadWithoutAReadyLimitWaitsForTheEnd: a daemon that reports no ready
+// timeout does not end the wait because the progress text stopped changing.
+func TestLoadWithoutAReadyLimitWaitsForTheEnd(t *testing.T) {
+	clock := testNow
+	loading := fleetInst("i-1", "demo-mirepoix-9b", apitypes.InstanceLoading)
+	f := &fakeFleet{models: demoModels(),
+		startAnswer: fleetInst("i-1", "demo-mirepoix-9b", apitypes.InstanceStarting),
+		steps: []fleetStep{{}, {insts: []apitypes.Instance{loading}}, {insts: []apitypes.Instance{loading}},
+			{insts: []apitypes.Instance{loading}}, {insts: []apitypes.Instance{readyInst("i-1", "demo-mirepoix-9b")}}}}
+	deps := fakeServeDeps(f)
+	deps.now = func() time.Time {
+		clock = clock.Add(time.Hour)
+		return clock
+	}
+	got := runCmd(t, newLoadCmd(deps), "demo-mirepoix-9b")
+	got.wantCode(t, ExitOK)
+}
+
+// TestProgressWriterPadsByRunes: a line with non-ASCII letters leaves no stray
+// characters when a shorter line replaces it.
+func TestProgressWriterPadsByRunes(t *testing.T) {
+	var buf bytes.Buffer
+	p := &progressWriter{w: &buf, terminal: true}
+	long := "Loading Müller 7B: 42% loading tensors"
+	short := "Loading Müller 7B"
+	p.show(long)
+	p.show(short)
+	want := "\r" + long + "\r" + short + strings.Repeat(" ", utf8.RuneCountInString(long)-utf8.RuneCountInString(short))
+	if buf.String() != want {
+		t.Errorf("output = %q, want %q", buf.String(), want)
 	}
 }

@@ -56,7 +56,51 @@ spork unload --all
 
 - `MODEL` is a model ID, a served name, or a name. It can also be the start of an ID or a name when one model fits.
 - `load` refuses while another model is loaded. Run `spork unload` first.
-- Ctrl+C during a wait ends the wait. The load goes on, and `spork unload` stops it.
+- `unload` names only the model that you pass. A prefix of a loaded model stops nothing when the library holds the name exactly.
+- Ctrl+C during a wait ends the wait. The load or unload goes on, and `spork unload` stops a load.
+
+- Results go to standard output. Progress, notes, and errors go to standard error.
+- With `--json`, standard output holds one JSON document, and the human text moves to standard error.
+- Every error keeps its code in brackets.
+- With `--json`, a failed command still prints the entry of the instance on standard output, when one exists.
+
+`spork load` prints this while the model loads, on standard error. Each change of state gets its own line.
+
+```
+Loading Sourdough 7B: 42% loading tensors
+Loading Sourdough 7B: 97% loading tensors
+```
+
+When the model is ready, `spork load` prints this on standard output.
+
+```
+Sourdough 7B is ready. Clients call it as sourdough-7b. It loaded in 12.4 s.
+Pinned: Spork does not unload it by itself.
+```
+
+A load that fails prints its cause and its next step on standard error, and exits with 7.
+
+```
+spork: Sourdough 7B did not load. [engine_exited]
+  Cause: The engine ran out of memory while it loaded the model.
+  Next step: Lower the context length in the launch settings, then load again.
+```
+
+`spork ps` prints one line for each instance, with a header. It shows `?` in the `PINNED` column when the policy cannot be read.
+
+```
+MODEL         SERVED AS     ENGINE  STATE  UP   PINNED  INSTANCE
+sourdough-7b  sourdough-7b  Basalt  ready  12m  yes     i-k3v9x2ab
+```
+
+`spork unload` prints one line for each model that it unloads. A model with replies in flight gets one line on standard error before the stop.
+
+```
+Unloaded Sourdough 7B.
+Sourdough 7B stays pinned for its next load.
+```
+
+With `--json`, `spork unload` prints `{"unloaded": [...]}`. Each entry holds the fields of `spork ps --json` and an `outcome`: `stopped`, `requested`, `gone`, `interrupted`, `failed`, or `daemon_stopped`. An entry with `failed` also holds `error`.
 
 ## Flags
 
@@ -89,14 +133,15 @@ spork unload --all
 | Code | Meaning |
 |---|---|
 | 0 | Done. |
-| 1 | An error. The message ends with its code in brackets, such as `[port_in_use]`. |
+| 1 | An error. The message ends with its code in brackets, such as `[port_in_use]`. A `load --pin` that fails ends with 1, and the load goes on. |
 | 2 | The command was called wrongly, such as with an unknown flag. |
 | 3 | Spork is not running. From `status`, `stop`, `open`, `restart`, `report`, `load`, `unload`, and `ps`. |
 | 4 | Spork did not answer in time. From `status`, `stop`, `open`, `restart`, `report`, `load`, `unload`, and `ps`. |
 | 5 | No model fits the name, or more than one does. From `load` and `unload`. |
 | 6 | Spork refused the request, such as when another model is loaded. From `load` and `unload`. |
 | 7 | The load failed, or the wait ran out of time. From `load` and `unload`. |
-| 130 | `spork serve` ended at once at a second Ctrl+C. From `load` and `unload`, Ctrl+C ends the wait, and the load or unload goes on. |
+| 130 | `spork serve` ended at once at a second Ctrl+C. |
+| 130 | Ctrl+C during the wait of `load` or `unload`. The load or unload goes on. |
 
 `spork launch` ends with the exit code of the agent. `spork doctor` ends with 0 also when a finding
 fails: read the grade.
