@@ -101,6 +101,9 @@ jobs:
               - 'tools/prose-rules.json'
               - 'docs/non-affiliation.txt'
               - '.github/workflows/pr.yaml'
+              # A Markdown file can link to any file. Only a deleted or a
+              # renamed file can break such a link.
+              - deleted|renamed: '**'
             workflows:
               - '.github/**'
               - 'tools/zizmor.yml'

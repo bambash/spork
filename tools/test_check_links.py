@@ -76,6 +76,38 @@ class CheckTest(unittest.TestCase):
         page = self.write("index.md", "# Index\n\n`[a](gone.md)`\n\n```\n[b](gone.md)\n```\n")
         self.assertEqual(self.problems(page), [])
 
+    def test_a_link_from_the_root_names_a_path_from_the_root(self) -> None:
+        self.write("docs/models.md", "# Models\n\n## The catalog\n")
+        page = self.write(
+            "guide/index.md",
+            "# Index\n\n[a](/docs/models.md#the-catalog) [b](/docs/) [c](/docs/gone.md) [d](/docs/models.md#gone)\n",
+        )
+        got = check_links.check(page, {}, self.root)
+        self.assertEqual(len(got), 2, got)
+        self.assertIn("/docs/gone.md: no such file or folder", got[0])
+        self.assertIn("/docs/models.md#gone: no such anchor", got[1])
+
+    def test_skips_an_indented_code_block_but_not_an_indented_list_line(self) -> None:
+        page = self.write(
+            "index.md",
+            "# Index\n\nRun this:\n\n    [a](gone-a.md)\n\n"
+            "- An item.\n\n    [b](gone-b.md)\n\nText.\n\n\t[c](gone-c.md)\n",
+        )
+        got = self.problems(page)
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("gone-b.md", got[0])
+
+    def test_a_fence_closes_only_with_its_own_character(self) -> None:
+        page = self.write(
+            "index.md",
+            "# Index\n\n~~~\n```\n[a](gone-a.md)\n~~~\n[b](gone-b.md)\n\n"
+            "````\n```\n[c](gone-c.md)\n````\n[d](gone-d.md)\n",
+        )
+        got = self.problems(page)
+        self.assertEqual(len(got), 2, got)
+        self.assertIn("gone-b.md", got[0])
+        self.assertIn("gone-d.md", got[1])
+
     def test_main_fails_on_a_broken_link(self) -> None:
         good = self.write("good.md", "# Good\n\n[a](#good)\n")
         bad = self.write("bad.md", "# Bad\n\n[a](gone.md)\n")
