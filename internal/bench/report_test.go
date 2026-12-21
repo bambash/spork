@@ -390,7 +390,9 @@ func TestCleanerWithholds(t *testing.T) {
 // The sources of the tests are invented. No test reads the real names of the
 // machine: each test passes these, and never calls SystemPrivateWords.
 func inventedSources() Sources {
-	home := "C:" + sep + "Us" + "ers" + sep + "quillon"
+	// A slash path: filepath.Base reads only the separator of the host, and the
+	// last element is the same on Windows and on Linux.
+	home := "/" + "home" + "/quillon"
 	return Sources{
 		Hostname: func() (string, error) { return "QUILLON-DESK", nil },
 		CurrentUser: func() (*user.User, error) {
