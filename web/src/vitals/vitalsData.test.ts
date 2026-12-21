@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import { fakeVitals } from "../test/fakeDaemon";
-import { appendSample, commitCharge, gpuMemory, isStale, seriesOf, usedOf, VITALS_MAX_GAP_MS, windowsRam } from "./vitalsData";
+import { appendSample, commitCharge, gpuMemory, isStaleSince, seriesOf, usedOf, VITALS_MAX_GAP_MS, windowsRam } from "./vitalsData";
 
 const GIB = 2 ** 30;
 
@@ -63,20 +63,16 @@ describe("the plate readings", () => {
   });
 });
 
-describe("isStale", () => {
-  const at = Date.parse("2026-01-01T00:10:00Z");
+describe("isStaleSince", () => {
+  // Both times are on the browser's clock. The daemon's clock is not read here.
+  const arrived = 5_000;
 
-  test("a sample within the gap is current", () => {
-    expect(isStale(at, at)).toBe(false);
-    expect(isStale(at, at + VITALS_MAX_GAP_MS)).toBe(false);
+  test("a sample that arrived within the gap is current", () => {
+    expect(isStaleSince(arrived, arrived)).toBe(false);
+    expect(isStaleSince(arrived, arrived + VITALS_MAX_GAP_MS)).toBe(false);
   });
 
-  test("a sample older than the gap is stale", () => {
-    expect(isStale(at, at + VITALS_MAX_GAP_MS + 1)).toBe(true);
-  });
-
-  test("no sample, or a time that cannot be read, is stale", () => {
-    expect(isStale(null, at)).toBe(true);
-    expect(isStale(Number.NaN, at)).toBe(true);
+  test("a sample that arrived longer ago than the gap is stale", () => {
+    expect(isStaleSince(arrived, arrived + VITALS_MAX_GAP_MS + 1)).toBe(true);
   });
 });

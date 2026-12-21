@@ -64,7 +64,6 @@ export const table = {
   "machine.noneWords": "no reading",
   "machine.none": "No reading",
   "machine.gpuMemory": "GPU memory",
-  "machine.gpu": "GPU",
   "machine.ram": "Windows RAM",
   "machine.gpuUse": "GPU use",
 

@@ -1,4 +1,7 @@
+/* The pass is an inline-size container, so the readings in it and the room of
+   the tickets follow the room that the pass really has. */
 .pass {
+  container: pass / inline-size;
   display: flex;
   flex: 1;
   gap: var(--space-4);
@@ -42,6 +45,14 @@
   overflow-x: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--rule-strong) transparent;
+}
+
+/* Where the pass has room for a ticket, the row keeps a ticket's width. Where
+   it does not, the row shrinks, and the page does not scroll sideways. */
+@container pass (min-width: 32rem) {
+  .tickets {
+    min-width: 8rem;
+  }
 }
 
 .slot {

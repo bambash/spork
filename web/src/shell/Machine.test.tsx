@@ -8,10 +8,10 @@ import { PrefsProvider } from "../app/prefs";
 import { signedInApi, testApi, type TestApi } from "../test/api";
 import { FakeDaemon, fakeVitals } from "../test/fakeDaemon";
 import { settle } from "../test/sessionEnv";
-import { useVitals } from "../vitals/vitalsData";
-import { Machine } from "./Machine";
+import { ClockContext, useVitals, type Clock } from "../vitals/vitalsData";
+import { Machine, type MachineProps } from "./Machine";
 
-// The name of a link with the no-break spaces of the units read as spaces.
+// The text with the no-break spaces of the units read as spaces.
 function plain(text: string | null | undefined): string {
   return (text ?? "").replaceAll("\u00a0", " ");
 }
@@ -23,7 +23,23 @@ function shown(link: HTMLElement): string {
   return plain(leaves.map((span) => span.textContent).join(" "));
 }
 
-const GPU_MEMORY_LABEL = "GPU memory";
+// A clock of the browser that the test moves by hand.
+function fakeClock(start = 10_000): { clock: Clock; advance: (ms: number) => void } {
+  let time = start;
+  return {
+    clock: { now: () => time },
+    advance: (ms) => {
+      time += ms;
+    },
+  };
+}
+
+const SAMPLE_START = Date.parse("2026-01-01T00:10:00Z");
+
+// The time of the nth sample, two seconds apart, in the daemon's clock.
+function sampleAt(index: number): string {
+  return new Date(SAMPLE_START + index * 2_000).toISOString();
+}
 
 let current: TestApi | null = null;
 
@@ -33,42 +49,35 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-// Sets the clock that the page reads. Only the date is faked, so the timers
-// and the waits of the tests run as usual.
-function clockAt(iso: string): void {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(new Date(iso));
-}
-
-function renderMachine(api: Api, props: { readonly narrow?: boolean } = {}) {
+function renderMachine(api: Api, clock: Clock, props: MachineProps = {}) {
   const { hook } = memoryLocation({ path: "/" });
   return render(
     <Router hook={hook}>
       <PrefsProvider>
         <ApiProvider api={api}>
-          <Machine {...props} />
+          <ClockContext.Provider value={clock}>
+            <Machine {...props} />
+          </ClockContext.Provider>
         </ApiProvider>
       </PrefsProvider>
     </Router>,
   );
 }
 
-/** Renders the header group signed in to a fake daemon, and returns its link. */
-async function renderSignedIn(daemon: FakeDaemon, props: { readonly narrow?: boolean } = {}) {
+/** Renders the group signed in to a fake daemon, and returns its link. */
+async function renderSignedIn(daemon: FakeDaemon, clock: Clock, props: MachineProps = {}) {
   current = await signedInApi(daemon);
-  renderMachine(current.api, props);
+  renderMachine(current.api, clock, props);
   return screen.getByRole("link", { name: /^Machine/ });
 }
 
-const FRESH = "2026-01-01T00:10:01Z";
-
 describe("Machine", () => {
   test("shows the three readings from the newest sample, as one link to Home", async () => {
-    clockAt(FRESH);
+    const { clock } = fakeClock();
     const daemon = new FakeDaemon();
-    daemon.vitals = [fakeVitals()];
-    const link = await renderSignedIn(daemon);
-    await waitFor(() => expect(plain(link.getAttribute("aria-label"))).toContain("GPU use 37%"));
+    daemon.vitals = [fakeVitals({ at: sampleAt(0) })];
+    const link = await renderSignedIn(daemon, clock);
+    await waitFor(() => expect(shown(link)).toContain("GPU use 37%"));
 
     expect(link).toHaveAttribute("href", "/");
     expect(plain(link.getAttribute("aria-label"))).toBe(
@@ -78,32 +87,33 @@ describe("Machine", () => {
   });
 
   test("has no live region, so the changes of each period are not read out", async () => {
-    clockAt(FRESH);
+    const { clock } = fakeClock();
     const daemon = new FakeDaemon();
-    daemon.vitals = [fakeVitals()];
-    const link = await renderSignedIn(daemon);
+    daemon.vitals = [fakeVitals({ at: sampleAt(0) })];
+    const link = await renderSignedIn(daemon, clock);
     await waitFor(() => expect(shown(link)).toContain("37%"));
     expect(link.closest("[aria-live]")).toBeNull();
     expect(link.querySelector("[aria-live]")).toBeNull();
   });
 
   test("updates from the event stream, without a read of the history", async () => {
-    clockAt("2026-01-01T00:10:03Z");
+    const timer = fakeClock();
     const daemon = new FakeDaemon();
-    daemon.vitals = [fakeVitals()];
-    const link = await renderSignedIn(daemon);
+    daemon.vitals = [fakeVitals({ at: sampleAt(0) })];
+    const link = await renderSignedIn(daemon, timer.clock);
     await waitFor(() => expect(shown(link)).toContain("GPU use 37%"));
 
-    daemon.addVitals(fakeVitals({ at: "2026-01-01T00:10:02Z", gpu: { ...fakeVitals().gpu, utilization_percent: 64 } }));
+    timer.advance(2_000);
+    daemon.addVitals(fakeVitals({ at: sampleAt(1), gpu: { ...fakeVitals().gpu, utilization_percent: 64 } }));
     await waitFor(() => expect(shown(link)).toContain("GPU use 64%"));
     expect(daemon.historyReads).toBe(1);
   });
 
   test("shows no reading, and no zero, before any sample", async () => {
-    clockAt(FRESH);
+    const { clock } = fakeClock();
     const daemon = new FakeDaemon();
     daemon.vitals = [];
-    const link = await renderSignedIn(daemon);
+    const link = await renderSignedIn(daemon, clock);
     await waitFor(() => expect(daemon.historyReads).toBe(1));
     await settle();
 
@@ -112,66 +122,87 @@ describe("Machine", () => {
     expect(link.textContent).not.toMatch(/\d/);
   });
 
-  test("shows no reading once the newest sample is older than the gap", async () => {
-    clockAt("2026-01-01T00:10:07Z");
+  test("shows no reading once no newer sample has arrived for longer than the gap", async () => {
+    const timer = fakeClock();
     const daemon = new FakeDaemon();
-    daemon.vitals = [fakeVitals()];
-    const link = await renderSignedIn(daemon);
-    await waitFor(() => expect(link).toHaveAttribute("aria-label", "Machine: no reading. Open Home."));
+    daemon.vitals = [fakeVitals({ at: sampleAt(0) })];
+    const link = await renderSignedIn(daemon, timer.clock);
+    await waitFor(() => expect(shown(link)).toContain("GPU use 37%"));
+
+    timer.advance(7_000);
+    await waitFor(() => expect(link).toHaveAttribute("aria-label", "Machine: no reading. Open Home."), {
+      timeout: 4000,
+    });
     expect(link.textContent).toBe("No reading");
   });
 
-  test("turns to no reading while shown, when the clock moves past the gap", async () => {
-    clockAt(FRESH);
+  // The browser's clock and the daemon's clock differ. The age of a reading is
+  // read on the browser's clock only, so a skew of either direction changes
+  // nothing: the readings show while samples arrive, and "No reading" shows
+  // once they stop.
+  test.each([
+    ["ahead by one minute", 60_000],
+    ["behind by one minute", -60_000],
+  ])("keeps the readings while samples arrive, with the browser's date %s", async (_label, skew) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(SAMPLE_START + skew));
+    const timer = fakeClock();
     const daemon = new FakeDaemon();
-    daemon.vitals = [fakeVitals()];
-    const link = await renderSignedIn(daemon);
+    daemon.vitals = [fakeVitals({ at: sampleAt(0) })];
+    const link = await renderSignedIn(daemon, timer.clock);
     await waitFor(() => expect(shown(link)).toContain("GPU use 37%"));
 
-    vi.setSystemTime(new Date("2026-01-01T00:10:09Z"));
+    for (let index = 1; index <= 3; index += 1) {
+      timer.advance(2_000);
+      daemon.addVitals(
+        fakeVitals({ at: sampleAt(index), gpu: { ...fakeVitals().gpu, utilization_percent: 37 + index } }),
+      );
+      await waitFor(() => expect(shown(link)).toContain(`GPU use ${37 + index}%`));
+      expect(link.textContent).not.toContain("No reading");
+    }
+
+    timer.advance(7_000);
     await waitFor(() => expect(link).toHaveAttribute("aria-label", "Machine: no reading. Open Home."), {
       timeout: 4000,
     });
   });
 
   test("shows a dash for a reading without a value, and the others as values", async () => {
-    clockAt(FRESH);
+    const { clock } = fakeClock();
     const daemon = new FakeDaemon();
-    daemon.vitals = [fakeVitals({ gpu: { ...fakeVitals().gpu, memory_used_bytes: null } })];
-    const link = await renderSignedIn(daemon);
+    daemon.vitals = [fakeVitals({ at: sampleAt(0), gpu: { ...fakeVitals().gpu, memory_used_bytes: null } })];
+    const link = await renderSignedIn(daemon, clock);
     await waitFor(() => expect(shown(link)).toContain("Windows RAM"));
 
     expect(plain(link.getAttribute("aria-label"))).toBe(
       "Machine: GPU memory no reading, Windows RAM 12 GB of 32 GB, GPU use 37%. Open Home.",
     );
-    expect(within(link).getByText(GPU_MEMORY_LABEL).nextElementSibling).toHaveTextContent("—");
+    expect(within(link).getByText("GPU memory").nextElementSibling).toHaveTextContent("—");
     expect(link.textContent).not.toMatch(/MB|0 GB/);
   });
 
-  test("shows only the GPU memory in a narrow window, and keeps every reading in the name", async () => {
-    clockAt(FRESH);
+  test("lays the readings out one under another in the drawer, with the same name", async () => {
+    const { clock } = fakeClock();
     const daemon = new FakeDaemon();
-    daemon.vitals = [fakeVitals()];
-    const link = await renderSignedIn(daemon, { narrow: true });
-    await waitFor(() => expect(shown(link)).toContain("12 GB of 64 GB"));
-
-    expect(shown(link)).toBe("GPU 12 GB of 64 GB");
+    daemon.vitals = [fakeVitals({ at: sampleAt(0) })];
+    const link = await renderSignedIn(daemon, clock, { layout: "stack" });
+    await waitFor(() => expect(shown(link)).toContain("GPU use 37%"));
     expect(plain(link.getAttribute("aria-label"))).toContain("Windows RAM 12 GB of 32 GB");
-    expect(plain(link.getAttribute("aria-label"))).toContain("GPU use 37%");
+    expect(link.querySelectorAll("[data-reading]")).toHaveLength(3);
   });
 
   test("signed out, reads no vitals", async () => {
     current = testApi();
-    renderMachine(current.api);
+    renderMachine(current.api, fakeClock().clock);
     await settle();
     expect(current.daemon.historyReads).toBe(0);
     expect(screen.getByRole("link", { name: /^Machine/ }).textContent).toBe("No reading");
   });
 
   test("reads the history once when another part of the page reads it too", async () => {
-    clockAt(FRESH);
+    const { clock } = fakeClock();
     const daemon = new FakeDaemon();
-    daemon.vitals = [fakeVitals()];
+    daemon.vitals = [fakeVitals({ at: sampleAt(0) })];
     function Reader() {
       useVitals();
       return null;
@@ -182,8 +213,10 @@ describe("Machine", () => {
       <Router hook={hook}>
         <PrefsProvider>
           <ApiProvider api={current.api}>
-            <Reader />
-            <Machine />
+            <ClockContext.Provider value={clock}>
+              <Reader />
+              <Machine />
+            </ClockContext.Provider>
           </ApiProvider>
         </PrefsProvider>
       </Router>,

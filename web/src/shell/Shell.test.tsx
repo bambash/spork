@@ -407,8 +407,8 @@ describe("Shell with tickets", () => {
   });
 });
 
-describe("the machine readings in the pass", () => {
-  // The rail breakpoint decides the width of the readings. Other tests of the
+describe("the machine readings", () => {
+  // The rail breakpoint decides where the readings are. Other tests of the
   // shell have no matchMedia here, so the window counts as wide.
   const original = window.matchMedia;
   afterEach(() => {
@@ -439,23 +439,33 @@ describe("the machine readings in the pass", () => {
         </PrefsProvider>
       </Router>,
     );
-    const link = screen.getByRole("link", { name: /^Machine/ });
-    await waitFor(() => expect(link.getAttribute("aria-label")).toContain("37%"));
-    return { link, made };
+    return made;
   }
 
-  test("shows all three readings in a wide window", async () => {
+  test("sits in the pass in a wide window, with all three readings", async () => {
     stubWidth(true);
-    const { link, made } = await renderWithSample();
-    expect(link.textContent).toContain("Windows RAM");
+    const made = await renderWithSample();
+    const link = within(screen.getByRole("banner")).getByRole("link", { name: /^Machine/ });
+    await waitFor(() => expect(link.getAttribute("aria-label")).toContain("GPU use 37%"));
+    expect(link.getAttribute("aria-label")).toContain("Windows RAM");
     made.api.stop();
   });
 
-  test("shows only the GPU memory in a narrow window, and keeps the others in the name", async () => {
+  test("is not in the header below the breakpoint, and the open drawer shows it with all three", async () => {
     stubWidth(false);
-    const { link, made } = await renderWithSample();
-    expect(link.textContent).not.toContain("Windows RAM");
-    expect(link.getAttribute("aria-label")).toContain("Windows RAM");
+    const made = await renderWithSample();
+    expect(within(screen.getByRole("banner")).queryByRole("link", { name: /^Machine/ })).toBeNull();
+
+    const user = userEvent.setup();
+    const button = within(screen.getByRole("banner")).getByText("Navigation").closest("button");
+    if (!button) {
+      throw new Error("the masthead has no navigation button");
+    }
+    await user.click(button);
+    const drawer = screen.getByRole("dialog", { name: "Navigation" });
+    const link = within(drawer).getByRole("link", { name: /^Machine/ });
+    await waitFor(() => expect(link.getAttribute("aria-label")).toContain("GPU use 37%"));
+    expect(link.getAttribute("aria-label")).toContain("Windows RAM 12");
     made.api.stop();
   });
 });

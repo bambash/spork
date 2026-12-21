@@ -118,7 +118,9 @@ export function Shell({
           >
             <span className={styles.navButtonText}>{t("rail.open")}</span>
           </Button>
-          <Pass generating={generating} machine={<Machine narrow={!wide} />}>
+          {/* Below the rail breakpoint the pass keeps its room for the models: the
+              readings then live in the drawer. */}
+          <Pass generating={generating} machine={wide ? <Machine /> : null}>
             {tickets}
           </Pass>
           {tools ? <div className={styles.tools}>{tools}</div> : null}
@@ -153,6 +155,7 @@ export function Shell({
           onSignOut={onSignOut}
           onNavigate={() => setDrawerOpen(false)}
         />
+        <Machine layout="stack" onNavigate={() => setDrawerOpen(false)} />
       </Dialog>
     </div>
   );

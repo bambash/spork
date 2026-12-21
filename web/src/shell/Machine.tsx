@@ -2,16 +2,18 @@ import { Link } from "wouter";
 
 import { useT, type Translate } from "../strings";
 import { formatPercent, sizeText } from "../ui/format";
-import { gpuMemory, useStale, useVitals, windowsRam, type UsedOfTotal } from "../vitals/vitalsData";
+import { gpuMemory, useCurrentSample, useVitalsHistory, windowsRam, type UsedOfTotal } from "../vitals/vitalsData";
 import styles from "./Machine.module.css";
 
 /** Props of the machine readings. */
 export interface MachineProps {
   /**
-   * True in a narrow window, where the loaded models come first. Only the GPU
-   * memory shows, in its short form. The name of the link still holds all three.
+   * "bar" is the group at the end of the pass. "stack" is the group in the
+   * menu drawer, one reading on each line.
    */
-  readonly narrow?: boolean;
+  readonly layout?: "bar" | "stack";
+  /** Runs when the person follows the link, so the drawer can close. */
+  readonly onNavigate?: () => void;
 }
 
 // The text of an amount in use against its total, as Home words a limit, or
@@ -31,22 +33,20 @@ function utilizationText(percent: number | null): string | null {
 }
 
 /**
- * The machine readings at the end of the pass: the GPU memory, the Windows
- * RAM and the GPU use, from the newest vitals sample. The whole group is one
- * link to Home, where the charts are.
+ * The machine readings: the GPU memory, the Windows RAM and the GPU use, from
+ * the newest current vitals sample. The whole group is one link to Home, where
+ * the charts are.
  *
  * The group has no live region. The values change every two seconds, and a
- * screen reader would read each change. The name of the link holds the
- * readings in words instead. A reading without a value shows a dash and
- * "no reading" in the name, never zero. A sample older than the gap is not a
- * current reading.
+ * screen reader would read each change. The name of the link holds all three
+ * readings in words, whatever the layout shows. A reading without a value
+ * shows a dash and "no reading" in the name, never zero. A sample that is not
+ * current shows no reading at all.
  */
-export function Machine({ narrow = false }: MachineProps) {
+export function Machine({ layout = "bar", onNavigate }: MachineProps) {
   const t = useT();
-  const samples = useVitals();
-  const latest = samples[samples.length - 1] ?? null;
-  const stale = useStale(latest ? Date.parse(latest.at) : null);
-  const current = stale ? null : latest;
+  const history = useVitalsHistory();
+  const current = useCurrentSample(history.samples[history.samples.length - 1] ?? null, history.updatedAt);
 
   const memory = memoryText(t, gpuMemory(current));
   const ram = memoryText(t, windowsRam(current));
@@ -63,23 +63,29 @@ export function Machine({ narrow = false }: MachineProps) {
         gpu: part(t("machine.gpuUse"), gpu),
       });
 
-  const reading = (key: string, label: string, value: string | null) => (
-    <span key={key} className={styles.reading}>
+  const reading = (key: "memory" | "ram" | "gpu", label: string, value: string | null) => (
+    <span key={key} data-reading={key} className={styles.reading}>
       <span className={styles.label}>{label}</span>
       <span className={styles.value}>{value ?? "—"}</span>
     </span>
   );
-  const shown = narrow
-    ? [reading("memory", t("machine.gpu"), memory)]
-    : [
-        reading("memory", t("machine.gpuMemory"), memory),
-        reading("ram", t("machine.ram"), ram),
-        reading("gpu", t("machine.gpuUse"), gpu),
-      ];
 
   return (
-    <Link href="/" className={styles.machine} aria-label={name}>
-      {none ? <span className={styles.none}>{t("machine.none")}</span> : shown}
+    <Link
+      href="/"
+      className={layout === "stack" ? `${styles.machine} ${styles.stack}` : styles.machine}
+      aria-label={name}
+      onClick={onNavigate}
+    >
+      {none ? (
+        <span className={styles.none}>{t("machine.none")}</span>
+      ) : (
+        [
+          reading("memory", t("machine.gpuMemory"), memory),
+          reading("ram", t("machine.ram"), ram),
+          reading("gpu", t("machine.gpuUse"), gpu),
+        ]
+      )}
     </Link>
   );
 }
