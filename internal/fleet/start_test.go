@@ -1156,3 +1156,26 @@ func TestFolderKeyFoldsCaseOnlyOnWindows(t *testing.T) {
 		t.Errorf("the keys of two cases of one folder are equal = %v, want %v on %s", same, want, runtime.GOOS)
 	}
 }
+
+func TestModelFoldersIsTheRuleOfAStart(t *testing.T) {
+	root := t.TempDir()
+	library := filepath.Join(root, "library")
+	checkpoint := filepath.Join(root, "checkpoints", "garnish")
+	makeFiles(t, []string{library, checkpoint}, []string{
+		filepath.Join(library, "a.gguf"), filepath.Join(library, "b.gguf"),
+	})
+	rec := &requestRecorder{}
+	h := newHarness(t, recordRequests(t, rec), func(d *Deps) {
+		d.Models = diskModels(t, filepath.Join(library, "a.gguf"), filepath.Join(library, "b.gguf"), checkpoint)
+	})
+	exported := h.m.ModelFolders(t.Context())
+	if len(exported) != 2 {
+		t.Fatalf("ModelFolders = %q, want the two folders of the models", exported)
+	}
+	if _, err := h.m.Start(t.Context(), StartRequest{Model: "disk-model-0"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if got := rec.last(t).ModelFolders; !slices.Equal(got, exported) {
+		t.Errorf("the field of the start = %q, want the exported rule %q", got, exported)
+	}
+}

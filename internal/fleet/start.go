@@ -152,7 +152,7 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 	}
 	// The folders come from the source at the start, and no lock is held
 	// here: the reservation keeps other starts out.
-	folders := m.modelFolders(ctx)
+	folders := m.ModelFolders(ctx)
 	launch := engine.LaunchRequest{
 		Installation: installation,
 		Capabilities: capabilities,
@@ -461,11 +461,17 @@ func (m *Manager) keepFailedStart(in *instance, stopErr error) {
 // rest.
 const maxModelFolders = 4096
 
-// modelFolders returns the folders of the models that the source lists, for
-// the path options of a launch request. It reads the disk, so the caller
-// holds no lock of the fleet. A failure to list the models gives no folders:
-// the plan then refuses every path option, and the start goes on.
-func (m *Manager) modelFolders(ctx context.Context) []string {
+// ModelFolders returns the folders that the path options of a launch request
+// may name: the folder of each model that the source lists, with its links
+// resolved. A model that is a file gives its parent folder; a model that is
+// a folder gives that folder. A model with no path, a path that does not
+// resolve, and a root of a file system give nothing. The list has no
+// duplicates, is in a stable order, and holds at most 4,096 folders. It is
+// empty when the listing fails, and the failure is logged. It reads the disk,
+// so the caller holds no lock of the fleet. A path option is
+// checked against this list, both when a start is planned and in any caller
+// that asks for the rule.
+func (m *Manager) ModelFolders(ctx context.Context) []string {
 	entries, err := m.models.List(ctx)
 	if err != nil {
 		m.log.WarnContext(ctx, "the fleet could not list the models for a start; its path options are refused",
