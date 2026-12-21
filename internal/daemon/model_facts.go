@@ -19,6 +19,7 @@ func gatewayModelOf(a fleet.Advertised) gateway.Model {
 		MaxOutputTokens: a.Facts.MaxOutputTokens,
 		Vision:          a.Facts.Vision,
 		ReasoningLevels: slices.Clone(a.Facts.ReasoningLevels),
+		Draft:           a.Entry.Kind.IsDraft(),
 	}
 	if a.Facts.Reasoning != nil {
 		reasons := *a.Facts.Reasoning

@@ -31,3 +31,18 @@ func TestGatewayModelOfCarriesTheFacts(t *testing.T) {
 		t.Error("the gateway model shares memory with the facts of the fleet")
 	}
 }
+
+func TestGatewayModelOfCarriesTheKind(t *testing.T) {
+	base := fleet.Advertised{Entry: fleet.ModelEntry{Engine: engine.Fake, Ref: engine.ModelRef{ID: "demo-tern-3b", Name: "tern-3b"}}}
+	if got := gatewayModelOf(base); got.Draft {
+		t.Errorf("a model with the zero kind: Draft = true, want false")
+	}
+	base.Entry.Kind = fleet.KindModel
+	if got := gatewayModelOf(base); got.Draft {
+		t.Errorf("a model of kind %q: Draft = true, want false", fleet.KindModel)
+	}
+	base.Entry.Kind = fleet.KindDraft
+	if got := gatewayModelOf(base); !got.Draft {
+		t.Errorf("a draft: Draft = false, want true")
+	}
+}
