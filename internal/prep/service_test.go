@@ -1,9 +1,11 @@
 package prep
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
@@ -499,10 +501,10 @@ func TestPlanCommandUsesTheInterpreterFlags(t *testing.T) {
 	}
 }
 
-// checkpointHarness makes the model of the harness a checkpoint folder. Its config.json
+// familyHarness makes the model of the harness a checkpoint folder of the architecture. Its config.json
 // holds the given text, and it has one invented shard. It returns the request for the
-// Qwen3.5 recipe.
-func checkpointHarness(t *testing.T, h *harness, config string) apitypes.PrepRequest {
+// recipe.
+func familyHarness(t *testing.T, h *harness, architecture, recipeID, config string) apitypes.PrepRequest {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "checkpoint")
 	cfg := filepath.Join(dir, "config.json")
@@ -510,17 +512,24 @@ func checkpointHarness(t *testing.T, h *harness, config string) apitypes.PrepReq
 	writeFile(t, cfg, config)
 	writeFile(t, shard, "invented")
 	src := Source{
-		ModelID:      "qwen35-invented",
+		ModelID:      "invented-" + architecture,
 		Title:        "Invented Qwen3.5",
 		Kind:         SourceCheckpoint,
 		Path:         dir,
 		Files:        []string{cfg, shard},
 		Bytes:        int64(len(config) + len("invented")),
-		Architecture: "qwen3_5",
+		Architecture: architecture,
 	}
 	h.src = src
 	h.sources.list = []Source{src}
-	return apitypes.PrepRequest{ModelID: src.ModelID, RecipeID: "checkpoint-qwen35"}
+	return apitypes.PrepRequest{ModelID: src.ModelID, RecipeID: recipeID}
+}
+
+// checkpointHarness makes the model of the harness a Qwen3.5 checkpoint folder, and
+// returns the request for the Qwen3.5 recipe.
+func checkpointHarness(t *testing.T, h *harness, config string) apitypes.PrepRequest {
+	t.Helper()
+	return familyHarness(t, h, "qwen3_5", "checkpoint-qwen35", config)
 }
 
 // onlyBlocker fails the test unless the plan has exactly one blocker with the code, and
@@ -531,6 +540,106 @@ func onlyBlocker(t *testing.T, plan apitypes.PrepPlan, code string) map[string]a
 		t.Fatalf("blockers = %+v, want exactly %s", plan.Blockers, code)
 	}
 	return plan.Blockers[0].Detail
+}
+
+func TestPlanRefusesABF16MuseGlimmerCheckpoint(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	req := familyHarness(t, h, "muse_glimmer", "checkpoint-museglimmer", museConfig("muse_glimmer_text", "", ""))
+	plan, err := h.svc.Plan(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail := onlyBlocker(t, plan, apitypes.CodePrepSourceNotNVFP4)
+	want := map[string]any{"need": apitypes.PrepNeedNVFP4ModelOptMixed, "found": apitypes.PrepFoundNone}
+	if !reflect.DeepEqual(detail, want) {
+		t.Errorf("detail = %v, want %v", detail, want)
+	}
+}
+
+func TestPlanAcceptsAnNVFP4MuseGlimmerCheckpoint(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	req := familyHarness(t, h, "muse_glimmer", "checkpoint-museglimmer", museConfig("muse_glimmer_text", quantModelOptMixed, ""))
+	plan, err := h.svc.Plan(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Blockers) != 0 {
+		t.Fatalf("blockers = %+v, want none", plan.Blockers)
+	}
+	for _, flag := range []string{"--workers", "--drafter", "--head", "--force", "--stream-shards"} {
+		if slices.Contains(plan.Command, flag) {
+			t.Errorf("command %q passes %s", plan.Command, flag)
+		}
+	}
+}
+
+func TestStartRefusesAGGUFOfACheckpointFamily(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	h.sources.list[0].Architecture = "qwen35"
+	_, err := h.svc.Start(context.Background(), apitypes.PrepRequest{ModelID: h.src.ModelID, RecipeID: "checkpoint-qwen35"})
+	if got := errorCode(err); got != apitypes.CodePrepSourceNotNVFP4 {
+		t.Fatalf("Start code = %q, want %s (err %v)", got, apitypes.CodePrepSourceNotNVFP4, err)
+	}
+	if n := len(h.procs.startedSpecs()); n != 0 {
+		t.Errorf("%d converter processes started, want none", n)
+	}
+	if h.svc.cur != nil {
+		t.Errorf("a job exists after the refusal")
+	}
+}
+
+func TestOverviewOffersTheQwen35RecipeForTheFamily(t *testing.T) {
+	ctx := context.Background()
+	t.Run("a GGUF file of qwen35", func(t *testing.T) {
+		h := newHarness(t, nil, nil)
+		h.sources.list[0].Architecture = "qwen35"
+		ov, err := h.svc.Overview(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(ov.Sources) != 1 || !slices.Equal(ov.Sources[0].Recipes, []string{"checkpoint-qwen35"}) {
+			t.Errorf("sources = %+v, want the Qwen3.5 recipe", ov.Sources)
+		}
+	})
+	t.Run("a qwen3_5 checkpoint", func(t *testing.T) {
+		h := newHarness(t, nil, nil)
+		checkpointHarness(t, h, qwen35Config(48, "qwen3_5_text", "", quantModelOptMixed))
+		ov, err := h.svc.Overview(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(ov.Sources) != 1 || !slices.Equal(ov.Sources[0].Recipes, []string{"checkpoint-qwen35"}) {
+			t.Errorf("sources = %+v, want the Qwen3.5 recipe", ov.Sources)
+		}
+	})
+}
+
+// TestPlanLogsTheStepOfAnUnreadableConfig checks that the log names the failed step
+// and the model ID, and never the folder. The answer keeps its file name only.
+func TestPlanLogsTheStepOfAnUnreadableConfig(t *testing.T) {
+	var logs bytes.Buffer
+	h := newHarness(t, nil, func(o *Options, _ *harness) {
+		o.Logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	})
+	dir := t.TempDir()
+	shard := filepath.Join(dir, "model-00001-of-00001.safetensors")
+	writeFile(t, shard, "invented")
+	src := Source{ModelID: "qwen35-invented", Title: "Invented Qwen3.5", Kind: SourceCheckpoint, Path: dir,
+		Files: []string{shard}, Bytes: 8, Architecture: "qwen3_5"}
+	h.src = src
+	h.sources.list = []Source{src}
+	plan, err := h.svc.Plan(context.Background(), apitypes.PrepRequest{ModelID: src.ModelID, RecipeID: "checkpoint-qwen35"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	onlyBlocker(t, plan, apitypes.CodePrepSourceUnreadable)
+	out := logs.String()
+	if !strings.Contains(out, "step=missing") || !strings.Contains(out, "model_id=qwen35-invented") {
+		t.Errorf("log = %q, want the step and the model ID", out)
+	}
+	if strings.Contains(out, dir) {
+		t.Errorf("log = %q holds the folder", out)
+	}
 }
 
 func TestPlanRefusesABF16Checkpoint(t *testing.T) {

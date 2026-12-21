@@ -186,6 +186,23 @@ func TestBuildArgsQwen35(t *testing.T) {
 	}
 }
 
+// TestBuildArgsMuseGlimmer checks the exact arguments of the Muse Glimmer recipe. The
+// converter's Muse Glimmer build reads no --workers, and the recipe never passes a
+// drafter.
+func TestBuildArgsMuseGlimmer(t *testing.T) {
+	dir := absIn(t, "Example-30B")
+	out := absIn(t, "Example-30B.basalt")
+	r := mustRecipe(t, "checkpoint-museglimmer")
+	got, err := BuildArgs(r, Inputs{Source: Source{Kind: SourceCheckpoint, Path: dir, Architecture: "muse_glimmer"}, Out: out, Name: "Example-30B"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"--checkpoint", dir, "--out", out, "--name", "Example-30B"}
+	if !slices.Equal(got, want) {
+		t.Errorf("BuildArgs = %q, want %q", got, want)
+	}
+}
+
 // TestRecipeFlagsAreInTheConverterUsage checks each recipe against the recorded usage
 // of the converter. Every flag that a recipe passes must be named there, and the
 // section of each family must be there.
@@ -197,7 +214,8 @@ func TestRecipeFlagsAreInTheConverterUsage(t *testing.T) {
 	usage := string(raw)
 	// The heading of the section of each family, as the recording has it.
 	headings := map[string]string{
-		"checkpoint-qwen35": "From a dense qwen35 NVFP4 checkpoint",
+		"checkpoint-qwen35":      "From a dense qwen35 NVFP4 checkpoint",
+		"checkpoint-museglimmer": "From Meta's Muse Glimmer 1.5 NVFP4 release",
 	}
 	for _, r := range Recipes() {
 		src := Source{Kind: r.Source, Path: absIn(t, "model"), Architecture: r.Architectures[0]}
