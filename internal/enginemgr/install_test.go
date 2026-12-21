@@ -12,6 +12,7 @@ import (
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/engine"
 	"github.com/bambash/spork/internal/engine/basalt"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // envValue returns the value of key in env, and whether env holds it.
@@ -627,5 +628,68 @@ func TestCloseCancelsARunningInstall(t *testing.T) {
 	fx.assertNothingLeft()
 	if _, err := in.Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion}); err == nil {
 		t.Error("an install after Close started")
+	}
+}
+
+func TestCleanupRemovesLeftoverLockFiles(t *testing.T) {
+	fx := newFixture(t)
+	writeFiles(t, fx.layout.Home, map[string]string{
+		"tools/uv/.download-0.0.1.zip.part.lock":               "",
+		"tools/uv/.download-0.0.1.zip.part":                    "x",
+		"tools/uv/.unpack-0.0.1.unpack.lock":                   "",
+		"tools/uv/.download-junk":                              "x",
+		"engines/.staging/j-1/archive.zip.part.lock":           "",
+		"engines/.staging/j-1/libraries/archive.zip.part.lock": "",
+		"engines/.staging/j-1/unpacked.unpack.lock":            "",
+	})
+	if err := fx.installer().Cleanup(nil); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(fx.layout.ToolsDir(), "uv")); len(entries) != 0 {
+		t.Errorf("tools/uv holds %d entries after the clean-up, want none", len(entries))
+	}
+	if _, err := os.Lstat(filepath.Join(fx.layout.EnginesDir(), stagingName)); err == nil {
+		t.Error("the staging folder stays")
+	}
+}
+
+func TestCleanupLeavesAHeldLockFile(t *testing.T) {
+	fx := newFixture(t)
+	uvHeld := filepath.Join(fx.layout.ToolsDir(), "uv", ".download-0.0.2.zip.part.lock")
+	jobHeld := filepath.Join(fx.layout.EnginesDir(), stagingName, "j-2", "archive.zip.part.lock")
+	writeFiles(t, fx.layout.Home, map[string]string{
+		"tools/uv/.download-0.0.2.zip.part":          "x",
+		"engines/.staging/j-2/archive.zip.part":      "x",
+		"tools/uv/.download-0.0.1.zip.part.lock":     "",
+		"engines/.staging/j-1/archive.zip.part.lock": "",
+	})
+	for _, lock := range []string{uvHeld, jobHeld} {
+		unlock, err := winsys.LockTransientFile(lock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = unlock() })
+	}
+	if err := fx.installer().Cleanup(nil); err != nil {
+		t.Fatalf("Cleanup with a held lock: %v, want no error", err)
+	}
+	for _, p := range []string{
+		uvHeld,
+		jobHeld,
+		filepath.Join(fx.layout.ToolsDir(), "uv", ".download-0.0.2.zip.part"),
+		filepath.Join(fx.layout.EnginesDir(), stagingName, "j-2", "archive.zip.part"),
+		filepath.Join(fx.layout.EnginesDir(), stagingName),
+	} {
+		if _, err := os.Lstat(p); err != nil {
+			t.Errorf("%s: %v, want it to stay", p, err)
+		}
+	}
+	for _, p := range []string{
+		filepath.Join(fx.layout.ToolsDir(), "uv", ".download-0.0.1.zip.part.lock"),
+		filepath.Join(fx.layout.EnginesDir(), stagingName, "j-1"),
+	} {
+		if _, err := os.Lstat(p); err == nil {
+			t.Errorf("%s stays", p)
+		}
 	}
 }

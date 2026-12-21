@@ -540,22 +540,20 @@ func (in *Installer) Close(ctx context.Context) error {
 	}
 }
 
-// Cleanup removes what an install that did not end left: the staging
-// folder, an unpack folder of uv, and each version folder of an engine with
-// a channel that still holds the marker. A version folder that keep names
-// (one with a record) only loses its marker. The daemon calls it once at
-// its start, before the first Install.
+// Cleanup removes what an install that did not end left: the folder of each
+// job in the staging folder, the download and the unpack of uv, and each
+// version folder of an engine with a channel that still holds the marker. A
+// version folder that keep names (one with a record) only loses its marker.
+// A file that a lock of package fetch guards stays while another process
+// holds the lock. The daemon calls it once at its start, before the first
+// Install.
 func (in *Installer) Cleanup(keep func(dir string) bool) error {
 	var errs []error
-	if err := removeAllRetry(filepath.Join(in.layout.EnginesDir(), stagingName)); err != nil {
+	if err := in.removeStaging(filepath.Join(in.layout.EnginesDir(), stagingName)); err != nil {
 		errs = append(errs, err)
 	}
-	unpacks, _ := filepath.Glob(filepath.Join(in.layout.ToolsDir(), "uv", ".unpack-*"))
-	downloads, _ := filepath.Glob(filepath.Join(in.layout.ToolsDir(), "uv", ".download-*"))
-	for _, dir := range append(unpacks, downloads...) {
-		if err := removeAllRetry(dir); err != nil {
-			errs = append(errs, err)
-		}
+	if err := in.removeUVFolders(filepath.Join(in.layout.ToolsDir(), "uv")); err != nil {
+		errs = append(errs, err)
 	}
 	for id := range in.channels {
 		parent := filepath.Join(in.layout.EnginesDir(), string(id))
@@ -578,6 +576,91 @@ func (in *Installer) Cleanup(keep func(dir string) bool) error {
 			if err := removeAllRetry(dir); err != nil {
 				errs = append(errs, err)
 			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// removeStaging removes the folder of each job in staging, and then staging
+// itself when nothing stayed. A job folder stays when a lock file in it is
+// held or cannot be taken. Only the process that ran a job writes into its
+// folder.
+func (in *Installer) removeStaging(staging string) error {
+	entries, err := os.ReadDir(staging)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read the staging folder: %w", err)
+	}
+	var errs []error
+	stayed := false
+	for _, e := range entries {
+		err := removeJob(filepath.Join(staging, e.Name()), e.IsDir())
+		switch {
+		case err == nil:
+		case errors.Is(err, errLockNotTaken):
+			in.log.Warn("a lock file of an engine install is held or could not be taken, so it stays", "job", e.Name())
+			stayed = true
+		default:
+			errs = append(errs, err)
+			stayed = true
+		}
+	}
+	if !stayed {
+		if err := os.Remove(staging); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// removeJob removes an entry of the staging folder. A folder goes only when
+// each lock file in it is free: the clean-up takes the locks, releases them,
+// which removes the lock files, and then removes the folder. The gap between
+// the release and the removal is safe because only the process that ran the
+// job writes into its folder. Any other entry goes through removeIfFree.
+func removeJob(path string, dir bool) error {
+	if !dir {
+		return removeIfFree(path)
+	}
+	locks, err := findLockFiles(path)
+	if err != nil {
+		return err
+	}
+	release, err := holdLocks(locks)
+	if err != nil {
+		return err
+	}
+	return errors.Join(release(), removeAllRetry(path))
+}
+
+// removeUVFolders removes the download and the unpack of each version of uv
+// in root, with removeUVLeftovers. The files of a version whose lock another
+// process holds stay. An entry whose name begins as a download or an unpack
+// and carries no valid version is removed with removeIfFree.
+func (in *Installer) removeUVFolders(root string) error {
+	versions, other, err := uvLeftovers(root)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, v := range versions {
+		err := removeUVLeftovers(root, v)
+		switch {
+		case errors.Is(err, errLockNotTaken):
+			in.log.Warn("a lock file of a uv download is held or could not be taken, so its files stay", "version", v)
+		case err != nil:
+			errs = append(errs, err)
+		}
+	}
+	for _, p := range other {
+		err := removeIfFree(p)
+		switch {
+		case errors.Is(err, errLockNotTaken):
+			in.log.Warn("a lock file of a uv download is held or could not be taken, so it stays", "name", filepath.Base(p))
+		case err != nil:
+			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)

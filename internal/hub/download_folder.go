@@ -21,6 +21,11 @@ import (
 // each file is checked.
 const recordName = "spork-download.json"
 
+// partLockSuffix ends the name of the lock file that package fetch keeps beside
+// a file while a download of it runs. A process that ends without its unlock
+// leaves the empty file behind, and the download owns it.
+const partLockSuffix = ".part.lock"
+
 // maxLabelBytes is the longest label of a choice in a folder name.
 const maxLabelBytes = 64
 
@@ -66,9 +71,9 @@ type FolderRecord struct {
 	// checkpoint and for a choice without a label.
 	Label string
 	// Owned are the paths inside the folder, with "/" between folders, that
-	// the download owns: each file of the record, the two part files that
-	// package fetch keeps beside it, and the record itself. A path of the
-	// list need not exist.
+	// the download owns: each file of the record, the part file, the state
+	// file and the lock file that package fetch keeps beside it, and the
+	// record itself. A path of the list need not exist.
 	Owned []string
 }
 
@@ -110,7 +115,7 @@ func ReadFolderRecord(root, dir string) (FolderRecord, error) {
 		return FolderRecord{}, fmt.Errorf("%w: the source record in %s is not valid", errFolderRefused, dir)
 	}
 	files := make([]apitypes.HubFile, 0, len(rec.Files))
-	owned := make([]string, 0, 3*len(rec.Files)+1)
+	owned := make([]string, 0, 4*len(rec.Files)+1)
 	for _, f := range rec.Files {
 		if !ValidFilePath(f.Path) || strings.EqualFold(f.Path, recordName) ||
 			!insideDir(dir, filepath.Join(dir, filepath.FromSlash(f.Path))) {
@@ -118,8 +123,9 @@ func ReadFolderRecord(root, dir string) (FolderRecord, error) {
 		}
 		files = append(files, apitypes.HubFile{Path: f.Path})
 		// ".part" and ".part.json" are the names that package fetch gives the
-		// bytes and the state of a file that is not complete.
-		owned = append(owned, f.Path, f.Path+".part", f.Path+".part.json")
+		// bytes and the state of a file that is not complete. partLockSuffix is
+		// its lock, which a crash leaves behind.
+		owned = append(owned, f.Path, f.Path+".part", f.Path+".part.json", f.Path+partLockSuffix)
 	}
 	owned = append(owned, recordName)
 	choices := groupFiles(files)
@@ -280,7 +286,8 @@ func removeFolder(root string, job apitypes.HubDownload) error {
 // makes the folders on the way. It refuses a path that ValidFilePath
 // refuses, the name of the source record, a path that leaves the folder,
 // and a link or anything else that is not a plain folder or a plain file on
-// the way, also at the names of the part files of package fetch.
+// the way, also at the names of the part, state and lock files of package
+// fetch.
 func fileDest(folder, rel string) (string, error) {
 	if !ValidFilePath(rel) || strings.EqualFold(rel, recordName) {
 		return "", fmt.Errorf("%w: the file path %q is not accepted", errFolderRefused, rel)
@@ -306,8 +313,10 @@ func fileDest(folder, rel string) (string, error) {
 		}
 	}
 	// ".part" and ".part.json" are the names that package fetch gives the
-	// bytes and the state of a file that is not complete.
-	for _, path := range []string{dest, dest + ".part", dest + ".part.json"} {
+	// bytes and the state of a file that is not complete. The lock of package
+	// fetch follows a link at partLockSuffix, and its unlock would remove the
+	// target of the link.
+	for _, path := range []string{dest, dest + ".part", dest + ".part.json", dest + partLockSuffix} {
 		info, err := os.Lstat(path)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
