@@ -2,9 +2,13 @@ package catalog_test
 
 import (
 	"encoding/json"
+	"fmt"
+	"math"
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -156,8 +160,8 @@ func TestEmbeddedFitMatchesTheTestedNumbers(t *testing.T) {
 			t.Errorf("engine %q is missing", want.Engine)
 			continue
 		}
-		if !reflect.DeepEqual(got, want) {
-			t.Errorf("engine %q differs from the tested numbers:\n got %+v\nwant %+v", want.Engine, got, want)
+		for _, d := range numberDiffs(got, want) {
+			t.Errorf("engine %q: %s", want.Engine, d)
 		}
 	}
 
@@ -182,6 +186,212 @@ func TestEmbeddedFitMatchesTheTestedNumbers(t *testing.T) {
 		if !reflect.DeepEqual(a, b) {
 			t.Errorf("input %d: the embedded table gives %s, the tested table %s", i, a.Label, b.Label)
 		}
+	}
+}
+
+// numberDiffs lists the numbers of a tested engine that the file does not hold
+// with the same value. It compares values, not the wording of a provenance. The
+// file may hold more cache types than the tested table, but each tested cache
+// type must be there with the same bytes.
+func numberDiffs(got, want fit.EngineCoefficients) []string {
+	var d []string
+	check := func(name string, g, w int64) {
+		if g != w {
+			d = append(d, fmt.Sprintf("%s is %d, tested %d", name, g, w))
+		}
+	}
+	check("gpu_overhead_mib", got.GPUOverheadMiB.Value, want.GPUOverheadMiB.Value)
+	check("engine_process_mib", got.EngineProcessMiB.Value, want.EngineProcessMiB.Value)
+	check("ram_floor_mib", got.RAMFloorMiB.Value, want.RAMFloorMiB.Value)
+	check("engine_cache_mib", got.EngineCacheMiB.Value, want.EngineCacheMiB.Value)
+	check("default_context_tokens", got.DefaultContextTokens, want.DefaultContextTokens)
+	check("default_max_running", got.DefaultMaxRunning, want.DefaultMaxRunning)
+	check("gpu_memory_utilization_per_mille", got.GPUMemoryUtilizationPerMille, want.GPUMemoryUtilizationPerMille)
+	if got.DefaultKVType != want.DefaultKVType {
+		d = append(d, fmt.Sprintf("default_kv_type is %q, tested %q", got.DefaultKVType, want.DefaultKVType))
+	}
+	if !reflect.DeepEqual(got.ExpertCacheReserves, want.ExpertCacheReserves) {
+		d = append(d, fmt.Sprintf("expert_cache_reserves is %+v, tested %+v", got.ExpertCacheReserves, want.ExpertCacheReserves))
+	}
+	for _, wt := range want.KVTypes {
+		found := false
+		for _, gt := range got.KVTypes {
+			if gt.Name == wt.Name {
+				found = true
+				if gt.Num != wt.Num || gt.Den != wt.Den {
+					d = append(d, fmt.Sprintf("cache type %s is %d/%d, tested %d/%d", wt.Name, gt.Num, gt.Den, wt.Num, wt.Den))
+				}
+				break
+			}
+		}
+		if !found {
+			d = append(d, fmt.Sprintf("cache type %s is missing", wt.Name))
+		}
+	}
+	return d
+}
+
+// schemaDefault returns the argument of the first default of the setting that
+// the anchor names in an adapter's schema, such as the value in
+// engine.Int(8192). The catalog does not import the adapters, so the test reads
+// their source, as the test of the field notes reads that file.
+func schemaDefault(t *testing.T, file, anchor, kind string) string {
+	t.Helper()
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	re := regexp.MustCompile(`(?s)` + regexp.QuoteMeta(anchor) + `.*?engine\.` + kind + `\(([^)]*)\)`)
+	m := re.FindSubmatch(raw)
+	if m == nil {
+		t.Fatalf("%s: no %s default after %s", file, kind, anchor)
+	}
+	return strings.Trim(string(m[1]), `"`)
+}
+
+// TestFitDefaultsMatchTheEngineSchemas checks each default of the file that
+// Spork's adapters also set. A default that differs from its schema is a
+// finding, and this test fails on it.
+func TestFitDefaultsMatchTheEngineSchemas(t *testing.T) {
+	c, err := catalog.FitCoefficients()
+	if err != nil {
+		t.Fatal(err)
+	}
+	basalt, _ := engineOf(c, fit.EngineBasalt)
+	llama, _ := engineOf(c, fit.EngineLlamaCpp)
+	vllm, _ := engineOf(c, fit.EngineVLLM)
+
+	const basaltSchema = "../engine/basalt/schema.go"
+	const llamaSchema = "../engine/llamacpp/schema.go"
+	const vllmSchema = "../engine/vllm/schema.go"
+	intCheck := func(name string, got int64, file, anchor string) {
+		if want := schemaDefault(t, file, anchor, "Int"); want != strconv.FormatInt(got, 10) {
+			t.Errorf("%s is %d, the schema default is %s", name, got, want)
+		}
+	}
+	intCheck("basalt default_context_tokens", basalt.DefaultContextTokens, basaltSchema, `whole("max-context",`)
+	intCheck("basalt default_max_running", basalt.DefaultMaxRunning, basaltSchema, `whole("max-running",`)
+	intCheck("basalt ram_floor_mib", basalt.RAMFloorMiB.Value, basaltSchema, `whole("ram-reserve-mib",`)
+	intCheck("llamacpp default_context_tokens", llama.DefaultContextTokens, llamaSchema, `Key: "ctx-size"`)
+
+	if want := schemaDefault(t, basaltSchema, `whole("max-running",`, "Int"); want != "1" {
+		t.Errorf("schema default of max-running is %s, want 1", want)
+	}
+	if want := schemaDefault(t, llamaSchema, `Key: "cache-type-k"`, "String"); want != llama.DefaultKVType {
+		t.Errorf("llamacpp default_kv_type is %q, the schema default is %q", llama.DefaultKVType, want)
+	}
+	if want := schemaDefault(t, vllmSchema, `Key: "kv-cache-dtype"`, "String"); want != vllm.DefaultKVType {
+		t.Errorf("vllm default_kv_type is %q, the schema default is %q", vllm.DefaultKVType, want)
+	}
+	f, err := strconv.ParseFloat(schemaDefault(t, vllmSchema, `Key: "gpu-memory-utilization"`, "Float"), 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := int64(math.Round(f * 1000)); got != vllm.GPUMemoryUtilizationPerMille {
+		t.Errorf("vllm gpu_memory_utilization_per_mille is %d, the schema default times 1000 is %d", vllm.GPUMemoryUtilizationPerMille, got)
+	}
+}
+
+// The GGML block sizes are facts of the format: bytes per element, as num over
+// den. The test asserts each by its number.
+func TestFitCoefficientsGGMLBlockSizes(t *testing.T) {
+	c, err := catalog.FitCoefficients()
+	if err != nil {
+		t.Fatal(err)
+	}
+	llama, _ := engineOf(c, fit.EngineLlamaCpp)
+	want := []struct {
+		name     string
+		num, den int64
+	}{
+		{"f32", 4, 1}, {"f16", 2, 1}, {"bf16", 2, 1}, {"q8_0", 34, 32}, {"q5_1", 24, 32},
+		{"q5_0", 22, 32}, {"q4_1", 20, 32}, {"q4_0", 18, 32}, {"iq4_nl", 18, 32},
+	}
+	for _, w := range want {
+		found := false
+		for _, k := range llama.KVTypes {
+			if k.Name == w.name {
+				found = true
+				if k.Num != w.num || k.Den != w.den {
+					t.Errorf("%s is %d/%d bytes per element, want %d/%d", w.name, k.Num, k.Den, w.num, w.den)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("llama.cpp cache type %s is missing", w.name)
+		}
+	}
+}
+
+// TestFitCoefficientsCoverTheSchemaCacheTypes checks that every cache type the
+// llama.cpp schema offers has a block size in the file.
+func TestFitCoefficientsCoverTheSchemaCacheTypes(t *testing.T) {
+	c, err := catalog.FitCoefficients()
+	if err != nil {
+		t.Fatal(err)
+	}
+	llama, _ := engineOf(c, fit.EngineLlamaCpp)
+	have := map[string]bool{}
+	for _, k := range llama.KVTypes {
+		have[k.Name] = true
+	}
+	raw, err := os.ReadFile("../engine/llamacpp/schema.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`cacheTypes := \[\]string\{([^}]*)\}`).FindSubmatch(raw)
+	if m == nil {
+		t.Fatal("the llama.cpp schema has no cacheTypes list")
+	}
+	for _, name := range strings.Split(string(m[1]), ",") {
+		name = strings.Trim(strings.TrimSpace(name), `"`)
+		if !have[name] {
+			t.Errorf("the llama.cpp schema offers cache type %s, which the file lacks", name)
+		}
+	}
+}
+
+// TestFitCoefficientsEstimatesAreTheListedOnes fails when the set of estimates
+// changes, so the pull request's table of estimates stays true.
+func TestFitCoefficientsEstimatesAreTheListedOnes(t *testing.T) {
+	isEstimate := func(v any) bool {
+		s, ok := v.(map[string]any)
+		if !ok {
+			return false
+		}
+		p, ok := s["provenance"].(map[string]any)
+		return ok && p["estimate"] == true
+	}
+	m := fitMap(t)
+	var got []string
+	if isEstimate(m["tight_margin"]) {
+		got = append(got, "tight_margin")
+	}
+	for _, e := range m["engines"].([]any) {
+		obj := e.(map[string]any)
+		name := obj["engine"].(string)
+		for k, v := range obj {
+			if isEstimate(v) {
+				got = append(got, name+"."+k)
+			}
+		}
+		for _, kv := range obj["kv_types"].([]any) {
+			if isEstimate(kv) {
+				got = append(got, name+".kv_types "+kv.(map[string]any)["name"].(string))
+			}
+		}
+	}
+	want := []string{
+		"basalt.default_kv_type", "basalt.engine_process_mib", "basalt.gpu_overhead_mib",
+		"basalt.kv_types f32", "basalt.kv_types fp8", "basalt.kv_types nvfp4",
+		"llamacpp.engine_process_mib", "llamacpp.gpu_overhead_mib",
+		"tight_margin",
+		"vllm.default_context_tokens", "vllm.engine_process_mib", "vllm.gpu_overhead_mib", "vllm.kv_types auto",
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("estimates are %v, want %v", got, want)
 	}
 }
 
