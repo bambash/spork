@@ -89,18 +89,31 @@ COPYRIGHT_LINE = re.compile(
     re.IGNORECASE,
 )
 # Words that state a term. A copyright line or a variable part that holds one
-# is not dropped, so a term cannot hide in it.
+# is not dropped, so a term cannot hide in it. "no" is not here: it is too
+# common in a holder's name, such as a company called "No Limit", and a name
+# field would then fail for no term.
 TERM_WORDS = re.compile(
     r"\b(?:shall|must|may|not|except|unless|only|permission|permitted|licen[cs]e[ds]?"
-    r"|commercial|prohibit\w*|restrict\w*|condition\w*|terms?)\b",
+    r"|commercial|prohibit\w*|restrict\w*|condition\w*|terms?"
+    r"|forbid\w*|ban|banned|resal\w*|resell\w*|sell\w*|sold|cannot|never|without)\b",
     re.IGNORECASE,
 )
+# A copyright line longer than this is kept, so a long rider cannot hide in one.
+# Real copyright lines list several holders and their font file names, so 200
+# was too short; the longest real line of the current dependencies is 306.
+COPYRIGHT_LINE_LIMIT = 400
 # List markers and separator rules carry no term, and copies of a licence
 # differ in them.
 LIST_MARKER = re.compile(r"^\s*(?:[*\-\u2022]|\d+\.|\([a-z0-9]\))\s+", re.IGNORECASE)
 SEPARATOR = re.compile(r"[-=_*~]{3,}")
-TEMPLATE_MARKUP = re.compile(r"\{\{|\}\}|<<var>>")
-VARIABLE = r"(.{1,100}?)"
+TEMPLATE_MARKUP = re.compile(r"\{\{|\}\}|<<name>>|<<url>>")
+# A name field holds a holder, an organisation or a font name: 1 to 60 characters
+# from letters, digits, the space and , & ' ( ) @ < > / . - only. Letters are
+# ASCII, because the text is case-folded before the match. Any other character,
+# such as ; : ! or ?, is a sentence mark, and a name field must not hold one.
+NAME_FIELD = r"([a-z0-9 ,&'()@<>/.\-]{1,60})"
+# An address field is one run of 1 to 100 characters with no white space.
+URL_FIELD = r"(\S{1,100})"
 DIGEST = re.compile(r"[0-9a-f]{64}")
 CHARACTERS = (
     ("\u201c", '"'),
@@ -169,8 +182,12 @@ def read_json(path: Path) -> dict:
 
 
 def is_copyright_line(line: str) -> bool:
-    """Reports whether a line is a copyright notice that states no term."""
-    return COPYRIGHT_LINE.match(line) is not None and TERM_WORDS.search(line) is None
+    """Reports whether a line is a short copyright notice that states no term."""
+    return (
+        len(line) <= COPYRIGHT_LINE_LIMIT
+        and COPYRIGHT_LINE.match(line) is not None
+        and TERM_WORDS.search(line) is None
+    )
 
 
 def normalise(text: str) -> str:
@@ -200,8 +217,9 @@ def literal_pattern(text: str) -> str:
 def compile_template(text: str, name: str) -> re.Pattern[str]:
     """Returns the pattern of a licence template.
 
-    In a template, {{ and }} enclose an optional part, and <<var>> stands for
-    a name or an address of 1 to 100 characters. Optional parts do not nest.
+    In a template, {{ and }} enclose an optional part. <<name>> stands for a
+    name field, and <<url>> for an address field; see NAME_FIELD and URL_FIELD.
+    Optional parts do not nest.
     """
     flat = normalise(text)
     parts: list[str] = []
@@ -220,8 +238,10 @@ def compile_template(text: str, name: str) -> re.Pattern[str]:
                 raise InputError(f"template {name}: an optional part closes but did not open")
             optional = False
             parts.append(")?")
+        elif token == "<<name>>":
+            parts.append(NAME_FIELD)
         else:
-            parts.append(VARIABLE)
+            parts.append(URL_FIELD)
         position = mark.end()
     parts.append(literal_pattern(flat[position:]))
     if optional:
@@ -431,7 +451,9 @@ def collect_web(web_dir: Path, policy: Policy) -> tuple[list[dict], list[str]]:
         if text_problems:
             problems += text_problems
             continue
-        if not files and name not in policy.no_text:
+        # A NOTICE file is not a licence text, so it does not count as one.
+        texts = [f for f in files if not f.name.lower().startswith("notice")]
+        if not texts and name not in policy.no_text:
             problems.append(f"{label}: ships no licence file, and tools/allowed-licences.txt does not list it as no-text")
             continue
         found[(name, version)] = component(name, version, licence, files)
@@ -590,7 +612,7 @@ def current(path: Path) -> str | None:
 
 # The licence templates, by SPDX identifier. Each is the text that the authors
 # of the licence publish, without its copyright lines. {{ and }} enclose an
-# optional part, and <<var>> stands for a name or an address.
+# optional part. <<name>> stands for a name field and <<url>> for an address.
 TEMPLATES: dict[str, str] = {
     "Apache-2.0": """\
                                  Apache License
@@ -808,7 +830,7 @@ modification, are permitted provided that the following conditions are met:
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
 AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
 IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
-ARE DISCLAIMED. IN NO EVENT SHALL <<var>> BE LIABLE FOR ANY
+ARE DISCLAIMED. IN NO EVENT SHALL <<name>> BE LIABLE FOR ANY
 DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
 (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
 LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
@@ -827,14 +849,14 @@ notice, this list of conditions and the following disclaimer.
 copyright notice, this list of conditions and the following disclaimer
 in the documentation and/or other materials provided with the
 distribution.
-   * Neither the name of <<var>> nor the names of its
+   * Neither the name of <<name>> nor the names of its
 contributors may be used to endorse or promote products derived from
 this software without specific prior written permission.
 
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
 "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
 LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
-A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL <<var>>
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL <<name>>
 BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
 SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
 LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
@@ -882,7 +904,7 @@ SOFTWARE{{.}}
     "OFL-1.1": """\
 {{This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
-<<var>>}}
+<<url>>}}
 
 
 -----------------------------------------------------------
@@ -996,7 +1018,7 @@ OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
 ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 
-{{For more information, please refer to <<var>>}}
+{{For more information, please refer to <<url>>}}
 """,
 }
 

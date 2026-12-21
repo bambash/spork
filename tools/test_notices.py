@@ -21,9 +21,10 @@ GPL = "GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\n"
 DIGEST = "a" * 64
 
 
-def licence_text(spdx: str, holder: str = HOLDER) -> str:
+def licence_text(spdx: str, holder: str = HOLDER, name: str = "Sample Project") -> str:
     """Returns a full licence text built from a template of the script, with every optional part."""
-    text = notices.TEMPLATES[spdx].replace("{{", "").replace("}}", "").replace("<<var>>", "Sample Project")
+    text = notices.TEMPLATES[spdx].replace("{{", "").replace("}}", "")
+    text = text.replace("<<name>>", name).replace("<<url>>", "https://example.com/faq")
     return f"{holder}\n\n{text}"
 
 
@@ -81,6 +82,14 @@ class NormaliseTest(unittest.TestCase):
         text = f"{HOLDER}. Commercial use is prohibited."
         self.assertEqual(notices.normalise(text), text.casefold())
 
+    def test_keeps_a_copyright_line_longer_than_400_characters(self) -> None:
+        short = "Copyright (c) 2026 " + "x" * 381
+        long = "Copyright (c) 2026 " + "x" * 382
+        self.assertEqual(len(short), 400)
+        self.assertEqual(len(long), 401)
+        self.assertEqual(notices.normalise(short), "")
+        self.assertEqual(notices.normalise(long), long.casefold())
+
 
 class TemplateTest(unittest.TestCase):
     def test_every_template_matches_its_own_full_text(self) -> None:
@@ -126,6 +135,33 @@ class IdentifyTest(unittest.TestCase):
         for where, text in cases.items():
             with self.subTest(where=where):
                 self.assertIsNone(notices.identify(text, POLICY))
+
+    def test_a_name_field_that_states_a_term_fails(self) -> None:
+        text = licence_text("BSD-3-Clause", name="X, who also forbids resale,")
+        self.assertIsNone(notices.identify(text, POLICY))
+
+    def test_a_name_field_is_bounded_to_sixty_characters(self) -> None:
+        sixty = licence_text("BSD-3-Clause", name="Sample " + "a" * 53)
+        sixty_one = licence_text("BSD-3-Clause", name="Sample " + "a" * 54)
+        self.assertEqual(notices.identify(sixty, POLICY), ["BSD-3-Clause"])
+        self.assertIsNone(notices.identify(sixty_one, POLICY))
+
+    def test_a_name_field_refuses_a_sentence_mark(self) -> None:
+        text = licence_text("BSD-3-Clause", name="Sample Project; see below")
+        self.assertIsNone(notices.identify(text, POLICY))
+
+    def test_an_address_field_is_one_run_without_white_space(self) -> None:
+        text = licence_text("Unlicense").replace(
+            "refer to https://example.com/faq",
+            "refer to https://example.com/faq and resale is forbidden",
+        )
+        self.assertIsNone(notices.identify(text, POLICY))
+
+    def test_a_copyright_line_of_400_characters_passes_and_401_fails(self) -> None:
+        at_limit = "Copyright (c) 2026 " + "x" * 381
+        over_limit = "Copyright (c) 2026 " + "x" * 382
+        self.assertEqual(notices.identify(MIT.replace(HOLDER, at_limit), POLICY), ["MIT"])
+        self.assertIsNone(notices.identify(MIT.replace(HOLDER, over_limit), POLICY))
 
     def test_a_text_that_differs_by_one_sentence_fails(self) -> None:
         text = MIT.replace(
@@ -270,6 +306,25 @@ class CollectWebTest(unittest.TestCase):
                 "npm plain 1.0.0: ships no licence file, and tools/allowed-licences.txt does not list it as no-text",
             ],
         )
+
+    def test_a_notice_file_alone_is_not_a_licence_file(self) -> None:
+        notice = {"NOTICE": "Sample notice text.\n"}
+        entry = {"version": "1.0.0", "license": "MIT"}
+        with tempfile.TemporaryDirectory() as tmp:
+            web = make_web(Path(tmp), {"sample-notice": (entry, notice)})
+            _, problems = notices.collect_web(web, POLICY)
+        self.assertEqual(
+            problems,
+            [
+                "npm sample-notice 1.0.0: ships no licence file, and tools/allowed-licences.txt does not list it as no-text"
+            ],
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            web = make_web(Path(tmp), {"sample-notice": (entry, notice)})
+            policy = make_policy(no_text={"sample-notice": "Ships a notice only, and its licence asks for none."})
+            found, problems = notices.collect_web(web, policy)
+        self.assertEqual(problems, [])
+        self.assertEqual([c["name"] for c in found], ["sample-notice"])
 
     def test_names_a_licence_file_of_another_licence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
