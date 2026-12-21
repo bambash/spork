@@ -2,14 +2,24 @@ import { useState } from "react";
 
 import { ApiError } from "../../api/errors";
 import { CodeBusy, type Instance, type Model } from "../../api/types.gen";
-import { useT } from "../../strings";
+import { type Translate, useT } from "../../strings";
 import { useLoadModel, useModelSettings, type LoadRequest } from "./fleet";
+import { refusalAdvice } from "./advice";
 import { messageOf } from "./messages";
 import type { StartOptions } from "./settings";
 
 /** A load that the daemon refused because another instance runs. */
 export function isBusy(error: unknown): boolean {
   return error instanceof ApiError && error.code === CodeBusy;
+}
+
+/** The text of a failed load: the advice of a refusal when it holds one, else the message of the daemon. */
+function refusalText(t: Translate, error: unknown): string {
+  const advice = refusalAdvice(error);
+  if (advice === null) {
+    return messageOf(t, error);
+  }
+  return `${advice.cause} ${t("serve.failed.nextStep")} ${advice.next_step}`;
 }
 
 /** The rows of a model list that open in place: one row is open at a time, and each load runs from its row. */
@@ -30,6 +40,8 @@ export interface ModelRows {
   readonly loadTitle: string;
   /** Opens the row of the model, or closes it when it is open. */
   readonly onToggle: (model: Model) => void;
+  /** Opens the row of the model, unless it is open. A load that failed is cleared, as a toggle does. */
+  readonly open: (model: Model) => void;
   /** Closes the open row. */
   readonly close: () => void;
   /** Closes the open row when it is the row of the model. */
@@ -66,7 +78,8 @@ export function useModelRows(list: readonly Model[] | undefined): ModelRows {
 
   const failedModel = load.isError ? (load.variables?.model ?? null) : null;
   // The page and the open row of a model show the same text and title for a failed load.
-  const loadText = load.isError ? (isBusy(load.error) ? t("serve.oneAtATime") : messageOf(t, load.error)) : null;
+  // A refusal that carries advice shows its cause and its next step, in the place of the daemon's message.
+  const loadText = load.isError ? (isBusy(load.error) ? t("serve.oneAtATime") : refusalText(t, load.error)) : null;
   const loadTitle = load.isError
     ? t(isBusy(load.error) ? "serve.busy.title" : load.variables?.options !== undefined ? "serve.settings.loadFailed" : "serve.failed.load")
     : "";
@@ -105,6 +118,12 @@ export function useModelRows(list: readonly Model[] | undefined): ModelRows {
     loadText,
     loadTitle,
     onToggle,
+    open: (model) => {
+      if (!load.isPending) {
+        load.reset();
+      }
+      setOpenId(model.id);
+    },
     close: () => setOpenId(null),
     closeIf: (modelId) => setOpenId((old) => (old === modelId ? null : old)),
     onLoad,

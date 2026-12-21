@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { ApiError } from "../../api/errors";
 import {
@@ -35,6 +35,8 @@ import {
   useModels,
   useUnloadInstance,
 } from "./fleet";
+import { adviceOf } from "./advice";
+import { FailureAdvice } from "./FailureAdvice";
 import { InstanceTicket } from "./InstanceTicket";
 import { LaunchDetails } from "./LaunchDetails";
 import { ModelFactsPanel } from "./ModelFacts";
@@ -61,11 +63,14 @@ interface EngineLogProps {
   readonly failed: boolean;
   /** Reads the log again. The log of a ready instance sends no event, so the button does it. */
   readonly onReload?: () => void;
+  /** The indexes of the lines that are expected at the start of the engine. They are dimmed. */
+  readonly harmless?: readonly number[];
 }
 
 // The last lines of the engine log, or what the page knows about them.
-function EngineLog({ lines, reading, failed, onReload }: EngineLogProps) {
+function EngineLog({ lines, reading, failed, onReload, harmless = [] }: EngineLogProps) {
   const t = useT();
+  const noteId = useId();
   let body: ReactNode;
   if (reading) {
     body = <p className={styles.quiet}>{t("serve.log.reading")}</p>;
@@ -74,11 +79,28 @@ function EngineLog({ lines, reading, failed, onReload }: EngineLogProps) {
   } else if (lines.length === 0) {
     body = <p className={styles.quiet}>{t("serve.log.empty")}</p>;
   } else {
+    // Only an index that names a line of this log dims a line.
+    const quiet = new Set(harmless.filter((index) => index >= 0 && index < lines.length));
     body = (
       <>
-        <pre className={styles.log} tabIndex={0} aria-label={t("serve.log.title")}>
-          {lines.join("\n")}
+        <pre
+          className={styles.log}
+          tabIndex={0}
+          aria-label={t("serve.log.title")}
+          aria-describedby={quiet.size > 0 ? noteId : undefined}
+        >
+          {lines.map((line, index) => (
+            <span key={index} className={quiet.has(index) ? styles.dimmed : undefined}>
+              {index > 0 ? "\n" : ""}
+              {line}
+            </span>
+          ))}
         </pre>
+        {quiet.size > 0 ? (
+          <p id={noteId} className={styles.quiet}>
+            {t("serve.failed.harmless")}
+          </p>
+        ) : null}
         {onReload ? (
           <Button size="small" variant="quiet" onClick={() => void onReload()}>
             {t("action.reloadLog")}
@@ -130,8 +152,13 @@ export function Serve() {
   const [announced, setAnnounced] = useState<string | null>(null);
   const emptyRef = useRef<HTMLDivElement>(null);
   const focusEmpty = useRef(false);
+  /** The model whose settings a failure opened: its first control takes the focus when the panel mounts. */
+  const pendingSettings = useRef<string | null>(null);
+  const settingsRef = useRef<HTMLDivElement | null>(null);
 
   const current = fleet.data ? currentInstance(fleet.data.instances) : null;
+  // The model of the failed instance, when the list holds it. The list may still be read.
+  const listed = current?.state === "failed" ? models.data?.models.find((m) => m.id === current.model) : undefined;
   const unloaded = fleet.data ? lastAutoUnload(fleet.data.instances) : null;
   const comeback = fleet.data ? lastComeback(fleet.data.instances) : null;
   const anyActive = fleet.data?.instances.some(isActive) ?? false;
@@ -162,6 +189,21 @@ export function Serve() {
       setStartedId(instance.id);
       setAnnounced(model.name);
     });
+  };
+
+  // The first control of the settings panel takes the focus.
+  const focusSettings = (): void => {
+    settingsRef.current?.querySelector<HTMLElement>("input, select, textarea, button")?.focus();
+  };
+
+  const onOpenSettings = (model: Model): void => {
+    if (openId === model.id) {
+      focusSettings();
+      return;
+    }
+    // The panel mounts when its row opens, and the ref below moves the focus into it then.
+    pendingSettings.current = model.id;
+    rows.open(model);
   };
 
   const onUnload = (instance: Instance): void => {
@@ -231,17 +273,24 @@ export function Serve() {
           </Notice>
         ) : null}
 
+        {/* An action needs the model in the list. Without it, the action is absent. */}
         {current.state === "failed" ? (
-          <>
-            <Notice
-              kind="failure"
-              live={started}
-              title={t(current.ready_at === null ? "serve.failed.load" : "serve.failed.exited")}
-            >
-              {current.failure?.message}
-            </Notice>
-            <EngineLog lines={current.failure?.log_tail ?? []} reading={false} failed={false} />
-          </>
+          <FailureAdvice
+            instance={current}
+            live={started}
+            primary={openId === null}
+            loadPending={load.isPending}
+            onLoadAgain={listed === undefined ? undefined : () => onLoad(listed, undefined)}
+            onOpenSettings={listed === undefined ? undefined : () => onOpenSettings(listed)}
+            log={
+              <EngineLog
+                lines={current.failure?.log_tail ?? []}
+                reading={false}
+                failed={false}
+                harmless={adviceOf(current)?.harmless_lines ?? []}
+              />
+            }
+          />
         ) : current.state === "stopped" && current.failure !== null ? (
           <Notice
             kind="caution"
@@ -325,7 +374,15 @@ export function Serve() {
           onToggle={rows.onToggle}
           onClose={rows.close}
           renderBody={(model) => (
-            <>
+            <div
+              ref={(el) => {
+                settingsRef.current = el;
+                if (el !== null && pendingSettings.current === model.id) {
+                  pendingSettings.current = null;
+                  focusSettings();
+                }
+              }}
+            >
               <LaunchSettings
                 settings={modelSettings.data}
                 readError={modelSettings.isError ? messageOf(t, modelSettings.error) : null}
@@ -340,7 +397,7 @@ export function Serve() {
               <div className={styles.factsPart}>
                 <ModelFactsPanel model={model.id} describeError={(error) => messageOf(t, error)} />
               </div>
-            </>
+            </div>
           )}
         />
       </>

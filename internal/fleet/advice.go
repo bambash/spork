@@ -11,6 +11,7 @@ import (
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/engine"
 	"github.com/bambash/spork/internal/machine"
+	"github.com/bambash/spork/internal/version"
 )
 
 // adviceFactsTimeout bounds the read of the machine profile for the advice of
@@ -48,7 +49,7 @@ func adviceFor(code string) bool {
 // adviceOf turns the advice of the advisor into its wire form. The list of
 // harmless lines is never nil.
 func adviceOf(a advisor.Advice) *apitypes.FailureAdvice {
-	return &apitypes.FailureAdvice{
+	wire := &apitypes.FailureAdvice{
 		Code:          string(a.Code),
 		Certain:       a.Certain,
 		Cause:         a.Cause,
@@ -57,6 +58,18 @@ func adviceOf(a advisor.Advice) *apitypes.FailureAdvice {
 		FieldNote:     a.FieldNote,
 		Setting:       a.Setting,
 		HarmlessLines: append([]int{}, a.Harmless...),
+	}
+	setReportURL(wire)
+	return wire
+}
+
+// setReportURL sets the address of the report page from the build, and only
+// for the action report. The address never comes from a stored record, so
+// the field is set again on every read.
+func setReportURL(a *apitypes.FailureAdvice) {
+	a.ReportURL = ""
+	if a.Action == apitypes.AdviceActionReport {
+		a.ReportURL = version.NewIssueURL()
 	}
 }
 
@@ -186,6 +199,9 @@ func (m *Manager) restoreAdvice(in *instance) {
 	}
 	if f.Advice != nil && !validAdvice(f.Advice, len(f.LogTail)) {
 		f.Advice = nil
+	}
+	if f.Advice != nil {
+		setReportURL(f.Advice)
 	}
 	if f.Advice != nil || in.snap.State != apitypes.InstanceFailed || !adviceFor(f.Code) {
 		return

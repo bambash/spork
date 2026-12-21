@@ -66,3 +66,10 @@ const (
 func ReleasePageURL(tag string) string {
 	return "https://github.com/" + ReleaseOwner + "/" + ReleaseRepo + "/releases/tag/" + tag
 }
+
+// NewIssueURL returns the address of the new-issue page of the repository of
+// the releases of Spork. It has no query and no prefilled text: the person
+// writes the report, and Spork sends nothing.
+func NewIssueURL() string {
+	return "https://github.com/" + ReleaseOwner + "/" + ReleaseRepo + "/issues/new"
+}

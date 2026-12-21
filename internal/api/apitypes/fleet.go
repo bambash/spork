@@ -187,6 +187,9 @@ type FailureAdvice struct {
 	// expected noise at the start of the engine. It is never null: it is an
 	// empty list when no line is.
 	HarmlessLines []int `json:"harmless_lines"`
+	// ReportURL is the address of the new-issue page of the repository. It is
+	// set only for the action "report", and it carries no text of the failure.
+	ReportURL string `json:"report_url,omitempty"`
 }
 
 // The actions of FailureAdvice.Action.

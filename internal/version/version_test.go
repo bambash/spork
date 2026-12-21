@@ -45,3 +45,10 @@ func TestReleasePageURL(t *testing.T) {
 		}
 	}
 }
+
+func TestNewIssueURL(t *testing.T) {
+	want := "https://github.com/" + ReleaseOwner + "/" + ReleaseRepo + "/issues/new"
+	if got := NewIssueURL(); got != want {
+		t.Errorf("NewIssueURL() = %q, want %q", got, want)
+	}
+}
