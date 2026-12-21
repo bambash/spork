@@ -173,6 +173,9 @@ type Installer struct {
 	// libraryLimit is the largest size of a library file that the install
 	// copies. NewInstaller sets maxLibraryBytes; a test may lower it.
 	libraryLimit int64
+	// unpackLimits is the budget of one install for the unpack of all its
+	// archives together. NewInstaller sets archiveLimits.
+	unpackLimits fetch.Limits
 	fetch        *fetch.Client
 	cached       *fetch.Client
 	runner       Runner
@@ -215,7 +218,7 @@ func NewInstaller(opts InstallOptions) (*Installer, error) {
 		runner = NewProcRunner(opts.Procs)
 	}
 	in := &Installer{
-		scrub: newScrubber(opts.Layout.Home), libraryLimit: maxLibraryBytes,
+		scrub: newScrubber(opts.Layout.Home), libraryLimit: maxLibraryBytes, unpackLimits: archiveLimits,
 		layout: opts.Layout, channels: make(map[engine.ID]Channel), host: opts.Host,
 		fetch: opts.Fetch, cached: opts.Cached, runner: runner, platform: opts.Platform,
 		uvPins: opts.UVPins, libraryPins: opts.LibraryPins, freeSpace: opts.FreeSpace, freePort: opts.FreePort,
@@ -405,7 +408,7 @@ func (in *Installer) Install(ctx context.Context, engineID string, req apitypes.
 	}
 	// The channel decides which versions it has, and ValidVersion keeps the
 	// version safe as a folder name.
-	if _, _, ok := ch.ReleaseVersion(repo, fetch.Release{Tag: version}); !ok || !ValidVersion(version) {
+	if got, _, ok := ch.ReleaseVersion(repo, fetch.Release{Tag: version}); !ok || got != version || !ValidVersion(version) {
 		return apitypes.EngineInstall{}, &Error{Code: apitypes.CodeEngineVersionInvalid,
 			Message: fmt.Sprintf("%q is not a version such as 1.2.3.", req.Version)}
 	}

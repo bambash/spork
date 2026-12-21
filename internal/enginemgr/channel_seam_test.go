@@ -1,9 +1,12 @@
 package enginemgr
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,8 +24,11 @@ type seamChannel struct {
 	basaltChannel
 	// extras are the extra archives that Resolve adds to the archive.
 	extras []ArchiveFile
-	// noSource makes the channel state no checksum source.
-	noSource bool
+	// label, when labelSet, replaces the checksum source that Resolve gives.
+	label    string
+	labelSet bool
+	// unverified makes Resolve report the archive as not verified.
+	unverified bool
 	// complete is what CheckComplete returns.
 	complete error
 	// noEnv makes the copy need no Python environment.
@@ -30,13 +36,8 @@ type seamChannel struct {
 	// buildTags makes the channel take build tags such as "b13559" as
 	// versions, and ignore the pre-release mark of the publisher.
 	buildTags bool
-}
-
-func (c seamChannel) ChecksumSource(repo Repo) string {
-	if c.noSource {
-		return ""
-	}
-	return c.basaltChannel.ChecksumSource(repo)
+	// otherVersion makes ReleaseVersion name a version that is not the tag.
+	otherVersion bool
 }
 
 func (c seamChannel) NeedsEnvironment() bool { return !c.noEnv }
@@ -44,6 +45,9 @@ func (c seamChannel) NeedsEnvironment() bool { return !c.noEnv }
 func (c seamChannel) CheckComplete(string) error { return c.complete }
 
 func (c seamChannel) ReleaseVersion(repo Repo, r fetch.Release) (string, bool, bool) {
+	if c.otherVersion {
+		return "1.2.9", false, true
+	}
 	if !c.buildTags {
 		return c.basaltChannel.ReleaseVersion(repo, r)
 	}
@@ -58,8 +62,29 @@ func (c seamChannel) Resolve(ctx context.Context, client *fetch.Client, repo Rep
 	if err != nil {
 		return Archive{}, err
 	}
+	if c.labelSet {
+		a.ChecksumSource = c.label
+	}
+	if c.unverified {
+		a.Verified = false
+	}
 	a.Extras = c.extras
 	return a, nil
+}
+
+// declaredBytes returns the sum of the declared sizes of the files of a zip
+// archive, which is what the unpack of the archive creates.
+func declaredBytes(t *testing.T, data []byte) int64 {
+	t.Helper()
+	r, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sum int64
+	for _, f := range r.File {
+		sum += int64(f.UncompressedSize64)
+	}
+	return sum
 }
 
 // basaltOf returns the Basalt channel of the fixture.
@@ -180,21 +205,208 @@ func TestInstallChecksEachExtraArchive(t *testing.T) {
 	fx.assertNothingLeft()
 }
 
-func TestInstallRefusesAFileWithoutAChecksumSource(t *testing.T) {
-	fx := newFixture(t)
-	fx.opts.Channels = []Channel{seamChannel{basaltChannel: fx.basaltOf(), noSource: true}}
+// runInstall installs the test version with the channel and returns the job
+// as it ended.
+func runInstall(t *testing.T, fx *fixture, ch Channel) apitypes.EngineInstall {
+	t.Helper()
+	fx.opts.Channels = []Channel{ch}
 	in := fx.installer()
 	if _, err := in.Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion}); err != nil {
 		t.Fatal(err)
 	}
-	end := fx.wait()
-	if end.State != apitypes.EngineInstallFailed || end.Code != apitypes.InstallFailureChecksumMissing || end.FailedStep != apitypes.EngineInstallStepRelease {
-		t.Errorf("state %s, step %s, code %s; want failed at release with checksum_missing", end.State, end.FailedStep, end.Code)
+	return fx.wait()
+}
+
+// wantStop checks that the job failed at the step with the code.
+func wantStop(t *testing.T, end apitypes.EngineInstall, step, code string) {
+	t.Helper()
+	if end.State != apitypes.EngineInstallFailed || end.FailedStep != step || end.Code != code {
+		t.Errorf("state %s, step %s, code %s; want failed at %s with %s", end.State, end.FailedStep, end.Code, step, code)
 	}
-	if n := fx.hitsOf(assetPath(testVersion, basalt.ArchiveName(testVersion, testPlatform))); n != 0 {
-		t.Errorf("the archive was requested %d times, want none", n)
+}
+
+func TestInstallRefusesAnUnknownChecksumLabel(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		label      string
+		unverified bool
+		code       string
+	}{
+		{"empty", "", false, apitypes.InstallFailureChecksumMissing},
+		{"unknown", "none", false, apitypes.InstallFailureChecksumMissing},
+		{"signed but not verified", apitypes.EngineChecksumSigned, true, apitypes.InstallFailureSignatureBad},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newFixture(t)
+			ch := seamChannel{basaltChannel: fx.basaltOf(), labelSet: true, label: tc.label, unverified: tc.unverified}
+			end := runInstall(t, fx, ch)
+			wantStop(t, end, apitypes.EngineInstallStepRelease, tc.code)
+			if n := fx.hitsOf(assetPath(testVersion, basalt.ArchiveName(testVersion, testPlatform))); n != 0 {
+				t.Errorf("the archive was requested %d times, want none", n)
+			}
+			fx.assertNothingLeft()
+		})
 	}
-	fx.assertNothingLeft()
+}
+
+func TestInstallRefusesABadHashOfAnExtra(t *testing.T) {
+	data := zipOf(t, map[string]string{"cudart64_13.dll": "invented"})
+	for _, tc := range []struct {
+		name string
+		sum  string
+		code string
+	}{
+		{"empty", "", apitypes.InstallFailureChecksumMissing},
+		{"63 digits", sumHex(data)[:63], apitypes.InstallFailureManifestUnreadable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newFixture(t)
+			extra := fx.extraOf("cudart-extra.zip", data, tc.sum)
+			end := runInstall(t, fx, seamChannel{basaltChannel: fx.basaltOf(), extras: []ArchiveFile{extra}})
+			wantStop(t, end, apitypes.EngineInstallStepRelease, tc.code)
+			if n := fx.hitsOf(assetPath(testVersion, "cudart-extra.zip")); n != 0 {
+				t.Errorf("the extra archive was requested %d times, want none", n)
+			}
+			fx.assertNothingLeft()
+		})
+	}
+}
+
+func TestInstallRefusesABadArchiveName(t *testing.T) {
+	program := basalt.ArchiveName(testVersion, testPlatform)
+	for _, tc := range []struct {
+		name string
+		code string
+	}{
+		{"..", apitypes.InstallFailureManifestUnreadable},
+		{".", apitypes.InstallFailureManifestUnreadable},
+		{"NUL.zip", apitypes.InstallFailureManifestUnreadable},
+		{"x.zip.", apitypes.InstallFailureManifestUnreadable},
+		{"con.dll", apitypes.InstallFailureManifestUnreadable},
+		{"x\x01.zip", apitypes.InstallFailureManifestUnreadable},
+		{strings.ToUpper(program), apitypes.InstallFailureLayoutWrong},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newFixture(t)
+			// The URL is never requested: the refusal comes before a download.
+			extra := ArchiveFile{Name: tc.name, URL: "https://example.invalid/not-requested", Size: 10, SHA256: sumHex([]byte("x"))}
+			end := runInstall(t, fx, seamChannel{basaltChannel: fx.basaltOf(), extras: []ArchiveFile{extra}})
+			wantStop(t, end, apitypes.EngineInstallStepRelease, tc.code)
+			fx.assertNothingLeft()
+		})
+	}
+}
+
+// TestAnExtraNameIsCheckedBeforeAnyDownload checks the names of the extra
+// archives against the archive in one case-folded set, without a fixture.
+func TestAnExtraNameIsCheckedBeforeAnyDownload(t *testing.T) {
+	sum := sumHex([]byte("x"))
+	for _, tc := range []struct {
+		name    string
+		archive string
+		extra   string
+		code    string
+	}{
+		{"case only", "a.zip", "A.zip", apitypes.InstallFailureLayoutWrong},
+		{"dots", "a.zip", "..", apitypes.InstallFailureManifestUnreadable},
+		{"device", "a.zip", "NUL.zip", apitypes.InstallFailureManifestUnreadable},
+		{"trailing dot", "a.zip", "x.zip.", apitypes.InstallFailureManifestUnreadable},
+		{"separator", "a.zip", "x/y.zip", apitypes.InstallFailureManifestUnreadable},
+		{"colon", "a.zip", "x:y.zip", apitypes.InstallFailureManifestUnreadable},
+		{"long", "a.zip", strings.Repeat("x", 129), apitypes.InstallFailureManifestUnreadable},
+		{"ok", "a.zip", "b.zip", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := checkExtras([]ArchiveFile{{Name: tc.extra, Size: 10, SHA256: sum}}, tc.archive)
+			if tc.code == "" {
+				if err != nil {
+					t.Errorf("err = %v, want none", err)
+				}
+				return
+			}
+			wantInstallCode(t, err, tc.code)
+		})
+	}
+}
+
+func TestInstallRefusesAnEntryThatEscapesTheFolder(t *testing.T) {
+	for _, entry := range []string{"../x.dll", "CON.dll", "a:b"} {
+		t.Run(entry, func(t *testing.T) {
+			fx := newFixture(t)
+			data := zipOf(t, map[string]string{entry: "invented"})
+			extra := fx.extraOf("cudart-extra.zip", data, sumHex(data))
+			end := runInstall(t, fx, seamChannel{basaltChannel: fx.basaltOf(), extras: []ArchiveFile{extra}})
+			if end.State != apitypes.EngineInstallFailed || end.FailedStep != apitypes.EngineInstallStepUnpack {
+				t.Fatalf("state %s, step %s, code %s; want failed at unpack", end.State, end.FailedStep, end.Code)
+			}
+			fx.assertNothingLeft()
+		})
+	}
+}
+
+func TestTwoArchivesShareOneUnpackBudget(t *testing.T) {
+	program := declaredBytes(t, goodArchive(t))
+
+	data := zipOf(t, map[string]string{"cudart64_13.dll": "invented runtime"})
+	extraBytes := declaredBytes(t, data)
+	for _, tc := range []struct {
+		name  string
+		limit func(in *Installer)
+		done  bool
+	}{
+		{"together over the limit", func(in *Installer) { in.unpackLimits.MaxTotalBytes = program + extraBytes - 1 }, false},
+		{"together at the limit", func(in *Installer) { in.unpackLimits.MaxTotalBytes = program + extraBytes }, true},
+		{"entries over the limit", func(in *Installer) { in.unpackLimits.MaxEntries = 1 }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+
+			fx := newFixture(t)
+			extra := fx.extraOf("cudart-extra.zip", data, sumHex(data))
+			fx.opts.Channels = []Channel{seamChannel{basaltChannel: fx.basaltOf(), extras: []ArchiveFile{extra}}}
+			in := fx.installer()
+			tc.limit(in)
+			if _, err := in.Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion}); err != nil {
+				t.Fatal(err)
+			}
+			end := fx.wait()
+			if tc.done {
+				if end.State != apitypes.EngineInstallDone {
+					t.Fatalf("state %s, code %s; want done", end.State, end.Code)
+				}
+				return
+			}
+			wantStop(t, end, apitypes.EngineInstallStepUnpack, apitypes.InstallFailureArchiveRefused)
+			fx.assertNothingLeft()
+		})
+	}
+}
+
+func TestAnInstallNamesAtMostEightExtras(t *testing.T) {
+	fx := newFixture(t)
+	var extras []ArchiveFile
+	for i := range 9 {
+		extras = append(extras, ArchiveFile{Name: fmt.Sprintf("x%d.zip", i), URL: "https://example.invalid/not-requested", Size: 10, SHA256: sumHex([]byte("x"))})
+	}
+	end := runInstall(t, fx, seamChannel{basaltChannel: fx.basaltOf(), extras: extras})
+	wantStop(t, end, apitypes.EngineInstallStepRelease, apitypes.InstallFailureManifestUnreadable)
+}
+
+func TestAVersionThatTheChannelGivesOtherwiseIsRefused(t *testing.T) {
+	fx := newFixture(t)
+	fx.opts.Channels = []Channel{seamChannel{basaltChannel: fx.basaltOf(), otherVersion: true}}
+	_, err := fx.installer().Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion})
+	var ce *Error
+	if !errors.As(err, &ce) || ce.Code != apitypes.CodeEngineVersionInvalid {
+		t.Errorf("err = %v, want %s", err, apitypes.CodeEngineVersionInvalid)
+	}
+}
+
+func TestAUVPinThatIsABuildTagIsRefused(t *testing.T) {
+	fx := newFixture(t)
+	in := fx.installer()
+	in.uvPins = map[string]UVPin{testPlatform: {Version: "b13559", URL: fx.srv.URL + uvPath, Size: 1, SHA256: sumHex([]byte("x")), Exe: "uv.exe"}}
+	_, _, err := in.ensureUV(t.Context(), nil)
+	wantInstallCode(t, err, apitypes.InstallFailureUVNotPinned)
 }
 
 func TestUnpackPutsTheFilesOfAnExtraBesideTheProgram(t *testing.T) {

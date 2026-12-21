@@ -25,11 +25,12 @@ type Archive struct {
 	// Verified is true when a key that Spork pins signed the manifest that
 	// names the archive.
 	Verified bool
-	// Channel is the source of the archive, such as "upstream". Empty means
-	// "upstream".
+	// Channel is the source of the archive, such as "upstream". Resolve sets
+	// it; an install refuses an archive without one.
 	Channel string
-	// ChecksumSource says where the SHA-256 of the archive comes from: one of
-	// the apitypes.EngineChecksum values. An archive with no source is refused.
+	// ChecksumSource says where the SHA-256 of the archive and of each extra
+	// comes from: one of the apitypes.EngineChecksum values. Any other value,
+	// and "signed_manifest" on an archive that is not Verified, is refused.
 	ChecksumSource string
 	// Extras are the archives of the same release. Each is downloaded with
 	// its own SHA-256 and unpacked beside the program.
@@ -44,12 +45,6 @@ type ArchiveFile struct {
 	SHA256    string
 }
 
-// Source is one source of releases that a channel knows, such as the
-// upstream project or a build of it.
-type Source struct {
-	ID, Repository string
-}
-
 // Channel is what an install job needs to know of one engine: where its
 // releases are, how to check a release, and how its copy is laid out. The
 // knowledge is the adapter's; this interface keeps the job the same for
@@ -62,9 +57,6 @@ type Channel interface {
 	// Feed is the release feed of the repository repo. A channel may keep a
 	// feed of its own for the default repository.
 	Feed(repo Repo) fetch.Feed
-	// Sources are the sources that the channel knows. A channel with one
-	// source returns one.
-	Sources() []Source
 	// SourceOf is the ID of the source that repo belongs to, such as
 	// "upstream".
 	SourceOf(repo Repo) string
@@ -76,10 +68,6 @@ type Channel interface {
 	// key that Spork pins. Empty means that the engine has no pinned key, so
 	// no release of it is verified.
 	SignatureAssets(repo Repo) []string
-	// ChecksumSource says where the checksums of repo come from: one of the
-	// apitypes.EngineChecksum values. Empty means that the channel states no
-	// way to verify a file, and an install from repo is refused.
-	ChecksumSource(repo Repo) string
 	// ReleaseVersion returns the version of a release of repo, which is the
 	// tag without its "v" prefix, whether the release is a pre-release, and
 	// whether the release belongs to the channel at all. The version is a
@@ -146,12 +134,6 @@ func (c basaltChannel) Feed(repo Repo) fetch.Feed {
 	return repo.Feed
 }
 
-// Sources returns the one source of Basalt, with the default repository.
-func (c basaltChannel) Sources() []Source {
-	def, _ := DefaultRepo(engine.Basalt)
-	return []Source{{ID: basaltSource, Repository: def}}
-}
-
 // SourceOf returns the source of Basalt.
 func (c basaltChannel) SourceOf(Repo) string { return basaltSource }
 
@@ -160,15 +142,6 @@ func (c basaltChannel) ChecksumAssets(Repo) []string { return []string{basalt.Ma
 
 // SignatureAssets returns the signature of the manifest.
 func (c basaltChannel) SignatureAssets(Repo) []string { return []string{basalt.SignatureName} }
-
-// ChecksumSource returns the signed manifest from the default repository, and
-// the manifest of the publisher from another one.
-func (c basaltChannel) ChecksumSource(repo Repo) string {
-	if repo.Default {
-		return apitypes.EngineChecksumSigned
-	}
-	return apitypes.EngineChecksumPublisher
-}
 
 // ReleaseVersion returns the version of a Basalt release: three numbers with
 // an optional suffix. A release that the publisher marked as a pre-release
