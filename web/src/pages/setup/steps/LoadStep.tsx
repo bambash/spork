@@ -18,7 +18,9 @@ import styles from "../Setup.module.css";
 export function LoadStep({ facts, onDo }: { readonly facts: SetupFacts; readonly onDo: (id: StepId) => void }) {
   const t = useT();
   const load = useLoadModel();
-  const target = loadOrder(facts.served, facts.instances)[0] ?? null;
+  const first = loadOrder(facts.served, facts.instances)[0] ?? null;
+  // A model with no name shows its ID, so the button never reads "Load " alone.
+  const target = first === null ? null : { ...first, name: first.name === "" ? first.id : first.name };
   const start = (): void => {
     if (target !== null) {
       load.mutate({ model: target.id });

@@ -71,10 +71,30 @@ describe("setupView", () => {
     expect(stateOf(view, "folder")).toBe("current");
   });
 
-  test("a set main folder, or a model that a working engine serves, counts the folder step as done", () => {
+  test("a set main folder counts the folder step as done", () => {
     const engines = answered({ engines: [working] });
     expect(stateOf(setupView(firstRun({ engines, folders: answered({ dir: "/models/main", extra_dirs: [] }) })), "folder")).toBe("done");
-    expect(stateOf(setupView(firstRun({ engines, models: answered({ models: [servedModel] }) })), "folder")).toBe("done");
+  });
+
+  test("a model that a working engine serves does not make the folder step done, and the step is to do", () => {
+    const view = setupView(firstRun({ engines: answered({ engines: [working] }), models: answered({ models: [servedModel] }) }));
+    expect(stateOf(view, "folder")).toBe("current");
+  });
+
+  test("a folder step that the daemon does not offer is not done, even with a model served", () => {
+    const view = steps(
+      setupView(
+        firstRun({
+          engines: answered({ engines: [working] }),
+          folders: { data: undefined, failed: false, off: true },
+          models: answered({ models: [servedModel] }),
+        }),
+      ),
+    );
+    const folder = view.steps.find((step) => step.id === "folder");
+    expect(folder?.done).toBe(false);
+    expect(folder?.offered).toBe(false);
+    expect(view.current).toBe("load");
   });
 
   test("a model that no working engine serves does not count", () => {
@@ -185,18 +205,18 @@ describe("setupView", () => {
     expect(steps(view).current).toBe("engine");
   });
 
-  test("in demo mode the engine, folder and model steps are done and the load step is current", () => {
+  test("in demo mode the engine and model steps are done, the folder step is not offered, and the load step is current", () => {
     const view = setupView(
       firstRun({
         meta: answered({ ...fakeMeta, demo: true }),
         engines: answered({ engines: [fakeEngine] }),
         models: answered({ models: [fakeModel] }),
-        folders: answered({ dir: "", extra_dirs: [] }),
+        folders: { data: undefined, failed: false, off: true },
       }),
     );
     expect(stateOf(view, "engine")).toBe("done");
-    expect(stateOf(view, "folder")).toBe("done");
     expect(stateOf(view, "model")).toBe("done");
+    expect(steps(view).steps.find((step) => step.id === "folder")?.offered).toBe(false);
     expect(stateOf(view, "load")).toBe("current");
   });
 });

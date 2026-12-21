@@ -1,14 +1,14 @@
 import type { ReactNode } from "react";
 import { useLocation } from "wouter";
 
-import type { Engine, HubDownload } from "../../../api/types.gen";
+import type { CatalogProvenance, Engine, HubDownload } from "../../../api/types.gen";
 import { useT, type Translate } from "../../../strings";
 import { Button } from "../../../ui/Button";
 import { Disclosure } from "../../../ui/Disclosure";
 import { formatAmount, sizeText } from "../../../ui/format";
 import { Notice } from "../../../ui/Notice";
 import { Spinner } from "../../../ui/Spinner";
-import { CATALOG_FEATURE, catalogRequest, sourceText, useCatalog, variantTitle } from "../../discover/catalogData";
+import { CATALOG_FEATURE, catalogRequest, sourceName, sourceText, useCatalog, variantTitle } from "../../discover/catalogData";
 import {
   DOWNLOADS_FEATURE,
   actionKey,
@@ -135,15 +135,7 @@ export function ModelStep({
       <p className={styles.quiet}>
         {free === null ? t("setup.model.size", { size }) : t("setup.model.sizeFree", { size, free })}
       </p>
-      {speed === null ? null : (
-        <p className={styles.quiet}>
-          {t("setup.model.measured", {
-            device: speed.device,
-            tokens: formatAmount(speed.tokens),
-            source: sourceText(t, speed.source),
-          })}
-        </p>
-      )}
+      {speed === null ? null : <p className={styles.quiet}>{measuredText(t, speed)}</p>}
 
       {primaryJob === null ? (
         <>
@@ -186,7 +178,24 @@ export function ModelStep({
 
 /** The name of a pick: its family, and its variant as the catalog titles it. */
 function pickTitle(t: Translate, pick: CatalogPick): string {
-  return `${pick.family.name} ${variantTitle(t, pick.variant)}`;
+  return [pick.family.name, variantTitle(t, pick.variant)].filter((part) => part !== "").join(" ");
+}
+
+/**
+ * The measured speed of a pick, with the device and the source when the
+ * catalog gives them. A device or a source that is empty is left out, so the
+ * line never shows a label with no value.
+ */
+function measuredText(t: Translate, speed: { readonly device: string; readonly tokens: number; readonly source: CatalogProvenance }): string {
+  const tokens = formatAmount(speed.tokens);
+  const source = sourceName(speed.source);
+  if (speed.device === "") {
+    return t("setup.model.measuredBare", { tokens });
+  }
+  if (source === "") {
+    return t("setup.model.measuredNoSource", { device: speed.device, tokens });
+  }
+  return t("setup.model.measured", { device: speed.device, tokens, source: sourceText(t, speed.source) });
 }
 
 /** The line of a running download: its name, then its details. A trailing period in the details is not doubled. */

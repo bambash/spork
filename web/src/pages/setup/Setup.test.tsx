@@ -252,6 +252,7 @@ describe("the setup page: the steps", () => {
     const stream = new ChatStream();
     daemon.chatHandler = () => stream.response;
     await renderSetup(daemon);
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Say hello in one sentence.");
     await user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(daemon.chats).toHaveLength(1));
     expect(daemon.chats[0]).toMatchObject({ model: "demo-chat", messages: [{ role: "user", content: "Say hello in one sentence." }] });
@@ -326,7 +327,9 @@ describe("the setup page: demo mode", () => {
     daemon.chatHandler = () => stream.response;
     await renderSetup(daemon);
     expect(stepOf("1. Install an engine")).toHaveAttribute("data-state", "done");
-    expect(stepOf("2. Choose a models folder")).toHaveAttribute("data-state", "done");
+    expect(stepOf("2. Choose a models folder")).toHaveAttribute("data-state", "off");
+    expect(within(stepOf("2. Choose a models folder")).getByText("This Spork does not offer this step. The other steps still work.")).toBeInTheDocument();
+    expect(screen.queryByText(/Models folder:/)).not.toBeInTheDocument();
     expect(stepOf("3. Download a model")).toHaveAttribute("data-state", "done");
     expect(stepOf("4. Load the model")).toHaveAttribute("data-state", "current");
 
@@ -697,5 +700,50 @@ describe("the setup page: the other models", () => {
     await waitFor(() => expect(daemon.hubDownloads).toHaveLength(1));
     await user.click(screen.getByRole("button", { name: "Other models (1)" }));
     expect(screen.getByRole("button", { name: /^Download Heron 7B Q8_0/ })).toBeDisabled();
+  });
+});
+
+describe("the setup page: no line ends with an empty value", () => {
+  /** The states of the page whose text the table scans. Invented values. */
+  const states: [string, () => FakeDaemon][] = [
+    ["a first run", () => realMachine(new FakeDaemon())],
+    ["the demo", () => demoDaemon()],
+    [
+      "a set folder",
+      () => {
+        const daemon = realMachine(new FakeDaemon());
+        daemon.engines = [basalt];
+        daemon.modelFolders = { dir: "/models/main", extra_dirs: [] };
+        return daemon;
+      },
+    ],
+    [
+      "a folder the daemon does not offer",
+      () => {
+        const daemon = realMachine(new FakeDaemon());
+        daemon.engines = [basalt];
+        daemon.folderService = "off";
+        return daemon;
+      },
+    ],
+    [
+      "a loaded model with no name",
+      () => {
+        const daemon = readyToLoad();
+        daemon.models = [{ ...fakeModel, engine: "fake" }];
+        daemon.engines = [fakeEngine];
+        daemon.instances = [fakeInstance({ state: "ready", model: "demo-chat", model_name: "", served_name: "demo-chat" })];
+        return daemon;
+      },
+    ],
+  ];
+
+  test.each(states)("%s: no line of the page ends with a colon", async (_name, build) => {
+    const { container } = await renderSetup(build());
+    const lines = [...container.querySelectorAll("p, span, h2, li, button, label")];
+    expect(lines.length).toBeGreaterThan(0);
+    for (const line of lines) {
+      expect(line.textContent?.trim() ?? "", line.outerHTML.slice(0, 80)).not.toMatch(/:\s*$/);
+    }
   });
 });

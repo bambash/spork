@@ -70,6 +70,13 @@ function DoctorLine() {
 function DoctorResult({ report, link }: { readonly report: DoctorReport; readonly link: ReactNode }) {
   const t = useT();
   const grade = report.grade;
+  if (grade === "") {
+    return (
+      <p className={styles.line}>
+        {t("setup.doctor.noGrade")} {link}
+      </p>
+    );
+  }
   if (grade === "C") {
     const failed = report.groups.flatMap((group) => group.findings).filter((finding) => finding.status === DoctorFail);
     return (
@@ -191,20 +198,31 @@ function viewOf(step: SetupStep, current: StepId | null, skipped: readonly StepI
 /** The one line of a done step, from the facts that show it. The reply names the model of this visit, so a later unload does not blank it. */
 function doneText(t: Translate, id: StepId, facts: SetupFacts, reply: Reply | null): string | undefined {
   switch (id) {
-    case "engine":
-      return t("home.start.engine.done", { engine: facts.workingEngine?.name ?? "" });
-    case "folder":
-      return facts.freeBytes === null
+    case "engine": {
+      const name = facts.workingEngine?.name ?? "";
+      return name === "" ? t("setup.engine.doneUnnamed") : t("home.start.engine.done", { engine: name });
+    }
+    case "folder": {
+      // The folder step is done only with a folder, so the path is never empty.
+      const free = facts.freeBytes === null ? null : sizeText(t, facts.freeBytes);
+      return free === null
         ? t("setup.folder.done", { path: facts.folder })
-        : t("setup.folder.doneFree", { path: facts.folder, free: sizeText(t, facts.freeBytes) ?? t("reading.none") });
+        : t("setup.folder.doneFree", { path: facts.folder, free });
+    }
     case "model":
       return t("home.start.model.done", { count: facts.served.length });
-    case "load":
-      return t("home.start.load.done", { model: facts.ready?.model_name ?? "" });
-    case "reply":
-      return t("setup.reply.done", { model: reply?.model ?? facts.ready?.model_name ?? "" });
-    case "connect":
-      return t("home.start.connect.done", { tool: facts.applied?.title ?? "" });
+    case "load": {
+      const model = facts.ready?.model_name ?? "";
+      return model === "" ? t("setup.load.doneUnnamed") : t("home.start.load.done", { model });
+    }
+    case "reply": {
+      const model = reply?.model ?? facts.ready?.model_name ?? "";
+      return model === "" ? t("setup.reply.doneUnnamed") : t("setup.reply.done", { model });
+    }
+    case "connect": {
+      const tool = facts.applied?.title ?? "";
+      return tool === "" ? t("setup.connect.doneUnnamed") : t("home.start.connect.done", { tool });
+    }
   }
 }
 

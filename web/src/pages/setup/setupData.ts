@@ -86,7 +86,6 @@ export interface SetupInput {
 
 /** What the steps know: the facts of the reads, in the shape the steps use. */
 export interface SetupFacts {
-  readonly demo: boolean;
   readonly engines: readonly Engine[];
   /** The first engine that works, or null. */
   readonly workingEngine: Engine | null;
@@ -151,7 +150,6 @@ export function setupView(input: SetupInput): SetupView {
   if ([meta, engines, models, folders, fleet, integrations].some((item) => waiting(item)) || meta.data === undefined) {
     return { kind: "loading" };
   }
-  const demo = meta.data.demo === true;
   const features = meta.data.features;
   const engineList = engines.data?.engines ?? [];
   const working = engineList.filter((engine) => engine.state === EngineStateWorking);
@@ -161,7 +159,6 @@ export function setupView(input: SetupInput): SetupView {
   const newest = currentInstance(instances);
   const folderData = folders.data ?? { dir: "", extra_dirs: [] };
   const facts: SetupFacts = {
-    demo,
     engines: engineList,
     workingEngine: working[0] ?? null,
     folder: folderData.dir,
@@ -176,11 +173,13 @@ export function setupView(input: SetupInput): SetupView {
     replied: input.replied,
   };
 
-  // Demo mode has the pretend engine and models, so its first three steps are done.
+  // A step is done only from its own data. The folder step needs a folder
+  // that the daemon offers: a folder that is not offered is not done, and a
+  // model in another folder does not make the folder step done.
   const steps: SetupStep[] = [
-    stepOf("engine", facts.demo || facts.workingEngine !== null, engines.off !== true, engines),
-    stepOf("folder", facts.demo || facts.folder !== "" || served.length > 0, folders.off !== true, folders),
-    stepOf("model", facts.demo || served.length > 0, models.off !== true, models),
+    stepOf("engine", facts.workingEngine !== null, engines.off !== true, engines),
+    stepOf("folder", folders.off !== true && facts.folder !== "", folders.off !== true, folders),
+    stepOf("model", served.length > 0, models.off !== true, models),
     stepOf("load", facts.ready !== null, fleet.off !== true, fleet),
     stepOf("reply", facts.replied, features.includes(CHAT_FEATURE), undefined),
     stepOf("connect", facts.applied !== null, integrations.off !== true, integrations),
