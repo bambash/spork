@@ -1,0 +1,324 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/prep"
+	"github.com/bambash/spork/internal/proc"
+)
+
+// stubPrep is the conversion service of a test. It records each call.
+type stubPrep struct {
+	calls    []string
+	overview apitypes.PrepOverview
+	plan     apitypes.PrepPlan
+	job      apitypes.PrepJob
+	list     apitypes.PrepJobList
+	err      error
+}
+
+var _ Prep = (*stubPrep)(nil)
+
+func (s *stubPrep) Overview(context.Context) (apitypes.PrepOverview, error) {
+	s.calls = append(s.calls, "overview")
+	return s.overview, s.err
+}
+
+func (s *stubPrep) Plan(_ context.Context, req apitypes.PrepRequest) (apitypes.PrepPlan, error) {
+	s.calls = append(s.calls, "plan "+req.ModelID+" "+req.RecipeID)
+	return s.plan, s.err
+}
+
+func (s *stubPrep) Start(_ context.Context, req apitypes.PrepRequest) (apitypes.PrepJob, error) {
+	s.calls = append(s.calls, "start "+req.ModelID+" "+req.RecipeID)
+	return s.job, s.err
+}
+
+func (s *stubPrep) Jobs(context.Context) (apitypes.PrepJobList, error) {
+	s.calls = append(s.calls, "jobs")
+	return s.list, s.err
+}
+
+func (s *stubPrep) Cancel(_ context.Context, id string) (apitypes.PrepJob, error) {
+	s.calls = append(s.calls, "cancel "+id)
+	return s.job, s.err
+}
+
+// testModelID and testRecipeID are invented names of the library and of the table.
+const (
+	testModelID  = "gguf-7f3a9c2e1b04"
+	testRecipeID = "gguf-deepseek41"
+)
+
+// prepRequests are one request of each prep route, with the admin token.
+func prepRequests(h *harness) []*http.Request {
+	body := `{"model_id":"` + testModelID + `","recipe_id":"` + testRecipeID + `"}`
+	return []*http.Request{
+		request(http.MethodGet, "/api/v1/prep", withBearer(h.token), withHost(h.host)),
+		request(http.MethodPost, "/api/v1/prep/plan", withBearer(h.token), withHost(h.host), withJSON(body)),
+		request(http.MethodGet, "/api/v1/prep/jobs", withBearer(h.token), withHost(h.host)),
+		request(http.MethodPost, "/api/v1/prep/jobs", withBearer(h.token), withHost(h.host), withJSON(body)),
+		request(http.MethodPost, "/api/v1/prep/jobs/"+testJobID+"/cancel", withBearer(h.token), withHost(h.host)),
+	}
+}
+
+func TestPrepRoutesNeedTheService(t *testing.T) {
+	h := newHarness(t)
+	for _, req := range prepRequests(h) {
+		t.Run(req.Method+" "+req.URL.Path, func(t *testing.T) {
+			info := wantError(t, h.serve(req), http.StatusServiceUnavailable, "not_available")
+			if info.Detail["feature"] != "prep" {
+				t.Errorf("detail = %v, want the feature prep", info.Detail)
+			}
+		})
+	}
+}
+
+func TestPrepOverviewSendsLists(t *testing.T) {
+	stub := &stubPrep{}
+	h := newHarness(t, func(o *Options) { o.Services.Prep = stub })
+	rec := h.serve(prepRequests(h)[0])
+	wantStatus(t, rec, http.StatusOK)
+	for _, want := range []string{`"recipes":[]`, `"sources":[]`, `"jobs":[]`} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("overview body lacks %s: %s", want, rec.Body.String())
+		}
+	}
+}
+
+func TestPrepPlanDecodesTheRequest(t *testing.T) {
+	stub := &stubPrep{}
+	h := newHarness(t, func(o *Options) { o.Services.Prep = stub })
+	reqs := prepRequests(h)
+
+	bad := h.serve(request(http.MethodPost, "/api/v1/prep/plan", withBearer(h.token), withHost(h.host), withJSON(`{"model_id":`)))
+	wantError(t, bad, http.StatusBadRequest, apitypes.CodeInvalidJSON)
+
+	rec := h.serve(reqs[1])
+	wantStatus(t, rec, http.StatusOK)
+	for _, want := range []string{`"command":[]`, `"notices":[]`, `"blockers":[]`} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("plan body lacks %s: %s", want, rec.Body.String())
+		}
+	}
+	if strings.Join(stub.calls, "|") != "plan "+testModelID+" "+testRecipeID {
+		t.Errorf("calls = %q, want only the plan with the two IDs", stub.calls)
+	}
+}
+
+func TestPrepStartAnswers202(t *testing.T) {
+	stub := &stubPrep{job: apitypes.PrepJob{ID: testJobID, State: apitypes.PrepJobRunning}}
+	h := newHarness(t, func(o *Options) { o.Services.Prep = stub })
+	rec := h.serve(prepRequests(h)[3])
+	wantStatus(t, rec, http.StatusAccepted)
+	for _, want := range []string{`"log_tail":[]`, `"warnings":[]`} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("start body lacks %s: %s", want, rec.Body.String())
+		}
+	}
+}
+
+func TestPrepCancelAnswersTheJob(t *testing.T) {
+	stub := &stubPrep{job: apitypes.PrepJob{ID: testJobID, State: apitypes.PrepJobCancelled, Code: apitypes.PrepFailureCancelled}}
+	h := newHarness(t, func(o *Options) { o.Services.Prep = stub })
+	rec := h.serve(prepRequests(h)[4])
+	wantStatus(t, rec, http.StatusOK)
+	if !strings.Contains(rec.Body.String(), `"state":"cancelled"`) {
+		t.Errorf("cancel body lacks the state: %s", rec.Body.String())
+	}
+	if strings.Join(stub.calls, "|") != "cancel "+testJobID {
+		t.Errorf("calls = %q, want the cancel of the job", stub.calls)
+	}
+}
+
+// TestPrepErrorStatuses walks every code of the route table. A refusal goes
+// to the caller with its status and its detail. A code that is not a refusal
+// is a failure of the daemon, and the converter text does not reach the caller.
+func TestPrepErrorStatuses(t *testing.T) {
+	statuses := map[string]int{
+		apitypes.CodePrepRecipeNotFound:     http.StatusNotFound,
+		apitypes.CodePrepSourceNotFound:     http.StatusNotFound,
+		apitypes.CodePrepJobNotFound:        http.StatusNotFound,
+		apitypes.CodePrepRecipeNotForSource: http.StatusConflict,
+		apitypes.CodePrepJobRunning:         http.StatusConflict,
+		apitypes.CodePrepJobEnded:           http.StatusConflict,
+		apitypes.CodePrepModelLoaded:        http.StatusConflict,
+		apitypes.CodePrepRAMLow:             http.StatusConflict,
+		apitypes.CodePrepNoSpace:            http.StatusConflict,
+		apitypes.CodePrepNoModelsFolder:     http.StatusConflict,
+		apitypes.CodePrepOutputExists:       http.StatusConflict,
+		apitypes.CodePrepNoEngine:           http.StatusConflict,
+		apitypes.CodePrepConverterMissing:   http.StatusConflict,
+		apitypes.CodePrepSourceUnreadable:   http.StatusConflict,
+		apitypes.CodePrepNameReserved:       http.StatusConflict,
+		apitypes.CodePrepNoHardLink:         http.StatusConflict,
+	}
+	stub := &stubPrep{}
+	h := newHarness(t, func(o *Options) { o.Services.Prep = stub })
+	for code, want := range statuses {
+		t.Run(code, func(t *testing.T) {
+			stub.err = &prep.Error{Code: code, Message: "A message for people.", Detail: map[string]any{"name": "x"}}
+			rec := h.serve(prepRequests(h)[3])
+			wantStatus(t, rec, want)
+			if !strings.Contains(rec.Body.String(), `"code":"`+code+`"`) || !strings.Contains(rec.Body.String(), `"name":"x"`) {
+				t.Errorf("body = %s, want the code and the detail", rec.Body.String())
+			}
+		})
+	}
+
+	t.Run("a failure of the daemon", func(t *testing.T) {
+		stub.err = fmt.Errorf("read the source: %w", errors.New("the converter said the file secret.gguf is bad"))
+		rec := h.serve(prepRequests(h)[3])
+		info := wantError(t, rec, http.StatusInternalServerError, apitypes.CodeInternalError)
+		if strings.Contains(rec.Body.String(), "secret") || info.Message == "" {
+			t.Errorf("body = %s, want no text of the error", rec.Body.String())
+		}
+	})
+	t.Run("a converter failure is not a refusal", func(t *testing.T) {
+		stub.err = &prep.Error{Code: apitypes.PrepFailureConverter, Message: "convert: a line of the converter"}
+		rec := h.serve(prepRequests(h)[3])
+		wantError(t, rec, http.StatusInternalServerError, apitypes.CodeInternalError)
+		if strings.Contains(rec.Body.String(), "a line of the converter") {
+			t.Errorf("body = %s, want no line of the converter", rec.Body.String())
+		}
+	})
+}
+
+// TestAnyPrepSessionMayConvert: the request names a model and a recipe only,
+// so a limited session may start, plan and cancel a conversion, as the
+// route table says.
+func TestAnyPrepSessionMayConvert(t *testing.T) {
+	m := newNetworkMachine()
+	stub := &stubPrep{job: apitypes.PrepJob{ID: testJobID, State: apitypes.PrepJobRunning}}
+	h := newHarness(t, onEveryAddress(m), func(o *Options) { o.Services.Prep = stub })
+	network := h.signInFrom(testRemote)
+	body := `{"model_id":"` + testModelID + `","recipe_id":"` + testRecipeID + `"}`
+
+	plan := h.serve(request(http.MethodPost, "/api/v1/prep/plan", withBearer(network), withRemote(testRemote), withJSON(body)))
+	wantStatus(t, plan, http.StatusOK)
+	start := h.serve(request(http.MethodPost, "/api/v1/prep/jobs", withBearer(network), withRemote(testRemote), withJSON(body)))
+	wantStatus(t, start, http.StatusAccepted)
+	cancel := h.serve(request(http.MethodPost, "/api/v1/prep/jobs/"+testJobID+"/cancel", withBearer(network), withRemote(testRemote)))
+	wantStatus(t, cancel, http.StatusOK)
+
+	want := strings.Join([]string{"plan " + testModelID + " " + testRecipeID, "start " + testModelID + " " + testRecipeID, "cancel " + testJobID}, "|")
+	if strings.Join(stub.calls, "|") != want {
+		t.Errorf("calls = %q, want %q", stub.calls, want)
+	}
+}
+
+// fakeConversionParts are the dependencies of a real prep service in a test.
+// Each one reports a library and a machine that let a start reach the fleet check.
+type fakeConversionParts struct{}
+
+func (fakeConversionParts) List(context.Context) ([]prep.Source, error) { return nil, nil }
+
+func (fakeConversionParts) Get(context.Context, string) (prep.Source, error) {
+	return prep.Source{}, prep.ErrSourceNotFound
+}
+
+func (fakeConversionParts) Basalt(context.Context) (prep.Engine, error) {
+	return prep.Engine{Version: "0.10.0", Root: "x", Python: "x", Healthy: true, Default: true}, nil
+}
+
+func (fakeConversionParts) State(string, prep.Engine) string { return apitypes.PrepConverterReady }
+
+func (fakeConversionParts) Ensure(context.Context, string, prep.Engine, func(done, total int64)) (prep.Converter, error) {
+	return prep.Converter{}, errors.New("not used")
+}
+
+func (fakeConversionParts) Start(context.Context, proc.Spec) (proc.Identity, error) {
+	return proc.Identity{}, errors.New("not used")
+}
+
+func (fakeConversionParts) Wait(context.Context, proc.Identity) (int, bool, error) {
+	return 0, false, errors.New("not used")
+}
+
+func (fakeConversionParts) Stop(context.Context, proc.Identity, proc.StopOptions) error { return nil }
+
+func (fakeConversionParts) Alive(proc.Identity) bool { return false }
+
+// busyFleet reports one instance that may run.
+type busyFleet struct{}
+
+func (busyFleet) Busy() int { return 1 }
+
+// freeMemory reports no free RAM figure, so the RAM check gives a notice only.
+type freeMemory struct{}
+
+func (freeMemory) AvailableRAM() (int64, bool) { return 0, false }
+
+// TestPrepStartRefusesWhileAModelIsLoaded runs the real service with a fleet
+// that holds an instance. A start is refused with prep_model_loaded and the
+// count of instances, and nothing starts.
+func TestPrepStartRefusesWhileAModelIsLoaded(t *testing.T) {
+	parts := fakeConversionParts{}
+	// The start checks that the model file can be read. The file is empty and
+	// is never converted.
+	file := filepath.Join(t.TempDir(), "example.gguf")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := prep.New(prep.Options{
+		Layout:     config.Layout{Home: t.TempDir()},
+		ModelsDir:  func() string { return t.TempDir() },
+		Sources:    modelSources{parts, testSource(file)},
+		Engines:    parts,
+		Converters: parts,
+		Procs:      parts,
+		Fleet:      busyFleet{},
+		Memory:     freeMemory{},
+		FreeSpace:  func(string) (uint64, error) { return 1 << 40, nil },
+	})
+	if err != nil {
+		t.Fatalf("prep.New: %v", err)
+	}
+	h := newHarness(t, func(o *Options) { o.Services.Prep = svc })
+	rec := h.serve(prepRequests(h)[3])
+	info := wantError(t, rec, http.StatusConflict, apitypes.CodePrepModelLoaded)
+	if fmt.Sprint(info.Detail["instances"]) != "1" {
+		t.Errorf("detail = %v, want the instance count 1", info.Detail)
+	}
+}
+
+// modelSources lists one GGUF model of the library, with the architecture of
+// its recipe.
+type modelSources struct {
+	fakeConversionParts
+	src prep.Source
+}
+
+func (m modelSources) List(context.Context) ([]prep.Source, error) {
+	return []prep.Source{m.src}, nil
+}
+
+func (m modelSources) Get(_ context.Context, id string) (prep.Source, error) {
+	if id != testModelID {
+		return prep.Source{}, prep.ErrSourceNotFound
+	}
+	return m.src, nil
+}
+
+// testSource is an invented model of the library that lives at path.
+func testSource(path string) prep.Source {
+	return prep.Source{
+		ModelID:      testModelID,
+		Title:        "Example model",
+		Kind:         prep.SourceGGUF,
+		Path:         path,
+		Files:        []string{path},
+		Bytes:        1 << 30,
+		Architecture: "deepseek41",
+		Stamp:        "1:1:0",
+	}
+}

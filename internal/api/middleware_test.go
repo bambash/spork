@@ -578,6 +578,7 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 	s.srv.services.Catalog = &fakeCatalog{}
 	s.srv.services.ModelSettings = &stubModelSettings{out: fakeEngineSettings(t)}
 	s.srv.services.EngineInstalls = &stubEngineInstalls{}
+	s.srv.services.Prep = &stubPrep{}
 	notes := notify.Open(notify.Options{Path: filepath.Join(t.TempDir(), notify.FileName)})
 	note, _, err := notes.Raise(t.Context(), notify.Notice{
 		Kind: apitypes.NotifyKindDownloadFinished, Key: "download_finished|d-1a2b3c4d",
@@ -683,6 +684,11 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 		request(http.MethodPost, "/api/v1/hub/downloads/d-0a0b0c0d/resume", at, withBearer(s.token)),
 		request(http.MethodPost, "/api/v1/hub/downloads/d-0a0b0c0d/retry", at, withBearer(s.token)),
 		request(http.MethodPost, "/api/v1/hub/downloads/d-0a0b0c0d/cancel", at, withBearer(s.token), withJSON(`{"remove_files":true}`)),
+		request(http.MethodGet, "/api/v1/prep", at, withBearer(s.token)),
+		request(http.MethodPost, "/api/v1/prep/plan", at, withBearer(s.token), withJSON(`{"model_id":"gguf-7f3a9c2e1b04","recipe_id":"gguf-deepseek41"}`)),
+		request(http.MethodGet, "/api/v1/prep/jobs", at, withBearer(s.token)),
+		request(http.MethodPost, "/api/v1/prep/jobs", at, withBearer(s.token), withJSON(`{"model_id":"gguf-7f3a9c2e1b04","recipe_id":"gguf-deepseek41"}`)),
+		request(http.MethodPost, "/api/v1/prep/jobs/p-0a0b0c0d0e0f/cancel", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/integrations", at, withBearer(s.token)),
 		request(http.MethodPost, "/api/v1/integrations/claude-code/preview", at, withBearer(s.token)),
 		request(http.MethodPost, "/api/v1/integrations/claude-code/apply", at, withBearer(s.token), withJSON(`{"token":"example-token"}`)),
