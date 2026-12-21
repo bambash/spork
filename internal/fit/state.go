@@ -1,0 +1,420 @@
+package fit
+
+import (
+	"strings"
+)
+
+// evalState holds what one Evaluate resolves once: the coefficients of the
+// engine, the cleaned inputs and the context that the engine's terms need.
+// The values that a term needs are read from here, and never from Input, so
+// a negative value is read as unset in one place.
+type evalState struct {
+	in       Input
+	c        Coefficients
+	ec       EngineCoefficients
+	engineOK bool
+	s        Settings
+	m        Machine
+	geom     Geometry
+	reasons  reasonSet
+	planUse  PlanUse
+	// plan is set only when the plan is used.
+	plan *EnginePlan
+
+	size      int64
+	sizeKnown bool
+	modelCtx  int64
+	// tokens is the number of cache cells of one request. It is the context
+	// times the slots of the engine.
+	tokens   int64
+	tokensOK bool
+
+	kt, vt      cacheType
+	typesOK     bool
+	typeReason  Reason
+	utilPerMill int64
+
+	gpuCap    int64
+	gpuCapOK  bool
+	gpuCapSrc Source
+}
+
+// cacheType is the size of one element of a cache, as a fraction of bytes.
+type cacheType struct {
+	num int64
+	den int64
+}
+
+func newState(in Input, c Coefficients) *evalState {
+	st := &evalState{in: in, c: c, planUse: PlanNone}
+	if !knownEngine(in.Engine) {
+		st.reasons.add(ReasonInputInvalid)
+		return st
+	}
+	ec, ok := c.engine(in.Engine)
+	if !ok {
+		return st
+	}
+	st.ec = ec
+	st.engineOK = true
+	st.cleanModel()
+	st.cleanMachine()
+	st.cleanSettings()
+	st.cleanPlan()
+	st.resolveContext()
+	st.resolveTypes()
+	st.resolveGPUCap()
+	return st
+}
+
+func (st *evalState) missingEngine() Verdict {
+	if knownEngine(st.in.Engine) {
+		st.reasons.add(ReasonCoefficientMissing)
+	}
+	limits := make([]Limit, 0, 5)
+	for _, code := range []LimitCode{LimitGPUMemory, LimitWindowsRAM, LimitLockedRAM, LimitCommit, LimitDisk} {
+		limits = append(limits, Limit{Code: code, Status: StatusUnknown})
+	}
+	return Verdict{
+		Label:   LabelTight,
+		Limits:  limits,
+		Plan:    PlanNone,
+		Reasons: st.reasons.list(),
+	}
+}
+
+func (st *evalState) cleanModel() {
+	m := st.in.Model
+	switch {
+	case m.SizeBytes > 0:
+		st.size, st.sizeKnown = m.SizeBytes, true
+	case m.SizeBytes < 0:
+		st.reasons.add(ReasonInputInvalid)
+	default:
+		// A size of 0 is a size that was not read.
+		st.reasons.add(ReasonReadingMissing)
+	}
+	if m.ContextTokens < 0 {
+		st.reasons.add(ReasonInputInvalid)
+	} else {
+		st.modelCtx = m.ContextTokens
+	}
+	st.geom = st.cleanGeometry(m.Geometry)
+}
+
+// cleanGeometry sets a field that is negative, or too large for the arithmetic,
+// to unknown. Such a field makes the cache unknown.
+func (st *evalState) cleanGeometry(g Geometry) Geometry {
+	fix := func(v int64) int64 {
+		if v < 0 || v > maxGeometryValue {
+			st.reasons.add(ReasonInputInvalid)
+			return 0
+		}
+		return v
+	}
+	return Geometry{
+		Layers:    fix(g.Layers),
+		KVLayers:  fix(g.KVLayers),
+		KVHeads:   fix(g.KVHeads),
+		KeyDim:    fix(g.KeyDim),
+		ValueDim:  fix(g.ValueDim),
+		LatentDim: fix(g.LatentDim),
+	}
+}
+
+// cleanMachine keeps the readings that are positive. A reading that is not
+// positive is not read.
+func (st *evalState) cleanMachine() {
+	m := st.in.Machine
+	out := Machine{}
+	if m.GPUShareBytes > 0 {
+		out.GPUShareBytes = m.GPUShareBytes
+	}
+	if m.WindowsRAMBytes > 0 {
+		out.WindowsRAMBytes = m.WindowsRAMBytes
+	}
+	out.AvailableRAMBytes = cleanReading(m.AvailableRAMBytes)
+	out.CommitChargeBytes = cleanReading(m.CommitChargeBytes)
+	out.CommitLimitBytes = cleanReading(m.CommitLimitBytes)
+	out.DiskFreeBytes = cleanReading(m.DiskFreeBytes)
+	st.m = out
+}
+
+func cleanReading(p *int64) *int64 {
+	if p == nil || *p < 0 {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+// cleanSettings keeps each setting that is positive, and sets the others to
+// unset. A negative value adds the reason input_invalid.
+func (st *evalState) cleanSettings() {
+	s := st.in.Settings
+	out := Settings{
+		KType:     s.KType,
+		VType:     s.VType,
+		CPUMoE:    s.CPUMoE,
+		MMap:      s.MMap,
+		KVOffload: s.KVOffload,
+	}
+	out.ContextTokens = st.posInt(s.ContextTokens)
+	out.MaxRunning = st.posInt(s.MaxRunning)
+	out.KVResidentTokens = st.posInt(s.KVResidentTokens)
+	out.ResidentBudgetBytes = st.posPtr(s.ResidentBudgetBytes)
+	out.VRAMReserveBytes = st.posPtr(s.VRAMReserveBytes)
+	out.RAMReserveBytes = st.posPtr(s.RAMReserveBytes)
+	out.ExpertCacheBytes = st.posPtr(s.ExpertCacheBytes)
+	out.KVCacheBytes = st.posPtr(s.KVCacheBytes)
+	if s.GPULayers != nil {
+		// Zero is kept: it is a setting. Only a nil pointer is unset.
+		if *s.GPULayers < 0 {
+			st.reasons.add(ReasonInputInvalid)
+		} else {
+			n := *s.GPULayers
+			out.GPULayers = &n
+		}
+	}
+	st.s = out
+	switch {
+	case s.GPUMemoryUtilization > 0 && s.GPUMemoryUtilization <= 1:
+		st.utilPerMill = thousandths(s.GPUMemoryUtilization)
+		if st.utilPerMill == 0 {
+			st.reasons.add(ReasonInputInvalid)
+		}
+	case s.GPUMemoryUtilization != 0:
+		st.reasons.add(ReasonInputInvalid)
+	}
+}
+
+func (st *evalState) posInt(v int64) int64 {
+	if v < 0 {
+		st.reasons.add(ReasonInputInvalid)
+		return 0
+	}
+	return v
+}
+
+func (st *evalState) posPtr(p *int64) *int64 {
+	if p == nil {
+		return nil
+	}
+	if *p < 0 {
+		st.reasons.add(ReasonInputInvalid)
+		return nil
+	}
+	if *p == 0 {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+// cleanPlan keeps the plan only when the GPU is free. A negative value in the
+// plan is read as unset.
+func (st *evalState) cleanPlan() {
+	p := st.in.Plan
+	if p == nil {
+		return
+	}
+	if !p.GPUFree {
+		st.planUse = PlanIgnoredGPUBusy
+		st.reasons.add(ReasonPlanGPUBusy)
+		return
+	}
+	out := &EnginePlan{GPUFree: true}
+	out.WeightsGPUBytes = nonNegPtr(p.WeightsGPUBytes, st)
+	out.KVCacheBytes = nonNegPtr(p.KVCacheBytes, st)
+	out.GPUOverheadBytes = nonNegPtr(p.GPUOverheadBytes, st)
+	out.RAMTierBytes = nonNegPtr(p.RAMTierBytes, st)
+	out.LockedBytes = nonNegPtr(p.LockedBytes, st)
+	st.plan = out
+	st.planUse = PlanUsed
+}
+
+func nonNegPtr(p *int64, st *evalState) *int64 {
+	if p == nil {
+		return nil
+	}
+	if *p < 0 {
+		st.reasons.add(ReasonInputInvalid)
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+// resolveContext sets the context of the launch and the cache cells of one
+// request. The launch context comes from the settings, then the engine's
+// default, then the model's stated context.
+func (st *evalState) resolveContext() {
+	ctx := st.s.ContextTokens
+	if ctx == 0 {
+		ctx = st.ec.DefaultContextTokens
+	}
+	if ctx == 0 {
+		ctx = st.modelCtx
+	}
+	if ctx <= 0 {
+		st.tokensOK = false
+		return
+	}
+	tokens := ctx
+	if st.in.Engine == EngineBasalt {
+		slots := st.s.MaxRunning
+		if slots == 0 {
+			slots = st.ec.DefaultMaxRunning
+		}
+		if slots <= 0 {
+			return
+		}
+		tokens = satMul(ctx, slots)
+	}
+	st.tokens = tokens
+	st.tokensOK = true
+}
+
+// resolveTypes looks up the cache types of the keys and the values. A type
+// that the table lacks makes each term that uses it unknown.
+func (st *evalState) resolveTypes() {
+	kName := st.s.KType
+	if kName == "" {
+		kName = st.ec.DefaultKVType
+	}
+	vName := st.s.VType
+	if vName == "" {
+		vName = st.ec.DefaultKVType
+	}
+	var kr, vr Reason
+	var kok, vok bool
+	st.kt, kr, kok = st.lookupType(kName)
+	st.vt, vr, vok = st.lookupType(vName)
+	st.typesOK = kok && vok
+	switch {
+	case !kok:
+		st.typeReason = kr
+	case !vok:
+		st.typeReason = vr
+	}
+}
+
+func (st *evalState) lookupType(name string) (cacheType, Reason, bool) {
+	if name == "" {
+		return cacheType{}, ReasonKVTypeUnknown, false
+	}
+	for _, t := range st.ec.KVTypes {
+		if t.Name == name && t.Num > 0 && t.Den > 0 {
+			return cacheType{num: t.Num, den: t.Den}, "", true
+		}
+	}
+	return cacheType{}, ReasonCoefficientMissing, false
+}
+
+// resolveGPUCap sets the capacity of the GPU limit. For vLLM without a fixed
+// cache it is the share that the engine takes, and otherwise the whole share.
+func (st *evalState) resolveGPUCap() {
+	share := st.m.GPUShareBytes
+	if share <= 0 {
+		st.gpuCapOK = false
+		return
+	}
+	if st.in.Engine != EngineVLLM || st.s.KVCacheBytes != nil {
+		st.gpuCap, st.gpuCapOK, st.gpuCapSrc = share, true, SourceMeasured
+		return
+	}
+	pm := st.utilPerMill
+	if pm == 0 {
+		pm = st.ec.GPUMemoryUtilizationPerMille
+	}
+	if pm <= 0 {
+		st.gpuCapOK = false
+		st.reasons.add(ReasonCoefficientMissing)
+		return
+	}
+	st.gpuCap = floorMulDiv(share, pm, 1000)
+	st.gpuCapOK = true
+	st.gpuCapSrc = SourceEngine
+}
+
+// cacheTerm returns the bytes of a cache of the given tokens, as one term.
+func (st *evalState) cacheTerm(code TermCode, tokens int64, tokOK bool) Term {
+	t := unknown(code, SourceEstimate)
+	if !tokOK {
+		st.reasons.add(ReasonContextUnknown)
+		return t
+	}
+	b, ok := st.cacheBytes(tokens)
+	if !ok {
+		return t
+	}
+	return known(code, b, SourceEstimate, "")
+}
+
+// cacheBytes returns the bytes of a cache of the given tokens. It adds the
+// reason of a missing type or geometry.
+func (st *evalState) cacheBytes(tokens int64) (int64, bool) {
+	if !st.typesOK {
+		st.reasons.add(st.typeReason)
+		return 0, false
+	}
+	b, ok := kvBytes(tokens, st.geom, st.kt, st.vt)
+	if !ok {
+		st.reasons.add(ReasonKVGeometryUnknown)
+	}
+	return b, ok
+}
+
+// coefTerm returns a term of a coefficient in MiB. Its source comes from the
+// provenance of the coefficient.
+func (st *evalState) coefTerm(code TermCode, c Coefficient) Term {
+	return known(code, mibBytes(c.Value), c.Provenance.source(), c.Provenance.FieldNote)
+}
+
+// diskTerms returns the terms of the disk limit: the download and the cache
+// that the engine builds.
+func (st *evalState) diskTerms() []Term {
+	var dl Term
+	switch {
+	case st.in.Model.OnDisk:
+		dl = known(TermDownload, 0, SourceMeasured, "")
+	case st.sizeKnown:
+		dl = known(TermDownload, st.size, SourceMeasured, "")
+	default:
+		dl = unknown(TermDownload, SourceMeasured)
+	}
+	return []Term{dl, st.coefTerm(TermEngineCache, st.ec.EngineCacheMiB)}
+}
+
+// fitIn returns the part of a want that fits in a room: the threshold of a
+// capacity minus the fixed terms, rounded down at 0. It is unknown when a
+// size, the capacity or a fixed term is unknown.
+func (st *evalState) fitIn(code TermCode, want int64, wantOK bool, capBytes int64, capOK bool, fixed []Term) Term {
+	t := unknown(code, SourceEngine)
+	if !wantOK || !capOK || anyUnknown(fixed) {
+		return t
+	}
+	thr := threshold(capBytes, st.c.TightMargin.PerMille, anyEstimate(fixed))
+	room := thr - sumKnown(fixed)
+	if room < 0 {
+		room = 0
+	}
+	if want < room {
+		return known(code, want, SourceEngine, "")
+	}
+	return known(code, room, SourceEngine, "")
+}
+
+// nonNegBytes clamps a value to 0 or more.
+func nonNegBytes(v int64) int64 {
+	if v < 0 {
+		return 0
+	}
+	return v
+}
+
+// quantPrefixMatch reports whether a quantization name starts with a prefix.
+// The comparison ignores case, because the names of the files do not agree on it.
+func quantPrefixMatch(quant, prefix string) bool {
+	return prefix != "" && strings.HasPrefix(strings.ToUpper(quant), strings.ToUpper(prefix))
+}

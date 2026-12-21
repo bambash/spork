@@ -1,0 +1,305 @@
+package fit
+
+// placement is what one engine puts into each limit. The lists are the terms
+// of the sums. The commit lists are the parts of the two commit terms.
+type placement struct {
+	gpu       []Term
+	ram       []Term
+	locked    []Term
+	disk      []Term
+	commitGPU []Term
+	commitRAM []Term
+	streamed  int64
+}
+
+// place returns the terms of the engine of the load.
+func (st *evalState) place() placement {
+	switch st.in.Engine {
+	case EngineBasalt:
+		return st.placeBasalt()
+	case EngineLlamaCpp:
+		return st.placeLlama()
+	case EngineVLLM:
+		return st.placeVLLM()
+	}
+	// place runs only for an engine of the three, so this is not reached.
+	return placement{}
+}
+
+// placeBasalt places the packs of Basalt. The GPU holds the weights first,
+// then the cache, and the RAM tier holds the rest of the weights that the
+// GPU does not. The rest streams from the disk.
+func (st *evalState) placeBasalt() placement {
+	var p placement
+	s := st.s
+	pl := st.plan
+	resident := s.KVResidentTokens
+	gpuTok, lockTok := st.tokens, int64(0)
+	if resident > 0 && st.tokensOK && st.tokens > resident {
+		gpuTok, lockTok = resident, st.tokens-resident
+	}
+
+	kv := st.cacheTerm(TermKVCache, gpuTok, st.tokensOK)
+	if pl != nil && pl.KVCacheBytes != nil {
+		kv = known(TermKVCache, *pl.KVCacheBytes, SourceEngine, "")
+	}
+
+	var oh Term
+	if s.VRAMReserveBytes != nil {
+		oh = known(TermGPUOverhead, *s.VRAMReserveBytes, SourceSetting, "")
+	} else {
+		oh = st.coefTerm(TermGPUOverhead, st.ec.GPUOverheadMiB)
+	}
+	if pl != nil && pl.GPUOverheadBytes != nil {
+		oh = known(TermGPUOverhead, *pl.GPUOverheadBytes, SourceEngine, "")
+	}
+
+	var w Term
+	if pl != nil && pl.WeightsGPUBytes != nil {
+		w = known(TermWeightsGPU, *pl.WeightsGPUBytes, SourceEngine, "")
+	} else {
+		w = st.fitIn(TermWeightsGPU, st.size, st.sizeKnown, st.gpuCap, st.gpuCapOK, []Term{kv, oh})
+	}
+
+	var tier Term
+	switch {
+	case s.ResidentBudgetBytes != nil:
+		tier = known(TermRAMTier, *s.ResidentBudgetBytes, SourceSetting, "")
+	case pl != nil && pl.RAMTierBytes != nil:
+		tier = known(TermRAMTier, *pl.RAMTierBytes, SourceEngine, "")
+	default:
+		tier = unknown(TermRAMTier, SourceEngine)
+		st.reasons.add(ReasonRAMTierEngineDecides)
+	}
+
+	ramLocked := []Term{tier}
+	if resident > 0 {
+		kvl := st.cacheTerm(TermKVLocked, lockTok, st.tokensOK)
+		if pl != nil && pl.LockedBytes != nil {
+			kvl = known(TermKVLocked, *pl.LockedBytes, SourceEngine, "")
+		}
+		ramLocked = append(ramLocked, kvl)
+	}
+
+	proc := st.coefTerm(TermEngineProcess, st.ec.EngineProcessMiB)
+	floor := st.coefTerm(TermRAMFloor, st.ec.RAMFloorMiB)
+	if s.RAMReserveBytes != nil {
+		floor = known(TermRAMFloor, *s.RAMReserveBytes, SourceSetting, "")
+	}
+
+	p.gpu = []Term{w, kv, oh}
+	p.commitGPU = p.gpu
+	p.locked = ramLocked
+	p.ram = append(append(append([]Term{}, ramLocked...), proc), floor)
+	p.commitRAM = append(append([]Term{}, ramLocked...), proc)
+	p.disk = st.diskTerms()
+
+	if st.sizeKnown && w.Known {
+		rest := st.size - w.Bytes
+		if tier.Known {
+			rest -= tier.Bytes
+		}
+		p.streamed = nonNegBytes(rest)
+	}
+	return p
+}
+
+// placeLlama places a GGUF model in llama.cpp. Two modes exist. With
+// cpu-moe and an expert cache, the cache and a measured reserve make the
+// GPU share, and the experts outside the cache are read from the mapped
+// file. Otherwise the GPU takes the layers that fit, and the rest is in RAM.
+func (st *evalState) placeLlama() placement {
+	s := st.s
+	mmap := true
+	if s.MMap != nil {
+		mmap = *s.MMap
+	}
+	proc := st.coefTerm(TermEngineProcess, st.ec.EngineProcessMiB)
+	if s.CPUMoE && s.ExpertCacheBytes != nil {
+		return st.placeExpertCache(mmap, proc)
+	}
+	// cpu-moe without a cache keeps the expert weights in RAM. Their share is not
+	// in the model facts, so the weights on the GPU and in RAM are unknown.
+	expertUnknown := s.CPUMoE && s.ExpertCacheBytes == nil
+	if expertUnknown {
+		st.reasons.add(ReasonExpertShareUnknown)
+	}
+
+	kvOnGPU := true
+	if s.KVOffload != nil {
+		kvOnGPU = *s.KVOffload
+	}
+	var kvTerm Term
+	var kvRAM []Term
+	if kvOnGPU {
+		kvTerm = st.cacheTerm(TermKVCache, st.tokens, st.tokensOK)
+	} else {
+		kvRAM = []Term{st.cacheTerm(TermKVRAM, st.tokens, st.tokensOK)}
+	}
+	oh := st.coefTerm(TermGPUOverhead, st.ec.GPUOverheadMiB)
+
+	var w Term
+	gpuFixed := []Term{oh}
+	if kvOnGPU {
+		gpuFixed = append(gpuFixed, kvTerm)
+	}
+	if expertUnknown {
+		w = unknown(TermWeightsGPU, SourceSetting)
+	} else if s.GPULayers != nil {
+		// Zero is a setting: every layer stays off the GPU.
+		n := int64(*s.GPULayers)
+		layers := st.geom.Layers
+		if n == 0 {
+			w = known(TermWeightsGPU, 0, SourceSetting, "")
+		} else if st.sizeKnown && layers > 0 {
+			capped := n
+			if capped > layers+1 {
+				capped = layers + 1
+			}
+			w = known(TermWeightsGPU, floorMulDiv(st.size, capped, layers+1), SourceSetting, "")
+		} else {
+			w = unknown(TermWeightsGPU, SourceSetting)
+			st.reasons.add(ReasonKVGeometryUnknown)
+		}
+	} else {
+		w = st.fitIn(TermWeightsGPU, st.size, st.sizeKnown, st.gpuCap, st.gpuCapOK, gpuFixed)
+	}
+
+	var gpu []Term
+	gpu = append(gpu, w)
+	if kvOnGPU {
+		gpu = append(gpu, kvTerm)
+	}
+	gpu = append(gpu, oh)
+
+	var p placement
+	p.gpu = gpu
+	p.commitGPU = gpu
+	wr, streamed := st.placeOffGPU(mmap, w, []Term{proc}, kvRAM)
+	ram := append([]Term{}, kvRAM...)
+	ram = append(ram, wr, proc)
+	p.ram = ram
+	commitRAM := append([]Term{}, kvRAM...)
+	commitRAM = append(commitRAM, proc)
+	if !mmap {
+		commitRAM = append(commitRAM, wr)
+	}
+	p.commitRAM = commitRAM
+	p.disk = st.diskTerms()
+	p.streamed = streamed
+	return p
+}
+
+// placeOffGPU returns the weights that stay in the Windows RAM, and the bytes
+// that stream from the disk. With the mapped file, the weights that do not
+// fit the room of Windows RAM stream. Without it, the whole part counts.
+func (st *evalState) placeOffGPU(mmap bool, gpuW Term, fixedRAM []Term, extraRAM []Term) (Term, int64) {
+	offOK := st.sizeKnown && gpuW.Known
+	off := int64(0)
+	if offOK {
+		off = nonNegBytes(st.size - gpuW.Bytes)
+	}
+	fixed := append(append([]Term{}, fixedRAM...), extraRAM...)
+	if !mmap {
+		if !offOK {
+			return unknown(TermWeightsRAM, SourceEngine), 0
+		}
+		return known(TermWeightsRAM, off, SourceEngine, ""), 0
+	}
+	var avail int64
+	availOK := st.m.AvailableRAMBytes != nil
+	if availOK {
+		avail = *st.m.AvailableRAMBytes
+	}
+	wr := st.fitIn(TermWeightsRAM, off, offOK, avail, availOK, fixed)
+	var streamed int64
+	if wr.Known && off > wr.Bytes {
+		streamed = off - wr.Bytes
+	}
+	return wr, streamed
+}
+
+// placeExpertCache places llama.cpp with the GPU expert cache. The cache is
+// set, and the measured reserve covers the rest of the GPU share, so the
+// cache of the keys and the values lies inside the reserve.
+func (st *evalState) placeExpertCache(mmap bool, proc Term) placement {
+	var p placement
+	cache := known(TermExpertCache, *st.s.ExpertCacheBytes, SourceSetting, "")
+	reserve := st.expertReserve()
+	gpu := []Term{cache, reserve}
+	st.reasons.add(ReasonKVInsideReserve)
+
+	offOK := st.sizeKnown && cache.Known
+	wr, streamed := st.placeOffGPU(mmap, Term{Known: offOK, Bytes: cache.Bytes}, []Term{proc}, nil)
+	p.gpu = gpu
+	p.commitGPU = gpu
+	p.ram = []Term{wr, proc}
+	commitRAM := []Term{proc}
+	if !mmap {
+		commitRAM = append(commitRAM, wr)
+	}
+	p.commitRAM = commitRAM
+	p.disk = st.diskTerms()
+	p.streamed = streamed
+	return p
+}
+
+// expertReserve returns the reserve of the expert cache for the quantization
+// of the model. A quantization that the table lacks makes the term unknown.
+func (st *evalState) expertReserve() Term {
+	for _, r := range st.ec.ExpertCacheReserves {
+		for _, prefix := range r.QuantPrefixes {
+			if quantPrefixMatch(st.in.Model.Quant, prefix) {
+				return known(TermExpertReserve, mibBytes(r.ReserveMiB), SourceMeasured, r.FieldNote)
+			}
+		}
+	}
+	st.reasons.add(ReasonCoefficientMissing)
+	return unknown(TermExpertReserve, SourceMeasured)
+}
+
+// placeVLLM places a checkpoint in vLLM. vLLM never streams, and a weight that
+// does not fit the GPU share makes the GPU limit over. Without a fixed cache the
+// engine takes the whole budget, so the budget counts as the GPU allocations.
+func (st *evalState) placeVLLM() placement {
+	var p placement
+	need := st.cacheTerm(TermKVCache, st.tokens, st.tokensOK)
+	kv := need
+	var shortfall []Term
+	if fixed := st.s.KVCacheBytes; fixed != nil {
+		// The fixed cache is the cache. A need above it refuses the load. A need
+		// that is unknown leaves the shortfall unknown, so the label is not fits.
+		kv = known(TermKVCache, *fixed, SourceSetting, "")
+		switch {
+		case need.Known && need.Bytes > *fixed:
+			sf := known(TermKVCacheShortfall, need.Bytes-*fixed, SourceEstimate, "")
+			sf.Refuses = true
+			shortfall = []Term{sf}
+			st.reasons.add(ReasonKVCacheTooSmall)
+		case !need.Known:
+			shortfall = []Term{unknown(TermKVCacheShortfall, SourceEstimate)}
+		}
+	}
+	oh := st.coefTerm(TermGPUOverhead, st.ec.GPUOverheadMiB)
+	w := unknown(TermWeightsGPU, SourceMeasured)
+	if st.sizeKnown {
+		w = known(TermWeightsGPU, st.size, SourceMeasured, "")
+	}
+	gpu := append([]Term{w, kv}, shortfall...)
+	gpu = append(gpu, oh)
+	p.gpu = gpu
+	if st.s.KVCacheBytes != nil {
+		p.commitGPU = gpu
+	} else {
+		budget := unknown(TermGPUAllocations, SourceEngine)
+		if st.gpuCapOK {
+			budget = known(TermGPUAllocations, st.gpuCap, SourceEngine, "")
+		}
+		p.commitGPU = []Term{budget}
+	}
+	proc := st.coefTerm(TermEngineProcess, st.ec.EngineProcessMiB)
+	p.ram = []Term{proc}
+	p.commitRAM = []Term{proc}
+	p.disk = st.diskTerms()
+	return p
+}
