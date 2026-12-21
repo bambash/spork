@@ -95,6 +95,7 @@ type fileOps struct {
 	// the owner can open the file at any time after it exists.
 	createTemp func(dir, base string, ownerOnly bool) (*os.File, error)
 	write      func(f *os.File, data []byte) error
+	sync       func(f *os.File) error
 	rename     func(oldpath, newpath string) error
 	held       func(err error) bool
 	sleep      func(d time.Duration)
@@ -109,6 +110,7 @@ func systemOps() fileOps {
 			_, err := f.Write(data)
 			return err
 		},
+		sync:   func(f *os.File) error { return f.Sync() },
 		rename: os.Rename,
 		held:   heldByAnotherProgram,
 		sleep:  time.Sleep,
@@ -170,7 +172,7 @@ func writeFileAtomic(ops fileOps, path string, data []byte, perm os.FileMode) (e
 			return fmt.Errorf("set the mode of the new content of %s: %w", path, err)
 		}
 	}
-	if err = f.Sync(); err != nil {
+	if err = ops.sync(f); err != nil {
 		return fmt.Errorf("sync the new content of %s: %w", path, err)
 	}
 	open = false

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -13,47 +14,22 @@ import (
 	"testing"
 )
 
-// rawWriter is a function of product code that calls an os function which
-// creates or writes a file, with the call that it makes.
-type rawWriter struct {
-	pkg  string // the folder of the file, relative to the repository, with slashes
-	fn   string // the function or method that holds the call; "" at package level
-	call string // os.WriteFile, os.Create, os.CreateTemp or os.OpenFile
-	line int
-}
-
-// rawWriteAllowed lists the functions that may write a file with an os call.
-// Each entry has the reason that its file holds no secret. A new secret is
-// written with WriteSecretFile or WriteSecretJSON, and a function that is not
-// on this list fails the guard. Remove an entry when its function no longer
-// writes with an os call.
-var rawWriteAllowed = []allowedWriter{
-	{"internal/cli", "newDemoHome", "the marker file of the demo holds a fixed text"},
-	{"internal/daemon", "rotatingWriter.open", "the log file of the daemon holds log lines, and the daemon logs no secret"},
-	{"internal/doctor", "homeWritable", "the write probe of Doctor holds a fixed text and is removed at once"},
-	{"internal/engine/fake", "WriteInstall", "the marker file of the fake engine holds a version marker"},
-	{"internal/enginemgr", "work.place", "the marker file of an engine install holds the id of its job"},
-	{"internal/enginemgr", "copyFile", "the copy step of an engine install copies a program, not a secret"},
-	{"internal/fetch", "transfer.open", "the part file of a download holds bytes from the hub, not a secret"},
-	{"internal/fetch", "transfer.startOver", "the part file of a download holds bytes from the hub, not a secret"},
-	{"internal/prep", "Service.checkLinks", "the empty marker file of prep has no content"},
-	{"internal/proc", "openStdio", "opens the null device, and the output log of a started process holds what the program prints"},
-	{"internal/proc", "openLog", "the output log of a started process holds what the program prints"},
-	{"internal/proc", "openFresh", "the output file of a started process holds what the program prints"},
-}
-
-// allowedWriter is one entry of rawWriteAllowed.
-type allowedWriter struct {
-	pkg, fn, reason string
-}
-
 // TestNoFileIsCreatedOutsideStore fails when product code under cmd and
-// internal writes a file with an os call that is not on rawWriteAllowed. A
-// secret that is written by a raw call has no private access list on
-// Windows, and no owner-only mode on other systems.
+// internal creates or writes a file outside the list rawWriteAllowed. It
+// looks at the source of every non-test Go file: a call or a function value
+// of os.WriteFile, os.Create, os.CreateTemp and os.OpenFile with a write
+// flag, and a method of any receiver with the names OpenFile (write flag),
+// Create, WriteFile, Mkdir and MkdirAll in a file that imports os (so the
+// methods of *os.Root are found). The folders internal/store and
+// internal/winsys are exempt: they are the write layer.
 //
-// The guard reads the source. It cannot tell a secret by its content, so the
-// review checks that a new secret uses WriteSecretFile or WriteSecretJSON.
+// It does not cover calls of syscall or golang.org/x/sys, writes through a
+// package that is not os, or a write that a function reaches through a
+// value of another package. It does not cover os.Rename or os.Link: they
+// move or link an entry and create no content, so the create that made the
+// file is the call that the guard sees. The guard reads the source, so it
+// cannot tell a secret by its content: the review checks that a new secret
+// is written with WriteSecretFile or WriteSecretJSON.
 func TestNoFileIsCreatedOutsideStore(t *testing.T) {
 	root := repoRoot(t)
 	writers, err := productWriters(root)
@@ -66,6 +42,45 @@ func TestNoFileIsCreatedOutsideStore(t *testing.T) {
 	for _, msg := range checkRawWriters(writers, rawWriteAllowed) {
 		t.Error(msg)
 	}
+}
+
+// rawWriter is one call or function value in product code that creates or
+// writes a file. file is relative to the repository, with slashes.
+type rawWriter struct {
+	file string
+	fn   string // the function or method that holds the call; "" at package level
+	call string // for example os.Create, or method Create
+	line int
+}
+
+// allowedWriter is one entry of rawWriteAllowed. Count is the number of raw
+// writes in the function: a write that is added to it fails the guard until
+// the entry is changed.
+type allowedWriter struct {
+	file, fn string
+	count    int
+	reason   string
+}
+
+// rawWriteAllowed lists the functions that write a file outside store. Each
+// entry has the reason that its file holds no secret. A secret is written
+// with WriteSecretFile or WriteSecretJSON.
+var rawWriteAllowed = []allowedWriter{
+	{"internal/cli/demo.go", "newDemoHome", 1, "the marker file of the demo holds a fixed text"},
+	{"internal/daemon/logging.go", "rotatingWriter.open", 1, "the log file of the daemon holds log lines, and the daemon logs no secret"},
+	{"internal/doctor/checks.go", "homeWritable", 1, "the write probe of Doctor holds a fixed text and is removed at once"},
+	{"internal/engine/fake/install.go", "WriteInstall", 1, "the marker file of the fake engine holds a version marker"},
+	{"internal/enginemgr/install_steps.go", "work.place", 1, "the marker file of an engine install holds the id of its job"},
+	{"internal/enginemgr/install_steps.go", "copyFile", 1, "the copy step of an engine install copies a program, not a secret"},
+	{"internal/fetch/download.go", "transfer.open", 1, "the part file of a download holds bytes from the hub, not a secret"},
+	{"internal/fetch/download.go", "transfer.startOver", 1, "the part file of a download holds bytes from the hub, not a secret"},
+	{"internal/fetch/zip.go", "writeEntries", 1, "the archive extractor makes the folders of an archive through an os.Root under the download folder, and a folder holds no secret"},
+	{"internal/fetch/zip.go", "writeEntry", 1, "the archive extractor writes a file of an archive through an os.Root under the download folder, and an archive holds no secret that Spork writes"},
+	{"internal/daemon/gatewayhost.go", "gatewayHost.CreateKey", 1, "calls Create of the gateway key store, which writes through store with an owner-only mode; the name matches the method rule, and the call is not an os.Root write"},
+	{"internal/prep/service.go", "Service.checkLinks", 1, "the empty marker file of prep has no content"},
+	{"internal/proc/start.go", "openStdio", 1, "opens the null device, and the output log of a started process holds what the program prints"},
+	{"internal/proc/start.go", "openLog", 1, "the output log of a started process holds what the program prints"},
+	{"internal/proc/start.go", "openFresh", 1, "the output file of a started process holds what the program prints"},
 }
 
 // repoRoot returns the root of the repository: the folder that holds go.mod,
@@ -82,9 +97,8 @@ func repoRoot(t *testing.T) string {
 	return root
 }
 
-// productWriters scans the Go files of cmd and internal, except tests, the
-// store package itself and the winsys package, and returns each raw write.
-// store and winsys hold the one write that may create a secret file.
+// productWriters scans the non-test Go files of cmd and internal, except the
+// folders internal/store and internal/winsys, and returns each raw write.
 func productWriters(root string) ([]rawWriter, error) {
 	var writers []rawWriter
 	fset := token.NewFileSet()
@@ -93,8 +107,8 @@ func productWriters(root string) ([]rawWriter, error) {
 			if err != nil {
 				return err
 			}
+			rel := filepath.ToSlash(mustRel(root, path))
 			if d.IsDir() {
-				rel := filepath.ToSlash(mustRel(root, path))
 				if rel == "internal/store" || rel == "internal/winsys" || d.Name() == "testdata" {
 					return filepath.SkipDir
 				}
@@ -111,9 +125,12 @@ func productWriters(root string) ([]rawWriter, error) {
 			if err != nil {
 				return err
 			}
-			pkg := filepath.ToSlash(filepath.Dir(mustRel(root, path)))
-			for _, w := range rawWritesIn(fset, file) {
-				w.pkg = pkg
+			found, err := rawWritesIn(fset, file)
+			if err != nil {
+				return fmt.Errorf("%s: %w", rel, err)
+			}
+			for _, w := range found {
+				w.file = rel
 				writers = append(writers, w)
 			}
 			return nil
@@ -133,22 +150,55 @@ func mustRel(root, path string) string {
 	return rel
 }
 
-// rawWritesIn returns the calls in file that create or write a file with an
-// os function. The import name of os counts, also when the file renames it.
-func rawWritesIn(fset *token.FileSet, file *ast.File) []rawWriter {
-	osName := ""
+// osWrites are the package functions of os that create or write a file.
+var osWrites = map[string]bool{"WriteFile": true, "Create": true, "CreateTemp": true, "OpenFile": true}
+
+// rootWrites are the methods of *os.Root that create or write an entry.
+var rootWrites = map[string]bool{"OpenFile": true, "Create": true, "WriteFile": true, "Mkdir": true, "MkdirAll": true}
+
+// rawWritesIn returns the selectors in file that create or write a file: a
+// use of an os write function, whether it is called or stored as a value,
+// and a use of a write method by name in a file that imports os. An
+// OpenFile counts only when its flag can write. A dot import of os is an
+// error, because it hides the names that the guard looks for. An os import
+// may have any name, and a file may import os more than once.
+func rawWritesIn(fset *token.FileSet, file *ast.File) ([]rawWriter, error) {
+	importsOS := false
+	osNames := map[string]bool{}
 	for _, imp := range file.Imports {
-		if p, err := strconv.Unquote(imp.Path.Value); err != nil || p != "os" {
+		p, err := strconv.Unquote(imp.Path.Value)
+		if err != nil || p != "os" {
 			continue
 		}
-		osName = "os"
+		importsOS = true
+		name := "os"
 		if imp.Name != nil {
-			osName = imp.Name.Name
+			switch imp.Name.Name {
+			case ".":
+				return nil, fmt.Errorf("line %d: a dot import of os hides the file calls that the guard checks", fset.Position(imp.Pos()).Line)
+			case "_":
+				continue
+			}
+			name = imp.Name.Name
 		}
+		osNames[name] = true
 	}
-	if osName == "" {
-		return nil
+	if !importsOS {
+		return nil, nil
 	}
+
+	// calls maps the function of each call to the call, so that an
+	// OpenFile can read its flag. A selector that is not a call is a value.
+	calls := map[*ast.SelectorExpr]*ast.CallExpr{}
+	ast.Inspect(file, func(n ast.Node) bool {
+		if c, ok := n.(*ast.CallExpr); ok {
+			if s, ok := c.Fun.(*ast.SelectorExpr); ok {
+				calls[s] = c
+			}
+		}
+		return true
+	})
+
 	var out []rawWriter
 	for _, decl := range file.Decls {
 		fn := ""
@@ -156,37 +206,32 @@ func rawWritesIn(fset *token.FileSet, file *ast.File) []rawWriter {
 			fn = funcName(f)
 		}
 		ast.Inspect(decl, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
+			sel, ok := n.(*ast.SelectorExpr)
 			if !ok {
-				return true
-			}
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok {
-				return true
-			}
-			x, ok := sel.X.(*ast.Ident)
-			if !ok || x.Name != osName {
 				return true
 			}
 			name := sel.Sel.Name
-			writes := false
-			switch name {
-			case "WriteFile", "Create", "CreateTemp":
-				writes = true
-			case "OpenFile":
-				writes = len(call.Args) >= 2 && flagWrites(call.Args[1], osName)
+			x, isIdent := sel.X.(*ast.Ident)
+			var call string
+			switch {
+			case isIdent && osNames[x.Name] && osWrites[name]:
+				call = x.Name + "." + name
+			case !isOSName(isIdent, x, osNames) && rootWrites[name]:
+				call = "method " + name
+			default:
+				return true
 			}
-			if writes {
-				out = append(out, rawWriter{
-					fn:   fn,
-					call: osName + "." + name,
-					line: fset.Position(call.Pos()).Line,
-				})
+			if name == "OpenFile" {
+				c, isCall := calls[sel]
+				if isCall && len(c.Args) >= 2 && !flagWrites(c.Args[1], osNames) {
+					return true
+				}
 			}
+			out = append(out, rawWriter{fn: fn, call: call, line: fset.Position(sel.Pos()).Line})
 			return true
 		})
 	}
-	return out
+	return out, nil
 }
 
 // funcName names a function, or a method as Type.method.
@@ -204,17 +249,17 @@ func funcName(f *ast.FuncDecl) string {
 	return f.Name.Name
 }
 
-// flagWrites reports whether an os.OpenFile flag expression can write. Only a
+// flagWrites reports whether an OpenFile flag expression can write. Only a
 // flag made of os.O_RDONLY alone reads. Any other form counts as a write.
-func flagWrites(flag ast.Expr, osName string) bool {
+func flagWrites(flag ast.Expr, osNames map[string]bool) bool {
 	switch e := flag.(type) {
 	case *ast.BinaryExpr:
-		return flagWrites(e.X, osName) || flagWrites(e.Y, osName)
+		return flagWrites(e.X, osNames) || flagWrites(e.Y, osNames)
 	case *ast.ParenExpr:
-		return flagWrites(e.X, osName)
+		return flagWrites(e.X, osNames)
 	case *ast.SelectorExpr:
 		x, ok := e.X.(*ast.Ident)
-		reads := ok && x.Name == osName && e.Sel.Name == "O_RDONLY"
+		reads := ok && osNames[x.Name] && e.Sel.Name == "O_RDONLY"
 		return !reads
 	case *ast.BasicLit:
 		return e.Value != "0"
@@ -223,38 +268,50 @@ func flagWrites(flag ast.Expr, osName string) bool {
 	}
 }
 
-// checkRawWriters returns a message for each raw write that no entry of
-// allowed covers, and for each entry that covers no raw write.
+// checkRawWriters compares the raw writes with the list. A function with
+// writes that the list does not give, or gives another count for, fails. An
+// entry with no write in its function fails too, so the list stays current.
 func checkRawWriters(writers []rawWriter, allowed []allowedWriter) []string {
-	var msgs []string
-	used := make([]bool, len(allowed))
+	type key struct{ file, fn string }
+	counts := map[key]int{}
+	first := map[key]rawWriter{}
+	var order []key
 	for _, w := range writers {
-		i := slices.IndexFunc(allowed, func(a allowedWriter) bool {
-			return a.pkg == w.pkg && a.fn == w.fn
-		})
-		if i >= 0 {
-			used[i] = true
+		k := key{w.file, w.fn}
+		if counts[k] == 0 {
+			first[k] = w
+			order = append(order, k)
+		}
+		counts[k]++
+	}
+	var msgs []string
+	for _, k := range order {
+		w := first[k]
+		i := slices.IndexFunc(allowed, func(a allowedWriter) bool { return a.file == k.file && a.fn == k.fn })
+		if i < 0 {
+			msgs = append(msgs, fmt.Sprintf("raw file write outside the store: %s %s has %d (first: %s at line %d). Write a secret with store.WriteSecretFile or store.WriteSecretJSON. Any other file needs an entry in rawWriteAllowed, with its reason.", k.file, k.fn, counts[k], w.call, w.line))
 			continue
 		}
-		msgs = append(msgs, "raw file write outside the store: "+w.pkg+" "+w.fn+" calls "+w.call+
-			". Write a secret with store.WriteSecretFile or store.WriteSecretJSON. Any other file needs an entry in rawWriteAllowed, with its reason.")
+		if want := allowed[i].count; counts[k] != want {
+			msgs = append(msgs, fmt.Sprintf("raw file writes in %s %s: %d, the list says %d (first: %s at line %d). Change the count in rawWriteAllowed after review.", k.file, k.fn, counts[k], want, w.call, w.line))
+		}
 	}
-	for i, a := range allowed {
-		if !used[i] {
-			msgs = append(msgs, "rawWriteAllowed entry has no raw write: "+a.pkg+" "+a.fn+". Remove the entry.")
+	for _, a := range allowed {
+		if _, ok := counts[key{a.file, a.fn}]; !ok {
+			msgs = append(msgs, fmt.Sprintf("rawWriteAllowed entry has no raw write: %s %s. Remove the entry.", a.file, a.fn))
 		}
 	}
 	return msgs
 }
 
-// TestRawWriteDetection checks the scanner with planted sources. A planted
-// write in a function that is not on the list must fail the guard.
+// TestRawWriteDetection checks the scanner with planted sources. Each case
+// names the writes that the scanner must find, as function:call.
 func TestRawWriteDetection(t *testing.T) {
 	const header = "package p\n\nimport \"os\"\n\n"
 	tests := []struct {
 		name string
 		src  string
-		want []string // the calls the scanner must find, as pkg:func:call
+		want []string
 	}{
 		{"WriteFile", header + "func key() { _ = os.WriteFile(\"k\", nil, 0o600) }\n", []string{"key:os.WriteFile"}},
 		{"Create", header + "func key() { f, _ := os.Create(\"k\"); _ = f }\n", []string{"key:os.Create"}},
@@ -262,10 +319,20 @@ func TestRawWriteDetection(t *testing.T) {
 		{"OpenFile write", header + "func key() { f, _ := os.OpenFile(\"k\", os.O_WRONLY|os.O_CREATE, 0o600); _ = f }\n", []string{"key:os.OpenFile"}},
 		{"OpenFile with a variable flag", header + "func key(fl int) { f, _ := os.OpenFile(\"k\", fl, 0o600); _ = f }\n", []string{"key:os.OpenFile"}},
 		{"OpenFile read only", header + "func key() { f, _ := os.OpenFile(\"k\", os.O_RDONLY, 0); _ = f }\n", nil},
-		{"ReadFile", header + "func key() { _, _ = os.ReadFile(\"k\") }\n", nil},
+		{"ReadFile and OpenRoot", header + "func key() { _, _ = os.ReadFile(\"k\"); _, _ = os.OpenRoot(\"d\") }\n", nil},
+		{"os.Mkdir is not a root write", header + "func key() { _ = os.Mkdir(\"d\", 0o700) }\n", nil},
+		{"function value", header + "func key() { w := os.WriteFile; _ = w }\n", []string{"key:os.WriteFile"}},
+		{"struct field value", header + "type s struct{ make func(string) (*os.File, error) }\n\nfunc key() s { return s{make: os.Create} }\n", []string{"key:os.Create"}},
+		{"OpenFile value", header + "func key() { f := os.OpenFile; _ = f }\n", []string{"key:os.OpenFile"}},
 		{"method", header + "type s struct{}\n\nfunc (s *s) key() { _ = os.WriteFile(\"k\", nil, 0o600) }\n", []string{"s.key:os.WriteFile"}},
-		{"renamed import", "package p\n\nimport o \"os\"\n\nfunc key() { _ = o.WriteFile(\"k\", nil, 0o600) }\n", []string{"key:o.WriteFile"}},
-		{"not os", "package p\n\ntype fake struct{}\n\nfunc (fake) WriteFile(string, []byte, int) error { return nil }\n\nfunc key() { _ = fake{}.WriteFile(\"k\", nil, 0) }\n", nil},
+		{"alias", "package p\n\nimport o \"os\"\n\nfunc key() { _ = o.WriteFile(\"k\", nil, 0o600) }\n", []string{"key:o.WriteFile"}},
+		{"second import", "package p\n\nimport (\n\t\"os\"\n\tfs2 \"os\"\n)\n\nfunc key() { _ = fs2.WriteFile(\"k\", nil, 0o600); _ = os.Create(\"k\") }\n", []string{"key:fs2.WriteFile", "key:os.Create"}},
+		{"alias then plain", "package p\n\nimport (\n\tdisk \"os\"\n\t\"os\"\n)\n\nfunc key() { _ = disk.Create(\"k\") }\n", []string{"key:disk.Create"}},
+		{"root method Create", header + "func key(r *os.Root) { _, _ = r.Create(\"k\") }\n", []string{"key:method Create"}},
+		{"root method OpenFile write", header + "func key(r *os.Root) { _, _ = r.OpenFile(\"k\", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) }\n", []string{"key:method OpenFile"}},
+		{"root method OpenFile read", header + "func key(r *os.Root) { _, _ = r.OpenFile(\"k\", os.O_RDONLY, 0) }\n", nil},
+		{"root method Mkdir", header + "func key(r *os.Root) { _ = r.Mkdir(\"d\", 0o700); _ = r.MkdirAll(\"d\", 0o700) }\n", []string{"key:method Mkdir", "key:method MkdirAll"}},
+		{"root method in a file without os", "package p\n\ntype r struct{}\n\nfunc (r) Create(string) {}\n\nfunc key(x r) { x.Create(\"k\") }\n", nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -273,7 +340,10 @@ func TestRawWriteDetection(t *testing.T) {
 			if err != nil {
 				t.Fatalf("parse the fixture: %v", err)
 			}
-			got := rawWritesIn(token.NewFileSet(), file)
+			got, err := rawWritesIn(token.NewFileSet(), file)
+			if err != nil {
+				t.Fatalf("rawWritesIn: %v", err)
+			}
 			var keys []string
 			for _, w := range got {
 				keys = append(keys, w.fn+":"+w.call)
@@ -285,21 +355,75 @@ func TestRawWriteDetection(t *testing.T) {
 	}
 }
 
-// TestRawWriteGuardFailsOnAPlantedWrite runs the guard's check on a planted
-// write in a package that has no entry. It must report the write, and it
-// must accept the same write when its function is on the list.
-func TestRawWriteGuardFailsOnAPlantedWrite(t *testing.T) {
-	planted := rawWriter{pkg: "internal/newfeature", fn: "saveToken", call: "os.WriteFile"}
+// TestRawWriteGuardCounts plants writes in a function of a package and runs
+// the guard's check on them. A planted write in a new function fails. A
+// second write in a listed function fails. The list's own count passes.
+func TestRawWriteGuardCounts(t *testing.T) {
+	const file = "internal/newfeature/save.go"
+	planted := rawWriter{file: file, fn: "saveToken", call: "os.WriteFile", line: 9}
 	if msgs := checkRawWriters([]rawWriter{planted}, rawWriteAllowed); len(msgs) == 0 {
 		t.Fatal("a planted raw write outside the list passed the guard")
-	} else if !strings.Contains(msgs[0], "internal/newfeature saveToken") {
+	} else if !strings.Contains(msgs[0], file+" saveToken") {
 		t.Errorf("the message does not name the function: %q", msgs[0])
 	}
-	allowed := []allowedWriter{{"internal/newfeature", "saveToken", "test fixture"}}
-	if msgs := checkRawWriters([]rawWriter{planted}, allowed); len(msgs) != 0 {
-		t.Errorf("a listed write was reported: %q", msgs)
+
+	one := []allowedWriter{{file, "saveToken", 1, "test fixture"}}
+	if msgs := checkRawWriters([]rawWriter{planted}, one); len(msgs) != 0 {
+		t.Errorf("a listed write with its count was reported: %q", msgs)
 	}
-	if msgs := checkRawWriters(nil, allowed); len(msgs) != 1 {
+	second := rawWriter{file: file, fn: "saveToken", call: "method Create", line: 12}
+	if msgs := checkRawWriters([]rawWriter{planted, second}, one); len(msgs) != 1 {
+		t.Errorf("a second write in a listed function was not reported once: %q", msgs)
+	}
+	if msgs := checkRawWriters(nil, one); len(msgs) != 1 {
 		t.Errorf("an entry with no raw write was not reported: %q", msgs)
 	}
+}
+
+// TestRawWriteGuardFindsAWriteAddedToAnAllowedFunction runs the full scan
+// on a copy of the repository layout in a temporary folder. A second raw
+// write in an allowed function fails the guard.
+func TestRawWriteGuardFindsAWriteAddedToAnAllowedFunction(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "internal", "prep")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "cmd"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	src := "package prep\n\nimport \"os\"\n\nfunc (s *Service) checkLinks(a string) error {\n\tif err := os.WriteFile(a, nil, 0o600); err != nil {\n\t\treturn err\n\t}\n\treturn os.WriteFile(a+\"2\", nil, 0o600)\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, "service.go"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writers, err := productWriters(root)
+	if err != nil {
+		t.Fatalf("productWriters: %v", err)
+	}
+	allowed := []allowedWriter{{"internal/prep/service.go", "Service.checkLinks", 1, "test fixture"}}
+	msgs := checkRawWriters(writers, allowed)
+	if len(msgs) != 1 || !strings.Contains(msgs[0], ": 2,") {
+		t.Errorf("the grown count was not reported once: %q", msgs)
+	}
+}
+
+// TestDotImportOfOsFails checks that a file with a dot import of os fails the
+// scan: the names of os would be hidden from the guard.
+func TestDotImportOfOsFails(t *testing.T) {
+	src := "package p\n\nimport . \"os\"\n\nfunc key() { _ = WriteFile(\"k\", nil, 0o600) }\n"
+	file, err := parser.ParseFile(token.NewFileSet(), "p.go", src, 0)
+	if err != nil {
+		t.Fatalf("parse the fixture: %v", err)
+	}
+	if _, err := rawWritesIn(token.NewFileSet(), file); err == nil {
+		t.Fatal("a dot import of os was accepted")
+	}
+}
+
+// isOSName reports whether x is an identifier that names an os import.
+func isOSName(isIdent bool, x *ast.Ident, osNames map[string]bool) bool {
+	return isIdent && osNames[x.Name]
 }

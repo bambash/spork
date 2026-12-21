@@ -799,6 +799,10 @@ func TestWriteSecretFileFailedWriteKeepsTheOldFile(t *testing.T) {
 	steps := map[string]func(ops *fileOps){
 		"write":  func(ops *fileOps) { ops.write = func(*os.File, []byte) error { return errBoom } },
 		"rename": func(ops *fileOps) { ops.rename = func(string, string) error { return errBoom } },
+		"create": func(ops *fileOps) {
+			ops.createTemp = func(string, string, bool) (*os.File, error) { return nil, errBoom }
+		},
+		"sync": func(ops *fileOps) { ops.sync = func(*os.File) error { return errBoom } },
 	}
 	for name, fail := range steps {
 		t.Run(name, func(t *testing.T) {
@@ -870,5 +874,45 @@ func TestWriteSecretJSONRefusesAValueWithoutAJSONForm(t *testing.T) {
 	}
 	if n := len(fileNames(t, dir)); n != 0 {
 		t.Errorf("the folder holds %d files after a refused write, want none", n)
+	}
+}
+
+// TestWriteSecretFileNameTakenIsNotOverwritten draws a temporary name that
+// already exists. The create fails for that name, which is not followed or
+// overwritten, and the write uses the next name. The file that exists keeps
+// its content.
+func TestWriteSecretFileNameTakenIsNotOverwritten(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "key.txt")
+	taken := filepath.Join(dir, "key.txt"+tempMark+"5"+tempSuffix)
+	if err := os.WriteFile(taken, []byte("other program's file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// An exclusive create, as os.CreateTemp and winsys.CreateOwnerOnly make.
+	excl := func(name string) (*os.File, error) {
+		return os.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, secretMode)
+	}
+	numbers := []uint32{5, 6}
+	next := func() uint32 { n := numbers[0]; numbers = numbers[1:]; return n }
+	ops := fakeOps(nil)
+	var drawn []string
+	ops.createTemp = func(dir, base string, _ bool) (*os.File, error) {
+		f, err := createUnique(dir, base, next, func(name string) (*os.File, error) {
+			drawn = append(drawn, filepath.Base(name))
+			return excl(name)
+		})
+		return f, err
+	}
+	if err := writeSecret(ops, path, []byte("invented-secret-0007")); err != nil {
+		t.Fatalf("writeSecret: %v", err)
+	}
+	if got := readFile(t, taken); got != "other program's file" {
+		t.Error("the file that held the name was changed")
+	}
+	if len(drawn) != 2 || drawn[0] != filepath.Base(taken) {
+		t.Errorf("names tried = %q, want the taken name first and then one more", drawn)
+	}
+	if readFile(t, path) != "invented-secret-0007" {
+		t.Error("the target does not hold the new content")
 	}
 }
