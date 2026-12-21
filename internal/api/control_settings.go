@@ -39,6 +39,9 @@ func (s *Server) handleControlSettingsPut(w http.ResponseWriter, r *http.Request
 	// before the lock. The check that uses it runs inside the change.
 	gatewayPort := s.gatewayPort()
 	var refused error
+	// unchanged is true when the change found the three values in place: Update
+	// then writes nothing and returns no error.
+	var unchanged bool
 	saved, err := config.Update(r.Context(), s.configFile, func(c *config.Config) error {
 		same := c.Control.Host == host && c.Control.Port == in.Port && c.Control.LAN == lan
 		c.Control.Host, c.Control.Port, c.Control.LAN = host, in.Port, lan
@@ -47,6 +50,7 @@ func (s *Server) handleControlSettingsPut(w http.ResponseWriter, r *http.Request
 			return refused
 		}
 		if same {
+			unchanged = true
 			return config.ErrNoChange
 		}
 		return nil
@@ -59,8 +63,10 @@ func (s *Server) handleControlSettingsPut(w http.ResponseWriter, r *http.Request
 		writeControlSettingsError(w, err, "Spork could not save the workbench address.")
 		return
 	}
-	s.log.InfoContext(r.Context(), "the workbench address is saved; the next start of Spork uses it",
-		"host", host, "port", in.Port)
+	if !unchanged {
+		s.log.InfoContext(r.Context(), "the workbench address is saved; the next start of Spork uses it",
+			"host", host, "port", in.Port)
+	}
 	WriteJSON(w, http.StatusOK, s.controlSettingsOf(saved.Control, callerOf(r)))
 }
 
@@ -136,6 +142,11 @@ func writeControlSettingsError(w http.ResponseWriter, err error, failure string)
 			return
 		}
 		noteError(w, err)
+		// Another writer holds the file. The caller may try again.
+		if p.Code == config.CodeFileBusy {
+			WriteError(w, http.StatusServiceUnavailable, p.Code, p.Message)
+			return
+		}
 		WriteError(w, http.StatusInternalServerError, p.Code, p.Message)
 		return
 	}

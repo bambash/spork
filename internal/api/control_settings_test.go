@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strconv"
 	"strings"
@@ -200,6 +201,7 @@ func TestSettingsWritersKeepEachOthersChanges(t *testing.T) {
 	h.srv.services.UpdateCheck = stubUpdateCheck{}
 	const rounds = 20
 	ports := []int{7780, 7779}
+	retention := []int{120, 90}
 	errs := make(chan string, 3*rounds)
 	var wg sync.WaitGroup
 	wg.Add(3)
@@ -225,12 +227,13 @@ func TestSettingsWritersKeepEachOthersChanges(t *testing.T) {
 	}()
 	go func() {
 		defer wg.Done()
-		for range rounds {
+		for i := range rounds {
+			days := retention[i%2]
 			_, err := config.Update(context.Background(), h.layout.ConfigFile(), func(c *config.Config) error {
-				if c.History.RetentionDays == 120 {
+				if c.History.RetentionDays == days {
 					return config.ErrNoChange
 				}
-				c.History.RetentionDays = 120
+				c.History.RetentionDays = days
 				return nil
 			})
 			if err != nil {
@@ -247,8 +250,8 @@ func TestSettingsWritersKeepEachOthersChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved.History.RetentionDays != 120 {
-		t.Errorf("history.retention_days = %d, want 120: another writer's change was lost", saved.History.RetentionDays)
+	if saved.History.RetentionDays != retention[(rounds-1)%2] {
+		t.Errorf("history.retention_days = %d, want %d: the last change of the file was lost", saved.History.RetentionDays, retention[(rounds-1)%2])
 	}
 	if saved.Updates.Check {
 		t.Error("updates.check is true, want false: the last PUT turned it off")
@@ -293,4 +296,22 @@ func TestControlSettingsShowTheCertificateAndNoKey(t *testing.T) {
 	if strings.Contains(rec.Body.String(), "PRIVATE KEY") {
 		t.Error("the settings answer holds a private key")
 	}
+}
+
+// TestWriteControlSettingsErrorAnswersABusyFile: both settings routes answer
+// through writeControlSettingsError. A file that another writer holds gets
+// 503 with its code. A problem of another code keeps its 500.
+func TestWriteControlSettingsErrorAnswersABusyFile(t *testing.T) {
+	busy := config.Problem{Code: config.CodeFileBusy, Message: "Spork cannot change the config file. Try again."}
+	rec := httptest.NewRecorder()
+	writeControlSettingsError(rec, busy, "Spork could not save the workbench address.")
+	info := wantError(t, rec, http.StatusServiceUnavailable, config.CodeFileBusy)
+	if info.Message != busy.Message {
+		t.Errorf("message = %q, want %q", info.Message, busy.Message)
+	}
+
+	other := config.Problem{Code: config.CodeInvalidFile, Message: "the file cannot be read."}
+	rec = httptest.NewRecorder()
+	writeControlSettingsError(rec, other, "Spork could not save the workbench address.")
+	wantError(t, rec, http.StatusInternalServerError, config.CodeInvalidFile)
 }
