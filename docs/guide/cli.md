@@ -257,6 +257,7 @@ effect. A change on a page of the workbench takes effect as the page says.
 | `logs.max_files` | `5` | The number of rotated files that Spork keeps for each log. |
 | `history.enabled` | `true` | Keeps the usage history. |
 | `history.retention_days` | `400` | The number of days that Spork keeps the usage history, from 1 to 36500. |
+| `chat.keep_history` | `true` | Keeps the conversations of the **Chat** page in `history\chats\`. Off stops new saves and deletes nothing. |
 
 The control port and the gateway port must differ, must not be 80, and must be outside the engine
 range.

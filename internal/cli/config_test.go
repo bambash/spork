@@ -94,6 +94,7 @@ logs.max_size_mb = 10
 logs.max_files = 5
 history.enabled = true
 history.retention_days = 400
+chat.keep_history = true
 `
 
 func TestConfigPath(t *testing.T) {

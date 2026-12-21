@@ -919,6 +919,254 @@ export interface ChatChunk {
 export const ChatStreamDone = "[DONE]";
 
 //////////
+// source: chats.go
+
+/**
+ * TopicChats is the topic of the event that the daemon sends when the list
+ * of the conversations changes. Its data is a ConversationChange.
+ */
+export const TopicChats = "chats";
+/**
+ * ConversationRoleUser is the role of a prompt that the user wrote.
+ */
+export const ConversationRoleUser = "user";
+/**
+ * ConversationRoleAssistant is the role of a reply of the model.
+ */
+export const ConversationRoleAssistant = "assistant";
+/**
+ * ConversationEndedDone: the model ended the reply.
+ */
+export const ConversationEndedDone = "done";
+/**
+ * ConversationEndedLength: the reply reached its token limit.
+ */
+export const ConversationEndedLength = "length";
+/**
+ * ConversationEndedStopped: the user stopped the reply.
+ */
+export const ConversationEndedStopped = "stopped";
+/**
+ * ConversationEndedCut: the stream broke before its end.
+ */
+export const ConversationEndedCut = "cut";
+/**
+ * ConversationEndedFailed: the request was refused, or the engine sent
+ * an error.
+ */
+export const ConversationEndedFailed = "failed";
+/**
+ * ConversationMessage is one message of a conversation.
+ */
+export interface ConversationMessage {
+  /**
+   * Role is ConversationRoleUser or ConversationRoleAssistant.
+   */
+  role: string;
+  /**
+   * Content is the text of the message.
+   */
+  content: string;
+  /**
+   * Thinking is the reasoning that came with a reply. It is empty for a
+   * prompt.
+   */
+  thinking: string;
+  /**
+   * Ended is how a reply ended: one of the ConversationEnded constants.
+   * It is empty for a prompt.
+   */
+  ended: string;
+}
+/**
+ * ConversationSummary is a conversation without its messages. The list
+ * holds these.
+ */
+export interface ConversationSummary {
+  /**
+   * ID is the ID that the daemon made.
+   */
+  id: string;
+  /**
+   * Title is the title of the conversation.
+   */
+  title: string;
+  /**
+   * Model is the name of the model of the last reply, or empty.
+   */
+  model: string;
+  /**
+   * CreatedAt is the time when the conversation was made.
+   */
+  created_at: string /* RFC 3339 */;
+  /**
+   * UpdatedAt is the time of the last change.
+   */
+  updated_at: string /* RFC 3339 */;
+  /**
+   * Revision is 1 at first, and one more with each save. A save names the
+   * revision that it read.
+   */
+  revision: number /* int */;
+}
+/**
+ * Conversation is a conversation with its messages.
+ */
+export interface Conversation {
+  /**
+   * ID is the ID that the daemon made.
+   */
+  id: string;
+  /**
+   * Title is the title of the conversation.
+   */
+  title: string;
+  /**
+   * Model is the name of the model of the last reply, or empty.
+   */
+  model: string;
+  /**
+   * CreatedAt is the time when the conversation was made.
+   */
+  created_at: string /* RFC 3339 */;
+  /**
+   * UpdatedAt is the time of the last change.
+   */
+  updated_at: string /* RFC 3339 */;
+  /**
+   * Revision is the revision of the conversation.
+   */
+  revision: number /* int */;
+  /**
+   * Messages are the messages, oldest first.
+   */
+  messages: ConversationMessage[];
+}
+/**
+ * ConversationList is the answer of the list of the conversations.
+ */
+export interface ConversationList {
+  /**
+   * Chats are the conversations, newest change first. It is empty when
+   * KeepHistory is false.
+   */
+  chats: ConversationSummary[];
+  /**
+   * KeepHistory is the value of chat.keep_history.
+   */
+  keep_history: boolean;
+}
+/**
+ * ConversationCreateRequest is the body of the request that makes a
+ * conversation.
+ */
+export interface ConversationCreateRequest {
+  /**
+   * Title is the title of the new conversation.
+   */
+  title: string;
+  /**
+   * Model is the name of the model of the last reply, or empty.
+   */
+  model: string;
+  /**
+   * Messages are the messages of the new conversation.
+   */
+  messages: ConversationMessage[];
+}
+/**
+ * ConversationSaveRequest is the body of the request that replaces the title
+ * and the messages of a conversation.
+ */
+export interface ConversationSaveRequest {
+  /**
+   * Revision is the revision that the client read. A different one gets
+   * the code chat_revision_stale.
+   */
+  revision: number /* int */;
+  /**
+   * Title is the new title.
+   */
+  title: string;
+  /**
+   * Model is the name of the model of the last reply, or empty.
+   */
+  model: string;
+  /**
+   * Messages replace the messages of the conversation. An empty list
+   * empties it. Null is refused.
+   */
+  messages: ConversationMessage[];
+}
+/**
+ * ConversationChange is the data of the event with the topic TopicChats. The
+ * event holds no title and no text. An empty ID means that more than one
+ * conversation can have changed.
+ */
+export interface ConversationChange {
+  /**
+   * ID is the ID of the conversation that changed, or empty.
+   */
+  id: string;
+}
+/**
+ * ChatSettings is the answer of the setting of the conversations.
+ */
+export interface ChatSettings {
+  /**
+   * KeepHistory is the value of chat.keep_history.
+   */
+  keep_history: boolean;
+  /**
+   * Stored is the number of conversations in the store. It counts also
+   * when KeepHistory is false.
+   */
+  stored: number /* int */;
+}
+/**
+ * ChatSettingsRequest is the body of the request that changes the setting of
+ * the conversations.
+ */
+export interface ChatSettingsRequest {
+  /**
+   * KeepHistory is the new value of chat.keep_history.
+   */
+  keep_history: boolean;
+}
+/**
+ * CodeChatNotFound: no conversation has this ID. The status is 404.
+ */
+export const CodeChatNotFound = "chat_not_found";
+/**
+ * CodeChatRevisionStale: the save names a revision that is not the
+ * current one. The detail "revision" holds the current one. The status
+ * is 409.
+ */
+export const CodeChatRevisionStale = "chat_revision_stale";
+/**
+ * CodeChatHistoryOff: chat.keep_history is off, so a conversation is not
+ * saved. The status is 409.
+ */
+export const CodeChatHistoryOff = "chat_history_off";
+/**
+ * CodeChatStoreFull: the store holds the most conversations that it
+ * takes. The detail "limit" holds that number. Spork never deletes a
+ * conversation by itself. The status is 409.
+ */
+export const CodeChatStoreFull = "chat_store_full";
+/**
+ * CodeChatTooLarge: a conversation is too large. The detail "limit_bytes"
+ * or "limit_messages" names the limit that it passed. The status is 413.
+ */
+export const CodeChatTooLarge = "chat_too_large";
+/**
+ * CodeChatTitleTooLong: the title has more characters than the limit.
+ * The detail "field" is "title" and "limit" holds the limit. The status
+ * is 400.
+ */
+export const CodeChatTitleTooLong = "chat_title_too_long";
+
+//////////
 // source: daemon.go
 
 /**

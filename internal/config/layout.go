@@ -83,6 +83,9 @@ func (l Layout) CacheDir() string { return filepath.Join(l.Home, "cache") }
 // HistoryDir holds the request log and the usage history.
 func (l Layout) HistoryDir() string { return filepath.Join(l.Home, "history") }
 
+// ChatsDir holds one file for each conversation of the workbench Chat.
+func (l Layout) ChatsDir() string { return filepath.Join(l.HistoryDir(), "chats") }
+
 // Ensure creates the home directory and every folder under it that does not
 // exist yet, with mode 0700. It leaves a folder that exists as it is, with
 // one exception on Windows, below.

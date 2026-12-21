@@ -106,6 +106,7 @@ func TestDescribeGivesTheDocumentedLimits(t *testing.T) {
 		"logs.max_files":                  {TypeInt, false, nil, 1, none},
 		"history.enabled":                 {TypeBool, false, nil, none, none},
 		"history.retention_days":          {TypeInt, false, nil, 1, 36500},
+		"chat.keep_history":               {TypeBool, false, nil, none, none},
 	}
 	number := func(limit *int) int {
 		if limit == nil {

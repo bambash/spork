@@ -187,6 +187,19 @@ Spork sends nothing else. It sends no telemetry, no crash report, and no identif
 It never sends a prompt, a reply, or the content of your files to anybody. Spork does not look for new releases of
 itself, and it does not fetch a newer catalog.
 
+## Conversations that Spork keeps
+
+The **Chat** page saves each conversation in the home folder. This table lists what Spork keeps.
+
+| Question | Answer |
+|---|---|
+| What | The title, your messages, the replies, the thinking, and the model name of each conversation on the **Chat** page. Not the requests of gateway clients. |
+| Where | `history\chats\` in the home folder, one file for each conversation. Only your account, SYSTEM, and Administrators can read a file. |
+| Who sees them | Every session of the workbench, also one from another device. |
+| How long | Until you delete them. At most 500. Then Spork refuses a new one. |
+| How to stop | `spork config set chat.keep_history false`. This deletes nothing. |
+| How to delete | `DELETE /api/v1/chats`, or stop Spork and delete the files in `history\chats\`. |
+
 ## What Spork logs
 
 - **The daemon log**, `logs\daemon.log`: one line for each gateway request with the method, the

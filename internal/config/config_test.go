@@ -39,6 +39,7 @@ func documented() [][2]string {
 		{"logs.max_files", "5"},
 		{"history.enabled", "true"},
 		{"history.retention_days", "400"},
+		{"chat.keep_history", "true"},
 	}
 }
 

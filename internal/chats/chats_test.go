@@ -1,0 +1,732 @@
+package chats
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/bambash/spork/internal/api/apitypes"
+)
+
+var t0 = time.Date(2026, time.December, 21, 9, 0, 0, 0, time.UTC)
+
+// testClock is a clock that a test moves.
+type testClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *testClock) Now() time.Time      { c.mu.Lock(); defer c.mu.Unlock(); return c.now }
+func (c *testClock) add(d time.Duration) { c.mu.Lock(); c.now = c.now.Add(d); c.mu.Unlock() }
+
+// counter gives each read the next number, so the IDs of a test differ.
+type counter struct {
+	mu sync.Mutex
+	n  uint32
+}
+
+func (c *counter) Read(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v := c.n + 0x00010203
+	c.n++
+	for i := range p {
+		p[i] = byte(v >> (8 * (len(p) - 1 - i)))
+	}
+	return len(p), nil
+}
+
+// keepSwitch is the setting of a test. Its error, when set, makes the read
+// fail.
+type keepSwitch struct {
+	mu  sync.Mutex
+	on  bool
+	err error
+}
+
+func (k *keepSwitch) Keep() (bool, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.on, k.err
+}
+
+func (k *keepSwitch) set(on bool) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.on = on
+}
+
+// published records the events of the store.
+type published struct {
+	mu     sync.Mutex
+	events []apitypes.ConversationChange
+}
+
+func (p *published) Publish(topic string, data any) {
+	if topic != apitypes.TopicChats {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.events = append(p.events, data.(apitypes.ConversationChange))
+}
+
+func (p *published) count() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.events)
+}
+
+// syncBuffer is the log of a test. Several goroutines can log at once.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+// fixture is a store in a temporary folder with its fakes.
+type fixture struct {
+	t     *testing.T
+	dir   string
+	clock *testClock
+	keep  *keepSwitch
+	evs   *published
+	logs  *syncBuffer
+	store *Store
+}
+
+// newFixture returns a store whose folder is chats in a temporary folder.
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	f := &fixture{
+		t:     t,
+		dir:   filepath.Join(t.TempDir(), "chats"),
+		clock: &testClock{now: t0},
+		keep:  &keepSwitch{on: true},
+		evs:   &published{},
+		logs:  &syncBuffer{},
+	}
+	f.store = f.open(f.dir)
+	return f
+}
+
+// open returns a store on dir with the fakes of the fixture.
+func (f *fixture) open(dir string) *Store {
+	return Open(Options{
+		Dir:    dir,
+		Keep:   f.keep.Keep,
+		Events: f.evs,
+		Now:    f.clock.Now,
+		Rand:   &counter{},
+		Logger: slog.New(slog.NewTextHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+	})
+}
+
+// create makes a conversation with one prompt and one reply.
+func (f *fixture) create(title string) apitypes.ConversationSummary {
+	f.t.Helper()
+	sum, err := f.store.Create(context.Background(), apitypes.ConversationCreateRequest{
+		Title:    title,
+		Model:    "model-a",
+		Messages: sampleMessages(),
+	})
+	if err != nil {
+		f.t.Fatalf("Create: %v", err)
+	}
+	return sum
+}
+
+// path returns the file of a conversation in the fixture folder.
+func (f *fixture) path(id string) string { return filepath.Join(f.dir, id+".json") }
+
+// read returns the bytes of a file of the fixture folder.
+func (f *fixture) read(name string) []byte {
+	f.t.Helper()
+	data, err := os.ReadFile(filepath.Join(f.dir, name))
+	if err != nil {
+		f.t.Fatalf("read %s: %v", name, err)
+	}
+	return data
+}
+
+// sampleMessages returns one prompt and one reply, with characters that
+// need care in JSON and in HTML.
+func sampleMessages() []apitypes.ConversationMessage {
+	return []apitypes.ConversationMessage{
+		{Role: apitypes.ConversationRoleUser, Content: "Say \"hi\" <b>\nline two & ü 話"},
+		{
+			Role:     apitypes.ConversationRoleAssistant,
+			Content:  "Hi & welcome <i>\n日本",
+			Thinking: "a \"thought\"",
+			Ended:    apitypes.ConversationEndedDone,
+		},
+	}
+}
+
+// errCode returns the code of a refusal, or "" when err is not a refusal.
+func errCode(err error) string {
+	var e *Error
+	if errors.As(err, &e) {
+		return e.Code
+	}
+	return ""
+}
+
+// expectCode fails the test unless err is a refusal with the code.
+func expectCode(t *testing.T, err error, code string) {
+	t.Helper()
+	if got := errCode(err); got != code {
+		t.Fatalf("error = %v (code %q), want code %q", err, got, code)
+	}
+}
+
+// sameConversation fails the test unless the two conversations hold the same
+// values. Times compare by instant.
+func sameConversation(t *testing.T, got, want apitypes.Conversation) {
+	t.Helper()
+	if got.ID != want.ID || got.Title != want.Title || got.Model != want.Model || got.Revision != want.Revision {
+		t.Errorf("conversation = %+v, want %+v", got, want)
+	}
+	if !got.CreatedAt.Equal(want.CreatedAt) || !got.UpdatedAt.Equal(want.UpdatedAt) {
+		t.Errorf("times = %v %v, want %v %v", got.CreatedAt, got.UpdatedAt, want.CreatedAt, want.UpdatedAt)
+	}
+	if fmt.Sprint(got.Messages) != fmt.Sprint(want.Messages) {
+		t.Errorf("messages = %q, want %q", got.Messages, want.Messages)
+	}
+}
+
+// compactSize returns the size that the limit counts, for a conversation.
+func compactSize(t *testing.T, title, model string, messages []apitypes.ConversationMessage) int {
+	t.Helper()
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	body := struct {
+		Title    string                         `json:"title"`
+		Model    string                         `json:"model"`
+		Messages []apitypes.ConversationMessage `json:"messages"`
+	}{title, model, messages}
+	if err := enc.Encode(body); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Len() - 1
+}
+
+func TestAConversationRoundTrips(t *testing.T) {
+	f := newFixture(t)
+	title := `Quotes "q" <tag> & Ünïcode 話`
+	sum := f.create(title)
+	if sum.Revision != 1 || sum.Title != title || sum.Model != "model-a" {
+		t.Fatalf("summary = %+v", sum)
+	}
+	want := apitypes.Conversation{
+		ID: sum.ID, Title: title, Model: "model-a", CreatedAt: t0, UpdatedAt: t0, Revision: 1,
+		Messages: sampleMessages(),
+	}
+	got, err := f.store.Get(context.Background(), sum.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameConversation(t, got, want)
+
+	clock := f.clock
+	clock.add(time.Minute)
+	next, err := f.store.Replace(context.Background(), sum.ID, apitypes.ConversationSaveRequest{
+		Revision: 1,
+		Title:    "Renamed <ü>",
+		Model:    "model-b",
+		Messages: []apitypes.ConversationMessage{{Role: apitypes.ConversationRoleUser, Content: "only \"one\" & \n"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.Revision != 2 || !next.UpdatedAt.Equal(t0.Add(time.Minute)) || !next.CreatedAt.Equal(t0) {
+		t.Fatalf("replaced summary = %+v", next)
+	}
+	want = apitypes.Conversation{
+		ID: sum.ID, Title: "Renamed <ü>", Model: "model-b", CreatedAt: t0, UpdatedAt: t0.Add(time.Minute), Revision: 2,
+		Messages: []apitypes.ConversationMessage{{Role: apitypes.ConversationRoleUser, Content: "only \"one\" & \n"}},
+	}
+
+	// A second store on the same folder reads the same conversation.
+	reopened := f.open(f.dir)
+	got, err = reopened.Get(context.Background(), sum.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameConversation(t, got, want)
+}
+
+func TestAStaleRevisionChangesNothing(t *testing.T) {
+	f := newFixture(t)
+	sum := f.create("first")
+	before := f.read(sum.ID + ".json")
+	events := f.evs.count()
+
+	for _, rev := range []int{0, 2} {
+		_, err := f.store.Replace(context.Background(), sum.ID, apitypes.ConversationSaveRequest{
+			Revision: rev, Title: "changed", Model: "m", Messages: []apitypes.ConversationMessage{},
+		})
+		expectCode(t, err, apitypes.CodeChatRevisionStale)
+		if got := errDetail(t, err, "revision"); got != 1 {
+			t.Errorf("revision in detail = %v, want 1", got)
+		}
+	}
+	if !bytes.Equal(before, f.read(sum.ID+".json")) {
+		t.Error("a stale save changed the file")
+	}
+	if f.evs.count() != events {
+		t.Error("a stale save sent an event")
+	}
+}
+
+// errDetail returns one value of the detail of a refusal.
+func errDetail(t *testing.T, err error, key string) any {
+	t.Helper()
+	var e *Error
+	if !errors.As(err, &e) {
+		t.Fatalf("error %v is not a refusal", err)
+	}
+	return e.Detail[key]
+}
+
+func TestEachLimitRefusesAndChangesNothing(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	sum := f.create("base")
+
+	t.Run("title of 200 runes is accepted and 201 is refused", func(t *testing.T) {
+		ok := strings.Repeat("é", MaxTitleRunes)
+		if _, err := f.store.Create(ctx, apitypes.ConversationCreateRequest{Title: ok, Messages: []apitypes.ConversationMessage{}}); err != nil {
+			t.Fatalf("title of %d runes: %v", MaxTitleRunes, err)
+		}
+		_, err := f.store.Create(ctx, apitypes.ConversationCreateRequest{Title: ok + "é", Messages: []apitypes.ConversationMessage{}})
+		expectCode(t, err, apitypes.CodeChatTitleTooLong)
+		if got := errDetail(t, err, "limit"); got != MaxTitleRunes {
+			t.Errorf("limit = %v, want %d", got, MaxTitleRunes)
+		}
+	})
+
+	t.Run("model of 512 bytes is accepted and 513 is refused", func(t *testing.T) {
+		model := strings.Repeat("m", maxModelBytes)
+		if _, err := f.store.Replace(ctx, sum.ID, apitypes.ConversationSaveRequest{Revision: 1, Title: "t", Model: model, Messages: []apitypes.ConversationMessage{}}); err != nil {
+			t.Fatalf("model of %d bytes: %v", maxModelBytes, err)
+		}
+		_, err := f.store.Replace(ctx, sum.ID, apitypes.ConversationSaveRequest{Revision: 2, Title: "t", Model: model + "m", Messages: []apitypes.ConversationMessage{}})
+		expectCode(t, err, apitypes.CodeInvalidRequest)
+	})
+
+	t.Run("size at the limit is accepted and one byte over is refused", func(t *testing.T) {
+		msgs := func(n int) []apitypes.ConversationMessage {
+			return []apitypes.ConversationMessage{{Role: apitypes.ConversationRoleUser, Content: strings.Repeat("a", n)}}
+		}
+		base := compactSize(t, "t", "m", msgs(0))
+		fit := MaxConversationBytes - base
+		if _, err := f.store.Create(ctx, apitypes.ConversationCreateRequest{Title: "t", Model: "m", Messages: msgs(fit)}); err != nil {
+			t.Fatalf("size at the limit: %v", err)
+		}
+		_, err := f.store.Create(ctx, apitypes.ConversationCreateRequest{Title: "t", Model: "m", Messages: msgs(fit + 1)})
+		expectCode(t, err, apitypes.CodeChatTooLarge)
+		if got := errDetail(t, err, "limit_bytes"); got != MaxConversationBytes {
+			t.Errorf("limit_bytes = %v, want %d", got, MaxConversationBytes)
+		}
+	})
+
+	t.Run("messages at the count are accepted and one more is refused", func(t *testing.T) {
+		many := func(n int) []apitypes.ConversationMessage {
+			out := make([]apitypes.ConversationMessage, n)
+			for i := range out {
+				out[i] = apitypes.ConversationMessage{Role: apitypes.ConversationRoleUser, Content: "x"}
+			}
+			return out
+		}
+		if _, err := f.store.Create(ctx, apitypes.ConversationCreateRequest{Title: "t", Messages: many(MaxMessages)}); err != nil {
+			t.Fatalf("%d messages: %v", MaxMessages, err)
+		}
+		_, err := f.store.Create(ctx, apitypes.ConversationCreateRequest{Title: "t", Messages: many(MaxMessages + 1)})
+		expectCode(t, err, apitypes.CodeChatTooLarge)
+		if got := errDetail(t, err, "limit_messages"); got != MaxMessages {
+			t.Errorf("limit_messages = %v, want %d", got, MaxMessages)
+		}
+	})
+
+	// The accepted model save made revision 2. Each refusal above left the
+	// conversation at that revision.
+	if got, err := f.store.Get(ctx, sum.ID); err != nil || got.Revision != 2 {
+		t.Errorf("base conversation after the refusals = revision %d, %v; want 2", got.Revision, err)
+	}
+}
+
+func TestTheStoreRefusesAtTheCountAndStillTakesASave(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	first := f.create("first")
+	for i := 1; i < MaxConversations; i++ {
+		f.create(fmt.Sprintf("conversation %d", i))
+	}
+	stored, err := f.store.Stored(ctx)
+	if err != nil || stored != MaxConversations {
+		t.Fatalf("Stored = %d, %v; want %d", stored, err, MaxConversations)
+	}
+	_, err = f.store.Create(ctx, apitypes.ConversationCreateRequest{Title: "one more", Messages: []apitypes.ConversationMessage{}})
+	expectCode(t, err, apitypes.CodeChatStoreFull)
+	if got := errDetail(t, err, "limit"); got != MaxConversations {
+		t.Errorf("limit = %v, want %d", got, MaxConversations)
+	}
+	stored, _ = f.store.Stored(ctx)
+	if stored != MaxConversations {
+		t.Errorf("a refused create changed the count to %d", stored)
+	}
+	if _, err := f.store.Replace(ctx, first.ID, apitypes.ConversationSaveRequest{Revision: 1, Title: "still", Messages: []apitypes.ConversationMessage{}}); err != nil {
+		t.Errorf("a full store refused a save: %v", err)
+	}
+}
+
+func TestTheListIsNewestChangeFirst(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	a := f.create("a")
+	f.clock.add(time.Minute)
+	b := f.create("b")
+	f.clock.add(time.Minute)
+	c := f.create("c")
+	f.clock.add(time.Minute)
+	if _, err := f.store.Replace(ctx, a.ID, apitypes.ConversationSaveRequest{Revision: 1, Title: "a2", Messages: []apitypes.ConversationMessage{}}); err != nil {
+		t.Fatal(err)
+	}
+	list, err := f.store.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, s := range list.Chats {
+		ids = append(ids, s.ID)
+	}
+	if want := []string{a.ID, c.ID, b.ID}; fmt.Sprint(ids) != fmt.Sprint(want) {
+		t.Errorf("order = %v, want %v", ids, want)
+	}
+	if !list.KeepHistory {
+		t.Error("KeepHistory is false with the setting on")
+	}
+
+	// Equal times go by ID, so the order does not depend on the map.
+	g := newFixture(t)
+	x := g.create("x")
+	y := g.create("y")
+	list, _ = g.store.List(ctx)
+	if list.Chats[0].ID != min(x.ID, y.ID) {
+		t.Errorf("equal times: first = %s, want the smaller ID", list.Chats[0].ID)
+	}
+}
+
+// outsideIDs are the values that are not an ID the daemon makes. Each one
+// must reach no file.
+var outsideIDs = []string{
+	"../outside",
+	`..\outside`,
+	"c-",
+	"c-001122334455667",
+	"c-00112233445566778",
+	"c-00112233445566AB",
+	"c-0011223344556677.json",
+	"c-00\x0011223344556",
+	"",
+}
+
+func TestAnUnknownIDReachesNoFile(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	parent := filepath.Dir(f.dir)
+	outside := filepath.Join(parent, "outside.json")
+	if err := os.WriteFile(outside, []byte("keep me"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ids := append([]string{filepath.Join(parent, "outside")}, outsideIDs...)
+	for _, id := range ids {
+		if _, err := f.store.Get(ctx, id); errCode(err) != apitypes.CodeChatNotFound {
+			t.Errorf("Get(%q) = %v, want chat_not_found", id, err)
+		}
+		_, err := f.store.Replace(ctx, id, apitypes.ConversationSaveRequest{Revision: 1, Title: "t", Messages: []apitypes.ConversationMessage{}})
+		if errCode(err) != apitypes.CodeChatNotFound {
+			t.Errorf("Replace(%q) = %v, want chat_not_found", id, err)
+		}
+		if err := f.store.Delete(ctx, id); errCode(err) != apitypes.CodeChatNotFound {
+			t.Errorf("Delete(%q) = %v, want chat_not_found", id, err)
+		}
+	}
+	if got, err := os.ReadFile(outside); err != nil || string(got) != "keep me" {
+		t.Errorf("outside.json = %q, %v; want it unchanged", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(parent, "outside")); err == nil {
+		t.Error("a save made a file outside the folder")
+	}
+}
+
+func TestWithKeepOffWritesAreRefusedAndFilesStay(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	kept := f.create("kept")
+	deleted := f.create("deleted")
+	before := f.read(kept.ID + ".json")
+	f.keep.set(false)
+
+	_, err := f.store.Create(ctx, apitypes.ConversationCreateRequest{Title: "new", Messages: []apitypes.ConversationMessage{}})
+	expectCode(t, err, apitypes.CodeChatHistoryOff)
+	_, err = f.store.Replace(ctx, kept.ID, apitypes.ConversationSaveRequest{Revision: 1, Title: "x", Messages: []apitypes.ConversationMessage{}})
+	expectCode(t, err, apitypes.CodeChatHistoryOff)
+	if !bytes.Equal(before, f.read(kept.ID+".json")) {
+		t.Error("a refused save changed the file")
+	}
+
+	list, err := f.store.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list.KeepHistory || len(list.Chats) != 0 || list.Chats == nil {
+		t.Errorf("list with the setting off = %+v, want no chats and KeepHistory false", list)
+	}
+	if stored, _ := f.store.Stored(ctx); stored != 2 {
+		t.Errorf("Stored = %d, want 2", stored)
+	}
+	if _, err := f.store.Get(ctx, kept.ID); err != nil {
+		t.Errorf("Get with the setting off: %v", err)
+	}
+	if err := f.store.Delete(ctx, deleted.ID); err != nil {
+		t.Errorf("Delete with the setting off: %v", err)
+	}
+	if _, err := os.Stat(f.path(deleted.ID)); !os.IsNotExist(err) {
+		t.Error("Delete did not remove the file")
+	}
+
+	f.keep.set(true)
+	list, _ = f.store.List(ctx)
+	if len(list.Chats) != 1 || list.Chats[0].ID != kept.ID {
+		t.Errorf("list after the setting is on again = %+v", list.Chats)
+	}
+}
+
+func TestAKeepThatCannotBeReadRefusesAWrite(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	sum := f.create("first")
+	f.keep.mu.Lock()
+	f.keep.err = errors.New("the config file is locked")
+	f.keep.mu.Unlock()
+
+	_, err := f.store.Create(ctx, apitypes.ConversationCreateRequest{Title: "x", Messages: []apitypes.ConversationMessage{}})
+	if err == nil || errCode(err) != "" {
+		t.Errorf("Create with an unreadable setting = %v, want an error that is not a refusal", err)
+	}
+	_, err = f.store.Replace(ctx, sum.ID, apitypes.ConversationSaveRequest{Revision: 1, Title: "x", Messages: []apitypes.ConversationMessage{}})
+	if err == nil || errCode(err) != "" {
+		t.Errorf("Replace with an unreadable setting = %v, want an error that is not a refusal", err)
+	}
+	if _, err := f.store.List(ctx); err == nil {
+		t.Error("List with an unreadable setting gave no error")
+	}
+}
+
+func TestDeleteAndDeleteAll(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	a := f.create("a")
+	f.create("b")
+	damaged := "c-0011223344556677"
+	if err := os.WriteFile(filepath.Join(f.dir, damaged+".json"), []byte("not JSON"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.dir, "notes.txt"), []byte("stays"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := f.store.Delete(ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.evs.events[len(f.evs.events)-1]; got.ID != a.ID {
+		t.Errorf("event of Delete = %+v, want the ID", got)
+	}
+
+	if err := f.store.DeleteAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.evs.events[len(f.evs.events)-1]; got.ID != "" {
+		t.Errorf("event of DeleteAll = %+v, want an empty ID", got)
+	}
+	list, _ := f.store.List(ctx)
+	if len(list.Chats) != 0 {
+		t.Errorf("list after DeleteAll = %d chats", len(list.Chats))
+	}
+	if _, err := os.Stat(filepath.Join(f.dir, damaged+".json")); !os.IsNotExist(err) {
+		t.Error("DeleteAll kept a damaged conversation file")
+	}
+	if got, err := os.ReadFile(filepath.Join(f.dir, "notes.txt")); err != nil || string(got) != "stays" {
+		t.Errorf("notes.txt = %q, %v; want it kept", got, err)
+	}
+}
+
+func TestADamagedFileIsPassedOver(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	if err := os.MkdirAll(f.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	header := func(id, version, created string) string {
+		return fmt.Sprintf(`{"version":%s,"id":%q,"title":"t","model":"","created_at":%s,"updated_at":"2026-12-21T09:00:00Z","revision":1,"messages":[]}`,
+			version, id, created)
+	}
+	good := "c-0000000000000006"
+	files := map[string]string{
+		"c-0000000000000001.json": "not JSON",
+		"c-0000000000000002.json": header("c-0000000000000002", "2", `"2026-12-21T09:00:00Z"`),
+		"c-0000000000000003.json": header("c-0000000000000009", "1", `"2026-12-21T09:00:00Z"`),
+		"c-0000000000000005.json": header("c-0000000000000005", "1", `"heron-secret"`),
+		good + ".json":            header(good, "1", `"2026-12-21T09:00:00Z"`),
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(f.dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	big := make([]byte, maxFileBytes+1)
+	for i := range big {
+		big[i] = ' '
+	}
+	if err := os.WriteFile(filepath.Join(f.dir, "c-0000000000000004.json"), big, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	list, err := f.store.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Chats) != 1 || list.Chats[0].ID != good {
+		t.Errorf("list = %+v, want only %s", list.Chats, good)
+	}
+	for name := range files {
+		if _, err := os.Stat(filepath.Join(f.dir, name)); err != nil {
+			t.Errorf("%s was removed: %v", name, err)
+		}
+	}
+	if strings.Contains(f.logs.String(), "heron-secret") {
+		t.Error("the log holds the text of a damaged file")
+	}
+}
+
+func TestAFileThatIsGoneIsNotFound(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	a := f.create("a")
+	if err := os.Remove(f.path(a.ID)); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.store.Get(ctx, a.ID)
+	expectCode(t, err, apitypes.CodeChatNotFound)
+
+	b := f.create("b")
+	if err := os.Remove(f.path(b.ID)); err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.store.Replace(ctx, b.ID, apitypes.ConversationSaveRequest{Revision: 1, Title: "x", Messages: []apitypes.ConversationMessage{}})
+	expectCode(t, err, apitypes.CodeChatNotFound)
+	if _, err := os.Stat(f.path(b.ID)); !os.IsNotExist(err) {
+		t.Error("a save brought back a deleted conversation")
+	}
+}
+
+func TestNoEventAndNoLogHoldsAText(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	markers := []string{"marker-title-7731", "marker-prompt-7732", "marker-reply-7733", "marker-think-7734"}
+	sum, err := f.store.Create(ctx, apitypes.ConversationCreateRequest{
+		Title: markers[0],
+		Messages: []apitypes.ConversationMessage{
+			{Role: apitypes.ConversationRoleUser, Content: markers[1]},
+			{Role: apitypes.ConversationRoleAssistant, Content: markers[2], Thinking: markers[3], Ended: apitypes.ConversationEndedDone},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.Replace(ctx, sum.ID, apitypes.ConversationSaveRequest{Revision: 1, Title: markers[0], Messages: []apitypes.ConversationMessage{}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.Delete(ctx, sum.ID); err != nil {
+		t.Fatal(err)
+	}
+	// A refused request with the markers in it must not echo them.
+	_, err = f.store.Create(ctx, apitypes.ConversationCreateRequest{Title: markers[0] + "\n", Messages: []apitypes.ConversationMessage{}})
+	if err == nil || strings.Contains(err.Error(), "marker") {
+		t.Errorf("refusal = %v, want a refusal that holds no marker", err)
+	}
+
+	for _, ev := range f.evs.events {
+		if ev.ID != "" && !validID(ev.ID) {
+			t.Errorf("event ID %q is not an ID", ev.ID)
+		}
+	}
+
+	// A write that fails: the folder is a file, so the folder cannot be made.
+	blocked := filepath.Join(t.TempDir(), "chats")
+	if err := os.WriteFile(blocked, []byte("a file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bad := Open(Options{Dir: blocked, Logger: slog.New(slog.NewTextHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))})
+	if _, err := bad.Create(ctx, apitypes.ConversationCreateRequest{Title: markers[0], Messages: []apitypes.ConversationMessage{{Role: apitypes.ConversationRoleUser, Content: markers[1]}}}); err == nil {
+		t.Fatal("a create into a file gave no error")
+	}
+	for _, m := range markers {
+		if strings.Contains(f.logs.String(), m) {
+			t.Errorf("the log holds %q", m)
+		}
+	}
+}
+
+func TestConcurrentSavesKeepOneWinner(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	sum := f.create("first")
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	wins, stale := 0, 0
+	for range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := f.store.Replace(ctx, sum.ID, apitypes.ConversationSaveRequest{Revision: 1, Title: "racer", Messages: []apitypes.ConversationMessage{}})
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case err == nil:
+				wins++
+			case errCode(err) == apitypes.CodeChatRevisionStale:
+				stale++
+			default:
+				t.Errorf("unexpected error: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	if wins != 1 || stale != 19 {
+		t.Errorf("wins = %d, stale = %d; want 1 and 19", wins, stale)
+	}
+}

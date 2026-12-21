@@ -168,7 +168,7 @@ same address and port.
 | `https_required` | 403 | A plain HTTP request from another device. A page load is redirected to `https://`. Other requests get this error. Spork also answers it when the certificate is not ready. |
 | `forbidden_host` | 403 | The `Host` header is not `127.0.0.1`, or an IPv4 address of this machine that Spork names. A host name gets this error. |
 | `local_session_required` | 403 | A second line behind `https_required`. A normal request does not get it. |
-| `file_busy` | 503 | Another writer holds the config file. Send the request again. Only `PUT /api/v1/settings/control` and `PUT /api/v1/settings/updates` answer it. |
+| `file_busy` | 503 | Another writer holds the config file. Send the request again. Only `PUT /api/v1/settings/control`, `PUT /api/v1/settings/updates`, and `PUT /api/v1/settings/chat` answer it. |
 
 Every route needs `Authorization: Bearer` with the admin token or a workbench session token, except
 where the table says otherwise. The wire types are in
@@ -185,9 +185,9 @@ where the table says otherwise. The wire types are in
 | Library | `POST /api/v1/library/{id}/delete/preview`, `POST /api/v1/library/{id}/delete`, `GET /api/v1/library/storage` |
 | Engines | `GET /api/v1/engines`, `POST /api/v1/engines/{engine}/default`, `POST /api/v1/engines/{engine}/installations/{id}/check`, `DELETE /api/v1/engines/{engine}/installations/{id}`, `GET /api/v1/engines/{engine}/releases`, `GET` and `POST /api/v1/engines/{engine}/installs`, `DELETE /api/v1/engines/{engine}/installs/{job}`, `GET` and `PUT /api/v1/engines/{engine}/repository` |
 | Fleet | `GET /api/v1/fleet`, `POST /api/v1/fleet/instances`, `DELETE /api/v1/fleet/instances/{id}`, `GET /api/v1/fleet/instances/{id}/log`, `GET` and `PUT /api/v1/fleet/policy` |
-| Chat | `POST /api/v1/chat/completions` (errors in the shape of the OpenAI API) |
+| Chat | `POST /api/v1/chat/completions` (errors in the shape of the OpenAI API); the conversations: `GET`, `POST`, and `DELETE /api/v1/chats`, and `GET`, `PUT`, and `DELETE /api/v1/chats/{id}` (see [the errors of the conversation routes](#errors-of-the-conversation-routes)) |
 | Gateway | `GET` and `PUT /api/v1/settings/gateway`, `GET` and `POST /api/v1/gateway/keys`, `DELETE /api/v1/gateway/keys/{id}` |
-| Settings | `GET` and `PUT /api/v1/settings/models`, `GET` and `PUT /api/v1/settings/engines`, `GET` and `PUT /api/v1/settings/control`, `GET` and `PUT /api/v1/settings/updates` |
+| Settings | `GET` and `PUT /api/v1/settings/models`, `GET` and `PUT /api/v1/settings/engines`, `GET` and `PUT /api/v1/settings/control`, `GET` and `PUT /api/v1/settings/updates`, `GET` and `PUT /api/v1/settings/chat` |
 | Doctor | `GET /api/v1/doctor`, `POST /api/v1/doctor/fixes/{id}/preview`, `POST /api/v1/doctor/fixes/{id}/apply`, `POST /api/v1/doctor/fixes/{id}/undo` |
 | Usage | `GET /api/v1/usage/requests`, `GET /api/v1/usage/history`, `POST /api/v1/usage/clear` |
 | Bench | `GET` and `POST /api/v1/bench`, `GET /api/v1/bench/{id}`, `POST /api/v1/bench/{id}/cancel`, `POST /api/v1/bench/report` |
@@ -214,3 +214,18 @@ A route of a service that this daemon does not have answers 503 with the code `n
 | `not_available` | 503 | This daemon runs without the bench. |
 
 The table does not list the sign-in refusal, which any route can give.
+
+### Errors of the conversation routes
+
+The conversation routes answer these codes. A route that changes a conversation sends nothing when it refuses.
+
+| Code | Status | Meaning |
+|---|---|---|
+| `chat_not_found` | 404 | No conversation has this ID. Spork answers it for every ID that it did not make. |
+| `chat_revision_stale` | 409 | The save names a revision that is not the current one. The detail `revision` holds the current one. |
+| `chat_history_off` | 409 | `chat.keep_history` is off, so Spork saves no conversation. Reading and deleting still work. |
+| `chat_store_full` | 409 | The store holds 500 conversations. Spork never deletes one by itself. The detail `limit` holds 500. |
+| `chat_too_large` | 413 | The conversation is too large. The detail holds `limit_bytes` (983040) or `limit_messages` (1000). |
+| `chat_title_too_long` | 400 | The title has more than 200 characters. The detail holds `field` and `limit`. |
+| `invalid_request` | 400 | A field breaks a rule, such as an empty title or a reply without an end. The detail holds `field`, and `index` for a message. |
+| `body_too_large` | 413 | The body is larger than 1 MiB. |

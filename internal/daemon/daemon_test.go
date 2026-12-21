@@ -269,7 +269,7 @@ func TestRunServesUntilTheContextEnds(t *testing.T) {
 		t.Fatalf("Meta: %v", err)
 	}
 	if meta.ControlPort != addr.port || meta.Version != "1.2.3-test" || meta.GatewayPort != gw.port ||
-		strings.Join(meta.Features, ",") != "daemon,machine,fleet,chat,vitals,fit,gateway_settings,doctor,model_folders,gateway_keys,usage,engines,engine_folders,bench,hub,integrations,downloads,model_delete,model_storage,engine_copies,catalog,model_settings,notifications,engine_install,prep,events" {
+		strings.Join(meta.Features, ",") != "daemon,machine,fleet,chat,vitals,fit,gateway_settings,doctor,model_folders,gateway_keys,usage,engines,engine_folders,bench,hub,integrations,downloads,model_delete,model_storage,engine_copies,catalog,model_settings,notifications,chats,engine_install,prep,events" {
 		t.Errorf("meta = %+v, want port %d, the gateway port %d, the version and the features of the daemon", meta, addr.port, gw.port)
 	}
 	c.Close()
