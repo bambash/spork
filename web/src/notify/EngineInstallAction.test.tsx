@@ -19,6 +19,7 @@ afterEach(() => {
 /** The cached releases of Basalt with the given releases. Invented values. */
 function cachedReleases(releases: EngineRelease[]): EngineReleases {
   return {
+    channel: "",
     engine: "basalt", platform: "windows-arm64", checked_at: "2026-01-01T00:00:00Z", check_error: "",
     default_version: "0.9.0", repository: "example/basalt", trust: "verified", default_comparable: true,
     latest: "0.10.0", can_install: true, releases,
@@ -28,6 +29,7 @@ function cachedReleases(releases: EngineRelease[]): EngineReleases {
 /** A release of Basalt that Spork verifies. Invented values. */
 function verifiedRelease(version: string): EngineRelease {
   return {
+    checksum: "",
     version, tag: `v${version}`, published_at: "2026-01-01T00:00:00Z", prerelease: false, notes: "",
     notes_cut: false, signed: true, archive_bytes: 1_048_576, installed: false, newer: true, verified: true,
     installable: true, blocked: "",
@@ -389,11 +391,13 @@ describe("the engine update notice, continued", () => {
     const daemon = withNotifications();
     daemon.notifications = [updateNote()];
     daemon.engineReleases.basalt = {
+      channel: "",
       engine: "basalt", platform: "windows-arm64", checked_at: "2026-01-01T00:00:00Z", check_error: "",
       default_version: "0.9.0", repository: "someone/basalt-fork", trust: "accepted", default_comparable: true,
       latest: "0.10.0", can_install: true,
       releases: [
         {
+          checksum: "",
           version: "0.10.0", tag: "v0.10.0", published_at: "2026-01-01T00:00:00Z", prerelease: false, notes: "",
           notes_cut: false, signed: false, archive_bytes: 1_048_576, installed: false, newer: true, verified: false,
           installable: true, blocked: "",

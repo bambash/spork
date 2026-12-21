@@ -108,6 +108,35 @@ func trustOf(ch Channel, repo Repo) string {
 	return apitypes.EngineRepoNotAccepted
 }
 
+// sourceNaming returns the ID of the source of ch that names repo. The ID is the
+// fixed value of the channel. A repository that matches no source gives "": a
+// repository that the owner typed is never echoed as an ID.
+func sourceNaming(ch Channel, repo Repo) string {
+	for _, s := range ch.Sources() {
+		if sameRepoName(s.Repository, repo.Name) {
+			return s.ID
+		}
+	}
+	return ""
+}
+
+// repoChoices returns the sources of ch that the repository answer lists. An
+// engine with one source lists none, so the page shows no choice.
+func repoChoices(ch Channel) []apitypes.EngineChannelChoice {
+	out := []apitypes.EngineChannelChoice{}
+	if ch == nil {
+		return out
+	}
+	sources := ch.Sources()
+	if len(sources) < 2 {
+		return out
+	}
+	for _, s := range sources {
+		out = append(out, apitypes.EngineChannelChoice{ID: s.ID, Repository: s.Repository})
+	}
+	return out
+}
+
 // sameRepoName reports whether two repository names name one repository. A
 // name that does not parse is compared as text.
 func sameRepoName(a, b string) bool {
@@ -246,7 +275,10 @@ func (in *Installer) Repository(_ context.Context, engineID string) (apitypes.En
 // repositoryOf returns the answer for the repository setting set of the engine.
 // Saved holds the text of the setting only when Spork can follow it.
 func (in *Installer) repositoryOf(id engine.ID, def string, set config.EngineRepo) apitypes.EngineRepository {
-	out := apitypes.EngineRepository{Engine: string(id), Default: def, HasChannel: in.channels[id] != nil}
+	out := apitypes.EngineRepository{
+		Engine: string(id), Default: def, HasChannel: in.channels[id] != nil,
+		Channels: repoChoices(in.channels[id]),
+	}
 	repo, err := ResolveRepo(id, set)
 	if err != nil {
 		// The saved text stays out of the answer: a hand edit can put a user

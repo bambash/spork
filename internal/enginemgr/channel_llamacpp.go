@@ -28,8 +28,31 @@ func (c llamaCppChannel) Engine() engine.ID { return engine.LlamaCpp }
 // Feed returns the feed of the repository. The source has no feed of its own.
 func (c llamaCppChannel) Feed(repo Repo) fetch.Feed { return repo.Feed }
 
+// unslothRepository is the repository that the Unsloth source follows.
+const unslothRepository = llamacpp.UnslothOwner + "/llama.cpp"
+
 // SourceOf returns the source of the repository: "unsloth" or "upstream".
 func (c llamaCppChannel) SourceOf(repo Repo) string { return llamacpp.SourceFor(repo.Name) }
+
+// Sources returns the upstream source, which follows the default repository,
+// and the Unsloth source. The upstream source comes first.
+func (c llamaCppChannel) Sources() []Source {
+	upstream, _ := DefaultRepo(engine.LlamaCpp)
+	return []Source{
+		{ID: llamacpp.ChannelUpstream, Repository: upstream},
+		{ID: llamacpp.ChannelUnsloth, Repository: unslothRepository},
+	}
+}
+
+// ChecksumSource returns the publisher's checksum file for the Unsloth source,
+// and the digest of the release feed for upstream. The forge computed that
+// digest; the publisher signs nothing.
+func (c llamaCppChannel) ChecksumSource(repo Repo) string {
+	if c.SourceOf(repo) == llamacpp.ChannelUnsloth {
+		return apitypes.EngineChecksumPublisher
+	}
+	return apitypes.EngineChecksumForge
+}
 
 // ChecksumAssets returns the checksum file of an Unsloth release. Upstream has
 // none: its checksums are the digests of the release feed.

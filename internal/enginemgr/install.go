@@ -328,6 +328,7 @@ func (in *Installer) Releases(ctx context.Context, engineID string, refresh bool
 	out := apitypes.EngineReleases{
 		Engine: engineID, Platform: in.platform, Repository: repo.Name, Trust: trustOf(ch, repo),
 		LibrariesLicence: in.librariesLicence(ch, repo), Releases: []apitypes.EngineRelease{},
+		Channel: sourceNaming(ch, repo),
 	}
 	switch {
 	case feedErr == nil, errors.Is(feedErr, fetch.ErrOffline):
@@ -380,7 +381,11 @@ func (in *Installer) Releases(ctx context.Context, engineID string, refresh bool
 		if archive, ok := ch.PickArchive(repo, r, in.platform); ok {
 			e.ArchiveBytes = archive.Size
 		}
-		e.Installable, e.Blocked = installability(e.ArchiveBytes, hasAll(r.Assets, required), e.Verified, repo.Accepted)
+		hasChecksums := hasAll(r.Assets, required)
+		if e.ArchiveBytes > 0 && hasChecksums {
+			e.Checksum = ch.ChecksumSource(repo)
+		}
+		e.Installable, e.Blocked = installability(e.ArchiveBytes, hasChecksums, e.Verified, repo.Accepted)
 		e.Newer = out.DefaultComparable && newerThanDefault(r, def, defRel)
 		if !e.Prerelease && (e.Installable || e.Blocked == apitypes.EngineReleaseBlockedNotAccepted) &&
 			(out.Latest == "" || compareInRepo(r, latest) > 0) {

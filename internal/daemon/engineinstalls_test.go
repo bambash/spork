@@ -642,9 +642,13 @@ type testReleaseChannel struct {
 
 var _ enginemgr.Channel = testReleaseChannel{}
 
-func (c testReleaseChannel) Engine() engine.ID                       { return engine.Basalt }
-func (c testReleaseChannel) Feed(enginemgr.Repo) fetch.Feed          { return c.feed }
-func (c testReleaseChannel) SourceOf(enginemgr.Repo) string          { return "upstream" }
+func (c testReleaseChannel) Engine() engine.ID              { return engine.Basalt }
+func (c testReleaseChannel) Feed(enginemgr.Repo) fetch.Feed { return c.feed }
+func (c testReleaseChannel) SourceOf(enginemgr.Repo) string { return "upstream" }
+func (c testReleaseChannel) Sources() []enginemgr.Source {
+	return []enginemgr.Source{{ID: "upstream", Repository: "example/basalt"}}
+}
+func (c testReleaseChannel) ChecksumSource(enginemgr.Repo) string    { return "publisher_manifest" }
 func (c testReleaseChannel) ChecksumAssets(enginemgr.Repo) []string  { return nil }
 func (c testReleaseChannel) SignatureAssets(enginemgr.Repo) []string { return nil }
 func (c testReleaseChannel) Libraries() []string                     { return nil }

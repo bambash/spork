@@ -10,6 +10,7 @@ const t: Translate = (key, vars) => translate(key, true, vars);
 /** The repository of Basalt with invented values. */
 function repoOf(extra: Partial<EngineRepository> = {}): EngineRepository {
   return {
+    channels: [],
     engine: "basalt",
     saved: "",
     default: "example/basalt",

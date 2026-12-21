@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -602,5 +603,117 @@ func TestSetRepositoryKeepsTheOtherSettings(t *testing.T) {
 	}
 	if cfg.Updates.Check {
 		t.Error("updates.check = true, want the false that the other change saved")
+	}
+}
+
+func TestReleasesNamesTheSourceAndTheChecksum(t *testing.T) {
+	fx := newFixture(t)
+	archive := feedAsset(basalt.ArchiveName(testVersion, testPlatform), 1234)
+	fx.setFile(feedPath, feedBody(t, []map[string]any{
+		{"tag_name": "v" + testVersion, "published_at": "2026-02-02T00:00:00Z",
+			"assets": []map[string]any{feedAsset(basalt.ManifestName, 10), feedAsset(basalt.SignatureName, 10), archive}},
+		{"tag_name": "v1.1.0", "published_at": "2026-01-02T00:00:00Z",
+			"assets": []map[string]any{feedAsset(basalt.ManifestName, 10), feedAsset(basalt.ArchiveName("1.1.0", testPlatform), 1234)}},
+	}))
+	in := fx.installer()
+	out, err := in.Releases(t.Context(), "basalt", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Channel != "upstream" {
+		t.Errorf("channel = %q, want upstream: the default repository is the source of Basalt", out.Channel)
+	}
+	byVersion := map[string]apitypes.EngineRelease{}
+	for _, r := range out.Releases {
+		byVersion[r.Version] = r
+	}
+	if v := byVersion[testVersion]; v.Checksum != apitypes.EngineChecksumSigned || !v.Verified {
+		t.Errorf("%s checksum = %q, verified %t; want signed_manifest, verified", testVersion, v.Checksum, v.Verified)
+	}
+	if v := byVersion["1.1.0"]; v.Checksum != "" || v.Blocked != apitypes.EngineReleaseBlockedNoChecksum {
+		t.Errorf("1.1.0 checksum = %q, blocked %q; want no checksum, no_checksum", v.Checksum, v.Blocked)
+	}
+
+	// A fork has no pinned key: its checksum is the publisher's, and the
+	// answer names no source.
+	fx.saveRepo(config.EngineRepo{Repo: fx.forkName(), Accepted: fx.forkName()})
+	fx.setFile(forkFeed, feedBody(t, []map[string]any{
+		{"tag_name": "v" + testVersion, "published_at": "2026-02-02T00:00:00Z",
+			"assets": []map[string]any{feedAsset(basalt.ManifestName, 10), feedAsset(basalt.SignatureName, 10), archive}},
+	}))
+	out, err = in.Releases(t.Context(), "basalt", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Channel != "" {
+		t.Errorf("channel of a fork = %q, want empty: no source names it", out.Channel)
+	}
+	if len(out.Releases) != 1 || out.Releases[0].Checksum != apitypes.EngineChecksumPublisher {
+		t.Errorf("fork releases = %+v, want one release with publisher_manifest", out.Releases)
+	}
+}
+
+func TestRepositoryOfBasaltHasNoChoices(t *testing.T) {
+	fx := newFixture(t)
+	out, err := fx.installer().Repository(t.Context(), "basalt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Channels == nil || len(out.Channels) != 0 {
+		t.Errorf("channels = %v, want an empty list: Basalt has one source", out.Channels)
+	}
+}
+
+func TestRepositoryListsTheSourcesOfLlamaCpp(t *testing.T) {
+	fx := newLCFixture(t, "ggml-org", false, lcUpstreamText)
+	if err := config.Save(fx.layout.ConfigFile(), config.Default()); err != nil {
+		t.Fatal(err)
+	}
+	in := fx.installer()
+	want := []apitypes.EngineChannelChoice{
+		{ID: "upstream", Repository: "ggml-org/llama.cpp"},
+		{ID: "unsloth", Repository: "unslothai/llama.cpp"},
+	}
+	out, err := in.Repository(t.Context(), string(engine.LlamaCpp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(out.Channels, want) {
+		t.Errorf("channels = %+v, want %+v: the default source comes first", out.Channels, want)
+	}
+	if out.Effective != "ggml-org/llama.cpp" {
+		t.Errorf("effective = %q, want the default repository", out.Effective)
+	}
+
+	out, err = in.SetRepository(t.Context(), string(engine.LlamaCpp), apitypes.EngineRepositoryRequest{Repo: "unslothai/llama.cpp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(out.Channels, want) {
+		t.Errorf("channels after the Unsloth choice = %+v, want the same two sources", out.Channels)
+	}
+}
+
+func TestSourceNamingGivesOnlyTheFixedIDs(t *testing.T) {
+	ch := NewLlamaCppChannel(nil)
+	for _, tc := range []struct{ repo, want string }{
+		{"ggml-org/llama.cpp", "upstream"},
+		{"unslothai/llama.cpp", "unsloth"},
+		{"someone/llama.cpp", ""},
+		{"someone/unsloth-notes", ""},
+	} {
+		if got := sourceNaming(ch, Repo{Name: tc.repo}); got != tc.want {
+			t.Errorf("sourceNaming(%q) = %q, want %q", tc.repo, got, tc.want)
+		}
+	}
+}
+
+func TestLlamaCppChecksumLabelsFollowTheSource(t *testing.T) {
+	ch := NewLlamaCppChannel(nil)
+	if got := ch.ChecksumSource(Repo{Name: "ggml-org/llama.cpp"}); got != apitypes.EngineChecksumForge {
+		t.Errorf("upstream checksum = %q, want forge_digest", got)
+	}
+	if got := ch.ChecksumSource(Repo{Name: "unslothai/llama.cpp"}); got != apitypes.EngineChecksumPublisher {
+		t.Errorf("Unsloth checksum = %q, want publisher_manifest", got)
 	}
 }

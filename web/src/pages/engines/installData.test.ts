@@ -22,6 +22,7 @@ import {
 /** A release with invented values. */
 function release(version: string, extra: Partial<EngineRelease> = {}): EngineRelease {
   return {
+    checksum: "",
     version,
     tag: `v${version}`,
     published_at: "2026-01-01T00:00:00Z",
@@ -94,6 +95,7 @@ function job(id: string, state: string): EngineInstall {
 /** A releases answer with invented values. */
 function answerOf(releases: EngineRelease[], latest = ""): EngineReleases {
   return {
+    channel: "",
     engine: "basalt", platform: "windows-arm64", checked_at: "2026-01-01T00:00:00Z", check_error: "",
     default_version: "0.8.0", repository: "example/basalt", trust: "verified", default_comparable: true,
     latest, can_install: true, releases,

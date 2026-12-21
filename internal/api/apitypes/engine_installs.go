@@ -41,6 +41,10 @@ type EngineRelease struct {
 	// ArchiveBytes is the size of the archive of this platform as the feed
 	// states it, or 0 when the release has none.
 	ArchiveBytes int64 `json:"archive_bytes"`
+	// Checksum says where the SHA-256 of the archive of this release comes
+	// from: one of the EngineChecksum values. It is empty when the release has
+	// no archive for this platform, or lacks the file that holds its checksum.
+	Checksum string `json:"checksum"`
 	// Installed is true when a copy that Spork knows has this version.
 	Installed bool `json:"installed"`
 	// Newer is true when the release is newer than the default copy by the
@@ -98,6 +102,11 @@ type EngineReleases struct {
 	// cuBLAS for Basalt. The Engines page links it before an install starts.
 	// It is absent when an install of the engine downloads no libraries.
 	LibrariesLicence string `json:"libraries_licence,omitempty"`
+	// Channel is the ID of the source that Repository is, such as "unsloth". It
+	// is one of the ID values of EngineRepository.Channels, or empty when no
+	// source names Repository. The workbench then shows the repository alone and
+	// offers no source name.
+	Channel string `json:"channel"`
 	// Releases are the releases, the latest publication first, at most 30.
 	Releases []EngineRelease `json:"releases"`
 }
@@ -170,6 +179,20 @@ type EngineRepository struct {
 	Problem string `json:"problem"`
 	// CanChange is false for a session that was made from another machine.
 	CanChange bool `json:"can_change"`
+	// Channels are the sources that the engine can follow, the default source
+	// first. The values are fixed by Spork: a repository that the owner typed
+	// never becomes an ID. It is empty for an engine that has one source.
+	Channels []EngineChannelChoice `json:"channels"`
+}
+
+// EngineChannelChoice is one source of an engine, such as the upstream
+// releases or the Unsloth releases of llama.cpp.
+type EngineChannelChoice struct {
+	// ID names the source, such as "upstream" or "unsloth". Spork sets it.
+	ID string `json:"id"`
+	// Repository is the repository that the source follows, in its canonical
+	// form, such as "owner/name". Saving it as the repository selects the source.
+	Repository string `json:"repository"`
 }
 
 // EngineRepositoryRequest is the body of PUT
