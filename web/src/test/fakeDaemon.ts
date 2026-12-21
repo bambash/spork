@@ -1736,7 +1736,9 @@ export class FakeDaemon {
         channel: "",
         engine: engineId, platform: "windows-arm64", checked_at: null, check_error: "",
         default_version: "", repository: "example/basalt", trust: "verified", default_comparable: true,
-        latest: "", can_install: true, releases: [],
+        latest: "", can_install: true,
+        install: { advanced: false, needs_confirm: false, download_bytes: 0, disk_bytes: 0, minutes: 0, hosts: [], unpinned_packages: false },
+        releases: [],
       };
       const answer = refresh ? { ...saved, checked_at: "2026-01-01T00:00:00Z" } : saved;
       this.engineReleases[engineId] = answer;

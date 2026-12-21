@@ -28,7 +28,9 @@ function cachedReleases(releases: EngineRelease[]): EngineReleases {
     channel: "",
     engine: "basalt", platform: "windows-arm64", checked_at: "2026-01-01T00:00:00Z", check_error: "",
     default_version: "0.9.0", repository: "example/basalt", trust: "verified", default_comparable: true,
-    latest: "0.10.0", can_install: true, releases,
+    latest: "0.10.0", can_install: true,
+    install: { advanced: false, needs_confirm: false, download_bytes: 0, disk_bytes: 0, minutes: 0, hosts: [], unpinned_packages: false },
+    releases,
   };
 }
 
@@ -401,6 +403,7 @@ describe("the engine update notice, continued", () => {
       engine: "basalt", platform: "windows-arm64", checked_at: "2026-01-01T00:00:00Z", check_error: "",
       default_version: "0.9.0", repository: "someone/basalt-fork", trust: "accepted", default_comparable: true,
       latest: "0.10.0", can_install: true,
+      install: { advanced: false, needs_confirm: false, download_bytes: 0, disk_bytes: 0, minutes: 0, hosts: [], unpinned_packages: false },
       releases: [
         {
           checksum: EngineChecksumSigned,

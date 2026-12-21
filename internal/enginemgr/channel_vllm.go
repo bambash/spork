@@ -330,12 +330,14 @@ func (c vllmChannel) CheckTimeout() time.Duration { return vllmCheckTimeout }
 func (c vllmChannel) CheckNeedsIdleGPU() bool { return true }
 
 // InstallFacts returns the facts that the confirmation shows. The estimates
-// are replaced by measured values after the hardware check.
+// are replaced by measured values after the hardware check. The packages of
+// the environment are pinned by version, not by hash: uv checks the hash that
+// each index gives, and no list of hashes is kept.
 func (c vllmChannel) InstallFacts() InstallFacts {
 	return InstallFacts{
 		Advanced: true, NeedsConfirm: true,
 		PackageBytes: vllmDownloadBytes, DiskBytes: vllmDiskBytes,
-		Minutes: vllmMinutes, Hosts: vllmHosts(),
+		Minutes: vllmMinutes, Hosts: vllmHosts(), UnpinnedPackages: true,
 	}
 }
 
