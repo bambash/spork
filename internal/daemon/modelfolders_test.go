@@ -158,12 +158,17 @@ func holdConfigLock(t *testing.T, path string, set func(*config.Config)) (releas
 func TestFolderSettingsKeepAChangeOfAnotherKey(t *testing.T) {
 	s, layout := newTestFolderSettings(t)
 	dir := t.TempDir()
+	// ready closes once ApplyModelFolders has read the file, so the other
+	// change lands after that read.
+	ready := make(chan struct{})
+	s.beforeWrite = func() { close(ready) }
 	release := holdConfigLock(t, layout.ConfigFile(), func(c *config.Config) { c.Updates.Check = false })
 	result := make(chan error, 1)
 	go func() {
 		_, err := s.ApplyModelFolders(t.Context(), apitypes.ModelFoldersRequest{Dir: dir})
 		result <- err
 	}()
+	<-ready
 	release()
 	if err := <-result; err != nil {
 		t.Fatalf("ApplyModelFolders: %v", err)

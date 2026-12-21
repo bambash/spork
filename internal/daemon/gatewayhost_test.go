@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -674,12 +675,17 @@ func TestApplyGatewayKeepsTheOtherSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	port := freePort(t)
+	// ready closes once ApplyGateway has read the file, so the other change
+	// lands after that read.
+	ready := make(chan struct{})
+	h.beforeWrite = func() { close(ready) }
 	release := holdConfigLock(t, h.layout.ConfigFile(), func(c *config.Config) { c.Updates.Check = false })
 	result := make(chan error, 1)
 	go func() {
 		_, err := h.ApplyGateway(t.Context(), apitypes.GatewaySettingsRequest{Host: "127.0.0.1", Port: port})
 		result <- err
 	}()
+	<-ready
 	release()
 	if err := <-result; err != nil {
 		t.Fatalf("ApplyGateway: %v", err)
@@ -696,5 +702,119 @@ func TestApplyGatewayKeepsTheOtherSettings(t *testing.T) {
 	}
 	if cfg.Updates.Check {
 		t.Error("updates.check = true, want the false that the other change saved")
+	}
+}
+
+// portListen binds the address that it is given. Unlike scriptedListen, a
+// rebind back to an old port gets that port, so a test can compare addresses.
+func portListen(host string, port int, _ bool) ([]net.Listener, error) {
+	l, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+	if err != nil {
+		return nil, err
+	}
+	return []net.Listener{l}, nil
+}
+
+func TestApplyGatewayWritesAfterAContextEndsDuringTheRebind(t *testing.T) {
+	s := &scriptedListen{}
+	h := newTestHost(t, s)
+	ctx, cancel := context.WithCancel(t.Context())
+	h.listen = func(host string, port int, lan bool) ([]net.Listener, error) {
+		cancel()
+		return s.listen(host, port, lan)
+	}
+	port := freePort(t)
+
+	if _, err := h.ApplyGateway(ctx, apitypes.GatewaySettingsRequest{Host: "127.0.0.1", Port: port}); err != nil {
+		t.Fatalf("ApplyGateway: %v", err)
+	}
+	cfg, err := config.Load(h.layout.ConfigFile())
+	if err != nil || cfg.Gateway.Port != port {
+		t.Errorf("saved gateway.port = %d, %v; want %d", cfg.Gateway.Port, err, port)
+	}
+}
+
+func TestApplyGatewayHeldLockPutsTheListenerBack(t *testing.T) {
+	h := newTestHost(t, &scriptedListen{})
+	h.listen = portListen
+	before := h.cur.Load().addr
+	port := freePort(t)
+	release := holdConfigLock(t, h.layout.ConfigFile(), func(c *config.Config) { c.Updates.Check = false })
+
+	// The write waits for the held lock past its bound, then fails.
+	_, err := h.ApplyGateway(t.Context(), apitypes.GatewaySettingsRequest{Host: "127.0.0.1", Port: port})
+	release()
+	var p config.Problem
+	if !errors.As(err, &p) || p.Code != config.CodeFileBusy {
+		t.Fatalf("ApplyGateway = %v, want file_busy", err)
+	}
+	if got := h.cur.Load().addr; got != before {
+		t.Errorf("the listener is on %s, want the old address %s", got, before)
+	}
+	cfg, err := config.Load(h.layout.ConfigFile())
+	if err != nil || cfg.Gateway.Port == port {
+		t.Errorf("saved gateway.port = %d, %v; want the old port", cfg.Gateway.Port, err)
+	}
+}
+
+func TestApplyGatewayRefusesAControlPortThatChanged(t *testing.T) {
+	h := newTestHost(t, &scriptedListen{})
+	h.listen = portListen
+	before := h.cur.Load().addr
+	port := freePort(t)
+	// ready closes once ApplyGateway has checked the file. The other change
+	// then makes the control port the wanted gateway port.
+	ready := make(chan struct{})
+	h.beforeWrite = func() { close(ready) }
+	release := holdConfigLock(t, h.layout.ConfigFile(), func(c *config.Config) { c.Control.Port = port })
+	result := make(chan error, 1)
+	go func() {
+		_, err := h.ApplyGateway(t.Context(), apitypes.GatewaySettingsRequest{Host: "127.0.0.1", Port: port})
+		result <- err
+	}()
+	<-ready
+	release()
+
+	err := <-result
+	var p config.Problem
+	if !errors.As(err, &p) || p.Code != config.CodePortsEqual {
+		t.Fatalf("ApplyGateway = %v, want ports_equal", err)
+	}
+	if got := h.cur.Load().addr; got != before {
+		t.Errorf("the listener is on %s, want the old address %s", got, before)
+	}
+	cfg, err := config.Load(h.layout.ConfigFile())
+	if err != nil || cfg.Gateway.Port == port {
+		t.Errorf("saved gateway.port = %d, %v; want the old port", cfg.Gateway.Port, err)
+	}
+}
+
+func TestApplyGatewaySavesTheOnDemandEngines(t *testing.T) {
+	s := &scriptedListen{}
+	h := newTestHost(t, s)
+	var given []string
+	h.setOnDemand = func(ids []string) { given = ids }
+	cur := h.cur.Load()
+	// The default list is basalt, so this list differs from it and is saved.
+	list := []string{config.EngineLlamaCpp}
+	bound := len(s.called())
+
+	// The address stays, so nothing binds. Only the list changes.
+	got, err := h.ApplyGateway(t.Context(), apitypes.GatewaySettingsRequest{Host: cur.host, Port: cur.port, OnDemandEngines: &list})
+	if err != nil {
+		t.Fatalf("ApplyGateway: %v", err)
+	}
+	if n := len(s.called()); n != bound {
+		t.Errorf("the gateway bound %d more times, want none", n-bound)
+	}
+	cfg, err := config.Load(h.layout.ConfigFile())
+	if err != nil || !slices.Equal(cfg.Gateway.OnDemandEngines, list) {
+		t.Errorf("saved on_demand_engines = %q, %v; want %q", cfg.Gateway.OnDemandEngines, err, list)
+	}
+	if !slices.Equal(given, list) {
+		t.Errorf("the running gateway got %q, want %q", given, list)
+	}
+	if !slices.Equal(got.OnDemandEngines, list) {
+		t.Errorf("answer = %q, want %q", got.OnDemandEngines, list)
 	}
 }

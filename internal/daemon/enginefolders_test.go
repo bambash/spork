@@ -332,12 +332,17 @@ func TestEngineFolderSettingsKeepAChangeOfAnotherKey(t *testing.T) {
 	if err := config.Save(layout.ConfigFile(), cfg); err != nil {
 		t.Fatal(err)
 	}
+	// ready closes once ApplyEngineFolders has read the file, so the other
+	// change lands after that read.
+	ready := make(chan struct{})
+	s.beforeWrite = func() { close(ready) }
 	release := holdConfigLock(t, layout.ConfigFile(), func(c *config.Config) { c.Updates.Check = false })
 	result := make(chan error, 1)
 	go func() {
 		_, err := s.ApplyEngineFolders(t.Context(), apitypes.EngineFoldersRequest{Dirs: []string{dir}})
 		result <- err
 	}()
+	<-ready
 	release()
 	if err := <-result; err != nil {
 		t.Fatalf("ApplyEngineFolders: %v", err)

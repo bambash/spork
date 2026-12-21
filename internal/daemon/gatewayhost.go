@@ -97,6 +97,9 @@ type gatewayHost struct {
 	listen func(host string, port int, lan bool) ([]net.Listener, error)
 	// pid is the ID of this process. The run file of this daemon names it.
 	pid int
+	// beforeWrite is a test hook: nil in production. It runs after the read
+	// of ApplyGateway and before its write takes the lock.
+	beforeWrite func()
 
 	// mu guards the gateway listener, closed and the revoke of a key. It
 	// keeps a change of the address and the shutdown apart. It does not
@@ -236,7 +239,9 @@ func (h *gatewayHost) GatewaySettings(context.Context) (apitypes.GatewaySettings
 // machines can reach is refused with the code key_required while no API key
 // exists, before any bind. A new list of engines needs no bind: the running
 // gateway follows it once it is saved. A request without a list keeps the
-// saved one.
+// saved one. The first checks run on a read taken before the lock, because
+// the bind must come before the write. The write checks again on the file
+// under the lock.
 func (h *gatewayHost) ApplyGateway(ctx context.Context, req apitypes.GatewaySettingsRequest) (apitypes.GatewaySettings, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -263,6 +268,9 @@ func (h *gatewayHost) ApplyGateway(ctx context.Context, req apitypes.GatewaySett
 		}
 	}
 	cur := h.cur.Load()
+	// prev is the address that the file holds now, for an undo of the bind.
+	prev := config.Gateway{Host: cur.host, Port: cur.port, LAN: lanFor(cur.host)}
+	moved := false
 	if cur.addr != "" && cur.host == want.Gateway.Host && cur.port == want.Gateway.Port {
 		// The address stays, so nothing binds. Only the list of engines can
 		// have changed.
@@ -272,6 +280,7 @@ func (h *gatewayHost) ApplyGateway(ctx context.Context, req apitypes.GatewaySett
 	} else {
 		changed, err := h.rebind(cur, want.Gateway)
 		if changed {
+			moved = true
 			h.log.InfoContext(ctx, "the gateway listens", "address", h.cur.Load().addr)
 			h.updateRunFile(ctx)
 		}
@@ -279,20 +288,54 @@ func (h *gatewayHost) ApplyGateway(ctx context.Context, req apitypes.GatewaySett
 			return apitypes.GatewaySettings{}, err
 		}
 	}
-	saved, err := config.Update(ctx, h.layout.ConfigFile(), func(c *config.Config) error {
+	writeCtx := ctx
+	if moved {
+		// The listener has moved, so the file must follow it. A request that
+		// ends now must not leave the two apart. The lock wait is bounded.
+		writeCtx = context.WithoutCancel(ctx)
+	}
+	if h.beforeWrite != nil {
+		h.beforeWrite()
+	}
+	saved, err := config.Update(writeCtx, h.layout.ConfigFile(), func(c *config.Config) error {
 		c.Gateway.Host, c.Gateway.Port, c.Gateway.LAN = want.Gateway.Host, want.Gateway.Port, want.Gateway.LAN
 		if req.OnDemandEngines != nil {
 			c.Gateway.OnDemandEngines = append([]string{}, *req.OnDemandEngines...)
 		}
-		return nil
+		// The checks run again on the file as it is under the lock. A refusal
+		// here comes after the bind, so it takes the undo below.
+		return gatewayProblems(*c, h.controlPort)
 	})
 	if err != nil {
+		if moved {
+			return apitypes.GatewaySettings{}, h.undoRebind(ctx, prev, cur.addr != "", err)
+		}
 		return apitypes.GatewaySettings{}, fmt.Errorf("save the gateway settings: %w", err)
 	}
 	if h.setOnDemand != nil {
 		h.setOnDemand(saved.Gateway.OnDemandEngines)
 	}
 	return h.settingsOf(saved.Gateway), nil
+}
+
+// undoRebind moves the gateway back to prev, the address that the file still
+// holds, after a write failed once the listener had moved. hadListener says
+// whether the gateway listened before the change. It returns cause, wrapped.
+// When the gateway cannot bind prev, the log says that the listener and the
+// file disagree.
+func (h *gatewayHost) undoRebind(ctx context.Context, prev config.Gateway, hadListener bool, cause error) error {
+	var backErr error
+	if hadListener {
+		_, backErr = h.rebind(h.cur.Load(), prev)
+	} else {
+		backErr = errors.New("the gateway listened on nothing before the change")
+	}
+	h.updateRunFile(ctx)
+	if backErr != nil {
+		h.log.ErrorContext(ctx, "the gateway listens on an address that the config file does not hold",
+			"address", h.cur.Load().addr, "file_host", prev.Host, "file_port", prev.Port, "error", backErr)
+	}
+	return fmt.Errorf("save the gateway settings: %w", cause)
 }
 
 // rebind moves the gateway to the address in want. It binds the new address

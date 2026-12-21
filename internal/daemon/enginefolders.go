@@ -36,6 +36,9 @@ type engineFolderSettings struct {
 	// new folders, the records of the copies and the delete of a folder. The
 	// lock of the config file guards the file, not mu.
 	mu sync.Mutex
+	// beforeWrite is a test hook: nil in production. It runs after the read
+	// of ApplyEngineFolders and before its write takes the lock.
+	beforeWrite func()
 }
 
 var _ api.EngineFolders = (*engineFolderSettings)(nil)
@@ -60,7 +63,8 @@ func (f *engineFolderSettings) EngineFolders(context.Context) (apitypes.EngineFo
 // the install source. A new folder in which no engine finds a copy is
 // refused, and nothing changes. The order matters: the install source
 // changes only after a save that worked, so the daemon never probes at a
-// start a folder that the config file does not hold.
+// start a folder that the config file does not hold. The refusals run on a
+// read taken before the lock, because the probe must come before the write.
 func (f *engineFolderSettings) ApplyEngineFolders(ctx context.Context, req apitypes.EngineFoldersRequest) (apitypes.EngineFolders, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -75,6 +79,9 @@ func (f *engineFolderSettings) ApplyEngineFolders(ctx context.Context, req apity
 	}
 	if err := f.installs.adopt(ctx, newFolders(want.Engines.Dirs, cfg.Engines.Dirs)); err != nil {
 		return apitypes.EngineFolders{}, err
+	}
+	if f.beforeWrite != nil {
+		f.beforeWrite()
 	}
 	saved, err := config.Update(ctx, f.layout.ConfigFile(), func(c *config.Config) error {
 		c.Engines.Dirs = want.Engines.Dirs
@@ -136,7 +143,9 @@ func (f *engineFolderSettings) removeCopy(ctx context.Context, id engine.ID, cop
 				"Spork could not delete the folder %s of the copy: %v. A program may hold a file in it. Close that program, then remove the copy again.", r.Dir, err)}
 		}
 	}
-	saved, err := config.Update(ctx, f.layout.ConfigFile(), func(c *config.Config) error {
+	// The folder is gone, so its record must leave too. The write therefore
+	// ignores a request that ends now. The lock wait is bounded.
+	saved, err := config.Update(context.WithoutCancel(ctx), f.layout.ConfigFile(), func(c *config.Config) error {
 		c.Engines.Dirs = withoutFolder(c.Engines.Dirs, r.Dir)
 		return nil
 	})

@@ -29,6 +29,9 @@ type folderSettings struct {
 	layout  config.Layout
 	library *modelLibrary
 	log     *slog.Logger
+	// beforeWrite is a test hook: nil in production. It runs after the read
+	// of ApplyModelFolders and before its write takes the lock.
+	beforeWrite func()
 }
 
 var _ api.ModelFolders = (*folderSettings)(nil)
@@ -51,20 +54,33 @@ func (f *folderSettings) ModelFolders(context.Context) (apitypes.ModelFolders, e
 // ApplyModelFolders checks the folders, saves them, and gives them to the
 // model library, which scans them at the next list. The order matters: the
 // library changes only after a save that worked, so the daemon never scans
-// a folder that the config file does not hold. The check and the save run
-// under the lock of the config file, on the file as it is then.
+// a folder that the config file does not hold. The save runs under the lock
+// of the config file and sets only the model folders.
 func (f *folderSettings) ApplyModelFolders(ctx context.Context, req apitypes.ModelFoldersRequest) (apitypes.ModelFolders, error) {
 	models := config.Models{Dir: strings.TrimSpace(req.Dir), ExtraDirs: trimmed(req.ExtraDirs)}
-	var refused error
-	saved, err := config.Update(ctx, f.layout.ConfigFile(), func(c *config.Config) error {
-		before := c.Models
-		c.Models = models
-		refused = modelFolderProblems(*c, before)
-		return refused
-	})
-	if refused != nil {
-		return apitypes.ModelFolders{}, refused
+	// The checks stat the folders on the disk, so they run before the lock.
+	// They read the saved folders before the lock too. A folder that another
+	// writer saved in the meantime is then checked as a new folder. The stat
+	// decides it, so a folder that is gone is refused as it would be anyway.
+	cfg, err := config.Load(f.layout.ConfigFile())
+	if err != nil {
+		return apitypes.ModelFolders{}, fmt.Errorf("read the config file: %w", err)
 	}
+	want := cfg
+	want.Models = models
+	if err := modelFolderProblems(want, cfg.Models); err != nil {
+		return apitypes.ModelFolders{}, err
+	}
+	if f.beforeWrite != nil {
+		f.beforeWrite()
+	}
+	saved, err := config.Update(ctx, f.layout.ConfigFile(), func(c *config.Config) error {
+		if c.Models.Dir == models.Dir && slices.Equal(c.Models.ExtraDirs, models.ExtraDirs) {
+			return config.ErrNoChange
+		}
+		c.Models = models
+		return nil
+	})
 	if err != nil {
 		return apitypes.ModelFolders{}, fmt.Errorf("save the model folders: %w", err)
 	}
