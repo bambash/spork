@@ -1,8 +1,9 @@
 package bench
 
 import (
+	"errors"
 	"net/url"
-	"os"
+	"os/user"
 	"slices"
 	"strings"
 	"testing"
@@ -363,7 +364,16 @@ func TestCleanerWithholds(t *testing.T) {
 		{name: "a model name", in: "Qwen3 8B Q4_K_M", want: "Qwen3 8B Q4_K_M"},
 		{name: "a model ID with a slash", in: "Qwen/Qwen3-8B", want: "Qwen/Qwen3-8B"},
 		{name: "a speed", in: "110 tok/s", want: "110 tok/s"},
-		{name: "a name that holds a private word", in: "quillonaire", want: "quillonaire"},
+		{name: "a private word inside a longer run of letters passes: a known limit", in: "quillonaire", want: "quillonaire"},
+		{name: "a private word joined by an underscore", in: "quillon_finetune_7b", want: withheld},
+		{name: "a private word joined by a dash", in: "quillon-finetune", want: withheld},
+		{name: "a drive path with a slash in a value", in: "C" + ":" + "/" + "x" + "/" + "y.jinja", want: withheld},
+		{name: "a drive path with a backslash after a word", in: "chat " + "x" + ":" + sep + "y", want: withheld},
+		{name: "a rooted path after a word", in: "model " + "/" + "data" + "/x.gguf", want: withheld},
+		{name: "a relative path with two dots", in: ".." + sep + "x", want: withheld},
+		{name: "a double slash at the start of a token", in: "/" + "/" + "server", want: withheld},
+		{name: "a unit with a slash", in: "tokens/s", want: "tokens/s"},
+		{name: "a short unit with a slash", in: "n/a", want: "n/a"},
 		{name: "a version", in: "0.10.0", want: "0.10.0"},
 		{name: "an empty value", in: "", want: ""},
 		{name: "a control character only", in: "\t\n\r", want: ""},
@@ -377,21 +387,103 @@ func TestCleanerWithholds(t *testing.T) {
 	}
 }
 
-func TestSystemPrivateWordsHoldsTheHostName(t *testing.T) {
-	words := SystemPrivateWords()
-	host, err := os.Hostname()
-	if err == nil && !slices.Contains(words, host) {
-		t.Errorf("SystemPrivateWords() = %q, want the host name %q", words, host)
+// The sources of the tests are invented. No test reads the real names of the
+// machine: each test passes these, and never calls SystemPrivateWords.
+func inventedSources() Sources {
+	home := "C:" + sep + "Us" + "ers" + sep + "quillon"
+	return Sources{
+		Hostname: func() (string, error) { return "QUILLON-DESK", nil },
+		CurrentUser: func() (*user.User, error) {
+			return &user.User{Username: `QUILLON` + sep + "quillon", Name: "Quill Onson"}, nil
+		},
+		HomeDir: func() (string, error) { return home, nil },
 	}
-	seen := map[string]bool{}
-	for _, w := range words {
-		if strings.TrimSpace(w) == "" {
-			t.Errorf("SystemPrivateWords() holds an empty word: %q", words)
-		}
-		if seen[w] {
-			t.Errorf("SystemPrivateWords() repeats %q", w)
-		}
-		seen[w] = true
+}
+
+func TestPrivateWordsFromTheSources(t *testing.T) {
+	got := PrivateWordsFrom(inventedSources())
+	want := []string{"QUILLON-DESK", `QUILLON` + sep + "quillon", "quillon", "Quill Onson", "Quill", "Onson"}
+	if !slices.Equal(got, want) {
+		t.Errorf("PrivateWordsFrom = %q, want %q", got, want)
+	}
+}
+
+func TestPrivateWordsFromLeavesOutASourceThatFails(t *testing.T) {
+	failing := errors.New("example failure")
+	src := inventedSources()
+	src.Hostname = func() (string, error) { return "", failing }
+	src.HomeDir = func() (string, error) { return "/", nil }
+	got := PrivateWordsFrom(src)
+	want := []string{`QUILLON` + sep + "quillon", "quillon", "Quill Onson", "Quill", "Onson"}
+	if !slices.Equal(got, want) {
+		t.Errorf("PrivateWordsFrom = %q, want %q: the failed host name and the root folder are left out", got, want)
+	}
+}
+
+func TestPrivateWordsFromIsEmptyWhenNoSourceGivesAWord(t *testing.T) {
+	failing := errors.New("example failure")
+	src := Sources{
+		Hostname:    func() (string, error) { return "", failing },
+		CurrentUser: func() (*user.User, error) { return nil, failing },
+		HomeDir:     func() (string, error) { return "", failing },
+	}
+	if got := PrivateWordsFrom(src); len(got) != 0 {
+		t.Errorf("PrivateWordsFrom = %q, want no word", got)
+	}
+	if got := PrivateWordsFrom(Sources{}); len(got) != 0 {
+		t.Errorf("PrivateWordsFrom with no source = %q, want no word", got)
+	}
+}
+
+func TestDefaultSourcesReadTheMachine(t *testing.T) {
+	// The functions are compared with nil and never called: no test reads the
+	// real names.
+	d := DefaultSources()
+	if d.Hostname == nil || d.CurrentUser == nil || d.HomeDir == nil {
+		t.Error("DefaultSources leaves a source out")
+	}
+}
+
+func TestRenderReportSaysWhenNoNameOfTheMachineIsKnown(t *testing.T) {
+	none := RenderReport(ReportInput{Now: reportNow, Version: reportVersion, Private: PrivateWordsFrom(Sources{})})
+	if !strings.HasPrefix(none.Markdown, unreadNames+"\n\n## Spork device report\n") {
+		t.Errorf("the report lacks the line at its top:\n%s", none.Markdown)
+	}
+	known := RenderReport(ReportInput{Now: reportNow, Version: reportVersion, Private: privateTest})
+	if strings.Contains(known.Markdown, unreadNames) {
+		t.Errorf("the report holds the line when the names are known:\n%s", known.Markdown)
+	}
+}
+
+func TestRenderReportSuiteGoesThroughTheCleaner(t *testing.T) {
+	run := reportRun(reportCase(caseConversation, 0, 90, 0.3, 0))
+	run.Suite = "spork-bench-" + "quillon"
+	got := RenderReport(ReportInput{Now: reportNow, Version: reportVersion, Private: privateTest, Runs: []ReportRun{{Run: run}}})
+	if strings.Contains(strings.ToLower(got.Markdown), "quillon") {
+		t.Errorf("the suite holds a private word:\n%s", got.Markdown)
+	}
+	wantContains(t, got.Markdown, "Suite `"+withheld+"`.")
+}
+
+func TestLaunchSettingsWithholdPathsAndFreeText(t *testing.T) {
+	drive := "C" + ":" + "/" + "Us" + "ers" + "/" + "quillon" + "/" + "y.jinja"
+	target := apitypes.BenchTarget{LaunchSettings: map[string]any{
+		"chat-template-file": drive,
+		"model-draft":        "/" + "data" + "/x.gguf",
+		"home":               "~" + "/" + "models",
+		"cache":              ".." + sep + "x",
+		"prompt-note":        "a free text with spaces",
+		"threads":            8,
+		"flash-attn":         true,
+		"temp":               0.75,
+		"cache-type-k":       "q8_0",
+		"mode":               "auto",
+	}}
+	got := launchCell(target, newCleaner(privateTest))
+	want := "cache=(withheld), cache-type-k=q8_0, chat-template-file=(withheld), flash-attn=true, " +
+		"home=(withheld), mode=auto, model-draft=(withheld), prompt-note=(withheld), temp=0.75, threads=8"
+	if got != want {
+		t.Errorf("launchCell = %q\nwant %q", got, want)
 	}
 }
 

@@ -186,6 +186,8 @@ func newHarnessIn(t *testing.T, layout config.Layout, changes ...func(*Options))
 		Events:      h.hub,
 		Now:         h.clock.Now,
 		Services:    Services{Daemon: h.daemon},
+		// Invented words, so that no test reads the names of the real machine.
+		PrivateWords: func() []string { return []string{"quillon", "QUILLON-DESK"} },
 	}
 	for _, change := range changes {
 		change(&opts)

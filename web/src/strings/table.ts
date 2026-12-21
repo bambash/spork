@@ -791,7 +791,7 @@ export const table = {
   "bench.report.making": "Making the report",
   "bench.report.failed": "The report could not be made.",
   "bench.report.textLabel": "Device report text",
-  "bench.report.formNote": "The form opens on GitHub with the fields filled in. Nothing leaves this laptop until you submit the form there.",
+  "bench.report.formNote": "Spork sends the report nowhere. The link opens GitHub in your browser with the fields filled in, so the report text goes to GitHub when the link opens.",
   "bench.report.formShort.title": "Some fields are empty",
   "bench.report.formShort.body": "The report is too long for the address of the form. Paste the benchmark results and the Doctor findings from the text above.",
   "serve.rules.title": "When Spork unloads a model",

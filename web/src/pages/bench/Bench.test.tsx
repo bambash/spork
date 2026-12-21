@@ -240,7 +240,9 @@ describe("the device report", () => {
       daemon.benchReport.form_url,
     );
     expect(
-      screen.getByText("The form opens on GitHub with the fields filled in. Nothing leaves this laptop until you submit the form there."),
+      screen.getByText(
+        "Spork sends the report nowhere. The link opens GitHub in your browser with the fields filled in, so the report text goes to GitHub when the link opens.",
+      ),
     ).toBeInTheDocument();
   });
 

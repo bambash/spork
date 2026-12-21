@@ -57,6 +57,10 @@ const (
 // withheld replaces a value that the cleaner does not pass.
 const withheld = "(withheld)"
 
+// unreadNames is the line at the top of a report that has no private word to
+// hold back: no source of the names of this machine gave one.
+const unreadNames = "Spork could not read the names of this machine. Read the report before you post it."
+
 // ReportRun is one saved run of a report, with the load time of its
 // instance.
 type ReportRun struct {
@@ -126,13 +130,19 @@ func RenderReport(in ReportInput) apitypes.BenchReport {
 	intro := "Spork wrote this report on " + in.Now.UTC().Format("2006-01-02") +
 		" from what it knows of this laptop. Spork sends it nowhere. " +
 		"It holds no user name, host name, serial number, or path."
-	markdown := strings.Join([]string{
+	parts := []string{
 		"## Spork device report",
 		intro,
 		table.String(),
 		"### Benchmark results\n\n" + benchBody,
 		"### Doctor\n\n" + doctorBody,
-	}, "\n\n") + "\n"
+	}
+	// Without a word of this machine, the cleaner can miss a name: the owner
+	// is told to read the text, at its top.
+	if len(c.words) == 0 {
+		parts = append([]string{unreadNames}, parts...)
+	}
+	markdown := strings.Join(parts, "\n\n") + "\n"
 	markdown = c.guard(markdown)
 
 	fields := url.Values{}
@@ -165,12 +175,35 @@ func formURL(fields url.Values) string {
 	return DeviceFormURL + "?" + fields.Encode()
 }
 
+// Sources are the functions that read the names of this machine and this
+// user. A test passes its own, so that no test reads the real names.
+type Sources struct {
+	// Hostname returns the host name of the machine.
+	Hostname func() (string, error)
+	// CurrentUser returns the user that runs the daemon.
+	CurrentUser func() (*user.User, error)
+	// HomeDir returns the home folder of the user.
+	HomeDir func() (string, error)
+}
+
+// DefaultSources returns the sources of this machine and this user.
+func DefaultSources() Sources {
+	return Sources{Hostname: os.Hostname, CurrentUser: user.Current, HomeDir: os.UserHomeDir}
+}
+
 // SystemPrivateWords returns the words of this machine and this user that
-// a report must not hold: the host name, the user name (with and without
-// its domain), the full name and each of its words of three letters or
-// more, and the last element of the home folder. It leaves out empty
-// words and duplicates. A part that cannot be read is left out.
+// a report must not hold, read from DefaultSources. See PrivateWordsFrom.
 func SystemPrivateWords() []string {
+	return PrivateWordsFrom(DefaultSources())
+}
+
+// PrivateWordsFrom returns the words that a report must not hold: the host
+// name, the user name (with and without its domain), the full name and each
+// of its words of three letters or more, and the last element of the home
+// folder. It leaves out empty words, words without a letter or digit, and
+// duplicates. A source that fails or gives nothing is left out, so the result
+// is empty when no source gives a word.
+func PrivateWordsFrom(src Sources) []string {
 	var out []string
 	add := func(s string) {
 		s = strings.TrimSpace(s)
@@ -179,23 +212,29 @@ func SystemPrivateWords() []string {
 		}
 		out = append(out, s)
 	}
-	if host, err := os.Hostname(); err == nil {
-		add(host)
-	}
-	if u, err := user.Current(); err == nil {
-		add(u.Username)
-		if i := strings.LastIndex(u.Username, `\`); i >= 0 {
-			add(u.Username[i+1:])
+	if src.Hostname != nil {
+		if host, err := src.Hostname(); err == nil {
+			add(host)
 		}
-		add(u.Name)
-		for _, w := range strings.Fields(u.Name) {
-			if utf8.RuneCountInString(w) >= 3 {
-				add(w)
+	}
+	if src.CurrentUser != nil {
+		if u, err := src.CurrentUser(); err == nil && u != nil {
+			add(u.Username)
+			if i := strings.LastIndex(u.Username, `\`); i >= 0 {
+				add(u.Username[i+1:])
+			}
+			add(u.Name)
+			for _, w := range strings.Fields(u.Name) {
+				if utf8.RuneCountInString(w) >= 3 {
+					add(w)
+				}
 			}
 		}
 	}
-	if home, err := os.UserHomeDir(); err == nil {
-		add(filepath.Base(home))
+	if src.HomeDir != nil {
+		if home, err := src.HomeDir(); err == nil {
+			add(filepath.Base(home))
+		}
 	}
 	return out
 }
@@ -217,14 +256,32 @@ var (
 	envVarPattern = regexp.MustCompile(`%[A-Za-z_]+%`)
 	macPattern    = regexp.MustCompile(`(?i)\b[0-9a-f]{2}([:-][0-9a-f]{2}){5}\b`)
 	cellReplacer  = strings.NewReplacer("\r", " ", "\n", " ", "|", `\|`)
+
+	// driveInPattern matches a drive letter and a separator anywhere in a value,
+	// such as "x:/" or "C:\".
+	driveInPattern = regexp.MustCompile(`(?i)[a-z]:[/\\]`)
+	// doubleSlashPattern matches a token that starts with "//", such as a network
+	// path.
+	doubleSlashPattern = regexp.MustCompile(`(^|\s)//`)
+	// rootedInPattern matches "/" or "~/" anywhere in a value, when it starts the
+	// value or follows a character that is not a letter or a digit, and a letter,
+	// a digit, "." or "_" follows it. "tokens/s" and "n/a" do not match.
+	rootedInPattern = regexp.MustCompile(`(^|[^\p{L}\p{N}])~?/[\p{L}\p{N}._]`)
 )
 
-// The parts of a whole-word pattern. A letter, a digit or an underscore is a
-// word character, so a private word inside a longer word does not match.
+// The parts of a whole-word pattern. Only a letter or a digit is a word
+// character, so "_", "-" and "." separate words: a private word joined to
+// "_finetune" is found. A private word inside a longer run of letters is not
+// found, which is a known limit.
 const (
-	privateWordStart = `(^|[^\p{L}\p{N}_])`
-	privateWordEnd   = `($|[^\p{L}\p{N}_])`
+	privateWordStart = `(^|[^\p{L}\p{N}])`
+	privateWordEnd   = `($|[^\p{L}\p{N}])`
 )
+
+// plainTokenPattern matches a launch-setting value that is a plain token: 1 to
+// 32 characters, each a letter, a digit, ".", "+", "-", "_" or ":". It holds no
+// separator of a path, so it cannot be a path.
+var plainTokenPattern = regexp.MustCompile(`^[A-Za-z0-9.+_:-]{1,32}$`)
 
 // cleaner withholds private values.
 type cleaner struct{ words []*regexp.Regexp }
@@ -270,6 +327,7 @@ func (c cleaner) text(s string) string {
 // address, an environment variable, or a private word.
 func (c cleaner) withholds(s string) bool {
 	if strings.Contains(s, `\`) || drivePattern.MatchString(s) || rootedPattern.MatchString(s) ||
+		driveInPattern.MatchString(s) || doubleSlashPattern.MatchString(s) || rootedInPattern.MatchString(s) ||
 		envVarPattern.MatchString(s) || macPattern.MatchString(s) {
 		return true
 	}
@@ -452,20 +510,24 @@ func benchmarkBody(runs []ReportRun, c cleaner) string {
 	}
 	var suites []string
 	for _, r := range runs {
-		if !slices.Contains(suites, r.Run.Suite) {
-			suites = append(suites, r.Run.Suite)
+		s := c.text(r.Run.Suite)
+		if s != "" && !slices.Contains(suites, s) {
+			suites = append(suites, s)
 		}
 	}
-	quoted := make([]string, len(suites))
-	for i, s := range suites {
-		quoted[i] = "`" + s + "`"
-	}
-	suiteLine := "Suite " + quoted[0] + "."
-	if len(quoted) > 1 {
-		suiteLine = "Suites " + strings.Join(quoted, ", ") + "."
-	}
 	var b strings.Builder
-	b.WriteString(suiteLine + " Each speed is the median of the measured runs.\n\n")
+	if len(suites) > 0 {
+		quoted := make([]string, len(suites))
+		for i, s := range suites {
+			quoted[i] = "`" + s + "`"
+		}
+		suiteLine := "Suite " + quoted[0] + "."
+		if len(quoted) > 1 {
+			suiteLine = "Suites " + strings.Join(quoted, ", ") + "."
+		}
+		b.WriteString(suiteLine + " ")
+	}
+	b.WriteString("Each speed is the median of the measured runs.\n\n")
 	b.WriteString("| Date | Engine | Model | Launch settings | Context | Conversation | First token | Prompt | Load | Driver |\n")
 	b.WriteString("|---|---|---|---|---|---|---|---|---|---|\n")
 	for i, r := range runs {
@@ -525,9 +587,20 @@ func launchCell(t apitypes.BenchTarget, c cleaner) string {
 	slices.Sort(keys)
 	parts := make([]string, 0, len(keys))
 	for _, k := range keys {
-		parts = append(parts, c.text(k+"="+fmt.Sprint(t.LaunchSettings[k])))
+		parts = append(parts, launchSetting(k, t.LaunchSettings[k], c))
 	}
 	return strings.Join(parts, ", ")
+}
+
+// launchSetting writes one launch setting as key=value. Only the value is
+// judged: a value that is not a plain token is withheld, and its key stays.
+func launchSetting(key string, value any, c cleaner) string {
+	name := c.text(key)
+	val := fmt.Sprint(value)
+	if !plainTokenPattern.MatchString(val) {
+		return name + "=" + withheld
+	}
+	return name + "=" + c.text(val)
 }
 
 // contextCell writes the context length with grouped thousands.

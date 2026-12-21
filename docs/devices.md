@@ -20,13 +20,13 @@ works helps as much as a report of a problem.
    - On the **Bench** page, under **Device report**, select the results, and click **Make the report**.
    - Run `spork report`. It prints the report of the newest finished benchmark. To pick other
      results, add `--run ID` once for each result, up to 10.
-3. Read the report. It holds no user name, host name, serial number, or path. Spork sends it
-   nowhere.
+3. Read the report. It holds no user name, host name, serial number, or path. Spork sends the
+   report nowhere.
 4. Open the form:
-   - On the **Bench** page, click **Open the device report form**. The form opens with the fields
-     filled in.
+   - On the **Bench** page, click **Open the device report form**. The link opens GitHub in your
+     browser with the fields filled in. The report text goes to GitHub when the link opens.
    - Or open [a new device report](https://github.com/bambash/spork/issues/new?template=device.yml),
-     and paste the report.
+     and paste the report. Nothing goes to GitHub until you submit the form.
 5. Fill in **Engines that you tried**, **What worked**, and **What did not work**, and submit the
    form.
 
