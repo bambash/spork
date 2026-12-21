@@ -39,7 +39,7 @@ export interface KindWords {
 export const kindWords: Readonly<Record<string, KindWords>> = {
   [NotifyKindLoadFailed]: {
     title: "notify.loadFailed.title",
-    body: (params) => (params["class"] === "out_of_memory" ? "notify.loadFailed.body.memory" : "notify.loadFailed.body"),
+    body: () => "notify.loadFailed.body",
   },
   [NotifyKindDownloadFinished]: {
     title: "notify.downloadFinished.title",
