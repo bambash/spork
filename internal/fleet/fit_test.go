@@ -545,16 +545,16 @@ func TestFitListCapsAt512(t *testing.T) {
 }
 
 // TestFitContextChangesTheLabel checks that the context of the settings moves the
-// label, with no start.
+// label, with no start. The tier is set, so the short context can fit.
 func TestFitContextChangesTheLabel(t *testing.T) {
 	entry := fitEntry(engine.Basalt, fitModelName)
 	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, []ModelEntry{entry}, keptCopy(t, engine.Basalt))
 	*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
-	short, err := h.m.Fit(t.Context(), fitModelName, map[string]any{"max-context": 256})
+	short, err := h.m.Fit(t.Context(), fitModelName, map[string]any{"max-context": 256, "resident-budget-gib": 1})
 	if err != nil || short.Verdict == nil {
 		t.Fatalf("short context: %v, %+v", err, short)
 	}
-	long, err := h.m.Fit(t.Context(), fitModelName, map[string]any{"max-context": 1 << 22})
+	long, err := h.m.Fit(t.Context(), fitModelName, map[string]any{"max-context": 1 << 22, "resident-budget-gib": 1})
 	if err != nil || long.Verdict == nil {
 		t.Fatalf("long context: %v, %+v", err, long)
 	}
@@ -563,5 +563,41 @@ func TestFitContextChangesTheLabel(t *testing.T) {
 	}
 	if long.Verdict.Label == apitypes.FitLabelFits {
 		t.Errorf("a context of 4 M tokens gives fits")
+	}
+}
+
+// TestFitBasaltGrowingCache checks the numbers of a read on the reference machine
+// with an invented pack of 55.1 GiB that states 1,048,576 tokens: a start with the
+// full context and a tier of 8 GiB is tight, and with kv-pool full, which holds
+// the whole cache of 126 GiB from the start, it will not fit.
+func TestFitBasaltGrowingCache(t *testing.T) {
+	entry := fitEntry(engine.Basalt, fitModelName)
+	entry.Ref.ContextLength = 1048576
+	entry.SizeBytes = 56422 << 20
+	entry.Fit.SizeBytes = 56422 << 20
+	entry.Fit.ContextTokens = 1048576
+	entry.Fit.Geometry = fit.Geometry{Layers: 63, KVLayers: 63, KVHeads: 4, KeyDim: 128, ValueDim: 128}
+	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, []ModelEntry{entry}, keptCopy(t, engine.Basalt))
+	sample := fitSample(h.clock.Now(), 96*fitGiBTest)
+	sample.Memory.TotalBytes = ptrInt(32742236160)
+	sample.Memory.AvailableBytes = ptrInt(8 * fitGiBTest)
+	sample.Memory.CommitChargeBytes = ptrInt(79 * fitGiBTest)
+	sample.Memory.CommitLimitBytes = ptrInt(129536 << 20)
+	*samples = append(*samples, sample)
+
+	grows, err := h.m.Fit(t.Context(), fitModelName, map[string]any{"resident-budget-gib": 8})
+	if err != nil || grows.Verdict == nil {
+		t.Fatalf("growing cache: %v, %+v", err, grows)
+	}
+	if grows.Verdict.Label != apitypes.FitLabelTight {
+		t.Errorf("growing cache: label %q, want tight; reasons %v", grows.Verdict.Label, grows.Verdict.Reasons)
+	}
+
+	held, err := h.m.Fit(t.Context(), fitModelName, map[string]any{"resident-budget-gib": 8, "kv-pool": "full"})
+	if err != nil || held.Verdict == nil {
+		t.Fatalf("full pool: %v, %+v", err, held)
+	}
+	if held.Verdict.Label != apitypes.FitLabelWillNotFit {
+		t.Errorf("full pool: label %q, want will_not_fit; reasons %v", held.Verdict.Label, held.Verdict.Reasons)
 	}
 }

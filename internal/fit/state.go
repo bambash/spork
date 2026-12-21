@@ -165,6 +165,7 @@ func (st *evalState) cleanSettings() {
 		CPUMoE:    s.CPUMoE,
 		MMap:      s.MMap,
 		KVOffload: s.KVOffload,
+		KVGrows:   s.KVGrows,
 	}
 	if len(s.Unmodeled) > 0 {
 		out.Unmodeled = append([]string(nil), s.Unmodeled...)

@@ -121,7 +121,7 @@ func fitSettings(id engine.ID, opts engine.Options, shareBytes int64, schema eng
 	var s fit.Settings
 	switch id {
 	case engine.Basalt:
-		basaltSettings(r, &s)
+		basaltSettings(r, &s, schema)
 	case engine.LlamaCpp:
 		llamaSettings(r, &s, shareBytes)
 	case engine.VLLM:
@@ -132,8 +132,11 @@ func fitSettings(id engine.ID, opts engine.Options, shareBytes int64, schema eng
 }
 
 // basaltSettings maps the launch settings of Basalt. Its kv setting sets both
-// cache types, as the engine does.
-func basaltSettings(r *settingReader, s *fit.Settings) {
+// cache types, as the engine does. The cache grows with the conversations on a
+// build whose schema says so, when kv-pool is unset or on, the engine's default.
+// Any other kv-pool value holds a floor from the start, so the fit model counts
+// the whole cache.
+func basaltSettings(r *settingReader, s *fit.Settings, schema engine.Schema) {
 	if n, ok := r.int("max-context"); ok {
 		s.ContextTokens = n
 	}
@@ -157,6 +160,13 @@ func basaltSettings(r *settingReader, s *fit.Settings) {
 	}
 	if n, ok := r.int("kv-resident"); ok {
 		s.KVResidentTokens = n
+	}
+	if schema.ContextGrows {
+		if !hasKey(r.opts, "kv-pool") {
+			s.KVGrows = true
+		} else if pool, ok := r.str("kv-pool"); ok && pool == "on" {
+			s.KVGrows = true
+		}
 	}
 }
 

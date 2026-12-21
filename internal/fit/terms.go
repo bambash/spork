@@ -21,6 +21,10 @@ type Term struct {
 	// Refuses says the engine refuses the load when this known term is in the
 	// sum, so the limit is over whatever the sum is.
 	Refuses bool
+	// Soft says the term cannot prove a failure by itself: the engine can hold
+	// less, or the reading can hold memory that is gone at the load. A limit
+	// whose sum passes its capacity only with soft terms is tight, not over.
+	Soft bool
 }
 
 func known(code TermCode, bytes int64, src Source, note string) Term {
@@ -40,6 +44,27 @@ func sumKnown(ts []Term) int64 {
 		}
 	}
 	return s
+}
+
+// sumHard adds the known terms that are not soft, saturating at math.MaxInt64.
+func sumHard(ts []Term) int64 {
+	var s int64
+	for _, t := range ts {
+		if t.Known && !t.Soft {
+			s = satAdd(s, t.Bytes)
+		}
+	}
+	return s
+}
+
+// softened returns copies of the terms, each marked soft.
+func softened(ts []Term) []Term {
+	out := make([]Term, len(ts))
+	for i, t := range ts {
+		t.Soft = true
+		out[i] = t
+	}
+	return out
 }
 
 func anyUnknown(ts []Term) bool {

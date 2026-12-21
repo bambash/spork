@@ -12,6 +12,8 @@ type placement struct {
 	commitGPU    []Term
 	commitRAM    []Term
 	streamed     int64
+	// softCharge says the commit charge of the reading is a soft term.
+	softCharge bool
 }
 
 // place returns the terms of the engine of the load.
@@ -28,9 +30,17 @@ func (st *evalState) place() placement {
 	return placement{}
 }
 
-// placeBasalt places the packs of Basalt. The GPU holds the weights first,
-// then the cache, and the RAM tier holds the rest of the weights that the
-// GPU does not. The rest streams from the disk.
+// placeBasalt places the packs of Basalt. The GPU holds the cache and the
+// weights that fit beside it, the RAM tier holds weights up to its cap, and the
+// rest streams from the disk.
+//
+// When the pool grows with the conversations (Settings.KVGrows), the load holds
+// less than the cache term, which is the cache of one conversation of the whole
+// context (FN-47). That term is soft, and the weights take the GPU without it.
+// The terms of the Windows RAM limit are soft: Windows pages other memory out to
+// give the tier its RAM, and an engine at its RAM floor runs slower and does not
+// fail (FN-09). The commit charge is soft: a reading can still hold memory of an
+// engine that has ended (FN-21).
 func (st *evalState) placeBasalt() placement {
 	var p placement
 	s := st.s
@@ -44,6 +54,8 @@ func (st *evalState) placeBasalt() placement {
 	kv := st.cacheTerm(TermKVCache, gpuTok, st.tokensOK)
 	if pl != nil && pl.KVCacheBytes != nil {
 		kv = known(TermKVCache, *pl.KVCacheBytes, SourceEngine, "")
+	} else if s.KVGrows {
+		kv.Soft = true
 	}
 
 	var oh Term
@@ -57,9 +69,12 @@ func (st *evalState) placeBasalt() placement {
 	}
 
 	var w Term
-	if pl != nil && pl.WeightsGPUBytes != nil {
+	switch {
+	case pl != nil && pl.WeightsGPUBytes != nil:
 		w = known(TermWeightsGPU, *pl.WeightsGPUBytes, SourceEngine, "")
-	} else {
+	case kv.Soft:
+		w = st.fitIn(TermWeightsGPU, st.size, st.sizeKnown, st.gpuCap, st.gpuCapOK, []Term{oh})
+	default:
 		w = st.fitIn(TermWeightsGPU, st.size, st.sizeKnown, st.gpuCap, st.gpuCapOK, []Term{kv, oh})
 	}
 
@@ -92,9 +107,10 @@ func (st *evalState) placeBasalt() placement {
 	p.gpu = []Term{w, kv, oh}
 	p.commitGPU = p.gpu
 	p.locked = ramLocked
-	p.ram = append(append(append([]Term{}, ramLocked...), proc), floor)
+	p.ram = softened(append(append(append([]Term{}, ramLocked...), proc), floor))
 	p.commitRAM = append(append([]Term{}, ramLocked...), proc)
 	p.disk = st.diskTerms()
+	p.softCharge = true
 
 	if st.sizeKnown && w.Known {
 		rest := st.size - w.Bytes

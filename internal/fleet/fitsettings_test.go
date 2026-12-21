@@ -241,3 +241,32 @@ func TestFitSettingsNegativeReserveIsInvalid(t *testing.T) {
 		t.Errorf("bad = %v, want the reserve key", bad)
 	}
 }
+
+// TestFitSettingsBasaltCacheGrows checks that the cache counts as growing only
+// when the build says so and kv-pool is unset or on.
+func TestFitSettingsBasaltCacheGrows(t *testing.T) {
+	grows := engine.Schema{ContextKey: "max-context", ContextGrows: true}
+	tests := []struct {
+		name   string
+		schema engine.Schema
+		opts   engine.Options
+		want   bool
+	}{
+		{"kv-pool unset", grows, engine.Options{}, true},
+		{"kv-pool on", grows, engine.Options{"kv-pool": engine.String("on")}, true},
+		{"kv-pool full", grows, engine.Options{"kv-pool": engine.String("full")}, false},
+		{"kv-pool count", grows, engine.Options{"kv-pool": engine.String("300k")}, false},
+		{"a build whose cache does not grow", engine.Schema{}, engine.Options{}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, bad := fitSettings(engine.Basalt, tt.opts, 0, tt.schema)
+			if got.KVGrows != tt.want {
+				t.Errorf("KVGrows = %v, want %v", got.KVGrows, tt.want)
+			}
+			if len(bad) != 0 {
+				t.Errorf("bad = %v, want none", bad)
+			}
+		})
+	}
+}

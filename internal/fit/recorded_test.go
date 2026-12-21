@@ -191,13 +191,15 @@ func recordedRows() []recordedRow {
 			statuses: withStatus(map[LimitCode]Status{LimitCommit: StatusOver}),
 			streamed: -1,
 		},
+		// At its RAM floor the engine runs slower and does not fail, so the
+		// terms of the Windows RAM are soft and the limit is tight.
 		{
-			name:     "13 fp4 pack, cap 8, available 11264 MiB, split96",
+			name:     "13 fp4 pack, cap 8, available 11264 MiB, split96 (slower)",
 			note:     "FN-09",
 			in:       Input{Engine: EngineBasalt, Model: fp4Pack(), Settings: basaltCap(8), Machine: avail11},
-			label:    LabelWillNotFit,
+			label:    LabelTight,
 			binding:  LimitWindowsRAM,
-			statuses: withStatus(map[LimitCode]Status{LimitWindowsRAM: StatusOver}),
+			statuses: withStatus(map[LimitCode]Status{LimitWindowsRAM: StatusTight}),
 			streamed: -1,
 		},
 		{
