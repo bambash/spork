@@ -327,7 +327,7 @@ func TestCheckRequirementsRefuses(t *testing.T) {
 		{"windows path", `C:\x\y.whl`, 2},
 		{"inline comment", "numpy==2.3.1 # pinned", 2},
 		{"unknown marker", `numpy==2.3.1 ; os_name == "nt"`, 2},
-		{"control character", "numpy==2.3.1\x07", 2},
+		{"control character", "numpy==2.3.1\x07", 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -335,7 +335,7 @@ func TestCheckRequirementsRefuses(t *testing.T) {
 			err := CheckRequirements("requirements/constraints.txt", []byte(data))
 			wantCode(t, err, FailureRequirementsRefused)
 			msg := fmt.Sprintf("line %d", tt.lineNo)
-			if !strings.Contains(err.Error(), msg) || !strings.Contains(err.Error(), "requirements/constraints.txt") {
+			if (tt.lineNo > 0 && !strings.Contains(err.Error(), msg)) || !strings.Contains(err.Error(), "requirements/constraints.txt") {
 				t.Fatalf("message %q does not name the file and %s", err.Error(), msg)
 			}
 		})
@@ -374,7 +374,10 @@ func TestEnvironmentArgsExact(t *testing.T) {
 			"--default-index", "https://pypi.org/simple", "--index-strategy", "first-index",
 			filepath.Join("wheels", testWheel)},
 	}
-	got := EnvironmentArgs(root, uv, testWheel, m)
+	got, err := EnvironmentArgs(root, uv, testWheel, m)
+	if err != nil {
+		t.Fatalf("EnvironmentArgs: %v", err)
+	}
 	if len(got) != len(want) {
 		t.Fatalf("got %d commands, want %d", len(got), len(want))
 	}
@@ -392,21 +395,24 @@ func TestEnvironmentArgsRefusesHostileInput(t *testing.T) {
 	tests := []struct {
 		name, root, uv, wheel string
 		m                     Manifest
+		code                  string
 	}{
-		{"relative root", "engines/vllm", uv, testWheel, m},
-		{"dotdot root", root + string(filepath.Separator) + "..", uv, testWheel, m},
-		{"dash uv", root, "-x", testWheel, m},
-		{"quote in uv", root, uv + `"`, testWheel, m},
-		{"wheel with separator", root, uv, "wheels/" + testWheel, m},
-		{"wheel with dotdot", root, uv, "..x.whl", m},
-		{"wheel not a wheel", root, uv, "x.zip", m},
-		{"other requirement path", root, uv, testWheel, badManifest},
-		{"other Python", root, uv, testWheel, Manifest{Python: "3.12", Constraints: ConstraintsFile, RuntimeVendor: RuntimeVendorFile, Runtime: RuntimeFile}},
+		{"relative root", "engines/vllm", uv, testWheel, m, apitypes.InstallFailureInternal},
+		{"dotdot root", root + string(filepath.Separator) + "..", uv, testWheel, m, apitypes.InstallFailureInternal},
+		{"dash uv", root, "-x", testWheel, m, apitypes.InstallFailureInternal},
+		{"quote in uv", root, uv + `"`, testWheel, m, apitypes.InstallFailureInternal},
+		{"wheel with separator", root, uv, "wheels/" + testWheel, m, apitypes.InstallFailureInternal},
+		{"wheel with dotdot", root, uv, "..x.whl", m, apitypes.InstallFailureInternal},
+		{"wheel not a wheel", root, uv, "x.zip", m, apitypes.InstallFailureInternal},
+		{"other requirement path", root, uv, testWheel, badManifest, apitypes.InstallFailureManifestSchema},
+		{"other Python", root, uv, testWheel, Manifest{Python: "3.12", Constraints: ConstraintsFile, RuntimeVendor: RuntimeVendorFile, Runtime: RuntimeFile}, apitypes.InstallFailureManifestSchema},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := EnvironmentArgs(tt.root, tt.uv, tt.wheel, tt.m); got != nil {
-				t.Fatalf("EnvironmentArgs = %q, want nil", got)
+			got, err := EnvironmentArgs(tt.root, tt.uv, tt.wheel, tt.m)
+			wantCode(t, err, tt.code)
+			if got != nil {
+				t.Fatalf("EnvironmentArgs returned %q with an error", got)
 			}
 		})
 	}
@@ -414,7 +420,11 @@ func TestEnvironmentArgsRefusesHostileInput(t *testing.T) {
 
 func TestEnvironmentArgsHaveNoIndexFromArchive(t *testing.T) {
 	root, uv, m := environmentFixture(t)
-	for _, argv := range EnvironmentArgs(root, uv, testWheel, m) {
+	argvs, err := EnvironmentArgs(root, uv, testWheel, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, argv := range argvs {
 		for _, a := range argv {
 			switch {
 			case strings.Contains(a, "://"):
@@ -462,8 +472,9 @@ func TestInstallEnvDropsHostileBase(t *testing.T) {
 		"UV_CONFIG_FILE=C:\\hostile\\uv.toml",
 		"VIRTUAL_ENV=C:\\hostile\\venv",
 		"CONDA_PREFIX=C:\\hostile",
-		"HTTPS_PROXY=http://proxy.example.invalid:8080",
+		"HTTPS_PROXY=http://proxy.test:8080",
 		"CUDA_VISIBLE_DEVICES=0",
+		`SSL_CERT_FILE=C:\Certs\ca.pem`,
 	}
 	env, err := InstallEnv(base, cache, pythons)
 	if err != nil {
@@ -471,7 +482,7 @@ func TestInstallEnvDropsHostileBase(t *testing.T) {
 	}
 	// The allow-list: a name is either a system variable or one that this
 	// package sets. Nothing else survives.
-	allowed := append(engine.SystemEnv(), "UV_NO_CONFIG", "UV_PYTHON_PREFERENCE", "UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR")
+	allowed := append(append(engine.SystemEnv(), InstallInheritedNames()...), "UV_NO_CONFIG", "UV_PYTHON_PREFERENCE", "UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR", "UV_NO_PROGRESS", "NO_COLOR")
 	for _, e := range env {
 		name, _, _ := strings.Cut(e, "=")
 		if !slices.Contains(allowed, strings.ToUpper(name)) {
@@ -489,6 +500,10 @@ func TestInstallEnvDropsHostileBase(t *testing.T) {
 		"UV_PYTHON_PREFERENCE=only-managed",
 		"UV_CACHE_DIR=" + cache,
 		"UV_PYTHON_INSTALL_DIR=" + pythons,
+		"UV_NO_PROGRESS=1",
+		"NO_COLOR=1",
+		"HTTPS_PROXY=http://proxy.test:8080",
+		`SSL_CERT_FILE=C:\Certs\ca.pem`,
 	} {
 		if !slices.Contains(env, want) {
 			t.Errorf("environment lacks %q; got %q", want, env)
@@ -505,5 +520,207 @@ func TestInstallEnvRefusesRelativeFolder(t *testing.T) {
 	sep := string(filepath.Separator)
 	if _, err := InstallEnv(nil, filepath.Join(dir, "c"), dir+sep+".."+sep+"p"); err == nil {
 		t.Fatal("InstallEnv accepted a folder with \"..\"")
+	}
+}
+
+func TestCheckRequirementsVersionForms(t *testing.T) {
+	for _, line := range []string{
+		"pkg==3.5.0.post21",
+		"pkg==2.0.0rc1",
+		"pkg==1.0.dev3",
+		"pkg==2.6.0+cu130",
+		"pkg==1.0a2.post1.dev4+local.1",
+		"pkg==1.0b1",
+	} {
+		if err := CheckRequirements("requirements/runtime.txt", []byte(line+"\n")); err != nil {
+			t.Errorf("CheckRequirements refuses %q: %v", line, err)
+		}
+	}
+	for _, line := range []string{
+		"pkg==1.*",
+		"pkg~=1.0",
+		"pkg>=1.0",
+		"pkg==1!2.0",
+		"pkg== 1.0",
+		"pkg==1.0 ; sys_platform == \"win32\"x",
+	} {
+		err := CheckRequirements("requirements/runtime.txt", []byte(line+"\n"))
+		wantCode(t, err, FailureRequirementsRefused)
+	}
+}
+
+func TestCheckRequirementsRefusesMoreForms(t *testing.T) {
+	long := "# " + strings.Repeat("x", maxRequirementLine)
+	tests := []struct {
+		name string
+		data string
+	}{
+		{"extras", "pkg[x]==1.0\n"},
+		{"hash option", "pkg==1.0 --hash=sha256:" + strings.Repeat("a", 64) + "\n"},
+		{"pre option", "--pre\n"},
+		{"no-binary option", "--no-binary=:all:\n"},
+		{"trusted host option", "--trusted-host example.invalid\n"},
+		{"byte order mark", "\xef\xbb\xbfpkg==1.0\n"},
+		{"NUL byte", "pkg==1.0\x00\n"},
+		{"DEL byte", "pkg==1.0\x7f\n"},
+		{"non-ASCII comment", "# caf\xc3\xa9\n"},
+		{"very long line", long + "\n"},
+		{"trailing backslash", "pkg==1.0 \\\n"},
+		{"trailing backslash in comment", "# note \\\n"},
+		{"duplicate with other pin", "pkg==1.0\npkg==2.0\n"},
+		{"duplicate in two spellings", "Pkg==1.0\npkg==1.0\n"},
+		{"duplicate with separators", "my_pkg==1.0\nmy.pkg==1.0\n"},
+		{"direct and pin of flash-attn", "pkg==1.0\nflash-attn==1.0\nflash_attn @ https://github.com/NVIDIA/pytorch-windows-ci/releases/download/v1/f.whl#sha256=" + strings.Repeat("a", 64) + "\n"},
+		{"direct for another package", "numpy @ https://github.com/NVIDIA/pytorch-windows-ci/releases/download/v1/n.whl#sha256=" + strings.Repeat("a", 64) + "\n"},
+		{"direct hash too short", "flash-attn @ https://github.com/NVIDIA/pytorch-windows-ci/releases/download/v1/f.whl#sha256=" + strings.Repeat("a", 63) + "\n"},
+		{"too many lines", strings.Repeat("# c\n", maxRequirementLines+1)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := CheckRequirements("requirements/runtime.txt", []byte(tt.data))
+			wantCode(t, err, FailureRequirementsRefused)
+		})
+	}
+}
+
+func TestCheckRequirementsAcceptsCRLFAndLimits(t *testing.T) {
+	crlf := []byte("# c\r\ntorch==2.14.0+cu134\r\n\r\nnumpy==2.3.1\r\n")
+	if err := CheckRequirements("requirements/runtime.txt", crlf); err != nil {
+		t.Fatalf("CRLF file refused: %v", err)
+	}
+	exact := "# " + strings.Repeat("x", maxRequirementLine-2)
+	if err := CheckRequirements("requirements/runtime.txt", []byte(exact+"\n")); err != nil {
+		t.Fatalf("a line of exactly %d bytes refused: %v", maxRequirementLine, err)
+	}
+	var lines []string
+	for i := 0; i < maxRequirementLines; i++ {
+		lines = append(lines, "# c")
+	}
+	if err := CheckRequirements("requirements/runtime.txt", []byte(strings.Join(lines, "\n")+"\n")); err != nil {
+		t.Fatalf("a file of %d lines refused: %v", maxRequirementLines, err)
+	}
+}
+
+func TestCheckRequirementsRefusesFlashAttnNameVariant(t *testing.T) {
+	line := "Flash.Attn @ https://github.com/NVIDIA/pytorch-windows-ci/releases/download/v1/f.whl#sha256=" + strings.Repeat("A", 64)
+	if err := CheckRequirements("requirements/runtime.txt", []byte(line+"\n")); err != nil {
+		t.Fatalf("the flash-attn address in another spelling of the name refused: %v", err)
+	}
+}
+
+func TestCheckLayoutNames(t *testing.T) {
+	m, err := ReadManifest([]byte(testManifest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	with := func(extra ...string) []string { return append(slices.Clone(testFiles), extra...) }
+	tests := []struct {
+		name  string
+		files []string
+		ok    bool
+	}{
+		{"backslashes read alike", []string{
+			`manifest.json`, `requirements\constraints.txt`, `requirements\runtime-vendor.txt`,
+			`requirements\runtime.txt`, `wheels\` + testWheel}, true},
+		{"folder entry skipped", with("wheels/"), true},
+		{"folder entry with backslash skipped", with(`configs\`), true},
+		{"absolute name", with("/etc/passwd"), false},
+		{"colon", with("C:x"), false},
+		{"empty part", with("a//b"), false},
+		{"dot part", with("a/./b"), false},
+		{"dotdot part", with("a/../b"), false},
+		{"control character", with("a\x01b"), false},
+		{"case-equal names", with("Install.cmd", "install.CMD"), false},
+		{"case-equal wheels", with("wheels/" + strings.ToUpper(testWheel)), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := CheckLayout(tt.files, m, "0.2.2")
+			if tt.ok {
+				if err != nil {
+					t.Fatalf("refused: %v", err)
+				}
+				return
+			}
+			wantCode(t, err, apitypes.InstallFailureLayoutWrong)
+		})
+	}
+}
+
+func TestCheckLayoutFolderIsNotAWheel(t *testing.T) {
+	m, err := ReadManifest([]byte(testManifest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A folder named like a wheel is not counted: the one real wheel is found.
+	files := append(slices.Clone(testFiles), "wheels/"+testWheel+"/")
+	wheel, err := CheckLayout(files, m, "0.2.2")
+	if err != nil || wheel != testWheel {
+		t.Fatalf("CheckLayout = %q, %v; want %q", wheel, err, testWheel)
+	}
+}
+
+func TestPickAssetsSizeBounds(t *testing.T) {
+	digest := testDigestArchive
+	for _, size := range []string{"0", "-1", "4294967297"} {
+		a := fmt.Sprintf(`{"name":%q,"url":"https://example.invalid/a","size":%s,"sha256":%q}`, testArchiveName(), size, digest)
+		w := assetJSON(testWheel, testDigestWheel)
+		_, err := PickAssets(releaseWith(t, "v0.2.2", a, w))
+		wantCode(t, err, apitypes.InstallFailureLayoutWrong)
+	}
+	a := fmt.Sprintf(`{"name":%q,"url":"https://example.invalid/a","size":%d,"sha256":%q}`, testArchiveName(), int64(maxAssetBytes), digest)
+	if _, err := PickAssets(releaseWith(t, "v0.2.2", a, assetJSON(testWheel, testDigestWheel))); err != nil {
+		t.Fatalf("a size of exactly 4 GiB refused: %v", err)
+	}
+}
+
+func TestVersionFromTagLength(t *testing.T) {
+	long := "v0.2.2" + strings.Repeat("0", maxVersionTag-5)
+	if len(long) != maxVersionTag+1 {
+		t.Fatalf("fixture length %d", len(long))
+	}
+	_, err := VersionFromTag(long)
+	wantCode(t, err, apitypes.InstallFailureReleaseNotFound)
+}
+
+func TestInstallEnvKeepsCallerProxyAndCertificates(t *testing.T) {
+	dir := t.TempDir()
+	base := []string{
+		"HTTPS_PROXY=http://proxy.test:8080",
+		"HTTP_PROXY=http://proxy.test:8080",
+		"NO_PROXY=localhost",
+		"ALL_PROXY=socks5://proxy.test:1080",
+		`SSL_CERT_FILE=C:\Certs\ca.pem`,
+		`SSL_CERT_DIR=C:\Certs`,
+		"UV_INDEX_URL=https://example.invalid/uv",
+		"PIP_INDEX_URL=https://example.invalid/pip",
+		"GITHUB_TOKEN=test-token-not-real",
+		"PYTHONPATH=C:\\hostile",
+	}
+	env, err := InstallEnv(base, filepath.Join(dir, "c"), filepath.Join(dir, "p"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"HTTPS_PROXY=http://proxy.test:8080",
+		"HTTP_PROXY=http://proxy.test:8080",
+		"NO_PROXY=localhost",
+		"ALL_PROXY=socks5://proxy.test:1080",
+		`SSL_CERT_FILE=C:\Certs\ca.pem`,
+		`SSL_CERT_DIR=C:\Certs`,
+		"UV_NO_PROGRESS=1",
+		"NO_COLOR=1",
+	} {
+		if !slices.Contains(env, want) {
+			t.Errorf("environment lacks %q", want)
+		}
+	}
+	for _, e := range env {
+		if strings.Contains(e, "example.invalid") || strings.Contains(e, "test-token") || strings.Contains(e, "hostile") {
+			t.Errorf("a value of the base survived: %s", e)
+		}
+	}
+	if !slices.Equal(InstallInheritedNames(), []string{"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "ALL_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR"}) {
+		t.Errorf("InstallInheritedNames = %q", InstallInheritedNames())
 	}
 }

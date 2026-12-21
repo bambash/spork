@@ -66,12 +66,34 @@ var (
 	// wheelFileText is the plain name of a wheel file.
 	wheelFileText = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*\.whl$`)
 	// pinText is a requirement pinned by "==", with an optional environment
-	// marker from the fixed list.
-	pinText = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9._-]*)==([0-9]+(?:\.[0-9]+)*(?:\+[A-Za-z0-9.]+)?)(?:\s*;\s*(` +
+	// marker from the fixed list. The version follows PEP 440 without an
+	// epoch and without a wildcard: a release, an optional pre-release, an
+	// optional post-release, an optional development release and an optional
+	// local part.
+	pinText = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9._-]*)==(` + pep440Version + `)(?:\s*;\s*(` +
 		`sys_platform == "win32"|platform_machine == "ARM64"|python_version == "3.13"` + `))?$`)
 	// directText is the NVIDIA flash-attn wheel, named by address and by its
 	// SHA-256. The capture groups are the name, the address and the hash.
-	directText = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9._-]*) @ (https://github\.com/NVIDIA/pytorch-windows-ci/releases/download/[A-Za-z0-9._/+-]+\.whl)#sha256=([0-9a-f]{64})$`)
+	directText = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9._-]*) @ (https://github\.com/NVIDIA/pytorch-windows-ci/releases/download/[A-Za-z0-9._/+-]+\.whl)#sha256=([0-9A-Fa-f]{64})$`)
+	// separatorRun is a run of the separators that PEP 503 treats alike.
+	separatorRun = regexp.MustCompile(`[-_.]+`)
+)
+
+// pep440Version is the version form that a pinned requirement may use.
+const pep440Version = `[0-9]+(?:\.[0-9]+)*(?:(?:a|b|rc)[0-9]+)?(?:\.post[0-9]+)?(?:\.dev[0-9]+)?(?:\+[A-Za-z0-9.]+)?`
+
+// directPackage is the one package that may be named by a direct address:
+// the NVIDIA flash-attn wheel that the port lists. Its name is normalised.
+const directPackage = "flash-attn"
+
+const (
+	// maxRequirementLines and maxRequirementLine bound a requirement file.
+	maxRequirementLines = 2000
+	maxRequirementLine  = 2048
+	// maxVersionTag bounds a release tag before it is read.
+	maxVersionTag = 64
+	// maxAssetBytes bounds the size that a release states for an asset.
+	maxAssetBytes = 4 << 30
 )
 
 // InstallError is the failure of a step of the install of the port. Code is
@@ -122,6 +144,10 @@ func WheelPattern(version string) *regexp.Regexp {
 // VersionFromTag returns the version of a release tag of the form v<x.y.z>.
 // Any other tag is refused with the code release_not_found.
 func VersionFromTag(tag string) (string, error) {
+	if len(tag) > maxVersionTag {
+		return "", installErr(apitypes.InstallFailureReleaseNotFound, nil,
+			"The release tag is longer than %d bytes.", maxVersionTag)
+	}
 	m := tagText.FindStringSubmatch(tag)
 	if m == nil {
 		return "", installErr(apitypes.InstallFailureReleaseNotFound, nil,
@@ -202,6 +228,11 @@ func pickOne(assets []fetch.Asset, pattern *regexp.Regexp, what, zeroCode string
 		return PickedAsset{}, installErr(apitypes.InstallFailureChecksumMissing, nil,
 			"The %s asset %s has no SHA-256 digest in the release.", what, a.Name)
 	}
+	if a.Size <= 0 || a.Size > maxAssetBytes {
+		return PickedAsset{}, installErr(apitypes.InstallFailureLayoutWrong, nil,
+			"The %s asset %s states a size of %d bytes; the size must be above 0 and at most %d.",
+			what, a.Name, a.Size, int64(maxAssetBytes))
+	}
 	return PickedAsset{Name: a.Name, URL: a.URL, Size: a.Size, SHA256: a.SHA256.Hex()}, nil
 }
 
@@ -271,16 +302,35 @@ func ReadManifest(data []byte) (Manifest, error) {
 
 // CheckLayout checks the file list of the unpacked archive and returns the
 // name of its wheel. files holds the paths relative to the folder of the
-// archive, with "/" as the separator. The archive has no top folder:
-// manifest.json, the three requirement files and exactly one file in
-// wheels/ must be at their places.
+// archive. Either slash separates the parts of a name. A name that ends with
+// a separator is a folder: it is skipped and never counted as a file.
+//
+// Each other name must be relative, with no empty part, no "." or ".." part,
+// no colon and no control character. Two names that are equal without regard
+// to letter case are refused. The archive has no top folder: manifest.json,
+// the three requirement files and exactly one file in wheels/ must be at
+// their places.
 //
 // The wheel must match WheelPattern(version), and its vLLM version must be
 // the one that the manifest names. Any other layout gives layout_wrong.
 func CheckLayout(files []string, m Manifest, version string) (string, error) {
 	have := make(map[string]bool, len(files))
+	seenFold := make(map[string]bool, len(files))
 	var wheels []string
-	for _, f := range files {
+	for _, raw := range files {
+		f := strings.ReplaceAll(raw, `\`, "/")
+		if strings.HasSuffix(f, "/") {
+			continue
+		}
+		if err := checkListedName(f); err != nil {
+			return "", err
+		}
+		fold := strings.ToLower(f)
+		if seenFold[fold] {
+			return "", installErr(apitypes.InstallFailureLayoutWrong, nil,
+				"The archive holds two names that differ only in case: %s.", f)
+		}
+		seenFold[fold] = true
 		have[f] = true
 		if name, ok := strings.CutPrefix(f, "wheels/"); ok {
 			wheels = append(wheels, name)
@@ -310,38 +360,111 @@ func CheckLayout(files []string, m Manifest, version string) (string, error) {
 	return wheel, nil
 }
 
-// CheckRequirements checks one requirement file. A line is accepted when it
-// is blank, a comment, a requirement pinned by "==" (with an optional marker
-// from a fixed list), or the NVIDIA flash-attn wheel named by address and
-// by its SHA-256. Every other line is refused with requirements_refused,
-// and the message names the file and the line number. A file over 256 KiB is
-// refused.
+// checkListedName refuses a name of the file list that is not a plain
+// relative path. The name uses "/" as its separator.
+func checkListedName(f string) error {
+	refuse := func(why string) error {
+		return installErr(apitypes.InstallFailureLayoutWrong, nil, "The archive holds a name that %s: %q.", why, f)
+	}
+	if strings.HasPrefix(f, "/") {
+		return refuse("is not relative")
+	}
+	if strings.ContainsRune(f, ':') {
+		return refuse("holds a colon")
+	}
+	if strings.IndexFunc(f, unicode.IsControl) >= 0 {
+		return refuse("holds a control character")
+	}
+	for _, part := range strings.Split(f, "/") {
+		switch part {
+		case "":
+			return refuse("has an empty part")
+		case ".", "..":
+			return refuse("has a \".\" or \"..\" part")
+		}
+	}
+	return nil
+}
+
+// CheckRequirements checks one requirement file. The file holds only bytes
+// from 0x20 to 0x7E, with tab, LF and CR. It has at most 2,000 lines and
+// 256 KiB, and no line has more than 2,048 bytes or ends with a backslash.
+//
+// A line is accepted when it is blank, a comment, a requirement pinned by
+// "==" (with an optional marker from a fixed list), or the NVIDIA flash-attn
+// wheel named by address and by its SHA-256. The address form is accepted
+// only for flash-attn. Two lines that name the same package after
+// normalisation are refused, unless the two lines are identical.
+//
+// Every refusal is requirements_refused, and the message names the file and
+// the line number where there is one.
 func CheckRequirements(name string, data []byte) error {
 	if len(data) > maxRequirementBytes {
 		return installErr(FailureRequirementsRefused, nil,
 			"The requirement file %s is larger than %d bytes.", name, maxRequirementBytes)
 	}
-	for i, raw := range strings.Split(string(data), "\n") {
+	for _, b := range data {
+		switch {
+		case b > 0x7e:
+			return installErr(FailureRequirementsRefused, nil,
+				"The requirement file %s holds a byte above 0x7E. Spork accepts only plain ASCII.", name)
+		case b == '\t' || b == '\n' || b == '\r':
+		case b < 0x20 || b == 0x7f:
+			return installErr(FailureRequirementsRefused, nil,
+				"The requirement file %s holds a control character.", name)
+		}
+	}
+	lines := strings.Split(string(data), "\n")
+	if last := len(lines) - 1; last >= 0 && lines[last] == "" {
+		lines = lines[:last]
+	}
+	if len(lines) > maxRequirementLines {
+		return installErr(FailureRequirementsRefused, nil,
+			"The requirement file %s has more than %d lines.", name, maxRequirementLines)
+	}
+	seen := make(map[string]string, len(lines))
+	for i, raw := range lines {
 		n := i + 1
+		if len(raw) > maxRequirementLine {
+			return refuseLine(name, n, "is longer than 2,048 bytes")
+		}
 		line := strings.TrimSpace(raw)
-		if strings.IndexFunc(line, unicode.IsControl) >= 0 {
-			return refuseLine(name, n, "holds a control character")
+		if strings.HasSuffix(line, `\`) {
+			return refuseLine(name, n, "ends with a backslash")
 		}
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		if pinText.MatchString(line) {
-			continue
-		}
-		if m := directText.FindStringSubmatch(line); m != nil {
+		var pkg string
+		if m := pinText.FindStringSubmatch(line); m != nil {
+			pkg = m[1]
+		} else if m := directText.FindStringSubmatch(line); m != nil {
+			if normalizeName(m[1]) != directPackage {
+				return refuseLine(name, n, "names a direct address for a package that the port does not list for it")
+			}
 			if strings.Contains(m[2], "..") {
 				return refuseLine(name, n, "names an address with \"..\"")
 			}
-			continue
+			pkg = m[1]
+		} else {
+			return refuseLine(name, n, "is not a pinned requirement, a comment or the NVIDIA flash-attn wheel")
 		}
-		return refuseLine(name, n, "is not a pinned requirement, a comment or the NVIDIA flash-attn wheel")
+		key := normalizeName(pkg)
+		if prev, dup := seen[key]; dup {
+			if prev == line {
+				continue
+			}
+			return refuseLine(name, n, "names "+pkg+" a second time with another line")
+		}
+		seen[key] = line
 	}
 	return nil
+}
+
+// normalizeName returns a package name in the form that PEP 503 compares:
+// lower case, with each run of "-", "_" and "." as one "-".
+func normalizeName(s string) string {
+	return separatorRun.ReplaceAllString(strings.ToLower(s), "-")
 }
 
 func refuseLine(name string, n int, why string) error {
@@ -365,18 +488,23 @@ func CheckArgs() []string {
 // requirement files and the wheel are relative to root. Both indexes are
 // the ones that this package states; m names no index.
 //
-// EnvironmentArgs returns nil when an input is refused: a path that is not
-// absolute or holds "..", a wheel name that is not a plain file name, or a
-// manifest with other requirement paths. A caller must treat nil as a
-// refusal.
-func EnvironmentArgs(root, uvExe, wheel string, m Manifest) [][]string {
-	if checkArgPath(root) != nil || checkArgPath(uvExe) != nil ||
-		!wheelFileText.MatchString(wheel) || strings.Contains(wheel, "..") {
-		return nil
+// A refused input is an error: a path that is not absolute or holds "..", or
+// a wheel name that is not a plain file name, gives internal_error. A
+// manifest with other requirement paths gives manifest_schema.
+func EnvironmentArgs(root, uvExe, wheel string, m Manifest) ([][]string, error) {
+	if err := checkArgPath(root); err != nil {
+		return nil, installErr(apitypes.InstallFailureInternal, err, "The version folder is not usable.")
+	}
+	if err := checkArgPath(uvExe); err != nil {
+		return nil, installErr(apitypes.InstallFailureInternal, err, "The uv program is not usable.")
+	}
+	if !wheelFileText.MatchString(wheel) || strings.Contains(wheel, "..") {
+		return nil, installErr(apitypes.InstallFailureInternal, nil, "The wheel name %q is not a plain file name.", wheel)
 	}
 	if m.Python != pythonVersion || m.Constraints != ConstraintsFile ||
 		m.RuntimeVendor != RuntimeVendorFile || m.Runtime != RuntimeFile {
-		return nil
+		return nil, installErr(apitypes.InstallFailureManifestSchema, nil,
+			"The manifest does not name the Python and the requirement files of the port.")
 	}
 	venv := filepath.Join(root, ".venv")
 	py := filepath.Join(venv, "Scripts", "python.exe")
@@ -391,15 +519,24 @@ func EnvironmentArgs(root, uvExe, wheel string, m Manifest) [][]string {
 		{uvExe, "pip", "install", "--python", py, "--no-config", "--only-binary=:all:",
 			"-c", constraints, "-c", runtime, "--default-index", PyPIIndex, "--index-strategy", "first-index",
 			filepath.Join("wheels", wheel)},
-	}
+	}, nil
+}
+
+// InstallInheritedNames returns the variables that the install keeps from the
+// caller's environment, besides the system variables: the proxy settings and
+// the two certificate variables. The install of enginemgr keeps the same
+// names in uvEnv. This package cannot import enginemgr, so the two lists are
+// kept equal by hand until the install uses this list.
+func InstallInheritedNames() []string {
+	return []string{"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "ALL_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR"}
 }
 
 // InstallEnv returns the environment of the uv commands as NAME=value
 // entries, in the form of os.Environ. It is closed: it keeps the system
-// variables of base and the variables that this package sets, and nothing
-// else. No token, no PYTHON* variable, no proxy and no index comes from base.
-// cacheDir and pythonDir are absolute paths; the uv cache and the managed
-// Python go there.
+// variables of base, the names of InstallInheritedNames, and the variables
+// that this package sets. Nothing else comes from base: no token, no
+// PYTHON* variable, no index, and no UV_* variable. cacheDir and pythonDir
+// are absolute paths; the uv cache and the managed Python go there.
 func InstallEnv(base []string, cacheDir, pythonDir string) ([]string, error) {
 	if err := checkArgPath(cacheDir); err != nil {
 		return nil, installErr(apitypes.InstallFailureInternal, err, "The uv cache folder is not usable.")
@@ -408,12 +545,15 @@ func InstallEnv(base []string, cacheDir, pythonDir string) ([]string, error) {
 		return nil, installErr(apitypes.InstallFailureInternal, err, "The managed Python folder is not usable.")
 	}
 	env, err := engine.BuildEnv(base, engine.EnvSpec{
-		Refuse: []string{"UV_*", "PIP_*", "PYTHON*", "VIRTUAL_ENV", "CONDA_*"},
+		Inherit: InstallInheritedNames(),
+		Refuse:  []string{"UV_*", "PIP_*", "PYTHON*", "VIRTUAL_ENV", "CONDA_*"},
 		Set: map[string]string{
 			"UV_NO_CONFIG":          "1",
+			"UV_NO_PROGRESS":        "1",
 			"UV_PYTHON_PREFERENCE":  "only-managed",
 			"UV_CACHE_DIR":          cacheDir,
 			"UV_PYTHON_INSTALL_DIR": pythonDir,
+			"NO_COLOR":              "1",
 		},
 	})
 	if err != nil {
