@@ -91,7 +91,7 @@ describe("Download list", () => {
 
   test("the table is stacked, and its actions keep their names", async () => {
     const daemon = downloadDaemon();
-    daemon.hubDownloads = [fakeDownload({ state: "running" })];
+    daemon.hubDownloads = [fakeDownload({ state: "running", bytes_per_second: 10 * MB })];
     await renderDownloads(daemon);
     const table = await screen.findByRole("table", { name: "Downloads from the Hugging Face Hub" });
     const row = within(table).getByRole("row", { name: /Q4_K_M/ });

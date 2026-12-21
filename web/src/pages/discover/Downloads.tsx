@@ -94,27 +94,29 @@ export function Downloads() {
                 {[speedText(t, job), timeLeftText(t, job)].filter((part) => part !== "").join(" · ")}
               </TD>
               <TD label={t("downloads.col.actions")}>
-                <span className={styles.badges}>
-                  {actionsOf(job.state).map((name) => (
-                    <Button
-                      key={name}
-                      size="small"
-                      aria-label={t(actionNamedKey(name), { name: nameOf(t, job) })}
-                      disabled={action.isPending}
-                      busy={action.isPending && action.variables?.id === job.id && action.variables.action === name}
-                      onClick={() => {
-                        if (name === "cancel") {
-                          setRemoveFiles(false);
-                          setCancelling(job);
-                        } else {
-                          action.mutate({ id: job.id, action: name });
-                        }
-                      }}
-                    >
-                      {t(actionKey(name))}
-                    </Button>
-                  ))}
-                </span>
+                {actionsOf(job.state).length === 0 ? null : (
+                  <span className={styles.badges}>
+                    {actionsOf(job.state).map((name) => (
+                      <Button
+                        key={name}
+                        size="small"
+                        aria-label={t(actionNamedKey(name), { name: nameOf(t, job) })}
+                        disabled={action.isPending}
+                        busy={action.isPending && action.variables?.id === job.id && action.variables.action === name}
+                        onClick={() => {
+                          if (name === "cancel") {
+                            setRemoveFiles(false);
+                            setCancelling(job);
+                          } else {
+                            action.mutate({ id: job.id, action: name });
+                          }
+                        }}
+                      >
+                        {t(actionKey(name))}
+                      </Button>
+                    ))}
+                  </span>
+                )}
               </TD>
             </TR>
           ))}

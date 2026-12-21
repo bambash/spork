@@ -138,8 +138,20 @@
     white-space: nowrap;
   }
 
+  /* The row carries its own padding and tint, so the tint covers the whole
+     row, the air around each value included. The row reaches into the bleed
+     of the box, and its padding brings the values back in line with the table. */
   .table tbody tr {
-    padding-block: var(--space-2);
+    margin-inline: calc(-1 * var(--bleed));
+    padding: var(--space-2) var(--bleed);
+  }
+
+  .row:is(:hover, [data-demo="hover"] *) {
+    background: var(--hover);
+  }
+
+  .row[aria-current="true"] {
+    background: var(--press);
   }
 
   .table th,

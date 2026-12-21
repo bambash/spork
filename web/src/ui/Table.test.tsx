@@ -73,6 +73,9 @@ describe("Table", () => {
     expect(within(table).getAllByRole("rowheader", { name: "sample-code-7b" })).toHaveLength(1);
     expect(within(table).getAllByRole("cell")).toHaveLength(4);
     expectLabelsInEachCell(table);
+    // The head and the body are blocks in a stacked table, so they keep their roles too.
+    expect(table.querySelector("thead")).toHaveAttribute("role", "rowgroup");
+    expect(table.querySelector("tbody")).toHaveAttribute("role", "rowgroup");
   });
 
   test("a stacked table keeps the names of its rows and cells for a screen reader", () => {
@@ -92,5 +95,30 @@ describe("Table", () => {
     }
     expectLabelsInEachCell(table);
     expect(within(table).getByRole("cell", { name: "19.6" })).toBeInTheDocument();
+    expect(table.querySelector("thead")).not.toHaveAttribute("role");
+    expect(table.querySelector("tbody")).not.toHaveAttribute("role");
+  });
+
+  test("an empty value shows no label above it", () => {
+    render(
+      <Table caption="Sample downloads" stack>
+        <THead>
+          <TR>
+            <TH>Model</TH>
+            <TH>Actions</TH>
+          </TR>
+        </THead>
+        <TBody>
+          <TR>
+            <TH scope="row" label="Model">sample-code-7b</TH>
+            <TD label="Actions">{null}</TD>
+          </TR>
+        </TBody>
+      </Table>,
+    );
+    const table = screen.getByRole("table", { name: "Sample downloads" });
+    const cell = within(table).getByRole("cell");
+    expect(cell.querySelector('[aria-hidden="true"]')).toBeNull();
+    expect(cell).toHaveTextContent("");
   });
 });

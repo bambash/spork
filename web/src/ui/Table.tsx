@@ -91,12 +91,14 @@ export function Table({
 
 /** The head of a table. */
 export function THead(props: HTMLAttributes<HTMLTableSectionElement>) {
-  return <thead {...props} />;
+  const stacked = useContext(StackContext);
+  return <thead role={stacked ? "rowgroup" : undefined} {...props} />;
 }
 
 /** The body of a table. */
 export function TBody(props: HTMLAttributes<HTMLTableSectionElement>) {
-  return <tbody {...props} />;
+  const stacked = useContext(StackContext);
+  return <tbody role={stacked ? "rowgroup" : undefined} {...props} />;
 }
 
 /** Props of a table row. */
@@ -173,6 +175,20 @@ export interface TDProps extends TdHTMLAttributes<HTMLTableCellElement> {
   readonly label?: string;
 }
 
+/** Tells whether a value has anything to show. An empty value has no label. */
+function hasContent(node: ReactNode): boolean {
+  if (node === null || node === undefined || typeof node === "boolean") {
+    return false;
+  }
+  if (typeof node === "string") {
+    return node.trim() !== "";
+  }
+  if (Array.isArray(node)) {
+    return node.some(hasContent);
+  }
+  return true;
+}
+
 /** A data cell. */
 export function TD({ numeric = false, mono = false, label, className, children, ...rest }: TDProps) {
   const stacked = useContext(StackContext);
@@ -182,7 +198,7 @@ export function TD({ numeric = false, mono = false, label, className, children, 
       role={stacked ? "cell" : undefined}
       className={cx(numeric && styles.numeric, (numeric || mono) && styles.mono, className)}
     >
-      {label === undefined ? null : (
+      {label === undefined || !hasContent(children) ? null : (
         <span className={styles.label} aria-hidden="true">
           {label}
         </span>
