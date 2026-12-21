@@ -96,6 +96,9 @@ export function FirstSteps({ view }: { readonly view: FirstStepsView }) {
           <StepItem key={step.id} step={step} />
         ))}
       </ol>
+      <p>
+        <Link href="/setup">{t("setup.open")}</Link>
+      </p>
     </Section>
   );
 }

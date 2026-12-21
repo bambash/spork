@@ -16,6 +16,7 @@ import { Home } from "../pages/Home";
 import { Integrations } from "../pages/integrations/Integrations";
 import { Models } from "../pages/models/Models";
 import { Serve } from "../pages/serve/Serve";
+import { Setup } from "../pages/setup/Setup";
 import { Settings } from "../pages/settings/Settings";
 import { Usage } from "../pages/usage/Usage";
 import type { StringKey } from "../strings";
@@ -136,6 +137,15 @@ export const routes: readonly RouteEntry[] = [
     strapline: "page.settings.strapline",
     summary: "page.settings.summary",
     element: <Settings />,
+  },
+  // Not in the navigation: Get started on Home links to it. Nothing opens it on its own.
+  {
+    id: "setup",
+    path: "/setup",
+    title: "setup.title",
+    strapline: "page.setup.strapline",
+    summary: "page.setup.summary",
+    element: <Setup />,
   },
   // Not in the navigation: Home links to it from its About section.
   {

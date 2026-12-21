@@ -1,0 +1,77 @@
+import { useLocation } from "wouter";
+
+import { EngineStateFailed, type Engine } from "../../../api/types.gen";
+import { useT } from "../../../strings";
+import { Disclosure } from "../../../ui/Disclosure";
+import { Link } from "../../../ui/Link";
+import { Notice } from "../../../ui/Notice";
+import { engineLicence } from "../../about/notices";
+import { LicenceLine } from "../../engines/LicenceLine";
+import { purposeKey } from "../../engines/engineData";
+import { ReleaseAction, ReleaseDialogs, useReleaseFlow } from "../../engines/ReleaseAction";
+import { hasNoRepository, offersReleases, useEngineRepository } from "../../engines/repoData";
+import { messageOf } from "../../serve/Serve";
+import { isNotAvailable } from "../../serve/fleet";
+import { SETUP_ENGINE } from "../setupData";
+import styles from "../Setup.module.css";
+
+/**
+ * The engine step: Basalt, and only Basalt. Its install is the one of the
+ * Engines page: the same releases, the same checksum rule, the same
+ * repository, and the same dialogs. A broken copy sends the person to Engines.
+ */
+export function EngineStep({ basalt, installs }: { readonly basalt: Engine | undefined; readonly installs: boolean }) {
+  const t = useT();
+  if (basalt === undefined) {
+    return <p className={styles.quiet}>{t("setup.engine.missing")}</p>;
+  }
+  if (basalt.state === EngineStateFailed) {
+    return (
+      <>
+        <Notice kind="caution" title={t("home.start.engine.broken", { engine: basalt.name })}>
+          <Link href="/engines">{t("prep.engine.open")}</Link>
+        </Notice>
+      </>
+    );
+  }
+  if (!installs) {
+    return (
+      <p className={styles.quiet}>
+        {t("setup.engine.noInstall")} <Link href="/engines">{t("prep.engine.open")}</Link>
+      </p>
+    );
+  }
+  return <BasaltInstall engine={basalt} />;
+}
+
+/** The install of Basalt: the release action and its dialogs, and the other engines behind a closed disclosure. */
+function BasaltInstall({ engine }: { readonly engine: Engine }) {
+  const t = useT();
+  const [, navigate] = useLocation();
+  const repo = useEngineRepository(engine.id, true);
+  const offered = offersReleases(repo.data);
+  const flow = useReleaseFlow(engine, true, offered);
+  const licence = engineLicence(engine.id);
+  const repoFailed = repo.isError && !hasNoRepository(repo.error) && !isNotAvailable(repo.error);
+  return (
+    <>
+      <p className={styles.quiet}>{t(purposeKey(engine.id))}</p>
+      {engine.id === SETUP_ENGINE && licence !== undefined ? <LicenceLine licence={licence} /> : null}
+      {repoFailed ? (
+        <Notice kind="failure" title={t("engines.repo.readFailed")}>
+          {messageOf(t, repo.error)}
+        </Notice>
+      ) : null}
+      <ReleaseAction flow={flow} primary onAccept={() => navigate("/engines")} />
+      {offered ? <ReleaseDialogs flow={flow} /> : null}
+      <Disclosure label={t("setup.engine.other")}>
+        <p className={styles.quiet}>
+          <Link href="/engines#folders">{t("setup.engine.addFolder")}</Link>
+        </p>
+        <p className={styles.quiet}>
+          <Link href="/engines">{t("setup.engine.installOther")}</Link>
+        </p>
+      </Disclosure>
+    </>
+  );
+}

@@ -61,6 +61,10 @@ type Info struct {
 	// Architectures is the list "architectures" of config.json, for example
 	// ["TernForCausalLM"].
 	Architectures []string
+	// Draft reports that every name of Architectures is a draft name: the
+	// checkpoint is a speculative decoding draft, which runs only beside
+	// another model. It is false when the list is empty or missing.
+	Draft bool
 	// ModelType is "model_type" of config.json.
 	ModelType string
 
@@ -374,6 +378,7 @@ func (i *Info) readConfigs(ctx context.Context, dir string, names []string) (dty
 		return "", err
 	}
 	i.Architectures = cfg.architectures
+	i.Draft = cfg.archElems > 0 && !cfg.archOther
 	i.ModelType = cfg.modelType
 	i.ContextLength, i.ContextLengthKey = cfg.context, cfg.contextKey
 	i.Config, i.ConfigCut = cfg.values, cfg.cut

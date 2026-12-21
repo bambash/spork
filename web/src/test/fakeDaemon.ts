@@ -56,6 +56,7 @@ import {
 } from "../api/types.gen";
 import type { ControlSettings, DoctorFinding, DoctorFix, DoctorReport, UpdateSettings } from "../api/types.gen";
 import type { Integration, IntegrationList, IntegrationTestResult } from "../api/types.gen";
+import type { MachineProfile } from "../api/types.gen";
 import {
   EngineRepoAccepted,
   EngineRepoNotAccepted,
@@ -518,6 +519,23 @@ export class ChatStream {
   }
 }
 
+/** The machine profile that GET /api/v1/machine sends: one disk, with the models folder on it. Invented values. */
+export const fakeMachine: MachineProfile = {
+  disks: [
+    {
+      name: "Example disk",
+      free_bytes: 812_000_000_000,
+      total_bytes: 1_000_000_000_000,
+      folders: [{ role: "models", path: "/models/main" }],
+    },
+  ],
+  folders_without_disk: [],
+  other_gpus: [],
+  other_devices: [],
+  verdict: { kind: "spark", reason: "The machine reports the example profile." },
+  read_at: "2026-01-01T00:00:00Z",
+};
+
 /** The fix of the fake doctor. Invented values. */
 export const fakeFix: DoctorFix = {
   id: "sample.switch.on",
@@ -703,6 +721,8 @@ export class FakeDaemon {
   readonly deletes: unknown[] = [];
   /** The token of the last delete preview of each model. */
   readonly #deleteTokens = new Map<string, string>();
+  /** The machine profile that the machine route sends. */
+  machine: MachineProfile = fakeMachine;
   /** The engines that the engine route sends. */
   engines: Engine[] = [fakeEngine];
   /** The number of reads of the engine list. A look at the engine folders is a read. */
@@ -806,6 +826,10 @@ export class FakeDaemon {
   catalog: Catalog = fakeCatalog;
   /** Set to refuse every catalog request with this error. */
   refuseCatalog: { status: number; code: string; message: string } | null = null;
+  /** Set to refuse every read of the fleet with this error, as a daemon whose fleet read fails does. */
+  refuseFleetRead: { status: number; code: string; message: string } | null = null;
+  /** Set to refuse every read of the doctor report with this error. */
+  refuseDoctorRead: { status: number; code: string; message: string } | null = null;
   /** The number of reads of the catalog. */
   catalogReads = 0;
   /** Set to refuse the next starts with this error. */
@@ -1105,6 +1129,10 @@ export class FakeDaemon {
       case "PUT /api/v1/settings/engines":
         return this.#service(this.engineFolderService, "engine_folders", () => this.#saveEngineFolders(init.body));
       case "GET /api/v1/fleet":
+        if (this.refuseFleetRead !== null) {
+          const { status, code, message } = this.refuseFleetRead;
+          return error(status, code, message);
+        }
         return this.#fleet(() => json(200, { instances: this.instances }));
       case "GET /api/v1/fleet/policy":
         return this.#fleet(() => json(200, this.policy));
@@ -1139,6 +1167,8 @@ export class FakeDaemon {
         return this.#hub(url, () => json(200, this.hubRepo));
       case "GET /api/v1/hub/card":
         return this.#hub(url, () => json(200, this.hubCard));
+      case "GET /api/v1/machine":
+        return json(200, this.machine);
       case "GET /api/v1/catalog":
         this.catalogReads += 1;
         if (this.refuseCatalog) {
@@ -1399,6 +1429,10 @@ export class FakeDaemon {
   #doctor(route: string, query: URLSearchParams, body: BodyInit | null | undefined): Response {
     if (route === "GET /api/v1/doctor") {
       this.doctorReads += 1;
+      if (this.refuseDoctorRead !== null) {
+        const { status, code, message } = this.refuseDoctorRead;
+        return error(status, code, message);
+      }
     }
     if (this.doctor === "off") {
       return error(503, "not_available", "This Spork runs without the service that this route needs: doctor.", {
