@@ -90,6 +90,16 @@ func (c vllmChannel) Feed(repo Repo) fetch.Feed { return repo.Feed }
 // SourceOf returns the source of the port.
 func (c vllmChannel) SourceOf(Repo) string { return vllmSource }
 
+// Sources returns the one source of vLLM, which follows its default repository.
+func (c vllmChannel) Sources() []Source {
+	repo, _ := DefaultRepo(engine.VLLM)
+	return []Source{{ID: vllmSource, Repository: repo}}
+}
+
+// ChecksumSource returns the forge digest: the checksums of the port are the
+// digests that the release API gives, and no file of the publisher holds them.
+func (c vllmChannel) ChecksumSource(Repo) string { return apitypes.EngineChecksumForge }
+
 // ChecksumAssets returns nil: the port ships no checksum file. The digests of
 // the release API are the checksums.
 func (c vllmChannel) ChecksumAssets(Repo) []string { return nil }
