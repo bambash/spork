@@ -158,6 +158,16 @@ export function Serve() {
   const loadTitle = load.isError
     ? t(isBusy(load.error) ? "serve.busy.title" : load.variables?.options !== undefined ? "serve.settings.loadFailed" : "serve.failed.load")
     : "";
+  // A model that leaves the list takes its open row with it, so a model with the same ID does not open by itself.
+  // The list is compared while it renders, the way React suggests for a value that depends on a previous one.
+  const listed = models.data?.models;
+  const [seenList, setSeenList] = useState(listed);
+  if (listed !== seenList) {
+    setSeenList(listed);
+    if (openId !== null && listed !== undefined && !listed.some((model) => model.id === openId)) {
+      setOpenId(null);
+    }
+  }
   const emptyRef = useRef<HTMLDivElement>(null);
   const focusEmpty = useRef(false);
 
@@ -189,7 +199,8 @@ export function Serve() {
     load.mutate(options === undefined ? { model: model.id } : { model: model.id, options }, {
       onSuccess: (instance) => {
         setStartedId(instance.id);
-        setOpenId(null);
+        // Only the row of this load closes: another row that the user opened meanwhile keeps its edits.
+        setOpenId((old) => (old === model.id ? null : old));
         setAnnounced(model.name);
       },
       onSettled: () => setLoadingModel(null),
@@ -370,6 +381,7 @@ export function Serve() {
                 settings={modelSettings.data}
                 readError={modelSettings.isError ? messageOf(t, modelSettings.error) : null}
                 busy={loadingModel === model.id}
+                locked={load.isPending && loadingModel !== model.id}
                 problems={failedModel === model.id ? fieldErrors(load.error) : {}}
                 loadMessage={failedModel === model.id ? loadText : null}
                 loadTitle={loadTitle}

@@ -78,10 +78,6 @@ describe("SettingsPanel", () => {
     expect(screen.getByRole("textbox", { name: "Context" })).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Load time" })).toBeInTheDocument();
     expect(screen.getByLabelText("Warm start")).toBeInTheDocument();
-    const disclosure = screen.getByRole("button", { name: "Advanced settings (2)" });
-    expect(disclosure).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByRole("combobox", { name: "Fail" })).not.toBeInTheDocument();
-    await userEvent.setup().click(disclosure);
     const fail = screen.getByRole("combobox", { name: "Fail" });
     expect(screen.getByRole("textbox", { name: "Chat template" })).toBeInTheDocument();
     expect(Array.from(fail.querySelectorAll("option")).map((o) => o.textContent)).toEqual(["none", "load", "crash"]);
@@ -90,6 +86,13 @@ describe("SettingsPanel", () => {
     expect(screen.getByRole("textbox", { name: "Context" })).toHaveAccessibleDescription(
       expect.stringContaining("The model states a context of 262,144 tokens."),
     );
+  });
+
+  test("the dialog shows the advanced settings open", async () => {
+    await renderPanel();
+    expect(screen.queryByRole("button", { name: /Advanced settings \(/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Advanced settings" })).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Fail" })).toBeVisible();
   });
 
   test("shows what clients are told under the launch settings", async () => {
@@ -188,7 +191,7 @@ describe("SettingsPanel", () => {
     await user.type(context, "4096");
     await user.click(screen.getByRole("button", { name: "Save as the settings of this model" }));
     await waitFor(() => expect(daemon.settingsSaves).toEqual([{ model: "demo-chat", options: { context: 4096 } }]));
-    expect(await screen.findByText("The settings are saved. A load uses them unless you change a field first.")).toBeInTheDocument();
+    expect(await screen.findByText("The settings are saved. Load in the list uses them.")).toBeInTheDocument();
     expect(props.onLoad).not.toHaveBeenCalled();
   });
 

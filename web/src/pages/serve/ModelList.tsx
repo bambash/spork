@@ -51,7 +51,14 @@ function ModelRow({ model, instance, open, buttonRef, onToggle, onEscape, childr
     <li
       className={cx(styles.row, open && styles.open)}
       onKeyDown={(event) => {
-        if (open && event.key === "Escape" && !event.defaultPrevented) {
+        if (!open || event.key !== "Escape" || event.defaultPrevented) {
+          return;
+        }
+        // Escape closes the row only from its button or a button of its action row, never from a field.
+        const target = event.target as Element;
+        const onRowControl =
+          target.id === buttonId || (target instanceof HTMLButtonElement && target.closest("[data-row-actions]") !== null);
+        if (onRowControl) {
           event.preventDefault();
           onEscape();
         }

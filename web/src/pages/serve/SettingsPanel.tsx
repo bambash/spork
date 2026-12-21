@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type Ref } from "react";
 
 import {
   SettingBool,
@@ -155,6 +155,8 @@ export interface LaunchSettingsProps {
   readonly onCancel?: () => void;
   /** Shown last in the action row of a row. The dialog variant ignores it. */
   readonly endActions?: ReactNode;
+  /** True while a load of another model runs: this row cannot load now, and says why. Default: false. */
+  readonly locked?: boolean;
 }
 
 interface SettingsFormProps {
@@ -168,6 +170,9 @@ interface SettingsFormProps {
   readonly onLoad: (options: StartOptions, changed: boolean) => void;
   readonly onCancel?: (() => void) | undefined;
   readonly endActions?: ReactNode;
+  readonly locked?: boolean;
+  /** Gives the Load of the form to the caller, to move the focus to it. */
+  readonly loadRef?: Ref<HTMLButtonElement>;
 }
 
 /** What the panel says after a save or a clear. */
@@ -186,6 +191,8 @@ function SettingsForm({
   onLoad,
   onCancel,
   endActions,
+  locked = false,
+  loadRef,
 }: SettingsFormProps) {
   const t = useT();
   const planId = useId();
@@ -311,7 +318,13 @@ function SettingsForm({
           {simple.map(renderField)}
         </fieldset>
       ) : null}
-      {advanced.length > 0 ? (
+      {variant === "dialog" && advanced.length > 0 ? (
+        <fieldset className={styles.group}>
+          <legend className={styles.legend}>{t("serve.settings.advanced")}</legend>
+          {advanced.map(renderField)}
+        </fieldset>
+      ) : null}
+      {variant === "row" && advanced.length > 0 ? (
         <div className={styles.advanced}>
           <Button
             variant="quiet"
@@ -346,7 +359,9 @@ function SettingsForm({
         )}
         {variant === "dialog" ? <p className={styles.quiet}>{t("serve.settings.listLoad")}</p> : null}
       </section>
-      {outcome === "saved" ? <Notice kind="success" live title={t("serve.settings.saved")} /> : null}
+      {outcome === "saved" ? (
+        <Notice kind="success" live title={t(variant === "row" ? "serve.settings.savedRow" : "serve.settings.saved")} />
+      ) : null}
       {outcome === "cleared" ? <Notice kind="success" live title={t("serve.settings.cleared")} /> : null}
       {failed !== null ? (
         <Notice kind="failure" live title={t("serve.settings.saveFailed")}>
@@ -354,15 +369,17 @@ function SettingsForm({
         </Notice>
       ) : null}
       {noOptions ? <Notice kind="info" title={t("serve.settings.noOptions")} /> : null}
-      {loadNotice}
+      {variant === "row" && locked ? <p className={styles.quiet}>{t("serve.oneAtATime")}</p> : null}
+      {variant === "row" ? loadNotice : null}
       {variant === "row" ? (
-        <div className={styles.rowActions}>
+        <div className={styles.rowActions} data-row-actions="true">
           <Button
             type="submit"
             variant="primary"
             icon={<IconLoad />}
             busy={busy}
-            disabled={save.isPending || clear.isPending}
+            disabled={save.isPending || clear.isPending || locked}
+            ref={loadRef}
           >
             {t("action.load")}
           </Button>
@@ -404,13 +421,38 @@ function SettingsForm({
   );
 }
 
-/**
- * The launch settings of one load, as the body of an open row of Serve or as
- * the body of the dialog of the Models page. It says what a load sends and
- * where each value comes from, saves and clears the settings of the model,
- * and shows a refused value beside its field. A row has no Cancel: the row
- * closes with its own button.
- */
+interface BareLoadProps {
+  readonly busy: boolean;
+  readonly locked: boolean;
+  readonly endActions: ReactNode;
+  readonly onLoad: () => void;
+  readonly handoff: { current: boolean };
+}
+
+// The Load of a row whose settings are not read yet. When it leaves with the
+// focus, the form marks the handoff, so the focus moves to the Load of the form.
+function BareLoad({ busy, locked, endActions, onLoad, handoff }: BareLoadProps) {
+  const t = useT();
+  const ref = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(
+    () => () => {
+      handoff.current = ref.current !== null && ref.current === document.activeElement;
+    },
+    [handoff],
+  );
+  return (
+    <>
+      {locked ? <p className={styles.quiet}>{t("serve.oneAtATime")}</p> : null}
+      <div className={styles.rowActions} data-row-actions="true">
+        <Button ref={ref} variant="primary" icon={<IconLoad />} busy={busy} disabled={locked} onClick={onLoad}>
+          {t("action.load")}
+        </Button>
+        {endActions ? <div className={styles.endActions}>{endActions}</div> : null}
+      </div>
+    </>
+  );
+}
+
 export function LaunchSettings({
   variant,
   settings,
@@ -423,8 +465,18 @@ export function LaunchSettings({
   onLoad,
   onCancel,
   endActions,
+  locked = false,
 }: LaunchSettingsProps) {
   const t = useT();
+  // Set when the bare Load of a row had the focus and leaves for the form.
+  const handoff = useRef(false);
+  const loadRef = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (settings !== undefined && handoff.current) {
+      handoff.current = false;
+      loadRef.current?.focus();
+    }
+  }, [settings]);
   const loadNotice =
     loadMessage === null ? null : (
       <Notice kind="failure" live title={loadTitle ?? t("serve.settings.loadFailed")}>
@@ -432,14 +484,15 @@ export function LaunchSettings({
       </Notice>
     );
   // A row can load before its settings are read, or when they cannot be read.
-  const loadBar =
+  const bare =
     variant === "row" ? (
-      <div className={styles.rowActions}>
-        <Button variant="primary" icon={<IconLoad />} busy={busy} onClick={() => onLoad({}, false)}>
-          {t("action.load")}
-        </Button>
-        {endActions ? <div className={styles.endActions}>{endActions}</div> : null}
-      </div>
+      <BareLoad
+        busy={busy}
+        locked={locked}
+        endActions={endActions}
+        onLoad={() => onLoad({}, false)}
+        handoff={handoff}
+      />
     ) : null;
   if (readError !== null) {
     return (
@@ -448,7 +501,7 @@ export function LaunchSettings({
           {readError}
         </Notice>
         {variant === "row" ? loadNotice : null}
-        {loadBar}
+        {bare}
       </>
     );
   }
@@ -459,11 +512,11 @@ export function LaunchSettings({
           <Spinner size={16} /> {t("serve.settings.reading")}
         </p>
         {variant === "row" ? loadNotice : null}
-        {loadBar}
+        {bare}
       </>
     );
   }
-  return (
+  const form = (
     <SettingsForm
       variant={variant}
       settings={settings}
@@ -474,7 +527,18 @@ export function LaunchSettings({
       onLoad={onLoad}
       onCancel={onCancel}
       endActions={endActions}
+      locked={locked}
+      loadRef={loadRef}
     />
+  );
+  // The dialog shows its failure above the form, as it did before the rows.
+  return variant === "dialog" ? (
+    <>
+      {loadNotice}
+      {form}
+    </>
+  ) : (
+    form
   );
 }
 

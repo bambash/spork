@@ -1281,7 +1281,8 @@ export const table = {
 
   // The saved launch settings of a model, on the Serve page.
   "serve.settings.save": "Save as the settings of this model",
-  "serve.settings.saved": "The settings are saved. A load uses them unless you change a field first.",
+  "serve.settings.saved": "The settings are saved. Load in the list uses them.",
+  "serve.settings.savedRow": "The settings are saved. A load uses them unless you change a field first.",
   "serve.settings.clear": "Clear saved settings",
   "serve.settings.cleared": "The saved settings are cleared.",
   "serve.settings.saveFailed": "The settings were not saved.",

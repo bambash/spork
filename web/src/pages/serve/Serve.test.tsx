@@ -4,10 +4,12 @@ import { afterEach, describe, expect, test } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
+import { SESSION_KEY } from "../../api/session";
 import { ApiProvider } from "../../api/provider";
 import { PLAIN_SPEECH_KEY, PrefsProvider } from "../../app/prefs";
-import { signedInApi, type TestApi } from "../../test/api";
+import { signedInApi, testApi, type TestApi } from "../../test/api";
 import { FakeDaemon, fakeInstance, fakeModel } from "../../test/fakeDaemon";
+import { settleUntil } from "../../test/sessionEnv";
 import { Serve } from "./Serve";
 
 let current: TestApi | null = null;
@@ -18,8 +20,34 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
-async function renderServe(daemon = new FakeDaemon()) {
-  current = await signedInApi(daemon);
+type FetchOf = (input: string, init: RequestInit) => Promise<Response>;
+
+/** A fetch of the test that holds each request that matches until release is called. */
+function holding(daemon: FakeDaemon, match: (input: string, init: RequestInit) => boolean) {
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const fetch: FetchOf = async (input, init) => {
+    if (match(input, init)) {
+      await gate;
+    }
+    return daemon.fetch(input, init);
+  };
+  return { fetch, release };
+}
+
+/** Starts and signs in an API whose requests go through the given fetch. */
+async function signedInWith(daemon: FakeDaemon, fetch: FetchOf): Promise<TestApi> {
+  window.localStorage.setItem(SESSION_KEY, daemon.newSession());
+  const made = testApi(daemon, { fetch });
+  made.api.start();
+  await settleUntil(() => made.api.session.getState().kind === "signedIn" && made.api.stream.status() === "open");
+  return made;
+}
+
+async function renderServe(daemon = new FakeDaemon(), fetch?: FetchOf) {
+  current = fetch === undefined ? await signedInApi(daemon) : await signedInWith(daemon, fetch);
   const { hook } = memoryLocation({ path: "/serve" });
   return render(
     <Router hook={hook}>
@@ -44,6 +72,18 @@ async function openRow(user: User, name = /^Demo Chat 1B/) {
 async function startLoad(user: User) {
   await openRow(user);
   await user.click(screen.getByRole("button", { name: "Load" }));
+}
+
+const otherModel = { ...fakeModel, id: "demo-other", name: "Other Demo 3B", demo: false };
+
+/** Reports whether a load request of the page is waiting: the Load of a row is busy. */
+function loadIsBusy(name = /^Demo Chat 1B/): boolean {
+  return rowRegion(name).querySelector('button[aria-busy="true"]') !== null;
+}
+
+/** Makes the page read the models again, as a refetch does. */
+async function refetchModels() {
+  await current?.api.queries.invalidateQueries();
 }
 
 /** The region of the running model. */
@@ -262,15 +302,93 @@ describe("Serve", () => {
     expect(first).toHaveTextContent("Ready");
   });
 
-  test("Escape closes the open row and returns the focus to it", async () => {
+  test("Escape on the row button closes the row", async () => {
     const user = userEvent.setup();
     await renderServe();
     const row = await screen.findByRole("button", { name: /^Demo Chat 1B/ });
     await openRow(user);
-    await user.tab();
+    expect(row).toHaveFocus();
     await user.keyboard("{Escape}");
     expect(row).toHaveAttribute("aria-expanded", "false");
     expect(row).toHaveFocus();
+  });
+
+  test("Escape in a field leaves the row open", async () => {
+    const user = userEvent.setup();
+    await renderServe();
+    const context = await openRow(user);
+    await user.click(context);
+    await user.type(context, "512");
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("button", { name: /^Demo Chat 1B/ })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("textbox", { name: "Context" })).toHaveValue("512");
+  });
+
+  test("a load that ends leaves another open row open", async () => {
+    const daemon = new FakeDaemon();
+    daemon.models = [fakeModel, otherModel];
+    const hold = holding(daemon, (input, init) => init.method === "POST" && input.endsWith("/fleet/instances"));
+    const user = userEvent.setup();
+    await renderServe(daemon, hold.fetch);
+    await startLoad(user);
+    await waitFor(() => expect(loadIsBusy()).toBe(true));
+
+    const context = await openRow(user, /^Other Demo 3B/);
+    await user.type(context, "2048");
+    hold.release();
+    expect(await within(running()).findByText("Starting")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Other Demo 3B/ })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("textbox", { name: "Context" })).toHaveValue("2048");
+  });
+
+  test("while a model loads, Load in another row is disabled and says why", async () => {
+    const daemon = new FakeDaemon();
+    daemon.models = [fakeModel, otherModel];
+    const hold = holding(daemon, (input, init) => init.method === "POST" && input.endsWith("/fleet/instances"));
+    const user = userEvent.setup();
+    await renderServe(daemon, hold.fetch);
+    await startLoad(user);
+    await waitFor(() => expect(loadIsBusy()).toBe(true));
+
+    await openRow(user, /^Other Demo 3B/);
+    const other = rowRegion(/^Other Demo 3B/);
+    expect(within(other).getByRole("button", { name: "Load" })).toBeDisabled();
+    expect(
+      within(other).getByText("Spork serves one model at a time. Unload the running model to load another."),
+    ).toBeInTheDocument();
+    hold.release();
+    expect(await within(running()).findByText("Starting")).toBeInTheDocument();
+  });
+
+  test("Load keeps the focus when the settings arrive", async () => {
+    const daemon = new FakeDaemon();
+    const hold = holding(daemon, (input, init) => (init.method ?? "GET") === "GET" && /\/models\/[^/]+\/settings$/.test(input));
+    const user = userEvent.setup();
+    await renderServe(daemon, hold.fetch);
+    await user.click(await screen.findByRole("button", { name: /^Demo Chat 1B/ }));
+    await user.tab();
+    const bare = within(rowRegion()).getByRole("button", { name: "Load" });
+    expect(bare).toHaveFocus();
+
+    hold.release();
+    expect(await screen.findByRole("textbox", { name: "Context" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Load" })).toHaveFocus();
+  });
+
+  test("the open row closes when its model leaves the list", async () => {
+    const daemon = new FakeDaemon();
+    daemon.models = [fakeModel, otherModel];
+    const user = userEvent.setup();
+    await renderServe(daemon);
+    await openRow(user);
+
+    daemon.models = [otherModel];
+    await refetchModels();
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Demo Chat 1B/ })).not.toBeInTheDocument());
+
+    daemon.models = [fakeModel, otherModel];
+    await refetchModels();
+    expect(await screen.findByRole("button", { name: /^Demo Chat 1B/ })).toHaveAttribute("aria-expanded", "false");
   });
 
   test("a load sends options only after a change", async () => {

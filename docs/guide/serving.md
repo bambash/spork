@@ -29,7 +29,7 @@ The gateway also answers on `localhost` and `[::1]` with the same port. `spork s
 
 If you change no setting, **Load** sends no settings. Spork then uses the saved settings of the model, the proposal, or the engine defaults, as [Proposed settings](#proposed-settings) explains.
 
-To close a row without loading, select the model again or press Esc. Changes that you did not save are dropped.
+To close a row without loading, select the model again. You can also press Esc when the focus is on the model or on a button of the row. Changes that you did not save are dropped.
 
 With more than eight models, the **Filter models** field narrows the list by name, engine, or format.
 

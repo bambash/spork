@@ -120,7 +120,18 @@ describe("ModelList", () => {
     expect(second).toHaveAttribute("aria-expanded", "true");
   });
 
-  test("Escape closes the open row and returns the focus to its button", async () => {
+  test("Escape on the row button closes the row and returns the focus to it", async () => {
+    const user = userEvent.setup();
+    renderList({ models: NINE.slice(0, 2) });
+    const row = screen.getByRole("button", { name: /^Tern 9B/ });
+    await user.click(row);
+    expect(row).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(row).toHaveAttribute("aria-expanded", "false");
+    expect(row).toHaveFocus();
+  });
+
+  test("Escape in the body of the row leaves it open", async () => {
     const user = userEvent.setup();
     renderList({ models: NINE.slice(0, 2) });
     const row = screen.getByRole("button", { name: /^Tern 9B/ });
@@ -128,8 +139,7 @@ describe("ModelList", () => {
     await user.tab();
     expect(screen.getByRole("button", { name: "Finish" })).toHaveFocus();
     await user.keyboard("{Escape}");
-    expect(row).toHaveAttribute("aria-expanded", "false");
-    expect(row).toHaveFocus();
+    expect(row).toHaveAttribute("aria-expanded", "true");
   });
 
   test("the focus returns to the row when its body closes from inside", async () => {
