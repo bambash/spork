@@ -772,6 +772,7 @@ func TestServeCommandsNotRunning(t *testing.T) {
 		{"unload", func() *cobra.Command { return newUnloadCmd(defaultServeDeps()) }, []string{"demo-mirepoix-9b"}},
 		{"ps", func() *cobra.Command { return newPsCmd(defaultServeDeps()) }, nil},
 		{"logs", func() *cobra.Command { return newLogsCmd(defaultServeDeps()) }, []string{"demo-mirepoix-9b"}},
+		{"run", func() *cobra.Command { return newRunCmd(defaultRunDeps()) }, []string{"demo-mirepoix-9b", "hello"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
