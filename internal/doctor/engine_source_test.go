@@ -147,7 +147,7 @@ func TestRecordedEnginesWithABrokenFile(t *testing.T) {
 			if _, _, err := src.Copies(context.Background(), engine.Basalt); err == nil {
 				t.Fatal("copies: no error, want one")
 			}
-			for _, c := range engineChecks(src) {
+			for _, c := range engineChecks(src, newProfileSource(nil, nil)) {
 				r := c.Run(context.Background())
 				if r.Status != "warn" || !strings.Contains(r.Summary, "could not read the record") {
 					t.Errorf("%s = %s %q, want warn about the record", c.ID, r.Status, r.Summary)

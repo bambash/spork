@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/engine"
@@ -38,6 +39,9 @@ type EngineSource struct {
 	// Releases reads the cached release list of the engine. Nil means that
 	// no release list is known.
 	Releases func(ctx context.Context, id engine.ID) (apitypes.EngineReleases, error)
+	// ReleaseLimit bounds one Releases call, so a slow read never makes a
+	// run wait longer. Zero means 2 seconds.
+	ReleaseLimit time.Duration
 }
 
 // RecordedEngines returns a source that reads the record file at path and
