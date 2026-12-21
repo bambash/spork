@@ -1618,6 +1618,15 @@ export interface EngineInstallRequest {
    * without it. An engine that needs none ignores it. Absent means false.
    */
   confirm?: boolean;
+  /**
+   * Repository is the repository that the page showed: the same text as
+   * EngineReleases.Repository. The install starts only when the repository
+   * in effect for the engine is this one; otherwise it is refused with
+   * repository_changed, and nothing is fetched. Empty means absent. An
+   * absent field skips the check, so a client that sends none (an older
+   * workbench, a script, the CLI) installs from the repository in effect.
+   */
+  repository?: string;
 }
 /**
  * EngineInstallRunning: the job runs. At most one job of an engine runs.
@@ -2029,6 +2038,12 @@ export const CodeEngineInstallUnconfirmed = "engine_install_unconfirmed";
  * engine that Spork cannot follow. The status is 409.
  */
 export const CodeEngineRepoInvalid = "engine_repo_invalid";
+/**
+ * CodeEngineRepositoryChanged: the repository in effect for the engine is
+ * not the repository that the request names. Nothing started and nothing
+ * was fetched. The status is 409.
+ */
+export const CodeEngineRepositoryChanged = "repository_changed";
 
 //////////
 // source: engines.go

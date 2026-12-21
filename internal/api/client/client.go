@@ -502,35 +502,38 @@ func (c *Client) Do(ctx context.Context, method, path string, in, out any) error
 	return c.do(ctx, method, path, in, out, true)
 }
 
-func (c *Client) do(ctx context.Context, method, path string, in, out any, withToken bool) error {
-	// The words of an error name the route without its query.
+// send builds and sends one request with the given Accept header. It returns
+// the answer, whatever its status, and the caller closes its body. A failure
+// to reach the daemon is ErrNotRunning, ErrNoAnswer, or an error that names
+// the route.
+func (c *Client) send(ctx context.Context, method, path string, in any, accept string, withToken bool) (*http.Response, error) {
 	route, _, _ := strings.Cut(path, "?")
 	what := method + " " + route
 
 	// Without the slash the path would become a part of the host name, and
 	// the token would go to that host.
 	if !strings.HasPrefix(path, "/") {
-		return fmt.Errorf("%s: the path of a request must start with a slash", what)
+		return nil, fmt.Errorf("%s: the path of a request must start with a slash", what)
 	}
 	var body io.Reader
 	if in != nil {
 		data, err := json.Marshal(in)
 		if err != nil {
-			return fmt.Errorf("%s: encode the request: %w", what, err)
+			return nil, fmt.Errorf("%s: encode the request: %w", what, err)
 		}
 		body = bytes.NewReader(data)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, "http://"+c.addr+path, body)
 	if err != nil {
-		return fmt.Errorf("%s: build the request: %w", what, bare(err))
+		return nil, fmt.Errorf("%s: build the request: %w", what, bare(err))
 	}
 	if req.URL.Host != c.addr {
-		return fmt.Errorf("%s: the request would not go to the daemon", what)
+		return nil, fmt.Errorf("%s: the request would not go to the daemon", what)
 	}
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Accept", accept)
 	if withToken {
 		c.authorize(req)
 	}
@@ -539,9 +542,21 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any, withT
 	if err != nil {
 		if errors.Is(err, ErrNotRunning) || errors.Is(err, ErrNoAnswer) {
 			// The error of dial says all there is to say.
-			return bare(err)
+			return nil, bare(err)
 		}
-		return fmt.Errorf("%s: %w", what, bare(err))
+		return nil, fmt.Errorf("%s: %w", what, bare(err))
+	}
+	return resp, nil
+}
+
+func (c *Client) do(ctx context.Context, method, path string, in, out any, withToken bool) error {
+	// The words of an error name the route without its query.
+	route, _, _ := strings.Cut(path, "?")
+	what := method + " " + route
+
+	resp, err := c.send(ctx, method, path, in, "application/json", withToken)
+	if err != nil {
+		return err
 	}
 	defer func() {
 		// Read a short rest, so the connection can serve the next request.

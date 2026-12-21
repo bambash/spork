@@ -1,25 +1,53 @@
-// The vitals of the machine as Home reads them: the samples of the last ten
-// minutes, kept current from the event stream while the page is shown, and
-// the rules that turn a sample into the numbers of the plate.
+// The vitals of the machine as the workbench reads them: the samples of the
+// last ten minutes, kept current from the event stream while the page is
+// shown, and the rules that turn a sample into the numbers of a reading.
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
-import { useApiClient, useSessionState, useTopic } from "../../api/provider";
-import { queryKeys } from "../../api/queries";
-import { TopicVitals, type Vitals, type VitalsHistoryResponse } from "../../api/types.gen";
-import type { SparkPoint } from "../../ui/spark/sparkLine";
+import { useApiClient, useSessionState, useTopic } from "../api/provider";
+import { queryKeys } from "../api/queries";
+import { TopicVitals, type Vitals, type VitalsHistoryResponse } from "../api/types.gen";
+import type { SparkPoint } from "../ui/spark/sparkLine";
 
 /** The span of the history, in milliseconds: ten minutes, as the daemon keeps. */
 export const VITALS_WINDOW_MS = 10 * 60 * 1000;
 
+/** The period of the sampler, in milliseconds. */
+export const VITALS_SAMPLE_MS = 2_000;
+
 /**
  * The sampler takes a sample every two seconds. Two samples further apart
- * than three periods are not joined on a history line.
+ * than three periods are not joined on a history line, and a newest sample
+ * older than this gap is not a current reading.
  */
 export const VITALS_MAX_GAP_MS = 6_000;
 
 const NO_SAMPLES: readonly Vitals[] = [];
+
+/**
+ * The clock that the age of a reading is read on. It is the browser's own
+ * monotonic clock: it never runs backwards, and the clock of the daemon, which
+ * writes the time of each sample, plays no part. A test gives another one.
+ */
+export interface Clock {
+  readonly now: () => number;
+}
+
+/** The clock of the browser, in milliseconds. */
+export const browserClock: Clock = { now: () => performance.now() };
+
+/** The clock that the age of a reading is read on. */
+export const ClockContext = createContext<Clock>(browserClock);
+
+/**
+ * Returns true when no newer sample has arrived for longer than the gap. Both
+ * times are read on the browser's clock, so a daemon whose clock runs ahead
+ * or behind changes nothing.
+ */
+export function isStaleSince(arrived: number, now: number): boolean {
+  return !(now - arrived <= VITALS_MAX_GAP_MS);
+}
 
 /**
  * Returns the history with the sample added at its end, without the samples
@@ -104,13 +132,21 @@ export function usePageVisible(): boolean {
   return useSyncExternalStore(subscribeVisibility, () => document.visibilityState !== "hidden");
 }
 
+/** The samples of the history, and when a read or an event last changed them. */
+export interface VitalsHistory {
+  /** The samples of the last ten minutes, oldest first. */
+  readonly samples: readonly Vitals[];
+  /** The time of the last read that settled, or of the last change. Only a change of it matters. */
+  readonly updatedAt: number;
+}
+
 /**
  * Returns the vitals samples of the last ten minutes, oldest first: the
  * history route, then each vitals.sample event. While the document is
  * hidden, the page reads nothing and drops the events. When it shows again,
  * it reads the history again, which holds the samples of the hidden time.
  */
-export function useVitals(): readonly Vitals[] {
+export function useVitalsHistory(): VitalsHistory {
   const client = useApiClient();
   const queryClient = useQueryClient();
   const state = useSessionState();
@@ -143,5 +179,76 @@ export function useVitals(): readonly Vitals[] {
     );
   });
 
-  return history.data?.samples ?? NO_SAMPLES;
+  return {
+    samples: history.data?.samples ?? NO_SAMPLES,
+    updatedAt: Math.max(history.dataUpdatedAt, history.errorUpdatedAt),
+  };
+}
+
+/** The samples of the last ten minutes, oldest first. See useVitalsHistory. */
+export function useVitals(): readonly Vitals[] {
+  return useVitalsHistory().samples;
+}
+
+interface Arrival {
+  /** The time of the newest sample that the page has seen. */
+  readonly at: string | null;
+  /** The browser's clock when the page first saw that time. */
+  readonly time: number;
+  readonly stale: boolean;
+}
+
+/**
+ * Returns the newest sample while it is a current reading, or null. A reading
+ * is current while a newer sample has arrived within the gap, on the browser's
+ * clock. The arrival is the moment the page first sees a new time: an event,
+ * or the history read that brings it. The daemon's clock plays no part.
+ *
+ * A read that has not settled yet leaves the last answer as it was. The
+ * timer that judges the age waits for the read, and it is paused while the
+ * document is hidden. A read that fails also settles, so a daemon that is
+ * down does not keep a reading alive.
+ */
+export function useCurrentSample(latest: Vitals | null, updatedAt: number): Vitals | null {
+  const clock = useContext(ClockContext);
+  const visible = usePageVisible();
+  const at = latest?.at ?? null;
+  const [arrival, setArrival] = useState<Arrival>({ at: null, time: 0, stale: true });
+  const awaitingRead = useRef(false);
+
+  // A change of the data settles the read, and judges the answer at once,
+  // before the first paint.
+  useLayoutEffect(() => {
+    awaitingRead.current = false;
+    const observe = (): void => {
+      const now = clock.now();
+      setArrival((prev) => {
+        const time = at !== prev.at ? now : prev.time;
+        return { at, time, stale: at === null || isStaleSince(time, now) };
+      });
+    };
+    observe();
+  }, [at, updatedAt, clock]);
+
+  // While the page is shown, the answer is judged on each sampler period, and
+  // it renders again only when the answer changes.
+  useEffect(() => {
+    if (!visible) {
+      return;
+    }
+    awaitingRead.current = true;
+    const timer = setInterval(() => {
+      if (awaitingRead.current) {
+        return;
+      }
+      const now = clock.now();
+      setArrival((prev) => {
+        const stale = prev.at === null || isStaleSince(prev.time, now);
+        return prev.stale === stale ? prev : { ...prev, stale };
+      });
+    }, VITALS_SAMPLE_MS);
+    return () => clearInterval(timer);
+  }, [visible, clock]);
+
+  return arrival.stale ? null : latest;
 }

@@ -116,6 +116,9 @@ type Service struct {
 	// busy holds the ID of the job that a Start has reserved or that runs, or "".
 	// It is written under mu and read without it.
 	busy atomic.Pointer[string]
+	// lingering holds the converters of the pending entries: jobs that ended while
+	// their converter may still run. It is written under mu and read without it.
+	lingering atomic.Pointer[[]pendingProc]
 
 	mu       sync.Mutex
 	st       stateFile // guarded by mu
@@ -196,13 +199,22 @@ func randomID() string {
 // while the daemon stops, so no caller outside the package tells it apart.
 var errClosed = errors.New("prep: the service is closed")
 
-// Running reports whether a job is reserved or runs, and the ID of that job. It
-// takes no lock, so the fleet may call it while it holds its own. A start that
-// checks and is then refused holds the slot while it checks, so Running is true
-// for that time too.
+// Running reports whether a job is reserved or runs, and the ID of that job. A job
+// whose converter did not stop counts as running for as long as the system reports
+// that process alive. Running takes no lock of the service, so the fleet may call
+// it while it holds its own. Procs.Alive asks the system and calls neither the
+// fleet nor prep. A start that checks and is then refused holds the slot while it
+// checks, so Running is true for that time too.
 func (s *Service) Running() (busy bool, job string) {
 	if p := s.busy.Load(); p != nil && *p != "" {
 		return true, *p
+	}
+	if l := s.lingering.Load(); l != nil {
+		for _, pp := range *l {
+			if s.opts.Procs.Alive(pp.process) {
+				return true, pp.jobID
+			}
+		}
 	}
 	return false, ""
 }
@@ -210,6 +222,18 @@ func (s *Service) Running() (busy bool, job string) {
 // setBusyLocked records the job that is reserved or runs, or "" for none. The
 // caller holds s.mu.
 func (s *Service) setBusyLocked(id string) { s.busy.Store(&id) }
+
+// setLingeringLocked records the converters of the pending entries that name a
+// process. The caller holds s.mu.
+func (s *Service) setLingeringLocked() {
+	var out []pendingProc
+	for _, r := range s.st.Pending {
+		if r.Process != (proc.Identity{}) {
+			out = append(out, pendingProc{jobID: r.JobID, process: r.Process})
+		}
+	}
+	s.lingering.Store(&out)
+}
 
 // busyJobLocked returns the ID of the job that runs or is reserved, or "". The
 // caller holds s.mu.
@@ -295,6 +319,7 @@ func (s *Service) Recover(ctx context.Context) error {
 	s.removeLinkProbes(dir)
 	s.logUnnamed(dir, names)
 	s.st = st
+	s.setLingeringLocked()
 	return saveState(s.statePath, st)
 }
 

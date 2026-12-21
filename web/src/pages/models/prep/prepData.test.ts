@@ -315,6 +315,7 @@ describe("failureKey", () => {
     [PrepFailureConverterMissing, "prep.job.failure.converter_missing"],
     [PrepFailurePublish, "prep.job.failure.publish_failed"],
     [PrepFailureOutputExists, "prep.job.failure.output_exists"],
+    [CodePrepModelLoaded, "prep.job.failure.model_loaded"],
     [PrepFailureInternal, "prep.job.failure.internal_error"],
   ])("names the failure %s", (code, key) => {
     expect(failureKey(code)).toBe(key);

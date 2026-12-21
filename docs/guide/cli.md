@@ -34,6 +34,7 @@ The commands, in the order that `spork --help` lists them:
 | `spork ps [--all] [--json]` | List the models that Spork runs: the state, the time since ready, and whether the model is pinned. `--all` adds the instances that ended. |
 | `spork report [--run ID]... [--json]` | Print a device report of this laptop and its benchmark results, in Markdown. Spork must be running. Spork sends the report nowhere. |
 | `spork restart [--wait DURATION \| --now]` | Stop Spork and start it again in the background. Loaded models keep running. |
+| `spork run MODEL [PROMPT...]` | Chat with a model from the terminal. The command loads the model first when it is not loaded. Without a prompt, in a terminal, it starts a session. |
 | `spork serve [--demo] [--control-port PORT] [--gateway-port PORT]` | Run Spork in the terminal, with its log on the screen. Ctrl+C stops it. |
 | `spork start` | Start Spork in the background and wait until it answers. |
 | `spork status [--json]` | Show whether Spork runs, its addresses, its version, its uptime, and a newer release of Spork that the daemon knows of. In network mode, it lists each `https://` address under **Network**, and the fingerprint of the authority under **Certificate**. With `--json`, the keys `newer_version` and `newer_url` hold that release, or are empty. |
@@ -53,6 +54,8 @@ The rules of `spork config set`:
 spork load demo-mirepoix-9b --pin
 spork ps
 spork logs demo-mirepoix-9b -f
+spork run demo-mirepoix-9b
+echo "Name three herbs." | spork run demo-mirepoix-9b
 spork unload --all
 ```
 
@@ -64,6 +67,20 @@ spork unload --all
 - `logs` prints the lines of the engine. It writes them nowhere else.
 - Ctrl+C during a wait ends the wait. The load or unload goes on, and `spork unload` stops a load.
 - Ctrl+C during `logs -f` ends the command with 130. The model keeps running.
+- `run` keeps the model loaded when it leaves. It writes no chat to disk.
+- `run` prints the reply on standard output. It does not print the thinking of a model.
+- Ctrl+C during a reply stops the reply. The model stays loaded, and a session goes on. Ctrl+C at the prompt ends the session.
+- `run` writes a control character in a reply as a visible escape, such as `\u001b`.
+- `run` limits a line of input to 1 MiB. A longer line is refused, and the session goes on.
+- `run` joins PROMPT and piped input with a blank line. Piped input is the whole prompt when no PROMPT is given.
+- `run` stops a reply that holds more than 1 MiB of thinking, or more than 8 MiB of text.
+
+`run` takes one of two input modes:
+
+| Input | Mode |
+|---|---|
+| A terminal, and no prompt | A session. Type `/clear` to start again, and `/exit` to leave. |
+| Prompt words, or piped input | One reply. The command ends after the reply. |
 
 - Results go to standard output. Progress, notes, and errors go to standard error.
 - With `--json`, standard output holds one JSON document, and the human text moves to standard error.
@@ -156,14 +173,15 @@ With `--json`, `spork unload` prints `{"unloaded": [...]}`. Each entry holds the
 |---|---|
 | 0 | Done. |
 | 1 | An error. The message ends with its code in brackets, such as `[port_in_use]`. A `load --pin` that fails ends with 1, and the load goes on. |
-| 2 | The command was called wrongly, such as with an unknown flag. |
-| 3 | Spork is not running. From `status`, `stop`, `open`, `restart`, `report`, `load`, `unload`, `ps`, and `logs`. |
-| 4 | Spork did not answer in time. From `status`, `stop`, `open`, `restart`, `report`, `load`, `unload`, `ps`, and `logs`. |
-| 5 | No model fits the name, or more than one does. From `load`, `unload`, and `logs`. |
-| 6 | Spork refused the request, such as when another model is loaded. From `load`, `unload`, and `logs`. |
-| 7 | The load failed, or the wait ran out of time. From `load` and `unload`. |
+| 2 | The command was called wrongly, such as with an unknown flag, or with an empty prompt to `run`. |
+| 3 | Spork is not running. From `status`, `stop`, `open`, `restart`, `report`, `load`, `unload`, `ps`, `logs`, and `run`. |
+| 4 | Spork did not answer in time. From `status`, `stop`, `open`, `restart`, `report`, `load`, `unload`, `ps`, `logs`, and `run`. |
+| 5 | No model fits the name, or more than one does. From `load`, `unload`, `logs`, and `run`. |
+| 6 | Spork refused the request, such as when another model is loaded. From `load`, `unload`, `logs`, and `run`. |
+| 7 | The load failed, the wait ran out of time, or a reply failed. From `load`, `unload`, and `run`. |
 | 130 | `spork serve` ended at once at a second Ctrl+C. |
-| 130 | Ctrl+C during the wait of `load` or `unload`. The load or unload goes on. |
+| 130 | Ctrl+C during the wait of `load`, `unload`, or `run`. The load or unload goes on. |
+| 130 | Ctrl+C during a one-reply `run`. The reply stops. |
 | 130 | Ctrl+C during `logs -f`. The model keeps running. |
 
 `spork launch` ends with the exit code of the agent. `spork doctor` ends with 0 also when a finding

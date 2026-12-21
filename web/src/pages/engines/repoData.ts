@@ -119,6 +119,8 @@ export function useEngineRepository(engineId: string, enabled = true): UseQueryR
     queryKey: [...queryKeys.engineRepository, engineId],
     queryFn: ({ signal }) => client.request<EngineRepository>("GET", repositoryPath(engineId), { signal }),
     enabled: enabled && state.kind === "signedIn",
+    // A window that gets focus reads the saved repository again: it may have changed on another device.
+    refetchOnWindowFocus: "always",
   });
 }
 

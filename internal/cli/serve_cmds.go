@@ -13,7 +13,6 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/spf13/cobra"
@@ -1202,19 +1201,29 @@ func stateText(in apitypes.Instance) string {
 // a terminal. It writes every control character as a plain escape, such as
 // \u001b, so that no escape sequence reaches the screen.
 func plain(s string) string {
-	if strings.IndexFunc(s, unicode.IsControl) < 0 {
+	if utf8.ValidString(s) && strings.IndexFunc(s, plainEscape) < 0 {
 		return s
 	}
 	var b strings.Builder
-	for _, r := range s {
-		if unicode.IsControl(r) {
+	for i := 0; i < len(s); {
+		r, n := utf8.DecodeRuneInString(s[i:])
+		switch {
+		case r == utf8.RuneError && n == 1:
+			fmt.Fprintf(&b, `\x%02x`, s[i])
+		case plainEscape(r):
 			fmt.Fprintf(&b, `\u%04x`, r)
-			continue
+		default:
+			b.WriteString(s[i : i+n])
 		}
-		b.WriteRune(r)
+		i += n
 	}
 	return b.String()
 }
+
+// plainEscape reports whether plain writes a rune as an escape. A line break
+// and a tab are escaped too, because plain keeps a text on one line. The
+// other runes are the ones that unsafeRune names.
+func plainEscape(r rune) bool { return r == '\n' || r == '\t' || unsafeRune(r) }
 
 // bounded runs one call to the daemon with the call timeout, so that a call
 // that hangs cannot hold the command.
