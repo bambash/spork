@@ -77,7 +77,7 @@ func DefaultLibraryPins() map[string]LibraryPin {
 				{Entry: top + "LICENSE", Name: "LICENSE-cublas.txt",
 					Size: 84_470, SHA256: "47168f0a8dbfbbbfb80faab15d6dcfbb3d0deeed8f9b15b0f8c4635bd778bd6a"},
 			},
-			Licence: "https://docs.nvidia.com/cuda/eula/index.html",
+			Licence: nvidiaLicence,
 		},
 	}
 }
@@ -121,16 +121,22 @@ func checkLibraryPin(pin LibraryPin, names []string) error {
 	return nil
 }
 
+// nvidiaLicence is the address of NVIDIA's licence of the CUDA libraries. The
+// pinned libraries and the llama.cpp runtime both name it, so it is one constant.
+const nvidiaLicence = "https://docs.nvidia.com/cuda/eula/index.html"
+
 // librariesLicence returns the address of the licence of the libraries that
-// an install of the channel can download on this platform. It is empty when
-// the channel needs no libraries or no archive is pinned for the platform,
-// so the install can download nothing.
+// an install of the channel can download on this platform. The channel answers
+// first. Otherwise the pinned archive of the platform gives the address, and the
+// answer is empty when no archive is pinned.
 func (in *Installer) librariesLicence(ch Channel, repo Repo) string {
-	if len(ch.Libraries()) == 0 {
-		return ""
-	}
+	// A channel that downloads no library still names the licence of the
+	// runtime that its archives carry.
 	if licence := ch.LibrariesLicence(repo, in.platform); licence != "" {
 		return licence
+	}
+	if len(ch.Libraries()) == 0 {
+		return ""
 	}
 	pin, ok := in.libraryPins[in.platform]
 	if !ok || !strings.HasPrefix(pin.Licence, "https://") {
