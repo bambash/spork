@@ -101,10 +101,12 @@ func lockHandle(path string, access, share uint32) (windows.Handle, error) {
 // is none. The folder of path must exist. Use it for a lock file in a folder
 // that must not collect files.
 //
-// LockTransientFile does not wait. When another holder has the file, the
-// error is ErrLockHeld. The lock lasts until unlock is called or the process
-// ends. A process that ends without unlock leaves the file without a holder,
-// and the next call takes it.
+// LockTransientFile answers a live holder at once: when another holder has
+// the file, the error is ErrLockHeld, without a wait. It waits up to 95 ms
+// only for a file that its holder is removing, or that another program holds
+// open. The lock lasts until unlock is called or the process ends. A process
+// that ends without unlock leaves the file without a holder, and the next
+// call takes it.
 //
 // The removal is safe against a second caller: a caller that opened the
 // file before the holder removed it finds, after its lock, that path names

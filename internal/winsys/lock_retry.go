@@ -82,7 +82,8 @@ func retryTransient(path string, sleep func(time.Duration), attempt func() (func
 	case faultReplaced:
 		return nil, fmt.Errorf("lock file %s: the file was replaced %d times: %w", path, transientTries, ErrLockHeld)
 	case faultPending:
-		return nil, fmt.Errorf("lock file %s: the file was still in removal after %d tries: %w: %w", path, transientTries, ErrLockHeld, err)
+		// err already names the path.
+		return nil, fmt.Errorf("the file was still in removal after %d tries: %w: %w", transientTries, ErrLockHeld, err)
 	default:
 		return nil, err
 	}
