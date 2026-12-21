@@ -47,7 +47,7 @@ bash tools/ci.sh go-vulncheck   # installs govulncheck in GOPATH/bin
 bash tools/ci.sh web
 bash tools/ci.sh web-audit
 bash tools/ci.sh site           # needs Edge or Chrome
-bash tools/ci.sh docs           # the links of the Markdown files
+bash tools/ci.sh docs           # the links and the prose rules of the Markdown files
 powershell -ExecutionPolicy Bypass -File tools/preflight.ps1   # on an RTX Spark
 ```
 
