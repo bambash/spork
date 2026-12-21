@@ -250,3 +250,32 @@ func TestMetaReportsTheLivePortOfTheGateway(t *testing.T) {
 		t.Errorf("features = %v, want %v", meta.Features, want)
 	}
 }
+
+// TestANetworkSessionCannotMoveTheGateway: the address of the gateway says who
+// can connect to Spork, so only this machine moves it. A network session may
+// read the address.
+func TestANetworkSessionCannotMoveTheGateway(t *testing.T) {
+	m := newNetworkMachine()
+	stub := &stubGatewaySettings{}
+	h := newHarness(t, onEveryAddress(m), func(o *Options) { o.Services.GatewaySettings = stub })
+	network := h.signInFrom(testRemote)
+	local := h.signInFrom("127.0.0.1:4000")
+
+	routes := []struct{ method, path, body string }{
+		{http.MethodPut, "/api/v1/settings/gateway", `{"host":"0.0.0.0","port":7790}`},
+	}
+	for _, tt := range routes {
+		rec := h.serve(requestWithBody(tt.method, tt.path, tt.body, withBearer(network), withRemote(testRemote)))
+		wantError(t, rec, http.StatusForbidden, apitypes.CodeLocalSessionRequired)
+	}
+	if got := stub.requests(); len(got) != 0 {
+		t.Errorf("ApplyGateway got %d requests, want none", len(got))
+	}
+	get := h.serve(request(http.MethodGet, "/api/v1/settings/gateway", withBearer(network), withRemote(testRemote)))
+	wantStatus(t, get, http.StatusOK)
+
+	for _, tt := range routes {
+		wantSuccess(t, h.serve(requestWithBody(tt.method, tt.path, tt.body, withBearer(h.token), withHost(h.host))))
+		wantSuccess(t, h.serve(requestWithBody(tt.method, tt.path, tt.body, withBearer(local), withRemote("127.0.0.1:4000"))))
+	}
+}

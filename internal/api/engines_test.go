@@ -177,3 +177,38 @@ func TestEnginesRouteGivesListsThatAreNeverNull(t *testing.T) {
 		t.Errorf("body = %s; want empty lists, not null", body)
 	}
 }
+
+// TestANetworkSessionCannotRemoveAnEngineCopy: a removal may delete the folder
+// of a copy, so only this machine removes one, whether Spork installed the copy
+// or the owner registered it. A network session may read the engine list.
+func TestANetworkSessionCannotRemoveAnEngineCopy(t *testing.T) {
+	m := newNetworkMachine()
+	copies := &stubEngineCopies{}
+	h := newHarness(t, onEveryAddress(m), func(o *Options) {
+		o.Services.EngineCopies = copies
+		o.Services.Engines = &stubEngines{out: testEngines()}
+	})
+	network := h.signInFrom(testRemote)
+	local := h.signInFrom("127.0.0.1:4000")
+
+	routes := []struct{ method, path, body string }{
+		{http.MethodDelete, "/api/v1/engines/basalt/installations/" + testCopyID, ""},
+	}
+	for _, tt := range routes {
+		rec := h.serve(requestWithBody(tt.method, tt.path, tt.body, withBearer(network), withRemote(testRemote)))
+		wantError(t, rec, http.StatusForbidden, apitypes.CodeLocalSessionRequired)
+	}
+	if len(copies.calls) != 0 {
+		t.Errorf("the service got %v, want no call", copies.calls)
+	}
+	get := h.serve(request(http.MethodGet, "/api/v1/engines", withBearer(network), withRemote(testRemote)))
+	wantStatus(t, get, http.StatusOK)
+
+	for _, tt := range routes {
+		wantSuccess(t, h.serve(requestWithBody(tt.method, tt.path, tt.body, withBearer(h.token), withHost(h.host))))
+		wantSuccess(t, h.serve(requestWithBody(tt.method, tt.path, tt.body, withBearer(local), withRemote("127.0.0.1:4000"))))
+	}
+	if want := []string{"remove basalt " + testCopyID, "remove basalt " + testCopyID}; !reflect.DeepEqual(copies.calls, want) {
+		t.Errorf("remove calls = %q, want %q", copies.calls, want)
+	}
+}

@@ -77,13 +77,17 @@ func (s *Server) handleIntegrations(w http.ResponseWriter, r *http.Request) {
 // handleIntegrationPreview previews a change. It is a POST because it
 // makes a token; it changes no file.
 func (s *Server) handleIntegrationPreview(w http.ResponseWriter, r *http.Request) {
+	id, ok := PathValue(w, r, "id")
+	if !ok {
+		return
+	}
+	// The setup writes the settings file of another program, so it needs this machine.
+	if !requireLocal(w, r, "preview the setup of a coding agent") {
+		return
+	}
 	service := s.services.Integrations
 	if service == nil {
 		writeNotAvailable(w, integrationsFeature)
-		return
-	}
-	id, ok := PathValue(w, r, "id")
-	if !ok {
 		return
 	}
 	preview, err := service.Preview(r.Context(), id)
@@ -96,13 +100,17 @@ func (s *Server) handleIntegrationPreview(w http.ResponseWriter, r *http.Request
 
 // handleIntegrationApply applies a change with the token of its preview.
 func (s *Server) handleIntegrationApply(w http.ResponseWriter, r *http.Request) {
+	id, ok := PathValue(w, r, "id")
+	if !ok {
+		return
+	}
+	// The setup writes the settings file of another program, so it needs this machine.
+	if !requireLocal(w, r, "set up a coding agent") {
+		return
+	}
 	service := s.services.Integrations
 	if service == nil {
 		writeNotAvailable(w, integrationsFeature)
-		return
-	}
-	id, ok := PathValue(w, r, "id")
-	if !ok {
 		return
 	}
 	var in apitypes.IntegrationApplyRequest
@@ -122,13 +130,17 @@ func (s *Server) handleIntegrationApply(w http.ResponseWriter, r *http.Request) 
 
 // handleIntegrationUndo undoes an applied change.
 func (s *Server) handleIntegrationUndo(w http.ResponseWriter, r *http.Request) {
+	id, ok := PathValue(w, r, "id")
+	if !ok {
+		return
+	}
+	// Undo writes the settings file of another program again, so it needs this machine.
+	if !requireLocal(w, r, "undo the setup of a coding agent") {
+		return
+	}
 	service := s.services.Integrations
 	if service == nil {
 		writeNotAvailable(w, integrationsFeature)
-		return
-	}
-	id, ok := PathValue(w, r, "id")
-	if !ok {
 		return
 	}
 	out, err := service.Undo(r.Context(), id)
@@ -144,13 +156,17 @@ func (s *Server) handleIntegrationUndo(w http.ResponseWriter, r *http.Request) {
 
 // handleIntegrationTest tests an applied change.
 func (s *Server) handleIntegrationTest(w http.ResponseWriter, r *http.Request) {
+	id, ok := PathValue(w, r, "id")
+	if !ok {
+		return
+	}
+	// The test reads the setup of another program, so it needs this machine.
+	if !requireLocal(w, r, "test the setup of a coding agent") {
+		return
+	}
 	service := s.services.Integrations
 	if service == nil {
 		writeNotAvailable(w, integrationsFeature)
-		return
-	}
-	id, ok := PathValue(w, r, "id")
-	if !ok {
 		return
 	}
 	out, err := service.Test(r.Context(), id)

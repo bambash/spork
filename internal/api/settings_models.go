@@ -49,11 +49,6 @@ func (s *Server) handleModelFoldersPut(w http.ResponseWriter, r *http.Request) {
 		writeNotAvailable(w, modelFoldersFeature)
 		return
 	}
-	// The model folders say where Spork reads and writes on the disk, so
-	// only this machine may change them.
-	if !requireLocal(w, r, "change the model folders") {
-		return
-	}
 	var in apitypes.ModelFoldersRequest
 	if !DecodeJSON(w, r, &in) {
 		return

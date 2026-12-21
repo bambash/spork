@@ -155,22 +155,20 @@ func (s *Server) handleEngineCheck(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, out)
 }
 
-// handleEngineRemove takes one copy out of Spork. It deletes the folder of a
-// copy that Spork installed, and no file of an adopted copy.
+// handleEngineRemove takes one copy out of Spork. It can delete the folder of
+// a copy, so only this machine may remove one.
 func (s *Server) handleEngineRemove(w http.ResponseWriter, r *http.Request) {
-	service := s.services.EngineCopies
-	if service == nil {
-		writeNotAvailable(w, engineCopiesFeature)
-		return
-	}
 	engineID, id, ok := copyOf(w, r)
 	if !ok {
 		return
 	}
-	// The remove of a copy that Spork installed deletes its folder, so it
-	// needs a session of this machine. The remove of a copy that the owner
-	// registered only forgets it.
-	if !s.copyKnownAdopted(r, engineID, id) && !requireLocal(w, r, "remove a copy that Spork installed") {
+	// Removing a copy can delete its folder, so only this machine removes one.
+	if !requireLocal(w, r, "remove an engine copy") {
+		return
+	}
+	service := s.services.EngineCopies
+	if service == nil {
+		writeNotAvailable(w, engineCopiesFeature)
 		return
 	}
 	if err := service.Remove(r.Context(), engineID, id); err != nil {
@@ -178,29 +176,4 @@ func (s *Server) handleEngineRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// copyKnownAdopted reports whether the list of the engines names the copy as
-// one that the owner registered. Any doubt, such as no list, a failed list or
-// no such copy, returns false: the remove then needs a session of this
-// machine.
-func (s *Server) copyKnownAdopted(r *http.Request, engineID, id string) bool {
-	if s.services.Engines == nil {
-		return false
-	}
-	out, err := s.services.Engines.Engines(r.Context())
-	if err != nil {
-		return false
-	}
-	for _, e := range out.Engines {
-		if e.ID != engineID {
-			continue
-		}
-		for _, c := range e.Installations {
-			if c.ID == id {
-				return c.Adopted
-			}
-		}
-	}
-	return false
 }

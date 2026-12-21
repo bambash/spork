@@ -990,3 +990,20 @@ func TestHomeOfMetaIsTheHomeOfTheLayout(t *testing.T) {
 		t.Errorf("home = %q, want %q", meta.Home, layout.Home)
 	}
 }
+
+// requestWithBody is request with a JSON body, or with no body when body is
+// empty.
+func requestWithBody(method, path, body string, changes ...func(*http.Request)) *http.Request {
+	if body != "" {
+		changes = append(changes, withJSON(body))
+	}
+	return request(method, path, changes...)
+}
+
+// wantSuccess fails the test when the answer does not have a 2xx status.
+func wantSuccess(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	if rec.Code < 200 || rec.Code > 299 {
+		t.Fatalf("status = %d, want a 2xx status; body %s", rec.Code, rec.Body.String())
+	}
+}

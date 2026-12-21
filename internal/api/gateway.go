@@ -48,6 +48,10 @@ func (s *Server) handleGatewayKeys(w http.ResponseWriter, r *http.Request) {
 // handleGatewayKeyCreate makes a key. Its answer is the one place where the
 // value of the key appears.
 func (s *Server) handleGatewayKeyCreate(w http.ResponseWriter, r *http.Request) {
+	// A key of the gateway lets a program connect, so only this machine makes one.
+	if !requireLocal(w, r, "create an API key of the gateway") {
+		return
+	}
 	service := s.services.GatewayKeys
 	if service == nil {
 		writeNotAvailable(w, gatewayKeysFeature)
@@ -66,13 +70,17 @@ func (s *Server) handleGatewayKeyCreate(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleGatewayKeyRevoke(w http.ResponseWriter, r *http.Request) {
+	id, ok := PathValue(w, r, "id")
+	if !ok {
+		return
+	}
+	// A key of the gateway lets a program connect, so only this machine revokes one.
+	if !requireLocal(w, r, "revoke an API key of the gateway") {
+		return
+	}
 	service := s.services.GatewayKeys
 	if service == nil {
 		writeNotAvailable(w, gatewayKeysFeature)
-		return
-	}
-	id, ok := PathValue(w, r, "id")
-	if !ok {
 		return
 	}
 	out, err := service.RevokeKey(r.Context(), id)

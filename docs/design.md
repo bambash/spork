@@ -282,9 +282,9 @@ retention. There is no database (decision D7).
   and the count, so a later Spork can raise the count. `spork password set` and `PUT /api/v1/auth/password` set
   it; `spork password clear` and `DELETE /api/v1/auth/password` clear it. It is in no log, no error and no answer.
 - A session records where it was made: on this machine (a request from a loopback address or from an address
-  of the machine) or on the network. Only the admin token and a session of this machine may change the
-  workbench address, the repository of an engine, the engine folders or the model folders, or set or
-  clear the password; a session of the network gets `local_session_required`.
+  of the machine) or on the network. A session of the network manages Spork, not the machine. Only the admin
+  token and a session of this machine may change what Spork runs, who can connect, or another program's setup;
+  a session of the network gets `local_session_required`.
   Setting or clearing the password ends every session of the network, also when the command line does it
   while the daemon runs: such a session keeps a stamp of the password that it was made under.
 - The connection is plain HTTP. On the network, anybody who can watch the network can read the password and
@@ -602,8 +602,8 @@ The removal of a managed copy deletes its folder, only when the folder is
 is not the default. Spork never deletes an adopted copy. The folder goes first, and the record
 leaves only after it: a failed delete keeps the record, so the owner can remove the copy again. A
 folder that is already gone counts as deleted. No remove runs while an instance runs from the copy
-or while an install into its folder still runs. A remove that deletes files of a managed copy needs
-a session of this machine; the remove of a registered copy, which only forgets it, does not.
+or while an install into its folder still runs. Every remove needs a session of this machine, also the
+remove of a registered copy, which only forgets it.
 
 ### 4.3 Updates and rollback
 
@@ -1001,4 +1001,5 @@ edit old rows; supersede them.
 | D57 | 2026-12-20 | The device report is Markdown that the daemon writes from an allow-list of facts, for the workbench and `spork report` alike. Spork never sends it: the owner copies it, or opens the GitHub form with the fields in the query of its address, which the browser then sends to GitHub. A value that looks like a path or holds the user name, the host name or the name of the home folder is withheld whole. | One writer keeps the workbench and the command line the same, and one test proves what the report holds. An allow-list does not pass a field that is added later. A value withheld whole leaves no part of a name. Spork sends nothing about the machine (D11), so the owner reads the text before it leaves the laptop. |
 | D58 | 2026-12-20 | Replaces the CI sentence of D16. The licence check also fails on a licence file whose text matches no template in `tools/notices.py` and no digest in `tools/allowed-licences.txt`, on a `no-text` or `exact-text` line that no component uses, and on a `NOTICE` file of a component that is not under Apache-2.0. | A licence text that no rule matches is a licence that nobody has reviewed. An unused exception is a stale one. A `NOTICE` file adds terms only under Apache-2.0, so another licence with one needs review. |
 | D59 | 2026-12-20 | The daily check also reads the release list of `bambash/spork` and raises `spork_update` for a newer release. It uses the cache, the schedule and the switch `updates.check` of the engine check, and asks nothing in a build without a release version. The meta answer and `spork status` carry the newer release. Spork does not install itself. | The owner asked for it. One switch keeps D11 simple. A build from source has no release to compare with. A self-update replaces a running program and is out of scope. |
+| D60 | 2026-12-20 | A session of the network manages Spork, not the machine: it may manage models, downloads, launch settings, benchmarks, usage, the update check, the model folders and stop. Only the admin token and a session of this machine may change what Spork runs (engine folders, engine installs and removals, engine repositories), who can connect (gateway keys, the gateway address, the workbench address and the password), or other programs (the setup of a coding agent, and Doctor fixes). | The sign-in is one password over plain HTTP, so a session from the network must not decide what Spork runs, who can connect, or what another program reads. |
 
