@@ -833,6 +833,7 @@ func TestEveryRouteHasItsAccessLevel(t *testing.T) {
 		"POST /api/v1/bench":             session,
 		"GET /api/v1/bench/{id}":         session,
 		"POST /api/v1/bench/{id}/cancel": session,
+		"POST /api/v1/bench/report":      session,
 
 		"GET /api/v1/hub/search":                   session,
 		"GET /api/v1/hub/repo":                     session,

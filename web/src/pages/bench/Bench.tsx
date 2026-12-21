@@ -1,7 +1,7 @@
 import { Fragment, useState, type ReactNode } from "react";
 
 import { BenchDone, BenchRunning, type BenchRun, type BenchSummary } from "../../api/types.gen";
-import { useT, type Translate } from "../../strings";
+import { useT } from "../../strings";
 import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
 import { formatDate } from "../../ui/format";
@@ -13,8 +13,10 @@ import { Spinner } from "../../ui/Spinner";
 import { Table, TBody, TD, TH, THead, TR } from "../../ui/Table";
 import { isNotAvailable, readyInstance, useFleet } from "../serve/fleet";
 import { messageOf } from "../serve/Serve";
+import { DeviceReport } from "./DeviceReport";
 import {
   caseLabel,
+  choiceLabel,
   compareRows,
   engineText,
   machineText,
@@ -184,12 +186,6 @@ function CompareTable({ a, b }: { readonly a: BenchRun; readonly b: BenchRun }) 
   );
 }
 
-/** Returns the label of a saved run in a list of choices. */
-function choiceLabel(t: Translate, result: BenchSummary): string {
-  const date = formatDate(new Date(result.started_at)) ?? t("reading.none");
-  return [date, result.target.model_name || result.target.model, engineText(result.target), result.id].join(" · ");
-}
-
 /**
  * The Bench page: what would be measured and a start, the live progress
  * with a cancel, the last result, the history, and two results side by
@@ -335,6 +331,9 @@ export function Bench() {
             {runA.data && runB.data ? <CompareTable a={runA.data} b={runB.data} /> : null}
           </div>
         )}
+      </Section>
+      <Section title={t("bench.section.report")}>
+        <DeviceReport results={results} />
       </Section>
     </div>
   );

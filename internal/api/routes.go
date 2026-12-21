@@ -91,6 +91,7 @@ func (s *Server) routes() {
 	s.route("POST /api/v1/bench", session, s.handleBenchStart)
 	s.route("GET /api/v1/bench/{id}", session, s.handleBenchGet)
 	s.route("POST /api/v1/bench/{id}/cancel", session, s.handleBenchCancel)
+	s.route("POST /api/v1/bench/report", session, s.handleBenchReport)
 
 	s.route("GET /api/v1/hub/search", session, s.handleHubSearch)
 	s.route("GET /api/v1/hub/repo", session, s.handleHubRepo)

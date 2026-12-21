@@ -1,0 +1,622 @@
+package bench
+
+import (
+	"fmt"
+	"math"
+	"net/url"
+	"os"
+	"os/user"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/units"
+	"github.com/bambash/spork/internal/version"
+)
+
+// MaxReportRuns is the most saved runs that one device report holds.
+const MaxReportRuns = 10
+
+// MaxFormURLBytes is the longest form address that a report gives. GitHub
+// and browsers take longer addresses; this limit leaves a wide margin.
+const MaxFormURLBytes = 6000
+
+// DeviceFormURL is the address of a new issue of the public Spork
+// repository. The report adds the form and its fields to it.
+const DeviceFormURL = "https://github.com/bambash/spork/issues/new"
+
+// DeviceFormTemplate is the file name of the device report form in
+// .github/ISSUE_TEMPLATE.
+const DeviceFormTemplate = "device.yml"
+
+// The texts of a fact or a cell that has no value.
+const (
+	notRead       = "Not read"
+	notRecorded   = "Not recorded"
+	notMeasured   = "Not measured"
+	noneFound     = "None found"
+	noResults     = "No benchmark results."
+	doctorNotRun  = "Doctor did not run."
+	allChecksPass = "Every check passed."
+	// caseConversation and casePrompt name the cases of the suite that the
+	// report reads.
+	caseConversation = "conversation"
+	casePromptLong   = "prompt-2000"
+	casePromptShort  = "prompt-500"
+	// engineDefaults is the launch settings text of an instance without
+	// settings of its own.
+	engineDefaults = "engine defaults"
+)
+
+// withheld replaces a value that the cleaner does not pass.
+const withheld = "(withheld)"
+
+// ReportRun is one saved run of a report, with the load time of its
+// instance.
+type ReportRun struct {
+	// Run is the saved run. Its state is done.
+	Run apitypes.BenchRun
+	// LoadSeconds is the load time of the instance that the run measured,
+	// as the fleet still lists it. It is nil when the fleet no longer lists
+	// the instance.
+	LoadSeconds *float64
+}
+
+// ReportInput is everything that a report holds. A part that the daemon
+// could not read is nil.
+type ReportInput struct {
+	// Now is the time of the report. Only its UTC date is written.
+	Now time.Time
+	// Profile is the machine profile, or nil.
+	Profile *apitypes.MachineProfile
+	// Version is the build of the daemon.
+	Version version.Info
+	// Engines are the engines of the daemon, or nil.
+	Engines *apitypes.EnginesResponse
+	// Runs are the runs of the report, in the order of the request.
+	Runs []ReportRun
+	// Doctor is the last report of Doctor, or nil.
+	Doctor *apitypes.DoctorReport
+	// Private are the words that the report must not hold: the user name,
+	// the full name, the host name and the name of the home folder.
+	Private []string
+}
+
+// RenderReport writes the device report. It copies only the facts that
+// the allow-list of this file names, and it withholds every value that
+// looks private (see cleaner).
+func RenderReport(in ReportInput) apitypes.BenchReport {
+	c := newCleaner(in.Private)
+
+	laptop := laptopText(in, c)
+	gpu := gpuText(in.Profile, c)
+	memory := memoryText(in.Profile)
+	driver := driverText(in.Profile, c)
+	windows := windowsText(in.Profile, c)
+	spork := c.text(in.Version.String())
+	engines := enginesText(in.Engines, c)
+	facts := [][2]string{
+		{"Laptop", laptop},
+		{"GPU", gpu},
+		{"Memory", memory},
+		{"NVIDIA driver", driver},
+		{"Windows", windows},
+		{"Spork", spork},
+		{"Engines", engines},
+	}
+
+	benchBody := benchmarkBody(in.Runs, c)
+	doctorBody := doctorBody(in.Doctor, c)
+
+	var table strings.Builder
+	table.WriteString("| Fact | Value |\n|---|---|\n")
+	for i, f := range facts {
+		if i > 0 {
+			table.WriteString("\n")
+		}
+		fmt.Fprintf(&table, "| %s | %s |", f[0], cell(orText(f[1], notRead)))
+	}
+
+	intro := "Spork wrote this report on " + in.Now.UTC().Format("2006-01-02") +
+		" from what it knows of this laptop. Spork sends it nowhere. " +
+		"It holds no user name, host name, serial number, or path."
+	markdown := strings.Join([]string{
+		"## Spork device report",
+		intro,
+		table.String(),
+		"### Benchmark results\n\n" + benchBody,
+		"### Doctor\n\n" + doctorBody,
+	}, "\n\n") + "\n"
+	markdown = c.guard(markdown)
+
+	fields := url.Values{}
+	fields.Set("template", DeviceFormTemplate)
+	fields.Set("title", c.guard("Device report: "+orText(laptop, notRead)))
+	fields.Set("device", c.guard(orText(laptop, notRead)))
+	fields.Set("memory", c.guard(orText(memory, notRead)))
+	fields.Set("driver", c.guard(orText(driver, notRead)))
+	fields.Set("windows", c.guard(orText(windows, notRead)))
+	fields.Set("version", c.guard(orText(spork, notRead)))
+	fields.Set("speeds", c.guard(benchBody))
+	fields.Set("doctor", c.guard(doctorBody))
+
+	complete := true
+	link := formURL(fields)
+	if len(link) > MaxFormURLBytes {
+		complete = false
+		fields.Del("speeds")
+		fields.Del("doctor")
+		link = formURL(fields)
+		if len(link) > MaxFormURLBytes {
+			link = DeviceFormURL + "?template=" + DeviceFormTemplate
+		}
+	}
+	return apitypes.BenchReport{Markdown: markdown, FormURL: link, FormComplete: complete}
+}
+
+// formURL returns the device report form with the fields in its query.
+func formURL(fields url.Values) string {
+	return DeviceFormURL + "?" + fields.Encode()
+}
+
+// SystemPrivateWords returns the words of this machine and this user that
+// a report must not hold: the host name, the user name (with and without
+// its domain), the full name and each of its words of three letters or
+// more, and the last element of the home folder. It leaves out empty
+// words and duplicates. A part that cannot be read is left out.
+func SystemPrivateWords() []string {
+	var out []string
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" || !strings.ContainsFunc(s, isWordRune) || slices.Contains(out, s) {
+			return
+		}
+		out = append(out, s)
+	}
+	if host, err := os.Hostname(); err == nil {
+		add(host)
+	}
+	if u, err := user.Current(); err == nil {
+		add(u.Username)
+		if i := strings.LastIndex(u.Username, `\`); i >= 0 {
+			add(u.Username[i+1:])
+		}
+		add(u.Name)
+		for _, w := range strings.Fields(u.Name) {
+			if utf8.RuneCountInString(w) >= 3 {
+				add(w)
+			}
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		add(filepath.Base(home))
+	}
+	return out
+}
+
+// isWordRune reports whether r is a letter or a digit. A private word must
+// hold one, so that a separator alone never matches.
+func isWordRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r)
+}
+
+// maxGuardPasses bounds the passes that guard makes over one private word.
+const maxGuardPasses = 10
+
+// The patterns that mark a value as a path, a MAC address or an environment
+// variable.
+var (
+	drivePattern  = regexp.MustCompile(`(?i)^[a-z]:`)
+	rootedPattern = regexp.MustCompile(`(^|\s)~?/\S`)
+	envVarPattern = regexp.MustCompile(`%[A-Za-z_]+%`)
+	macPattern    = regexp.MustCompile(`(?i)\b[0-9a-f]{2}([:-][0-9a-f]{2}){5}\b`)
+	cellReplacer  = strings.NewReplacer("\r", " ", "\n", " ", "|", `\|`)
+)
+
+// The parts of a whole-word pattern. A letter, a digit or an underscore is a
+// word character, so a private word inside a longer word does not match.
+const (
+	privateWordStart = `(^|[^\p{L}\p{N}_])`
+	privateWordEnd   = `($|[^\p{L}\p{N}_])`
+)
+
+// cleaner withholds private values.
+type cleaner struct{ words []*regexp.Regexp }
+
+// newCleaner returns a cleaner for the private words. A blank word is
+// skipped.
+func newCleaner(private []string) cleaner {
+	var c cleaner
+	for _, w := range private {
+		if strings.TrimSpace(w) == "" {
+			continue
+		}
+		c.words = append(c.words, wordPattern(w))
+	}
+	return c
+}
+
+// wordPattern matches a private word as a whole word, without regard to case.
+func wordPattern(word string) *regexp.Regexp {
+	return regexp.MustCompile(`(?i)` + privateWordStart + regexp.QuoteMeta(word) + privateWordEnd)
+}
+
+// text cleans one value. It returns the value as one line of single spaces,
+// "" for an empty value, and withheld for a value that looks private.
+func (c cleaner) text(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)
+	s = strings.Join(strings.Fields(s), " ")
+	if s == "" {
+		return ""
+	}
+	if c.withholds(s) {
+		return withheld
+	}
+	return s
+}
+
+// withholds reports whether a cleaned value looks private: a path, a MAC
+// address, an environment variable, or a private word.
+func (c cleaner) withholds(s string) bool {
+	if strings.Contains(s, `\`) || drivePattern.MatchString(s) || rootedPattern.MatchString(s) ||
+		envVarPattern.MatchString(s) || macPattern.MatchString(s) {
+		return true
+	}
+	for _, w := range c.words {
+		if w.MatchString(s) {
+			return true
+		}
+	}
+	return false
+}
+
+// guard replaces every private word in a text with withheld. It repeats the
+// pass, because two matches that share a separator are found one at a time.
+func (c cleaner) guard(s string) string {
+	for _, w := range c.words {
+		for range maxGuardPasses {
+			next := w.ReplaceAllString(s, "${1}"+withheld+"${2}")
+			if next == s {
+				break
+			}
+			s = next
+		}
+	}
+	return s
+}
+
+// cell makes a value fit a table cell: a line break becomes a space, and a
+// bar is escaped.
+func cell(s string) string {
+	return cellReplacer.Replace(s)
+}
+
+// orText returns s, or fallback when s is empty.
+func orText(s, fallback string) string {
+	if s == "" {
+		return fallback
+	}
+	return s
+}
+
+// joinText joins the parts that are not empty, with one space between them.
+func joinText(parts ...string) string {
+	var kept []string
+	for _, p := range parts {
+		if p != "" {
+			kept = append(kept, p)
+		}
+	}
+	return strings.Join(kept, " ")
+}
+
+// laptopText names the laptop. The model alone is written when it already
+// starts with the maker. The run's machine is the source when the profile has
+// no device.
+func laptopText(in ReportInput, c cleaner) string {
+	var maker, model string
+	if in.Profile != nil && in.Profile.Device != nil {
+		maker, model = in.Profile.Device.Maker, in.Profile.Device.Model
+	} else if len(in.Runs) > 0 {
+		m := in.Runs[0].Run.Machine
+		maker, model = m.Maker, m.Product
+	}
+	var text string
+	if maker != "" && strings.HasPrefix(strings.ToLower(model), strings.ToLower(maker)) {
+		text = c.text(model)
+	} else {
+		text = joinText(c.text(maker), c.text(model))
+	}
+	return text
+}
+
+// gpuText names the GPU that Spork uses.
+func gpuText(p *apitypes.MachineProfile, c cleaner) string {
+	if p == nil || p.GPU == nil {
+		return ""
+	}
+	return c.text(p.GPU.Name)
+}
+
+// sizeText writes a count of bytes as the workbench writes it. It is false
+// for a count that is not above zero.
+func sizeText(n int64) (string, bool) {
+	if n <= 0 {
+		return "", false
+	}
+	size, ok := units.Bytes(n)
+	if !ok {
+		return "", false
+	}
+	return size.String(), true
+}
+
+// memoryText writes the memory that Windows sees, and the share of the GPU.
+func memoryText(p *apitypes.MachineProfile) string {
+	if p == nil {
+		return ""
+	}
+	var parts []string
+	if p.Memory != nil {
+		if s, ok := sizeText(p.Memory.VisibleBytes); ok {
+			parts = append(parts, s+" visible to Windows")
+		}
+	}
+	if p.GPU != nil {
+		if s, ok := sizeText(p.GPU.MemoryShareBytes); ok {
+			parts = append(parts, s+" given to the GPU")
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// driverText names the version of the NVIDIA driver.
+func driverText(p *apitypes.MachineProfile, c cleaner) string {
+	if p == nil || p.GPU == nil {
+		return ""
+	}
+	return c.text(p.GPU.DriverVersion)
+}
+
+// windowsText names the Windows of the machine: the name, the edition, the
+// build and the architecture.
+func windowsText(p *apitypes.MachineProfile, c cleaner) string {
+	if p == nil || p.Windows == nil {
+		return ""
+	}
+	w := p.Windows
+	ver := c.text(w.Version)
+	name := strings.TrimSpace("Windows " + ver)
+	if w.Version == "10.0" {
+		if w.Build >= 22000 {
+			name = "Windows 11"
+		} else {
+			name = "Windows 10"
+		}
+	}
+	text := name
+	if ed := c.text(w.Edition); ed != "" {
+		text += " " + ed
+	}
+	if w.Build > 0 {
+		text += ", build " + strconv.Itoa(w.Build)
+	}
+	if arch := c.text(w.Architecture); arch != "" {
+		text += ", " + arch
+	}
+	return text
+}
+
+// enginesText names the engines that work, with their versions.
+func enginesText(e *apitypes.EnginesResponse, c cleaner) string {
+	if e == nil {
+		return notRead
+	}
+	var parts []string
+	for _, eng := range e.Engines {
+		if eng.State != apitypes.EngineStateWorking {
+			continue
+		}
+		name := c.text(eng.Name)
+		if name == "" {
+			name = c.text(eng.ID)
+		}
+		if ver := c.text(eng.Version); ver != "" {
+			parts = append(parts, name+" "+ver)
+		} else {
+			parts = append(parts, name+" (version not read)")
+		}
+	}
+	if len(parts) == 0 {
+		return noneFound
+	}
+	return strings.Join(parts, ", ")
+}
+
+// benchmarkBody writes the part under "Benchmark results": the suite line
+// and the table of the runs.
+func benchmarkBody(runs []ReportRun, c cleaner) string {
+	if len(runs) == 0 {
+		return noResults
+	}
+	var suites []string
+	for _, r := range runs {
+		if !slices.Contains(suites, r.Run.Suite) {
+			suites = append(suites, r.Run.Suite)
+		}
+	}
+	quoted := make([]string, len(suites))
+	for i, s := range suites {
+		quoted[i] = "`" + s + "`"
+	}
+	suiteLine := "Suite " + quoted[0] + "."
+	if len(quoted) > 1 {
+		suiteLine = "Suites " + strings.Join(quoted, ", ") + "."
+	}
+	var b strings.Builder
+	b.WriteString(suiteLine + " Each speed is the median of the measured runs.\n\n")
+	b.WriteString("| Date | Engine | Model | Launch settings | Context | Conversation | First token | Prompt | Load | Driver |\n")
+	b.WriteString("|---|---|---|---|---|---|---|---|---|---|\n")
+	for i, r := range runs {
+		if i > 0 {
+			b.WriteString("\n")
+		}
+		b.WriteString(runRow(r, c))
+	}
+	return b.String()
+}
+
+// runRow writes one row of the table of the runs.
+func runRow(r ReportRun, c cleaner) string {
+	run := r.Run
+	t := run.Target
+	cells := []string{
+		run.StartedAt.UTC().Format("2006-01-02"),
+		engineCell(t, c),
+		orText(c.text(t.ModelName), notRecorded),
+		launchCell(t, c),
+		contextCell(t),
+		speedCell(run, caseConversation, "%.1f tok/s", func(m apitypes.BenchMedians) *float64 { return m.DecodeTokensPerSecond }),
+		speedCell(run, caseConversation, "%.2f s", func(m apitypes.BenchMedians) *float64 { return m.TTFTSeconds }),
+		promptCell(run),
+		loadCell(r.LoadSeconds),
+		orText(c.text(run.Machine.DriverVersion), notRecorded),
+	}
+	for i := range cells {
+		cells[i] = cell(cells[i])
+	}
+	return "| " + strings.Join(cells, " | ") + " |"
+}
+
+// engineCell names the engine of a run with its version.
+func engineCell(t apitypes.BenchTarget, c cleaner) string {
+	name := c.text(t.EngineName)
+	if name == "" {
+		return notRecorded
+	}
+	ver := c.text(t.EngineVersion)
+	if ver == "" {
+		return name + " (version not recorded)"
+	}
+	return name + " " + ver
+}
+
+// launchCell writes the launch settings of an instance, one key=value at a
+// time, in the order of the keys.
+func launchCell(t apitypes.BenchTarget, c cleaner) string {
+	if len(t.LaunchSettings) == 0 {
+		return engineDefaults
+	}
+	keys := make([]string, 0, len(t.LaunchSettings))
+	for k := range t.LaunchSettings {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, c.text(k+"="+fmt.Sprint(t.LaunchSettings[k])))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// contextCell writes the context length with grouped thousands.
+func contextCell(t apitypes.BenchTarget) string {
+	if t.ContextLength <= 0 {
+		return notRecorded
+	}
+	return groupDigits(int64(t.ContextLength))
+}
+
+// speedCell writes a median of a case with the format, or "Not measured".
+func speedCell(run apitypes.BenchRun, caseID, format string, pick func(apitypes.BenchMedians) *float64) string {
+	cs := caseOf(run, caseID)
+	if cs == nil {
+		return notMeasured
+	}
+	v := pick(cs.Median)
+	if v == nil {
+		return notMeasured
+	}
+	return fmt.Sprintf(format, *v)
+}
+
+// promptCell writes the prompt speed of the longest prompt case that has a
+// median, with the number of words of its prompt.
+func promptCell(run apitypes.BenchRun) string {
+	for _, id := range []string{casePromptLong, casePromptShort} {
+		cs := caseOf(run, id)
+		if cs == nil || cs.Median.PromptTokensPerSecond == nil {
+			continue
+		}
+		return groupDigits(int64(math.Round(*cs.Median.PromptTokensPerSecond))) +
+			" tok/s (" + groupDigits(int64(cs.PromptWords)) + " words)"
+	}
+	return notMeasured
+}
+
+// loadCell writes the load time of the instance of a run.
+func loadCell(seconds *float64) string {
+	if seconds == nil {
+		return notRecorded
+	}
+	return fmt.Sprintf("%.1f s", *seconds)
+}
+
+// caseOf returns the case of a run with the ID, or nil.
+func caseOf(run apitypes.BenchRun, id string) *apitypes.BenchCaseResult {
+	for i := range run.Cases {
+		if run.Cases[i].ID == id {
+			return &run.Cases[i]
+		}
+	}
+	return nil
+}
+
+// doctorBody writes the part under "Doctor": the grade, and the findings
+// that are not ok.
+func doctorBody(d *apitypes.DoctorReport, c cleaner) string {
+	if d == nil {
+		return doctorNotRun
+	}
+	line := "Grade " + string(d.Grade) + "."
+	if reason := c.text(d.GradeReason); reason != "" {
+		line += " " + reason
+	}
+	var items []string
+	for _, g := range d.Groups {
+		for _, f := range g.Findings {
+			if f.Status == apitypes.DoctorOK {
+				continue
+			}
+			items = append(items, "- "+string(f.Status)+" `"+c.text(f.Check)+"`: "+c.text(f.Title))
+		}
+	}
+	if len(items) == 0 {
+		return line + "\n\n" + allChecksPass
+	}
+	return line + "\n\n" + strings.Join(items, "\n")
+}
+
+// groupDigits writes a count with a comma between thousands: "12,345".
+func groupDigits(n int64) string {
+	s := strconv.FormatInt(n, 10)
+	var b strings.Builder
+	for i := range len(s) {
+		if i > 0 && (len(s)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}

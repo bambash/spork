@@ -65,6 +65,7 @@ import (
 	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/bench"
 	"github.com/bambash/spork/internal/config"
 	"github.com/bambash/spork/internal/events"
 	"github.com/bambash/spork/internal/gateway"
@@ -106,6 +107,9 @@ type Options struct {
 	GatewayPort int
 	// Version is the identity of this build.
 	Version version.Info
+	// PrivateWords returns the words that a device report must not hold.
+	// Nil means bench.SystemPrivateWords. A test passes its own.
+	PrivateWords func() []string
 	// Demo says that the daemon runs in demo mode. The API only reports it.
 	Demo bool
 	// Logger takes the request log and the warnings. Nil means
@@ -274,6 +278,11 @@ type Server struct {
 
 	auth *authenticator
 
+	// version is the identity of this build. The device report writes it.
+	version version.Info
+	// privateWords returns the words that a device report must not hold.
+	privateWords func() []string
+
 	mux     *http.ServeMux
 	access  map[string]access
 	handler http.Handler
@@ -333,6 +342,10 @@ func New(opts Options) (*Server, error) {
 	if hostName == nil {
 		hostName = os.Hostname
 	}
+	privateWords := opts.PrivateWords
+	if privateWords == nil {
+		privateWords = bench.SystemPrivateWords
+	}
 
 	auth, err := newAuthenticator(opts.Layout, opts.EndSessions, now, random, log)
 	if err != nil {
@@ -365,6 +378,8 @@ func New(opts Options) (*Server, error) {
 		origin:          "http://" + host,
 		aliases:         []string{"localhost:" + strconv.Itoa(opts.ControlPort)},
 		auth:            auth,
+		version:         opts.Version,
+		privateWords:    privateWords,
 		mux:             http.NewServeMux(),
 		access:          make(map[string]access),
 		closed:          make(chan struct{}),

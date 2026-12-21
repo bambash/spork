@@ -491,6 +491,49 @@ export interface BenchListResponse {
    */
   keep: number /* int */;
 }
+/**
+ * CodeBenchNotDone: a run that the request names has not ended in the
+ * state done. A report holds finished runs only. The status is 409.
+ */
+export const CodeBenchNotDone = "bench_not_done";
+/**
+ * CodeBenchReportTooMany: the request names more runs than one report
+ * holds. The status is 400.
+ */
+export const CodeBenchReportTooMany = "bench_report_too_many";
+/**
+ * BenchReportRequest is the body of POST /api/v1/bench/report.
+ */
+export interface BenchReportRequest {
+  /**
+   * Runs are the IDs of the saved runs that the report holds, at most 10.
+   * Each run must be in the state done. An empty list makes a report of
+   * the machine alone.
+   */
+  runs: string[];
+}
+/**
+ * BenchReport is the answer of POST /api/v1/bench/report. Spork sends the
+ * report nowhere: the owner reads it, copies it, or opens FormURL.
+ */
+export interface BenchReport {
+  /**
+   * Markdown is the whole report. It holds no user name, host name,
+   * serial number, MAC address or path.
+   */
+  markdown: string;
+  /**
+   * FormURL is the address of the device report form on GitHub, with the
+   * fields of the report in its query. It is at most 6,000 bytes long.
+   */
+  form_url: string;
+  /**
+   * FormComplete says that FormURL fills the benchmark results and the
+   * Doctor findings too. When it is false, the address fills only the
+   * short fields, because the long ones do not fit.
+   */
+  form_complete: boolean;
+}
 
 //////////
 // source: catalog.go

@@ -22,6 +22,7 @@ import {
   TopicFleetPolicy,
   TopicNotification,
   TopicVitals,
+  type BenchReport,
   type BenchRun,
   type BenchSample,
   type BenchSummary,
@@ -837,6 +838,16 @@ export class FakeDaemon {
   benchReads = 0;
   /** Set to answer every cancel with 409 bench_not_running, as a run that has just ended. */
   benchCancelRefused = false;
+  /** The answer of POST /api/v1/bench/report. Invented values. */
+  benchReport: BenchReport = {
+    markdown: "## Spork device report\n\nInvented report of Example Laptop 14.\n",
+    form_url: "https://github.com/bambash/spork/issues/new?template=device.yml&device=Example+Laptop+14",
+    form_complete: true,
+  };
+  /** The bodies of POST /api/v1/bench/report, in order. */
+  benchReportBodies: unknown[] = [];
+  /** Set to answer the report with 409 bench_not_done. */
+  benchReportRefused = false;
   /** The host for which the daemon proves. */
   host = FAKE_HOST;
   /** The workbench password, or null for none. A test sets it. */
@@ -1136,7 +1147,7 @@ export class FakeDaemon {
       return this.#doctor(route, url.searchParams, init.body);
     }
     if (url.pathname === "/api/v1/bench" || url.pathname.startsWith("/api/v1/bench/")) {
-      return this.#bench(route);
+      return this.#bench(route, init.body);
     }
     if (url.pathname === "/api/v1/integrations" || url.pathname.startsWith("/api/v1/integrations/")) {
       return this.#integrations(route, init.body);
@@ -1519,7 +1530,7 @@ export class FakeDaemon {
 
   // The bench routes, as internal/api/bench.go answers them. A start makes
   // a run in progress at its first step; a cancel ends it and saves it.
-  #bench(route: string): Response {
+  #bench(route: string, body: RequestInit["body"]): Response {
     if (route === "GET /api/v1/bench") {
       this.benchReads += 1;
     }
@@ -1527,6 +1538,14 @@ export class FakeDaemon {
       return error(503, "not_available", "This Spork runs without the service that this route needs: bench.", {
         feature: "bench",
       });
+    }
+    // The report route comes before the run routes: its ID would read as "report".
+    if (route === "POST /api/v1/bench/report") {
+      this.benchReportBodies.push(JSON.parse(typeof body === "string" ? body : "{}"));
+      if (this.benchReportRefused) {
+        return error(409, "bench_not_done", "The benchmark b-20260101-000000-0a0b0c0d did not finish, so a device report cannot hold it. Pick a finished benchmark.");
+      }
+      return json(200, this.benchReport);
     }
     if (route === "GET /api/v1/bench") {
       return json(200, { running: this.benchRunning, results: this.benchRuns.map(benchSummaryOf), keep: 200 });

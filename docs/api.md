@@ -177,7 +177,7 @@ where the table says otherwise. The wire types are in
 | Settings | `GET` and `PUT /api/v1/settings/models`, `GET` and `PUT /api/v1/settings/engines`, `GET` and `PUT /api/v1/settings/control`, `GET` and `PUT /api/v1/settings/updates` |
 | Doctor | `GET /api/v1/doctor`, `POST /api/v1/doctor/fixes/{id}/preview`, `POST /api/v1/doctor/fixes/{id}/apply`, `POST /api/v1/doctor/fixes/{id}/undo` |
 | Usage | `GET /api/v1/usage/requests`, `GET /api/v1/usage/history`, `POST /api/v1/usage/clear` |
-| Bench | `GET` and `POST /api/v1/bench`, `GET /api/v1/bench/{id}`, `POST /api/v1/bench/{id}/cancel` |
+| Bench | `GET` and `POST /api/v1/bench`, `GET /api/v1/bench/{id}`, `POST /api/v1/bench/{id}/cancel`, `POST /api/v1/bench/report` |
 | Hugging Face | `GET /api/v1/hub/search`, `GET /api/v1/hub/repo`, `GET /api/v1/hub/card`, `GET` and `POST /api/v1/hub/downloads`, `POST /api/v1/hub/downloads/{id}/pause`, `.../resume`, `.../retry`, and `.../cancel` |
 | Catalog | `GET /api/v1/catalog` |
 | Integrations | `GET /api/v1/integrations`, `POST /api/v1/integrations/{id}/preview`, `.../apply`, `.../undo`, and `.../test` |
