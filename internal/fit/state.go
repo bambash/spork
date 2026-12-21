@@ -29,10 +29,13 @@ type evalState struct {
 	tokens   int64
 	tokensOK bool
 
-	kt, vt      cacheType
-	typesOK     bool
-	typeReason  Reason
-	utilPerMill int64
+	// kName and vName are the cache type names of the launch, the settings
+	// first and then the engine's default.
+	kName, vName string
+	kt, vt       cacheType
+	typesOK      bool
+	typeReason   Reason
+	utilPerMill  int64
 	// utilInvalid says the vLLM utilization was given and is out of range.
 	utilInvalid bool
 	// layersBad says n-gpu-layers was negative. The placement is then unknown.
@@ -163,6 +166,10 @@ func (st *evalState) cleanSettings() {
 		MMap:      s.MMap,
 		KVOffload: s.KVOffload,
 	}
+	if len(s.Unmodeled) > 0 {
+		out.Unmodeled = append([]string(nil), s.Unmodeled...)
+		st.reasons.add(ReasonSettingNotModeled)
+	}
 	out.ContextTokens = st.posInt(s.ContextTokens)
 	out.MaxRunning = st.posInt(s.MaxRunning)
 	out.KVResidentTokens = st.posInt(s.KVResidentTokens)
@@ -257,14 +264,8 @@ func nonNegPtr(p *int64, st *evalState) *int64 {
 // request. The launch context comes from the settings, then the engine's
 // default, then the model's stated context.
 func (st *evalState) resolveContext() {
-	ctx := st.s.ContextTokens
-	if ctx == 0 {
-		ctx = st.ec.DefaultContextTokens
-	}
-	if ctx == 0 {
-		ctx = st.modelCtx
-	}
-	if ctx <= 0 {
+	ctx, ok := st.launchContext()
+	if !ok {
 		st.tokensOK = false
 		return
 	}
@@ -283,21 +284,28 @@ func (st *evalState) resolveContext() {
 	st.tokensOK = true
 }
 
+// launchContext returns the context of the launch, before any slot count. It
+// is the setting, then the engine's default, then the model's stated context.
+// The second value is false when none of them is positive.
+func (st *evalState) launchContext() (int64, bool) {
+	ctx := st.s.ContextTokens
+	if ctx == 0 {
+		ctx = st.ec.DefaultContextTokens
+	}
+	if ctx == 0 {
+		ctx = st.modelCtx
+	}
+	return ctx, ctx > 0
+}
+
 // resolveTypes looks up the cache types of the keys and the values. A type
 // that the table lacks makes each term that uses it unknown.
 func (st *evalState) resolveTypes() {
-	kName := st.s.KType
-	if kName == "" {
-		kName = st.ec.DefaultKVType
-	}
-	vName := st.s.VType
-	if vName == "" {
-		vName = st.ec.DefaultKVType
-	}
+	st.kName, st.vName = st.launchTypes()
 	var kr, vr Reason
 	var kok, vok bool
-	st.kt, kr, kok = st.lookupType(kName)
-	st.vt, vr, vok = st.lookupType(vName)
+	st.kt, kr, kok = st.lookupType(st.kName)
+	st.vt, vr, vok = st.lookupType(st.vName)
 	st.typesOK = kok && vok
 	switch {
 	case !kok:
@@ -305,6 +313,19 @@ func (st *evalState) resolveTypes() {
 	case !vok:
 		st.typeReason = vr
 	}
+}
+
+// launchTypes returns the names of the cache types of the keys and the values:
+// the settings first, then the engine's default. An empty name means none.
+func (st *evalState) launchTypes() (string, string) {
+	k, v := st.s.KType, st.s.VType
+	if k == "" {
+		k = st.ec.DefaultKVType
+	}
+	if v == "" {
+		v = st.ec.DefaultKVType
+	}
+	return k, v
 }
 
 func (st *evalState) lookupType(name string) (cacheType, Reason, bool) {

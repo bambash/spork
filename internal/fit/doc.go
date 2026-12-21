@@ -41,6 +41,10 @@
 //     split are estimates. A negative layer count makes the weights unknown.
 //   - An invalid vLLM utilization. A value above 1, at or below 0, or NaN makes
 //     the GPU capacity unknown. It does not fall back to the engine default.
+//   - Settings that hold memory the model does not count. A launch setting
+//     that holds memory the fit model does not count makes the label at most
+//     tight, with setting_not_modeled. The sums and the binding limit do not
+//     change, and will_not_fit stays.
 //
 // # Larger GPU share
 //
