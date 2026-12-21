@@ -5,10 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/config"
@@ -320,5 +323,75 @@ func testSource(path string) prep.Source {
 		Bytes:        1 << 30,
 		Architecture: "deepseek41",
 		Stamp:        "1:1:0",
+	}
+}
+
+// zeroFleet reports no instance that may run.
+type zeroFleet struct{}
+
+func (zeroFleet) Busy() int { return 0 }
+
+// blockingParts reports a ready converter whose download waits until the job
+// ends, so a job runs while the test makes a second start.
+type blockingParts struct{ fakeConversionParts }
+
+func (blockingParts) Ensure(ctx context.Context, _ string, _ prep.Engine, _ func(done, total int64)) (prep.Converter, error) {
+	<-ctx.Done()
+	return prep.Converter{}, ctx.Err()
+}
+
+// TestTwoPrepStartsAtOnce: two starts of a conversion that arrive together
+// give one 202 and one 409 with prep_job_running. The job that started runs
+// until the service closes.
+func TestTwoPrepStartsAtOnce(t *testing.T) {
+	parts := fakeConversionParts{}
+	file := filepath.Join(t.TempDir(), "example.gguf")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := prep.New(prep.Options{
+		Layout:     config.Layout{Home: t.TempDir()},
+		ModelsDir:  func() string { return t.TempDir() },
+		Sources:    modelSources{parts, testSource(file)},
+		Engines:    parts,
+		Converters: blockingParts{parts},
+		Procs:      parts,
+		Fleet:      zeroFleet{},
+		Memory:     freeMemory{},
+		FreeSpace:  func(string) (uint64, error) { return 1 << 40, nil },
+	})
+	if err != nil {
+		t.Fatalf("prep.New: %v", err)
+	}
+	h := newHarness(t, func(o *Options) { o.Services.Prep = svc })
+
+	first, second := prepRequests(h)[3], prepRequests(h)[3]
+	start := make(chan struct{})
+	answers := make(chan *httptest.ResponseRecorder, 2)
+	for _, req := range []*http.Request{first, second} {
+		go func() {
+			<-start
+			answers <- h.serve(req)
+		}()
+	}
+	close(start)
+	var got []int
+	refused := 0
+	for range 2 {
+		rec := <-answers
+		got = append(got, rec.Code)
+		if rec.Code == http.StatusConflict && strings.Contains(rec.Body.String(), apitypes.CodePrepJobRunning) {
+			refused++
+		}
+	}
+	slices.Sort(got)
+	if len(got) != 2 || got[0] != http.StatusAccepted || got[1] != http.StatusConflict || refused != 1 {
+		t.Errorf("answers = %v with %d refusals of prep_job_running, want one 202 and one 409 with prep_job_running", got, refused)
+	}
+
+	stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := svc.Close(stopCtx); err != nil {
+		t.Errorf("Close: %v", err)
 	}
 }

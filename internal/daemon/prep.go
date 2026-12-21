@@ -29,12 +29,21 @@ type prepDeps struct {
 	// repos reads the repository of the engine copies. It may be nil, and
 	// then a managed copy is not the default.
 	repos repositoryReader
-	fleet *fleet.Manager
+	fleet prepFleetDeps
 	// sampler reads the free RAM.
 	sampler *telemetry.Sampler
 	// fetch is the fetch client that the Hub uses too. The converter files
 	// are downloaded through it.
 	fetch *fetch.Client
+}
+
+// prepFleetDeps is what prep needs of the fleet. *fleet.Manager has it.
+type prepFleetDeps interface {
+	// Occupied counts the instances that may run, plus one while a start is
+	// under way.
+	Occupied() int
+	// SetPrepCheck gives the fleet the question whether a prep job runs.
+	SetPrepCheck(check func() (busy bool, job string))
 }
 
 // repositoryReader reads the repository of an engine, as the engine installs
@@ -47,7 +56,7 @@ type repositoryReader interface {
 // and registers its shutdown. Demo mode has none, and a daemon whose service
 // cannot be made still runs without it.
 func buildPrep(ctx context.Context, w *wiring, deps prepDeps) error {
-	if w.demo || w.library == nil || deps.library == nil || deps.installs == nil || deps.fetch == nil {
+	if w.demo || w.library == nil || deps.library == nil || deps.installs == nil || deps.fetch == nil || deps.fleet == nil {
 		return nil
 	}
 	opts, err := prepOptions(w, deps)
@@ -63,6 +72,10 @@ func buildPrep(ctx context.Context, w *wiring, deps prepDeps) error {
 	if err := svc.Recover(ctx); err != nil {
 		w.log.WarnContext(ctx, "the prep jobs of an earlier run could not be settled", "error", err)
 	}
+	// The fleet asks the service before it starts an engine, and the service
+	// asks the fleet before its converter starts. The fleet is wired here, and
+	// before the service is offered.
+	deps.fleet.SetPrepCheck(svc.Running)
 	w.onShutdown("prep", svc.Close)
 	w.services.Prep = svc
 	return nil
@@ -87,7 +100,7 @@ func prepOptions(w *wiring, deps prepDeps) (prep.Options, error) {
 		Engines:    prepEngines{installs: deps.installs, repos: deps.repos},
 		Converters: converters,
 		Procs:      w.procs,
-		Fleet:      prepFleet{inUse: deps.fleet.InUse},
+		Fleet:      prepFleet{fleet: deps.fleet},
 		Memory:     prepMemory{s: deps.sampler},
 		FreeSpace: func(dir string) (uint64, error) {
 			space, err := winsys.DiskFreeSpace(dir)
@@ -108,6 +121,9 @@ func managedModelsDir(layout config.Layout) string {
 	}
 	return filepath.Clean(cfg.Models.Dir)
 }
+
+// maxArchReads bounds the architectures that the sources keep.
+const maxArchReads = 512
 
 // prepSources lists the models of the library that a conversion can read: the
 // GGUF files and the checkpoint folders. The architecture of a model is read
@@ -147,12 +163,26 @@ func (s *prepSources) List(ctx context.Context) ([]prep.Source, error) {
 		return nil, fmt.Errorf("list the models: %w", err)
 	}
 	out := []prep.Source{}
+	seen := make(map[string]bool, len(entries))
 	for _, e := range entries {
+		seen[e.Ref.ID] = true
 		if src, ok := s.source(ctx, e); ok {
 			out = append(out, src)
 		}
 	}
+	s.forget(seen)
 	return out, nil
+}
+
+// forget drops the architecture of every model that the library no longer lists.
+func (s *prepSources) forget(seen map[string]bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id := range s.archs {
+		if !seen[id] {
+			delete(s.archs, id)
+		}
+	}
 }
 
 // Get returns the model with the ID. It wraps prep.ErrSourceNotFound when the
@@ -224,6 +254,9 @@ func (s *prepSources) architecture(ctx context.Context, e fleet.ModelEntry, kind
 		}
 	}
 	s.mu.Lock()
+	if _, ok := s.archs[e.Ref.ID]; !ok && len(s.archs) >= maxArchReads {
+		clear(s.archs)
+	}
 	s.archs[e.Ref.ID] = archRead{stamp: e.Stamp, arch: arch}
 	s.mu.Unlock()
 	return arch
@@ -279,14 +312,12 @@ func pythonPath(root, goos string) string {
 	return filepath.Join(root, ".venv", "bin", "python")
 }
 
-// prepFleet counts the engine instances that may run.
-type prepFleet struct {
-	// inUse returns the instances that may run, as the fleet reports them.
-	inUse func() []fleet.Use
-}
+// prepFleet counts the engine instances that may run, and a start under way.
+type prepFleet struct{ fleet prepFleetDeps }
 
-// Busy returns the number of instances that may run.
-func (f prepFleet) Busy() int { return len(f.inUse()) }
+// Busy returns the number of instances that may run, plus one while a start is
+// under way.
+func (f prepFleet) Busy() int { return f.fleet.Occupied() }
 
 // prepMemory reports the free RAM from the vitals sampler.
 type prepMemory struct{ s *telemetry.Sampler }

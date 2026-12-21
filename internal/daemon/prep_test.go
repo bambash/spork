@@ -2,10 +2,15 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,6 +22,7 @@ import (
 	"github.com/bambash/spork/internal/fleet"
 	"github.com/bambash/spork/internal/models/gguf"
 	"github.com/bambash/spork/internal/prep"
+	"github.com/bambash/spork/internal/proc"
 )
 
 // prepLibrary returns the library of one folder, with invented models in it:
@@ -172,14 +178,279 @@ func TestPrepEnginesNoCopy(t *testing.T) {
 	}
 }
 
-// TestPrepFleetBusyCountsInUse: a model that may run counts once.
-func TestPrepFleetBusyCountsInUse(t *testing.T) {
-	f := prepFleet{inUse: func() []fleet.Use { return []fleet.Use{{}, {}} }}
-	if got := f.Busy(); got != 2 {
+// fakePrepFleet is the fleet of the wiring tests. It reports the occupied
+// count, and it keeps the check that prep gives it.
+type fakePrepFleet struct {
+	occupied int
+	check    func() (busy bool, job string)
+	// workDir is a folder that the test watches. gone says whether it was
+	// missing when the check was given to the fleet.
+	workDir string
+	gone    bool
+}
+
+// Occupied returns the count of the fake.
+func (f *fakePrepFleet) Occupied() int { return f.occupied }
+
+// SetPrepCheck keeps the check, and notes whether workDir is missing now.
+func (f *fakePrepFleet) SetPrepCheck(check func() (busy bool, job string)) {
+	f.check = check
+	if f.workDir != "" {
+		_, err := os.Stat(f.workDir)
+		f.gone = errors.Is(err, os.ErrNotExist)
+	}
+}
+
+// TestPrepFleetBusyCountsOccupied: prep counts what the fleet reports as
+// occupied, which includes a start under way.
+func TestPrepFleetBusyCountsOccupied(t *testing.T) {
+	if got := (prepFleet{fleet: &fakePrepFleet{occupied: 2}}).Busy(); got != 2 {
 		t.Errorf("Busy = %d, want 2", got)
 	}
-	if got := (prepFleet{inUse: func() []fleet.Use { return nil }}).Busy(); got != 0 {
+	if got := (prepFleet{fleet: &fakePrepFleet{}}).Busy(); got != 0 {
 		t.Errorf("Busy with no instance = %d, want 0", got)
+	}
+}
+
+// TestBuildPrepRecoversBeforeItOffersTheService: a job that an earlier run left
+// is settled before the service is offered, and the fleet gets the check of
+// the service after the recovery.
+func TestBuildPrepRecoversBeforeItOffersTheService(t *testing.T) {
+	const jobID = "p-0123456789ab"
+	home := t.TempDir()
+	layout := config.Layout{Home: home}
+	if err := layout.Ensure(); err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+	models := t.TempDir()
+	cfg := config.Default()
+	cfg.Models.Dir = models
+	if err := config.Save(layout.ConfigFile(), cfg); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	work := filepath.Join(models, ".spork-prep", jobID)
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(work, "left-over.part"), []byte("x"))
+	// The state names the folder with the path of this system, as the service
+	// writes it. Recover drops an entry whose folder has another path.
+	state, err := json.Marshal(map[string]any{"running": map[string]any{
+		"job_id": jobID, "work_dir": work, "record": map[string]any{"job_id": jobID, "state": "running"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(layout.StateDir(), "prep.json"), state)
+
+	lib, _ := prepLibrary(t)
+	w := &wiring{layout: layout, log: testLogger(&syncBuffer{}), clock: realClock{}, hub: events.NewHubWithClock(time.Now), procs: proc.New(nil)}
+	w.library = lib
+	f := &fakePrepFleet{workDir: work}
+	if err := buildPrep(context.Background(), w, prepDeps{
+		library: lib, installs: fakeBasaltInstalls{}, fetch: fetch.New(fetch.Options{}), fleet: f,
+	}); err != nil {
+		t.Fatalf("buildPrep: %v", err)
+	}
+	if w.services.Prep == nil || len(w.stops) == 0 || w.stops[len(w.stops)-1].name != "prep" {
+		t.Fatalf("the service is %v and the shutdowns are %+v; want the service and a shutdown named prep", w.services.Prep, w.stops)
+	}
+	if !f.gone {
+		t.Error("the work folder of the earlier job was still there when the check was given to the fleet")
+	}
+	if _, err := os.Stat(work); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the work folder stat = %v, want it removed", err)
+	}
+	if f.check == nil {
+		t.Fatal("the fleet got no prep check")
+	}
+	if busy, job := f.check(); busy || job != "" {
+		t.Errorf("the check of an idle service = %v, %q; want no job", busy, job)
+	}
+	list, err := w.services.Prep.Jobs(context.Background())
+	if err != nil || len(list.Jobs) != 1 || list.Jobs[0].State != apitypes.PrepJobInterrupted {
+		t.Errorf("Jobs = %+v, %v; want the earlier job, interrupted", list, err)
+	}
+}
+
+// TestManagedModelsDirReadsTheConfigFile: the models folder of the config file
+// is used when it is absolute, cleaned. A relative folder or no file gives "".
+func TestManagedModelsDirReadsTheConfigFile(t *testing.T) {
+	models := t.TempDir()
+	cases := []struct {
+		name   string
+		write  bool
+		models string
+		want   string
+	}{
+		{"absolute with a trailing separator", true, models + string(filepath.Separator), filepath.Clean(models)},
+		{"relative folder", true, "models", ""},
+		{"no config file", false, "", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			layout := config.Layout{Home: t.TempDir()}
+			if c.write {
+				cfg := config.Default()
+				cfg.Models.Dir = c.models
+				if err := config.Save(layout.ConfigFile(), cfg); err != nil {
+					t.Fatalf("Save: %v", err)
+				}
+			}
+			if got := managedModelsDir(layout); got != c.want {
+				t.Errorf("managedModelsDir = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// startRecorder records the starts of the converter and refuses each one.
+type startRecorder struct {
+	mu    sync.Mutex
+	specs []proc.Spec
+}
+
+// Start records the spec and refuses it, so the job ends at once.
+func (r *startRecorder) Start(_ context.Context, spec proc.Spec) (proc.Identity, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.specs = append(r.specs, spec)
+	return proc.Identity{}, errors.New("the fake converter does not start")
+}
+
+// Wait reports no exit, and it is not called in the test.
+func (r *startRecorder) Wait(context.Context, proc.Identity) (int, bool, error) {
+	return 0, false, nil
+}
+
+// Stop does nothing: no process runs.
+func (r *startRecorder) Stop(context.Context, proc.Identity, proc.StopOptions) error { return nil }
+
+// Alive reports that no process runs.
+func (r *startRecorder) Alive(proc.Identity) bool { return false }
+
+// readyConverter reports a ready converter of any version, with no download.
+type readyConverter struct{ script string }
+
+func (c readyConverter) State(string, prep.Engine) string { return apitypes.PrepConverterReady }
+
+func (c readyConverter) Ensure(context.Context, string, prep.Engine, func(done, total int64)) (prep.Converter, error) {
+	return prep.Converter{Script: c.script, Version: "0.10.0", Commit: "0123456789abcdef0123456789abcdef01234567"}, nil
+}
+
+// TestPrepConverterEnvironmentHasNoSecrets: the converter gets its own folders
+// and no token and no Python path from the environment of the daemon.
+func TestPrepConverterEnvironmentHasNoSecrets(t *testing.T) {
+	t.Setenv("HF_TOKEN", "invented-hf-value")
+	t.Setenv("PYTHONPATH", "/invented/path")
+	home := t.TempDir()
+	models := t.TempDir()
+	file := filepath.Join(t.TempDir(), "invented.gguf")
+	writeFile(t, file, []byte("x"))
+	w := &wiring{layout: config.Layout{Home: home}, log: testLogger(&syncBuffer{}), clock: realClock{}, hub: events.NewHubWithClock(time.Now)}
+	opts, err := prepOptions(w, prepDeps{installs: fakeBasaltInstalls{}, fetch: fetch.New(fetch.Options{}), fleet: &fakePrepFleet{}})
+	if err != nil {
+		t.Fatalf("prepOptions: %v", err)
+	}
+	recorder := &startRecorder{}
+	ended := make(chan apitypes.PrepJob, 1)
+	opts.ModelsDir = func() string { return models }
+	opts.Sources = oneSource{src: prep.Source{
+		ModelID: "gguf-invented", Title: "Invented", Kind: prep.SourceGGUF, Path: file, Files: []string{file},
+		Bytes: 1, Architecture: "deepseek41", Stamp: "1:1:0",
+	}}
+	opts.Engines = prepEngines{installs: fakeBasaltInstalls{in: engine.Installation{Version: "0.10.0", Root: home, Health: engine.HealthOK}}}
+	opts.Converters = readyConverter{script: filepath.Join(home, "convert.py")}
+	opts.Procs = recorder
+	opts.Fleet = idleFleet{}
+	opts.Memory = idleMemory{}
+	opts.FreeSpace = func(string) (uint64, error) { return 1 << 40, nil }
+	opts.OnEnd = func(job apitypes.PrepJob) { ended <- job }
+	svc, err := prep.New(opts)
+	if err != nil {
+		t.Fatalf("prep.New: %v", err)
+	}
+	t.Cleanup(func() { _ = svc.Close(context.Background()) })
+	if _, err := svc.Start(context.Background(), apitypes.PrepRequest{ModelID: "gguf-invented", RecipeID: "gguf-deepseek41"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	select {
+	case <-ended:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the job did not end")
+	}
+
+	recorder.mu.Lock()
+	defer recorder.mu.Unlock()
+	if len(recorder.specs) != 1 {
+		t.Fatalf("%d converter starts, want 1", len(recorder.specs))
+	}
+	env := recorder.specs[0].Env
+	var tmp string
+	for _, kv := range env {
+		switch {
+		case strings.HasPrefix(kv, "HF_TOKEN="), strings.HasPrefix(kv, "PYTHONPATH="):
+			t.Errorf("the converter environment has %q, want no such variable", strings.SplitN(kv, "=", 2)[0])
+		case strings.HasPrefix(kv, "TMP="):
+			tmp = strings.TrimPrefix(kv, "TMP=")
+		}
+	}
+	if !slices.Contains(env, "NO_COLOR=1") {
+		t.Errorf("the converter environment has no NO_COLOR=1")
+	}
+	if !strings.HasPrefix(tmp, filepath.Join(models, ".spork-prep")) || filepath.Base(tmp) != "tmp" {
+		t.Errorf("TMP = %q, want a tmp folder under the work folders of the models folder", tmp)
+	}
+}
+
+// TestPrepSourcesForgetARemovedModel: a model that the library no longer lists
+// leaves the architecture cache, and the models that it still lists stay.
+func TestPrepSourcesForgetARemovedModel(t *testing.T) {
+	lib, _ := prepLibrary(t)
+	src := newPrepSources(lib)
+	if _, err := src.List(context.Background()); err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	src.mu.Lock()
+	src.archs["gguf-removed-invented"] = archRead{stamp: "1:1:0", arch: "deepseek41"}
+	before := len(src.archs)
+	src.mu.Unlock()
+
+	if _, err := src.List(context.Background()); err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	src.mu.Lock()
+	defer src.mu.Unlock()
+	if _, ok := src.archs["gguf-removed-invented"]; ok {
+		t.Error("the architecture of a removed model stayed in the cache")
+	}
+	if len(src.archs) != before-1 || len(src.archs) == 0 {
+		t.Errorf("the cache has %d entries, want the %d of the listed models", len(src.archs), before-1)
+	}
+}
+
+// TestPrepSourcesCacheIsBounded: the cache keeps at most maxArchReads entries,
+// and a new model starts it again.
+func TestPrepSourcesCacheIsBounded(t *testing.T) {
+	lib, _ := prepLibrary(t)
+	src := newPrepSources(lib)
+	src.mu.Lock()
+	for i := range maxArchReads {
+		src.archs[fmt.Sprintf("gguf-invented-%d", i)] = archRead{stamp: "1:1:0", arch: "deepseek41"}
+	}
+	src.mu.Unlock()
+
+	entries, err := src.lib.List(context.Background())
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("library List = %d entries, %v", len(entries), err)
+	}
+	if _, err := src.Get(context.Background(), entries[0].Ref.ID); err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	src.mu.Lock()
+	defer src.mu.Unlock()
+	if len(src.archs) != 1 {
+		t.Errorf("the cache has %d entries after a new model, want 1", len(src.archs))
 	}
 }
 

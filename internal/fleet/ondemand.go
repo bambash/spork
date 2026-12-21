@@ -52,9 +52,16 @@ func (m *Manager) Swap(ctx context.Context, modelID, replace string) (apitypes.I
 		}
 		pinned = m.pinnedLocked(in.snap.Model)
 	}
+	_, prepBusy := m.prepRunningLocked()
 	m.mu.Unlock()
 	if found && active.Model == modelID && active.State != apitypes.InstanceStopping {
 		return active, nil
+	}
+	// A prep job refuses the load before anything stops, so the model that
+	// runs is not drained for a load that then fails. reserve refuses a
+	// job that starts after this check.
+	if prepBusy {
+		return apitypes.Instance{}, prepLoadError(modelID, m.clock.Now())
 	}
 	if err := m.checkMark(ctx, modelID); err != nil {
 		return apitypes.Instance{}, err

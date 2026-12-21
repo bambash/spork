@@ -51,6 +51,22 @@ func (e *LoadError) Error() string {
 	return fmt.Sprintf("the load of the model %s failed with the code %s and the class %s", e.Model, e.Code, e.Class)
 }
 
+// prepLoadClass is the failure class of a load on demand that a prep job stops.
+const prepLoadClass = "prep_running"
+
+// prepLoadError is the error of a load on demand while a prep job is reserved
+// or runs. It is not marked: the fleet remembers nothing, so the next request
+// asks again once the job has ended.
+func prepLoadError(modelID string, now time.Time) *LoadError {
+	return &LoadError{
+		Model:    modelID,
+		Class:    prepLoadClass,
+		Code:     apitypes.CodePrepJobRunning,
+		Reason:   prepRunningMessage,
+		FailedAt: now.UTC(),
+	}
+}
+
 // loadErrorOf returns the LoadError of an instance that has ended with a
 // failure. snap.Failure must not be nil.
 func loadErrorOf(snap apitypes.Instance) *LoadError {
@@ -165,7 +181,8 @@ func (m *Manager) markLocked(modelID string, mark loadMark) {
 // model failed less than markAge ago, and the model files, the engine copy
 // and the launch settings are the same as then. It returns nil when an
 // instance of the model runs and is not stopping, and when the fleet
-// remembers no failed load of the model. It starts and stops nothing.
+// remembers no failed load of the model. While a prep job runs it returns the
+// *LoadError of class prep_running, unmarked. It starts and stops nothing.
 //
 // Only a model with a mark costs a look at the model source and at the
 // engine copy, as a start does.
@@ -173,9 +190,13 @@ func (m *Manager) CheckLoad(ctx context.Context, modelID string) error {
 	m.mu.Lock()
 	in := m.activeLocked()
 	running := in != nil && in.snap.Model == modelID && in.snap.State != apitypes.InstanceStopping
+	_, prepBusy := m.prepRunningLocked()
 	m.mu.Unlock()
 	if running {
 		return nil
+	}
+	if prepBusy {
+		return prepLoadError(modelID, m.clock.Now())
 	}
 	return m.checkMark(ctx, modelID)
 }
