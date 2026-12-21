@@ -620,6 +620,21 @@ func TestRunRefusedAndFailedLoad(t *testing.T) {
 	})
 }
 
+// TestRunByDraftIDShowsTheRefusal checks that run sends the exact ID of a
+// draft to the daemon, shows the refusal with its code, and sends no chat.
+func TestRunByDraftIDShowsTheRefusal(t *testing.T) {
+	f := &fakeFleet{models: append(demoModels(), draftModel), startErr: draftRefusal()}
+	c := &fakeChat{fakeFleet: f, body: scripted(done)}
+	got := runWithInput(t, newRunCmd(chatDeps(c, nil)), strings.NewReader(""), draftModel.ID, "hi")
+	got.wantCode(t, exitRefused)
+	if !strings.Contains(got.stderr, "[model_is_draft]") {
+		t.Errorf("stderr lacks the code:\n%s", got.stderr)
+	}
+	if len(c.sent()) != 0 {
+		t.Error("a chat was sent after the refusal of a draft")
+	}
+}
+
 // TestRunLoadsFirst checks that a model that is not loaded starts and waits,
 // and that the chat follows.
 func TestRunLoadsFirst(t *testing.T) {
