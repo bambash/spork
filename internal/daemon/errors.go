@@ -1,6 +1,11 @@
 package daemon
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+
+	"github.com/bambash/spork/internal/gateway"
+)
 
 // The stable codes of the errors of Run. They reach the user, so they never
 // change.
@@ -9,7 +14,9 @@ const (
 	// "control_addr" when the run file of that daemon names its address.
 	CodeAlreadyRunning = "already_running"
 	// CodePortInUse: another program holds a port that the daemon must bind.
-	// Detail holds "port" and "setting".
+	// Detail holds "port" and "setting", and "holders" when the system names
+	// the programs that hold the port: a list of objects with "pid" and,
+	// when it is known, "image".
 	CodePortInUse = "port_in_use"
 	// CodeInvalidConfig: the settings, with the port overrides, have
 	// problems. Detail holds "problems", the list of their messages.
@@ -50,13 +57,35 @@ func alreadyRunning(addr string) *Error {
 	}
 }
 
-// portInUse is the error for a port that another program holds.
+// portInUse is the error for a port that another program holds. When the
+// cause holds a *gateway.PortHeld, the message and the detail name each
+// holder by its image name and process ID, and by nothing else.
 func portInUse(port int, setting string, cause error) *Error {
+	detail := map[string]any{"port": port, "setting": setting}
+	var held *gateway.PortHeld
+	if !errors.As(cause, &held) || len(held.Holders) == 0 {
+		return &Error{
+			Code: CodePortInUse,
+			Message: fmt.Sprintf("Port %d is in use by another program, or Windows keeps it for itself. "+
+				"Stop the program that holds it, or set %s to another port.", port, setting),
+			Detail: detail,
+			Err:    cause,
+		}
+	}
+	who, todo := gateway.HolderWords(held.Holders, setting)
+	holders := make([]map[string]any, 0, len(held.Holders))
+	for _, h := range held.Holders {
+		entry := map[string]any{"pid": int(h.PID)}
+		if h.Image != "" {
+			entry["image"] = h.Image
+		}
+		holders = append(holders, entry)
+	}
+	detail["holders"] = holders
 	return &Error{
-		Code: CodePortInUse,
-		Message: fmt.Sprintf("Port %d is in use by another program, or Windows keeps it for itself. "+
-			"Stop the program that holds it, or set %s to another port.", port, setting),
-		Detail: map[string]any{"port": port, "setting": setting},
-		Err:    cause,
+		Code:    CodePortInUse,
+		Message: fmt.Sprintf("Port %d %s %s. %s", port, gateway.HolderUse(held.Holders), who, todo),
+		Detail:  detail,
+		Err:     cause,
 	}
 }
