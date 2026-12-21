@@ -17,6 +17,11 @@ const (
 	checkpointWorkers = 4
 	// sizeFactor is the ratio of the pack to the source. It is not measured.
 	sizeFactor = 1.0
+	// qwen35SizeFactor is the ratio of the pack to the source for the 27B NVFP4
+	// checkpoint, measured on the reference machine with Basalt 0.10.0: 21,583,604,222
+	// bytes of a 21,921,697,280-byte source. A size of the family that is not 27B
+	// is refused, so the measured ratio is the only one that applies.
+	qwen35SizeFactor = 0.985
 )
 
 // engineVersions lists the Basalt versions whose converter takes the arguments
@@ -59,8 +64,9 @@ const (
 	// QuantAny checks no quantization. It is the value of the recipes that
 	// take a checkpoint in any form.
 	QuantAny Quant = ""
-	// QuantNVFP4 accepts Model Optimizer NVFP4, W4A16_NVFP4 or MIXED_PRECISION,
-	// and compressed-tensors nvfp4-pack-quantized.
+	// QuantNVFP4 accepts a Model Optimizer quant_algo of MIXED_PRECISION or one
+	// that holds NVFP4 in any letter case, and compressed-tensors
+	// nvfp4-pack-quantized. The converter decides by tensor, so this check is advice.
 	QuantNVFP4 Quant = "nvfp4"
 	// QuantNVFP4ModelOptMixed accepts Model Optimizer MIXED_PRECISION in the
 	// top-level quantization_config only, which is the export that Meta's
@@ -186,7 +192,7 @@ var recipeTable = []Recipe{
 		EngineVersions: engineVersions,
 		Vision:         VisionNone,
 		Workers:        checkpointWorkers,
-		SizeFactor:     sizeFactor,
+		SizeFactor:     qwen35SizeFactor,
 		MinFreeRAM:     minFreeRAM,
 		Measured:       false,
 		FieldNotes:     fieldNotes,
@@ -204,6 +210,25 @@ var recipeTable = []Recipe{
 			Quant: QuantNVFP4,
 		},
 		GGUFArchitectures: []string{"qwen35"},
+	},
+	{
+		ID:             "checkpoint-museglimmer",
+		Source:         SourceCheckpoint,
+		Architectures:  []string{"muse_glimmer"},
+		EngineVersions: engineVersions,
+		Vision:         VisionNone,
+		// The converter's Muse Glimmer build has no worker pool, so the recipe
+		// passes no --workers.
+		Workers:    0,
+		SizeFactor: sizeFactor,
+		MinFreeRAM: minFreeRAM,
+		Measured:   false,
+		FieldNotes: fieldNotes,
+		// The converter reads the top-level quantization_config only.
+		Config: ConfigRule{
+			TextModelType: "muse_glimmer_text",
+			Quant:         QuantNVFP4ModelOptMixed,
+		},
 	},
 }
 

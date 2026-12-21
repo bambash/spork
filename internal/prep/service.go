@@ -770,6 +770,7 @@ func (s *Service) preflight(ctx context.Context, req apitypes.PrepRequest, v sta
 	switch {
 	case fits && !r.Config.isZero() && !fileBad:
 		if cfg, err := readCheckpointConfig(src.Path); err != nil {
+			s.opts.Logger.Debug("config.json of a checkpoint cannot be read", "step", configStep(err), "model_id", req.ModelID)
 			block(p, apitypes.CodePrepSourceUnreadable, map[string]any{"file": "config.json"})
 		} else if code, detail := checkConfig(r.Config, cfg); code != "" {
 			block(p, code, detail)
