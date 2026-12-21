@@ -28,6 +28,12 @@ ones.
 | `home-writable` | Spork cannot write to its home folder. | Check the access rights of the folder, or set `SPORK_HOME` to a folder that you can write to. |
 | `device.wifi` | A network adapter reports a problem. | Restart Windows. On the reference machine the Wi-Fi adapter can stop after many standby cycles. |
 | `machine.identity` | Information: the machine is not an RTX Spark. | Nothing. The checks for an RTX Spark are skipped. |
+| `engine.basalt` | No engine is installed. | Open the **Engines** page and install Basalt. |
+| `engine.basalt` | No engine can run. | Open the **Engines** page and install the engine again. |
+| `engine.basalt`, `engine.llamacpp`, `engine.vllm` | `<Name> <version> cannot run: <file> is missing.` The file is a library, such as `cublas64_13.dll`. | Open the **Engines** page and install the engine again. The install puts the missing libraries beside the program. |
+| `engine.basalt`, `engine.llamacpp`, `engine.vllm` | `<Name> <version> cannot run.` | Open the **Engines** page and install the engine again. |
+| `engine.basalt`, `engine.llamacpp`, `engine.vllm` | `<Name> <version> is installed, and the NVIDIA driver <version> is older than R616.` | Install the newest driver for your device from the NVIDIA app or from the maker of the device, then restart Windows. |
+| `engine.basalt`, `engine.llamacpp`, `engine.vllm` | `<Name> <version> can run. Version <version> is available.` | Information. Open the **Engines** page to install the update. |
 
 To set the page file, follow these steps:
 

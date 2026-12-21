@@ -2,6 +2,7 @@ package doctor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -54,24 +55,25 @@ func problemDetail(p engine.Problem) string {
 }
 
 // engineChecks returns one check per engine of src, the primary engine
-// first. A nil source gives no checks.
-func engineChecks(src *EngineSource) []Check {
+// first. A nil source gives no checks. profile is the machine profile of the
+// run; the driver is read from it.
+func engineChecks(src *EngineSource, profile *profileSource) []Check {
 	if src == nil {
 		return nil
 	}
 	checks := make([]Check, 0, len(src.Engines))
 	for i, ref := range src.Engines {
-		checks = append(checks, engineCheck(src, ref, i == 0))
+		checks = append(checks, engineCheck(src, ref, i == 0, profile))
 	}
 	return checks
 }
 
 // engineCheck checks the copies of one engine that Spork recorded.
-func engineCheck(src *EngineSource, ref EngineRef, primary bool) Check {
+func engineCheck(src *EngineSource, ref EngineRef, primary bool, profile *profileSource) Check {
 	return Check{
 		ID: "engine." + string(ref.ID), Title: "The " + ref.Name + " engine", Group: GroupEngines,
 		Run: func(ctx context.Context) Result {
-			return engineResult(ctx, src, ref, primary)
+			return engineResult(ctx, src, ref, primary, profile)
 		},
 	}
 }
@@ -101,7 +103,7 @@ func readEngines(ctx context.Context, src *EngineSource) ([]engineRecords, error
 
 // engineResult gives the state of one engine. The first state that holds
 // wins.
-func engineResult(ctx context.Context, src *EngineSource, ref EngineRef, primary bool) Result {
+func engineResult(ctx context.Context, src *EngineSource, ref EngineRef, primary bool, profile *profileSource) Result {
 	all, err := readEngines(ctx, src)
 	if err != nil {
 		return Result{Status: apitypes.DoctorWarn, Summary: "Spork could not read the record of the engine copies.",
@@ -122,7 +124,7 @@ func engineResult(ctx context.Context, src *EngineSource, ref EngineRef, primary
 		return noCopyResult(ref, primary, anyRuns, total)
 	}
 	start, _ := startCopy(mine.records, mine.saved)
-	return copyResult(ref, start, mine.records)
+	return copyResult(ctx, src, ref, start, mine.records, profile)
 }
 
 // noCopyResult gives the state of an engine with no recorded copy.
@@ -141,10 +143,20 @@ func noCopyResult(ref EngineRef, primary, anyRuns bool, total int) Result {
 }
 
 // copyResult gives the state of an engine whose copy is start, the copy that
-// a start uses.
-func copyResult(ref EngineRef, start enginemgr.Record, all []enginemgr.Record) Result {
+// a start uses. The driver and the update are read for the copy and shown as
+// evidence. An old driver takes the place of the other states of a copy that
+// can run.
+func copyResult(ctx context.Context, src *EngineSource, ref EngineRef, start enginemgr.Record, all []enginemgr.Record, profile *profileSource) Result {
 	name := versioned(ref.Name, start.Version)
 	evidence := engineEvidence(start, all)
+	drv := readDriver(ctx, profile, ref.ID)
+	evidence = append(evidence, apitypes.DoctorEvidence{Label: "driver", Value: drv.value})
+	var latest string
+	if start.Health == engine.HealthOK {
+		var note string
+		note, latest = updateState(readReleases(ctx, src, ref.ID))
+		evidence = append(evidence, apitypes.DoctorEvidence{Label: "update", Value: note})
+	}
 	var r Result
 	switch {
 	case !canRun(start.Health):
@@ -156,8 +168,14 @@ func copyResult(ref EngineRef, start enginemgr.Record, all []enginemgr.Record) R
 		}
 		r = Result{Status: apitypes.DoctorInfo, Summary: name + " can run, with a problem.",
 			Explanation: explanation, Evidence: evidence}
+	case latest != "":
+		r = Result{Status: apitypes.DoctorInfo, Summary: name + " can run. Version " + latest + " is available.",
+			Explanation: "Open the Engines page to install it.", Evidence: evidence}
 	default:
 		r = Result{Status: apitypes.DoctorOK, Summary: name + " can run.", Evidence: evidence}
+	}
+	if drv.old {
+		applyOldDriver(&r, name, drv)
 	}
 	// cuda_runtime_missing is a degraded problem of llama.cpp, so the note
 	// applies to either state.
@@ -182,6 +200,126 @@ func cannotRunResult(ref EngineRef, start enginemgr.Record, name string, evidenc
 		r.Explanation = explanation
 	}
 	return r
+}
+
+// applyOldDriver puts the finding of an old driver on r. A copy that cannot
+// run stays a warning and names the driver too. Any other copy gets the
+// status info, so the driver counts once in the grade: the finding of
+// driver.version already fails for it.
+func applyOldDriver(r *Result, name string, drv driverFact) {
+	const explanation = "Update the NVIDIA driver. The finding of the driver check has the steps."
+	older := fmt.Sprintf("The NVIDIA driver %s is older than R%d.", drv.version, drv.floor)
+	if r.Status == apitypes.DoctorWarn {
+		r.Summary += " " + older
+		r.Explanation += " " + explanation
+	} else {
+		r.Status = apitypes.DoctorInfo
+		r.Summary = name + " is installed, and " + strings.ToLower(older[:1]) + older[1:]
+		r.Explanation = explanation
+	}
+	if r.FieldNote == "" {
+		r.FieldNote = "FN-32"
+	}
+}
+
+// driverFact is what an engine check read about the NVIDIA driver.
+type driverFact struct {
+	// value is the evidence text.
+	value string
+	// version is the driver version, when it could be read.
+	version string
+	// floor is the oldest driver branch of the engine, or 0.
+	floor int
+	// old is true when the driver is older than floor.
+	old bool
+}
+
+// engineDriverFloor returns the oldest driver branch that the engine needs on
+// Windows on Arm, or 0 for an engine that needs no driver.
+func engineDriverFloor(id engine.ID) int {
+	switch id {
+	case engine.Basalt, engine.LlamaCpp, engine.VLLM:
+		return minDriverBranch
+	}
+	return 0
+}
+
+// readDriver reads the NVIDIA driver from the shared machine profile. The
+// driver is checked only on an RTX Spark; the finding of machine.identity
+// says why the machine is not one.
+func readDriver(ctx context.Context, profile *profileSource, id engine.ID) driverFact {
+	p, err := profile.get(ctx)
+	if _, skipped := onlyOnSpark(p, err); skipped {
+		return driverFact{value: "not checked on this machine"}
+	}
+	floor := engineDriverFloor(id)
+	version := strings.TrimSpace(p.GPU.DriverVersion)
+	branch, _, ok := parseDriver(version)
+	if !ok {
+		return driverFact{value: "not read"}
+	}
+	return driverFact{
+		value:   fmt.Sprintf("%s, R%d or newer needed", version, floor),
+		version: version,
+		floor:   floor,
+		old:     floor > 0 && branch < floor,
+	}
+}
+
+// defaultReleaseLimit bounds the read of the release list when the source
+// gives no limit.
+const defaultReleaseLimit = 2 * time.Second
+
+// errNoReleases is the error of a source without a reader of the releases.
+var errNoReleases = errors.New("the engine source has no reader of the releases")
+
+// readReleases reads the cached release list of the engine under the limit of
+// the source. A read that is not done by then is an error. The read goroutine
+// ends when Releases returns, and it sends its answer to a buffered channel
+// that nothing waits for after the limit, so it never blocks.
+func readReleases(ctx context.Context, src *EngineSource, id engine.ID) (apitypes.EngineReleases, error) {
+	if src.Releases == nil {
+		return apitypes.EngineReleases{}, errNoReleases
+	}
+	limit := src.ReleaseLimit
+	if limit <= 0 {
+		limit = defaultReleaseLimit
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	type answer struct {
+		res apitypes.EngineReleases
+		err error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		res, err := src.Releases(ctx, id)
+		done <- answer{res, err}
+	}()
+	select {
+	case a := <-done:
+		return a.res, a.err
+	case <-ctx.Done():
+		return apitypes.EngineReleases{}, fmt.Errorf("read the releases of %s: %w", id, ctx.Err())
+	}
+}
+
+// updateState says what the cached release list tells about the copy that a
+// start uses. It returns the evidence text and, when a stable release is newer,
+// its version. A pre-release alone is no update.
+func updateState(res apitypes.EngineReleases, err error) (note, latest string) {
+	if err != nil || res.CheckedAt == nil {
+		return "not checked", ""
+	}
+	if !res.DefaultComparable {
+		return "not compared: the copy comes from another repository", ""
+	}
+	for _, r := range res.Releases {
+		if res.Latest != "" && r.Version == res.Latest && r.Newer && !r.Prerelease {
+			return res.Latest + " available", res.Latest
+		}
+	}
+	return "no newer release", ""
 }
 
 // engineEvidence lists the values of the copy that a start uses. It holds no

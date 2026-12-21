@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/engine"
@@ -55,10 +56,17 @@ func engSource(copies map[engine.ID][]enginemgr.Record, saved map[engine.ID]stri
 	}
 }
 
-// engRun runs the check of one engine of the source.
+// engRun runs the check of one engine of the source. The machine profile has
+// no reader, so the driver is not checked.
 func engRun(t *testing.T, src *EngineSource, id engine.ID) Result {
 	t.Helper()
-	for _, c := range engineChecks(src) {
+	return engRunProfile(t, src, newProfileSource(nil, nil), id)
+}
+
+// engRunProfile runs the check of one engine of the source with the profile.
+func engRunProfile(t *testing.T, src *EngineSource, profile *profileSource, id engine.ID) Result {
+	t.Helper()
+	for _, c := range engineChecks(src, profile) {
 		if c.ID == "engine."+string(id) {
 			return c.Run(context.Background())
 		}
@@ -246,7 +254,7 @@ func TestEngineCheckWithAnUnreadableRecord(t *testing.T) {
 }
 
 func TestEngineCheckWithoutSourceHasNoChecks(t *testing.T) {
-	if got := engineChecks(nil); len(got) != 0 {
+	if got := engineChecks(nil, newProfileSource(nil, nil)); len(got) != 0 {
 		t.Errorf("engineChecks(nil) = %d checks, want none", len(got))
 	}
 }
@@ -333,4 +341,189 @@ func engNameOf(id engine.ID) string {
 		}
 	}
 	return ""
+}
+
+// sparkWithDriver returns a profile of an RTX Spark with the driver version.
+func sparkWithDriver(version string) *profileSource {
+	p := sparkProfile()
+	p.GPU.DriverVersion = version
+	return fixedProfile(p)
+}
+
+// engGrade returns the grade of the findings of the results, as the report
+// grades them.
+func engGrade(results ...Result) apitypes.DoctorGrade {
+	var findings []apitypes.DoctorFinding
+	for _, r := range results {
+		findings = append(findings, apitypes.DoctorFinding{Check: "engine.basalt", Status: r.Status})
+	}
+	grade, _, _ := Grade(findings)
+	return grade
+}
+
+// TestEngineCheckOldDriver checks that an old driver is counted once. The
+// engine check of a copy that can run gives info, not warn, because the
+// finding of driver.version already fails for the driver.
+func TestEngineCheckOldDriver(t *testing.T) {
+	healthy := engRecord(t, engine.Basalt, "basalt", engine.HealthOK, "0.10.0")
+	src := engSource(map[engine.ID][]enginemgr.Record{engine.Basalt: {healthy}}, nil)
+	tests := []struct {
+		name    string
+		profile *profileSource
+		status  apitypes.DoctorStatus
+		driver  string
+		note    string
+	}{
+		{"an old driver", sparkWithDriver("600.10"), apitypes.DoctorInfo, "600.10, R616 or newer needed", "FN-32"},
+		{"a current driver", sparkWithDriver("621.12"), apitypes.DoctorOK, "621.12, R616 or newer needed", ""},
+		{"a profile that cannot be read", failingProfile(), apitypes.DoctorOK, "not checked on this machine", ""},
+		{"not an RTX Spark", fixedProfile(notSparkProfile()), apitypes.DoctorOK, "not checked on this machine", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := engRunProfile(t, src, tt.profile, engine.Basalt)
+			if r.Status != tt.status {
+				t.Errorf("status = %s (%s), want %s", r.Status, r.Summary, tt.status)
+			}
+			if v, _ := evidenceOf(r, "driver"); v != tt.driver {
+				t.Errorf("driver = %q, want %q", v, tt.driver)
+			}
+			if r.FieldNote != tt.note {
+				t.Errorf("field note = %q, want %q", r.FieldNote, tt.note)
+			}
+			if tt.status == apitypes.DoctorInfo {
+				want := "Basalt 0.10.0 is installed, and the NVIDIA driver 600.10 is older than R616."
+				if r.Summary != want {
+					t.Errorf("summary = %q, want %q", r.Summary, want)
+				}
+				if r.Explanation != "Update the NVIDIA driver. The finding of the driver check has the steps." {
+					t.Errorf("explanation = %q", r.Explanation)
+				}
+			}
+			if g := engGrade(r); g != apitypes.DoctorGradeA {
+				t.Errorf("grade = %s, want A: the engine finding must not lower it", g)
+			}
+		})
+	}
+}
+
+// TestEngineCheckOldDriverBesideBrokenCopy checks that a copy that cannot run
+// keeps warn, and that its summary and explanation name the driver too.
+func TestEngineCheckOldDriverBesideBrokenCopy(t *testing.T) {
+	broken := engRecord(t, engine.Basalt, "basalt", engine.HealthBroken, "0.10.0", basaltDLLMissing)
+	src := engSource(map[engine.ID][]enginemgr.Record{engine.Basalt: {broken}}, nil)
+	r := engRunProfile(t, src, sparkWithDriver("600.10"), engine.Basalt)
+	if r.Status != apitypes.DoctorWarn {
+		t.Fatalf("status = %s, want warn", r.Status)
+	}
+	for _, want := range []string{"cublas64_13.dll", "600.10"} {
+		if !strings.Contains(r.Summary, want) {
+			t.Errorf("summary = %q, want %q", r.Summary, want)
+		}
+	}
+	if !strings.Contains(r.Explanation, "install Basalt again") || !strings.Contains(r.Explanation, "Update the NVIDIA driver.") {
+		t.Errorf("explanation = %q, want the install and the driver", r.Explanation)
+	}
+	if r.FieldNote != "FN-32" {
+		t.Errorf("field note = %q, want FN-32", r.FieldNote)
+	}
+}
+
+// releasesOf returns a release list of the tests with the latest version.
+func releasesOf(latest string, releases ...apitypes.EngineRelease) apitypes.EngineReleases {
+	checked := exampleTime
+	return apitypes.EngineReleases{CheckedAt: &checked, DefaultComparable: true, Latest: latest, Releases: releases}
+}
+
+// TestEngineCheckUpdateAvailable checks that a newer stable release is an
+// update: info, with the version, and no effect on the grade.
+func TestEngineCheckUpdateAvailable(t *testing.T) {
+	healthy := engRecord(t, engine.Basalt, "basalt", engine.HealthOK, "0.10.0")
+	src := engSource(map[engine.ID][]enginemgr.Record{engine.Basalt: {healthy}}, nil)
+	src.Releases = func(context.Context, engine.ID) (apitypes.EngineReleases, error) {
+		return releasesOf("0.11.0", apitypes.EngineRelease{Version: "0.11.0", Newer: true}), nil
+	}
+	r := engRunProfile(t, src, sparkWithDriver("621.12"), engine.Basalt)
+	if r.Status != apitypes.DoctorInfo {
+		t.Fatalf("status = %s, want info", r.Status)
+	}
+	if r.Summary != "Basalt 0.10.0 can run. Version 0.11.0 is available." {
+		t.Errorf("summary = %q", r.Summary)
+	}
+	if r.Explanation != "Open the Engines page to install it." {
+		t.Errorf("explanation = %q", r.Explanation)
+	}
+	if v, _ := evidenceOf(r, "update"); v != "0.11.0 available" {
+		t.Errorf("update = %q, want 0.11.0 available", v)
+	}
+	if g := engGrade(r); g != apitypes.DoctorGradeA {
+		t.Errorf("grade = %s, want A", g)
+	}
+}
+
+// TestEngineCheckUpdateIsCalm checks that the update read never makes the
+// check worse than ok: a read that is missing, failed, slow or not comparable
+// shows not checked, or no update, and the status stays ok.
+func TestEngineCheckUpdateIsCalm(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	newer := apitypes.EngineRelease{Version: "0.11.0", Newer: true}
+	tests := []struct {
+		name     string
+		releases func(context.Context, engine.ID) (apitypes.EngineReleases, error)
+		nilRead  bool
+		limit    time.Duration
+		want     string
+	}{
+		{"no check yet", func(context.Context, engine.ID) (apitypes.EngineReleases, error) {
+			res := releasesOf("0.11.0", newer)
+			res.CheckedAt = nil
+			return res, nil
+		}, false, 0, "not checked"},
+		{"a read that fails", func(context.Context, engine.ID) (apitypes.EngineReleases, error) {
+			return apitypes.EngineReleases{}, errors.New("example: the cache is unreadable")
+		}, false, 0, "not checked"},
+		{"no reader", nil, true, 0, "not checked"},
+		{"a read past the limit", func(context.Context, engine.ID) (apitypes.EngineReleases, error) {
+			<-release
+			return releasesOf("0.11.0", newer), nil
+		}, false, 10 * time.Millisecond, "not checked"},
+		{"a copy from another repository", func(context.Context, engine.ID) (apitypes.EngineReleases, error) {
+			res := releasesOf("0.11.0", newer)
+			res.DefaultComparable = false
+			return res, nil
+		}, false, 0, "not compared: the copy comes from another repository"},
+		{"a newer pre-release only", func(context.Context, engine.ID) (apitypes.EngineReleases, error) {
+			return releasesOf("", apitypes.EngineRelease{Version: "0.11.0-rc.1", Prerelease: true, Newer: true}), nil
+		}, false, 0, "no newer release"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			healthy := engRecord(t, engine.Basalt, "basalt", engine.HealthOK, "0.10.0")
+			src := engSource(map[engine.ID][]enginemgr.Record{engine.Basalt: {healthy}}, nil)
+			src.ReleaseLimit = tt.limit
+			if !tt.nilRead {
+				src.Releases = tt.releases
+			}
+			r := engRunProfile(t, src, sparkWithDriver("621.12"), engine.Basalt)
+			if r.Status != apitypes.DoctorOK || r.Summary != "Basalt 0.10.0 can run." {
+				t.Errorf("result = %s %q, want ok and %q", r.Status, r.Summary, "Basalt 0.10.0 can run.")
+			}
+			if v, _ := evidenceOf(r, "update"); v != tt.want {
+				t.Errorf("update = %q, want %q", v, tt.want)
+			}
+		})
+	}
+}
+
+// TestEngineCheckDriverAndUpdateOnlyForCopies checks that a missing engine
+// has no driver or update evidence: no copy, nothing to compare.
+func TestEngineCheckDriverAndUpdateOnlyForCopies(t *testing.T) {
+	src := engSource(nil, nil)
+	r := engRunProfile(t, src, sparkWithDriver("600.10"), engine.Basalt)
+	for _, label := range []string{"driver", "update"} {
+		if _, ok := evidenceOf(r, label); ok {
+			t.Errorf("evidence %q present for a missing engine", label)
+		}
+	}
 }

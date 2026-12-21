@@ -239,7 +239,7 @@ func Registry(deps Deps) []Check {
 		runtimeVCRedist(profile, deps.VCRuntime),
 		runtimeWebView2(deps.WebView2),
 	}
-	checks = append(checks, engineChecks(deps.Engines)...)
+	checks = append(checks, engineChecks(deps.Engines, profile)...)
 	return append(checks,
 		storageSpace(profile),
 		envWSL(deps.Env, deps.Memory),
