@@ -127,25 +127,37 @@ type record struct {
 	// set holds the other files of a GGUF split set, as the read saw them.
 	// The scan reads the first file again when one of them changes.
 	set []setFile
+	// partial is true when the scan ran out of budget before it could read
+	// or check the model. The model is left out for this scan, and the scan
+	// reads it again at the next list.
+	partial bool
 }
 
-// setFile is a later file of a GGUF split set, with its stamp after the read.
+// setFile is a later file of a GGUF split set, with the stamp that the read
+// of the first file saw.
 type setFile struct {
 	path    string
 	stamp   stamp
 	present bool
 }
 
-// setChanged reports whether a file of a set changed since the read: it came,
-// went, or has another size or time.
-func setChanged(set []setFile) bool {
+// checkSet reports whether a later file of a GGUF split set changed since the
+// read: it came, went, or has another size or time. It spends one unit of
+// budget for each file that it stats. complete is false when the budget ran
+// out before every file was checked, and then the set must not be served
+// from the cache.
+func checkSet(set []setFile, budget *int) (changed, complete bool) {
 	for _, f := range set {
+		if *budget <= 0 {
+			return false, false
+		}
+		*budget--
 		st, ok := setFileStamp(f.path)
 		if ok != f.present || (ok && !st.same(f.stamp)) {
-			return true
+			return true, true
 		}
 	}
-	return false
+	return false, true
 }
 
 var _ fleet.ModelSource = (*modelLibrary)(nil)
@@ -245,29 +257,29 @@ func (l *modelLibrary) scan(ctx context.Context) (*fleet.StaticModels, error) {
 			}
 		}
 	}
-	if limitHit {
-		problems[limitProblem] = fmt.Sprintf("the model folders hold more than %d entries, and one scan looks at %d", l.limit, l.limit)
-	}
-	l.report(ctx, problems)
-
 	seen := make(map[string]record, len(found))
 	var usable []candidate
 	for _, c := range found {
 		if _, dup := seen[c.path]; dup {
 			continue // a folder that is a root and a subfolder of another root
 		}
-		rec, ok, err := l.readOne(ctx, c)
+		rec, ok, err := l.readOne(ctx, c, &budget)
 		if err != nil {
 			return nil, fmt.Errorf("scan the model folders: %w", err)
 		}
 		if !ok {
 			continue // the file or folder vanished between the listing and the stat
 		}
+		limitHit = limitHit || rec.partial
 		seen[c.path] = rec
 		if rec.usable {
 			usable = append(usable, c)
 		}
 	}
+	if limitHit {
+		problems[limitProblem] = fmt.Sprintf("the model folders hold more than %d entries, and one scan looks at %d", l.limit, l.limit)
+	}
+	l.report(ctx, problems)
 	checkpoints := checkpointFolders(usable)
 	var entries []fleet.ModelEntry
 	ids := map[string]string{} // ID to path
@@ -384,24 +396,32 @@ func sortedKeys(m map[string]string) []string {
 // readOne returns what the scan knows about one candidate. It reads the
 // candidate only when it is new, when its stamp or its format changed, or
 // when a file of its GGUF split set changed, and it logs a problem that
-// differs from the problem of the read before. ok is false when the path is
-// no longer what the scan found. The error is only a context error.
-func (l *modelLibrary) readOne(ctx context.Context, c candidate) (record, bool, error) {
+// differs from the problem of the read before. budget is the budget of the
+// scan: the later files of a set spend it. ok is false when the path is no
+// longer what the scan found. The error is only a context error.
+func (l *modelLibrary) readOne(ctx context.Context, c candidate, budget *int) (record, bool, error) {
 	st, ok := stampOf(c)
 	if !ok {
 		l.log.DebugContext(ctx, "a model file or folder is gone or has changed its kind, so it is skipped", "path", c.path)
 		return record{}, false, nil
 	}
 	prev, known := l.files[c.path]
-	if known && prev.format == c.format && prev.stamp.same(st) && !setChanged(prev.set) {
-		return prev, true, nil
+	if known && prev.format == c.format && prev.stamp.same(st) && !prev.partial {
+		changed, complete := checkSet(prev.set, budget)
+		switch {
+		case !changed && complete:
+			return prev, true, nil
+		case !changed:
+			// The budget ran out before every later file was checked.
+			return record{format: c.format, stamp: st, partial: true}, true, nil
+		}
 	}
 	var rec record
 	switch c.format {
 	case engine.FormatBasaltPack:
 		rec = l.packRecord(ctx, c.path)
 	case engine.FormatGGUF:
-		rec = l.ggufRecord(ctx, c.path)
+		rec = l.ggufRecord(ctx, c.path, budget)
 	case engine.FormatSafetensors:
 		rec = l.checkpointRecord(ctx, c.path)
 	default:

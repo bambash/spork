@@ -100,15 +100,16 @@ Other answers:
 - **`key_scope`** from the gateway: the key has the scope `inference` and cannot start a load. Load
   the model first, or use a key with the scope `inference+models`.
 
-## A model is not on the Models page
+## A model is missing from the list
 
 Spork leaves out a GGUF model that it cannot serve. The daemon log, `logs\daemon.log` in the home
-folder, says why.
+folder, says why. Every warning gives `path`, the file that Spork read.
 
-| Warning | Cause | What to do |
-|---|---|---|
-| `a file of a split GGUF set is missing` | A model in several files lacks one of them. The log gives the number of the file. | Download the missing file into the same folder. The model appears when you open the **Models** page again. |
-| `a GGUF file is cut short` | A file is smaller than its tensor table states. The log gives `disk_bytes` and `stated_bytes`. | Let the download finish, or download the file again. The model appears when you open the **Models** page again. |
+| Warning | Cause | Log attributes | What to do |
+|---|---|---|---|
+| `a file of a split GGUF set is missing, so the model is left out` | A model in several files has a missing file, or fewer or more files than its set states. | `files` and `found` when the number differs. `file`, `files` and `name` for a missing file. | Download the missing file into the same folder. The model appears when you open the **Models** page again. |
+| `a file of a split GGUF set cannot be read, so the model is left out` | A file of the set is present, but Spork cannot read it. | `file`, `files`, `name` and `error`. The `error` gives the reason. | Download the file again. The model appears when you open the **Models** page again. |
+| `a GGUF file is cut short, so the model is left out` | A file is smaller than its tensor table states. | `file`, `files`, `name`, `disk_bytes` and `stated_bytes`, in bytes. | Let the download finish, or download the file again. The model appears when you open the **Models** page again. |
 
 ## A download stops
 

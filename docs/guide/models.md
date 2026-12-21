@@ -13,9 +13,9 @@ One scan reads at most 10,000 files and folders, over all model folders together
 hold more, some models can be missing from the **Models** page, and the daemon log says so. Keep
 other files out of the model folders.
 
-Spork leaves out a GGUF model with a missing or cut-short file, and the daemon log says which. The
-model appears when its files are whole. See
-[A model is not on the Models page](../troubleshooting.md#a-model-is-not-on-the-models-page).
+Spork leaves out a GGUF model with a missing, unreadable or cut-short file, and the daemon log says
+which. The model appears when its files are whole. See
+[A model is missing from the list](../troubleshooting.md#a-model-is-missing-from-the-list).
 
 Spork has two kinds of model folder:
 

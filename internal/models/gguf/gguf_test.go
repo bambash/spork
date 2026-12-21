@@ -642,6 +642,13 @@ func TestReadSplitSet(t *testing.T) {
 			{Path: filepath.Join(dir, names[1]), Present: true, DiskBytes: int64(len(second)), StatedBytes: int64(len(second)), StatedExact: true},
 			{Path: filepath.Join(dir, names[2]), Present: true, DiskBytes: int64(len(third)), StatedBytes: int64(len(third)), StatedExact: true},
 		}
+		// The other files carry the time of the stat that Read made.
+		for i := 1; i < len(want); i++ {
+			if info.Files[i].ModTime.IsZero() {
+				t.Errorf("file %d has no modification time", i+1)
+			}
+			want[i].ModTime = info.Files[i].ModTime
+		}
 		if !slices.Equal(info.Files, want) {
 			t.Errorf("Files = %+v, want %+v", info.Files, want)
 		}

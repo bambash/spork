@@ -23,7 +23,13 @@ const (
 // complete split set, is a model that llama.cpp can serve. A later file of a
 // set, a projector and an adapter are no models of their own, and are left
 // out without a warning.
-func (l *modelLibrary) ggufRecord(ctx context.Context, path string) record {
+func (l *modelLibrary) ggufRecord(ctx context.Context, path string, budget *int) record {
+	if *budget < 0 {
+		// Earlier files of this scan spent the budget on later files of their
+		// sets. The reader stats the later files of this set too, so the file
+		// waits for the next scan.
+		return record{partial: true}
+	}
 	info, err := l.readGGUF(ctx, path)
 	switch {
 	case ctx.Err() != nil:
@@ -40,11 +46,19 @@ func (l *modelLibrary) ggufRecord(ctx context.Context, path string) record {
 			"file", path, "kind", string(info.Kind))
 		return record{}
 	case !info.Complete():
+		set, ok := ggufSet(path, info, budget)
+		if !ok {
+			return record{partial: true}
+		}
 		rec := ggufIncomplete(info)
-		rec.set = ggufSet(path, info)
+		rec.set = set
 		return rec
 	}
-	return record{entry: ggufEntry(path, info), usable: true, set: ggufSet(path, info)}
+	set, ok := ggufSet(path, info, budget)
+	if !ok {
+		return record{partial: true}
+	}
+	return record{entry: ggufEntry(path, info), usable: true, set: set}
 }
 
 // ggufIncomplete returns the record of a GGUF model that is not complete. It
@@ -70,23 +84,34 @@ func ggufIncomplete(info *gguf.Info) record {
 	return record{problem: ggufMissingProblem, attrs: []any{"files", want}}
 }
 
-// ggufSet returns the other files of the split set of path, with their
-// stamps after the read. A file whose presence or size differs from what the
-// read saw changed during the read: it gets a stamp that no stat gives, so
-// the next scan reads the set again.
-func ggufSet(path string, info *gguf.Info) []setFile {
-	var set []setFile
+// ggufSet returns the other files of the split set of path, with the stamps
+// that the read saw. Each later file, present or not, spends one unit of
+// budget, so a file that states many names cannot make the scan check more
+// files than its budget allows. ok is false when the budget ran out: the set
+// is then not complete for this scan, and the caller leaves the model out.
+// The budget may go below zero, which stops the reads of the rest of the scan.
+func ggufSet(path string, info *gguf.Info, budget *int) (set []setFile, ok bool) {
+	var names []gguf.File
 	for _, f := range info.Files {
-		if f.Path == path {
-			continue
+		if f.Path != path {
+			names = append(names, f)
 		}
-		st, ok := setFileStamp(f.Path)
-		if ok != f.Present || (ok && st.size != f.DiskBytes) {
-			st, ok = stamp{size: -1}, true
-		}
-		set = append(set, setFile{path: f.Path, stamp: st, present: ok})
 	}
-	return set
+	*budget -= len(names)
+	if *budget < 0 {
+		return nil, false
+	}
+	set = make([]setFile, 0, len(names))
+	for _, f := range names {
+		sf := setFile{path: f.Path, present: f.Present}
+		if f.Present {
+			// The reader took this size and time from one stat, before it
+			// opened the file.
+			sf.stamp = stamp{size: f.DiskBytes, modTime: f.ModTime}
+		}
+		set = append(set, sf)
+	}
+	return set, true
 }
 
 // ggufEntry returns the model that a GGUF file gives. The served name comes

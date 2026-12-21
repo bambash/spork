@@ -510,3 +510,155 @@ func TestModelLibraryKeepsFileProblemsOutOfTheModelList(t *testing.T) {
 		}
 	}
 }
+
+func TestModelLibraryServesASetAgainOnlyWhenEveryLaterFileIsWhole(t *testing.T) {
+	buf := &syncBuffer{}
+	root := t.TempDir()
+	first := filepath.Join(root, "heron", "heron-7b-00001-of-00002.gguf")
+	second := filepath.Join(root, "heron", "heron-7b-00002-of-00002.gguf")
+	writeGGUF(t, first, append(ggufModel("Heron 7B", "heron", 4096), ggufSplit(0, 2)...)...)
+	whole := ggufTensorBytes(ggufSplit(1, 2)...)
+	writeFile(t, second, whole)
+	ctx := context.Background()
+
+	l := newModelLibrary([]string{root}, testLogger(buf))
+	got, err := l.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Ref.Path != first {
+		t.Fatalf("List of the whole set = %+v, want the set at %s", got, first)
+	}
+
+	st, err := os.Stat(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, second, whole[:len(whole)-10])
+	got, err = l.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("List after the second file is cut = %+v, want no model", got)
+	}
+	if w := warnLines(buf); !anyContains(w, ggufCutProblem) || !anyContains(w, "file=2") {
+		t.Errorf("WARN lines = %q, want the cut warning for file 2; log:\n%s", w, buf.String())
+	}
+	after, err := os.Stat(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Size() != st.Size() || !after.ModTime().Equal(st.ModTime()) {
+		t.Errorf("the first file changed during the test")
+	}
+}
+
+func TestModelLibraryBoundsTheLaterFilesOfASetByTheBudget(t *testing.T) {
+	buf := &syncBuffer{}
+	root := t.TempDir()
+	for _, name := range []string{"aspen", "birch", "cedar"} {
+		writeGGUF(t, filepath.Join(root, name+"-00001-of-01024.gguf"), append(ggufModel(name, "aspen", 4096), ggufSplit(0, 1024)...)...)
+	}
+	ctx := context.Background()
+	l := newModelLibrary([]string{root}, testLogger(buf))
+	l.limit = 100
+	reads := 0
+	readGGUF := l.readGGUF
+	l.readGGUF = func(ctx context.Context, p string) (*gguf.Info, error) {
+		reads++
+		return readGGUF(ctx, p)
+	}
+
+	got, err := l.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("List = %+v, want no model: the budget ran out", got)
+	}
+	if reads != 1 {
+		t.Errorf("reads = %d, want 1: the reads after the budget ran out must wait", reads)
+	}
+	if !strings.Contains(buf.String(), "the model folders hold more entries than one scan looks at") {
+		t.Errorf("no limit warning; log:\n%s", buf.String())
+	}
+	for path, rec := range l.files {
+		if len(rec.set) > l.limit {
+			t.Errorf("record %s holds %d later files, more than the budget %d", path, len(rec.set), l.limit)
+		}
+	}
+
+	if _, err := l.List(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if reads != 2 {
+		t.Errorf("reads after the second list = %d, want 2: a partial model is read again at each list", reads)
+	}
+}
+
+func TestModelLibraryKeepsASingleFileModelAtTheBudgetLimit(t *testing.T) {
+	buf := &syncBuffer{}
+	root := t.TempDir()
+	writeGGUF(t, filepath.Join(root, "tern.gguf"), ggufModel("Tern", "tern", 4096)...)
+	l := newModelLibrary([]string{root}, testLogger(buf))
+	l.limit = 1 // the one folder entry uses the whole budget
+
+	got, err := l.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("List = %+v, want the single-file model", got)
+	}
+	if strings.Contains(buf.String(), "the model folders hold more than") {
+		t.Errorf("a single file caused the limit warning; log:\n%s", buf.String())
+	}
+}
+
+func TestGGUFSetSpendsOneUnitForEachLaterFile(t *testing.T) {
+	first := "/models/heron-00001-of-00003.gguf"
+	info := &gguf.Info{Files: []gguf.File{
+		{Path: first, Present: true},
+		{Path: "/models/heron-00002-of-00003.gguf", Present: true, DiskBytes: 40, ModTime: time.Unix(100, 0)},
+		{Path: "/models/heron-00003-of-00003.gguf", Present: false},
+	}}
+	budget := 2
+	set, ok := ggufSet(first, info, &budget)
+	if !ok || budget != 0 || len(set) != 2 {
+		t.Fatalf("ggufSet = %+v, %v, budget %d; want two later files, ok, budget 0", set, ok, budget)
+	}
+	if set[0].stamp != (stamp{size: 40, modTime: time.Unix(100, 0)}) || set[1].present {
+		t.Errorf("set = %+v, want the stamp of the read and an absent third file", set)
+	}
+
+	budget = 1
+	if set, ok := ggufSet(first, info, &budget); ok || set != nil || budget != -1 {
+		t.Errorf("ggufSet over the budget = %+v, %v, budget %d; want nil, not ok, budget -1", set, ok, budget)
+	}
+}
+
+func TestCheckSetStopsAtTheBudget(t *testing.T) {
+	dir := t.TempDir()
+	a := filepath.Join(dir, "a.gguf")
+	writeFile(t, a, []byte("one"))
+	st, ok := setFileStamp(a)
+	if !ok {
+		t.Fatal("setFileStamp: no stamp for a regular file")
+	}
+	set := []setFile{{path: a, stamp: st, present: true}, {path: a, stamp: st, present: true}}
+
+	budget := 1
+	if changed, complete := checkSet(set, &budget); changed || complete || budget != 0 {
+		t.Errorf("checkSet with budget 1 = %v, %v, budget %d; want not changed, not complete, budget 0", changed, complete, budget)
+	}
+	budget = 2
+	if changed, complete := checkSet(set, &budget); changed || !complete || budget != 0 {
+		t.Errorf("checkSet with budget 2 = %v, %v, budget %d; want not changed, complete, budget 0", changed, complete, budget)
+	}
+	writeFile(t, a, []byte("three"))
+	budget = 2
+	if changed, _ := checkSet(set, &budget); !changed {
+		t.Error("checkSet did not see a changed file")
+	}
+}
