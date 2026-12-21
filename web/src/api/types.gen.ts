@@ -2888,6 +2888,11 @@ export interface FailureAdvice {
    * empty list when no line is.
    */
   harmless_lines: number /* int */[];
+  /**
+   * ReportURL is the address of the new-issue page of the repository. It is
+   * set only for the action "report", and it carries no text of the failure.
+   */
+  report_url?: string;
 }
 /**
  * AdviceActionLoadAgain loads the same model with its saved settings.

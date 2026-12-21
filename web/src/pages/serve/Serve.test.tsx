@@ -10,6 +10,7 @@ import { PLAIN_SPEECH_KEY, PrefsProvider } from "../../app/prefs";
 import { signedInApi, testApi, type TestApi } from "../../test/api";
 import { FakeDaemon, fakeInstance, fakeModel } from "../../test/fakeDaemon";
 import { settleUntil } from "../../test/sessionEnv";
+import failureStyles from "./FailureAdvice.module.css";
 import { Serve } from "./Serve";
 
 let current: TestApi | null = null;
@@ -218,7 +219,8 @@ describe("Serve", () => {
     expect(await within(running()).findByText("Failed")).toBeInTheDocument();
     const alert = await screen.findByRole("alert");
     expect(within(alert).getByText("The model did not load.")).toBeInTheDocument();
-    expect(within(alert).getByText("The engine ran out of memory while it read the model.")).toBeInTheDocument();
+    expect(within(alert).getByText(/Spork cannot tell why the load failed/)).toBeInTheDocument();
+    expect(screen.getByText("The engine ran out of memory while it read the model.")).not.toBeVisible();
     const log = document.querySelector("pre");
     expect(log?.textContent).toBe("line one\nline two");
   });
@@ -579,5 +581,102 @@ describe("Serve", () => {
     expect(
       await within(runningRegion).findByText(/Spork loaded Demo Chat 1B again at .+, because the load of Other Demo 3B on demand failed\./),
     ).toBeInTheDocument();
+  });
+  /** The advice of a failed load, as the daemon sends it. */
+  const refusedAdvice = {
+    code: "setting_refused",
+    certain: true,
+    cause: "The engine refused the launch setting context.",
+    next_step: "Open the launch settings and load again.",
+    action: "launch_settings",
+    field_note: "FN-37",
+    setting: "context",
+    harmless_lines: [],
+  };
+
+  test("launch settings action opens the settings of the model", async () => {
+    const daemon = new FakeDaemon();
+    const user = userEvent.setup();
+    await renderServe(daemon);
+    await startLoad(user);
+    await waitFor(() => expect(daemon.starts).toHaveLength(1));
+    daemon.updateInstance("i-test0001", {
+      state: "failed",
+      failure: { class: "refused_setting", code: "engine_exited", message: "The engine stopped.", log_tail: [], advice: refusedAdvice },
+    });
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText("The engine refused the launch setting context.")).toBeInTheDocument();
+    await user.click(within(alert).getByRole("button", { name: "Open launch settings" }));
+    const row = await screen.findByRole("button", { name: /^Demo Chat 1B/ });
+    expect(row).toHaveAttribute("aria-expanded", "true");
+    await waitFor(() => expect(rowRegion().contains(document.activeElement)).toBe(true));
+  });
+
+  test("load again starts the same model", async () => {
+    const daemon = new FakeDaemon();
+    const user = userEvent.setup();
+    await renderServe(daemon);
+    await startLoad(user);
+    await waitFor(() => expect(daemon.starts).toHaveLength(1));
+    daemon.updateInstance("i-test0001", {
+      state: "failed",
+      failure: {
+        class: "port_in_use", code: "load_failed", message: "The port was in use.", log_tail: [],
+        advice: { ...refusedAdvice, code: "port_in_use", action: "load_again", setting: "", cause: "Another program took the port.", next_step: "Load the model again." },
+      },
+    });
+    const alert = await screen.findByRole("alert");
+    await user.click(within(alert).getByRole("button", { name: "Load again" }));
+    await waitFor(() => expect(daemon.starts).toHaveLength(2));
+  });
+
+  test("a refusal with advice shows its next step", async () => {
+    const daemon = new FakeDaemon();
+    daemon.refuseStart = {
+      status: 422, code: "launch_refused", message: "The engine refused a launch setting.",
+      detail: { advice: refusedAdvice },
+    };
+    const user = userEvent.setup();
+    await renderServe(daemon);
+    await startLoad(user);
+    const alert = await within(rowRegion()).findByRole("alert");
+    expect(
+      within(alert).getByText("The engine refused the launch setting context. Next step: Open the launch settings and load again."),
+    ).toBeInTheDocument();
+    expect(within(alert).queryByText("The engine refused a launch setting.")).not.toBeInTheDocument();
+  });
+
+  test("a malformed detail.advice gives today's refusal message", async () => {
+    const daemon = new FakeDaemon();
+    daemon.refuseStart = {
+      status: 422, code: "launch_refused", message: "The engine refused a launch setting.",
+      detail: { advice: { code: 7 } },
+    };
+    const user = userEvent.setup();
+    await renderServe(daemon);
+    await startLoad(user);
+    const alert = await within(rowRegion()).findByRole("alert");
+    expect(within(alert).getByText("The engine refused a launch setting.")).toBeInTheDocument();
+  });
+
+  test("FailureAdvice dims harmless lines", async () => {
+    const daemon = new FakeDaemon();
+    const user = userEvent.setup();
+    await renderServe(daemon);
+    await startLoad(user);
+    await waitFor(() => expect(daemon.starts).toHaveLength(1));
+    daemon.updateInstance("i-test0001", {
+      state: "failed",
+      failure: {
+        class: "out_of_memory", code: "load_failed", message: "The engine ran out of memory.",
+        log_tail: ["expected start line", "cudamalloc failed"],
+        advice: { ...refusedAdvice, code: "gpu_memory", action: "launch_settings", cause: "The model did not fit.", next_step: "Load a smaller variant.", harmless_lines: [0] },
+      },
+    });
+    await screen.findByRole("alert");
+    const dimmed = String(failureStyles.dimmed);
+    expect(screen.getByText("expected start line").className).toContain(dimmed);
+    expect(screen.getByText("cudamalloc failed").className).not.toContain(dimmed);
+    expect(screen.getByText("The dimmed lines are expected at the start of the engine. They are not the cause.")).toBeInTheDocument();
   });
 });

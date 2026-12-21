@@ -15,6 +15,7 @@ import (
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/engine"
 	"github.com/bambash/spork/internal/machine"
+	"github.com/bambash/spork/internal/version"
 )
 
 // dropKey removes every member with the name from a decoded JSON document.
@@ -390,5 +391,45 @@ func TestFactsReadEndsWithTheManagerContext(t *testing.T) {
 	}
 	if got.DriverVersion != "" {
 		t.Errorf("driver version = %q after the context ended, want none", got.DriverVersion)
+	}
+}
+
+// The report action carries the address of the new-issue page, and no other
+// action does.
+func TestReportActionCarriesTheAddress(t *testing.T) {
+	report := adviceOf(advisor.Advice{Code: "unknown", Cause: "c", NextStep: "n", Action: advisor.ActionReport})
+	if report.ReportURL != version.NewIssueURL() {
+		t.Errorf("report_url = %q, want %q", report.ReportURL, version.NewIssueURL())
+	}
+	for _, action := range []advisor.Action{advisor.ActionNone, advisor.ActionLoadAgain, advisor.ActionLaunchSettings, advisor.ActionDoctor} {
+		got := adviceOf(advisor.Advice{Code: "x", Cause: "c", NextStep: "n", Action: action})
+		if got.ReportURL != "" {
+			t.Errorf("action %q carries report_url %q, want none", action, got.ReportURL)
+		}
+	}
+}
+
+// A stored report address is never used: the restored advice carries the
+// address of the build.
+func TestStoredReportAddressIsIgnored(t *testing.T) {
+	h := newHarness(t)
+	started := h.start(map[string]any{"fail": "refuse"})
+	h.ended(started.ID)
+
+	again := h.rewriteStateFile(t, func(doc any) {
+		editAdvice(doc, func(a map[string]any) {
+			a["action"] = "report"
+			a["report_url"] = "https://example.invalid/elsewhere"
+		})
+	})
+	got, ok := again.m.Get(started.ID)
+	if !ok || got.Failure == nil || got.Failure.Advice == nil {
+		t.Fatalf("the restored instance %s has no advice", started.ID)
+	}
+	if got.Failure.Advice.Action != apitypes.AdviceActionReport {
+		t.Fatalf("restored action = %q, want report", got.Failure.Advice.Action)
+	}
+	if got.Failure.Advice.ReportURL != version.NewIssueURL() {
+		t.Errorf("report_url = %q, want the address of the build", got.Failure.Advice.ReportURL)
 	}
 }
