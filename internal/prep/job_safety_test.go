@@ -341,14 +341,18 @@ func TestSourceFilesAreNeverTouched(t *testing.T) {
 	}
 }
 
-// checkpointFolder makes a checkpoint folder with three files, one in a nested
-// folder, and puts it in the library of the harness as the source.
+// checkpointFolder makes a checkpoint folder with the files that the DeepSeek recipe
+// needs at its root, and one more file in a nested folder. It puts the folder in the
+// library of the harness as the source.
 func checkpointFolder(t *testing.T, h *harness) string {
 	t.Helper()
 	folder := filepath.Join(filepath.Dir(h.src.Path), "Example-35B-A3B")
 	files := []string{
 		filepath.Join(folder, "config.json"),
 		filepath.Join(folder, "model-00001.safetensors"),
+		filepath.Join(folder, "model.safetensors.index.json"),
+		filepath.Join(folder, "tokenizer.json"),
+		filepath.Join(folder, "tokenizer_config.json"),
 		filepath.Join(folder, "nested", "tokenizer.json"),
 	}
 	var total int64

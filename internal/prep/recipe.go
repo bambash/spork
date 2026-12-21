@@ -74,6 +74,31 @@ const (
 	QuantNVFP4ModelOptMixed Quant = "nvfp4_modelopt_mixed"
 )
 
+// Shards names the weight files that the converter reads from a checkpoint folder.
+type Shards string
+
+const (
+	// ShardsNumbered is the numbered shard pattern model-NNNNN-of-NNNNN.safetensors.
+	// The converter reads a folder of these shards and refuses a single model.safetensors.
+	ShardsNumbered Shards = "numbered"
+)
+
+// FileRule is the files that the converter needs in a checkpoint folder before it
+// converts anything. Prep checks the names only. The zero value checks nothing.
+type FileRule struct {
+	// Shards is the shard pattern that the folder must hold at least one of. The
+	// zero value checks no shard.
+	Shards Shards
+	// Required lists the names of the files that the folder must hold, in the order
+	// of the check. A directory with a name does not count.
+	Required []string
+}
+
+// isZero reports whether the rule checks nothing.
+func (f FileRule) isZero() bool {
+	return f.Shards == "" && len(f.Required) == 0
+}
+
 // ConfigRule is what config.json of a checkpoint must state for the recipe. Prep
 // reads it before a job starts. The zero value checks nothing.
 type ConfigRule struct {
@@ -127,6 +152,10 @@ type Recipe struct {
 	// Config is what config.json of a checkpoint must state. The zero value
 	// checks nothing.
 	Config ConfigRule
+	// Files is what the folder of a checkpoint must hold. The zero value checks
+	// nothing. A rule is set only where the converter's own code path reads the
+	// file, and the source of the rule is named beside the recipe.
+	Files FileRule
 	// GGUFArchitectures lists the general.architecture values of GGUF files of
 	// the family. Such a file is offered the recipe and is always refused with
 	// prep_source_not_nvfp4, because the converter takes the family only as a
@@ -172,6 +201,11 @@ var recipeTable = []Recipe{
 		MinFreeRAM:     minFreeRAM,
 		Measured:       false,
 		FieldNotes:     fieldNotes,
+		// The shards come from Checkpoint, which takes the numbered pattern
+		// (checkpoint.py, line 42; convert_sources.py, from_checkpoint, line 77). No
+		// tokenizer file is named: tokenizer_kv takes tokenizer.json or tiktoken.model
+		// (checkpoint.py, lines 78 to 83).
+		Files: FileRule{Shards: ShardsNumbered},
 	},
 	{
 		ID:             "checkpoint-deepseek41",
@@ -184,6 +218,11 @@ var recipeTable = []Recipe{
 		MinFreeRAM:     minFreeRAM,
 		Measured:       false,
 		FieldNotes:     fieldNotes,
+		// The shards are named by model.safetensors.index.json, which Shards reads
+		// (checkpoint_deepseek41.py, lines 167 and 171). The build reads the two
+		// tokenizer files without a guard (checkpoint_deepseek41.py, lines 544 and
+		// 545, and deepseek41_release.py, lines 98 and 99).
+		Files: FileRule{Required: []string{"model.safetensors.index.json", "tokenizer.json", "tokenizer_config.json"}},
 	},
 	{
 		ID:             "checkpoint-qwen35",
@@ -209,6 +248,10 @@ var recipeTable = []Recipe{
 			},
 			Quant: QuantNVFP4,
 		},
+		// The shards come from Checkpoint (checkpoint.py, line 42). tokenizer_kv
+		// (checkpoint.py, lines 81, 84 and 85) reads tokenizer.json and
+		// tokenizer_config.json at the folder root.
+		Files:             FileRule{Shards: ShardsNumbered, Required: []string{"tokenizer.json", "tokenizer_config.json"}},
 		GGUFArchitectures: []string{"qwen35"},
 	},
 	{
@@ -229,6 +272,10 @@ var recipeTable = []Recipe{
 			TextModelType: "muse_glimmer_text",
 			Quant:         QuantNVFP4ModelOptMixed,
 		},
+		// The shards come from Checkpoint (checkpoint.py, line 42), and the tokenizer
+		// from tokenizer_kv, as for the Qwen3.5 recipe (checkpoint_museglimmer.py,
+		// line 315).
+		Files: FileRule{Shards: ShardsNumbered, Required: []string{"tokenizer.json", "tokenizer_config.json"}},
 	},
 }
 
@@ -240,6 +287,7 @@ func (r Recipe) clone() Recipe {
 	r.GGUFArchitectures = slices.Clone(r.GGUFArchitectures)
 	r.Config.TextAbsent = slices.Clone(r.Config.TextAbsent)
 	r.Config.TextInts = maps.Clone(r.Config.TextInts)
+	r.Files.Required = slices.Clone(r.Files.Required)
 	return r
 }
 
