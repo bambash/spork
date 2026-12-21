@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/config"
@@ -43,6 +46,15 @@ func DefaultUVPins() map[string]UVPin {
 // program, so a changed program is found before it runs.
 const uvRecordName = "spork-uv.json"
 
+const (
+	// uvDownloadPrefix begins the name of the download of uv in tools\uv,
+	// followed by the version and ".zip".
+	uvDownloadPrefix = ".download-"
+	// uvUnpackPrefix begins the name of the unpack folder of uv in tools\uv,
+	// followed by the version.
+	uvUnpackPrefix = ".unpack-"
+)
+
 type uvRecord struct {
 	Version       string `json:"version"`
 	ArchiveSHA256 string `json:"archive_sha256"`
@@ -67,10 +79,15 @@ func (in *Installer) ensureUV(ctx context.Context, progress func(done, total int
 		return "", "", fail(apitypes.InstallFailureUVNotPinned, "The pinned uv for %s is not valid.", in.platform)
 	}
 	root := filepath.Join(in.layout.ToolsDir(), "uv")
-	// A failed or cancelled step leaves no download or unpack behind.
+	// A failed or cancelled step leaves no download or unpack behind, unless
+	// another process holds its lock.
 	defer func() {
 		if err != nil {
-			removeUVLeftovers(root, pin.Version)
+			if rmErr := removeUVLeftovers(root, pin.Version); errors.Is(rmErr, errLockNotTaken) {
+				in.log.Warn("a lock file of a uv download is held or could not be taken, so its files stay", "version", pin.Version)
+			} else if rmErr != nil {
+				in.log.Warn("the files of a uv step that did not end stay", "version", pin.Version, "cause", cause(rmErr))
+			}
 		}
 	}()
 	dir := filepath.Join(root, pin.Version)
@@ -92,7 +109,7 @@ func (in *Installer) ensureUV(ctx context.Context, progress func(done, total int
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return "", "", fmt.Errorf("make the uv folder: %w", err)
 	}
-	zipPath := filepath.Join(root, ".download-"+pin.Version+".zip")
+	zipPath := filepath.Join(root, uvDownloadPrefix+pin.Version+".zip")
 	if _, err := in.fetch.Download(ctx, fetch.DownloadRequest{
 		URL: pin.URL, Dest: zipPath, Size: pin.Size, SHA256: pin.SHA256, Progress: progress,
 	}); err != nil {
@@ -109,7 +126,7 @@ func (in *Installer) ensureUV(ctx context.Context, progress func(done, total int
 		}
 	}
 	defer os.Remove(zipPath)
-	unpack := filepath.Join(root, ".unpack-"+pin.Version)
+	unpack := filepath.Join(root, uvUnpackPrefix+pin.Version)
 	if err := removeAllRetry(unpack); err != nil {
 		return "", "", fmt.Errorf("remove an old unpack of uv: %w", err)
 	}
@@ -133,13 +150,96 @@ func (in *Installer) ensureUV(ctx context.Context, progress func(done, total int
 	return exe, pin.Version, nil
 }
 
-// removeUVLeftovers removes the download of uv of a version, its partial
-// file and its unpack folder.
-func removeUVLeftovers(root, version string) {
-	zipPath := filepath.Join(root, ".download-"+version+".zip")
-	for _, p := range []string{zipPath, zipPath + ".part", zipPath + ".part.json", filepath.Join(root, ".unpack-"+version)} {
-		_ = removeAllRetry(p)
+// uvPaths returns the paths in root of the download and the unpack of uv of a
+// version: the zip, its part and state files, and the unpack folder. locks are
+// the lock files of package fetch that guard them.
+func uvPaths(root, version string) (data, locks []string) {
+	zipPath := filepath.Join(root, uvDownloadPrefix+version+".zip")
+	unpack := filepath.Join(root, uvUnpackPrefix+version)
+	return []string{zipPath, zipPath + ".part", zipPath + ".part.json", unpack},
+		[]string{zipPath + downloadLockSuffix, unpack + unpackLockSuffix}
+}
+
+// removeUVLeftovers removes the download of uv of a version, its part files,
+// its unpack folder and their lock files. It holds the locks of the download
+// and of the unpack while it removes, so no download or unpack of the version
+// starts in between in any process. When another holder has a lock, it
+// removes nothing and returns an error that wraps errLockNotTaken. A root
+// that is gone holds nothing.
+func removeUVLeftovers(root, version string) error {
+	if _, err := os.Lstat(root); errors.Is(err, fs.ErrNotExist) {
+		return nil
 	}
+	data, locks := uvPaths(root, version)
+	release, err := holdLocks(locks)
+	if err != nil {
+		return fmt.Errorf("remove the files of uv %s: %w", version, err)
+	}
+	var errs []error
+	for _, p := range data {
+		if err := removeAllRetry(p); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if err := release(); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+// uvLeftoverVersion returns the version that the name of an entry in tools\uv
+// carries: a download, its part, state or lock file, an unpack folder, or the
+// lock file of an unpack. dir says that the entry is a folder. ok is false for
+// any other name, and for a version that ValidVersion refuses.
+func uvLeftoverVersion(name string, dir bool) (version string, ok bool) {
+	if rest, found := strings.CutPrefix(name, uvDownloadPrefix); found && !dir {
+		// The longest suffix first: a pre-release version can itself end in
+		// ".zip".
+		for _, suffix := range []string{".zip" + downloadLockSuffix, ".zip.part.json", ".zip.part", ".zip"} {
+			if v, cut := strings.CutSuffix(rest, suffix); cut {
+				return v, ValidVersion(v)
+			}
+		}
+		return "", false
+	}
+	if rest, found := strings.CutPrefix(name, uvUnpackPrefix); found {
+		if !dir {
+			var cut bool
+			if rest, cut = strings.CutSuffix(rest, unpackLockSuffix); !cut {
+				return "", false
+			}
+		}
+		return rest, ValidVersion(rest)
+	}
+	return "", false
+}
+
+// uvLeftovers reads root, the uv folder, and returns each version that a name
+// of a download or an unpack carries, once and sorted. other are the paths of
+// the entries whose name begins as a download or an unpack and carries no
+// valid version. A root that is gone holds nothing.
+func uvLeftovers(root string) (versions, other []string, err error) {
+	entries, err := os.ReadDir(root)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("read the uv folder: %w", err)
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if v, ok := uvLeftoverVersion(name, e.IsDir()); ok {
+			if !slices.Contains(versions, v) {
+				versions = append(versions, v)
+			}
+			continue
+		}
+		if strings.HasPrefix(name, uvDownloadPrefix) || strings.HasPrefix(name, uvUnpackPrefix) {
+			other = append(other, filepath.Join(root, name))
+		}
+	}
+	slices.Sort(versions)
+	return versions, other, nil
 }
 
 // uvEnv returns the environment of "uv sync". It keeps the system variables
