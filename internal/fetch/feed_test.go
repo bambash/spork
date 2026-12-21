@@ -1080,6 +1080,162 @@ func TestParseReleases(t *testing.T) {
 	}
 }
 
+// digestHex is the SHA-256 of an empty text, in lower case.
+const digestHex = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+// digestAssetList is a release with one asset of invented size. The digest
+// field is put in as given; an empty value leaves the field out.
+func digestAssetList(digestField string) string {
+	field := ""
+	if digestField != "" {
+		field = `, "digest": ` + digestField
+	}
+	return fmt.Sprintf(`[{"tag_name": "v1.4.0", "assets": [
+		{"name": "pear-engine-1.4.0-windows-arm64.zip", "size": 1024,
+		 "browser_download_url": "https://downloads.example/orchard/pear-engine-1.4.0-windows-arm64.zip"%s}
+	]}]`, field)
+}
+
+func TestAssetDigestTable(t *testing.T) {
+	tests := []struct {
+		name  string
+		field string // the digest field as JSON text, or "" for no field
+		want  string // the digest in lower case, or "" for none
+	}{
+		{"a good digest", `"sha256:` + digestHex + `"`, digestHex},
+		{"upper-case hex", `"sha256:` + strings.ToUpper(digestHex) + `"`, digestHex},
+		{"mixed-case hex", `"sha256:` + strings.ToUpper(digestHex[:10]) + digestHex[10:] + `"`, digestHex},
+		{"a missing field", "", ""},
+		{"an empty string", `""`, ""},
+		{"null", `null`, ""},
+		{"sha512", `"sha512:` + strings.Repeat("ab", 64) + `"`, ""},
+		{"an upper-case algorithm name", `"SHA256:` + digestHex + `"`, ""},
+		{"63 hex digits", `"sha256:` + digestHex[1:] + `"`, ""},
+		{"65 hex digits", `"sha256:` + digestHex + `0"`, ""},
+		{"a non-hex character", `"sha256:` + digestHex[:63] + `g"`, ""},
+		{"a space inside", `"sha256:` + digestHex[:32] + ` ` + digestHex[33:] + `"`, ""},
+		{"a leading space", `" sha256:` + digestHex + `"`, ""},
+		{"a trailing space", `"sha256:` + digestHex + ` "`, ""},
+		{"no prefix", `"` + digestHex + `"`, ""},
+		{"a number", `12`, ""},
+		{"a list", `["sha256:` + digestHex + `"]`, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, _, err := parseReleases([]byte(digestAssetList(tt.field)))
+			if err != nil {
+				t.Fatalf("parseReleases: %v, want the release list read", err)
+			}
+			if len(got) != 1 || len(got[0].Assets) != 1 {
+				t.Fatalf("parseReleases = %+v, want one release with one asset", got)
+			}
+			a := got[0].Assets[0]
+			if a.Name != "pear-engine-1.4.0-windows-arm64.zip" || a.Size != 1024 {
+				t.Errorf("asset = %+v, want its name and size", a)
+			}
+			if a.SHA256.Hex() != tt.want || a.SHA256.Has() != (tt.want != "") {
+				t.Errorf("digest = %q (has %t), want %q", a.SHA256.Hex(), a.SHA256.Has(), tt.want)
+			}
+		})
+	}
+}
+
+func TestAssetDigestTwoAssets(t *testing.T) {
+	body := `[{"tag_name": "v1.4.0", "assets": [
+		{"name": "pear-engine-1.4.0-windows-arm64.zip", "size": 1024, "digest": "sha256:` + digestHex + `"},
+		{"name": "pear-engine-1.4.0-notes.txt", "size": 12}
+	]}]`
+	got, _, err := parseReleases([]byte(body))
+	if err != nil {
+		t.Fatalf("parseReleases: %v", err)
+	}
+	want := []Asset{
+		{Name: "pear-engine-1.4.0-windows-arm64.zip", Size: 1024, SHA256: mustDigest(t, digestHex)},
+		{Name: "pear-engine-1.4.0-notes.txt", Size: 12},
+	}
+	if len(got) != 1 || !reflect.DeepEqual(got[0].Assets, want) {
+		t.Errorf("assets = %+v, want %+v", got, want)
+	}
+	if !got[0].Assets[0].SHA256.Has() || got[0].Assets[1].SHA256.Has() {
+		t.Errorf("Has = %t and %t, want true and false", got[0].Assets[0].SHA256.Has(), got[0].Assets[1].SHA256.Has())
+	}
+}
+
+// mustDigest returns the digest of the text in the feed form.
+func mustDigest(t *testing.T, hexText string) Digest {
+	t.Helper()
+	d, ok := parseDigest(digestPrefix + hexText)
+	if !ok {
+		t.Fatalf("parseDigest(%q) refused", hexText)
+	}
+	return d
+}
+
+func TestAssetDigestRead(t *testing.T) {
+	srv := newFeedServer(t, serveFeed("", digestAssetList(`"sha256:`+strings.ToUpper(digestHex)+`"`)))
+	env := newTestEnv(t)
+	got, err := env.client.Releases(context.Background(), srv.feed())
+	if err != nil {
+		t.Fatalf("Releases: %v", err)
+	}
+	if len(got.Releases) != 1 || len(got.Releases[0].Assets) != 1 {
+		t.Fatalf("Releases = %+v, want one asset", got.Releases)
+	}
+	if d := got.Releases[0].Assets[0].SHA256; d.Hex() != digestHex || !d.Has() {
+		t.Errorf("digest = %q, want %q", d.Hex(), digestHex)
+	}
+}
+
+func TestAssetDigestCached(t *testing.T) {
+	srv := newFeedServer(t, serveFeed(`"feed-d"`, digestAssetList(`"sha256:`+digestHex+`"`)))
+	cache := t.TempDir()
+	env := newTestEnv(t, withCache(cache))
+	first, err := env.client.Releases(context.Background(), srv.feed())
+	if err != nil {
+		t.Fatalf("Releases: %v", err)
+	}
+	// The second call sends the entity tag, so the server answers "not
+	// modified" and the answer comes from the cache file.
+	second, err := env.client.Releases(context.Background(), srv.feed())
+	if err != nil {
+		t.Fatalf("Releases from the cache: %v", err)
+	}
+	if !second.FromCache {
+		t.Fatalf("second answer FromCache = false, want the cached list")
+	}
+	for name, r := range map[string]FeedResult{"fresh": first, "cached": second} {
+		if d := r.Releases[0].Assets[0].SHA256; d.Hex() != digestHex || !d.Has() {
+			t.Errorf("%s digest = %q, want %q", name, d.Hex(), digestHex)
+		}
+	}
+}
+
+func TestAssetDigestJSON(t *testing.T) {
+	none, err := json.Marshal(Digest{})
+	if err != nil || string(none) != `""` {
+		t.Errorf("json of no digest = %s, %v, want \"\"", none, err)
+	}
+	var back Digest
+	if err := json.Unmarshal(none, &back); err != nil || back.Has() {
+		t.Errorf("no digest read back = %+v, %v", back, err)
+	}
+	set := mustDigest(t, digestHex)
+	raw, err := json.Marshal(set)
+	if err != nil || string(raw) != `"sha256:`+digestHex+`"` {
+		t.Fatalf("json of a digest = %s, %v", raw, err)
+	}
+	var again Digest
+	if err := json.Unmarshal(raw, &again); err != nil || again != set {
+		t.Errorf("digest read back = %+v, %v, want %+v", again, err, set)
+	}
+	// A value that the form does not accept gives no digest, and is not an
+	// error, so a cache file with one is still read.
+	var bad Digest
+	if err := json.Unmarshal([]byte(`"sha512:abc"`), &bad); err != nil || bad.Has() {
+		t.Errorf("bad digest read = %+v, %v, want no digest and no error", bad, err)
+	}
+}
+
 func TestRateLimit(t *testing.T) {
 	now := newFakeClock().Now()
 	answer := func(status int, header map[string]string) *http.Response {

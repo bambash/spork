@@ -34,7 +34,7 @@ const (
 	// number is not used, so a change to Release, or to the rules for what
 	// a list can hold, cannot leave an old list in use for as long as the
 	// server answers "not modified".
-	feedCacheFormat = 2
+	feedCacheFormat = 3
 )
 
 // Feed names the releases of one repository on a forge that has the release
@@ -80,6 +80,78 @@ type Asset struct {
 	URL string `json:"url"`
 	// Size is the size in bytes as the feed states it.
 	Size int64 `json:"size"`
+	// SHA256 is the digest that the feed gives for the file. It has no
+	// digest when the feed gives none, or gives one in another form. Nothing
+	// in this package decides what an asset without a digest may do; the
+	// installs that use the asset decide that.
+	SHA256 Digest `json:"sha256"`
+}
+
+// digestPrefix starts the digest of a release asset in the feed.
+const digestPrefix = "sha256:"
+
+// digestLen is the length of a digest in the feed: the prefix and 64 hex
+// digits. A longer or shorter text is refused before any other check.
+const digestLen = len(digestPrefix) + 2*sha256.Size
+
+// Digest is the SHA-256 digest of an asset. The zero value has no digest.
+// The field is not exported, so a Digest that has one is always a valid
+// one: it comes from parseDigest, which checks the form of the text.
+type Digest struct {
+	hex string
+}
+
+// parseDigest reads a digest of the form sha256: followed by 64 hex digits.
+// The algorithm name is lower case. The hex digits may be in either case,
+// and the result holds them in lower case. Any other text gives no digest.
+func parseDigest(s string) (Digest, bool) {
+	if len(s) != digestLen || !strings.HasPrefix(s, digestPrefix) {
+		return Digest{}, false
+	}
+	hexPart := s[len(digestPrefix):]
+	if _, err := hex.DecodeString(hexPart); err != nil {
+		return Digest{}, false
+	}
+	return Digest{hex: strings.ToLower(hexPart)}, true
+}
+
+// Has reports whether the asset has a digest.
+func (d Digest) Has() bool {
+	return d.hex != ""
+}
+
+// Hex returns the digest as 64 lower-case hex digits, or "" when there is
+// none.
+func (d Digest) Hex() string {
+	return d.hex
+}
+
+// MarshalJSON writes the digest in the form of the feed, or "" when there
+// is none.
+func (d Digest) MarshalJSON() ([]byte, error) {
+	if d.hex == "" {
+		return []byte(`""`), nil
+	}
+	return json.Marshal(digestPrefix + d.hex)
+}
+
+// UnmarshalJSON reads a digest in the form of the feed. Any other value
+// gives no digest, and is not an error.
+func (d *Digest) UnmarshalJSON(data []byte) error {
+	*d = wireDigest(data)
+	return nil
+}
+
+// wireDigest reads the digest of an asset of the release API. The value is
+// kept raw, so a value of another type gives no digest and does not fail
+// the whole release list.
+func wireDigest(raw json.RawMessage) Digest {
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return Digest{}
+	}
+	d, _ := parseDigest(s)
+	return d
 }
 
 // FeedResult is an answer of Releases.
@@ -385,9 +457,10 @@ func parseReleases(body []byte) (releases []Release, dropped int, err error) {
 		Draft       bool   `json:"draft"`
 		Body        string `json:"body"`
 		Assets      []struct {
-			Name string `json:"name"`
-			Size int64  `json:"size"`
-			URL  string `json:"browser_download_url"`
+			Name   string          `json:"name"`
+			Size   int64           `json:"size"`
+			URL    string          `json:"browser_download_url"`
+			Digest json.RawMessage `json:"digest"`
 		} `json:"assets"`
 	}
 	// The decoder takes "null" for a list. A forge that has no releases
@@ -419,7 +492,7 @@ func parseReleases(body []byte) (releases []Release, dropped int, err error) {
 				dropped++
 				continue
 			}
-			release.Assets = append(release.Assets, Asset{Name: a.Name, URL: a.URL, Size: a.Size})
+			release.Assets = append(release.Assets, Asset{Name: a.Name, URL: a.URL, Size: a.Size, SHA256: wireDigest(a.Digest)})
 		}
 		releases = append(releases, release)
 	}
