@@ -221,3 +221,51 @@ func assertSameJSON(t *testing.T, got, want string) {
 		t.Errorf("body = %s, want %s", gb, wb)
 	}
 }
+
+// TestInstanceLog checks the path, the lines parameter, and the list of the
+// log call. A count of 0 sends no parameter, and a null list is an empty list.
+func TestInstanceLog(t *testing.T) {
+	tests := []struct {
+		name   string
+		lines  int
+		answer string
+		query  string // the raw query that the request must carry, or "" for none
+		want   int    // the number of lines in the answer
+	}{
+		{name: "the default", lines: 0, answer: `{"lines":["one","two"]}`, query: "", want: 2},
+		{name: "a count", lines: 40, answer: `{"lines":["one","two"]}`, query: "lines=40", want: 2},
+		{name: "a null list", lines: 5, answer: `{"lines":null}`, query: "lines=5", want: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var gotPath, gotQuery string
+			s := startStub(t, func(w http.ResponseWriter, r *http.Request) {
+				if answerPing(w, r) {
+					return
+				}
+				mu.Lock()
+				gotPath, gotQuery = r.URL.EscapedPath(), r.URL.RawQuery
+				mu.Unlock()
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, tt.answer)
+			})
+			c := newClient(t, stubLayout(t, s.addr))
+			lines, err := c.InstanceLog(testContext(t), "i-1", tt.lines)
+			if err != nil {
+				t.Fatalf("InstanceLog: %v", err)
+			}
+			if lines == nil || len(lines) != tt.want {
+				t.Errorf("lines = %q, want %d lines", lines, tt.want)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if gotPath != "/api/v1/fleet/instances/i-1/log" {
+				t.Errorf("path = %s", gotPath)
+			}
+			if gotQuery != tt.query {
+				t.Errorf("query = %q, want %q", gotQuery, tt.query)
+			}
+		})
+	}
+}
