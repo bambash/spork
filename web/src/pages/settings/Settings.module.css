@@ -21,6 +21,11 @@
   max-width: 12rem;
 }
 
+/* A fingerprint is 95 characters with no break: it wraps anywhere on a narrow screen. */
+.fingerprint {
+  overflow-wrap: anywhere;
+}
+
 .actions {
   display: flex;
   gap: var(--space-2);

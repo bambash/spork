@@ -56,7 +56,7 @@ func TestPlanListsEveryBlocker(t *testing.T) {
 		{"output exists", func(h *harness) {
 			writeFile(t, filepath.Join(h.models, "Example-7B-Q4_K_M.basalt"), "pack")
 		}, apitypes.CodePrepOutputExists},
-		{"model loaded", func(h *harness) { h.fleet.busy = 1 }, apitypes.CodePrepModelLoaded},
+		{"model loaded", func(h *harness) { h.fleet.busy.Store(1) }, apitypes.CodePrepModelLoaded},
 		{"ram low", func(h *harness) { h.mem.avail = 1 << 30 }, apitypes.CodePrepRAMLow},
 		{"no space", func(h *harness) { h.space.free = 1 << 20 }, apitypes.CodePrepNoSpace},
 	}
@@ -110,7 +110,7 @@ func TestStartRefusesWithTheBlockerCode(t *testing.T) {
 		{"recipe not for source", func(h *harness) { h.sources.list[0].Architecture = "llama" }, apitypes.CodePrepRecipeNotForSource},
 		{"converter missing", func(h *harness) { h.convs.state = apitypes.PrepConverterNotSupported }, apitypes.CodePrepConverterMissing},
 		{"no models folder", func(h *harness) { h.models = "" }, apitypes.CodePrepNoModelsFolder},
-		{"model loaded", func(h *harness) { h.fleet.busy = 2 }, apitypes.CodePrepModelLoaded},
+		{"model loaded", func(h *harness) { h.fleet.busy.Store(2) }, apitypes.CodePrepModelLoaded},
 		{"ram low", func(h *harness) { h.mem.avail = 1 << 30 }, apitypes.CodePrepRAMLow},
 		{"no space", func(h *harness) { h.space.free = 1 << 20 }, apitypes.CodePrepNoSpace},
 	}
@@ -478,7 +478,7 @@ func TestStartRefusesALinkedWorkArea(t *testing.T) {
 func TestEstimateSecondsClamps(t *testing.T) {
 	h := newHarness(t, nil, nil)
 	h.svc.st.History = []Record{{RecipeID: "gguf-deepseek41", State: apitypes.PrepJobDone, SourceBytes: 1, Seconds: 1e18}}
-	got := h.svc.estimateSeconds("gguf-deepseek41", math.MaxInt64)
+	got := estimateSeconds(h.svc.st.History, "gguf-deepseek41", math.MaxInt64)
 	if got == nil || *got != math.MaxInt64/2 {
 		t.Errorf("estimateSeconds = %v, want the clamp", got)
 	}

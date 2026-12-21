@@ -1,3 +1,4 @@
+import { CertificateCard } from "./CertificateCard";
 import { GatewayCard } from "./GatewayCard";
 import { KeysCard } from "./KeysCard";
 import { PasswordCard } from "./PasswordCard";
@@ -12,6 +13,7 @@ export function Settings() {
       <GatewayCard />
       <KeysCard />
       <WorkbenchCard />
+      <CertificateCard />
       <PasswordCard />
       <UpdatesCard />
     </div>

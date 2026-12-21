@@ -73,6 +73,43 @@ describe("actionViewOf", () => {
   });
 });
 
+describe("the workbench certificate notices", () => {
+  test.each([
+    {
+      name: "the first authority of Spork",
+      kind: "workbench_https",
+      title: "The workbench uses HTTPS on the network",
+      body: "Other devices now open the workbench at an https address. The fingerprint of the certificate authority of Spork is CC:CC. See the Certificate card on the Settings page.",
+    },
+    {
+      name: "an authority that was made again",
+      kind: "workbench_https_replaced",
+      title: "The certificate authority of Spork is new",
+      body: "Devices that trusted the old authority must trust the new one. The fingerprint of the new authority is CC:CC. See the Certificate card on the Settings page.",
+    },
+  ])("writes $name with its fingerprint as text", ({ kind, title, body }) => {
+    const entry = fakeNotification({ kind, target: "", params: { fingerprint: "CC:CC" } });
+    expect(textOf(t, entry)).toEqual({ title, body, known: true });
+  });
+
+  test("leads nowhere and offers no action", () => {
+    for (const kind of ["workbench_https", "workbench_https_replaced"]) {
+      const entry = fakeNotification({ kind, target: "", action: "", params: { fingerprint: "CC:CC" } });
+      expect(targetPath(entry)).toBeNull();
+      expect(actionViewOf(entry)).toBeNull();
+    }
+  });
+
+  test("keeps the words of a failed start of HTTPS", () => {
+    const entry = fakeNotification({ kind: "https_failed", target: "", params: {} });
+    expect(textOf(t, entry)).toEqual({
+      title: "The workbench cannot use HTTPS on the network",
+      body: "Devices on the network cannot reach the workbench until Spork can start HTTPS. This machine still reaches the workbench. The log of Spork in the logs folder has the reason.",
+      known: true,
+    });
+  });
+});
+
 describe("the engine update notice", () => {
   test("leads an engine notice to its engine and release", () => {
     const entry = fakeNotification({

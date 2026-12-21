@@ -60,14 +60,15 @@ describe("the password form of the sign-in page", () => {
     expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
   });
 
-  test("says on an address of the network that the connection is not encrypted", async () => {
+  test("shows no notice about the transport on an address of the network", async () => {
     const daemon = new FakeDaemon();
     daemon.password = PASSWORD;
     await renderGate(daemon, NETWORK_HOST);
-    expect(await screen.findByText("This connection is not encrypted")).toBeInTheDocument();
+    await screen.findByLabelText("Workbench password");
+    expect(screen.queryByText("This connection is not encrypted")).not.toBeInTheDocument();
   });
 
-  test("says nothing about encryption on this machine", async () => {
+  test("shows no notice about the transport on this machine", async () => {
     const daemon = new FakeDaemon();
     daemon.password = PASSWORD;
     await renderGate(daemon, "127.0.0.1:7776");
@@ -116,6 +117,21 @@ describe("the password form of the sign-in page", () => {
     await user.click(await screen.findByRole("button", { name: "Sign in" }));
     expect(await screen.findByText("Type the workbench password.")).toBeInTheDocument();
     await waitFor(() => expect(daemon.passwordTries).toEqual([]));
+  });
+
+  test("shows the https state, not 'no response', when the password is answered with https_required", async () => {
+    const daemon = new FakeDaemon();
+    daemon.password = PASSWORD;
+    await renderGate(daemon);
+    const user = userEvent.setup();
+    const field = await screen.findByLabelText("Workbench password");
+    // The daemon now answers over HTTPS only, as after a change of the address.
+    daemon.mode = "plainHttp";
+    await user.type(field, PASSWORD);
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Open Spork over HTTPS" })).toBeInTheDocument();
+    expect(screen.queryByText("No response from Spork. Try again.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Another program answers at this address")).not.toBeInTheDocument();
   });
 
   test("says that the daemon is busy, not that the password is wrong", async () => {

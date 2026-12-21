@@ -158,6 +158,21 @@ describe("Settings: Gateway", () => {
     expect(screen.queryByText("Other machines can use the loaded model")).not.toBeInTheDocument();
   });
 
+  test("says that the gateway uses plain HTTP when it is open to the network", async () => {
+    const gateway = new FakeGateway();
+    gateway.settings = { ...gateway.settings, host: "0.0.0.0", lan: true };
+    await renderSettings(gateway);
+    expect(await screen.findByText("The gateway uses plain HTTP")).toBeInTheDocument();
+    expect(screen.getByText("On the network, gateway keys, prompts and replies are not encrypted.")).toBeInTheDocument();
+  });
+
+  test("says nothing about plain HTTP while the gateway listens on this machine", async () => {
+    const gateway = new FakeGateway();
+    await renderSettings(gateway);
+    expect(await screen.findByText("The gateway listens on 127.0.0.1:7777.")).toBeInTheDocument();
+    expect(screen.queryByText("The gateway uses plain HTTP")).not.toBeInTheDocument();
+  });
+
   test("says when the gateway fell back to this machine", async () => {
     const gateway = new FakeGateway();
     gateway.settings = { ...gateway.settings, host: "0.0.0.0", lan: true, lan_fallback: true };

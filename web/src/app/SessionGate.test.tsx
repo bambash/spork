@@ -10,6 +10,7 @@ import { testApi, type TestApi } from "../test/api";
 import { FakeDaemon } from "../test/fakeDaemon";
 import { settleUntil } from "../test/sessionEnv";
 import { PLAIN_SPEECH_KEY, PrefsProvider } from "./prefs";
+import { HTTPSRequiredPage, httpsAddressOf } from "../pages/session/SessionPages";
 import { SessionGate } from "./SessionGate";
 
 const HOST = "127.0.0.1:7776";
@@ -234,5 +235,35 @@ describe("the command of a page", () => {
     await user.click(screen.getByRole("button", { name: "Copy" }));
     expect(await within(screen.getByRole("figure")).findByText("Selected. Copy it with Ctrl+C.")).toBeInTheDocument();
     expect(window.getSelection()?.toString()).toBe("spork open");
+  });
+});
+
+describe("a page over plain HTTP from another device", () => {
+  test("shows the https page, not the page of another program, for a tab that the daemon answers over HTTPS only", async () => {
+    const daemon = new FakeDaemon();
+    window.localStorage.setItem(SESSION_KEY, daemon.newSession());
+    daemon.mode = "plainHttp";
+    await renderGate(daemon, (kind) => kind === "httpsRequired");
+    expect(title()).toHaveTextContent("Open Spork over HTTPS");
+    expect(screen.getByText("Spork answers other devices over HTTPS only. Open this page at its https address.")).toBeInTheDocument();
+    expect(screen.queryByText("Another program answers at this address")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open over HTTPS" })).toBeInTheDocument();
+  });
+
+  test("keeps the host, the port, the path and the query, and changes only the scheme", () => {
+    expect(httpsAddressOf("http://192.168.1.20:8765/models?tab=2#top")).toBe("https://192.168.1.20:8765/models?tab=2#top");
+    expect(httpsAddressOf("http://example.invalid:8765/")).toBe("https://example.invalid:8765/");
+  });
+
+  test("opens the https address of the page with the button", async () => {
+    const open = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <PrefsProvider>
+        <HTTPSRequiredPage href="http://192.168.1.20:8765/serve?x=1" open={open} />
+      </PrefsProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "Open over HTTPS" }));
+    expect(open).toHaveBeenCalledWith("https://192.168.1.20:8765/serve?x=1");
   });
 });

@@ -107,3 +107,39 @@ export function UnsupportedPage() {
     </SessionFrame>
   );
 }
+
+/**
+ * The address of the page with the scheme https. The host, the port, the
+ * path, the query and the fragment stay. The address comes from the browser
+ * location, never from an answer of the daemon.
+ */
+export function httpsAddressOf(href: string): string {
+  const url = new URL(href);
+  url.protocol = "https:";
+  return url.toString();
+}
+
+/** Props of the page that asks for the https address. */
+export interface HTTPSRequiredPageProps {
+  /** The address of the page. The browser location by default. */
+  readonly href?: string;
+  /** Opens an address. The browser goes there by default. */
+  readonly open?: (address: string) => void;
+}
+
+/** This page is plain HTTP from another machine. The daemon answers over HTTPS only. */
+export function HTTPSRequiredPage({
+  href = window.location.href,
+  open = (address) => window.location.assign(address),
+}: HTTPSRequiredPageProps) {
+  const t = useT();
+  return (
+    <SessionFrame title={t("gate.https.title")} strapline={t("gate.https.strapline")} lead={t("gate.https.lead")}>
+      <div>
+        <Button variant="primary" onClick={() => open(httpsAddressOf(href))}>
+          {t("gate.https.button")}
+        </Button>
+      </div>
+    </SessionFrame>
+  );
+}

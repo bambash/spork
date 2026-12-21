@@ -176,6 +176,12 @@ func (s *Service) convert(ctx context.Context, j *job, conv Converter) *Error {
 		Dir:     j.run.WorkDir,
 		LogFile: logPath,
 	}
+	// The converter download can take minutes after the start was accepted, and a
+	// model may have loaded since. A conversion beside a loaded model can use more
+	// memory than the machine has, so the job ends here and starts no process.
+	if n := s.opts.Fleet.Busy(); n > 0 {
+		return modelLoaded(n)
+	}
 	s.setPhase(j, apitypes.PrepPhaseConvert, pf.estimate)
 	id, err := s.opts.Procs.Start(ctx, spec)
 	if err != nil {
@@ -373,7 +379,7 @@ func (s *Service) publish(j *job) *Error {
 func (s *Service) finish(j *job, fail *Error) {
 	keep := j.keepWork
 	if !keep {
-		if err := s.removeWork(j.pf.dir, j.run.JobID, j.run.WorkDir); err != nil {
+		if err := s.removeWork(s.life, j.pf.dir, j.run.JobID, j.run.WorkDir); err != nil {
 			keep = true
 			s.opts.Logger.Warn("keep the prep work folder until the next start", "error", err)
 		}
@@ -411,6 +417,7 @@ func (s *Service) finish(j *job, fail *Error) {
 		s.st.Pending = append(s.st.Pending, j.run)
 	}
 	s.cur = nil
+	s.setBusyLocked("")
 	s.saveLocked()
 	j.final = cloneJob(j.view)
 	final := cloneJob(j.final)
@@ -474,9 +481,10 @@ var errUnsafeFolder = errors.New("prep: the folder is not a plain work folder of
 // removeWork removes the work folder of a job. The folder is always the one that the
 // models folder and the job ID give: a stored path that differs is refused. Before
 // the removal, the .spork-prep folder and the work folder must both be real
-// folders, not links or junctions. A removal that the files in use stop is tried
-// again, waiting through the clock. A missing folder is not an error.
-func (s *Service) removeWork(modelsDir, jobID, stored string) error {
+// folders, not links or junctions. A missing folder is not an error. A removal that
+// the files in use stop is tried again after removeWait, through the clock, until
+// the tries run out or ctx ends.
+func (s *Service) removeWork(ctx context.Context, modelsDir, jobID, stored string) error {
 	if !filepath.IsAbs(modelsDir) || !jobFolder.MatchString(jobID) {
 		return errUnsafeFolder
 	}
@@ -502,9 +510,26 @@ func (s *Service) removeWork(modelsDir, jobID, stored string) error {
 		if err = s.opts.RemoveAll(expected); err == nil {
 			return nil
 		}
-		s.opts.Clock.Sleep(removeWait)
+		if i == removeTries-1 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("remove the work folder: %w", errors.Join(err, ctx.Err()))
+		case <-s.opts.Clock.After(removeWait):
+		}
 	}
 	return fmt.Errorf("remove the work folder: %w", err)
+}
+
+// modelLoaded is the failure of a job whose fleet runs an instance when the
+// converter is about to start.
+func modelLoaded(instances int) *Error {
+	return &Error{
+		Code:    apitypes.CodePrepModelLoaded,
+		Message: "A model was loaded while the conversion got ready. Unload the models and start the conversion again.",
+		Detail:  map[string]any{"instances": instances},
+	}
 }
 
 // plainDir returns an error unless the path is a real folder: not a symbolic link,

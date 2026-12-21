@@ -477,3 +477,36 @@ describe("the sign-in with the password", () => {
     expect(t.session.getState()).toEqual({ kind: "signedOut", reason: "none" });
   });
 });
+
+describe("a page over plain HTTP from another machine", () => {
+  test("shows httpsRequired, not 'not Spork', when the proof check is refused with https_required", async () => {
+    const daemon = new FakeDaemon();
+    window.localStorage.setItem(SESSION_KEY, daemon.newSession());
+    daemon.mode = "plainHttp";
+    const t = make(daemon);
+    t.session.start();
+    await until(t, { kind: "httpsRequired" });
+    expect(window.localStorage.getItem(SESSION_KEY)).not.toBeNull();
+  });
+
+  test("shows httpsRequired when the login code is refused with https_required", async () => {
+    const daemon = new FakeDaemon();
+    const code = daemon.newCode();
+    daemon.mode = "plainHttp";
+    window.history.replaceState(null, "", `/#code=${code}`);
+    const t = make(daemon);
+    t.session.start();
+    await until(t, { kind: "httpsRequired" });
+    expect(window.localStorage.getItem(SESSION_KEY)).toBeNull();
+  });
+
+  test("answers the password sign-in with httpsRequired and shows the state", async () => {
+    const daemon = new FakeDaemon();
+    daemon.password = "an invented test password";
+    daemon.mode = "plainHttp";
+    const t = make(daemon);
+    t.session.start();
+    expect(await t.session.signInWithPassword("an invented test password")).toEqual({ kind: "httpsRequired" });
+    expect(t.session.getState()).toEqual({ kind: "httpsRequired" });
+  });
+});
