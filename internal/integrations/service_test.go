@@ -922,3 +922,99 @@ func TestTestWritesNothing(t *testing.T) {
 		t.Error("a test changed a file")
 	}
 }
+
+// toolByID returns the registered tool with the ID.
+func toolByID(t *testing.T, id string) Tool {
+	t.Helper()
+	for _, tool := range Registry() {
+		if tool.ID == id {
+			return tool
+		}
+	}
+	t.Fatalf("no tool %q", id)
+	return Tool{}
+}
+
+// TestNewToolsPreviewApplyUndo runs the one-step setup of the tools that
+// read their key from the environment. The file holds no key, so apply
+// makes no key.
+func TestNewToolsPreviewApplyUndo(t *testing.T) {
+	cases := []struct {
+		id      string
+		sample  string
+		present bool
+	}{
+		{id: "pi", sample: piSample, present: true},
+		{id: "openclaw", sample: openClawSample, present: true},
+		{id: "pi", present: false},
+		{id: "openclaw", present: false},
+	}
+	for _, tc := range cases {
+		name := tc.id + " without a file"
+		if tc.present {
+			name = tc.id + " with a file"
+		}
+		t.Run(name, func(t *testing.T) {
+			tool := toolByID(t, tc.id)
+			e := newTestEnv(t, func(d *Deps) {
+				d.LookPath = func(string) (string, error) { return "/example/bin/" + tool.Program, nil }
+			})
+			ctx := context.Background()
+			path := filepath.Join(append([]string{e.home}, tool.File...)...)
+			if tc.present {
+				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				writeFile(t, path, tc.sample)
+			}
+
+			before := snapshot(t, e.home)
+			p, err := e.svc.Preview(ctx, tc.id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !equalSnapshots(before, snapshot(t, e.home)) {
+				t.Error("the preview wrote a file")
+			}
+			if !strings.Contains(p.Diff, "127.0.0.1:7775/v1") {
+				t.Errorf("the diff lacks the gateway address:\n%s", p.Diff)
+			}
+
+			if _, err := e.svc.Apply(ctx, tc.id, p.Token); err != nil {
+				t.Fatal(err)
+			}
+			got := readFile(t, path)
+			if strings.Contains(got, "spork_") {
+				t.Errorf("the file holds a key:\n%s", got)
+			}
+			if !strings.Contains(got, "127.0.0.1:7775/v1") {
+				t.Errorf("the file lacks the gateway address:\n%s", got)
+			}
+			if len(e.keys.live) != 0 {
+				t.Errorf("apply made %d keys, want none", len(e.keys.live))
+			}
+			if tc.present {
+				backup := path + ".spork-backup-20260102T030405Z"
+				if got := readFile(t, backup); got != tc.sample {
+					t.Errorf("the backup differs from the old file")
+				}
+			}
+
+			if _, err := e.svc.Undo(ctx, tc.id); err != nil {
+				t.Fatal(err)
+			}
+			if tc.present {
+				if got := readFile(t, path); got != tc.sample {
+					t.Errorf("undo did not put back the old file:\n%s", got)
+				}
+				return
+			}
+			if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("undo left the file: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(e.home, tool.Dir[0])); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("undo left the folder %s: %v", tool.Dir[0], err)
+			}
+		})
+	}
+}

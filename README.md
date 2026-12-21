@@ -83,8 +83,7 @@ tool.
   [vLLM for RTX Spark](https://github.com/devjeonghwan/vllm-for-rtx-spark) (safetensors) that are on
   your disk.
 - **Library:** Lists the models in all your model folders.
-- **Coding agents:** Sets up Claude Code, Codex, and OpenCode in one step, with a backup
-  and an undo.
+- **Coding agents:** Sets up Claude Code, Codex, OpenCode, Pi, and OpenClaw in one step, with a backup and an undo.
 - **Workbench:** Chat, benchmarks, live GPU and memory readings, and usage history.
 
 ## Requirements

@@ -22,7 +22,7 @@ The commands, in the order that `spork --help` lists them:
 | `spork keys create NAME [--scope SCOPE]` | Create an API key and print its value once. |
 | `spork keys list` | List the API keys: ID, name, scope, creation time, and last use. |
 | `spork keys revoke ID` | Revoke an API key. Requests with it are refused at once. |
-| `spork launch TOOL [--model MODEL] [-- ARGS...]` | Start a coding agent with the model that Spork serves. `TOOL` is `claude-code`, `codex`, or `opencode`. |
+| `spork launch TOOL [--model MODEL] [-- ARGS...]` | Start a coding agent with the model that Spork serves. `TOOL` is `claude-code`, `codex`, `opencode`, `pi`, or `openclaw`. |
 | `spork models rm MODEL [--yes]` | Delete a model of the main models folder, after a preview. Spork must be running. |
 | `spork open` | Open the workbench in the default browser, signed in. Starts Spork first when it is not running. |
 | `spork password clear` | Clear the workbench password. Sign-in from other devices is then off. |
@@ -52,7 +52,7 @@ The rules of `spork config set`:
 | `--fix ID` | `doctor` | Preview the fix with this ID, and apply it after a yes. Doctor offers no fix today. |
 | `--gateway-port PORT` | `serve` | The port of the gateway, in place of `gateway.port`. `0` lets the system choose. With `--demo`, the system chooses unless you name a port. |
 | `--json` | `config show`, `doctor`, `report`, `status`, `version` | Print JSON for a script. The keys of `status --json` are the same in every state. |
-| `--model MODEL` | `launch` | The model ID or the served name. For Codex and OpenCode it must be the model of their settings file. |
+| `--model MODEL` | `launch` | The model ID or the served name. For every tool except Claude Code, it must be the model of the tool's settings file. |
 | `--now` | `stop`, `restart` | Stop at once and cut the replies in flight. |
 | `--run ID` | `report` | Put the saved benchmark with this ID in the report. Repeat it for more, up to 10. Without it, the report holds the newest finished benchmark. |
 | `--scope SCOPE` | `keys create` | `inference`, the default, or `inference+models` to also list the models and load one on demand. |

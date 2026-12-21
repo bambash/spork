@@ -1,6 +1,6 @@
 # Coding agents
 
-This page shows you how to connect Claude Code, Codex, and OpenCode to a model that Spork serves:
+This page shows you how to connect Claude Code, Codex, OpenCode, Pi, and OpenClaw to a model that Spork serves:
 with the one-step setup, or with `spork launch`.
 
 ## The two ways
@@ -30,6 +30,8 @@ To change the model later, load the new model and apply the setup again.
 | Claude Code | `%USERPROFILE%\.claude\settings.json` | In the `env` block: `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL`, and `CLAUDE_CODE_MAX_CONTEXT_TOKENS` when the context length is known. |
 | Codex | `%USERPROFILE%\.codex\config.toml` | `model`, `model_provider`, and `model_context_window`, and the table `model_providers.spork` with `base_url`, `env_key = "SPORK_API_KEY"`, and `wire_api = "responses"`. |
 | OpenCode | `%USERPROFILE%\.config\opencode\opencode.json` | `model`, and the provider `spork` under `providers`, with the gateway address and the model. The key comes from the variable `SPORK_API_KEY`. |
+| Pi | `%USERPROFILE%\.pi\agent\models.json` | The provider `spork` under `providers`, with `baseUrl`, `api` set to `openai-completions`, `apiKey` set to `$SPORK_API_KEY`, and the model under `models`. Pi keeps its default model in another file, so Spork does not change it. |
+| OpenClaw | `%USERPROFILE%\.openclaw\openclaw.json` | `agents.defaults.model.primary`, and the provider `spork` under `models.providers`, with `baseUrl`, `api` set to `openai-completions`, `apiKey` set to `${SPORK_API_KEY}`, and the model under `models`. |
 
 Spork changes only these keys. Every other setting, the order of the keys and the comments stay as
 they were.
@@ -39,12 +41,20 @@ API keys:
 - For Claude Code, **Apply** creates an API key named `Claude Code` with the scope
   `inference+models`, and writes it into the file. If it is your first key, every program that
   calls the gateway needs a key from then on.
-- Codex and OpenCode read the key from the variable `SPORK_API_KEY`. The file holds no key. Set
-  that variable yourself, or start the agent with `spork launch`, which sets it.
+- Codex, OpenCode, Pi, and OpenClaw read the key from the variable `SPORK_API_KEY`. The file holds
+  no key. Set that variable yourself, or start the agent with `spork launch`, which sets it.
+- The OpenClaw Gateway service reads the same file. Give the service the variable `SPORK_API_KEY`
+  when the gateway has an API key.
 
-Spork does not change the file when the agent reads its settings from another place: when
-`CLAUDE_CONFIG_DIR` or `CODEX_HOME` is set, or when OpenCode has an `opencode.jsonc` file. The page
-then shows the settings for you to copy by hand.
+Spork does not change the file when the agent reads its settings from another place. The page then
+shows the settings for you to copy by hand. The other places are:
+
+- Claude Code: `CLAUDE_CONFIG_DIR` is set.
+- Codex: `CODEX_HOME` is set.
+- OpenCode: an `opencode.jsonc` file exists.
+- Pi: `PI_CODING_AGENT_DIR` is set.
+- OpenClaw: `OPENCLAW_CONFIG_PATH`, `OPENCLAW_STATE_DIR`, or `OPENCLAW_HOME` is set, or `HOME`
+  names another folder.
 
 ## The backup and the undo
 
@@ -64,7 +74,7 @@ Spork undoes the change only while the file still holds what Spork wrote. If you
 spork launch claude-code --model example-model-7b
 ```
 
-The tools are `claude-code`, `codex`, and `opencode`. The agent must be installed and on your `Path`.
+The tools are `claude-code`, `codex`, `opencode`, `pi`, and `openclaw`. The agent must be installed and on your `Path`.
 
 The command:
 
@@ -75,6 +85,14 @@ The command:
 3. Starts the agent in your terminal. Arguments after `--` go to the agent.
 4. Revokes the key when the agent ends. The exit code of the agent is the exit code of the command.
 
-For Claude Code, the command writes no file. Codex and OpenCode read the gateway address and the
-model from their settings file, so set them up on the **Integrations** page first. For them, `--model`
-must be the model of the settings file.
+| Agent | What the command runs | Needs the setup first |
+|---|---|---|
+| Claude Code | `claude` | No |
+| Codex | `codex` | Yes |
+| OpenCode | `opencode` | Yes |
+| Pi | `pi --provider spork --model MODEL` | Yes |
+| OpenClaw | `openclaw chat`, the local terminal mode, which starts no Gateway | Yes |
+
+An agent that needs the setup reads the gateway address and the model from its settings file. Set it
+up on the **Integrations** page first. For these agents, `--model` must be the model of the settings
+file.

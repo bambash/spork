@@ -1,18 +1,23 @@
 package integrations
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 
 	"github.com/bambash/spork/internal/integrations/claudecode"
 	"github.com/bambash/spork/internal/integrations/codex"
+	"github.com/bambash/spork/internal/integrations/openclaw"
 	"github.com/bambash/spork/internal/integrations/opencode"
+	"github.com/bambash/spork/internal/integrations/pi"
 )
 
 // Registry returns every integration, in the order of the page. Add a new
 // tool here; its facts live in its own package.
 func Registry() []Tool {
-	return []Tool{claudeCode(), codexTool(), openCode()}
+	return []Tool{claudeCode(), codexTool(), openCode(), piTool(), openClaw()}
 }
 
 func claudeCode() Tool {
@@ -107,5 +112,90 @@ func openCode() Tool {
 		},
 		LaunchEnv:       func(s Settings) [][2]string { return [][2]string{{opencode.KeyVar, s.Key}} },
 		LaunchNeedsFile: true,
+	}
+}
+
+// modelList returns the models array of Pi and OpenClaw: one model, with
+// its context length when it is known.
+func modelList(model string, contextLength int) string {
+	m := `[{"id": ` + JSONString(model) + `, "name": ` + JSONString(model)
+	if contextLength > 0 {
+		m += `, "contextWindow": ` + strconv.Itoa(contextLength)
+	}
+	return m + "}]"
+}
+
+func piTool() Tool {
+	p := []string{"providers", pi.Provider}
+	at := func(key string) []string { return append(append([]string{}, p...), key) }
+	return Tool{
+		ID: pi.ID, Title: pi.Title, DocsURL: pi.DocsURL, Checked: pi.Checked,
+		Program: pi.Program, Dir: pi.Dir(), File: pi.File(), Format: FormatJSON,
+		Manual: pi.Manual, KeyVar: pi.KeyVar,
+		Note: "Pi then lists the model under the provider spork. Start it with spork launch pi, or choose the model with /model in Pi. Pi reads the API key from the variable SPORK_API_KEY; spork launch pi sets it.",
+		Edits: func(s Settings) []Edit {
+			return []Edit{
+				{Path: at("baseUrl"), Value: JSONString(s.Origin + "/v1")},
+				{Path: at("api"), Value: JSONString(pi.API)},
+				{Path: at("apiKey"), Value: JSONString(pi.KeyRef)},
+				{Path: at("models"), Value: modelList(s.Model, s.ContextLength)},
+			}
+		},
+		TestAPI: APIOpenAIChat,
+		TestTarget: func(doc []byte) (Target, error) {
+			if len(bytes.TrimSpace(doc)) == 0 {
+				return Target{}, nil
+			}
+			var f struct {
+				Providers map[string]struct {
+					BaseURL string `json:"baseUrl"`
+					Models  []struct {
+						ID string `json:"id"`
+					} `json:"models"`
+				} `json:"providers"`
+			}
+			if err := json.Unmarshal(doc, &f); err != nil {
+				return Target{}, fmt.Errorf("read models.json: %w", err)
+			}
+			entry := f.Providers[pi.Provider]
+			model := ""
+			if len(entry.Models) > 0 {
+				model = entry.Models[0].ID
+			}
+			return Target{Origin: strings.TrimSuffix(entry.BaseURL, "/v1"), Model: model}, nil
+		},
+		LaunchEnv:       func(s Settings) [][2]string { return [][2]string{{pi.KeyVar, s.Key}} },
+		LaunchNeedsFile: true,
+		LaunchArgs:      func(s Settings) []string { return pi.Args(s.Model) },
+	}
+}
+
+func openClaw() Tool {
+	p := []string{"models", "providers", openclaw.Provider}
+	at := func(key string) []string { return append(append([]string{}, p...), key) }
+	primary := []string{"agents", "defaults", "model", "primary"}
+	return Tool{
+		ID: openclaw.ID, Title: openclaw.Title, DocsURL: openclaw.DocsURL, Checked: openclaw.Checked,
+		Program: openclaw.Program, Dir: openclaw.Dir(), File: openclaw.File(), Format: FormatJSONC,
+		Manual: openclaw.Manual, KeyVar: openclaw.KeyVar,
+		Note: "OpenClaw then uses the model on Spork by default, its Gateway service too, until you undo the change. OpenClaw reads the API key from the variable SPORK_API_KEY; spork launch openclaw sets it, and the Gateway service needs it in its own environment.",
+		Edits: func(s Settings) []Edit {
+			return []Edit{
+				{Path: primary, Value: JSONString(openclaw.ModelRef(s.Model))},
+				{Path: at("baseUrl"), Value: JSONString(s.Origin + "/v1")},
+				{Path: at("api"), Value: JSONString(openclaw.API)},
+				{Path: at("apiKey"), Value: JSONString(openclaw.KeyRef)},
+				{Path: at("models"), Value: modelList(s.Model, s.ContextLength)},
+			}
+		},
+		TestAPI: APIOpenAIChat,
+		TestTarget: func(doc []byte) (Target, error) {
+			base, _ := getJSON(doc, at("baseUrl"))
+			ref, _ := getJSON(doc, primary)
+			return Target{Origin: strings.TrimSuffix(base, "/v1"), Model: strings.TrimPrefix(ref, openclaw.Provider+"/")}, nil
+		},
+		LaunchEnv:       func(s Settings) [][2]string { return [][2]string{{openclaw.KeyVar, s.Key}} },
+		LaunchNeedsFile: true,
+		LaunchArgs:      func(Settings) []string { return []string{openclaw.Command} },
 	}
 }
