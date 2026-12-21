@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/bambash/spork/internal/engine"
 	"github.com/bambash/spork/internal/fit"
+	"github.com/bambash/spork/internal/fleet"
 	"github.com/bambash/spork/internal/models/checkpoint"
 )
 
@@ -402,5 +404,89 @@ func TestCheckpointContextUnderPositionScaling(t *testing.T) {
 				t.Errorf("ContextTokens = %d, want %d", got[0].Fit.ContextTokens, tc.want)
 			}
 		})
+	}
+}
+
+// writeCheckpointWithArchitectures writes a whole checkpoint in dir whose
+// config.json names the architectures, and returns the size of its weight
+// file.
+func writeCheckpointWithArchitectures(t *testing.T, dir string, archs []string) int64 {
+	t.Helper()
+	cfg, err := json.Marshal(map[string]any{
+		"architectures":           archs,
+		"model_type":              "heron",
+		"max_position_embeddings": 4096,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "config.json"), cfg)
+	b := safetensorsBytes(4)
+	writeFile(t, filepath.Join(dir, "model.safetensors"), b)
+	return int64(len(b))
+}
+
+func TestModelLibraryKindOfACheckpointFollowsItsArchitectures(t *testing.T) {
+	tests := []struct {
+		name   string
+		folder string
+		archs  []string
+		want   fleet.ModelKind
+	}{
+		{"one draft class", "heron-1b", []string{"EagleLlamaForCausalLM"}, fleet.KindDraft},
+		{"every name a draft class", "heron-2b", []string{"Eagle3LlamaForCausalLM", "DFlashDraftModel"}, fleet.KindDraft},
+		{"a mixed list is a model", "heron-3b", []string{"EagleLlamaForCausalLM", "TernForCausalLM"}, fleet.KindModel},
+		{"an ordinary class", "heron-4b", []string{"TernForCausalLM"}, fleet.KindModel},
+		{"a draft name in another case", "heron-5b", []string{"eaglellamaforcausallm"}, fleet.KindModel},
+		{"a folder named like a draft", "draft-heron-6b", []string{"TernForCausalLM"}, fleet.KindModel},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			buf := &syncBuffer{}
+			root := t.TempDir()
+			dir := filepath.Join(root, tt.folder)
+			size := writeCheckpointWithArchitectures(t, dir, tt.archs)
+
+			got, err := newModelLibrary([]string{root}, testLogger(buf)).List(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 1 {
+				t.Fatalf("List gave %d models, want 1: %+v", len(got), got)
+			}
+			m := got[0]
+			if m.Kind != tt.want {
+				t.Errorf("kind = %q, want %q", m.Kind, tt.want)
+			}
+			if m.Ref.Path != dir || m.SizeBytes != size {
+				t.Errorf("path, size = %q, %d; want %q, %d", m.Ref.Path, m.SizeBytes, dir, size)
+			}
+			if w := warnLines(buf); len(w) != 0 {
+				t.Errorf("WARN lines: %q", w)
+			}
+		})
+	}
+}
+
+func TestModelLibraryDraftCheckpointKeepsItsPlaceInTheList(t *testing.T) {
+	root := t.TempDir()
+	writeCheckpoint(t, filepath.Join(root, "a-tern-1b"), 4096)
+	heron := filepath.Join(root, "b-heron-1b")
+	size := writeCheckpointWithArchitectures(t, heron, []string{"EagleLlamaForCausalLM"})
+	writeCheckpoint(t, filepath.Join(root, "c-tern-1b"), 4096)
+
+	got, err := newModelLibrary([]string{root}, testLogger(&syncBuffer{})).List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("List gave %d models, want 3: %+v", len(got), got)
+	}
+	if got[1].Ref.Path != heron || got[1].Kind != fleet.KindDraft || got[1].SizeBytes != size {
+		t.Errorf("middle entry = path %q, kind %q, size %d; want the draft %q of %d bytes",
+			got[1].Ref.Path, got[1].Kind, got[1].SizeBytes, heron, size)
+	}
+	if got[0].Kind.IsDraft() || got[2].Kind.IsDraft() {
+		t.Errorf("an ordinary checkpoint is a draft: kinds %q, %q", got[0].Kind, got[2].Kind)
 	}
 }
