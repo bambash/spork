@@ -509,3 +509,34 @@ describe("the model folders", () => {
     expect(await screen.findByText("Model folders are not available")).toBeInTheDocument();
   });
 });
+
+describe("a JSON launch setting in a row", () => {
+  test("a JSON setting works in a row of the Models page, and an unchanged Load sends no options", async () => {
+    const daemon = libraryDaemon();
+    daemon.modelSettings = {
+      ...daemon.modelSettings,
+      settings: [
+        ...daemon.modelSettings.settings,
+        {
+          key: "kernel-config", label: "Kernel config", help: "Kernel choices.", type: "json", group: "simple", unit: "",
+          min: null, max: null, choices: [], default: null,
+          json: {
+            max_bytes: 1024, max_depth: 1, max_keys: 8, open: false, key_pattern: "", denied: [], scalars: false,
+            value_pattern: "", value_no_double_dot: false,
+            fields: [{ key: "mode", type: "choice", min: null, max: null, choices: ["fast", "safe"], max_len: 0, pattern: "" }],
+          },
+        },
+      ],
+      saved: { "kernel-config": '{"mode":"fast"}' },
+    };
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    const region = await openRow(user, "Tern 9B");
+    const area = within(region).getByRole("textbox", { name: "Kernel config" });
+    expect(area.tagName).toBe("TEXTAREA");
+    expect(area).toHaveValue('{"mode":"fast"}');
+    await user.click(within(region).getByRole("button", { name: "Load" }));
+    await waitFor(() => expect(daemon.starts).toEqual([{ model: "gguf-tern-9b-0a1b2c3d" }]));
+    expect(daemon.starts[0]).not.toHaveProperty("options");
+  });
+});

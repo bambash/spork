@@ -629,3 +629,112 @@ describe("LaunchSettings in an open row", () => {
     expect(end.parentElement?.parentElement?.lastElementChild).toBe(end.parentElement);
   });
 });
+
+// A JSON setting of the simple group: the closed object of the demo model. Invented values.
+const kernelConfig: Setting = {
+  key: "kernel-config", label: "Kernel config", help: "Kernel choices.", type: "json", group: "simple", unit: "",
+  min: null, max: null, choices: [], default: null,
+  json: {
+    max_bytes: 1024, max_depth: 1, max_keys: 8, open: false, key_pattern: "", denied: [], scalars: false,
+    value_pattern: "", value_no_double_dot: false,
+    fields: [
+      { key: "mode", type: "choice", min: null, max: null, choices: ["fast", "safe"], max_len: 0, pattern: "" },
+      { key: "steps", type: "int", min: 1, max: 16, choices: [], max_len: 0, pattern: "" },
+    ],
+  },
+};
+
+// The demo model with a JSON setting and a path setting in its simple group.
+const withJSON: ModelSettingsResponse = {
+  ...fakeModelSettings,
+  settings: [
+    ...fakeModelSettings.settings,
+    kernelConfig,
+    {
+      key: "hf-config-path", label: "Config path", help: "The config folder.", type: "path", group: "simple", unit: "",
+      min: null, max: null, choices: [], default: null,
+    },
+  ],
+};
+
+/** Replaces the text of a text area by a paste, so braces are typed as they are. */
+async function replaceText(user: ReturnType<typeof userEvent.setup>, area: HTMLElement, text: string): Promise<void> {
+  await user.click(area);
+  await user.clear(area);
+  await user.paste(text);
+}
+
+describe("JSON and path launch settings", () => {
+  test("renders a JSON setting as a text area", async () => {
+    await renderPanel({ settings: withJSON });
+    const area = screen.getByRole("textbox", { name: "Kernel config" });
+    expect(area.tagName).toBe("TEXTAREA");
+    expect(area).toHaveAttribute("rows", "4");
+    expect(area).toHaveAttribute("spellcheck", "false");
+    expect(area).toHaveAttribute("autocomplete", "off");
+    expect(area).toHaveAccessibleDescription(expect.stringContaining("Kernel choices."));
+    expect(area).toHaveAccessibleDescription(expect.stringContaining("A JSON object. Allowed keys: mode, steps."));
+    expect(screen.getByRole("button", { name: "Check" })).toHaveAttribute("type", "button");
+  });
+
+  test("Check shows the first problem under the field", async () => {
+    const user = userEvent.setup();
+    await renderPanel({ settings: withJSON });
+    const area = screen.getByRole("textbox", { name: "Kernel config" });
+    await replaceText(user, area, '{"mode":"slow","steps":99}');
+    await user.click(screen.getByRole("button", { name: "Check" }));
+    const message = "The value of mode is not allowed in this setting.";
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(area).toHaveAccessibleDescription(expect.stringContaining(message));
+  });
+
+  test("a clean check shows a short plain confirmation in the same place", async () => {
+    const user = userEvent.setup();
+    await renderPanel({ settings: withJSON });
+    const area = screen.getByRole("textbox", { name: "Kernel config" });
+    await replaceText(user, area, '{"mode":"fast","steps":4}');
+    await user.click(screen.getByRole("button", { name: "Check" }));
+    const confirmation = "The JSON is valid. Spork checks it again when you save.";
+    expect(await screen.findByText(confirmation)).toBeInTheDocument();
+    expect(area).toHaveAccessibleDescription(expect.stringContaining(confirmation));
+  });
+
+  test("typing clears the result of a check", async () => {
+    const user = userEvent.setup();
+    await renderPanel({ settings: withJSON });
+    const area = screen.getByRole("textbox", { name: "Kernel config" });
+    await replaceText(user, area, '{"mode":"fast","steps":4}');
+    await user.click(screen.getByRole("button", { name: "Check" }));
+    expect(await screen.findByText("The JSON is valid. Spork checks it again when you save.")).toBeInTheDocument();
+    await user.type(area, " ");
+    expect(screen.queryByText("The JSON is valid. Spork checks it again when you save.")).not.toBeInTheDocument();
+    expect(area).not.toHaveAccessibleDescription(expect.stringContaining("The JSON is valid"));
+  });
+
+  test("a refusal of the daemon shows under the field by key", async () => {
+    const message = 'option "kernel-config" must be an object of the listed keys';
+    await renderPanel({ settings: withJSON, problems: { "kernel-config": message } });
+    const area = screen.getByRole("textbox", { name: "Kernel config" });
+    expect(area).toHaveAttribute("aria-invalid", "true");
+    expect(area).toHaveAccessibleDescription(expect.stringContaining(message));
+  });
+
+  test("renders a path setting with the model folder hint", async () => {
+    await renderPanel({ settings: withJSON });
+    const field = screen.getByRole("textbox", { name: "Config path" });
+    expect(field).toHaveAttribute("type", "text");
+    expect(field).toHaveAccessibleDescription(expect.stringContaining("The folder of a model in your library."));
+  });
+
+  test("an unchanged Load of a row with a saved JSON value reports no change", async () => {
+    const user = userEvent.setup();
+    const saved = { "kernel-config": { steps: 4, mode: "safe" } as unknown as string };
+    const onLoad = vi.fn();
+    await renderPanel({ settings: { ...withJSON, saved }, onLoad });
+    const area = screen.getByRole("textbox", { name: "Kernel config" });
+    expect(area).toHaveValue('{\n  "mode": "safe",\n  "steps": 4\n}');
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    expect(onLoad).toHaveBeenCalledTimes(1);
+    expect(onLoad.mock.calls[0]?.[1]).toBe(false);
+  });
+});
