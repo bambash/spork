@@ -73,8 +73,10 @@ type converterEnd struct {
 func (s *Service) runJob(ctx context.Context, j *job) {
 	release := s.opts.Guard.Hold("Spork converts a model to a Basalt pack")
 	fail := s.execute(ctx, j)
-	s.finish(j, fail)
+	// The guard is released before the end is published, so a caller that sees the
+	// job finished also sees the guard released.
 	release()
+	s.finish(j, fail)
 }
 
 // execute runs the phases of the job in order. It returns nil when the pack is
