@@ -3,13 +3,15 @@ package fit
 // placement is what one engine puts into each limit. The lists are the terms
 // of the sums. The commit lists are the parts of the two commit terms.
 type placement struct {
-	gpu       []Term
-	ram       []Term
-	locked    []Term
-	disk      []Term
-	commitGPU []Term
-	commitRAM []Term
-	streamed  int64
+	// reserveTight says the GPU limit is at least tight by the expert-cache rule.
+	reserveTight bool
+	gpu          []Term
+	ram          []Term
+	locked       []Term
+	disk         []Term
+	commitGPU    []Term
+	commitRAM    []Term
+	streamed     int64
 }
 
 // place returns the terms of the engine of the load.
@@ -139,11 +141,12 @@ func (st *evalState) placeLlama() placement {
 	oh := st.coefTerm(TermGPUOverhead, st.ec.GPUOverheadMiB)
 
 	var w Term
+	partial := false
 	gpuFixed := []Term{oh}
 	if kvOnGPU {
 		gpuFixed = append(gpuFixed, kvTerm)
 	}
-	if expertUnknown {
+	if expertUnknown || st.layersBad {
 		w = unknown(TermWeightsGPU, SourceSetting)
 	} else if s.GPULayers != nil {
 		// Zero is a setting: every layer stays off the GPU.
@@ -157,6 +160,8 @@ func (st *evalState) placeLlama() placement {
 				capped = layers + 1
 			}
 			w = known(TermWeightsGPU, floorMulDiv(st.size, capped, layers+1), SourceSetting, "")
+			// The even split across layers is a rule, not a setting, so a partial split is an estimate.
+			partial = capped <= layers
 		} else {
 			w = unknown(TermWeightsGPU, SourceSetting)
 			st.reasons.add(ReasonKVGeometryUnknown)
@@ -165,6 +170,9 @@ func (st *evalState) placeLlama() placement {
 		w = st.fitIn(TermWeightsGPU, st.size, st.sizeKnown, st.gpuCap, st.gpuCapOK, gpuFixed)
 	}
 
+	if partial {
+		w.Source = SourceEstimate
+	}
 	var gpu []Term
 	gpu = append(gpu, w)
 	if kvOnGPU {
@@ -176,6 +184,9 @@ func (st *evalState) placeLlama() placement {
 	p.gpu = gpu
 	p.commitGPU = gpu
 	wr, streamed := st.placeOffGPU(mmap, w, []Term{proc}, kvRAM)
+	if partial {
+		wr.Source = SourceEstimate
+	}
 	ram := append([]Term{}, kvRAM...)
 	ram = append(ram, wr, proc)
 	p.ram = ram
@@ -220,8 +231,15 @@ func (st *evalState) placeOffGPU(mmap bool, gpuW Term, fixedRAM []Term, extraRAM
 }
 
 // placeExpertCache places llama.cpp with the GPU expert cache. The cache is
-// set, and the measured reserve covers the rest of the GPU share, so the
-// cache of the keys and the values lies inside the reserve.
+// set, and the measured reserve covers the rest of the GPU share. FN-51 gives no
+// context for the reserve, so the cache of the keys and the values is counted
+// as follows:
+//   - kv-offload off: the cache is a RAM term in the Windows RAM and commit sums.
+//   - kv-offload on: the cache lies inside the reserve. An unknown cache makes the
+//     GPU limit unknown. A cache above the reserve adds its excess to the GPU
+//     sum, and the GPU limit is at least tight. A cache inside the reserve makes
+//     the GPU limit at least tight when the launch context is above the engine's
+//     default.
 func (st *evalState) placeExpertCache(mmap bool, proc Term) placement {
 	var p placement
 	cache := known(TermExpertCache, *st.s.ExpertCacheBytes, SourceSetting, "")
@@ -229,12 +247,22 @@ func (st *evalState) placeExpertCache(mmap bool, proc Term) placement {
 	gpu := []Term{cache, reserve}
 	st.reasons.add(ReasonKVInsideReserve)
 
+	var kvRAM []Term
+	if st.s.KVOffload != nil && !*st.s.KVOffload {
+		kvRAM = []Term{st.cacheTerm(TermKVRAM, st.tokens, st.tokensOK)}
+	} else {
+		kv := st.cacheTerm(TermKVCache, st.tokens, st.tokensOK)
+		var extra []Term
+		extra, p.reserveTight = st.expertCacheFit(kv, reserve)
+		gpu = append(gpu, extra...)
+	}
+
 	offOK := st.sizeKnown && cache.Known
-	wr, streamed := st.placeOffGPU(mmap, Term{Known: offOK, Bytes: cache.Bytes}, []Term{proc}, nil)
+	wr, streamed := st.placeOffGPU(mmap, Term{Known: offOK, Bytes: cache.Bytes}, []Term{proc}, kvRAM)
 	p.gpu = gpu
 	p.commitGPU = gpu
-	p.ram = []Term{wr, proc}
-	commitRAM := []Term{proc}
+	p.ram = append(append([]Term{}, kvRAM...), wr, proc)
+	commitRAM := append(append([]Term{}, kvRAM...), proc)
 	if !mmap {
 		commitRAM = append(commitRAM, wr)
 	}
@@ -242,6 +270,22 @@ func (st *evalState) placeExpertCache(mmap bool, proc Term) placement {
 	p.disk = st.diskTerms()
 	p.streamed = streamed
 	return p
+}
+
+// expertCacheFit returns the GPU terms that the cache adds to the expert cache
+// and the reserve, with kv-offload on. It also says whether the GPU limit is at
+// least tight. That is so for a cache above the reserve, because the other
+// contents of the reserve are not known, and for a cache inside the reserve above
+// the default context. The GPU limit is over only when its sum passes the share.
+func (st *evalState) expertCacheFit(kv, reserve Term) ([]Term, bool) {
+	if !kv.Known || !reserve.Known {
+		return []Term{unknown(TermKVCacheShortfall, SourceEstimate)}, false
+	}
+	if kv.Bytes > reserve.Bytes {
+		st.reasons.add(ReasonKVCacheTooSmall)
+		return []Term{known(TermKVCacheShortfall, kv.Bytes-reserve.Bytes, SourceEstimate, "")}, true
+	}
+	return nil, st.aboveDefaultContext()
 }
 
 // expertReserve returns the reserve of the expert cache for the quantization

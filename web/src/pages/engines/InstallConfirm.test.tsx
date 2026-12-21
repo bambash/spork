@@ -123,7 +123,7 @@ describe("the confirmation of an install that needs one", () => {
     const dialog = await screen.findByRole("alertdialog", { name: "Install Basalt 0.10.0?" });
     await user.click(within(dialog).getByRole("button", { name: "Install" }));
     await waitFor(() =>
-      expect(daemon.installRequests).toEqual([{ version: "0.10.0", make_default: true, confirm: true }]),
+      expect(daemon.installRequests).toEqual([{ version: "0.10.0", make_default: true, repository: "example/basalt", confirm: true }]),
     );
   });
 

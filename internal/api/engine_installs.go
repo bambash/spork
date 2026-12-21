@@ -44,7 +44,7 @@ func engineInstallStatus(code string) (int, bool) {
 	case apitypes.CodeEngineVersionInvalid:
 		return http.StatusBadRequest, true
 	case apitypes.CodeEngineVersionInstalled, apitypes.CodeEngineInstallRunning, apitypes.CodeEngineInstallEnded,
-		apitypes.CodeEngineRepoInvalid, apitypes.CodeEngineInstallUnconfirmed:
+		apitypes.CodeEngineRepoInvalid, apitypes.CodeEngineInstallUnconfirmed, apitypes.CodeEngineRepositoryChanged:
 		return http.StatusConflict, true
 	case apitypes.CodeEngineFeedFailed:
 		return http.StatusBadGateway, true

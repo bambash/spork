@@ -149,7 +149,7 @@ describe("the engine update notice", () => {
     const region = await popupRegion();
     const user = userEvent.setup();
     await user.click(await within(region).findByRole("button", { name: "Update Basalt to 0.10.0" }));
-    await waitFor(() => expect(daemon.installRequests).toEqual([{ version: "0.10.0", make_default: true }]));
+    await waitFor(() => expect(daemon.installRequests).toEqual([{ version: "0.10.0", make_default: true, repository: "example/basalt" }]));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(daemon.installRequests).toHaveLength(1);
   });
@@ -247,7 +247,7 @@ describe("the engine update notice", () => {
     expect(within(region).getByText("Basalt 0.10.0 was not installed")).toBeInTheDocument();
     const user = userEvent.setup();
     await user.click(await within(region).findByRole("button", { name: "Try again" }));
-    await waitFor(() => expect(daemon.installRequests).toEqual([{ version: "0.10.0", make_default: true }]));
+    await waitFor(() => expect(daemon.installRequests).toEqual([{ version: "0.10.0", make_default: true, repository: "example/basalt" }]));
   });
 
   test("the new default says what runs", async () => {
@@ -329,6 +329,25 @@ describe("the engine update notice, continued", () => {
     const user = userEvent.setup();
     await user.click(await within(region).findByRole("button", { name: "Update Basalt to 0.10.0" }));
     expect(await within(region).findByRole("alert")).toHaveTextContent("That version is already installed.");
+  });
+
+  test("a repository_changed refusal shows the daemon's message and starts no job", async () => {
+    const daemon = withNotifications();
+    daemon.notifications = [updateNote()];
+    daemon.refuseInstall = {
+      status: 409,
+      code: "repository_changed",
+      message: "The repository of basalt changed since this page read it. Read the page again.",
+    };
+    await renderApp(daemon);
+    const region = await popupRegion();
+    const user = userEvent.setup();
+    await user.click(await within(region).findByRole("button", { name: "Update Basalt to 0.10.0" }));
+    expect(await within(region).findByRole("alert")).toHaveTextContent(
+      "The repository of basalt changed since this page read it. Read the page again.",
+    );
+    expect(daemon.installRequests).toEqual([{ version: "0.10.0", make_default: true, repository: "example/basalt" }]);
+    expect(daemon.engineInstalls.basalt ?? []).toEqual([]);
   });
 
   test("a failed copy that is installed but not the default says so, with no install button", async () => {
@@ -484,7 +503,7 @@ describe("the one-click update needs a release that is known to be verified", ()
     const region = await popupRegion();
     const user = userEvent.setup();
     await user.click(await within(region).findByRole("button", { name: "Update Basalt to 0.10.0" }));
-    await waitFor(() => expect(daemon.installRequests).toEqual([{ version: "0.10.0", make_default: true }]));
+    await waitFor(() => expect(daemon.installRequests).toEqual([{ version: "0.10.0", make_default: true, repository: "example/basalt" }]));
   });
 
   test("the retry of a failed update with a version the cached list does not hold has no button", async () => {

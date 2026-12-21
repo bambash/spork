@@ -785,7 +785,7 @@ describe("an install that a closed row keeps", () => {
     const dialog = await screen.findByRole("alertdialog", { name: "Install llama.cpp 0.9.0?" });
     expect(daemon.installRequests).toEqual([]);
     await user.click(within(dialog).getByRole("button", { name: "Install" }));
-    await waitFor(() => expect(daemon.installRequests).toEqual([{ version: "0.9.0", make_default: false, confirm: true }]));
+    await waitFor(() => expect(daemon.installRequests).toEqual([{ version: "0.9.0", make_default: false, repository: "example/llamacpp", confirm: true }]));
   });
 });
 

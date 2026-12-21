@@ -468,15 +468,51 @@ func TestPrepSourcesForgetARemovedModel(t *testing.T) {
 	}
 }
 
-// TestPrepSourcesCacheIsBounded: the cache keeps at most maxArchReads entries,
-// and a new model starts it again.
-func TestPrepSourcesCacheIsBounded(t *testing.T) {
+// TestPrepSourcesCacheDropsTheOldestEntry: at the bound, a new model removes the
+// entry that was written first, and the other entries stay.
+func TestPrepSourcesCacheDropsTheOldestEntry(t *testing.T) {
 	lib, _ := prepLibrary(t)
 	src := newPrepSources(lib)
 	src.mu.Lock()
 	for i := range maxArchReads {
-		src.archs[fmt.Sprintf("gguf-invented-%d", i)] = archRead{stamp: "1:1:0", arch: "deepseek41"}
+		src.archs[fmt.Sprintf("gguf-invented-%d", i)] = archRead{stamp: "1:1:0", arch: "deepseek41", order: uint64(i + 1)}
 	}
+	src.next = maxArchReads
+	src.mu.Unlock()
+
+	entries, err := src.lib.List(context.Background())
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("library List = %d entries, %v", len(entries), err)
+	}
+	libID := entries[0].Ref.ID
+	if _, err := src.Get(context.Background(), libID); err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	src.mu.Lock()
+	defer src.mu.Unlock()
+	if len(src.archs) != maxArchReads {
+		t.Errorf("the cache has %d entries, want %d", len(src.archs), maxArchReads)
+	}
+	if _, ok := src.archs["gguf-invented-0"]; ok {
+		t.Error("the oldest entry stayed in the cache at the bound")
+	}
+	if _, ok := src.archs["gguf-invented-1"]; !ok {
+		t.Error("an entry that was not the oldest left the cache")
+	}
+	if _, ok := src.archs[libID]; !ok {
+		t.Error("the new model is not in the cache")
+	}
+}
+
+// TestPrepSourcesCacheKeepsEntriesBelowTheBound: below the bound, no entry leaves.
+func TestPrepSourcesCacheKeepsEntriesBelowTheBound(t *testing.T) {
+	lib, _ := prepLibrary(t)
+	src := newPrepSources(lib)
+	src.mu.Lock()
+	for i := range maxArchReads - 1 {
+		src.archs[fmt.Sprintf("gguf-invented-%d", i)] = archRead{stamp: "1:1:0", arch: "deepseek41", order: uint64(i + 1)}
+	}
+	src.next = maxArchReads - 1
 	src.mu.Unlock()
 
 	entries, err := src.lib.List(context.Background())
@@ -488,8 +524,11 @@ func TestPrepSourcesCacheIsBounded(t *testing.T) {
 	}
 	src.mu.Lock()
 	defer src.mu.Unlock()
-	if len(src.archs) != 1 {
-		t.Errorf("the cache has %d entries after a new model, want 1", len(src.archs))
+	if len(src.archs) != maxArchReads {
+		t.Errorf("the cache has %d entries, want %d", len(src.archs), maxArchReads)
+	}
+	if _, ok := src.archs["gguf-invented-0"]; !ok {
+		t.Error("an entry left the cache below the bound")
 	}
 }
 

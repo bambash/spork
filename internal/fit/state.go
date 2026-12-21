@@ -33,6 +33,10 @@ type evalState struct {
 	typesOK     bool
 	typeReason  Reason
 	utilPerMill int64
+	// utilInvalid says the vLLM utilization was given and is out of range.
+	utilInvalid bool
+	// layersBad says n-gpu-layers was negative. The placement is then unknown.
+	layersBad bool
 
 	gpuCap    int64
 	gpuCapOK  bool
@@ -171,19 +175,23 @@ func (st *evalState) cleanSettings() {
 		// Zero is kept: it is a setting. Only a nil pointer is unset.
 		if *s.GPULayers < 0 {
 			st.reasons.add(ReasonInputInvalid)
+			st.layersBad = true
 		} else {
 			n := *s.GPULayers
 			out.GPULayers = &n
 		}
 	}
 	st.s = out
+	// Zero is not set. A value above 1, below 0, NaN, or below a thousandth is invalid.
 	switch {
+	case s.GPUMemoryUtilization == 0:
 	case s.GPUMemoryUtilization > 0 && s.GPUMemoryUtilization <= 1:
 		st.utilPerMill = thousandths(s.GPUMemoryUtilization)
-		if st.utilPerMill == 0 {
-			st.reasons.add(ReasonInputInvalid)
-		}
-	case s.GPUMemoryUtilization != 0:
+		st.utilInvalid = st.utilPerMill == 0
+	default:
+		st.utilInvalid = true
+	}
+	if st.utilInvalid {
 		st.reasons.add(ReasonInputInvalid)
 	}
 }
@@ -323,6 +331,11 @@ func (st *evalState) resolveGPUCap() {
 		st.gpuCap, st.gpuCapOK, st.gpuCapSrc = share, true, SourceMeasured
 		return
 	}
+	if st.utilInvalid {
+		// An invalid utilization makes the capacity unknown. It does not fall back to the default.
+		st.gpuCapOK = false
+		return
+	}
 	pm := st.utilPerMill
 	if pm == 0 {
 		pm = st.ec.GPUMemoryUtilizationPerMille
@@ -417,4 +430,22 @@ func nonNegBytes(v int64) int64 {
 // The comparison ignores case, because the names of the files do not agree on it.
 func quantPrefixMatch(quant, prefix string) bool {
 	return prefix != "" && strings.HasPrefix(strings.ToUpper(quant), strings.ToUpper(prefix))
+}
+
+// aboveDefaultContext says the launch context is above the engine's default. With
+// no setting, the launch context is the default. The default is the table's value,
+// or the model's stated context when the table names none (0). With no default to
+// compare with, the context counts as above it.
+func (st *evalState) aboveDefaultContext() bool {
+	if st.s.ContextTokens == 0 {
+		return false
+	}
+	def := st.ec.DefaultContextTokens
+	if def == 0 {
+		def = st.modelCtx
+	}
+	if def <= 0 {
+		return true
+	}
+	return st.s.ContextTokens > def
 }

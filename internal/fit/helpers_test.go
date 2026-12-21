@@ -157,6 +157,12 @@ func mlaGeometry() Geometry {
 	return Geometry{Layers: 61, KVLayers: 61, LatentDim: 576}
 }
 
+// withContext returns a copy of a model that states a context length.
+func withContext(m Model, tokens int64) Model {
+	m.ContextTokens = tokens
+	return m
+}
+
 // ptr returns a pointer to a copy of v.
 func ptr[T any](v T) *T {
 	return &v
@@ -279,6 +285,9 @@ func expectStatus(l Limit, unk bool) Status {
 		st = StatusPass
 	}
 	if st == StatusPass && l.Code == LimitLockedRAM && l.CapacitySource == SourceEstimate && len(l.Terms) > 0 {
+		st = StatusTight
+	}
+	if st == StatusPass && l.Code == LimitGPUMemory && l.ReserveTight {
 		st = StatusTight
 	}
 	if st == StatusPass && l.Code == LimitCommit && l.PageFileBelowShare {

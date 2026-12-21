@@ -120,7 +120,7 @@ describe("the releases of Basalt", () => {
     expect(within(panel).getByText(/is not stopped/)).toBeInTheDocument();
 
     await user.click(button);
-    await waitFor(() => expect(daemon.installRequests).toEqual([{ version: "0.10.0", make_default: true }]));
+    await waitFor(() => expect(daemon.installRequests).toEqual([{ version: "0.10.0", make_default: true, repository: "example/basalt" }]));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(await screen.findByText(/Installing Basalt 0.10.0/)).toBeInTheDocument();
     expect(screen.getByText("Read and verify the release: waiting")).toBeInTheDocument();
@@ -132,7 +132,7 @@ describe("the releases of Basalt", () => {
     await renderEngines(daemon);
     const list = await screen.findByRole("list", { name: "Other releases" });
     await user.click(within(list).getByRole("button", { name: "Install Basalt 0.9.0" }));
-    await waitFor(() => expect(daemon.installRequests).toEqual([{ version: "0.9.0", make_default: false }]));
+    await waitFor(() => expect(daemon.installRequests).toEqual([{ version: "0.9.0", make_default: false, repository: "example/basalt" }]));
   });
 
   test("makes a plain install when there is no default copy", async () => {
@@ -394,7 +394,9 @@ describe("releases that Spork cannot verify or install", () => {
     await user.click(screen.getByRole("button", { name: "Update Basalt to 0.10.0" }));
     dialog = await screen.findByRole("alertdialog", { name: "Install a release that Spork cannot verify?" });
     await user.click(within(dialog).getByRole("button", { name: "Update Basalt to 0.10.0" }));
-    await waitFor(() => expect(daemon.installRequests).toEqual([{ version: "0.10.0", make_default: true }]));
+    await waitFor(() =>
+      expect(daemon.installRequests).toEqual([{ version: "0.10.0", make_default: true, repository: "someone/basalt-fork" }]),
+    );
   });
 
   test("offers the latest release of another repository, not as an update", async () => {
