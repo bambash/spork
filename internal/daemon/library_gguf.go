@@ -11,12 +11,31 @@ import (
 	"github.com/bambash/spork/internal/models/gguf"
 )
 
+// The problems of a GGUF model that is left out. They go to the daemon log
+// only, and hold no path.
+const (
+	ggufMissingProblem    = "a file of a split GGUF set is missing, so the model is left out"
+	ggufUnreadableProblem = "a file of a split GGUF set cannot be read, so the model is left out"
+	ggufCutProblem        = "a GGUF file is cut short, so the model is left out"
+)
+
 // ggufRecord reads a GGUF file. A model in one file, or the first file of a
 // complete split set, is a model that llama.cpp can serve. A later file of a
 // set, a projector and an adapter are no models of their own, and are left
 // out without a warning.
-func (l *modelLibrary) ggufRecord(ctx context.Context, path string) record {
+func (l *modelLibrary) ggufRecord(ctx context.Context, path string, setBudget *int) record {
+	if *setBudget < 0 {
+		// Earlier reads of this scan went past the allowance. This read would
+		// stat more names, so the file waits for the next scan.
+		return record{partial: true}
+	}
 	info, err := l.readGGUF(ctx, path)
+	if err == nil {
+		// The reader stats every other file of the set, whatever the kind of
+		// this file. Each costs one unit, and the reads after a negative
+		// allowance wait.
+		*setBudget -= len(laterFiles(path, info))
+	}
 	switch {
 	case ctx.Err() != nil:
 		return record{}
@@ -32,9 +51,75 @@ func (l *modelLibrary) ggufRecord(ctx context.Context, path string) record {
 			"file", path, "kind", string(info.Kind))
 		return record{}
 	case !info.Complete():
-		return record{problem: "a file of a split GGUF set is missing, so the model is left out"}
+		set, ok := ggufSet(path, info, *setBudget)
+		if !ok {
+			return record{partial: true}
+		}
+		rec := ggufIncomplete(info)
+		rec.set = set
+		return rec
 	}
-	return record{entry: ggufEntry(path, info), usable: true}
+	set, ok := ggufSet(path, info, *setBudget)
+	if !ok {
+		return record{partial: true}
+	}
+	return record{entry: ggufEntry(path, info), usable: true, set: set}
+}
+
+// ggufIncomplete returns the record of a GGUF model that is not complete. It
+// names the cause of the first file of the set that has one. The problem
+// text of a file can hold a path, so it goes to detail, which only the log
+// shows.
+func ggufIncomplete(info *gguf.Info) record {
+	want := max(1, info.SplitCount)
+	if len(info.Files) != want {
+		return record{problem: ggufMissingProblem, attrs: []any{"files", want, "found", len(info.Files)}}
+	}
+	for n, f := range info.Files {
+		at := []any{"file", n + 1, "files", want, "name", filepath.Base(f.Path)}
+		switch {
+		case !f.Present:
+			return record{problem: ggufMissingProblem, attrs: at}
+		case f.Problem != "":
+			return record{problem: ggufUnreadableProblem, detail: f.Problem, attrs: at}
+		case f.DiskBytes < f.StatedBytes:
+			return record{problem: ggufCutProblem, attrs: append(at, "disk_bytes", f.DiskBytes, "stated_bytes", f.StatedBytes)}
+		}
+	}
+	return record{problem: ggufMissingProblem, attrs: []any{"files", want}}
+}
+
+// laterFiles returns the files of the split set of path other than path.
+func laterFiles(path string, info *gguf.Info) []gguf.File {
+	var names []gguf.File
+	for _, f := range info.Files {
+		if f.Path != path {
+			names = append(names, f)
+		}
+	}
+	return names
+}
+
+// ggufSet returns the other files of the split set of path, with the stamps
+// that the read saw. ok is false when the scan's allowance is negative after
+// the read charged its later files: the set is then not complete for this
+// scan, and the caller leaves the model out.
+func ggufSet(path string, info *gguf.Info, setBudget int) (set []setFile, ok bool) {
+	if setBudget < 0 {
+		return nil, false
+	}
+	names := laterFiles(path, info)
+	set = make([]setFile, 0, len(names))
+	for _, f := range names {
+		sf := setFile{path: f.Path, present: f.Present}
+		if f.Present {
+			// The reader took this size and time from one stat, before it
+			// opened the file.
+			sf.stamp = stamp{size: f.DiskBytes, modTime: f.ModTime}
+		}
+		set = append(set, sf)
+	}
+	return set, true
 }
 
 // ggufEntry returns the model that a GGUF file gives. The served name comes

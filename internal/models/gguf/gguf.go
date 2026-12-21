@@ -20,6 +20,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // Errors of Read and Parse. A returned error wraps one of them, so errors.Is
@@ -150,6 +151,9 @@ type File struct {
 	Present bool
 	// DiskBytes is the size of the file when it is present.
 	DiskBytes int64
+	// ModTime is the modification time of the file when it is present. Read
+	// takes it from the same stat as DiskBytes, before it opens the file.
+	ModTime time.Time
 	// StatedBytes is the size that the file must have: where its tensor
 	// data ends, from its tensor table. A file with no tensor ends with its
 	// tensor table. A file may be larger. It is 0 when the file was not
@@ -242,6 +246,7 @@ func Read(ctx context.Context, path string) (*Info, error) {
 		if other.Mode().IsRegular() {
 			file.Present = true
 			file.DiskBytes = other.Size()
+			file.ModTime = other.ModTime()
 			info.DiskBytes += other.Size()
 			file.StatedBytes, file.StatedExact, file.Problem = readPart(ctx, file.Path, file.DiskBytes)
 			if err := ctx.Err(); err != nil {

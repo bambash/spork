@@ -44,6 +44,9 @@ const (
 	// limitProblem is the key of the problem of the entry cap in
 	// modelLibrary.problems. No folder has this name.
 	limitProblem = "*"
+	// setLimitProblem is the key of the problem of the allowance of later-file
+	// names of GGUF sets. No folder has this name.
+	setLimitProblem = "**"
 )
 
 // modelLibrary lists the models of the model folders: Basalt packs, GGUF
@@ -120,6 +123,44 @@ type record struct {
 	// that is no model of its own. The scan logs a problem when it differs
 	// from the problem of the read before.
 	problem, detail string
+	// attrs are more log attributes of the problem, such as the number of a
+	// file and its sizes. The log-once rule does not compare them, so a file
+	// that grows during a download is not logged at each scan.
+	attrs []any
+	// set holds the other files of a GGUF split set, as the read saw them.
+	// The scan reads the first file again when one of them changes.
+	set []setFile
+	// partial is true when the scan ran out of its allowance of later-file
+	// names before it could read or check the model. The model is left out
+	// for this scan, and the scan reads it again at the next list.
+	partial bool
+}
+
+// setFile is a later file of a GGUF split set, with the stamp that the read
+// of the first file saw.
+type setFile struct {
+	path    string
+	stamp   stamp
+	present bool
+}
+
+// checkSet reports whether a later file of a GGUF split set changed since the
+// read: it came, went, or has another size or time. It spends one unit of
+// setBudget for each file that it stats. complete is false when the allowance
+// ran out before every file was checked, and then the set must not be served
+// from the cache.
+func checkSet(set []setFile, setBudget *int) (changed, complete bool) {
+	for _, f := range set {
+		if *setBudget <= 0 {
+			return false, false
+		}
+		*setBudget--
+		st, ok := setFileStamp(f.path)
+		if ok != f.present || (ok && !st.same(f.stamp)) {
+			return true, true
+		}
+	}
+	return false, true
 }
 
 var _ fleet.ModelSource = (*modelLibrary)(nil)
@@ -219,29 +260,40 @@ func (l *modelLibrary) scan(ctx context.Context) (*fleet.StaticModels, error) {
 			}
 		}
 	}
-	if limitHit {
-		problems[limitProblem] = fmt.Sprintf("the model folders hold more than %d entries, and one scan looks at %d", l.limit, l.limit)
-	}
-	l.report(ctx, problems)
-
+	// setBudget is the number of later-file names of GGUF split sets that this
+	// scan may stat. It is separate from the walk's budget, so a folder with
+	// more entries than the limit still serves the models that the walk
+	// looked at. A scan stats at most the limit of these names, plus up to
+	// 1,023 more: the names of the last read that goes past zero. The reads
+	// wait while it is negative.
+	setBudget := l.limit
+	setLimitHit := false
 	seen := make(map[string]record, len(found))
 	var usable []candidate
 	for _, c := range found {
 		if _, dup := seen[c.path]; dup {
 			continue // a folder that is a root and a subfolder of another root
 		}
-		rec, ok, err := l.readOne(ctx, c)
+		rec, ok, err := l.readOne(ctx, c, &setBudget)
 		if err != nil {
 			return nil, fmt.Errorf("scan the model folders: %w", err)
 		}
 		if !ok {
 			continue // the file or folder vanished between the listing and the stat
 		}
+		setLimitHit = setLimitHit || rec.partial
 		seen[c.path] = rec
 		if rec.usable {
 			usable = append(usable, c)
 		}
 	}
+	if limitHit {
+		problems[limitProblem] = fmt.Sprintf("the model folders hold more than %d entries, and one scan looks at %d", l.limit, l.limit)
+	}
+	if setLimitHit {
+		problems[setLimitProblem] = fmt.Sprintf("the GGUF split sets in the model folders name more than %d other files, and one scan checks %d", l.limit, l.limit)
+	}
+	l.report(ctx, problems)
 	checkpoints := checkpointFolders(usable)
 	var entries []fleet.ModelEntry
 	ids := map[string]string{} // ID to path
@@ -334,10 +386,14 @@ func (l *modelLibrary) report(ctx context.Context, problems map[string]string) {
 			l.log.WarnContext(ctx, "the model folders hold more entries than one scan looks at, so some models may be missing", "limit", l.limit)
 			continue
 		}
+		if key == setLimitProblem {
+			l.log.WarnContext(ctx, problems[key])
+			continue
+		}
 		l.log.WarnContext(ctx, "a model folder cannot be read", "folder", key, "error", problems[key])
 	}
 	for _, key := range sortedKeys(l.problems) {
-		if _, still := problems[key]; still || key == limitProblem {
+		if _, still := problems[key]; still || key == limitProblem || key == setLimitProblem {
 			continue
 		}
 		l.log.InfoContext(ctx, "a model folder can be read again", "folder", key)
@@ -356,26 +412,34 @@ func sortedKeys(m map[string]string) []string {
 }
 
 // readOne returns what the scan knows about one candidate. It reads the
-// candidate only when it is new, or when its stamp or its format changed,
-// and it logs a problem that differs from the problem of the read before.
-// ok is false when the path is no longer what the scan found. The error is
-// only a context error.
-func (l *modelLibrary) readOne(ctx context.Context, c candidate) (record, bool, error) {
+// candidate only when it is new, when its stamp or its format changed, or
+// when a file of its GGUF split set changed, and it logs a problem that
+// differs from the problem of the read before. setBudget is the scan's
+// allowance of later-file names of GGUF sets. ok is false when the path is no
+// longer what the scan found. The error is only a context error.
+func (l *modelLibrary) readOne(ctx context.Context, c candidate, setBudget *int) (record, bool, error) {
 	st, ok := stampOf(c)
 	if !ok {
 		l.log.DebugContext(ctx, "a model file or folder is gone or has changed its kind, so it is skipped", "path", c.path)
 		return record{}, false, nil
 	}
 	prev, known := l.files[c.path]
-	if known && prev.format == c.format && prev.stamp.same(st) {
-		return prev, true, nil
+	if known && prev.format == c.format && prev.stamp.same(st) && !prev.partial {
+		changed, complete := checkSet(prev.set, setBudget)
+		switch {
+		case !changed && complete:
+			return prev, true, nil
+		case !changed:
+			// The allowance ran out before every later file was checked.
+			return record{format: c.format, stamp: st, partial: true}, true, nil
+		}
 	}
 	var rec record
 	switch c.format {
 	case engine.FormatBasaltPack:
 		rec = l.packRecord(ctx, c.path)
 	case engine.FormatGGUF:
-		rec = l.ggufRecord(ctx, c.path)
+		rec = l.ggufRecord(ctx, c.path, setBudget)
 	case engine.FormatSafetensors:
 		rec = l.checkpointRecord(ctx, c.path)
 	default:
@@ -387,6 +451,7 @@ func (l *modelLibrary) readOne(ctx context.Context, c candidate) (record, bool, 
 	rec.format, rec.stamp = c.format, st
 	if rec.problem != "" && (rec.problem != prev.problem || rec.detail != prev.detail) {
 		args := []any{"path", c.path}
+		args = append(args, rec.attrs...)
 		if rec.detail != "" {
 			args = append(args, "error", rec.detail)
 		}
@@ -408,6 +473,17 @@ func stampOf(c candidate) (stamp, bool) {
 // when the path is no regular file now. A link is no regular file.
 func fileStamp(path string) (stamp, bool) {
 	st, err := os.Lstat(path)
+	if err != nil || !st.Mode().IsRegular() {
+		return stamp{}, false
+	}
+	return stamp{size: st.Size(), modTime: st.ModTime()}, true
+}
+
+// setFileStamp returns the size and the time of a file of a split set. It
+// follows a link, as the GGUF reader does when it looks for the files of a
+// set. ok is false when the path is no regular file.
+func setFileStamp(path string) (stamp, bool) {
+	st, err := os.Stat(path)
 	if err != nil || !st.Mode().IsRegular() {
 		return stamp{}, false
 	}
