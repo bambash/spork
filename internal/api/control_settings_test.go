@@ -1,9 +1,13 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"os"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/bambash/spork/internal/api/apitypes"
@@ -145,6 +149,112 @@ func TestControlSettingsPutRefusesWhatTheRulesRefuse(t *testing.T) {
 				t.Errorf("the config file changed: %+v", cfg.Control)
 			}
 		})
+	}
+}
+
+// TestControlSettingsPutKeepsAChangeOfAnotherKey: a save of the workbench
+// address keeps updates.check as the file holds it when the save runs.
+func TestControlSettingsPutKeepsAChangeOfAnotherKey(t *testing.T) {
+	h := newHarness(t)
+	if err := os.WriteFile(h.layout.ConfigFile(), []byte("[updates]\ncheck = false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec := h.serve(request(http.MethodPut, "/api/v1/settings/control", withBearer(h.token), withJSON(`{"host":"127.0.0.1","port":7780}`)))
+	wantStatus(t, rec, http.StatusOK)
+	saved, err := config.Load(h.layout.ConfigFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Control.Port != 7780 {
+		t.Errorf("control.port = %d, want 7780", saved.Control.Port)
+	}
+	if saved.Updates.Check {
+		t.Error("updates.check is true: the save lost the value of the file")
+	}
+}
+
+// TestControlSettingsPutOfAFileItCannotParse: a file that cannot be read is
+// answered with its code and is not written.
+func TestControlSettingsPutOfAFileItCannotParse(t *testing.T) {
+	h := newHarness(t)
+	const text = "[control\nport = \n"
+	if err := os.WriteFile(h.layout.ConfigFile(), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec := h.serve(request(http.MethodPut, "/api/v1/settings/control", withBearer(h.token), withJSON(`{"host":"127.0.0.1","port":7780}`)))
+	wantError(t, rec, http.StatusInternalServerError, config.CodeInvalidFile)
+	got, err := os.ReadFile(h.layout.ConfigFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != text {
+		t.Errorf("the file changed:\n%s", got)
+	}
+}
+
+// TestSettingsWritersKeepEachOthersChanges runs the two settings routes and
+// a config.Update of a third key at the same time, for many rounds. Each
+// writer reads the file under the lock, so no writer loses another's change.
+func TestSettingsWritersKeepEachOthersChanges(t *testing.T) {
+	h := newHarness(t)
+	h.srv.services.UpdateCheck = stubUpdateCheck{}
+	const rounds = 20
+	ports := []int{7780, 7779}
+	errs := make(chan string, 3*rounds)
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		for i := range rounds {
+			body := `{"host":"127.0.0.1","port":` + strconv.Itoa(ports[i%2]) + `}`
+			rec := h.serve(request(http.MethodPut, "/api/v1/settings/control", withBearer(h.token), withJSON(body)))
+			if rec.Code != http.StatusOK {
+				errs <- "control PUT: " + rec.Body.String()
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := range rounds {
+			body := `{"check":` + strconv.FormatBool(i%2 == 0) + `}`
+			rec := h.serve(request(http.MethodPut, "/api/v1/settings/updates", withBearer(h.token), withJSON(body)))
+			if rec.Code != http.StatusOK {
+				errs <- "updates PUT: " + rec.Body.String()
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range rounds {
+			_, err := config.Update(context.Background(), h.layout.ConfigFile(), func(c *config.Config) error {
+				if c.History.RetentionDays == 120 {
+					return config.ErrNoChange
+				}
+				c.History.RetentionDays = 120
+				return nil
+			})
+			if err != nil {
+				errs <- "config.Update: " + err.Error()
+			}
+		}
+	}()
+	wg.Wait()
+	close(errs)
+	for msg := range errs {
+		t.Error(msg)
+	}
+	saved, err := config.Load(h.layout.ConfigFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.History.RetentionDays != 120 {
+		t.Errorf("history.retention_days = %d, want 120: another writer's change was lost", saved.History.RetentionDays)
+	}
+	if saved.Updates.Check {
+		t.Error("updates.check is true, want false: the last PUT turned it off")
+	}
+	if saved.Control.Port != ports[(rounds-1)%2] {
+		t.Errorf("control.port = %d, want %d: the last PUT", saved.Control.Port, ports[(rounds-1)%2])
 	}
 }
 

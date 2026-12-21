@@ -33,27 +33,35 @@ func (s *Server) handleControlSettingsPut(w http.ResponseWriter, r *http.Request
 	if !DecodeJSON(w, r, &in) {
 		return
 	}
-	s.controlMu.Lock()
-	defer s.controlMu.Unlock()
-	cfg, err := config.Load(s.configFile)
-	if err != nil {
-		writeControlSettingsError(w, err, "Spork could not read the config file.")
-		return
-	}
 	host := strings.TrimSpace(in.Host)
-	want := cfg
-	want.Control.Host, want.Control.Port, want.Control.LAN = host, in.Port, gateway.IsLANHost(host)
-	if err := controlProblems(want, s.gatewayPort()); err != nil {
-		writeControlSettingsError(w, err, "Spork could not check the workbench address.")
+	lan := gateway.IsLANHost(host)
+	// The gateway port is a live value, not a key of the file, so it is read
+	// before the lock. The check that uses it runs inside the change.
+	gatewayPort := s.gatewayPort()
+	var refused error
+	saved, err := config.Update(r.Context(), s.configFile, func(c *config.Config) error {
+		same := c.Control.Host == host && c.Control.Port == in.Port && c.Control.LAN == lan
+		c.Control.Host, c.Control.Port, c.Control.LAN = host, in.Port, lan
+		refused = controlProblems(*c, gatewayPort)
+		if refused != nil {
+			return refused
+		}
+		if same {
+			return config.ErrNoChange
+		}
+		return nil
+	})
+	if refused != nil {
+		writeControlSettingsError(w, refused, "Spork could not check the workbench address.")
 		return
 	}
-	if err := config.Save(s.configFile, want); err != nil {
+	if err != nil {
 		writeControlSettingsError(w, err, "Spork could not save the workbench address.")
 		return
 	}
 	s.log.InfoContext(r.Context(), "the workbench address is saved; the next start of Spork uses it",
 		"host", host, "port", in.Port)
-	WriteJSON(w, http.StatusOK, s.controlSettingsOf(want.Control, callerOf(r)))
+	WriteJSON(w, http.StatusOK, s.controlSettingsOf(saved.Control, callerOf(r)))
 }
 
 // controlSettingsOf is the answer of the two routes for the saved values.
