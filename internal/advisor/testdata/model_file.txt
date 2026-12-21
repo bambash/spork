@@ -1,0 +1,2 @@
+gguf_init_from_file: invalid magic characters 'ABCD'
+llama_model_load: failed to load model
