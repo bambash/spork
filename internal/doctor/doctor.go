@@ -246,6 +246,7 @@ func Registry(deps Deps) []Check {
 		envPorts(deps.Env, deps.Config, deps.DaemonPorts, deps.EnginePorts),
 		envHF(deps.Env, deps.Now),
 		homeWritable(deps.Layout),
+		homeAccess(deps.Layout, config.CheckHomeAccess),
 		portsFree(deps.Config, deps.DaemonPorts),
 	)
 }

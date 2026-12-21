@@ -254,3 +254,83 @@ func TestEnsureGivesTheRunFolderATrustedOwner(t *testing.T) {
 		t.Error("the owner of the run folder is another account")
 	}
 }
+
+// setUsersEntryOn gives the users group the rights of a folder that the test
+// made, and removes the other entries of its list. The owner keeps the right
+// to change the list, so the temporary folder can still be removed.
+func setUsersEntryOn(t *testing.T, path string, rights windows.ACCESS_MASK) {
+	t.Helper()
+	users, err := windows.CreateWellKnownSid(windows.WinBuiltinUsersSid)
+	if err != nil {
+		t.Fatalf("CreateWellKnownSid for the users group: %v", err)
+	}
+	var pinner runtime.Pinner
+	pinner.Pin(users)
+	defer pinner.Unpin()
+	list, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{{
+		AccessPermissions: rights,
+		AccessMode:        windows.GRANT_ACCESS,
+		Inheritance:       windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT,
+		Trustee: windows.TRUSTEE{
+			TrusteeForm:  windows.TRUSTEE_IS_SID,
+			TrusteeValue: windows.TrusteeValueFromSID(users),
+		},
+	}}, nil)
+	if err != nil {
+		t.Fatalf("SetEntriesInAclW: %v", err)
+	}
+	if err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION, nil, nil, list, nil); err != nil {
+		t.Fatalf("SetNamedSecurityInfoW: %v", err)
+	}
+}
+
+// TestCheckHomeAccessOnWindows reads three folders that the test makes: one
+// that only the owner can open, one that the users group can change, and one
+// that the users group can read. The check reports each, and it leaves each
+// list as it was.
+func TestCheckHomeAccessOnWindows(t *testing.T) {
+	dir := needAccessLists(t)
+	closed := filepath.Join(dir, "closed")
+	if err := winsys.MkdirOwnerOnly(closed); err != nil {
+		t.Fatalf("MkdirOwnerOnly: %v", err)
+	}
+	changed := filepath.Join(dir, "changed")
+	if err := os.Mkdir(changed, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	setUsersEntryOn(t, changed, 0x001F01FF) // FILE_ALL_ACCESS
+	read := filepath.Join(dir, "read")
+	if err := os.Mkdir(read, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	setUsersEntryOn(t, read, windows.FILE_GENERIC_READ)
+
+	tests := []struct {
+		name          string
+		home          string
+		change, reads bool
+	}{
+		{"owner only", closed, false, false},
+		{"users group can change", changed, true, true},
+		{"users group can read", read, false, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			before := accessOf(t, tt.home)
+			got, err := CheckHomeAccess(Layout{Home: tt.home})
+			if err != nil {
+				t.Fatalf("CheckHomeAccess: %v", err)
+			}
+			home := got.Folders[0]
+			if home.Err != nil {
+				t.Fatalf("the home is unknown: %v", home.Err)
+			}
+			if home.Open.Change != tt.change || home.Open.Read != tt.reads {
+				t.Errorf("Change=%v Read=%v, want %v and %v", home.Open.Change, home.Open.Read, tt.change, tt.reads)
+			}
+			if after := accessOf(t, tt.home); !reflect.DeepEqual(before, after) {
+				t.Errorf("the check changed the access list: before %+v, after %+v", before, after)
+			}
+		})
+	}
+}

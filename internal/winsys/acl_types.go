@@ -1,13 +1,13 @@
 package winsys
 
 // Trustee is the kind of account or group that an entry of an access list is
-// for. Access sorts every entry into one of four kinds. It gives no account
+// for. Access sorts every entry into one of five kinds. It gives no account
 // name and no SID: a name is personal, and no caller needs one.
 type Trustee int
 
 const (
 	// TrusteeOther is every account and every group that is not one of the
-	// three below. It is the zero value, so an entry that does not say whose
+	// four below. It is the zero value, so an entry that does not say whose
 	// it is counts as an entry for somebody else.
 	TrusteeOther Trustee = iota
 	// TrusteeCurrentUser is the user of the calling process.
@@ -16,6 +16,12 @@ const (
 	TrusteeSystem
 	// TrusteeAdministrators is the administrators group of the machine.
 	TrusteeAdministrators
+	// TrusteeCreatorOwner is CREATOR OWNER. Windows replaces it, in the list
+	// of a new file or folder, by the account that makes the file, so an
+	// inherited entry for it names the user who makes the file. Only the
+	// reader of a list knows that; OwnerOnly and InheritsOwnerOnly count it as
+	// an entry for another account.
+	TrusteeCreatorOwner
 )
 
 // AccessEntry is one entry of an access list.
@@ -87,7 +93,7 @@ func (l AccessList) InheritsOwnerOnly() bool {
 		return false
 	}
 	for _, entry := range l.Entries {
-		if !entry.Inherited || entry.Trustee == TrusteeOther {
+		if !entry.Inherited || entry.Trustee == TrusteeOther || entry.Trustee == TrusteeCreatorOwner {
 			return false
 		}
 	}

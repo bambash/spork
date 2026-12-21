@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"path/filepath"
 
 	"github.com/bambash/spork/internal/winsys"
 )
@@ -18,5 +19,13 @@ func systemFolderOps() folderOps {
 		keeps:          winsys.KeepsAccessLists,
 		reparse:        winsys.IsReparsePoint,
 		profile:        os.UserHomeDir,
+		openness: func(path string) (Openness, error) {
+			list, err := winsys.Access(path)
+			if err != nil {
+				return Openness{}, err
+			}
+			return accessOpenness(list), nil
+		},
+		resolve: filepath.EvalSymlinks,
 	}
 }

@@ -6,8 +6,10 @@ import (
 	"errors"
 	"io/fs"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"unicode/utf16"
@@ -417,4 +419,127 @@ func TestEnvHF(t *testing.T) {
 			t.Errorf("status = %v, want info", r.Status)
 		}
 	})
+}
+
+// homeAccessOf is a HomeAccess with the home, engines and tools folders given
+// in that order.
+func homeAccessOf(home, engines, tools config.FolderAccess) config.HomeAccess {
+	home.Role, engines.Role, tools.Role = config.RoleHome, config.RoleEngines, config.RoleTools
+	return config.HomeAccess{Folders: []config.FolderAccess{home, engines, tools}}
+}
+
+// privateFolder is a folder that the rule finds private.
+var privateFolder = config.FolderAccess{}
+
+// notMade is a folder that does not exist yet.
+var notMade = config.FolderAccess{Err: &fs.PathError{Op: "stat", Path: "folder", Err: fs.ErrNotExist}}
+
+func TestHomeAccessCheck(t *testing.T) {
+	changeByOwner := config.FolderAccess{Open: config.Openness{Change: true, Reason: config.Reason{Holder: config.HolderOwner, Right: config.RightChange}}}
+	changeByOther := config.FolderAccess{Open: config.Openness{Change: true, Read: true, Reason: config.Reason{Holder: config.HolderOther, Right: config.RightChange}}}
+	readByOther := config.FolderAccess{Open: config.Openness{Read: true, Reason: config.Reason{Holder: config.HolderOther, Right: config.RightRead}}}
+	unknown := config.FolderAccess{Err: errors.New("read access list: access is denied")}
+	tests := []struct {
+		name    string
+		access  config.HomeAccess
+		readErr error
+		status  apitypes.DoctorStatus
+		summary string
+	}{
+		{"private folders", homeAccessOf(privateFolder, notMade, notMade), nil, apitypes.DoctorOK, "Other accounts cannot change files in the home directory."},
+		{"the home open to change by its owner", homeAccessOf(changeByOwner, notMade, notMade), nil, apitypes.DoctorFail, "Other accounts can change files in the home directory."},
+		{"the home open to change by another account", homeAccessOf(changeByOther, privateFolder, privateFolder), nil, apitypes.DoctorFail, "Other accounts can change files in the home directory."},
+		{"the engines folder open to change", homeAccessOf(privateFolder, changeByOther, privateFolder), nil, apitypes.DoctorFail, "Other accounts can change files in the engines folder."},
+		{"the tools folder open to change", homeAccessOf(privateFolder, privateFolder, changeByOther), nil, apitypes.DoctorFail, "Other accounts can change files in the tools folder."},
+		{"a change beats a read in another folder", homeAccessOf(readByOther, privateFolder, changeByOther), nil, apitypes.DoctorFail, "Other accounts can change files in the tools folder."},
+		{"the home open to reading", homeAccessOf(readByOther, notMade, notMade), nil, apitypes.DoctorWarn, "Other accounts can read files in the home directory."},
+		{"the engines folder open to reading", homeAccessOf(privateFolder, readByOther, notMade), nil, apitypes.DoctorWarn, "Other accounts can read files in the engines folder."},
+		{"a folder that cannot be read", homeAccessOf(unknown, notMade, notMade), nil, apitypes.DoctorInfo, "Spork cannot read the access list of the home directory."},
+		{"a folder that cannot be read, beside an open one", homeAccessOf(changeByOther, unknown, notMade), nil, apitypes.DoctorFail, "Other accounts can change files in the home directory."},
+		{"the home not made yet", homeAccessOf(notMade, notMade, notMade), nil, apitypes.DoctorInfo, "The home directory does not exist yet."},
+		{"the reader fails", config.HomeAccess{}, errors.New("a relative home"), apitypes.DoctorInfo, "Spork cannot tell who can change the home directory."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			read := func(config.Layout) (config.HomeAccess, error) { return tt.access, tt.readErr }
+			r := homeAccess(config.Layout{Home: t.TempDir()}, read).Run(context.Background())
+			if r.Status != tt.status {
+				t.Fatalf("status = %s, want %s (%s)", r.Status, tt.status, r.Summary)
+			}
+			if r.Summary != tt.summary {
+				t.Errorf("summary = %q, want %q", r.Summary, tt.summary)
+			}
+			if r.Status != apitypes.DoctorOK && r.Explanation == "" {
+				t.Errorf("a %s finding has no next step", r.Status)
+			}
+			if r.Status == apitypes.DoctorFail && !strings.Contains(r.Explanation, "SPORK_HOME") {
+				t.Errorf("the explanation of the fail = %q, want the next step with SPORK_HOME", r.Explanation)
+			}
+		})
+	}
+}
+
+// The evidence names the holder of a right in words, never an account name or
+// a SID.
+func TestHomeAccessEvidenceNamesNoAccount(t *testing.T) {
+	open := config.FolderAccess{Open: config.Openness{Change: true, Reason: config.Reason{Holder: config.HolderOther, Right: config.RightChange}}}
+	read := func(config.Layout) (config.HomeAccess, error) { return homeAccessOf(open, notMade, notMade), nil }
+	r := homeAccess(config.Layout{Home: t.TempDir()}, read).Run(context.Background())
+	for _, e := range r.Evidence {
+		if strings.Contains(e.Value, "S-1-") || strings.Contains(e.Value, "\\") {
+			t.Errorf("evidence %s = %q names an account or a path", e.Label, e.Value)
+		}
+	}
+	if len(r.Evidence) == 0 {
+		t.Error("the result has no evidence")
+	}
+}
+
+// TestHomeAccessOnAHomeThatSparkMade checks the check on a home that Ensure made
+// in a temporary folder. The home is private, so the check is calm.
+func TestHomeAccessOnAHomeThatSparkMade(t *testing.T) {
+	layout := config.Layout{Home: filepath.Join(t.TempDir(), "spork")}
+	if err := layout.Ensure(); err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+	r := homeAccess(layout, config.CheckHomeAccess).Run(context.Background())
+	if r.Status != apitypes.DoctorOK {
+		t.Errorf("status = %s, want ok (%s): %+v", r.Status, r.Summary, r.Evidence)
+	}
+}
+
+// TestHomeAccessOnAnOpenFolderLeavesItAsItWas makes an open folder of the test,
+// on Linux only, and checks that the check reports it and changes no mode.
+func TestHomeAccessOnAnOpenFolderLeavesItAsItWas(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the mode of a folder is set on Linux; Windows is covered by the access list tests")
+	}
+	home := filepath.Join(t.TempDir(), "spork")
+	if err := os.Mkdir(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	layout := config.Layout{Home: home}
+	for _, tt := range []struct {
+		mode   os.FileMode
+		status apitypes.DoctorStatus
+	}{
+		{0o777, apitypes.DoctorFail},
+		{0o755, apitypes.DoctorWarn},
+		{0o700, apitypes.DoctorOK}, // engines and tools are not made yet, so they are not findings
+	} {
+		if err := os.Chmod(home, tt.mode); err != nil {
+			t.Fatal(err)
+		}
+		r := homeAccess(layout, config.CheckHomeAccess).Run(context.Background())
+		if r.Status != tt.status {
+			t.Errorf("mode %o: status = %s, want %s (%s)", tt.mode, r.Status, tt.status, r.Summary)
+		}
+		info, err := os.Stat(home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != tt.mode {
+			t.Errorf("the check changed the mode to %o, want %o", info.Mode().Perm(), tt.mode)
+		}
+	}
 }
