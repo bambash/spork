@@ -1207,3 +1207,63 @@ func TestExtractZipFilesRefusesANameThatIsNotPlain(t *testing.T) {
 	}
 	mustHoldOnly(t, l.dir, "archive.zip")
 }
+
+// TestExtractZipLock checks the lock of an unpack: a lock that another holder
+// has stops the unpack, and a lock file without a holder does not.
+func TestExtractZipLock(t *testing.T) {
+	entry := zipEntry{name: "a.txt", data: []byte("an invented file")}
+
+	t.Run("another holder", func(t *testing.T) {
+		l := newLayout(t)
+		archive := writeZip(t, l.dir, entry)
+		unlock, err := winsys.LockTransientFile(l.dest + unpackLockSuffix)
+		if err != nil {
+			t.Fatalf("lock the folder: %v", err)
+		}
+		if err := extractZip(context.Background(), archive, l.dest, Limits{}); !errors.Is(err, ErrUnpackRunning) {
+			t.Fatalf("ExtractZip while the lock is held: error = %v, want ErrUnpackRunning", err)
+		}
+		mustHoldOnly(t, l.dir, "archive.zip", "engine.unpack.lock")
+		if err := unlock(); err != nil {
+			t.Fatalf("unlock: %v", err)
+		}
+		mustHoldOnly(t, l.dir, "archive.zip")
+		if err := extractZip(context.Background(), archive, l.dest, Limits{}); err != nil {
+			t.Fatalf("ExtractZip after the unlock: %v", err)
+		}
+		mustHoldOnly(t, l.dir, "archive.zip", "engine")
+	})
+
+	t.Run("a lock file without a holder", func(t *testing.T) {
+		l := newLayout(t)
+		archive := writeZip(t, l.dir, entry)
+		if err := os.WriteFile(l.dest+unpackLockSuffix, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := extractZip(context.Background(), archive, l.dest, Limits{}); err != nil {
+			t.Fatalf("ExtractZip over a lock file without a holder: %v", err)
+		}
+		mustHoldOnly(t, l.dir, "archive.zip", "engine")
+	})
+
+	t.Run("the files of an archive", func(t *testing.T) {
+		l := newLayout(t)
+		archive := writeZip(t, l.dir, entry)
+		unlock, err := winsys.LockTransientFile(l.dest + unpackLockSuffix)
+		if err != nil {
+			t.Fatalf("lock the folder: %v", err)
+		}
+		c := New(Options{FreeSpace: plentyOfSpace})
+		files := []ZipFile{{Entry: "a.txt", Name: "a.txt"}}
+		if err := c.ExtractZipFiles(context.Background(), archive, l.dest, files, Limits{}); !errors.Is(err, ErrUnpackRunning) {
+			t.Fatalf("ExtractZipFiles while the lock is held: error = %v, want ErrUnpackRunning", err)
+		}
+		if err := unlock(); err != nil {
+			t.Fatalf("unlock: %v", err)
+		}
+		if err := c.ExtractZipFiles(context.Background(), archive, l.dest, files, Limits{}); err != nil {
+			t.Fatalf("ExtractZipFiles after the unlock: %v", err)
+		}
+		mustHoldOnly(t, l.dir, "archive.zip", "engine")
+	})
+}

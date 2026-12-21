@@ -780,3 +780,43 @@ func TestHashFile(t *testing.T) {
 		}
 	})
 }
+
+// The manifest, its signature and the key are those of the Basalt release
+// v0.8.0, as its publisher serves them under
+// https://github.com/jesdga95/basalt/releases/download/v0.8.0/. No code of
+// Spork made them.
+func TestVerifyMinisignWithAPublishedRelease(t *testing.T) {
+	read := func(name string) []byte {
+		raw, err := os.ReadFile(filepath.Join("testdata", "published", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	key := string(read("basalt.pub"))
+	manifest := read("basalt-v0.8.0-release.json")
+	signature := read("basalt-v0.8.0-release.json.minisig")
+
+	comment, err := VerifyMinisign(key, manifest, signature)
+	if err != nil {
+		t.Fatalf("VerifyMinisign: %v", err)
+	}
+	if comment != "basalt v0.8.0" {
+		t.Errorf("trusted comment = %q, want %q", comment, "basalt v0.8.0")
+	}
+
+	changed := bytes.Clone(manifest)
+	changed[len(changed)/2] ^= 0x01
+	mustRefuseSignature(t, key, changed, signature)
+
+	// Change one character of the signature line to another base64 character.
+	// The line still decodes, and the signature bytes differ.
+	changedSig := bytes.Clone(signature)
+	at := bytes.IndexByte(changedSig, '\n') + 1 + 40
+	if changedSig[at] == 'A' {
+		changedSig[at] = 'B'
+	} else {
+		changedSig[at] = 'A'
+	}
+	mustRefuseSignature(t, key, manifest, changedSig)
+}

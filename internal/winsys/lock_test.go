@@ -8,6 +8,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -16,9 +19,15 @@ import (
 // Windows code and the code for other systems must both fit it.
 var _ func(string) (func() error, error) = LockFile
 
+// The signature of LockTransientFile, with the same constraint.
+var _ func(string) (func() error, error) = LockTransientFile
+
 const (
 	// lockHolderEnv makes TestLockHolderProcess lock the file that it names.
 	lockHolderEnv = "SPORK_WINSYS_TEST_LOCK_FILE"
+	// lockTransientEnv makes TestLockHolderProcess lock with
+	// LockTransientFile instead of LockFile.
+	lockTransientEnv = "SPORK_WINSYS_TEST_TRANSIENT"
 	// lockHolderRun selects that function in the test binary, so the new
 	// process runs no other test.
 	lockHolderRun = "-test.run=^TestLockHolderProcess$"
@@ -40,7 +49,11 @@ func TestLockHolderProcess(t *testing.T) {
 	if path == "" {
 		return
 	}
-	if _, err := LockFile(path); err != nil {
+	lock := LockFile
+	if os.Getenv(lockTransientEnv) != "" {
+		lock = LockTransientFile
+	}
+	if _, err := lock(path); err != nil {
 		fmt.Println("the holder could not lock the file:", err)
 		os.Exit(2)
 	}
@@ -171,14 +184,14 @@ func TestLockFileOnAFolderFails(t *testing.T) {
 
 // startLockHolder starts this test binary again as a process that holds the
 // lock on path, and returns when the process has the lock.
-func startLockHolder(t *testing.T, path string) *exec.Cmd {
+func startLockHolder(t *testing.T, path string, env ...string) *exec.Cmd {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatalf("find the test binary: %v", err)
 	}
 	cmd := exec.Command(exe, lockHolderRun)
-	cmd.Env = append(os.Environ(), lockHolderEnv+"="+path)
+	cmd.Env = append(append(os.Environ(), lockHolderEnv+"="+path), env...)
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -238,6 +251,184 @@ func TestLockOfAnotherProcess(t *testing.T) {
 		}
 		if !errors.Is(err, ErrLockHeld) {
 			t.Fatalf("LockFile after the end of the holder: %v", err)
+		}
+		if time.Since(ended) >= lockFreeLimit {
+			t.Fatalf("the lock was still held %v after the end of the holder, in %d tries", lockFreeLimit, try)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestLockTransientFileHasOneHolder(t *testing.T) {
+	path := lockPath(t)
+	unlock, err := LockTransientFile(path)
+	if err != nil {
+		t.Fatalf("LockTransientFile: %v", err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("LockTransientFile did not create the file: %v", err)
+	}
+
+	// A second call in the same process is another holder.
+	second, err := LockTransientFile(path)
+	if !errors.Is(err, ErrLockHeld) {
+		if err == nil {
+			_ = second()
+		}
+		t.Fatalf("second LockTransientFile: error = %v, want ErrLockHeld", err)
+	}
+
+	if err := unlock(); err != nil {
+		t.Fatalf("unlock: %v", err)
+	}
+	if err := unlock(); err != nil {
+		t.Errorf("second unlock: %v, want nil", err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("stat after the unlock: %v, want the file gone", err)
+	}
+
+	again, err := LockTransientFile(path)
+	if err != nil {
+		t.Fatalf("LockTransientFile after the unlock: %v", err)
+	}
+	if err := again(); err != nil {
+		t.Errorf("unlock of the second lock: %v", err)
+	}
+}
+
+func TestLockTransientFileTakesAFileWithoutAHolder(t *testing.T) {
+	path := lockPath(t)
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := LockTransientFile(path)
+	if err != nil {
+		t.Fatalf("LockTransientFile on a file without a holder: %v", err)
+	}
+	if err := unlock(); err != nil {
+		t.Fatalf("unlock: %v", err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("stat after the unlock: %v, want the file gone", err)
+	}
+}
+
+// A holder that removed its file after this call opened it must not let the
+// call hold a file that another caller has not locked.
+func TestLockTransientFileOpensAgainAfterAReplacement(t *testing.T) {
+	path := lockPath(t)
+	calls := 0
+	afterLock := func() {
+		calls++
+		if calls != 1 {
+			return
+		}
+		if err := os.Rename(path, path+".old"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unlock, err := lockTransient(path, afterLock)
+	if err != nil {
+		t.Fatalf("lockTransient: %v", err)
+	}
+	if calls != 2 {
+		t.Errorf("the lock was taken %d times, want 2: once on the replaced file, once on the new one", calls)
+	}
+	if third, err := LockTransientFile(path); !errors.Is(err, ErrLockHeld) {
+		if err == nil {
+			_ = third()
+		}
+		t.Errorf("LockTransientFile while the new file is held: error = %v, want ErrLockHeld", err)
+	}
+	if err := unlock(); err != nil {
+		t.Fatalf("unlock: %v", err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("stat of the path after the unlock: %v, want the file gone", err)
+	}
+	if _, err := os.Stat(path + ".old"); err != nil {
+		t.Errorf("the replaced file: %v", err)
+	}
+}
+
+func TestLockTransientFileKeepsOneHolderUnderLoad(t *testing.T) {
+	path := lockPath(t)
+	const goroutines, rounds = 8, 300
+	var holders, taken atomic.Int32
+	var wg sync.WaitGroup
+	for range goroutines {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range rounds {
+				unlock, err := LockTransientFile(path)
+				if errors.Is(err, ErrLockHeld) {
+					continue
+				}
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if holders.Add(1) != 1 {
+					t.Error("two holders at once")
+				}
+				runtime.Gosched()
+				holders.Add(-1)
+				if err := unlock(); err != nil {
+					t.Error(err)
+				}
+				taken.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if taken.Load() == 0 {
+		t.Error("no round took the lock")
+	}
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("stat after the last unlock: %v, want the file gone", err)
+	}
+}
+
+func TestLockTransientFileOfAnotherProcess(t *testing.T) {
+	path := lockPath(t)
+	holder := startLockHolder(t, path, lockTransientEnv+"=1")
+
+	if unlock, err := LockTransientFile(path); !errors.Is(err, ErrLockHeld) {
+		if err == nil {
+			_ = unlock()
+		}
+		t.Fatalf("LockTransientFile while another process holds the lock: error = %v, want ErrLockHeld", err)
+	}
+
+	// The holder never unlocks, so it leaves its file behind. The system
+	// must release its lock, and the next call must take the file.
+	if err := holder.Process.Kill(); err != nil {
+		t.Fatalf("end the holder process: %v", err)
+	}
+	_ = holder.Wait()
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("the ended holder left no file: %v", err)
+	}
+	ended := time.Now()
+	for try := 1; ; try++ {
+		unlock, err := LockTransientFile(path)
+		if err == nil {
+			t.Logf("the lock was free on try %d, %.1f ms after the end of the holder", try, float64(time.Since(ended))/float64(time.Millisecond))
+			if err := unlock(); err != nil {
+				t.Errorf("unlock: %v", err)
+			}
+			if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("stat after the unlock: %v, want the file gone", err)
+			}
+			return
+		}
+		if !errors.Is(err, ErrLockHeld) {
+			t.Fatalf("LockTransientFile after the end of the holder: %v", err)
 		}
 		if time.Since(ended) >= lockFreeLimit {
 			t.Fatalf("the lock was still held %v after the end of the holder, in %d tries", lockFreeLimit, try)
