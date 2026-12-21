@@ -125,20 +125,46 @@ folder, says why. Every warning gives `path`, the file that Spork read.
 
 ## The port is in use
 
-**Cause.** `spork start` or `spork serve` fails with `[port_in_use]`: another program holds the
-control port (8765) or the gateway port (7775). `spork doctor` names the setting in the check
-`ports-free`, and the program in the check `env.ports`.
+**Cause.** `spork start`, `spork serve`, or a change of the gateway address in the workbench fails
+with `[port_in_use]`. Another program holds the control port (8765) or the gateway port (7775).
+`spork doctor` names the setting in the check `ports-free`, and the program in the check `env.ports`.
+
+**What the message says.** The message names the program that holds the port:
+
+- The file name of the program and its process ID, for example `node.exe (process ID 4120)`.
+- **Probably by.** The program holds the port on the IPv6 address `[::]`. Windows does not say
+  whether that socket also takes IPv4 connections. Spork cannot tell whether the program holds the
+  address that you chose.
+- **The System process (process ID 4).** Windows holds the port. See the next section.
 
 **What to do.**
 
-- If the program is an older Spork that did not stop, run `spork status`, then `spork stop`.
-- Close the other program, or move Spork to another port:
+- If the message names an older Spork that did not stop, run `spork status`, then `spork stop`.
+- If the message names another program, close that program.
+- Or move Spork to another port:
 
   ```
   spork config set gateway.port 7776
   ```
 
 - To try once with ports that the system chooses, run `spork serve --control-port 0 --gateway-port 0`.
+
+**When Windows holds the port.** The message names the System process, or it says that Windows keeps
+the port. Windows does not let you stop the System process, so do not try.
+
+1. Run this command in a command prompt to list the port ranges that Windows reserves. It changes
+   nothing.
+
+   ```
+   netsh interface ipv4 show excludedportrange protocol=tcp
+   ```
+
+2. Choose a port that is outside the reserved ranges.
+3. Set the port:
+
+   ```
+   spork config set gateway.port 7776
+   ```
 
 If the error is `[already_running]`, a Spork of the same home folder runs already. Run
 `spork status`.

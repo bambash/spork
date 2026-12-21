@@ -1,7 +1,7 @@
 # Engines
 
 This page explains the inference engines that Spork runs, how Spork finds them, and how it installs
-and updates Basalt and llama.cpp.
+and updates Basalt, llama.cpp, and vLLM.
 
 ## What an engine is
 
@@ -145,6 +145,68 @@ installed, and you can use them.
 To switch back to a copy, select **Make default** on that copy. A model that runs keeps the copy that
 it started with until you load it again.
 
+## Install `vllm`
+
+vLLM is an advanced engine. Install it when you know what it does, and read the dialog before you
+confirm.
+
+### Requirements
+
+- An RTX Spark laptop with Windows on Arm64.
+- Free disk space for the **Disk space** figure in the dialog, and for the cache of a model's first start.
+- Network access to the hosts that the dialog lists.
+- A workbench that signed in on the machine that runs Spork.
+
+### Steps
+
+1. Open the **Engines** page.
+2. Under **Releases** on vLLM, select **Check for updates**. Spork reads the list of releases.
+3. If the page says that the repository is not accepted, select **Accept unverified installs**, read the dialog,
+   and select **Accept**.
+4. Select the button of the release. It reads **Install <version>**, or **Update vLLM to <version>**
+   when a default copy exists.
+5. Read the dialog. It states what the install does.
+6. Select **Install** in the dialog to start the install. Select **Cancel** to stop. Cancel sends
+   nothing.
+7. Follow the steps of the install on the page. The last step runs the check of the engine.
+
+The update notice of vLLM does not install it. Select **View** to open the **Engines** page.
+
+Every release of vLLM is unverified, so its install button is off until you accept the repository.
+See [The repository that an engine follows](#the-repository-that-an-engine-follows).
+
+### What the dialog states
+
+| Line | What it means |
+|---|---|
+| **Download** | About the size of the packages that the install downloads. |
+| **Disk space** | About the space of the copy. |
+| **Time** | About the minutes that the install takes. |
+| **Spork downloads from** | The hosts that the install contacts. |
+| Third-party code | The install runs code from others. No key that Spork pins signs it. |
+| Pinned by version | The Python packages are pinned by version, not by hash. Spork cannot check that a package is the file its publisher released. |
+| The check | The check at the end uses the GPU. Spork skips it while a model is loaded. |
+
+The sizes and the time are estimates. The dialog shows them with **about**.
+
+### Where the files go
+
+Spork puts the copy of vLLM, its Python environment, and its download cache inside the Spork home
+folder. To remove the copy, select **Remove from Spork** on the copy on the **Engines** page.
+Spork deletes the folder that it installed.
+
+The first start of a model builds a disk cache of about 29 GB for that model. The
+[field notes](../field-notes.md) hold the measurement.
+
+### Try again after a failure
+
+1. Read the step and the message on the page. Spork removes what it wrote.
+2. Fix the cause. For example, free disk space, or check the network.
+3. Select the button of the release again. Spork starts a new install.
+
+If the page says **Confirm the install first.**, select the button again and select **Install** in
+the dialog.
+
 ## The repository that an engine follows
 
 Each engine follows one repository for its releases. The **Engines** page shows it under
@@ -177,10 +239,3 @@ again. **Take back the acceptance** ends it.
 
 From its default repository, Basalt always needs a valid signature. Spork never installs a release
 that has no checksum file.
-
-## What Spork does not install yet
-
-Spork does not install vLLM. It uses the copies that are already on your disk.
-
-The repository setting of vLLM is kept, but Spork reads no release from it yet. The
-[roadmap](../roadmap.md) has the plan.

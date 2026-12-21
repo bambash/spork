@@ -4,7 +4,6 @@ import { ApiError } from "../../api/errors";
 import type { Model } from "../../api/types.gen";
 import {
   healthLabel,
-  isAdvanced,
   isFolderRefusal,
   modelCount,
   purposeKey,
@@ -28,11 +27,6 @@ describe("the Engines page helpers", () => {
     expect(purposeKey("vllm")).toBe("engines.purpose.vllm");
     expect(purposeKey("fake")).toBe("engines.purpose.fake");
     expect(purposeKey("other")).toBe("engines.purpose.other");
-  });
-
-  test("only vLLM is advanced", () => {
-    expect(isAdvanced("vllm")).toBe(true);
-    expect(isAdvanced("basalt")).toBe(false);
   });
 
   test("stateLabel gives each state its words and tone", () => {

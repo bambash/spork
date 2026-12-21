@@ -3,9 +3,11 @@
 
 import { useMutation, useQuery, useQueryClient, type UseMutationResult, type UseQueryResult } from "@tanstack/react-query";
 
+import { ApiError } from "../../api/errors";
 import { useApiClient, useSessionState } from "../../api/provider";
 import { queryKeys } from "../../api/queries";
 import {
+  CodeEngineInstallUnconfirmed,
   EngineInstallCancelled,
   EngineInstallDone,
   EngineInstallRunning,
@@ -25,6 +27,7 @@ import {
   EngineStepFailed,
   EngineStepRunning,
   EngineStepSkipped,
+  InstallFailureRequirementsRefused,
   type Engine,
   type EngineInstall,
   type EngineInstallList,
@@ -87,6 +90,12 @@ export function useStartInstall(engineId: string): UseMutationResult<EngineInsta
   return useMutation({
     mutationFn: (body: EngineInstallRequest) =>
       client.request<EngineInstall>("POST", `${enginePath(engineId)}/installs`, { body }),
+    onError: (error) => {
+      // A refusal for a missing confirmation means the page held stale facts: the next read brings the current ones.
+      if (error instanceof ApiError && error.code === CodeEngineInstallUnconfirmed) {
+        void queryClient.invalidateQueries({ queryKey: [...queryKeys.engineReleases, engineId] });
+      }
+    },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: [...queryKeys.engineInstalls, engineId] });
     },
@@ -232,4 +241,21 @@ export function stepStateKey(state: string): StringKey {
     default:
       return "engines.install.stepState.waiting";
   }
+}
+
+/** Returns the key of the plain text of a refusal or a failure code, or null when the daemon's own message shows. */
+export function failureKey(code: string): StringKey | null {
+  switch (code) {
+    case CodeEngineInstallUnconfirmed:
+      return "engines.install.failure.engine_install_unconfirmed";
+    case InstallFailureRequirementsRefused:
+      return "engines.install.failure.requirements_refused";
+    default:
+      return null;
+  }
+}
+
+/** Reports whether the check at the end of a job was skipped, which is a note and not a failure. */
+export function checkSkipped(job: EngineInstall): boolean {
+  return job.steps.some((step) => step.name === EngineInstallStepDoctor && step.state === EngineStepSkipped);
 }

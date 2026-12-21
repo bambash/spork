@@ -124,3 +124,15 @@
   padding-top: var(--space-2);
   border-top: var(--line) solid var(--rule);
 }
+
+.facts,
+.hosts {
+  margin: 0;
+  padding-left: var(--space-5);
+  display: grid;
+  gap: var(--space-1);
+}
+
+.hosts {
+  overflow-wrap: anywhere;
+}
