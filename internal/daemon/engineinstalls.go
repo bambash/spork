@@ -27,9 +27,20 @@ type installHost struct {
 	folders  *engineFolderSettings
 	copies   *engineCopyService
 	users    copyUsers
+	// fleet counts the instances that may run. It can be nil, which reads as
+	// no instance.
+	fleet instanceCounter
 	// machine reads the driver version of the machine profile. It can be
 	// nil.
 	machine api.Machine
+}
+
+// instanceCounter is what the install host asks of the fleet. *fleet.Manager
+// has it.
+type instanceCounter interface {
+	// Occupied counts the instances that may run, plus one while a start is
+	// under way.
+	Occupied() int
 }
 
 var _ enginemgr.Host = (*installHost)(nil)
@@ -59,6 +70,14 @@ func (h *installHost) RunsOn(id engine.ID, root string) bool {
 		}
 	}
 	return false
+}
+
+// Busy reports whether an instance runs, loads or is about to start. It asks
+// the fleet the question that prep asks. Occupied takes only the lock of the
+// fleet and calls nothing of the installs, and the job holds no lock while it
+// asks, so the question cannot block the job or form a cycle of locks.
+func (h *installHost) Busy(context.Context) bool {
+	return h.fleet != nil && h.fleet.Occupied() > 0
 }
 
 // DriverVersion returns the NVIDIA driver version of the machine profile,
@@ -262,7 +281,7 @@ func buildInstaller(w *wiring, fleetMgr *fleet.Manager) (*enginemgr.Installer, e
 			enginemgr.NewBasaltChannel(basalt.DefaultInstallSpec(), basalt.New(basalt.Options{Logger: w.log})),
 		},
 		Host: &installHost{
-			installs: w.installs, folders: folders, copies: copies, users: fleetMgr, machine: w.services.Machine,
+			installs: w.installs, folders: folders, copies: copies, users: fleetMgr, fleet: fleetMgr, machine: w.services.Machine,
 		},
 		Fetch:  online,
 		Cached: cached,

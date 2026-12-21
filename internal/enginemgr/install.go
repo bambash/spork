@@ -107,6 +107,10 @@ type Host interface {
 	// DriverVersion returns the NVIDIA driver version that the machine
 	// profile reports, or "" when it is not known.
 	DriverVersion(ctx context.Context) string
+	// Busy reports whether an instance of any engine runs, loads or is queued.
+	// It only reads: the job calls it before a check that needs an idle GPU,
+	// and it never waits for the instances.
+	Busy(ctx context.Context) bool
 }
 
 // InstallOptions are the dependencies of an Installer.

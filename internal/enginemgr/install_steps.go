@@ -262,6 +262,9 @@ func (w *work) steps(ctx context.Context) error {
 // a checksum, and a release that Spork cannot verify from a repository that
 // the owner has not accepted, stop here, before any download of the archive.
 func (w *work) release(ctx context.Context) (stepOutcome, error) {
+	if err := w.checkParts(); err != nil {
+		return stepOutcome{}, err
+	}
 	a, err := w.ch.Resolve(ctx, w.in.fetch, w.repo, w.version, w.in.platform)
 	if err != nil {
 		return stepOutcome{}, err
@@ -291,6 +294,11 @@ func (w *work) release(ctx context.Context) (stepOutcome, error) {
 		return stepOutcome{}, err
 	}
 	a.Extras = extras
+	inner, err := checkInner(a.Inner)
+	if err != nil {
+		return stepOutcome{}, err
+	}
+	a.Inner = inner
 	if !a.Verified && !w.repo.Accepted {
 		return stepOutcome{}, fail(apitypes.InstallFailureRepoNotAccepted,
 			"No key that Spork pins signs %s %s from %s, so Spork cannot verify it. Spork installs it only after you accept this repository on the Engines page.",
@@ -319,7 +327,7 @@ func (w *work) preflight(ctx context.Context) (stepOutcome, error) {
 	need := uint64(2 * size)
 	what := "the archive and the unpacked copy"
 	if w.ch.NeedsEnvironment() {
-		need += envBound
+		need += uint64(w.environmentBytes())
 		what = "the archive, the unpacked copy and its Python environment"
 	}
 	if free, err := w.in.freeSpace(dir); err == nil && free < need {
@@ -409,6 +417,9 @@ func (w *work) unpack(ctx context.Context) (stepOutcome, error) {
 	_ = os.Remove(w.archivePath)
 	root, err := w.ch.CheckLayout(dir, w.version, w.in.platform)
 	if err != nil {
+		return stepOutcome{}, err
+	}
+	if err := checkInnerFiles(root, w.archive.Inner); err != nil {
 		return stepOutcome{}, err
 	}
 	w.root = root
@@ -712,6 +723,9 @@ func (w *work) environment(ctx context.Context) (stepOutcome, error) {
 	if !w.ch.NeedsEnvironment() {
 		return stepOutcome{note: "This engine needs no Python environment.", skipped: true}, nil
 	}
+	if ec, ok := w.ch.(EnvironmentChannel); ok {
+		return w.environmentCommands(ctx, ec)
+	}
 	env, err := uvEnv(w.in.environ(), w.in.layout)
 	if err != nil {
 		return stepOutcome{}, fmt.Errorf("build the environment of uv: %w", err)
@@ -739,6 +753,15 @@ func (w *work) environment(ctx context.Context) (stepOutcome, error) {
 // doctor runs the engine's own check of the new copy. The check gets a
 // port that the system gave free, so it touches no port in use.
 func (w *work) doctor(ctx context.Context) (stepOutcome, error) {
+	timeout := doctorTimeout
+	if cc, ok := w.ch.(CheckChannel); ok {
+		timeout = cc.CheckTimeout()
+		// The install never unloads, stops or waits for an instance to run the
+		// check, so a busy machine skips it.
+		if cc.CheckNeedsIdleGPU() && w.in.host.Busy(ctx) {
+			return stepOutcome{note: "Spork skipped the check: an instance runs or loads, and this check needs an idle GPU. Spork does not stop or wait for an instance.", skipped: true}, nil
+		}
+	}
 	port, err := w.in.freePort()
 	if err != nil {
 		return stepOutcome{}, fmt.Errorf("find a free port for the check: %w", err)
@@ -747,7 +770,7 @@ func (w *work) doctor(ctx context.Context) (stepOutcome, error) {
 	if err != nil {
 		return stepOutcome{}, fmt.Errorf("build the check of the copy: %w", err)
 	}
-	cmd.Timeout, cmd.LogFile, cmd.OnTail = doctorTimeout, w.logFile(apitypes.EngineInstallStepDoctor), w.tail
+	cmd.Timeout, cmd.LogFile, cmd.OnTail = timeout, w.logFile(apitypes.EngineInstallStepDoctor), w.tail
 	res, err := w.in.runner.Run(ctx, cmd)
 	w.tail(res.Tail)
 	switch {
@@ -755,7 +778,7 @@ func (w *work) doctor(ctx context.Context) (stepOutcome, error) {
 		return stepOutcome{}, ctx.Err()
 	case errors.Is(err, ErrRunTimeout):
 		return stepOutcome{}, &failure{code: apitypes.InstallFailureDoctorTimedOut, detail: w.in.scrub.joinTail(res.Tail),
-			message: fmt.Sprintf("The doctor of %s did not end in %d minutes. Spork ended it.", w.ch.Engine(), int(doctorTimeout.Minutes()))}
+			message: fmt.Sprintf("The doctor of %s did not end in %s. Spork ended it.", w.ch.Engine(), durationText(timeout))}
 	case err != nil:
 		return stepOutcome{}, fail(apitypes.InstallFailureDoctorFailed, "The doctor of %s could not run: %v", w.ch.Engine(), err)
 	case res.ExitCode != 0:

@@ -1013,3 +1013,31 @@ func TestRemoveCopyWritesAfterAContextEndsDuringTheDelete(t *testing.T) {
 		t.Errorf("engines.dirs = %q, %v; want the old copy only", cfg.Engines.Dirs, err)
 	}
 }
+
+// occupiedFleet answers Occupied with a fixed count, as the fleet does.
+type occupiedFleet struct{ n int }
+
+func (f occupiedFleet) Occupied() int { return f.n }
+
+// TestInstallHostBusyAsksTheFleet checks that Busy follows the count of the
+// fleet, and that a host without a fleet reads as idle.
+func TestInstallHostBusyAsksTheFleet(t *testing.T) {
+	ctx := t.Context()
+	s := newInstallSetup(t, stubUsers(nil), testLogger(&syncBuffer{}), nil)
+	if s.host.Busy(ctx) {
+		t.Error("a host without a fleet is busy, want idle")
+	}
+	for _, tc := range []struct {
+		occupied int
+		want     bool
+	}{
+		{0, false},
+		{1, true},
+		{3, true},
+	} {
+		s.host.fleet = occupiedFleet{n: tc.occupied}
+		if got := s.host.Busy(ctx); got != tc.want {
+			t.Errorf("Busy with %d occupied = %v, want %v", tc.occupied, got, tc.want)
+		}
+	}
+}
