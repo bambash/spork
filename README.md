@@ -205,8 +205,10 @@ connection that it makes.
 ## Report a problem
 
 - **A bug**: [open an issue](https://github.com/bambash/spork/issues/new/choose) with the
-  bug form. Add the output of `spork version` and `spork doctor`. Read it first, and replace
-  each private path, user name or host name. Never paste a token, an API key or a password.
+  bug form.
+  - Add the output of `spork version` and `spork doctor`.
+  - Read it first, and replace each private path, user name or host name.
+  - Never paste a token, an API key or a password.
 - **A report from your device**: use the device report form on the same page. A report helps
   even when everything works.
 - **A security problem**: do not open a public issue. [SECURITY.md](SECURITY.md) says how to
@@ -223,7 +225,9 @@ repository.
 
 Spork is built on Go, React, TanStack Query and wouter, among others. The workbench uses
 the Fraunces, Atkinson Hyperlegible Next and Atkinson Hyperlegible Mono typefaces under the
-SIL Open Font License 1.1. [NOTICE](NOTICE) lists every third-party component in the
+SIL Open Font License 1.1.
+
+[NOTICE](NOTICE) lists every third-party component in the
 program and the workbench, with its licence text. The About page of the workbench shows the
 same list, and the source and licence of each engine. Each engine keeps its own licence.
 

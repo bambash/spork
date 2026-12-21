@@ -86,6 +86,7 @@ jobs:
               - 'web/public/**'
               - 'web/package-lock.json'
               - 'tools/ci.sh'
+              - 'tools/prose-rules.json'
               - 'tools/site-shots/**'
               - 'docs/non-affiliation.txt'
               - '.github/workflows/pr.yaml'
@@ -95,6 +96,10 @@ jobs:
               - 'tools/ci.sh'
               - 'tools/check_links.py'
               - 'tools/test_check_links.py'
+              - 'tools/check_prose.py'
+              - 'tools/test_check_prose.py'
+              - 'tools/prose-rules.json'
+              - 'docs/non-affiliation.txt'
               - '.github/workflows/pr.yaml'
             workflows:
               - '.github/**'
@@ -224,7 +229,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check the links of the Markdown files
+      - name: Check the links and the prose rules of the Markdown files
         run: bash tools/ci.sh docs
 
   workflow-lint:
