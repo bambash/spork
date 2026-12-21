@@ -26,9 +26,6 @@ const (
 	// UnslothChecksumFile is the file of an Unsloth release that holds the
 	// SHA-256 of its archives.
 	UnslothChecksumFile = "llama-prebuilt-sha256.json"
-	// LicenceURL is NVIDIA's licence of the CUDA runtime, which both sources
-	// ship.
-	LicenceURL = "https://docs.nvidia.com/cuda/eula/index.html"
 
 	// unslothSchema is the one schema of the checksum file that Spork reads.
 	unslothSchema = 1

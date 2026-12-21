@@ -124,6 +124,10 @@ func TestPickAssetsUpstream(t *testing.T) {
 		{"no runtime", names(program), Platform},
 		{"runtime of another CUDA version", names(program, "cudart-llama-bin-win-cuda-13.4-arm64.zip"), Platform},
 		{"another platform", names(program, runtime), "linux-arm64"},
+		{"upper-case program name", names("LLAMA-"+tag+"-BIN-WIN-CUDA-13.5-ARM64.ZIP", runtime), Platform},
+		{"upper-case runtime name", names(program, "CUDART-llama-bin-win-cuda-13.5-arm64.zip"), Platform},
+		{"prefixed program name", names("old-"+program, runtime), Platform},
+		{"prefixed runtime name", names(program, "x"+runtime), Platform},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, _, err := PickAssets(ChannelUpstream, tc.assets, tag, tc.platform)
@@ -288,7 +292,7 @@ func TestVersionCommand(t *testing.T) {
 	if got := VersionArgs(); !slices.Equal(got, []string{"--version"}) {
 		t.Errorf("VersionArgs = %q, want only --version", got)
 	}
-	env, err := VersionEnv([]string{"PATH=C:\\tools", "LLAMA_ARG_CTX_SIZE=4096", "LLAMA_API_KEY=invented-key", "GGML_CUDA_NO_PINNED=1", "HF_TOKEN=invented"})
+	env, err := VersionEnv([]string{"PATH=search-folders", "LLAMA_ARG_CTX_SIZE=4096", "LLAMA_API_KEY=invented-key", "GGML_CUDA_NO_PINNED=1", "HF_TOKEN=invented"})
 	if err != nil {
 		t.Fatalf("VersionEnv: %v", err)
 	}

@@ -45,21 +45,56 @@ func (c llamaCppChannel) SignatureAssets(Repo) []string { return nil }
 
 // ReleaseVersion returns the version of a release of the source. The
 // publisher's pre-release mark is ignored for upstream, and counts for Unsloth.
+//
+// An upstream release whose program or runtime archive has no digest is not
+// offered: the install would refuse it, so "newest" must not pick it. Install
+// calls this with a release that has no assets, so that a tag still names a
+// version and the install refuses the release at the release step with
+// checksum_missing.
 func (c llamaCppChannel) ReleaseVersion(repo Repo, r fetch.Release) (string, bool, bool) {
-	return llamacpp.ReleaseVersion(c.SourceOf(repo), r.Tag, r.Prerelease)
+	source := c.SourceOf(repo)
+	version, prerelease, ok := llamacpp.ReleaseVersion(source, r.Tag, r.Prerelease)
+	if !ok {
+		return "", false, false
+	}
+	if source == llamacpp.ChannelUpstream && len(r.Assets) > 0 && !upstreamDigested(r) {
+		return "", false, false
+	}
+	return version, prerelease, true
 }
 
-// PickArchive returns the program archive of a release for the platform.
+// upstreamDigested reports whether the archives that the install of an
+// upstream release takes have a digest in the feed. A release whose archives
+// cannot be picked is not refused here: it stays listed with no archive.
+func upstreamDigested(r fetch.Release) bool {
+	program, runtime, err := llamacpp.PickAssets(llamacpp.ChannelUpstream, r.Assets, r.Tag, llamacpp.Platform)
+	if err != nil {
+		return true
+	}
+	return program.SHA256.Has() && (runtime == nil || runtime.SHA256.Has())
+}
+
+// PickArchive returns the program archive of a release for the platform. Its
+// size is the size of everything the install downloads: the program archive and
+// the runtime archive of upstream.
 func (c llamaCppChannel) PickArchive(repo Repo, r fetch.Release, platform string) (fetch.Asset, bool) {
 	if _, _, ok := c.ReleaseVersion(repo, r); !ok {
 		return fetch.Asset{}, false
 	}
-	program, _, err := llamacpp.PickAssets(c.SourceOf(repo), r.Assets, r.Tag, platform)
-	return program, err == nil
+	program, runtime, err := llamacpp.PickAssets(c.SourceOf(repo), r.Assets, r.Tag, platform)
+	if err != nil {
+		return fetch.Asset{}, false
+	}
+	if runtime != nil {
+		program.Size += runtime.Size
+	}
+	return program, true
 }
 
 // Resolve finds the release of version in the feed of repo and checks it. A
-// release that the feed does not hold in its first page is not found.
+// release that the feed does not hold in its first page is not found. The
+// match is by tag, so a release that the list leaves out is still checked, and
+// the check refuses it with its own code.
 func (c llamaCppChannel) Resolve(ctx context.Context, client *fetch.Client, repo Repo, version, platform string) (Archive, error) {
 	res, err := client.Releases(ctx, repo.Feed)
 	if err != nil && len(res.Releases) == 0 {
@@ -69,7 +104,7 @@ func (c llamaCppChannel) Resolve(ctx context.Context, client *fetch.Client, repo
 	var rel fetch.Release
 	found := false
 	for _, r := range res.Releases {
-		if v, _, ok := c.ReleaseVersion(repo, r); ok && v == version {
+		if v, _, ok := llamacpp.ReleaseVersion(c.SourceOf(repo), r.Tag, r.Prerelease); ok && v == version {
 			rel, found = r, true
 			break
 		}
@@ -107,12 +142,14 @@ func (c llamaCppChannel) CheckComplete(root string) error {
 // Libraries returns nil: the archives carry every file the copy needs.
 func (c llamaCppChannel) Libraries() []string { return nil }
 
-// LibrariesLicence returns NVIDIA's licence on the platform that the rules cover.
-func (c llamaCppChannel) LibrariesLicence(_ Repo, platform string) string {
-	if platform != llamacpp.Platform {
+// LibrariesLicence returns NVIDIA's licence for upstream on the platform that the
+// rules cover, because the upstream runtime archive carries NVIDIA's libraries.
+// Unsloth downloads no runtime archive, so it names no licence here.
+func (c llamaCppChannel) LibrariesLicence(repo Repo, platform string) string {
+	if platform != llamacpp.Platform || c.SourceOf(repo) != llamacpp.ChannelUpstream {
 		return ""
 	}
-	return llamacpp.LicenceURL
+	return nvidiaLicence
 }
 
 // BinDir returns the root: the program sits at the root of the copy.

@@ -43,6 +43,8 @@ type lcFile struct {
 	name   string
 	data   []byte
 	digest string
+	// url, when set, is the address the feed gives instead of the server path.
+	url string
 }
 
 // lcServer serves a release feed and the files of its releases over TLS.
@@ -130,6 +132,11 @@ func (s *lcServer) hitsOf(path string) int {
 // release is served at /dl/<tag>/<name>.
 func (s *lcServer) publish(tag string, prerelease bool, files ...lcFile) {
 	s.t.Helper()
+	s.publishRelease(tag, prerelease, false, files...)
+}
+
+// publishRelease is publish with the draft mark that the feed may give.
+func (s *lcServer) publishRelease(tag string, prerelease, draft bool, files ...lcFile) {
 	var assets []map[string]any
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -138,6 +145,9 @@ func (s *lcServer) publish(tag string, prerelease bool, files ...lcFile) {
 		s.files[path] = f.data
 		asset := map[string]any{
 			"name": f.name, "size": len(f.data), "browser_download_url": s.srv.URL + path,
+		}
+		if f.url != "" {
+			asset["browser_download_url"] = f.url
 		}
 		switch f.digest {
 		case "none":
@@ -149,10 +159,17 @@ func (s *lcServer) publish(tag string, prerelease bool, files ...lcFile) {
 		assets = append(assets, asset)
 	}
 	s.feed = append(s.feed, map[string]any{
-		"tag_name": tag, "name": tag, "draft": false, "prerelease": prerelease,
+		"tag_name": tag, "name": tag, "draft": draft, "prerelease": prerelease,
 		"published_at": time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339),
 		"body":         "invented notes", "assets": assets,
 	})
+}
+
+// unpublish removes the file at path from the server, and keeps it in the feed.
+func (s *lcServer) unpublish(path string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.files, path)
 }
 
 // url returns the address of a path of the server.
@@ -232,7 +249,7 @@ func newLCFixture(t *testing.T, owner string, accepted bool, text string) *lcFix
 		Layout: layout, Channels: []Channel{NewLlamaCppChannel(adapter)}, Host: fx.host,
 		Fetch: online, Cached: cached, Runner: fx.runner, Platform: "windows-arm64",
 		FreeSpace: space, FreePort: func() (int, error) { return testPort, nil },
-		Environ: func() []string { return []string{"PATH=C:\\tools", "LLAMA_API_KEY=invented-key"} },
+		Environ: func() []string { return []string{"PATH=search-folders", "LLAMA_API_KEY=invented-key"} },
 		OnEnd:   func(j apitypes.EngineInstall) { fx.ended <- j },
 	}
 	return fx
@@ -504,7 +521,8 @@ func TestLlamaCppInstallRefusesAVersionOfAnotherRule(t *testing.T) {
 
 func TestLlamaCppReleasesList(t *testing.T) {
 	fx := newLCFixture(t, "ggml-org", true, lcUpstreamText)
-	fx.srv.publish(lcUpstreamBuild, true, lcUpstreamFiles(t, lcUpstreamBuild)...)
+	listFiles := lcUpstreamFiles(t, lcUpstreamBuild)
+	fx.srv.publish(lcUpstreamBuild, true, listFiles...)
 	fx.srv.publish("v1.2.0", false, lcFile{name: "llama-v1.2.0-source.zip", data: []byte("invented")})
 	in := fx.installer()
 
@@ -516,16 +534,18 @@ func TestLlamaCppReleasesList(t *testing.T) {
 		t.Fatalf("releases = %+v, want only %s", out.Releases, lcUpstreamBuild)
 	}
 	got := out.Releases[0]
+	if want := int64(len(listFiles[0].data) + len(listFiles[1].data)); got.ArchiveBytes != want {
+		t.Errorf("listed size = %d, want the program and the runtime: %d", got.ArchiveBytes, want)
+	}
 	if got.Prerelease || !got.Installable || got.Blocked != "" {
 		t.Errorf("release = %+v, want installable and not a pre-release", got)
 	}
 	if out.Latest != lcUpstreamBuild || out.Trust != apitypes.EngineRepoAccepted {
 		t.Errorf("latest %q, trust %q", out.Latest, out.Trust)
 	}
-	// The seam reports a libraries licence only for a channel that lists
-	// libraries to download, so the channel answers for itself.
-	if got := NewLlamaCppChannel(nil).LibrariesLicence(Repo{}, "windows-arm64"); got != llamacpp.LicenceURL {
-		t.Errorf("licence = %q, want NVIDIA's licence", got)
+	const nvidia = "https://docs.nvidia.com/cuda/eula/index.html"
+	if out.LibrariesLicence != nvidia {
+		t.Errorf("licence = %q, want %q", out.LibrariesLicence, nvidia)
 	}
 }
 
@@ -541,6 +561,9 @@ func TestLlamaCppUnslothReleaseWithoutChecksumFileIsBlocked(t *testing.T) {
 	}
 	if len(out.Releases) != 1 || out.Releases[0].Blocked != apitypes.EngineReleaseBlockedNoChecksum {
 		t.Fatalf("releases = %+v, want one blocked for no checksum", out.Releases)
+	}
+	if out.LibrariesLicence != "" {
+		t.Errorf("the Unsloth list names the licence %q; it downloads no runtime", out.LibrariesLicence)
 	}
 	if out.Latest != "" {
 		t.Errorf("latest = %q, want none", out.Latest)
@@ -618,5 +641,192 @@ func TestLlamaCppUnslothTakesTheManifestWhenTheReleaseHasNoDigest(t *testing.T) 
 	}
 	if m := fx.host.registered[0].Managed; m.Checksum != apitypes.EngineChecksumPublisher || m.ArchiveSHA256 != lcSum(program.data) {
 		t.Errorf("record checksum %q, archive sha %q", m.Checksum, m.ArchiveSHA256)
+	}
+}
+
+// lcUnslothFixture is an Unsloth fixture with its portable archive, and the
+// archive's file name.
+func lcUnslothFixture(t *testing.T) (*lcFixture, lcFile) {
+	t.Helper()
+	fx := newLCFixture(t, "unslothai", true, lcUnslothText)
+	program := lcFile{name: "app-" + lcUnslothBuild + "-windows-arm64-cuda13-portable.zip",
+		data: zipOf(t, mergeFiles(lcProgramFiles(), lcRuntimeFiles()))}
+	return fx, program
+}
+
+// lcProgramPath is the server path of a file of a release.
+func lcProgramPath(tag string, f lcFile) string { return "/dl/" + tag + "/" + f.name }
+
+func TestLlamaCppUpstreamRuntimeWithoutDigestIsRefused(t *testing.T) {
+	fx := newLCFixture(t, "ggml-org", true, lcUpstreamText)
+	files := lcUpstreamFiles(t, lcUpstreamBuild)
+	files[1].digest = "none"
+	fx.srv.publish(lcUpstreamBuild, true, files...)
+
+	job := fx.install(lcUpstreamBuild)
+	if job.Code != apitypes.InstallFailureChecksumMissing {
+		t.Fatalf("code = %q, message %q", job.Code, job.Message)
+	}
+	if n := fx.srv.hitsOf(lcProgramPath(lcUpstreamBuild, files[0])); n != 0 {
+		t.Errorf("the program archive was requested %d times", n)
+	}
+	if n := fx.srv.hitsOf(lcProgramPath(lcUpstreamBuild, files[1])); n != 0 {
+		t.Errorf("the runtime archive was requested %d times", n)
+	}
+	fx.assertNothingLeft(lcUpstreamBuild)
+}
+
+func TestLlamaCppUpstreamBytesThatDifferFromTheDigestAreRefused(t *testing.T) {
+	fx := newLCFixture(t, "ggml-org", true, lcUpstreamText)
+	files := lcUpstreamFiles(t, lcUpstreamBuild)
+	// The feed gives the digest of other bytes, so the download must fail its check.
+	files[0].digest = "sha256:" + lcSum([]byte("other bytes of the same kind"))
+	fx.srv.publish(lcUpstreamBuild, true, files...)
+
+	job := fx.install(lcUpstreamBuild)
+	if job.Code != apitypes.InstallFailureHashMismatch {
+		t.Fatalf("code = %q, message %q", job.Code, job.Message)
+	}
+	fx.assertNothingLeft(lcUpstreamBuild)
+}
+
+func TestLlamaCppUnslothChecksumFileProblemsAreRefused(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(fx *lcFixture, program lcFile)
+		code  string
+	}{
+		{"absent", func(fx *lcFixture, program lcFile) {
+			fx.srv.publish(lcUnslothBuild, false, program)
+		}, apitypes.InstallFailureChecksumMissing},
+		{"not served", func(fx *lcFixture, program lcFile) {
+			fx.srv.publish(lcUnslothBuild, false, program, lcFile{name: llamacpp.UnslothChecksumFile, data: []byte("{}")})
+			fx.srv.unpublish("/dl/" + lcUnslothBuild + "/" + llamacpp.UnslothChecksumFile)
+		}, apitypes.InstallFailureManifestUnreadable},
+		{"too large", func(fx *lcFixture, program lcFile) {
+			fx.srv.publish(lcUnslothBuild, false, program, lcFile{name: llamacpp.UnslothChecksumFile, data: []byte(strings.Repeat(" ", 1<<20+1))})
+		}, apitypes.InstallFailureManifestUnreadable},
+		{"not JSON", func(fx *lcFixture, program lcFile) {
+			fx.srv.publish(lcUnslothBuild, false, program, lcFile{name: llamacpp.UnslothChecksumFile, data: []byte("<html>")})
+		}, apitypes.InstallFailureManifestUnreadable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx, program := lcUnslothFixture(t)
+			tc.setup(fx, program)
+			job := fx.install(lcUnslothBuild)
+			if job.Code != tc.code {
+				t.Fatalf("code = %q, message %q, want %q", job.Code, job.Message, tc.code)
+			}
+			if n := fx.srv.hitsOf(lcProgramPath(lcUnslothBuild, program)); n != 0 {
+				t.Errorf("the archive was requested %d times", n)
+			}
+			fx.assertNothingLeft(lcUnslothBuild)
+		})
+	}
+}
+
+func TestLlamaCppUnslothManifestProblemsAreRefused(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(m map[string]any)
+		code   string
+	}{
+		{"another tag", func(m map[string]any) { m["release_tag"] = "b13170-mix-ed41b12" }, apitypes.InstallFailureManifestMismatch},
+		{"another repository", func(m map[string]any) { m["source_repo"] = "someone/llama.cpp" }, apitypes.InstallFailureManifestMismatch},
+		{"another schema", func(m map[string]any) { m["schema"] = 2 }, apitypes.InstallFailureManifestSchema},
+		{"no entry for the program", func(m map[string]any) { m["artifacts"] = map[string]any{} }, apitypes.InstallFailureChecksumMissing},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx, program := lcUnslothFixture(t)
+			manifest := map[string]any{
+				"schema": 1, "release_tag": lcUnslothBuild, "source_repo": "unslothai/llama.cpp", "source_commit": lcUnslothCommit,
+				"artifacts": map[string]any{program.name: map[string]any{"sha256": lcSum(program.data), "kind": "archive"}},
+			}
+			tc.mutate(manifest)
+			body, err := json.Marshal(manifest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fx.srv.publish(lcUnslothBuild, false, program, lcFile{name: llamacpp.UnslothChecksumFile, data: body})
+			job := fx.install(lcUnslothBuild)
+			if job.Code != tc.code {
+				t.Fatalf("code = %q, message %q, want %q", job.Code, job.Message, tc.code)
+			}
+			if n := fx.srv.hitsOf(lcProgramPath(lcUnslothBuild, program)); n != 0 {
+				t.Errorf("the archive was requested %d times", n)
+			}
+			fx.assertNothingLeft(lcUnslothBuild)
+		})
+	}
+}
+
+func TestLlamaCppAssetAddressOnAnotherHostOrOverPlainHTTPIsRefused(t *testing.T) {
+	fx := newLCFixture(t, "ggml-org", true, lcUpstreamText)
+	files := lcUpstreamFiles(t, lcUpstreamBuild)
+	path := lcProgramPath(lcUpstreamBuild, files[0])
+	files[0].url = "https://files.example.invalid" + path
+	fx.srv.publish(lcUpstreamBuild, true, files...)
+	if job := fx.install(lcUpstreamBuild); job.Code != apitypes.InstallFailureManifestUnreadable {
+		t.Fatalf("another host: code = %q, message %q", job.Code, job.Message)
+	}
+	fx.assertNothingLeft(lcUpstreamBuild)
+
+	plain := newLCFixture(t, "ggml-org", true, lcUpstreamText)
+	files = lcUpstreamFiles(t, lcUpstreamBuild)
+	files[0].url = "http://" + strings.TrimPrefix(plain.srv.srv.URL, "https://") + lcProgramPath(lcUpstreamBuild, files[0])
+	plain.srv.publish(lcUpstreamBuild, true, files...)
+	if job := plain.install(lcUpstreamBuild); job.Code != apitypes.InstallFailureManifestUnreadable {
+		t.Fatalf("plain http: code = %q, message %q", job.Code, job.Message)
+	}
+	if n := plain.srv.hitsOf(lcProgramPath(lcUpstreamBuild, files[0])); n != 0 {
+		t.Errorf("the plain http address was requested %d times", n)
+	}
+	plain.assertNothingLeft(lcUpstreamBuild)
+}
+
+func TestLlamaCppDraftReleaseIsNotOfferedOrInstalled(t *testing.T) {
+	fx := newLCFixture(t, "ggml-org", true, lcUpstreamText)
+	fx.srv.publishRelease(lcUpstreamBuild, true, true, lcUpstreamFiles(t, lcUpstreamBuild)...)
+	in := fx.installer()
+	out, err := in.Releases(context.Background(), string(engine.LlamaCpp), true)
+	if err != nil {
+		t.Fatalf("Releases: %v", err)
+	}
+	if len(out.Releases) != 0 {
+		t.Errorf("the list holds %d releases, want none for a draft", len(out.Releases))
+	}
+	if job := fx.install(lcUpstreamBuild); job.Code != apitypes.InstallFailureReleaseNotFound {
+		t.Fatalf("code = %q, message %q", job.Code, job.Message)
+	}
+}
+
+func TestLlamaCppUpstreamReleaseWithoutDigestIsNotListedOrNewest(t *testing.T) {
+	fx := newLCFixture(t, "ggml-org", true, lcUpstreamText)
+	fx.srv.publish("b13503", true, lcUpstreamFiles(t, "b13503")...)
+	without := lcUpstreamFiles(t, lcUpstreamBuild)
+	without[0].digest = "none"
+	fx.srv.publish(lcUpstreamBuild, true, without...)
+	in := fx.installer()
+
+	out, err := in.Releases(context.Background(), string(engine.LlamaCpp), true)
+	if err != nil {
+		t.Fatalf("Releases: %v", err)
+	}
+	if len(out.Releases) != 1 || out.Releases[0].Version != "b13503" || out.Latest != "b13503" {
+		t.Fatalf("list = %+v, latest %q; want only b13503", out.Releases, out.Latest)
+	}
+
+	// The install of the tag without a digest is still refused with its code,
+	// and nothing is requested.
+	job := fx.install(lcUpstreamBuild)
+	if job.Code != apitypes.InstallFailureChecksumMissing {
+		t.Fatalf("code = %q, message %q", job.Code, job.Message)
+	}
+	if n := fx.srv.hitsOf(lcProgramPath(lcUpstreamBuild, without[0])); n != 0 {
+		t.Errorf("the archive was requested %d times", n)
+	}
+	// An install of the newest release takes the digested one.
+	if job := fx.install(""); job.State != apitypes.EngineInstallDone || job.Version != "b13503" {
+		t.Errorf("newest install = state %s, version %q, code %q; want b13503", job.State, job.Version, job.Code)
 	}
 }
