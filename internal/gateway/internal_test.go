@@ -615,3 +615,22 @@ func TestNetworkOf(t *testing.T) {
 		}
 	}
 }
+
+// TestRetryAfterOf: a load that a model conversion refuses gets the longer
+// retry; every other answer keeps the short one, and so does no failure.
+func TestRetryAfterOf(t *testing.T) {
+	tests := []struct {
+		name string
+		f    *LoadFailure
+		want string
+	}{
+		{"no failure", nil, "10"},
+		{"refused setting", &LoadFailure{Class: "refused_setting"}, "10"},
+		{"prep running", &LoadFailure{Class: prepRunningClass}, "60"},
+	}
+	for _, tt := range tests {
+		if got := retryAfterOf(tt.f); got != tt.want {
+			t.Errorf("%s: retryAfterOf = %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}
