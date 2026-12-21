@@ -755,7 +755,9 @@ reference machine. It reads the machine profile and the model, and proposes a va
 the machine verdict says RTX Spark, tested device or not. A rule is silent when the build of the
 engine does not offer its setting or refuses its value. A rule never sets the context length:
 rule 4 owns it, on every machine. Two rules may set one setting in disjoint bands; the first
-that gives a value wins. Spork reads the machine profile only for an engine that a rule covers.
+that gives a value wins. A start reads the machine profile only for an engine that a rule
+covers. The daemon also reads it once in the background when it starts, so the fit check has
+a kept profile. The fit check never reads the machine itself.
 
 | Rule | Setting and value | When | Field note |
 |---|---|---|---|

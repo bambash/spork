@@ -94,6 +94,10 @@ type Options struct {
 	// sampler. Tests use it, so that no test reads the machine or runs the
 	// NVIDIA tool.
 	Vitals *telemetry.Readers
+	// Machine, when not nil, takes the place of the reader of the machine
+	// profile. The daemon reads the profile once at its start, so tests set
+	// it, so that no test reads the machine or runs the NVIDIA tool.
+	Machine func(ctx context.Context) (apitypes.MachineProfile, error)
 	// StopEngines makes the shutdown of the daemon stop every engine, a
 	// ready one too. Without it a ready engine outlives the daemon, and the
 	// next daemon takes it over. Tests set it, so that no engine outlives a
@@ -249,6 +253,7 @@ func run(ctx context.Context, opts Options, sys system) error {
 		daemon:       newStopper(),
 		procs:        proc.New(log),
 		vitals:       opts.Vitals,
+		readMachine:  opts.Machine,
 	}
 	if err := buildServices(runCtx, w); err != nil {
 		endRun()

@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/api/client"
 	"github.com/bambash/spork/internal/config"
 	"github.com/bambash/spork/internal/daemon"
@@ -80,7 +81,12 @@ func startDemoWith(t *testing.T, change func(*daemonDeps), args ...string) *demo
 		}
 		return nil
 	}
-	deps.daemonOptions = func(o *daemon.Options) { o.Vitals = &telemetry.Readers{} }
+	deps.daemonOptions = func(o *daemon.Options) {
+		o.Vitals = &telemetry.Readers{}
+		o.Machine = func(context.Context) (apitypes.MachineProfile, error) {
+			return apitypes.MachineProfile{}, nil
+		}
+	}
 	if change != nil {
 		change(deps)
 	}
