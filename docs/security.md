@@ -154,6 +154,8 @@ daily check for a new release of Spork. Every other request follows something th
 | Hugging Face search, repos, and model cards | `huggingface.co` | When you search or open a repo on the **Discover** page. | Do not search. |
 | Hugging Face downloads | `huggingface.co`, and the file-storage hosts that it redirects a download to | When you download. A download that was running or waiting when Spork stopped goes on when Spork starts again. | Pause or cancel the download in the **Downloads** list. |
 | The archive of an engine release | The release pages of the repository of the engine on `github.com`, or the host of the repository that you set | When you install or update an engine. | Do not install. |
+| The release of one tag of llama.cpp, for its checksum | The release API of the repository of the upstream build, `api.github.com`, or the host of the repository that you set | When you install or update the upstream build of llama.cpp. | Do not install. |
+| The CUDA runtime archive of the upstream build of llama.cpp | The release pages of `ggml-org/llama.cpp` on `github.com`, or the host of the repository that you set | When you install the upstream build of llama.cpp. The archive is the second download of the install. | Do not install. |
 | The pinned `uv` program | `github.com/astral-sh` | During the first install of Basalt, and when the kept copy fails its check. | Do not install. |
 | The cuBLAS libraries of Basalt | `developer.download.nvidia.com` | During an install of Basalt, only when no copy on the laptop has the libraries. | Do not install. |
 | Python and the Python packages of an engine | The addresses that the lock file of the release names | During an install of Basalt, when `uv` makes the Python environment. | Do not install. |
@@ -201,6 +203,11 @@ itself, and it does not fetch a newer catalog.
   release. Then:
   - That proves that the download is complete.
   - It does not prove who published it.
+  - For the upstream build of llama.cpp, the **Engines** page says that the checksum comes from
+    GitHub, not from the publisher. That proves the download is complete, but not who built the files.
+  - For the Unsloth build of llama.cpp, the **Engines** page says that the checksum comes from the
+    publisher's manifest in the same release. That proves the download is complete. It does not
+    prove who published the files.
   - Spork installs such a release only from a repository that you accepted.
   - Installing a release runs its code on your machine.
 - **`uv`.** Spork pins the version and the SHA-256 of `uv`, and checks the program again before each
