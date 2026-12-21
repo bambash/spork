@@ -3,17 +3,21 @@ package engine
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"maps"
 	"net"
 	"os"
+	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // KeyFileName is the name of the file that holds the engine key, in the
@@ -52,6 +56,9 @@ type LaunchRequest struct {
 	Capabilities Capabilities `json:"capabilities"`
 	// Model is the model to serve.
 	Model ModelRef `json:"model"`
+	// ModelFolders are the folders of the models that the library lists. A
+	// path option must name one of them or a folder inside one (PathWithin).
+	ModelFolders []string `json:"model_folders,omitempty"`
 	// Options are the option values of the recipe. A value is a scalar.
 	Options Options `json:"options"`
 	// Env is the environment of the recipe.
@@ -741,4 +748,146 @@ func CheckPlan(req LaunchRequest, plan LaunchPlan) error {
 		bad("stop", "the grace time of the stop rule is negative")
 	}
 	return found.err()
+}
+
+// maxPathBytes is the longest path that a path option takes.
+const maxPathBytes = 1024
+
+// CheckPath reports why p is not a plain absolute folder path, or returns nil.
+// A plain path is absolute, has no device or network prefix, no .. part, no
+// alternate data stream, no device name, no part that ends in a space or a
+// dot, and is in clean form.
+//
+// The check reads only the text. It treats a backslash and a slash alike, so
+// it gives the same answer on every system, and it reads no disk. The result
+// is about the text of the path only. Code that opens the file must not take
+// it as proof against a link inside the folder.
+func CheckPath(p string) error {
+	switch {
+	case p == "":
+		return errors.New("is empty")
+	case len(p) > maxPathBytes:
+		return fmt.Errorf("is longer than %d bytes", maxPathBytes)
+	}
+	if reason := unsafeText(p); reason != "" {
+		return errors.New(reason)
+	}
+	q := slashes(p)
+	if strings.HasPrefix(q, "//") {
+		return errors.New("is a device or network path")
+	}
+	rest := q
+	switch {
+	case isDriveRoot(q):
+		rest = q[2:]
+	case strings.HasPrefix(q, "/"):
+	default:
+		return errors.New("is not an absolute path")
+	}
+	if strings.Contains(rest, ":") {
+		return errors.New("names an alternate data stream")
+	}
+	for _, seg := range strings.Split(rest, "/") {
+		switch {
+		case seg == "":
+		case seg == "..":
+			return errors.New("has a .. part")
+		case strings.HasSuffix(seg, " ") || strings.HasSuffix(seg, "."):
+			return errors.New("has a part that ends with a space or a dot")
+		case isReservedName(seg):
+			return errors.New("names a device")
+		}
+	}
+	// The root of a drive is clean as "/" after its letter.
+	if path.Clean(rest) != rest {
+		return errors.New("is not in clean form")
+	}
+	return nil
+}
+
+// PathWithin reports whether p is one of the folders or lies inside one. It
+// judges by the parts of the path, so a folder "C:/" holds every path on that
+// drive. A path that fails CheckPath is never within a folder, and a folder
+// that fails it holds nothing. Like CheckPath, it reads only the text. Case
+// folds only for the ASCII letters, and only on Windows, the one system whose
+// file names ignore case.
+func PathWithin(p string, folders []string) bool {
+	if CheckPath(p) != nil {
+		return false
+	}
+	want := foldPath(slashes(p))
+	for _, f := range folders {
+		if CheckPath(f) != nil {
+			continue
+		}
+		dir := strings.TrimSuffix(foldPath(slashes(f)), "/")
+		if want == dir || strings.HasPrefix(want, dir+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// slashes writes every backslash as a slash, so that one rule reads both.
+func slashes(p string) string {
+	return strings.ReplaceAll(p, `\`, "/")
+}
+
+// isDriveRoot reports whether q starts with a drive letter, a colon and a
+// slash, as in C:/models. q is already in slash form.
+func isDriveRoot(q string) bool {
+	return len(q) >= 3 && q[1] == ':' && q[2] == '/' &&
+		(q[0] >= 'A' && q[0] <= 'Z' || q[0] >= 'a' && q[0] <= 'z')
+}
+
+// isReservedName reports whether a part of a path names a device. The device
+// names of Windows open a device whatever folder they are in. A device name
+// holds no extension and ignores case.
+func isReservedName(seg string) bool {
+	base, _, _ := strings.Cut(seg, ".")
+	base = asciiUpper(strings.TrimRight(base, " "))
+	switch base {
+	case "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$":
+		return true
+	}
+	if len(base) < 4 || (!strings.HasPrefix(base, "COM") && !strings.HasPrefix(base, "LPT")) {
+		return false
+	}
+	// The digit is a digit of ASCII, or one of the superscript digits 1 to 3.
+	digit, size := utf8.DecodeRuneInString(base[3:])
+	return size == len(base)-3 && (digit >= '0' && digit <= '9' || digit == '¹' || digit == '²' || digit == '³')
+}
+
+// foldPath folds the case of a path on Windows, where a name in any case is
+// the same file. It folds the ASCII letters only. Other letters that have
+// an uppercase form are not folded, because the file system keeps them apart.
+func foldPath(p string) string {
+	if runtime.GOOS == "windows" {
+		return asciiLower(p)
+	}
+	return p
+}
+
+// asciiLower maps the ASCII letters A to Z to a to z. Every other byte stays,
+// so the bytes of a non-ASCII rune are never changed.
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
+}
+
+// asciiUpper maps the ASCII letters a to z to A to Z, and leaves every other
+// byte as it is.
+func asciiUpper(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'a' && c <= 'z' {
+			b[i] = c - ('a' - 'A')
+		}
+	}
+	return string(b)
 }

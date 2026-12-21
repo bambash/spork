@@ -222,9 +222,18 @@ func systemVariable(entry string) (string, bool) {
 func checkSetting(st engine.Setting, r *report) {
 	number := st.Type == engine.TypeInt || st.Type == engine.TypeFloat
 	switch st.Type {
-	case engine.TypeBool, engine.TypeInt, engine.TypeFloat, engine.TypeString, engine.TypeChoice:
+	case engine.TypeBool, engine.TypeInt, engine.TypeFloat, engine.TypeString, engine.TypeChoice, engine.TypePath:
+	case engine.TypeJSON:
+		if st.JSON == nil {
+			r.failf("the setting %q is a JSON setting with no bounds", st.Key)
+		} else if err := st.JSON.Validate(); err != nil {
+			r.failf("the setting %q has bad JSON bounds: %v", st.Key, err)
+		}
 	default:
 		r.failf("the setting %q has the unknown type %q", st.Key, st.Type)
+	}
+	if st.Type != engine.TypeJSON && st.JSON != nil {
+		r.failf("the setting %q has JSON bounds and is not a JSON setting", st.Key)
 	}
 	if st.Group != engine.GroupSimple && st.Group != engine.GroupAdvanced {
 		r.failf("the setting %q has the unknown group %q", st.Key, st.Group)
