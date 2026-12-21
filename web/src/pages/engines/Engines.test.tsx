@@ -7,6 +7,8 @@ import { memoryLocation } from "wouter/memory-location";
 import { ApiProvider } from "../../api/provider";
 import {
   EngineChecksumSigned,
+  EngineRepoNotAccepted,
+  EngineReleaseBlockedNotAccepted,
   type Engine,
   type EngineInstall,
   type EngineInstallation,
@@ -784,5 +786,81 @@ describe("an install that a closed row keeps", () => {
     expect(daemon.installRequests).toEqual([]);
     await user.click(within(dialog).getByRole("button", { name: "Install" }));
     await waitFor(() => expect(daemon.installRequests).toEqual([{ version: "0.9.0", make_default: false, confirm: true }]));
+  });
+});
+
+/** The releases of a repository that waits for an acceptance: the release is newer, and its install waits. Invented values. */
+function notAcceptedReleases(engine: string, version: string): EngineReleases {
+  return checkedReleases(engine, [
+    releaseOf(version, {
+      verified: false, installable: false, blocked: EngineReleaseBlockedNotAccepted,
+    }),
+  ], { trust: EngineRepoNotAccepted });
+}
+
+describe("a row that waits for an acceptance", () => {
+  /** Two working engines, llama.cpp and vLLM, whose repositories are not accepted and whose newer release waits. Invented values. */
+  function waitingDaemon(): FakeDaemon {
+    const daemon = machineDaemon();
+    installFeature(daemon);
+    daemon.engines = [
+      basalt,
+      { ...llama, state: "working", problem: "", version: "0.8.0" },
+      { ...vllm, state: "working", folder: "/engines/vllm", program: "/engines/vllm/bin/vllm", version: "0.7.0", problem: "" },
+    ];
+    for (const id of ["llamacpp", "vllm"]) {
+      daemon.engineRepositories[id] = {
+        ...(daemon.engineRepositories[id] as EngineRepository), has_channel: true, trust: EngineRepoNotAccepted,
+      };
+      daemon.engineReleases[id] = notAcceptedReleases(id, "0.9.0");
+    }
+    return daemon;
+  }
+
+  test("every row stays closed, shows no count, and shows Update available from the cache", async () => {
+    const daemon = waitingDaemon();
+    await renderEngines(daemon, false);
+    const others = await screen.findByRole("region", { name: "Other engines" });
+    await waitFor(() => expect(within(others).getAllByText("Update available")).toHaveLength(2));
+    expect(within(others).getByRole("button", { name: /^llama\.cpp/, expanded: false })).toBeInTheDocument();
+    expect(within(others).getByRole("button", { name: /^vLLM/, expanded: false })).toBeInTheDocument();
+    expect(within(others).queryByText(/to fix/)).not.toBeInTheDocument();
+    // The rows read the releases from the cache only: no request asks the publisher.
+    expect(daemon.releaseReads).not.toContain("refresh");
+  });
+
+  test("a row with a broken copy still counts it and opens once", async () => {
+    const daemon = waitingDaemon();
+    const broken: EngineInstallation = {
+      id: "c-4d3c2b1a0f9e", folder: "/engines/llama", program: "/engines/llama/llama-server", version: "0.8.0",
+      adopted: false, health: "broken", problems: [{ code: "invented", message: "Invented problem of the llama copy." }], default: true,
+    };
+    daemon.engines = daemon.engines.map((engine) => (engine.id === "llamacpp" ? { ...engine, installations: [broken] } : engine));
+    await renderEngines(daemon, false);
+    const others = await screen.findByRole("region", { name: "Other engines" });
+    expect(await within(others).findByRole("button", { name: /^llama\.cpp.*1 to fix/, expanded: true })).toBeInTheDocument();
+    expect(within(others).getByRole("button", { name: /^vLLM/, expanded: false })).toBeInTheDocument();
+  });
+
+  test("an open row shows the accept step, and its install is on after the accept", async () => {
+    const daemon = waitingDaemon();
+    const user = userEvent.setup();
+    await renderEngines(daemon, false);
+    const others = await screen.findByRole("region", { name: "Other engines" });
+    await user.click(within(others).getByRole("button", { name: /^llama\.cpp/ }));
+    const install = await screen.findByRole("button", { name: "Install llama.cpp 0.9.0" });
+    expect(install).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Open Details and sources to accept the repository" }));
+    expect(await screen.findByRole("button", { name: "Accept unverified installs" })).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Accept unverified installs" }));
+    const dialog = await screen.findByRole("alertdialog", { name: /^Accept installs from/ });
+    await user.click(within(dialog).getByRole("button", { name: "Accept" }));
+
+    await waitFor(() => expect(install).toBeEnabled());
+    // The page holds one primary button: the first step of the recommended engine.
+    const primaries = Array.from(document.querySelectorAll<HTMLElement>('button[data-variant="primary"]'));
+    expect(primaries).toHaveLength(1);
+    expect(screen.getByRole("region", { name: "Recommended engine" }).contains(primaries[0] ?? null)).toBe(true);
   });
 });

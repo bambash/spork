@@ -30,6 +30,11 @@
   overflow-wrap: anywhere;
 }
 
+/* A badge in a grid column takes the width of its text, not the width of the column. */
+.advanced {
+  justify-self: start;
+}
+
 .quiet {
   margin: 0;
   color: var(--ink-2);

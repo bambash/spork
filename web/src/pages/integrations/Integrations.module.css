@@ -53,11 +53,26 @@
   color: var(--ink-2);
 }
 
-/* The snippet keeps its lines and its indentation, and wraps inside its
-   slip. The copy button keeps the row beside the text. */
+/* A snippet of more than one line keeps its lines and its indentation, and
+   wraps inside its slip. The slip is a column, and Copy comes first, above
+   the text, so the text has the full width of the card. A one-line command
+   has no such class and keeps Copy beside it. The selectors reach into the
+   slip of the Command component: its first child is the slip. */
 .snippet {
   min-width: 0;
   max-width: 100%;
+}
+
+.snippet > div {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  min-width: 0;
+}
+
+.snippet > div > button {
+  order: -1;
+  align-self: flex-end;
 }
 
 .snippet code {

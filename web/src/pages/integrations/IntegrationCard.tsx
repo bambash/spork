@@ -213,7 +213,11 @@ export function IntegrationCard({ integration, readOnly }: IntegrationCardProps)
         {outcome ? <OutcomeNotice outcome={outcome} /> : null}
         {integration.snippet ? (
           <>
-            <Command className={styles.snippet} command={integration.snippet} label={t("integrations.snippet.label", { title })} />
+            <Command
+              className={integration.snippet.includes("\n") ? styles.snippet : undefined}
+              command={integration.snippet}
+              label={t("integrations.snippet.label", { title })}
+            />
             <p className={styles.quiet}>
               {integration.key_in_file ? t("integrations.snippet.hintKey") : t("integrations.snippet.hint")}
             </p>

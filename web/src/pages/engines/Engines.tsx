@@ -4,7 +4,6 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMeta } from "../../api/provider";
 import {
   EngineHealthBroken,
-  EngineRepoNotAccepted,
   EngineStateNotFound,
   type Engine,
   type EngineRepository,
@@ -37,6 +36,7 @@ import {
   isCancelled,
   isDone,
   lastEnded,
+  newestRelease,
   useCancelInstall,
   useEngineInstalls,
   useEngineReleases,
@@ -58,12 +58,7 @@ function repoFailed(repo: UseQueryResult<EngineRepository>): boolean {
   return repo.isError && !hasNoRepository(repo.error) && !isNotAvailable(repo.error);
 }
 
-/** Reports whether the repository of an engine waits for an acceptance. Its state comes with the repository, so a closed row can count it. */
-function notAccepted(repo: EngineRepository | undefined): boolean {
-  return repo !== undefined && repo.has_channel && repo.problem === "" && repo.trust === EngineRepoNotAccepted;
-}
-
-/** The problems inside the details: a broken copy, a repository problem or a failed read, and a refused install. */
+/** The problems inside the details: a broken copy, a repository problem or a failed read, and a refused install. A repository that waits for an acceptance is not a problem. */
 function detailProblems(engine: Engine, repo: UseQueryResult<EngineRepository>, flow: ReleaseFlow | undefined): number {
   const broken = engine.installations.filter((copy) => copy.health === EngineHealthBroken).length;
   const problem = repo.data !== undefined && repo.data.problem !== "" ? 1 : 0;
@@ -71,15 +66,15 @@ function detailProblems(engine: Engine, repo: UseQueryResult<EngineRepository>, 
 }
 
 /**
- * The problems of a closed row: the details, a failed check or read of the releases, and a repository that waits for an acceptance.
+ * The problems of a closed row: the details, and a failed check or read of the releases.
  * A read counts only when the releases are offered: the Advanced badge reads the same query, and its failure is not a problem.
+ * A repository that waits for an acceptance is not a problem, so a row with only that state stays closed and counts nothing.
  */
 function rowProblems(engine: Engine, repo: UseQueryResult<EngineRepository>, flow: ReleaseFlow | undefined): number {
   return (
     detailProblems(engine, repo, flow) +
     (flow?.check.isError === true ? 1 : 0) +
-    (flow?.offered === true && flow.read.isError ? 1 : 0) +
-    (notAccepted(repo.data) ? 1 : 0)
+    (flow?.offered === true && flow.read.isError ? 1 : 0)
   );
 }
 
@@ -122,7 +117,7 @@ function RepoFailure({ repo }: { readonly repo: UseQueryResult<EngineRepository>
 function AdvancedBadge({ engineId }: { readonly engineId: string }) {
   const t = useT();
   const releases = useEngineReleases(engineId);
-  return releases.data?.install.advanced === true ? <Badge>{t("engines.advanced")}</Badge> : null;
+  return releases.data?.install.advanced === true ? <Badge className={styles.advanced}>{t("engines.advanced")}</Badge> : null;
 }
 
 /**
@@ -298,12 +293,18 @@ function EngineRow({
 }) {
   const t = useT();
   const state = stateLabel(engine.state);
-  // The row asks for its releases only once a person has opened it: a closed row that never opened asks for none.
+  // The check, the install and the details read their releases only once a person has opened the row.
   const [visited, setVisited] = useState(false);
+  // A closed row reads the repository and the releases from the daemon's cache, which asks no publisher. The note and the count need them.
   const readAtMount = useEngineRepository(engine.id, installs);
-  const [open, setOpen] = useState(() => rowProblems(engine, readAtMount, undefined) > 0);
+  const releasesAtMount = useEngineReleases(engine.id, installs && offersReleases(readAtMount.data));
+  const [open, setOpen] = useState(
+    () => rowProblems(engine, readAtMount, undefined) + (releasesAtMount.isError ? 1 : 0) > 0,
+  );
   const view = useEngineView(engine, installs, visited);
   const problems = rowProblems(engine, view.repo, view.flow);
+  const newest = releasesAtMount.data === undefined ? null : newestRelease(releasesAtMount.data);
+  const updateAvailable = newest !== null && newest.newer && !newest.installed;
   const onOpenChange = (next: boolean): void => {
     if (next) {
       setVisited(true);
@@ -321,6 +322,7 @@ function EngineRow({
         problems={problems}
         open={open}
         onOpenChange={onOpenChange}
+        aside={!open && updateAvailable ? <Badge>{t("engines.row.updateAvailable")}</Badge> : undefined}
         lazy
       >
         <EngineBody
