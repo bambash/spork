@@ -133,9 +133,14 @@ func (m *Manager) requestStop(id, reason string) (in *instance, snap apitypes.In
 	snap = cloneSnapshot(in.snap)
 	m.mu.Unlock()
 
-	in.wake()
 	m.log.Info("a stop of an instance was asked for", "instance", id)
+	// The state file says stopping before the watcher asks the process to
+	// stop. A daemon that ends during the stop then leaves a record that the
+	// next daemon stops, and not a ready engine that it takes over. A save
+	// reads the newest state, so a watcher that ran first would also make
+	// the file skip stopping.
 	m.commit()
+	in.wake()
 	return in, snap, in.done, nil
 }
 
@@ -215,8 +220,9 @@ func confirmEndLocked(in *instance, code, message string) {
 const endConfirmedNote = "A later stop confirmed that the process has ended."
 
 // markStopLocked records that Spork asked for the stop of the instance, and
-// queues the event. The caller holds the mutex, and wakes the watcher after
-// it has released it.
+// queues the event. The caller holds the mutex. After it has released the
+// mutex, it saves the state file with commit, and only then wakes the
+// watcher.
 func (m *Manager) markStopLocked(in *instance, now time.Time) {
 	in.stopAsked = true
 	in.snap.State = apitypes.InstanceStopping

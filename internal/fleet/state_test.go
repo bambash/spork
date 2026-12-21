@@ -61,44 +61,65 @@ func TestTheStateFileNamesTheProcessAndHoldsNoKey(t *testing.T) {
 	}
 }
 
-// The state file is written on every change of the state, and before the
-// event of the change goes out.
+// The state file is written on every change of the state, in the order of
+// the changes, and before the event of the change goes out. It says stopping
+// before the engine process is asked to stop.
 func TestTheStateFileIsWrittenOnEveryChangeOfTheState(t *testing.T) {
 	h := newHarness(t)
-	type pair struct{ event, saved apitypes.InstanceState }
+	// write is one write of the state file: the state of the instance in it,
+	// and the number of process stops at the time of the write.
+	type write struct {
+		state apitypes.InstanceState
+		stops int
+	}
 	var (
-		mu    sync.Mutex
-		pairs []pair
+		mu     sync.Mutex
+		writes []write
+		early  []apitypes.InstanceState
 	)
-	h.events.onEvent = func(event apitypes.Instance) {
-		var state stateFile
-		saved := apitypes.InstanceState("no state file")
-		if err := store.ReadJSON(h.statePath(), &state); err == nil && len(state.Instances) == 1 {
-			saved = state.Instances[0].Instance.State
+	h.m.afterSave = func(state stateFile) {
+		if len(state.Instances) != 1 {
+			return
 		}
+		w := write{state: state.Instances[0].Instance.State, stops: len(h.procs.stops())}
 		mu.Lock()
 		defer mu.Unlock()
-		if n := len(pairs); n == 0 || pairs[n-1].event != event.State {
-			pairs = append(pairs, pair{event: event.State, saved: saved})
+		if n := len(writes); n == 0 || writes[n-1].state != w.state {
+			writes = append(writes, w)
+		}
+	}
+	h.events.onEvent = func(event apitypes.Instance) {
+		mu.Lock()
+		defer mu.Unlock()
+		if !slices.ContainsFunc(writes, func(w write) bool { return w.state == event.State }) {
+			early = append(early, event.State)
 		}
 	}
 	started := h.start(nil)
 	h.untilState(started.ID, apitypes.InstanceReady)
+	// The snapshot is ready before the save of ready runs. The event of
+	// ready leaves only after that save, so wait for it before the stop.
+	h.eventually("the event of ready", func() bool {
+		return slices.Contains(h.events.states(started.ID), apitypes.InstanceReady)
+	})
 	if err := h.m.Stop(t.Context(), started.ID); err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
 
 	mu.Lock()
 	defer mu.Unlock()
-	want := []pair{
-		{apitypes.InstanceStarting, apitypes.InstanceStarting},
-		{apitypes.InstanceLoading, apitypes.InstanceLoading},
-		{apitypes.InstanceReady, apitypes.InstanceReady},
-		{apitypes.InstanceStopping, apitypes.InstanceStopping},
-		{apitypes.InstanceStopped, apitypes.InstanceStopped},
+	want := []write{
+		{apitypes.InstanceStarting, 0},
+		{apitypes.InstanceLoading, 0},
+		{apitypes.InstanceReady, 0},
+		{apitypes.InstanceStopping, 0},
+		{apitypes.InstanceStopped, 1},
 	}
-	if !reflect.DeepEqual(pairs, want) {
-		t.Errorf("the events and the state file at the time of each = %v, want %v", pairs, want)
+	if !reflect.DeepEqual(writes, want) {
+		t.Errorf("the writes of the state file, with the process stops at the time of each = %v, want %v", writes, want)
+	}
+	if len(early) != 0 {
+		t.Errorf("events left before the state file held their state: %v", early)
 	}
 }
 
