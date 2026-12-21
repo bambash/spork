@@ -168,7 +168,9 @@ export type FakeMode =
   /** Another program answers the ping with a proof that does not fit. */
   | "impostor"
   /** Another program answers with a page that is not JSON. */
-  | "html";
+  | "html"
+  /** Spork answers over HTTPS only: every request over plain HTTP from another machine gets https_required. */
+  | "plainHttp";
 
 function json(status: number, value: unknown): Response {
   return new Response(JSON.stringify(value), {
@@ -896,6 +898,8 @@ export class FakeDaemon {
   updateSettings: UpdateSettings = { check: true, checked_at: null, check_failed: false };
   /** The bodies of PUT /api/v1/settings/updates. */
   readonly updatePuts: unknown[] = [];
+  /** A refusal that GET /api/v1/settings/control gives, or null. */
+  refuseControlRead: { status: number; code: string; message: string } | null = null;
   /** A refusal that PUT /api/v1/settings/control gives, or null. */
   refuseControl: { status: number; code: string; message: string; field: string } | null = null;
   /** The tokens of the sessions that the daemon knows. */
@@ -986,6 +990,9 @@ export class FakeDaemon {
     if (this.mode === "down") {
       throw new TypeError("Failed to fetch");
     }
+    if (this.mode === "plainHttp") {
+      return error(403, "https_required", "This address answers over HTTPS only. Open it at its https address.");
+    }
     if (this.mode === "html") {
       return new Response("<!doctype html><title>Another program</title>", {
         status: 200,
@@ -1039,6 +1046,10 @@ export class FakeDaemon {
       case "GET /api/v1/meta":
         return json(200, this.meta);
       case "GET /api/v1/settings/control":
+        if (this.refuseControlRead) {
+          const { status, code, message } = this.refuseControlRead;
+          return error(status, code, message);
+        }
         return json(200, this.#controlNow());
       case "PUT /api/v1/settings/control":
         return this.#saveControl(init.body);

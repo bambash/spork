@@ -169,6 +169,11 @@ function GatewayForm({ saved }: { readonly saved: GatewaySettings }) {
           {t("settings.gateway.lan.body")}
         </Notice>
       ) : null}
+      {saved.lan ? (
+        <Notice kind="caution" title={t("settings.gateway.plainHttp.title")}>
+          {t("settings.gateway.plainHttp.body")}
+        </Notice>
+      ) : null}
       <div className={styles.actions}>
         <Button type="submit" variant="primary" busy={save.isPending}>
           {t("action.save")}

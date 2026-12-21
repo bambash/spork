@@ -342,6 +342,8 @@ export const table = {
   "settings.gateway.lan.title": "Other machines can use the loaded model",
   "settings.gateway.lan.body":
     "With this address, every machine that reaches this one on the network can send requests to the loaded model with an API key. Clients use the IP address, not the name of this machine. Windows may ask whether Spork may use the network.",
+  "settings.gateway.plainHttp.title": "The gateway uses plain HTTP",
+  "settings.gateway.plainHttp.body": "On the network, gateway keys, prompts and replies are not encrypted.",
   "settings.gateway.saved": "Saved. The gateway listens on the new address.",
   "settings.gateway.saveFailed": "The gateway settings were not saved.",
   "settings.gateway.bound": "The gateway listens on {address}.",
@@ -684,6 +686,10 @@ export const table = {
     "No response from {host}. Start Spork or wait for a model load to finish.",
   "gate.unreachable.step": "Start Spork with this command. The session of this browser is kept.",
   "gate.unreachable.retrying": "Trying again by itself",
+  "gate.https.title": "Open Spork over HTTPS",
+  "gate.https.strapline": "This page is plain HTTP from another device",
+  "gate.https.lead": "Spork answers other devices over HTTPS only. Open this page at its https address.",
+  "gate.https.button": "Open over HTTPS",
   "gate.notSpork.title": "Another program answers at this address",
   "gate.notSpork.strapline": "Nothing was sent to it",
   "gate.notSpork.lead":
@@ -1235,7 +1241,7 @@ export const table = {
   "settings.workbench.nextStart": "A change takes effect at the next start of Spork.",
   "settings.workbench.https.title": "Other devices use HTTPS",
   "settings.workbench.https.body":
-    "On a network address the workbench uses HTTPS with a certificate that Spork makes. The first visit from another device shows a browser warning. Compare the fingerprint below with the one that the browser shows, or install the certificate of Spork on that device. Windows may ask whether Spork may use the network.",
+    "On a network address the workbench uses HTTPS with a certificate that Spork makes. The first visit from another device shows a browser warning. Install the certificate authority of Spork on that device, or compare the workbench certificate fingerprint on the Certificate card with the one the browser shows.",
   "settings.workbench.noPassword.title": "Set a workbench password first",
   "settings.workbench.noPassword.body":
     "Without a password Spork keeps the workbench on this machine, also when this address is saved.",
@@ -1494,18 +1500,17 @@ export const table = {
   "notify.sporkUpdate.release": "Release page",
   "notify.workbenchHttps.title": "The workbench uses HTTPS on the network",
   "notify.workbenchHttps.body":
-    "Other devices now open the workbench at an https address. The fingerprint of the certificate authority of Spork is {fingerprint}.",
+    "Other devices now open the workbench at an https address. The fingerprint of the certificate authority of Spork is {fingerprint}. See the Certificate card on the Settings page.",
   "notify.workbenchHttpsReplaced.title": "The certificate authority of Spork is new",
   "notify.workbenchHttpsReplaced.body":
-    "Devices that trusted the old authority must trust the new one. The fingerprint of the new authority is {fingerprint}. Compare it with the fingerprint on the Settings page.",
+    "Devices that trusted the old authority must trust the new one. The fingerprint of the new authority is {fingerprint}. See the Certificate card on the Settings page.",
   "notify.httpsFailed.title": "The workbench cannot use HTTPS on the network",
   "notify.httpsFailed.body":
     "Devices on the network cannot reach the workbench until Spork can start HTTPS. This machine still reaches the workbench. The log of Spork in the logs folder has the reason.",
   "settings.certificate.title": "Certificate",
   "settings.certificate.reading": "Reading the certificate",
   "settings.certificate.readFailed": "The certificate could not be read.",
-  "settings.certificate.none":
-    "The workbench uses HTTPS when it is opened to the network. Spork makes its certificate at the next start with the workbench on the network.",
+  "settings.certificate.none": "The workbench uses HTTPS when it is opened to the network. Spork makes the certificate when it starts in that mode.",
   "settings.certificate.failed": "Spork has no certificate to show, so other devices cannot connect.",
   "settings.certificate.authority": "Certificate authority of Spork, SHA-256 fingerprint",
   "settings.certificate.leaf": "Workbench certificate, SHA-256 fingerprint",
@@ -1515,13 +1520,14 @@ export const table = {
   "settings.certificate.copyByHand": "The fingerprint is selected. Copy it by hand.",
   "settings.certificate.validUntil": "Valid until {date}",
   "settings.certificate.addresses": "Addresses: {addresses}",
-  "settings.certificate.openAt": "Open the workbench on another device at this address.",
+  "settings.certificate.openAt": "Open {address} on another device.",
   "settings.certificate.download": "Download the certificate of the authority",
   "settings.certificate.downloadHint": "The file holds no key. Install it on a device to trust the workbench there.",
   "settings.certificate.notAvailable": "The certificate of the authority is not available to download.",
   "settings.certificate.steps.title": "On another device",
   "settings.certificate.step.install": "Install the certificate of the authority on the device as a trusted root.",
-  "settings.certificate.step.compare": "Compare the fingerprint of the authority on the device with the fingerprint above.",
+  "settings.certificate.step.compare":
+    "Compare the authority fingerprint that the device shows with the authority fingerprint on this card.",
   "settings.certificate.step.open": "Open one of the addresses above on the device.",
   "settings.updates.title": "Updates",
   "settings.updates.check": "Check for updates once a day",

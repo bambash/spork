@@ -79,13 +79,13 @@ describe("the workbench certificate notices", () => {
       name: "the first authority of Spork",
       kind: "workbench_https",
       title: "The workbench uses HTTPS on the network",
-      body: "Other devices now open the workbench at an https address. The fingerprint of the certificate authority of Spork is CC:CC.",
+      body: "Other devices now open the workbench at an https address. The fingerprint of the certificate authority of Spork is CC:CC. See the Certificate card on the Settings page.",
     },
     {
       name: "an authority that was made again",
       kind: "workbench_https_replaced",
       title: "The certificate authority of Spork is new",
-      body: "Devices that trusted the old authority must trust the new one. The fingerprint of the new authority is CC:CC. Compare it with the fingerprint on the Settings page.",
+      body: "Devices that trusted the old authority must trust the new one. The fingerprint of the new authority is CC:CC. See the Certificate card on the Settings page.",
     },
   ])("writes $name with its fingerprint as text", ({ kind, title, body }) => {
     const entry = fakeNotification({ kind, target: "", params: { fingerprint: "CC:CC" } });

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
@@ -20,14 +20,10 @@ let current: TestApi | null = null;
 afterEach(() => {
   current?.api.stop();
   current = null;
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-
-/** The spoken form of a fingerprint: its pairs as words, with no colons. */
-function spoken(fingerprint: string): string {
-  return fingerprint.split(":").join(" ");
-}
 
 /** Gives the daemon a certificate with the authority PEM and the given values. */
 function withCertificate(daemon: FakeDaemon, overrides: Partial<ControlSettings> = {}, pem = PEM): void {
@@ -54,13 +50,13 @@ async function renderCard(daemon: FakeDaemon) {
 }
 
 describe("Settings: Certificate", () => {
-  test("shows the fingerprints of the authority and of the workbench certificate, each as one value", async () => {
+  test("shows the fingerprints of the authority and of the workbench certificate as text", async () => {
     const daemon = new FakeDaemon();
     withCertificate(daemon);
     await renderCard(daemon);
     expect(screen.getByRole("group", { name: "Certificate" })).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: spoken(AUTHORITY) })).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: spoken(LEAF) })).toBeInTheDocument();
+    expect(screen.getByText(AUTHORITY)).toBeInTheDocument();
+    expect(screen.getByText(LEAF)).toBeInTheDocument();
     expect(screen.getByText("Certificate authority of Spork, SHA-256 fingerprint")).toBeInTheDocument();
     expect(screen.getByText("Workbench certificate, SHA-256 fingerprint")).toBeInTheDocument();
   });
@@ -73,17 +69,25 @@ describe("Settings: Certificate", () => {
     expect(screen.getByRole("button", { name: "Copy the fingerprint of the workbench certificate" })).toBeInTheDocument();
   });
 
-  test("announces a copy in the status line", async () => {
+  test("announces a copy in the status line, and drops it after a while", async () => {
     const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
     const writeText = vi.fn(() => Promise.resolve());
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     const daemon = new FakeDaemon();
     withCertificate(daemon);
     await renderCard(daemon);
+    vi.useFakeTimers();
     // fireEvent, not user-event: user-event installs a clipboard of its own.
     fireEvent.click(screen.getByRole("button", { name: "Copy the fingerprint of the workbench certificate" }));
     expect(writeText).toHaveBeenCalledWith(LEAF);
-    expect(await screen.findByText("Fingerprint copied.")).toBeInTheDocument();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getByText("Fingerprint copied.")).toBeInTheDocument();
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(screen.queryByText("Fingerprint copied.")).not.toBeInTheDocument();
     if (original) {
       Object.defineProperty(navigator, "clipboard", original);
     } else {
@@ -108,22 +112,24 @@ describe("Settings: Certificate", () => {
     await renderCard(daemon);
     expect(screen.getByText(/^Valid until /)).toBeInTheDocument();
     expect(screen.getByText("Addresses: 192.168.1.20")).toBeInTheDocument();
-    const steps = screen.getByRole("list");
-    const items = within(steps).getAllByRole("listitem");
+    const items = within(screen.getByRole("list")).getAllByRole("listitem");
     expect(items.map((item) => item.textContent)).toEqual([
       "Install the certificate of the authority on the device as a trusted root.",
-      "Compare the fingerprint of the authority on the device with the fingerprint above.",
+      "Compare the authority fingerprint that the device shows with the authority fingerprint on this card.",
       "Open one of the addresses above on the device.",
     ]);
   });
 
-  test("offers the https addresses to open on another device", async () => {
+  test("offers each https address to open on another device, with the address in its label", async () => {
     const daemon = new FakeDaemon();
-    daemon.meta = { ...fakeMeta, network_urls: ["https://192.168.1.20:7776/"] };
+    daemon.meta = { ...fakeMeta, network_urls: ["https://192.168.1.20:7776/", "https://10.0.0.5:7776/"] };
     withCertificate(daemon);
     await renderCard(daemon);
     expect(await screen.findByText("https://192.168.1.20:7776/")).toBeInTheDocument();
-    expect(screen.getByText("Open the workbench on another device at this address.")).toBeInTheDocument();
+    expect(
+      screen.getByRole("figure", { name: "Open https://192.168.1.20:7776/ on another device." }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("figure", { name: "Open https://10.0.0.5:7776/ on another device." })).toBeInTheDocument();
   });
 
   test("downloads the authority certificate as the PEM file spork-ca.crt", async () => {
@@ -167,16 +173,16 @@ describe("Settings: Certificate", () => {
       </PrefsProvider>,
     );
     expect(screen.getByText("Reading the certificate")).toBeInTheDocument();
-    expect(await screen.findByRole("img", { name: spoken(AUTHORITY) })).toBeInTheDocument();
+    expect(await screen.findByText(AUTHORITY)).toBeInTheDocument();
   });
 
-  test("says in a plain line that there is no certificate on this machine", async () => {
+  test("says in a plain line, with no alert, that there is no certificate on this machine", async () => {
     const daemon = new FakeDaemon();
     daemon.control = { ...daemon.control, certificate: null };
     await renderCard(daemon);
     expect(
       screen.getByText(
-        "The workbench uses HTTPS when it is opened to the network. Spork makes its certificate at the next start with the workbench on the network.",
+        "The workbench uses HTTPS when it is opened to the network. Spork makes the certificate when it starts in that mode.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -196,11 +202,27 @@ describe("Settings: Certificate", () => {
     expect(screen.getByText("Spork has no certificate to show, so other devices cannot connect.")).toBeInTheDocument();
   });
 
+  test("says that the values could not be read, with the reason of the daemon", async () => {
+    const daemon = new FakeDaemon();
+    daemon.refuseControlRead = { status: 500, code: "internal_error", message: "The control read broke in a test." };
+    current = await signedInApi(daemon);
+    render(
+      <PrefsProvider>
+        <ApiProvider api={current.api}>
+          <CertificateCard />
+        </ApiProvider>
+      </PrefsProvider>,
+    );
+    expect(await screen.findByText("The certificate could not be read.")).toBeInTheDocument();
+    expect(screen.getByText("The control read broke in a test.")).toBeInTheDocument();
+    expect(screen.queryByText("Reading the certificate")).not.toBeInTheDocument();
+  });
+
   test("shows the new authority when the daemon has made it again", async () => {
     const daemon = new FakeDaemon();
     withCertificate(daemon);
     await renderCard(daemon);
-    expect(screen.getByRole("img", { name: spoken(AUTHORITY) })).toBeInTheDocument();
+    expect(screen.getByText(AUTHORITY)).toBeInTheDocument();
     cleanup();
     current?.api.stop();
 
@@ -212,7 +234,7 @@ describe("Settings: Certificate", () => {
       certificate: again.control.certificate && { ...again.control.certificate, authority_fingerprint: replaced },
     };
     await renderCard(again);
-    expect(screen.getByRole("img", { name: spoken(replaced) })).toBeInTheDocument();
-    expect(screen.queryByRole("img", { name: spoken(AUTHORITY) })).not.toBeInTheDocument();
+    expect(screen.getByText(replaced)).toBeInTheDocument();
+    expect(screen.queryByText(AUTHORITY)).not.toBeInTheDocument();
   });
 });

@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useMeta } from "../../api/provider";
 import { LANFallbackCertificate, type WorkbenchCertificate } from "../../api/types.gen";
@@ -9,6 +9,7 @@ import { Command } from "../../ui/Command";
 import { formatDate } from "../../ui/format";
 import { Notice } from "../../ui/Notice";
 import { Spinner } from "../../ui/Spinner";
+import { messageOf } from "../serve/Serve";
 import styles from "./Settings.module.css";
 import { certificateFileText, downloadAuthority } from "./certificate";
 import { useControlSettings } from "./workbench";
@@ -16,11 +17,23 @@ import { useControlSettings } from "./workbench";
 /** How long the copy result stays in the status line, in milliseconds. */
 const COPY_NOTE_MS = 2000;
 
-/** One fingerprint, as one value for a screen reader, with a button that copies it. */
+/** What the copy button last did. */
+type CopyNote = "idle" | "copied" | "byHand";
+
+/** One fingerprint as the API gives it, with a button that copies it. */
 function Fingerprint({ value, copyLabel }: { readonly value: string; readonly copyLabel: string }) {
   const t = useT();
   const textRef = useRef<HTMLElement>(null);
-  const [note, setNote] = useState<"copied" | "byHand" | null>(null);
+  const [note, setNote] = useState<CopyNote>("idle");
+
+  // The result leaves the status line after a while, as the copy button of a command does.
+  useEffect(() => {
+    if (note !== "copied") {
+      return;
+    }
+    const timer = setTimeout(() => setNote("idle"), COPY_NOTE_MS);
+    return () => clearTimeout(timer);
+  }, [note]);
 
   const selectByHand = (): void => {
     const node = textRef.current;
@@ -41,18 +54,14 @@ function Fingerprint({ value, copyLabel }: { readonly value: string; readonly co
       return;
     }
     clipboard.writeText(value).then(
-      () => {
-        setNote("copied");
-        setTimeout(() => setNote(null), COPY_NOTE_MS);
-      },
+      () => setNote("copied"),
       () => selectByHand(),
     );
   };
 
   return (
     <div className={styles.listening}>
-      {/* The value is read as one name, with the pairs spoken as words and no punctuation. */}
-      <code ref={textRef} role="img" aria-label={value.split(":").join(" ")}>
+      <code ref={textRef} className={styles.fingerprint}>
         {value}
       </code>
       <div className={styles.actions}>
@@ -95,7 +104,7 @@ function Details({ certificate }: { readonly certificate: WorkbenchCertificate }
         {t("settings.certificate.addresses", { addresses: certificate.addresses.join(", ") })}
       </p>
       {urls.map((url) => (
-        <Command key={url} command={url} label={t("settings.certificate.openAt")} />
+        <Command key={url} command={url} label={t("settings.certificate.openAt", { address: url })} />
       ))}
       {file !== null ? (
         <div className={styles.listening}>
@@ -130,7 +139,9 @@ export function CertificateCard() {
   let body: ReactNode;
   if (settings.isError) {
     body = (
-      <Notice kind="failure" title={t("settings.certificate.readFailed")} />
+      <Notice kind="failure" live title={t("settings.certificate.readFailed")}>
+        {messageOf(t, settings.error)}
+      </Notice>
     );
   } else if (settings.data === undefined) {
     body = (
