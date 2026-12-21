@@ -1,13 +1,10 @@
-import { useDeferredValue, useMemo, useState, type ReactNode } from "react";
+import { useDeferredValue, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { ApiError } from "../../api/errors";
-import { CodeBusy, type Model } from "../../api/types.gen";
+import type { Model } from "../../api/types.gen";
 import { useT } from "../../strings";
-import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
 import { formatAmount, sizeText } from "../../ui/format";
-import { IconLoad } from "../../ui/icons";
 import { Link } from "../../ui/Link";
 import { Notice } from "../../ui/Notice";
 import { Section } from "../../ui/Section";
@@ -15,9 +12,12 @@ import { Select } from "../../ui/Select";
 import { Spinner } from "../../ui/Spinner";
 import { Table, TBody, TD, TH, THead, TR } from "../../ui/Table";
 import { TextField } from "../../ui/TextField";
-import { isActive, isNotAvailable, useFleet, useLoadModel, useModelSettings, useModels } from "../serve/fleet";
+import { isActive, isNotAvailable, useFleet, useModels } from "../serve/fleet";
+import { ModelFactsPanel } from "../serve/ModelFacts";
+import { ModelList } from "../serve/ModelList";
+import { isBusy, useModelRows } from "../serve/openRows";
 import { messageOf } from "../serve/Serve";
-import { SettingsPanel } from "../serve/SettingsPanel";
+import { LaunchSettings } from "../serve/SettingsPanel";
 import { fieldErrors, type StartOptions } from "../serve/settings";
 import { DeleteDialog, NoDeleteHint, RemainingPaths } from "./DeleteModel";
 import { Folders } from "./Folders";
@@ -40,11 +40,6 @@ import {
   type ModelFilter,
 } from "./library";
 import styles from "./Models.module.css";
-
-// A load that the daemon refused because another instance runs.
-function isBusy(error: unknown): boolean {
-  return error instanceof ApiError && error.code === CodeBusy;
-}
 
 /** The number of models and their size on the disk, for each format. */
 function StorageTable({ models }: { readonly models: readonly Model[] }) {
@@ -77,21 +72,53 @@ function StorageTable({ models }: { readonly models: readonly Model[] }) {
   );
 }
 
+/**
+ * The action of a model that Spork can delete: the Delete button. A loaded
+ * model keeps its button, disabled, and says why beside it.
+ */
+function DeleteAction({
+  model,
+  loaded,
+  onOpen,
+}: {
+  readonly model: Model;
+  readonly loaded: boolean;
+  readonly onOpen: (model: Model) => void;
+}) {
+  const t = useT();
+  const reasonId = useId();
+  return (
+    <>
+      {loaded ? (
+        <span id={reasonId} className={styles.noDelete}>
+          {t("models.delete.unloadFirst")}
+        </span>
+      ) : null}
+      <Button
+        variant="destructive"
+        disabled={loaded}
+        aria-describedby={loaded ? reasonId : undefined}
+        aria-label={t("models.deleteNamed", { model: model.name })}
+        onClick={() => onOpen(model)}
+      >
+        {t("models.delete")}
+      </Button>
+    </>
+  );
+}
+
 /** The Models page: every model that Spork found, its storage, and the folders that it scans. */
 export function Models() {
   const t = useT();
   const models = useModels();
   const fleet = useFleet();
-  const load = useLoadModel();
   const [filter, setFilter] = useState<ModelFilter>(NO_FILTER);
   const search = useDeferredValue(filter.search);
-  /** The model whose Load runs now. */
-  const [loadingModel, setLoadingModel] = useState<string | null>(null);
+  const list = models.data?.models;
+  const rows = useModelRows(list);
+  const { load, openId, loadingModel, failedModel, loadTitle, modelSettings } = rows;
   /** The model that a Load of this page started: its notice points to Serve. */
   const [started, setStarted] = useState<Model | null>(null);
-  /** The model whose settings panel is open. */
-  const [settingsFor, setSettingsFor] = useState<Model | null>(null);
-  const modelSettings = useModelSettings(settingsFor?.id ?? null);
   /** The model whose delete dialog is open. */
   const [deleting, setDeleting] = useState<Model | null>(null);
   // The page runs the delete, not the dialog: a dialog that closes while the
@@ -103,7 +130,6 @@ export function Models() {
   const managedDir = folders.data?.dir ?? "";
   const instances = fleet.data?.instances ?? [];
 
-  const list = models.data?.models;
   const all = useMemo(() => list ?? [], [list]);
   const { format, engine } = filter;
   const shown = useMemo(() => filterModels(all, { search, format, engine }), [all, search, format, engine]);
@@ -112,27 +138,12 @@ export function Models() {
   const anyActive = fleet.data?.instances.some(isActive) ?? false;
   const off = models.isError && isNotAvailable(models.error);
 
-  const onLoad = (model: Model, options?: StartOptions): void => {
+  const onLoad = (model: Model, options: StartOptions | undefined): void => {
     if (load.isPending) {
       return;
     }
-    load.reset();
     setStarted(null);
-    setLoadingModel(model.id);
-    load.mutate(options === undefined ? { model: model.id } : { model: model.id, options }, {
-      onSuccess: () => {
-        setStarted(model);
-        if (options !== undefined) {
-          setSettingsFor(null);
-        }
-      },
-      onSettled: () => setLoadingModel(null),
-    });
-  };
-
-  const onOpenSettings = (model: Model): void => {
-    load.reset();
-    setSettingsFor(model);
+    rows.onLoad(model, options, () => setStarted(model));
   };
 
   const onOpenDelete = (model: Model): void => {
@@ -153,9 +164,12 @@ export function Models() {
     remove.mutate(
       { id: model.id, token },
       {
-        // A delete that removed every path closes the dialog of its model.
-        // The dialog of another model stays open.
-        onSuccess: () => setDeleting((open) => (open !== null && open.id === model.id ? null : open)),
+        // A delete that removed every path closes the dialog of its model, and
+        // the row of the model. The dialog of another model stays open.
+        onSuccess: () => {
+          setDeleting((open) => (open !== null && open.id === model.id ? null : open));
+          rows.closeIf(model.id);
+        },
       },
     );
   };
@@ -163,6 +177,34 @@ export function Models() {
   // The page shows the result of the last delete, except while the dialog of
   // that model is open: the dialog shows a failure itself.
   const resultModel = target !== null && deleting?.id !== target.id ? target : null;
+  const resultRef = useRef<HTMLDivElement>(null);
+  // A delete that removes the open row takes its focus with it. The focus goes
+  // to the result, which also announces the delete.
+  useEffect(() => {
+    if (deleting !== null || resultModel === null) {
+      return;
+    }
+    const active = document.activeElement;
+    if (active === null || active === document.body || !active.isConnected) {
+      resultRef.current?.focus();
+    }
+  }, [deleting, resultModel, all]);
+
+  // The open row stays in the list while the filters do not match it, so
+  // typing in a filter never drops the edits of the row.
+  const shownIds = useMemo(() => new Set(shown.map((model) => model.id)), [shown]);
+  const listed = useMemo(
+    () => all.filter((model) => model.id === openId || shownIds.has(model.id)),
+    [all, openId, shownIds],
+  );
+  const loadText = load.isError ? (isBusy(load.error) ? t("serve.oneAtATime") : messageOf(t, load.error)) : null;
+  const deleteActions = (model: Model): ReactNode => {
+    const reason = folders.data === undefined ? null : noDeleteReason(model, managedDir);
+    if (!inManagedFolder(model, managedDir)) {
+      return reason === null ? null : <NoDeleteHint reason={reason} />;
+    }
+    return <DeleteAction model={model} loaded={isLoaded(instances, model.id)} onOpen={onOpenDelete} />;
+  };
 
   let body: ReactNode;
   if (off) {
@@ -250,17 +292,17 @@ export function Models() {
             {t("models.loadStarted.body")}
           </Notice>
         ) : null}
-        {load.isError && settingsFor === null ? (
+        {load.isError && failedModel !== openId ? (
           <Notice
             kind="failure"
             live
             onDismiss={() => load.reset()}
-            title={t(isBusy(load.error) ? "serve.busy.title" : "serve.failed.load")}
+            title={loadTitle}
           >
             {isBusy(load.error) ? t("serve.oneAtATime") : messageOf(t, load.error)}
           </Notice>
         ) : null}
-        {shown.length === 0 ? (
+        {shown.length === 0 && listed.length === 0 ? (
           <EmptyState
             title={t("models.noMatch")}
             action={
@@ -272,97 +314,39 @@ export function Models() {
             {t("models.noMatchHint")}
           </EmptyState>
         ) : (
-          <Table caption={t("models.list.caption")}>
-            <THead>
-              <TR>
-                <TH>{t("models.col.name")}</TH>
-                <TH>{t("models.col.format")}</TH>
-                <TH>{t("models.col.engine")}</TH>
-                <TH numeric>{t("models.col.size")}</TH>
-                <TH numeric>{t("models.col.context")}</TH>
-                <TH>
-                  <span className="visually-hidden">{t("models.col.action")}</span>
-                </TH>
-              </TR>
-            </THead>
-            <TBody>
-              {shown.map((model) => (
-                <TR key={model.id}>
-                  <TD>
-                    {model.name}
-                    {model.demo ? (
-                      <>
-                        {" "}
-                        <Badge>{t("serve.demo")}</Badge>
-                      </>
-                    ) : null}
-                    <span className={styles.where}>{model.path !== "" ? model.path : t("models.path.none")}</span>
-                  </TD>
-                  <TD>{formatLabel(model.format)}</TD>
-                  <TD>{model.engine}</TD>
-                  <TD numeric>{sizeText(t, model.size_bytes) ?? t("reading.none")}</TD>
-                  <TD numeric>
-                    {model.context_length > 0
-                      ? t("serve.context.tokens", { amount: formatAmount(model.context_length) })
-                      : t("reading.none")}
-                  </TD>
-                  <TD>
-                    <span className={styles.actions}>
-                      <Button
-                        size="small"
-                        variant="plain"
-                        icon={<IconLoad />}
-                        busy={loadingModel === model.id}
-                        aria-label={t("serve.loadModel", { model: model.name })}
-                        onClick={() => onLoad(model)}
-                      >
-                        {t("action.load")}
-                      </Button>
-                      <Button
-                        size="small"
-                        variant="quiet"
-                        aria-label={t("serve.settings.openModel", { model: model.name })}
-                        onClick={() => onOpenSettings(model)}
-                      >
-                        {t("serve.settings.open")}
-                      </Button>
-                      {inManagedFolder(model, managedDir) ? (
-                        <Button
-                          size="small"
-                          variant="quiet"
-                          disabled={isLoaded(instances, model.id)}
-                          aria-label={t("models.deleteNamed", { model: model.name })}
-                          onClick={() => onOpenDelete(model)}
-                        >
-                          {t("models.delete")}
-                        </Button>
-                      ) : null}
-                      {inManagedFolder(model, managedDir) && isLoaded(instances, model.id) ? (
-                        <span className={styles.quiet}>{t("models.delete.unloadFirst")}</span>
-                      ) : null}
-                      <NoDeleteHint reason={folders.data === undefined ? null : noDeleteReason(model, managedDir)} />
-                    </span>
-                  </TD>
-                </TR>
-              ))}
-            </TBody>
-          </Table>
-        )}
-        {settingsFor !== null ? (
-          <SettingsPanel
-            model={settingsFor}
-            settings={modelSettings.data}
-            readError={modelSettings.isError ? messageOf(t, modelSettings.error) : null}
-            busy={load.isPending}
-            problems={fieldErrors(load.error)}
-            loadMessage={
-              load.isError ? (isBusy(load.error) ? t("serve.oneAtATime") : messageOf(t, load.error)) : null
-            }
-            describeError={(error) => messageOf(t, error)}
-            onLoad={(options) => onLoad(settingsFor, options)}
-            onClose={() => setSettingsFor(null)}
+          <ModelList
+            label={t("models.list.caption")}
+            filter={false}
+            models={listed}
+            instances={instances}
+            openId={openId}
+            onToggle={rows.onToggle}
+            onClose={rows.close}
+            renderBody={(model) => (
+              <>
+                <p className={styles.where}>
+                  <span>{t("models.path.label")}</span>
+                  <span className={styles.path}>{model.path !== "" ? model.path : t("models.path.none")}</span>
+                </p>
+                <LaunchSettings
+                  settings={modelSettings.data}
+                  readError={modelSettings.isError ? messageOf(t, modelSettings.error) : null}
+                  busy={loadingModel === model.id}
+                  locked={load.isPending && loadingModel !== model.id}
+                  problems={failedModel === model.id ? fieldErrors(load.error) : {}}
+                  loadMessage={failedModel === model.id ? loadText : null}
+                  loadTitle={loadTitle}
+                  describeError={(error) => messageOf(t, error)}
+                  onLoad={(options, changed) => (changed ? onLoad(model, options) : onLoad(model, undefined))}
+                  endActions={deleteActions(model)}
+                />
+                <div className={styles.factsPart}>
+                  <ModelFactsPanel model={model.id} describeError={(error) => messageOf(t, error)} />
+                </div>
+              </>
+            )}
           />
-        ) : null}
+        )}
       </>
     );
   }
@@ -380,27 +364,29 @@ export function Models() {
         </Section>
       ) : null}
       <Section title={t("models.list.title")}>
-        {resultModel !== null && remove.data !== undefined ? (
-          <Notice
-            kind="success"
-            live
-            title={t("models.delete.done", { model: resultModel.name })}
-            onDismiss={() => remove.reset()}
-          >
-            {t("models.delete.done.body", { size: sizeText(t, remove.data.freed_bytes) ?? t("reading.none") })}
-          </Notice>
-        ) : null}
-        {resultModel !== null && remove.isError ? (
-          <Notice kind="failure" live title={t(deleteRefusalKey(remove.error))} onDismiss={() => remove.reset()}>
-            <p>
-              {t(isIncompleteDelete(remove.error) ? "models.delete.partlyDeleted" : "models.delete.notDeleted", {
-                model: resultModel.name,
-              })}
-            </p>
-            <p>{messageOf(t, remove.error)}</p>
-            <RemainingPaths error={remove.error} />
-          </Notice>
-        ) : null}
+        <div ref={resultRef} tabIndex={-1} className={styles.result}>
+          {resultModel !== null && remove.data !== undefined ? (
+            <Notice
+              kind="success"
+              live
+              title={t("models.delete.done", { model: resultModel.name })}
+              onDismiss={() => remove.reset()}
+            >
+              {t("models.delete.done.body", { size: sizeText(t, remove.data.freed_bytes) ?? t("reading.none") })}
+            </Notice>
+          ) : null}
+          {resultModel !== null && remove.isError ? (
+            <Notice kind="failure" live title={t(deleteRefusalKey(remove.error))} onDismiss={() => remove.reset()}>
+              <p>
+                {t(isIncompleteDelete(remove.error) ? "models.delete.partlyDeleted" : "models.delete.notDeleted", {
+                  model: resultModel.name,
+                })}
+              </p>
+              <p>{messageOf(t, remove.error)}</p>
+              <RemainingPaths error={remove.error} />
+            </Notice>
+          ) : null}
+        </div>
         {body}
       </Section>
       {deleting !== null ? (

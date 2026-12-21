@@ -36,18 +36,37 @@
   overflow-wrap: anywhere;
 }
 
-/* Where a model is, under its name. A table cell does not wrap its text, so
-   a long path in a column of its own pushes the buttons out of the page. Here
-   the path wraps inside the width of the name column. */
+/* Where the files of a model are, in its open row. The path wraps anywhere,
+   so a long path never widens the page. */
 .where {
-  display: block;
-  min-width: 18rem;
-  margin-top: var(--space-1);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+  margin: 0;
   color: var(--ink-2);
-  font-family: var(--font-mono);
-  font-size: var(--text-small);
-  white-space: normal;
-  overflow-wrap: anywhere;
+  font: var(--type-small);
+}
+
+.where .path {
+  min-width: 0;
+  color: var(--ink);
+}
+
+/* The rule above the launch settings and the facts of an open row. */
+.factsPart {
+  padding-top: var(--space-5);
+  border-top: var(--line) solid var(--rule);
+}
+
+/* The notices of a delete. The focus moves here when the open row goes away. */
+.result {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.result:empty {
+  display: none;
 }
 
 .folders {

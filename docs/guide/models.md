@@ -36,6 +36,8 @@ You can also set them with `spork config set models.dir <folder>` and
 The **Models** page also shows how much space each folder takes, and models that were downloaded more
 than once.
 
+To load a model from the **Library**, select the model, then select **Load**. Its row also shows where its files are and its launch settings.
+
 ## The catalog
 
 The **Discover** page has a short list of models that Spork knows to run, under **Verified models**.
@@ -82,8 +84,9 @@ once every file has passed its check.
 You can delete a model of the main models folder. Spork never deletes a model in another folder.
 
 1. Unload the model first, on the **Serve** page.
-2. On the **Models** page, select **Delete** on the model.
-3. Read the list of paths and the size. Confirm.
+2. On the **Models** page, under **Library**, select the model. Its row opens.
+3. Select **Delete**.
+4. Read the list of paths and the size. Confirm.
 
 Or run:
 

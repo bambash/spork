@@ -4,11 +4,13 @@ import { afterEach, describe, expect, test } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
+import { SESSION_KEY } from "../../api/session";
 import { ApiProvider } from "../../api/provider";
 import type { Model } from "../../api/types.gen";
 import { PrefsProvider } from "../../app/prefs";
-import { signedInApi, type TestApi } from "../../test/api";
+import { signedInApi, testApi, type TestApi } from "../../test/api";
 import { FakeDaemon, fakeInstance, fakeModel } from "../../test/fakeDaemon";
+import { settleUntil } from "../../test/sessionEnv";
 import { Models } from "./Models";
 
 let current: TestApi | null = null;
@@ -19,8 +21,25 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
-async function renderModels(daemon = new FakeDaemon()) {
-  current = await signedInApi(daemon);
+type FetchOf = (input: string, init: RequestInit) => Promise<Response>;
+
+/** A fetch of the test that holds each request that matches until release is called. */
+function holding(daemon: FakeDaemon, match: (input: string, init: RequestInit) => boolean) {
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const fetch: FetchOf = async (input, init) => {
+    if (match(input, init)) {
+      await gate;
+    }
+    return daemon.fetch(input, init);
+  };
+  return { fetch, release };
+}
+
+async function renderModels(daemon = new FakeDaemon(), fetch?: FetchOf) {
+  current = fetch === undefined ? await signedInApi(daemon) : await signedInWith(daemon, fetch);
   const { hook } = memoryLocation({ path: "/models" });
   return render(
     <Router hook={hook}>
@@ -31,6 +50,15 @@ async function renderModels(daemon = new FakeDaemon()) {
       </PrefsProvider>
     </Router>,
   );
+}
+
+/** Starts and signs in an API whose requests go through the given fetch. */
+async function signedInWith(daemon: FakeDaemon, fetch: FetchOf): Promise<TestApi> {
+  window.localStorage.setItem(SESSION_KEY, daemon.newSession());
+  const made = testApi(daemon, { fetch });
+  made.api.start();
+  await settleUntil(() => made.api.session.getState().kind === "signedIn" && made.api.stream.status() === "open");
+  return made;
 }
 
 const GB = 1_073_741_824;
@@ -72,17 +100,46 @@ function libraryDaemon(): FakeDaemon {
 
 const LIST = "Models that Spork found on this machine";
 
+type User = ReturnType<typeof userEvent.setup>;
+
+/** The row button of a model. The name is matched whole, so "Tern 9B" never matches "Tern 9B Q8_0". */
+async function rowButton(name: string): Promise<HTMLButtonElement> {
+  const span = await screen.findByText(name, { selector: "button span" });
+  const button = span.closest("button");
+  if (button === null) {
+    throw new Error(`no row for ${name}`);
+  }
+  return button;
+}
+
+/** Opens the row of the model, and returns its region once the settings are read. */
+async function openRow(user: User, name: string): Promise<HTMLElement> {
+  await user.click(await rowButton(name));
+  const region = document.getElementById((await rowButton(name)).getAttribute("aria-controls") ?? "");
+  if (region === null) {
+    throw new Error(`no region for ${name}`);
+  }
+  await within(region).findByRole("textbox", { name: "Context" });
+  return region;
+}
+
 describe("Models", () => {
-  test("lists every model with its facts and where its files are", async () => {
+  test("lists every model as a row, and shows where its files are in the open row", async () => {
+    const user = userEvent.setup();
     await renderModels(libraryDaemon());
-    const table = await screen.findByRole("table", { name: LIST });
-    const row = within(table).getByRole("row", { name: /Tern 9B/ });
+    const list = await screen.findByRole("list", { name: LIST });
+    const row = await rowButton("Tern 9B");
     expect(row).toHaveTextContent("GGUF");
     expect(row).toHaveTextContent("llamacpp");
     expect(row).toHaveTextContent("5 GB");
     expect(row).toHaveTextContent("32,768 tokens");
-    expect(row).toHaveTextContent("/models/main/tern-9b.gguf");
-    const demo = within(table).getByRole("row", { name: /Demo Chat 1B/ });
+    expect(row).not.toHaveTextContent("/models/main/tern-9b.gguf");
+    expect(within(list).getByRole("button", { name: /Demo Chat 1B/ })).toBeInTheDocument();
+    const region = await openRow(user, "Tern 9B");
+    expect(region).toHaveTextContent("Files");
+    expect(region).toHaveTextContent("/models/main/tern-9b.gguf");
+    await user.click(await rowButton("Demo Chat 1B"));
+    const demo = document.getElementById((await rowButton("Demo Chat 1B")).getAttribute("aria-controls") ?? "");
     expect(demo).toHaveTextContent("No files: a demo model");
     expect(screen.getByText("Showing 3 of 3")).toBeInTheDocument();
   });
@@ -101,7 +158,7 @@ describe("Models", () => {
     daemon.models = [];
     await renderModels(daemon);
     expect(await screen.findByText("No model is on this machine yet.")).toBeInTheDocument();
-    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(screen.queryByRole("list", { name: LIST })).not.toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Model folders" })).toBeInTheDocument();
     expect(await screen.findByRole("textbox", { name: "Folder to add" })).toBeInTheDocument();
   });
@@ -110,27 +167,27 @@ describe("Models", () => {
     const daemon = new FakeDaemon();
     daemon.models = manyModels(300);
     await renderModels(daemon);
-    const table = await screen.findByRole("table", { name: LIST });
-    expect(table.querySelectorAll("tbody tr")).toHaveLength(300);
+    const list = await screen.findByRole("list", { name: LIST });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(300);
     expect(screen.getByText("Showing 300 of 300")).toBeInTheDocument();
 
     fireEvent.change(screen.getByRole("searchbox", { name: "Search" }), { target: { value: "sample 042" } });
-    await waitFor(() => expect(table.querySelectorAll("tbody tr")).toHaveLength(1));
-    expect(within(table).getByText("Sample 042")).toBeInTheDocument();
+    await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(1));
+    expect(within(list).getByText("Sample 042")).toBeInTheDocument();
 
     fireEvent.change(screen.getByRole("searchbox", { name: "Search" }), { target: { value: "" } });
     fireEvent.change(screen.getByRole("combobox", { name: "Format" }), { target: { value: "basalt_pack" } });
-    await waitFor(() => expect(table.querySelectorAll("tbody tr")).toHaveLength(100));
+    await waitFor(() => expect(within(list).getAllByRole("listitem")).toHaveLength(100));
     expect(screen.getByText("Showing 100 of 300")).toBeInTheDocument();
   });
 
   test("filters by engine, and clears the filters when nothing matches", async () => {
     const user = userEvent.setup();
     await renderModels(libraryDaemon());
-    const table = await screen.findByRole("table", { name: LIST });
+    const list = await screen.findByRole("list", { name: LIST });
     await user.selectOptions(screen.getByRole("combobox", { name: "Engine" }), "basalt");
-    await waitFor(() => expect(within(table).queryByRole("row", { name: /Tern 9B/ })).not.toBeInTheDocument());
-    expect(within(table).getByRole("row", { name: /Plover 3B/ })).toBeInTheDocument();
+    await waitFor(() => expect(within(list).queryByRole("button", { name: /Tern 9B/ })).not.toBeInTheDocument());
+    expect(within(list).getByRole("button", { name: /Plover 3B/ })).toBeInTheDocument();
 
     await user.type(screen.getByRole("searchbox", { name: "Search" }), "nothing-like-this");
     expect(await screen.findByText("No model matches.")).toBeInTheDocument();
@@ -138,22 +195,34 @@ describe("Models", () => {
     expect(await screen.findByText("Showing 3 of 3")).toBeInTheDocument();
   });
 
-  test("loads a model and points to Serve", async () => {
-    const daemon = libraryDaemon();
-    const user = userEvent.setup();
-    await renderModels(daemon);
-    await user.click(await screen.findByRole("button", { name: "Load Tern 9B" }));
-    await waitFor(() => expect(daemon.starts).toEqual([{ model: "gguf-tern-9b-0a1b2c3d" }]));
-    const status = await screen.findByRole("status");
-    expect(status).toHaveTextContent("Tern 9B is loading.");
-    expect(within(status).getByRole("link", { name: "Open Serve" })).toHaveAttribute("href", "/serve");
+  test("a closed row holds only its row button", async () => {
+    await renderModels(libraryDaemon());
+    const list = await screen.findByRole("list", { name: LIST });
+    // Hidden elements count too: a closed row must not keep a Load or a Delete in the DOM.
+    expect(within(list).getAllByRole("button", { hidden: true })).toHaveLength(3);
+    expect(within(list).queryByRole("button", { name: "Delete Tern 9B", hidden: true })).not.toBeInTheDocument();
+    expect(within(list).queryByRole("button", { name: "Load", hidden: true })).not.toBeInTheDocument();
   });
 
-  test("opens the launch settings of a model", async () => {
+  test("the filters of the page drive the list, and the list has no filter of its own", async () => {
+    const daemon = new FakeDaemon();
+    daemon.models = manyModels(12);
+    await renderModels(daemon);
+    await screen.findByRole("list", { name: LIST });
+    expect(screen.getAllByRole("searchbox")).toHaveLength(1);
+    expect(screen.getByRole("searchbox", { name: "Search" })).toBeInTheDocument();
+    expect(screen.queryByRole("searchbox", { name: "Filter models" })).not.toBeInTheDocument();
+  });
+
+  test("opens a row in place with its launch settings, and no dialog", async () => {
     const user = userEvent.setup();
     await renderModels(libraryDaemon());
-    await user.click(await screen.findByRole("button", { name: "Load Demo Chat 1B with settings" }));
-    expect(await screen.findByRole("dialog", { name: "Launch settings for Demo Chat 1B" })).toBeInTheDocument();
+    const row = await rowButton("Demo Chat 1B");
+    await user.click(row);
+    expect(await screen.findByRole("textbox", { name: "Context" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(row).toHaveAttribute("aria-expanded", "true");
+    expect(screen.queryByRole("button", { name: "Load Demo Chat 1B with settings" })).not.toBeInTheDocument();
   });
 
   test("says what happens while another model runs", async () => {
@@ -164,9 +233,100 @@ describe("Models", () => {
     expect(
       await screen.findByText("Spork serves one model at a time. Unload the running model to load another."),
     ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Load Tern 9B" }));
-    const alert = await screen.findByRole("alert");
+    const region = await openRow(user, "Tern 9B");
+    await user.click(within(region).getByRole("button", { name: "Load" }));
+    const alert = await within(region).findByRole("alert");
     expect(within(alert).getByText("Another model is running.")).toBeInTheDocument();
+  });
+
+  test("loads a model and points to Serve", async () => {
+    const daemon = libraryDaemon();
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    const region = await openRow(user, "Tern 9B");
+    await user.click(within(region).getByRole("button", { name: "Load" }));
+    await waitFor(() => expect(daemon.starts).toEqual([{ model: "gguf-tern-9b-0a1b2c3d" }]));
+    const status = await screen.findByRole("status");
+    expect(status).toHaveTextContent("Tern 9B is loading.");
+    expect(within(status).getByRole("link", { name: "Open Serve" })).toHaveAttribute("href", "/serve");
+    await waitFor(() => expect(screen.getByRole("button", { name: /Tern 9B/ })).toHaveAttribute("aria-expanded", "false"));
+    expect(screen.getByRole("button", { name: /Tern 9B/ })).toHaveFocus();
+  });
+
+  test("a load sends options only after a change", async () => {
+    const daemon = libraryDaemon();
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    const region = await openRow(user, "Tern 9B");
+    await user.type(within(region).getByRole("textbox", { name: "Context" }), "4096");
+    await user.click(within(region).getByRole("button", { name: "Load" }));
+    await waitFor(() =>
+      expect(daemon.starts).toEqual([{ model: "gguf-tern-9b-0a1b2c3d", options: { context: 4096 } }]),
+    );
+  });
+
+  test("Delete is last in the open row, apart from Load", async () => {
+    const user = userEvent.setup();
+    await renderModels(libraryDaemon());
+    const region = await openRow(user, "Tern 9B");
+    const names = within(region)
+      .getAllByRole("button")
+      .map((button) => button.getAttribute("aria-label") ?? button.textContent ?? "")
+      .filter((name) => ["Load", "Save as the settings of this model", "Clear saved settings"].includes(name) || name.startsWith("Delete"));
+    expect(names).toEqual(["Load", "Save as the settings of this model", "Delete Tern 9B"]);
+    const load = within(region).getByRole("button", { name: "Load" });
+    const remove = within(region).getByRole("button", { name: "Delete Tern 9B" });
+    expect(remove.closest("[data-row-actions]")).toBe(load.closest("[data-row-actions]"));
+    expect(load.closest("[data-row-actions]")).not.toBeNull();
+  });
+
+  test("an open row stays while the search does not match it", async () => {
+    const user = userEvent.setup();
+    await renderModels(libraryDaemon());
+    await openRow(user, "Tern 9B");
+    await user.type(screen.getByRole("searchbox", { name: "Search" }), "plover");
+    await waitFor(() => expect(within(screen.getByRole("list", { name: LIST })).queryByText("Tern 9B", { selector: "button span" })).not.toBeNull());
+    expect(await rowButton("Tern 9B")).toHaveAttribute("aria-expanded", "true");
+  });
+
+  test("Escape on the row button closes the row and returns the focus to it", async () => {
+    const user = userEvent.setup();
+    await renderModels(libraryDaemon());
+    const row = await rowButton("Tern 9B");
+    await openRow(user, "Tern 9B");
+    expect(row).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(row).toHaveAttribute("aria-expanded", "false");
+    expect(row).toHaveFocus();
+  });
+
+  test("Escape in a field leaves the row open", async () => {
+    const user = userEvent.setup();
+    await renderModels(libraryDaemon());
+    const region = await openRow(user, "Tern 9B");
+    const context = within(region).getByRole("textbox", { name: "Context" });
+    await user.click(context);
+    await user.type(context, "512");
+    await user.keyboard("{Escape}");
+    expect(await rowButton("Tern 9B")).toHaveAttribute("aria-expanded", "true");
+    expect(within(region).getByRole("textbox", { name: "Context" })).toHaveValue("512");
+  });
+
+  test("a load that ends leaves another open row open", async () => {
+    const daemon = libraryDaemon();
+    const hold = holding(daemon, (input, init) => init.method === "POST" && input.endsWith("/fleet/instances"));
+    const user = userEvent.setup();
+    await renderModels(daemon, hold.fetch);
+    const region = await openRow(user, "Tern 9B");
+    await user.click(within(region).getByRole("button", { name: "Load" }));
+    await waitFor(() => expect(region.querySelector('button[aria-busy="true"]')).not.toBeNull());
+
+    const other = await openRow(user, "Plover 3B");
+    await user.type(within(other).getByRole("textbox", { name: "Context" }), "2048");
+    hold.release();
+    expect(await screen.findByRole("status")).toHaveTextContent("Tern 9B is loading.");
+    expect(await rowButton("Plover 3B")).toHaveAttribute("aria-expanded", "true");
+    expect(within(other).getByRole("textbox", { name: "Context" })).toHaveValue("2048");
   });
 
   test("says when the daemon cannot serve models", async () => {
@@ -189,7 +349,7 @@ describe("the model folders", () => {
     const daemon = new FakeDaemon();
     const user = userEvent.setup();
     await renderModels(daemon);
-    await screen.findByRole("table", { name: LIST });
+    await screen.findByRole("list", { name: LIST });
     const before = daemon.modelReads;
     await user.type(await screen.findByRole("textbox", { name: "Folder to add" }), " /models/new ");
     await user.click(screen.getByRole("button", { name: "Add" }));
@@ -252,7 +412,7 @@ describe("the model folders", () => {
     const daemon = new FakeDaemon();
     const user = userEvent.setup();
     await renderModels(daemon);
-    await screen.findByRole("table", { name: LIST });
+    await screen.findByRole("list", { name: LIST });
     const before = daemon.modelReads;
     await user.click(await screen.findByRole("button", { name: "Scan again" }));
     await waitFor(() => expect(daemon.modelReads).toBe(before + 1));
