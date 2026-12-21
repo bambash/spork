@@ -122,7 +122,7 @@ func managedModelsDir(layout config.Layout) string {
 	return filepath.Clean(cfg.Models.Dir)
 }
 
-// maxArchReads bounds the architectures that the sources keep.
+// maxArchReads bounds the architectures that the sources keep. At the bound, the entry that was written first leaves.
 const maxArchReads = 512
 
 // prepSources lists the models of the library that a conversion can read: the
@@ -134,13 +134,16 @@ type prepSources struct {
 	readCheckpoint func(ctx context.Context, dir string) (*checkpoint.Info, error)
 
 	mu    sync.Mutex
-	archs map[string]archRead // by model ID
+	archs map[string]archRead // by model ID; guarded by mu
+	next  uint64              // the number of the last write to archs; guarded by mu
 }
 
 // archRead is the architecture that a read gave, and the stamp of the files it read.
+// order is the number of the write that stored it.
 type archRead struct {
 	stamp string
 	arch  string
+	order uint64
 }
 
 var _ prep.Sources = (*prepSources)(nil)
@@ -255,11 +258,25 @@ func (s *prepSources) architecture(ctx context.Context, e fleet.ModelEntry, kind
 	}
 	s.mu.Lock()
 	if _, ok := s.archs[e.Ref.ID]; !ok && len(s.archs) >= maxArchReads {
-		clear(s.archs)
+		s.dropOldestLocked()
 	}
-	s.archs[e.Ref.ID] = archRead{stamp: e.Stamp, arch: arch}
+	s.next++
+	s.archs[e.Ref.ID] = archRead{stamp: e.Stamp, arch: arch, order: s.next}
 	s.mu.Unlock()
 	return arch
+}
+
+// dropOldestLocked removes the entry that was written first. The caller holds s.mu.
+func (s *prepSources) dropOldestLocked() {
+	oldest, found := "", false
+	for id, r := range s.archs {
+		if !found || r.order < s.archs[oldest].order {
+			oldest, found = id, true
+		}
+	}
+	if found {
+		delete(s.archs, oldest)
+	}
 }
 
 // prepEngines reports the Basalt copy that a conversion uses.
