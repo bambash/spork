@@ -64,13 +64,19 @@ export function Discover() {
   // A download needs the main folder. The folder is unknown while it is read,
   // so the page says nothing then, and a read that fails says nothing either.
   const noMainFolder = folders.data !== undefined && folders.data.dir.trim() === "";
+  // While the folders are read, every Download is off and says nothing yet.
+  const folderPending = folders.isPending;
   const working = engines.data?.engines.some((engine) => engine.state === EngineStateWorking) ?? false;
   const noEngine = engines.isSuccess && !working;
   // The download list comes first while it holds an item, and last otherwise.
   const downloadsFirst = (downloadList.data?.downloads.length ?? 0) > 0;
   // The search options open by themselves when one of them is not the default.
-  const optionsDiffer =
-    draft.format !== EMPTY_SEARCH.format || draft.task !== EMPTY_SEARCH.task || draft.sort !== EMPTY_SEARCH.sort;
+  const changed = [
+    draft.format !== EMPTY_SEARCH.format,
+    draft.task !== EMPTY_SEARCH.task,
+    draft.sort !== EMPTY_SEARCH.sort,
+  ].filter(Boolean).length;
+  const optionsDiffer = changed > 0;
   // The change is seen during the render, not in an effect.
   const [optionsSeen, setOptionsSeen] = useState(false);
   if (optionsDiffer !== optionsSeen) {
@@ -81,7 +87,15 @@ export function Discover() {
   }
 
   if (repo !== null) {
-    return <RepoView repo={repo} noMainFolder={noMainFolder} onBack={() => setRepo(null)} after={<Downloads />} />;
+    return (
+      <RepoView
+        repo={repo}
+        noMainFolder={noMainFolder}
+        folderPending={folderPending}
+        onBack={() => setRepo(null)}
+        after={<Downloads />}
+      />
+    );
   }
 
   const hubMissing =
@@ -110,7 +124,7 @@ export function Discover() {
           {t("discover.noEngine")} <Link href="/engines">{t("action.openEngines")}</Link>
         </p>
       ) : null}
-      <CatalogView noMainFolder={noMainFolder} />
+      <CatalogView noMainFolder={noMainFolder} folderPending={folderPending} />
       {hubMissing ? (
         <Notice kind="info" title={t("discover.notAvailable.title")}>
           {t("discover.notAvailable.body")}
@@ -128,6 +142,15 @@ export function Discover() {
               <div className={styles.options}>
                 <Disclosure
                   label={t("discover.search.options")}
+                  aside={
+                    changed === 0 ? undefined : (
+                      <span className={styles.quiet}>
+                        {t(changed === 1 ? "serve.settings.changed.one" : "serve.settings.changed.other", {
+                          count: formatAmount(changed),
+                        })}
+                      </span>
+                    )
+                  }
                   open={optionsOpen}
                   onOpenChange={setOptionsOpen}
                 >

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test } from "vitest";
 import { Router } from "wouter";
@@ -6,7 +6,7 @@ import { memoryLocation } from "wouter/memory-location";
 
 import { SESSION_KEY } from "../../api/session";
 import { ApiProvider } from "../../api/provider";
-import type { Model } from "../../api/types.gen";
+import { TopicPrepJob, type Model, type PrepJob } from "../../api/types.gen";
 import { PrefsProvider } from "../../app/prefs";
 import { signedInApi, testApi, type TestApi } from "../../test/api";
 import { FakeDaemon, fakeInstance, fakeModel } from "../../test/fakeDaemon";
@@ -152,24 +152,36 @@ async function openSection(user: User, name: string): Promise<void> {
   }
 }
 
-/** A fetch that answers the prep overview with one job that runs. Invented values. */
-function withRunningPrep(daemon: FakeDaemon): FetchOf {
-  const overview = {
-    engine: { version: "0.9.0", converter: "ready" },
-    recipes: [],
-    sources: [],
-    jobs: [
-      {
-        id: "job-0001", model_id: tern.id, source_title: tern.name, recipe_id: "", engine_version: "0.9.0",
-        output_name: "tern-9b", output_path: "/models/main/tern-9b.basalt", state: "running", phase: "convert",
-        done_bytes: 0, total_bytes: 0, section: "", log_tail: [], warnings: [], code: "", message: "", detail: "",
-        pack_bytes: 0, started_at: "2026-03-04T12:00:00Z",
-      },
-    ],
-  };
+/** A prep job of the given state. Invented values. */
+function prepJob(state: string, id = "job-0001"): PrepJob {
+  return {
+    id, model_id: tern.id, source_title: tern.name, recipe_id: "", engine_version: "0.9.0",
+    output_name: "tern-9b", output_path: "/models/main/tern-9b.basalt", state, phase: "convert",
+    done_bytes: 0, total_bytes: 0, section: "", log_tail: [], warnings: [], code: "", message: "", detail: "",
+    pack_bytes: 0, started_at: "2026-03-04T12:00:00Z", ended_at: "",
+  } as PrepJob;
+}
+
+/** A fetch that answers the prep overview with the jobs that the test holds. The list may change. */
+function withPrep(daemon: FakeDaemon, jobs: PrepJob[]): FetchOf {
   return async (input, init) => {
     if (/\/api\/v1\/prep$/.test(new URL(input, "http://localhost").pathname)) {
+      const overview = { engine: { version: "0.9.0", converter: "ready" }, recipes: [], sources: [], jobs };
       return new Response(JSON.stringify(overview), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    return daemon.fetch(input, init);
+  };
+}
+
+/** A fetch whose first read of the model folders fails, then answers as the daemon does. */
+function failFolderRead(daemon: FakeDaemon): FetchOf {
+  let failed = false;
+  return async (input, init) => {
+    const path = new URL(input, "http://localhost").pathname;
+    if (!failed && path === "/api/v1/settings/models" && (init.method ?? "GET") === "GET") {
+      failed = true;
+      const body = { error: { code: "internal", message: "The folders could not be read.", detail: {} } };
+      return new Response(JSON.stringify(body), { status: 500, headers: { "Content-Type": "application/json" } });
     }
     return daemon.fetch(input, init);
   };
@@ -439,8 +451,76 @@ describe("Models", () => {
 
   test("Prep opens while a prep job runs", async () => {
     const daemon = libraryDaemon();
-    await renderModels(daemon, withRunningPrep(daemon));
+    await renderModels(daemon, withPrep(daemon, [prepJob("running")]));
     await waitFor(() => expect(screen.getByRole("button", { name: /^Prep/ })).toHaveAttribute("aria-expanded", "true"));
+  });
+
+  test("a job event after mount opens Prep, which was closed", async () => {
+    const daemon = libraryDaemon();
+    await renderModels(daemon, withPrep(daemon, []));
+    const prep = await screen.findByRole("button", { name: /^Prep/ });
+    expect(prep).toHaveAttribute("aria-expanded", "false");
+    // The overview may not be read yet when the event comes: the event repeats until it is.
+    await waitFor(() => {
+      act(() => daemon.publish(TopicPrepJob, prepJob("running")));
+      expect(screen.getByRole("button", { name: /^Prep/ })).toHaveAttribute("aria-expanded", "true");
+    });
+  });
+
+  test("closing Prep while a job runs and opening it again keeps its state", async () => {
+    const user = userEvent.setup();
+    const daemon = libraryDaemon();
+    await renderModels(daemon, withPrep(daemon, [prepJob("running")]));
+    const prep = await screen.findByRole("button", { name: /^Prep/ });
+    await waitFor(() => expect(prep).toHaveAttribute("aria-expanded", "true"));
+    const region = document.getElementById(prep.getAttribute("aria-controls") ?? "");
+    if (region === null) {
+      throw new Error("Prep has no region");
+    }
+    // The content of Prep is mounted while it is open. Its first element is the state to keep.
+    const content = region.firstElementChild;
+    expect(content).not.toBeNull();
+    await user.click(prep);
+    expect(prep).toHaveAttribute("aria-expanded", "false");
+    expect(region.firstElementChild).toBe(content);
+    await user.click(prep);
+    expect(prep).toHaveAttribute("aria-expanded", "true");
+    expect(region.firstElementChild).toBe(content);
+  });
+
+  test("a failed newest job counts on the Prep button, also when Prep is closed", async () => {
+    const user = userEvent.setup();
+    const daemon = libraryDaemon();
+    await renderModels(daemon, withPrep(daemon, [prepJob("failed")]));
+    const prep = await screen.findByRole("button", { name: /^Prep/ });
+    await waitFor(() => expect(prep).toHaveAccessibleName(/1 to fix/));
+    await user.click(prep);
+    expect(prep).toHaveAttribute("aria-expanded", "false");
+    expect(prep).toHaveAccessibleName(/1 to fix/);
+  });
+
+  test("a hash change on a mounted page opens Model folders and moves the focus", async () => {
+    await renderModels(libraryDaemon());
+    const folders = await screen.findByRole("button", { name: /^Model folders/ });
+    expect(folders).toHaveAttribute("aria-expanded", "false");
+    act(() => {
+      window.history.replaceState(null, "", "#folders");
+      window.dispatchEvent(new Event("hashchange"));
+    });
+    expect(folders).toHaveAttribute("aria-expanded", "true");
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Main folder" })).toHaveFocus());
+  });
+
+  test("a failed folder read with #folders takes no focus after a later retry", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "#folders");
+    const daemon = libraryDaemon();
+    await renderModels(daemon, failFolderRead(daemon));
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    await user.click(retry);
+    const main = await screen.findByRole("textbox", { name: "Main folder" });
+    expect(main).toHaveValue("/models/main");
+    expect(main).not.toHaveFocus();
   });
 
   test("a short list has no filters; a long list has Search; Format and Engine show with two values or more", async () => {

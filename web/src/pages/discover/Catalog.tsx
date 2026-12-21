@@ -36,6 +36,8 @@ interface DownloadContext {
   readonly list: HubDownloadList | undefined;
   /** The main models folder is not set: a download cannot start. */
   readonly noMainFolder: boolean;
+  /** The folder settings are still read: a download waits, with no reason yet. */
+  readonly folderPending: boolean;
 }
 
 /**
@@ -46,7 +48,13 @@ interface DownloadContext {
  * repo view. The catalog shows nothing when the daemon has no catalog, when
  * the route answers not_available, or when the catalog has no family.
  */
-export function CatalogView({ noMainFolder = false }: { readonly noMainFolder?: boolean | undefined }) {
+export function CatalogView({
+  noMainFolder = false,
+  folderPending = false,
+}: {
+  readonly noMainFolder?: boolean | undefined;
+  readonly folderPending?: boolean | undefined;
+}) {
   const t = useT();
   const meta = useMeta();
   const features = meta.data?.features ?? [];
@@ -76,7 +84,7 @@ export function CatalogView({ noMainFolder = false }: { readonly noMainFolder?: 
       </Notice>
     );
   } else {
-    const context: DownloadContext = { downloads, list: list.data, noMainFolder };
+    const context: DownloadContext = { downloads, list: list.data, noMainFolder, folderPending };
     body = (
       <>
         <p className={styles.hint}>{t("catalog.intro")}</p>
@@ -216,8 +224,10 @@ interface VariantDownloadProps {
  */
 function VariantDownload({ family, title, variant, context }: VariantDownloadProps) {
   const t = useT();
-  const { downloads, list, noMainFolder } = context;
+  const { downloads, list, noMainFolder, folderPending } = context;
   const add = useAddDownload();
+  const reasonId = useId();
+  const blocked = noMainFolder || folderPending;
   if (variant.download === null) {
     return <p className={styles.quiet}>{t("catalog.download.none")}</p>;
   }
@@ -234,19 +244,20 @@ function VariantDownload({ family, title, variant, context }: VariantDownloadPro
         <div className={styles.downloadAction}>
           <Button
             size="small"
-            disabled={listed || noMainFolder}
+            disabled={listed || blocked}
             busy={add.isPending}
             aria-label={t("catalog.download.named", { family: family.name, variant: title })}
+            aria-describedby={noMainFolder ? reasonId : undefined}
             onClick={() => add.mutate(request)}
           >
             {t("action.download")}
           </Button>
           {noMainFolder ? (
-            <span className={styles.quiet}>
+            <span id={reasonId} className={styles.quiet}>
               {t("discover.download.noFolder")} <Link href="/models#folders">{t("action.chooseModelsFolder")}</Link>
             </span>
           ) : null}
-          {listed && !noMainFolder ? <span className={styles.quiet}>{t("discover.download.inList")}</span> : null}
+          {listed && !blocked ? <span className={styles.quiet}>{t("discover.download.inList")}</span> : null}
         </div>
       ) : (
         <p className={styles.quiet}>{t("discover.choices.noDownloads")}</p>

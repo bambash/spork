@@ -1,14 +1,53 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
+import { SESSION_KEY } from "../../api/session";
 import { ApiProvider } from "../../api/provider";
 import { PrefsProvider } from "../../app/prefs";
-import { signedInApi, type TestApi } from "../../test/api";
+import { signedInApi, testApi, type TestApi } from "../../test/api";
 import { FakeDaemon, fakeDownload, fakeHubRepo, fakeMeta } from "../../test/fakeDaemon";
+import { settleUntil } from "../../test/sessionEnv";
 import { Discover } from "./Discover";
+
+type FetchOf = (input: string, init: RequestInit) => Promise<Response>;
+
+/** A fetch that holds the reads of the model folders until release is called. */
+function holdFolders(daemon: FakeDaemon): { fetch: FetchOf; release: () => void } {
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const fetch: FetchOf = async (input, init) => {
+    if (new URL(input, "http://localhost").pathname === "/api/v1/settings/models") {
+      await gate;
+    }
+    return daemon.fetch(input, init);
+  };
+  return { fetch, release };
+}
+
+/** A fetch whose reads of the model folders fail, as a daemon that cannot read them does. */
+function failFolders(daemon: FakeDaemon): FetchOf {
+  return async (input, init) => {
+    if (new URL(input, "http://localhost").pathname === "/api/v1/settings/models") {
+      const body = { error: { code: "internal", message: "The folders could not be read.", detail: {} } };
+      return new Response(JSON.stringify(body), { status: 500, headers: { "Content-Type": "application/json" } });
+    }
+    return daemon.fetch(input, init);
+  };
+}
+
+/** Signs in to a daemon whose requests go through the given fetch. */
+async function signedInWith(daemon: FakeDaemon, fetch: FetchOf): Promise<TestApi> {
+  window.localStorage.setItem(SESSION_KEY, daemon.newSession());
+  const made = testApi(daemon, { fetch });
+  made.api.start();
+  await settleUntil(() => made.api.session.getState().kind === "signedIn" && made.api.stream.status() === "open");
+  return made;
+}
 
 let current: TestApi | null = null;
 
@@ -31,9 +70,9 @@ function downloadDaemon(): FakeDaemon {
   return daemon;
 }
 
-/** Renders the Discover page signed in to a fake daemon. */
-async function renderDiscover(daemon = hubDaemon()) {
-  current = await signedInApi(daemon);
+/** Renders the Discover page signed in to a fake daemon, through the given fetch when there is one. */
+async function renderDiscover(daemon = hubDaemon(), fetch?: FetchOf) {
+  current = fetch === undefined ? await signedInApi(daemon) : await signedInWith(daemon, fetch);
   const { hook } = memoryLocation({ path: "/discover" });
   return render(
     <Router hook={hook}>
@@ -222,6 +261,58 @@ describe("Discover page", () => {
       expect(button).toBeDisabled();
     }
     expect(screen.getAllByText("Choose a main folder for models first.").length).toBeGreaterThan(0);
+    expect(downloads[0]).toHaveAccessibleDescription("Choose a main folder for models first. Choose a folder for models");
+  });
+
+  test("while the folder settings are read, each Download is off and gives no reason yet", async () => {
+    const daemon = downloadDaemon();
+    const held = holdFolders(daemon);
+    await renderDiscover(daemon, held.fetch);
+    expect(screen.queryByText("Choose a folder for models before you download.")).not.toBeInTheDocument();
+    const user = userEvent.setup();
+    await searchOnce(user);
+    await user.click(screen.getByRole("button", { name: "mapleworks/heron-7b-gguf" }));
+    const downloads = await screen.findAllByRole("button", { name: "Download" });
+    for (const button of downloads) {
+      expect(button).toBeDisabled();
+    }
+    expect(screen.queryByText("Choose a main folder for models first.")).not.toBeInTheDocument();
+    held.release();
+    await waitFor(() => {
+      for (const button of screen.getAllByRole("button", { name: "Download" })) {
+        expect(button).toBeEnabled();
+      }
+    });
+  });
+
+  test("a failed folder read leaves each Download on, and the daemon answers the press", async () => {
+    const daemon = downloadDaemon();
+    await renderDiscover(daemon, failFolders(daemon));
+    const user = userEvent.setup();
+    await searchOnce(user);
+    await user.click(screen.getByRole("button", { name: "mapleworks/heron-7b-gguf" }));
+    await waitFor(() => {
+      const downloads = screen.getAllByRole("button", { name: "Download" });
+      expect(downloads.length).toBeGreaterThan(0);
+      for (const button of downloads) {
+        expect(button).toBeEnabled();
+      }
+    });
+    expect(screen.queryByText("Choose a main folder for models first.")).not.toBeInTheDocument();
+  });
+
+  test("a closed Search options shows how many of its values differ from the defaults", async () => {
+    await renderDiscover(hubDaemon());
+    const user = userEvent.setup();
+    const options = screen.getByRole("button", { name: "Search options" });
+    expect(screen.queryByText(/^\d+ changed$/)).not.toBeInTheDocument();
+    await user.click(options);
+    await user.click(screen.getByRole("radio", { name: "GGUF" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Task" }), "text-generation");
+    expect(screen.getByText("2 changed")).toBeInTheDocument();
+    await user.click(options);
+    expect(options).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("2 changed")).toBeInTheDocument();
   });
 
   test("with a folder and no engine, the line links to Engines", async () => {

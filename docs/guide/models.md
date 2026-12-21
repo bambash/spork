@@ -26,10 +26,10 @@ Spork has two kinds of model folder:
 To set the folders:
 
 1. Open the **Models** page.
-2. Select **Model folders**. The section opens. It opens by itself when no main folder is set.
-3. Type the full path of the main folder, then select **Save**.
-4. Add other folders, such as a folder that another program downloads into.
-5. Save. The change takes effect at once.
+2. Select **Model folders**. The section opens by itself when no main folder is set.
+3. Type the full path of the main folder, then select **Save**. The change takes effect at once.
+4. To add another folder, such as one that another program downloads into, type its full path, then
+   select **Add**.
 
 You can also set them with `spork config set models.dir <folder>` and
 `spork config set models.extra_dirs <folder> <folder>`. Restart Spork after such a change.

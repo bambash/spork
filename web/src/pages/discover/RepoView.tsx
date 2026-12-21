@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
 
 import { useMeta } from "../../api/provider";
@@ -29,6 +29,8 @@ export interface RepoViewProps {
   readonly after?: ReactNode;
   /** The main models folder is not set: a download cannot start, and each Download says why. */
   readonly noMainFolder?: boolean | undefined;
+  /** The folder settings are still read: each Download waits, with no reason yet. */
+  readonly folderPending?: boolean | undefined;
 }
 
 /**
@@ -36,7 +38,7 @@ export interface RepoViewProps {
  * sizes, and its model card. With the download manager each choice has a
  * Download button, and `after` shows the download list.
  */
-export function RepoView({ repo, onBack, after, noMainFolder = false }: RepoViewProps) {
+export function RepoView({ repo, onBack, after, noMainFolder = false, folderPending = false }: RepoViewProps) {
   const t = useT();
   const back = useRef<HTMLButtonElement>(null);
   const detail = useHubRepo(repo);
@@ -75,7 +77,7 @@ export function RepoView({ repo, onBack, after, noMainFolder = false }: RepoView
       {detail.isSuccess ? (
         <>
           <Section title={t("discover.choices.title")}>
-            <Choices repo={detail.data} noMainFolder={noMainFolder} />
+            <Choices repo={detail.data} noMainFolder={noMainFolder} folderPending={folderPending} />
           </Section>
           <Section title={t("discover.card.title")}>
             <CardPanel card={card} />
@@ -123,7 +125,15 @@ function RepoFacts({ repo }: { readonly repo: HubRepo }) {
 }
 
 /** The choices of a download, each with its files and its size, and its Download button with the download manager. */
-function Choices({ repo, noMainFolder }: { readonly repo: HubRepo; readonly noMainFolder: boolean }) {
+function Choices({
+  repo,
+  noMainFolder,
+  folderPending,
+}: {
+  readonly repo: HubRepo;
+  readonly noMainFolder: boolean;
+  readonly folderPending: boolean;
+}) {
   const t = useT();
   const meta = useMeta();
   const downloads = meta.data?.features.includes(DOWNLOADS_FEATURE) ?? false;
@@ -191,6 +201,7 @@ function Choices({ repo, noMainFolder }: { readonly repo: HubRepo; readonly noMa
                     choice={choice}
                     listed={inList(list.data, repo, choice.id)}
                     noMainFolder={noMainFolder}
+                    folderPending={folderPending}
                     busy={add.isPending && add.variables?.choice === choice.id}
                     onDownload={() => add.mutate(downloadRequest(repo, choice.id))}
                   />
@@ -212,13 +223,16 @@ interface DownloadButtonProps {
   readonly listed: boolean;
   /** The main models folder is not set. */
   readonly noMainFolder: boolean;
+  /** The folder settings are still read. */
+  readonly folderPending: boolean;
   readonly busy: boolean;
   readonly onDownload: () => void;
 }
 
 /** The Download button of a choice, turned off with its reason when the choice cannot download now. */
-function DownloadButton({ choice, listed, noMainFolder, busy, onDownload }: DownloadButtonProps) {
+function DownloadButton({ choice, listed, noMainFolder, folderPending, busy, onDownload }: DownloadButtonProps) {
   const t = useT();
+  const reasonId = useId();
   const reason = !choice.complete
     ? t("discover.download.incomplete")
     : noMainFolder
@@ -228,11 +242,19 @@ function DownloadButton({ choice, listed, noMainFolder, busy, onDownload }: Down
         : null;
   return (
     <>
-      <Button size="small" disabled={reason !== null} busy={busy} onClick={onDownload}>
+      {/* A folder that is still read holds the button with no reason yet. A failed read
+          leaves it on: the daemon then refuses a download with no main folder, and says why. */}
+      <Button
+        size="small"
+        disabled={reason !== null || folderPending}
+        busy={busy}
+        aria-describedby={reason === null ? undefined : reasonId}
+        onClick={onDownload}
+      >
         {t("action.download")}
       </Button>
       {reason === null ? null : (
-        <span className={styles.hint}>
+        <span id={reasonId} className={styles.hint}>
           {" "}
           {reason}
           {noMainFolder && choice.complete ? (

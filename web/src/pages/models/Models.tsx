@@ -1,6 +1,6 @@
 import { useDeferredValue, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { PrepJobRunning, type Model, type ModelDeleteResult } from "../../api/types.gen";
+import { PrepJobFailed, PrepJobRunning, type Model, type ModelDeleteResult } from "../../api/types.gen";
 import { useT } from "../../strings";
 import { Button } from "../../ui/Button";
 import { Disclosure } from "../../ui/Disclosure";
@@ -23,7 +23,7 @@ import { LaunchSettings } from "../serve/SettingsPanel";
 import { fieldErrors, type StartOptions } from "../serve/settings";
 import { DeleteDialog, NoDeleteHint, RemainingPaths } from "./DeleteModel";
 import { Folders } from "./Folders";
-import { usePrep } from "./prep/prepData";
+import { usePrep, usePrepTopics } from "./prep/prepData";
 import { PrepSection } from "./prep/PrepSection";
 import { StorageView } from "./StorageView";
 import {
@@ -132,7 +132,14 @@ export function Models() {
   const mainRef = useRef<HTMLInputElement>(null);
   const [prepOpen, setPrepOpen] = useState(false);
   const prep = usePrep();
+  // The Prep overview follows the job events on this page too, so a job that
+  // starts while Prep is closed opens it. PrepSection calls the same subscription
+  // when it is open: both only write the overview, so the two do not conflict.
+  usePrepTopics();
   const prepRunning = prep.data?.jobs.some((job) => job.state === PrepJobRunning) ?? false;
+  // The newest job lists first. A failed newest job counts on the button of Prep.
+  const prepFailed = prep.data?.jobs[0]?.state === PrepJobFailed;
+
   const [filter, setFilter] = useState<ModelFilter>(NO_FILTER);
   const search = useDeferredValue(filter.search);
   const list = models.data?.models;
@@ -166,6 +173,10 @@ export function Models() {
   // A folder problem opens the folders once, when it arrives. A person can
   // close them. The change is seen during the render, not in an effect.
   const folderProblem = noMainFolder || foldersUnread;
+  // A failed read drops the pending focus: a retry that works later does not take the focus.
+  if (foldersUnread && pendingFocus) {
+    setPendingFocus(false);
+  }
   const [folderProblemSeen, setFolderProblemSeen] = useState(false);
   if (folderProblem !== folderProblemSeen) {
     setFolderProblemSeen(folderProblem);
@@ -183,13 +194,29 @@ export function Models() {
     }
   }
 
+  // The hash can change while the page is mounted: a link to #folders opens the folders again.
+  useEffect(() => {
+    const onHash = (): void => {
+      if (window.location.hash === "#folders") {
+        setFoldersOpen(true);
+        setPendingFocus(true);
+      }
+    };
+    window.addEventListener("hashchange", onHash);
+    window.addEventListener("popstate", onHash);
+    return () => {
+      window.removeEventListener("hashchange", onHash);
+      window.removeEventListener("popstate", onHash);
+    };
+  }, []);
+
   // The hand-off to the folders: they are open, so the Main folder field takes the focus.
   useEffect(() => {
     if (!pendingFocus || !foldersOpen || mainRef.current === null) {
       return;
     }
     scrollToFolders();
-    mainRef.current.focus();
+    mainRef.current.focus({ preventScroll: true });
     setPendingFocus(false);
   }, [pendingFocus, foldersOpen, folders.data]);
 
@@ -506,6 +533,7 @@ export function Models() {
         variant="section"
         label={t("prep.title")}
         description={t("prep.caption")}
+        problems={prepFailed ? 1 : 0}
         open={prepOpen}
         onOpenChange={setPrepOpen}
         lazy

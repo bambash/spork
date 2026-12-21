@@ -209,6 +209,9 @@ describe("the catalog on the Discover page", () => {
     const catalog = await findCatalog();
     const variant = within(catalog).getByRole("article", { name: "Q4_K_M, GGUF" });
     expect(within(variant).getByRole("button", { name: /^Download/ })).toBeDisabled();
+    expect(within(variant).getByRole("button", { name: /^Download/ })).toHaveAccessibleDescription(
+      "Choose a main folder for models first. Choose a folder for models",
+    );
     expect(within(variant).getByText("Choose a main folder for models first.")).toBeInTheDocument();
     expect(within(variant).getByRole("link", { name: "Choose a folder for models" })).toHaveAttribute("href", "/models#folders");
   });
