@@ -914,6 +914,7 @@ func startTestDaemon(t *testing.T) testDaemon {
 		GatewayPort: &zero,
 		Version:     version.Info{Version: "test"},
 		Vitals:      &telemetry.Readers{},
+		Machine:     func(context.Context) (apitypes.MachineProfile, error) { return apitypes.MachineProfile{}, nil },
 		Logger:      slog.New(slog.NewTextHandler(io.Discard, nil)),
 		StopEngines: true,
 		Ready:       func(_ context.Context, info client.RunInfo) { ready <- info },

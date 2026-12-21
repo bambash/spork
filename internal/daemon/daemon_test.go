@@ -51,9 +51,19 @@ func testOptions(t *testing.T) Options {
 		GatewayPort: zero(),
 		Version:     version.Info{Version: "1.2.3-test"},
 		Vitals:      &telemetry.Readers{},
+		Machine:     testMachine,
 		// No engine outlives a test. The restart test turns this off.
 		StopEngines: true,
 	}
+}
+
+// testMachine is the machine reader of the tests. It reads nothing and gives
+// a profile with no parts.
+func testMachine(context.Context) (apitypes.MachineProfile, error) {
+	return apitypes.MachineProfile{
+		OtherGPUs:    []apitypes.MachineGPU{},
+		OtherDevices: []apitypes.MachineListedDevice{},
+	}, nil
 }
 
 // fakeClock is a clock that moves on only when the daemon sleeps.
@@ -269,6 +279,33 @@ func TestRunServesUntilTheContextEnds(t *testing.T) {
 	}
 	wantNoRunFile(t, opts.Layout)
 	waitForGoroutines(t, before)
+}
+
+// TestTheStartReadsTheMachineInTheBackground checks that the daemon reads the
+// machine once after its start, with no request from the test, and that a
+// read that does not end holds up neither the start nor the stop.
+func TestTheStartReadsTheMachineInTheBackground(t *testing.T) {
+	opts := testOptions(t)
+	reads := make(chan struct{}, 4)
+	opts.Machine = func(ctx context.Context) (apitypes.MachineProfile, error) {
+		reads <- struct{}{}
+		<-ctx.Done()
+		return apitypes.MachineProfile{}, ctx.Err()
+	}
+	// start returns once the run file is written, while the read still runs.
+	d := start(t, opts)
+
+	select {
+	case <-reads:
+	case <-time.After(waitLimit):
+		t.Fatal("the daemon did not read the machine after its start")
+	}
+	if err := d.stop(t); err != nil {
+		t.Fatalf("Run after the cancel: %v", err)
+	}
+	if n := len(reads); n != 0 {
+		t.Errorf("the daemon read the machine %d more times, want one read", n)
+	}
 }
 
 type hostPort struct {

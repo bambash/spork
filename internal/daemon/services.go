@@ -85,6 +85,9 @@ type wiring struct {
 	// vitals, when not nil, holds the readers of the vitals sampler in the
 	// place of the readers of the machine.
 	vitals *telemetry.Readers
+	// readMachine, when not nil, reads the machine profile in the place of
+	// the reader of the machine.
+	readMachine func(ctx context.Context) (machine.Profile, error)
 
 	// The blocks set these.
 	hub      *events.Hub
@@ -164,10 +167,14 @@ func buildServices(ctx context.Context, w *wiring) error {
 	// The daemon itself, which the stop route asks to end.
 	w.services.Daemon = w.daemon
 
-	// The machine profile.
-	w.services.Machine = machine.New(machine.SystemDeps(func() machine.Folders {
-		return machine.FoldersFrom(w.layout, w.cfg.Models)
-	}))
+	// The machine profile. A test gives its own reader.
+	if w.readMachine != nil {
+		w.services.Machine = machineFunc(w.readMachine)
+	} else {
+		w.services.Machine = machine.New(machine.SystemDeps(func() machine.Folders {
+			return machine.FoldersFrom(w.layout, w.cfg.Models)
+		}))
+	}
 
 	// The fleet. It asks the load on demand of the gateway, which the
 	// gateway block builds later, for the requests in flight.
@@ -182,6 +189,13 @@ func buildServices(ctx context.Context, w *wiring) error {
 	if w.fitCoef != nil {
 		w.services.Fit = fleetMgr
 	}
+
+	// The first read of the machine. The fit check takes the proposed launch
+	// settings from the profile that a read kept, and never reads the machine
+	// itself. Without this read, a model with no saved settings is rated
+	// without its proposed settings until a page reads the machine. The read
+	// runs in the background, so the start does not wait for the NVIDIA tool.
+	w.onShutdown("machine read", readMachineAtStart(ctx, w.keptMachine, w.log))
 
 	// The model folders, which the workbench changes while the daemon runs.
 	// Demo mode has none. Leave the field nil then: an interface that holds
@@ -1215,6 +1229,41 @@ func (r *machineRecord) Kept() (machine.Profile, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.profile, r.ok
+}
+
+// readMachineAtStart reads the machine once in the background and keeps the
+// profile in record. It returns at once. A failed read is logged and keeps
+// nothing; the next caller that reads the machine fills the record. The read
+// is not repeated.
+//
+// The returned function ends the read and waits for it until its context
+// ends. Run registers it as a shutdown, so the read never outlives the daemon.
+func readMachineAtStart(ctx context.Context, record *machineRecord, log *slog.Logger) func(context.Context) error {
+	readCtx, endRead := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if _, err := record.Read(readCtx); err != nil && readCtx.Err() == nil {
+			log.WarnContext(ctx, "the machine could not be read at the start; the fit check has no proposed settings until a page reads the machine", "error", err)
+		}
+	}()
+	return func(stopCtx context.Context) error {
+		endRead()
+		select {
+		case <-done:
+			return nil
+		case <-stopCtx.Done():
+			return fmt.Errorf("wait for the read of the machine: %w", stopCtx.Err())
+		}
+	}
+}
+
+// machineFunc is a reader of the machine profile made of one function.
+type machineFunc func(ctx context.Context) (machine.Profile, error)
+
+// Read calls f.
+func (f machineFunc) Read(ctx context.Context) (machine.Profile, error) {
+	return f(ctx)
 }
 
 // vitalsHistory returns the samples of the vitals sampler, oldest first. The
