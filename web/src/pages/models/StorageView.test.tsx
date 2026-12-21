@@ -152,6 +152,16 @@ describe("Storage view", () => {
     expect(screen.getByText("Some sizes are lower bounds")).toBeInTheDocument();
   });
 
+  test("the table is stacked, and its actions keep their names", async () => {
+    await renderModels(storageDaemon());
+    const more = await screen.findByRole("table", { name: "Models in /models/more, largest first" });
+    const row = within(more).getByRole("row", { name: /Plover 3B/ });
+    const labels = Array.from(row.children, (cell) => cell.querySelector('[aria-hidden="true"]')?.textContent);
+    expect(labels).toEqual(["Model", "Format", "Size", "Last used", "Action"]);
+    // The size is written with a no-break space, so the pattern takes any space.
+    expect(within(row).getByRole("cell", { name: /^2\sGB$/ })).toBeInTheDocument();
+  });
+
   test("offers Delete only for a model of the main folder", async () => {
     await renderModels(storageDaemon());
     expect(await screen.findByRole("button", { name: "Delete Tern 9B from this folder" })).toBeEnabled();

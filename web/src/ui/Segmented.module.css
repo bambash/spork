@@ -159,3 +159,26 @@
     color: Canvas;
   }
 }
+
+/* When the options do not fit, the control sets data-stacked on its root, and
+   the options stack, one to a row. The control measures itself unstacked, so
+   a stacked control does not decide its own state from its stacked size. */
+.root[data-stacked] .track {
+  display: grid;
+  grid-auto-columns: auto;
+  grid-auto-flow: row;
+  justify-self: stretch;
+}
+
+.root[data-stacked] .option + .option {
+  border-top: var(--line) solid var(--rule);
+  border-left: 0;
+}
+
+.root[data-stacked] .option:first-child .face {
+  border-radius: calc(var(--radius-control) - 1px) calc(var(--radius-control) - 1px) 0 0;
+}
+
+.root[data-stacked] .option:last-child .face {
+  border-radius: 0 0 calc(var(--radius-control) - 1px) calc(var(--radius-control) - 1px);
+}

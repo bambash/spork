@@ -6,14 +6,22 @@
   align-items: center;
   justify-content: center;
   min-height: var(--height);
-  padding: 0 var(--space-4);
+  /* The block padding keeps a wrapped label off the border. A one-line label
+     keeps the height of min-height: its line and the padding fit inside it. */
+  padding-block: var(--space-1);
+  padding-inline: var(--space-4);
   border: var(--line) solid transparent;
   border-radius: var(--radius-control);
   background: transparent;
   color: var(--ink);
   font: var(--type-label);
+  /* A long label wraps inside the button, and the button never grows past
+     its container. A label of one line stays on one line. */
+  max-width: 100%;
+  text-align: center;
   text-decoration: none;
-  white-space: nowrap;
+  white-space: normal;
+  text-wrap: balance;
   cursor: pointer;
   user-select: none;
   transition:
@@ -29,6 +37,8 @@
   display: inline-flex;
   gap: var(--gap);
   align-items: baseline;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .content > svg {
@@ -40,7 +50,7 @@
   --height: 1.75rem;
   --gap: 0.375rem;
 
-  padding: 0 var(--space-3);
+  padding-inline: var(--space-3);
   font-size: var(--text-small);
   line-height: var(--leading-small);
 }

@@ -120,7 +120,7 @@ function KeyList({ keys }: { readonly keys: readonly GatewayKey[] }) {
 
   return (
     <>
-      <Table caption={t("settings.keys.caption")}>
+      <Table caption={t("settings.keys.caption")} stack>
         <THead>
           <TR>
             <TH>{t("settings.keys.column.name")}</TH>
@@ -133,11 +133,13 @@ function KeyList({ keys }: { readonly keys: readonly GatewayKey[] }) {
         <TBody>
           {keys.map((key) => (
             <TR key={key.id}>
-              <TD>{key.name}</TD>
-              <TD>{scopeText(key.scope)}</TD>
-              <TD>{dateText(key.created_at)}</TD>
-              <TD>{key.last_used_at === null ? t("settings.keys.never") : dateText(key.last_used_at)}</TD>
-              <TD>
+              <TD label={t("settings.keys.column.name")}>{key.name}</TD>
+              <TD label={t("settings.keys.column.scope")}>{scopeText(key.scope)}</TD>
+              <TD label={t("settings.keys.column.created")}>{dateText(key.created_at)}</TD>
+              <TD label={t("settings.keys.column.lastUsed")}>
+                {key.last_used_at === null ? t("settings.keys.never") : dateText(key.last_used_at)}
+              </TD>
+              <TD label={t("settings.keys.column.actions")}>
                 <Button
                   size="small"
                   variant="quiet"

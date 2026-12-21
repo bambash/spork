@@ -138,6 +138,18 @@ describe("Settings: API keys", () => {
     expect(within(table).getByText(formatDate(new Date(USED)) ?? "")).toBeInTheDocument();
   });
 
+  test("the table is stacked, and its actions keep their names", async () => {
+    const fake = new FakeKeys();
+    fake.keys = twoKeys;
+    await renderKeys(fake);
+    const table = await screen.findByRole("table", { name: "API keys of the gateway" });
+    const row = within(table).getByRole("row", { name: /ci-runner/ });
+    const labels = Array.from(row.children, (cell) => cell.querySelector('[aria-hidden="true"]')?.textContent);
+    expect(labels).toEqual(["Name", "Scope", "Created", "Last used", "Actions"]);
+    expect(within(row).getByRole("cell", { name: "Inference" })).toBeInTheDocument();
+    expect(within(row).getByRole("button", { name: "Revoke ci-runner" })).toBeInTheDocument();
+  });
+
   test("creates a key and shows its value once", async () => {
     const fake = await renderKeys();
     const user = userEvent.setup();
