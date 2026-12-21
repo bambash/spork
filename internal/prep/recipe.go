@@ -1,6 +1,9 @@
 package prep
 
-import "slices"
+import (
+	"maps"
+	"slices"
+)
 
 // The values that every recipe shares. They are not measured yet, so each one
 // names its own reason. Change a value here, not in the table.
@@ -49,6 +52,42 @@ const (
 	VisionNone Vision = "none"
 )
 
+// Quant names the quantization that config.json of a checkpoint must state.
+type Quant string
+
+const (
+	// QuantAny checks no quantization. It is the value of the recipes that
+	// take a checkpoint in any form.
+	QuantAny Quant = ""
+	// QuantNVFP4 accepts Model Optimizer NVFP4, W4A16_NVFP4 or MIXED_PRECISION,
+	// and compressed-tensors nvfp4-pack-quantized.
+	QuantNVFP4 Quant = "nvfp4"
+	// QuantNVFP4ModelOptMixed accepts Model Optimizer MIXED_PRECISION in the
+	// top-level quantization_config only, which is the export that Meta's
+	// release uses.
+	QuantNVFP4ModelOptMixed Quant = "nvfp4_modelopt_mixed"
+)
+
+// ConfigRule is what config.json of a checkpoint must state for the recipe. Prep
+// reads it before a job starts. The zero value checks nothing.
+type ConfigRule struct {
+	// TextModelType is the model_type of the text config: text_config.model_type,
+	// or model_type when there is no text_config.
+	TextModelType string
+	// TextAbsent lists the keys of the text config that must be absent.
+	TextAbsent []string
+	// TextInts lists the keys of the text config whose value must be this whole
+	// number.
+	TextInts map[string]int64
+	// Quant is the quantization that config.json must state.
+	Quant Quant
+}
+
+// isZero reports whether the rule checks nothing.
+func (c ConfigRule) isZero() bool {
+	return c.TextModelType == "" && len(c.TextAbsent) == 0 && len(c.TextInts) == 0 && c.Quant == QuantAny
+}
+
 // Recipe is one way to convert a source. A recipe holds data only. The argument
 // builder turns it into the arguments of the converter.
 type Recipe struct {
@@ -79,6 +118,14 @@ type Recipe struct {
 	Measured bool
 	// FieldNotes lists the field notes that the recipe depends on.
 	FieldNotes []string
+	// Config is what config.json of a checkpoint must state. The zero value
+	// checks nothing.
+	Config ConfigRule
+	// GGUFArchitectures lists the general.architecture values of GGUF files of
+	// the family. Such a file is offered the recipe and is always refused with
+	// prep_source_not_nvfp4, because the converter takes the family only as a
+	// checkpoint.
+	GGUFArchitectures []string
 }
 
 // recipeTable is the list of the recipes, in the order that the workbench
@@ -132,13 +179,42 @@ var recipeTable = []Recipe{
 		Measured:       false,
 		FieldNotes:     fieldNotes,
 	},
+	{
+		ID:             "checkpoint-qwen35",
+		Source:         SourceCheckpoint,
+		Architectures:  []string{"qwen3_5", "qwen3_5_text"},
+		EngineVersions: engineVersions,
+		Vision:         VisionNone,
+		Workers:        checkpointWorkers,
+		SizeFactor:     sizeFactor,
+		MinFreeRAM:     minFreeRAM,
+		Measured:       false,
+		FieldNotes:     fieldNotes,
+		// The GDN geometry is the 27B one. The converter refuses any other
+		// size of the family, so the check names the key that differs.
+		Config: ConfigRule{
+			TextModelType: "qwen3_5_text",
+			TextAbsent:    []string{"num_experts", "hc_count"},
+			TextInts: map[string]int64{
+				"linear_num_key_heads":   16,
+				"linear_num_value_heads": 48,
+				"linear_key_head_dim":    128,
+				"linear_value_head_dim":  128,
+			},
+			Quant: QuantNVFP4,
+		},
+		GGUFArchitectures: []string{"qwen35"},
+	},
 }
 
-// clone returns a copy of r whose slices the caller may change.
+// clone returns a copy of r whose slices and maps the caller may change.
 func (r Recipe) clone() Recipe {
 	r.Architectures = slices.Clone(r.Architectures)
 	r.EngineVersions = slices.Clone(r.EngineVersions)
 	r.FieldNotes = slices.Clone(r.FieldNotes)
+	r.GGUFArchitectures = slices.Clone(r.GGUFArchitectures)
+	r.Config.TextAbsent = slices.Clone(r.Config.TextAbsent)
+	r.Config.TextInts = maps.Clone(r.Config.TextInts)
 	return r
 }
 
@@ -169,12 +245,26 @@ func (r Recipe) Applies(src Source, engineVersion string) bool {
 		slices.Contains(r.EngineVersions, engineVersion)
 }
 
-// ForSource returns the recipes that apply to the source with the Basalt version,
-// in table order.
+// Offers reports whether the workbench offers the recipe for the source. That is
+// when the recipe converts the source, or when it refuses a GGUF file of its family.
+func (r Recipe) Offers(src Source, engineVersion string) bool {
+	return r.Applies(src, engineVersion) || r.refusesGGUF(src, engineVersion)
+}
+
+// refusesGGUF reports whether the source is a GGUF file whose architecture the
+// recipe names in GGUFArchitectures, with a Basalt version the recipe lists.
+func (r Recipe) refusesGGUF(src Source, engineVersion string) bool {
+	return src.Kind == SourceGGUF &&
+		slices.Contains(r.GGUFArchitectures, src.Architecture) &&
+		slices.Contains(r.EngineVersions, engineVersion)
+}
+
+// ForSource returns the recipes that are offered for the source with the Basalt
+// version, in table order.
 func ForSource(src Source, engineVersion string) []Recipe {
 	var out []Recipe
 	for _, r := range recipeTable {
-		if r.Applies(src, engineVersion) {
+		if r.Offers(src, engineVersion) {
 			out = append(out, r.clone())
 		}
 	}

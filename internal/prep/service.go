@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -759,17 +760,35 @@ func (s *Service) preflight(ctx context.Context, req apitypes.PrepRequest, v sta
 	}
 
 	// A model file that is missing or unreadable stops the start.
-	if file, bad := unreadable(src); bad {
+	file, fileBad := unreadable(src)
+	if fileBad {
 		block(p, apitypes.CodePrepSourceUnreadable, map[string]any{"file": file})
+	}
+	// The source comes before the copy, because it is about the model and needs
+	// no Basalt. A checkpoint's config.json is read only when its files are readable.
+	fits := r.Source == src.Kind && slices.Contains(r.Architectures, src.Architecture)
+	switch {
+	case fits && !r.Config.isZero() && !fileBad:
+		if cfg, err := readCheckpointConfig(src.Path); err != nil {
+			block(p, apitypes.CodePrepSourceUnreadable, map[string]any{"file": "config.json"})
+		} else if code, detail := checkConfig(r.Config, cfg); code != "" {
+			block(p, code, detail)
+		}
+	case r.refusesGGUF(src, eng.Version):
+		block(p, apitypes.CodePrepSourceNotNVFP4, map[string]any{
+			"need":  needOf(r.Config.Quant),
+			"found": apitypes.PrepFoundGGUF,
+		})
 	}
 	state := s.converterState(eng)
 	if state == apitypes.PrepConverterDownload {
 		p.Notices = append(p.Notices, apitypes.PrepNoticeConverterDownload)
 	}
-	// The copy and the recipe.
+	// The copy and the recipe. A GGUF file that the recipe refuses gets its own
+	// blocker above, so it gets no second one here.
 	if !usable(eng) {
 		block(p, apitypes.CodePrepNoEngine, nil)
-	} else if !r.Applies(src, eng.Version) {
+	} else if !r.Applies(src, eng.Version) && !r.refusesGGUF(src, eng.Version) {
 		block(p, apitypes.CodePrepRecipeNotForSource, nil)
 	}
 	// The converter. It is not checked without a copy.
@@ -967,6 +986,10 @@ func blockerMessage(code string) string {
 		return "This name is a reserved Windows device name. Rename the model file."
 	case apitypes.CodePrepSourceUnreadable:
 		return "A file of the model is missing or cannot be read."
+	case apitypes.CodePrepSourceNotNVFP4:
+		return "This recipe converts only an NVFP4 checkpoint."
+	case apitypes.CodePrepSourceShapeUnsupported:
+		return "The converter does not support this size of the model family."
 	case apitypes.CodePrepModelLoaded:
 		return "Unload the models before you convert a model."
 	case apitypes.CodePrepRAMLow:

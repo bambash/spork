@@ -1,7 +1,9 @@
 package prep
 
 import (
+	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -168,4 +170,60 @@ func TestRefusedFlagsNamesTheSourceFlags(t *testing.T) {
 	if RefusedFlags()["--force"] == "changed" {
 		t.Errorf("a change to the result changed the table")
 	}
+}
+
+func TestBuildArgsQwen35(t *testing.T) {
+	dir := absIn(t, "Example-27B")
+	out := absIn(t, "Example-27B.basalt")
+	r := mustRecipe(t, "checkpoint-qwen35")
+	got, err := BuildArgs(r, Inputs{Source: Source{Kind: SourceCheckpoint, Path: dir, Architecture: "qwen3_5"}, Out: out, Name: "Example-27B"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"--checkpoint", dir, "--out", out, "--name", "Example-27B", "--workers", "4"}
+	if !slices.Equal(got, want) {
+		t.Errorf("BuildArgs = %q, want %q", got, want)
+	}
+}
+
+// TestRecipeFlagsAreInTheConverterUsage checks each recipe against the recorded usage
+// of the converter. Every flag that a recipe passes must be named there, and the
+// section of each family must be there.
+func TestRecipeFlagsAreInTheConverterUsage(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "convert-usage-0.10.0.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	usage := string(raw)
+	// The heading of the section of each family, as the recording has it.
+	headings := map[string]string{
+		"checkpoint-qwen35": "From a dense qwen35 NVFP4 checkpoint",
+	}
+	for _, r := range Recipes() {
+		src := Source{Kind: r.Source, Path: absIn(t, "model"), Architecture: r.Architectures[0]}
+		if r.Source == SourceGGUF {
+			src.Path = absIn(t, "Example-7B.gguf")
+		}
+		args, err := BuildArgs(r, Inputs{Source: src, Out: absIn(t, "out.basalt"), Name: "example"})
+		if err != nil {
+			t.Fatalf("recipe %s: %v", r.ID, err)
+		}
+		for _, a := range args {
+			if !strings.HasPrefix(a, "--") {
+				continue
+			}
+			if !flagRE(a).MatchString(usage) {
+				t.Errorf("recipe %s passes %s, which the recorded usage does not name", r.ID, a)
+			}
+		}
+		if h, ok := headings[r.ID]; ok && !strings.Contains(usage, h) {
+			t.Errorf("recipe %s has no section %q in the recorded usage", r.ID, h)
+		}
+	}
+}
+
+// flagRE matches a flag as a word of the usage: at a line start, after a space or a
+// bracket, and before a space, a bracket or the end of the line.
+func flagRE(flag string) *regexp.Regexp {
+	return regexp.MustCompile(`(?m)(^|[\s\[])` + regexp.QuoteMeta(flag) + `([\s\]]|$)`)
 }
