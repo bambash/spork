@@ -35,6 +35,10 @@ func (m *Manager) Servable(ctx context.Context) ([]ModelEntry, error) {
 // instance at a time, so the instance to evict is the least recently used
 // one there is.
 //
+// While a prep job runs, Swap returns the prep load error before it stops
+// anything. A swap that is under way when the job reserves the slot can still
+// stop the old model, and then its start fails.
+//
 // The new instance has the start reason on_demand. When the evicted instance
 // was ready and the new load fails before its model is ready, the fleet
 // starts the evicted model again with the launch settings that it ran with
@@ -58,8 +62,9 @@ func (m *Manager) Swap(ctx context.Context, modelID, replace string) (apitypes.I
 		return active, nil
 	}
 	// A prep job refuses the load before anything stops, so the model that
-	// runs is not drained for a load that then fails. reserve refuses a
-	// job that starts after this check.
+	// runs is not drained for a load that then fails. A job that reserves the
+	// slot after this check is seen by reserve, after the stop below: a swap
+	// that is under way can end with its old model stopped.
 	if prepBusy {
 		return apitypes.Instance{}, prepLoadError(modelID, m.clock.Now())
 	}
