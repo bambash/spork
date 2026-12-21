@@ -122,7 +122,7 @@ func newLaunchCmd(deps *launchDeps) *cobra.Command {
 			"Spork makes sure that the model is loaded. It makes an API key for this start\n" +
 			"and passes it in the environment of the tool only. Nothing is written to the\n" +
 			"tool's own files. The key ends when the tool ends. The exit code of the tool\n" +
-			"is the exit code of this command. Arguments after -- go to the tool.",
+			"is the exit code of this command. Arguments after -- go to the tool, after the arguments that Spork adds.",
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -212,6 +212,11 @@ func runLaunch(ctx context.Context, deps *launchDeps, toolID, model string, extr
 		return err
 	}
 	served := servedNameOf(in)
+	// A name that starts with a dash would be read as a flag of the tool.
+	// The check comes before the key is made, so no key is left behind.
+	if t.LaunchArgs != nil && strings.HasPrefix(served, "-") {
+		return launchError("The model name " + served + " starts with a dash, so Spork cannot pass it to " + t.Title + " safely. Give the model another served name, then run this command again.")
+	}
 
 	var fleetKeys apitypes.GatewayKeyList
 	if err := api.Do(ctx, http.MethodGet, "/api/v1/gateway/keys", nil, &fleetKeys); err != nil {
@@ -227,14 +232,18 @@ func runLaunch(ctx context.Context, deps *launchDeps, toolID, model string, extr
 		defer revokeLaunchKey(api, created.Key.ID, created.Key.Name, stderr)
 	}
 
-	env := t.LaunchEnv(integrations.Settings{Origin: origin, Key: key, Model: served, ContextLength: in.ContextLength})
-	childEnv := mergeEnv(environ, env)
+	set := integrations.Settings{Origin: origin, Key: key, Model: served, ContextLength: in.ContextLength}
+	childEnv := mergeEnv(environ, t.LaunchEnv(set))
+	args := extraArgs
+	if t.LaunchArgs != nil {
+		args = append(t.LaunchArgs(set), extraArgs...)
+	}
 
 	path, err := deps.lookPath(t.Program)
 	if err != nil {
 		return launchError(t.Program + " is not on the search path. Install " + t.Title + " first.")
 	}
-	cmd := exec.CommandContext(ctx, path, extraArgs...)
+	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Cancel = func() error {
 		// Windows cannot send an interrupt to a process; there the kill is
 		// the stop.

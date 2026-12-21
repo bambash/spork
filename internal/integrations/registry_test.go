@@ -1,6 +1,8 @@
 package integrations
 
 import (
+	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -163,20 +165,115 @@ func TestOpenCodeSampleFile(t *testing.T) {
 	}
 }
 
+const piSample = `{
+  "$schema": "https://pi.dev/schemas/models.schema.json",
+  "providers": {
+    "example": {
+      "baseUrl": "https://llm.example.invalid/v1",
+      "api": "openai-completions",
+      "models": [{"id": "example-remote"}]
+    }
+  }
+}
+`
+
+func TestPiSampleFile(t *testing.T) {
+	tool := piTool()
+	set := Settings{Origin: "http://127.0.0.1:7775", Key: "example-value-not-a-key-p1", Model: "example-model-7b", ContextLength: 32768}
+	got, err := applyEdits(FormatJSON, []byte(piSample), tool.Edits(set))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !json.Valid(got) {
+		t.Fatalf("the file is not valid JSON:\n%s", got)
+	}
+	text := string(got)
+	for _, want := range []string{
+		`"example": {`,
+		`"baseUrl": "https://llm.example.invalid/v1"`,
+		`"baseUrl": "http://127.0.0.1:7775/v1"`,
+		`"api": "openai-completions"`,
+		`"apiKey": "$SPORK_API_KEY"`,
+		`"id": "example-model-7b"`,
+		`"contextWindow": 32768`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the file lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, set.Key) {
+		t.Errorf("the file holds the key:\n%s", text)
+	}
+	target, err := tool.TestTarget(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target.Origin != set.Origin || target.Model != set.Model {
+		t.Errorf("target = %+v, want origin %q and model %q", target, set.Origin, set.Model)
+	}
+}
+
+const openClawSample = `{
+  // my settings
+  "gateway": {"port": 18789},
+  "agents": {"defaults": {"model": {"primary": "example/remote-model"}}}
+}
+`
+
+func TestOpenClawSampleFile(t *testing.T) {
+	tool := openClaw()
+	set := Settings{Origin: "http://127.0.0.1:7775", Key: "example-value-not-a-key-o1", Model: "example-model-7b", ContextLength: 32768}
+	got, err := applyEdits(FormatJSONC, []byte(openClawSample), tool.Edits(set))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(got)
+	for _, want := range []string{
+		"// my settings",
+		`"gateway": {"port": 18789}`,
+		`"primary": "spork/example-model-7b"`,
+		`"baseUrl": "http://127.0.0.1:7775/v1"`,
+		`"apiKey": "${SPORK_API_KEY}"`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the file lacks %q:\n%s", want, text)
+		}
+	}
+	target, err := tool.TestTarget(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if target.Origin != set.Origin || target.Model != set.Model {
+		t.Errorf("target = %+v, want origin %q and model %q", target, set.Origin, set.Model)
+	}
+}
+
+func TestOpenClawFileWithAStringModelIsRefused(t *testing.T) {
+	const doc = `{"agents": {"defaults": {"model": "example/remote-model"}}}`
+	_, err := applyEdits(FormatJSONC, []byte(doc), openClaw().Edits(Settings{
+		Origin: "http://127.0.0.1:7775", Model: "example-model-7b",
+	}))
+	if err == nil {
+		t.Error("a file whose model is a string was changed")
+	}
+}
+
 func TestKeyStaysOutOfFilesOfEnvTools(t *testing.T) {
 	const secret = "spork_secretexample"
-	for _, tool := range []Tool{codexTool(), openCode()} {
+	samples := map[string]string{
+		"codex":    codexSample,
+		"opencode": openCodeSample,
+		"pi":       piSample,
+		"openclaw": openClawSample,
+	}
+	for _, tool := range []Tool{codexTool(), openCode(), piTool(), openClaw()} {
 		if tool.KeyInFile {
 			t.Errorf("%s: the key must not be written into the file", tool.ID)
 		}
 		if tool.KeyVar == "" || tool.LaunchEnv == nil || !tool.LaunchNeedsFile {
 			t.Errorf("%s: it needs a key variable, a launch and a file for the launch", tool.ID)
 		}
-		doc := []byte(codexSample)
-		if tool.ID == "opencode" {
-			doc = []byte(openCodeSample)
-		}
-		got, err := applyEdits(tool.Format, doc, tool.Edits(Settings{Origin: "http://127.0.0.1:7775", Key: secret, Model: "example-model-7b"}))
+		got, err := applyEdits(tool.Format, []byte(samples[tool.ID]), tool.Edits(Settings{Origin: "http://127.0.0.1:7775", Key: secret, Model: "example-model-7b"}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -188,12 +285,37 @@ func TestKeyStaysOutOfFilesOfEnvTools(t *testing.T) {
 
 func TestEnvToolsLaunchSetsOnlyTheirKeyVariable(t *testing.T) {
 	set := Settings{Origin: "http://127.0.0.1:7775", Key: "example-value-not-a-key-k4", Model: "example-model-7b"}
-	got := codexTool().LaunchEnv(set)
-	if len(got) != 1 || got[0] != [2]string{"SPORK_API_KEY", set.Key} {
-		t.Errorf("codex launch env = %v", got)
+	cases := []struct {
+		name string
+		tool Tool
+	}{
+		{"codex", codexTool()}, {"opencode", openCode()}, {"pi", piTool()}, {"openclaw", openClaw()},
 	}
-	got = openCode().LaunchEnv(set)
-	if len(got) != 1 || got[0] != [2]string{"SPORK_API_KEY", set.Key} {
-		t.Errorf("opencode launch env = %v", got)
+	for _, tc := range cases {
+		got := tc.tool.LaunchEnv(set)
+		if len(got) != 1 || got[0] != [2]string{"SPORK_API_KEY", set.Key} {
+			t.Errorf("%s launch env = %v", tc.name, got)
+		}
+	}
+}
+
+func TestLaunchArgsHoldNoKey(t *testing.T) {
+	const secret = "spork_secretexample"
+	set := Settings{Origin: "http://127.0.0.1:7775", Key: secret, Model: "example-model-7b"}
+	for _, tool := range Registry() {
+		if tool.LaunchArgs == nil {
+			continue
+		}
+		for _, arg := range tool.LaunchArgs(set) {
+			if strings.Contains(arg, secret) {
+				t.Errorf("%s: an argument holds the key: %q", tool.ID, arg)
+			}
+		}
+	}
+	if got := piTool().LaunchArgs(set); !reflect.DeepEqual(got, []string{"--provider", "spork", "--model", "example-model-7b"}) {
+		t.Errorf("pi launch args = %q", got)
+	}
+	if got := openClaw().LaunchArgs(set); !reflect.DeepEqual(got, []string{"chat"}) {
+		t.Errorf("openclaw launch args = %q", got)
 	}
 }

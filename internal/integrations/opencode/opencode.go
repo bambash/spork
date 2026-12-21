@@ -2,13 +2,16 @@
 // config file and the provider entry that points it at the OpenAI API of
 // the gateway. It imports nothing from Spork.
 //
-// Checked on 2026-12-19 against https://opencode.ai/docs/config/ (the
-// global config is ~/.config/opencode/opencode.json or .jsonc; JSON and
-// JSONC; model is provider/model; {env:NAME}) and
+// Checked on 2026-12-20 against OpenCode v2.6.6 and
+// https://opencode.ai/docs/config/ (the global config is
+// ~/.config/opencode/opencode.json or .jsonc; JSON and JSONC; model is
+// provider/model; {env:NAME} gives "" when the variable is unset) and
 // https://opencode.ai/docs/providers/ (providers.<id> with name, env,
 // package "@opencode/ai/providers/openai-compatible", settings.baseURL,
-// settings.apiKey, models.<id>.limit.context). To check: the location of
-// the global file on Windows; whether limit.output is required.
+// settings.apiKey, models.<id>.limit.context; an example sets only
+// limit.context). The names must match the v2 format: a provider entry in
+// another format is not read. To check: the location of the global file on
+// Windows.
 package opencode
 
 import (
@@ -24,17 +27,14 @@ const (
 	Title    = "OpenCode"
 	Program  = "opencode"
 	DocsURL  = "https://opencode.ai/docs/providers/"
-	Checked  = "2026-12-19"
+	Checked  = "2026-12-20"
 	KeyVar   = "SPORK_API_KEY"
 	Provider = "spork"
 	Package  = "@opencode/ai/providers/openai-compatible"
 )
 
 // The names of the settings in the config file. Each is taken from the docs
-// checked on 2026-12-19. Assumption: the current docs use these names, with
-// providers in the plural and settings.baseURL and settings.apiKey. An older
-// OpenCode used provider, npm and options. If a name changes, change it here
-// and nowhere else.
+// checked on 2026-12-20. If a name changes, change it here and nowhere else.
 const (
 	// KeyModel is the top-level model, as provider/model.
 	KeyModel = "model"
@@ -46,21 +46,19 @@ const (
 	KeyName = "name"
 	// KeyEnv lists the variables that a provider reads.
 	KeyEnv = "env"
-	// KeyPackage names the SDK package of a provider. Assumption: the
-	// openai-compatible package is the one that takes a base URL.
+	// KeyPackage names the SDK package of a provider.
 	KeyPackage = "package"
 	// KeySettings holds the connection settings of a provider.
 	KeySettings = "settings"
-	// KeyBaseURL is the gateway address, with /v1. Assumption: the key is
-	// under settings.
+	// KeyBaseURL is the gateway address, with /v1.
 	KeyBaseURL = "baseURL"
 	// KeyAPIKey is the key of a provider. The value is {env:NAME}, so the
-	// file holds no key. Assumption: the key is under settings.
+	// file holds no key.
 	KeyAPIKey = "apiKey"
 	// KeyLimit holds the limits of a model.
 	KeyLimit = "limit"
-	// KeyContext is the context length of a model. Assumption: limit.output
-	// is not required when this is set; Spork does not write it.
+	// KeyContext is the context length of a model. Spork does not write
+	// limit.output.
 	KeyContext = "context"
 )
 

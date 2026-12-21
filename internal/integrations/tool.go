@@ -129,6 +129,10 @@ type Tool struct {
 	// model from its file, so "spork launch" needs the file as Spork wrote
 	// it and sets only the key.
 	LaunchNeedsFile bool
+	// LaunchArgs returns the arguments that "spork launch" puts before the
+	// arguments of the user, or nil. They never hold the key: a command
+	// line is visible to other programs.
+	LaunchArgs func(s Settings) []string
 }
 
 // ReadFile reads the settings file of the tool under home. It refuses a
