@@ -58,16 +58,22 @@ func (s *Server) handleControlSettingsPut(w http.ResponseWriter, r *http.Request
 
 // controlSettingsOf is the answer of the two routes for the saved values.
 func (s *Server) controlSettingsOf(saved config.Control, who caller) apitypes.ControlSettings {
-	return apitypes.ControlSettings{
-		Host:          saved.Host,
-		Port:          saved.Port,
-		LAN:           saved.LAN,
-		BoundAddr:     net.JoinHostPort(s.controlHost, strconv.Itoa(s.controlPort)),
-		WorkbenchURLs: s.hosts.workbenchURLs(),
-		LANFallback:   s.controlFallback,
-		PasswordSet:   s.auth.passwords.isSet(),
-		CanChange:     who.how == byToken || (who.how == bySession && !who.limited),
+	out := apitypes.ControlSettings{
+		Host:              saved.Host,
+		Port:              saved.Port,
+		LAN:               saved.LAN,
+		BoundAddr:         net.JoinHostPort(s.controlHost, strconv.Itoa(s.controlPort)),
+		WorkbenchURLs:     s.hosts.workbenchURLs(),
+		LANFallback:       s.controlFallback,
+		LANFallbackReason: s.controlFallbackReason,
+		PasswordSet:       s.auth.passwords.isSet(),
+		CanChange:         who.how == byToken || (who.how == bySession && !who.limited),
 	}
+	if s.certs != nil {
+		cert := s.certs.WorkbenchCertificate()
+		out.Certificate = &cert
+	}
+	return out
 }
 
 // gatewayPort returns the port that the gateway holds now.

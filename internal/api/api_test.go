@@ -385,7 +385,7 @@ func (h *harness) signIn() string {
 // nonce asks for a login code with the admin token.
 func (h *harness) nonce() apitypes.NonceResponse {
 	h.t.Helper()
-	rec := h.serve(request(http.MethodPost, "/api/v1/auth/nonce", withBearer(h.token), withHost(h.host)))
+	rec := h.serve(request(http.MethodPost, "/api/v1/auth/nonce", withBearer(h.token), withHost(h.host), withRemote(testLocal)))
 	wantStatus(h.t, rec, http.StatusOK)
 	var nonce apitypes.NonceResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &nonce); err != nil {
@@ -398,7 +398,7 @@ func (h *harness) nonce() apitypes.NonceResponse {
 // server refuses the code.
 func (h *harness) trade(code string) apitypes.SessionResponse {
 	h.t.Helper()
-	rec := h.serve(tradeRequest(code, withHost(h.host), withHeader("Origin", "http://"+h.host)))
+	rec := h.serve(tradeRequest(code, withHost(h.host), withHeader("Origin", "http://"+h.host), withRemote(testLocal)))
 	wantStatus(h.t, rec, http.StatusOK)
 	var session apitypes.SessionResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &session); err != nil {
@@ -579,6 +579,8 @@ func TestMeta(t *testing.T) {
 		GatewayPort: 7775,
 		Home:        h.layout.Home,
 		Features:    []string{"daemon", "events"},
+		// Loopback mode has no address for another device and no certificate.
+		NetworkURLs: []string{},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("meta = %+v, want %+v", got, want)
@@ -1010,5 +1012,37 @@ func wantSuccess(t *testing.T, rec *httptest.ResponseRecorder) {
 	t.Helper()
 	if rec.Code < 200 || rec.Code > 299 {
 		t.Fatalf("status = %d, want a 2xx status; body %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestTheMetaHasTheNetworkURLsAndTheFingerprint: the meta answer gives the
+// https addresses of the network and the fingerprint of the authority. Loopback
+// mode gives an empty list and an empty fingerprint.
+func TestTheMetaHasTheNetworkURLsAndTheFingerprint(t *testing.T) {
+	m := newNetworkMachine()
+	h := newHarness(t, onEveryAddress(m))
+	rec := h.serve(request(http.MethodGet, "/api/v1/meta", withBearer(h.token), withRemote(testLocal)))
+	wantStatus(t, rec, http.StatusOK)
+	var got apitypes.Meta
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"https://192.0.2.10:7776/", "https://198.51.100.7:7776/"}
+	if !reflect.DeepEqual(got.NetworkURLs, want) {
+		t.Errorf("network_urls = %q, want %q", got.NetworkURLs, want)
+	}
+	if got.CertificateFingerprint != testAuthorityFingerprint {
+		t.Errorf("certificate_fingerprint = %q, want %q", got.CertificateFingerprint, testAuthorityFingerprint)
+	}
+
+	loopback := newHarness(t)
+	rec = loopback.serve(request(http.MethodGet, "/api/v1/meta", withBearer(loopback.token)))
+	wantStatus(t, rec, http.StatusOK)
+	var local apitypes.Meta
+	if err := json.Unmarshal(rec.Body.Bytes(), &local); err != nil {
+		t.Fatal(err)
+	}
+	if len(local.NetworkURLs) != 0 || local.CertificateFingerprint != "" {
+		t.Errorf("loopback meta has network_urls %q and fingerprint %q, want none", local.NetworkURLs, local.CertificateFingerprint)
 	}
 }

@@ -27,12 +27,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/api/client"
 	"github.com/bambash/spork/internal/api/password"
 	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/gateway"
+	"github.com/bambash/spork/internal/httpguard"
 	"github.com/bambash/spork/internal/proc"
 	"github.com/bambash/spork/internal/store"
 	"github.com/bambash/spork/internal/telemetry"
+	"github.com/bambash/spork/internal/tlscert"
 	"github.com/bambash/spork/internal/version"
 )
 
@@ -190,11 +194,35 @@ func run(ctx context.Context, opts Options, sys system) error {
 		log.WarnContext(ctx, "control.host names every address, but no workbench password is set, so the workbench listens on 127.0.0.1 only. "+
 			"Set a password with 'spork password set', then start Spork again", "host", cfg.Control.Host)
 	}
+	// The certificate of the workbench is made only for the network. Without
+	// it the listener keeps every address, serves this machine over plain
+	// HTTP, and refuses the other machines with https_required: it never
+	// falls back to plain HTTP for the network.
+	var certs *tlscert.Manager
+	if bind.host == controlEveryAddress {
+		certs, err = tlscert.Open(tlscert.Options{
+			Files: tlscert.FilesOf(layout),
+			Addrs: gateway.SystemAddrs,
+			Now:   sys.clock.Now,
+			Log:   log,
+		})
+		if err != nil {
+			log.ErrorContext(ctx, "the certificate of the workbench could not be made or read, so the workbench refuses other devices until it can be; "+
+				"this machine still reaches the workbench", "error", err)
+			certs = nil
+			bind.reason = apitypes.LANFallbackCertificate
+		}
+	}
 	ln, err := sys.listen(ctx, sys.clock, bind.host, cfg.Control.Port, "control.port")
 	if err != nil {
 		return err
 	}
 	defer ln.Close()
+	if certs != nil {
+		// One port serves both: plain HTTP for this machine, TLS for every
+		// device. The API sends a plain page load of another device to HTTPS.
+		ln = newSplitListener(ln, certs.TLSConfig(), readHeaderTimeout)
+	}
 
 	runCtx, endRun := context.WithCancel(context.WithoutCancel(ctx))
 	defer endRun()
@@ -213,6 +241,7 @@ func run(ctx context.Context, opts Options, sys system) error {
 		checkUpdates: sys.checkUpdates,
 		controlPort:  portOf(ln.Addr().String()),
 		controlBind:  bind,
+		certs:        certs,
 		endSessions:  stale,
 		daemon:       newStopper(),
 		procs:        proc.New(log),
@@ -232,6 +261,9 @@ func run(ctx context.Context, opts Options, sys system) error {
 		ReadHeaderTimeout: readHeaderTimeout,
 		IdleTimeout:       idleTimeout,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+		// Every request knows its connection, so a request over TLS can tell
+		// that it came over TLS (httpguard.OverTLS).
+		ConnContext: httpguard.ConnContext,
 	}
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(ln) }()
@@ -256,6 +288,15 @@ func run(ctx context.Context, opts Options, sys system) error {
 		if stale {
 			log.WarnContext(ctx, "replaced the run file of a daemon that did not stop cleanly; every workbench session has ended",
 				"old_pid", old.PID, "old_control_addr", old.ControlAddr)
+		}
+		if certs != nil {
+			certInfo := certs.Info()
+			addrs := make([]string, len(certInfo.Addresses))
+			for i, a := range certInfo.Addresses {
+				addrs[i] = a.String()
+			}
+			log.InfoContext(ctx, "the workbench serves other devices over HTTPS",
+				"authority_fingerprint", certInfo.AuthorityFingerprint, "addresses", addrs)
 		}
 		log.InfoContext(ctx, "the daemon is running",
 			"control", "http://"+info.ControlAddr, "listens", bind.host, "pid", info.PID, "version", info.Version, "demo", opts.Demo)
@@ -364,6 +405,10 @@ type controlBind struct {
 	// fallback says that the settings name every address, but no workbench
 	// password was set at the start, so the listener holds 127.0.0.1.
 	fallback bool
+	// reason says why the settings name every address while the listener
+	// does not hold the settings: apitypes.LANFallbackNoPassword, or
+	// apitypes.LANFallbackCertificate. It is empty without a fallback.
+	reason string
 }
 
 // controlBindFor returns where the control listener binds. Every address
@@ -377,7 +422,7 @@ func controlBindFor(c config.Control, hasPassword bool) controlBind {
 		return controlBind{host: controlDialHost}
 	}
 	if !hasPassword {
-		return controlBind{host: controlDialHost, fallback: true}
+		return controlBind{host: controlDialHost, fallback: true, reason: apitypes.LANFallbackNoPassword}
 	}
 	return controlBind{host: controlEveryAddress}
 }

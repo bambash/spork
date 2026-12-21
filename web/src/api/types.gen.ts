@@ -109,11 +109,17 @@ export const CodeTooManyTries = "too_many_tries";
  */
 export const CodePasswordInvalid = "password_invalid";
 /**
- * CodeLocalSessionRequired: a session that was made from another machine
- * asked to change the workbench address or the password. Only the admin
- * token and a session of this machine may. The status is 403.
+ * CodeLocalSessionRequired: a session that signed in over plain HTTP from
+ * another machine, or whose request comes so, asked for something that
+ * needs the machine or HTTPS. The status is 403.
  */
 export const CodeLocalSessionRequired = "local_session_required";
+/**
+ * CodeHTTPSRequired: a request over plain HTTP from another machine. The
+ * workbench on the network serves HTTPS only. A page load is sent to the
+ * https address; any other request gets this code. The status is 403.
+ */
+export const CodeHTTPSRequired = "https_required";
 
 //////////
 // source: bench.go
@@ -5196,6 +5202,16 @@ export interface Meta {
    * list, or was dismissed in the last 30 days.
    */
   spork_update: SporkUpdate | null;
+  /**
+   * NetworkURLs are the https addresses at which another device opens the
+   * workbench now. Empty in loopback mode.
+   */
+  network_urls: string[];
+  /**
+   * CertificateFingerprint is the SHA-256 fingerprint of the certificate
+   * authority of Spork, or empty in loopback mode.
+   */
+  certificate_fingerprint: string;
 }
 
 //////////
@@ -5216,6 +5232,17 @@ export const NotifyKindLoadFailed = "load_failed";
  * the library lists its model. Parameters: repo, label.
  */
 export const NotifyKindDownloadFinished = "download_finished";
+/**
+ * NotifyKindWorkbenchHTTPS: the workbench serves other devices over HTTPS,
+ * with a new certificate authority of Spork. Parameters: fingerprint.
+ */
+export const NotifyKindWorkbenchHTTPS = "workbench_https";
+/**
+ * NotifyKindWorkbenchHTTPSReplaced: the certificate authority of Spork was
+ * made again, so devices that trusted the old one must trust the new one.
+ * Parameters: fingerprint.
+ */
+export const NotifyKindWorkbenchHTTPSReplaced = "workbench_https_replaced";
 /**
  * NotifyKindDownloadFailed: a download of the Hub failed. Parameters:
  * repo, label, code.
@@ -5268,6 +5295,11 @@ export const NotifyParamClass = "class";
  * NotifyParamRepo is the repo ID of a download: owner/name.
  */
 export const NotifyParamRepo = "repo";
+/**
+ * NotifyParamFingerprint is the SHA-256 fingerprint of the certificate
+ * authority of Spork, as upper-case hex pairs joined by colons.
+ */
+export const NotifyParamFingerprint = "fingerprint";
 /**
  * NotifyParamLabel is the label of the choice of a download. It is
  * empty for a checkpoint.
@@ -6191,14 +6223,66 @@ export interface ControlSettings {
    */
   lan_fallback?: boolean;
   /**
+   * LANFallbackReason says why the listener holds 127.0.0.1 while the
+   * settings name every address: no_password or certificate. It is empty
+   * without a fallback.
+   */
+  lan_fallback_reason?: string;
+  /**
+   * Certificate is the certificate of the workbench on the network, or
+   * null in loopback mode.
+   */
+  certificate: WorkbenchCertificate | null;
+  /**
    * PasswordSet says that a workbench password is set.
    */
   password_set: boolean;
   /**
    * CanChange says that the caller may change the address and the
-   * password: the admin token, or a session that was made on this machine.
+   * password: the admin token, a session of this machine, or a session
+   * made over HTTPS.
    */
   can_change: boolean;
+}
+/**
+ * LANFallbackNoPassword: no workbench password was set at the start.
+ */
+export const LANFallbackNoPassword = "no_password";
+/**
+ * LANFallbackCertificate: Spork could not make or read the certificate of
+ * the workbench at the start, so the workbench listens on 127.0.0.1 and
+ * refuses the other machines.
+ */
+export const LANFallbackCertificate = "certificate";
+/**
+ * WorkbenchCertificate is the certificate that the workbench sends to other
+ * devices. It holds no key.
+ */
+export interface WorkbenchCertificate {
+  /**
+   * Fingerprint is the SHA-256 fingerprint of the certificate that the
+   * workbench sends now, as upper-case hex pairs joined by colons.
+   */
+  fingerprint: string;
+  /**
+   * AuthorityFingerprint is the SHA-256 fingerprint of the certificate
+   * authority of Spork, which signed it. It stays the same when the
+   * certificate is issued again.
+   */
+  authority_fingerprint: string;
+  /**
+   * AuthorityPEM is the certificate of the authority in PEM, for a device
+   * to trust. It is public.
+   */
+  authority_pem: string;
+  /**
+   * NotAfter is the end of the certificate that the workbench sends.
+   */
+  not_after: string /* RFC 3339 */;
+  /**
+   * Addresses are the IP addresses that the certificate names.
+   */
+  addresses: string[];
 }
 /**
  * ControlSettingsRequest is the body of PUT /api/v1/settings/control. The

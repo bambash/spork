@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -1286,4 +1287,83 @@ func TestAbortPanicIsPassedOn(t *testing.T) {
 	}()
 	h.serve(request(http.MethodGet, "/api/v1/test/abort", withBearer(h.token)))
 	t.Error("the abort panic was swallowed")
+}
+
+// wantRedirectToHTTPS checks the answer that the transport check gives a page
+// load of another machine: a 307 to the same address over https://.
+func wantRedirectToHTTPS(t *testing.T, rec *httptest.ResponseRecorder, location string) {
+	t.Helper()
+	wantStatus(t, rec, http.StatusTemporaryRedirect)
+	if got := rec.Header().Get("Location"); got != location {
+		t.Errorf("Location = %q, want %q", got, location)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
+}
+
+// TestPlainHTTPFromTheNetworkIsSentToHTTPS: a page load over plain HTTP from
+// another machine goes to the same address over HTTPS, with its path and query.
+func TestPlainHTTPFromTheNetworkIsSentToHTTPS(t *testing.T) {
+	m := newNetworkMachine()
+	h := newHarness(t, onEveryAddress(m))
+	host := testMachineAddr + ":" + strconv.Itoa(testPort)
+	rec := h.serve(request(http.MethodGet, "/models?x=1", withHost(host), withRemote(testRemote)))
+	wantRedirectToHTTPS(t, rec, "https://"+host+"/models?x=1")
+
+	head := h.serve(request(http.MethodHead, "/", withHost(host), withRemote(testRemote)))
+	wantRedirectToHTTPS(t, head, "https://"+host+"/")
+}
+
+// TestPlainHTTPFromTheNetworkCannotSignIn: the password and the session tokens
+// never cross the network in the clear. A plain request of another machine that
+// is not a page load gets https_required, and a sign-in over plain HTTP does
+// not count as a wrong try.
+func TestPlainHTTPFromTheNetworkCannotSignIn(t *testing.T) {
+	m := newNetworkMachine()
+	h := newHarness(t, onEveryAddress(m))
+	fastPasswords(h)
+	setPassword(t, h, testPassword)
+
+	wantError(t, h.serve(request(http.MethodGet, "/api/v1/ping", withRemote(testRemote))), http.StatusForbidden, apitypes.CodeHTTPSRequired)
+	wantError(t, h.signInWith(testPassword, withRemote(testRemote)), http.StatusForbidden, apitypes.CodeHTTPSRequired)
+	wantError(t, h.serve(request(http.MethodPost, "/api/v1/auth/password", withRemote(testRemote), withJSON(`{"password":"x"}`))),
+		http.StatusForbidden, apitypes.CodeHTTPSRequired)
+
+	// The refused tries are not counted: the right password over HTTPS works.
+	wantStatus(t, h.signInWith(testPassword, withRemote(testRemote), withTLS()), http.StatusOK)
+}
+
+// TestPlainHTTPFromThisMachinePasses: plain HTTP from loopback and from an
+// address of the machine is served as before.
+func TestPlainHTTPFromThisMachinePasses(t *testing.T) {
+	m := newNetworkMachine()
+	h := newHarness(t, onEveryAddress(m))
+	for _, remote := range []string{"127.0.0.1:4000", testMachineAddr + ":4000"} {
+		wantStatus(t, h.serve(request(http.MethodGet, "/api/v1/ping", withRemote(remote))), http.StatusOK)
+	}
+}
+
+// TestLoopbackModeHasNoTransportGate: loopback mode has one listener on
+// 127.0.0.1, so no request is another machine's, and no redirect applies.
+func TestLoopbackModeHasNoTransportGate(t *testing.T) {
+	h := newHarness(t)
+	wantStatus(t, h.serve(request(http.MethodGet, "/api/v1/ping", withRemote(testRemote))), http.StatusOK)
+	rec := h.serve(request(http.MethodGet, "/models", withRemote(testRemote)))
+	if rec.Code == http.StatusTemporaryRedirect || rec.Header().Get("Location") != "" {
+		t.Errorf("loopback mode answered a page load of another address with %d to %q", rec.Code, rec.Header().Get("Location"))
+	}
+}
+
+// TestNetworkWithoutACertificateRefusesOtherMachines: when the certificate could
+// not be made, the workbench serves this machine only and refuses the others
+// with https_required. It never answers a page load with a redirect that has no
+// TLS behind it.
+func TestNetworkWithoutACertificateRefusesOtherMachines(t *testing.T) {
+	m := newNetworkMachine()
+	h := newHarness(t, func(o *Options) { o.ControlHost = "0.0.0.0"; o.Addrs = m.Addrs })
+	host := testMachineAddr + ":" + strconv.Itoa(testPort)
+	rec := h.serve(request(http.MethodGet, "/models", withHost(host), withRemote(testRemote)))
+	wantError(t, rec, http.StatusForbidden, apitypes.CodeHTTPSRequired)
+	wantStatus(t, h.serve(request(http.MethodGet, "/api/v1/ping", withRemote(testLocal))), http.StatusOK)
 }

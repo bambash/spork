@@ -1,5 +1,7 @@
 package apitypes
 
+import "time"
+
 // GatewaySettings is the answer of GET and PUT /api/v1/settings/gateway:
 // the gateway settings in the config file, and where the gateway listens
 // now. The two differ when the file was changed and the daemon has not
@@ -133,11 +135,48 @@ type ControlSettings struct {
 	// workbench password was set when the daemon started, so the listener
 	// holds 127.0.0.1. Set a password and start Spork again.
 	LANFallback bool `json:"lan_fallback,omitempty"`
+	// LANFallbackReason says why the listener holds 127.0.0.1 while the
+	// settings name every address: no_password or certificate. It is empty
+	// without a fallback.
+	LANFallbackReason string `json:"lan_fallback_reason,omitempty"`
+	// Certificate is the certificate of the workbench on the network, or
+	// null in loopback mode.
+	Certificate *WorkbenchCertificate `json:"certificate" tstype:"WorkbenchCertificate | null,required"`
 	// PasswordSet says that a workbench password is set.
 	PasswordSet bool `json:"password_set"`
 	// CanChange says that the caller may change the address and the
-	// password: the admin token, or a session that was made on this machine.
+	// password: the admin token, a session of this machine, or a session
+	// made over HTTPS.
 	CanChange bool `json:"can_change"`
+}
+
+// The values of ControlSettings.LANFallbackReason.
+const (
+	// LANFallbackNoPassword: no workbench password was set at the start.
+	LANFallbackNoPassword = "no_password"
+	// LANFallbackCertificate: Spork could not make or read the certificate of
+	// the workbench at the start, so the workbench listens on 127.0.0.1 and
+	// refuses the other machines.
+	LANFallbackCertificate = "certificate"
+)
+
+// WorkbenchCertificate is the certificate that the workbench sends to other
+// devices. It holds no key.
+type WorkbenchCertificate struct {
+	// Fingerprint is the SHA-256 fingerprint of the certificate that the
+	// workbench sends now, as upper-case hex pairs joined by colons.
+	Fingerprint string `json:"fingerprint"`
+	// AuthorityFingerprint is the SHA-256 fingerprint of the certificate
+	// authority of Spork, which signed it. It stays the same when the
+	// certificate is issued again.
+	AuthorityFingerprint string `json:"authority_fingerprint"`
+	// AuthorityPEM is the certificate of the authority in PEM, for a device
+	// to trust. It is public.
+	AuthorityPEM string `json:"authority_pem"`
+	// NotAfter is the end of the certificate that the workbench sends.
+	NotAfter time.Time `json:"not_after"`
+	// Addresses are the IP addresses that the certificate names.
+	Addresses []string `json:"addresses"`
 }
 
 // ControlSettingsRequest is the body of PUT /api/v1/settings/control. The

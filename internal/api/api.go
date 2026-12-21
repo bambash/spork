@@ -10,14 +10,18 @@
 //  1. Panic recovery, the security headers and the request log.
 //  2. The Host check, for every path. It stops DNS rebinding. On loopback
 //     the server has one host, 127.0.0.1 with the control port, and one
-//     origin. On every address it also has each IPv4 address of the machine
-//     and the host name of the machine, each with the port (hosts.go).
-//  3. For /api/: the Origin and Sec-Fetch-Site checks, which stop a page of
+//     origin. On every address it also has each IPv4 address of the machine,
+//     each with the port (hosts.go).
+//  3. The transport check, on every address. The listener serves TLS and
+//     plain HTTP on one port. Plain HTTP from another machine is answered
+//     only with a page load that goes to the https address, and with the
+//     error https_required for every other request. Neither reaches a handler.
+//  4. For /api/: the Origin and Sec-Fetch-Site checks, which stop a page of
 //     another origin, also one on another port of this machine.
-//  4. The body check: JSON only, and one mebibyte at most. A form of
+//  5. The body check: JSON only, and one mebibyte at most. A form of
 //     another site cannot send JSON without a preflight, and the API
 //     refuses every preflight.
-//  5. Authentication: a bearer token, which is the admin token or the
+//  6. Authentication: a bearer token, which is the admin token or the
 //     session token of a workbench. Only the routes that routes.go marks as
 //     open do without.
 //
@@ -56,7 +60,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strconv"
@@ -89,12 +92,17 @@ type Options struct {
 	// workbench password was set at the start, so the listener holds
 	// 127.0.0.1. The settings of the workbench address report it.
 	ControlFallback bool
+	// ControlFallbackReason says why the settings name every address while the
+	// listener does not hold them: apitypes.LANFallbackNoPassword or
+	// apitypes.LANFallbackCertificate. Empty without a fallback.
+	ControlFallbackReason string
+	// Certificates tells about the certificate of the workbench on the
+	// network. Nil when the listener serves no TLS: in loopback mode, and when
+	// the certificate could not be made or read.
+	Certificates Certificates
 	// Addrs returns the addresses of the machine, for the checks on every
 	// address. Nil means gateway.SystemAddrs. A test passes its own.
 	Addrs func() ([]netip.Addr, error)
-	// HostName returns the host name of the machine, for the checks on
-	// every address. Nil means os.Hostname. A test passes its own.
-	HostName func() (string, error)
 	// EndSessions makes New end every session of the workbench that an
 	// earlier daemon left. The daemon sets it when the daemon before it did
 	// not stop cleanly: a program that took the port in between may hold a
@@ -130,6 +138,12 @@ type Options struct {
 	Rand io.Reader
 	// Services are the services that the routes call.
 	Services Services
+}
+
+// Certificates gives what the API shows of the certificate of the workbench.
+// It never gives a key.
+type Certificates interface {
+	WorkbenchCertificate() apitypes.WorkbenchCertificate
 }
 
 // Services holds the services that the routes call, one field for each
@@ -256,6 +270,12 @@ type Server struct {
 	// hosts are what the Host and Origin checks accept, and they tell a
 	// request of this machine from one of the network.
 	hosts *hostRules
+	// certs gives the certificate of the workbench on the network. Nil when
+	// the listener serves no TLS.
+	certs Certificates
+	// controlFallbackReason says why the settings name every address while
+	// the listener does not hold them. Empty without a fallback.
+	controlFallbackReason string
 	// origin is the one origin of the server, such as
 	// "http://127.0.0.1:8765".
 	origin string
@@ -340,10 +360,6 @@ func New(opts Options) (*Server, error) {
 	if addrs == nil {
 		addrs = gateway.SystemAddrs
 	}
-	hostName := opts.HostName
-	if hostName == nil {
-		hostName = os.Hostname
-	}
 	privateWords := opts.PrivateWords
 	if privateWords == nil {
 		privateWords = bench.SystemPrivateWords
@@ -357,12 +373,15 @@ func New(opts Options) (*Server, error) {
 	// can lead to another program, so it is no host of the server.
 	host := "127.0.0.1:" + strconv.Itoa(opts.ControlPort)
 
+	hosts := newHostRules(opts.ControlPort, controlHost == "0.0.0.0", addrs, now, log)
+	hosts.https = opts.Certificates != nil
 	s := &Server{
 		log:      log,
 		now:      now,
 		static:   opts.Static,
 		hub:      opts.Events,
 		services: opts.Services,
+		certs:    opts.Certificates,
 		meta: apitypes.Meta{
 			Version:     opts.Version.Version,
 			Commit:      opts.Version.Commit,
@@ -372,22 +391,23 @@ func New(opts Options) (*Server, error) {
 			Home:        opts.Layout.Home,
 			Features:    features(opts.Services, opts.Events != nil),
 		},
-		hosts:           newHostRules(opts.ControlPort, controlHost == "0.0.0.0", addrs, hostName, now, log),
-		configFile:      opts.Layout.ConfigFile(),
-		controlHost:     controlHost,
-		controlPort:     opts.ControlPort,
-		controlFallback: opts.ControlFallback,
-		origin:          "http://" + host,
-		aliases:         []string{"localhost:" + strconv.Itoa(opts.ControlPort)},
-		auth:            auth,
-		version:         opts.Version,
-		privateWords:    privateWords,
-		mux:             http.NewServeMux(),
-		access:          make(map[string]access),
-		closed:          make(chan struct{}),
-		heartbeat:       heartbeatInterval,
-		eventBuffer:     eventQueueSize,
-		newTicker:       systemTicker,
+		hosts:                 hosts,
+		configFile:            opts.Layout.ConfigFile(),
+		controlHost:           controlHost,
+		controlPort:           opts.ControlPort,
+		controlFallback:       opts.ControlFallback,
+		controlFallbackReason: opts.ControlFallbackReason,
+		origin:                "http://" + host,
+		aliases:               []string{"localhost:" + strconv.Itoa(opts.ControlPort)},
+		auth:                  auth,
+		version:               opts.Version,
+		privateWords:          privateWords,
+		mux:                   http.NewServeMux(),
+		access:                make(map[string]access),
+		closed:                make(chan struct{}),
+		heartbeat:             heartbeatInterval,
+		eventBuffer:           eventQueueSize,
+		newTicker:             systemTicker,
 	}
 	s.routes()
 
@@ -399,7 +419,7 @@ func New(opts Options) (*Server, error) {
 		}
 		s.serveStatic(w, r)
 	})
-	s.handler = s.recoverPanics(secureAnswers(s.logRequests(s.checkHost(root))))
+	s.handler = s.recoverPanics(secureAnswers(s.logRequests(s.checkHost(s.checkTransport(root)))))
 	return s, nil
 }
 

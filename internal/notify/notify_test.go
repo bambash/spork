@@ -598,3 +598,32 @@ func TestTheDismissedKeysKeepTheNewest(t *testing.T) {
 		t.Error("the oldest dismissed key was kept beyond the bound")
 	}
 }
+
+// workbenchHTTPS is the notice of the first start with HTTPS on the network.
+func workbenchHTTPS(kind string) Notice {
+	return Notice{
+		Kind:   kind,
+		Key:    "workbench_https",
+		Params: map[string]string{apitypes.NotifyParamFingerprint: "AB:CD:EF"},
+	}
+}
+
+// TestTheWorkbenchHTTPSNoticeHasItsRule: both kinds take the fingerprint and
+// nothing else, and a notice without it is refused.
+func TestTheWorkbenchHTTPSNoticeHasItsRule(t *testing.T) {
+	for _, kind := range []string{apitypes.NotifyKindWorkbenchHTTPS, apitypes.NotifyKindWorkbenchHTTPSReplaced} {
+		f := newFixture(t)
+		c := f.open()
+		entry, raised, err := c.Raise(t.Context(), workbenchHTTPS(kind))
+		if err != nil || !raised {
+			t.Fatalf("%s: Raise = %v, %v; want a new notification", kind, raised, err)
+		}
+		if entry.Kind != kind || entry.Params[apitypes.NotifyParamFingerprint] != "AB:CD:EF" {
+			t.Errorf("%s: entry = %+v", kind, entry)
+		}
+		missing := Notice{Kind: kind, Key: "workbench_https", Params: map[string]string{}}
+		if _, _, err := c.Raise(t.Context(), missing); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s without a fingerprint: err = %v, want ErrInvalid", kind, err)
+		}
+	}
+}

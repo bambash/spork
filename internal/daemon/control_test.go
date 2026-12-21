@@ -3,15 +3,20 @@ package daemon
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/api/password"
 	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/tlscert"
 )
 
 func TestControlBindFor(t *testing.T) {
@@ -25,7 +30,7 @@ func TestControlBindFor(t *testing.T) {
 		{"the default with a password", config.Control{Host: "127.0.0.1", Port: 7776}, true, controlBind{host: "127.0.0.1"}},
 		{"another loopback address with the switch", config.Control{Host: "127.0.0.2", Port: 7776, LAN: true}, true, controlBind{host: "127.0.0.1"}},
 		{"every address without the switch", config.Control{Host: "0.0.0.0", Port: 7776}, true, controlBind{host: "127.0.0.1"}},
-		{"every address without a password", config.Control{Host: "0.0.0.0", Port: 7776, LAN: true}, false, controlBind{host: "127.0.0.1", fallback: true}},
+		{"every address without a password", config.Control{Host: "0.0.0.0", Port: 7776, LAN: true}, false, controlBind{host: "127.0.0.1", fallback: true, reason: apitypes.LANFallbackNoPassword}},
 		{"every address with a password", config.Control{Host: "0.0.0.0", Port: 7776, LAN: true}, true, controlBind{host: "0.0.0.0"}},
 	}
 	for _, tt := range tests {
@@ -138,4 +143,106 @@ func TestANetworkHostWithAPasswordBindsEveryAddress(t *testing.T) {
 	if err := newClient(t, opts.Layout).Ping(callContext(t)); err != nil {
 		t.Errorf("Ping: %v", err)
 	}
+}
+
+// networkOptions are the options of a daemon on the network: every address,
+// and a workbench password, so the listener holds every address.
+func networkOptions(t *testing.T) Options {
+	t.Helper()
+	opts := testOptions(t)
+	opts.Config.Control.Host, opts.Config.Control.LAN = "0.0.0.0", true
+	if err := opts.Layout.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	record, err := password.Hash("an invented test password", 1000, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := password.Write(opts.Layout.WorkbenchPasswordFile(), record); err != nil {
+		t.Fatal(err)
+	}
+	return opts
+}
+
+func TestTheDaemonServesHTTPSOnTheNetwork(t *testing.T) {
+	sys, rec := recordingSystem()
+	opts := networkOptions(t)
+	d := startWith(t, opts, sys)
+
+	if got := rec.get(); got != "0.0.0.0" {
+		t.Errorf("the daemon bound %q with a password and a certificate, want 0.0.0.0", got)
+	}
+	authority, err := os.ReadFile(opts.Layout.CAFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(authority) {
+		t.Fatal("the authority file holds no certificate")
+	}
+	secure := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{RootCAs: pool},
+	}}
+	resp, err := secure.Get("https://" + d.info.ControlAddr + "/api/v1/ping")
+	if err != nil {
+		t.Fatalf("GET over HTTPS: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("HTTPS ping: status %d, want 200", resp.StatusCode)
+	}
+	if resp.TLS == nil || resp.TLS.Version != tls.VersionTLS13 {
+		t.Errorf("the connection is not TLS 1.3: %+v", resp.TLS)
+	}
+	// The command line reaches the daemon over plain HTTP on this machine.
+	if err := newClient(t, opts.Layout).Ping(callContext(t)); err != nil {
+		t.Errorf("Ping over plain HTTP from this machine: %v", err)
+	}
+}
+
+func TestACertificateFailureFallsBackToLoopback(t *testing.T) {
+	sys, rec := recordingSystem()
+	opts := networkOptions(t)
+	// A folder where the authority file belongs: the certificate cannot be read.
+	if err := os.Mkdir(opts.Layout.CAFile(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var logs syncBuffer
+	opts.Logger = testLogger(&logs)
+	startWith(t, opts, sys)
+
+	if got := rec.get(); got != "0.0.0.0" {
+		t.Errorf("the daemon bound %q, want 0.0.0.0: other machines are refused, not dropped", got)
+	}
+	if !strings.Contains(logs.String(), "could not be made or read") {
+		t.Errorf("the log does not say the certificate failed:\n%s", logs.String())
+	}
+	var got apitypes.ControlSettings
+	if err := newClient(t, opts.Layout).Do(callContext(t), http.MethodGet, "/api/v1/settings/control", nil, &got); err != nil {
+		t.Fatalf("GET /api/v1/settings/control: %v", err)
+	}
+	if got.LANFallbackReason != apitypes.LANFallbackCertificate || got.Certificate != nil || got.LANFallback {
+		t.Errorf("settings = %+v, want the certificate fallback and no certificate", got)
+	}
+}
+
+func TestTheFirstStartWithTheNetworkRaisesTheNotice(t *testing.T) {
+	sys, _ := recordingSystem()
+	opts := networkOptions(t)
+	startWith(t, opts, sys)
+
+	info, err := tlscert.Read(tlscert.FilesOf(opts.Layout))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list apitypes.NotificationList
+	if err := newClient(t, opts.Layout).Do(callContext(t), http.MethodGet, "/api/v1/notifications", nil, &list); err != nil {
+		t.Fatalf("GET /api/v1/notifications: %v", err)
+	}
+	for _, n := range list.Notifications {
+		if n.Kind == apitypes.NotifyKindWorkbenchHTTPS && n.Params[apitypes.NotifyParamFingerprint] == info.AuthorityFingerprint {
+			return
+		}
+	}
+	t.Errorf("no notice of the new authority %s in %+v", info.AuthorityFingerprint, list.Notifications)
 }

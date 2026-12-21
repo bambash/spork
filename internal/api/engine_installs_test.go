@@ -169,11 +169,11 @@ func TestANetworkSessionCannotStartOrCancelAnInstall(t *testing.T) {
 
 	install := request(http.MethodPost, "/api/v1/engines/basalt/installs", withBearer(network), withRemote(testRemote),
 		withJSON(`{"version":"0.10.0"}`))
-	wantError(t, h.serve(install), http.StatusForbidden, apitypes.CodeLocalSessionRequired)
+	wantError(t, h.serveBelowTransport(install), http.StatusForbidden, apitypes.CodeLocalSessionRequired)
 	cancel := request(http.MethodDelete, "/api/v1/engines/basalt/installs/"+testJobID, withBearer(network), withRemote(testRemote))
-	wantError(t, h.serve(cancel), http.StatusForbidden, apitypes.CodeLocalSessionRequired)
+	wantError(t, h.serveBelowTransport(cancel), http.StatusForbidden, apitypes.CodeLocalSessionRequired)
 
-	releases := h.serve(request(http.MethodGet, "/api/v1/engines/basalt/releases", withBearer(network), withRemote(testRemote)))
+	releases := h.serveBelowTransport(request(http.MethodGet, "/api/v1/engines/basalt/releases", withBearer(network), withRemote(testRemote)))
 	wantStatus(t, releases, http.StatusOK)
 	if !strings.Contains(releases.Body.String(), `"can_install":false`) {
 		t.Errorf("releases body lacks can_install false: %s", releases.Body.String())
@@ -183,7 +183,7 @@ func TestANetworkSessionCannotStartOrCancelAnInstall(t *testing.T) {
 	}
 
 	local := h.signInFrom("127.0.0.1:4000")
-	wantStatus(t, h.serve(request(http.MethodPost, "/api/v1/engines/basalt/installs", withBearer(local),
+	wantStatus(t, h.serveBelowTransport(request(http.MethodPost, "/api/v1/engines/basalt/installs", withBearer(local),
 		withRemote("127.0.0.1:4000"), withJSON(`{"version":"0.10.0"}`))), http.StatusAccepted)
 }
 
@@ -195,7 +195,7 @@ func TestANetworkSessionRefreshesNoReleases(t *testing.T) {
 	h := newHarness(t, onEveryAddress(m), func(o *Options) { o.Services.EngineInstalls = stub })
 	network := h.signInFrom(testRemote)
 
-	rec := h.serve(request(http.MethodGet, "/api/v1/engines/basalt/releases?refresh=true", withBearer(network), withRemote(testRemote)))
+	rec := h.serveBelowTransport(request(http.MethodGet, "/api/v1/engines/basalt/releases?refresh=true", withBearer(network), withRemote(testRemote)))
 	wantStatus(t, rec, http.StatusOK)
 	if strings.Join(stub.calls, "|") != "releases basalt false" {
 		t.Errorf("calls = %q, want a read without refresh", stub.calls)

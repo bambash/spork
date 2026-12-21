@@ -602,6 +602,7 @@ func TestCodesAreStable(t *testing.T) {
 	codes := map[string]string{
 		CodePortOutOfRange:     "port_out_of_range",
 		CodePortHTTPDefault:    "port_http_default",
+		CodePortHTTPSDefault:   "port_https_default",
 		CodePortsEqual:         "ports_equal",
 		CodePortRangeInvalid:   "port_range_invalid",
 		CodeInvalidChoice:      "invalid_choice",
@@ -666,5 +667,31 @@ func TestValidateRefusesABadEngineRepository(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestPort443IsRefusedOnTheNetwork: a browser leaves 443 out of an https
+// address, so the workbench on the network may not listen there. On loopback
+// the port is fine.
+func TestPort443IsRefusedOnTheNetwork(t *testing.T) {
+	cfg := Default()
+	cfg.Control.Port = 443
+	cfg.Control.LAN = true
+	cfg.Control.Host = "0.0.0.0"
+	found := false
+	for _, p := range cfg.Validate() {
+		if p.Code == CodePortHTTPSDefault && p.Key == "control.port" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("control.port 443 with control.lan true: no %s problem", CodePortHTTPSDefault)
+	}
+	cfg.Control.LAN = false
+	cfg.Control.Host = "127.0.0.1"
+	for _, p := range cfg.Validate() {
+		if p.Code == CodePortHTTPSDefault {
+			t.Errorf("control.port 443 on loopback: unexpected problem %+v", p)
+		}
 	}
 }

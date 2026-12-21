@@ -275,6 +275,38 @@ func (s *Server) checkHost(next http.Handler) http.Handler {
 	})
 }
 
+// checkTransport keeps plain HTTP to this machine in network mode. A page load
+// over plain HTTP from another machine is sent to the same address over HTTPS
+// when the listener serves TLS. Every other plain request from another machine
+// is refused with https_required, so neither the password nor a session token
+// crosses the network in the clear. A request over TLS, and a request of this
+// machine, go on. checkHost has checked the Host value already.
+//
+// The redirect is a 307 and not a 308: a browser keeps a 308 for good, and the
+// redirect must end when network mode ends.
+func (s *Server) checkTransport(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.hosts.network || httpguard.OverTLS(r) || s.hosts.fromThisMachine(r.RemoteAddr) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		target := r.URL.RequestURI()
+		pageLoad := (r.Method == http.MethodGet || r.Method == http.MethodHead) && !isAPIPath(r.URL.Path) && strings.HasPrefix(target, "/")
+		if s.certs != nil && pageLoad {
+			h := w.Header()
+			h.Set("Location", "https://"+r.Host+target)
+			h.Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusTemporaryRedirect)
+			return
+		}
+		message := "Spork answers other devices over HTTPS only. Open https://" + r.Host + "/ in the browser."
+		if s.certs == nil {
+			message = "Spork answers other devices over HTTPS only, and its certificate is not ready. Open the workbench on the machine that runs Spork, and see the daemon log."
+		}
+		WriteError(w, http.StatusForbidden, apitypes.CodeHTTPSRequired, message)
+	})
+}
+
 // sendOn returns the address at the origin of the server for a request that
 // asks for a page of the workbench under an alias of the server. It returns
 // false for every other request. Only a request that reads gets the address,

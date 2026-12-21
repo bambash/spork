@@ -78,6 +78,10 @@ const (
 	// default port of HTTP, which a browser leaves out of the address that
 	// it sends.
 	CodePortHTTPDefault = "port_http_default"
+	// CodePortHTTPSDefault: the control port is 443, the default port of
+	// HTTPS, and control.lan is true. A browser leaves 443 out of an https
+	// address of the workbench on the network.
+	CodePortHTTPSDefault = "port_https_default"
 	// CodePortsEqual: the control port and the gateway port are the same.
 	CodePortsEqual = "ports_equal"
 	// CodePortRangeInvalid: the engine port range is empty, or it holds the

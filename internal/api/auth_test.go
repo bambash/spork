@@ -19,17 +19,19 @@ import (
 	"github.com/bambash/spork/internal/api/apitypes"
 )
 
-// wantSignedIn checks that the request gets the answer of the meta route.
+// wantSignedIn checks that the request gets the answer of the meta route. The
+// probe comes from this machine, so the transport check does not answer it.
 func wantSignedIn(t *testing.T, h *harness, changes ...func(*http.Request)) {
 	t.Helper()
-	rec := h.serve(request(http.MethodGet, "/api/v1/meta", changes...))
+	rec := h.serve(request(http.MethodGet, "/api/v1/meta", append([]func(*http.Request){withRemote(testLocal)}, changes...)...))
 	wantStatus(t, rec, http.StatusOK)
 }
 
-// wantSignedOut checks that the request gets 401 in the error shape.
+// wantSignedOut checks that the request gets 401 in the error shape. The probe
+// comes from this machine, so the transport check does not answer it.
 func wantSignedOut(t *testing.T, h *harness, changes ...func(*http.Request)) {
 	t.Helper()
-	rec := h.serve(request(http.MethodGet, "/api/v1/meta", changes...))
+	rec := h.serve(request(http.MethodGet, "/api/v1/meta", append([]func(*http.Request){withRemote(testLocal)}, changes...)...))
 	wantError(t, rec, http.StatusUnauthorized, apitypes.CodeUnauthorized)
 	wantBearerChallenge(t, rec)
 }
@@ -756,23 +758,27 @@ func TestASessionMadeOverTLSFromTheNetworkHasEveryRight(t *testing.T) {
 	}
 }
 
-// TestASessionMadeOverPlainHTTPFromTheNetworkIsLimited: a session that signs
-// in over plain HTTP from the network stays limited, also when a later
-// request comes over TLS.
+// TestASessionMadeOverPlainHTTPFromTheNetworkIsLimited: a session that signed
+// in over plain HTTP from the network stays limited, also when a later request
+// comes over TLS. A plain request from the network never reaches a handler: the
+// transport check answers it first. Below that check, requireLocal refuses it.
 func TestASessionMadeOverPlainHTTPFromTheNetworkIsLimited(t *testing.T) {
 	m := newNetworkMachine()
 	h := newHarness(t, onEveryAddress(m))
-	token := h.signInFrom(testRemote)
+	token := h.plainNetworkSession()
 
 	put := h.serve(request(http.MethodPut, "/api/v1/settings/control", withBearer(token), withRemote(testRemote), withJSON("{}")))
-	wantError(t, put, http.StatusForbidden, apitypes.CodeLocalSessionRequired)
+	wantError(t, put, http.StatusForbidden, apitypes.CodeHTTPSRequired)
+	below := h.serveBelowTransport(request(http.MethodPut, "/api/v1/settings/control", withBearer(token), withRemote(testRemote), withJSON("{}")))
+	wantError(t, below, http.StatusForbidden, apitypes.CodeLocalSessionRequired)
 
 	overTLS := h.serve(request(http.MethodPut, "/api/v1/settings/control", withBearer(token), withRemote(testRemote), withTLS(), withJSON("{}")))
 	wantError(t, overTLS, http.StatusForbidden, apitypes.CodeLocalSessionRequired)
 }
 
 // TestALocalSessionUsedOverPlainHTTPFromTheNetworkIsLimited: a session of this
-// machine that another device sends over plain HTTP is limited.
+// machine that another device sends over plain HTTP is limited (F10): the
+// transport check refuses the request, and requireLocal refuses it below.
 func TestALocalSessionUsedOverPlainHTTPFromTheNetworkIsLimited(t *testing.T) {
 	m := newNetworkMachine()
 	h := newHarness(t, onEveryAddress(m))
@@ -782,26 +788,44 @@ func TestALocalSessionUsedOverPlainHTTPFromTheNetworkIsLimited(t *testing.T) {
 	wantNotRefusedForSession(t, fromHere)
 
 	fromNetwork := h.serve(request(http.MethodPut, "/api/v1/settings/control", withBearer(token), withRemote(testRemote), withJSON("{}")))
-	wantError(t, fromNetwork, http.StatusForbidden, apitypes.CodeLocalSessionRequired)
+	wantError(t, fromNetwork, http.StatusForbidden, apitypes.CodeHTTPSRequired)
+	below := h.serveBelowTransport(request(http.MethodPut, "/api/v1/settings/control", withBearer(token), withRemote(testRemote), withJSON("{}")))
+	wantError(t, below, http.StatusForbidden, apitypes.CodeLocalSessionRequired)
 }
 
 // TestATLSSessionUsedOverPlainHTTPFromTheNetworkIsLimited: a session made over
-// TLS is limited for a request that comes over plain HTTP from the network.
+// TLS is not limited for a request over TLS. A plain request from the network
+// never reaches a handler, so the check below it is the one that sees it.
 func TestATLSSessionUsedOverPlainHTTPFromTheNetworkIsLimited(t *testing.T) {
 	m := newNetworkMachine()
 	h := newHarness(t, onEveryAddress(m))
 	token := h.signInOverTLSFrom(testRemote)
 
 	put := h.serve(request(http.MethodPut, "/api/v1/settings/control", withBearer(token), withRemote(testRemote), withJSON("{}")))
-	wantError(t, put, http.StatusForbidden, apitypes.CodeLocalSessionRequired)
+	wantError(t, put, http.StatusForbidden, apitypes.CodeHTTPSRequired)
+	below := h.serveBelowTransport(request(http.MethodPut, "/api/v1/settings/control", withBearer(token), withRemote(testRemote), withJSON("{}")))
+	wantError(t, below, http.StatusForbidden, apitypes.CodeLocalSessionRequired)
 }
 
-// TestTheAdminTokenIsNeverLimited: the admin token passes from the network
-// over plain HTTP, as it does on the machine.
+// TestTheAdminTokenIsNeverLimited: the admin token passes from the network, as
+// it does on the machine, over HTTPS.
 func TestTheAdminTokenIsNeverLimited(t *testing.T) {
 	m := newNetworkMachine()
 	h := newHarness(t, onEveryAddress(m))
 
-	put := h.serve(request(http.MethodPut, "/api/v1/settings/control", withBearer(h.token), withRemote(testRemote), withJSON("{}")))
+	put := h.serve(request(http.MethodPut, "/api/v1/settings/control", withBearer(h.token), withRemote(testRemote), withTLS(), withJSON("{}")))
 	wantNotRefusedForSession(t, put)
+}
+
+// TestTheLimitedMessageNamesHTTPS: a limited caller reads the rule, and the
+// rule names the way that is allowed.
+func TestTheLimitedMessageNamesHTTPS(t *testing.T) {
+	m := newNetworkMachine()
+	h := newHarness(t, onEveryAddress(m))
+	token := h.plainNetworkSession()
+	rec := h.serveBelowTransport(request(http.MethodPut, "/api/v1/settings/control", withBearer(token), withRemote(testRemote), withJSON("{}")))
+	wantError(t, rec, http.StatusForbidden, apitypes.CodeLocalSessionRequired)
+	if !strings.Contains(rec.Body.String(), "HTTPS") {
+		t.Errorf("the message does not name HTTPS: %s", rec.Body.String())
+	}
 }

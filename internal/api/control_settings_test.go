@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/bambash/spork/internal/api/apitypes"
@@ -44,22 +45,32 @@ func TestControlSettingsOnEveryAddress(t *testing.T) {
 	h := newHarness(t, onEveryAddress(m))
 	fastPasswords(h)
 
-	got := controlSettingsOfServer(t, h, withBearer(h.token))
+	got := controlSettingsOfServer(t, h, withBearer(h.token), withRemote(testLocal))
 	if got.BoundAddr != "0.0.0.0:7776" {
 		t.Errorf("bound_addr = %q, want 0.0.0.0:7776", got.BoundAddr)
 	}
-	wantURLs := []string{"http://127.0.0.1:7776/", "http://192.0.2.10:7776/", "http://198.51.100.7:7776/"}
+	// The machine's addresses are HTTPS addresses: the listener serves TLS there.
+	wantURLs := []string{"http://127.0.0.1:7776/", "https://192.0.2.10:7776/", "https://198.51.100.7:7776/"}
 	if !equalStrings(got.WorkbenchURLs, wantURLs) {
 		t.Errorf("workbench_urls = %q, want %q", got.WorkbenchURLs, wantURLs)
 	}
 
+	// A session that signed in over HTTPS has every right of a session of this
+	// machine, so it may change the address.
 	network := h.signInFrom(testRemote)
-	if got := controlSettingsOfServer(t, h, withBearer(network), withRemote(testRemote)); got.CanChange {
-		t.Error("can_change is true for a session of the network")
+	if got := controlSettingsOfServer(t, h, withBearer(network), withRemote(testRemote), withTLS()); !got.CanChange {
+		t.Error("can_change is false for a session made over HTTPS")
+	}
+	// A session that was made over plain HTTP from the network may not. The
+	// request comes from this machine here, so the transport check passes it
+	// and the session alone decides.
+	plain := h.plainNetworkSession()
+	if got := controlSettingsOfServer(t, h, withBearer(plain), withRemote(testLocal)); got.CanChange {
+		t.Error("can_change is true for a session of the network made over plain HTTP")
 	}
 
 	setPassword(t, h, testPassword)
-	if got := controlSettingsOfServer(t, h, withBearer(h.token)); !got.PasswordSet {
+	if got := controlSettingsOfServer(t, h, withBearer(h.token), withRemote(testLocal)); !got.PasswordSet {
 		t.Error("password_set is false after the password was set")
 	}
 }
@@ -154,4 +165,22 @@ func equalStrings(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+// TestControlSettingsShowTheCertificateAndNoKey: the settings give the public
+// certificate of the authority and never a key.
+func TestControlSettingsShowTheCertificateAndNoKey(t *testing.T) {
+	m := newNetworkMachine()
+	h := newHarness(t, onEveryAddress(m))
+	got := controlSettingsOfServer(t, h, withBearer(h.token), withRemote(testLocal))
+	if got.Certificate == nil {
+		t.Fatal("certificate is null on the network")
+	}
+	if !strings.HasPrefix(got.Certificate.AuthorityPEM, "-----BEGIN CERTIFICATE-----") {
+		t.Errorf("authority_pem does not begin with a certificate: %q", got.Certificate.AuthorityPEM)
+	}
+	rec := h.serve(request(http.MethodGet, "/api/v1/settings/control", withBearer(h.token), withRemote(testLocal)))
+	if strings.Contains(rec.Body.String(), "PRIVATE KEY") {
+		t.Error("the settings answer holds a private key")
+	}
 }

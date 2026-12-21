@@ -227,7 +227,8 @@ retention. There is no database (decision D7).
   address or `0.0.0.0` only, because the command line reaches the daemon at `127.0.0.1`, which the run file
   names in both cases. A change of the address takes effect at the next start of the daemon. The `Host`
   allow-list names only addresses that the daemon itself holds: `127.0.0.1` with the port, and on every address
-  also each IPv4 address of the machine and the host name of the machine, each with the port. The daemon reads
+  also each IPv4 address of the machine, each with the port. The host name of the machine is no host, because no
+  certificate names it. The daemon reads
   the addresses at request time and keeps them for 5 seconds. Another program can hold `[::1]` with the same
   port, and the name `localhost` can lead a browser there. So Spork gives no answer under `localhost`: a page
   load is sent on to `127.0.0.1`, and every other request is refused.
@@ -284,15 +285,26 @@ retention. There is no database (decision D7).
   `run\password.json`, beside the admin token and under the same access rules. The record names the algorithm
   and the count, so a later Spork can raise the count. `spork password set` and `PUT /api/v1/auth/password` set
   it; `spork password clear` and `DELETE /api/v1/auth/password` clear it. It is in no log, no error and no answer.
+- In network mode the listener serves TLS and plain HTTP on the one port, chosen by the first byte of each
+  connection (`0x16` is TLS). Plain HTTP is answered only to this machine. A page load over plain HTTP from another
+  machine is sent to the same address over `https://` with a 307. Every other request from another machine over plain
+  HTTP gets `https_required` (403) and reaches no handler. The listener allows HTTP/1.1 only, and TLS 1.3 at least.
 - A session records where it was made: on this machine (a request from a loopback address or from an address
-  of the machine) or on the network. A session of the network manages Spork, not the machine. Only the admin
-  token and a session of this machine may change what Spork runs, who can connect, or another program's setup;
-  a session of the network gets `local_session_required`.
+  of the machine) or on the network, and whether it was made over TLS. A session is limited when it was made over
+  plain HTTP from another machine, or when its request comes over plain HTTP from another machine. Only a limited
+  session gets `local_session_required`. A session made over HTTPS has every right of a session of this machine.
+  A session of the network made over plain HTTP before the workbench served HTTPS ends when the session file is
+  read. At most 8 sessions come from the network; a new one ends the least recently used of them.
+  A session of the network manages Spork, not the machine. Only the admin
+  token and a session of this machine, or one made over HTTPS, may change what Spork runs, who can connect, or
+  another program's setup.
   Setting or clearing the password ends every session of the network, also when the command line does it
   while the daemon runs: such a session keeps a stamp of the password that it was made under.
-- The connection is plain HTTP. On the network, anybody who can watch the network can read the password and
-  everything on the page. A workbench must show this warning wherever it offers the password sign-in or the
-  address.
+- On the network the connection is HTTPS with a certificate from the certificate authority of Spork
+  (`run\ca.pem`). The authority is limited by name constraints to private IPv4 addresses and to no host name. The
+  leaf certificate names the private IPv4 addresses of the machine and `127.0.0.1`. Spork issues the leaf again on a
+  connection to an address that it does not name, and 30 days before it ends. Spork installs no certificate in a
+  trust store. The gateway stays plain HTTP.
 - The daemon keeps the list of sessions as digests. Signing out ends a session. A session
   ends 30 days after its last use, and at the latest 90 days after it was made. A session
   survives a clean restart of the daemon. A daemon that starts after a daemon that did
@@ -817,7 +829,7 @@ classified reason and the log tail.
 | Another user on the same machine | The admin API needs a token. The token file, the session list and the key files are readable by the owner only. The control listener and the gateway hold their addresses with exclusive use, so no other program shares an address with Spork while Spork runs. The workbench keeps its session in browser storage, which is scoped to the port, and not in a cookie, which is not |
 | Another program that takes Spork's port after Spork has stopped | The command line and the tray prove every connection before they send the admin token. The workbench asks for a proof after a page load, after a failed request and when the event stream breaks. Every session ends when the daemon did not stop cleanly, and each one 30 days after its last use |
 | A script injected into the workbench | The workbench shows model cards, logs, file names and model output as text: no raw HTML, and no HTML from Markdown. As a second line, the content security policy allows scripts from the workbench's own origin only, no inline script, and no connection to another origin |
-| A machine on the network | The control listener binds the network only with `control.host` = `0.0.0.0`, `control.lan` true and a workbench password (D40). It then answers only under the addresses and the host name of the machine. A device signs in with the password, with at most 5 wrong tries a minute. A session made on the network cannot change the workbench address or the password. The gateway binds the LAN only with `gateway.lan` and at least one API key, and then every request but the health check needs a key (D37) |
+| A machine on the network | The control listener binds the network only with `control.host` = `0.0.0.0`, `control.lan` true and a workbench password (D40). It then answers only under the addresses of the machine, over HTTPS only (D61). A device signs in with the password, with at most 5 wrong tries a minute. A session made over plain HTTP from the network is limited and ends at the first start after the change. A session made over HTTPS has every right of a session of this machine. The gateway binds the LAN only with `gateway.lan` and at least one API key, and then every request but the health check needs a key (D37) |
 | A secret in a process list or a log | Keys travel by environment or by file. Logs and errors are scrubbed |
 | A tampered download | Signature or SHA-256 before anything is unpacked or run |
 | A request that makes an engine read local files | Engines are told to treat gateway traffic as remote |
@@ -837,10 +849,12 @@ classified reason and the log tail.
 - A page that looks like the workbench at another address, such as `localhost` with
   Spork's port over IPv6. It holds no session and gets none. The address of the
   workbench is `127.0.0.1`.
-- Anybody who can watch the network while the workbench is used from another device. The connection is not
-  encrypted: the password, the session token and everything on the page can be read, and the session token
-  works until it ends. Use the workbench from another device only on a network you trust. The firewall of the
-  machine must allow the control port for another device to reach it; Spork changes no firewall rule.
+- A device that accepts the browser warning without comparing the fingerprint. Anybody on the network path can
+  then show their own certificate and read the password and the session.
+- Anybody who copies the run folder can show a certificate that a device which trusts the authority accepts, for a
+  private IPv4 address. The name constraints keep the authority away from the names of the internet.
+  The firewall of the machine must allow the control port for another device to reach it; Spork changes no firewall
+  rule.
 - Anybody on the network who spends the 5 tries of a minute, so that the owner cannot sign in with the
   password in that minute. `spork open` on the machine still signs in.
 - A caller counts as on this machine when its connection comes from a loopback address or from an address of
@@ -1005,4 +1019,4 @@ edit old rows; supersede them.
 | D58 | 2026-12-20 | Replaces the CI sentence of D16. The licence check also fails on a licence file whose text matches no template in `tools/notices.py` and no digest in `tools/allowed-licences.txt`, on a `no-text` or `exact-text` line that no component uses, and on a `NOTICE` file of a component that is not under Apache-2.0. | A licence text that no rule matches is a licence that nobody has reviewed. An unused exception is a stale one. A `NOTICE` file adds terms only under Apache-2.0, so another licence with one needs review. |
 | D59 | 2026-12-20 | The daily check also reads the release list of `bambash/spork` and raises `spork_update` for a newer release. It uses the cache, the schedule and the switch `updates.check` of the engine check, and asks nothing in a build without a release version. The meta answer and `spork status` carry the newer release. Spork does not install itself. | The owner asked for it. One switch keeps D11 simple. A build from source has no release to compare with. A self-update replaces a running program and is out of scope. |
 | D60 | 2026-12-20 | A session of the network manages Spork, not the machine: it may manage models, downloads, launch settings, benchmarks, usage, the update check, the model folders and stop. Only the admin token and a session of this machine may change what Spork runs (engine folders, engine installs and removals, engine repositories), who can connect (gateway keys, the gateway address, the workbench address and the password), or other programs (the setup of a coding agent, and Doctor fixes). | The sign-in is one password over plain HTTP, so a session from the network must not decide what Spork runs, who can connect, or what another program reads. |
-
+| D61 | 2026-12-20 | Replaces the sentence "There is no TLS" of D40, and the rule of D60 for a session of the network. In network mode the control listener serves HTTPS and plain HTTP on one port, chosen per connection; it answers plain HTTP only to this machine, sends a page load of another machine to HTTPS, and refuses every other plain request of another machine with `https_required`. Spork makes a certificate authority of its own in the run folder, limited by name constraints to private IPv4 addresses and to no host name, and issues the workbench certificate from it for the private IPv4 addresses of the machine and `127.0.0.1`, again on a connection to a new address and 30 days before its end. A session made over HTTPS has every right of a session of this machine. A network session made over plain HTTP before this change ends. Spork installs no certificate and changes no setting of the system. | The owner wants the full workbench on other devices. One port keeps the address, the firewall rule, the run file and the command line. A device that trusts the authority once stays trusted when the address changes. The name constraints keep a copied key from vouching for any site of the internet. |

@@ -16,6 +16,13 @@ const (
 	// NotifyKindDownloadFinished: a download of the Hub has every file, and
 	// the library lists its model. Parameters: repo, label.
 	NotifyKindDownloadFinished = "download_finished"
+	// NotifyKindWorkbenchHTTPS: the workbench serves other devices over HTTPS,
+	// with a new certificate authority of Spork. Parameters: fingerprint.
+	NotifyKindWorkbenchHTTPS = "workbench_https"
+	// NotifyKindWorkbenchHTTPSReplaced: the certificate authority of Spork was
+	// made again, so devices that trusted the old one must trust the new one.
+	// Parameters: fingerprint.
+	NotifyKindWorkbenchHTTPSReplaced = "workbench_https_replaced"
 	// NotifyKindDownloadFailed: a download of the Hub failed. Parameters:
 	// repo, label, code.
 	NotifyKindDownloadFailed = "download_failed"
@@ -51,6 +58,9 @@ const (
 	NotifyParamClass = "class"
 	// NotifyParamRepo is the repo ID of a download: owner/name.
 	NotifyParamRepo = "repo"
+	// NotifyParamFingerprint is the SHA-256 fingerprint of the certificate
+	// authority of Spork, as upper-case hex pairs joined by colons.
+	NotifyParamFingerprint = "fingerprint"
 	// NotifyParamLabel is the label of the choice of a download. It is
 	// empty for a checkpoint.
 	NotifyParamLabel = "label"
