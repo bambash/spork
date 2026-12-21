@@ -380,7 +380,7 @@ func (w *work) preflight(ctx context.Context) (stepOutcome, error) {
 	}
 	if branch < floor {
 		return stepOutcome{}, fail(apitypes.InstallFailureDriverTooOld,
-			"The NVIDIA driver %s is older than the branch R%d that %s %s needs. Update the driver, restart Windows, then try again.",
+			"The NVIDIA driver %s is older than the branch R%d that %s %s needs. Update the driver, restart the machine, then try again.",
 			version, floor, w.ch.Engine(), w.version)
 	}
 	return stepOutcome{note: fmt.Sprintf("Driver %s; R%d or newer is needed.", version, floor)}, nil
@@ -475,7 +475,16 @@ func (w *work) unpackInto(ctx context.Context, path, dir string, budget *fetch.L
 		return fail(apitypes.InstallFailureArchiveRefused,
 			"The archives of this install hold more than the unpack allows, so Spork stops before %s.", filepath.Base(path))
 	}
-	if err := w.in.fetch.ExtractZip(ctx, path, dir, *budget); err != nil {
+	var err error
+	switch {
+	case strings.HasSuffix(path, ".tar.gz"):
+		err = w.in.fetch.ExtractTarGz(ctx, path, dir, *budget)
+	case strings.HasSuffix(path, ".zip"):
+		err = w.in.fetch.ExtractZip(ctx, path, dir, *budget)
+	default:
+		return fmt.Errorf("unsupported archive format %q", filepath.Base(path))
+	}
+	if err != nil {
 		return err
 	}
 	used, entries, err := treeSize(dir)
@@ -814,6 +823,11 @@ func (w *work) doctor(ctx context.Context) (stepOutcome, error) {
 	case err != nil:
 		return stepOutcome{}, fail(apitypes.InstallFailureDoctorFailed, "The doctor of %s could not run: %v", w.ch.Engine(), err)
 	case res.ExitCode != 0:
+		if dc, ok := w.ch.(doctorFailureChannel); ok {
+			if err := dc.doctorFailure(res); err != nil {
+				return stepOutcome{}, err
+			}
+		}
 		return stepOutcome{}, &failure{code: apitypes.InstallFailureDoctorFailed, detail: w.in.scrub.joinTail(res.Tail),
 			message: fmt.Sprintf("The doctor of %s found a problem with the new copy (exit code %d). The detail holds its last lines.", w.ch.Engine(), res.ExitCode)}
 	}

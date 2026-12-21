@@ -177,6 +177,46 @@ func TestQueryWithAToolThatIsNotThere(t *testing.T) {
 	}
 }
 
+func TestFindUsesNativeNameOnLinux(t *testing.T) {
+	var asked string
+	program := filepath.Join(t.TempDir(), "nvidia-smi")
+	tool := &smi{goos: "linux", getenv: func(string) string { return "" }, lookPath: func(name string) (string, error) {
+		asked = name
+		return program, nil
+	}}
+	got, err := tool.find()
+	if err != nil || got != program || asked != "nvidia-smi" {
+		t.Errorf("find = %q, %v, asked %q; want native nvidia-smi", got, err, asked)
+	}
+}
+
+func TestEnvironmentOmitsLinuxLibraryPath(t *testing.T) {
+	tool := &smi{goos: "linux", getenv: func(name string) string {
+		if name == "LD_LIBRARY_PATH" {
+			return "/cuda/lib"
+		}
+		return ""
+	}}
+	if got := tool.environment(); slices.Contains(got, "LD_LIBRARY_PATH=/cuda/lib") {
+		t.Errorf("environment = %v, must not contain LD_LIBRARY_PATH", got)
+	}
+}
+
+func TestFindDoesNotTryWindowsNameOnLinux(t *testing.T) {
+	var asked []string
+	tool := &smi{goos: "linux", getenv: func(string) string { return "" }, lookPath: func(name string) (string, error) {
+		asked = append(asked, name)
+		return "", errors.New("not found")
+	}}
+	_, err := tool.find()
+	if !errors.Is(err, ErrToolMissing) {
+		t.Fatalf("find error = %v, want ErrToolMissing", err)
+	}
+	if !slices.Equal(asked, []string{toolName}) {
+		t.Errorf("lookups = %q, want only %q", asked, toolName)
+	}
+}
+
 func TestFindTheTool(t *testing.T) {
 	root := t.TempDir()
 	system := filepath.Join(root, "System32")
@@ -272,7 +312,11 @@ func TestFindAsksForTheWholeFileName(t *testing.T) {
 
 func TestLookUpOnPathSkipsAScript(t *testing.T) {
 	early, late := t.TempDir(), t.TempDir()
-	for name, folder := range map[string]string{"nvidia-smi.cmd": early, "nvidia-smi.bat": early, toolFile: late} {
+	names := map[string]string{"nvidia-smi.cmd": early, "nvidia-smi.bat": early, toolFile: late}
+	if runtime.GOOS != "windows" {
+		names[toolName] = late
+	}
+	for name, folder := range names {
 		if err := os.WriteFile(filepath.Join(folder, name), []byte("x"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -285,10 +329,8 @@ func TestLookUpOnPathSkipsAScript(t *testing.T) {
 	tool.getenv = func(string) string { return "" } // no system folder
 	got, err := tool.find()
 	if runtime.GOOS != "windows" {
-		// Another system looks for the same file name, which this folder
-		// holds too.
-		if err != nil || filepath.Base(got) != toolFile {
-			t.Errorf("find = %q, %v", got, err)
+		if err != nil || filepath.Dir(got) != late || filepath.Base(got) != toolName {
+			t.Errorf("find = %q, %v; want the native tool in the later folder", got, err)
 		}
 		return
 	}

@@ -78,15 +78,16 @@ func (a *Adapter) CheckSettings(ctx context.Context, inst engine.Installation, r
 		Path: inst.Executable, Args: []string{"config", "check", file.Path, "--json"},
 		Dir: inst.Root, Env: env, Timeout: a.checkTimeout, MaxOutput: maxOutput,
 	})
+	program := filepath.Base(inst.Executable)
 	switch {
 	case ctx.Err() != nil:
 		return nil, ctx.Err()
 	case errors.Is(err, ErrTimeout):
-		return nil, fmt.Errorf("%w: basalt.exe did not answer in time", ErrCheckFailed)
+		return nil, fmt.Errorf("%w: %s did not answer in time", ErrCheckFailed, program)
 	case err != nil:
 		return nil, fmt.Errorf("%w: %w", ErrCheckFailed, err)
 	case res.ExitCode != 0 && res.ExitCode != 1:
-		return nil, fmt.Errorf("%w: basalt.exe ended with the exit code %d", ErrCheckFailed, res.ExitCode)
+		return nil, fmt.Errorf("%w: %s ended with the exit code %d", ErrCheckFailed, program, res.ExitCode)
 	}
 	return readCheck(res.Stdout, req)
 }

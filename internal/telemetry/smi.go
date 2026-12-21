@@ -218,20 +218,27 @@ func findTool(goos string, getenv func(string) string, lookPath func(string) (st
 			}
 		}
 	}
-	path, err := lookPath(toolFile)
-	if err != nil || !filepath.IsAbs(path) {
-		return "", ErrToolMissing
+	names := []string{toolFile}
+	if goos != "windows" {
+		names = []string{"nvidia-smi"}
 	}
-	if goos == "windows" && !strings.EqualFold(filepath.Ext(path), ".exe") {
-		return "", ErrToolMissing
+	for _, name := range names {
+		path, err := lookPath(name)
+		if err != nil || !filepath.IsAbs(path) {
+			continue
+		}
+		if goos == "windows" && !strings.EqualFold(filepath.Ext(path), ".exe") {
+			continue
+		}
+		return path, nil
 	}
-	return path, nil
+	return "", ErrToolMissing
 }
 
-// toolEnv returns the environment of the tool: SystemRoot, which a Windows
-// program needs to load the system libraries, and ProgramFiles, which the
-// tool needs to find its own library. It is never nil, because nil would
-// give the tool the whole environment of Spork.
+// toolEnv returns the environment of the tool. SystemRoot lets a Windows
+// program load system libraries, and ProgramFiles lets the NVIDIA tool find
+// its own libraries. It is never nil, because nil would give the tool the
+// whole environment of Spork.
 func toolEnv(getenv func(string) string) []string {
 	env := []string{}
 	for _, name := range []string{"SystemRoot", "ProgramFiles"} {

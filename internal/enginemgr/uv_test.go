@@ -63,6 +63,28 @@ func TestEnsureUVRefusesAnArchiveWithAnotherHash(t *testing.T) {
 	}
 }
 
+func TestEnsureUVRefusesInvalidArchiveDirectory(t *testing.T) {
+	tests := []struct{ name, dir string }{
+		{"parent", "../uv"},
+		{"nested", "uv/other"},
+		{"backslash", `uv\folder`},
+		{"absolute", "/uv"},
+		{"dot", "."},
+		{"dot dot", ".."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fx := newLinuxFixture(t)
+			pin := fx.opts.UVPins["linux-x64"]
+			pin.Dir = tt.dir
+			fx.opts.UVPins["linux-x64"] = pin
+			in := fx.installer()
+			_, _, err := in.ensureUV(t.Context(), nil)
+			wantInstallCode(t, err, "uv_not_pinned")
+		})
+	}
+}
+
 func TestUVEnvHoldsOnlyWhatUVNeeds(t *testing.T) {
 	layout := config.Layout{Home: filepath.Join(t.TempDir(), "home")}
 	env, err := uvEnv([]string{
@@ -100,6 +122,10 @@ func TestUVLeftoverVersion(t *testing.T) {
 		ok      bool
 	}{
 		{".download-0.14.0.zip", false, "0.14.0", true},
+		{".download-0.14.0.tar.gz", false, "0.14.0", true},
+		{".download-0.14.0.tar.gz.part", false, "0.14.0", true},
+		{".download-0.14.0.tar.gz.part.json", false, "0.14.0", true},
+		{".download-0.14.0.tar.gz.part.lock", false, "0.14.0", true},
 		{".download-0.14.0.zip.part", false, "0.14.0", true},
 		{".download-0.14.0.zip.part.json", false, "0.14.0", true},
 		{".download-0.14.0.zip.part.lock", false, "0.14.0", true},

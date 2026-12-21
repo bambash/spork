@@ -59,6 +59,125 @@ func (fx *fixture) assertNothingWritten(defaultID string) {
 	}
 }
 
+func newLinuxFixture(t *testing.T) *fixture {
+	t.Helper()
+	fx := newFixture(t)
+	const platform = "linux-x64"
+	fx.opts.Platform = platform
+	channel := fx.opts.Channels[0].(basaltChannel)
+	channel.adapter = basalt.New(basalt.Options{GOOS: "linux", Runner: versionRunner{version: testVersion}, Environ: func() []string { return nil }})
+	fx.opts.Channels[0] = channel
+	const top = "basalt-v" + testVersion + "-linux-x64/"
+	archive := tarOf(t, map[string]string{
+		top + "bin/basalt":        "invented launcher",
+		top + "bin/basalt-vision": "invented vision",
+		top + "pyproject.toml":    "[project]\n",
+		top + "uv.lock":           "version = 1\n",
+	})
+	uv := tarOf(t, map[string]string{
+		"uv-x86_64-unknown-linux-gnu/uv":  "invented uv",
+		"uv-x86_64-unknown-linux-gnu/uvx": "invented uvx",
+	})
+	fx.files[assetPath(testVersion, basalt.ArchiveName(testVersion, platform))] = archive
+	fx.files["/uv/uv-test.tar.gz"] = uv
+	fx.publish(map[string]any{
+		"schema": 1, "version": testVersion, "tag": "v" + testVersion,
+		"commit": strings.Repeat("ab", 20), "min_driver": 580,
+		"assets": []map[string]any{{
+			"name": basalt.ArchiveName(testVersion, platform), "platform": platform,
+			"size": len(archive), "sha256": sumHex(archive), "cuda_version": "13.0.2",
+		}},
+	}, "basalt v"+testVersion, fx.signer)
+	fx.opts.UVPins = map[string]UVPin{
+		platform: {
+			Version: "0.0.1", URL: fx.srv.URL + "/uv/uv-test.tar.gz",
+			Size: int64(len(uv)), SHA256: sumHex(uv), Exe: "uv", Dir: "uv-x86_64-unknown-linux-gnu", Format: "tar.gz",
+		},
+	}
+	return fx
+}
+
+func TestInstallLinuxBasalt(t *testing.T) {
+	fx := newLinuxFixture(t)
+	in := fx.installer()
+	_, err := in.Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion})
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := fx.wait()
+	if end.State != apitypes.EngineInstallDone {
+		t.Fatalf("state = %s, code %s: %s", end.State, end.Code, end.Message)
+	}
+	final := fx.finalDir()
+	for _, name := range []string{"bin/basalt", ".venv/bin/python"} {
+		if _, err := os.Stat(filepath.Join(final, filepath.FromSlash(name))); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(final, "bin", "libcublas.so.13")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("Linux install copied a cuBLAS library: %v", err)
+	}
+	if step := findStep(&end, apitypes.EngineInstallStepLibraries); step == nil || step.State != apitypes.EngineStepSkipped {
+		t.Errorf("libraries step = %+v, want skipped", step)
+	}
+	commands := fx.runner.commands()
+	if len(commands) != 2 {
+		t.Fatalf("runs = %d, want uv sync and doctor", len(commands))
+	}
+	if want := filepath.Join(fx.layout.ToolsDir(), "uv", "0.0.1", "uv-x86_64-unknown-linux-gnu", "uv"); commands[0].Program != want {
+		t.Errorf("uv program = %q, want %q", commands[0].Program, want)
+	}
+	if want := filepath.Join(final, "bin", "basalt"); commands[1].Program != want {
+		t.Errorf("doctor program = %q, want %q", commands[1].Program, want)
+	}
+	fx.host.mu.Lock()
+	registered := slices.Clone(fx.host.registered)
+	fx.host.mu.Unlock()
+	if len(registered) != 1 || registered[0].Managed == nil {
+		t.Fatalf("registered = %+v, want one managed copy", registered)
+	}
+	if got := registered[0].Managed.Archive; got != basalt.ArchiveName(testVersion, "linux-x64") {
+		t.Errorf("managed archive = %q, want the Linux tar.gz asset", got)
+	}
+	if len(registered[0].Managed.Libraries) != 0 {
+		t.Errorf("Linux install copied Windows libraries: %+v", registered[0].Managed.Libraries)
+	}
+}
+
+func TestInstallLinuxReportsDoctorFailure(t *testing.T) {
+	fx := newLinuxFixture(t)
+	fx.runner.doctorExit = 1
+	in := fx.installer()
+	_, err := in.Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion})
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := fx.wait()
+	if end.State != apitypes.EngineInstallFailed || end.Code != apitypes.InstallFailureDoctorFailed {
+		t.Fatalf("state = %s, code = %s, want the doctor failure", end.State, end.Code)
+	}
+	fx.assertNothingWritten("c-old")
+}
+
+func TestInstallLinuxReportsMissingCublas(t *testing.T) {
+	fx := newLinuxFixture(t)
+	fx.runner.doctorExit = 1
+	fx.runner.extraTail = []string{"error: libcublas.so.13 not found"}
+	in := fx.installer()
+	_, err := in.Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion})
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := fx.wait()
+	if end.State != apitypes.EngineInstallFailed || end.Code != apitypes.InstallFailureCublasNotFound {
+		t.Fatalf("state = %s, code = %s, want cublas_not_found", end.State, end.Code)
+	}
+	if !strings.Contains(end.Message, "libcublas.so.13") || !strings.Contains(end.Message, "ldconfig") {
+		t.Errorf("message = %q, want the Linux loader fix", end.Message)
+	}
+	fx.assertNothingWritten("c-old")
+}
+
 func TestInstallPutsAVerifiedCopyBesideTheOldOne(t *testing.T) {
 	fx := newFixture(t)
 	in := fx.installer()

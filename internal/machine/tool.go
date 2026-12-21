@@ -101,6 +101,13 @@ func toolEnvironment() []string {
 	return []string{"SystemRoot", "ProgramFiles"}
 }
 
+func toolNames(goos string) []string {
+	if goos == "windows" {
+		return []string{toolFile}
+	}
+	return []string{toolName}
+}
+
 // smi is the real Tool. Its fields stand in for the system, so a test can
 // point it at a folder of its own.
 type smi struct {
@@ -177,16 +184,19 @@ func (s *smi) find() (string, error) {
 			}
 		}
 	}
-	path, err := s.lookPath(toolFile)
-	if err != nil || !filepath.IsAbs(path) {
-		return "", ErrToolMissing
+	for _, name := range toolNames(s.goos) {
+		path, err := s.lookPath(name)
+		if err != nil || !filepath.IsAbs(path) {
+			continue
+		}
+		// Windows gives back the file that it found. Refuse anything but the
+		// program file, whatever the look-up did.
+		if s.goos == "windows" && !strings.EqualFold(filepath.Ext(path), ".exe") {
+			continue
+		}
+		return path, nil
 	}
-	// Windows gives back the file that it found. Refuse anything but the
-	// program file, whatever the look-up did.
-	if s.goos == "windows" && !strings.EqualFold(filepath.Ext(path), ".exe") {
-		return "", ErrToolMissing
-	}
-	return path, nil
+	return "", ErrToolMissing
 }
 
 // environment returns the environment of the tool: the variables of

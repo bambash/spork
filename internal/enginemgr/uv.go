@@ -23,13 +23,35 @@ type UVPin struct {
 	URL     string
 	Size    int64
 	SHA256  string
-	// Exe is the file name of the program at the top of the archive.
+	// Exe is the file name of the program in the archive.
 	Exe string
+	// Dir is one plain folder name at the top of the archive. Empty means
+	// that the program is at the top of the archive.
+	Dir string
+	// Format is "zip" or "tar.gz". Empty means zip for older pins.
+	Format string
 }
 
-// DefaultUVPins returns the uv archives of this Spork by platform. Only
-// Windows on Arm is pinned now. On another platform the uv step fails with
-// uv_not_pinned.
+func (p UVPin) archiveFormat() string {
+	if p.Format == "tar.gz" || (p.Format == "" && strings.HasSuffix(p.URL, ".tar.gz")) {
+		return "tar.gz"
+	}
+	return "zip"
+}
+
+func (p UVPin) archiveSuffix() string {
+	if p.archiveFormat() == "tar.gz" {
+		return ".tar.gz"
+	}
+	return ".zip"
+}
+
+func (p UVPin) programPath(root string) string {
+	return filepath.Join(root, p.Dir, p.Exe)
+}
+
+// DefaultUVPins returns the uv archives of this Spork by platform. On a
+// platform without a pin the uv step fails with uv_not_pinned.
 func DefaultUVPins() map[string]UVPin {
 	return map[string]UVPin{
 		"windows-arm64": {
@@ -38,6 +60,16 @@ func DefaultUVPins() map[string]UVPin {
 			Size:    16_033_577,
 			SHA256:  "8499027486706f43a068b484e8ff22cc2eafe84d9207da46de848832544ff404",
 			Exe:     "uv.exe",
+			Format:  "zip",
+		},
+		"linux-x64": {
+			Version: "0.14.0",
+			URL:     "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-unknown-linux-gnu.tar.gz",
+			Size:    17_300_110,
+			SHA256:  "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9",
+			Exe:     "uv",
+			Dir:     "uv-x86_64-unknown-linux-gnu",
+			Format:  "tar.gz",
 		},
 	}
 }
@@ -48,7 +80,7 @@ const uvRecordName = "spork-uv.json"
 
 const (
 	// uvDownloadPrefix begins the name of the download of uv in tools\uv,
-	// followed by the version and ".zip".
+	// followed by the version and the archive suffix.
 	uvDownloadPrefix = ".download-"
 	// uvUnpackPrefix begins the name of the unpack folder of uv in tools\uv,
 	// followed by the version.
@@ -75,7 +107,9 @@ func (in *Installer) ensureUV(ctx context.Context, progress func(done, total int
 	if !ok {
 		return "", "", fail(apitypes.InstallFailureUVNotPinned, "This Spork has no pinned uv for %s, so it cannot make the Python environment.", in.platform)
 	}
-	if !isSemver(pin.Version) || pin.Exe == "" || filepath.Base(pin.Exe) != pin.Exe {
+	if !isSemver(pin.Version) || plainArchiveName(pin.Exe) != "" ||
+		(pin.Dir != "" && plainArchiveName(pin.Dir) != "") ||
+		(pin.Format != "" && pin.Format != "zip" && pin.Format != "tar.gz") {
 		return "", "", fail(apitypes.InstallFailureUVNotPinned, "The pinned uv for %s is not valid.", in.platform)
 	}
 	root := filepath.Join(in.layout.ToolsDir(), "uv")
@@ -91,7 +125,7 @@ func (in *Installer) ensureUV(ctx context.Context, progress func(done, total int
 		}
 	}()
 	dir := filepath.Join(root, pin.Version)
-	exe = filepath.Join(dir, pin.Exe)
+	exe = pin.programPath(dir)
 	var rec uvRecord
 	if err := store.ReadJSON(filepath.Join(dir, uvRecordName), &rec); err == nil &&
 		rec.Version == pin.Version && rec.ArchiveSHA256 == pin.SHA256 {
@@ -109,9 +143,9 @@ func (in *Installer) ensureUV(ctx context.Context, progress func(done, total int
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return "", "", fmt.Errorf("make the uv folder: %w", err)
 	}
-	zipPath := filepath.Join(root, uvDownloadPrefix+pin.Version+".zip")
+	archivePath := filepath.Join(root, uvDownloadPrefix+pin.Version+pin.archiveSuffix())
 	if _, err := in.fetch.Download(ctx, fetch.DownloadRequest{
-		URL: pin.URL, Dest: zipPath, Size: pin.Size, SHA256: pin.SHA256, Progress: progress,
+		URL: pin.URL, Dest: archivePath, Size: pin.Size, SHA256: pin.SHA256, Progress: progress,
 	}); err != nil {
 		var hash *fetch.HashMismatchError
 		var size *fetch.SizeMismatchError
@@ -125,18 +159,24 @@ func (in *Installer) ensureUV(ctx context.Context, progress func(done, total int
 			return "", "", fail(apitypes.InstallFailureUVDownload, "Spork could not download uv %s: %v", pin.Version, err)
 		}
 	}
-	defer os.Remove(zipPath)
+	defer os.Remove(archivePath)
 	unpack := filepath.Join(root, uvUnpackPrefix+pin.Version)
 	if err := removeAllRetry(unpack); err != nil {
 		return "", "", fmt.Errorf("remove an old unpack of uv: %w", err)
 	}
-	if err := in.fetch.ExtractZip(ctx, zipPath, unpack, uvLimits); err != nil {
-		return "", "", fail(apitypes.InstallFailureUVVerify, "Spork could not unpack uv %s: %v", pin.Version, err)
+	var extractErr error
+	if pin.archiveFormat() == "tar.gz" {
+		extractErr = in.fetch.ExtractTarGz(ctx, archivePath, unpack, uvLimits)
+	} else {
+		extractErr = in.fetch.ExtractZip(ctx, archivePath, unpack, uvLimits)
 	}
-	sum, err := fetch.HashFile(ctx, filepath.Join(unpack, pin.Exe))
+	if extractErr != nil {
+		return "", "", fail(apitypes.InstallFailureUVVerify, "Spork could not unpack uv %s: %v", pin.Version, extractErr)
+	}
+	sum, err := fetch.HashFile(ctx, pin.programPath(unpack))
 	if err != nil {
 		_ = removeAllRetry(unpack)
-		return "", "", fail(apitypes.InstallFailureUVVerify, "The uv archive holds no %s.", pin.Exe)
+		return "", "", fail(apitypes.InstallFailureUVVerify, "The uv archive holds no %s.", filepath.Join(pin.Dir, pin.Exe))
 	}
 	if err := store.WriteJSON(filepath.Join(unpack, uvRecordName),
 		uvRecord{Version: pin.Version, ArchiveSHA256: pin.SHA256, ExeSHA256: sum}, 0o600); err != nil {
@@ -154,10 +194,15 @@ func (in *Installer) ensureUV(ctx context.Context, progress func(done, total int
 // version: the zip, its part and state files, and the unpack folder. locks are
 // the lock files of package fetch that guard them.
 func uvPaths(root, version string) (data, locks []string) {
-	zipPath := filepath.Join(root, uvDownloadPrefix+version+".zip")
 	unpack := filepath.Join(root, uvUnpackPrefix+version)
-	return []string{zipPath, zipPath + ".part", zipPath + ".part.json", unpack},
-		[]string{zipPath + downloadLockSuffix, unpack + unpackLockSuffix}
+	for _, suffix := range []string{".zip", ".tar.gz"} {
+		archive := filepath.Join(root, uvDownloadPrefix+version+suffix)
+		data = append(data, archive, archive+".part", archive+".part.json")
+		locks = append(locks, archive+downloadLockSuffix)
+	}
+	data = append(data, unpack)
+	locks = append(locks, unpack+unpackLockSuffix)
+	return data, locks
 }
 
 // removeUVLeftovers removes the download of uv of a version, its part files,
@@ -194,8 +239,11 @@ func removeUVLeftovers(root, version string) error {
 func uvLeftoverVersion(name string, dir bool) (version string, ok bool) {
 	if rest, found := strings.CutPrefix(name, uvDownloadPrefix); found && !dir {
 		// The longest suffix first: a pre-release version can itself end in
-		// ".zip".
-		for _, suffix := range []string{".zip" + downloadLockSuffix, ".zip.part.json", ".zip.part", ".zip"} {
+		// an archive suffix.
+		for _, suffix := range []string{
+			".tar.gz" + downloadLockSuffix, ".tar.gz.part.json", ".tar.gz.part", ".tar.gz",
+			".zip" + downloadLockSuffix, ".zip.part.json", ".zip.part", ".zip",
+		} {
 			if v, cut := strings.CutSuffix(rest, suffix); cut {
 				return v, isSemver(v)
 			}

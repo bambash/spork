@@ -75,10 +75,32 @@ cd ..
 go build -o bin/ ./cmd/...
 ```
 
+## Basalt on linux and WSL2
+
+A source build can install and run Basalt on Linux x86-64 with WSL2. This path does not change
+the RTX Spark target of the rest of Spork.
+
+| Need | Requirement |
+|---|---|
+| System | Linux x86-64 (AMD64), including WSL2, and the NVIDIA WSL driver. |
+| Driver | NVIDIA driver branch R580 or newer. Use a current driver for WSL2. |
+| System libraries | glibc 2.38 or newer, and a libstdc++ that provides `GLIBCXX_3.4.32`. |
+| CUDA | CUDA 13 cuBLAS and cuBLASLt in the `ldconfig` cache. Spork does not pass `LD_LIBRARY_PATH` to Basalt. |
+| GPU | An NVIDIA Blackwell GPU. The upstream platform guide names `sm_120` for Linux x64. |
+| Python | Python 3.12 through 3.14. Spork manages `uv` and the Python environment for the install. |
+
+The [upstream platform guide](https://github.com/jesdga95/basalt/blob/v0.10.0/docs/platforms.md#wsl2)
+lists the WSL2 driver-library and pinned-memory limitations. Spork does not change the driver,
+CUDA installation, or WSL configuration.
+
 ## Where Spork keeps its files
 
-Spork keeps its own files in one home folder: `%LOCALAPPDATA%\Spork`. To use another folder, set
-the environment variable `SPORK_HOME` to its full path. `spork status` prints the home folder.
+On Windows, Spork keeps its own files in `%LOCALAPPDATA%\Spork`. On Linux, it uses
+`$XDG_DATA_HOME/spork` when that variable is set to a full path, and `$HOME/.local/share/spork`
+otherwise.
+
+To use another folder, set the environment variable `SPORK_HOME` to its full path.
+`spork status` prints the home folder.
 
 | Path in the home folder | What it holds |
 |---|---|
