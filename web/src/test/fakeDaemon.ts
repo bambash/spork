@@ -31,6 +31,7 @@ import {
   type Engine,
   type EngineInstall,
   type EngineReleases,
+  type FitListResponse,
   type FleetPolicy,
   type EngineFolders,
   type HubCard,
@@ -649,6 +650,10 @@ export class FakeDaemon {
   /** "off" answers the chat route with 503 not_available. */
   chatService: "on" | "off" = "on";
   models: Model[] = [fakeModel];
+  /** The answer of GET /api/v1/models/fit. Null answers 404, as a daemon without the route. */
+  fitList: FitListResponse | null = null;
+  /** The number of reads of the fit list. */
+  fitReads = 0;
   /** The launch settings that the settings route sends for every model. */
   modelSettings: ModelSettingsResponse = fakeModelSettings;
   /** "off" answers the save and the clear of the launch settings of a model with 503 not_available. */
@@ -1121,6 +1126,11 @@ export class FakeDaemon {
       case "GET /api/v1/models":
         this.modelReads += 1;
         return this.#fleet(() => json(200, { models: this.models }));
+      case "GET /api/v1/models/fit":
+        this.fitReads += 1;
+        return this.fitList === null
+          ? error(404, "not_found", "The admin API has no such route.")
+          : json(200, this.fitList);
       case "GET /api/v1/settings/models":
         return this.#folders(() => json(200, this.modelFolders));
       case "PUT /api/v1/settings/models":
