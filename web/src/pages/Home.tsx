@@ -17,6 +17,7 @@ import { AttentionList } from "./doctor/Attention";
 import { attentionFindings, gradeOf, useDoctorReport } from "./doctor/report";
 import { commitCharge, gpuMemory, useVitals, windowsRam, type UsedOfTotal } from "../vitals/vitalsData";
 import { FirstSteps, useFirstStepsView } from "./home/FirstSteps";
+import { SetupInvite } from "./setup/SetupInvite";
 import { checklistShows, servable } from "./home/firstStepsData";
 import { VitalsReadings } from "./home/VitalsReadings";
 import { InstanceTicket } from "./serve/InstanceTicket";
@@ -136,8 +137,9 @@ function MemoryPlate({ sample }: { readonly sample: Vitals | null }) {
 }
 
 /**
- * Home: what is served, the memory, what needs attention, the grade, the
- * vitals, and what this Spork is. The vitals and the plate follow the
+ * Home: the invite to setup on a first run, what is served, the memory,
+ * what needs attention, the grade, the vitals, and what this Spork is. The
+ * vitals and the plate follow the
  * sampler while the page is shown. The grade and the findings that need
  * attention come from the last report of the doctor; the daemon runs the
  * checks once when it has no report yet. A section whose service does not
@@ -153,6 +155,7 @@ export function Home() {
   return (
     <div className={styles.home}>
       <div className={styles.column}>
+        <SetupInvite view={view} />
         <FirstSteps view={view} />
 
         <NowServing serveReady={servable(view)} checklistShows={checklistShows(view)} />

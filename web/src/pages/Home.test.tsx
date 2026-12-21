@@ -322,7 +322,7 @@ describe("Home", () => {
     expect(within(steps).getByRole("group", { name: "Install an engine: Next" })).toBeInTheDocument();
     expect(within(steps).getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/engines");
     const headings = screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent);
-    expect(headings[0]).toBe("Get started");
+    expect(headings.filter((heading) => heading !== "Set up Spork")[0]).toBe("Get started");
   });
 
   test("gets Get started out of the way once an engine and a model are there", async () => {
@@ -403,5 +403,64 @@ describe("Home", () => {
     await renderSignedIn(daemon);
     await act(() => settle());
     expect(screen.queryByRole("region", { name: "Get started" })).not.toBeInTheDocument();
+  });
+
+  /** A new machine: no working engine and no model. Invented values. */
+  function newMachine(): FakeDaemon {
+    const daemon = new FakeDaemon();
+    daemon.meta = { ...daemon.meta, demo: false };
+    daemon.engines = [{ ...fakeEngine, state: "not_found" }];
+    daemon.models = [];
+    daemon.modelFolders = { dir: "", extra_dirs: [] };
+    daemon.instances = [];
+    return daemon;
+  }
+
+  test("a first run shows the invite above Get started, with the one primary button of Home", async () => {
+    await renderSignedIn(newMachine());
+    const invite = await screen.findByRole("region", { name: "Set up Spork" });
+    await screen.findByRole("region", { name: "Get started" });
+    const headings = screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent);
+    expect(headings.slice(0, 2)).toEqual(["Set up Spork", "Get started"]);
+    expect(within(invite).getByRole("button", { name: "Start setup" })).toHaveAttribute("data-variant", "primary");
+    expect(within(invite).getByRole("button", { name: "Not now" })).toHaveAttribute("data-variant", "plain");
+    expect(document.querySelectorAll('[data-variant="primary"]')).toHaveLength(1);
+  });
+
+  test("a set-up machine shows no invite", async () => {
+    const daemon = new FakeDaemon();
+    daemon.meta = { ...daemon.meta, demo: false };
+    daemon.engines = [fakeEngine];
+    daemon.models = [fakeModel];
+    daemon.modelFolders = { dir: "/models/main", extra_dirs: [] };
+    daemon.instances = [];
+    await renderSignedIn(daemon);
+    const serving = screen.getByRole("region", { name: "Now serving" });
+    await waitFor(() => expect(within(serving).getByRole("link", { name: "Open Serve" })).toBeInTheDocument());
+    await act(() => settle());
+    expect(screen.queryByRole("region", { name: "Set up Spork" })).not.toBeInTheDocument();
+  });
+
+  test("demo mode shows the invite, and no Get started", async () => {
+    await renderSignedIn(new FakeDaemon());
+    expect(await screen.findByRole("region", { name: "Set up Spork" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Get started" })).not.toBeInTheDocument();
+  });
+
+  test.each([{ dismissed: true }, { finished: true }])("a setup with %o shows no invite", async (change) => {
+    const daemon = new FakeDaemon();
+    daemon.setupState = { ...daemon.setupState, ...change };
+    await renderSignedIn(daemon);
+    await act(() => settle());
+    expect(screen.queryByRole("region", { name: "Set up Spork" })).not.toBeInTheDocument();
+  });
+
+  test("a failed read of the setup state shows no invite and keeps Get started", async () => {
+    const daemon = newMachine();
+    daemon.refuseSetupRead = { status: 500, code: "internal_error", message: "Spork could not read the setup state." };
+    await renderSignedIn(daemon);
+    await screen.findByRole("region", { name: "Get started" });
+    await act(() => settle());
+    expect(screen.queryByRole("region", { name: "Set up Spork" })).not.toBeInTheDocument();
   });
 });

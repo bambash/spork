@@ -1,7 +1,7 @@
 // The first-run setup, worked out from the reads that the workbench already
-// makes. A step is done when the data says so. The only stored choices are
-// the ones that the page passes in: the skipped steps, and a first reply of
-// this visit. Nothing here reads the network.
+// makes. A step is done when the data says so. The choices come in from
+// the page, which keeps them on the daemon: the skipped steps, and a first
+// reply in setup. Nothing here reads the network.
 //
 // A read can be off on this daemon: the daemon answers not_available for a
 // service that it does not offer. An off read is not a failure. Its step
@@ -82,9 +82,9 @@ export interface SetupInput {
   readonly integrations: Read<IntegrationList>;
   /** The machine profile, when the daemon has one. It gives the free space. */
   readonly machine: MachineProfile | undefined;
-  /** The steps that the person skipped in this visit. */
+  /** The steps that the person skipped. */
   readonly skipped: readonly StepId[];
-  /** A first reply came in this visit. */
+  /** The person got a first reply in setup. */
   readonly replied: boolean;
 }
 

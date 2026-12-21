@@ -1,7 +1,7 @@
 # First run
 
-This page shows you how to start Spork, open the workbench, run Doctor, try demo mode, and stop
-Spork.
+This page shows you how to start Spork, open the workbench, set up Spork, run Doctor, try demo
+mode, and stop Spork.
 
 ## Start Spork
 
@@ -52,6 +52,40 @@ The workbench has no password while you use it on the machine that runs Spork. A
 sign-in from another device only. See [Security model](../security.md#sign-in-and-the-admin-token).
 
 To open the workbench from another device, see [Use the workbench from another device](network.md).
+
+## Set up Spork
+
+The **Setup** page takes you from a new install to a first reply. It runs each step in place, one
+step at a time.
+
+| Step | What you do |
+|---|---|
+| **Install an engine** | Select **Check for Basalt releases**, then select **Install Basalt**. |
+| **Choose a models folder** | Type the full path of an existing folder, then select **Save folder**. |
+| **Download a model** | Select the **Download** button of the first model, or open **Discover**. |
+| **Load the model** | Select the **Load** button. |
+| **Get a first reply** | Select **Send**. |
+| **Connect a tool** | Run `spork launch claude-code`, or open **Integrations**. Then select **Finish**. |
+
+- The top of the page shows the grade of Doctor. Setup changes no system setting.
+- To skip a step, select **Skip this step**. To go back to it, select **Do this step**.
+- Spork saves your skipped steps, your first reply, and **Finish**. A reload, a restart, or
+  another device shows the same state.
+- An install, a download, and a load go on when you leave the page.
+
+### Start setup from the home page
+
+On a new machine, **Home** shows **Set up Spork** above **Get started**. A new machine has no
+working engine, or no model that a working engine serves.
+
+- Select **Start setup** to open the **Setup** page.
+- Select **Not now** to hide the invite on every device.
+- After you select **Finish**, the invite does not show again.
+- In demo mode, the invite shows until you select **Not now** or **Finish**.
+
+### Run setup again
+
+Open **Settings**, then select **Run setup**.
 
 ## Follow the get started steps
 

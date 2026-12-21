@@ -9,7 +9,7 @@ import type { StepId } from "../setupData";
 import styles from "../Setup.module.css";
 
 /**
- * How a step shows: done; the one current step; skipped for this visit;
+ * How a step shows: done; the one current step; skipped;
  * later; or not offered by this daemon.
  */
 export type StepView = "done" | "current" | "skipped" | "later" | "off";

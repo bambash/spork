@@ -88,6 +88,12 @@ function networkButton(): Promise<HTMLElement> {
 }
 
 describe("the Settings page", () => {
+  test("links to Run setup in one line", async () => {
+    await renderSettings(new FakeDaemon());
+    expect(await screen.findByRole("link", { name: "Run setup" })).toHaveAttribute("href", "/setup");
+    expect(screen.getByText(/To go through the first-run steps again, use the Setup page\./)).toBeInTheDocument();
+  });
+
   test("shows the client address, the keys and the updates, with the network settings closed", async () => {
     await renderSettings(new FakeDaemon());
     const connect = await screen.findByRole("region", { name: "Connect a client" });

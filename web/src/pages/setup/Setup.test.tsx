@@ -143,14 +143,30 @@ describe("the setup page: the steps", () => {
     expect(within(stepOf("3. Download a model")).queryByRole("button")).not.toBeInTheDocument();
   });
 
-  test("Skip this step holds for this visit, and Do this step brings the step back", async () => {
+  test("Skip this step saves the step, and a new render reads it", async () => {
     const user = userEvent.setup();
-    await renderSetup(realMachine(new FakeDaemon()));
+    const daemon = realMachine(new FakeDaemon());
+    const { unmount } = await renderSetup(daemon);
     await user.click(screen.getByRole("button", { name: "Skip this step" }));
+    await waitFor(() => expect(stepOf("1. Install an engine")).toHaveAttribute("data-state", "skipped"));
+    expect(daemon.setupSaves).toEqual([{ dismissed: false, finished: false, replied: false, skipped: ["engine"] }]);
+    expect(stepOf("2. Choose a models folder")).toHaveAttribute("data-state", "current");
+    unmount();
+    current?.api.stop();
+    await renderSetup(daemon);
     expect(stepOf("1. Install an engine")).toHaveAttribute("data-state", "skipped");
     expect(stepOf("2. Choose a models folder")).toHaveAttribute("data-state", "current");
+  });
+
+  test("Do this step takes the step out of the saved skipped steps", async () => {
+    const user = userEvent.setup();
+    const daemon = realMachine(new FakeDaemon());
+    daemon.setupState = { ...daemon.setupState, skipped: ["engine"] };
+    await renderSetup(daemon);
+    expect(stepOf("1. Install an engine")).toHaveAttribute("data-state", "skipped");
     await user.click(within(stepOf("1. Install an engine")).getByRole("button", { name: "Do this step" }));
-    expect(stepOf("1. Install an engine")).toHaveAttribute("data-state", "current");
+    await waitFor(() => expect(stepOf("1. Install an engine")).toHaveAttribute("data-state", "current"));
+    expect(daemon.setupSaves).toEqual([{ dismissed: false, finished: false, replied: false, skipped: [] }]);
   });
 
   test("the folder step has no default path, and saves the main folder", async () => {
@@ -290,7 +306,7 @@ describe("the setup page: the steps", () => {
     ];
     await renderSetup(daemon);
     await user.click(within(stepOf("5. Get a first reply")).getByRole("button", { name: "Skip this step" }));
-    expect(stepOf("6. Connect a tool")).toHaveAttribute("data-state", "current");
+    await waitFor(() => expect(stepOf("6. Connect a tool")).toHaveAttribute("data-state", "current"));
     expect(screen.getByText("spork launch claude-code")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open Integrations" })).toHaveAttribute("href", "/integrations");
   });
@@ -396,8 +412,8 @@ describe("the setup page: failures", () => {
     daemon.refuseFleetRead = { status: 500, code: "internal_error", message: "Spork could not read the fleet." };
     await renderSetup(daemon);
     await user.click(within(stepOf("3. Download a model")).getByRole("button", { name: "Skip this step" }));
-    expect(stepOf("3. Download a model")).toHaveAttribute("data-state", "skipped");
-    expect(within(stepOf("4. Load the model")).getByText("Spork could not read this step.")).toBeInTheDocument();
+    await waitFor(() => expect(stepOf("3. Download a model")).toHaveAttribute("data-state", "skipped"));
+    await waitFor(() => expect(within(stepOf("4. Load the model")).getByText("Spork could not read this step.")).toBeInTheDocument());
   });
 });
 
@@ -451,10 +467,10 @@ describe("the setup page: a load", () => {
     daemon.models = [];
     await renderSetup(daemon);
     await user.click(within(stepOf("3. Download a model")).getByRole("button", { name: "Skip this step" }));
+    await waitFor(() => expect(within(stepOf("4. Load the model")).getByText("Loading needs a model.")).toBeInTheDocument());
     const load = stepOf("4. Load the model");
-    expect(within(load).getByText("Loading needs a model.")).toBeInTheDocument();
     await user.click(within(load).getByRole("button", { name: "Do this step" }));
-    expect(stepOf("3. Download a model")).toHaveAttribute("data-state", "current");
+    await waitFor(() => expect(stepOf("3. Download a model")).toHaveAttribute("data-state", "current"));
   });
 });
 
@@ -504,10 +520,10 @@ describe("the setup page: a reply", () => {
     daemon.instances = [];
     await renderSetup(daemon);
     await user.click(within(stepOf("4. Load the model")).getByRole("button", { name: "Skip this step" }));
+    await waitFor(() => expect(within(stepOf("5. Get a first reply")).getByText("Load a model first.")).toBeInTheDocument());
     const reply = stepOf("5. Get a first reply");
-    expect(within(reply).getByText("Load a model first.")).toBeInTheDocument();
     await user.click(within(reply).getByRole("button", { name: "Do this step" }));
-    expect(stepOf("4. Load the model")).toHaveAttribute("data-state", "current");
+    await waitFor(() => expect(stepOf("4. Load the model")).toHaveAttribute("data-state", "current"));
   });
 });
 
@@ -520,9 +536,9 @@ describe("the setup page: skipped steps 3 to 6", () => {
     daemon.models = [];
     await renderSetup(daemon);
     await user.click(within(stepOf("3. Download a model")).getByRole("button", { name: "Skip this step" }));
-    expect(stepOf("3. Download a model")).toHaveAttribute("data-state", "skipped");
+    await waitFor(() => expect(stepOf("3. Download a model")).toHaveAttribute("data-state", "skipped"));
     await user.click(within(stepOf("3. Download a model")).getByRole("button", { name: "Do this step" }));
-    expect(stepOf("3. Download a model")).toHaveAttribute("data-state", "current");
+    await waitFor(() => expect(stepOf("3. Download a model")).toHaveAttribute("data-state", "current"));
   });
 
   test("step 4 skipped shows Do this step, which brings it back", async () => {
@@ -530,9 +546,9 @@ describe("the setup page: skipped steps 3 to 6", () => {
     const daemon = readyToLoad();
     await renderSetup(daemon);
     await user.click(within(stepOf("4. Load the model")).getByRole("button", { name: "Skip this step" }));
-    expect(stepOf("4. Load the model")).toHaveAttribute("data-state", "skipped");
+    await waitFor(() => expect(stepOf("4. Load the model")).toHaveAttribute("data-state", "skipped"));
     await user.click(within(stepOf("4. Load the model")).getByRole("button", { name: "Do this step" }));
-    expect(stepOf("4. Load the model")).toHaveAttribute("data-state", "current");
+    await waitFor(() => expect(stepOf("4. Load the model")).toHaveAttribute("data-state", "current"));
   });
 
   test("step 5 skipped shows Do this step, which brings it back", async () => {
@@ -543,9 +559,9 @@ describe("the setup page: skipped steps 3 to 6", () => {
     daemon.instances = [fakeInstance({ state: "ready", model: "demo-chat", model_name: "Demo Chat 1B", served_name: "demo-chat" })];
     await renderSetup(daemon);
     await user.click(within(stepOf("5. Get a first reply")).getByRole("button", { name: "Skip this step" }));
-    expect(stepOf("5. Get a first reply")).toHaveAttribute("data-state", "skipped");
+    await waitFor(() => expect(stepOf("5. Get a first reply")).toHaveAttribute("data-state", "skipped"));
     await user.click(within(stepOf("5. Get a first reply")).getByRole("button", { name: "Do this step" }));
-    expect(stepOf("5. Get a first reply")).toHaveAttribute("data-state", "current");
+    await waitFor(() => expect(stepOf("5. Get a first reply")).toHaveAttribute("data-state", "current"));
   });
 
   test("step 6 skipped shows Do this step, which brings it back", async () => {
@@ -556,15 +572,16 @@ describe("the setup page: skipped steps 3 to 6", () => {
     daemon.instances = [fakeInstance({ state: "ready", model: "demo-chat", model_name: "Demo Chat 1B", served_name: "demo-chat" })];
     await renderSetup(daemon);
     await user.click(within(stepOf("5. Get a first reply")).getByRole("button", { name: "Skip this step" }));
+    await waitFor(() => expect(stepOf("5. Get a first reply")).toHaveAttribute("data-state", "skipped"));
     await user.click(within(stepOf("6. Connect a tool")).getByRole("button", { name: "Skip this step" }));
-    expect(stepOf("6. Connect a tool")).toHaveAttribute("data-state", "skipped");
+    await waitFor(() => expect(stepOf("6. Connect a tool")).toHaveAttribute("data-state", "skipped"));
     await user.click(within(stepOf("6. Connect a tool")).getByRole("button", { name: "Do this step" }));
-    expect(stepOf("6. Connect a tool")).toHaveAttribute("data-state", "current");
+    await waitFor(() => expect(stepOf("6. Connect a tool")).toHaveAttribute("data-state", "current"));
   });
 });
 
 describe("the setup page: Finish", () => {
-  test("Finish goes to Home", async () => {
+  test("Finish saves finished and opens Home", async () => {
     const user = userEvent.setup();
     const daemon = readyToLoad();
     daemon.models = [{ ...fakeModel, engine: "fake" }];
@@ -572,8 +589,10 @@ describe("the setup page: Finish", () => {
     daemon.instances = [fakeInstance({ state: "ready", model: "demo-chat", model_name: "Demo Chat 1B", served_name: "demo-chat" })];
     const { history } = await renderSetup(daemon);
     await user.click(within(stepOf("5. Get a first reply")).getByRole("button", { name: "Skip this step" }));
+    await waitFor(() => expect(stepOf("6. Connect a tool")).toHaveAttribute("data-state", "current"));
     await user.click(screen.getByRole("button", { name: "Finish" }));
-    expect(history[history.length - 1]).toBe("/");
+    await waitFor(() => expect(history[history.length - 1]).toBe("/"));
+    expect(daemon.setupState.finished).toBe(true);
   });
 
   test("Finish is the one primary button only when Connect is current or no step is current", async () => {
@@ -584,12 +603,17 @@ describe("the setup page: Finish", () => {
     // Connect is done, and the engine step is current: Finish shows, plain.
     expect(screen.getByRole("button", { name: "Finish" }).className).not.toMatch(/primary/);
     await user.click(within(stepOf("1. Install an engine")).getByRole("button", { name: "Skip this step" }));
+    await waitFor(() => expect(stepOf("1. Install an engine")).toHaveAttribute("data-state", "skipped"));
     await user.click(within(stepOf("2. Choose a models folder")).getByRole("button", { name: "Skip this step" }));
+    await waitFor(() => expect(stepOf("2. Choose a models folder")).toHaveAttribute("data-state", "skipped"));
     await user.click(within(stepOf("3. Download a model")).getByRole("button", { name: "Skip this step" }));
+    await waitFor(() => expect(stepOf("3. Download a model")).toHaveAttribute("data-state", "skipped"));
     await user.click(within(stepOf("4. Load the model")).getByRole("button", { name: "Skip this step" }));
+    await waitFor(() => expect(stepOf("4. Load the model")).toHaveAttribute("data-state", "skipped"));
     await user.click(within(stepOf("5. Get a first reply")).getByRole("button", { name: "Skip this step" }));
+    await waitFor(() => expect(stepOf("5. Get a first reply")).toHaveAttribute("data-state", "skipped"));
     // Connect is current now: Finish is primary.
-    expect(screen.getByRole("button", { name: "Finish" }).className).toMatch(/primary/);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Finish" }).className).toMatch(/primary/));
   });
 });
 
@@ -756,5 +780,87 @@ describe("the setup page: no line ends with an empty value", () => {
     for (const line of lines) {
       expect(line.textContent?.trim() ?? "", line.outerHTML.slice(0, 80)).not.toMatch(/:\s*$/);
     }
+  });
+});
+
+describe("the setup page: saved choices", () => {
+  /** A machine with a loaded model that can reply, and a stream for the reply. Invented values. */
+  function replyDaemon(stream: ChatStream): FakeDaemon {
+    const daemon = readyToLoad();
+    daemon.models = [{ ...fakeModel, engine: "fake" }];
+    daemon.engines = [fakeEngine];
+    daemon.instances = [fakeInstance({ state: "ready", model: "demo-chat", model_name: "Demo Chat 1B", served_name: "demo-chat" })];
+    daemon.chatHandler = () => stream.response;
+    return daemon;
+  }
+
+  test("a finished reply saves replied", async () => {
+    const user = userEvent.setup();
+    const stream = new ChatStream();
+    const daemon = replyDaemon(stream);
+    await renderSetup(daemon);
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(daemon.chats).toHaveLength(1));
+    stream.send(chatEvent(textChunk("Hello there.")));
+    stream.send(chatEnd(3));
+    expect(await screen.findByText("Demo Chat 1B replied.")).toBeInTheDocument();
+    await waitFor(() => expect(daemon.setupState.replied).toBe(true));
+    expect(daemon.setupSaves).toEqual([{ dismissed: false, finished: false, replied: true, skipped: [] }]);
+  });
+
+  test("a saved reply shows the reply step done on a new visit", async () => {
+    const stream = new ChatStream();
+    const daemon = replyDaemon(stream);
+    daemon.setupState = { ...daemon.setupState, replied: true };
+    await renderSetup(daemon);
+    expect(stepOf("5. Get a first reply")).toHaveAttribute("data-state", "done");
+    expect(stepOf("6. Connect a tool")).toHaveAttribute("data-state", "current");
+  });
+
+  test("a failed save says so and keeps the step", async () => {
+    const user = userEvent.setup();
+    const daemon = realMachine(new FakeDaemon());
+    daemon.refuseSetupSave = { status: 500, code: "internal_error", message: "Spork could not save the setup state." };
+    await renderSetup(daemon);
+    await user.click(screen.getByRole("button", { name: "Skip this step" }));
+    expect(await screen.findByText("Spork could not save this choice.")).toBeInTheDocument();
+    expect(stepOf("1. Install an engine")).toHaveAttribute("data-state", "current");
+    expect(daemon.setupState.skipped).toEqual([]);
+  });
+
+  test("a failed Finish stays on the page and says so", async () => {
+    const user = userEvent.setup();
+    const daemon = readyToLoad();
+    daemon.models = [{ ...fakeModel, engine: "fake" }];
+    daemon.engines = [fakeEngine];
+    daemon.instances = [fakeInstance({ state: "ready", model: "demo-chat", model_name: "Demo Chat 1B", served_name: "demo-chat" })];
+    const { history } = await renderSetup(daemon);
+    await user.click(within(stepOf("5. Get a first reply")).getByRole("button", { name: "Skip this step" }));
+    await waitFor(() => expect(stepOf("6. Connect a tool")).toHaveAttribute("data-state", "current"));
+    daemon.refuseSetupSave = { status: 500, code: "internal_error", message: "Spork could not save the setup state." };
+    await user.click(screen.getByRole("button", { name: "Finish" }));
+    expect(await screen.findByText("Spork could not save this choice.")).toBeInTheDocument();
+    expect(history[history.length - 1]).toBe("/setup");
+  });
+
+  test("a failed read of the saved choices says so, and the steps still work", async () => {
+    const daemon = realMachine(new FakeDaemon());
+    daemon.refuseSetupRead = { status: 500, code: "internal_error", message: "Spork could not read the setup state." };
+    await renderSetup(daemon);
+    expect(screen.getByText("Spork could not read the saved setup choices.")).toBeInTheDocument();
+    expect(stepOf("1. Install an engine")).toHaveAttribute("data-state", "current");
+  });
+
+  test("nothing goes into the storage of the browser", async () => {
+    const user = userEvent.setup();
+    const daemon = realMachine(new FakeDaemon());
+    await renderSetup(daemon);
+    // The sign-in of the test writes its session first; the page must add nothing after it.
+    const localKeys = Object.keys(window.localStorage);
+    const sessionKeys = Object.keys(window.sessionStorage);
+    await user.click(screen.getByRole("button", { name: "Skip this step" }));
+    await waitFor(() => expect(stepOf("1. Install an engine")).toHaveAttribute("data-state", "skipped"));
+    expect(Object.keys(window.localStorage)).toEqual(localKeys);
+    expect(Object.keys(window.sessionStorage)).toEqual(sessionKeys);
   });
 });
