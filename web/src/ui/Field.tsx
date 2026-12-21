@@ -15,6 +15,11 @@ export interface FieldProps {
   readonly hint?: string | undefined;
   /** What is wrong and what to do. It replaces the hint. */
   readonly error?: string | undefined;
+  /**
+   * The engine name of a setting, shown after the label in the data face. It
+   * is not part of the accessible name: it joins the description of the control.
+   */
+  readonly code?: string | undefined;
 }
 
 interface FieldShellProps extends FieldProps {
@@ -46,11 +51,17 @@ export function describedBy(
 }
 
 /** Lays out the label, the control and the hint or the error. */
+/** The id of the code of a control, from the id of the control. */
+export function codeIdOf(controlId: string): string {
+  return `${controlId}-code`;
+}
+
 export function FieldShell({
   label,
   hideLabel = false,
   hint,
   error,
+  code,
   controlId,
   hintId,
   errorId,
@@ -60,9 +71,16 @@ export function FieldShell({
   const t = useT();
   return (
     <div className={cx(styles.field, className)}>
-      <label htmlFor={controlId} className={cx(styles.label, hideLabel && "visually-hidden")}>
-        {label}
-      </label>
+      <div className={styles.labelRow}>
+        <label htmlFor={controlId} className={cx(styles.label, hideLabel && "visually-hidden")}>
+          {label}
+        </label>
+        {code ? (
+          <span id={codeIdOf(controlId)} className={styles.code}>
+            {code}
+          </span>
+        ) : null}
+      </div>
       {children}
       {error ? (
         <p id={errorId} className={styles.error}>

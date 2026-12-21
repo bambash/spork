@@ -34,21 +34,17 @@
   margin-inline-start: auto;
 }
 
-.advanced {
-  display: grid;
-  gap: var(--space-4);
+/* The one line that says which settings a load uses. */
+.summary {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
-.disclosure {
-  justify-self: start;
-}
-
-.chevron {
-  transition: transform var(--duration) var(--ease-out);
-}
-
-.disclosure[aria-expanded="true"] .chevron {
-  transform: rotate(90deg);
+/* The engine name of a setting, after its plain label. */
+.code {
+  color: var(--ink-2);
+  font: var(--type-data);
+  overflow-wrap: anywhere;
 }
 
 .quiet {

@@ -117,13 +117,22 @@ async function refetchModels() {
   await current?.api.queries.invalidateQueries();
 }
 
+/** Opens Advanced settings in a row, where the launch settings are, when it is closed. */
+async function openAdvanced(user: User, scope: HTMLElement): Promise<void> {
+  const button = await within(scope).findByRole("button", { name: /^Advanced settings/ });
+  if (button.getAttribute("aria-expanded") === "false") {
+    await user.click(button);
+  }
+}
+
 async function openRow(user: User, name: string): Promise<HTMLElement> {
   await user.click(await rowButton(name));
   const region = document.getElementById((await rowButton(name)).getAttribute("aria-controls") ?? "");
   if (region === null) {
     throw new Error(`no region for ${name}`);
   }
-  await within(region).findByRole("textbox", { name: "Context" });
+  await openAdvanced(user, region);
+  await within(region).findByRole("textbox", { name: "Context length" });
   return region;
 }
 
@@ -223,7 +232,10 @@ describe("Models", () => {
     await renderModels(libraryDaemon());
     const row = await rowButton("Demo Chat 1B");
     await user.click(row);
-    expect(await screen.findByRole("textbox", { name: "Context" })).toBeInTheDocument();
+    // The default view: Load and the closed disclosure, and no field.
+    expect(await screen.findByRole("button", { name: "Load" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^Advanced settings/ })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("textbox", { name: "Context length" })).not.toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(row).toHaveAttribute("aria-expanded", "true");
     expect(screen.queryByRole("button", { name: "Load Demo Chat 1B with settings" })).not.toBeInTheDocument();
@@ -262,7 +274,7 @@ describe("Models", () => {
     const user = userEvent.setup();
     await renderModels(daemon);
     const region = await openRow(user, "Tern 9B");
-    await user.type(within(region).getByRole("textbox", { name: "Context" }), "4096");
+    await user.type(within(region).getByRole("textbox", { name: "Context length" }), "4096");
     await user.click(within(region).getByRole("button", { name: "Load" }));
     await waitFor(() =>
       expect(daemon.starts).toEqual([{ model: "gguf-tern-9b-0a1b2c3d", options: { context: 4096 } }]),
@@ -276,8 +288,9 @@ describe("Models", () => {
     const names = within(region)
       .getAllByRole("button")
       .map((button) => button.getAttribute("aria-label") ?? button.textContent ?? "")
-      .filter((name) => ["Load", "Save as the settings of this model", "Clear saved settings"].includes(name) || name.startsWith("Delete"));
-    expect(names).toEqual(["Load", "Save as the settings of this model", "Delete Tern 9B"]);
+      .filter((name) => name === "Load" || name.startsWith("Delete"));
+    // Save and Clear sit inside Advanced settings, which is closed here.
+    expect(names).toEqual(["Load", "Delete Tern 9B"]);
     const load = within(region).getByRole("button", { name: "Load" });
     const remove = within(region).getByRole("button", { name: "Delete Tern 9B" });
     expect(remove.closest("[data-row-actions]")).toBe(load.closest("[data-row-actions]"));
@@ -292,7 +305,7 @@ describe("Models", () => {
     // Demo Chat 1B does not match, so its row leaves the list: the filter has applied.
     await waitFor(() => expect(screen.queryByText("Demo Chat 1B", { selector: "button span" })).not.toBeInTheDocument());
     expect(await rowButton("Tern 9B")).toHaveAttribute("aria-expanded", "true");
-    expect(within(region).getByRole("textbox", { name: "Context" })).toBeInTheDocument();
+    expect(within(region).getByRole("textbox", { name: "Context length" })).toBeInTheDocument();
     expect(screen.getByText("Showing 2 of 3")).toBeInTheDocument();
   });
 
@@ -328,7 +341,8 @@ describe("Models", () => {
     const user = userEvent.setup();
     await renderModels(libraryDaemon());
     const row = await rowButton("Tern 9B");
-    await openRow(user, "Tern 9B");
+    await user.click(row);
+    await screen.findByRole("button", { name: "Load" });
     expect(row).toHaveFocus();
     await user.keyboard("{Escape}");
     expect(row).toHaveAttribute("aria-expanded", "false");
@@ -339,12 +353,12 @@ describe("Models", () => {
     const user = userEvent.setup();
     await renderModels(libraryDaemon());
     const region = await openRow(user, "Tern 9B");
-    const context = within(region).getByRole("textbox", { name: "Context" });
+    const context = within(region).getByRole("textbox", { name: "Context length" });
     await user.click(context);
     await user.type(context, "512");
     await user.keyboard("{Escape}");
     expect(await rowButton("Tern 9B")).toHaveAttribute("aria-expanded", "true");
-    expect(within(region).getByRole("textbox", { name: "Context" })).toHaveValue("512");
+    expect(within(region).getByRole("textbox", { name: "Context length" })).toHaveValue("512");
   });
 
   test("a load that ends leaves another open row open", async () => {
@@ -357,11 +371,11 @@ describe("Models", () => {
     await waitFor(() => expect(region.querySelector('button[aria-busy="true"]')).not.toBeNull());
 
     const other = await openRow(user, "Plover 3B");
-    await user.type(within(other).getByRole("textbox", { name: "Context" }), "2048");
+    await user.type(within(other).getByRole("textbox", { name: "Context length" }), "2048");
     hold.release();
     expect(await screen.findByRole("status")).toHaveTextContent("Tern 9B is loading.");
     expect(await rowButton("Plover 3B")).toHaveAttribute("aria-expanded", "true");
-    expect(within(other).getByRole("textbox", { name: "Context" })).toHaveValue("2048");
+    expect(within(other).getByRole("textbox", { name: "Context length" })).toHaveValue("2048");
   });
 
   test("while a model loads, Load in another row is disabled and says why", async () => {

@@ -31,8 +31,26 @@ afterEach(() => {
   current = null;
 });
 
-/** The open row of a model: its launch settings, then its facts. */
-async function renderPanel(overrides: Partial<LaunchSettingsProps> = {}, daemon = new FakeDaemon()) {
+/**
+ * Opens a closed section of the panel by its button. The launch settings and
+ * the facts sit in closed sections, so most tests open them first.
+ */
+async function openSection(user: ReturnType<typeof userEvent.setup>, name: RegExp | string): Promise<void> {
+  const button = await screen.findByRole("button", { name });
+  if (button.getAttribute("aria-expanded") === "false") {
+    await user.click(button);
+  }
+}
+
+/**
+ * The open row of a model: its launch settings, then its facts. Both
+ * sections are open unless the test asks for the closed default view.
+ */
+async function renderPanel(
+  overrides: Partial<LaunchSettingsProps> = {},
+  daemon = new FakeDaemon(),
+  options: { closed?: boolean } = {},
+) {
   current = await signedInApi(daemon);
   const props: LaunchSettingsProps = {
     settings: fakeModelSettings,
@@ -52,6 +70,17 @@ async function renderPanel(overrides: Partial<LaunchSettingsProps> = {}, daemon 
       </ApiProvider>
     </PrefsProvider>,
   );
+  if (options.closed !== true) {
+    const user = userEvent.setup();
+    if (props.settings !== undefined && props.readError === null) {
+      await openSection(user, /^Advanced settings/);
+      const more = screen.queryByRole("button", { name: /^More engine settings/ });
+      if (more !== null && more.getAttribute("aria-expanded") === "false") {
+        await user.click(more);
+      }
+    }
+    await openSection(user, "What clients are told");
+  }
   return { props, daemon };
 }
 
@@ -74,10 +103,8 @@ const proposedSettings: ModelSettingsResponse = {
 
 describe("LaunchSettings", () => {
   test("renders a control for each type of setting", async () => {
-    const user = userEvent.setup();
     await renderPanel();
-    await user.click(screen.getByRole("button", { name: "Advanced settings (2)" }));
-    expect(screen.getByRole("textbox", { name: "Context" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Context length" })).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Load time" })).toBeInTheDocument();
     expect(screen.getByLabelText("Warm start")).toBeInTheDocument();
     const fail = screen.getByRole("combobox", { name: "Fail" });
@@ -85,14 +112,14 @@ describe("LaunchSettings", () => {
     expect(Array.from(fail.querySelectorAll("option")).map((o) => o.textContent)).toEqual(["none", "load", "crash"]);
     expect(screen.getByRole("group", { name: "Common settings" })).toBeInTheDocument();
     expect(screen.getByRole("group", { name: "Advanced settings" })).toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: "Context" })).toHaveAccessibleDescription(
+    expect(screen.getByRole("textbox", { name: "Context length" })).toHaveAccessibleDescription(
       expect.stringContaining("The model states a context of 262,144 tokens."),
     );
   });
 
   test("shows what clients are told under the launch settings", async () => {
     await renderPanel();
-    expect(await screen.findByRole("heading", { name: "What clients are told" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "What clients are told" })).toHaveAttribute("aria-expanded", "true");
     expect(await screen.findByText("262,144 tokens, from the model file")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save what clients are told" })).toBeInTheDocument();
   });
@@ -100,10 +127,10 @@ describe("LaunchSettings", () => {
   test("saving the launch settings sends no facts, and saving the facts sends no launch settings", async () => {
     const user = userEvent.setup();
     const { daemon } = await renderPanel();
-    const context = screen.getByRole("textbox", { name: "Context" });
+    const context = screen.getByRole("textbox", { name: "Context length" });
     await user.clear(context);
     await user.type(context, "4096");
-    await user.click(screen.getByRole("button", { name: "Save as the settings of this model" }));
+    await user.click(screen.getByRole("button", { name: "Save for this model" }));
     await waitFor(() => expect(daemon.settingsSaves).toHaveLength(1));
     expect(daemon.factsSaves).toEqual([]);
     expect(daemon.factsClears).toEqual([]);
@@ -117,7 +144,7 @@ describe("LaunchSettings", () => {
   test("an unsaved launch setting survives a save of the facts, and an unsaved fact survives a save of the launch settings", async () => {
     const user = userEvent.setup();
     const { daemon } = await renderPanel();
-    const context = screen.getByRole("textbox", { name: "Context" });
+    const context = screen.getByRole("textbox", { name: "Context length" });
     const reply = await screen.findByRole("textbox", { name: "Longest reply" });
 
     await user.clear(context);
@@ -130,7 +157,7 @@ describe("LaunchSettings", () => {
 
     await user.clear(reply);
     await user.type(reply, "1500");
-    await user.click(screen.getByRole("button", { name: "Save as the settings of this model" }));
+    await user.click(screen.getByRole("button", { name: "Save for this model" }));
     await waitFor(() => expect(daemon.settingsSaves).toEqual([{ model: "demo-chat", options: { context: 4096 } }]));
     expect(reply).toHaveValue("1500");
     expect(daemon.factsSaves).toHaveLength(1);
@@ -139,7 +166,7 @@ describe("LaunchSettings", () => {
   test("loads with the changed values", async () => {
     const user = userEvent.setup();
     const { props } = await renderPanel();
-    const context = screen.getByRole("textbox", { name: "Context" });
+    const context = screen.getByRole("textbox", { name: "Context length" });
     await user.clear(context);
     await user.type(context, "4096");
     await user.click(screen.getByLabelText("Warm start"));
@@ -151,7 +178,7 @@ describe("LaunchSettings", () => {
   test("shows a refused value beside its field", async () => {
     const message = 'option "context" must be at least 256 tokens';
     await renderPanel({ problems: { context: message } });
-    const context = screen.getByRole("textbox", { name: "Context" });
+    const context = screen.getByRole("textbox", { name: "Context length" });
     expect(context).toHaveAttribute("aria-invalid", "true");
     expect(context).toHaveAccessibleDescription(expect.stringContaining(message));
   });
@@ -159,7 +186,7 @@ describe("LaunchSettings", () => {
   test("refuses a text that is no number", async () => {
     const user = userEvent.setup();
     const { props } = await renderPanel();
-    const context = screen.getByRole("textbox", { name: "Context" });
+    const context = screen.getByRole("textbox", { name: "Context length" });
     await user.clear(context);
     await user.type(context, "lots");
     await user.click(screen.getByRole("button", { name: "Load" }));
@@ -169,7 +196,7 @@ describe("LaunchSettings", () => {
 
   test("fills in the saved values", async () => {
     await renderPanel({ settings: { ...fakeModelSettings, saved: { context: 4096, fail: "crash" } } });
-    expect(screen.getByRole("textbox", { name: "Context" })).toHaveValue("4096");
+    expect(screen.getByRole("textbox", { name: "Context length" })).toHaveValue("4096");
     expect(screen.getByRole("combobox", { name: "Fail" })).toHaveValue("crash");
   });
 
@@ -181,10 +208,10 @@ describe("LaunchSettings", () => {
   test("saves the values of the form and loads nothing", async () => {
     const user = userEvent.setup();
     const { props, daemon } = await renderPanel();
-    const context = screen.getByRole("textbox", { name: "Context" });
+    const context = screen.getByRole("textbox", { name: "Context length" });
     await user.clear(context);
     await user.type(context, "4096");
-    await user.click(screen.getByRole("button", { name: "Save as the settings of this model" }));
+    await user.click(screen.getByRole("button", { name: "Save for this model" }));
     await waitFor(() => expect(daemon.settingsSaves).toEqual([{ model: "demo-chat", options: { context: 4096 } }]));
     expect(await screen.findByText("The settings are saved. A load uses them unless you change a field first.")).toBeInTheDocument();
     expect(props.onLoad).not.toHaveBeenCalled();
@@ -198,11 +225,11 @@ describe("LaunchSettings", () => {
       effective: [{ key: "context", value: 4096, source: SettingSourceSaved }],
     };
     const { daemon } = await renderPanel({ settings });
-    expect(screen.getByRole("textbox", { name: "Context" })).toHaveValue("4096");
+    expect(screen.getByRole("textbox", { name: "Context length" })).toHaveValue("4096");
     await user.click(screen.getByRole("button", { name: "Clear saved settings" }));
     await waitFor(() => expect(daemon.settingsClears).toEqual(["demo-chat"]));
     expect(await screen.findByText("The saved settings are cleared.")).toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: "Context" })).toHaveValue("");
+    expect(screen.getByRole("textbox", { name: "Context length" })).toHaveValue("");
   });
 
   test("offers no clear when nothing is saved", async () => {
@@ -221,11 +248,11 @@ describe("LaunchSettings", () => {
       ],
     };
     await renderPanel({ settings });
-    const plan = screen.getByRole("region", { name: "This load uses" });
+    const plan = screen.getByRole("region", { name: "Settings for this load" });
     expect(plan).toHaveTextContent(/load-time1\ss, saved setting/);
     expect(plan).toHaveTextContent(/context8,192\stokens, full context of the model/);
 
-    const context = screen.getByRole("textbox", { name: "Context" });
+    const context = screen.getByRole("textbox", { name: "Context length" });
     await user.type(context, "4096");
     expect(plan).toHaveTextContent(/context4,096\stokens, changed here/);
     expect(plan).not.toHaveTextContent(/full context of the model/);
@@ -255,9 +282,9 @@ describe("LaunchSettings", () => {
       detail: { key: "context", problems: [{ code: "option_value_invalid", key: "context", message }] },
     };
     await renderPanel({}, daemon);
-    const context = screen.getByRole("textbox", { name: "Context" });
+    const context = screen.getByRole("textbox", { name: "Context length" });
     await user.type(context, "64");
-    await user.click(screen.getByRole("button", { name: "Save as the settings of this model" }));
+    await user.click(screen.getByRole("button", { name: "Save for this model" }));
     expect(await screen.findByText(message)).toBeInTheDocument();
     expect(context).toHaveAttribute("aria-invalid", "true");
     expect(screen.getByText("The settings were not saved.")).toBeInTheDocument();
@@ -266,19 +293,19 @@ describe("LaunchSettings", () => {
   test("an untouched form with nothing saved loads the engine's full context and saves no context", async () => {
     const user = userEvent.setup();
     const { props, daemon } = await renderPanel();
-    expect(screen.getByRole("textbox", { name: "Context" })).toHaveValue("");
-    expect(screen.getByRole("textbox", { name: "Context" })).toHaveAttribute(
+    expect(screen.getByRole("textbox", { name: "Context length" })).toHaveValue("");
+    expect(screen.getByRole("textbox", { name: "Context length" })).toHaveAttribute(
       "placeholder",
       expect.stringContaining("262,144"),
     );
-    const plan = screen.getByRole("region", { name: "This load uses" });
+    const plan = screen.getByRole("region", { name: "Settings for this load" });
     expect(plan).toHaveTextContent(/context262,144\stokens, full context of the model/);
     expect(plan).not.toHaveTextContent(/changed here/);
 
     await user.click(screen.getByRole("button", { name: "Load" }));
     expect(props.onLoad).toHaveBeenCalledWith({}, false);
 
-    await user.click(screen.getByRole("button", { name: "Save as the settings of this model" }));
+    await user.click(screen.getByRole("button", { name: "Save for this model" }));
     await waitFor(() => expect(daemon.settingsSaves).toEqual([{ model: "demo-chat", options: {} }]));
     expect(daemon.settingsSaves[0]?.options).not.toHaveProperty("context");
   });
@@ -286,8 +313,8 @@ describe("LaunchSettings", () => {
   test("a typed context is sent even when it equals the engine default, and is labelled as changed here", async () => {
     const user = userEvent.setup();
     const { props } = await renderPanel();
-    await user.type(screen.getByRole("textbox", { name: "Context" }), "8192");
-    expect(screen.getByRole("region", { name: "This load uses" })).toHaveTextContent(
+    await user.type(screen.getByRole("textbox", { name: "Context length" }), "8192");
+    expect(screen.getByRole("region", { name: "Settings for this load" })).toHaveTextContent(
       /context8,192\stokens, changed here/,
     );
     await user.click(screen.getByRole("button", { name: "Load" }));
@@ -302,7 +329,7 @@ describe("LaunchSettings", () => {
       effective: [{ key: "context", value: 4096, source: SettingSourceSaved }],
     };
     const { props } = await renderPanel({ settings });
-    expect(screen.getByRole("textbox", { name: "Context" })).toHaveValue("4096");
+    expect(screen.getByRole("textbox", { name: "Context length" })).toHaveValue("4096");
     await user.click(screen.getByRole("button", { name: "Load" }));
     expect(props.onLoad).toHaveBeenCalledWith({ context: 4096 }, false);
   });
@@ -316,7 +343,7 @@ describe("LaunchSettings", () => {
     };
     const { props } = await renderPanel({ settings });
     expect(screen.queryByText(/names no setting/)).not.toBeInTheDocument();
-    await user.clear(screen.getByRole("textbox", { name: "Context" }));
+    await user.clear(screen.getByRole("textbox", { name: "Context length" }));
     expect(
       screen.getByText(
         "The form names no setting, so the load uses the saved settings of the model. To load without them, clear the saved settings first.",
@@ -337,9 +364,9 @@ describe("LaunchSettings", () => {
       detail: { key: "context", problems: [{ code: "option_value_invalid", key: "context", message }] },
     };
     await renderPanel({}, daemon);
-    const context = screen.getByRole("textbox", { name: "Context" });
+    const context = screen.getByRole("textbox", { name: "Context length" });
     await user.type(context, "64");
-    await user.click(screen.getByRole("button", { name: "Save as the settings of this model" }));
+    await user.click(screen.getByRole("button", { name: "Save for this model" }));
     expect(await screen.findByText(message)).toBeInTheDocument();
     await user.type(context, "0");
     expect(screen.queryByText(message)).not.toBeInTheDocument();
@@ -360,7 +387,7 @@ describe("LaunchSettings", () => {
       effective: [{ key: "context", value: 4096, source: SettingSourceSaved }],
     };
     await renderPanel({ settings }, daemon);
-    await user.click(screen.getByRole("button", { name: "Save as the settings of this model" }));
+    await user.click(screen.getByRole("button", { name: "Save for this model" }));
     expect(screen.getByRole("button", { name: "Load" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Clear saved settings" })).toBeDisabled();
     release();
@@ -379,7 +406,7 @@ describe("LaunchSettings", () => {
     await renderPanel({ settings }, daemon);
     await user.click(screen.getByRole("button", { name: "Clear saved settings" }));
     expect(await screen.findByText("The settings were not saved.")).toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: "Context" })).toHaveValue("4096");
+    expect(screen.getByRole("textbox", { name: "Context length" })).toHaveValue("4096");
     expect(screen.getByRole("button", { name: "Clear saved settings" })).toBeInTheDocument();
     expect(daemon.settingsClears).toEqual([]);
   });
@@ -398,7 +425,7 @@ describe("LaunchSettings", () => {
     };
     const { props } = await renderPanel({ settings });
     expect(screen.getByRole("textbox", { name: "Load time" })).toHaveValue("0.6");
-    expect(screen.getByRole("textbox", { name: "Context" })).toHaveValue("32000000000");
+    expect(screen.getByRole("textbox", { name: "Context length" })).toHaveValue("32000000000");
     expect(screen.getByRole("textbox", { name: "Threads" })).toHaveValue("0");
     expect(screen.getByLabelText("Warm start")).toBeChecked();
 
@@ -487,7 +514,7 @@ describe("LaunchSettings", () => {
       ],
     };
     await renderPanel({ settings });
-    expect(screen.getByRole("region", { name: "This load uses" })).toHaveTextContent(
+    expect(screen.getByRole("region", { name: "Settings for this load" })).toHaveTextContent(
       /load-time0\.5\ss, proposed for this machine/,
     );
   });
@@ -510,7 +537,7 @@ describe("LaunchSettings", () => {
     await renderPanel({
       settings: { ...fakeModelSettings, proposal: { status, reason: "", ignored: false, applies: false, values: [] } },
     });
-    expect(await screen.findByRole("heading", { name: "What clients are told" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "What clients are told" })).toBeInTheDocument();
     expect(screen.queryByText(/RTX Spark/)).not.toBeInTheDocument();
     expect(screen.queryByText(/no proposed settings/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Use the proposed settings" })).not.toBeInTheDocument();
@@ -519,10 +546,14 @@ describe("LaunchSettings", () => {
 });
 
 describe("LaunchSettings in an open row", () => {
-  test("the advanced settings are closed and give their count", async () => {
-    await renderPanel();
-    const disclosure = screen.getByRole("button", { name: "Advanced settings (2)" });
+  test("the advanced settings are closed, and their engine settings are one step further", async () => {
+    const user = userEvent.setup();
+    await renderPanel({}, undefined, { closed: true });
+    const disclosure = screen.getByRole("button", { name: "Advanced settings" });
     expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("textbox", { name: "Context length" })).not.toBeInTheDocument();
+    await user.click(disclosure);
+    expect(screen.getByRole("button", { name: "More engine settings (2)" })).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("textbox", { name: "Chat template" })).not.toBeInTheDocument();
   });
 
@@ -546,10 +577,11 @@ describe("LaunchSettings in an open row", () => {
         ],
       },
     };
-    await renderPanel({ settings: proposal });
-    expect(screen.getByRole("button", { name: /Advanced settings/ })).toHaveAttribute("aria-expanded", "false");
+    await renderPanel({ settings: proposal }, undefined, { closed: true });
+    await user.click(screen.getByRole("button", { name: "Advanced settings" }));
     await user.click(screen.getByRole("button", { name: "Use the proposed settings" }));
-    expect(screen.getByRole("button", { name: /Advanced settings/ })).toHaveAttribute("aria-expanded", "true");
+    await user.click(screen.getByRole("button", { name: "More engine settings (2)" }));
+    expect(screen.getByRole("textbox", { name: "Chat template" })).toHaveValue("chatml");
   });
 
   test("an unchanged Load reports no change", async () => {
@@ -565,7 +597,7 @@ describe("LaunchSettings in an open row", () => {
     const user = userEvent.setup();
     const onLoad = vi.fn();
     await renderPanel({ onLoad });
-    const context = screen.getByRole("textbox", { name: "Context" });
+    const context = screen.getByRole("textbox", { name: "Context length" });
     await user.clear(context);
     await user.type(context, "4096");
     await user.click(screen.getByRole("button", { name: "Load" }));
@@ -576,7 +608,7 @@ describe("LaunchSettings in an open row", () => {
     const user = userEvent.setup();
     const onLoad = vi.fn();
     await renderPanel({ onLoad });
-    const context = screen.getByRole("textbox", { name: "Context" });
+    const context = screen.getByRole("textbox", { name: "Context length" });
     await user.clear(context);
     await user.type(context, "4096");
     await user.clear(context);
@@ -590,8 +622,8 @@ describe("LaunchSettings in an open row", () => {
     const names = screen
       .getAllByRole("button")
       .map((button) => button.textContent)
-      .filter((name) => ["Load", "Save as the settings of this model", "Clear saved settings", "Cancel"].includes(name ?? ""));
-    expect(names).toEqual(["Load", "Save as the settings of this model", "Clear saved settings"]);
+      .filter((name) => ["Load", "Save for this model", "Clear saved settings", "Cancel"].includes(name ?? ""));
+    expect(names).toEqual(["Load", "Save for this model", "Clear saved settings"]);
   });
 
   test("Load works while the settings are read", async () => {
@@ -609,7 +641,7 @@ describe("LaunchSettings in an open row", () => {
       effective: [{ key: "context", value: 4096, source: SettingSourceSaved }],
     };
     await renderPanel({ settings: saved });
-    const plan = screen.getByRole("heading", { name: "This load uses" }).closest("section");
+    const plan = screen.getByRole("heading", { name: "Settings for this load" }).closest("section");
     expect(plan).not.toBeNull();
     expect(within(plan as HTMLElement).getByText(/4,096/)).toBeInTheDocument();
   });
@@ -621,11 +653,87 @@ describe("LaunchSettings in an open row", () => {
     expect(alert.compareDocumentPosition(load) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  test("an open row shows the summary and Load, and no field", async () => {
+    await renderPanel({}, undefined, { closed: true });
+    expect(screen.getByText(/Spork loads this model with the default settings of Fake engine\./)).toBeVisible();
+    expect(screen.getByText(/Context length: 262,144/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Load" })).toBeVisible();
+    expect(screen.queryByRole("textbox", { name: "Context length" })).not.toBeInTheDocument();
+  });
+
+  test("Load with Advanced settings closed sends no options", async () => {
+    const user = userEvent.setup();
+    const onLoad = vi.fn();
+    await renderPanel({ onLoad }, undefined, { closed: true });
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    expect(onLoad).toHaveBeenCalledTimes(1);
+    expect(onLoad.mock.calls[0]?.[1]).toBe(false);
+  });
+
+  test("Advanced settings opens to the fields with plain labels and engine names", async () => {
+    const user = userEvent.setup();
+    await renderPanel({}, undefined, { closed: true });
+    await user.click(screen.getByRole("button", { name: "Advanced settings" }));
+    const context = screen.getByRole("textbox", { name: "Context length" });
+    expect(context).toBeVisible();
+    expect(context).toHaveAccessibleName("Context length");
+    expect(context).toHaveAccessibleDescription(expect.stringContaining("context"));
+    expect(screen.getByRole("textbox", { name: "Load time" })).toBeVisible();
+  });
+
+  test("Save and Clear sit inside Advanced settings", async () => {
+    const user = userEvent.setup();
+    await renderPanel({ settings: { ...fakeModelSettings, saved: { context: 4096 } } }, undefined, { closed: true });
+    // Saved settings are not a surprise: the section stays closed for them.
+    expect(screen.getByRole("button", { name: "Advanced settings" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "Save for this model" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Advanced settings" }));
+    expect(screen.getByRole("button", { name: "Save for this model" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Clear saved settings" })).toBeVisible();
+  });
+
+  test("a refused field opens Advanced settings, and its button counts the problem", async () => {
+    await renderPanel({ problems: { fail: "The engine does not take this value." } }, undefined, { closed: true });
+    const button = screen.getByRole("button", { name: /Advanced settings/ });
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    expect(button).toHaveTextContent("1 to fix");
+  });
+
+  test("saved settings that the engine no longer takes show outside Advanced settings", async () => {
+    const settings: ModelSettingsResponse = {
+      ...fakeModelSettings,
+      saved_problems: [{ code: "option_unknown", key: "warp-drive", message: "The engine no longer takes it." }],
+    } as ModelSettingsResponse;
+    await renderPanel({ settings }, undefined, { closed: true });
+    expect(screen.getByText("Some saved settings are left out, because the engine no longer takes them.")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Advanced settings" })).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("after an edit and a close, the summary says that changed values are used", async () => {
+    const user = userEvent.setup();
+    await renderPanel({}, undefined, { closed: true });
+    await user.click(screen.getByRole("button", { name: "Advanced settings" }));
+    await user.type(screen.getByRole("textbox", { name: "Context length" }), "4096");
+    await user.click(screen.getByRole("button", { name: "Advanced settings" }));
+    expect(
+      screen.getByText(/^Spork loads this model with the values that you changed under Advanced settings\./),
+    ).toBeVisible();
+  });
+
+  test("a model whose engine does not work shows the caution with Open Engines, and Load stays on", async () => {
+    await renderPanel({ settings: { ...fakeModelSettings, engine: "missing", engine_name: "Missing engine" } }, undefined, {
+      closed: true,
+    });
+    expect(await screen.findByText("Missing engine is not installed, so this model cannot load yet.")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/engines");
+    expect(screen.getByRole("button", { name: "Load" })).toBeEnabled();
+  });
+
   test("endActions come last in the action row", async () => {
     await renderPanel({ endActions: <button type="button">Keep open</button> });
     const end = screen.getByRole("button", { name: "Keep open" });
-    const save = screen.getByRole("button", { name: "Save as the settings of this model" });
-    expect(save.compareDocumentPosition(end) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const load = screen.getByRole("button", { name: "Load" });
+    expect(load.compareDocumentPosition(end) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(end.parentElement?.parentElement?.lastElementChild).toBe(end.parentElement);
   });
 });

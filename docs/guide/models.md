@@ -36,7 +36,7 @@ You can also set them with `spork config set models.dir <folder>` and
 The **Models** page also shows how much space each folder takes, and models that were downloaded more
 than once.
 
-To load a model from the **Library**, select the model, then select **Load**. Its row also shows where its files are and its launch settings.
+To load a model from the **Library**, select the model, then select **Load**. Its row also shows where its files are. Select **Advanced settings** in the row to change its launch settings.
 
 ## The catalog
 

@@ -1,10 +1,26 @@
-import type { Instance } from "../../api/types.gen";
-import { useT } from "../../strings";
+import type { ReactNode } from "react";
+
+import { SettingGroupSimple, type Instance } from "../../api/types.gen";
+import { useT, type Translate } from "../../strings";
 import { Command } from "../../ui/Command";
 import { LeaderList } from "../../ui/LeaderList";
 import { Notice } from "../../ui/Notice";
 import styles from "./LaunchDetails.module.css";
+import { plainLabel } from "./settingWords";
 import { sourcedText } from "./settings";
+
+// The label of a setting: its plain label, with the engine's name after it. A key with no plain label is its own name.
+function labelOf(t: Translate, key: string): ReactNode {
+  const plain = plainLabel(t, { context_key: "" }, { key, label: key, group: SettingGroupSimple });
+  if (plain === key) {
+    return key;
+  }
+  return (
+    <>
+      {plain} <span className={styles.code}>{key}</span>
+    </>
+  );
+}
 
 /** Props of the launch details. */
 export interface LaunchDetailsProps {
@@ -32,7 +48,8 @@ export function LaunchDetails({ instance }: LaunchDetailsProps) {
       ) : (
         <LeaderList
           items={changed.map(([key, value]) => ({
-            label: key,
+            // The instance keeps no setting metadata: a known key gets its plain label, and any other keeps its name.
+            label: labelOf(t, key),
             value: sourcedText(t, value, "", instance.setting_sources[key]),
           }))}
           unknownText={t("reading.none")}

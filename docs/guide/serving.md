@@ -22,12 +22,14 @@ The gateway also answers on `localhost` and `[::1]` with the same port. `spork s
 ## Load a model
 
 1. Open the **Serve** page.
-2. In **Models to serve**, select the model. Its row opens and shows the launch settings of the model.
-3. Optional: change the launch settings. To keep them for later loads, select **Save as the settings of this model**.
+2. In **Models to serve**, select the model. Its row opens. It shows a summary of the settings that Spork uses, and **Load**.
+3. Optional: to change a launch setting, select **Advanced settings** in the row. To keep the changes for later loads, select **Save for this model** in that section.
 4. Select **Load**. The model shows under **Running model** with its state and its load progress.
 5. Wait until the state is **Ready**.
 
 If you change no setting, **Load** sends no settings. Spork then uses the saved settings of the model, the proposal, or the engine defaults, as [Proposed settings](#proposed-settings) explains.
+
+If a setting that you changed is refused, **Advanced settings** opens in the row and shows how many settings to fix.
 
 To close a row without loading, select the model again. You can also press Esc when the focus is on the model or on a button of the row. Changes that you did not save are dropped.
 
@@ -96,7 +98,7 @@ A request for a model of another engine gets the error `model_not_on_demand`. Lo
 
 ## Idle unload and pins
 
-On the **Serve** page, under **When Spork unloads a model**:
+On the **Serve** page, in the section **When Spork unloads a model**. The section is closed until you select it:
 
 - **Unload when idle** unloads a model when no request has reached it for the time that you set,
   up to one day. It is off until you set it. A request in flight counts as a use.

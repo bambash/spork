@@ -62,10 +62,19 @@ async function renderServe(daemon = new FakeDaemon(), fetch?: FetchOf) {
 
 type User = ReturnType<typeof userEvent.setup>;
 
+/** Opens Advanced settings in a row, where the launch settings are, when it is closed. */
+async function openAdvanced(user: User, scope: HTMLElement): Promise<void> {
+  const button = await within(scope).findByRole("button", { name: /^Advanced settings/ });
+  if (button.getAttribute("aria-expanded") === "false") {
+    await user.click(button);
+  }
+}
+
 /** Opens the row of the model. The form is there when the settings are read, so the click never hits a bare Load. */
 async function openRow(user: User, name = /^Demo Chat 1B/) {
   await user.click(await screen.findByRole("button", { name }));
-  return screen.findByRole("textbox", { name: "Context" });
+  await openAdvanced(user, await screen.findByRole("region", { name }));
+  return screen.findByRole("textbox", { name: "Context length" });
 }
 
 /** Opens the demo row and selects its Load. */
@@ -236,8 +245,7 @@ describe("Serve", () => {
     await waitFor(() => expect(daemon.starts).toEqual([{ model: "demo-chat", options: { context: 4096 } }]));
     expect(daemon.settingsSaves).toEqual([]);
     await waitFor(() => expect(screen.getByRole("button", { name: /^Demo Chat 1B/ })).toHaveAttribute("aria-expanded", "false"));
-    await user.click(screen.getByRole("button", { name: /^Demo Chat 1B/ }));
-    expect(await screen.findByRole("textbox", { name: "Context" })).toHaveValue("");
+    expect(await openRow(user)).toHaveValue("");
   });
 
   test("saves the settings inside the row, and the row shows them when it opens again", async () => {
@@ -247,14 +255,13 @@ describe("Serve", () => {
     const context = await openRow(user);
     await user.clear(context);
     await user.type(context, "4096");
-    await user.click(screen.getByRole("button", { name: "Save as the settings of this model" }));
+    await user.click(screen.getByRole("button", { name: "Save for this model" }));
     await waitFor(() => expect(daemon.settingsSaves).toEqual([{ model: "demo-chat", options: { context: 4096 } }]));
     expect(daemon.starts).toEqual([]);
 
     await user.click(screen.getByRole("button", { name: /^Demo Chat 1B/ }));
     await waitFor(() => expect(screen.getByRole("button", { name: /^Demo Chat 1B/ })).toHaveAttribute("aria-expanded", "false"));
-    await user.click(screen.getByRole("button", { name: /^Demo Chat 1B/ }));
-    expect(await screen.findByRole("textbox", { name: "Context" })).toHaveValue("4096");
+    expect(await openRow(user)).toHaveValue("4096");
   });
 
   test("shows a refused value beside its field", async () => {
@@ -271,7 +278,7 @@ describe("Serve", () => {
     await startLoad(user);
     const region = rowRegion();
     expect(await within(region).findByText(message)).toBeInTheDocument();
-    expect(within(region).getByRole("textbox", { name: "Context" })).toHaveAttribute("aria-invalid", "true");
+    expect(within(region).getByRole("textbox", { name: "Context length" })).toHaveAttribute("aria-invalid", "true");
   });
 
   test("one row is open at a time, and a row that closes drops its edits", async () => {
@@ -285,8 +292,42 @@ describe("Serve", () => {
     expect(screen.getByRole("button", { name: /^Demo Chat 1B/ })).toHaveAttribute("aria-expanded", "false");
     expect(screen.getByRole("button", { name: /^Other Demo 3B/ })).toHaveAttribute("aria-expanded", "true");
 
-    await user.click(screen.getByRole("button", { name: /^Demo Chat 1B/ }));
-    expect(await screen.findByRole("textbox", { name: "Context" })).toHaveValue("");
+    expect(await openRow(user)).toHaveValue("");
+  });
+
+  test("a model loads from Serve with one press and no visible settings", async () => {
+    const daemon = new FakeDaemon();
+    const user = userEvent.setup();
+    await renderServe(daemon);
+    await user.click(await screen.findByRole("button", { name: /^Demo Chat 1B/ }));
+    const region = rowRegion();
+    expect(await within(region).findByRole("button", { name: "Load" })).toBeVisible();
+    expect(await within(region).findByRole("button", { name: /^Advanced settings/ })).toHaveAttribute("aria-expanded", "false");
+    expect(within(region).queryByRole("textbox")).not.toBeInTheDocument();
+    await user.click(within(region).getByRole("button", { name: "Load" }));
+    await waitFor(() => expect(daemon.starts).toEqual([{ model: "demo-chat" }]));
+  });
+
+  test("Advanced settings starts closed each time a row opens", async () => {
+    const user = userEvent.setup();
+    await renderServe();
+    const row = await screen.findByRole("button", { name: /^Demo Chat 1B/ });
+    await openRow(user);
+    await user.click(row);
+    await waitFor(() => expect(row).toHaveAttribute("aria-expanded", "false"));
+    await user.click(row);
+    const region = rowRegion();
+    expect(await within(region).findByRole("button", { name: /^Advanced settings/ })).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("the unload rules sit in a closed disclosure, also with nothing loaded", async () => {
+    const user = userEvent.setup();
+    await renderServe();
+    const rules = await screen.findByRole("button", { name: "When Spork unloads a model" });
+    expect(rules).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("combobox", { name: "Unload when idle" })).not.toBeInTheDocument();
+    await user.click(rules);
+    expect(await screen.findByRole("combobox", { name: "Unload when idle" })).toBeVisible();
   });
 
   test("the running model is the first row and shows its state", async () => {
@@ -306,7 +347,8 @@ describe("Serve", () => {
     const user = userEvent.setup();
     await renderServe();
     const row = await screen.findByRole("button", { name: /^Demo Chat 1B/ });
-    await openRow(user);
+    await user.click(row);
+    await screen.findByRole("button", { name: "Load" });
     expect(row).toHaveFocus();
     await user.keyboard("{Escape}");
     expect(row).toHaveAttribute("aria-expanded", "false");
@@ -321,7 +363,7 @@ describe("Serve", () => {
     await user.type(context, "512");
     await user.keyboard("{Escape}");
     expect(screen.getByRole("button", { name: /^Demo Chat 1B/ })).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("textbox", { name: "Context" })).toHaveValue("512");
+    expect(screen.getByRole("textbox", { name: "Context length" })).toHaveValue("512");
   });
 
   test("a load that ends leaves another open row open", async () => {
@@ -338,7 +380,7 @@ describe("Serve", () => {
     hold.release();
     expect(await within(running()).findByText("Starting")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Other Demo 3B/ })).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("textbox", { name: "Context" })).toHaveValue("2048");
+    expect(screen.getByRole("textbox", { name: "Context length" })).toHaveValue("2048");
   });
 
   test("while a model loads, Load in another row is disabled and says why", async () => {
@@ -371,7 +413,7 @@ describe("Serve", () => {
     expect(bare).toHaveFocus();
 
     hold.release();
-    expect(await screen.findByRole("textbox", { name: "Context" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^Advanced settings/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Load" })).toHaveFocus();
   });
 
@@ -416,12 +458,23 @@ describe("Serve", () => {
     expect(screen.queryByRole("button", { name: /^Demo Chat 1B/ })).not.toBeInTheDocument();
   });
 
-  test("says so when no model can be served", async () => {
+  test("with no engine, the empty list points to Engines", async () => {
+    const daemon = new FakeDaemon();
+    daemon.models = [];
+    daemon.engines = [];
+    await renderServe(daemon);
+    expect(await screen.findByText("No model to load yet.")).toBeInTheDocument();
+    expect(screen.getByText("Spork needs an engine first. Basalt is the recommended engine.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/engines");
+  });
+
+  test("with an engine and no model, the empty list points to Discover", async () => {
     const daemon = new FakeDaemon();
     daemon.models = [];
     await renderServe(daemon);
-    expect(await screen.findByText("No model can be served yet.")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open Models" })).toHaveAttribute("href", "/models");
+    expect(await screen.findByText("No model to load yet.")).toBeInTheDocument();
+    expect(screen.getByText("Download a model, or add a folder that already holds models.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Find a model" })).toHaveAttribute("href", "/discover");
   });
 
   test("shows what the running engine was started with", async () => {
