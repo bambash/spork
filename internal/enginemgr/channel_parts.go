@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
 )
 
 // The bounds of what a channel may give beyond Channel. The install reads each
@@ -223,6 +224,37 @@ func checkEnvCommands(cmds []EnvCommand, uvExe string) error {
 	return nil
 }
 
+// uvEnvChannel is the optional part of Channel whose uv commands take an
+// environment of its own. A channel without it gets uvEnv.
+type uvEnvChannel interface {
+	// uvEnvironment returns the environment of each uv command of the copy,
+	// built from base and the folders of layout.
+	uvEnvironment(base []string, layout config.Layout) ([]string, error)
+}
+
+// homeChannel is the optional part of Channel that refuses the Spork home
+// before anything is downloaded, when the home holds a character that the
+// channel's commands cannot take. It gets the home, and returns an error that
+// names no path.
+type homeChannel interface {
+	checkHome(home string) error
+}
+
+// recordChannel is the optional part of Channel that adds its own facts to the
+// record of a copy, after the install has checked them.
+type recordChannel interface {
+	recordFacts(a Archive, m *Managed)
+}
+
+// commandEnv returns the environment of the uv commands of the environment
+// step. A channel that gives its own environment takes precedence.
+func (w *work) commandEnv(ec EnvironmentChannel) ([]string, error) {
+	if uc, ok := ec.(uvEnvChannel); ok {
+		return uc.uvEnvironment(w.in.environ(), w.in.layout)
+	}
+	return uvEnv(w.in.environ(), w.in.layout)
+}
+
 // environmentCommands runs the commands that the channel gives, one after the
 // other, in the version folder, with the environment of uv. The commands are
 // checked before the first one runs. The whole step has the time limit that
@@ -236,7 +268,7 @@ func (w *work) environmentCommands(ctx context.Context, ec EnvironmentChannel) (
 	if err := checkEnvCommands(cmds, w.uvExe); err != nil {
 		return stepOutcome{}, err
 	}
-	env, err := uvEnv(w.in.environ(), w.in.layout)
+	env, err := w.commandEnv(ec)
 	if err != nil {
 		return stepOutcome{}, fmt.Errorf("build the environment of uv: %w", err)
 	}

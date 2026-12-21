@@ -330,6 +330,11 @@ func (w *work) preflight(ctx context.Context) (stepOutcome, error) {
 	if err := w.in.checkContained(w.final); err != nil {
 		return stepOutcome{}, err
 	}
+	if hc, ok := w.ch.(homeChannel); ok {
+		if err := hc.checkHome(w.in.layout.Home); err != nil {
+			return stepOutcome{}, err
+		}
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return stepOutcome{}, fmt.Errorf("make the engines folder: %w", err)
 	}
@@ -829,7 +834,7 @@ func (w *work) register(ctx context.Context) (stepOutcome, error) {
 	for i, x := range w.archive.Extras {
 		extras = append(extras, LibraryCopy{Name: x.Name, SHA256: w.extraSHA[i]})
 	}
-	rec, err := w.in.host.Register(ctx, w.ch.Engine(), w.final, inst, Managed{
+	m := Managed{
 		Channel: w.archive.Channel, Repo: w.repo.Name, Tag: w.archive.Tag, Commit: w.archive.Commit,
 		Archive: w.archive.Name, ArchiveSHA256: w.archiveSHA,
 		Checksum: w.archive.ChecksumSource, Extras: extras,
@@ -837,7 +842,11 @@ func (w *work) register(ctx context.Context) (stepOutcome, error) {
 		LibrariesArchiveSHA256: w.libsArchiveSHA, UVVersion: w.uvVersion,
 		Check: w.checkState, CheckAt: w.checkAt,
 		InstalledAt: w.in.now().UTC(),
-	})
+	}
+	if rc, ok := w.ch.(recordChannel); ok {
+		rc.recordFacts(w.archive, &m)
+	}
+	rec, err := w.in.host.Register(ctx, w.ch.Engine(), w.final, inst, m)
 	if err != nil {
 		return stepOutcome{}, fail(apitypes.InstallFailureRegister, "Spork could not record the new copy: %v", err)
 	}

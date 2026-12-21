@@ -126,6 +126,14 @@ type Managed struct {
 	LibrariesArchiveSHA256 string `json:"libraries_archive_sha256,omitempty"`
 	// UVVersion is the version of uv that made the Python environment.
 	UVVersion string `json:"uv_version,omitempty"`
+	// Wheel is the file name of the wheel that the install installed, and
+	// WheelSHA256 is the SHA-256 that the release names for it and that the
+	// install checked inside the archive. Empty for an engine without a wheel.
+	Wheel       string `json:"wheel,omitempty"`
+	WheelSHA256 string `json:"wheel_sha256,omitempty"`
+	// Indexes are the package indexes that the install of the environment
+	// used, in the order of the install.
+	Indexes []string `json:"indexes,omitempty"`
 	// Check is the result of the check of the copy at its install: "passed",
 	// or "not_run" when the install skipped it, such as while an instance
 	// ran. Empty is a record that predates the field. CheckAt is when the

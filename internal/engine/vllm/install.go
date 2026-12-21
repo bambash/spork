@@ -39,9 +39,8 @@ const (
 	RuntimeFile       = "requirements/runtime.txt"
 
 	// FailureRequirementsRefused is the code of an install whose requirement
-	// file holds a line outside the grammar of this package. It is not yet
-	// in apitypes.
-	FailureRequirementsRefused = "requirements_refused"
+	// file holds a line outside the grammar of this package.
+	FailureRequirementsRefused = apitypes.InstallFailureRequirementsRefused
 )
 
 const (
@@ -524,9 +523,8 @@ func EnvironmentArgs(root, uvExe, wheel string, m Manifest) ([][]string, error) 
 
 // InstallInheritedNames returns the variables that the install keeps from the
 // caller's environment, besides the system variables: the proxy settings and
-// the two certificate variables. The install of enginemgr keeps the same
-// names in uvEnv. This package cannot import enginemgr, so the two lists are
-// kept equal by hand until the install uses this list.
+// the two certificate variables. The uv environment of enginemgr takes this
+// list, so the two cannot drift apart.
 func InstallInheritedNames() []string {
 	return []string{"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "ALL_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR"}
 }

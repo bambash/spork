@@ -13,6 +13,7 @@ import (
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/config"
 	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/engine/vllm"
 	"github.com/bambash/spork/internal/fetch"
 	"github.com/bambash/spork/internal/store"
 )
@@ -250,7 +251,7 @@ func uvLeftovers(root string) (versions, other []string, err error) {
 // of the user.
 func uvEnv(environ []string, layout config.Layout) ([]string, error) {
 	return engine.BuildEnv(environ, engine.EnvSpec{
-		Inherit: []string{"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "ALL_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR"},
+		Inherit: vllm.InstallInheritedNames(),
 		Refuse:  []string{"UV_*", "VIRTUAL_ENV", "CONDA_*"},
 		Set: map[string]string{
 			"UV_CACHE_DIR":          filepath.Join(layout.CacheDir(), "uv"),

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -360,5 +361,31 @@ func TestTheRecordKeepsTheRepositoryOfAManagedCopy(t *testing.T) {
 	}
 	if strings.Count(string(data), `"repo"`) != 1 {
 		t.Errorf("the file holds %d repo keys, want 1: a copy without a repository writes none", strings.Count(string(data), `"repo"`))
+	}
+}
+
+func TestTheRecordKeepsTheWheelAndTheIndexesOfAnInstall(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	s := Open(path, nil, nil, nil)
+	dir := filepath.Join(t.TempDir(), "engines", "vllm", "0.2.2")
+	inst := engine.Installation{Engine: engine.VLLM, Version: "0.32.0", Root: dir, Health: engine.HealthOK}
+	m := Managed{
+		Channel: "port", Tag: "v0.2.2", Archive: "vllm-for-rtx-spark-0.2.2-win_arm64.zip",
+		Wheel: "vllm-0.32.0+rtx_spark.0.2.2-cp313-cp313-win_arm64.whl", WheelSHA256: strings.Repeat("ef", 32),
+		Indexes: []string{"https://pypi.nvidia.com/nvtorch_oot/", "https://pypi.org/simple"},
+		Check:   checkPassed,
+	}
+	r, err := s.NoteManaged(engine.VLLM, dir, inst, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := Open(path, nil, nil, nil)
+	got, ok := again.Get(r.ID)
+	if !ok || got.Managed == nil {
+		t.Fatalf("after a restart the record = %+v, want the managed facts", got)
+	}
+	g := got.Managed
+	if g.Wheel != m.Wheel || g.WheelSHA256 != m.WheelSHA256 || !slices.Equal(g.Indexes, m.Indexes) || g.Check != checkPassed {
+		t.Errorf("after a restart the facts = %+v, want the wheel, its hash, the indexes and the check kept", g)
 	}
 }
