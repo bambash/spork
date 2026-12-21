@@ -75,6 +75,9 @@ func TestForSource(t *testing.T) {
 		{"checkpoint qwen3_5_moe", Source{Kind: SourceCheckpoint, Architecture: "qwen3_5_moe"}, "0.10.0", nil},
 		{"gguf qwen35 at 0.10.0", Source{Kind: SourceGGUF, Architecture: "qwen35"}, "0.10.0", []string{"checkpoint-qwen35"}},
 		{"gguf qwen35 at 0.9.0", Source{Kind: SourceGGUF, Architecture: "qwen35"}, "0.9.0", nil},
+		{"checkpoint muse_glimmer", Source{Kind: SourceCheckpoint, Architecture: "muse_glimmer"}, "0.10.0", []string{"checkpoint-museglimmer"}},
+		{"checkpoint muse_glimmer_text", Source{Kind: SourceCheckpoint, Architecture: "muse_glimmer_text"}, "0.10.0", nil},
+		{"gguf muse_glimmer", Source{Kind: SourceGGUF, Architecture: "muse_glimmer"}, "0.10.0", nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -86,6 +89,32 @@ func TestForSource(t *testing.T) {
 				t.Errorf("ForSource = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestRecipeSizeFactors pins the measured factor of the Qwen3.5 recipe. The other
+// recipes keep the estimate.
+func TestRecipeSizeFactors(t *testing.T) {
+	if got := mustRecipe(t, "checkpoint-qwen35").SizeFactor; got != 0.985 {
+		t.Errorf("checkpoint-qwen35 SizeFactor = %v, want 0.985", got)
+	}
+	for _, r := range Recipes() {
+		if r.ID != "checkpoint-qwen35" && r.SizeFactor != sizeFactor {
+			t.Errorf("recipe %s SizeFactor = %v, want the estimate %v", r.ID, r.SizeFactor, sizeFactor)
+		}
+	}
+}
+
+// TestRecipeFamilyRowsReturnACopy checks that a change to the rows of the families
+// does not change the table: the maps and the slices of the rules are copies.
+func TestRecipeFamilyRowsReturnACopy(t *testing.T) {
+	first := mustRecipe(t, "checkpoint-qwen35")
+	first.Config.TextInts["linear_num_value_heads"] = 32
+	first.Config.TextAbsent[0] = "changed"
+	first.GGUFArchitectures[0] = "changed"
+	second := mustRecipe(t, "checkpoint-qwen35")
+	if second.Config.TextInts["linear_num_value_heads"] != 48 || second.Config.TextAbsent[0] != "num_experts" || second.GGUFArchitectures[0] != "qwen35" {
+		t.Errorf("a change to the result changed the table: %+v", second.Config)
 	}
 }
 

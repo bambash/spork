@@ -17,6 +17,8 @@ import {
   CodePrepRecipeNotFound,
   CodePrepRecipeNotForSource,
   CodePrepSourceNotFound,
+  CodePrepSourceNotNVFP4,
+  CodePrepSourceShapeUnsupported,
   CodePrepSourceUnreadable,
   PrepFailureConverter,
   PrepFailureConverterDownload,
@@ -26,9 +28,14 @@ import {
   PrepFailureOutputExists,
   PrepFailurePublish,
   PrepFailureVerify,
+  PrepFoundGGUF,
+  PrepFoundNone,
+  PrepFoundOther,
   PrepJobDone,
   PrepJobFailed,
   PrepJobRunning,
+  PrepNeedNVFP4,
+  PrepNeedNVFP4ModelOptMixed,
   PrepNoticeNoDrafter,
   PrepNoticeRAMUnknown,
   PrepNoticeSpaceUnknown,
@@ -46,7 +53,9 @@ import {
   blockerText,
   commandText,
   durationText,
+  elapsedText,
   failureKey,
+  foundKey,
   isPrepMissing,
   lastEndedJob,
   noticeKey,
@@ -55,6 +64,7 @@ import {
   recipeKey,
   recipeLabel,
   runningJob,
+  shownDoneBytes,
   sourcesWithRecipes,
   stateKey,
   warningKeys,
@@ -116,6 +126,52 @@ describe("progressPercent", () => {
   });
 });
 
+describe("shownDoneBytes", () => {
+  test("shows the done bytes that are part of the total", () => {
+    expect(shownDoneBytes(job({ done_bytes: 29, total_bytes: 100 }))).toBe(29);
+  });
+
+  test("shows the total, not more, when the done bytes pass an estimate of the total", () => {
+    expect(shownDoneBytes(job({ done_bytes: 250, total_bytes: 100 }))).toBe(100);
+  });
+
+  test("shows the done bytes as they are without a total", () => {
+    expect(shownDoneBytes(job({ done_bytes: 5, total_bytes: 0 }))).toBe(5);
+  });
+});
+
+describe("elapsedText", () => {
+  const start = "2026-12-20T10:00:00Z";
+  const at = (seconds: number): number => Date.parse(start) + seconds * 1000;
+
+  test.each([
+    [0, "0:00"],
+    [3, "0:03"],
+    [65, "1:05"],
+    [3599, "59:59"],
+    [3600 + 2 * 60 + 5, "1:02:05"],
+  ])("shows %i seconds since the start as %s", (seconds, text) => {
+    expect(elapsedText(start, at(seconds))).toBe(text);
+  });
+
+  test("shows 0:00 for a moment before the start", () => {
+    expect(elapsedText(start, at(-5))).toBe("0:00");
+  });
+
+  test("shows nothing for a start time that cannot be read", () => {
+    expect(elapsedText("not a time", at(5))).toBeNull();
+  });
+
+  test("shows nothing for a start before the year 2000, such as a zero time from the daemon", () => {
+    expect(elapsedText("0001-01-01T00:00:00Z", at(5))).toBeNull();
+    expect(elapsedText("1999-12-31T23:59:59Z", at(5))).toBeNull();
+  });
+
+  test("shows the time for a start in the year 2000", () => {
+    expect(elapsedText("2000-01-01T00:00:00Z", Date.parse("2000-01-01T00:00:07Z"))).toBe("0:07");
+  });
+});
+
 describe("blockerText", () => {
   test.each([
     [CodePrepNoEngine, {}, "Install Basalt on the Engines page first."],
@@ -160,6 +216,67 @@ describe("blockerText", () => {
       "Spork cannot start prep now. The daemon log has the cause.",
     );
   });
+
+  test.each([
+    [PrepFoundGGUF, "This recipe converts only an NVFP4 checkpoint. This model is a GGUF file."],
+    [PrepFoundNone, "This recipe converts only an NVFP4 checkpoint. config.json of this model names no quantization."],
+    [PrepFoundOther, "This recipe converts only an NVFP4 checkpoint. config.json of this model names another quantization."],
+  ])("gives the NVFP4 refusal with the found value %s", (found, text) => {
+    expect(blockerText(t, { code: CodePrepSourceNotNVFP4, detail: { need: PrepNeedNVFP4, found } })).toBe(text);
+  });
+
+  test("gives the Muse Glimmer refusal for the MIXED_PRECISION export", () => {
+    const text = blockerText(t, {
+      code: CodePrepSourceNotNVFP4,
+      detail: { need: PrepNeedNVFP4ModelOptMixed, found: PrepFoundNone },
+    });
+    expect(text).toBe(
+      "This recipe converts only an NVFP4 checkpoint that NVIDIA Model Optimizer exported with MIXED_PRECISION, as Meta's release is. config.json of this model names no quantization.",
+    );
+  });
+
+  test("drops the second sentence for an unknown found value", () => {
+    expect(blockerText(t, { code: CodePrepSourceNotNVFP4, detail: { need: PrepNeedNVFP4, found: "future" } })).toBe(
+      "This recipe converts only an NVFP4 checkpoint.",
+    );
+  });
+
+  test("gives the Qwen3.5 size refusal with the size that works", () => {
+    expect(
+      blockerText(t, { code: CodePrepSourceShapeUnsupported, detail: { key: "num_experts" } }, "checkpoint-qwen35"),
+    ).toBe(
+      "The converter takes only the 27B size of the Qwen3.5 family. Another size does not convert, in any format.",
+    );
+  });
+
+  test("gives the general size refusal, with no other download that helps, for another recipe", () => {
+    expect(
+      blockerText(t, { code: CodePrepSourceShapeUnsupported, detail: { key: "num_experts" } }, "checkpoint-museglimmer"),
+    ).toBe(
+      "The converter does not take this size of the model family. Another download of the same size does not convert either.",
+    );
+  });
+
+  test("gives the general size refusal when no recipe is named", () => {
+    expect(blockerText(t, { code: CodePrepSourceShapeUnsupported, detail: {} })).toBe(
+      "The converter does not take this size of the model family. Another download of the same size does not convert either.",
+    );
+  });
+});
+
+describe("foundKey", () => {
+  test.each([
+    [PrepFoundGGUF, "prep.source.found.gguf"],
+    [PrepFoundNone, "prep.source.found.none"],
+    [PrepFoundOther, "prep.source.found.other"],
+  ])("names the found value %s", (found, key) => {
+    expect(foundKey(found)).toBe(key);
+  });
+
+  test("gives no text for a value that this workbench does not know", () => {
+    expect(foundKey("future")).toBeNull();
+    expect(foundKey(undefined)).toBeNull();
+  });
 });
 
 describe("failureKey", () => {
@@ -187,6 +304,8 @@ describe("recipeKey", () => {
     ["gguf-glm5next", "prep.recipe.gguf-glm5next"],
     ["checkpoint-qwen4moe", "prep.recipe.checkpoint-qwen4moe"],
     ["checkpoint-deepseek41", "prep.recipe.checkpoint-deepseek41"],
+    ["checkpoint-qwen35", "prep.recipe.checkpoint-qwen35"],
+    ["checkpoint-museglimmer", "prep.recipe.checkpoint-museglimmer"],
   ])("names the recipe %s", (id, key) => {
     expect(recipeKey(id)).toBe(key);
   });
@@ -296,10 +415,11 @@ describe("the list of jobs", () => {
       sources: [
         { model_id: "a", title: "A", source: "gguf", size_bytes: 1, architecture: "x", recipes: ["gguf-glm5next"] },
         { model_id: "b", title: "B", source: "gguf", size_bytes: 1, architecture: "y", recipes: [] },
+        { model_id: "c", title: "C", source: "gguf", size_bytes: 1, architecture: "qwen35", recipes: ["checkpoint-qwen35"] },
       ],
       jobs: [],
     };
-    expect(sourcesWithRecipes(overview).map((source) => source.model_id)).toEqual(["a"]);
+    expect(sourcesWithRecipes(overview).map((source) => source.model_id)).toEqual(["a", "c"]);
   });
 });
 

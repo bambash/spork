@@ -23,6 +23,8 @@ import {
   CodePrepRecipeNotFound,
   CodePrepRecipeNotForSource,
   CodePrepSourceNotFound,
+  CodePrepSourceNotNVFP4,
+  CodePrepSourceShapeUnsupported,
   CodePrepSourceUnreadable,
   PrepFailureConverter,
   PrepFailureConverterDownload,
@@ -32,11 +34,15 @@ import {
   PrepFailureOutputExists,
   PrepFailurePublish,
   PrepFailureVerify,
+  PrepFoundGGUF,
+  PrepFoundNone,
+  PrepFoundOther,
   PrepJobCancelled,
   PrepJobDone,
   PrepJobFailed,
   PrepJobInterrupted,
   PrepJobRunning,
+  PrepNeedNVFP4ModelOptMixed,
   PrepNoticeConverterDownload,
   PrepNoticeNoDrafter,
   PrepNoticeRAMUnknown,
@@ -164,6 +170,10 @@ export function recipeKey(id: string): StringKey {
       return "prep.recipe.checkpoint-qwen4moe";
     case "checkpoint-deepseek41":
       return "prep.recipe.checkpoint-deepseek41";
+    case "checkpoint-qwen35":
+      return "prep.recipe.checkpoint-qwen35";
+    case "checkpoint-museglimmer":
+      return "prep.recipe.checkpoint-museglimmer";
     default:
       return "prep.recipe.unknown";
   }
@@ -197,12 +207,30 @@ function detailSize(t: Translate, value: unknown): string {
   return sizeText(t, typeof value === "number" ? value : undefined) ?? t("prep.plan.unknown");
 }
 
+/** The key of the second sentence of a refusal for a source that is not NVFP4, or null for a value that this workbench does not know. */
+export function foundKey(found: unknown): StringKey | null {
+  switch (found) {
+    case PrepFoundGGUF:
+      return "prep.source.found.gguf";
+    case PrepFoundNone:
+      return "prep.source.found.none";
+    case PrepFoundOther:
+      return "prep.source.found.other";
+    default:
+      return null;
+  }
+}
+
 /**
  * Returns the text that says why a start is refused, from the code of a
  * blocker and its detail. A code that this workbench does not know, from a
  * newer daemon, gets the general text.
  */
-export function blockerText(t: Translate, blocker: Pick<PrepBlocker, "code" | "detail">): string {
+export function blockerText(
+  t: Translate,
+  blocker: Pick<PrepBlocker, "code" | "detail">,
+  recipeID = "",
+): string {
   const detail = blocker.detail;
   switch (blocker.code) {
     case CodePrepNoEngine:
@@ -237,6 +265,20 @@ export function blockerText(t: Translate, blocker: Pick<PrepBlocker, "code" | "d
         free: detailSize(t, detail["free_bytes"]),
         need: detailSize(t, detail["need_bytes"]),
       });
+    case CodePrepSourceNotNVFP4: {
+      const base =
+        detail["need"] === PrepNeedNVFP4ModelOptMixed
+          ? "prep.blocker.prep_source_not_nvfp4.modelopt"
+          : "prep.blocker.prep_source_not_nvfp4.nvfp4";
+      const found = foundKey(detail["found"]);
+      // A value that this workbench does not know leaves out the second sentence.
+      return found === null ? t(base, { found: "" }).trim() : t(base, { found: t(found) });
+    }
+    case CodePrepSourceShapeUnsupported:
+      // The text names the size that works for the recipe. Other recipes get the general text.
+      return recipeID === "checkpoint-qwen35"
+        ? t("prep.blocker.prep_source_shape_unsupported.qwen35")
+        : t("prep.blocker.prep_source_shape_unsupported");
     case CodePrepSourceUnreadable:
       return t("prep.blocker.prep_source_unreadable", { file: detailText(t, detail["file"]) });
     case CodePrepNameReserved:
@@ -249,9 +291,9 @@ export function blockerText(t: Translate, blocker: Pick<PrepBlocker, "code" | "d
 }
 
 /** The text of a refused request: the blocker text for a code of prep, and the message of the error for the rest. */
-export function refusalText(t: Translate, error: unknown): string {
+export function refusalText(t: Translate, error: unknown, recipeID = ""): string {
   if (error instanceof ApiError && error.code.startsWith("prep_")) {
-    return blockerText(t, { code: error.code, detail: error.detail });
+    return blockerText(t, { code: error.code, detail: error.detail }, recipeID);
   }
   return messageOf(t, error);
 }
@@ -377,6 +419,38 @@ export function durationText(t: Translate, seconds: number | null): string | nul
 /** Joins a command line for the reader: an argument with a space gets quotes. Nothing here is run. */
 export function commandText(argv: readonly string[]): string {
   return argv.map((arg) => (/\s/.test(arg) ? `"${arg}"` : arg)).join(" ");
+}
+
+/**
+ * Returns the bytes done that a running job shows. The total is an estimate,
+ * so the done bytes never show more than the total.
+ */
+export function shownDoneBytes(job: PrepJob): number {
+  return job.total_bytes > 0 ? Math.min(job.done_bytes, job.total_bytes) : job.done_bytes;
+}
+
+/** The earliest start that the clock trusts: a zero time from the daemon is before it. */
+const EARLIEST_START = Date.UTC(2000, 0, 1);
+
+/**
+ * Returns the time since a job started as m:ss, or h:mm:ss from one hour on.
+ * It returns null for a start time that cannot be read, and for one before the
+ * year 2000, such as a zero time from the daemon. A moment before the start
+ * shows 0:00.
+ */
+export function elapsedText(startedAt: string, now: number): string | null {
+  const started = Date.parse(startedAt);
+  if (!Number.isFinite(started) || started < EARLIEST_START) {
+    return null;
+  }
+  const total = Math.max(0, Math.floor((now - started) / 1000));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = String(total % 60).padStart(2, "0");
+  if (hours > 0) {
+    return `${hours}:${String(minutes).padStart(2, "0")}:${seconds}`;
+  }
+  return `${minutes}:${seconds}`;
 }
 
 /** Returns the job that runs now, or null. */
