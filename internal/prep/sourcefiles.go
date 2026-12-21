@@ -18,55 +18,85 @@ const maxFolderEntries = 10000
 
 // numberedShard matches the name of a numbered shard as the converter's Checkpoint
 // does: the whole name, and any number of digits (Unicode decimal digits, as Python's
-// \d matches them).
+// \d matches them). The match is case-sensitive, as the converter's regular expression
+// is, even on a file system that ignores case.
 var numberedShard = regexp.MustCompile(`^model-\p{Nd}+-of-\p{Nd}+\.safetensors$`)
 
 // errFolderTooLarge is the error of a folder with more entries than maxFolderEntries.
 var errFolderTooLarge = errors.New("checkpoint folder has too many entries")
 
-// folderNames is the list of a folder: each entry name maps to true when the entry is
-// not a directory. Prep reads names only. It opens no entry.
-type folderNames map[string]bool
+// folderNames is the list of one folder. Prep reads names only. It opens no entry.
+type folderNames struct {
+	// isFile maps each name to true when an entry of that name is not a directory. The
+	// key is the name as the rule compares it: folded when the file system ignores case.
+	isFile map[string]bool
+	// files lists the names of the entries that are not directories, as the file system
+	// gives them. The shard pattern is matched against these.
+	files []string
+}
 
 // listFolder reads the names of the entries of the folder, at most maxFolderEntries+1
-// of them. An operating-system error names the folder, so the caller logs no text of it.
-func listFolder(dir string) (folderNames, error) {
+// of them. The fold argument says whether the names compare with their case folded. An
+// operating-system error names the folder, so the caller logs no text of it.
+func listFolder(dir string, fold bool) (folderNames, error) {
 	f, err := os.Open(dir)
 	if err != nil {
-		return nil, fmt.Errorf("open folder: %w", err)
+		return folderNames{}, fmt.Errorf("open folder: %w", err)
 	}
 	defer func() { _ = f.Close() }()
 	entries, err := f.ReadDir(maxFolderEntries + 1)
 	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("list folder: %w", err)
+		return folderNames{}, fmt.Errorf("list folder: %w", err)
 	}
 	if len(entries) > maxFolderEntries {
-		return nil, errFolderTooLarge
+		return folderNames{}, errFolderTooLarge
 	}
-	names := make(folderNames, len(entries))
+	out := folderNames{isFile: make(map[string]bool, len(entries))}
 	for _, e := range entries {
-		names[e.Name()] = !e.IsDir()
+		if e.IsDir() {
+			continue
+		}
+		out.isFile[foldName(e.Name(), fold)] = true
+		out.files = append(out.files, e.Name())
 	}
-	return names, nil
+	return out, nil
 }
 
-// sourceFolder is the view of a checkpoint folder that the file check reads. The
-// names of the top folder are read first. A folder directly under it is read only when
-// a rule asks for its names, and at most once.
+// foldName returns the name as a rule compares it. With fold set, the ASCII letters are
+// lowercase, as they are where the file system ignores case. Every name that a rule
+// names is ASCII, so folding the ASCII letters is the whole fold. Other bytes stay, as
+// engine.FoldPath keeps them.
+func foldName(name string, fold bool) string {
+	if !fold {
+		return name
+	}
+	b := []byte(name)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
+}
+
+// sourceFolder is the view of a checkpoint folder that the file check reads. The names
+// of the top folder are read first. A folder directly under it is read only when a rule
+// asks for its names, and at most once.
 type sourceFolder struct {
-	dir string
-	top folderNames
-	sub map[string]folderNames
+	dir  string
+	fold bool
+	top  folderNames
+	sub  map[string]folderNames
 }
 
-// openSourceFolder lists the top folder of a checkpoint. An error here stops the
-// check, so the caller does not judge the folder.
-func openSourceFolder(dir string) (*sourceFolder, error) {
-	top, err := listFolder(dir)
+// openSourceFolder lists the top folder of a checkpoint. An error here stops the check,
+// so the caller does not judge the folder.
+func openSourceFolder(dir string, fold bool) (*sourceFolder, error) {
+	top, err := listFolder(dir, fold)
 	if err != nil {
 		return nil, err
 	}
-	return &sourceFolder{dir: dir, top: top, sub: map[string]folderNames{}}, nil
+	return &sourceFolder{dir: dir, fold: fold, top: top, sub: map[string]folderNames{}}, nil
 }
 
 // listSub returns the names of the folder directly under the top folder. A folder that
@@ -76,9 +106,9 @@ func (f *sourceFolder) listSub(name string) (folderNames, error) {
 	if names, ok := f.sub[name]; ok {
 		return names, nil
 	}
-	names, err := listFolder(filepath.Join(f.dir, name))
+	names, err := listFolder(filepath.Join(f.dir, name), f.fold)
 	if errors.Is(err, errFolderTooLarge) {
-		return nil, err
+		return folderNames{}, err
 	}
 	if err != nil {
 		names = folderNames{}
@@ -92,13 +122,13 @@ func (f *sourceFolder) listSub(name string) (folderNames, error) {
 func (f *sourceFolder) isFile(rel string) (bool, error) {
 	sub, name, nested := strings.Cut(rel, "/")
 	if !nested {
-		return f.top[sub], nil
+		return f.top.isFile[foldName(sub, f.fold)], nil
 	}
 	names, err := f.listSub(sub)
 	if err != nil {
 		return false, err
 	}
-	return names[name], nil
+	return names.isFile[foldName(name, f.fold)], nil
 }
 
 // hasShard reports whether the folder named dir ("" for the top folder) holds a file
@@ -111,8 +141,8 @@ func (f *sourceFolder) hasShard(dir string) (bool, error) {
 			return false, err
 		}
 	}
-	for name, isFile := range names {
-		if isFile && numberedShard.MatchString(name) {
+	for _, name := range names.files {
+		if numberedShard.MatchString(name) {
 			return true, nil
 		}
 	}
@@ -154,50 +184,53 @@ func checkFiles(f *sourceFolder, rule FileRule) (string, map[string]any, error) 
 		}
 	}
 	if len(rule.Tokenizer) > 0 {
-		met, err := f.anyLayoutMet(rule.Tokenizer)
+		missing, met, err := f.tokenizerGap(rule.Tokenizer)
 		if err != nil {
 			return "", nil, err
 		}
 		if !met {
-			return apitypes.CodePrepSourceFileMissing, map[string]any{
-				"file": rule.Tokenizer[0][0],
-				"need": apitypes.PrepNeedFile,
-			}, nil
+			return apitypes.CodePrepSourceFileMissing, map[string]any{"file": missing, "need": apitypes.PrepNeedFile}, nil
 		}
 	}
 	return "", nil, nil
 }
 
+// tokenizerGap tries the layouts in order. It reports true when one layout has every one
+// of its files. Otherwise it returns the first missing file of the layout that has the
+// most of its files present; a tie goes to the first such layout. A folder under the top
+// folder is read only when no earlier layout is met.
+func (f *sourceFolder) tokenizerGap(layouts [][]string) (string, bool, error) {
+	best, bestPresent := "", -1
+	for _, layout := range layouts {
+		present, first := 0, ""
+		for _, name := range layout {
+			ok, err := f.isFile(name)
+			if err != nil {
+				return "", false, err
+			}
+			if ok {
+				present++
+			} else if first == "" {
+				first = name
+			}
+		}
+		if first == "" {
+			return "", true, nil
+		}
+		if present > bestPresent {
+			best, bestPresent = first, present
+		}
+	}
+	return best, false, nil
+}
+
 // checkSourceFiles lists the top folder of the checkpoint at dir and checks the rule
-// against it. An error means that the folder cannot be judged, and the caller does not
-// refuse it.
-func checkSourceFiles(dir string, rule FileRule) (string, map[string]any, error) {
-	f, err := openSourceFolder(dir)
+// against it. The fold argument says whether the names compare with their case folded.
+// An error means that the folder cannot be judged, and the caller does not refuse it.
+func checkSourceFiles(dir string, rule FileRule, fold bool) (string, map[string]any, error) {
+	f, err := openSourceFolder(dir, fold)
 	if err != nil {
 		return "", nil, err
 	}
 	return checkFiles(f, rule)
-}
-
-// anyLayoutMet reports whether one layout has every one of its files. The layouts are
-// tried in order, so a folder under the top folder is read only when no earlier layout
-// is met.
-func (f *sourceFolder) anyLayoutMet(layouts [][]string) (bool, error) {
-	for _, layout := range layouts {
-		met := true
-		for _, name := range layout {
-			ok, err := f.isFile(name)
-			if err != nil {
-				return false, err
-			}
-			if !ok {
-				met = false
-				break
-			}
-		}
-		if met {
-			return true, nil
-		}
-	}
-	return false, nil
 }

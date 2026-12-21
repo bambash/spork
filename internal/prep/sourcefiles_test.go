@@ -230,13 +230,14 @@ func TestCheckSourceFilesFollowsTheConverter(t *testing.T) {
 		{name: "tensors is a file and holds no shard", recipe: "checkpoint-qwen35", names: append([]string{"tensors"}, tokenizers...), file: shardFile, need: apitypes.PrepNeedNumberedShards},
 		{name: "tokenizer-compat holds both files", recipe: "checkpoint-qwen35", names: []string{"model-00001-of-00001.safetensors", "tokenizer-compat/tokenizer.json", "tokenizer-compat/tokenizer_config.json"}},
 		{name: "tokenizer-compat holds tokenizer.json and the top config", recipe: "checkpoint-qwen35", names: []string{"model-00001-of-00001.safetensors", "tokenizer-compat/tokenizer.json", "tokenizer_config.json"}},
-		{name: "tokenizer-compat holds the config only", recipe: "checkpoint-qwen35", names: []string{"model-00001-of-00001.safetensors", "tokenizer-compat/tokenizer_config.json"}, file: "tokenizer.json", need: apitypes.PrepNeedFile},
+		{name: "tokenizer-compat holds the config only", recipe: "checkpoint-qwen35", names: []string{"model-00001-of-00001.safetensors", "tokenizer-compat/tokenizer_config.json"}, file: "tokenizer-compat/tokenizer.json", need: apitypes.PrepNeedFile},
 		{name: "tokenizer-compat is a file", recipe: "checkpoint-qwen35", names: append([]string{"model-00001-of-00001.safetensors", "tokenizer-compat"}, tokenizers...)},
 		{name: "tokenizer-compat is a file and no top tokenizer", recipe: "checkpoint-qwen35", names: []string{"model-00001-of-00001.safetensors", "tokenizer-compat", "tokenizer_config.json"}, file: "tokenizer.json", need: apitypes.PrepNeedFile},
 		{name: "tiktoken.model with the top config", recipe: "checkpoint-qwen4moe", names: []string{"config.json", "model-00001-of-00001.safetensors", "tiktoken.model", "tokenizer_config.json"}},
-		{name: "tiktoken.model with the config in tokenizer-compat only", recipe: "checkpoint-qwen4moe", names: []string{"config.json", "model-00001-of-00001.safetensors", "tiktoken.model", "tokenizer-compat/tokenizer_config.json"}, file: "tokenizer.json", need: apitypes.PrepNeedFile},
+		{name: "tiktoken.model with the config in tokenizer-compat only", recipe: "checkpoint-qwen4moe", names: []string{"config.json", "model-00001-of-00001.safetensors", "tiktoken.model", "tokenizer-compat/tokenizer_config.json"}, file: "tokenizer_config.json", need: apitypes.PrepNeedFile},
+		{name: "tiktoken.model without a config names the config", recipe: "checkpoint-qwen4moe", names: []string{"config.json", "model-00001-of-00001.safetensors", "tiktoken.model"}, file: "tokenizer_config.json", need: apitypes.PrepNeedFile},
 		{name: "no tokenizer file", recipe: "checkpoint-qwen35", names: []string{"model-00001-of-00001.safetensors"}, file: "tokenizer.json", need: apitypes.PrepNeedFile},
-		{name: "tokenizer.json with no config in either place", recipe: "checkpoint-qwen35", names: []string{"model-00001-of-00001.safetensors", "tokenizer.json"}, file: "tokenizer.json", need: apitypes.PrepNeedFile},
+		{name: "tokenizer.json without a config names the config", recipe: "checkpoint-qwen35", names: []string{"model-00001-of-00001.safetensors", "tokenizer.json"}, file: "tokenizer_config.json", need: apitypes.PrepNeedFile},
 		{name: "a qwen4 folder with no config", recipe: "checkpoint-qwen4moe", names: []string{"model-00001-of-00001.safetensors", "tiktoken.model", "tokenizer_config.json"}, file: "config.json", need: apitypes.PrepNeedFile},
 		{name: "deepseek with the tokenizer in tokenizer-compat", recipe: "checkpoint-deepseek41", names: []string{"config.json", "model.safetensors.index.json", "tokenizer-compat/tokenizer.json", "tokenizer-compat/tokenizer_config.json"}, file: "tokenizer.json", need: apitypes.PrepNeedFile},
 		{name: "deepseek with the files on top", recipe: "checkpoint-deepseek41", names: []string{"config.json", "model.safetensors.index.json", "tokenizer.json", "tokenizer_config.json"}},
@@ -244,7 +245,7 @@ func TestCheckSourceFilesFollowsTheConverter(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := writeSourceFolder(t, tt.names...)
-			code, detail, err := checkSourceFiles(dir, ruleOf(t, tt.recipe))
+			code, detail, err := checkSourceFiles(dir, ruleOf(t, tt.recipe), false)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -121,6 +122,10 @@ type Service struct {
 	cur      *job      // guarded by mu; nil when no job runs
 	starting string    // guarded by mu; the ID that a Start reserved and has not committed, or ""
 	closed   bool      // guarded by mu; true after Close, and then no job starts
+	// foldNames is true when the file system ignores the case of a name, so the file
+	// check compares the names of a checkpoint folder with their case folded. It is set
+	// once, in New, from the platform.
+	foldNames bool
 }
 
 // New returns a service with the options. It fails when the home folder is not
@@ -176,6 +181,7 @@ func New(opts Options) (*Service, error) {
 		logsDir:   filepath.Join(opts.Layout.LogsDir(), "prep"),
 		life:      life,
 		endLife:   endLife,
+		foldNames: runtime.GOOS == "windows",
 	}, nil
 }
 
@@ -787,7 +793,7 @@ func (s *Service) preflight(ctx context.Context, req apitypes.PrepRequest, v sta
 	// The files of a checkpoint come after its config, and only when the config passed.
 	// A folder that cannot be listed is not judged here: the converter reports it.
 	if fits && !fileBad && !configBlocked && !r.Files.isZero() {
-		code, detail, err := checkSourceFiles(src.Path, r.Files)
+		code, detail, err := checkSourceFiles(src.Path, r.Files, s.foldNames)
 		if err != nil {
 			s.opts.Logger.Debug("the folder of a checkpoint cannot be judged", "model_id", req.ModelID)
 		} else if code != "" {
