@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import {
+  EngineChecksumForge,
   EngineInstallCancelled,
   EngineInstallDone,
   EngineInstallRunning,
@@ -16,6 +17,7 @@ import {
   lastEnded,
   newestRelease,
   otherReleases,
+  releaseInstallable,
   stepKey,
 } from "./installData";
 
@@ -120,6 +122,21 @@ describe("newestRelease", () => {
 
   test("gives null for an empty list", () => {
     expect(newestRelease(answerOf([]))).toBeNull();
+  });
+
+  test("a build tag that the daemon calls stable is the latest", () => {
+    const stable = release("b13559", { checksum: EngineChecksumForge, prerelease: false });
+    const build = release("b13560", { checksum: EngineChecksumForge, prerelease: true });
+    expect(newestRelease(answerOf([build, stable], "b13559"))?.version).toBe("b13559");
+    expect(newestRelease(answerOf([build, stable], ""))?.version).toBe("b13559");
+  });
+});
+
+describe("releaseInstallable", () => {
+  test("a release with an empty checksum label is not installable, whatever the daemon says", () => {
+    expect(releaseInstallable(release("1.0.0", { checksum: "", installable: true }))).toBe(false);
+    expect(releaseInstallable(release("1.0.0", { checksum: EngineChecksumForge, installable: true }))).toBe(true);
+    expect(releaseInstallable(release("1.0.0", { checksum: EngineChecksumForge, installable: false }))).toBe(false);
   });
 });
 

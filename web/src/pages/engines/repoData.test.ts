@@ -1,9 +1,21 @@
 import { describe, expect, test } from "vitest";
 
 import { ApiError } from "../../api/errors";
-import type { EngineRepository } from "../../api/types.gen";
+import { EngineChecksumForge, EngineChecksumPublisher, EngineChecksumSigned, type EngineRelease, type EngineRepository } from "../../api/types.gen";
 import { translate, type Translate } from "../../strings";
-import { blockedKey, fieldErrorOf, hasNoRepository, isDefaultRepository, trustLabel, trustTextKey } from "./repoData";
+import {
+  blockedKey,
+  checksumKey,
+  chosenSource,
+  fieldErrorOf,
+  hasNoRepository,
+  isDefaultRepository,
+  sourceChoiceLabel,
+  sourceNameKey,
+  trustLabel,
+  trustTextKey,
+  unavailableKey,
+} from "./repoData";
 
 const t: Translate = (key, vars) => translate(key, true, vars);
 
@@ -83,5 +95,49 @@ describe("fieldErrorOf", () => {
   test("gives nothing for a refusal that is not about the field", () => {
     expect(fieldErrorOf(t, new ApiError(500, "file_unwritable", "Invented.", {}))).toBeUndefined();
     expect(fieldErrorOf(t, new Error("plain"))).toBeUndefined();
+  });
+});
+
+describe("the builds of llama.cpp", () => {
+  test("maps each source to its label", () => {
+    expect(sourceChoiceLabel(t, { id: "upstream", repository: "ggml-org/llama.cpp" })).toBe("Upstream: ggml-org/llama.cpp");
+    expect(sourceChoiceLabel(t, { id: "unsloth", repository: "unslothai/llama.cpp" })).toBe("Unsloth: unslothai/llama.cpp");
+    expect(sourceChoiceLabel(t, { id: "other", repository: "someone/fork" })).toBe("someone/fork");
+    expect(sourceNameKey("upstream")).toBe("engines.source.upstream");
+    expect(sourceNameKey("unsloth")).toBe("engines.source.unsloth");
+    expect(sourceNameKey("")).toBeUndefined();
+  });
+
+  test("marks the build whose repository the form names, and no build for another repository", () => {
+    const repo = repoOf({
+      default: "ggml-org/llama.cpp",
+      channels: [
+        { id: "upstream", repository: "ggml-org/llama.cpp" },
+        { id: "unsloth", repository: "unslothai/llama.cpp" },
+      ],
+    });
+    expect(chosenSource(repo, "")).toBe("upstream");
+    expect(chosenSource(repo, "  UnslothAI/llama.cpp ")).toBe("unsloth");
+    expect(chosenSource(repo, "unslothai/llama.cpp")).toBe("unsloth");
+    expect(chosenSource(repo, "someone/fork")).toBe("");
+    expect(chosenSource({ ...repo, problem: "Spork cannot follow it." }, "")).toBe("");
+  });
+
+  test("maps each checksum label to its sentence and names no other label", () => {
+    expect(checksumKey(EngineChecksumForge)).toBe("engines.release.checksum.forgeDigest");
+    expect(checksumKey(EngineChecksumPublisher)).toBe("engines.release.checksum.publisher");
+    expect(checksumKey(EngineChecksumSigned)).toBeUndefined();
+    expect(checksumKey("")).toBeUndefined();
+  });
+
+  test("gives the no-checksum reason for a release with an empty checksum label", () => {
+    const release: EngineRelease = {
+      checksum: "", version: "1.0.0", tag: "v1.0.0", published_at: null, prerelease: false, notes: "",
+      notes_cut: false, signed: false, archive_bytes: 1, installed: false, newer: false, verified: false,
+      installable: true, blocked: "",
+    };
+    expect(unavailableKey(release)).toBe("engines.release.blocked.noChecksum");
+    expect(unavailableKey({ ...release, checksum: EngineChecksumForge, installable: false })).toBe("engines.release.blocked.other");
+    expect(unavailableKey({ ...release, installable: false, blocked: "no_archive" })).toBe("engines.release.blocked.noArchive");
   });
 });

@@ -17,6 +17,7 @@ import {
   lastEnded,
   newestRelease,
   otherReleases,
+  releaseInstallable,
   useCancelInstall,
   useCheckReleases,
   useEngineInstalls,
@@ -24,7 +25,7 @@ import {
   useStartInstall,
 } from "./installData";
 import { InstallProgress, InstallResult } from "./InstallViews";
-import { blockedKey } from "./repoData";
+import { checksumKey, sourceNameKey, unavailableKey } from "./repoData";
 import styles from "./Engines.module.css";
 
 /** Props of the releases of one engine. */
@@ -35,10 +36,15 @@ export interface ReleasePanelProps {
 /** The code that the daemon sends when an install of the engine already runs. */
 const RUNNING_CODE = "engine_install_running";
 
-/** A release whose install waits for the answer to the question before an unverified install. */
+/**
+ * A release whose install waits for the answer to the question before an
+ * unverified install. The repository is the one that the dialog showed when it
+ * opened, so a refresh of the list does not change the words under the person.
+ */
 interface Pending {
   readonly release: EngineRelease;
   readonly isNewest: boolean;
+  readonly repository: string;
 }
 
 /**
@@ -66,6 +72,10 @@ export function ReleasePanel({ engine }: ReleasePanelProps) {
   const ended = running === null ? lastEnded(jobs) : null;
   const canInstall = data?.can_install ?? false;
   const newest = data === undefined ? null : newestRelease(data);
+  const newestChecksum = newest === null ? undefined : checksumKey(newest.checksum);
+  const pendingChecksum = pending === null ? undefined : checksumKey(pending.release.checksum);
+  // An ID that Spork does not know has no name, so the list names no build.
+  const sourceKey = data === undefined ? undefined : sourceNameKey(data.channel);
   const others = data === undefined ? [] : otherReleases(data.releases, newest);
   // A mirror of signed releases needs the acceptance, but the install checks the signature.
   const signedMirror = data?.releases.some((release) => release.signed && !release.verified) ?? false;
@@ -87,13 +97,13 @@ export function ReleasePanel({ engine }: ReleasePanelProps) {
     <Button
       size="small"
       variant={isNewest ? "primary" : "plain"}
-      disabled={!canInstall || running !== null || !release.installable}
+      disabled={!canInstall || running !== null || !releaseInstallable(release)}
       busy={start.isPending && start.variables?.version === release.version}
       onClick={() => {
         if (release.verified) {
           startInstall(release, isNewest);
         } else {
-          setPending({ release, isNewest });
+          setPending({ release, isNewest, repository: data?.repository ?? "" });
         }
       }}
     >
@@ -135,6 +145,9 @@ export function ReleasePanel({ engine }: ReleasePanelProps) {
         </Notice>
       ) : null}
 
+      {data !== undefined && sourceKey !== undefined ? (
+        <p className={styles.quiet}>{t("engines.release.source", { source: t(sourceKey) })}</p>
+      ) : null}
       {newest !== null && data !== undefined ? (
         <div className={styles.release}>
           <p className={styles.text}>
@@ -152,14 +165,15 @@ export function ReleasePanel({ engine }: ReleasePanelProps) {
                 {trustBadge(newest)}
               </div>
               <p className={styles.quiet}>
-                {!newest.installable
-                  ? t(blockedKey(newest.blocked))
+                {!releaseInstallable(newest)
+                  ? t(unavailableKey(newest))
                   : installPlan(engine, newest, true).kind === "update"
                     ? t("engines.release.update.hint", { size: sizeOf(newest) })
                     : t("engines.release.install.hint", { size: sizeOf(newest) })}
               </p>
             </>
           )}
+          {newestChecksum !== undefined ? <p className={styles.quiet}>{t(newestChecksum)}</p> : null}
           {newest.notes !== "" ? (
             <details>
               <summary>{t("engines.release.notes")}</summary>
@@ -190,7 +204,7 @@ export function ReleasePanel({ engine }: ReleasePanelProps) {
                 {installButton(release, false)}
                 {release.prerelease ? <Badge>{t("engines.release.prerelease")}</Badge> : null}
                 {trustBadge(release)}
-                {release.installable ? null : <span className={styles.quiet}>{t(blockedKey(release.blocked))}</span>}
+                {releaseInstallable(release) ? null : <span className={styles.quiet}>{t(unavailableKey(release))}</span>}
               </li>
             ))}
           </ul>
@@ -243,15 +257,17 @@ export function ReleasePanel({ engine }: ReleasePanelProps) {
             </>
           }
         >
+          {/* With a checksum sentence, the sentence says where the checksum comes from, so the body does not. */}
           <p className={styles.text}>
-            {t("engines.release.confirm.body", {
+            {t(pendingChecksum === undefined ? "engines.release.confirm.body" : "engines.release.confirm.bodyChecksum", {
               engine: engine.name,
               version: pending.release.version,
-              repo: data?.repository ?? "",
+              repo: pending.repository,
             })}
           </p>
           <p className={styles.text}>{t("engines.release.confirm.runs")}</p>
           {pending.release.signed ? <p className={styles.text}>{t("engines.release.confirm.signed")}</p> : null}
+          {pendingChecksum !== undefined ? <p className={styles.text}>{t(pendingChecksum)}</p> : null}
         </Dialog>
       ) : null}
     </section>
