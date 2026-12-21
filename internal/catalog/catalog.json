@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "version": 1,
+  "version": 2,
   "families": [
     {
       "id": "qwen4-35b-a3b",
@@ -14,7 +14,13 @@
           "quant": "NVFP4",
           "engine": "basalt",
           "engine_provenance": { "field_note": "FN-39", "source": "" },
-          "download": null,
+          "download": {
+            "repo": "jesdga/Qwen4-35B-A3B-Basalt",
+            "revision": "e986e975935d96b01f491dd9f9bf4ca9dce112d5",
+            "choice": "pack:Qwen4-35B-A3B-NVFP4.basalt",
+            "size_bytes": 34384266513,
+            "provenance": { "field_note": "", "source": "Basalt README: pack repositories" }
+          },
           "measurements": [
             {
               "device": "ASUS ProArt P16 (H7607BA)",
@@ -38,7 +44,13 @@
           "quant": "MXFP8",
           "engine": "basalt",
           "engine_provenance": { "field_note": "FN-39", "source": "" },
-          "download": null,
+          "download": {
+            "repo": "jesdga/Qwen4-35B-A3B-Basalt",
+            "revision": "e986e975935d96b01f491dd9f9bf4ca9dce112d5",
+            "choice": "pack:Qwen4-35B-A3B-MXFP8.basalt",
+            "size_bytes": 61871688510,
+            "provenance": { "field_note": "", "source": "Basalt README: pack repositories" }
+          },
           "measurements": [
             {
               "device": "ASUS ProArt P16 (H7607BA)",
@@ -53,6 +65,81 @@
               ]
             }
           ],
+          "note": "",
+          "note_provenance": null
+        }
+      ]
+    },
+    {
+      "id": "muse-glimmer-1.5",
+      "name": "Muse Glimmer 1.5",
+      "good_at": "",
+      "good_at_provenance": null,
+      "variants": [
+        {
+          "id": "muse-glimmer-1.5-nvfp4",
+          "format": "basalt_pack",
+          "quant": "NVFP4",
+          "engine": "basalt",
+          "engine_provenance": { "field_note": "", "source": "Basalt README: pack repositories" },
+          "download": {
+            "repo": "jesdga/Muse-Glimmer-1.5-Basalt",
+            "revision": "cc9927ff66a17699b784c3840ca2537e61a841d3",
+            "choice": "pack:Muse-Glimmer-1.5-30B-NVFP4.basalt",
+            "size_bytes": 19307681408,
+            "provenance": { "field_note": "", "source": "Basalt README: pack repositories" }
+          },
+          "measurements": [],
+          "note": "",
+          "note_provenance": null
+        }
+      ]
+    },
+    {
+      "id": "qwen3.8-flash-next",
+      "name": "Qwen3.8 Flash Next",
+      "good_at": "",
+      "good_at_provenance": null,
+      "variants": [
+        {
+          "id": "qwen3.8-flash-next-nvfp4-dq6-k",
+          "format": "basalt_pack",
+          "quant": "NVFP4-DQ6_K",
+          "engine": "basalt",
+          "engine_provenance": { "field_note": "", "source": "Basalt README: pack repositories" },
+          "download": {
+            "repo": "jesdga/Qwen3.8-Flash-Next-Basalt",
+            "revision": "b6a694483e1b7b5608b573830874ebaac1134359",
+            "choice": "pack:Qwen3.8-FN-NVFP4-DQ6_K.basalt",
+            "size_bytes": 131681979197,
+            "provenance": { "field_note": "", "source": "Basalt README: pack repositories" }
+          },
+          "measurements": [],
+          "note": "",
+          "note_provenance": null
+        }
+      ]
+    },
+    {
+      "id": "mistral-5-nano",
+      "name": "Mistral 5 Nano Preview",
+      "good_at": "",
+      "good_at_provenance": null,
+      "variants": [
+        {
+          "id": "mistral-5-nano-mxfp4",
+          "format": "basalt_pack",
+          "quant": "MXFP4",
+          "engine": "basalt",
+          "engine_provenance": { "field_note": "", "source": "Basalt README: pack repositories" },
+          "download": {
+            "repo": "jesdga/Mistral-5-Nano-Basalt",
+            "revision": "3a5683425369909fd2b9cb48fb8793567c6e156b",
+            "choice": "pack:Mistral-5-Nano-Preview-MXFP4.basalt",
+            "size_bytes": 59214119810,
+            "provenance": { "field_note": "", "source": "Basalt README: pack repositories" }
+          },
+          "measurements": [],
           "note": "",
           "note_provenance": null
         }

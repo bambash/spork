@@ -62,6 +62,51 @@ func TestEmbeddedCatalogPinsEveryRevision(t *testing.T) {
 	}
 }
 
+// The recommended picks are the variants with a download source, in the file
+// order. The values are the ones that the owner's list pins: a commit, a
+// choice and a size for each pack, all from the one publisher.
+func TestEmbeddedCatalogRecommendsTheFourOfficialPacks(t *testing.T) {
+	type pack struct {
+		id, repo, revision, choice string
+		size                       int64
+	}
+	want := []pack{
+		{"qwen4-35b-a3b-nvfp4", "jesdga/Qwen4-35B-A3B-Basalt", "e986e975935d96b01f491dd9f9bf4ca9dce112d5", "pack:Qwen4-35B-A3B-NVFP4.basalt", 34384266513},
+		{"qwen4-35b-a3b-mxfp8", "jesdga/Qwen4-35B-A3B-Basalt", "e986e975935d96b01f491dd9f9bf4ca9dce112d5", "pack:Qwen4-35B-A3B-MXFP8.basalt", 61871688510},
+		{"muse-glimmer-1.5-nvfp4", "jesdga/Muse-Glimmer-1.5-Basalt", "cc9927ff66a17699b784c3840ca2537e61a841d3", "pack:Muse-Glimmer-1.5-30B-NVFP4.basalt", 19307681408},
+		{"qwen3.8-flash-next-nvfp4-dq6-k", "jesdga/Qwen3.8-Flash-Next-Basalt", "b6a694483e1b7b5608b573830874ebaac1134359", "pack:Qwen3.8-FN-NVFP4-DQ6_K.basalt", 131681979197},
+		{"mistral-5-nano-mxfp4", "jesdga/Mistral-5-Nano-Basalt", "3a5683425369909fd2b9cb48fb8793567c6e156b", "pack:Mistral-5-Nano-Preview-MXFP4.basalt", 59214119810},
+	}
+	commit := regexp.MustCompile(`^[0-9a-f]{40}$`)
+	var got []pack
+	for _, f := range embedded(t).Families {
+		for _, v := range f.Variants {
+			if v.Download == nil {
+				continue
+			}
+			d := v.Download
+			got = append(got, pack{v.ID, d.Repo, d.Revision, d.Choice, d.SizeBytes})
+			if !strings.HasPrefix(d.Repo, "jesdga/") {
+				t.Errorf("variant %s: repo %q is not of the publisher of the packs", v.ID, d.Repo)
+			}
+			if !commit.MatchString(d.Revision) {
+				t.Errorf("variant %s: revision %q is not 40 lower-case hexadecimal digits", v.ID, d.Revision)
+			}
+			if !strings.HasPrefix(d.Choice, "pack:") || !strings.HasSuffix(d.Choice, ".basalt") {
+				t.Errorf("variant %s: choice %q is not a pack", v.ID, d.Choice)
+			}
+		}
+	}
+	if len(got) != len(want) {
+		t.Fatalf("the catalog recommends %d packs, want %d: %+v", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("pick %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
 // A measured speed names where it was measured and with which engine: the
 // engine that the variant was verified with.
 func TestEmbeddedSpeedsNameTheMachineAndTheEngine(t *testing.T) {
