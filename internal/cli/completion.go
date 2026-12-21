@@ -103,24 +103,60 @@ func completeEntries(ctx context.Context, deps *serveDeps, list refLister) []str
 	return entries
 }
 
-// completionEntry is the text of one entry: the ID, a tab, and the name. The
-// name passes plain, so a control character is an escape. An ID with a
-// character that a shell would act on is left out of the list: the shell
-// would split it, quote it, or run part of it. The name stays, escaped.
+// maxNameRunes is the longest description that a completion entry carries.
+const maxNameRunes = 80
+
+// completionEntry is the text of one entry: the ID, a tab, and the
+// description. The entry is left out when the ID is not safe. The description
+// is dropped, and the entry keeps the ID alone, when it is not safe. A shell
+// expands a word list, braces, a tilde, a dollar sign, and a pattern, so the
+// rules name the characters that pass, and refuse everything else.
 func completionEntry(r modelRef) (string, bool) {
-	if r.ID == "" || strings.IndexFunc(r.ID, shellRune) >= 0 {
+	if !safeID(r.ID) {
 		return "", false
 	}
 	name := plain(r.Name)
-	if name == "" {
+	if name == "" || !safeName(name) {
 		return r.ID, true
 	}
 	return r.ID + "\t" + name, true
 }
 
-// shellRune reports whether a shell would act on r inside a word: white
-// space, a control character, a quote, or one of the characters that expand,
-// separate, or redirect a command.
-func shellRune(r rune) bool {
-	return unicode.IsSpace(r) || unicode.IsControl(r) || strings.ContainsRune("'\"`$;&|<>\\", r)
+// safeID reports whether every character of id is an ASCII letter, an ASCII
+// digit, '.', '_', or '-', and id is not empty and does not start with '-'.
+// Spork makes its model IDs from these characters, so the rule drops no real
+// model.
+func safeID(id string) bool {
+	if id == "" || strings.HasPrefix(id, "-") {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		switch {
+		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9':
+		case c == '.', c == '_', c == '-':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// safeName reports whether every rune of name is a Unicode letter or digit, a
+// space, '.', '_', '-', or '+', and name is at most maxNameRunes runes.
+func safeName(name string) bool {
+	n := 0
+	for _, r := range name {
+		n++
+		if n > maxNameRunes {
+			return false
+		}
+		switch {
+		case unicode.IsLetter(r), unicode.IsDigit(r):
+		case r == ' ', r == '.', r == '_', r == '-', r == '+':
+		default:
+			return false
+		}
+	}
+	return true
 }

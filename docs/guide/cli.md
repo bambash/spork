@@ -156,9 +156,9 @@ source <(spork completion bash)
 To keep completion, add the same line to your profile: the file that `$PROFILE` names in PowerShell, or `~/.bashrc` in bash. For `zsh` and `fish`, use the same form with the shell name. Spork does not edit your profile.
 
 - `load` and `run` complete the model IDs of the library. `unload` and `logs` complete the model IDs of the instances.
-- Each entry shows the name of its model.
+- Each entry shows the name of its model when the name holds only letters, digits, spaces, and `.`, `_`, `-`, or `+`, in up to 80 characters.
 - Completion needs a running Spork. When Spork is not running, completion shows nothing, and it starts nothing.
-- Completion leaves out an ID that holds a space, a quote, or a character that a shell acts on.
+- Completion leaves out an ID that holds a character other than a letter, a digit, `.`, `_`, or `-`.
 
 ## Flags
 

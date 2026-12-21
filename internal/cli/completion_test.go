@@ -179,13 +179,14 @@ func TestCompletionSlowDaemonGivesNoEntriesInTime(t *testing.T) {
 	}
 }
 
-// TestCompletionSkipsIDsThatAShellWouldAct checks each character that a shell
-// acts on: an ID with one of them is left out.
+// TestCompletionSkipsIDsThatAShellWouldAct checks that an ID with a character
+// outside the allowed set is left out, and that a plain ID stays.
 func TestCompletionSkipsIDsThatAShellWouldAct(t *testing.T) {
 	bad := []string{
-		"demo a", "demo\tb", "demo\nb", "demo\"c", "demo'c", "demo`c", "demo$c",
-		"demo;c", "demo&c", "demo|c", "demo<c", "demo>c", `demo\c`, "demo\x07c",
-		"demo\x1b[2J", "demo\u00a0c", "",
+		"demo(a", "demo)a", "demo*a", "demo?a", "demo[a", "demo]a", "demo{a", "demo}a",
+		"demo#a", "demo~a", "demo!a", "demo%a", "demo$a", "demo`a", `demo"a`, "demo'a",
+		"demo a", "demo\ta", "demo\na", "demo\u00e8a", "-demo", "",
+		"demo;a", "demo&a", "demo|a", "demo<a", "demo>a", `demo\a`, "demo\x07a",
 	}
 	var models []apitypes.Model
 	for _, id := range bad {
@@ -201,14 +202,15 @@ func TestCompletionSkipsIDsThatAShellWouldAct(t *testing.T) {
 }
 
 // TestCompletionEscapesNames checks that a name with a control character, a
-// tab, or a line break is escaped, so that the entry stays on one line.
+// tab, or a line break gives the entry with no description, and that no raw
+// escape character reaches the shell.
 func TestCompletionEscapesNames(t *testing.T) {
 	f := &fakeFleet{models: []apitypes.Model{
 		{ID: "demo-escape", Name: "Mir\x1b[2Jpeque\tx\nnew"},
 	}}
 	got := completeCmd(t, newLoadCmd(fakeServeDeps(f)), "load", "")
 	got.wantCode(t, ExitOK)
-	want := `demo-escape` + "\t" + `Mir\u001b[2Jpeque\u0009x\u000anew`
+	want := "demo-escape"
 	if lines := completedLines(got); len(lines) != 1 || lines[0] != want {
 		t.Errorf("entries = %q, want %q", lines, want)
 	}
@@ -230,7 +232,17 @@ func TestCompletionEntryFilter(t *testing.T) {
 		{"no name", modelRef{ID: "demo-a"}, "demo-a", true},
 		{"unsafe ID", modelRef{ID: "demo a", Name: "X"}, "", false},
 		{"empty ID", modelRef{Name: "X"}, "", false},
-		{"escaped name", modelRef{ID: "demo-a", Name: "A\x07B"}, `demo-a` + "\t" + `A\u0007B`, true},
+		{"escaped name", modelRef{ID: "demo-a", Name: "A\x07B"}, "demo-a", true},
+		{"command substitution", modelRef{ID: "demo-a", Name: "$(x)"}, "demo-a", true},
+		{"backtick", modelRef{ID: "demo-a", Name: "a`x`"}, "demo-a", true},
+		{"brace list", modelRef{ID: "demo-a", Name: "{a,b}"}, "demo-a", true},
+		{"tilde", modelRef{ID: "demo-a", Name: "~x"}, "demo-a", true},
+		{"pattern", modelRef{ID: "demo-a", Name: "a*"}, "demo-a", true},
+		{"escape character", modelRef{ID: "demo-a", Name: "a\x1b"}, "demo-a", true},
+		{"81 runes", modelRef{ID: "demo-a", Name: strings.Repeat("a", 81)}, "demo-a", true},
+		{"80 runes", modelRef{ID: "demo-a", Name: strings.Repeat("a", 80)}, "demo-a\t" + strings.Repeat("a", 80), true},
+		{"allowed punctuation", modelRef{ID: "demo-a", Name: "Mirepoix 9B. v_1+2-x"}, "demo-a\tMirepoix 9B. v_1+2-x", true},
+		{"non-ASCII letters", modelRef{ID: "demo-a", Name: "Crème 9B"}, "demo-a\tCrème 9B", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
