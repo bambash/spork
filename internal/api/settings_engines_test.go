@@ -90,6 +90,26 @@ func TestEngineFoldersTakeTheSessionOfAWorkbench(t *testing.T) {
 	wantStatus(t, rec, http.StatusOK)
 }
 
+// TestANetworkSessionCannotChangeTheEngineFolders: an engine folder names
+// programs that Spork starts, so only this machine may change the list. A
+// network session may read it.
+func TestANetworkSessionCannotChangeTheEngineFolders(t *testing.T) {
+	m := newNetworkMachine()
+	stub := &stubEngineFolders{out: apitypes.EngineFolders{Dirs: []string{"/engines/basalt"}}}
+	h := newHarness(t, onEveryAddress(m), func(o *Options) { o.Services.EngineFolders = stub })
+	network := h.signInFrom(testRemote)
+
+	put := request(http.MethodPut, "/api/v1/settings/engines", withBearer(network), withRemote(testRemote),
+		withJSON(engineFoldersBody))
+	wantError(t, h.serve(put), http.StatusForbidden, apitypes.CodeLocalSessionRequired)
+	if got := stub.requests(); len(got) != 0 {
+		t.Errorf("ApplyEngineFolders got %d requests, want none", len(got))
+	}
+
+	get := h.serve(request(http.MethodGet, "/api/v1/settings/engines", withBearer(network), withRemote(testRemote)))
+	wantStatus(t, get, http.StatusOK)
+}
+
 func TestEngineFoldersGet(t *testing.T) {
 	h, stub := newEngineFoldersHarness(t)
 	rec := h.serve(request(http.MethodGet, "/api/v1/settings/engines", withBearer(h.token), withHost(h.host)))

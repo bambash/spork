@@ -5189,6 +5189,13 @@ export interface Meta {
    * CodeNotAvailable.
    */
   features: string[];
+  /**
+   * SporkUpdate is the newest release of Spork that the daily check found
+   * newer than this daemon, or null: none is known, the check is off, or
+   * this build has no release version. It stays while its notice is in the
+   * list, or was dismissed in the last 30 days.
+   */
+  spork_update: SporkUpdate | null;
 }
 
 //////////
@@ -5389,6 +5396,12 @@ export const NotifyKindEngineUpdated = "engine_updated";
  */
 export const NotifyKindEngineUpdateFailed = "engine_update_failed";
 /**
+ * NotifyKindSporkUpdate: a release of Spork is newer than the running
+ * daemon. Parameters: version, current_version, url. Action:
+ * NotifyActionSporkRelease. It has no target page.
+ */
+export const NotifyKindSporkUpdate = "spork_update";
+/**
  * NotifyParamEngine is the ID of an engine, such as "basalt".
  */
 export const NotifyParamEngine = "engine";
@@ -5401,7 +5414,8 @@ export const NotifyParamEngineName = "engine_name";
  */
 export const NotifyParamVersion = "version";
 /**
- * NotifyParamCurrentVersion is the version of the default copy.
+ * NotifyParamCurrentVersion is the version of the default copy of an
+ * engine, or the version of the running daemon for spork_update.
  */
 export const NotifyParamCurrentVersion = "current_version";
 /**
@@ -5424,17 +5438,41 @@ export const NotifyParamStep = "step";
  */
 export const NotifyParamMessage = "message";
 /**
+ * NotifyParamURL is the address of the release page of Spork on GitHub.
+ * The daemon builds it from its release repository and the tag, never
+ * from the text of the release feed.
+ */
+export const NotifyParamURL = "url";
+/**
  * NotifyActionEngineInstall is the action that installs the version of the
  * parameters of the engine and makes it the default, in one click.
  */
 export const NotifyActionEngineInstall = "engine_install";
+/**
+ * NotifyActionSporkRelease is the action that links to the release page of
+ * Spork and to the install steps of the guide. Spork installs nothing.
+ */
+export const NotifyActionSporkRelease = "spork_release";
+/**
+ * SporkUpdate is a release of Spork that is newer than the running daemon.
+ */
+export interface SporkUpdate {
+  /**
+   * Version is the version of the release, without a leading "v".
+   */
+  version: string;
+  /**
+   * URL is the address of its release page on GitHub.
+   */
+  url: string;
+}
 /**
  * UpdateSettings is the answer of GET and PUT /api/v1/settings/updates.
  */
 export interface UpdateSettings {
   /**
    * Check is updates.check: whether Spork reads the release feeds of the
-   * engines once a day.
+   * engines and the release list of Spork once a day.
    */
   check: boolean;
   /**

@@ -83,8 +83,7 @@ tool.
   [vLLM for RTX Spark](https://github.com/devjeonghwan/vllm-for-rtx-spark) (safetensors) that are on
   your disk.
 - **Library:** Lists the models in all your model folders.
-- **Coding agents:** Sets up Claude Code, Codex, and OpenCode in one step, with a backup
-  and an undo.
+- **Coding agents:** Sets up Claude Code, Codex, OpenCode, Pi, and OpenClaw in one step, with a backup and an undo.
 - **Workbench:** Chat, benchmarks, live GPU and memory readings, and usage history.
 
 ## Requirements
@@ -95,7 +94,7 @@ tool.
 | System | Windows 11 on Arm. |
 | Driver | NVIDIA driver branch R616 or later. Doctor checks the driver. |
 | Browser | Edge 123, Chrome 123, or Firefox 121, or later. |
-| Account | None. Spork goes online by itself only to check for new engine releases, once a day. To turn off the check, set `updates.check`. Spork contacts Hugging Face only when you search or download. |
+| Account | None. Spork goes online by itself only to check for new releases of the engines and of Spork, once a day. To turn off the check, set `updates.check`. Spork contacts Hugging Face only when you search or download. |
 
 ## Report your device
 

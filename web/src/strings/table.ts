@@ -1222,7 +1222,7 @@ export const table = {
   "notify.openList": "Open the list",
   "notify.announce": "{title}. {body}",
   "notify.empty.title": "No notifications",
-  "notify.empty.body": "Spork tells you here when a load fails, a download ends or an engine has a newer release.",
+  "notify.empty.body": "Spork tells you here when a load fails, a download ends or Spork or an engine has a newer release.",
   "notify.loading": "Reading the notifications",
   "notify.readFailed": "Spork could not read the notifications. Reload the page to try again.",
   "notify.age.now": "Just now",
@@ -1367,10 +1367,15 @@ export const table = {
   "notify.engineInstall.localOnly":
     "Only a workbench on the machine that runs Spork can install an engine. View opens the Engines page.",
   "notify.engineInstall.failed": "The update did not start. The Engines page has the reason.",
+  // The notice of a newer release of Spork. Literal only.
+  "notify.sporkUpdate.title": "Spork {version} is available",
+  "notify.sporkUpdate.body":
+    "You have {current_version}. Spork does not install it for you. The release page has the download, and the install guide has the steps in its section Update Spork.",
+  "notify.sporkUpdate.release": "Release page",
   "settings.updates.title": "Updates",
-  "settings.updates.check": "Check for engine updates once a day",
+  "settings.updates.check": "Check for updates once a day",
   "settings.updates.hint":
-    "Spork reads the release list of each engine that it can install. With this off, no request leaves the machine for it.",
+    "Spork reads the release list of Spork and of each engine that it can install. With this off, no request leaves the machine for it.",
   "settings.updates.never": "No check since Spork started.",
   "settings.updates.last": "Last check: {age}.",
   "settings.updates.lastFailed": "Last check: {age}. Spork could not read a release list and tries again in a day.",

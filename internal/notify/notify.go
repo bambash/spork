@@ -138,6 +138,13 @@ func ruleOf(kind string) (rule, bool) {
 			params: []string{apitypes.NotifyParamEngine, apitypes.NotifyParamEngineName, apitypes.NotifyParamVersion,
 				apitypes.NotifyParamStep, apitypes.NotifyParamCode, apitypes.NotifyParamMessage},
 		}, true
+	case apitypes.NotifyKindSporkUpdate:
+		return rule{
+			severity: apitypes.NotifySeverityInfo,
+			action:   apitypes.NotifyActionSporkRelease,
+			params: []string{apitypes.NotifyParamVersion, apitypes.NotifyParamCurrentVersion,
+				apitypes.NotifyParamURL},
+		}, true
 	}
 	return rule{}, false
 }

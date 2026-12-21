@@ -90,6 +90,26 @@ func TestModelFoldersTakeTheSessionOfAWorkbench(t *testing.T) {
 	wantStatus(t, rec, http.StatusOK)
 }
 
+// TestANetworkSessionCannotChangeTheModelFolders: the model folders say where
+// Spork reads and writes on the disk, so only this machine may change them. A
+// network session may read them.
+func TestANetworkSessionCannotChangeTheModelFolders(t *testing.T) {
+	m := newNetworkMachine()
+	stub := &stubModelFolders{out: apitypes.ModelFolders{Dir: "/models/main", ExtraDirs: []string{"/models/more"}}}
+	h := newHarness(t, onEveryAddress(m), func(o *Options) { o.Services.ModelFolders = stub })
+	network := h.signInFrom(testRemote)
+
+	put := request(http.MethodPut, "/api/v1/settings/models", withBearer(network), withRemote(testRemote),
+		withJSON(foldersBody))
+	wantError(t, h.serve(put), http.StatusForbidden, apitypes.CodeLocalSessionRequired)
+	if got := stub.requests(); len(got) != 0 {
+		t.Errorf("ApplyModelFolders got %d requests, want none", len(got))
+	}
+
+	get := h.serve(request(http.MethodGet, "/api/v1/settings/models", withBearer(network), withRemote(testRemote)))
+	wantStatus(t, get, http.StatusOK)
+}
+
 func TestModelFoldersGet(t *testing.T) {
 	h, stub := newModelFoldersHarness(t)
 	rec := h.serve(request(http.MethodGet, "/api/v1/settings/models", withBearer(h.token), withHost(h.host)))

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -12,7 +13,9 @@ import (
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/config"
 	"github.com/bambash/spork/internal/enginemgr"
+	"github.com/bambash/spork/internal/fetch"
 	"github.com/bambash/spork/internal/notify"
+	"github.com/bambash/spork/internal/version"
 )
 
 // installReleases is what the update check needs of the installs: the
@@ -154,11 +157,60 @@ func (s engineUpdateSource) Releases(ctx context.Context, id string) ([]notify.E
 	return out, nil
 }
 
-// startUpdateCheck runs the daily check of the engine releases until the
-// shutdown. It reads updates.check from the config file at each check, so
-// the Settings switch takes effect without a restart. It returns the
-// checker for the settings route.
+// sporkUpdateSource reads the release list of Spork through the cache of the
+// release feeds, as engineUpdateSource reads the feed of an engine. It asks
+// the feed only when the saved answer is older than feedFloor. The request has
+// no token and nothing about the machine.
+type sporkUpdateSource struct {
+	feed           fetch.Feed
+	online, cached *fetch.Client
+	// now is the clock. Nil means time.Now.
+	now func() time.Time
+}
+
+var _ notify.SporkSource = sporkUpdateSource{}
+
+// newSporkUpdateSource returns the source of the releases of Spork. The
+// options are those of the engine feeds, so the cache and the user agent are
+// the same. The source reads Offline from a second client.
+func newSporkUpdateSource(opts fetch.Options, now func() time.Time) sporkUpdateSource {
+	online := fetch.New(opts)
+	opts.Offline = true
+	if now == nil {
+		now = time.Now
+	}
+	return sporkUpdateSource{
+		feed:   fetch.Feed{Owner: version.ReleaseOwner, Repo: version.ReleaseRepo},
+		online: online,
+		cached: fetch.New(opts),
+		now:    now,
+	}
+}
+
+// SporkReleases returns the releases of Spork. A saved answer younger than
+// feedFloor serves without a request. A feed that could not be read is an
+// error, so the checker raises nothing.
+func (s sporkUpdateSource) SporkReleases(ctx context.Context) ([]fetch.Release, error) {
+	if res, err := s.cached.Releases(ctx, s.feed); err == nil && !res.FetchedAt.IsZero() {
+		if age := s.now().Sub(res.FetchedAt); age >= 0 && age < feedFloor {
+			return res.Releases, nil
+		}
+	}
+	res, err := s.online.Releases(ctx, s.feed)
+	if err != nil {
+		return nil, fmt.Errorf("read the releases of Spork: %w", err)
+	}
+	return res.Releases, nil
+}
+
+// startUpdateCheck runs the daily check of the engine releases and of the
+// releases of Spork until the shutdown. It reads updates.check from the config
+// file at each check, so the Settings switch takes effect without a restart.
+// It returns the checker for the settings route.
 func startUpdateCheck(ctx context.Context, w *wiring, center *notify.Center, source notify.UpdateSource) *notify.Checker {
+	// A notice of a release that this daemon runs, or runs past, is no longer
+	// true. This sends no request, and it runs with updates.check off too.
+	center.ResolveSporkUpdates(ctx, w.version.Version)
 	checker := notify.NewChecker(notify.CheckerOptions{
 		Center: center,
 		Source: source,
@@ -169,6 +221,13 @@ func startUpdateCheck(ctx context.Context, w *wiring, center *notify.Center, sou
 		Now:    w.clock.Now,
 		Sleep:  w.clock.Sleep,
 		Logger: w.log,
+		Spork: newSporkUpdateSource(fetch.Options{
+			UserAgent:   "spork/" + w.version.Version,
+			Logger:      w.log,
+			CacheDir:    filepath.Join(w.layout.CacheDir(), "releases"),
+			ReadTimeout: 30 * time.Second,
+		}, w.clock.Now),
+		Running: w.version.Version,
 	})
 	runCtx, end := context.WithCancel(ctx)
 	done := make(chan struct{})

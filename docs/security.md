@@ -55,7 +55,7 @@ reads no token from an address or a cookie.
   - Sessions end after 30 days without use, and at the latest after 90 days.
 - **The workbench password.** It lets a device on the network sign in.
   - Spork allows at most 5 wrong passwords a minute, for all callers together.
-  - A session made on the network cannot change the workbench address or the password, install or remove an engine, or change the repository of an engine.
+  - A session made on the network cannot change the workbench address or the password, install or remove an engine, change the repository of an engine, or change the engine folders or the model folders.
 
 Before the `spork` command sends the admin token on a connection, it asks the server to prove that
 it knows the token. A program that took the port of a stopped Spork cannot pass that proof, so it
@@ -81,12 +81,13 @@ creation.
 
 ## What Spork sends out of the machine
 
-Spork goes online by itself for one thing only: the daily check for new engine releases. Every
-other request follows something that you asked for.
+Spork goes online by itself for two things only: the daily check for new engine releases, and the
+daily check for a new release of Spork. Every other request follows something that you asked for.
 
 | Traffic | To | When | How to turn it off |
 |---|---|---|---|
 | The release list of each engine that Spork can install | `api.github.com`, or the host of the repository that you set for the engine | About 2 minutes after Spork starts, then once a day. Also when you select **Check for updates** on the **Engines** page. A list younger than a day comes from the cache. | `spork config set updates.check false`, or the **Updates** part of the **Settings** page. The button on the **Engines** page still works. |
+| The release list of Spork | `api.github.com`, for the repository `bambash/spork` | About 2 minutes after Spork starts, then once a day. Only a release build asks, and a build from source does not. A list younger than a day comes from the cache. | `spork config set updates.check false`, or the **Updates** part of the **Settings** page. |
 | Hugging Face search, repos, and model cards | `huggingface.co` | When you search or open a repo on the **Discover** page. | Do not search. |
 | Hugging Face downloads | `huggingface.co`, and the file-storage hosts that it redirects a download to | When you download. A download that was running or waiting when Spork stopped goes on when Spork starts again. | Pause or cancel the download in the **Downloads** list. |
 | The archive of an engine release | The release pages of the repository of the engine on `github.com`, or the host of the repository that you set | When you install or update an engine. | Do not install. |

@@ -127,6 +127,7 @@ function LiveShell({ children }: { readonly children: ReactNode }) {
       tickets={tickets}
       generating={generating}
       version={meta?.version}
+      sporkUpdate={meta?.spork_update}
       onSignOut={signedIn ? () => void signOut() : undefined}
       tools={notifications ? <NotificationButton /> : null}
       overlay={notifications ? <PopupRegion /> : null}

@@ -17,6 +17,8 @@ import (
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/config"
 	"github.com/bambash/spork/internal/integrations"
+	"github.com/bambash/spork/internal/integrations/openclaw"
+	"github.com/bambash/spork/internal/integrations/pi"
 )
 
 // The invented values of the launch tests. None is a real key.
@@ -141,6 +143,10 @@ func (r *launchRig) writeToolFile(t *testing.T, rel []string, text string) {
 const launchCodexConfig = "model = \"example-model-7b\"\nmodel_provider = \"spork\"\n\n[model_providers.spork]\nbase_url = \"http://127.0.0.1:7775/v1\"\n"
 
 const launchOpenCodeConfig = `{"model":"spork/example-model-7b","providers":{"spork":{"settings":{"baseURL":"http://127.0.0.1:7775/v1"}}}}`
+
+const launchPiConfig = `{"providers":{"spork":{"baseUrl":"http://127.0.0.1:7775/v1","api":"openai-completions","apiKey":"$SPORK_API_KEY","models":[{"id":"example-model-7b"}]}}}`
+
+const launchOpenClawConfig = `{"agents":{"defaults":{"model":{"primary":"spork/example-model-7b"}}},"models":{"providers":{"spork":{"baseUrl":"http://127.0.0.1:7775/v1"}}}}`
 
 // envValue returns the value of a variable in the environment of a command,
 // and whether the variable is there.
@@ -278,6 +284,8 @@ func TestLaunchWritesNothingToTheToolFiles(t *testing.T) {
 		{tool: "claude-code"},
 		{tool: "codex", files: map[string]string{".codex/config.toml": launchCodexConfig}},
 		{tool: "opencode", files: map[string]string{".config/opencode/opencode.json": launchOpenCodeConfig}},
+		{tool: "pi", files: map[string]string{".pi/agent/models.json": launchPiConfig}},
+		{tool: "openclaw", files: map[string]string{".openclaw/openclaw.json": launchOpenClawConfig}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.tool, func(t *testing.T) {
@@ -341,7 +349,7 @@ func TestLaunchUnknownTool(t *testing.T) {
 	if !errors.As(err, &usage) {
 		t.Fatalf("launch error = %v, want a usage error", err)
 	}
-	if !strings.Contains(err.Error(), "claude-code, codex, opencode") {
+	if !strings.Contains(err.Error(), "claude-code, codex, opencode, pi, openclaw") {
 		t.Errorf("the message does not list the tools: %v", err)
 	}
 }
@@ -354,5 +362,143 @@ func TestLaunchEnvOfEnvToolsSetsTheKeyVariable(t *testing.T) {
 	}
 	if v, _ := envValue(r.cmds[0], "SPORK_API_KEY"); v != "spork-no-key" {
 		t.Errorf("SPORK_API_KEY = %q, want spork-no-key", v)
+	}
+}
+
+func TestLaunchNewTools(t *testing.T) {
+	cases := []struct {
+		tool, config, keyName, bin string
+		file                       []string
+		args                       []string
+	}{
+		{
+			tool: "pi", config: launchPiConfig, keyName: "Pi launch", bin: "/example/bin/pi", file: pi.File(),
+			args: []string{"--provider", "spork", "--model", "example-model-7b", "--example-flag"},
+		},
+		{
+			tool: "openclaw", config: launchOpenClawConfig, keyName: "OpenClaw launch", bin: "/example/bin/openclaw", file: openclaw.File(),
+			args: []string{"chat", "--example-flag"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.tool, func(t *testing.T) {
+			r := newLaunchRig(t)
+			r.fake.keys = []apitypes.GatewayKey{{ID: "k-old", Name: "Older"}}
+			r.writeToolFile(t, tc.file, tc.config)
+			if err := r.launch(tc.tool, "", "--example-flag"); err != nil {
+				t.Fatal(err)
+			}
+			if len(r.cmds) != 1 {
+				t.Fatalf("the tool ran %d times, want once", len(r.cmds))
+			}
+			cmd := r.cmds[0]
+			if got := cmd.Args[1:]; !reflect.DeepEqual(got, tc.args) {
+				t.Errorf("the arguments are %q, want %q", got, tc.args)
+			}
+			for _, arg := range cmd.Args {
+				if strings.Contains(arg, launchKeyText) {
+					t.Errorf("an argument holds the key: %q", arg)
+				}
+			}
+			if v, _ := envValue(cmd, "SPORK_API_KEY"); v != launchKeyText {
+				t.Errorf("SPORK_API_KEY is not the new key")
+			}
+			if len(r.fake.created) != 1 || r.fake.created[0].Name != tc.keyName {
+				t.Errorf("the key requests = %+v, want the name %q", r.fake.created, tc.keyName)
+			}
+			if want := []string{"/api/v1/gateway/keys/k-example1"}; !reflect.DeepEqual(r.fake.revoked, want) {
+				t.Errorf("revoked = %v, want %v", r.fake.revoked, want)
+			}
+			if cmd.Path != tc.bin {
+				t.Errorf("the program is %q, want %q", cmd.Path, tc.bin)
+			}
+		})
+	}
+}
+
+func TestLaunchMissingProgramRevokesTheKey(t *testing.T) {
+	r := newLaunchRig(t)
+	r.fake.keys = []apitypes.GatewayKey{{ID: "k-old", Name: "Older"}}
+	r.writeToolFile(t, pi.File(), launchPiConfig)
+	r.deps.lookPath = func(string) (string, error) { return "", exec.ErrNotFound }
+	err := r.launch("pi", "")
+	if err == nil || err.Error() != "pi is not on the search path. Install Pi first." {
+		t.Fatalf("launch error = %v, want the sentence about the program", err)
+	}
+	if len(r.cmds) != 0 {
+		t.Error("the tool started without its program")
+	}
+	if want := []string{"/api/v1/gateway/keys/k-example1"}; !reflect.DeepEqual(r.fake.revoked, want) {
+		t.Errorf("revoked = %v, want %v", r.fake.revoked, want)
+	}
+}
+
+func TestLaunchNeedsTheFileOfNewTools(t *testing.T) {
+	for _, tool := range []string{"pi", "openclaw"} {
+		t.Run(tool, func(t *testing.T) {
+			r := newLaunchRig(t)
+			err := r.launch(tool, "")
+			if err == nil || !strings.Contains(err.Error(), "Integrations page") {
+				t.Fatalf("launch error = %v, want the sentence about the Integrations page", err)
+			}
+			if len(r.cmds) != 0 {
+				t.Error("the tool started without its settings")
+			}
+		})
+	}
+}
+
+// dashModelRig is a launch whose ready model has the served name -x.
+func dashModelRig(t *testing.T) *launchRig {
+	t.Helper()
+	r := newLaunchRig(t)
+	r.fake.instances = []apitypes.Instance{{
+		ID: "i-ready", Model: "-x", ServedName: "-x", State: apitypes.InstanceReady, ContextLength: 32768,
+	}}
+	r.fake.keys = []apitypes.GatewayKey{{ID: "k-old", Name: "Older"}}
+	return r
+}
+
+func TestLaunchRefusesAModelNameThatStartsWithADash(t *testing.T) {
+	r := dashModelRig(t)
+	r.writeToolFile(t, pi.File(), strings.Replace(launchPiConfig, "example-model-7b", "-x", 1))
+	err := r.launch("pi", "")
+	if err == nil || !strings.Contains(err.Error(), "starts with a dash") {
+		t.Fatalf("launch error = %v, want the sentence about the dash", err)
+	}
+	var exit launchExit
+	if errors.As(err, &exit) {
+		t.Errorf("the refusal is a tool exit: %v", err)
+	}
+	for _, c := range r.fake.calls {
+		if c == "POST /api/v1/gateway/keys" {
+			t.Error("launch made a key before the refusal")
+		}
+	}
+	if len(r.cmds) != 0 {
+		t.Error("the tool started with a model name that starts with a dash")
+	}
+}
+
+func TestLaunchWithANormalNameStillWorks(t *testing.T) {
+	r := dashModelRig(t)
+	r.fake.instances[0].ServedName = "example-model-7b"
+	r.fake.instances[0].Model = "example-model-7b"
+	r.writeToolFile(t, pi.File(), launchPiConfig)
+	if err := r.launch("pi", ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.cmds) != 1 {
+		t.Fatalf("the tool ran %d times, want once", len(r.cmds))
+	}
+}
+
+func TestLaunchDashCheckIsOnlyForToolsWithLaunchArgs(t *testing.T) {
+	r := dashModelRig(t)
+	if err := r.launch("claude-code", ""); err != nil {
+		t.Fatalf("claude-code with a dash name: %v", err)
+	}
+	if len(r.cmds) != 1 {
+		t.Fatalf("the tool ran %d times, want once", len(r.cmds))
 	}
 }

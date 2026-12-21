@@ -132,6 +132,23 @@ describe("Home", () => {
     expect(value("Live updates")).toBe("Connected");
   });
 
+  test("names a newer release beside the version", async () => {
+    const daemon = new FakeDaemon();
+    daemon.meta = {
+      ...daemon.meta,
+      version: "0.9.1",
+      spork_update: { version: "0.9.2", url: "https://github.com/bambash/spork/releases/tag/v0.9.2" },
+    };
+    await renderSignedIn(daemon);
+    const about = screen.getByRole("region", { name: "About this Spork" });
+    await waitFor(() =>
+      expect(within(about).getByRole("link", { name: /^Spork 0\.9\.2 is available/ })).toHaveAttribute(
+        "href",
+        "https://github.com/bambash/spork/releases/tag/v0.9.2",
+      ),
+    );
+  });
+
   test("shows a dash, not a guess, before the meta arrives", () => {
     renderHome();
     const about = screen.getByRole("region", { name: "About this Spork" });

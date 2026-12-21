@@ -28,6 +28,13 @@ type Notifications interface {
 	DismissAll(ctx context.Context) (apitypes.NotificationList, error)
 }
 
+// SporkUpdates is what the meta route asks of the notifications: the newest
+// release of Spork that they know of, newer than the running version. It
+// sends no request. *notify.Center has this method.
+type SporkUpdates interface {
+	SporkUpdate(ctx context.Context, running string) (apitypes.SporkUpdate, bool)
+}
+
 // handleNotifications answers GET /api/v1/notifications.
 func (s *Server) handleNotifications(w http.ResponseWriter, r *http.Request) {
 	service := s.services.Notifications

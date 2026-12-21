@@ -22,7 +22,7 @@ The commands, in the order that `spork --help` lists them:
 | `spork keys create NAME [--scope SCOPE]` | Create an API key and print its value once. |
 | `spork keys list` | List the API keys: ID, name, scope, creation time, and last use. |
 | `spork keys revoke ID` | Revoke an API key. Requests with it are refused at once. |
-| `spork launch TOOL [--model MODEL] [-- ARGS...]` | Start a coding agent with the model that Spork serves. `TOOL` is `claude-code`, `codex`, or `opencode`. |
+| `spork launch TOOL [--model MODEL] [-- ARGS...]` | Start a coding agent with the model that Spork serves. `TOOL` is `claude-code`, `codex`, `opencode`, `pi`, or `openclaw`. |
 | `spork models rm MODEL [--yes]` | Delete a model of the main models folder, after a preview. Spork must be running. |
 | `spork open` | Open the workbench in the default browser, signed in. Starts Spork first when it is not running. |
 | `spork password clear` | Clear the workbench password. Sign-in from other devices is then off. |
@@ -31,9 +31,9 @@ The commands, in the order that `spork --help` lists them:
 | `spork restart [--wait DURATION \| --now]` | Stop Spork and start it again in the background. Loaded models keep running. |
 | `spork serve [--demo] [--control-port PORT] [--gateway-port PORT]` | Run Spork in the terminal, with its log on the screen. Ctrl+C stops it. |
 | `spork start` | Start Spork in the background and wait until it answers. |
-| `spork status [--json]` | Show whether Spork runs, its addresses, its version, and its uptime. |
+| `spork status [--json]` | Show whether Spork runs, its addresses, its version, its uptime, and a newer release of Spork that the daemon knows of. With `--json`, the keys `newer_version` and `newer_url` hold that release, or are empty. |
 | `spork stop [--engines] [--wait DURATION \| --now]` | Stop Spork. Loaded models keep running unless you pass `--engines`. |
-| `spork version [--json]` | Print the version of this build. |
+| `spork version [--json]` | Print the version of this build. When the daemon runs and knows of a newer release of Spork, a second line on standard error names it. |
 
 The rules of `spork config set`:
 
@@ -52,7 +52,7 @@ The rules of `spork config set`:
 | `--fix ID` | `doctor` | Preview the fix with this ID, and apply it after a yes. Doctor offers no fix today. |
 | `--gateway-port PORT` | `serve` | The port of the gateway, in place of `gateway.port`. `0` lets the system choose. With `--demo`, the system chooses unless you name a port. |
 | `--json` | `config show`, `doctor`, `report`, `status`, `version` | Print JSON for a script. The keys of `status --json` are the same in every state. |
-| `--model MODEL` | `launch` | The model ID or the served name. For Codex and OpenCode it must be the model of their settings file. |
+| `--model MODEL` | `launch` | The model ID or the served name. For every tool except Claude Code, it must be the model of the tool's settings file. |
 | `--now` | `stop`, `restart` | Stop at once and cut the replies in flight. |
 | `--run ID` | `report` | Put the saved benchmark with this ID in the report. Repeat it for more, up to 10. Without it, the report holds the newest finished benchmark. |
 | `--scope SCOPE` | `keys create` | `inference`, the default, or `inference+models` to also list the models and load one on demand. |
@@ -115,7 +115,7 @@ effect. A change on a page of the workbench takes effect as the page says.
 | `engines.dirs` | empty | Folders that hold a copy of an engine: its install folder or its `bin` folder. |
 | `engines.repos.<engine>.repo` | empty | The repository that the engine follows: `owner/name` on GitHub, or an `https://` address. Empty means the default repository. `<engine>` is `basalt`, `llamacpp`, or `vllm`. |
 | `engines.repos.<engine>.accepted` | empty | The repository from which you accepted installs that Spork cannot verify. It counts only while it equals the repository that the engine follows. |
-| `updates.check` | `true` | Look for new engine releases 2 minutes after the start and then once a day. |
+| `updates.check` | `true` | Look for new releases of the engines and of Spork 2 minutes after the start and then once a day. |
 | `power.sleep_guard` | `true` | Reserved for the sleep guard, which is not built yet. Spork does not read it. |
 | `power.throttle_guard` | `true` | Reserved for the throttle guard, which is not built yet. Spork does not read it. |
 | `power.lid_policy` | `warn` | Reserved for the lid policy, which is not built yet: `warn`, `unload`, or `ignore`. Spork does not read it. |

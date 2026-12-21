@@ -161,6 +161,16 @@ class SentenceSplitTest(unittest.TestCase):
     def test_a_digit_or_a_bold_mark_starts_a_sentence(self) -> None:
         self.assertEqual(len(check_prose.sentences("Run it. 2 times. **Stop** now.")), 3)
 
+    def test_a_link_after_a_period_starts_a_sentence(self) -> None:
+        text = "# Start\n\nOne here. Two here. Three here. [four here](four.md) and more.\n"
+        self.assertEqual(problems(text), ["page.md:3: a paragraph has 4 sentences; the limit is 3"])
+        self.assertEqual(problems("# Start\n\nRead [the guide](guide.md). Then stop.\n"), [])
+
+    def test_a_banned_phrase_across_a_link_edge_fails(self) -> None:
+        got = problems("# Start\n\nRead it [in order](a.md) to start.\n")
+        self.assertEqual(len(got), 1, got)
+        self.assertIn('the banned phrase "in order to"', got[0])
+
     def test_a_question_and_an_exclamation_end_a_sentence(self) -> None:
         self.assertEqual(len(check_prose.sentences("Why? Because! Yes.")), 3)
 
@@ -187,6 +197,15 @@ class HeadingTest(unittest.TestCase):
 
     def test_passes_an_acronym(self) -> None:
         self.assertEqual(problems("# Read the API and the CLI\n"), [])
+
+    def test_passes_a_plural_acronym(self) -> None:
+        self.assertEqual(problems("# Run models on GPUs with two APIs and IDs\n"), [])
+
+    def test_fails_a_capital_word_with_a_plural_s(self) -> None:
+        got = problems("# Read the Os and the Docs\n")
+        self.assertEqual(len(got), 2, got)
+        self.assertIn('"Os"', got[0])
+        self.assertIn('"Docs"', got[1])
 
     def test_passes_a_name_from_the_list(self) -> None:
         self.assertEqual(problems("# Run Spork on Basalt\n"), [])
