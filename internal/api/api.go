@@ -208,6 +208,8 @@ type Services struct {
 	// cancelling an install needs the admin token or a session of this
 	// machine.
 	EngineInstalls EngineInstalls `feature:"engine_install"`
+	// Prep converts models to Basalt packs.
+	Prep Prep `feature:"prep"`
 	// UpdateCheck reports the daily check of the engine releases. The
 	// settings route reads and writes updates.check beside it.
 	UpdateCheck UpdateCheck `feature:"update_check"`
