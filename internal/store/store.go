@@ -95,6 +95,7 @@ type fileOps struct {
 	// the owner can open the file at any time after it exists.
 	createTemp func(dir, base string, ownerOnly bool) (*os.File, error)
 	write      func(f *os.File, data []byte) error
+	sync       func(f *os.File) error
 	rename     func(oldpath, newpath string) error
 	held       func(err error) bool
 	sleep      func(d time.Duration)
@@ -109,6 +110,7 @@ func systemOps() fileOps {
 			_, err := f.Write(data)
 			return err
 		},
+		sync:   func(f *os.File) error { return f.Sync() },
 		rename: os.Rename,
 		held:   heldByAnotherProgram,
 		sleep:  time.Sleep,
@@ -170,7 +172,7 @@ func writeFileAtomic(ops fileOps, path string, data []byte, perm os.FileMode) (e
 			return fmt.Errorf("set the mode of the new content of %s: %w", path, err)
 		}
 	}
-	if err = f.Sync(); err != nil {
+	if err = ops.sync(f); err != nil {
 		return fmt.Errorf("sync the new content of %s: %w", path, err)
 	}
 	open = false
@@ -280,6 +282,46 @@ func ReadJSON(path string, v any) error {
 // WriteFileAtomic. The mode perm has the meaning that it has there: a perm
 // such as 0o600 makes the file owner only on Windows.
 func WriteJSON(path string, v any, perm os.FileMode) error {
+	data, err := encodeJSON(path, v)
+	if err != nil {
+		return err
+	}
+	return WriteFileAtomic(path, data, perm)
+}
+
+// WriteSecretFile writes data to path as a file that holds a secret. Only
+// the owner of the file can open it, from the moment it exists: on Windows
+// the file is created with an owner-only access list, and on other systems
+// it is created with mode 0o600 by an exclusive create. The temporary file
+// of the write is private in the same way, and the rename keeps the list.
+// A reader sees the old content or the new, as with WriteFileAtomic.
+//
+// The access list of the folder does not matter here. The folder must
+// exist. Errors never hold data.
+func WriteSecretFile(path string, data []byte) error {
+	return writeSecret(systemOps(), path, data)
+}
+
+// WriteSecretJSON writes v to path as indented JSON, as WriteJSON does, and
+// the file is private as WriteSecretFile makes it.
+func WriteSecretJSON(path string, v any) error {
+	data, err := encodeJSON(path, v)
+	if err != nil {
+		return err
+	}
+	return writeSecret(systemOps(), path, data)
+}
+
+// secretMode is the mode of a file that holds a secret. Its bits give no
+// right to the group and to others, so the write makes an owner-only file.
+const secretMode os.FileMode = 0o600
+
+func writeSecret(ops fileOps, path string, data []byte) error {
+	return writeFileAtomic(ops, path, data, secretMode)
+}
+
+// encodeJSON returns v as indented JSON with a final newline.
+func encodeJSON(path string, v any) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetIndent("", "  ")
@@ -287,7 +329,7 @@ func WriteJSON(path string, v any, perm os.FileMode) error {
 	// encoder would write as escapes.
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(v); err != nil {
-		return fmt.Errorf("encode JSON for %s: %w", path, err)
+		return nil, fmt.Errorf("encode JSON for %s: %w", path, err)
 	}
-	return WriteFileAtomic(path, buf.Bytes(), perm)
+	return buf.Bytes(), nil
 }

@@ -18,6 +18,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/bambash/spork/internal/store"
 )
 
 // KeyFileName is the name of the file that holds the engine key, in the
@@ -358,10 +360,10 @@ func KeyFile(instanceDir string, key Secret) (PlanFile, error) {
 // The files stay for as long as the instance runs. The fleet removes them,
 // the key file included, when the instance has stopped.
 //
-// The permission bits keep other users out on systems that honour them. On
-// Windows they have no effect: there the file is protected by the access
-// list it inherits, so the instance folder must be inside the user's own
-// profile, as the Spork home directory is.
+// A file with a secret is owner only on every system, whatever its folder
+// allows. The permission bits of a plain file keep other users out on
+// systems that honour them. On Windows a plain file takes the access list of
+// its folder, so a plain file must not hold a secret.
 func (p LaunchPlan) WriteFiles(instanceDir string) error {
 	if p.masked {
 		return NewError(CodePlanInvalid, "", maskedPlan)
@@ -395,19 +397,17 @@ func isMaskAlone(text string) bool {
 	return strings.TrimSpace(text) == Mask
 }
 
-// writeFile writes through a temporary file in the same folder. A reader
-// never sees half a file, and a file that existed with wider permissions
-// does not keep them.
+// writeFile writes the file through store, so that a reader never sees half
+// a file. A file with a secret is private whatever its mode says: store
+// makes it owner only when it is created, so the access list of the folder
+// does not matter. A plain file keeps the mode it asks for.
 func writeFile(f PlanFile) error {
-	dir := filepath.Dir(f.Path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(f.Path), 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".spork-*.tmp")
-	if err != nil {
-		return err
+	if !f.Secret.IsZero() {
+		return store.WriteSecretFile(f.Path, []byte(f.text()))
 	}
-	name := tmp.Name()
 	mode := f.Mode.Perm()
 	if mode == 0 {
 		mode = 0o600
@@ -415,20 +415,7 @@ func writeFile(f PlanFile) error {
 	// Windows turns a mode without the write bit into the read-only mark,
 	// and then refuses to replace the file.
 	mode |= 0o200
-	_, err = tmp.WriteString(f.text())
-	if err == nil {
-		err = tmp.Chmod(mode)
-	}
-	if closeErr := tmp.Close(); err == nil {
-		err = closeErr
-	}
-	if err == nil {
-		err = os.Rename(name, f.Path)
-	}
-	if err != nil {
-		_ = os.Remove(name)
-	}
-	return err
+	return store.WriteFileAtomic(f.Path, []byte(f.Content), mode)
 }
 
 // insideDir reports whether path is a file below dir. Both must be absolute.

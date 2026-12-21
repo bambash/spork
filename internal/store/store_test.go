@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/bambash/spork/internal/winsys"
 )
 
 var (
@@ -699,5 +701,218 @@ func TestCreateUniqueGivesUp(t *testing.T) {
 	})
 	if !errors.Is(err, fs.ErrExist) || calls != maxTempTries {
 		t.Errorf("error = %v after %d calls, want fs.ErrExist after %d", err, calls, maxTempTries)
+	}
+}
+
+// wantPrivateFile fails the test unless only the owner of path can open it.
+// On Windows it reads the access list, and the test is skipped when the
+// volume keeps none. On other systems it checks that the mode is 0o600.
+func wantPrivateFile(t *testing.T, path string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		keeps, err := winsys.KeepsAccessLists(filepath.Dir(path))
+		if err != nil {
+			t.Fatalf("KeepsAccessLists: %v", err)
+		}
+		if !keeps {
+			t.Skip("the volume of the temporary folder keeps no access lists")
+		}
+		list, err := winsys.Access(path)
+		if err != nil {
+			t.Fatalf("Access: %v", err)
+		}
+		if !list.OwnerOnly() {
+			t.Errorf("%s: another account can open it", filepath.Base(path))
+		}
+		return
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != secretMode {
+		t.Errorf("%s: mode = %o, want %o", filepath.Base(path), got, secretMode)
+	}
+}
+
+// TestWriteSecretFileModeIs0600 checks a new secret file. The content is
+// read back without printing it.
+func TestWriteSecretFileModeIs0600(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "key.txt")
+	const secret = "invented-secret-0001"
+	if err := WriteSecretFile(path, []byte(secret)); err != nil {
+		t.Fatalf("WriteSecretFile: %v", err)
+	}
+	wantPrivateFile(t, path)
+	if readFile(t, path) != secret {
+		t.Error("the content of the file differs from what was written")
+	}
+}
+
+// TestWriteSecretFileReplaceKeepsItPrivate replaces a file that was not
+// private. The new file is private, the content is the new one, and no
+// temporary file is left.
+func TestWriteSecretFileReplaceKeepsItPrivate(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "key.txt")
+	if err := WriteFileAtomic(path, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteSecretFile(path, []byte("invented-secret-0002")); err != nil {
+		t.Fatalf("WriteSecretFile: %v", err)
+	}
+	wantPrivateFile(t, path)
+	if readFile(t, path) != "invented-secret-0002" {
+		t.Error("the content is not the new one")
+	}
+	wantOnlyFile(t, dir, "key.txt")
+}
+
+// TestWriteSecretTempFileIsPrivateFromItsStart checks the temporary file of
+// the write as soon as it exists, before any content is written to it.
+func TestWriteSecretTempFileIsPrivateFromItsStart(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "key.txt")
+	ops := fakeOps(nil)
+	create := ops.createTemp
+	ops.createTemp = func(dir, base string, ownerOnly bool) (*os.File, error) {
+		if !ownerOnly {
+			t.Error("the temporary file of a secret is not asked to be owner only")
+		}
+		f, err := create(dir, base, ownerOnly)
+		if err == nil {
+			wantPrivateFile(t, f.Name())
+		}
+		return f, err
+	}
+	if err := writeSecret(ops, path, []byte("invented-secret-0003")); err != nil {
+		t.Fatalf("writeSecret: %v", err)
+	}
+	wantPrivateFile(t, path)
+}
+
+// TestWriteSecretFileFailedWriteKeepsTheOldFile fails each step after the
+// temporary file exists. The old file stays, no temporary file is left, and
+// the error does not hold the secret.
+func TestWriteSecretFileFailedWriteKeepsTheOldFile(t *testing.T) {
+	const secret = "invented-secret-0004"
+	steps := map[string]func(ops *fileOps){
+		"write":  func(ops *fileOps) { ops.write = func(*os.File, []byte) error { return errBoom } },
+		"rename": func(ops *fileOps) { ops.rename = func(string, string) error { return errBoom } },
+		"create": func(ops *fileOps) {
+			ops.createTemp = func(string, string, bool) (*os.File, error) { return nil, errBoom }
+		},
+		"sync": func(ops *fileOps) { ops.sync = func(*os.File) error { return errBoom } },
+	}
+	for name, fail := range steps {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "key.txt")
+			if err := WriteSecretFile(path, []byte("old")); err != nil {
+				t.Fatal(err)
+			}
+			ops := fakeOps(nil)
+			fail(&ops)
+			err := writeSecret(ops, path, []byte(secret))
+			if err == nil {
+				t.Fatal("the write did not fail")
+			}
+			if strings.Contains(err.Error(), secret) {
+				t.Error("the error holds the secret")
+			}
+			if readFile(t, path) != "old" {
+				t.Error("the old content is not kept")
+			}
+			wantOnlyFile(t, dir, "key.txt")
+		})
+	}
+}
+
+func TestWriteSecretFileNeedsTheFolder(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing", "key.txt")
+	if err := WriteSecretFile(path, []byte("invented-secret-0005")); err == nil {
+		t.Fatal("WriteSecretFile in a folder that does not exist did not fail")
+	}
+}
+
+type secretRecord struct {
+	Name string `json:"name"`
+	Hash string `json:"hash"`
+}
+
+// TestWriteSecretJSONRoundTrip writes a record as a secret, reads it back,
+// and checks that the text is the same as WriteJSON gives for it.
+func TestWriteSecretJSONRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "keys.json")
+	plain := filepath.Join(dir, "plain.json")
+	in := secretRecord{Name: "a & b", Hash: "invented-hash-0006"}
+	if err := WriteSecretJSON(path, in); err != nil {
+		t.Fatalf("WriteSecretJSON: %v", err)
+	}
+	wantPrivateFile(t, path)
+	var out secretRecord
+	if err := ReadJSON(path, &out); err != nil {
+		t.Fatalf("ReadJSON: %v", err)
+	}
+	if out != in {
+		t.Error("the record read back differs from the one written")
+	}
+	if err := WriteJSON(plain, in, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if readFile(t, path) != readFile(t, plain) {
+		t.Error("WriteSecretJSON writes other text than WriteJSON")
+	}
+}
+
+// TestWriteSecretJSONRefusesAValueWithoutAJSONForm leaves no file behind.
+func TestWriteSecretJSONRefusesAValueWithoutAJSONForm(t *testing.T) {
+	dir := t.TempDir()
+	if err := WriteSecretJSON(filepath.Join(dir, "x.json"), make(chan int)); err == nil {
+		t.Fatal("a channel was written as JSON")
+	}
+	if n := len(fileNames(t, dir)); n != 0 {
+		t.Errorf("the folder holds %d files after a refused write, want none", n)
+	}
+}
+
+// TestWriteSecretFileNameTakenIsNotOverwritten draws a temporary name that
+// already exists. The create fails for that name, which is not followed or
+// overwritten, and the write uses the next name. The file that exists keeps
+// its content.
+func TestWriteSecretFileNameTakenIsNotOverwritten(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "key.txt")
+	taken := filepath.Join(dir, "key.txt"+tempMark+"5"+tempSuffix)
+	if err := os.WriteFile(taken, []byte("other program's file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// An exclusive create, as os.CreateTemp and winsys.CreateOwnerOnly make.
+	excl := func(name string) (*os.File, error) {
+		return os.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, secretMode)
+	}
+	numbers := []uint32{5, 6}
+	next := func() uint32 { n := numbers[0]; numbers = numbers[1:]; return n }
+	ops := fakeOps(nil)
+	var drawn []string
+	ops.createTemp = func(dir, base string, _ bool) (*os.File, error) {
+		f, err := createUnique(dir, base, next, func(name string) (*os.File, error) {
+			drawn = append(drawn, filepath.Base(name))
+			return excl(name)
+		})
+		return f, err
+	}
+	if err := writeSecret(ops, path, []byte("invented-secret-0007")); err != nil {
+		t.Fatalf("writeSecret: %v", err)
+	}
+	if got := readFile(t, taken); got != "other program's file" {
+		t.Error("the file that held the name was changed")
+	}
+	if len(drawn) != 2 || drawn[0] != filepath.Base(taken) {
+		t.Errorf("names tried = %q, want the taken name first and then one more", drawn)
+	}
+	if readFile(t, path) != "invented-secret-0007" {
+		t.Error("the target does not hold the new content")
 	}
 }
