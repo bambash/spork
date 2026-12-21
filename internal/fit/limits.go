@@ -31,6 +31,21 @@ func (st *evalState) limits(p placement) []Limit {
 		commitCap = *st.m.CommitLimitBytes
 	}
 	commit := st.finish(LimitCommit, st.m.CommitLimitBytes != nil, commitCap, SourceMeasured, commitTerms)
+	if st.m.CommitLimitBytes != nil && st.m.WindowsRAMBytes > 0 && st.m.GPUShareBytes > 0 {
+		// The page file is the commit limit less the RAM. A commit limit below the
+		// RAM counts as a page file of 0.
+		pageFile := *st.m.CommitLimitBytes - st.m.WindowsRAMBytes
+		if pageFile < 0 {
+			pageFile = 0
+		}
+		if pageFile < st.m.GPUShareBytes {
+			commit.PageFileBelowShare = true
+			st.reasons.add(ReasonPageFileBelowShare)
+			if commit.Status == StatusPass {
+				commit.Status = StatusTight
+			}
+		}
+	}
 
 	var free int64
 	if st.m.DiskFreeBytes != nil {

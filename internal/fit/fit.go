@@ -248,6 +248,10 @@ const (
 	// ReasonLimitIgnoresContext: even the smallest context is will_not_fit, and
 	// the binding limit does not depend on the context.
 	ReasonLimitIgnoresContext Reason = "limit_ignores_context"
+	// ReasonPageFileBelowShare: the page file, the commit limit less the Windows
+	// RAM, is smaller than the GPU share. FN-07 records loads that fail with free
+	// GPU memory in that case, and the arithmetic of one load cannot show it.
+	ReasonPageFileBelowShare Reason = "page_file_below_share"
 )
 
 // PlanUse says whether the engine's plan changed the verdict.
@@ -292,6 +296,9 @@ type Limit struct {
 	// SumBytes is the sum of the known terms.
 	SumBytes int64
 	Terms    []Term
+	// PageFileBelowShare says the commit limit was made at least tight because
+	// the page file is smaller than the GPU share (ReasonPageFileBelowShare).
+	PageFileBelowShare bool
 }
 
 // ContextFit is the largest context that fits for one cache type.

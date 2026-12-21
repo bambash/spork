@@ -163,3 +163,28 @@ func TestTrailSums(t *testing.T) {
 		evalChecked(t, row.in, c)
 	}
 }
+
+// TestMoreCommitNeverWorse checks that a larger commit limit never gives a worse
+// label, across the page-file boundary: the rule makes a page file below the
+// share tight, and a page file at the share is not tight by that rule.
+func TestMoreCommitNeverWorse(t *testing.T) {
+	c := testCoefficients()
+	const winRAM = 31222
+	const share = 98304
+	for i := range grid(share) {
+		var prev Verdict
+		for j, pageFile := range []int64{16384, 49152, 81920, 98303, 98304, 110000, 150000} {
+			gc := grid(share)[i]
+			m := gridMachine(share)
+			m.WindowsRAMBytes = winRAM * mib
+			m.CommitLimitBytes = ptr((winRAM + pageFile) * mib)
+			gc.in.Machine = m
+			v := evalChecked(t, gc.in, c)
+			if j > 0 && rank(v.Label) > rank(prev.Label) {
+				t.Errorf("%s: page file %d MiB gives %q, worse than %q at a smaller page file",
+					gc.name, pageFile, v.Label, prev.Label)
+			}
+			prev = v
+		}
+	}
+}

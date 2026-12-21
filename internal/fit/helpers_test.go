@@ -281,6 +281,9 @@ func expectStatus(l Limit, unk bool) Status {
 	if st == StatusPass && l.Code == LimitLockedRAM && l.CapacitySource == SourceEstimate && len(l.Terms) > 0 {
 		st = StatusTight
 	}
+	if st == StatusPass && l.Code == LimitCommit && l.PageFileBelowShare {
+		st = StatusTight
+	}
 	return st
 }
 

@@ -290,29 +290,35 @@ func TestFN07CommitBoundary(t *testing.T) {
 	c := testCoefficients()
 	const ram = 31222
 	for _, tc := range []struct {
-		name     string
-		pageFile int64
-		want     Label
-		skip     string
+		name       string
+		pageFile   int64
+		label      Label
+		commit     Status
+		pageReason bool
 	}{
-		{"page file 98,304 MiB, the FN-07 minimum", 98304, LabelFits, ""},
-		{"page file 16,384 MiB, loads fail (FN-07)", 16384, LabelWillNotFit, ""},
-		{"page file 81,920 MiB, below the FN-07 minimum", 81920, LabelWillNotFit,
-			"finding: the model says fits with a commit limit of 113,142 MiB, and FN-07 says loads fail below 98,304 MiB. " +
-				"No coefficient is tuned to pass this row."},
+		// The arithmetic passes here, and the page file is below the share, so
+		// the commit limit is tight and the load is tight.
+		{"page file 81,920 MiB, below the share (FN-07)", 81920, LabelTight, StatusTight, true},
+		// The page file equals the share: no page-file reason, and the arithmetic decides.
+		{"page file 98,304 MiB, equal to the share (FN-07 minimum)", 98304, LabelFits, StatusPass, false},
+		{"page file 16,384 MiB, loads fail (FN-07)", 16384, LabelWillNotFit, StatusOver, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.skip != "" {
-				t.Skip(tc.skip)
-			}
 			m := split96()
 			m.CommitLimitBytes = ptr((ram + tc.pageFile) * mib)
 			in := Input{Engine: EngineBasalt, Model: fp8Pack(), Settings: basaltCap(8), Machine: m}
 			in.Settings.KType, in.Settings.VType = "int8", "int8"
 			in.Settings.ContextTokens = 1048576
 			v := evalChecked(t, in, c)
-			if v.Label != tc.want {
-				t.Errorf("label %q, want %q", v.Label, tc.want)
+			if v.Label != tc.label {
+				t.Errorf("label %q, want %q", v.Label, tc.label)
+			}
+			commit := limitOf(t, v, LimitCommit)
+			if commit.Status != tc.commit {
+				t.Errorf("commit_limit %q, want %q", commit.Status, tc.commit)
+			}
+			if got := hasReasonOf(v, ReasonPageFileBelowShare); got != tc.pageReason {
+				t.Errorf("page_file_below_share present %v, want %v", got, tc.pageReason)
 			}
 		})
 	}
