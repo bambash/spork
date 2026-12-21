@@ -120,6 +120,32 @@ type record struct {
 	// that is no model of its own. The scan logs a problem when it differs
 	// from the problem of the read before.
 	problem, detail string
+	// attrs are more log attributes of the problem, such as the number of a
+	// file and its sizes. The log-once rule does not compare them, so a file
+	// that grows during a download is not logged at each scan.
+	attrs []any
+	// set holds the other files of a GGUF split set, as the read saw them.
+	// The scan reads the first file again when one of them changes.
+	set []setFile
+}
+
+// setFile is a later file of a GGUF split set, with its stamp after the read.
+type setFile struct {
+	path    string
+	stamp   stamp
+	present bool
+}
+
+// setChanged reports whether a file of a set changed since the read: it came,
+// went, or has another size or time.
+func setChanged(set []setFile) bool {
+	for _, f := range set {
+		st, ok := setFileStamp(f.path)
+		if ok != f.present || (ok && !st.same(f.stamp)) {
+			return true
+		}
+	}
+	return false
 }
 
 var _ fleet.ModelSource = (*modelLibrary)(nil)
@@ -356,10 +382,10 @@ func sortedKeys(m map[string]string) []string {
 }
 
 // readOne returns what the scan knows about one candidate. It reads the
-// candidate only when it is new, or when its stamp or its format changed,
-// and it logs a problem that differs from the problem of the read before.
-// ok is false when the path is no longer what the scan found. The error is
-// only a context error.
+// candidate only when it is new, when its stamp or its format changed, or
+// when a file of its GGUF split set changed, and it logs a problem that
+// differs from the problem of the read before. ok is false when the path is
+// no longer what the scan found. The error is only a context error.
 func (l *modelLibrary) readOne(ctx context.Context, c candidate) (record, bool, error) {
 	st, ok := stampOf(c)
 	if !ok {
@@ -367,7 +393,7 @@ func (l *modelLibrary) readOne(ctx context.Context, c candidate) (record, bool, 
 		return record{}, false, nil
 	}
 	prev, known := l.files[c.path]
-	if known && prev.format == c.format && prev.stamp.same(st) {
+	if known && prev.format == c.format && prev.stamp.same(st) && !setChanged(prev.set) {
 		return prev, true, nil
 	}
 	var rec record
@@ -387,6 +413,7 @@ func (l *modelLibrary) readOne(ctx context.Context, c candidate) (record, bool, 
 	rec.format, rec.stamp = c.format, st
 	if rec.problem != "" && (rec.problem != prev.problem || rec.detail != prev.detail) {
 		args := []any{"path", c.path}
+		args = append(args, rec.attrs...)
 		if rec.detail != "" {
 			args = append(args, "error", rec.detail)
 		}
@@ -408,6 +435,17 @@ func stampOf(c candidate) (stamp, bool) {
 // when the path is no regular file now. A link is no regular file.
 func fileStamp(path string) (stamp, bool) {
 	st, err := os.Lstat(path)
+	if err != nil || !st.Mode().IsRegular() {
+		return stamp{}, false
+	}
+	return stamp{size: st.Size(), modTime: st.ModTime()}, true
+}
+
+// setFileStamp returns the size and the time of a file of a split set. It
+// follows a link, as the GGUF reader does when it looks for the files of a
+// set. ok is false when the path is no regular file.
+func setFileStamp(path string) (stamp, bool) {
+	st, err := os.Stat(path)
 	if err != nil || !st.Mode().IsRegular() {
 		return stamp{}, false
 	}

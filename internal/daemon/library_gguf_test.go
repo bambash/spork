@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -74,6 +75,26 @@ func ggufModel(name, arch string, contextLength uint32) []ggufKV {
 // count files.
 func ggufSplit(no, count uint16) []ggufKV {
 	return []ggufKV{{"split.no", no}, {"split.count", count}}
+}
+
+// ggufTensorBytes returns a GGUF file of version 3 that holds the pairs and
+// one F32 tensor of 64 values at offset 0. The tensor data starts at the next
+// multiple of 32 bytes after the tensor table and takes 256 bytes, so the
+// file is whole at its full length and cut short at any shorter length.
+func ggufTensorBytes(pairs ...ggufKV) []byte {
+	le := binary.LittleEndian
+	out := ggufBytes(pairs...)
+	le.PutUint64(out[8:16], 1)     // the number of tensors
+	out = le.AppendUint64(out, 1)  // the length of the tensor name
+	out = append(out, 'w')         // the tensor name
+	out = le.AppendUint32(out, 1)  // one dimension
+	out = le.AppendUint64(out, 64) // of 64 values
+	out = le.AppendUint32(out, 0)  // the type F32: 4 bytes a value
+	out = le.AppendUint64(out, 0)  // the offset in the tensor data
+	for len(out)%32 != 0 {
+		out = append(out, 0)
+	}
+	return append(out, make([]byte, 256)...)
 }
 
 func TestModelLibraryListsAGGUFModel(t *testing.T) {
@@ -286,6 +307,206 @@ func TestModelLibraryLeavesOutProjectors(t *testing.T) {
 	for name := range projectors {
 		if anyContains(warns, name) {
 			t.Errorf("a WARN line names %s, which is a projector:\n%s", name, buf.String())
+		}
+	}
+}
+
+func TestModelLibraryWarnsThatASingleGGUFFileIsCutShort(t *testing.T) {
+	buf := &syncBuffer{}
+	root := t.TempDir()
+	whole := ggufTensorBytes(ggufModel("Tern", "tern", 4096)...)
+	writeFile(t, filepath.Join(root, "tern.gguf"), whole[:len(whole)-10])
+
+	got, err := newModelLibrary([]string{root}, testLogger(buf)).List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("List = %+v, want no model for a cut file", got)
+	}
+	warns := warnLines(buf)
+	if len(warns) != 1 {
+		t.Fatalf("WARN lines = %q, want exactly 1; log:\n%s", warns, buf.String())
+	}
+	for _, want := range []string{ggufCutProblem, fmt.Sprintf("disk_bytes=%d", len(whole)-10), fmt.Sprintf("stated_bytes=%d", len(whole))} {
+		if !strings.Contains(warns[0], want) {
+			t.Errorf("WARN line %q does not contain %q", warns[0], want)
+		}
+	}
+	if strings.Contains(warns[0], "is missing") {
+		t.Errorf("WARN line %q says a file is missing", warns[0])
+	}
+
+	// The builder makes a file that the library serves when it is whole.
+	whole2 := t.TempDir()
+	writeFile(t, filepath.Join(whole2, "tern.gguf"), whole)
+	got, err = newModelLibrary([]string{whole2}, testLogger(&syncBuffer{})).List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("List of the whole file = %+v, want 1 model", got)
+	}
+}
+
+func TestModelLibraryServesASplitSetOnceItsCutFileIsWhole(t *testing.T) {
+	buf := &syncBuffer{}
+	root := t.TempDir()
+	first := filepath.Join(root, "plover", "plover-3b-00001-of-00002.gguf")
+	second := filepath.Join(root, "plover", "plover-3b-00002-of-00002.gguf")
+	writeGGUF(t, first, append(ggufModel("Plover 3B", "plover", 4096), ggufSplit(0, 2)...)...)
+	whole := ggufTensorBytes(ggufSplit(1, 2)...)
+	writeFile(t, second, whole[:len(whole)-10])
+	ctx := context.Background()
+
+	l := newModelLibrary([]string{root}, testLogger(buf))
+	firstReads := 0
+	readGGUF := l.readGGUF
+	l.readGGUF = func(ctx context.Context, p string) (*gguf.Info, error) {
+		if p == first {
+			firstReads++
+		}
+		return readGGUF(ctx, p)
+	}
+
+	got, err := l.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("List = %+v, want no model while the second file is cut", got)
+	}
+	if w := warnLines(buf); len(w) != 1 || !strings.Contains(w[0], ggufCutProblem) || !strings.Contains(w[0], "file=2") ||
+		!strings.Contains(w[0], fmt.Sprintf("stated_bytes=%d", len(whole))) {
+		t.Fatalf("WARN lines = %q, want one cut warning for file 2; log:\n%s", w, buf.String())
+	}
+
+	st, err := os.Stat(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, second, whole)
+	later := st.ModTime().Add(time.Minute)
+	if err := os.Chtimes(second, later, later); err != nil {
+		t.Fatal(err)
+	}
+	got, err = l.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Ref.Path != first || len(got[0].Ref.Extra) != 1 || got[0].Ref.Extra[0].Path != second {
+		t.Fatalf("List after the second file is whole = %+v, want the set at %s", got, first)
+	}
+	if firstReads != 2 {
+		t.Fatalf("reads of the first file = %d, want 2", firstReads)
+	}
+	if _, err := l.List(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if firstReads != 2 {
+		t.Fatalf("reads of the first file after a list with no change = %d, want 2", firstReads)
+	}
+	after, err := os.Stat(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Size() != st.Size() || !after.ModTime().Equal(st.ModTime()) {
+		t.Errorf("the first file changed during the test")
+	}
+}
+
+func TestModelLibraryWarnsThatAFileOfASplitSetIsMissing(t *testing.T) {
+	buf := &syncBuffer{}
+	root := t.TempDir()
+	first := filepath.Join(root, "kite-00001-of-00002.gguf")
+	second := filepath.Join(root, "kite-00002-of-00002.gguf")
+	writeGGUF(t, first, append(ggufModel("Kite", "kite", 4096), ggufSplit(0, 2)...)...)
+	l := newModelLibrary([]string{root}, testLogger(buf))
+
+	got, err := l.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("List = %+v, want no model with a missing file", got)
+	}
+	warns := warnLines(buf)
+	if !anyContains(warns, ggufMissingProblem) || !anyContains(warns, "file=2") {
+		t.Errorf("WARN lines = %q, want the missing warning for file 2", warns)
+	}
+	if anyContains(warns, ggufCutProblem) {
+		t.Errorf("WARN lines = %q, want no cut warning", warns)
+	}
+
+	writeGGUF(t, second, ggufSplit(1, 2)...)
+	got, err = l.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("List after the second file = %+v, want 1 model", got)
+	}
+}
+
+func TestModelLibraryKeepsFileProblemsOutOfTheModelList(t *testing.T) {
+	buf := &syncBuffer{}
+	root := t.TempDir()
+	writeGGUF(t, filepath.Join(root, "tern.gguf"), ggufModel("Tern", "tern", 4096)...)
+	cut := ggufTensorBytes(ggufModel("Gull", "gull", 4096)...)
+	writeFile(t, filepath.Join(root, "gull.gguf"), cut[:len(cut)-10])
+	kiteCut := ggufTensorBytes(ggufSplit(1, 2)...)
+	writeGGUF(t, filepath.Join(root, "kite-00001-of-00002.gguf"), append(ggufModel("Kite", "kite", 4096), ggufSplit(0, 2)...)...)
+	writeFile(t, filepath.Join(root, "kite-00002-of-00002.gguf"), kiteCut[:len(kiteCut)-10])
+	writeGGUF(t, filepath.Join(root, "plover-00001-of-00002.gguf"), append(ggufModel("Plover", "plover", 4096), ggufSplit(0, 2)...)...)
+	writeFile(t, filepath.Join(root, "plover-00002-of-00002.gguf"), []byte("hello"))
+	ctx := context.Background()
+
+	l := newModelLibrary([]string{root}, testLogger(buf))
+	got, err := l.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Ref.Name != "tern" {
+		t.Fatalf("List = %+v, want only tern", got)
+	}
+	if warns := warnLines(buf); !anyContains(warns, ggufUnreadableProblem) || !anyContains(warns, "error=") {
+		t.Errorf("WARN lines = %q, want an unreadable-file warning with its error", warns)
+	}
+	b, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, banned := range []string{"gull", "kite", "plover", "left out", "cut short", "error"} {
+		if strings.Contains(string(b), banned) {
+			t.Errorf("the model list holds %q: %s", banned, b)
+		}
+	}
+
+	if err := os.Remove(filepath.Join(root, "tern.gguf")); err != nil {
+		t.Fatal(err)
+	}
+	got, err = l.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("List after the removal = %+v, want no model", got)
+	}
+	empty, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	esc, err := json.Marshal(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := string(esc[1 : len(esc)-1]); strings.Contains(string(empty), s) || strings.ContainsAny(string(empty), `/\`) {
+		t.Errorf("the empty model list holds a path: %s", empty)
+	}
+
+	for _, p := range []string{ggufMissingProblem, ggufUnreadableProblem, ggufCutProblem} {
+		if strings.ContainsAny(p, `/\`) {
+			t.Errorf("problem %q holds a path separator", p)
 		}
 	}
 }
