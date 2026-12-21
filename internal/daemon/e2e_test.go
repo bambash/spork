@@ -27,7 +27,9 @@ import (
 
 // TestMain makes the test program stand in for the Spork program, as in the
 // tests of the fleet: the fleet starts the program with the hidden command
-// of the fake engine, and with the hidden command of the stop helper.
+// of the fake engine, and with the hidden command of the stop helper. The
+// test of the process checks starts it with wait-stdin, which runs until its
+// standard input closes.
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
@@ -41,6 +43,9 @@ func TestMain(m *testing.M) {
 			if err != nil || proc.SendBreak(pid) != nil {
 				os.Exit(1)
 			}
+			os.Exit(0)
+		case "wait-stdin":
+			_, _ = io.Copy(io.Discard, os.Stdin)
 			os.Exit(0)
 		}
 	}
@@ -131,7 +136,11 @@ func chat(t *testing.T, url, token, body string) (int, string) {
 	return resp.StatusCode, string(data)
 }
 
-// processExists reports whether a process with the ID runs.
+// processExists reports whether the system still holds a process with the
+// ID. That outlasts the end of the process: on Windows while a handle to it
+// is open, and on Linux until its parent waits for it. Use it to wait, with
+// a deadline, for a process to go. To check at one moment that a process
+// has ended, use processIdentity and proc.Manager.Alive.
 func processExists(pid int) bool {
 	p, err := os.FindProcess(pid)
 	if err != nil {
@@ -139,10 +148,30 @@ func processExists(pid int) bool {
 	}
 	defer p.Release()
 	if runtime.GOOS == "windows" {
-		// FindProcess opens the process, so it fails for one that is gone.
+		// FindProcess opens the process. The open fails only when no handle
+		// keeps the process object in the system.
 		return true
 	}
 	return p.Signal(syscall.Signal(0)) == nil
+}
+
+// processIdentity returns the identity of the running process pid. Alive with
+// that identity asks what the stop of the fleet asks: whether the process has
+// ended. A process that has ended reads as ended also while a handle or its
+// parent keeps it in the system, and so does an ID that a new process took.
+func processIdentity(t *testing.T, pid int) proc.Identity {
+	t.Helper()
+	infos, err := proc.New(nil).Processes()
+	if err != nil {
+		t.Fatalf("list the processes: %v", err)
+	}
+	for _, info := range infos {
+		if info.ID.PID == pid {
+			return info.ID
+		}
+	}
+	t.Fatalf("the process %d does not run", pid)
+	return proc.Identity{}
 }
 
 // The demo runs end to end: the daemon starts a demo model as a real engine
@@ -331,11 +360,16 @@ func TestDemoServesAChatEndToEnd(t *testing.T) {
 			_ = p.Kill()
 		}
 	})
+	secondID := processIdentity(t, second.PID)
 	a.json(http.MethodPost, "/api/v1/daemon/stop", "", http.StatusAccepted, nil)
 	if err := r.wait(t); err != nil {
 		t.Fatalf("Run returned %v", err)
 	}
-	if processExists(second.PID) {
+	// Run returns after the fleet has seen the engine end. The system can
+	// keep the process object a moment longer while a handle to it is open,
+	// so the check asks whether the process has ended, at once and with no
+	// wait: a wait would hide a stop that ends the engine after Run returns.
+	if proc.New(nil).Alive(secondID) {
 		t.Error("an engine process is left after the daemon stopped")
 	}
 }
@@ -621,5 +655,64 @@ func TestDemoASecondStopCutsAReplyWithAnErrorEvent(t *testing.T) {
 	}
 	if err := r.wait(t); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestAliveSeesTheEndOfAProcessThatTheSystemStillHolds: a child that has
+// ended reads as ended to Alive while the test still holds it, through its
+// handle on Windows and as an unreaped child on Linux. processExists still
+// finds it then. So the last check of the end-to-end test uses Alive, and
+// processExists serves only waits with a deadline.
+func TestAliveSeesTheEndOfAProcessThatTheSystemStillHolds(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdin, feed, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer feed.Close()
+	null, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err != nil {
+		stdin.Close()
+		t.Fatal(err)
+	}
+	child, err := os.StartProcess(exe, []string{exe, "wait-stdin"}, &os.ProcAttr{Files: []*os.File{stdin, null, null}})
+	// The child has its own copies of the files.
+	stdin.Close()
+	null.Close()
+	if err != nil {
+		t.Fatalf("start the child: %v", err)
+	}
+	waited := false
+	t.Cleanup(func() {
+		if !waited {
+			_ = child.Kill()
+			_, _ = child.Wait()
+		}
+	})
+
+	procs := proc.New(nil)
+	id := processIdentity(t, child.Pid)
+	if !procs.Alive(id) {
+		t.Fatal("Alive reports false for a child that runs")
+	}
+	// The child ends when its input closes. The test does not wait for it,
+	// so the system keeps it.
+	feed.Close()
+	deadline := time.Now().Add(waitLimit)
+	for procs.Alive(id) {
+		if time.Now().After(deadline) {
+			t.Fatal("the child did not end after its input closed")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !processExists(child.Pid) {
+		t.Error("processExists does not find a child that has ended and that the test has not waited for")
+	}
+	waited = true
+	if _, err := child.Wait(); err != nil {
+		t.Errorf("wait for the child: %v", err)
 	}
 }
