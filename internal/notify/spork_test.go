@@ -303,6 +303,57 @@ func TestSporkUpdateReportsTheNewestKnownRelease(t *testing.T) {
 	}
 }
 
+// TestANonVersionTagInTheFeedRaisesNothing: a tag that is not a release version
+// is not offered, whatever the feed says about it, and the checker reads the
+// list once.
+func TestANonVersionTagInTheFeedRaisesNothing(t *testing.T) {
+	tags := []string{
+		"1.2.3 ",
+		"1.2 .3",
+		"1.2.3\x01",
+		"<b>1.2.3</b>",
+		strings.Repeat("1", 65),
+	}
+	for _, tag := range tags {
+		t.Run(tag, func(t *testing.T) {
+			src := &fakeSpork{releases: []fetch.Release{{Tag: tag}}}
+			k, c, _, _ := sporkFixture(t, noEngines(), src, true, "0.1.0")
+			k.Check(context.Background())
+			if n := len(listed(c)); n != 0 {
+				t.Errorf("notifications = %d, want 0", n)
+			}
+			if src.calls != 1 {
+				t.Errorf("release list reads = %d, want 1", src.calls)
+			}
+		})
+	}
+}
+
+// TestAFailedReadKeepsTheNoticeOfANewerRelease: a read that fails after a
+// notice is raised leaves the notice in the list and resolves nothing.
+func TestAFailedReadKeepsTheNoticeOfANewerRelease(t *testing.T) {
+	ctx := context.Background()
+	src := &fakeSpork{releases: []fetch.Release{tag("v0.2.0")}}
+	k, c, _, _ := sporkFixture(t, noEngines(), src, true, "0.1.0")
+	k.Check(ctx)
+	before := listed(c)
+	if len(before) != 1 {
+		t.Fatalf("notifications before the failure = %d, want 1", len(before))
+	}
+	src.err = errors.New("offline")
+	k.Check(ctx)
+	after := listed(c)
+	if len(after) != 1 || after[0].ID != before[0].ID || after[0].Params[apitypes.NotifyParamVersion] != "0.2.0" {
+		t.Errorf("notifications after the failed read = %v, want the same notice for 0.2.0", after)
+	}
+	if _, failed := k.LastCheck(); !failed {
+		t.Error("last check does not report the failure")
+	}
+	if u, ok := c.SporkUpdate(ctx, "0.1.0"); !ok || u.Version != "0.2.0" {
+		t.Errorf("SporkUpdate after the failed read = %+v, %t; want 0.2.0", u, ok)
+	}
+}
+
 func TestIsReleaseVersion(t *testing.T) {
 	tests := []struct {
 		v    string
@@ -322,6 +373,13 @@ func TestIsReleaseVersion(t *testing.T) {
 		{"1.2.3.4.5", false},
 		{"abc1234", false},
 		{" 1.0", false},
+		{"1.2.3 ", false},
+		{"1.2 .3", false},
+		{"1.2.3\x01", false},
+		{"1.2.3\n", false},
+		{"<b>1.2.3</b>", false},
+		{strings.Repeat("1", 65), false},
+		{"1." + strings.Repeat("1", 63), false},
 	}
 	for _, tt := range tests {
 		if got := IsReleaseVersion(tt.v); got != tt.want {
