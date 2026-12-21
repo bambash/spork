@@ -70,13 +70,20 @@ export function Machine({ layout = "bar", onNavigate }: MachineProps) {
     </span>
   );
 
+  const stacked = layout === "stack";
   return (
     <Link
       href="/"
-      className={layout === "stack" ? `${styles.machine} ${styles.stack}` : styles.machine}
+      className={stacked ? `${styles.machine} ${styles.stack}` : `${styles.machine} ${styles.bar}`}
       aria-label={name}
       onClick={onNavigate}
     >
+      {/* A visible word for the focus, when no reading shows. The name of the link holds the words. */}
+      {stacked ? null : (
+        <span className={styles.focusLabel} aria-hidden="true">
+          {t("machine.label")}
+        </span>
+      )}
       <span className={styles.readings}>
         {none ? (
           <span className={styles.none}>{t("machine.none")}</span>

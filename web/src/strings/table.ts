@@ -60,6 +60,7 @@ export const table = {
   // every reading in words, for a screen reader.
   "machine.name": "Machine: {memory}, {ram}, {gpu}. Open Home.",
   "machine.nameNone": "Machine: no reading. Open Home.",
+  "machine.label": "Machine",
   "machine.part": "{label} {value}",
   "machine.noneWords": "no reading",
   "machine.none": "No reading",

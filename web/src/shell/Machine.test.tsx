@@ -19,7 +19,9 @@ function plain(text: string | null | undefined): string {
 // The text that a person sees in the group: each leaf of the markup, with a
 // space between two leaves. The text of the markup alone runs them together.
 function shown(link: HTMLElement): string {
-  const leaves = [...link.querySelectorAll("span")].filter((span) => span.children.length === 0);
+  const leaves = [...link.querySelectorAll("span")].filter(
+    (span) => span.children.length === 0 && !span.closest("[aria-hidden='true']"),
+  );
   return plain(leaves.map((span) => span.textContent).join(" "));
 }
 
@@ -94,6 +96,8 @@ describe("Machine", () => {
     await waitFor(() => expect(shown(link)).toContain("GPU use 37%"));
     const order = [...link.querySelectorAll("[data-reading]")].map((node) => node.getAttribute("data-reading"));
     expect(order).toEqual(["memory", "ram", "gpu"]);
+    // The focus word is for the eye: the name of the link holds the readings.
+    expect(link.querySelector("[aria-hidden='true']")).toHaveTextContent("Machine");
   });
 
   test("has no live region, so the changes of each period are not read out", async () => {
@@ -127,7 +131,7 @@ describe("Machine", () => {
     await waitFor(() => expect(daemon.historyReads).toBe(1));
     await settle();
 
-    expect(link.textContent).toBe("No reading");
+    expect(shown(link)).toBe("No reading");
     expect(link).toHaveAttribute("aria-label", "Machine: no reading. Open Home.");
     expect(link.textContent).not.toMatch(/\d/);
   });
@@ -143,7 +147,7 @@ describe("Machine", () => {
     await waitFor(() => expect(link).toHaveAttribute("aria-label", "Machine: no reading. Open Home."), {
       timeout: 4000,
     });
-    expect(link.textContent).toBe("No reading");
+    expect(shown(link)).toBe("No reading");
   });
 
   // The browser's clock and the daemon's clock differ. The age of a reading is
@@ -206,7 +210,7 @@ describe("Machine", () => {
     renderMachine(current.api, fakeClock().clock);
     await settle();
     expect(current.daemon.historyReads).toBe(0);
-    expect(screen.getByRole("link", { name: /^Machine/ }).textContent).toBe("No reading");
+    expect(shown(screen.getByRole("link", { name: /^Machine/ }))).toBe("No reading");
   });
 
   test("reads the history once when another part of the page reads it too", async () => {

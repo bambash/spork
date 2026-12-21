@@ -26,28 +26,36 @@
   outline-offset: 2px;
 }
 
-/* One line of readings, aligned to the end. A reading that does not fit whole
-   wraps to a second line, and the height of one line cuts that line away. So
-   a reading is shown whole or not at all. The readings are in the order of
-   their priority: GPU memory, Windows RAM, GPU use. */
+/* One line of readings, aligned to the end. The line starts with an empty
+   item of no width, so it is never empty. A reading that does not fit whole
+   then wraps to the second line, and the height of one line cuts that line
+   away. So a reading is shown whole or not at all. The readings are in the
+   order of their priority: GPU memory, Windows RAM, GPU use. The space
+   between readings is a margin, not a gap, so the empty item adds none. */
 .readings {
   display: flex;
   flex: 0 1 auto;
   flex-wrap: wrap;
   justify-content: flex-end;
   align-items: baseline;
-  column-gap: var(--space-3);
-  height: 1lh;
+  height: var(--leading-small);
   min-width: 0;
   max-width: 100%;
   overflow: hidden;
   white-space: nowrap;
 }
 
+.readings::before {
+  content: "";
+  flex: none;
+  width: 0;
+}
+
 .reading {
   display: inline-flex;
   flex: none;
   gap: var(--space-1);
+  margin-left: var(--space-3);
   align-items: baseline;
 }
 
@@ -61,6 +69,36 @@
 
 .none {
   color: var(--ink-2);
+}
+
+/* In the pass, with focus and no room for a reading: a word beside the
+   pilot light, placed so that it does not shift the tickets. The ring
+   belongs to the word, so the keyboard user sees the focus where no reading
+   is. */
+.focusLabel {
+  display: none;
+}
+
+.bar {
+  position: relative;
+}
+
+.bar:focus-visible .focusLabel {
+  display: block;
+  position: absolute;
+  top: 50%;
+  right: 100%;
+  margin-right: var(--space-2);
+  transform: translateY(-50%);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-control);
+  background: var(--paper);
+  color: var(--ink);
+  font: var(--type-small);
+  white-space: nowrap;
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+  pointer-events: none;
 }
 
 /* In the menu drawer: the readings stand one under another, at the foot of
@@ -88,8 +126,13 @@
   width: 100%;
 }
 
+.stack .readings::before {
+  content: none;
+}
+
 .stack .reading {
   display: flex;
   justify-content: space-between;
   width: 100%;
+  margin-left: 0;
 }
