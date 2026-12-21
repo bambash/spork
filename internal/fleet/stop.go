@@ -155,9 +155,9 @@ func (m *Manager) retryStop(in *instance, done chan struct{}) {
 		Helper:    m.helper,
 		FromStart: in.fromStart,
 	})
-	if errors.Is(err, proc.ErrIdentityMismatch) {
+	if errors.Is(err, proc.ErrIdentityMismatch) || m.groupNotChecked(in, err) {
 		// The process ID belongs to another process now, so the engine has
-		// ended.
+		// ended. Or proc stopped the tree, and no stop can check the group.
 		err = nil
 	}
 	if err == nil {

@@ -455,10 +455,15 @@ func TestDemoKeepsTheModelServingAcrossARestart(t *testing.T) {
 		t.Fatalf("chat through the second daemon: status = %d: %s", status, out)
 	}
 
-	// A stop in the second daemon ends the engine.
+	// A stop in the second daemon ends the engine. Both daemons run in the
+	// test process, so the test process stays the parent of the engine, and
+	// no daemon collects the engine after its end. Alive sees the end of a
+	// process that its parent has not collected.
+	engine := processIdentity(t, ready.PID)
+	procs := proc.New(nil)
 	b.json(http.MethodDelete, "/api/v1/fleet/instances/"+ready.ID, "", http.StatusAccepted, nil)
 	deadline := time.Now().Add(30 * time.Second)
-	for processExists(ready.PID) {
+	for procs.Alive(engine) {
 		if time.Now().After(deadline) {
 			t.Fatal("the engine still runs after the stop of the instance")
 		}

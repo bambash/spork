@@ -7,6 +7,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -69,6 +71,10 @@ type realProcs struct {
 	mu    sync.Mutex
 	specs []proc.Spec
 	ids   []proc.Identity
+	// orphan makes each start ask the fake engine for the failure "orphan"
+	// in the place of "crash". The engine offers no such setting, so the
+	// fleet cannot ask for it.
+	orphan bool
 }
 
 func newRealProcs(t *testing.T, logs *logBuffer) *realProcs {
@@ -92,6 +98,16 @@ func newRealProcs(t *testing.T, logs *logBuffer) *realProcs {
 }
 
 func (p *realProcs) Start(ctx context.Context, spec proc.Spec) (proc.Identity, error) {
+	p.mu.Lock()
+	if p.orphan {
+		spec.Args = slices.Clone(spec.Args)
+		for i := range len(spec.Args) - 1 {
+			if spec.Args[i] == "--fail" && spec.Args[i+1] == "crash" {
+				spec.Args[i+1] = "orphan"
+			}
+		}
+	}
+	p.mu.Unlock()
 	id, err := p.Manager.Start(ctx, spec)
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -123,6 +139,75 @@ func (p *realProcs) lastID(t *testing.T) proc.Identity {
 		t.Fatal("no process was started")
 	}
 	return p.ids[len(p.ids)-1]
+}
+
+// setOrphan makes each later start ask the fake engine for the failure
+// "orphan" (see orphan).
+func (p *realProcs) setOrphan(on bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.orphan = on
+}
+
+// lastLog returns the log file of the process that was started last.
+func (p *realProcs) lastLog(t *testing.T) string {
+	t.Helper()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.specs) == 0 {
+		t.Fatal("no process was started")
+	}
+	return p.specs[len(p.specs)-1].LogFile
+}
+
+// workerPattern finds the process ID of the worker that the fake engine
+// starts, in its log.
+var workerPattern = regexp.MustCompile(`msg=worker pid=(\d+)`)
+
+// workerOf returns the process ID of the worker that the engine wrote into
+// its log file.
+func workerOf(t *testing.T, logFile string) int {
+	t.Helper()
+	data, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatalf("read the engine log: %v", err)
+	}
+	found := workerPattern.FindSubmatch(data)
+	if found == nil {
+		t.Fatalf("the engine log names no worker:\n%s", data)
+	}
+	pid, err := strconv.Atoi(string(found[1]))
+	if err != nil {
+		t.Fatalf("read the worker process ID: %v", err)
+	}
+	return pid
+}
+
+// wantNoWorker waits until no process with the ID runs as the test program.
+// The worker of the fake engine is that program.
+func (h *realHarness) wantNoWorker(pid int) {
+	h.t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		h.t.Fatalf("find the test program: %v", err)
+	}
+	name := filepath.Base(self)
+	limit := time.Now().Add(realWait)
+	for {
+		infos, err := h.procs.Processes()
+		if err != nil {
+			h.t.Fatalf("list the processes: %v", err)
+		}
+		if !slices.ContainsFunc(infos, func(info proc.Info) bool {
+			return info.ID.PID == pid && sameProgram(name, info.Name)
+		}) {
+			return
+		}
+		if time.Now().After(limit) {
+			h.t.Fatalf("the worker %d still runs\nthe log:\n%s", pid, h.logs.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 // realHarness is a fleet with real engine processes and the real time.
@@ -397,6 +482,55 @@ func TestARealEngineThatCrashesAfterReady(t *testing.T) {
 	}
 	wantStatesInOrder(t, h.events.states(ready.ID),
 		apitypes.InstanceStarting, apitypes.InstanceLoading, apitypes.InstanceReady, apitypes.InstanceFailed)
+}
+
+// An engine whose first process ends while its worker runs has the worker
+// ended by the stop of its group (D81).
+func TestARealEngineThatLeavesAWorkerHasTheWorkerEnded(t *testing.T) {
+	h := newRealHarness(t, newLayout(t), false)
+	h.procs.setOrphan(true)
+	ready := h.start(map[string]any{"load-time": 0.3, "fail": "crash", "crash-after": 0.5}, apitypes.InstanceReady)
+	if h.procs.lastID(t).Group == "" {
+		t.Fatalf("the engine has no group; the log:\n%s", h.logs.String())
+	}
+	failed := h.ended(ready.ID)
+	if failed.State != apitypes.InstanceFailed {
+		t.Fatalf("the instance is %s, want failed", failed.State)
+	}
+	failure := wantFailure(t, failed, apitypes.FailureEngineExited, engine.ExitCrash)
+	if strings.Contains(failure.Message, "could not confirm") {
+		t.Errorf("message = %q, want no note of an unconfirmed stop", failure.Message)
+	}
+	h.wantNoWorker(workerOf(t, h.procs.lastLog(t)))
+	if !strings.Contains(h.logs.String(), "the fleet ends the processes that it left") {
+		t.Errorf("the log lacks the line of the stop; the log:\n%s", h.logs.String())
+	}
+	h.procs.setOrphan(false)
+	h.start(map[string]any{"load-time": 0.3}, apitypes.InstanceReady)
+}
+
+// A new daemon ends the worker of an engine that ended while no daemon ran.
+// Only Windows proves a group that a new process manager did not start.
+func TestANewFleetEndsTheWorkerOfAnEngineThatEnded(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("a Linux group is proven only by the process manager that started its first process (D81)")
+	}
+	layout := newLayout(t)
+	first := newRealHarness(t, layout, false)
+	first.procs.setOrphan(true)
+	ready := first.start(map[string]any{"load-time": 0.3, "fail": "crash", "crash-after": 3}, apitypes.InstanceReady)
+	logFile := first.procs.lastLog(t)
+	first.close()
+
+	// The crash can come before or after the take-over, and either way the
+	// second fleet ends the worker.
+	second := newRealHarnessOnPort(t, layout, false, first.m.ports.PortMin)
+	got := second.waitFor(ready.ID, func(in apitypes.Instance) bool { return !isActive(in.State) })
+	if got.Failure == nil || (got.Failure.Code != apitypes.FailureEngineExited && got.Failure.Code != apitypes.FailureEndedWhileAway) {
+		t.Fatalf("failure = %+v, want the code %s or %s; the log:\n%s",
+			got.Failure, apitypes.FailureEngineExited, apitypes.FailureEndedWhileAway, second.logs.String())
+	}
+	second.wantNoWorker(workerOf(t, logFile))
 }
 
 // Close leaves a ready engine running, and a second fleet on the same home,
