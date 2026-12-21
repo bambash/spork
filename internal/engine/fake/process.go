@@ -32,6 +32,16 @@ const failOrphan Failure = "orphan"
 // is left out of the help of the command.
 const workerArg = "--worker"
 
+// CrashFileArg is the first argument of an engine whose crash waits for a
+// signal. The path of a file follows it, and the options come after the path.
+// With the failure "crash" or "orphan", the engine crashes when the file
+// exists, and not at a set time. It is not a flag: the adapter offers every
+// flag as an option, and only a test asks for this one.
+const CrashFileArg = "--crash-file"
+
+// crashFilePoll is the pause between two looks for the crash file.
+const crashFilePoll = 10 * time.Millisecond
+
 // workerDefaultLifetime bounds a worker whose first process has no maximum
 // lifetime. No worker lives longer than this time after its start.
 const workerDefaultLifetime = 2 * time.Minute
@@ -72,6 +82,10 @@ type ProcessConfig struct {
 	// CrashAfter is the time between ready and the crash, in seconds, with
 	// the failure "crash".
 	CrashAfter float64
+	// CrashFile is the path of the file whose existence crashes the engine.
+	// With it, CrashAfter has no effect. Empty means a crash at a set time.
+	// No flag sets it: see CrashFileArg.
+	CrashFile string
 	// Vision makes the engine accept images.
 	Vision bool
 	// MaxLifetime is the time after which the process ends by itself with
@@ -143,6 +157,14 @@ func (c ProcessConfig) config() (Config, error) {
 	if fail == failOrphan {
 		fail = FailCrash
 	}
+	if c.CrashFile != "" {
+		if fail != FailCrash {
+			return Config{}, errors.New(CrashFileArg + " needs the failure crash")
+		}
+		// The server ends a crash at a set time. Here Run ends the process, so
+		// the server stays healthy until then.
+		fail = FailNone
+	}
 	return Config{
 		Model:         c.Model,
 		ContextLength: c.Context,
@@ -166,6 +188,14 @@ func Main(ctx context.Context, args []string, stderr io.Writer) int {
 	fs := flag.NewFlagSet(Command, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var cfg ProcessConfig
+	if len(args) > 0 && args[0] == CrashFileArg {
+		if len(args) < 2 || args[1] == "" {
+			fmt.Fprintf(stderr, "%s needs a path\n", CrashFileArg)
+			return ExitUsage
+		}
+		cfg.CrashFile = args[1]
+		args = args[2:]
+	}
 	cfg.Bind(fs)
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -214,7 +244,7 @@ func Run(ctx context.Context, cfg ProcessConfig, stderr io.Writer) int {
 	served := make(chan error, 1)
 	go func() { served <- httpServer.Serve(ln) }()
 
-	// The injected failures end the process at a set time.
+	// The injected failures end the process at a set time, or at a signal.
 	run, cancel := context.WithCancel(ctx)
 	defer cancel()
 	failed := make(chan int, 1)
@@ -222,6 +252,13 @@ func Run(ctx context.Context, cfg ProcessConfig, stderr io.Writer) int {
 		go func() {
 			if conf.Clock.Sleep(run, at.Sub(conf.Clock.Now())) == nil {
 				failed <- code
+			}
+		}()
+	}
+	if cfg.CrashFile != "" {
+		go func() {
+			if awaitFile(run, conf.Clock, cfg.CrashFile) == nil {
+				failed <- ExitCrashed
 			}
 		}()
 	}
@@ -268,6 +305,20 @@ func Run(ctx context.Context, cfg ProcessConfig, stderr io.Writer) int {
 	case err := <-served:
 		log.ErrorContext(ctx, "the listener failed", "error", err.Error())
 		return ExitFailed
+	}
+}
+
+// awaitFile waits until a file exists at path, or until ctx ends. It returns
+// the error of ctx when ctx ended first. It opens no file, so it holds no
+// handle that keeps a test from removing the folder.
+func awaitFile(ctx context.Context, clock Clock, path string) error {
+	for {
+		if _, err := os.Stat(path); err == nil {
+			return nil
+		}
+		if err := clock.Sleep(ctx, crashFilePoll); err != nil {
+			return err
+		}
 	}
 }
 
