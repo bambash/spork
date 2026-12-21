@@ -56,7 +56,6 @@ func TestJobMethodsOnANilPointer(t *testing.T) {
 		{"InheritableHandle", func() error { _, _, err := job.InheritableHandle(); return err }},
 		{"Terminate", func() error { return job.Terminate(1) }},
 		{"Close", func() error { return job.Close() }},
-		{"Contains with a nil process", func() error { _, err := (&Job{}).Contains(nil); return err }},
 	}
 	for _, tt := range calls {
 		t.Run(tt.name, func(t *testing.T) {

@@ -2,6 +2,7 @@ package winsys
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 )
 
@@ -17,6 +18,19 @@ var ErrJobNotFound = errors.New("winsys: no job has this name")
 // ErrJobName is the error of CreateJob and OpenJob for a name of another form
 // than the form of ValidJobName. The call makes no system call then.
 var ErrJobName = errors.New("winsys: the job name is not of the form spork-group-<32 lowercase hex digits>")
+
+// ErrJobClosed is the error of a method on a zero Job, or on a Job whose handle
+// is closed. The method makes no system call then.
+var ErrJobClosed = errors.New("winsys: the job handle is closed or was never opened")
+
+// ErrJobNotOwned is the error of Terminate on a job that OpenJob opened. Only
+// the job that CreateJob made can be ended through its handle.
+var ErrJobNotOwned = errors.New("winsys: the job was opened by name, so it cannot be ended here")
+
+// closedJob returns ErrJobClosed with what the method was doing.
+func closedJob(doing string) error {
+	return fmt.Errorf("%s: %w", doing, ErrJobClosed)
+}
 
 // Prefix and length of the name of a job. The name is the prefix and the
 // digits of 128 random bits.

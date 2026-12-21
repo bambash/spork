@@ -27,6 +27,11 @@ const roleTree = "job-tree"
 // tests.
 const exitJob = 7
 
+// detachedFlag is DETACHED_PROCESS. A detached helper has no console. Windows
+// creates a console host only for a console program that has one, so no
+// console host joins the job of the test.
+const detachedFlag uint32 = 0x00000008
+
 func init() {
 	if os.Getenv(roleEnv) == roleTree {
 		os.Exit(runTree())
@@ -43,7 +48,7 @@ func runTree() int {
 	}
 	grandchild := exec.Command(exe)
 	grandchild.Env = append(os.Environ(), roleEnv+"="+roleSleep)
-	grandchild.SysProcAttr = &syscall.SysProcAttr{CreationFlags: CreateNoWindow}
+	grandchild.SysProcAttr = &syscall.SysProcAttr{CreationFlags: detachedFlag}
 	if err := grandchild.Start(); err != nil {
 		fmt.Fprintln(os.Stderr, "start the grandchild:", err)
 		return 1
@@ -88,11 +93,12 @@ func createJob(t *testing.T) (*Job, string) {
 	return job, name
 }
 
-// startInJob starts the test binary as a helper in the suspended state, assigns
-// it to job, and returns it with a reader of its output. inherit lists the
-// handles that the child inherits. The child is ended when the test ends. Its
-// cleanup runs before the cleanup of the job, which ends the rest.
-func startInJob(t *testing.T, job *Job, role string, inherit []syscall.Handle) (*helper, *bufio.Reader) {
+// startSuspended starts the test binary as a helper with its first thread
+// suspended, and returns it with a reader of its output. The helper runs no
+// code until the test assigns and resumes it. inherit lists the handles that
+// the child inherits. The helper is killed and waited for when the test ends,
+// whatever happened before.
+func startSuspended(t *testing.T, role string, inherit []syscall.Handle) (*helper, *bufio.Reader) {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
@@ -101,7 +107,7 @@ func startInJob(t *testing.T, job *Job, role string, inherit []syscall.Handle) (
 	cmd := exec.Command(exe)
 	cmd.Env = append(os.Environ(), roleEnv+"="+role)
 	cmd.SysProcAttr = &syscall.SysProcAttr{
-		CreationFlags:              CreateNoWindow | CreateSuspended,
+		CreationFlags:              detachedFlag | CreateSuspended,
 		AdditionalInheritedHandles: inherit,
 	}
 	stdout, err := cmd.StdoutPipe()
@@ -110,11 +116,6 @@ func startInJob(t *testing.T, job *Job, role string, inherit []syscall.Handle) (
 	}
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start the %s helper: %v", role, err)
-	}
-	if err := job.Assign(uint32(cmd.Process.Pid)); err != nil {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		t.Fatalf("Assign: %v", err)
 	}
 
 	// A command can be waited for once, and this goroutine is the only caller
@@ -129,6 +130,18 @@ func startInJob(t *testing.T, job *Job, role string, inherit []syscall.Handle) (
 		<-h.ended
 	})
 	return h, bufio.NewReader(stdout)
+}
+
+// startInJob starts a suspended helper with startSuspended, assigns it to job,
+// and so resumes it. The helper is ended when the test ends. Its cleanup runs
+// before the cleanup of the job, which ends the rest.
+func startInJob(t *testing.T, job *Job, role string, inherit []syscall.Handle) (*helper, *bufio.Reader) {
+	t.Helper()
+	h, reader := startSuspended(t, role, inherit)
+	if err := job.Assign(uint32(h.pid())); err != nil {
+		t.Fatalf("Assign: %v", err)
+	}
+	return h, reader
 }
 
 // readLine reads one line of a helper's output. It fails the test after the
@@ -397,8 +410,8 @@ func TestTheInheritedHandleKeepsTheNameWhileTheChildRuns(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenJob while the child holds the handle: %v", err)
 	}
-	if n, err := open.ActiveProcesses(); err != nil || n < 1 {
-		t.Errorf("ActiveProcesses through the open handle = %d, %v; want at least 1, nil", n, err)
+	if n, err := open.ActiveProcesses(); err != nil || n != 1 {
+		t.Errorf("ActiveProcesses through the open handle = %d, %v; want 1, nil", n, err)
 	}
 	if err := open.Close(); err != nil {
 		t.Fatalf("Close of the opened job: %v", err)
@@ -468,6 +481,7 @@ func TestJobConstantsMatchWindows(t *testing.T) {
 		got, want uint32
 	}{
 		{"CreateSuspended", CreateSuspended, windows.CREATE_SUSPENDED},
+		{"detachedFlag", detachedFlag, windows.DETACHED_PROCESS},
 		{"ProcessSetQuota", ProcessSetQuota, windows.PROCESS_SET_QUOTA},
 		{"jobObjectBasicAccountingInformation", uint32(jobObjectBasicAccountingInformation), uint32(windows.JobObjectBasicAccountingInformation)},
 		{"jobObjectBasicProcessIDList", uint32(jobObjectBasicProcessIDList), uint32(windows.JobObjectBasicProcessIdList)},
@@ -509,6 +523,181 @@ func TestJobProcedureNames(t *testing.T) {
 		if tt.proc.Name != tt.want {
 			t.Errorf("procedure = %q, want %q", tt.proc.Name, tt.want)
 		}
+	}
+}
+
+// A closed job and a zero Job refuse every method with ErrJobClosed. The guard
+// is the first statement of each method, so no system call is made. The
+// arguments are chosen so that a call which reached the system would fail with
+// another error.
+func TestAClosedOrZeroJobRefusesEveryMethod(t *testing.T) {
+	closed, _ := createJob(t)
+	if err := closed.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	for label, job := range map[string]*Job{"closed": closed, "zero": {}} {
+		calls := []struct {
+			name string
+			call func() error
+		}{
+			{"Assign", func() error { return job.Assign(0xFFFFFFF0) }},
+			{"Contains", func() error { _, err := job.Contains(&Process{}); return err }},
+			{"ProcessIDs", func() error { _, err := job.ProcessIDs(); return err }},
+			{"ActiveProcesses", func() error { _, err := job.ActiveProcesses(); return err }},
+			{"InheritableHandle", func() error { _, _, err := job.InheritableHandle(); return err }},
+			{"Terminate", func() error { return job.Terminate(exitJob) }},
+		}
+		for _, tt := range calls {
+			if err := tt.call(); !errors.Is(err, ErrJobClosed) {
+				t.Errorf("%s job, %s: error = %v, want ErrJobClosed", label, tt.name, err)
+			}
+		}
+	}
+	if err := (&Job{}).Close(); err != nil {
+		t.Errorf("Close of a zero job: %v, want nil", err)
+	}
+}
+
+// A job from OpenJob reads: it lists its members, counts them and tests
+// membership. Terminate is refused with ErrJobNotOwned, and the member still
+// runs.
+func TestOpenJobReadsButCannotEnd(t *testing.T) {
+	job, name := createJob(t)
+	child, reader := startInJob(t, job, roleSleep, nil)
+	if line := readLine(t, reader); line != "ready" {
+		t.Fatalf("the child printed %q, want ready", line)
+	}
+	open, err := OpenJob(name)
+	if err != nil {
+		t.Fatalf("OpenJob: %v", err)
+	}
+	defer open.Close()
+
+	process, err := OpenProcess(uint32(child.pid()), ProcessQueryLimited|ProcessSynchronize)
+	if err != nil {
+		t.Fatalf("OpenProcess: %v", err)
+	}
+	defer process.Close()
+	if in, err := open.Contains(process); err != nil || !in {
+		t.Errorf("Contains through the opened job = %v, %v; want true, nil", in, err)
+	}
+	ids, err := open.ProcessIDs()
+	if err != nil || !containsID(ids, uint32(child.pid())) {
+		t.Errorf("ProcessIDs through the opened job = %v, %v; want the child %d", ids, err, child.pid())
+	}
+	if n, err := open.ActiveProcesses(); err != nil || n != 1 {
+		t.Errorf("ActiveProcesses through the opened job = %d, %v; want 1, nil", n, err)
+	}
+
+	if err := open.Terminate(exitJob); !errors.Is(err, ErrJobNotOwned) {
+		t.Errorf("Terminate on an opened job: error = %v, want ErrJobNotOwned", err)
+	}
+	if exited, err := process.Wait(300 * time.Millisecond); err != nil || exited {
+		t.Errorf("the member after the refused Terminate: exited = %v, %v; want false, nil", exited, err)
+	}
+}
+
+// Assign on a job from OpenJob is refused by Windows: the handle has no assign
+// right. The suspended process stays out of the job.
+func TestOpenJobRefusesAssign(t *testing.T) {
+	job, name := createJob(t)
+	open, err := OpenJob(name)
+	if err != nil {
+		t.Fatalf("OpenJob: %v", err)
+	}
+	defer open.Close()
+
+	// The helper is suspended and not assigned. The cleanup ends it.
+	child, _ := startSuspended(t, roleSleep, nil)
+	if err := open.Assign(uint32(child.pid())); err == nil {
+		t.Error("Assign on a job from OpenJob succeeded")
+	}
+	ids, err := job.ProcessIDs()
+	if err != nil || containsID(ids, uint32(child.pid())) {
+		t.Errorf("ProcessIDs after the refused Assign = %v, %v; want no %d", ids, err, child.pid())
+	}
+}
+
+// Contains stays true for a handle to a member that has ended: the handle keeps
+// the process record. The job no longer counts the member.
+func TestContainsOfAnEndedMemberStaysTrue(t *testing.T) {
+	job, _ := createJob(t)
+	child, reader := startInJob(t, job, roleSleep, nil)
+	if line := readLine(t, reader); line != "ready" {
+		t.Fatalf("the child printed %q, want ready", line)
+	}
+	process, err := OpenProcess(uint32(child.pid()), ProcessQueryLimited|ProcessSynchronize)
+	if err != nil {
+		t.Fatalf("OpenProcess: %v", err)
+	}
+	defer process.Close()
+
+	if err := child.cmd.Process.Kill(); err != nil {
+		t.Fatalf("end the child: %v", err)
+	}
+	waitExit(t, child)
+	if exited, err := process.Exited(); err != nil || !exited {
+		t.Fatalf("Exited after the kill = %v, %v; want true, nil", exited, err)
+	}
+	if in, err := job.Contains(process); err != nil || !in {
+		t.Errorf("Contains on the handle of the ended member = %v, %v; want true, nil", in, err)
+	}
+	waitUntil(t, "the job has no active process", func() bool {
+		n, err := job.ActiveProcesses()
+		return err == nil && n == 0
+	})
+}
+
+// Contains on a live job with a nil process returns ErrNilHandle before any
+// system call.
+func TestContainsWithANilProcess(t *testing.T) {
+	job, _ := createJob(t)
+	if in, err := job.Contains(nil); !errors.Is(err, ErrNilHandle) || in {
+		t.Errorf("Contains(nil) = %v, %v; want false, ErrNilHandle", in, err)
+	}
+}
+
+// Terminate on a job with no member succeeds.
+func TestTerminateOfAnEmptyJobSucceeds(t *testing.T) {
+	job, _ := createJob(t)
+	if err := job.Terminate(exitJob); err != nil {
+		t.Errorf("Terminate of an empty job: %v", err)
+	}
+}
+
+// ProcessIDs grows its buffer when the first one is too small. The first size
+// is one ID, and two members make the first call fail.
+func TestProcessIDsGrowsItsBuffer(t *testing.T) {
+	job, _ := createJob(t)
+	first, reader := startInJob(t, job, roleSleep, nil)
+	if line := readLine(t, reader); line != "ready" {
+		t.Fatalf("the first child printed %q, want ready", line)
+	}
+	second, reader := startInJob(t, job, roleSleep, nil)
+	if line := readLine(t, reader); line != "ready" {
+		t.Fatalf("the second child printed %q, want ready", line)
+	}
+	ids, err := job.processIDs(1, jobListTries)
+	if err != nil {
+		t.Fatalf("processIDs with a first size of 1: %v", err)
+	}
+	if !containsID(ids, uint32(first.pid())) || !containsID(ids, uint32(second.pid())) {
+		t.Errorf("processIDs = %v, want the children %d and %d", ids, first.pid(), second.pid())
+	}
+}
+
+// When the tries run out before the buffer is large enough, the call fails
+// with ERROR_MORE_DATA.
+func TestProcessIDsStopsAfterItsTries(t *testing.T) {
+	job, _ := createJob(t)
+	for i := 0; i < 2; i++ {
+		_, reader := startInJob(t, job, roleSleep, nil)
+		if line := readLine(t, reader); line != "ready" {
+			t.Fatalf("child %d printed %q, want ready", i, line)
+		}
+	}
+	if ids, err := job.processIDs(1, 1); !errors.Is(err, windows.ERROR_MORE_DATA) {
+		t.Errorf("processIDs after one try = %v, %v; want ERROR_MORE_DATA", ids, err)
 	}
 }
 
