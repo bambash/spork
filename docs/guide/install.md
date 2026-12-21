@@ -61,8 +61,19 @@ The examples in this guide write `spork`. Run the program by its path, for examp
 
    The script builds the workbench, then the program. It writes the program to `bin\spork.exe`.
 
-On a system without PowerShell, the [README](../../README.md#build-from-source) lists the same
-build as plain commands.
+The script also writes the commit and the build date into the program. It builds two packages at
+a time, so a laptop that has a model loaded keeps its memory.
+
+On a system without PowerShell, run the same build as plain commands:
+
+```
+git clone https://github.com/bambash/spork
+cd spork/web
+npm ci
+npm run build
+cd ..
+go build -o bin/ ./cmd/...
+```
 
 ## Where Spork keeps its files
 

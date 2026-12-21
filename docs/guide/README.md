@@ -18,6 +18,7 @@ Task pages:
 
 Other pages:
 
+- [Features](features.md): what Spork does, with the measured speeds.
 - [Troubleshooting](../troubleshooting.md): what to do when something goes wrong.
 - [Security model](../security.md): what Spork exposes, what it stores, and what it sends out.
 - [API reference](../api.md): the gateway API and the control API.
