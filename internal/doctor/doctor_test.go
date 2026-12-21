@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/engine"
 )
 
 var exampleTime = time.Date(2031, 3, 4, 5, 6, 7, 0, time.UTC)
@@ -344,7 +346,7 @@ func TestRegistryHasTheBuiltInChecks(t *testing.T) {
 			t.Errorf("check %d = %s in %s, want %s in %s", i, checks[i].ID, checks[i].Group, w.id, w.group)
 		}
 	}
-	for _, g := range []string{GroupMachine, GroupMemory, GroupRuntimes, GroupStorage, GroupEnv} {
+	for _, g := range []string{GroupMachine, GroupMemory, GroupRuntimes, GroupEngines, GroupStorage, GroupEnv} {
 		if groupTitle(g) == g {
 			t.Errorf("the group %s has no title", g)
 		}
@@ -362,5 +364,26 @@ func TestRegistryHasNoPowerCheck(t *testing.T) {
 		if c.Fix != nil {
 			t.Errorf("the check %s offers the fix %s; no built-in check offers a fix", c.ID, c.Fix.ID)
 		}
+	}
+}
+
+func TestRegistryAddsOneEngineCheckPerEngine(t *testing.T) {
+	deps := testDeps(t)
+	deps.Engines = &EngineSource{Engines: []EngineRef{{ID: engine.Basalt, Name: "Basalt"}, {ID: engine.LlamaCpp, Name: "llama.cpp"}}}
+	var ids []string
+	var groups []string
+	for _, c := range Registry(deps) {
+		ids = append(ids, c.ID)
+		groups = append(groups, c.Group)
+	}
+	at := slices.Index(ids, "runtime.webview2")
+	if at < 0 || at+2 >= len(ids) {
+		t.Fatalf("the checks are %v, want the engine checks after runtime.webview2", ids)
+	}
+	if ids[at+1] != "engine.basalt" || ids[at+2] != "engine.llamacpp" || ids[at+3] != "storage.space" {
+		t.Errorf("the checks after runtime.webview2 are %v, want engine.basalt, engine.llamacpp, then storage.space", ids[at+1:at+4])
+	}
+	if groups[at+1] != GroupEngines || groups[at+2] != GroupEngines {
+		t.Errorf("the engine checks are in the groups %v, want %s", groups[at+1:at+3], GroupEngines)
 	}
 }

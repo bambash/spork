@@ -49,6 +49,8 @@ const (
 	// GroupRuntimes holds the checks of the runtimes that engines and the
 	// app window need.
 	GroupRuntimes = "runtimes"
+	// GroupEngines holds the checks of the engine copies that Spork recorded.
+	GroupEngines = "engines"
 	// GroupStorage holds the checks of the disks and the caches.
 	GroupStorage = "storage"
 	// GroupEnv holds the checks of the programs and settings around
@@ -67,6 +69,8 @@ func groupTitle(id string) string {
 		return "Memory"
 	case GroupRuntimes:
 		return "Runtimes"
+	case GroupEngines:
+		return "Engines"
 	case GroupStorage:
 		return "Storage"
 	case GroupEnv:
@@ -111,6 +115,9 @@ type Deps struct {
 	// Hugging Face token for the environment checks. Nil means that these
 	// checks cannot tell.
 	Env EnvFacts
+	// Engines gives the engine checks the copies that Spork recorded. Nil
+	// means that there are no engine checks, as in tests and demo mode.
+	Engines *EngineSource
 	// EnginePorts returns the ports of the engine instances that Spork
 	// started and that have not ended. Nil means that the caller does not
 	// know them: env.ports then leaves the engine port range out, because
@@ -222,7 +229,7 @@ func (e *Error) Error() string { return e.Message }
 // new check here, and the source that it needs to Deps.
 func Registry(deps Deps) []Check {
 	profile := newProfileSource(deps.Profile, deps.Now)
-	return []Check{
+	checks := []Check{
 		machineIdentity(profile),
 		driverVersion(profile),
 		deviceWifi(deps.NetAdapters),
@@ -231,13 +238,16 @@ func Registry(deps Deps) []Check {
 		memoryHeadroom(deps.Memory),
 		runtimeVCRedist(profile, deps.VCRuntime),
 		runtimeWebView2(deps.WebView2),
+	}
+	checks = append(checks, engineChecks(deps.Engines)...)
+	return append(checks,
 		storageSpace(profile),
 		envWSL(deps.Env, deps.Memory),
 		envPorts(deps.Env, deps.Config, deps.DaemonPorts, deps.EnginePorts),
 		envHF(deps.Env, deps.Now),
 		homeWritable(deps.Layout),
 		portsFree(deps.Config, deps.DaemonPorts),
-	}
+	)
 }
 
 // Doctor runs the checks, keeps the last report and the open previews, and

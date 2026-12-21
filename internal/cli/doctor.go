@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,11 @@ import (
 	"github.com/bambash/spork/internal/api/client"
 	"github.com/bambash/spork/internal/config"
 	"github.com/bambash/spork/internal/doctor"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/engine/basalt"
+	"github.com/bambash/spork/internal/engine/llamacpp"
+	"github.com/bambash/spork/internal/engine/vllm"
+	"github.com/bambash/spork/internal/enginemgr"
 	"github.com/bambash/spork/internal/machine"
 	"github.com/bambash/spork/internal/proc"
 	"github.com/bambash/spork/internal/winsys"
@@ -61,12 +67,28 @@ func defaultDoctorDeps() *doctorDeps {
 			NetAdapters: winsys.NetAdapters,
 			Power:       doctor.SystemPower(),
 			Env:         doctor.SystemEnv(),
+			// The engine checks read the record file only. The command starts
+			// no engine and builds no installer, so it has no release lists.
+			Engines: doctor.RecordedEngines(doctorAdapters(),
+				filepath.Join(layout.StateDir(), enginemgr.FileName), cfg.Engines.Dirs),
 		})
 		if err != nil {
 			return nil, err
 		}
 		return d, nil
 	}}
+}
+
+// doctorAdapters returns the adapters of the engines in the order of the
+// daemon, Basalt first. The command reads only their IDs and names, so the
+// adapters need no options. A later engine must be added here and in the
+// daemon; TestDoctorAdaptersPutBasaltFirst pins the order.
+func doctorAdapters() []engine.Engine {
+	return []engine.Engine{
+		basalt.New(basalt.Options{}),
+		llamacpp.New(llamacpp.Deps{}),
+		vllm.New(vllm.Options{}),
+	}
 }
 
 // runningDaemonPorts returns the ports of the daemon of the layout when its
