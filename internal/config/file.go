@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -70,10 +71,19 @@ func Load(path string) (Config, error) {
 // pin the defaults of this version for this user, and a later change of a
 // default would never reach them.
 //
-// Save does not judge the values; call Validate first. When Save fails, the
-// file is as it was, and the error is a Problem with the code
-// CodeFileUnwritable.
+// Save does not judge the values; call Validate first. Save takes the lock
+// of the file, as Update does, so it never writes inside the read and the
+// write of an Update. A caller that reads the file, changes it and writes it
+// back uses Update instead, so no other writer comes between its read and
+// its write. When Save fails, the file is as it was, and the error is a
+// Problem with the code CodeFileUnwritable, or CodeFileBusy when another
+// writer held the lock for more than 5 seconds.
 func Save(path string, cfg Config) error {
+	return systemLock().save(context.Background(), path, cfg)
+}
+
+// write writes cfg to path without the lock. The caller holds it.
+func write(path string, cfg Config) error {
 	data := encode(cfg)
 	// Read the text back before it replaces the old file, so that Spork
 	// never writes a config file that it cannot load.

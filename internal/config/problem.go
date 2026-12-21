@@ -10,8 +10,11 @@ import (
 
 // Problem is one thing about the settings or their files that the user has
 // to put right. Validate returns the problems of a Config. Every error of
-// Load, Save, Get, Set, ResolveHome and Layout.Ensure is a Problem or wraps
-// one, so errors.As finds its code.
+// Load, Save, Update, Get, Set, ResolveHome and Layout.Ensure is a Problem or
+// wraps one, so errors.As finds its code. Update returns the error of its
+// change function as it is. The error of a context that ends during the wait
+// wraps the context's error, so errors.Is finds context.Canceled or
+// context.DeadlineExceeded, and it is not a Problem.
 type Problem struct {
 	// Code is stable and for programs. It is one of the Code constants.
 	Code string
@@ -112,9 +115,12 @@ const (
 	CodeRepoNotHTTPS = "repo_not_https"
 )
 
-// The codes of the errors from Load, Save, Get, Set, ResolveHome and
+// The codes of the errors from Load, Save, Update, Get, Set, ResolveHome and
 // Layout.Ensure.
 const (
+	// CodeFileBusy: another writer held the lock of the config file for
+	// longer than the wait. The file is as it was.
+	CodeFileBusy = "file_busy"
 	// CodeUnknownKey: no setting has the key.
 	CodeUnknownKey = "unknown_key"
 	// CodeInvalidValue: the text is not a value of the setting's type.
