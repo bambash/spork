@@ -143,6 +143,9 @@ func TestJobFailsWhenTheStopIsNotConfirmed(t *testing.T) {
 			if end.State != apitypes.PrepJobFailed || end.Code != apitypes.PrepFailureInternal {
 				t.Errorf("job ended with state %q code %q, want failed with internal_error", end.State, end.Code)
 			}
+			if want := "The converter did not stop, and Spork loads no model while it runs. Restart Spork to stop it."; end.Message != want {
+				t.Errorf("job message = %q, want %q", end.Message, want)
+			}
 			work := filepath.Join(h.models, workFolder, started.ID)
 			if _, err := os.Stat(work); err != nil {
 				t.Errorf("the work folder was removed while the stop was not confirmed: %v", err)

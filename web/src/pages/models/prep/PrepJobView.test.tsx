@@ -1,9 +1,9 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { PrepJobDone, PrepJobRunning, type PrepJob } from "../../../api/types.gen";
+import { CodePrepModelLoaded, PrepJobDone, PrepJobFailed, PrepJobRunning, type PrepJob } from "../../../api/types.gen";
 import { PrefsProvider } from "../../../app/prefs";
-import { RunningJob } from "./PrepJobView";
+import { FinishedJob, RunningJob } from "./PrepJobView";
 
 const GB = 1_073_741_824;
 const STARTED = "2026-12-20T10:00:00Z";
@@ -45,6 +45,22 @@ function renderJob(value: PrepJob) {
 }
 
 const clock = (): HTMLElement => screen.getByText(/^Time since the start: /);
+
+describe("FinishedJob", () => {
+  test("renders the text of a job that a model load stopped", () => {
+    render(
+      <PrefsProvider>
+        <FinishedJob live={false} job={job({ state: PrepJobFailed, code: CodePrepModelLoaded })} />
+      </PrefsProvider>,
+    );
+    expect(
+      screen.getByText(
+        "A model was loaded before the converter started, so prep stopped. Unload the model on the Serve page, then start prep again.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Spork could not finish prep. The daemon log has the cause.")).not.toBeInTheDocument();
+  });
+});
 
 describe("RunningJob", () => {
   beforeEach(() => {

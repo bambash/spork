@@ -56,6 +56,18 @@ export const table = {
   "pass.label": { flavoured: "Now serving", literal: "Loaded models" },
   "pass.empty": { flavoured: "The kitchen is closed", literal: "Nothing is loaded" },
 
+  // The header: the machine readings at the end of the pass. The name holds
+  // every reading in words, for a screen reader.
+  "machine.name": "Machine: {memory}, {ram}, {gpu}. Open Home.",
+  "machine.nameNone": "Machine: no reading. Open Home.",
+  "machine.label": "Machine",
+  "machine.part": "{label} {value}",
+  "machine.noneWords": "no reading",
+  "machine.none": "No reading",
+  "machine.gpuMemory": "GPU memory",
+  "machine.ram": "Windows RAM",
+  "machine.gpuUse": "GPU use",
+
   // Preferences.
   "prefs.label": "Appearance",
   "prefs.theme": "Theme",
@@ -594,6 +606,7 @@ export const table = {
   "prep.job.failure.converter_missing": "Spork has no converter for this Basalt version.",
   "prep.job.failure.publish_failed": "Spork could not add the pack to the models folder.",
   "prep.job.failure.output_exists": "A pack with this name appeared in the models folder. Spork kept it and removed the new one.",
+  "prep.job.failure.model_loaded": "A model was loaded before the converter started, so prep stopped. Unload the model on the Serve page, then start prep again.",
   "prep.job.failure.internal_error": "Spork failed. The daemon log has the cause.",
   "prep.job.failure.unknown": "Spork could not finish prep. The daemon log has the cause.",
   "prep.job.warning.unknown": "Spork reports a warning about this pack.",

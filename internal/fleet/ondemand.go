@@ -33,11 +33,13 @@ func (m *Manager) Servable(ctx context.Context) ([]ModelEntry, error) {
 // busy. It never evicts an instance of a pinned model (code model_pinned) or
 // one that answers a gateway request (code busy). The fleet holds one
 // instance at a time, so the instance to evict is the least recently used
-// one there is.
+// one there is. It stops the instance it evicts with the stop reason swap,
+// after the start of the new model is reserved.
 //
 // While a prep job runs, Swap returns the prep load error before it stops
-// anything. A swap that is under way when the job reserves the slot can still
-// stop the old model, and then its start fails.
+// anything. Swap reserves the start of the new model before it stops the old
+// one, so a job that reserves first makes Swap fail with the prep load error,
+// and the old model keeps running.
 //
 // The new instance has the start reason on_demand. When the evicted instance
 // was ready and the new load fails before its model is ready, the fleet
@@ -61,10 +63,9 @@ func (m *Manager) Swap(ctx context.Context, modelID, replace string) (apitypes.I
 	if found && active.Model == modelID && active.State != apitypes.InstanceStopping {
 		return active, nil
 	}
-	// A prep job refuses the load before anything stops, so the model that
-	// runs is not drained for a load that then fails. A job that reserves the
-	// slot after this check is seen by reserve, after the stop below: a swap
-	// that is under way can end with its old model stopped.
+	// A prep job refuses the load before anything stops. A job that starts
+	// after this check makes the reservation fail, and nothing stops then
+	// either.
 	if prepBusy {
 		return apitypes.Instance{}, prepLoadError(modelID, m.clock.Now())
 	}
@@ -81,19 +82,23 @@ func (m *Manager) Swap(ctx context.Context, modelID, replace string) (apitypes.I
 		case m.inFlight(active.ID) > 0:
 			return apitypes.Instance{}, errBusy(active.ID)
 		}
-		if err := m.stopFor(ctx, active.ID, apitypes.StopReasonSwap); err != nil {
-			return apitypes.Instance{}, err
-		}
+		note.evict = active.ID
 		if active.ReadyAt != nil {
 			options, exact := comebackOptions(sent, active.Settings)
 			note.comeback = &comebackTarget{model: active.Model, options: options, exact: exact}
 		}
 	}
 	snap, seq, err := m.start(ctx, StartRequest{Model: modelID}, note)
-	if err != nil && seq != 0 && note.comeback != nil {
-		// The start took the place and failed before it had an instance, so
-		// no watcher brings the evicted model back.
-		m.bringBack(note.comeback, seq)
+	if err != nil {
+		if CodeOf(err) == apitypes.CodePrepJobRunning {
+			// The reservation failed, so nothing was stopped.
+			return apitypes.Instance{}, prepLoadError(modelID, m.clock.Now())
+		}
+		if seq != 0 && note.comeback != nil {
+			// The start took the place and failed before it had an instance,
+			// so no watcher brings the evicted model back.
+			m.bringBack(note.comeback, seq)
+		}
 	}
 	return snap, err
 }

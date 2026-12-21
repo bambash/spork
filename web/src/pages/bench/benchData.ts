@@ -20,7 +20,7 @@ import {
 } from "../../api/types.gen";
 import type { StringKey, Translate } from "../../strings";
 import { formatAmount, formatDate, sizeText } from "../../ui/format";
-import { usePageVisible } from "../home/vitalsData";
+import { usePageVisible } from "../../vitals/vitalsData";
 
 /** How often the page reads the list while a run measures, in milliseconds. */
 export const BENCH_POLL_MS = 1000;

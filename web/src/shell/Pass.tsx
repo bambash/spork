@@ -10,6 +10,8 @@ export interface PassProps {
   readonly children?: ReactNode;
   /** True while a loaded model generates tokens. It lights the pilot light. */
   readonly generating?: boolean;
+  /** The machine readings, after the tickets and before the pilot light. */
+  readonly machine?: ReactNode;
 }
 
 /**
@@ -20,7 +22,7 @@ export interface PassProps {
  * It is a named group inside the banner, not a landmark of its own. Home has
  * a section with the same name, and two landmarks must not share one.
  */
-export function Pass({ children, generating = false }: PassProps) {
+export function Pass({ children, generating = false, machine }: PassProps) {
   const t = useT();
   const tickets = Children.toArray(children);
   return (
@@ -45,6 +47,7 @@ export function Pass({ children, generating = false }: PassProps) {
       ) : (
         <p className={styles.empty}>{t("pass.empty")}</p>
       )}
+      {machine}
       <PilotLight active={generating} className={styles.pilot} />
     </div>
   );

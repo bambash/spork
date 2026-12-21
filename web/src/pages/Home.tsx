@@ -15,7 +15,7 @@ import { Disclosure } from "../ui/Disclosure";
 import { Section } from "../ui/Section";
 import { AttentionList } from "./doctor/Attention";
 import { attentionFindings, gradeOf, useDoctorReport } from "./doctor/report";
-import { commitCharge, gpuMemory, useVitals, windowsRam, type UsedOfTotal } from "./home/vitalsData";
+import { commitCharge, gpuMemory, useVitals, windowsRam, type UsedOfTotal } from "../vitals/vitalsData";
 import { FirstSteps, useFirstStepsView } from "./home/FirstSteps";
 import { checklistShows, servable } from "./home/firstStepsData";
 import { VitalsReadings } from "./home/VitalsReadings";

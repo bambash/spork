@@ -1,0 +1,142 @@
+/* The machine readings: one link to Home. In the pass the link takes the room
+   that the tickets leave. The digits take the tabular figures, so the group
+   does not move as a value changes. */
+.machine {
+  display: inline-flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  font: var(--type-small);
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+}
+
+.machine:hover {
+  text-decoration: underline;
+}
+
+/* The same ring as the other header controls. */
+.machine:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* One line of readings, aligned to the end. The line starts with an empty
+   item of no width, so it is never empty. A reading that does not fit whole
+   then wraps to the second line, and the height of one line cuts that line
+   away. So a reading is shown whole or not at all. The readings are in the
+   order of their priority: GPU memory, Windows RAM, GPU use. The space
+   between readings is a margin, not a gap, so the empty item adds none. The
+   empty item has the height of a line: a first line of no height would let
+   the second line show in its place. */
+.readings {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: baseline;
+  height: var(--leading-small);
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.readings::before {
+  content: "";
+  flex: none;
+  align-self: flex-start;
+  width: 0;
+  height: var(--leading-small);
+}
+
+.reading {
+  display: inline-flex;
+  flex: none;
+  gap: var(--space-1);
+  margin-left: var(--space-3);
+  align-items: baseline;
+}
+
+.label {
+  color: var(--ink-2);
+}
+
+.value {
+  font-weight: var(--weight-strong);
+}
+
+.none {
+  color: var(--ink-2);
+}
+
+/* In the pass, with focus and no room for a reading: a word beside the
+   pilot light, placed so that it does not shift the tickets. The ring
+   belongs to the word, so the keyboard user sees the focus where no reading
+   is. */
+.focusLabel {
+  display: none;
+}
+
+.bar {
+  position: relative;
+}
+
+.bar:focus-visible .focusLabel {
+  display: block;
+  position: absolute;
+  top: 50%;
+  right: 100%;
+  margin-right: var(--space-2);
+  transform: translateY(-50%);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-control);
+  background: var(--paper);
+  color: var(--ink);
+  font: var(--type-small);
+  white-space: nowrap;
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+  pointer-events: none;
+}
+
+/* In the menu drawer: the readings stand one under another, at the foot of
+   the drawer, below the navigation. Nothing is cut there. */
+.stack {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  align-items: stretch;
+  margin: var(--space-3) var(--space-3) var(--space-4);
+  padding: var(--space-3) var(--space-2) 0;
+  border-top: var(--line) solid var(--rule);
+  border-radius: 0;
+  white-space: normal;
+}
+
+.stack .readings {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  align-items: stretch;
+  height: auto;
+  overflow: visible;
+  width: 100%;
+}
+
+.stack .readings::before {
+  content: none;
+}
+
+.stack .reading {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  margin-left: 0;
+}

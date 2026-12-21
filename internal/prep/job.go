@@ -201,7 +201,7 @@ func (s *Service) convert(ctx context.Context, j *job, conv Converter) *Error {
 	if end.cancelled {
 		if !end.stopped {
 			j.keepWork = true
-			return internalError("The converter did not stop. Spork keeps its work folder until the next start.")
+			return internalError("The converter did not stop, and Spork loads no model while it runs. Restart Spork to stop it.")
 		}
 		return cancelledError()
 	}
@@ -416,6 +416,9 @@ func (s *Service) finish(j *job, fail *Error) {
 	if keep {
 		s.st.Pending = append(s.st.Pending, j.run)
 	}
+	// The converter is recorded before the job slot is cleared, so Running never
+	// sees neither the job nor its converter.
+	s.setLingeringLocked()
 	s.cur = nil
 	s.setBusyLocked("")
 	s.saveLocked()
