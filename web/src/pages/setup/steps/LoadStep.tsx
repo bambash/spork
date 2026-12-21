@@ -4,11 +4,43 @@ import { useT } from "../../../strings";
 import { Button } from "../../../ui/Button";
 import { Link } from "../../../ui/Link";
 import { Notice } from "../../../ui/Notice";
-import { useLoadModel } from "../../serve/fleet";
+import { Status } from "../../../ui/Badge";
+import { labelWord, labelsOf, useEngineChecks, useFitList } from "../../serve/fit";
+import { isActive, useLoadModel } from "../../serve/fleet";
 import { FailureAdvice } from "../../serve/FailureAdvice";
 import { InstanceTicket } from "../../serve/InstanceTicket";
 import { messageOf } from "../../serve/Serve";
 import styles from "../Setup.module.css";
+
+// The labels that read as a quiet fact, as on the Serve list. The others read as a status.
+const quietFits: readonly string[] = ["fits", "streams_from_disk"];
+
+/**
+ * The fit label of the model to load, in the words of the Serve page. A fit is
+ * advice: it never blocks the load. No label, or a label this page does not
+ * know, shows nothing.
+ */
+function LoadFit({ label }: { readonly label: string | null }) {
+  const t = useT();
+  if (label === null) {
+    return null;
+  }
+  if (quietFits.includes(label)) {
+    return <p className={styles.quiet}>{labelWord(t, label)}</p>;
+  }
+  const tone = label === "tight" ? "caution" : label === "will_not_fit" ? "failure" : null;
+  if (tone === null) {
+    return null;
+  }
+  return (
+    <>
+      <p className={styles.text}>
+        <Status tone={tone}>{labelWord(t, label)}</Status>
+      </p>
+      <p className={styles.quiet}>{t(label === "tight" ? "serve.fit.line.tight" : "serve.fit.besideLoad")}</p>
+    </>
+  );
+}
 
 /**
  * The load step. It loads the model with its daemon defaults: the request
@@ -21,6 +53,10 @@ export function LoadStep({ facts, onDo }: { readonly facts: SetupFacts; readonly
   const first = loadOrder(facts.served, facts.instances)[0] ?? null;
   // A model with no name shows its ID, so the button never reads "Load " alone.
   const target = first === null ? null : { ...first, name: first.name === "" ? first.id : first.name };
+  // The fit of the model to load. A failed or pending read, or a list without the model, gives no label.
+  const fitList = useFitList(target === null ? undefined : [target.id], facts.instances.some(isActive));
+  useEngineChecks(facts.served, fitList.data);
+  const fit = target === null ? null : (labelsOf(fitList.data).get(target.id) ?? null);
   const start = (): void => {
     if (target !== null) {
       load.mutate({ model: target.id });
@@ -80,6 +116,7 @@ export function LoadStep({ facts, onDo }: { readonly facts: SetupFacts; readonly
   return (
     <>
       <p className={styles.text}>{target.name}</p>
+      <LoadFit label={fit} />
       <div className={styles.actions}>
         <Button variant="primary" busy={load.isPending} disabled={load.isSuccess} onClick={start}>
           {t("setup.load.named", { model: target.name })}

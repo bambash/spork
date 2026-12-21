@@ -8,12 +8,18 @@ import { ApiProvider } from "../../api/provider";
 import {
   EngineChecksumSigned,
   EngineStateWorking,
+  FitBasisCurrent,
+  FitLabelFits,
+  FitLabelTight,
+  FitLabelWillNotFit,
+  FitUnavailableMachineSettling,
   TopicFleetInstance,
   type Catalog,
   type Engine,
   type EngineInstall,
   type EngineRelease,
   type EngineReleases,
+  type FitListResponse,
 } from "../../api/types.gen";
 import { PrefsProvider } from "../../app/prefs";
 import { signedInApi, type TestApi } from "../../test/api";
@@ -471,6 +477,71 @@ describe("the setup page: a load", () => {
     const load = stepOf("4. Load the model");
     await user.click(within(load).getByRole("button", { name: "Do this step" }));
     await waitFor(() => expect(stepOf("3. Download a model")).toHaveAttribute("data-state", "current"));
+  });
+});
+
+/** A fit list with one entry. Invented values. */
+function fitListOf(model: string, label: string | null, unavailable: string | null = null): FitListResponse {
+  return {
+    models: [{ model, label, unavailable }],
+    truncated: false,
+    basis: label === null ? null : FitBasisCurrent,
+  };
+}
+
+/** A machine ready to load Demo Chat 1B on the fake engine. */
+function readyWithFit(list: FitListResponse | null): FakeDaemon {
+  const daemon = readyToLoad();
+  daemon.models = [{ ...fakeModel, engine: "fake" }];
+  daemon.engines = [fakeEngine];
+  daemon.fitList = list;
+  return daemon;
+}
+
+const fitWords = /Fits|Streams from disk|Tight|Will not fit|This load may fail|expects this load to fail/;
+
+describe("the setup page: the fit of the model to load", () => {
+  test("the load step shows the fit label of the model", async () => {
+    await renderSetup(readyWithFit(fitListOf("demo-chat", FitLabelFits)));
+    const load = stepOf("4. Load the model");
+    expect(await within(load).findByText("Fits")).toBeInTheDocument();
+    expect(within(load).getByRole("button", { name: "Load Demo Chat 1B" })).toBeEnabled();
+  });
+
+  test("a tight verdict shows its words and keeps Load", async () => {
+    await renderSetup(readyWithFit(fitListOf("demo-chat", FitLabelTight)));
+    const load = stepOf("4. Load the model");
+    expect(await within(load).findByText("Tight")).toBeInTheDocument();
+    expect(within(load).getByText("This load may fail.")).toBeInTheDocument();
+    expect(within(load).getByRole("button", { name: "Load Demo Chat 1B" })).toBeEnabled();
+  });
+
+  test("will_not_fit shows its words and keeps Load, and the load still starts", async () => {
+    const user = userEvent.setup();
+    const daemon = readyWithFit(fitListOf("demo-chat", FitLabelWillNotFit));
+    await renderSetup(daemon);
+    const load = stepOf("4. Load the model");
+    expect(await within(load).findByText("Will not fit")).toBeInTheDocument();
+    expect(within(load).getByText("Spork expects this load to fail. You can still load it.")).toBeInTheDocument();
+    // One Serve link only: the existing one.
+    expect(within(load).getAllByRole("link", { name: /Serve/ })).toHaveLength(1);
+    await user.click(within(load).getByRole("button", { name: "Load Demo Chat 1B" }));
+    await waitFor(() => expect(daemon.starts).toEqual([{ model: "demo-chat" }]));
+  });
+
+  test.each<[string, FitListResponse | null]>([
+    ["the route is missing", null],
+    ["the verdict is unavailable", fitListOf("demo-chat", null, FitUnavailableMachineSettling)],
+    ["the list has no entry for the model", fitListOf("other-model", FitLabelWillNotFit)],
+  ])("no verdict shows nothing and never blocks the step: %s", async (_name, list) => {
+    const daemon = readyWithFit(list);
+    await renderSetup(daemon);
+    await waitFor(() => expect(daemon.fitReads).toBeGreaterThan(0));
+    await act(() => Promise.resolve());
+    const load = stepOf("4. Load the model");
+    expect(load).not.toHaveTextContent(fitWords);
+    expect(within(load).getByRole("button", { name: "Load Demo Chat 1B" })).toBeEnabled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });
 
