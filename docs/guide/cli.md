@@ -13,6 +13,7 @@ The commands, in the order that `spork --help` lists them:
 |---|---|
 | `spork cert show [--json]` | Show two fingerprints: the one of the certificate authority of Spork, which a device shows when it installs the authority, and the one of the workbench certificate, which the browser warning shows. It also shows their end dates, the addresses that the workbench certificate names, and the `https://` addresses while the workbench is on the network now. It needs no running Spork. |
 | `spork cert export <file> [--force]` | Write the certificate of the authority to a file, to install on another device. The file holds no key. It refuses a path inside the `run` folder. An existing file stays, unless you pass `--force`. |
+| `spork completion SHELL` | Print the completion script for `bash`, `zsh`, `fish`, or `powershell`. Spork edits no profile and writes no file. See **Shell completion**. |
 | `spork config` | Show and change the settings. The `config` commands read and write the config file, and work while Spork is stopped. |
 | `spork config get <key>` | Print the value of one setting. A list prints one entry on each line. |
 | `spork config path` | Print the path of the config file. The file does not have to exist. |
@@ -122,7 +123,6 @@ With `-f`, `spork logs` prints the lines that are new, and ends with 0 when the 
 The command prints `... lines skipped ...` on standard error when the engine writes more lines
 between two reads than Spork keeps.
 
-
 `spork ps` prints one line for each instance, with a header. It shows `?` in the `PINNED` column when the policy cannot be read.
 
 ```
@@ -138,6 +138,27 @@ Sourdough 7B stays pinned for its next load.
 ```
 
 With `--json`, `spork unload` prints `{"unloaded": [...]}`. Each entry holds the fields of `spork ps --json` and an `outcome`: `stopped`, `requested`, `gone`, `interrupted`, `failed`, or `daemon_stopped`. An entry with `failed` also holds `error`.
+
+### Shell completion
+
+Turn on completion for the current PowerShell session with this line.
+
+```
+spork completion powershell | Out-String | Invoke-Expression
+```
+
+Turn on completion for the current bash session with this line.
+
+```
+source <(spork completion bash)
+```
+
+To keep completion, add the same line to your profile: the file that `$PROFILE` names in PowerShell, or `~/.bashrc` in bash. For `zsh` and `fish`, use the same form with the shell name. Spork does not edit your profile.
+
+- `load` and `run` complete the model IDs of the library. `unload` and `logs` complete the model IDs of the instances.
+- Each entry shows the name of its model when the name holds only letters, digits, spaces, and `.`, `_`, `-`, or `+`, in up to 80 characters.
+- Completion needs a running Spork. When Spork is not running, completion shows nothing, and it starts nothing.
+- Completion leaves out an ID that holds a character other than a letter, a digit, `.`, `_`, or `-`.
 
 ## Flags
 
