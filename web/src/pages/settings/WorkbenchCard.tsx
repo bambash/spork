@@ -1,6 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 
-import type { ControlSettings } from "../../api/types.gen";
+import { LANFallbackCertificate, type ControlSettings } from "../../api/types.gen";
 import { useT, type StringKey } from "../../strings";
 import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
@@ -112,8 +112,8 @@ function WorkbenchForm({ saved }: { readonly saved: ControlSettings }) {
         className={styles.port}
       />
       {mode === "all" ? (
-        <Notice kind="caution" title={t("settings.workbench.plainHttp.title")}>
-          {t("settings.workbench.plainHttp.body")}
+        <Notice kind="info" title={t("settings.workbench.https.title")}>
+          {t("settings.workbench.https.body")}
         </Notice>
       ) : null}
       {mode === "all" && !saved.password_set ? (
@@ -138,7 +138,11 @@ function WorkbenchForm({ saved }: { readonly saved: ControlSettings }) {
           {messageOf(t, save.error)}
         </Notice>
       ) : null}
-      {saved.lan_fallback === true ? (
+      {saved.lan_fallback_reason === LANFallbackCertificate ? (
+        <Notice kind="caution" title={t("notify.httpsFailed.title")}>
+          {t("settings.workbench.fallback.certificate.body")}
+        </Notice>
+      ) : saved.lan_fallback === true ? (
         <Notice kind="caution" title={t("settings.workbench.fallback.title")}>
           {t("settings.workbench.fallback.body")}
         </Notice>

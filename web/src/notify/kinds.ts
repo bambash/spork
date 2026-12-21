@@ -15,6 +15,8 @@ import {
   NotifyKindHTTPSFailed,
   NotifyKindLoadFailed,
   NotifyKindSporkUpdate,
+  NotifyKindWorkbenchHTTPS,
+  NotifyKindWorkbenchHTTPSReplaced,
   NotifyTargetEngines,
   type NotificationEntry,
 } from "../api/types.gen";
@@ -72,6 +74,14 @@ export const kindWords: Readonly<Record<string, KindWords>> = {
   [NotifyKindHTTPSFailed]: {
     title: "notify.httpsFailed.title",
     body: () => "notify.httpsFailed.body",
+  },
+  [NotifyKindWorkbenchHTTPS]: {
+    title: "notify.workbenchHttps.title",
+    body: () => "notify.workbenchHttps.body",
+  },
+  [NotifyKindWorkbenchHTTPSReplaced]: {
+    title: "notify.workbenchHttpsReplaced.title",
+    body: () => "notify.workbenchHttpsReplaced.body",
   },
 };
 

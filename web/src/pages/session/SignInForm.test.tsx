@@ -60,14 +60,15 @@ describe("the password form of the sign-in page", () => {
     expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
   });
 
-  test("says on an address of the network that the connection is not encrypted", async () => {
+  test("shows no notice about the transport on an address of the network", async () => {
     const daemon = new FakeDaemon();
     daemon.password = PASSWORD;
     await renderGate(daemon, NETWORK_HOST);
-    expect(await screen.findByText("This connection is not encrypted")).toBeInTheDocument();
+    await screen.findByLabelText("Workbench password");
+    expect(screen.queryByText("This connection is not encrypted")).not.toBeInTheDocument();
   });
 
-  test("says nothing about encryption on this machine", async () => {
+  test("shows no notice about the transport on this machine", async () => {
     const daemon = new FakeDaemon();
     daemon.password = PASSWORD;
     await renderGate(daemon, "127.0.0.1:7776");

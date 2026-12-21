@@ -39,12 +39,13 @@ describe("Settings: Workbench address", () => {
     expect(screen.getByText("http://127.0.0.1:7776/")).toBeInTheDocument();
   });
 
-  test("saves every network address for the next start, with the plain-HTTP warning", async () => {
+  test("saves every network address for the next start, with the notice that it uses HTTPS", async () => {
     const daemon = new FakeDaemon();
     await renderCard(daemon);
     const user = userEvent.setup();
     await user.click(screen.getByRole("radio", { name: "Every network address" }));
-    expect(screen.getByText("The connection is not encrypted")).toBeInTheDocument();
+    expect(screen.getByText("Other devices use HTTPS")).toBeInTheDocument();
+    expect(screen.queryByText("The connection is not encrypted")).not.toBeInTheDocument();
     expect(screen.getByText("Set a workbench password first")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(daemon.controlPuts).toEqual([{ host: "0.0.0.0", port: 7776 }]));
@@ -91,6 +92,33 @@ describe("Settings: Workbench address", () => {
   test("reports the fallback to this machine", async () => {
     const daemon = new FakeDaemon();
     daemon.control = { ...daemon.control, host: "0.0.0.0", lan: true, lan_fallback: true };
+    await renderCard(daemon);
+    expect(screen.getByText("The workbench listens on this machine only")).toBeInTheDocument();
+  });
+
+  test("says that other devices cannot connect when the certificate could not be made", async () => {
+    const daemon = new FakeDaemon();
+    daemon.control = {
+      ...daemon.control,
+      host: "0.0.0.0",
+      lan: true,
+      lan_fallback: true,
+      lan_fallback_reason: "certificate",
+      certificate: null,
+    };
+    await renderCard(daemon);
+    expect(screen.getByText("The workbench cannot use HTTPS on the network")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Other devices cannot connect until Spork can make its certificate. This machine still reaches the workbench. The log of Spork in the logs folder has the reason.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("The workbench listens on this machine only")).not.toBeInTheDocument();
+  });
+
+  test("keeps the password fallback text when no password was set", async () => {
+    const daemon = new FakeDaemon();
+    daemon.control = { ...daemon.control, host: "0.0.0.0", lan: true, lan_fallback: true, lan_fallback_reason: "no_password" };
     await renderCard(daemon);
     expect(screen.getByText("The workbench listens on this machine only")).toBeInTheDocument();
   });
