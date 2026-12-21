@@ -46,6 +46,7 @@ const (
 	codeUnloadTimeout = "unload_timeout"
 	codeUnloadFailed  = "unload_failed"
 	codeInterrupted   = "interrupted"
+	codeNoInstance    = "no_instance"
 )
 
 const (
@@ -1354,31 +1355,19 @@ func runLogs(ctx context.Context, deps *serveDeps, arg string, o logsOptions, st
 	if err != nil {
 		return apiError(err)
 	}
-	// Each model with an instance is one candidate. The fleet lists the newest
-	// instance first, so the first instance of a model is its newest.
-	var cands []modelRef
-	seen := map[string]bool{}
-	for _, in := range fleet {
-		if seen[in.Model] {
-			continue
-		}
-		seen[in.Model] = true
-		name := in.ModelName
-		if name == "" {
-			name = in.Model
-		}
-		cands = append(cands, modelRef{ID: in.Model, Name: name, ServedName: in.ServedName})
-	}
-	ref, err := matchModel(cands, arg)
+	// The name is resolved as unload resolves it: the library and the instances
+	// together, so an exact library ID wins over a prefix of a loaded model.
+	target, err := resolveModel(ctx, api, fleet, arg)
 	if err != nil {
 		return err
 	}
-	var inst apitypes.Instance
-	for _, in := range fleet {
-		if in.Model == ref.ID {
-			inst = in
-			break
-		}
+	// The fleet lists the newest instance first, so the first instance of a
+	// model is its newest.
+	inst, found := newestInstance(fleet, target.id)
+	if !found {
+		return serveError{exit: exitNotFound, code: codeNoInstance, message: fmt.Sprintf(
+			"%s has no engine log: it has not been loaded since Spork started. Load it with spork load %s.",
+			plain(target.name), plain(target.id))}
 	}
 
 	if o.follow {
@@ -1393,6 +1382,17 @@ func runLogs(ctx context.Context, deps *serveDeps, arg string, o logsOptions, st
 	}
 	printLines(stdout, lines)
 	return nil
+}
+
+// newestInstance returns the first instance of the model in the fleet, which is
+// the newest one: the fleet lists the newest instance first.
+func newestInstance(fleet []apitypes.Instance, model string) (apitypes.Instance, bool) {
+	for _, in := range fleet {
+		if in.Model == model {
+			return in, true
+		}
+	}
+	return apitypes.Instance{}, false
 }
 
 // instanceLines returns the last n lines of the engine log of an instance. A

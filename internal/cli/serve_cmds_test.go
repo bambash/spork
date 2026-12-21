@@ -1233,7 +1233,7 @@ func TestLogsJSONKeepsTheEscapesOfTheEncoder(t *testing.T) {
 // A failed load after a stopped one shows the log of the failed load.
 func TestLogsPicksTheNewestInstance(t *testing.T) {
 	failure := &apitypes.InstanceFailure{Code: apitypes.FailureEngineExited, LogTail: []string{"failed line"}}
-	f := &fakeFleet{steps: []fleetStep{{insts: []apitypes.Instance{
+	f := &fakeFleet{models: demoModels(), steps: []fleetStep{{insts: []apitypes.Instance{
 		failedInst("i-2", "demo-mirepoix-9b", failure),
 		fleetInst("i-1", "demo-mirepoix-9b", apitypes.InstanceStopped),
 	}}}, logSteps: [][]string{{"old line"}}}
@@ -1252,7 +1252,7 @@ func TestLogsPicksTheNewestInstance(t *testing.T) {
 func TestLogsFailedPrintsKeptLines(t *testing.T) {
 	failure := &apitypes.InstanceFailure{Code: apitypes.FailureEngineExited,
 		LogTail: []string{"a", "b", "c"}}
-	f := &fakeFleet{steps: []fleetStep{{insts: []apitypes.Instance{failedInst("i-1", "demo-mirepoix-9b", failure)}}}}
+	f := &fakeFleet{models: demoModels(), steps: []fleetStep{{insts: []apitypes.Instance{failedInst("i-1", "demo-mirepoix-9b", failure)}}}}
 	got := runCmd(t, newLogsCmd(fakeServeDeps(f)), "demo-mirepoix-9b", "-n", "2")
 	got.wantCode(t, ExitOK)
 	if got.stdout != "b\nc\n" {
@@ -1260,14 +1260,58 @@ func TestLogsFailedPrintsKeptLines(t *testing.T) {
 	}
 }
 
-// TestLogsNoInstance: a model with no instance fits no candidate, so the
-// command refuses the name with exit 5.
-func TestLogsNoInstance(t *testing.T) {
-	f := &fakeFleet{steps: []fleetStep{{insts: []apitypes.Instance{fleetInst("i-1", "demo-brioche-27b", apitypes.InstanceReady)}}}}
-	got := runCmd(t, newLogsCmd(fakeServeDeps(f)), "demo-mirepoix-9b")
+// TestLogsUnknownName: a name that matches no model, loaded or not, keeps the
+// unknown-model text with its candidates.
+func TestLogsUnknownName(t *testing.T) {
+	f := &fakeFleet{models: demoModels(),
+		steps: []fleetStep{{insts: []apitypes.Instance{fleetInst("i-1", "demo-brioche-27b", apitypes.InstanceReady)}}}}
+	got := runCmd(t, newLogsCmd(fakeServeDeps(f)), "nope")
 	got.wantCode(t, exitNotFound)
-	if !strings.Contains(got.stderr, `Spork knows no model "demo-mirepoix-9b". [model_not_found]`) {
+	if !strings.Contains(got.stderr, `Spork knows no model "nope". [model_not_found]`) {
 		t.Errorf("stderr = %q", got.stderr)
+	}
+	if len(f.logCounts) != 0 {
+		t.Errorf("the command read a log for an unknown name")
+	}
+}
+
+// TestLogsLibraryModelWithoutInstance: a model that Spork knows but that has no
+// instance prints its own line, with exit 5, and reads no log. With --json,
+// standard output stays empty.
+func TestLogsLibraryModelWithoutInstance(t *testing.T) {
+	for _, args := range [][]string{{"demo-mirepoix-9b"}, {"demo-mirepoix-9b", "--json"}} {
+		f := &fakeFleet{models: demoModels(),
+			steps: []fleetStep{{insts: []apitypes.Instance{fleetInst("i-1", "demo-brioche-27b", apitypes.InstanceReady)}}}}
+		got := runCmd(t, newLogsCmd(fakeServeDeps(f)), args...)
+		got.wantCode(t, exitNotFound)
+		want := "Mirepoix 9B has no engine log: it has not been loaded since Spork started. " +
+			"Load it with spork load demo-mirepoix-9b. [no_instance]\n"
+		if got.stderr != "spork: "+want {
+			t.Errorf("stderr = %q, want %q", got.stderr, "spork: "+want)
+		}
+		if got.stdout != "" {
+			t.Errorf("stdout = %q, want nothing", got.stdout)
+		}
+		if len(f.logCounts) != 0 {
+			t.Errorf("the command read a log for a model with no instance")
+		}
+	}
+}
+
+// TestLogsExactLibraryIDWinsOverALoadedPrefix: the name is an exact library ID,
+// and a loaded model has that ID as its prefix. The library model wins, as in
+// unload, so the log of the loaded model is not read.
+func TestLogsExactLibraryIDWinsOverALoadedPrefix(t *testing.T) {
+	models := append(demoModels(), apitypes.Model{ID: "demo-brioche-27b-long", Name: "Brioche 27B Long", Engine: "basalt", Demo: true})
+	f := &fakeFleet{models: models,
+		steps: []fleetStep{{insts: []apitypes.Instance{fleetInst("i-1", "demo-brioche-27b-long", apitypes.InstanceReady)}}}}
+	got := runCmd(t, newLogsCmd(fakeServeDeps(f)), "demo-brioche-27b")
+	got.wantCode(t, exitNotFound)
+	if !strings.Contains(got.stderr, "Brioche 27B has no engine log") || !strings.Contains(got.stderr, "[no_instance]") {
+		t.Errorf("stderr = %q, want the library model's line", got.stderr)
+	}
+	if len(f.logCounts) != 0 {
+		t.Errorf("the command read the log of the prefixed model")
 	}
 }
 
@@ -1366,7 +1410,7 @@ func TestNewLogLines(t *testing.T) {
 // to say, so follow prints its kept lines and ends with 0.
 func TestLogsFollowEndsAtOnceForAFailedInstance(t *testing.T) {
 	failure := &apitypes.InstanceFailure{Code: apitypes.FailureEngineExited, LogTail: []string{"x", "y"}}
-	f := &fakeFleet{steps: []fleetStep{{insts: []apitypes.Instance{failedInst("i-1", "demo-mirepoix-9b", failure)}}}}
+	f := &fakeFleet{models: demoModels(), steps: []fleetStep{{insts: []apitypes.Instance{failedInst("i-1", "demo-mirepoix-9b", failure)}}}}
 	got := runCmd(t, newLogsCmd(fakeServeDeps(f)), "demo-mirepoix-9b", "-f")
 	got.wantCode(t, ExitOK)
 	if got.stdout != "x\ny\n" || !strings.Contains(got.stderr, "The instance ended: failed.") {

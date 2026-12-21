@@ -59,7 +59,8 @@ spork unload --all
 - `MODEL` is a model ID, a served name, or a name. It can also be the start of an ID or a name when one model fits.
 - `load` refuses while another model is loaded. Run `spork unload` first.
 - `unload` names only the model that you pass. A prefix of a loaded model stops nothing when the library holds the name exactly.
-- `logs` matches only the models that have an instance, ended or not.
+- `logs` matches MODEL against the models that Spork knows, as `unload` does.
+- For a model that has no instance, `logs` prints one line on standard error and exits with 5. The line ends with `[no_instance]`, and standard output stays empty, also with `--json`.
 - `logs` prints the lines of the engine. It writes them nowhere else.
 - Ctrl+C during a wait ends the wait. The load or unload goes on, and `spork unload` stops a load.
 - Ctrl+C during `logs -f` ends the command with 130. The model keeps running.
