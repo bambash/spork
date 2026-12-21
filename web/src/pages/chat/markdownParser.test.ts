@@ -8,7 +8,53 @@ import * as reference from "./markdownParser.reference";
 const MAX_NESTING = 17;
 
 // The most steps that one character of a text may cost, on any hostile input.
+// The worst family measured in this file costs 51 steps per character: one line
+// of "- " repeated, where each of the 16 levels of list nesting reads the line again.
 const MAX_STEPS_PER_CHARACTER = 64;
+
+// The bounds of a table in the parser. A test below holds the parser to them.
+const MAX_TABLE_COLUMNS = 64;
+const MAX_TABLE_CELLS = 20000;
+
+/** Counts the pipes of a text. A header with 64 pipes or more has 65 cells or more. */
+function pipesIn(text: string): number {
+  return text.split("|").length - 1;
+}
+
+/** Counts the nodes of a tree: each block, each table cell, and each inline part. */
+function nodesOf(blocks: readonly Block[]): number {
+  let count = 0;
+  const inline = (parts: readonly Inline[]): void => {
+    for (const part of parts) {
+      count += 1;
+      if (part.kind === "strong" || part.kind === "em" || part.kind === "del" || part.kind === "link") {
+        inline(part.children);
+      }
+    }
+  };
+  for (const block of blocks) {
+    count += 1;
+    if (block.kind === "paragraph" || block.kind === "heading") {
+      inline(parseInline(block.text));
+    } else if (block.kind === "quote") {
+      count += nodesOf(block.children);
+    } else if (block.kind === "list") {
+      for (const item of block.items) {
+        count += nodesOf(item);
+      }
+    } else if (block.kind === "table") {
+      count += block.head.length + block.rows.reduce((sum, row) => sum + row.length, 0);
+    }
+  }
+  return count;
+}
+
+/** A header of the given number of columns, a delimiter row for it, and rows of one short cell. */
+function wideTable(columns: number, rows: number): string {
+  const header = Array.from({ length: columns }, () => "a").join("|");
+  const delimiter = Array.from({ length: columns }, () => "-").join("|");
+  return `${header}\n${delimiter}\n${"x|\n".repeat(rows)}`;
+}
 
 /** Counts how many quote and list blocks nest inside each other. */
 function nestingOf(blocks: readonly Block[]): number {
@@ -155,6 +201,7 @@ const HOSTILE: Readonly<Record<string, (n: number) => string>> = {
   "autolink openers": (n) => "<a:".repeat(n),
   "backslashes": (n) => "\\".repeat(n),
   "table rows": (n) => "| a | b | c |\n|---|---|---|\n" + "| x | y | z |\n".repeat(n),
+  "wide header, short rows": (n) => wideTable(MAX_TABLE_COLUMNS, n),
   "prose with markup": (n) => "word *em* and `code` [link](https://example.com) ".repeat(n),
 };
 
@@ -292,10 +339,16 @@ describe("the parser against the reference", () => {
     expect(parseInline(text)).toEqual(reference.parseInline(text));
   });
 
+  // The generator keeps each text under 64 pipes. A header with more cells is
+  // the planned difference below, so the comparison covers the texts inside
+  // the bounds only.
   test("matches the reference parser on random text", () => {
     const random = seeded(20260101);
     for (let k = 0; k < 2000; k++) {
       const text = randomText(random, k % 2 === 0);
+      if (pipesIn(text) >= MAX_TABLE_COLUMNS) {
+        continue;
+      }
       expect(parseBlocks(text)).toEqual(reference.parseBlocks(text));
       expect(parseInline(text)).toEqual(reference.parseInline(text));
     }
@@ -336,4 +389,78 @@ describe("the cost of a parse", () => {
       expect(stepsOf(text) / text.length, name).toBeLessThanOrEqual(MAX_STEPS_PER_CHARACTER);
     }
   }, 300000);
+
+  test("holds the tree of a wide header to a node per character at most", () => {
+    for (const rows of [20000, 40000]) {
+      const text = wideTable(MAX_TABLE_COLUMNS, rows);
+      expect(nodesOf(parseBlocks(text)), `rows ${rows}`).toBeLessThanOrEqual(text.length);
+    }
+  }, 120000);
+});
+
+describe("the bounds of a table", () => {
+  // Planned differences from the reference parser: the reference reads these
+  // headers and tables without a bound.
+
+  test("reads a header of 64 columns as a table", () => {
+    const blocks = parseBlocks(wideTable(64, 2));
+    expect(blocks[0]?.kind).toBe("table");
+    expect(reference.parseBlocks(wideTable(64, 2))[0]?.kind).toBe("table");
+  });
+
+  test("reads a header of 65 columns as paragraph text, where the reference reads a table", () => {
+    const text = wideTable(65, 2);
+    expect(parseBlocks(text)).toEqual([{ kind: "paragraph", text: text.trimEnd() }]);
+    expect(reference.parseBlocks(text)[0]?.kind).toBe("table");
+  });
+
+  test("ends a table at the cell budget and reads the next lines as blocks, with no line lost", () => {
+    const rows = 400;
+    const tableRows = Math.floor(MAX_TABLE_CELLS / MAX_TABLE_COLUMNS) - 1;
+    const text = `${wideTable(MAX_TABLE_COLUMNS, rows)}# after\n`;
+    const blocks = parseBlocks(text);
+    const table = blocks[0];
+    expect(table?.kind).toBe("table");
+    if (table?.kind !== "table") {
+      return;
+    }
+    expect(table.rows).toHaveLength(tableRows);
+    expect(table.head).toHaveLength(MAX_TABLE_COLUMNS);
+    expect((1 + table.rows.length) * table.head.length).toBeLessThanOrEqual(MAX_TABLE_CELLS);
+    // The rows left over are paragraph text, and the heading follows them.
+    const rest = blocks.slice(1);
+    expect(rest).toEqual([
+      { kind: "paragraph", text: Array.from({ length: rows - tableRows }, () => "x|").join("\n") },
+      { kind: "heading", level: 1, text: "after" },
+    ]);
+  });
+
+  test("reads a link with 200,000 children without a throw", () => {
+    // Each repeat is one code span and one space of text: 200,000 parts in all.
+    // The target is unsafe, so the children replace the link.
+    let parts: Inline[] = [];
+    expect(() => {
+      parts = parseInline(`[${"`a` ".repeat(100000)}](javascript:x)`);
+    }).not.toThrow();
+    expect(parts).toHaveLength(200000);
+    expect(parts[0]).toEqual({ kind: "code", text: "a" });
+    expect(parts[1]).toEqual({ kind: "text", text: " " });
+  });
+});
+
+describe("safeHref before the URL parser", () => {
+  // Each target is compared with the reference parser's answer, which reads
+  // a link for a target only when the URL parser accepts it.
+  test.each(["", "example.com", "relative/path", "/relative", "a", "#fragment", "?query"])(
+    "gives the reference answer for the target %j",
+    (target) => {
+      const source = `[x](${target})`;
+      expect(parseInline(source)).toEqual(reference.parseInline(source));
+    },
+  );
+
+  test("gives no link for a target with no colon", () => {
+    expect(safeHref("example.com")).toBeNull();
+    expect(safeHref("")).toBeNull();
+  });
 });

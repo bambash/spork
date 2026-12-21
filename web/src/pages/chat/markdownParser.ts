@@ -72,8 +72,24 @@ const MAX_DEPTH = 16;
 // The longest scheme of an autolink, after its first letter.
 const MAX_SCHEME_REST = 31;
 
-/** Returns the address of a link when its scheme is safe to open, or else null. */
-export function safeHref(raw: string): string | null {
+// The most columns that a table may have. Each row of a table holds one cell
+// per column, so this bounds the cells of a row, and a wider header is read as
+// paragraph text. The tree and the page must stay proportional to the text.
+const MAX_TABLE_COLUMNS = 64;
+
+// The most cells that a table may hold, the header row included. A table ends
+// before the row that would pass this budget, and the lines after it are read
+// as blocks. This keeps the tree of a table proportional to the text.
+const MAX_TABLE_CELLS = 20000;
+
+/**
+ * Returns the address of a link when its scheme is safe to open, or else null.
+ * A target with no colon has no scheme, so it is refused before the URL parser runs.
+ */
+export function safeHref(raw: string, meter?: Meter): string | null {
+  if (raw === "" || skipWhile(raw, 0, (char) => char !== ":", meter) === raw.length) {
+    return null;
+  }
   let url: URL;
   try {
     url = new URL(raw);
@@ -421,8 +437,33 @@ function isTableStart(lines: readonly string[], at: number, meter: Meter | undef
   return (
     isDelimiterRow(next, meter) &&
     indexOfCounted(head, "|", 0, meter) !== -1 &&
-    indexOfCounted(next, "|", 0, meter) !== -1
+    indexOfCounted(next, "|", 0, meter) !== -1 &&
+    columnsFit(head, meter)
   );
+}
+
+// True when a header line has at most MAX_TABLE_COLUMNS cells. It counts the
+// pipes that split the cells the way splitRow does, and stops at the limit.
+function columnsFit(line: string, meter: Meter | undefined): boolean {
+  let row = trimmed(line, meter);
+  if (row.startsWith("|")) {
+    row = row.slice(1);
+  }
+  if (row.endsWith("|") && !row.endsWith("\\|")) {
+    row = row.slice(0, -1);
+  }
+  let pipes = 0;
+  for (let at = 0; at < row.length; at += 1) {
+    if (row.charAt(at) === "|" && row.charAt(at - 1) !== "\\") {
+      pipes += 1;
+      if (pipes >= MAX_TABLE_COLUMNS) {
+        advance(meter, at + 1);
+        return false;
+      }
+    }
+  }
+  advance(meter, row.length + 1);
+  return true;
 }
 
 function startsBlock(lines: readonly string[], at: number, meter: Meter | undefined): boolean {
@@ -597,7 +638,8 @@ export function parseBlocks(source: string, depth = 0, meter?: Meter): Block[] {
       while (
         i < lines.length &&
         indexOfCounted(lines[i] ?? "", "|", 0, meter) !== -1 &&
-        !isBlank(lines[i] ?? "", meter)
+        !isBlank(lines[i] ?? "", meter) &&
+        (rows.length + 2) * head.length <= MAX_TABLE_CELLS
       ) {
         const cells = splitRow(lines[i] ?? "", meter);
         advance(meter, head.length);
@@ -882,9 +924,12 @@ export function parseInline(source: string, depth = 0, meter?: Meter): Inline[] 
       if (link) {
         flush();
         const children = parseInline(link.text, depth + 1, meter);
-        const href = safeHref(link.href);
+        const href = safeHref(link.href, meter);
         if (href === null) {
-          parts.push(...children);
+          // A loop, not a spread: a spread of a very long list of arguments can throw.
+          for (const child of children) {
+            parts.push(child);
+          }
         } else {
           parts.push({ kind: "link", href, children });
         }
@@ -894,7 +939,7 @@ export function parseInline(source: string, depth = 0, meter?: Meter): Inline[] 
     }
     if (char === "<") {
       const auto = autolinkAt(source, i, meter);
-      const href = auto ? safeHref(auto.target) : null;
+      const href = auto ? safeHref(auto.target, meter) : null;
       if (auto && href !== null) {
         flush();
         parts.push({ kind: "link", href, children: [{ kind: "text", text: auto.target }] });
