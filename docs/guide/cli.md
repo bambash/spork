@@ -27,6 +27,7 @@ The commands, in the order that `spork --help` lists them:
 | `spork open` | Open the workbench in the default browser, signed in. Starts Spork first when it is not running. |
 | `spork password clear` | Clear the workbench password. Sign-in from other devices is then off. |
 | `spork password set [--stdin]` | Set the workbench password for sign-in from other devices. It asks twice and shows nothing. |
+| `spork report [--run ID]... [--json]` | Print a device report of this laptop and its benchmark results, in Markdown. Spork must be running. Spork sends the report nowhere. |
 | `spork restart [--wait DURATION \| --now]` | Stop Spork and start it again in the background. Loaded models keep running. |
 | `spork serve [--demo] [--control-port PORT] [--gateway-port PORT]` | Run Spork in the terminal, with its log on the screen. Ctrl+C stops it. |
 | `spork start` | Start Spork in the background and wait until it answers. |
@@ -50,9 +51,10 @@ The rules of `spork config set`:
 | `--engines` | `stop` | Unload every model after the replies in flight end. With `--now`, unload at once. |
 | `--fix ID` | `doctor` | Preview the fix with this ID, and apply it after a yes. Doctor offers no fix today. |
 | `--gateway-port PORT` | `serve` | The port of the gateway, in place of `gateway.port`. `0` lets the system choose. With `--demo`, the system chooses unless you name a port. |
-| `--json` | `config show`, `doctor`, `status`, `version` | Print JSON for a script. The keys of `status --json` are the same in every state. |
+| `--json` | `config show`, `doctor`, `report`, `status`, `version` | Print JSON for a script. The keys of `status --json` are the same in every state. |
 | `--model MODEL` | `launch` | The model ID or the served name. For Codex and OpenCode it must be the model of their settings file. |
 | `--now` | `stop`, `restart` | Stop at once and cut the replies in flight. |
+| `--run ID` | `report` | Put the saved benchmark with this ID in the report. Repeat it for more, up to 10. Without it, the report holds the newest finished benchmark. |
 | `--scope SCOPE` | `keys create` | `inference`, the default, or `inference+models` to also list the models and load one on demand. |
 | `--stdin` | `password set` | Read the password from one line of standard input, for a script. |
 | `--undo ID` | `doctor` | Undo the fix with this ID: put back the value from before the fix. |
@@ -68,8 +70,8 @@ The rules of `spork config set`:
 | 0 | Done. |
 | 1 | An error. The message ends with its code in brackets, such as `[port_in_use]`. |
 | 2 | The command was called wrongly, such as with an unknown flag. |
-| 3 | Spork is not running. From `status`, `stop`, `open`, and `restart`. |
-| 4 | Spork did not answer in time. From `status`, `stop`, `open`, and `restart`. |
+| 3 | Spork is not running. From `status`, `stop`, `open`, `restart`, and `report`. |
+| 4 | Spork did not answer in time. From `status`, `stop`, `open`, `restart`, and `report`. |
 | 130 | `spork serve` ended at once at a second Ctrl+C. |
 
 `spork launch` ends with the exit code of the agent. `spork doctor` ends with 0 also when a finding

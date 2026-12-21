@@ -645,6 +645,7 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 		request(http.MethodGet, "/api/v1/usage/requests", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/usage/history", at, withBearer(s.token)),
 		request(http.MethodPost, "/api/v1/usage/clear", at, withBearer(s.token)),
+		request(http.MethodPost, "/api/v1/bench/report", at, withBearer(s.token), withJSON(`{"runs":[]}`)),
 		request(http.MethodGet, "/api/v1/settings/gateway", at, withBearer(s.token)),
 		request(http.MethodPut, "/api/v1/settings/gateway", at, withBearer(s.token), withJSON(`{"host":"127.0.0.1","port":7775}`)),
 		request(http.MethodGet, "/api/v1/gateway/keys", at, withBearer(s.token)),

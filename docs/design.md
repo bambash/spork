@@ -122,7 +122,7 @@ The table is in layer order: entry points first, leaf packages last.
 | `internal/api/client` | The Go client for the admin API, and the run file that locates the daemon. Used by the CLI and the tray. |
 | `internal/api/password` | The workbench password: its rules, the record of its file, the hash and the check. It imports `store` and nothing else from Spork. |
 | `internal/integrations` | Agent and client setup. |
-| `internal/bench` | Benchmarks and results. |
+| `internal/bench` | Benchmarks, results, and the device report. |
 | `internal/gateway` | The data-plane proxy, keys, load on demand, the request log. |
 | `internal/usage` | Usage history. |
 | `internal/notify` | The notifications of the workbench: the list, its file, the keys that stop duplicates, the sources that turn the events of other services into notifications, and the daily check of the engine releases. It imports `store`, `events`, `fetch` (to order versions) and `api/apitypes`, and nothing else from Spork. |
@@ -892,6 +892,19 @@ a notification whose fact is no longer true. A parameter is a name of at most 20
 never a path, a secret or a prompt. Spork shows no notification of the operating system and
 plays no sound.
 
+**Device report.** `POST /api/v1/bench/report` writes a device report in Markdown: the laptop, the
+GPU, the memory and the share of the GPU, the driver, Windows, Spork, the engines that work, the
+finished benchmarks that the owner picks (at most 10), and the Doctor findings that are not OK.
+The Bench page shows it with a copy button and a link to the device report form on GitHub, and
+`spork report` prints it. Spork never sends it. The link fills the fields of the form through the
+query of its address while the address stays under 6,000 bytes, and else only the short fields.
+Opening the link makes the browser send that query to GitHub, so the report text goes to GitHub
+when the owner opens the link, before any submit.
+The report copies facts from an allow-list only. It copies no ID, path, served name, firmware
+version, Doctor summary or evidence. It withholds a whole value that looks like a path or holds
+the user name, the full name, the host name or the name of the home folder. The load time comes
+from the fleet while the fleet still lists the instance of a result.
+
 ## 9. Build, test and release
 
 - Go 1.26, `CGO_ENABLED=0` for release builds, target `windows/arm64`. All packages also
@@ -979,4 +992,5 @@ edit old rows; supersede them.
 | D54 | 2026-12-20 | Demo mode runs in the foreground only (`spork serve --demo`), in a new temporary home folder that it removes when it stops, on ports that the system chooses unless a flag names them. A demo daemon restores no fleet state and stops its own engines when it stops. `spork start` and `spork restart` have no `--demo`. A client command reaches a demo daemon only with `SPORK_HOME` set to its home folder. | A demo must be safe beside a real daemon: it may not read or change the real home folder, end a real engine, or take the default ports. |
 | D55 | 2026-12-20 | When no known copy has the cuBLAS libraries of Basalt, the install downloads them from NVIDIA's CUDA redistributables: one `libcublas` archive per platform, pinned by its address, size and SHA-256 from NVIDIA's manifest, for the CUDA release that the Basalt archive names. Only the two libraries and NVIDIA's licence file leave the archive, each checked by its own size and SHA-256. A known copy stays the first choice. Only Windows on Arm is pinned. The Engines page says, before an install starts, that the install can download NVIDIA software under NVIDIA's licence, and links it; there is no checkbox. | Spork must install Basalt on a laptop with nothing on it (FN-32). NVIDIA publishes the archive with a SHA-256, and Basalt's own install notes name this source. The laptop downloads the files from NVIDIA, so Spork does not redistribute them. The owner learns of NVIDIA's terms before the download, without a step that stops a one-click install. |
 | D56 | 2026-12-20 | Spork proposes launch settings from rules in package `recipe`. A rule sets one setting of one engine, names its field note and says whether it was measured on the reference machine. It proposes only on an RTX Spark, only a value that the build takes, and never the context length. Two rules may set one setting in disjoint bands. A start that names no settings, for a model with no saved settings, sends the proposed values unless the owner ignored them. A proposal never fills a gap in the settings of a request or in the saved settings. The full-context rule of D41 stays as it is and applies after the proposal. The choice to ignore is kept with the saved settings of the model. The first rules cap the experts that Basalt keeps in RAM at the two splits where the cap was measured (FN-46), and every other split gets no proposal. | A new owner should load a model with settings that suit the laptop without reading the documentation of the engine. A value is proposed only where it was measured: the cap that loads depends on the RAM that Windows sees, and two splits give two values, not a formula. A merge key by key would put values into a start that the owner did not choose, beside the ones the owner chose, so the owner's settings stay whole, as the saved settings already do. The choice to ignore must outlast the form, or the next load would bring the proposal back. The full context applies on every machine, also one that is not an RTX Spark, so it is not a rule of the proposal. |
+| D57 | 2026-12-20 | The device report is Markdown that the daemon writes from an allow-list of facts, for the workbench and `spork report` alike. Spork never sends it: the owner copies it, or opens the GitHub form with the fields in the query of its address, which the browser then sends to GitHub. A value that looks like a path or holds the user name, the host name or the name of the home folder is withheld whole. | One writer keeps the workbench and the command line the same, and one test proves what the report holds. An allow-list does not pass a field that is added later. A value withheld whole leaves no part of a name. Spork sends nothing about the machine (D11), so the owner reads the text before it leaves the laptop. |
 

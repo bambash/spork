@@ -186,6 +186,8 @@ func newHarnessIn(t *testing.T, layout config.Layout, changes ...func(*Options))
 		Events:      h.hub,
 		Now:         h.clock.Now,
 		Services:    Services{Daemon: h.daemon},
+		// Invented words, so that no test reads the names of the real machine.
+		PrivateWords: func() []string { return []string{"quillon", "QUILLON-DESK"} },
 	}
 	for _, change := range changes {
 		change(&opts)
@@ -833,6 +835,7 @@ func TestEveryRouteHasItsAccessLevel(t *testing.T) {
 		"POST /api/v1/bench":             session,
 		"GET /api/v1/bench/{id}":         session,
 		"POST /api/v1/bench/{id}/cancel": session,
+		"POST /api/v1/bench/report":      session,
 
 		"GET /api/v1/hub/search":                   session,
 		"GET /api/v1/hub/repo":                     session,

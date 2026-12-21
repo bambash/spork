@@ -8,18 +8,25 @@ import { useApiClient, useSessionState } from "../../api/provider";
 import { queryKeys } from "../../api/queries";
 import {
   BenchKindPrompt,
+  BenchDone,
   type BenchCaseResult,
   type BenchListResponse,
   type BenchMachine,
+  type BenchReport,
+  type BenchReportRequest,
   type BenchRun,
+  type BenchSummary,
   type BenchTarget,
 } from "../../api/types.gen";
 import type { StringKey, Translate } from "../../strings";
-import { formatAmount, sizeText } from "../../ui/format";
+import { formatAmount, formatDate, sizeText } from "../../ui/format";
 import { usePageVisible } from "../home/vitalsData";
 
 /** How often the page reads the list while a run measures, in milliseconds. */
 export const BENCH_POLL_MS = 1000;
+
+/** The most results that one device report holds, as internal/bench says. */
+export const REPORT_MAX_RUNS = 10;
 
 /** Returns the interval of the list query: each second while a run measures and the page is shown, and none otherwise. */
 export function pollInterval(list: BenchListResponse | undefined, visible: boolean): number | false {
@@ -68,6 +75,26 @@ export function useCancelBench(): UseMutationResult<BenchRun, unknown, string> {
     mutationFn: (id: string) => client.request<BenchRun>("POST", `/bench/${encodeURIComponent(id)}/cancel`),
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.bench }),
   });
+}
+
+/** Makes a device report of the runs with the IDs. Spork sends the report nowhere. */
+export function useBenchReport(): UseMutationResult<BenchReport, unknown, readonly string[]> {
+  const client = useApiClient();
+  return useMutation({
+    mutationFn: (runs) =>
+      client.request<BenchReport>("POST", "/bench/report", { body: { runs: [...runs] } satisfies BenchReportRequest }),
+  });
+}
+
+/** Returns the saved runs that a report can hold: the finished ones, newest first, at most REPORT_MAX_RUNS. */
+export function reportChoices(results: readonly BenchSummary[]): BenchSummary[] {
+  return results.filter((result) => result.state === BenchDone).slice(0, REPORT_MAX_RUNS);
+}
+
+/** Returns the label of a saved run in a list of choices. */
+export function choiceLabel(t: Translate, result: BenchSummary): string {
+  const date = formatDate(new Date(result.started_at)) ?? t("reading.none");
+  return [date, result.target.model_name || result.target.model, engineText(result.target), result.id].join(" · ");
 }
 
 /** Returns a speed with its unit, or the words for a speed that was not measured. */

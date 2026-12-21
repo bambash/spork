@@ -31,3 +31,21 @@
   align-items: center;
   color: var(--ink-2);
 }
+
+.choices {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.reportText {
+  max-height: 20rem;
+  overflow: auto;
+  margin: 0;
+  padding: var(--space-3);
+  border: var(--line) solid var(--rule);
+  font: var(--type-data);
+  white-space: pre-wrap;
+}

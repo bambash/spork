@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 
 import type { BenchCaseResult, BenchListResponse, BenchRun, BenchTarget } from "../../api/types.gen";
 import { translate, type Translate } from "../../strings";
-import { fakeBenchRun } from "../../test/fakeDaemon";
+import { benchSummaryOf, fakeBenchRun } from "../../test/fakeDaemon";
 import { formatAmount, sizeText } from "../../ui/format";
 import {
   BENCH_POLL_MS,
@@ -12,6 +12,8 @@ import {
   machineText,
   pollInterval,
   progressText,
+  REPORT_MAX_RUNS,
+  reportChoices,
   secondsText,
   settingsText,
   speedText,
@@ -142,5 +144,22 @@ describe("compareRows", () => {
     expect(rows[1]?.b).toBeNull();
     expect(rows[2]?.a).toBeNull();
     expect(rows[2]?.b?.id).toBe("prose");
+  });
+});
+
+describe("reportChoices", () => {
+  test("keeps the finished runs, newest first, at most ten", () => {
+    const done = Array.from({ length: 12 }, (_, i) =>
+      benchSummaryOf(fakeBenchRun({ id: `b-done-${String(i).padStart(2, "0")}`, state: "done" })),
+    ).reverse();
+    const cancelled = [
+      benchSummaryOf(fakeBenchRun({ id: "b-cancelled-a", state: "cancelled" })),
+      benchSummaryOf(fakeBenchRun({ id: "b-cancelled-b", state: "cancelled" })),
+    ];
+    const results = [...cancelled, ...done];
+    const choices = reportChoices(results);
+    expect(choices).toHaveLength(REPORT_MAX_RUNS);
+    expect(choices.map((c) => c.id)).toEqual(done.slice(0, REPORT_MAX_RUNS).map((c) => c.id));
+    expect(choices.every((c) => c.state === "done")).toBe(true);
   });
 });

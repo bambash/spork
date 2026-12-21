@@ -210,3 +210,133 @@ describe("the Bench page", () => {
     expect(screen.getByText("This benchmark has ended, so it cannot be cancelled.")).toBeInTheDocument();
   });
 });
+
+/** Two finished runs, newest first, with invented IDs. */
+function finishedRuns(): [newest: ReturnType<typeof fakeBenchRun>, older: ReturnType<typeof fakeBenchRun>] {
+  return [
+    fakeBenchRun({ id: "b-20260102-000000-00000002", started_at: "2026-01-02T00:00:00Z" }),
+    fakeBenchRun({ id: "b-20260101-000000-00000001", started_at: "2026-01-01T00:00:00Z" }),
+  ];
+}
+
+describe("the device report", () => {
+  test("makes a device report of the newest finished result by default", async () => {
+    const user = userEvent.setup();
+    const daemon = new FakeDaemon();
+    const [newest, older] = finishedRuns();
+    daemon.benchRuns = [newest!, older!];
+    await renderBench(daemon);
+
+    const boxes = await screen.findAllByRole("checkbox");
+    expect(boxes[0]).toBeChecked();
+    expect(boxes[1]).not.toBeChecked();
+
+    await user.click(screen.getByRole("button", { name: "Make the report" }));
+
+    await waitFor(() => expect(daemon.benchReportBodies).toEqual([{ runs: [newest!.id] }]));
+    expect(await screen.findByLabelText("Device report text")).toHaveTextContent("Invented report of Example Laptop 14.");
+    expect(screen.getByRole("link", { name: /^Open the device report form/ })).toHaveAttribute(
+      "href",
+      daemon.benchReport.form_url,
+    );
+    expect(
+      screen.getByText(
+        "Spork sends the report nowhere. The link opens GitHub in your browser with the fields filled in, so the report text goes to GitHub when the link opens.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  test("sends every picked result, newest first", async () => {
+    const user = userEvent.setup();
+    const daemon = new FakeDaemon();
+    const [newest, older] = finishedRuns();
+    daemon.benchRuns = [newest!, older!];
+    await renderBench(daemon);
+
+    const boxes = await screen.findAllByRole("checkbox");
+    await user.click(boxes[1]!);
+    await user.click(screen.getByRole("button", { name: "Make the report" }));
+
+    await waitFor(() => expect(daemon.benchReportBodies).toEqual([{ runs: [newest!.id, older!.id] }]));
+  });
+
+  test("copies the report", async () => {
+    const user = userEvent.setup();
+    const daemon = new FakeDaemon();
+    daemon.benchRuns = [finishedRuns()[0]];
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    await renderBench(daemon);
+
+    await user.click(await screen.findByRole("button", { name: "Make the report" }));
+    await user.click(await screen.findByRole("button", { name: "Copy the report as text" }));
+
+    expect(writeText).toHaveBeenCalledWith(daemon.benchReport.markdown);
+    expect(await screen.findByRole("button", { name: "Copied" })).toBeInTheDocument();
+  });
+
+  test("selects the report when the browser refuses the clipboard", async () => {
+    const user = userEvent.setup();
+    const daemon = new FakeDaemon();
+    daemon.benchRuns = [finishedRuns()[0]];
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
+    await renderBench(daemon);
+
+    await user.click(await screen.findByRole("button", { name: "Make the report" }));
+    await user.click(await screen.findByRole("button", { name: "Copy the report as text" }));
+
+    expect(await screen.findByText("Selected. Copy it with Ctrl+C.")).toBeInTheDocument();
+  });
+
+  test("says when the form cannot hold every field", async () => {
+    const user = userEvent.setup();
+    const daemon = new FakeDaemon();
+    daemon.benchRuns = [finishedRuns()[0]];
+    daemon.benchReport.form_complete = false;
+    await renderBench(daemon);
+
+    await user.click(await screen.findByRole("button", { name: "Make the report" }));
+
+    expect(await screen.findByText("Some fields are empty")).toBeInTheDocument();
+  });
+
+  test("shows the refusal of the report", async () => {
+    const user = userEvent.setup();
+    const daemon = new FakeDaemon();
+    daemon.benchRuns = [finishedRuns()[0]];
+    daemon.benchReportRefused = true;
+    await renderBench(daemon);
+
+    await user.click(await screen.findByRole("button", { name: "Make the report" }));
+
+    expect(await screen.findByText("The report could not be made.")).toBeInTheDocument();
+    expect(screen.getByText(/did not finish, so a device report cannot hold it/)).toBeInTheDocument();
+  });
+
+  test("makes a report without finished results", async () => {
+    const user = userEvent.setup();
+    const daemon = new FakeDaemon();
+    daemon.benchRuns = [];
+    await renderBench(daemon);
+
+    expect(await screen.findByText("No benchmark has finished yet. The report then names the laptop alone.")).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Make the report" }));
+
+    await waitFor(() => expect(daemon.benchReportBodies).toEqual([{ runs: [] }]));
+  });
+
+  test("drops an old report when a tick changes", async () => {
+    const user = userEvent.setup();
+    const daemon = new FakeDaemon();
+    daemon.benchRuns = [finishedRuns()[0]];
+    await renderBench(daemon);
+
+    await user.click(await screen.findByRole("button", { name: "Make the report" }));
+    expect(await screen.findByLabelText("Device report text")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("checkbox"));
+
+    await waitFor(() => expect(screen.queryByLabelText("Device report text")).not.toBeInTheDocument());
+  });
+});
