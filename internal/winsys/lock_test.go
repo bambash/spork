@@ -331,7 +331,8 @@ func TestLockTransientFileOpensAgainAfterAReplacement(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	unlock, err := lockTransient(path, afterLock)
+	noWait := func(d time.Duration) { t.Errorf("a wait of %v after a replacement, want none", d) }
+	unlock, err := lockTransient(path, afterLock, noWait)
 	if err != nil {
 		t.Fatalf("lockTransient: %v", err)
 	}
