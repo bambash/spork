@@ -73,7 +73,7 @@ func newPasswordCmd(deps *passwordDeps) *cobra.Command {
 			"keeps a salted hash of it, never the password. Setting or clearing it ends every\n" +
 			"session that was made from another device. The workbench listens on the network\n" +
 			"only with control.host = 0.0.0.0, control.lan = true and a password, from the\n" +
-			"next start of Spork. The connection is not encrypted: use it on a network you trust.",
+			"next start of Spork. Other devices reach the workbench over HTTPS only.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
