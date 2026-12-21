@@ -84,3 +84,17 @@ func TestProblemsCollectsEveryError(t *testing.T) {
 		t.Error("errors.Is must reach an error of the list")
 	}
 }
+
+func TestJSONAndPathCodesAreStable(t *testing.T) {
+	want := map[Code]string{
+		CodeOptionJSONInvalid:    "option_json_invalid",
+		CodeOptionJSONTooLarge:   "option_json_too_large",
+		CodeOptionJSONKeyRefused: "option_json_key_refused",
+		CodeOptionPathRefused:    "option_path_refused",
+	}
+	for code, text := range want {
+		if string(code) != text {
+			t.Errorf("code %q has the text %q, want %q", code, string(code), text)
+		}
+	}
+}

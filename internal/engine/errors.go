@@ -24,6 +24,20 @@ const (
 	CodeOptionRefused Code = "option_refused"
 	// CodeOptionUnknown means that the build does not accept the option.
 	CodeOptionUnknown Code = "option_unknown"
+	// CodeOptionJSONInvalid means that a JSON option value is not one JSON
+	// object of the allowed shape: it does not parse, it repeats a key, it
+	// holds data after the object, or a value has the wrong type or range.
+	CodeOptionJSONInvalid Code = "option_json_invalid"
+	// CodeOptionJSONTooLarge means that a JSON option value is over one of
+	// its limits: its bytes, its depth, its count of keys or items, or the
+	// length of a text.
+	CodeOptionJSONTooLarge Code = "option_json_too_large"
+	// CodeOptionJSONKeyRefused means that a JSON option value holds a key
+	// that its setting does not allow.
+	CodeOptionJSONKeyRefused Code = "option_json_key_refused"
+	// CodeOptionPathRefused means that a path option value is not a plain
+	// absolute folder path, or is not a folder of a model.
+	CodeOptionPathRefused Code = "option_path_refused"
 	// CodeEnvInvalid means that an environment variable has a name or a
 	// value that is not plain.
 	CodeEnvInvalid Code = "env_invalid"

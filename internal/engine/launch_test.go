@@ -1211,3 +1211,78 @@ func TestStopRuleJSON(t *testing.T) {
 		t.Errorf("JSON = %s", data)
 	}
 }
+
+func TestCheckPath(t *testing.T) {
+	tests := []struct {
+		name string
+		path string
+		ok   bool
+	}{
+		{"absolute folder", "/models/a", true},
+		{"drive folder", `C:\models\a`, true},
+		{"drive folder with slashes", "C:/models/a", true},
+		{"relative", "models/a", false},
+		{"drive relative", "C:models", false},
+		{"empty", "", false},
+		{"dot dot", "/models/../a", false},
+		{"dot dot first", `..\a`, false},
+		{"not clean", "/models//a", false},
+		{"trailing slash", "/models/a/", false},
+		{"device prefix", `\\?\C:\models`, false},
+		{"network share", `\\server\share\a`, false},
+		{"device namespace", `\\.\COM1`, false},
+		{"alternate data stream", `/models/a:stream`, false},
+		{"device name", "/models/CON", false},
+		{"device name with extension", "/models/nul.txt", false},
+		{"numbered device name", "/models/com1", false},
+		{"part ends in a dot", "/models/a.", false},
+		{"part ends in a space", "/models/a ", false},
+		{"control character", "/models/a\x01", false},
+		{"too long", "/" + strings.Repeat("a", maxPathBytes), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := CheckPath(tt.path)
+			if tt.ok && err != nil {
+				t.Errorf("CheckPath(%q) = %v, want a plain path", tt.path, err)
+			}
+			if !tt.ok && err == nil {
+				t.Errorf("CheckPath(%q) accepted a path that must be refused", tt.path)
+			}
+		})
+	}
+}
+
+func TestPathWithin(t *testing.T) {
+	folders := []string{"/models/a", "/library/b"}
+	tests := []struct {
+		name string
+		path string
+		want bool
+	}{
+		{"equal to a folder", "/models/a", true},
+		{"inside a folder", "/models/a/x/y", true},
+		{"inside the other folder", "/library/b/z", true},
+		{"sibling with a shared prefix", "/models/ab/x", false},
+		{"parent of a folder", "/models", false},
+		{"outside", "/etc/passwd", false},
+		{"refused text", "/models/a/../../etc", false},
+		{"no folders", "/models/a", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := folders
+			if tt.name == "no folders" {
+				f = nil
+			}
+			if got := PathWithin(tt.path, f); got != tt.want {
+				t.Errorf("PathWithin(%q) = %v, want %v", tt.path, got, tt.want)
+			}
+		})
+	}
+	// Case counts on Windows only: a name in another case is the same file
+	// there, and another file on every other system.
+	if got, want := PathWithin("/MODELS/A/x", []string{"/models/a"}), runtime.GOOS == "windows"; got != want {
+		t.Errorf("PathWithin in another case = %v, want %v on %s", got, want, runtime.GOOS)
+	}
+}

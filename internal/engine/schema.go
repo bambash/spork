@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"math"
 	"slices"
 	"strconv"
@@ -24,6 +25,13 @@ const (
 	TypeString SettingType = "string"
 	// TypeChoice is one text out of Setting.Choices.
 	TypeChoice SettingType = "choice"
+	// TypeJSON is one JSON object within the bounds of Setting.JSON. The
+	// value is data: it is checked when it is saved and when a start is
+	// planned, and it reaches the engine in canonical form only.
+	TypeJSON SettingType = "json"
+	// TypePath is the absolute path of a folder. CheckPath checks its
+	// text. A plan also checks that it is a model folder.
+	TypePath SettingType = "path"
 )
 
 // Group says where a form shows a setting.
@@ -68,6 +76,8 @@ type Setting struct {
 	Choices []string `json:"choices,omitempty"`
 	// Unit is the unit of a number, for example "tokens" or "MiB".
 	Unit string `json:"unit,omitempty"`
+	// JSON bounds a json setting. It is nil for every other type.
+	JSON *JSONSpec `json:"json,omitempty"`
 }
 
 // Schema is the list of settings that one build of an engine accepts.
@@ -166,6 +176,25 @@ func (s Setting) Check(v Value) error {
 		if !ok || !slices.Contains(s.Choices, text) {
 			return s.bad("must be one of: " + strings.Join(s.Choices, ", "))
 		}
+	case TypeJSON:
+		text, ok := v.AsString()
+		if !ok {
+			return s.bad("must be text that holds one JSON object")
+		}
+		if s.JSON == nil {
+			return s.bad("has no bounds for its JSON value")
+		}
+		if _, err := s.JSON.Canonical(text); err != nil {
+			return s.wrapJSON(err)
+		}
+	case TypePath:
+		text, ok := v.AsString()
+		if !ok {
+			return s.bad("must be text")
+		}
+		if err := CheckPath(text); err != nil {
+			return NewError(CodeOptionPathRefused, s.Key, "option %q %s", s.Key, err)
+		}
 	default:
 		return s.bad("has a type that Spork does not know")
 	}
@@ -192,4 +221,14 @@ func (s Setting) withUnit(f float64) string {
 
 func (s Setting) bad(reason string) error {
 	return NewError(CodeOptionValueInvalid, s.Key, "option %q %s", s.Key, reason)
+}
+
+// wrapJSON names the setting in an error of a JSON value. The code of the
+// error stays, so a form and a client can tell a size from a key.
+func (s Setting) wrapJSON(err error) error {
+	var coded *Error
+	if errors.As(err, &coded) {
+		return NewError(coded.Code, s.Key, "option %q %s", s.Key, coded.Message)
+	}
+	return s.bad(err.Error())
 }
