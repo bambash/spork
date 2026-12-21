@@ -1,0 +1,127 @@
+.filter {
+  display: grid;
+  gap: var(--space-2);
+  max-width: var(--measure);
+}
+
+.quiet {
+  color: var(--ink-2);
+}
+
+/* base.css removes the bullets and the padding of a list. */
+.list {
+  display: grid;
+  min-width: 0;
+  border-top: var(--line) solid var(--rule);
+}
+
+.row {
+  min-width: 0;
+  border-bottom: var(--line) solid var(--rule);
+}
+
+/* The open row is set apart by a tint, not by a card. */
+.open {
+  background: var(--surface);
+}
+
+.trigger {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "head chevron"
+    "facts chevron";
+  gap: var(--space-1) var(--space-3);
+  align-items: center;
+  width: 100%;
+  min-height: var(--space-7);
+  padding: var(--space-3) var(--space-2);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font: var(--type-body);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+.trigger:hover {
+  background: var(--hover);
+}
+
+.trigger:active {
+  background: var(--press);
+}
+
+/* The ring is drawn inside, so the rule of the next row does not cut it. */
+.trigger:focus-visible {
+  outline-offset: calc(-1 * var(--line-strong));
+}
+
+.head {
+  grid-area: head;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
+}
+
+/* A long name wraps: a cut name would need a focus stop inside the button. */
+.name {
+  min-width: 0;
+  font: var(--type-subheading);
+  overflow-wrap: anywhere;
+}
+
+.badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin-inline-start: auto;
+}
+
+.facts {
+  grid-area: facts;
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  color: var(--ink-2);
+  font: var(--type-small);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The line breaks between facts, never inside one. */
+.fact {
+  white-space: nowrap;
+}
+
+.separator {
+  padding-inline: var(--space-2);
+}
+
+.chevron {
+  grid-area: chevron;
+  color: var(--ink-2);
+  transition: transform var(--duration) var(--ease-out);
+}
+
+.trigger[aria-expanded="true"] .chevron {
+  transform: rotate(90deg);
+}
+
+.body {
+  display: grid;
+  gap: var(--space-5);
+  min-width: 0;
+  padding: var(--space-2) var(--space-2) var(--space-5);
+}
+
+/* A contrast theme drops the tint: an outline marks the open row. */
+@media (forced-colors: active) {
+  .open {
+    outline: var(--line) solid CanvasText;
+  }
+}

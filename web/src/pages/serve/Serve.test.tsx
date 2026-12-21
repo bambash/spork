@@ -7,7 +7,7 @@ import { memoryLocation } from "wouter/memory-location";
 import { ApiProvider } from "../../api/provider";
 import { PLAIN_SPEECH_KEY, PrefsProvider } from "../../app/prefs";
 import { signedInApi, type TestApi } from "../../test/api";
-import { FakeDaemon, fakeInstance } from "../../test/fakeDaemon";
+import { FakeDaemon, fakeInstance, fakeModel } from "../../test/fakeDaemon";
 import { Serve } from "./Serve";
 
 let current: TestApi | null = null;
@@ -32,22 +32,43 @@ async function renderServe(daemon = new FakeDaemon()) {
   );
 }
 
-/** Clicks Load on the demo model. */
-async function startLoad(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(await screen.findByRole("button", { name: "Load Demo Chat 1B" }));
+type User = ReturnType<typeof userEvent.setup>;
+
+/** Opens the row of the model. The form is there when the settings are read, so the click never hits a bare Load. */
+async function openRow(user: User, name = /^Demo Chat 1B/) {
+  await user.click(await screen.findByRole("button", { name }));
+  return screen.findByRole("textbox", { name: "Context" });
+}
+
+/** Opens the demo row and selects its Load. */
+async function startLoad(user: User) {
+  await openRow(user);
+  await user.click(screen.getByRole("button", { name: "Load" }));
+}
+
+/** The region of the running model. */
+function running() {
+  return screen.getByRole("region", { name: "Running model" });
+}
+
+/** The region of the open row of a model. */
+function rowRegion(name = /^Demo Chat 1B/) {
+  return screen.getByRole("region", { name });
 }
 
 describe("Serve", () => {
   test("lists the models that can be served", async () => {
     await renderServe();
-    const table = await screen.findByRole("table", { name: "Models that this Spork can serve" });
-    const row = within(table).getByRole("row", { name: /Demo Chat 1B/ });
+    const row = await screen.findByRole("button", { name: /^Demo Chat 1B/ });
+    expect(row).toHaveAttribute("aria-expanded", "false");
     expect(row).toHaveTextContent("Demo");
-    expect(row).toHaveTextContent("700 MB");
+    expect(row).toHaveTextContent(/700\s*MB/);
     expect(row).toHaveTextContent("8,192 tokens");
-    expect(screen.getByRole("button", { name: "Load Demo Chat 1B" })).toBeInTheDocument();
-    const running = screen.getByRole("region", { name: "Running model" });
-    expect(within(running).getByText("Nothing is loaded.")).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    const models = screen.getByRole("region", { name: "Models to serve" });
+    expect(within(models).getAllByRole("button")).toEqual([row]);
+    const runningRegion = screen.getByRole("region", { name: "Running model" });
+    expect(within(runningRegion).getByText("Nothing is loaded.")).toBeInTheDocument();
   });
 
   test("loads a model and shows each state without a reload", async () => {
@@ -56,7 +77,10 @@ describe("Serve", () => {
     await renderServe(daemon);
     await startLoad(user);
     await waitFor(() => expect(daemon.starts).toEqual([{ model: "demo-chat" }]));
-    expect(await screen.findByText("Starting")).toBeInTheDocument();
+    const row = await screen.findByRole("button", { name: /^Demo Chat 1B/ });
+    await waitFor(() => expect(row).toHaveAttribute("aria-expanded", "false"));
+    await waitFor(() => expect(row).toHaveFocus());
+    expect(await within(running()).findByText("Starting")).toBeInTheDocument();
 
     daemon.updateInstance("i-test0001", { state: "loading", progress: 0.4 });
     expect(await screen.findByText("40%")).toBeInTheDocument();
@@ -67,7 +91,7 @@ describe("Serve", () => {
       ready_at: "2026-01-01T00:00:03Z",
       load_seconds: 3.2,
     });
-    expect(await screen.findByText("Ready")).toBeInTheDocument();
+    expect(await within(running()).findByText("Ready")).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("Order up");
     expect(screen.getByRole("link", { name: "Open Chat" })).toHaveAttribute("href", "/chat");
     expect(await screen.findByText(/fake engine: listening/)).toBeInTheDocument();
@@ -92,7 +116,7 @@ describe("Serve", () => {
     ];
     const user = userEvent.setup();
     await renderServe(daemon);
-    const button = await screen.findByRole("button", { name: "Unload" });
+    const button = await within(running()).findByRole("button", { name: "Unload" });
     for (let i = 0; i < 30 && document.activeElement !== button; i++) {
       await user.tab();
     }
@@ -101,28 +125,29 @@ describe("Serve", () => {
 
     // The busy button keeps its name and adds the word "Working" for a screen reader.
     await waitFor(() => expect(button).toHaveAttribute("aria-busy", "true"));
-    expect(await screen.findByText("Unloading")).toBeInTheDocument();
+    expect(await within(running()).findByText("Unloading")).toBeInTheDocument();
 
     daemon.updateInstance("i-test0001", { state: "stopped" });
-    expect(await screen.findByText("Nothing is loaded.")).toBeInTheDocument();
+    expect(await within(running()).findByText("Nothing is loaded.")).toBeInTheDocument();
     const focused = document.activeElement;
     expect(focused).not.toBe(document.body);
     expect(focused).toHaveAttribute("tabindex", "-1");
-    expect(focused).toContainElement(screen.getByText("Nothing is loaded."));
+    expect(focused).toContainElement(within(running()).getByText("Nothing is loaded."));
   });
 
-  test("says that another model runs when a load is refused as busy", async () => {
+  test("shows a busy refusal inside the open row", async () => {
     const daemon = new FakeDaemon();
-    daemon.instances = [fakeInstance({ state: "ready", id: "i-other" })];
+    daemon.instances = [fakeInstance({ state: "ready", id: "i-other", model: "other-model" })];
     const user = userEvent.setup();
     await renderServe(daemon);
     await startLoad(user);
-    const alert = await screen.findByRole("alert");
+    const alert = await within(rowRegion()).findByRole("alert");
     expect(within(alert).getByText("Another model is running.")).toBeInTheDocument();
-    expect(within(alert).getByText("Spork serves one model at a time. Unload the running model to load another.")).toBeInTheDocument();
-
-    await user.click(within(alert).getByRole("button", { name: "Dismiss" }));
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(
+      within(alert).getByText("Spork serves one model at a time. Unload the running model to load another."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Demo Chat 1B/ })).toHaveAttribute("aria-expanded", "true");
+    expect(within(alert).queryByRole("button", { name: "Dismiss" })).not.toBeInTheDocument();
   });
 
   test("shows a failed load with its message and the log tail", async () => {
@@ -140,7 +165,7 @@ describe("Serve", () => {
         log_tail: ["line one", "line two"],
       },
     });
-    expect(await screen.findByText("Failed")).toBeInTheDocument();
+    expect(await within(running()).findByText("Failed")).toBeInTheDocument();
     const alert = await screen.findByRole("alert");
     expect(within(alert).getByText("The model did not load.")).toBeInTheDocument();
     expect(within(alert).getByText("The engine ran out of memory while it read the model.")).toBeInTheDocument();
@@ -154,45 +179,41 @@ describe("Serve", () => {
     const user = userEvent.setup();
     await renderServe(daemon);
     await startLoad(user);
-    const alert = await screen.findByRole("alert");
+    const alert = await within(rowRegion()).findByRole("alert");
     expect(within(alert).getByText("The model did not load.")).toBeInTheDocument();
     expect(within(alert).getByText("The engine refused a launch setting.")).toBeInTheDocument();
   });
 
-  test("loads with the values of the panel and saves nothing", async () => {
+  test("a changed field is sent with the load, and the row closes", async () => {
     const daemon = new FakeDaemon();
     const user = userEvent.setup();
     await renderServe(daemon);
-    await user.click(await screen.findByRole("button", { name: "Load Demo Chat 1B with settings" }));
-    const dialog = await screen.findByRole("dialog", { name: "Launch settings for Demo Chat 1B" });
-    const context = within(dialog).getByRole("textbox", { name: "Context" });
+    const context = await openRow(user);
     await user.clear(context);
     await user.type(context, "4096");
-    await user.click(within(dialog).getByRole("button", { name: "Load" }));
+    await user.click(screen.getByRole("button", { name: "Load" }));
 
     await waitFor(() => expect(daemon.starts).toEqual([{ model: "demo-chat", options: { context: 4096 } }]));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(daemon.settingsSaves).toEqual([]);
-    await user.click(screen.getByRole("button", { name: "Load Demo Chat 1B with settings" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Demo Chat 1B/ })).toHaveAttribute("aria-expanded", "false"));
+    await user.click(screen.getByRole("button", { name: /^Demo Chat 1B/ }));
     expect(await screen.findByRole("textbox", { name: "Context" })).toHaveValue("");
   });
 
-  test("saves the settings of a model, and the next panel shows them", async () => {
+  test("saves the settings inside the row, and the row shows them when it opens again", async () => {
     const daemon = new FakeDaemon();
     const user = userEvent.setup();
     await renderServe(daemon);
-    await user.click(await screen.findByRole("button", { name: "Load Demo Chat 1B with settings" }));
-    const dialog = await screen.findByRole("dialog", { name: "Launch settings for Demo Chat 1B" });
-    const context = within(dialog).getByRole("textbox", { name: "Context" });
+    const context = await openRow(user);
     await user.clear(context);
     await user.type(context, "4096");
-    await user.click(within(dialog).getByRole("button", { name: "Save as the settings of this model" }));
+    await user.click(screen.getByRole("button", { name: "Save as the settings of this model" }));
     await waitFor(() => expect(daemon.settingsSaves).toEqual([{ model: "demo-chat", options: { context: 4096 } }]));
     expect(daemon.starts).toEqual([]);
 
-    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    await user.click(screen.getByRole("button", { name: "Load Demo Chat 1B with settings" }));
+    await user.click(screen.getByRole("button", { name: /^Demo Chat 1B/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Demo Chat 1B/ })).toHaveAttribute("aria-expanded", "false"));
+    await user.click(screen.getByRole("button", { name: /^Demo Chat 1B/ }));
     expect(await screen.findByRole("textbox", { name: "Context" })).toHaveValue("4096");
   });
 
@@ -207,11 +228,82 @@ describe("Serve", () => {
     };
     const user = userEvent.setup();
     await renderServe(daemon);
-    await user.click(await screen.findByRole("button", { name: "Load Demo Chat 1B with settings" }));
-    const dialog = await screen.findByRole("dialog", { name: "Launch settings for Demo Chat 1B" });
-    await user.click(within(dialog).getByRole("button", { name: "Load" }));
-    expect(await within(dialog).findByText(message)).toBeInTheDocument();
-    expect(within(dialog).getByRole("textbox", { name: "Context" })).toHaveAttribute("aria-invalid", "true");
+    await startLoad(user);
+    const region = rowRegion();
+    expect(await within(region).findByText(message)).toBeInTheDocument();
+    expect(within(region).getByRole("textbox", { name: "Context" })).toHaveAttribute("aria-invalid", "true");
+  });
+
+  test("one row is open at a time, and a row that closes drops its edits", async () => {
+    const daemon = new FakeDaemon();
+    daemon.models = [fakeModel, { ...fakeModel, id: "demo-other", name: "Other Demo 3B", demo: false }];
+    const user = userEvent.setup();
+    await renderServe(daemon);
+    const context = await openRow(user);
+    await user.type(context, "2048");
+    await openRow(user, /^Other Demo 3B/);
+    expect(screen.getByRole("button", { name: /^Demo Chat 1B/ })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("button", { name: /^Other Demo 3B/ })).toHaveAttribute("aria-expanded", "true");
+
+    await user.click(screen.getByRole("button", { name: /^Demo Chat 1B/ }));
+    expect(await screen.findByRole("textbox", { name: "Context" })).toHaveValue("");
+  });
+
+  test("the running model is the first row and shows its state", async () => {
+    const daemon = new FakeDaemon();
+    daemon.models = [fakeModel, { ...fakeModel, id: "demo-other", name: "Other Demo 3B", demo: false }];
+    daemon.instances = [
+      fakeInstance({ id: "i-other", model: "demo-other", model_name: "Other Demo 3B", state: "ready", ready_at: "2026-01-01T00:00:03Z" }),
+    ];
+    await renderServe(daemon);
+    const list = await screen.findByRole("list", { name: "Models that this Spork can serve" });
+    const first = within(list).getAllByRole("button")[0];
+    expect(first).toHaveAccessibleName(/^Other Demo 3B/);
+    expect(first).toHaveTextContent("Ready");
+  });
+
+  test("Escape closes the open row and returns the focus to it", async () => {
+    const user = userEvent.setup();
+    await renderServe();
+    const row = await screen.findByRole("button", { name: /^Demo Chat 1B/ });
+    await openRow(user);
+    await user.tab();
+    await user.keyboard("{Escape}");
+    expect(row).toHaveAttribute("aria-expanded", "false");
+    expect(row).toHaveFocus();
+  });
+
+  test("a load sends options only after a change", async () => {
+    const daemon = new FakeDaemon();
+    const user = userEvent.setup();
+    await renderServe(daemon);
+    await startLoad(user);
+    await waitFor(() => expect(daemon.starts).toEqual([{ model: "demo-chat" }]));
+    daemon.updateInstance("i-test0001", { state: "stopped" });
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Demo Chat 1B/ })).toHaveTextContent("Demo"));
+
+    await openRow(user);
+    await user.click(screen.getByLabelText("Warm start"));
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    await waitFor(() =>
+      expect(daemon.starts).toEqual([{ model: "demo-chat" }, { model: "demo-chat", options: { "warm-start": true } }]),
+    );
+  });
+
+  test("says so when this Spork has no fleet", async () => {
+    const daemon = new FakeDaemon();
+    daemon.fleet = "off";
+    await renderServe(daemon);
+    expect(await screen.findByText("Serving is not available")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Demo Chat 1B/ })).not.toBeInTheDocument();
+  });
+
+  test("says so when no model can be served", async () => {
+    const daemon = new FakeDaemon();
+    daemon.models = [];
+    await renderServe(daemon);
+    expect(await screen.findByText("No model can be served yet.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open Models" })).toHaveAttribute("href", "/models");
   });
 
   test("shows what the running engine was started with", async () => {
@@ -227,25 +319,9 @@ describe("Serve", () => {
       }),
     ];
     await renderServe(daemon);
-    const running = await screen.findByRole("region", { name: "Running model" });
-    expect(await within(running).findByText("Launch settings")).toBeInTheDocument();
-    expect(within(running).getByText("context")).toBeInTheDocument();
-  });
-
-  test("says so when this Spork has no fleet", async () => {
-    const daemon = new FakeDaemon();
-    daemon.fleet = "off";
-    await renderServe(daemon);
-    expect(await screen.findByText("Serving is not available")).toBeInTheDocument();
-    expect(screen.queryByRole("table")).not.toBeInTheDocument();
-  });
-
-  test("says so when no model can be served", async () => {
-    const daemon = new FakeDaemon();
-    daemon.models = [];
-    await renderServe(daemon);
-    expect(await screen.findByText("No model can be served yet.")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open Models" })).toHaveAttribute("href", "/models");
+    const runningRegion = await screen.findByRole("region", { name: "Running model" });
+    expect(await within(runningRegion).findByText("Launch settings")).toBeInTheDocument();
+    expect(within(runningRegion).getByText("context")).toBeInTheDocument();
   });
 
   test("says what Spork unloaded by itself and why", async () => {
@@ -259,12 +335,12 @@ describe("Serve", () => {
       }),
     ];
     await renderServe(daemon);
-    const running = await screen.findByRole("region", { name: "Running model" });
+    const runningRegion = await screen.findByRole("region", { name: "Running model" });
     expect(
-      await within(running).findByText(/Spork unloaded Demo Chat 1B at .+ because no request reached it for the idle time\./),
+      await within(runningRegion).findByText(/Spork unloaded Demo Chat 1B at .+ because no request reached it for the idle time\./),
     ).toBeInTheDocument();
-    expect(within(running).getByText("Nothing is loaded.")).toBeInTheDocument();
-    expect(await within(running).findByLabelText("Unload when idle")).toBeInTheDocument();
+    expect(within(runningRegion).getByText("Nothing is loaded.")).toBeInTheDocument();
+    expect(await within(runningRegion).findByLabelText("Unload when idle")).toBeInTheDocument();
   });
 
   test("says which model Spork loaded again after a failed load on demand", async () => {
@@ -281,9 +357,9 @@ describe("Serve", () => {
       }),
     ];
     await renderServe(daemon);
-    const running = await screen.findByRole("region", { name: "Running model" });
+    const runningRegion = await screen.findByRole("region", { name: "Running model" });
     expect(
-      await within(running).findByText(/Spork loaded Demo Chat 1B again at .+, because the load of Other Demo 3B on demand failed\./),
+      await within(runningRegion).findByText(/Spork loaded Demo Chat 1B again at .+, because the load of Other Demo 3B on demand failed\./),
     ).toBeInTheDocument();
   });
 });

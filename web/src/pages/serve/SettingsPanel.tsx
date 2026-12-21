@@ -13,7 +13,8 @@ import {
 import { useT } from "../../strings";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
-import { IconLoad } from "../../ui/icons";
+import { formatAmount } from "../../ui/format";
+import { IconChevronRight, IconLoad } from "../../ui/icons";
 import { LeaderList } from "../../ui/LeaderList";
 import { Notice } from "../../ui/Notice";
 import { Select } from "../../ui/Select";
@@ -30,7 +31,9 @@ import {
   optionsOf,
   placeholderOf,
   plannedValues,
+  sameDraft,
   savedOptions,
+  shownProposal,
   sourcedText,
   withProposal,
   type Draft,
@@ -129,13 +132,42 @@ function SettingField({ setting, value, hint, error, placeholder, onChange }: Se
   }
 }
 
+/** Where the launch settings show: in the open row of Serve, or in the dialog of the Models page. */
+export type LaunchSettingsVariant = "row" | "dialog";
+
+export interface LaunchSettingsProps {
+  readonly variant: LaunchSettingsVariant;
+  readonly settings: ModelSettingsResponse | undefined;
+  readonly readError: string | null;
+  readonly busy: boolean;
+  readonly problems: Readonly<Record<string, string>>;
+  readonly loadMessage: string | null;
+  /** The title of the load failure. Default: serve.settings.loadFailed. */
+  readonly loadTitle?: string;
+  readonly describeError: (error: unknown) => string;
+  /**
+   * Starts the load. options holds the values of the form. changed is false
+   * when every field still holds the value it opened with: the row then sends
+   * no options, so the load is the same as a load that names no settings.
+   */
+  readonly onLoad: (options: StartOptions, changed: boolean) => void;
+  /** Closes the dialog. The dialog variant only: it shows Cancel. */
+  readonly onCancel?: () => void;
+  /** Shown last in the action row of a row. The dialog variant ignores it. */
+  readonly endActions?: ReactNode;
+}
+
 interface SettingsFormProps {
+  readonly variant: LaunchSettingsVariant;
   readonly settings: ModelSettingsResponse;
   readonly busy: boolean;
   readonly problems: Readonly<Record<string, string>>;
+  /** The failure of the last load, shown above the actions, or null. */
+  readonly loadNotice: ReactNode;
   readonly describeError: (error: unknown) => string;
-  readonly onLoad: (options: StartOptions) => void;
-  readonly onCancel: () => void;
+  readonly onLoad: (options: StartOptions, changed: boolean) => void;
+  readonly onCancel?: (() => void) | undefined;
+  readonly endActions?: ReactNode;
 }
 
 /** What the panel says after a save or a clear. */
@@ -144,7 +176,17 @@ type Outcome = "saved" | "cleared" | null;
 // The form. It starts from the saved values once, when the settings are
 // there. Save and Clear change the saved settings and load nothing; Load
 // loads and saves nothing.
-function SettingsForm({ settings, busy, problems, describeError, onLoad, onCancel }: SettingsFormProps) {
+function SettingsForm({
+  variant,
+  settings,
+  busy,
+  problems,
+  loadNotice,
+  describeError,
+  onLoad,
+  onCancel,
+  endActions,
+}: SettingsFormProps) {
   const t = useT();
   const planId = useId();
   const save = useSaveModelSettings();
@@ -154,6 +196,14 @@ function SettingsForm({ settings, busy, problems, describeError, onLoad, onCance
   );
   const [notNumbers, setNotNumbers] = useState<readonly string[]>([]);
   const [outcome, setOutcome] = useState<Outcome>(null);
+  // Changed means that a field holds another value than the one it opened with.
+  const baseline = initialDraft(settings.settings, savedOptions(settings), settings.context_key);
+  const changed = !sameDraft(draft, baseline);
+  const simple = settings.settings.filter((s) => s.group === SettingGroupSimple);
+  const advanced = settings.settings.filter((s) => s.group !== SettingGroupSimple);
+  const advancedId = useId();
+  // Open at the start when a saved value is in it, so the owner sees what a load uses.
+  const [showAdvanced, setShowAdvanced] = useState(() => advanced.some((s) => s.key in settings.saved));
 
   // Reads the fields and marks each field whose text is no number. It
   // returns null when a field has such a text.
@@ -170,7 +220,7 @@ function SettingsForm({ settings, busy, problems, describeError, onLoad, onCance
     }
     const options = read();
     if (options !== null) {
-      onLoad(options);
+      onLoad(options, changed);
     }
   };
 
@@ -208,6 +258,9 @@ function SettingsForm({ settings, busy, problems, describeError, onLoad, onCance
       save.reset();
     }
     setDraft((old) => withProposal(settings, old));
+    if (shownProposal(settings).some((entry) => advanced.some((s) => s.key === entry.key))) {
+      setShowAdvanced(true);
+    }
   };
 
   const saveProblems = fieldErrors(save.error);
@@ -215,15 +268,31 @@ function SettingsForm({ settings, busy, problems, describeError, onLoad, onCance
     notNumbers.includes(key) ? t("serve.settings.notANumber") : (saveProblems[key] ?? problems[key]);
   const unitOf = (key: string): string => settings.settings.find((setting) => setting.key === key)?.unit ?? "";
   const readNow = optionsOf(settings.settings, draft, settings.context_key).options;
-  const planned = plannedValues(settings, readNow);
+  // An unchanged row sends no options, so it shows the values that the daemon gives.
+  const planned = plannedValues(settings, variant === "row" && !changed ? {} : readNow);
   const hasSaved = Object.keys(settings.saved).length > 0;
   const noOptions = hasSaved && Object.keys(readNow).length === 0;
   const failed: unknown = save.isError ? save.error : clear.isError ? clear.error : null;
 
-  const groups = [
-    { id: "simple", legend: t("serve.settings.simple"), list: settings.settings.filter((s) => s.group === SettingGroupSimple) },
-    { id: "advanced", legend: t("serve.settings.advanced"), list: settings.settings.filter((s) => s.group !== SettingGroupSimple) },
-  ];
+  const advancedHasError = advanced.some((s) => errorOf(s.key) !== undefined);
+  const advancedOpen = showAdvanced || advancedHasError;
+  const renderField = (setting: Setting) => (
+    <SettingField
+      key={setting.key}
+      setting={setting}
+      value={draft[setting.key] ?? ""}
+      hint={hintOf(t, settings, setting)}
+      error={errorOf(setting.key)}
+      placeholder={placeholderOf(t, settings, setting)}
+      onChange={(value) => {
+        // A refusal of the last save belongs to the old values: it leaves with the edit.
+        if (save.isError) {
+          save.reset();
+        }
+        setDraft((old) => ({ ...old, [setting.key]: value }));
+      }}
+    />
+  );
   return (
     <form className={styles.form} onSubmit={submit} noValidate>
       {settings.saved_problems.length > 0 ? (
@@ -236,30 +305,30 @@ function SettingsForm({ settings, busy, problems, describeError, onLoad, onCance
         </Notice>
       ) : null}
       <ProposalNotice settings={settings} describeError={describeError} onUse={takeProposal} />
-      {groups.map((group) =>
-        group.list.length === 0 ? null : (
-          <fieldset key={group.id} className={styles.group}>
-            <legend className={styles.legend}>{group.legend}</legend>
-            {group.list.map((setting) => (
-              <SettingField
-                key={setting.key}
-                setting={setting}
-                value={draft[setting.key] ?? ""}
-                hint={hintOf(t, settings, setting)}
-                error={errorOf(setting.key)}
-                placeholder={placeholderOf(t, settings, setting)}
-                onChange={(value) => {
-                  // A refusal of the last save belongs to the old values: it leaves with the edit.
-                  if (save.isError) {
-                    save.reset();
-                  }
-                  setDraft((old) => ({ ...old, [setting.key]: value }));
-                }}
-              />
-            ))}
+      {simple.length > 0 ? (
+        <fieldset className={styles.group}>
+          <legend className={styles.legend}>{t("serve.settings.simple")}</legend>
+          {simple.map(renderField)}
+        </fieldset>
+      ) : null}
+      {advanced.length > 0 ? (
+        <div className={styles.advanced}>
+          <Button
+            variant="quiet"
+            className={styles.disclosure}
+            icon={<IconChevronRight size={16} className={styles.chevron} />}
+            aria-expanded={advancedOpen}
+            aria-controls={advancedId}
+            onClick={() => setShowAdvanced(!advancedOpen)}
+          >
+            {t("serve.settings.advancedCount", { count: formatAmount(advanced.length) })}
+          </Button>
+          <fieldset id={advancedId} className={styles.group} hidden={!advancedOpen}>
+            <legend className="visually-hidden">{t("serve.settings.advanced")}</legend>
+            {advanced.map(renderField)}
           </fieldset>
-        ),
-      )}
+        </div>
+      ) : null}
       <section className={styles.plan} aria-labelledby={planId}>
         <h3 id={planId} className={styles.planTitle}>
           {t("serve.settings.plan.title")}
@@ -275,7 +344,7 @@ function SettingsForm({ settings, busy, problems, describeError, onLoad, onCance
             unknownText={t("reading.none")}
           />
         )}
-        <p className={styles.quiet}>{t("serve.settings.listLoad")}</p>
+        {variant === "dialog" ? <p className={styles.quiet}>{t("serve.settings.listLoad")}</p> : null}
       </section>
       {outcome === "saved" ? <Notice kind="success" live title={t("serve.settings.saved")} /> : null}
       {outcome === "cleared" ? <Notice kind="success" live title={t("serve.settings.cleared")} /> : null}
@@ -285,38 +354,134 @@ function SettingsForm({ settings, busy, problems, describeError, onLoad, onCance
         </Notice>
       ) : null}
       {noOptions ? <Notice kind="info" title={t("serve.settings.noOptions")} /> : null}
-      <div className={styles.actions}>
-        <Button variant="quiet" onClick={onCancel}>
-          {t("serve.settings.cancel")}
-        </Button>
-        {hasSaved ? (
-          <Button variant="quiet" busy={clear.isPending} disabled={save.isPending || busy} onClick={onClear}>
-            {t("serve.settings.clear")}
+      {loadNotice}
+      {variant === "row" ? (
+        <div className={styles.rowActions}>
+          <Button
+            type="submit"
+            variant="primary"
+            icon={<IconLoad />}
+            busy={busy}
+            disabled={save.isPending || clear.isPending}
+          >
+            {t("action.load")}
           </Button>
-        ) : null}
-        <Button busy={save.isPending} disabled={clear.isPending || busy} onClick={onSave}>
-          {t("serve.settings.save")}
-        </Button>
-        <Button
-          type="submit"
-          variant="primary"
-          icon={<IconLoad />}
-          busy={busy}
-          disabled={save.isPending || clear.isPending}
-        >
-          {t("action.load")}
-        </Button>
-      </div>
+          <Button variant="quiet" busy={save.isPending} disabled={clear.isPending || busy} onClick={onSave}>
+            {t("serve.settings.save")}
+          </Button>
+          {hasSaved ? (
+            <Button variant="quiet" busy={clear.isPending} disabled={save.isPending || busy} onClick={onClear}>
+              {t("serve.settings.clear")}
+            </Button>
+          ) : null}
+          {endActions ? <div className={styles.endActions}>{endActions}</div> : null}
+        </div>
+      ) : (
+        <div className={styles.actions}>
+          <Button variant="quiet" onClick={onCancel}>
+            {t("serve.settings.cancel")}
+          </Button>
+          {hasSaved ? (
+            <Button variant="quiet" busy={clear.isPending} disabled={save.isPending || busy} onClick={onClear}>
+              {t("serve.settings.clear")}
+            </Button>
+          ) : null}
+          <Button busy={save.isPending} disabled={clear.isPending || busy} onClick={onSave}>
+            {t("serve.settings.save")}
+          </Button>
+          <Button
+            type="submit"
+            variant="primary"
+            icon={<IconLoad />}
+            busy={busy}
+            disabled={save.isPending || clear.isPending}
+          >
+            {t("action.load")}
+          </Button>
+        </div>
+      )}
     </form>
   );
 }
 
 /**
- * The launch settings of one load: the settings of the engine of the model,
- * grouped, each with its default, filled with the saved values of the
- * model. It says what a load sends and where each value comes from, saves
- * and clears the settings of the model, and shows a refused value beside
- * its field.
+ * The launch settings of one load, as the body of an open row of Serve or as
+ * the body of the dialog of the Models page. It says what a load sends and
+ * where each value comes from, saves and clears the settings of the model,
+ * and shows a refused value beside its field. A row has no Cancel: the row
+ * closes with its own button.
+ */
+export function LaunchSettings({
+  variant,
+  settings,
+  readError,
+  busy,
+  problems,
+  loadMessage,
+  loadTitle,
+  describeError,
+  onLoad,
+  onCancel,
+  endActions,
+}: LaunchSettingsProps) {
+  const t = useT();
+  const loadNotice =
+    loadMessage === null ? null : (
+      <Notice kind="failure" live title={loadTitle ?? t("serve.settings.loadFailed")}>
+        {loadMessage}
+      </Notice>
+    );
+  // A row can load before its settings are read, or when they cannot be read.
+  const loadBar =
+    variant === "row" ? (
+      <div className={styles.rowActions}>
+        <Button variant="primary" icon={<IconLoad />} busy={busy} onClick={() => onLoad({}, false)}>
+          {t("action.load")}
+        </Button>
+        {endActions ? <div className={styles.endActions}>{endActions}</div> : null}
+      </div>
+    ) : null;
+  if (readError !== null) {
+    return (
+      <>
+        <Notice kind="failure" title={t("serve.settings.failed")}>
+          {readError}
+        </Notice>
+        {variant === "row" ? loadNotice : null}
+        {loadBar}
+      </>
+    );
+  }
+  if (settings === undefined) {
+    return (
+      <>
+        <p className={styles.quiet}>
+          <Spinner size={16} /> {t("serve.settings.reading")}
+        </p>
+        {variant === "row" ? loadNotice : null}
+        {loadBar}
+      </>
+    );
+  }
+  return (
+    <SettingsForm
+      variant={variant}
+      settings={settings}
+      busy={busy}
+      problems={problems}
+      loadNotice={loadNotice}
+      describeError={describeError}
+      onLoad={onLoad}
+      onCancel={onCancel}
+      endActions={endActions}
+    />
+  );
+}
+
+/**
+ * The launch settings dialog of the Models page. Its props and its behavior
+ * are the same as before the rows of Serve: a load sends its options, and the
+ * dialog closes only when the load starts with them.
  */
 export function SettingsPanel({
   model,
@@ -330,42 +495,22 @@ export function SettingsPanel({
   onClose,
 }: SettingsPanelProps) {
   const t = useT();
-  let body: ReactNode;
-  if (readError !== null) {
-    body = (
-      <Notice kind="failure" title={t("serve.settings.failed")}>
-        {readError}
-      </Notice>
-    );
-  } else if (settings === undefined) {
-    body = (
-      <p className={styles.quiet}>
-        <Spinner size={16} /> {t("serve.settings.reading")}
-      </p>
-    );
-  } else {
-    body = (
-      <>
-        {loadMessage !== null ? (
-          <Notice kind="failure" live title={t("serve.settings.loadFailed")}>
-            {loadMessage}
-          </Notice>
-        ) : null}
-        <SettingsForm
-          settings={settings}
-          busy={busy}
-          problems={problems}
-          describeError={describeError}
-          onLoad={onLoad}
-          onCancel={onClose}
-        />
-        <ModelFactsPanel model={model.id} describeError={describeError} />
-      </>
-    );
-  }
   return (
     <Dialog open onClose={onClose} title={t("serve.settings.title", { model: model.name })}>
-      {body}
+      <LaunchSettings
+        variant="dialog"
+        settings={settings}
+        readError={readError}
+        busy={busy}
+        problems={problems}
+        loadMessage={loadMessage}
+        describeError={describeError}
+        onLoad={(options) => onLoad(options)}
+        onCancel={onClose}
+      />
+      {readError === null && settings !== undefined ? (
+        <ModelFactsPanel model={model.id} describeError={describeError} />
+      ) : null}
     </Dialog>
   );
 }
