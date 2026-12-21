@@ -75,6 +75,10 @@ type foundInstalls struct {
 	found map[engine.ID]fleet.Install
 	// empty holds the (engine, folder) pairs that a probe found without a copy. A list does not probe such a pair again. It is cleared when the folders change, and a pair is removed when its folder is adopted or checked. mu guards it.
 	empty map[emptyKey]bool
+	// keptMu guards keptCopies, a copy of found that Kept reads without mu, so
+	// Kept never waits behind a search.
+	keptMu     sync.Mutex
+	keptCopies map[engine.ID]fleet.Install
 }
 
 // emptyKey names one engine and one folder of engines.dirs.
@@ -142,6 +146,7 @@ func (f *foundInstalls) Installation(ctx context.Context, id engine.ID) (engine.
 		return engine.Installation{}, engine.Capabilities{}, fmt.Errorf("find a copy of the engine %q: no folder holds a copy that can run: %w", id, fleet.ErrNotInstalled)
 	}
 	f.found[id] = in
+	f.keep(id, in)
 	return in.Installation, in.Capabilities, nil
 }
 
@@ -156,6 +161,7 @@ func (f *foundInstalls) setDirs(dirs []string) {
 	defer f.mu.Unlock()
 	f.dirs = cleanFolders(dirs)
 	f.found = make(map[engine.ID]fleet.Install)
+	f.forgetAll()
 	f.empty = make(map[emptyKey]bool)
 	if err := f.records.Keep(f.dirs); err != nil {
 		f.log.Warn("the record of the engine copies could not be saved", "error", err)
@@ -414,6 +420,7 @@ func (f *foundInstalls) setDefault(id engine.ID, copyID string) error {
 	}
 	if in, kept := f.found[id]; kept && !sameFolder(in.Installation.Root, r.Root) {
 		delete(f.found, id)
+		f.forget(id)
 	}
 	return nil
 }
@@ -496,4 +503,40 @@ func brokenCopy(id engine.ID, root, code, message string) engine.Installation {
 func copyNotFound(id engine.ID, copyID string) error {
 	return &enginemgr.Error{Code: apitypes.CodeEngineCopyNotFound,
 		Message: fmt.Sprintf("Spork knows no copy %s of the engine %s. Read the engine list again.", copyID, id)}
+}
+
+// Kept returns the copy of the engine that a start or a search kept in this run
+// of the daemon, with what it can do. It never searches and never probes. It
+// reads a copy of the kept results that has its own lock, so it never waits for
+// a search or a list that runs. The copy is the last one kept, and it is the
+// copy that the next start takes. It satisfies fleet.KeptInstalls.
+func (f *foundInstalls) Kept(id engine.ID) (fleet.Install, bool) {
+	f.keptMu.Lock()
+	defer f.keptMu.Unlock()
+	in, ok := f.keptCopies[id]
+	return in, ok
+}
+
+// keep records a copy that the search or the start kept. The caller holds mu.
+func (f *foundInstalls) keep(id engine.ID, in fleet.Install) {
+	f.keptMu.Lock()
+	defer f.keptMu.Unlock()
+	if f.keptCopies == nil {
+		f.keptCopies = make(map[engine.ID]fleet.Install)
+	}
+	f.keptCopies[id] = in
+}
+
+// forget drops the kept copy of one engine. The caller holds mu.
+func (f *foundInstalls) forget(id engine.ID) {
+	f.keptMu.Lock()
+	defer f.keptMu.Unlock()
+	delete(f.keptCopies, id)
+}
+
+// forgetAll drops every kept copy, when the folders change. The caller holds mu.
+func (f *foundInstalls) forgetAll() {
+	f.keptMu.Lock()
+	defer f.keptMu.Unlock()
+	f.keptCopies = nil
 }

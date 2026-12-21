@@ -26,6 +26,7 @@ import (
 	"github.com/bambash/spork/internal/enginemgr"
 	"github.com/bambash/spork/internal/events"
 	"github.com/bambash/spork/internal/fetch"
+	"github.com/bambash/spork/internal/fit"
 	"github.com/bambash/spork/internal/fleet"
 	"github.com/bambash/spork/internal/gateway"
 	hubclient "github.com/bambash/spork/internal/hub"
@@ -88,6 +89,12 @@ type wiring struct {
 	// The blocks set these.
 	hub      *events.Hub
 	services api.Services
+	// fitCoef is the table of the fit model, or nil when it did not load.
+	// buildFleet sets it.
+	fitCoef *fit.Coefficients
+	// keptMachine records the machine profile that any caller reads. buildFleet
+	// sets it.
+	keptMachine *machineRecord
 	// library is the model library of the model folders. buildFleet sets
 	// it. It is nil in demo mode, which has pretend models.
 	library *modelLibrary
@@ -172,6 +179,9 @@ func buildServices(ctx context.Context, w *wiring) error {
 	w.onShutdown("fleet", fleetMgr.Close)
 	w.daemon.setUnloader(fleetMgr.StopAll)
 	w.services.Fleet = fleetMgr
+	if w.fitCoef != nil {
+		w.services.Fit = fleetMgr
+	}
 
 	// The model folders, which the workbench changes while the daemon runs.
 	// Demo mode has none. Leave the field nil then: an interface that holds
@@ -619,6 +629,15 @@ func buildFleet(w *wiring) (*fleet.Manager, error) {
 		modelSource, installSource = onMachine.models, onMachine.installs
 		w.library = onMachine.models
 	}
+	// The fit model. Its table ships in the binary and is read once here. A
+	// table that does not load turns the fit routes off, and the daemon
+	// starts without them.
+	if coef, err := catalog.FitCoefficients(); err != nil {
+		w.log.Warn("the fit model has no table, so the fit routes are off", "error", err.Error())
+	} else {
+		w.fitCoef = &coef
+	}
+	w.keptMachine = &machineRecord{read: w.services.Machine.Read}
 	mgr, err := fleet.New(fleet.Deps{
 		Engines:     registry,
 		Models:      modelSource,
@@ -632,7 +651,12 @@ func buildFleet(w *wiring) (*fleet.Manager, error) {
 		InFlight:    w.demand.InFlight,
 		StopOnClose: w.stopEngines,
 		NoRestore:   w.noRestore,
-		Machine:     w.services.Machine.Read,
+		Machine:     w.keptMachine.Read,
+		// The fit route reads the samples and the profile that the fleet
+		// kept. It never reads the machine itself.
+		FitCoefficients: w.fitCoef,
+		Samples:         w.vitalsHistory,
+		MachineKept:     w.keptMachine.Kept,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("build the fleet: %w", err)
@@ -1161,4 +1185,44 @@ func newDoctorEngines(adapters []engine.Engine, records *enginemgr.Store, dirs [
 			return s.Releases(ctx, string(id), false)
 		},
 	}
+}
+
+// machineRecord keeps the machine profile that a caller read last. The fit
+// route reads the kept profile for the proposed launch settings, so it never
+// runs the machine reader, which starts a program.
+type machineRecord struct {
+	read func(ctx context.Context) (machine.Profile, error)
+
+	mu      sync.Mutex
+	profile machine.Profile
+	ok      bool
+}
+
+// Read reads the profile of the machine, and keeps it when the read succeeds.
+func (r *machineRecord) Read(ctx context.Context) (machine.Profile, error) {
+	profile, err := r.read(ctx)
+	if err != nil {
+		return profile, err
+	}
+	r.mu.Lock()
+	r.profile, r.ok = profile, true
+	r.mu.Unlock()
+	return profile, nil
+}
+
+// Kept returns the profile that Read kept, and false when none was read.
+func (r *machineRecord) Kept() (machine.Profile, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.profile, r.ok
+}
+
+// vitalsHistory returns the samples of the vitals sampler, oldest first. The
+// sampler is built after the fleet, so the fleet asks for the samples when it
+// needs them, not when it is built. It is nil before the sampler exists.
+func (w *wiring) vitalsHistory() []apitypes.Vitals {
+	if w.services.Vitals == nil {
+		return nil
+	}
+	return w.services.Vitals.History()
 }

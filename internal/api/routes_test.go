@@ -46,6 +46,7 @@ var localOnly = []routeRule{
 var openToLimited = []routeRule{
 	{"POST /api/v1/auth/logout", "ends the session of the caller"},
 	{"POST /api/v1/daemon/stop", "stops Spork, which the workbench of a session may do"},
+	{"POST /api/v1/models/{id}/fit", "calculates whether a model fits; it changes nothing on the daemon"},
 	{"PUT /api/v1/models/{id}/settings", "sets the launch settings of a model"},
 	{"DELETE /api/v1/models/{id}/settings", "clears the launch settings of a model"},
 	{"PUT /api/v1/models/{id}/settings/proposal", "saves a proposal of launch settings for a model"},
