@@ -1,8 +1,13 @@
 package api
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -61,6 +66,7 @@ func settingsResponse(in fleet.ModelSettings) apitypes.ModelSettingsResponse {
 			Max:     optionalNumber(st.Max),
 			Choices: append([]string{}, st.Choices...),
 			Default: st.Default.Any(),
+			JSON:    jsonBoundsOf(st.JSON),
 		})
 	}
 	for key, value := range in.Saved {
@@ -115,14 +121,62 @@ func settingLabel(key string) string {
 	return strings.ToUpper(text[:1]) + text[1:]
 }
 
-// checkStartValues answers 400 for launch settings whose value does not fit
-// the setting of the same key in the schema, and reports whether every value
-// fits. An option that the schema does not list is left to the fleet, which
-// knows the options that Spork sets itself and the ones it refuses.
-func checkStartValues(w http.ResponseWriter, schema engine.Schema, options map[string]any) bool {
+// jsonBoundsOf returns the wire form of the bounds of a JSON setting. It is
+// nil for a setting that has no JSON bounds.
+func jsonBoundsOf(spec *engine.JSONSpec) *apitypes.SettingJSONBounds {
+	if spec == nil {
+		return nil
+	}
+	out := &apitypes.SettingJSONBounds{
+		MaxBytes: spec.MaxBytes,
+		MaxDepth: spec.MaxDepth,
+		MaxKeys:  spec.MaxKeys,
+		Denied:   []string{},
+		Fields:   make([]apitypes.SettingJSONField, 0, len(spec.Fields)),
+	}
+	if open := spec.Open; open != nil {
+		out.Open = true
+		out.KeyPattern = open.KeyPattern
+		out.Denied = append(out.Denied, open.Denied...)
+		out.Scalars = open.Scalars
+		out.ValuePattern = open.ValuePattern
+		out.ValueNoDoubleDot = open.ValueNoDoubleDot
+	}
+	for _, f := range spec.Fields {
+		out.Fields = append(out.Fields, apitypes.SettingJSONField{
+			Key:     f.Key,
+			Type:    string(f.Type),
+			Min:     optionalNumber(f.Min),
+			Max:     optionalNumber(f.Max),
+			Choices: append([]string{}, f.Choices...),
+			MaxLen:  f.MaxLen,
+			Pattern: f.Pattern,
+		})
+	}
+	return out
+}
+
+// checkLaunchValues answers 400 for launch settings that do not fit the
+// schema of the engine of the model, or that name a path which is not a
+// folder of a model in the library. It reports whether every value fits.
+//
+// A start and a save of the settings of a model both call it. The daemon
+// checks each value again when it takes it, so this check is the one that
+// gives the key and the code to the client. A key that the schema does not
+// list is left to the fleet. The message names keys and never a value or a
+// folder of the machine. The top-level code is CodeOptionValueInvalid, and
+// each problem carries its own code.
+func checkLaunchValues(ctx context.Context, w http.ResponseWriter, service Fleet, modelID string,
+	options map[string]any, failure, outcome string) bool {
+	settings, err := service.Settings(ctx, modelID)
+	if err != nil {
+		writeFleetError(w, err, failure)
+		return false
+	}
 	var found []*engine.Error
+	var paths []pathValue
 	for _, key := range slices.Sorted(maps.Keys(options)) {
-		st, known := schema.Lookup(key)
+		st, known := settings.Schema.Lookup(key)
 		if !known {
 			continue
 		}
@@ -130,7 +184,28 @@ func checkStartValues(w http.ResponseWriter, schema engine.Schema, options map[s
 		if err == nil {
 			err = st.Check(one[key])
 		}
-		found = append(found, engine.Errors(err)...)
+		if err != nil {
+			found = append(found, engine.Errors(err)...)
+			continue
+		}
+		values, err := pathsOf(st, one[key])
+		if err != nil {
+			found = append(found, engine.Errors(err)...)
+			continue
+		}
+		paths = append(paths, values...)
+	}
+	if len(paths) > 0 {
+		folders, err := modelFolders(ctx, service)
+		if err != nil {
+			writeFleetError(w, err, failure)
+			return false
+		}
+		for _, p := range paths {
+			if !inModelFolders(p.value, folders) {
+				found = append(found, p.refusal())
+			}
+		}
 	}
 	if len(found) == 0 {
 		return true
@@ -142,7 +217,101 @@ func checkStartValues(w http.ResponseWriter, schema engine.Schema, options map[s
 		texts = append(texts, e.Message)
 	}
 	WriteErrorDetail(w, http.StatusBadRequest, apitypes.CodeOptionValueInvalid,
-		"The engine cannot start with these launch settings: "+strings.Join(texts, "; ")+". Nothing was started.",
+		"The engine cannot take these launch settings: "+strings.Join(texts, "; ")+". "+outcome,
 		map[string]any{"key": problems[0].Key, "problems": problems})
 	return false
+}
+
+// pathValue is one path that a launch setting names. Field is the key of
+// the path inside a JSON value, and it is empty when the setting is the path.
+type pathValue struct {
+	key, field, value string
+}
+
+// refusal returns the error for a path that is not a folder of a model.
+func (p pathValue) refusal() *engine.Error {
+	if p.field == "" {
+		return engine.NewError(engine.CodeOptionPathRefused, p.key,
+			"option %q is not a folder of a model in your library, or it does not exist", p.key)
+	}
+	return engine.NewError(engine.CodeOptionPathRefused, p.key,
+		"option %q has the key %q with a path that is not a folder of a model in your library, or it does not exist",
+		p.key, p.field)
+}
+
+// pathsOf returns the paths that a checked value of a setting names: the
+// value itself for a path setting, and each path field of a JSON value. A
+// value that fits its setting is one JSON object, so it parses again.
+func pathsOf(st engine.Setting, v engine.Value) ([]pathValue, error) {
+	text, ok := v.AsString()
+	if !ok {
+		return nil, nil
+	}
+	switch st.Type {
+	case engine.TypePath:
+		return []pathValue{{key: st.Key, value: text}}, nil
+	case engine.TypeJSON:
+		if st.JSON == nil {
+			return nil, nil
+		}
+		var obj map[string]any
+		if err := json.Unmarshal([]byte(text), &obj); err != nil {
+			return nil, engine.NewError(engine.CodeOptionJSONInvalid, st.Key, "option %q is not a JSON object", st.Key)
+		}
+		var out []pathValue
+		for _, f := range st.JSON.Fields {
+			if f.Type != engine.JSONPath {
+				continue
+			}
+			if value, ok := obj[f.Key].(string); ok {
+				out = append(out, pathValue{key: st.Key, field: f.Key, value: value})
+			}
+		}
+		return out, nil
+	}
+	return nil, nil
+}
+
+// modelFolders returns the folders of the models that the fleet lists, with
+// their links resolved. A model file counts as its folder. A model whose
+// path cannot be read is left out, so it holds no path.
+func modelFolders(ctx context.Context, service Fleet) ([]string, error) {
+	models, err := service.Models(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list the models: %w", err)
+	}
+	folders := make([]string, 0, len(models))
+	for _, m := range models {
+		if m.Path == "" {
+			continue
+		}
+		dir := m.Path
+		info, err := os.Stat(dir)
+		if err != nil {
+			continue
+		}
+		if !info.IsDir() {
+			dir = filepath.Dir(dir)
+		}
+		resolved, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			continue
+		}
+		folders = append(folders, resolved)
+	}
+	return folders, nil
+}
+
+// inModelFolders reports whether p is a plain absolute path that exists, and
+// that lies in one of the folders once its links are resolved. A link inside
+// a model folder that leads out of it fails here.
+func inModelFolders(p string, folders []string) bool {
+	if engine.CheckPath(p) != nil {
+		return false
+	}
+	resolved, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return false
+	}
+	return engine.PathWithin(resolved, folders)
 }

@@ -132,12 +132,8 @@ func (s *Server) handleInstanceStart(w http.ResponseWriter, r *http.Request) {
 	// A value that does not fit its setting is answered here with 400 and
 	// the key, before the fleet takes its one place for a start.
 	if len(in.Options) > 0 {
-		settings, err := service.Settings(r.Context(), in.Model)
-		if err != nil {
-			writeFleetError(w, err, "Spork could not start the engine.")
-			return
-		}
-		if !checkStartValues(w, settings.Schema, in.Options) {
+		if !checkLaunchValues(r.Context(), w, service, in.Model, in.Options,
+			"Spork could not start the engine.", "Nothing was started.") {
 			return
 		}
 	}
