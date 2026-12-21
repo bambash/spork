@@ -72,6 +72,14 @@ const (
 // cannot be reached, Stop returns ErrGroupNotFound. A group that is not empty
 // keeps its name in use, so a later call to Stop can end its processes.
 //
+// The first process has its grace time, as for a process without a group. The
+// members of its group do not: a member gets no stop request. On Windows a
+// member has no channel for a polite request, because the request goes to a
+// console group that the first process named. On Linux the group gets the hard
+// signal at once, because the leader entry cannot be held for the length of a
+// grace time. A group whose first process has already ended gets no request and
+// no grace time, for the same reasons.
+//
 // Without a group, Stop finds the tree through its root. When the root has
 // ended before the call, Stop cannot tell which processes the root left
 // behind, and it ends none of them. A caller that must end them too keeps the
@@ -100,7 +108,15 @@ func (m *Manager) stop(ctx context.Context, id Identity, opts StopOptions) error
 // empty is reported, and the group keeps its name in use for a later stop.
 func (m *Manager) stopWithGroup(ctx context.Context, id Identity, opts StopOptions) error {
 	if err := checkGroupName(id.Group); err != nil {
-		return err
+		// The name is damaged, so no job is opened by it. The tree of the
+		// first process is still stopped by its own proof, as it is for an
+		// identity without a group. The group cannot be checked.
+		if err := m.stopTree(ctx, id, opts); err != nil && !errors.Is(err, ErrIdentityMismatch) {
+			return err
+		}
+		m.log.WarnContext(ctx, "the group of a process is not of the form of a spork group, so its group cannot be checked",
+			"pid", id.PID)
+		return ErrGroupNotFound
 	}
 	if err := m.stopTree(ctx, id, opts); err != nil && !errors.Is(err, ErrIdentityMismatch) {
 		return err

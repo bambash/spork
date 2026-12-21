@@ -123,6 +123,9 @@ type fakeSystem struct {
 	groupKilled []Identity
 	openedGroup int
 	holds       []string
+	// afterKill runs after each end of a group member, outside the lock. A
+	// test uses it to start a process while the group is being stopped.
+	afterKill func()
 }
 
 func newFakeSystem(clk *fakeClock) *fakeSystem {
@@ -240,7 +243,11 @@ func (m fakeMember) ended() (bool, error) {
 }
 
 func (m fakeMember) terminate() error {
-	return m.sys.kill(Identity{PID: m.pid, Created: m.stamp})
+	err := m.sys.kill(Identity{PID: m.pid, Created: m.stamp})
+	if hook := m.sys.afterKill; hook != nil {
+		hook()
+	}
+	return err
 }
 
 func (fakeMember) close() {}

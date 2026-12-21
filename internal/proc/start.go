@@ -149,7 +149,7 @@ func (m *Manager) spawn(ctx context.Context, spec Spec) (*child, error) {
 	}
 	if name != "" && res.group == "" {
 		m.log.WarnContext(ctx, "the process could not join a group of its own; a stop ends only its tree",
-			"pid", process.Pid, "program", filepath.Base(spec.Program))
+			"pid", process.Pid, "program", filepath.Base(spec.Program), "error", res.cause)
 	}
 	created, err := stampOf(process)
 	if err != nil {
@@ -261,12 +261,24 @@ func (m *Manager) reap(c *child, process *os.Process) {
 	defer m.mu.Unlock()
 	m.ended = append(m.ended, c.id)
 	for len(m.ended) > rememberedExits {
-		if old := m.children[m.ended[0]]; old != nil {
-			m.collectLocked(old)
-		}
-		delete(m.children, m.ended[0])
+		m.evictLocked(m.ended[0])
 		m.ended = m.ended[1:]
 	}
+}
+
+// evictLocked forgets the ended child with the identity id. Its leader entry is
+// collected, and the hold of its group name is closed. Nothing else keeps the
+// name in use, so the group of that start can no longer be checked by a stop
+// after this. The caller holds m.mu.
+func (m *Manager) evictLocked(id Identity) {
+	if c := m.children[id]; c != nil {
+		m.collectLocked(c)
+	}
+	if hold := m.holds[id.Group]; id.Group != "" && hold != nil {
+		_ = hold.Close()
+		delete(m.holds, id.Group)
+	}
+	delete(m.children, id)
 }
 
 // collectLocked collects a child with keep, once it has ended. Until then its

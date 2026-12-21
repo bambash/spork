@@ -257,7 +257,6 @@ func self() int {
 	return waitForStop("self")
 }
 
-// roleEnviron returns the complete environment of a helper.
 // orphan starts a helper that prints its identity, and then ends. The helper
 // is not waited for, and it keeps running after this process has ended.
 func orphan() int {
@@ -273,6 +272,7 @@ func orphan() int {
 	return 0
 }
 
+// roleEnviron returns the complete environment of a helper.
 func roleEnviron(role string, more ...string) []string {
 	env := []string{roleEnv + "=" + role}
 	// A Windows program needs this variable to load system libraries.

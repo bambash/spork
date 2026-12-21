@@ -16,7 +16,16 @@ const cldExited = 1
 // waitidStatusOffset is the offset of si_status in a SIGCHLD wait information
 // of the kernel. The union of the structure starts at offset 16, and si_pid
 // and si_uid come before si_status. x/sys does not name the field.
+//
+// The value is for the 64-bit layout of Linux, where the union is aligned to
+// eight bytes. The 32-bit layout puts the union at another offset, so the
+// constant below makes a 32-bit build fail to compile instead of reading the
+// wrong field.
 const waitidStatusOffset = 24
+
+// The subtraction is an unsigned constant: it overflows, and the build fails,
+// when the pointer size is below eight bytes.
+const _ = uint(unsafe.Sizeof(uintptr(0))) - 8
 
 // waitExit waits for the end of the process. Without keep the process is
 // collected here, and the exit code is the code of its wait status. With keep

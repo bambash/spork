@@ -105,6 +105,9 @@ type launched struct {
 	// hold keeps the group name in use after the process has ended. Nil
 	// when there is nothing to keep.
 	hold io.Closer
+	// cause is the error that dropped the group, when group is empty for a
+	// start that asked for one.
+	cause error
 }
 
 // launchGroupFunc starts the process of spec in a group under the name. An
@@ -232,6 +235,11 @@ func (m *Manager) stopGroup(ctx context.Context, leader Identity, name string) e
 			m.collectChild(leader)
 			return nil
 		}
+		// A context that ended leaves the group as it is: nothing is proven
+		// empty, and a later stop goes on.
+		if err := ctx.Err(); err != nil {
+			return groupLeftError{count: active, cause: err}
+		}
 		acted, left, cause := m.endMembers(ctx, g, leader)
 		now := m.clock.now()
 		if left > 0 && acted == 0 {
@@ -248,7 +256,7 @@ func (m *Manager) stopGroup(ctx context.Context, leader Identity, name string) e
 			return groupLeftError{count: active, cause: cause}
 		}
 		if err := m.clock.sleep(ctx, pollInterval); err != nil {
-			return err
+			return groupLeftError{count: active, cause: err}
 		}
 	}
 }

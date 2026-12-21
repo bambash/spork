@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 )
@@ -317,5 +318,162 @@ func TestAListedIDThatIsReusedBeforeTheOpenIsNotEnded(t *testing.T) {
 	}
 	if got := sys.killedPIDs(); len(got) != 0 {
 		t.Errorf("killed = %v; want none", got)
+	}
+}
+
+// logBuffer collects the messages of a Manager.
+type logBuffer struct {
+	bytes.Buffer
+}
+
+// TestStopWithABadGroupNameStopsTheFirstProcessAndOpensNoGroup checks that a
+// damaged group name does not keep a running first process alive: the tree is
+// stopped by the proof of the identity, and no job is opened by the name.
+func TestStopWithABadGroupNameStopsTheFirstProcessAndOpensNoGroup(t *testing.T) {
+	clk := newFakeClock()
+	sys := newFakeSystem(clk)
+	var logs logBuffer
+	m := newManager(sys, clk, slog.New(slog.NewTextHandler(&logs, nil)))
+	leader := sys.add(10, 1, 100)
+	adoptGrouped(m, leader)
+	leader.Group = `Global\spork-group-000102030405060708090a0b0c0d0e0f`
+	sys.set(10, func(p *fakeProc) { p.group = testGroup })
+	sys.groups[testGroup] = true
+	// 11 is a member of the group, not a child of the first process.
+	addMember(sys, 11, 1, 200)
+
+	err := m.Stop(context.Background(), leader, StopOptions{})
+	if !errors.Is(err, ErrGroupNotFound) {
+		t.Fatalf("Stop = %v; want ErrGroupNotFound", err)
+	}
+	if got := sys.killedPIDs(); !equalInts(got, []int{10}) {
+		t.Errorf("killed = %v; want the first process 10, and no member", got)
+	}
+	if sys.openedGroup != 0 {
+		t.Errorf("the system opened a group %d times; want none for a bad name", sys.openedGroup)
+	}
+	if n := strings.Count(logs.String(), "not of the form of a spork group"); n != 1 {
+		t.Errorf("the warning was logged %d times; want once. Log:\n%s", n, logs.String())
+	}
+	if strings.Contains(logs.String(), "Global") {
+		t.Error("the log holds the group name")
+	}
+}
+
+// TestAGroupCollectedBeforeTheEvictionReleasesItsHold checks that the eviction
+// of a child closes the hold of its group name and forgets the child.
+func TestAGroupCollectedBeforeTheEvictionReleasesItsHold(t *testing.T) {
+	m, _, _ := fakeManager(t)
+	id := Identity{PID: 10, Created: 100, Group: testGroup}
+	done := make(chan struct{})
+	close(done)
+	m.children[id] = &child{id: id, done: done}
+	hold := &recordingCloser{}
+	m.holds[testGroup] = hold
+
+	m.mu.Lock()
+	m.evictLocked(id)
+	m.mu.Unlock()
+
+	if !hold.closed {
+		t.Error("the hold of the group name was not closed")
+	}
+	if _, ok := m.holds[testGroup]; ok {
+		t.Error("the hold is still in the map")
+	}
+	if m.children[id] != nil {
+		t.Error("the child is still in the map")
+	}
+}
+
+type recordingCloser struct{ closed bool }
+
+func (r *recordingCloser) Close() error {
+	r.closed = true
+	return nil
+}
+
+// TestAStopWithACancelledContextReturnsAndReportsNotProven checks that a stop
+// whose context has ended returns at once, and reports that the group is not
+// proven empty.
+func TestAStopWithACancelledContextReturnsAndReportsNotProven(t *testing.T) {
+	m, sys, leader := groupFixture(t)
+	addMember(sys, 11, 10, 200)
+	sys.set(11, func(p *fakeProc) { p.deaf = true })
+	sys.remove(10)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	err := m.Stop(ctx, leader, StopOptions{})
+	var left groupLeftError
+	if !errors.As(err, &left) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("Stop = %v; want a groupLeftError with the cancelled context", err)
+	}
+	if left.count != 1 {
+		t.Errorf("count = %d; want 1", left.count)
+	}
+}
+
+// TestTwoStopsOfOneGroupAtOnceEndItsMembers checks that two stops that run at
+// the same time both return nil, and end the member once.
+func TestTwoStopsOfOneGroupAtOnceEndItsMembers(t *testing.T) {
+	m, sys, leader := groupFixture(t)
+	addMember(sys, 11, 10, 200)
+	sys.remove(10)
+
+	errs := make(chan error, 2)
+	for range 2 {
+		go func() { errs <- m.Stop(context.Background(), leader, StopOptions{}) }()
+	}
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Errorf("concurrent Stop = %v; want nil", err)
+		}
+	}
+	if sys.has(Identity{PID: 11, Created: 200}) {
+		t.Error("the member still runs")
+	}
+}
+
+// TestAMemberThatStartsAChildIsEndedByTheNextRound checks that a child that a
+// member starts during the stop is ended in a later round, within the bound.
+func TestAMemberThatStartsAChildIsEndedByTheNextRound(t *testing.T) {
+	m, sys, leader := groupFixture(t)
+	addMember(sys, 11, 10, 200)
+	sys.remove(10)
+	started := false
+	sys.afterKill = func() {
+		if started {
+			return
+		}
+		started = true
+		addMember(sys, 14, 11, 400)
+	}
+
+	if err := m.Stop(context.Background(), leader, StopOptions{}); err != nil {
+		t.Fatalf("Stop = %v; want nil", err)
+	}
+	if got := sys.killedPIDs(); !equalInts(got, []int{11, 14}) {
+		t.Errorf("killed = %v; want the member and the child it started", got)
+	}
+}
+
+// TestARepeatedStopAfterTheGroupWasEmptiedReturnsNil checks that a stop of an
+// identity whose group was proven empty returns nil, and asks the system for
+// nothing.
+func TestARepeatedStopAfterTheGroupWasEmptiedReturnsNil(t *testing.T) {
+	m, sys, leader := groupFixture(t)
+	addMember(sys, 11, 10, 200)
+	sys.remove(10)
+
+	if err := m.Stop(context.Background(), leader, StopOptions{}); err != nil {
+		t.Fatalf("first Stop = %v", err)
+	}
+	opened := sys.openedGroup
+	if err := m.Stop(context.Background(), leader, StopOptions{}); err != nil {
+		t.Fatalf("repeated Stop = %v; want nil", err)
+	}
+	if sys.openedGroup != opened {
+		t.Errorf("the repeated stop opened the group again")
 	}
 }
