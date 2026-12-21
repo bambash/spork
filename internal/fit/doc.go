@@ -30,7 +30,9 @@
 //     for its reserve. The engine's default context is assumed, so a cache inside
 //     the reserve is at least tight when the launch context is above the default.
 //     A cache above the reserve adds its excess to the GPU sum, and the limit is
-//     over with kv_cache_too_small. FN-51 also needs LLAMA_MOE_CACHE_DEVICE=0,
+//     at least tight with kv_cache_too_small, and over when the sum passes the
+//     share. So pass needs a cache that is known, fits the reserve, and a launch
+//     context at or below the default. FN-51 also needs LLAMA_MOE_CACHE_DEVICE=0,
 //     which the fit model cannot see.
 //   - Expert cache of llama.cpp with kv-offload off. The cache is a RAM term in
 //     the Windows RAM sum and in the commit sum.

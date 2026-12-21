@@ -237,8 +237,9 @@ func (st *evalState) placeOffGPU(mmap bool, gpuW Term, fixedRAM []Term, extraRAM
 //   - kv-offload off: the cache is a RAM term in the Windows RAM and commit sums.
 //   - kv-offload on: the cache lies inside the reserve. An unknown cache makes the
 //     GPU limit unknown. A cache above the reserve adds its excess to the GPU
-//     sum. A cache inside the reserve makes the GPU limit at least tight when the
-//     launch context is above the engine's default.
+//     sum, and the GPU limit is at least tight. A cache inside the reserve makes
+//     the GPU limit at least tight when the launch context is above the engine's
+//     default.
 func (st *evalState) placeExpertCache(mmap bool, proc Term) placement {
 	var p placement
 	cache := known(TermExpertCache, *st.s.ExpertCacheBytes, SourceSetting, "")
@@ -273,15 +274,16 @@ func (st *evalState) placeExpertCache(mmap bool, proc Term) placement {
 
 // expertCacheFit returns the GPU terms that the cache adds to the expert cache
 // and the reserve, with kv-offload on. It also says whether the GPU limit is at
-// least tight, which is the case for a cache inside the reserve above the default
-// context.
+// least tight. That is so for a cache above the reserve, because the other
+// contents of the reserve are not known, and for a cache inside the reserve above
+// the default context. The GPU limit is over only when its sum passes the share.
 func (st *evalState) expertCacheFit(kv, reserve Term) ([]Term, bool) {
 	if !kv.Known || !reserve.Known {
 		return []Term{unknown(TermKVCacheShortfall, SourceEstimate)}, false
 	}
 	if kv.Bytes > reserve.Bytes {
 		st.reasons.add(ReasonKVCacheTooSmall)
-		return []Term{known(TermKVCacheShortfall, kv.Bytes-reserve.Bytes, SourceEstimate, "")}, false
+		return []Term{known(TermKVCacheShortfall, kv.Bytes-reserve.Bytes, SourceEstimate, "")}, true
 	}
 	return nil, st.aboveDefaultContext()
 }

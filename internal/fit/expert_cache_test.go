@@ -208,3 +208,32 @@ func TestLargestContextExpertModeNoAnswer(t *testing.T) {
 		}
 	}
 }
+
+// TestExpertCacheAboveReserveSmallerCacheTight: the expert cache is the share less
+// 30,000 MiB, so the GPU sum of 5,000 MiB of excess stays below the share. The
+// reserve of 15,000 MiB is measured to hold the cache, not the other contents, so
+// a cache above it is at least tight even when the sum passes the share.
+func TestExpertCacheAboveReserveSmallerCacheTight(t *testing.T) {
+	const share = 98304
+	// 1,024,000 tokens of 10 layers, 2 heads and 256 dims at 2 bytes: 20,000 MiB.
+	m := withContext(bigGGUF(), 8192)
+	m.Geometry = moeGeometry()
+	in := Input{Engine: EngineLlamaCpp, Model: m, Machine: split96(), Settings: Settings{
+		CPUMoE: true, ExpertCacheBytes: ptr(int64((share - 30000) * mib)), MMap: ptr(true),
+		ContextTokens: 1024000,
+	}}
+	v := evalChecked(t, in, testCoefficients())
+	if v.Label != LabelTight {
+		t.Errorf("label %q, want tight", v.Label)
+	}
+	gpu := limitOf(t, v, LimitGPUMemory)
+	if gpu.Status != StatusTight {
+		t.Errorf("gpu_memory %q, want tight", gpu.Status)
+	}
+	if sf := termOf(t, gpu, TermKVCacheShortfall); !sf.Known || sf.Bytes != 5000*mib {
+		t.Errorf("kv_cache_shortfall %+v, want 5,000 MiB", sf)
+	}
+	if !hasReasonOf(v, ReasonKVCacheTooSmall) {
+		t.Errorf("reasons %v lack kv_cache_too_small", v.Reasons)
+	}
+}
