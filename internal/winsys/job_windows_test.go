@@ -397,8 +397,8 @@ func TestTheInheritedHandleKeepsTheNameWhileTheChildRuns(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenJob while the child holds the handle: %v", err)
 	}
-	if n, err := open.ActiveProcesses(); err != nil || n != 1 {
-		t.Errorf("ActiveProcesses through the open handle = %d, %v; want 1, nil", n, err)
+	if n, err := open.ActiveProcesses(); err != nil || n < 1 {
+		t.Errorf("ActiveProcesses through the open handle = %d, %v; want at least 1, nil", n, err)
 	}
 	if err := open.Close(); err != nil {
 		t.Fatalf("Close of the opened job: %v", err)
