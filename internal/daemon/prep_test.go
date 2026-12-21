@@ -113,12 +113,12 @@ func TestPrepEnginesPythonPath(t *testing.T) {
 		}
 	}
 
-	adopted := fakeBasaltInstalls{in: engine.Installation{Version: "0.10.0", Root: root, Health: engine.HealthOK}}
+	adopted := fakeBasaltInstalls{in: engine.Installation{Version: "v0.10.0", Root: root, Health: engine.HealthOK}}
 	got, err := prepEngines{installs: adopted}.Basalt(context.Background())
 	if err != nil {
 		t.Fatalf("Basalt: %v", err)
 	}
-	if got.Python != pythonPath(root, runtime.GOOS) || got.Version != "0.10.0" || !got.Healthy || !got.Default {
+	if got.Python != pythonPath(root, runtime.GOOS) || got.Version != "v0.10.0" || !got.Healthy || !got.Default {
 		t.Errorf("Basalt = %+v, want the copy of this system", got)
 	}
 }
@@ -158,7 +158,7 @@ func TestPrepEnginesDefaultCopy(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			in := engine.Installation{Version: "0.10.0", Root: t.TempDir(), Managed: c.managed, Health: engine.HealthOK}
+			in := engine.Installation{Version: "v0.10.0", Root: t.TempDir(), Managed: c.managed, Health: engine.HealthOK}
 			got, err := prepEngines{installs: fakeBasaltInstalls{in: in}, repos: fakeRepos{repo: c.repo}}.Basalt(context.Background())
 			if err != nil {
 				t.Fatalf("Basalt: %v", err)
@@ -175,6 +175,45 @@ func TestPrepEnginesNoCopy(t *testing.T) {
 	got, err := prepEngines{installs: fakeBasaltInstalls{err: fleet.ErrNotInstalled}}.Basalt(context.Background())
 	if err != nil || got.Version != "" {
 		t.Errorf("Basalt = %+v, %v; want an engine with no version", got, err)
+	}
+}
+
+// TestPrepEnginesVersionWithAV: a copy that reports v0.10.0 gives the real
+// service a source with its recipe. The overview reports the version without v.
+func TestPrepEnginesVersionWithAV(t *testing.T) {
+	home := t.TempDir()
+	file := filepath.Join(t.TempDir(), "invented.gguf")
+	writeFile(t, file, []byte("x"))
+	w := &wiring{layout: config.Layout{Home: home}, log: testLogger(&syncBuffer{}), clock: realClock{}, hub: events.NewHubWithClock(time.Now)}
+	opts, err := prepOptions(w, prepDeps{installs: fakeBasaltInstalls{}, fetch: fetch.New(fetch.Options{}), fleet: &fakePrepFleet{}})
+	if err != nil {
+		t.Fatalf("prepOptions: %v", err)
+	}
+	opts.ModelsDir = func() string { return t.TempDir() }
+	opts.Sources = oneSource{src: prep.Source{
+		ModelID: "gguf-invented", Title: "Invented", Kind: prep.SourceGGUF, Path: file, Files: []string{file},
+		Bytes: 1, Architecture: "deepseek41", Stamp: "1:1:0",
+	}}
+	opts.Engines = prepEngines{installs: fakeBasaltInstalls{in: engine.Installation{Version: "v0.10.0", Root: home, Health: engine.HealthOK}}}
+	opts.Converters = readyConverter{script: filepath.Join(home, "convert.py")}
+	opts.Fleet = idleFleet{}
+	opts.Memory = idleMemory{}
+	opts.FreeSpace = func(string) (uint64, error) { return 1 << 40, nil }
+	svc, err := prep.New(opts)
+	if err != nil {
+		t.Fatalf("prep.New: %v", err)
+	}
+	t.Cleanup(func() { _ = svc.Close(context.Background()) })
+
+	ov, err := svc.Overview(context.Background())
+	if err != nil {
+		t.Fatalf("Overview: %v", err)
+	}
+	if ov.Engine.Version != "0.10.0" {
+		t.Errorf("engine version = %q, want 0.10.0", ov.Engine.Version)
+	}
+	if len(ov.Sources) != 1 || !slices.Contains(ov.Sources[0].Recipes, "gguf-deepseek41") {
+		t.Errorf("sources = %+v, want the source with recipe gguf-deepseek41", ov.Sources)
 	}
 }
 
@@ -359,7 +398,7 @@ func TestPrepConverterEnvironmentHasNoSecrets(t *testing.T) {
 		ModelID: "gguf-invented", Title: "Invented", Kind: prep.SourceGGUF, Path: file, Files: []string{file},
 		Bytes: 1, Architecture: "deepseek41", Stamp: "1:1:0",
 	}}
-	opts.Engines = prepEngines{installs: fakeBasaltInstalls{in: engine.Installation{Version: "0.10.0", Root: home, Health: engine.HealthOK}}}
+	opts.Engines = prepEngines{installs: fakeBasaltInstalls{in: engine.Installation{Version: "v0.10.0", Root: home, Health: engine.HealthOK}}}
 	opts.Converters = readyConverter{script: filepath.Join(home, "convert.py")}
 	opts.Procs = recorder
 	opts.Fleet = idleFleet{}
@@ -522,7 +561,7 @@ func TestPrepStopDoesNotHangOnAJob(t *testing.T) {
 		ModelID: "gguf-invented", Title: "Invented", Kind: prep.SourceGGUF, Path: file, Files: []string{file},
 		Bytes: 1, Architecture: "deepseek41", Stamp: "1:1:0",
 	}}
-	opts.Engines = prepEngines{installs: fakeBasaltInstalls{in: engine.Installation{Version: "0.10.0", Root: home, Health: engine.HealthOK}}}
+	opts.Engines = prepEngines{installs: fakeBasaltInstalls{in: engine.Installation{Version: "v0.10.0", Root: home, Health: engine.HealthOK}}}
 	opts.Converters = blockingConverters{entered: entered}
 	opts.Fleet = idleFleet{}
 	opts.Memory = idleMemory{}

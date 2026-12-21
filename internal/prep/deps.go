@@ -10,7 +10,8 @@ import (
 
 // Engine describes the Basalt copy that a job uses.
 type Engine struct {
-	// Version is the version of the copy. It is empty when there is no copy.
+	// Version is the version of the copy. It is empty when there is no copy. Prep
+	// accepts the version with or without a leading v.
 	Version string
 	// Root is the folder of the copy.
 	Root string
