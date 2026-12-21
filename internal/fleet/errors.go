@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/bambash/spork/internal/advisor"
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/engine"
 )
@@ -121,12 +122,16 @@ func errEngineUnknown(id engine.ID, cause error) *Error {
 }
 
 func errNoFreePort(first, last int) *Error {
-	return &Error{
+	e := &Error{
 		Code: apitypes.CodeNoFreePort,
 		Message: fmt.Sprintf("Every port from %d to %d is in use, so the engine has no port to listen on. "+
 			"Close the program that holds these ports, or give Spork another port range in its settings.", first, last),
 		Detail: map[string]any{"port_min": first, "port_max": last},
 	}
+	if a, ok := advisor.AdviseRefusal(apitypes.CodeNoFreePort, ""); ok {
+		e.Detail["advice"] = adviceOf(a)
+	}
+	return e
 }
 
 // errLaunchRefused turns the refusal of an engine adapter into the error of
@@ -147,15 +152,19 @@ func errLaunchRefused(err error, key engine.Secret) *Error {
 		problems = append(problems, apitypes.LaunchProblem{Code: string(e.Code), Key: e.Key, Message: text})
 		texts = append(texts, text)
 	}
+	detail := map[string]any{
+		"engine_code": problems[0].Code,
+		"key":         problems[0].Key,
+		"problems":    problems,
+	}
+	if a, ok := advisor.AdviseRefusal(apitypes.CodeLaunchRefused, problems[0].Key); ok {
+		detail["advice"] = adviceOf(a)
+	}
 	return &Error{
 		Code:    apitypes.CodeLaunchRefused,
 		Message: "The engine cannot start with these launch settings: " + strings.Join(texts, "; ") + ".",
-		Detail: map[string]any{
-			"engine_code": problems[0].Code,
-			"key":         problems[0].Key,
-			"problems":    problems,
-		},
-		Err: err,
+		Detail:  detail,
+		Err:     err,
 	}
 }
 

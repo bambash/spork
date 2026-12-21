@@ -212,6 +212,7 @@ describe("Serve", () => {
         code: "load_failed",
         message: "The engine ran out of memory while it read the model.",
         log_tail: ["line one", "line two"],
+        advice: null,
       },
     });
     expect(await within(running()).findByText("Failed")).toBeInTheDocument();
@@ -570,7 +571,7 @@ describe("Serve", () => {
       fakeInstance({
         id: "i-test0002", model: "demo-other", model_name: "Other Demo 3B", state: "failed",
         start_reason: "on_demand", stopped_at: "2026-01-01T01:00:00Z",
-        failure: { class: "refused_setting", code: "engine_exited", message: "The engine process ended before the model was ready, with the exit code 78.", log_tail: [] },
+        failure: { class: "refused_setting", code: "engine_exited", message: "The engine process ended before the model was ready, with the exit code 78.", log_tail: [], advice: null },
       }),
     ];
     await renderServe(daemon);

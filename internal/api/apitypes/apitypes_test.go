@@ -195,7 +195,7 @@ func TestWireForm(t *testing.T) {
 				`"detail":"","port":40100,"pid":4321,"started_at":"2031-03-04T05:06:07Z",` +
 				`"ready_at":null,"stopped_at":"2031-03-04T05:06:07Z","load_seconds":null,"ready_timeout_seconds":14,` +
 				`"context_length":32768,"failure":{"class":"out_of_memory","code":"engine_exited",` +
-				`"message":"The engine ended.","log_tail":["out of memory"]},"settings":{},"setting_sources":{},"left_out":[],"command_line":"","last_used_at":null,"stop_reason":"","start_reason":"","in_flight":0}`,
+				`"message":"The engine ended.","log_tail":["out of memory"],"advice":null},"settings":{},"setting_sources":{},"left_out":[],"command_line":"","last_used_at":null,"stop_reason":"","start_reason":"","in_flight":0}`,
 		},
 		{
 			"the models",

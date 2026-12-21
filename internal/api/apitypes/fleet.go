@@ -153,7 +153,57 @@ type InstanceFailure struct {
 	// LogTail holds the last lines of the engine log, oldest first, 40 at
 	// most. The engine key is masked in them.
 	LogTail []string `json:"log_tail"`
+	// Advice says in plain words why the instance failed and what to do
+	// next. It is null when no advice applies, such as a stop that Spork
+	// could not confirm. The Advice is fixed when the failure is recorded,
+	// so every read gives the same advice.
+	Advice *FailureAdvice `json:"advice" tstype:"FailureAdvice | null,required"`
 }
+
+// FailureAdvice says why a load failed and what to do next. Its texts are
+// fixed by the daemon. It holds no log line, no prompt, no reply, no path and
+// no secret.
+type FailureAdvice struct {
+	// Code is the cause, stable and for programs, such as "commit_limit".
+	Code string `json:"code"`
+	// Certain is false when the cause is inferred. The cause text then says
+	// "probably".
+	Certain bool `json:"certain"`
+	// Cause is one or two sentences in plain words.
+	Cause string `json:"cause"`
+	// NextStep is one sentence.
+	NextStep string `json:"next_step"`
+	// Action is the one action that the page offers: one of the AdviceAction
+	// constants. It is empty when the advice offers none.
+	Action string `json:"action"`
+	// FieldNote names the field note that says what the cause says, such as
+	// "FN-07". It is empty when no note says it.
+	FieldNote string `json:"field_note"`
+	// Setting is the launch setting that the log names. It is set only when
+	// the start sent that key: a key of the instance's setting sources. It is
+	// empty otherwise.
+	Setting string `json:"setting"`
+	// HarmlessLines holds the indexes into log_tail of the lines that are
+	// expected noise at the start of the engine. It is never null: it is an
+	// empty list when no line is.
+	HarmlessLines []int `json:"harmless_lines"`
+}
+
+// The actions of FailureAdvice.Action.
+const (
+	// AdviceActionLoadAgain loads the same model with its saved settings.
+	AdviceActionLoadAgain = "load_again"
+	// AdviceActionLaunchSettings opens the launch settings of the model.
+	AdviceActionLaunchSettings = "launch_settings"
+	// AdviceActionDoctor opens the Doctor page.
+	AdviceActionDoctor = "doctor"
+	// AdviceActionEngines opens the Engines page.
+	AdviceActionEngines = "engines"
+	// AdviceActionModels opens the Models page.
+	AdviceActionModels = "models"
+	// AdviceActionReport opens the bug form on GitHub. The person opens it.
+	AdviceActionReport = "report"
+)
 
 // The codes of InstanceFailure.Code.
 const (

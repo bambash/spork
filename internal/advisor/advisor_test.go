@@ -654,3 +654,27 @@ func FuzzAdvise(f *testing.F) {
 		}
 	})
 }
+
+// The texts of crash and out_of_memory tell a new owner what to do: load again
+// first, and report only when the load fails again.
+func TestCrashAndOutOfMemoryTellANewOwnerWhatToDo(t *testing.T) {
+	tests := []struct {
+		code       Code
+		wantStep   string
+		wantAction Action
+	}{
+		{"crash", "Load the model again. If it stops again, report it on GitHub.", ActionLoadAgain},
+		{"out_of_memory", "Load it again with a shorter context.", ActionLaunchSettings},
+	}
+	for _, tt := range tests {
+		t.Run(string(tt.code), func(t *testing.T) {
+			r := ruleOf(Rules(), tt.code)
+			if r.NextStep != tt.wantStep {
+				t.Errorf("next step = %q, want %q", r.NextStep, tt.wantStep)
+			}
+			if r.Action != tt.wantAction {
+				t.Errorf("action = %q, want %q", r.Action, tt.wantAction)
+			}
+		})
+	}
+}

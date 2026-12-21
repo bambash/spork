@@ -44,7 +44,7 @@ describe("currentInstance", () => {
   test("is the newest instance that stopped with a stop that failed", () => {
     const stuck = fakeInstance({
       state: "stopped",
-      failure: { class: "unknown", code: "stop_failed", message: "The engine may still run.", log_tail: [] },
+      failure: { class: "unknown", code: "stop_failed", message: "The engine may still run.", log_tail: [], advice: null },
     });
     expect(currentInstance([stuck])).toBe(stuck);
   });
@@ -92,7 +92,7 @@ describe("canUnload", () => {
     ["stopped", "daemon_restarted", false],
     ["failed", null, false],
   ])("for the state %s with failure %s", (state, code, expected) => {
-    const failure = code === null ? null : { class: "unknown", code, message: "", log_tail: [] };
+    const failure = code === null ? null : { class: "unknown", code, message: "", log_tail: [], advice: null };
     expect(canUnload(fakeInstance({ state, failure }))).toBe(expected);
   });
 });

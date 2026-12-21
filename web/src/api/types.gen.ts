@@ -2835,7 +2835,84 @@ export interface InstanceFailure {
    * most. The engine key is masked in them.
    */
   log_tail: string[];
+  /**
+   * Advice says in plain words why the instance failed and what to do
+   * next. It is null when no advice applies, such as a stop that Spork
+   * could not confirm. The Advice is fixed when the failure is recorded,
+   * so every read gives the same advice.
+   */
+  advice: FailureAdvice | null;
 }
+/**
+ * FailureAdvice says why a load failed and what to do next. Its texts are
+ * fixed by the daemon. It holds no log line, no prompt, no reply, no path and
+ * no secret.
+ */
+export interface FailureAdvice {
+  /**
+   * Code is the cause, stable and for programs, such as "commit_limit".
+   */
+  code: string;
+  /**
+   * Certain is false when the cause is inferred. The cause text then says
+   * "probably".
+   */
+  certain: boolean;
+  /**
+   * Cause is one or two sentences in plain words.
+   */
+  cause: string;
+  /**
+   * NextStep is one sentence.
+   */
+  next_step: string;
+  /**
+   * Action is the one action that the page offers: one of the AdviceAction
+   * constants. It is empty when the advice offers none.
+   */
+  action: string;
+  /**
+   * FieldNote names the field note that says what the cause says, such as
+   * "FN-07". It is empty when no note says it.
+   */
+  field_note: string;
+  /**
+   * Setting is the launch setting that the log names. It is set only when
+   * the start sent that key: a key of the instance's setting sources. It is
+   * empty otherwise.
+   */
+  setting: string;
+  /**
+   * HarmlessLines holds the indexes into log_tail of the lines that are
+   * expected noise at the start of the engine. It is never null: it is an
+   * empty list when no line is.
+   */
+  harmless_lines: number /* int */[];
+}
+/**
+ * AdviceActionLoadAgain loads the same model with its saved settings.
+ */
+export const AdviceActionLoadAgain = "load_again";
+/**
+ * AdviceActionLaunchSettings opens the launch settings of the model.
+ */
+export const AdviceActionLaunchSettings = "launch_settings";
+/**
+ * AdviceActionDoctor opens the Doctor page.
+ */
+export const AdviceActionDoctor = "doctor";
+/**
+ * AdviceActionEngines opens the Engines page.
+ */
+export const AdviceActionEngines = "engines";
+/**
+ * AdviceActionModels opens the Models page.
+ */
+export const AdviceActionModels = "models";
+/**
+ * AdviceActionReport opens the bug form on GitHub. The person opens it.
+ */
+export const AdviceActionReport = "report";
 /**
  * FailureEngineExited: the engine process ended by itself, during the
  * load or after it.

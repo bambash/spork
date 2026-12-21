@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/engine"
 )
 
@@ -21,17 +22,17 @@ const (
 	// ActionNone means that the advice offers no action.
 	ActionNone Action = ""
 	// ActionLoadAgain loads the same model with its saved settings.
-	ActionLoadAgain Action = "load_again"
+	ActionLoadAgain Action = apitypes.AdviceActionLoadAgain
 	// ActionLaunchSettings opens the launch settings of the model.
-	ActionLaunchSettings Action = "launch_settings"
+	ActionLaunchSettings Action = apitypes.AdviceActionLaunchSettings
 	// ActionDoctor opens the Doctor page.
-	ActionDoctor Action = "doctor"
+	ActionDoctor Action = apitypes.AdviceActionDoctor
 	// ActionEngines opens the Engines page.
-	ActionEngines Action = "engines"
+	ActionEngines Action = apitypes.AdviceActionEngines
 	// ActionModels opens the Models page.
-	ActionModels Action = "models"
+	ActionModels Action = apitypes.AdviceActionModels
 	// ActionReport opens the bug form on GitHub, which the person opens.
-	ActionReport Action = "report"
+	ActionReport Action = apitypes.AdviceActionReport
 )
 
 // Advice says why a load failed and what to do next.

@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bambash/spork/internal/advisor"
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/config"
 	"github.com/bambash/spork/internal/engine"
@@ -123,6 +124,9 @@ type Deps struct {
 	// that a rule covers. Nil means that Spork proposes nothing: such a
 	// model gets the status machine_unknown.
 	Machine func(ctx context.Context) (machine.Profile, error)
+	// Advise gives the advice of a failure. It is nil for advisor.Advise.
+	// A test replaces it to check that a fault in the advisor is contained.
+	Advise func(advisor.Input) advisor.Advice
 	// Recipes are the rules that propose launch settings. Nil means
 	// recipe.Builtin().
 	Recipes *recipe.Rules
@@ -184,6 +188,12 @@ type Manager struct {
 	// readMachine reads the machine profile for the proposed launch
 	// settings. It is nil when the fleet proposes nothing.
 	readMachine func(ctx context.Context) (machine.Profile, error)
+	// advise gives the advice of a failure. It is advisor.Advise unless a
+	// test replaces it.
+	advise func(advisor.Input) advisor.Advice
+	// factsTimeout bounds the read of readMachine for the advice of a
+	// failure. Zero means adviceFactsTimeout.
+	factsTimeout time.Duration
 	// recipes are the rules of the proposed launch settings.
 	recipes recipe.Rules
 	// saved holds the launch settings that were saved for each model.
@@ -386,7 +396,11 @@ func New(deps Deps) (*Manager, error) {
 		stopOnClose: deps.StopOnClose,
 		inFlight:    deps.InFlight,
 		readMachine: deps.Machine,
+		advise:      deps.Advise,
 		marks:       map[string]loadMark{},
+	}
+	if m.advise == nil {
+		m.advise = advisor.Advise
 	}
 	if m.clock == nil {
 		m.clock = systemClock{}
@@ -823,6 +837,11 @@ func cloneSnapshot(snap apitypes.Instance) apitypes.Instance {
 	if snap.Failure != nil {
 		failure := *snap.Failure
 		failure.LogTail = append([]string{}, failure.LogTail...)
+		if failure.Advice != nil {
+			advice := *failure.Advice
+			advice.HarmlessLines = append([]int{}, advice.HarmlessLines...)
+			failure.Advice = &advice
+		}
 		snap.Failure = &failure
 	}
 	return snap
