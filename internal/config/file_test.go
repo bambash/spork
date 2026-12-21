@@ -10,7 +10,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
+
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // writeConfig puts text in a config file in a new folder and returns its
@@ -438,6 +441,11 @@ func TestUnreadableAndUnwritable(t *testing.T) {
 			"settings that cannot be written",
 			unwritable(path, "the settings do not read back as they were written", nil), CodeFileUnwritable, nil,
 			"Spork cannot write the config file " + path + ": the settings do not read back as they were written. The file is as it was.",
+		},
+		{
+			"a lock held past the wait",
+			lockBusy(path, 5*time.Second, winsys.ErrLockHeld), CodeFileBusy, winsys.ErrLockHeld,
+			"Spork cannot change the config file " + path + ": another change of it still runs after 5s. The file is as it was. Try again.",
 		},
 	}
 	for _, tt := range tests {
