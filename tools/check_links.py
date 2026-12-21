@@ -3,7 +3,8 @@
 
 A link resolves when the file or folder that it names exists, relative to the
 folder of the Markdown file. A link that starts with / names a path from the
-repository root, which is the folder that the script runs in. A link with an
+repository root, which is the folder that the script runs in. A link that
+leaves the repository root, such as ../../x, does not resolve. A link with an
 anchor (#name) to a Markdown file also needs a heading, or an HTML id or name,
 that gives that anchor. Anchors follow the rule of GitHub: the heading text in
 lower case, without punctuation, with a dash for each space, and -1, -2 and so
@@ -103,6 +104,13 @@ def anchors_of(path: str) -> set[str]:
     return found
 
 
+def inside(dest: str, root: str) -> bool:
+    """Returns whether the path dest is the root or lies under it."""
+    base = os.path.abspath(root)
+    target = os.path.abspath(dest)
+    return target == base or target.startswith(base + os.sep)
+
+
 def check(path: str, anchors: dict[str, set[str]], root: str = ".") -> list[str]:
     """Returns a line for each link of the file that does not resolve.
 
@@ -126,6 +134,9 @@ def check(path: str, anchors: dict[str, set[str]], root: str = ".") -> list[str]
                 dest = os.path.normpath(os.path.join(root, file_part.lstrip("/")))
             elif file_part:
                 dest = os.path.normpath(os.path.join(os.path.dirname(path), file_part))
+            if not inside(dest, root):
+                problems.append(f"{path}:{number}: {target}: leaves the repository")
+                continue
             if not os.path.exists(dest):
                 problems.append(f"{path}:{number}: {target}: no such file or folder")
                 continue

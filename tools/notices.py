@@ -76,7 +76,8 @@ ALLOW_HINT = (
 # Spork itself. Packages of the standard library print an empty line.
 GO_FORMAT = "{{with .Module}}{{if not .Main}}{{.Path}}\t{{.Version}}\t{{.Dir}}{{end}}{{end}}"
 
-LICENCE_FILE = re.compile(r"^(licen[cs]e|copying|notice)([.\-_].*)?$", re.IGNORECASE)
+NOTICE_FILE = re.compile(r"^notices?([.\-_].*)?$", re.IGNORECASE)
+LICENCE_FILE = re.compile(r"^(licen[cs]e|copying)([.\-_].*)?$", re.IGNORECASE)
 # Files that can hold terms or notices but that the check does not read. The
 # script names them, and a person reads them.
 UNREAD_FILE = re.compile(r"^(patents|copyrights?)([.\-_].*)?$", re.IGNORECASE)
@@ -349,13 +350,13 @@ def is_allowed(expression: str, allowed: Container[str]) -> bool:
 
 def licence_files(directory: Path) -> list[Path]:
     """Returns the licence and notice files at the top of a package, sorted by name."""
-    files = [p for p in directory.iterdir() if p.is_file() and LICENCE_FILE.match(p.name)]
+    files = [p for p in directory.iterdir() if p.is_file() and (LICENCE_FILE.match(p.name) or NOTICE_FILE.match(p.name))]
     return sorted(files, key=lambda p: (p.name.lower(), p.name))
 
 
 def is_notice(path: Path) -> bool:
     """Reports whether a file of licence_files is a NOTICE file."""
-    return path.name.lower().startswith("notice")
+    return NOTICE_FILE.match(path.name) is not None
 
 
 def unread_warnings(label: str, directory: Path) -> list[str]:

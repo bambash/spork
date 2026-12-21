@@ -5,11 +5,14 @@ Run from the repository root: python3 -m unittest discover -s tools -p test_noti
 
 from __future__ import annotations
 
+import io
 import json
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -347,6 +350,38 @@ class CollectWebTest(unittest.TestCase):
             ["npm free 3.0.0: declares 'MIT', but tools/allowed-licences.txt lists it as no-text for Unlicense"],
         )
 
+    def test_a_no_text_line_does_not_accept_an_or_expression(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            web = make_web(Path(tmp), {"free": ({"version": "3.0.0", "license": "(MIT OR Unlicense)"}, {})})
+            policy = make_policy(no_text={"free": ("Unlicense", "Ships no file, and its licence asks for none.")})
+            found, problems = notices.collect_web(web, policy)
+        self.assertEqual(found, [])
+        self.assertEqual(
+            problems,
+            ["npm free 3.0.0: declares '(MIT OR Unlicense)', but tools/allowed-licences.txt lists it as no-text for Unlicense"],
+        )
+
+    def test_a_notices_file_is_a_notice_file_and_a_similar_name_is_not(self) -> None:
+        notice = "Sample notice text.\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            web = make_web(
+                Path(tmp),
+                {
+                    "apache-pkg": ({"version": "1.0.0", "license": "Apache-2.0"}, {"LICENSE": APACHE, "NOTICES.txt": notice}),
+                    "mit-pkg": (
+                        {"version": "1.0.0", "license": "MIT"},
+                        {"LICENSE": MIT, "notices": notice, "noticed.txt": notice},
+                    ),
+                },
+            )
+            found, problems = notices.collect_web(web, POLICY)
+        self.assertEqual([c["name"] for c in found], ["apache-pkg"])
+        self.assertEqual([t["file"] for t in found[0]["texts"]], ["LICENSE", "NOTICES.txt"])
+        self.assertEqual(
+            problems,
+            ["npm mit-pkg 1.0.0: ships notices, but a NOTICE file is accepted only for Apache-2.0"],
+        )
+
     def test_a_notice_file_passes_only_for_apache_2_0(self) -> None:
         notice = "Sample notice text.\n"
         with tempfile.TemporaryDirectory() as tmp:
@@ -600,6 +635,60 @@ class RenderTest(unittest.TestCase):
         )
         with self.assertRaises(notices.InputError):
             notices.replace_statement("# Title\n", "New text.")
+
+
+class MainTest(unittest.TestCase):
+    def run_web(self, packages: dict[str, tuple[dict, dict[str, str]]]) -> tuple[int, str, dict[str, str]]:
+        """Runs the web part in a temporary tree. Returns the exit code, stderr and the written files."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            web = make_web(root, packages)
+            about = web / "src" / "pages" / "about"
+            statement = root / "statement.txt"
+            licence = root / "LICENSE"
+            readme = root / "README.md"
+            notice = root / "NOTICE"
+            allowed = root / "allowed-licences.txt"
+            write(allowed, "MIT\n")
+            write(statement, "Sample statement.\n")
+            write(licence, MIT)
+            write(readme, f"# Sample\n\n{notices.START}\nold\n{notices.END}\n")
+            write(about / "notices.go.gen.json", json.dumps({"components": []}))
+            outputs = {
+                "WEB_JSON": about / "notices.web.gen.json",
+                "SPORK_JSON": about / "notices.spork.gen.json",
+            }
+            err = io.StringIO()
+            with mock.patch.multiple(
+                notices,
+                ALLOWED=allowed,
+                STATEMENT=statement,
+                LICENSE=licence,
+                README=readme,
+                NOTICE=notice,
+                WEB=web,
+                GO_JSON=about / "notices.go.gen.json",
+                **outputs,
+            ), redirect_stdout(io.StringIO()), redirect_stderr(err):
+                code = notices.main(["web"])
+            written = {
+                "NOTICE": notice.read_text(encoding="utf-8"),
+                "README": readme.read_text(encoding="utf-8"),
+                **{name: path.read_text(encoding="utf-8") for name, path in outputs.items()},
+            }
+            return code, err.getvalue(), written
+
+    def test_a_warning_goes_to_stderr_and_leaves_the_outputs_the_same(self) -> None:
+        entry = {"version": "1.0.0", "license": "MIT"}
+        code, err, plain = self.run_web({"sample": (entry, {"LICENSE": MIT})})
+        self.assertEqual((code, err), (0, ""))
+        code, err, warned = self.run_web({"sample": (entry, {"LICENSE": MIT, "PATENTS": "Sample patent grant.\n"})})
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            err,
+            "notices: warning: npm sample 1.0.0: ships PATENTS, which the check does not read\n",
+        )
+        self.assertEqual(warned, plain)
 
 
 if __name__ == "__main__":

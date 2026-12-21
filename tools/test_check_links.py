@@ -47,7 +47,22 @@ class CheckTest(unittest.TestCase):
         return path
 
     def problems(self, path: str) -> list[str]:
-        return check_links.check(path, {})
+        return check_links.check(path, {}, self.root)
+
+    def test_a_link_that_leaves_the_repository_does_not_resolve(self) -> None:
+        self.write("x.md", "# X\n")
+        top = self.write("index.md", "# Index\n\n[a](/../x.md) [b](../x.md) [c](../../x)\n")
+        nested = self.write("guide/page.md", "# Page\n\n[d](../../x.md)\n")
+        got = self.problems(top) + self.problems(nested)
+        self.assertEqual(len(got), 4, got)
+        self.assertTrue(all("leaves the repository" in p for p in got), got)
+        self.assertIn("/../x.md: leaves the repository", got[0])
+
+    def test_a_dot_dot_link_that_stays_inside_resolves(self) -> None:
+        self.write("guide/models.md", "# Models\n")
+        page = self.write("guide/deep/index.md", "# Index\n\n[a](../models.md) [b](../../index.md)\n")
+        self.write("index.md", "# Root\n")
+        self.assertEqual(self.problems(page), [])
 
     def test_accepts_links_that_resolve(self) -> None:
         self.write("guide/models.md", "# Models\n\n## The catalog\n\n## Notes\n\n## Notes\n")
@@ -109,6 +124,10 @@ class CheckTest(unittest.TestCase):
         self.assertIn("gone-d.md", got[1])
 
     def test_main_fails_on_a_broken_link(self) -> None:
+        # main reads the files of the folder that it runs in, as CI does.
+        cwd = os.getcwd()
+        os.chdir(self.root)
+        self.addCleanup(os.chdir, cwd)
         good = self.write("good.md", "# Good\n\n[a](#good)\n")
         bad = self.write("bad.md", "# Bad\n\n[a](gone.md)\n")
         with redirect_stdout(io.StringIO()):
