@@ -11,12 +11,16 @@ import (
 	"github.com/bambash/spork/internal/winsys"
 )
 
-// The stable code of the Problem that Ensure returns for a run folder that
-// cannot be made private.
+// The stable codes of the Problems that Ensure returns for the access rules of
+// the home.
 const (
 	// CodeHomeUnprotected: the run folder holds the admin token, and Spork
 	// cannot make it private to the current account.
 	CodeHomeUnprotected = "home_unprotected"
+	// CodeHomeOpen: another account can change the home folder, or the
+	// engines or tools folder in it. Spork runs programs from them as the
+	// user.
+	CodeHomeOpen = "home_open"
 )
 
 // folderOps holds the steps of Ensure that depend on the system. Tests pass
@@ -161,6 +165,63 @@ func (l Layout) checkRunContents(ops folderOps) error {
 		}
 		return nil
 	})
+}
+
+// refuseOpen returns a Problem with the code CodeHomeOpen when another account
+// can change the home, engines or tools folder, by the rule of
+// CheckHomeAccess. Ensure calls it after it has made the home and before it
+// makes anything inside, so it adds nothing to a home that it refuses. It
+// changes no list and no mode.
+//
+// A folder that does not exist yet passes: Ensure makes it inside a home that
+// passed, and it takes the rules of that home. A folder whose rules cannot be
+// read passes too: a failed read is no proof that the folder is open, and
+// Doctor reports it as a warning. The run folder keeps its own rule, which
+// refuses a list that it cannot read. A home on a volume without access lists
+// is left to that rule as well, so it keeps the code CodeHomeUnprotected.
+func (l Layout) refuseOpen(ops folderOps) error {
+	access, err := checkHomeAccess(l, ops)
+	if err != nil {
+		// ensure checks for a full path first, so this is not expected.
+		return Problem{
+			Code:    CodeHomeNotResolved,
+			Message: fmt.Sprintf("Spork cannot check the home directory %s: %s.", quote(l.Home), err),
+		}.withCause(err)
+	}
+	paths := map[string]string{
+		RoleHome:    l.Home,
+		RoleEngines: l.EnginesDir(),
+		RoleTools:   l.ToolsDir(),
+	}
+	for _, folder := range access.Folders {
+		switch {
+		case folder.Err != nil:
+		case folder.NoAccessLists && folder.Role == RoleHome:
+		case folder.NoAccessLists:
+			return openFolder(paths[folder.Role], true)
+		case folder.Open.Change:
+			return openFolder(paths[folder.Role], false)
+		}
+	}
+	return nil
+}
+
+// openFolder is the error of Ensure for a folder that Spork runs programs from
+// and that another account can change. The message names the folder and no
+// account.
+func openFolder(dir string, noAccessLists bool) error {
+	if noAccessLists {
+		return Problem{
+			Code: CodeHomeOpen,
+			Message: fmt.Sprintf("The folder %s is on a volume that keeps no access lists, so every account on this computer can change the programs that Spork runs from it. Set %s to a folder on an NTFS volume.",
+				dir, EnvHome),
+		}
+	}
+	return Problem{
+		Code: CodeHomeOpen,
+		Message: fmt.Sprintf("Other accounts on this computer can change files in the folder %s, and Spork runs programs from it as you. Set %s to a folder that does not exist yet, and Spork creates it private to your account. Run spork doctor --check home-access to see what is open.",
+			dir, EnvHome),
+	}
 }
 
 // noAccessLists is the error of Ensure for a home on a volume that keeps no

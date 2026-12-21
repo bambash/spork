@@ -100,6 +100,13 @@ func (l Layout) HistoryDir() string { return filepath.Join(l.Home, "history") }
 // exists is never changed, whatever its rules are. On a volume that keeps no
 // access lists Ensure refuses the home: nothing there can be private.
 //
+// Spork runs programs from the home, engines and tools folders as the user, so
+// Ensure refuses any of them that another account can change, by the rule of
+// CheckHomeAccess. It checks before it makes anything inside the home, and it
+// never changes the list or the mode of a folder that it refuses. A folder that
+// other accounts can only read passes, and so does a folder whose rules cannot
+// be read. Such a refusal is a Problem with the code CodeHomeOpen.
+//
 // Ensure refuses a Home that is not a full path, because the folders would
 // land in the working directory of the process. That error is a Problem with
 // the code CodeHomeNotResolved. A folder that cannot be created is a Problem
@@ -121,6 +128,9 @@ func (l Layout) ensure(ops folderOps) error {
 			return err
 		}
 		return uncreatable(l.Home, err)
+	}
+	if err := l.refuseOpen(ops); err != nil {
+		return err
 	}
 	if err := l.makeRun(ops); err != nil {
 		var p Problem

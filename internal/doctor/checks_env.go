@@ -413,8 +413,8 @@ func envHF(env EnvFacts, now func() time.Time) Check {
 // homeAccess reports whether another account can change, or read, the files of
 // the home directory and of the engines and tools folders inside it. Spork
 // starts programs from those folders as the user, so a change right for
-// another account is a warning now. read gives the rule of config; the check
-// changes no list.
+// another account is a fail, and Ensure refuses such a home. read gives the
+// rule of config; the check changes no list.
 func homeAccess(layout config.Layout, read func(config.Layout) (config.HomeAccess, error)) Check {
 	return Check{
 		ID: "home-access", Title: "Other accounts cannot change the home directory", Group: GroupSpork,
@@ -433,8 +433,9 @@ func homeAccess(layout config.Layout, read func(config.Layout) (config.HomeAcces
 // homeAccessResult grades the folders of the home. A folder that does not exist
 // yet is not a finding, except the home itself: Spork makes the folders at its
 // first start. A folder whose access cannot be read is a warning, because the
-// check could not finish. Each open folder is a warning too: a fail goes with a
-// refusal of the start, and a refusal is not part of this check yet.
+// check could not finish, and Ensure does not refuse it. A folder open to
+// change is a fail, because Ensure refuses the home with the code home_open. A
+// folder open to reading is a warning.
 func homeAccessResult(access config.HomeAccess) Result {
 	var evidence []apitypes.DoctorEvidence
 	var changed, read, unknown *config.FolderAccess
@@ -468,9 +469,9 @@ func homeAccessResult(access config.HomeAccess) Result {
 	}
 	switch {
 	case changed != nil:
-		return Result{Status: apitypes.DoctorWarn,
+		return Result{Status: apitypes.DoctorFail,
 			Summary:     fmt.Sprintf("Other accounts can change files in the %s.", homeFolderName(changed.Role)),
-			Explanation: openNextStep(changed) + " Spork runs programs from this folder as you, so another account can make them run code as you.",
+			Explanation: "Spork does not start from this home. " + openNextStep(changed) + " Spork runs programs from this folder as you, so another account can make them run code as you.",
 			Evidence:    evidence}
 	case read != nil:
 		return Result{Status: apitypes.DoctorWarn,
