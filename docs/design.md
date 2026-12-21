@@ -670,6 +670,9 @@ remove of a registered copy, which only forgets it.
   weight shards).
 - **Family and variants**: the same model in several formats or quantisations is one
   family with variants. The user picks a family; Spork proposes the variant and engine.
+- **Draft models**: a file whose architecture is a draft head for speculative decoding is a
+  draft (D80). `GET /api/v1/models` gives every model the kind `model` or `draft`. A draft
+  stays in the library and can be deleted, and Spork never loads it alone.
 
 ### 5.2 Fit
 
@@ -781,6 +784,8 @@ classified reason and the log tail.
   demand gets a failed load of class `prep_running` at once, and nothing stops. A swap reserves its
   start before it stops the old model. A prep job asks the fleet again before its converter starts, and
   ends with `prep_model_loaded` when an instance may run or a start is under way (D63, D74).
+- **No draft alone.** A start or a swap to a draft model gets 409 `model_is_draft` with the
+  model as `model`. The fleet refuses it before it reserves the place, so nothing stops (D80).
 - **Admission** uses the fit model with live numbers. An engine that sizes itself to the
   whole GPU is exclusive. Memory used by processes Spork did not start is counted.
 - **Eviction**: least recently used first, never a pinned model, never a model with a
@@ -1066,3 +1071,4 @@ edit old rows; supersede them.
 | D82 | 2026-12-21 | Adds to D33. `store` has a named secret write, `WriteSecretFile` and `WriteSecretJSON`, which ignores the mode that a caller passes and makes the file owner only from the moment it exists. The engine key file of a start uses it. The other secret files are written through `store` with an owner-only mode, which gives the same access list, and move to the named write in a follow-up. A guard test fails on a raw `os` write outside `store` that is not on its allow list. | The access list is part of the creation call, so the file is private whatever its folder is. One named call is easy to review, and the guard keeps new raw writes out of the product code. |
 | D83 | 2026-12-21 | A folder that Spork runs programs from (the home, `engines\` and `tools\`) is open to change when another account owns it, or when an allow entry for another account holds a right to write, delete, or change the list or the owner. Inherited and inherit-only entries count. An entry for CREATOR OWNER does not, and a deny entry is not subtracted. On Linux, the folder is open to change when its owner is not the user or root, or when its mode has a group or other write bit. A link is read as itself and as the folder that it leads to. Doctor (`home-access`) reports a folder open to change as a fail, and a read right for another account, or a list that cannot be read, as a warning. | Spork starts these programs as the user. An account that can change them runs code as the user. One list per folder is cheap and needs no walk. |
 | D84 | 2026-12-21 | Adds to D83. `Ensure` refuses a home, `engines\` or `tools\` folder that is open to change, with the code `home_open`, before it makes anything inside the home. An `engines\` or `tools\` folder on a volume that keeps no access lists is refused the same way; a home on such a volume keeps the code `home_unprotected` of the run folder rule. A folder that others can only read is not refused, and neither is one whose list cannot be read. Spork never changes the list of such a folder, and no setting turns the refusal off. | A home that Spork makes passes, so only a folder that a person made by hand can fail, and the fix is one setting: a new `SPORK_HOME`, which Spork makes private. The secrets are in `run\`, which stays owner only, so a read right costs the privacy of settings and logs, not a secret. A failed read is no proof of an open folder, and a refusal on it would lock a person out. |
+| D80 | 2026-12-21 | A model file is a draft when its architecture is in a closed list taken from engine source. Spork lists a draft with the kind `draft`, offers no load, leaves it out of `/v1/models`, and refuses a start or a swap with 409 `model_is_draft` before it reserves the place. No name, size, or setting makes a file a draft. | A real model hidden by a guess is lost to the person. A draft offered as a model stops the running model and then fails. |

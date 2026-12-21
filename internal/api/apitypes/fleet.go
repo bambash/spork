@@ -302,11 +302,28 @@ type Model struct {
 	// Path is where the model is on this machine: its file, the first file
 	// of a set, or the folder of a checkpoint. It is empty for a demo model.
 	Path string `json:"path"`
+	// Kind says what the model is for: ModelKindModel or ModelKindDraft.
+	// The daemon always fills it. The tag allows an empty value only so that
+	// a value built by hand in the workbench tests stays valid.
+	Kind ModelKind `json:"kind,omitempty"`
 }
+
+// ModelKind says what a model of the library is for.
+type ModelKind string
+
+const (
+	// ModelKindModel is a model that Spork can load and serve.
+	ModelKindModel ModelKind = "model"
+	// ModelKindDraft is a draft model for speculative decoding. It runs only
+	// beside another model, so Spork does not load it alone. A start of a
+	// draft gets CodeModelIsDraft.
+	ModelKindDraft ModelKind = "draft"
+)
 
 // ModelsResponse is the answer of GET /api/v1/models.
 type ModelsResponse struct {
-	// Models are the models that this daemon can serve.
+	// Models are the models of the library, drafts included. A draft has
+	// the kind ModelKindDraft.
 	Models []Model `json:"models"`
 }
 
@@ -685,6 +702,11 @@ const (
 	// CodeModelNotFound: the daemon knows no model with this ID. The status
 	// is 404.
 	CodeModelNotFound = "model_not_found"
+	// CodeModelIsDraft: the model is a draft model for speculative
+	// decoding, which runs only beside another model. Spork refuses the
+	// start before it reserves the place, so nothing stops. The detail
+	// names the model as "model". The status is 409.
+	CodeModelIsDraft = "model_is_draft"
 	// CodeInstanceNotFound: the daemon knows no instance with this ID. The
 	// status is 404.
 	CodeInstanceNotFound = "instance_not_found"

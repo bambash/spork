@@ -102,6 +102,17 @@ func errModelNotFound(id string, cause error) *Error {
 	}
 }
 
+// errModelIsDraft is the error of a start of a draft model. A draft runs
+// only beside another model, and an engine fails to load it alone.
+func errModelIsDraft(id string) *Error {
+	return &Error{
+		Code: apitypes.CodeModelIsDraft,
+		Message: "This model is a draft model for speculative decoding. " +
+			"It runs only beside another model, so Spork does not load it alone.",
+		Detail: map[string]any{"model": id},
+	}
+}
+
 func errInstanceNotFound(id string) *Error {
 	return &Error{
 		Code: apitypes.CodeInstanceNotFound,

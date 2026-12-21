@@ -199,9 +199,9 @@ func TestWireForm(t *testing.T) {
 		},
 		{
 			"the models",
-			ModelsResponse{Models: []Model{{ID: "demo-mirepoix-9b", Name: "Mirepoix 9B", Engine: "fake", Format: "fake", SizeBytes: 5368709120, ContextLength: 32768, Demo: true}}},
+			ModelsResponse{Models: []Model{{ID: "demo-mirepoix-9b", Name: "Mirepoix 9B", Engine: "fake", Format: "fake", SizeBytes: 5368709120, ContextLength: 32768, Demo: true, Kind: ModelKindModel}}},
 			`{"models":[{"id":"demo-mirepoix-9b","name":"Mirepoix 9B","engine":"fake","format":"fake",` +
-				`"size_bytes":5368709120,"context_length":32768,"vision":false,"demo":true,"path":""}]}`,
+				`"size_bytes":5368709120,"context_length":32768,"vision":false,"demo":true,"path":"","kind":"model"}]}`,
 		},
 		{
 			"an empty fleet",
