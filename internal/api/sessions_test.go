@@ -1255,7 +1255,7 @@ func TestAFullListMakesRoomFromTheNetworkFirst(t *testing.T) {
 func TestTheSessionFileKeepsTheTransport(t *testing.T) {
 	m := newNetworkMachine()
 	h := newHarness(t, onEveryAddress(m))
-	plain := h.signInFrom(testRemote)
+	plain := h.plainNetworkSession()
 	secure := h.signInOverTLSFrom(testRemote)
 
 	data, err := os.ReadFile(h.sessionsPath())
@@ -1277,25 +1277,25 @@ func TestTheSessionFileKeepsTheTransport(t *testing.T) {
 		t.Errorf("the session file marks the TLS session tls=%v (present %v), want tls true", tls, ok)
 	}
 
+	// A daemon that starts again keeps the session made over HTTPS, and ends
+	// the one made over plain HTTP.
 	later := newHarnessIn(t, h.layout, onEveryAddress(m))
-	for _, tc := range []struct {
-		name    string
-		token   string
-		limited bool
-	}{{"plain", plain, true}, {"TLS", secure, false}} {
-		who := later.srv.auth.identify(request(http.MethodGet, "/api/v1/meta", withBearer(tc.token)))
-		if who.how != bySession || !who.network {
-			t.Errorf("the %s session after a restart: how %v network %v, want a session of the network", tc.name, who.how, who.network)
-		}
-		if who.limited != tc.limited {
-			t.Errorf("the %s session after a restart is limited %v, want %v", tc.name, who.limited, tc.limited)
-		}
+	if who := later.srv.auth.identify(request(http.MethodGet, "/api/v1/meta", withBearer(plain))); who.how != noCredential {
+		t.Errorf("the plain session survived the restart: how %v, want no session", who.how)
+	}
+	who := later.srv.auth.identify(request(http.MethodGet, "/api/v1/meta", withBearer(secure)))
+	if who.how != bySession || !who.network {
+		t.Errorf("the TLS session after a restart: how %v network %v, want a session of the network", who.how, who.network)
+	}
+	if who.limited {
+		t.Error("the TLS session after a restart is limited, want full rights")
 	}
 }
 
-// TestASessionFileWithoutTheTLSMarkLoadsAsPlainHTTP: a record of the network
-// that has no tls field loads as a session made over plain HTTP.
-func TestASessionFileWithoutTheTLSMarkLoadsAsPlainHTTP(t *testing.T) {
+// TestASessionFileWithoutTheTLSMarkEndsAtLoad: a record of the network that has
+// no tls field was made over plain HTTP, so it ends when the file is read. The
+// sessions of this machine in the same file stay.
+func TestASessionFileWithoutTheTLSMarkEndsAtLoad(t *testing.T) {
 	m := newNetworkMachine()
 	first := newHarness(t, onEveryAddress(m))
 	const token = "a session token of a record without the tls field"
@@ -1316,9 +1316,8 @@ func TestASessionFileWithoutTheTLSMarkLoadsAsPlainHTTP(t *testing.T) {
 	}
 
 	later := newHarnessIn(t, first.layout, onEveryAddress(m))
-	who := later.srv.auth.identify(request(http.MethodGet, "/api/v1/meta", withBearer(token)))
-	if who.how != bySession || !who.network || !who.limited {
-		t.Errorf("the session of the older file: how %v network %v limited %v, want a limited session of the network", who.how, who.network, who.limited)
+	if who := later.srv.auth.identify(request(http.MethodGet, "/api/v1/meta", withBearer(token))); who.how != noCredential {
+		t.Errorf("the session of the older file: how %v, want no session: it was made over plain HTTP", who.how)
 	}
 }
 
@@ -1353,5 +1352,37 @@ func TestASignInFromTheNetworkEndsALocalSessionOnlyWhenNoNetworkSessionIsLeft(t 
 	wantSignedOut(t, h, withBearer(first), withRemote("127.0.0.1:4000"))
 	for _, token := range append(local[1:], second) {
 		wantSignedIn(t, h, withBearer(token), withRemote("127.0.0.1:4000"))
+	}
+}
+
+// TestPlainNetworkSessionsEndAtLoad: of three records, the session of this
+// machine and the session of the network made over HTTPS stay. The session of
+// the network made over plain HTTP ends.
+func TestPlainNetworkSessionsEndAtLoad(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sessions.json")
+	now := time.Date(2031, 3, 4, 5, 6, 7, 0, time.UTC)
+	record := func(digest string, network, overTLS bool) sessionRecord {
+		return sessionRecord{Digest: digest, CreatedAt: now, LastUsedAt: now, ExpiresAt: now.Add(sessionMaxLife),
+			Network: network, TLS: overTLS}
+	}
+	file := sessionFile{Version: sessionsFileVersion, Sessions: []sessionRecord{
+		record(digestOf("local"), false, false),
+		record(digestOf("plain"), true, false),
+		record(digestOf("secure"), true, true),
+	}}
+	data, err := json.Marshal(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, sessionsFileMode); err != nil {
+		t.Fatal(err)
+	}
+	list, ended, err := readSessions(path, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 || ended != 1 {
+		t.Errorf("readSessions kept %d and ended %d, want 2 kept and 1 ended", len(list), ended)
 	}
 }

@@ -139,11 +139,11 @@ func TestANetworkSessionReadsAndDismissesNotifications(t *testing.T) {
 	h, _, raised := newNotificationsHarness(t, onEveryAddress(newNetworkMachine()))
 	network := h.signInFrom(testRemote)
 	routes := []*http.Request{
-		request(http.MethodGet, "/api/v1/notifications", withBearer(network), withRemote(testRemote)),
-		request(http.MethodPost, "/api/v1/notifications/"+raised[0].ID+"/read", withBearer(network), withRemote(testRemote)),
-		request(http.MethodPost, "/api/v1/notifications/read", withBearer(network), withRemote(testRemote)),
-		request(http.MethodDelete, "/api/v1/notifications/"+raised[0].ID, withBearer(network), withRemote(testRemote)),
-		request(http.MethodDelete, "/api/v1/notifications", withBearer(network), withRemote(testRemote)),
+		request(http.MethodGet, "/api/v1/notifications", withBearer(network), withRemote(testRemote), withTLS()),
+		request(http.MethodPost, "/api/v1/notifications/"+raised[0].ID+"/read", withBearer(network), withRemote(testRemote), withTLS()),
+		request(http.MethodPost, "/api/v1/notifications/read", withBearer(network), withRemote(testRemote), withTLS()),
+		request(http.MethodDelete, "/api/v1/notifications/"+raised[0].ID, withBearer(network), withRemote(testRemote), withTLS()),
+		request(http.MethodDelete, "/api/v1/notifications", withBearer(network), withRemote(testRemote), withTLS()),
 	}
 	for _, req := range routes {
 		wantStatus(t, h.serve(req), http.StatusOK)

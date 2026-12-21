@@ -99,14 +99,14 @@ func TestANetworkSessionCanChangeTheModelFolders(t *testing.T) {
 	h := newHarness(t, onEveryAddress(m), func(o *Options) { o.Services.ModelFolders = stub })
 	network := h.signInFrom(testRemote)
 
-	put := request(http.MethodPut, "/api/v1/settings/models", withBearer(network), withRemote(testRemote),
+	put := request(http.MethodPut, "/api/v1/settings/models", withBearer(network), withRemote(testRemote), withTLS(),
 		withJSON(foldersBody))
 	wantStatus(t, h.serve(put), http.StatusOK)
 	if got := stub.requests(); len(got) != 1 {
 		t.Errorf("ApplyModelFolders got %d requests, want 1", len(got))
 	}
 
-	get := h.serve(request(http.MethodGet, "/api/v1/settings/models", withBearer(network), withRemote(testRemote)))
+	get := h.serve(request(http.MethodGet, "/api/v1/settings/models", withBearer(network), withRemote(testRemote), withTLS()))
 	wantStatus(t, get, http.StatusOK)
 }
 

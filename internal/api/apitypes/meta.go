@@ -68,4 +68,10 @@ type Meta struct {
 	// this build has no release version. It stays while its notice is in the
 	// list, or was dismissed in the last 30 days.
 	SporkUpdate *SporkUpdate `json:"spork_update" tstype:"SporkUpdate | null,required"`
+	// NetworkURLs are the https addresses at which another device opens the
+	// workbench now. Empty in loopback mode.
+	NetworkURLs []string `json:"network_urls"`
+	// CertificateFingerprint is the SHA-256 fingerprint of the certificate
+	// authority of Spork, or empty in loopback mode.
+	CertificateFingerprint string `json:"certificate_fingerprint"`
 }

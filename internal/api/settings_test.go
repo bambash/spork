@@ -265,17 +265,17 @@ func TestANetworkSessionCannotMoveTheGateway(t *testing.T) {
 		{http.MethodPut, "/api/v1/settings/gateway", `{"host":"0.0.0.0","port":7790}`},
 	}
 	for _, tt := range routes {
-		rec := h.serve(requestWithBody(tt.method, tt.path, tt.body, withBearer(network), withRemote(testRemote)))
+		rec := h.serveBelowTransport(requestWithBody(tt.method, tt.path, tt.body, withBearer(network), withRemote(testRemote)))
 		wantError(t, rec, http.StatusForbidden, apitypes.CodeLocalSessionRequired)
 	}
 	if got := stub.requests(); len(got) != 0 {
 		t.Errorf("ApplyGateway got %d requests, want none", len(got))
 	}
-	get := h.serve(request(http.MethodGet, "/api/v1/settings/gateway", withBearer(network), withRemote(testRemote)))
+	get := h.serveBelowTransport(request(http.MethodGet, "/api/v1/settings/gateway", withBearer(network), withRemote(testRemote)))
 	wantStatus(t, get, http.StatusOK)
 
 	for _, tt := range routes {
-		wantSuccess(t, h.serve(requestWithBody(tt.method, tt.path, tt.body, withBearer(h.token), withHost(h.host))))
-		wantSuccess(t, h.serve(requestWithBody(tt.method, tt.path, tt.body, withBearer(local), withRemote("127.0.0.1:4000"))))
+		wantSuccess(t, h.serveBelowTransport(requestWithBody(tt.method, tt.path, tt.body, withBearer(h.token), withHost(h.host))))
+		wantSuccess(t, h.serveBelowTransport(requestWithBody(tt.method, tt.path, tt.body, withBearer(local), withRemote("127.0.0.1:4000"))))
 	}
 }

@@ -68,6 +68,15 @@ func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {
 	meta := s.meta
+	// The https addresses of the network, and the fingerprint of the authority
+	// that the devices must compare. Loopback mode has neither.
+	meta.NetworkURLs = s.hosts.networkURLs()
+	if meta.NetworkURLs == nil {
+		meta.NetworkURLs = []string{}
+	}
+	if s.certs != nil {
+		meta.CertificateFingerprint = s.certs.WorkbenchCertificate().AuthorityFingerprint
+	}
 	// The gateway can bind again while the daemon runs.
 	if service := s.services.GatewaySettings; service != nil {
 		meta.GatewayPort = service.GatewayPort()

@@ -77,8 +77,12 @@ const (
 	// CodePasswordInvalid: a new password breaks a rule. The message names
 	// the rule. The status is 400.
 	CodePasswordInvalid = "password_invalid"
-	// CodeLocalSessionRequired: a session that was made from another machine
-	// asked to change the workbench address or the password. Only the admin
-	// token and a session of this machine may. The status is 403.
+	// CodeLocalSessionRequired: a session that signed in over plain HTTP from
+	// another machine, or whose request comes so, asked for something that
+	// needs the machine or HTTPS. The status is 403.
 	CodeLocalSessionRequired = "local_session_required"
+	// CodeHTTPSRequired: a request over plain HTTP from another machine. The
+	// workbench on the network serves HTTPS only. A page load is sent to the
+	// https address; any other request gets this code. The status is 403.
+	CodeHTTPSRequired = "https_required"
 )

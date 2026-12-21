@@ -101,12 +101,12 @@ func TestANetworkSessionCannotChangeTheEngineFolders(t *testing.T) {
 
 	put := request(http.MethodPut, "/api/v1/settings/engines", withBearer(network), withRemote(testRemote),
 		withJSON(engineFoldersBody))
-	wantError(t, h.serve(put), http.StatusForbidden, apitypes.CodeLocalSessionRequired)
+	wantError(t, h.serveBelowTransport(put), http.StatusForbidden, apitypes.CodeLocalSessionRequired)
 	if got := stub.requests(); len(got) != 0 {
 		t.Errorf("ApplyEngineFolders got %d requests, want none", len(got))
 	}
 
-	get := h.serve(request(http.MethodGet, "/api/v1/settings/engines", withBearer(network), withRemote(testRemote)))
+	get := h.serveBelowTransport(request(http.MethodGet, "/api/v1/settings/engines", withBearer(network), withRemote(testRemote)))
 	wantStatus(t, get, http.StatusOK)
 }
 

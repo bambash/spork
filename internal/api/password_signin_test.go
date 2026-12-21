@@ -56,7 +56,12 @@ func passwordRequest(method, pw string, changes ...func(*http.Request)) *http.Re
 		withHeader("Origin", testOrigin),
 		withHeader("Sec-Fetch-Site", "same-origin"),
 	}
-	return request(method, "/api/v1/auth/password", append(all, changes...)...)
+	req := request(method, "/api/v1/auth/password", append(all, changes...)...)
+	// A page of the workbench over TLS sends its https origin.
+	if req.TLS != nil && req.Header.Get("Origin") == testOrigin {
+		req.Header.Set("Origin", "https://"+testHost)
+	}
+	return req
 }
 
 // signInWith signs in with the password and returns the answer.
@@ -271,9 +276,9 @@ func TestThePasswordIsInNoLogAndNoAnswer(t *testing.T) {
 	var answers strings.Builder
 	record := func(rec *httptest.ResponseRecorder) { answers.WriteString(rec.Body.String()) }
 
-	record(h.signInWith(testPassword, withRemote(testRemote)))
-	record(h.signInWith(wrongPassword, withRemote(testRemote)))
-	record(h.signInWith(tiny, withRemote(testRemote)))
+	record(h.signInWith(testPassword, withRemote(testRemote), withTLS()))
+	record(h.signInWith(wrongPassword, withRemote(testRemote), withTLS()))
+	record(h.signInWith(tiny, withRemote(testRemote), withTLS()))
 	local := h.signInFrom("127.0.0.1:4000")
 	record(h.serve(passwordRequest(http.MethodPut, changed, withBearer(local), withRemote("127.0.0.1:4000"))))
 	record(h.serve(passwordRequest(http.MethodPut, tiny, withBearer(local), withRemote("127.0.0.1:4000"))))
@@ -327,7 +332,7 @@ func TestSessionsRememberWhereTheyWereMade(t *testing.T) {
 
 	// Two sessions of the network: one by a code, one by the password.
 	byCode := h.signInFrom(testRemote)
-	rec := h.signInWith(testPassword, withRemote(testRemote))
+	rec := h.signInWith(testPassword, withRemote(testRemote), withTLS())
 	wantStatus(t, rec, http.StatusOK)
 	var byPassword apitypes.SessionResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &byPassword); err != nil {
@@ -335,7 +340,7 @@ func TestSessionsRememberWhereTheyWereMade(t *testing.T) {
 	}
 	// Two sessions of this machine: loopback, and the machine's own address.
 	h.signInFrom("127.0.0.1:4000")
-	h.signInFrom("192.0.2.10:4000")
+	h.signInFrom("192.168.1.20:4000")
 
 	var file struct {
 		Sessions []struct {
@@ -361,9 +366,9 @@ func TestSessionsRememberWhereTheyWereMade(t *testing.T) {
 
 	// A daemon that starts again on the same home keeps where a session was made.
 	later := newHarnessIn(t, h.layout, onEveryAddress(m))
-	wantError(t, later.serve(passwordRequest(http.MethodPut, testPassword, withBearer(byCode), withRemote(testRemote))),
+	wantError(t, later.serveBelowTransport(passwordRequest(http.MethodPut, testPassword, withBearer(byCode), withRemote(testRemote))),
 		http.StatusForbidden, apitypes.CodeLocalSessionRequired)
-	wantError(t, later.serve(passwordRequest(http.MethodPut, testPassword, withBearer(byPassword.Token), withRemote(testRemote))),
+	wantError(t, later.serveBelowTransport(passwordRequest(http.MethodPut, testPassword, withBearer(byPassword.Token), withRemote(testRemote))),
 		http.StatusForbidden, apitypes.CodeLocalSessionRequired)
 }
 
@@ -375,10 +380,10 @@ func TestANetworkSessionCannotChangeTheAddressOrThePassword(t *testing.T) {
 
 	control := request(http.MethodPut, "/api/v1/settings/control", withBearer(network), withRemote(testRemote),
 		withJSON(`{"host":"127.0.0.1","port":7780}`))
-	wantError(t, h.serve(control), http.StatusForbidden, apitypes.CodeLocalSessionRequired)
-	wantError(t, h.serve(passwordRequest(http.MethodPut, testPassword, withBearer(network), withRemote(testRemote))),
+	wantError(t, h.serveBelowTransport(control), http.StatusForbidden, apitypes.CodeLocalSessionRequired)
+	wantError(t, h.serveBelowTransport(passwordRequest(http.MethodPut, testPassword, withBearer(network), withRemote(testRemote))),
 		http.StatusForbidden, apitypes.CodeLocalSessionRequired)
-	wantError(t, h.serve(request(http.MethodDelete, "/api/v1/auth/password", withBearer(network), withRemote(testRemote))),
+	wantError(t, h.serveBelowTransport(request(http.MethodDelete, "/api/v1/auth/password", withBearer(network), withRemote(testRemote))),
 		http.StatusForbidden, apitypes.CodeLocalSessionRequired)
 
 	if _, err := os.Stat(h.layout.WorkbenchPasswordFile()); err == nil {
@@ -391,7 +396,7 @@ func TestANetworkSessionCannotChangeTheAddressOrThePassword(t *testing.T) {
 	if cfg.Control.Port != config.Default().Control.Port {
 		t.Errorf("a network session changed the control port to %d", cfg.Control.Port)
 	}
-	wantStatus(t, h.serve(request(http.MethodPost, "/api/v1/daemon/stop", withBearer(network), withRemote(testRemote))),
+	wantStatus(t, h.serveBelowTransport(request(http.MethodPost, "/api/v1/daemon/stop", withBearer(network), withRemote(testRemote))),
 		http.StatusAccepted)
 }
 
@@ -399,7 +404,7 @@ func TestASessionOfThisMachineChangesTheAddressAndThePassword(t *testing.T) {
 	m := newNetworkMachine()
 	h := newHarness(t, onEveryAddress(m))
 	fastPasswords(h)
-	tokens := []string{h.signInFrom("127.0.0.1:4000"), h.signInFrom("192.0.2.10:4000"), h.token}
+	tokens := []string{h.signInFrom("127.0.0.1:4000"), h.signInFrom("192.168.1.20:4000"), h.token}
 	for _, token := range tokens {
 		control := request(http.MethodPut, "/api/v1/settings/control", withBearer(token), withRemote("127.0.0.1:4000"),
 			withJSON(`{"host":"127.0.0.1","port":7776}`))
@@ -420,7 +425,7 @@ func TestSettingThePasswordEndsTheNetworkSessions(t *testing.T) {
 	wantSignedOut(t, h, withBearer(network))
 	wantSignedIn(t, h, withBearer(local))
 
-	rec := h.signInWith(testPassword, withRemote(testRemote))
+	rec := h.signInWith(testPassword, withRemote(testRemote), withTLS())
 	wantStatus(t, rec, http.StatusOK)
 	var second apitypes.SessionResponse
 	if err := json.Unmarshal(rec.Body.Bytes(), &second); err != nil {
@@ -437,7 +442,7 @@ func TestAPasswordChangedOnDiskEndsTheNetworkSessions(t *testing.T) {
 	fastPasswords(h)
 	setPassword(t, h, testPassword)
 	var network apitypes.SessionResponse
-	if err := json.Unmarshal(h.signInWith(testPassword, withRemote(testRemote)).Body.Bytes(), &network); err != nil {
+	if err := json.Unmarshal(h.signInWith(testPassword, withRemote(testRemote), withTLS()).Body.Bytes(), &network); err != nil {
 		t.Fatal(err)
 	}
 	local := h.signInFrom("127.0.0.1:4000")

@@ -203,11 +203,11 @@ func TestAnyPrepSessionMayConvert(t *testing.T) {
 	network := h.signInFrom(testRemote)
 	body := `{"model_id":"` + testModelID + `","recipe_id":"` + testRecipeID + `"}`
 
-	plan := h.serve(request(http.MethodPost, "/api/v1/prep/plan", withBearer(network), withRemote(testRemote), withJSON(body)))
+	plan := h.serve(request(http.MethodPost, "/api/v1/prep/plan", withBearer(network), withRemote(testRemote), withTLS(), withJSON(body)))
 	wantStatus(t, plan, http.StatusOK)
-	start := h.serve(request(http.MethodPost, "/api/v1/prep/jobs", withBearer(network), withRemote(testRemote), withJSON(body)))
+	start := h.serve(request(http.MethodPost, "/api/v1/prep/jobs", withBearer(network), withRemote(testRemote), withTLS(), withJSON(body)))
 	wantStatus(t, start, http.StatusAccepted)
-	cancel := h.serve(request(http.MethodPost, "/api/v1/prep/jobs/"+testJobID+"/cancel", withBearer(network), withRemote(testRemote)))
+	cancel := h.serve(request(http.MethodPost, "/api/v1/prep/jobs/"+testJobID+"/cancel", withBearer(network), withRemote(testRemote), withTLS()))
 	wantStatus(t, cancel, http.StatusOK)
 
 	want := strings.Join([]string{"plan " + testModelID + " " + testRecipeID, "start " + testModelID + " " + testRecipeID, "cancel " + testJobID}, "|")

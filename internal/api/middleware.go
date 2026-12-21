@@ -218,7 +218,7 @@ func requestLevel(r *http.Request, status int, code string) slog.Level {
 	switch {
 	case status >= http.StatusInternalServerError && status != http.StatusServiceUnavailable:
 		return slog.LevelError
-	case code == apitypes.CodeForbiddenHost, code == apitypes.CodeForbiddenOrigin:
+	case code == apitypes.CodeForbiddenHost, code == apitypes.CodeForbiddenOrigin, code == apitypes.CodeHTTPSRequired:
 		return slog.LevelDebug
 	case isAPIPath(r.URL.Path):
 		return slog.LevelInfo
@@ -261,7 +261,10 @@ func (s *Server) checkHost(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if location, ok := s.sendOn(r); ok {
+		// A page of this machine under an alias is sent on to the one origin. A
+		// request from another machine gets no redirect to an address of this
+		// machine: it is refused.
+		if location, ok := s.sendOn(r); ok && s.hosts.fromThisMachine(r.RemoteAddr) {
 			h := w.Header()
 			h.Set("Location", location)
 			// A browser must ask again each time, so the answer never
@@ -272,6 +275,41 @@ func (s *Server) checkHost(next http.Handler) http.Handler {
 		}
 		WriteError(w, http.StatusForbidden, apitypes.CodeForbiddenHost,
 			"Spork does not answer under this address. Open "+s.origin+" on the machine that runs Spork.")
+	})
+}
+
+// checkTransport keeps plain HTTP to this machine in network mode. A page load
+// over plain HTTP from another machine is sent to the same address over HTTPS
+// when the listener serves TLS. Every other plain request from another machine
+// is refused with https_required, so neither the password nor a session token
+// crosses the network in the clear. A request over TLS, and a request of this
+// machine, go on. checkHost has checked the Host value already.
+//
+// The redirect is a 307 and not a 308: a browser keeps a 308 for good, and the
+// redirect must end when network mode ends.
+func (s *Server) checkTransport(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.hosts.network || httpguard.OverTLS(r) || s.hosts.fromThisMachine(r.RemoteAddr) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		target := r.URL.RequestURI()
+		// A page load has no body. A GET or HEAD with one is not a page load.
+		hasBody := r.ContentLength != 0 || len(r.TransferEncoding) > 0
+		pageLoad := (r.Method == http.MethodGet || r.Method == http.MethodHead) && !hasBody &&
+			!isAPIPath(r.URL.Path) && strings.HasPrefix(target, "/")
+		if s.certs != nil && pageLoad {
+			h := w.Header()
+			h.Set("Location", "https://"+r.Host+target)
+			h.Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusTemporaryRedirect)
+			return
+		}
+		message := "Spork answers other devices over HTTPS only. Open https://" + r.Host + "/ in the browser."
+		if s.certs == nil {
+			message = "Spork answers other devices over HTTPS only, and its certificate is not ready. Open the workbench on the machine that runs Spork, and see the daemon log."
+		}
+		WriteError(w, http.StatusForbidden, apitypes.CodeHTTPSRequired, message)
 	})
 }
 
@@ -326,7 +364,7 @@ func (s *Server) checkOrigin(next http.Handler) http.Handler {
 				"The admin API does not answer OPTIONS requests. It allows no requests from other origins.")
 			return
 		}
-		if origin := r.Header.Get("Origin"); origin != "" && !s.hosts.allowedOrigin(origin) {
+		if origin := r.Header.Get("Origin"); origin != "" && !s.hosts.allowedOrigin(origin, httpguard.OverTLS(r)) {
 			s.refuseOrigin(w)
 			return
 		}

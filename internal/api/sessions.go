@@ -197,10 +197,15 @@ func loadSessions(path, endAll string, now func() time.Time, random io.Reader, l
 		return l, nil
 	}
 
-	list, err := readSessions(path, now())
+	list, ended, err := readSessions(path, now())
 	switch {
 	case err == nil:
 		l.list = list
+		if ended > 0 {
+			// The workbench of another device signs in again over HTTPS.
+			log.Info("Spork ends the sessions of other devices that signed in over plain HTTP; those devices sign in again over HTTPS",
+				slog.Int("count", ended))
+		}
 	case errors.Is(err, fs.ErrNotExist):
 		// A daemon that had no session yet has no session file.
 	default:
@@ -229,38 +234,45 @@ func (l *sessionList) replaceFile() error {
 }
 
 // readSessions reads the sessions of the session file that are still valid
-// at the time now. The error is fs.ErrNotExist when there is no file.
-func readSessions(path string, now time.Time) ([]sessionEntry, error) {
+// at the time now. It also returns how many sessions of other machines made
+// over plain HTTP it ended. The error is fs.ErrNotExist when there is no file.
+func readSessions(path string, now time.Time) (list []sessionEntry, ended int, err error) {
 	// Lstat does not follow a link: a link in the place of the file is not a
 	// file of this daemon.
 	info, err := os.Lstat(path)
 	if err != nil {
-		return nil, fmt.Errorf("read the session file: %w", err)
+		return nil, 0, fmt.Errorf("read the session file: %w", err)
 	}
 	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("read the session file: %s is not a file", path)
+		return nil, 0, fmt.Errorf("read the session file: %s is not a file", path)
 	}
 	// Windows has no file modes. There the file has the access rules of its
 	// folder.
 	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
-		return nil, fmt.Errorf("read the session file: other users of the machine can read or change it (mode %o)", info.Mode().Perm())
+		return nil, 0, fmt.Errorf("read the session file: other users of the machine can read or change it (mode %o)", info.Mode().Perm())
 	}
 	if info.Size() > maxSessionsFile {
-		return nil, errors.New("read the session file: it is larger than a list of sessions")
+		return nil, 0, errors.New("read the session file: it is larger than a list of sessions")
 	}
 	var file sessionFile
 	if err := store.ReadJSON(path, &file); err != nil {
-		return nil, fmt.Errorf("read the session file: %w", err)
+		return nil, 0, fmt.Errorf("read the session file: %w", err)
 	}
 	if file.Version != sessionsFileVersion {
-		return nil, fmt.Errorf("read the session file: it has the version %d, and this Spork reads the version %d", file.Version, sessionsFileVersion)
+		return nil, 0, fmt.Errorf("read the session file: it has the version %d, and this Spork reads the version %d", file.Version, sessionsFileVersion)
 	}
 
-	list := make([]sessionEntry, 0, len(file.Sessions))
+	list = make([]sessionEntry, 0, len(file.Sessions))
 	for i, record := range file.Sessions {
 		entry, ok := record.entry()
 		if !ok {
-			return nil, fmt.Errorf("read the session file: the entry %d is not a session", i+1)
+			return nil, 0, fmt.Errorf("read the session file: the entry %d is not a session", i+1)
+		}
+		// Spork keeps no session of another machine that was made over plain
+		// HTTP: the workbench of the network signs in over HTTPS only.
+		if entry.network && !entry.tls {
+			ended++
+			continue
 		}
 		// A session whose time has passed is gone, by the rules of this
 		// Spork and by the time in the file, whichever comes first.
@@ -271,7 +283,7 @@ func readSessions(path string, now time.Time) ([]sessionEntry, error) {
 	for len(list) > maxSessions {
 		list = dropLeastRecentlyUsed(list)
 	}
-	return list, nil
+	return list, ended, nil
 }
 
 // entry turns a record of the session file into a session. It returns false

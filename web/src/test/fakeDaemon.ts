@@ -141,6 +141,10 @@ export function fakeNotification(overrides: Partial<NotificationEntry> = {}): No
 /** The host that the fake daemon proves for, as the Host header of a build would be. */
 export const FAKE_HOST = "127.0.0.1:7776";
 
+/** Invented fingerprints in the form that Spork shows: upper-case pairs joined by colons. */
+const fakeFingerprint = Array(32).fill("AA").join(":");
+const fakeAuthorityFingerprint = Array(32).fill("BB").join(":");
+
 /** The meta of the fake daemon. Invented values. */
 export const fakeMeta: Meta = {
   version: "0.9.0",
@@ -150,6 +154,8 @@ export const fakeMeta: Meta = {
   gateway_port: 7777,
   home: "/home/sample/.spork",
   features: ["daemon", "events"],
+  network_urls: [],
+  certificate_fingerprint: fakeAuthorityFingerprint,
   spork_update: null,
 };
 
@@ -874,6 +880,13 @@ export class FakeDaemon {
     lan: false,
     bound_addr: "127.0.0.1:7776",
     workbench_urls: ["http://127.0.0.1:7776/"],
+    certificate: {
+      fingerprint: fakeFingerprint,
+      authority_fingerprint: fakeAuthorityFingerprint,
+      authority_pem: "",
+      not_after: "2031-03-04T05:06:07Z",
+      addresses: ["192.168.1.20"],
+    },
     password_set: false,
     can_change: true,
   };

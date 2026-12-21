@@ -598,3 +598,50 @@ func TestTheDismissedKeysKeepTheNewest(t *testing.T) {
 		t.Error("the oldest dismissed key was kept beyond the bound")
 	}
 }
+
+// workbenchHTTPS is the notice of the first start with HTTPS on the network.
+func workbenchHTTPS(kind string) Notice {
+	return Notice{
+		Kind:   kind,
+		Key:    "workbench_https",
+		Params: map[string]string{apitypes.NotifyParamFingerprint: "AB:CD:EF"},
+	}
+}
+
+// TestTheHTTPSFailedNoticeTakesNoParameter: the notice that HTTPS could not
+// start has no parameter, and a parameter is refused.
+func TestTheHTTPSFailedNoticeTakesNoParameter(t *testing.T) {
+	f := newFixture(t)
+	c := f.open()
+	entry, raised, err := c.Raise(t.Context(), Notice{Kind: apitypes.NotifyKindHTTPSFailed, Key: "https_failed"})
+	if err != nil || !raised {
+		t.Fatalf("Raise = %v, %v; want a new notification", raised, err)
+	}
+	if entry.Severity != apitypes.NotifySeverityProblem || len(entry.Params) != 0 {
+		t.Errorf("entry = %+v", entry)
+	}
+	extra := Notice{Kind: apitypes.NotifyKindHTTPSFailed, Key: "https_failed2", Params: map[string]string{"x": "y"}}
+	if _, _, err := c.Raise(t.Context(), extra); !errors.Is(err, ErrInvalid) {
+		t.Errorf("a parameter: err = %v, want ErrInvalid", err)
+	}
+}
+
+// TestTheWorkbenchHTTPSNoticeHasItsRule: both kinds take the fingerprint and
+// nothing else, and a notice without it is refused.
+func TestTheWorkbenchHTTPSNoticeHasItsRule(t *testing.T) {
+	for _, kind := range []string{apitypes.NotifyKindWorkbenchHTTPS, apitypes.NotifyKindWorkbenchHTTPSReplaced} {
+		f := newFixture(t)
+		c := f.open()
+		entry, raised, err := c.Raise(t.Context(), workbenchHTTPS(kind))
+		if err != nil || !raised {
+			t.Fatalf("%s: Raise = %v, %v; want a new notification", kind, raised, err)
+		}
+		if entry.Kind != kind || entry.Params[apitypes.NotifyParamFingerprint] != "AB:CD:EF" {
+			t.Errorf("%s: entry = %+v", kind, entry)
+		}
+		missing := Notice{Kind: kind, Key: "workbench_https", Params: map[string]string{}}
+		if _, _, err := c.Raise(t.Context(), missing); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s without a fingerprint: err = %v, want ErrInvalid", kind, err)
+		}
+	}
+}
