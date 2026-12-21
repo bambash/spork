@@ -70,7 +70,9 @@ func (m *Manager) programOf(id proc.Identity) (string, error) {
 		return "", fmt.Errorf("list the processes: %w", err)
 	}
 	for _, info := range infos {
-		if info.ID == id {
+		// The process table lists no group, so the identities are compared
+		// without it.
+		if info.ID.Same(id) {
 			return info.Name, nil
 		}
 	}
@@ -109,8 +111,9 @@ func sameProgram(recorded, name string) bool {
 func (m *Manager) takeOver(in *instance) bool {
 	log := m.log.With("instance", in.id, "pid", in.identity.PID)
 	if !m.procs.Alive(in.identity) {
-		log.Info("an engine of the daemon before this one has ended while no daemon ran")
-		m.leaveRestored(in, "The engine ended while the Spork daemon did not run.")
+		// endRestored logs the end, and ends what is left of the group of
+		// the engine.
+		m.endRestored(in, "its first process has ended")
 		return false
 	}
 	switch {

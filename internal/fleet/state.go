@@ -45,7 +45,9 @@ type stateFile struct {
 // start from it again.
 type savedInstance struct {
 	Instance apitypes.Instance `json:"instance"`
-	// Process is the identity of the engine process.
+	// Process is the identity of the engine process, with its group (D81).
+	// A record of an earlier version has no group, and its engine stops as
+	// it did then.
 	Process proc.Identity `json:"process"`
 	// FromStart says that Process is a root that the process manager
 	// started. A stop asks only such a process to end, so a later daemon
@@ -268,16 +270,20 @@ func (m *Manager) restored(saved savedInstance) *instance {
 // that the fleet does not take over, and marks it as stopped with the
 // reason. why says in a few words why the fleet does not take the engine
 // over.
+//
+// An engine whose first process has ended can have left processes in its
+// group, so the fleet stops the identity also then (D81).
 func (m *Manager) endRestored(in *instance, why string) {
 	log := m.log.With("instance", in.id, "pid", in.identity.PID)
-	failure := &apitypes.InstanceFailure{Class: string(engine.ExitUnknown), LogTail: []string{}}
+	failure := &apitypes.InstanceFailure{
+		Class:   string(engine.ExitUnknown),
+		Code:    apitypes.FailureEndedWhileAway,
+		Message: "The engine ended while the Spork daemon did not run.",
+		LogTail: []string{},
+	}
 	gone := true
-	switch {
-	case !m.procs.Alive(in.identity):
-		failure.Code = apitypes.FailureEndedWhileAway
-		failure.Message = "The engine ended while the Spork daemon did not run."
-		log.Info("an engine of the daemon before this one has ended while no daemon ran")
-	default:
+	alive := m.procs.Alive(in.identity)
+	if alive || in.identity.Group != "" {
 		// The daemon before this one started the process, so this process
 		// manager does not know it as its own. FromStart tells it that the
 		// identity is a root from Start: without it the engine would be
@@ -287,20 +293,20 @@ func (m *Manager) endRestored(in *instance, why string) {
 			Helper:    m.helper,
 			FromStart: in.fromStart,
 		})
+		unchecked := m.groupNotChecked(in, err)
 		switch {
-		case err == nil:
+		case (err == nil || unchecked) && alive:
 			failure.Code = apitypes.FailureDaemonRestarted
 			failure.Message = "The Spork daemon started again and stopped this engine, because it could not take it over: " + why + "."
 			log.Info("stopped an engine of the daemon before this one")
-		case errors.Is(err, proc.ErrIdentityMismatch):
-			// The process ID belongs to another process now, so the engine
-			// has ended. That other process is not ours to stop.
-			failure.Code = apitypes.FailureEndedWhileAway
-			failure.Message = "The engine ended while the Spork daemon did not run."
+		case err == nil || unchecked || errors.Is(err, proc.ErrIdentityMismatch):
+			// The engine has ended. A process that has its ID now is not
+			// ours to stop.
 			log.Info("an engine of the daemon before this one has ended while no daemon ran")
 		default:
 			// Alive answers yes when the system cannot say, and Stop can
-			// then fail. One try is all: the daemon must start.
+			// then fail, as it does for a group that is not empty. One try
+			// is all: the daemon must start.
 			gone = false
 			in.stopErr = err
 			failure.Code = apitypes.FailureStopFailed
@@ -308,6 +314,11 @@ func (m *Manager) endRestored(in *instance, why string) {
 			log.Warn("the fleet could not stop an engine of the daemon before this one; the process may still run",
 				"error", err.Error())
 		}
+		if unchecked {
+			failure.Message += " " + groupUncheckedNote
+		}
+	} else {
+		log.Info("an engine of the daemon before this one has ended while no daemon ran")
 	}
 	stoppedAt := m.clock.Now().UTC()
 	in.snap.State = apitypes.InstanceStopped
@@ -318,6 +329,10 @@ func (m *Manager) endRestored(in *instance, why string) {
 	}
 }
 
+// groupUncheckedNote ends the message of an engine whose group the fleet
+// could not check: processes that the engine started may still run.
+const groupUncheckedNote = "Spork could not check for processes that the engine started."
+
 // errEarlierStopFailed is the stop error of an instance of the state file
 // whose end an earlier daemon could not confirm.
 var errEarlierStopFailed = errors.New("an earlier daemon could not confirm that the engine process ended")
@@ -325,20 +340,24 @@ var errEarlierStopFailed = errors.New("an earlier daemon could not confirm that 
 // confirmRestored stops, once, the process of an instance of the state file
 // whose end an earlier daemon could not confirm. When the process is gone,
 // the instance no longer blocks a start. Otherwise it stays as it is.
+// An identity with a group is stopped also when its first process is gone, so
+// the processes that it left end too (D81).
 func (m *Manager) confirmRestored(in *instance) {
 	log := m.log.With("instance", in.id, "pid", in.identity.PID)
 	code, message := apitypes.FailureEndedWhileAway, "The engine ended while the Spork daemon did not run."
-	if m.procs.Alive(in.identity) {
+	alive := m.procs.Alive(in.identity)
+	if alive || in.identity.Group != "" {
 		err := m.procs.Stop(context.Background(), in.identity, proc.StopOptions{
 			Grace:     in.stopRule.Grace,
 			Helper:    m.helper,
 			FromStart: in.fromStart,
 		})
+		unchecked := m.groupNotChecked(in, err)
 		switch {
-		case err == nil:
+		case (err == nil || unchecked) && alive:
 			code = apitypes.FailureDaemonRestarted
 			message = "The Spork daemon started again and stopped this engine, whose end an earlier stop could not confirm."
-		case errors.Is(err, proc.ErrIdentityMismatch):
+		case err == nil || unchecked || errors.Is(err, proc.ErrIdentityMismatch):
 		default:
 			// One try is all: the daemon must start. A stop of the instance
 			// tries again.
@@ -346,6 +365,9 @@ func (m *Manager) confirmRestored(in *instance) {
 			log.Warn("the fleet could not stop an engine whose end an earlier daemon could not confirm; the process may still run",
 				"error", err.Error())
 			return
+		}
+		if unchecked {
+			message += " " + groupUncheckedNote
 		}
 	}
 	in.stopErr = nil

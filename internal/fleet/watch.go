@@ -88,7 +88,7 @@ func (m *Manager) watch(in *instance) {
 	// stop, the load is over with no success, or the Manager closes.
 	select {
 	case ended := <-exited:
-		m.finish(in, why, &ended, nil)
+		m.finish(in, why, &ended, m.endLeft(in))
 		return
 	default:
 	}
@@ -106,6 +106,8 @@ func (m *Manager) watch(in *instance) {
 	case errors.Is(err, proc.ErrIdentityMismatch):
 		// The process ID belongs to another process now, so the engine has
 		// ended. That other process is not ours to stop.
+		err = nil
+	case m.groupNotChecked(in, err):
 		err = nil
 	case m.ctx.Err() != nil:
 		// The Manager closed, and the hard end failed too. The state file
@@ -140,6 +142,43 @@ func (m *Manager) stopEngine(in *instance) error {
 	defer cancel()
 	opts.Grace = 0
 	return m.procs.Stop(ctx, in.identity, opts)
+}
+
+// endLeft ends what is left of the group of an engine whose first process has
+// ended by itself, and returns why the fleet cannot confirm that the group is
+// empty, or nil. A worker can outlive the first process and keep its memory.
+// The stop has no grace time: proc asks no member of a group to stop. While
+// the Manager closes, it runs again under closeReserve, as in stopEngine.
+func (m *Manager) endLeft(in *instance) error {
+	if in.identity.Group == "" {
+		return nil
+	}
+	m.log.Info("the first process of an engine has ended; the fleet ends the processes that it left",
+		"instance", in.id, "pid", in.identity.PID)
+	opts := proc.StopOptions{Helper: m.helper, FromStart: in.fromStart}
+	err := m.procs.Stop(m.ctx, in.identity, opts)
+	if err != nil && m.ctx.Err() != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), closeReserve)
+		err = m.procs.Stop(ctx, in.identity, opts)
+		cancel()
+	}
+	if err == nil || errors.Is(err, proc.ErrIdentityMismatch) || m.groupNotChecked(in, err) {
+		return nil
+	}
+	return err
+}
+
+// groupNotChecked reports whether err says only that the group of the engine
+// cannot be checked, and logs it. proc returns proc.ErrGroupNotFound after it
+// has stopped the tree, and no later stop can check that group either. So the
+// engine counts as ended: a place that no check can free blocks every load.
+func (m *Manager) groupNotChecked(in *instance, err error) bool {
+	if !errors.Is(err, proc.ErrGroupNotFound) {
+		return false
+	}
+	m.log.Warn("the fleet cannot check for processes that an engine started; it counts the engine as ended",
+		"instance", in.id, "pid", in.identity.PID)
+	return true
 }
 
 // closeGrace returns the grace time of a stop of the instance: the one of

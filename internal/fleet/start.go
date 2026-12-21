@@ -263,12 +263,16 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 	in.wakeCtx, in.wake = context.WithCancel(m.ctx)
 	undo = append(undo, in.wake)
 
+	// The group lets a stop end the processes that the engine starts, also
+	// after its first process has ended (D81). A start that cannot make a
+	// group runs without one, and proc logs a warning.
 	in.identity, err = m.procs.Start(ctx, proc.Spec{
 		Program: plan.Executable,
 		Args:    plan.Args,
 		Env:     plan.Env,
 		Dir:     plan.Dir,
 		LogFile: in.logFile,
+		Group:   true,
 	})
 	if err != nil {
 		return apitypes.Instance{}, seq, fmt.Errorf("start the engine process: %w", err)
@@ -469,7 +473,7 @@ func (m *Manager) endFailedStart(ctx context.Context, in *instance) error {
 	defer cancel()
 	// No grace time: the engine has done no work that it could lose.
 	err := m.procs.Stop(stopCtx, in.identity, proc.StopOptions{Helper: m.helper, FromStart: true})
-	if err == nil || errors.Is(err, proc.ErrIdentityMismatch) {
+	if err == nil || errors.Is(err, proc.ErrIdentityMismatch) || m.groupNotChecked(in, err) {
 		return nil
 	}
 	m.log.WarnContext(ctx, "the fleet could not end the engine process of a start that failed; the process may still run",
