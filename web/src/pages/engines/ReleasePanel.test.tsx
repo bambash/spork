@@ -9,6 +9,8 @@ import {
   EngineChecksumForge,
   EngineChecksumPublisher,
   EngineChecksumSigned,
+  EngineReleaseBlockedNotAccepted,
+  type EngineRepository,
   type Engine,
   type EngineInstall,
   type EngineInstallation,
@@ -18,6 +20,7 @@ import {
 import { PrefsProvider } from "../../app/prefs";
 import { signedInApi, type TestApi } from "../../test/api";
 import { FakeDaemon, fakeMeta } from "../../test/fakeDaemon";
+import { openParts } from "../../test/openParts";
 import { Engines } from "./Engines";
 
 let current: TestApi | null = null;
@@ -26,20 +29,6 @@ afterEach(() => {
   current?.api.stop();
   current = null;
 });
-
-/** Opens each closed part of the page, the way a person does: the rows, the details, and the folders. */
-async function openParts(): Promise<void> {
-  const user = userEvent.setup();
-  for (let pass = 0; pass < 3; pass++) {
-    const closed = screen.queryAllByRole("button", { expanded: false });
-    if (closed.length === 0) {
-      return;
-    }
-    for (const button of closed) {
-      await user.click(button);
-    }
-  }
-}
 
 /** Renders the page. By default every closed part is opened, so a test reads the content; pass false to see the default view. */
 async function renderEngines(daemon: FakeDaemon, opened = true) {
@@ -654,9 +643,33 @@ describe("the action of the recommended engine", () => {
     const user = userEvent.setup();
     await renderEngines(daemon, false);
     const action = await screen.findByRole("region", { name: "Releases" });
-    await user.click(within(action).getByRole("button", { name: "Check for releases" }));
+    await user.click(await within(action).findByRole("button", { name: "Check for releases" }));
     expect(await within(action).findByRole("button", { name: "Install Basalt 0.10.0" })).toBeInTheDocument();
     expect(within(action).getByRole("button", { name: "Check for updates" })).toBeInTheDocument();
+    expect(screen.getByText("Install it here, or use a copy that is already on this machine.")).toBeInTheDocument();
+  });
+
+  test("a release that waits for the acceptance says so, and a button opens the details at the accept step", async () => {
+    const blocked: EngineRelease = {
+      ...newer, checksum: EngineChecksumForge, verified: false, signed: false, installable: false,
+      blocked: EngineReleaseBlockedNotAccepted,
+    };
+    const daemon = installDaemon(releasesOf([blocked, older]));
+    daemon.engineRepositories.basalt = { ...(daemon.engineRepositories.basalt as EngineRepository), trust: "not_accepted" };
+    const user = userEvent.setup();
+    await renderEngines(daemon, false);
+    const action = await screen.findByRole("region", { name: "Releases" });
+    expect(within(action).getByRole("button", { name: "Update Basalt to 0.10.0" })).toBeDisabled();
+
+    await user.click(within(action).getByRole("button", { name: "Open Details and sources to accept the repository" }));
+    const accept = await screen.findByRole("button", { name: "Accept unverified installs" });
+    expect(accept).toHaveFocus();
+    expect(screen.getByRole("button", { name: /^Details and sources/, expanded: true })).toBeInTheDocument();
+
+    await user.click(accept);
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "Accept" }));
+    await waitFor(() => expect(within(action).getByRole("button", { name: "Update Basalt to 0.10.0" })).toBeEnabled());
   });
 
   test("the action and the details render apart, and an install still asks first for an unverified release", async () => {

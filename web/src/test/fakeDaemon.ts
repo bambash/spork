@@ -56,7 +56,13 @@ import {
 } from "../api/types.gen";
 import type { ControlSettings, DoctorFinding, DoctorFix, DoctorReport, UpdateSettings } from "../api/types.gen";
 import type { Integration, IntegrationList, IntegrationTestResult } from "../api/types.gen";
-import { EngineRepoAccepted, EngineRepoNotAccepted, EngineRepoVerified, type EngineRepository } from "../api/types.gen";
+import {
+  EngineRepoAccepted,
+  EngineRepoNotAccepted,
+  EngineRepoVerified,
+  EngineReleaseBlockedNotAccepted,
+  type EngineRepository,
+} from "../api/types.gen";
 import { markSecret } from "./fetchLog";
 
 /** The repository settings of the three engines, as a daemon with no setting saved answers them. Invented values. */
@@ -738,6 +744,12 @@ export class FakeDaemon {
   readonly repositorySaves: unknown[] = [];
   /** Set to refuse the next save of a repository with this error. A field goes into the detail. */
   refuseRepository: { status: number; code: string; message: string; field?: string } | null = null;
+  /** Set to make every read of the repository of an engine fail, as a daemon whose config file cannot be read does. */
+  failRepositoryRead = false;
+  /** Set to make every read of the release list of an engine fail. */
+  failReleaseRead = false;
+  /** Set to make a check for releases fail, as a daemon that cannot reach the publisher does. */
+  failReleaseCheck = false;
   /** The lines of the engine log that the log route sends. */
   logLines: string[] = ["fake engine: listening", "fake engine: model read"];
   /** The vitals samples, oldest first. The history route sends them all, the vitals route the last. */
@@ -1732,6 +1744,12 @@ export class FakeDaemon {
     }
     if (kind === "releases" && method === "GET" && job === undefined) {
       const refresh = params.get("refresh") === "true";
+      if (this.failReleaseRead) {
+        return error(500, "engine_releases_unreadable", "Invented: the release list cannot be read.");
+      }
+      if (refresh && this.failReleaseCheck) {
+        return error(503, "release_check_offline", "Invented: Spork cannot reach the publisher.");
+      }
       this.releaseReads.push(refresh ? "refresh" : "cache");
       const saved = this.engineReleases[engineId] ?? {
         channel: "",
@@ -1814,6 +1832,9 @@ export class FakeDaemon {
       return error(404, "engine_channel_not_found", `Spork follows no repository for the engine ${engineId}.`);
     }
     if (method === "GET") {
+      if (this.failRepositoryRead) {
+        return error(500, "engine_repository_unreadable", "Invented: the config file cannot be read.");
+      }
       return json(200, { ...saved, can_change: this.localSessions });
     }
     const refused = this.#refuseRemote();
@@ -1840,6 +1861,16 @@ export class FakeDaemon {
       trust: verified ? EngineRepoVerified : accept ? EngineRepoAccepted : EngineRepoNotAccepted,
     };
     this.engineRepositories[engineId] = next;
+    // An acceptance lets the releases of the repository install, as the next read of the daemon shows.
+    const releases = this.engineReleases[engineId];
+    if (accept && releases !== undefined) {
+      this.engineReleases[engineId] = {
+        ...releases,
+        releases: releases.releases.map((release) =>
+          release.blocked === EngineReleaseBlockedNotAccepted ? { ...release, blocked: "", installable: true } : release,
+        ),
+      };
+    }
     return json(200, { ...next, can_change: true });
   }
 

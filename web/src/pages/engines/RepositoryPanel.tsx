@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useRef, useState, type FormEvent, type ReactNode, type Ref } from "react";
 
 import {
   EngineRepoAccepted,
@@ -16,14 +16,12 @@ import { Notice } from "../../ui/Notice";
 import { Segmented } from "../../ui/Segmented";
 import { Spinner } from "../../ui/Spinner";
 import { TextField } from "../../ui/TextField";
-import { isNotAvailable } from "../serve/fleet";
 import { messageOf } from "../serve/Serve";
 import { isLocalRefusal } from "../settings/workbench";
 import styles from "./Engines.module.css";
 import {
   chosenSource,
   fieldErrorOf,
-  hasNoRepository,
   isDefaultRepository,
   sourceChoiceLabel,
   trustLabel,
@@ -47,7 +45,15 @@ type Action = "repo" | "accept" | "withdraw";
  * back. A session of another device sees the state and why it cannot change
  * it.
  */
-function RepositoryView({ engine, repo }: { readonly engine: Engine; readonly repo: EngineRepository }) {
+function RepositoryView({
+  engine,
+  repo,
+  acceptRef,
+}: {
+  readonly engine: Engine;
+  readonly repo: EngineRepository;
+  readonly acceptRef?: Ref<HTMLButtonElement> | undefined;
+}) {
   const t = useT();
   const save = useSaveEngineRepository(engine.id);
   const [text, setText] = useState(repo.saved);
@@ -112,7 +118,12 @@ function RepositoryView({ engine, repo }: { readonly engine: Engine; readonly re
         <>
           {showTrust && repo.trust === EngineRepoNotAccepted ? (
             <div className={styles.actions}>
-              <Button size="small" busy={save.isPending && action === "accept"} onClick={() => setAsking(true)}>
+              <Button
+                ref={acceptRef}
+                size="small"
+                busy={save.isPending && action === "accept"}
+                onClick={() => setAsking(true)}
+              >
                 {t("engines.repo.accept.open")}
               </Button>
             </div>
@@ -224,36 +235,26 @@ function RepositoryView({ engine, repo }: { readonly engine: Engine; readonly re
  * a repository setting shows nothing. The releases sit in their own panel,
  * and a problem of the repository shows outside the details, on the card.
  */
-export function RepositoryPanel({ engine }: RepositoryPanelProps) {
+export function RepositoryPanel({
+  engine,
+  acceptRef,
+}: RepositoryPanelProps & { readonly acceptRef?: Ref<HTMLButtonElement> | undefined }) {
   const t = useT();
   const repo = useEngineRepository(engine.id);
-  if (repo.isError && (hasNoRepository(repo.error) || isNotAvailable(repo.error))) {
+  // A read that fails shows outside the details, with its Try again, on the engine card.
+  if (repo.isError) {
     return null;
   }
 
   let body: ReactNode;
-  if (repo.isError) {
-    body = (
-      <Notice
-        kind="failure"
-        title={t("engines.repo.readFailed")}
-        actions={
-          <Button size="small" onClick={() => void repo.refetch()}>
-            {t("action.tryAgain")}
-          </Button>
-        }
-      >
-        {messageOf(t, repo.error)}
-      </Notice>
-    );
-  } else if (repo.data === undefined) {
+  if (repo.data === undefined) {
     body = (
       <p className={styles.quiet}>
         <Spinner size={16} /> {t("engines.repo.reading")}
       </p>
     );
   } else {
-    body = <RepositoryView engine={engine} repo={repo.data} />;
+    body = <RepositoryView engine={engine} repo={repo.data} acceptRef={acceptRef} />;
   }
 
   return (

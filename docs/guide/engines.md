@@ -52,8 +52,8 @@ To add a folder:
 When an engine has more than one copy, one of them is the **Default**. Open **Details and sources**, and
 select **Make default** on another copy to switch. A model that runs keeps the copy it started with until you load it again.
 
-**Remove from Spork** drops a copy that you added from the list. Spork never deletes the files of a copy that it
-did not install.
+Open **Details and sources** and select **Remove from Spork** to drop a copy that you added. Spork never
+deletes the files of a copy that it did not install.
 
 ## Install and update Basalt
 
@@ -74,8 +74,8 @@ libraries.
 To install a release:
 
 1. Open the **Engines** page.
-2. On Basalt, select **Check for releases**. Spork reads the list of releases. When a copy of Basalt
-   exists, the button reads **Check for updates**.
+2. On Basalt, select **Check for releases**. Spork reads the list of releases. After a check, the button
+   reads **Check for updates**.
 3. Select **Update Basalt to <version>** to install the release and make it the default. Select
    **Install Basalt <version>** to install it and keep the current default.
 4. Follow the steps of the install on the page. Spork reads and verifies the release, checks the
@@ -91,8 +91,8 @@ on the **Settings** page, or run `spork config set updates.check false`.
 
 ## Install and update llama.cpp
 
-Spork installs llama.cpp from one of two builds. Each build comes from its own repository. You choose
-the build on the **Engines** page, under **Repository**.
+Spork installs llama.cpp from one of two builds, each from its own repository. You choose the build in the
+**Repository** part of **Details and sources** on llama.cpp.
 
 | | Upstream | Unsloth |
 |---|---|---|
@@ -116,10 +116,10 @@ To install a release:
 2. Open **Details and sources**. In the **Repository** part, under **Build**, select **Upstream: ggml-org/llama.cpp** or
    **Unsloth: unslothai/llama.cpp**.
 3. Select **Save repository**.
-4. If the page says that the repository is not accepted, select **Accept unverified installs**.
-   Read the dialog, and select **Accept**.
-5. Select **Check for releases**. Spork reads the list of releases. When a copy of llama.cpp
-   exists, the button reads **Check for updates**.
+4. If the page says that the repository is not accepted, open **Details and sources**, select
+   **Accept unverified installs**, read the dialog, and select **Accept**.
+5. Select **Check for releases**. Spork reads the list of releases. After a check, the button reads
+   **Check for updates**.
 6. Select **Install llama.cpp <version>** to install the release and keep the current default. Select
    **Update llama.cpp to <version>** to install it and make it the default.
 7. Read the dialog **Install a release that Spork cannot verify?**, and select the same button in it.
@@ -174,10 +174,11 @@ confirm.
 ### Steps
 
 1. Open the **Engines** page, and open vLLM under **Other engines**.
-2. Select **Check for releases**. Spork reads the list of releases. When a copy of vLLM exists, the
-   button reads **Check for updates**.
-3. If the page says that the repository is not accepted, select **Accept unverified installs**, read the dialog,
-   and select **Accept**.
+2. Select **Check for releases**. Spork reads the list of releases. After a check, the button reads
+   **Check for updates**.
+3. If the page says that the repository is not accepted, open **Details and sources**, select
+   **Accept unverified installs**, read the dialog, and select **Accept**. The install button turns on
+   without a reload.
 4. Select the button of the release. It reads **Install vLLM <version>**, or **Update vLLM to <version>**
    when a default copy exists.
 5. Read the dialog. It states what the install does.
@@ -207,7 +208,8 @@ The sizes and the time are estimates. The dialog shows them with **about**.
 ### Where the files go
 
 Spork puts the copy of vLLM, its Python environment, and its download cache inside the Spork home
-folder. To remove the copy, select **Remove from Spork** on the copy on the **Engines** page.
+folder. To remove the copy, open **Details and sources** on the **Engines** page, and select **Remove from Spork**
+on the copy.
 Spork deletes the folder that it installed.
 
 The first start of a model builds a disk cache of about 29 GB for that model. The

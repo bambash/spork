@@ -9,6 +9,7 @@ import type { Engine, EngineRepository } from "../../api/types.gen";
 import { PrefsProvider } from "../../app/prefs";
 import { signedInApi, type TestApi } from "../../test/api";
 import { FakeDaemon, fakeMeta } from "../../test/fakeDaemon";
+import { openParts } from "../../test/openParts";
 import { Engines } from "./Engines";
 
 let current: TestApi | null = null;
@@ -17,20 +18,6 @@ afterEach(() => {
   current?.api.stop();
   current = null;
 });
-
-/** Opens each closed part of the page, the way a person does: the rows, the details, and the folders. */
-async function openParts(): Promise<void> {
-  const user = userEvent.setup();
-  for (let pass = 0; pass < 3; pass++) {
-    const closed = screen.queryAllByRole("button", { expanded: false });
-    if (closed.length === 0) {
-      return;
-    }
-    for (const button of closed) {
-      await user.click(button);
-    }
-  }
-}
 
 /** Renders the page. By default every closed part is opened, so a test reads the content; pass false to see the default view. */
 async function renderEngines(daemon: FakeDaemon, opened = true) {

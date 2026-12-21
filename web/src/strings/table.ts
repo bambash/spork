@@ -641,6 +641,8 @@ export const table = {
   "engines.fact.version": "Version",
   "engines.unknown": "Not known",
   "engines.notFound.hint": "Install it here, or use a copy that is already on this machine.",
+  "engines.notFound.copyOnly": "Spork uses a copy that is already on this machine.",
+  "engines.release.openAccept": "Open Details and sources to accept the repository",
   "engines.models": "Models on this machine for this engine: {count}",
   "engines.folders.title": "Engine folders",
   "engines.folders.intro":
@@ -1480,7 +1482,7 @@ export const table = {
   "engines.release.checkedAt": "Last checked {time}.",
   "engines.release.neverChecked": "Spork has not checked for releases yet. It checks only when you ask.",
   "engines.release.checkFailed": "Spork could not check for updates",
-  "engines.release.none": "The channel has no release that Spork can install.",
+  "engines.release.none": "The repository has no release that Spork can install.",
   "engines.release.newest": "Newest release: {version}.",
   "engines.release.published": "Published {date}.",
   "engines.release.installed": "{engine} {version} is installed.",

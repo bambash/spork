@@ -48,6 +48,7 @@ export function Button({
   return (
     <button
       type={type}
+      data-variant={variant}
       className={cx(styles.button, styles[variant], size === "small" && styles.small, className)}
       aria-busy={busy || undefined}
       aria-disabled={busy || undefined}
