@@ -98,7 +98,13 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 	// A swap stops the instance that it replaces only now, with the place
 	// reserved, so no prep job can start between the stop and this start.
 	// The stop returns only when the end of that instance is confirmed.
+	// The gateway may have admitted a request after the first check of the
+	// swap. The count is read here without m.mu, as that check reads it, and
+	// a request in flight refuses the swap with the same error.
 	if note.evict != "" {
+		if m.inFlight(note.evict) > 0 {
+			return apitypes.Instance{}, 0, errBusy(note.evict)
+		}
 		if err := m.stopFor(ctx, note.evict, apitypes.StopReasonSwap); err != nil {
 			return apitypes.Instance{}, 0, err
 		}
