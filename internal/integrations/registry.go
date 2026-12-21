@@ -9,6 +9,7 @@ import (
 
 	"github.com/bambash/spork/internal/integrations/claudecode"
 	"github.com/bambash/spork/internal/integrations/codex"
+	"github.com/bambash/spork/internal/integrations/hermes"
 	"github.com/bambash/spork/internal/integrations/openclaw"
 	"github.com/bambash/spork/internal/integrations/opencode"
 	"github.com/bambash/spork/internal/integrations/pi"
@@ -17,7 +18,7 @@ import (
 // Registry returns every integration, in the order of the page. Add a new
 // tool here; its facts live in its own package.
 func Registry() []Tool {
-	return []Tool{claudeCode(), codexTool(), openCode(), piTool(), openClaw()}
+	return []Tool{claudeCode(), codexTool(), openCode(), piTool(), openClaw(), hermesTool()}
 }
 
 func claudeCode() Tool {
@@ -197,5 +198,37 @@ func openClaw() Tool {
 		LaunchEnv:       func(s Settings) [][2]string { return [][2]string{{openclaw.KeyVar, s.Key}} },
 		LaunchNeedsFile: true,
 		LaunchArgs:      func(Settings) []string { return []string{openclaw.Command} },
+	}
+}
+
+// hermesTool sets the model block of config.yaml. Hermes Agent reads the
+// provider and the model from the file, so the launch passes no arguments.
+func hermesTool() Tool {
+	at := func(key string) []string { return []string{hermes.Block, key} }
+	return Tool{
+		ID: hermes.ID, Title: hermes.Title, DocsURL: hermes.DocsURL, Checked: hermes.Checked,
+		Program: hermes.Program, Dir: hermes.Dir(), File: hermes.File(), Format: FormatYAML,
+		Manual: hermes.Manual, KeyVar: hermes.KeyVar,
+		Note: "Spork sets the model block of config.yaml to the model on Spork, until you undo the change. Spork writes key_env with the value SPORK_API_KEY, and spork launch hermes sets that variable for the run.",
+		Edits: func(s Settings) []Edit {
+			out := []Edit{
+				{Path: at(hermes.KeyProvider), Value: JSONString(hermes.Provider)},
+				{Path: at(hermes.KeyBaseURL), Value: JSONString(s.Origin + "/v1")},
+				{Path: at(hermes.KeyModel), Value: JSONString(s.Model)},
+				{Path: at(hermes.KeyKeyEnv), Value: JSONString(hermes.KeyVar)},
+			}
+			if s.ContextLength > 0 {
+				out = append(out, Edit{Path: at(hermes.KeyContext), Value: strconv.Itoa(s.ContextLength)})
+			}
+			return out
+		},
+		TestAPI: APIOpenAIChat,
+		TestTarget: func(doc []byte) (Target, error) {
+			base, _ := getYAML(doc, at(hermes.KeyBaseURL))
+			model, _ := getYAML(doc, at(hermes.KeyModel))
+			return Target{Origin: strings.TrimSuffix(base, "/v1"), Model: model}, nil
+		},
+		LaunchEnv:       func(s Settings) [][2]string { return [][2]string{{hermes.KeyVar, s.Key}} },
+		LaunchNeedsFile: true,
 	}
 }

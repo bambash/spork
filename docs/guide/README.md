@@ -9,7 +9,7 @@ Read the pages in this order:
 3. [Engines](engines.md): the inference engines that Spork runs, and how it finds, installs, and updates them.
 4. [Models](models.md): the model library, the catalog, Hugging Face search, and downloads.
 5. [Serving](serving.md): the gateway, API keys, load on demand, and idle unload.
-6. [Coding agents](tools.md): set up Claude Code, Codex, and OpenCode, and start them with `spork launch`.
+6. [Coding agents](tools.md): set up Claude Code, Codex, OpenCode, Pi, OpenClaw, and Hermes Agent, and start them with `spork launch`.
 7. [Command reference](cli.md): every command, flag, and setting.
 
 Other pages:

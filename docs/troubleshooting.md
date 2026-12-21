@@ -198,7 +198,7 @@ Check these in order:
 3. **The key.** `invalid_api_key` (401) means that keys exist and the request has none, or a wrong
    or revoked one.
    - Once any key exists, every program needs one.
-   - Codex and OpenCode read the key from `SPORK_API_KEY`: set it, or start them with `spork launch`.
+   - Codex, OpenCode, Pi, and OpenClaw read the key from `SPORK_API_KEY`: set it, or start them with `spork launch`.
 4. **The scope.** `key_scope` (403) means that a key with the scope `inference` asked for the model
    list or for a load. Create a key with `--scope inference+models`.
 5. **The model name.** `model_not_found` (404) means that no loaded model has the name in the

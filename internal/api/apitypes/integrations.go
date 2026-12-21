@@ -79,7 +79,7 @@ type IntegrationFile struct {
 	Path string `json:"path"`
 	// Exists says that the file is there now.
 	Exists bool `json:"exists"`
-	// Format is "json", "jsonc" or "toml".
+	// Format is "json", "jsonc", "toml" or "yaml".
 	Format string `json:"format"`
 }
 

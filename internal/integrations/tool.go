@@ -19,6 +19,9 @@ const (
 	FormatJSONC Format = "jsonc"
 	// FormatTOML is TOML. Strings over more than one line are refused.
 	FormatTOML Format = "toml"
+	// FormatYAML is YAML in block style. The editor sets scalar keys of one
+	// top-level block mapping and refuses every other form.
+	FormatYAML Format = "yaml"
 )
 
 // API names the gateway route that the test of a tool calls.
@@ -62,7 +65,8 @@ type Edit struct {
 	// or "" for the top level. JSON edits leave it empty.
 	Table string
 	// Path is the key. For JSON it is the path from the top object, such as
-	// ["env", "ANTHROPIC_BASE_URL"]. For TOML it has one element.
+	// ["env", "ANTHROPIC_BASE_URL"]. For TOML it has one element. For YAML it
+	// has two elements: the top-level key and the key inside it.
 	Path []string
 	// Value is the value as JSON or TOML text. JSONString and TOMLString
 	// make a string.
@@ -194,6 +198,8 @@ func formatName(f Format) string {
 		return "JSON with comments"
 	case FormatTOML:
 		return "TOML"
+	case FormatYAML:
+		return "YAML"
 	}
 	return string(f)
 }
@@ -212,6 +218,11 @@ func applyEdits(f Format, doc []byte, edits []Edit) ([]byte, error) {
 				return nil, fmt.Errorf("a TOML edit needs one key, not %d", len(e.Path))
 			}
 			out, err = setTOML(out, e.Table, e.Path[0], e.Value)
+		case FormatYAML:
+			if len(e.Path) != 2 {
+				return nil, fmt.Errorf("a YAML edit needs two keys, not %d", len(e.Path))
+			}
+			out, err = setYAML(out, e.Path, e.Value)
 		default:
 			return nil, fmt.Errorf("the format %q is not known", f)
 		}
@@ -249,6 +260,8 @@ func checkFormat(f Format, doc []byte) error {
 		// copy runs the same checks.
 		_, err := setTOML(doc, "", "spork_check", `""`)
 		return err
+	case FormatYAML:
+		return checkYAMLFormat(doc)
 	}
 	return fmt.Errorf("the format %q is not known", f)
 }

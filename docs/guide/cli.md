@@ -22,7 +22,7 @@ The commands, in the order that `spork --help` lists them:
 | `spork keys create NAME [--scope SCOPE]` | Create an API key and print its value once. |
 | `spork keys list` | List the API keys: ID, name, scope, creation time, and last use. |
 | `spork keys revoke ID` | Revoke an API key. Requests with it are refused at once. |
-| `spork launch TOOL [--model MODEL] [-- ARGS...]` | Start a coding agent with the model that Spork serves. `TOOL` is `claude-code`, `codex`, `opencode`, `pi`, or `openclaw`. |
+| `spork launch TOOL [--model MODEL] [-- ARGS...]` | Start a coding agent with the model that Spork serves. `TOOL` is `claude-code`, `codex`, `opencode`, `pi`, `openclaw`, or `hermes`. |
 | `spork models rm MODEL [--yes]` | Delete a model of the main models folder, after a preview. Spork must be running. |
 | `spork open` | Open the workbench in the default browser, signed in. Starts Spork first when it is not running. |
 | `spork password clear` | Clear the workbench password. Sign-in from other devices is then off. |
