@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -46,6 +47,9 @@ type calls struct {
 	protected map[string]bool
 	// lists holds a list for a path, which replaces the default.
 	lists map[string]winsys.AccessList
+	// open holds the openness that the fake rule reports for a folder. A
+	// folder that exists and is not in it is private.
+	open map[string]Openness
 }
 
 func (c *calls) add(s string) { c.log = append(c.log, s) }
@@ -120,6 +124,13 @@ func fakeFolderOps(c *calls, profile string) folderOps {
 			return info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0, nil
 		},
 		profile: func() (string, error) { return profile, nil },
+		openness: func(path string) (Openness, error) {
+			if _, err := os.Stat(path); err != nil {
+				return Openness{}, err
+			}
+			return c.open[path], nil
+		},
+		resolve: func(path string) (string, error) { return path, nil },
 	}
 }
 
@@ -400,5 +411,142 @@ func TestMakeRunLeavesAFileInTheWay(t *testing.T) {
 	var p Problem
 	if !errors.As(err, &p) || p.Code != CodeHomeUnwritable {
 		t.Errorf("error = %#v, want a Problem with the code %s", err, CodeHomeUnwritable)
+	}
+}
+
+var (
+	openToChange = Openness{Change: true, Read: true, Reason: Reason{Holder: HolderOther, Right: RightChange}}
+	openToRead   = Openness{Read: true, Reason: Reason{Holder: HolderOther, Right: RightRead}}
+)
+
+// wantHomeOpen checks a Problem with the code home_open that names the folder
+// and the next step.
+func wantHomeOpen(t *testing.T, err error, folder string) Problem {
+	t.Helper()
+	var p Problem
+	if !errors.As(err, &p) || p.Code != CodeHomeOpen {
+		t.Fatalf("error = %#v, want a Problem with the code %s", err, CodeHomeOpen)
+	}
+	for _, want := range []string{folder, EnvHome} {
+		if !strings.Contains(p.Message, want) {
+			t.Errorf("message %q lacks %q", p.Message, want)
+		}
+	}
+	return p
+}
+
+func TestEnsureRefusesAHomeOpenToChange(t *testing.T) {
+	l := Layout{Home: t.TempDir()}
+	c := calls{open: map[string]Openness{l.Home: openToChange}}
+	p := wantHomeOpen(t, l.ensure(fakeFolderOps(&c, "")), l.Home)
+	if !strings.Contains(p.Message, "spork doctor") {
+		t.Errorf("message %q does not name spork doctor", p.Message)
+	}
+	entries, err := os.ReadDir(l.Home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("Ensure made %d entries in a home that it refused", len(entries))
+	}
+	for _, step := range c.log {
+		if strings.HasPrefix(step, "protect") || strings.HasPrefix(step, "mkdirOwnerOnly") {
+			t.Errorf("step %q on a home that Ensure refused", step)
+		}
+	}
+}
+
+func TestEnsureRefusesAnOpenEnginesOrToolsFolder(t *testing.T) {
+	for _, folder := range []func(Layout) string{Layout.EnginesDir, Layout.ToolsDir} {
+		l := Layout{Home: t.TempDir()}
+		dir := folder(l)
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		c := calls{open: map[string]Openness{dir: openToChange}}
+		wantHomeOpen(t, l.ensure(fakeFolderOps(&c, "")), dir)
+		if _, err := os.Stat(l.RunDir()); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s: the run folder was made in a home that Ensure refused: %v", filepath.Base(dir), err)
+		}
+	}
+}
+
+func TestEnsureRefusesALinkToAnOpenFolder(t *testing.T) {
+	l := Layout{Home: t.TempDir()}
+	target := t.TempDir()
+	if err := os.Mkdir(l.EnginesDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	c := calls{open: map[string]Openness{target: openToChange}}
+	ops := fakeFolderOps(&c, "")
+	// The fake treats the engines folder as a link to target.
+	ops.resolve = func(path string) (string, error) {
+		if path == l.EnginesDir() {
+			return target, nil
+		}
+		return path, nil
+	}
+	wantHomeOpen(t, l.ensure(ops), l.EnginesDir())
+}
+
+func TestEnsureRefusesAnEnginesFolderOnAVolumeWithoutAccessLists(t *testing.T) {
+	l := Layout{Home: t.TempDir()}
+	if err := os.Mkdir(l.EnginesDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var c calls
+	ops := fakeFolderOps(&c, "")
+	ops.keeps = fakeKeeps(l.EnginesDir())
+	p := wantHomeOpen(t, l.ensure(ops), l.EnginesDir())
+	if !strings.Contains(p.Message, "NTFS") {
+		t.Errorf("message %q does not name NTFS", p.Message)
+	}
+}
+
+// A home on a volume without access lists keeps the code and the words of the
+// run folder rule.
+func TestEnsureLeavesAHomeWithoutAccessListsToTheRunRule(t *testing.T) {
+	l := Layout{Home: t.TempDir()}
+	var c calls
+	ops := fakeFolderOps(&c, "")
+	ops.keeps = fakeKeeps(l.Home)
+	wantNoAccessLists(t, l.ensure(ops))
+}
+
+func TestEnsureAcceptsAFolderOpenToReading(t *testing.T) {
+	l := Layout{Home: t.TempDir()}
+	if err := os.Mkdir(l.EnginesDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	c := calls{open: map[string]Openness{l.Home: openToRead, l.EnginesDir(): openToRead}}
+	if err := l.ensure(fakeFolderOps(&c, "")); err != nil {
+		t.Fatalf("ensure: %v", err)
+	}
+	if _, err := os.Stat(l.ToolsDir()); err != nil {
+		t.Errorf("the tools folder was not made: %v", err)
+	}
+}
+
+// A list that cannot be read is no proof of an open folder, so Ensure does not
+// refuse on it.
+func TestEnsureAcceptsAFolderItCannotRead(t *testing.T) {
+	l := Layout{Home: t.TempDir()}
+	var c calls
+	ops := fakeFolderOps(&c, "")
+	ops.openness = func(string) (Openness, error) { return Openness{}, errors.New("access is denied") }
+	if err := l.ensure(ops); err != nil {
+		t.Fatalf("ensure: %v, want no refusal for a list that cannot be read", err)
+	}
+}
+
+func TestEnsurePassesAHomeThatItMakes(t *testing.T) {
+	parent := t.TempDir()
+	l := Layout{Home: filepath.Join(parent, "data", "spork")}
+	var c calls
+	if err := l.ensure(fakeFolderOps(&c, filepath.Join(parent, "profile"))); err != nil {
+		t.Fatalf("ensure: %v", err)
+	}
+	if !c.has("mkdirOwnerOnly spork") {
+		t.Errorf("steps %q, want the home made owner only", c.log)
 	}
 }

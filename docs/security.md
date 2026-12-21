@@ -142,6 +142,22 @@ people use, open the workbench with `spork open`, which makes the full check.
 A secret never shows in a command line, a log, an error, an API answer, or the workbench after its
 creation.
 
+## Who can change the home folder
+
+Spork runs engines and tools from its home folder. At each start, Spork checks who can change the home folder, `engines`, and `tools`.
+
+| What Spork finds | What Spork does |
+|---|---|
+| Another account owns the folder, or can change files in it | Spork does not start. The error code is `home_open`. `spork doctor` shows a failure. |
+| Another account can read files in the folder | Spork starts. `spork doctor` shows a warning. |
+| Spork cannot read who has access to the folder | Spork starts. `spork doctor` shows a warning. |
+| Only your account, SYSTEM, and Administrators have access | Spork starts. |
+
+- On Linux, the folder is open when a user other than you or `root` owns it, or when its mode has a group or other write bit.
+- The `run` folder holds the secrets. It admits your account, SYSTEM, and Administrators only, wherever the home folder is.
+- A home folder that Spork creates passes the check. Spork never changes the access rules of a folder that you made.
+- To fix a refused home, set `SPORK_HOME` to a folder that does not exist yet. Spork creates it with access for your account only. Install the engines again in the new home.
+
 ## What Spork sends out of the machine
 
 Spork goes online by itself for two things only: the daily check for new engine releases, and the

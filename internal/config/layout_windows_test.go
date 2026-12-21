@@ -405,3 +405,31 @@ func TestCheckHomeAccessOnWindowsEntryKinds(t *testing.T) {
 		})
 	}
 }
+
+// TestEnsureRefusesAnOpenHomeOnWindows gives the users group the right to
+// change a home that the test made. Ensure refuses it, makes nothing in it,
+// and leaves its list as it was.
+func TestEnsureRefusesAnOpenHomeOnWindows(t *testing.T) {
+	dir := needAccessLists(t)
+	home := filepath.Join(dir, "spork")
+	if err := os.Mkdir(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	setUsersEntryOn(t, home, 0x001F01FF) // FILE_ALL_ACCESS
+	before := accessOf(t, home)
+	err := Layout{Home: home}.Ensure()
+	var p Problem
+	if !errors.As(err, &p) || p.Code != CodeHomeOpen {
+		t.Fatalf("error = %#v, want a Problem with the code %s", err, CodeHomeOpen)
+	}
+	entries, err := os.ReadDir(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("Ensure made %d entries in a home that it refused", len(entries))
+	}
+	if after := accessOf(t, home); !reflect.DeepEqual(before, after) {
+		t.Errorf("Ensure changed the access list: %d entries before, %d after", len(before.Entries), len(after.Entries))
+	}
+}

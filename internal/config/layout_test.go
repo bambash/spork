@@ -106,6 +106,11 @@ func TestEnsureCreatesTheFolders(t *testing.T) {
 func TestEnsureLeavesWhatExists(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "spork")
 	l := Layout{Home: home}
+	// The home is private, so Ensure accepts it whatever the umask is. Only
+	// the state folder gets the wider mode.
+	if err := os.Mkdir(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(l.StateDir(), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -258,5 +263,53 @@ func TestUncreatable(t *testing.T) {
 		if !errors.Is(err, tt.cause) {
 			t.Errorf("%s: the error does not keep its cause", tt.name)
 		}
+	}
+}
+
+// TestEnsureRefusesAnOpenHomeOnLinux changes the mode of a home that the test
+// made. Ensure refuses a group or other write bit, accepts a read bit, and
+// leaves the mode as it was.
+func TestEnsureRefusesAnOpenHomeOnLinux(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the mode bits of a folder are read on Linux; the fakes and the hardware tests cover Windows")
+	}
+	home := filepath.Join(t.TempDir(), "spork")
+	if err := os.Mkdir(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	l := Layout{Home: home}
+	for _, mode := range []os.FileMode{0o777, 0o770, 0o720, 0o702} {
+		if err := os.Chmod(home, mode); err != nil {
+			t.Fatal(err)
+		}
+		err := l.Ensure()
+		var p Problem
+		if !errors.As(err, &p) || p.Code != CodeHomeOpen {
+			t.Errorf("mode %o: error = %#v, want a Problem with the code %s", mode, err, CodeHomeOpen)
+		}
+		if _, err := os.Stat(l.RunDir()); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("mode %o: the run folder was made in a home that Ensure refused", mode)
+		}
+		info, err := os.Stat(home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != mode {
+			t.Errorf("Ensure changed the mode to %o, want %o", info.Mode().Perm(), mode)
+		}
+	}
+	if err := os.Chmod(home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Ensure(); err != nil {
+		t.Fatalf("Ensure of a home that others can only read: %v", err)
+	}
+	if err := os.Chmod(l.EnginesDir(), 0o770); err != nil {
+		t.Fatal(err)
+	}
+	err := l.Ensure()
+	var p Problem
+	if !errors.As(err, &p) || p.Code != CodeHomeOpen || !strings.Contains(p.Message, l.EnginesDir()) {
+		t.Errorf("error = %#v, want a Problem with the code %s that names the engines folder", err, CodeHomeOpen)
 	}
 }
