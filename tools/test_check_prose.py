@@ -5,10 +5,14 @@ Run from the repository root: python3 -m unittest discover -s tools -p test_chec
 
 from __future__ import annotations
 
+import io
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -204,6 +208,61 @@ class HeadingTest(unittest.TestCase):
 
     def test_a_hyphenated_word_must_be_lower_case(self) -> None:
         self.assertEqual(len(problems("# Read the Windows-only notes\n")), 1)
+
+
+class PageListTest(unittest.TestCase):
+    """The page list of check_prose.py, run in a temporary git repository."""
+
+    ALL = [
+        "README.md",
+        "docs/troubleshooting.md",
+        "docs/security.md",
+        "docs/api.md",
+        "docs/devices.md",
+        "docs/guide/install.md",
+        "docs/non-affiliation.txt",
+    ]
+
+    def repo(self, names: list[str]) -> Path:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+        (root / "tools").mkdir()
+        shutil.copy(check_prose.RULES, root / "tools" / "prose-rules.json")
+        for name in names:
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("# Page\n\nA short page.\n", encoding="utf-8")
+            subprocess.run(["git", "add", "--", name], cwd=root, check=True)
+        return root
+
+    def status(self, root: Path) -> tuple[int, str]:
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = check_prose.run(root)
+        return code, out.getvalue()
+
+    def test_zero_pages_fails(self) -> None:
+        code, text = self.status(self.repo([]))
+        self.assertEqual(code, 1)
+        self.assertIn("no tracked page", text)
+
+    def test_a_missing_single_file_entry_fails_and_names_it(self) -> None:
+        names = [name for name in self.ALL if name != "docs/api.md"]
+        code, text = self.status(self.repo(names))
+        self.assertEqual(code, 1)
+        self.assertIn("docs/api.md: no tracked file for this entry of the page list", text)
+
+    def test_all_entries_tracked_passes(self) -> None:
+        code, text = self.status(self.repo(self.ALL))
+        self.assertEqual(code, 0, text)
+        self.assertIn("Checked the prose of 6 files", text)
+
+    def test_a_folder_pattern_needs_no_single_file(self) -> None:
+        files, problems = check_prose.page_problems(self.repo(["README.md", "docs/troubleshooting.md", "docs/security.md", "docs/api.md", "docs/devices.md"]))
+        self.assertEqual(problems, [])
+        self.assertEqual(len(files), 5)
 
 
 class RealRulesTest(unittest.TestCase):

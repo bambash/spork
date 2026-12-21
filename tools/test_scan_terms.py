@@ -103,6 +103,32 @@ class ScanTest(unittest.TestCase):
         self.assertEqual(scan_terms.scan("a/zorbs/b.txt", b"ok\n", WORD_TERMS), [])
 
 
+class TermRuleTest(unittest.TestCase):
+    """The rule of term_pattern. The same rule is tested in site/test/terms.test.mjs."""
+
+    def hits(self, term: str, line: str) -> list[str]:
+        return scan_terms.scan("notes.txt", line.encode(), [term])
+
+    def test_passes_a_term_inside_a_longer_word(self) -> None:
+        for line in ("barn", "crowbar", "crowBar"):
+            with self.subTest(line=line):
+                # Case does not matter, so crowBar is lower-cased to crowbar first and passes.
+                self.assertEqual(self.hits("bar", line), [])
+
+    def test_fails_a_term_as_a_word_in_any_case_or_next_to_a_boundary(self) -> None:
+        for line in ("bar", "BAR", "bar2", "2bar", "bar_backup", "my_bar", "bar-code", "the bar.", "x/bar/y"):
+            with self.subTest(line=line):
+                self.assertEqual(self.hits("bar", line), ["notes.txt:1: holds term number 1"])
+
+    def test_a_term_that_starts_with_a_dot_has_no_condition_before_it(self) -> None:
+        self.assertEqual(self.hits(".bar", "foo.bar"), ["notes.txt:1: holds term number 1"])
+        self.assertEqual(self.hits(".bar", "foo.barn"), [])
+
+    def test_a_term_that_ends_with_a_hyphen_has_no_condition_after_it(self) -> None:
+        self.assertEqual(self.hits("bar-", "bar-x"), ["notes.txt:1: holds term number 1"])
+        self.assertEqual(self.hits("bar-", "crowbar-x"), [])
+
+
 class MainTest(unittest.TestCase):
     def run_main(self, env: dict[str, str], argv: list[str]) -> int:
         with mock.patch.dict(os.environ, env, clear=False), redirect_stdout(

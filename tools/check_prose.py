@@ -308,19 +308,42 @@ def page_files(repo: Path = REPO) -> list[str]:
     return sorted(name for name in result.stdout.decode("utf-8").split("\0") if name)
 
 
-def main() -> int:
-    rules = load_rules()
-    files = page_files()
-    problems: list[str] = []
+def page_problems(repo: Path = REPO) -> tuple[list[str], list[str]]:
+    """Returns the pages that the check reads and the problems of the page list.
+
+    A single-file entry of PAGES with no tracked file is a problem, so a renamed
+    page cannot leave the check unseen. Zero pages is a problem too.
+    """
+    files = page_files(repo)
+    tracked = set(files)
+    problems = []
+    for entry in PAGES:
+        if any(mark in entry for mark in "*?["):
+            continue
+        if entry not in tracked:
+            problems.append(f"{entry}: no tracked file for this entry of the page list")
+    if not files:
+        problems.append("no tracked page: the check would read nothing")
+    return files, problems
+
+
+def run(repo: Path = REPO) -> int:
+    """Checks the pages of repo, prints the problems, and returns the exit status."""
+    rules = load_rules(repo / "tools" / "prose-rules.json")
+    files, problems = page_problems(repo)
     for name in files:
-        text = (REPO / name).read_text(encoding="utf-8")
-        problems.extend(check_text(name, text, rules))
+        text = (repo / name).read_text(encoding="utf-8")
+        problems.extend(check_text(name, text, rules, repo))
     for problem in problems:
         print(problem)
     if problems:
         return 1
     print(f"Checked the prose of {len(files)} files: no problems.")
     return 0
+
+
+def main() -> int:
+    return run()
 
 
 if __name__ == "__main__":

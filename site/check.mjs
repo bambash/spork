@@ -132,9 +132,7 @@ export function readTerms(text = process.env.SITE_FORBIDDEN_TERMS) {
 
 /**
  * Returns a problem for every text file under the roots that holds a term.
- * Case does not matter. A term matches only as a whole word, the rule of
- * tools/scan_terms.py: no ASCII letter, digit or underscore may stand directly
- * before or after it. A hyphen, a dot or a slash does not stop a match.
+ * Case does not matter. A term matches under the rule of termPattern.
  */
 export function checkTerms(roots, terms) {
   const problems = [];
@@ -152,9 +150,49 @@ export function checkTerms(roots, terms) {
   return problems;
 }
 
-/** Returns the pattern that matches a lower-case term as a whole word. */
+/**
+ * Returns the pattern that matches a lower-case term in lower-case text.
+ *
+ * An ASCII letter may not stand before the term when the term starts with a
+ * letter, and may not stand after it when the term ends with a letter. A term
+ * that starts or ends with another character has no condition on that side.
+ * The same rule is in tools/scan_terms.py, in term_pattern. Keep the two in step.
+ */
 export function termPattern(term) {
-  return new RegExp(`(?<![A-Za-z0-9_])${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9_])`);
+  const before = /^[A-Za-z]/.test(term) ? "(?<![A-Za-z])" : "";
+  const after = /[A-Za-z]$/.test(term) ? "(?![A-Za-z])" : "";
+  return new RegExp(`${before}${term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}${after}`);
+}
+
+const NAMED_ENTITIES = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: "\u00a0",
+  mdash: "\u2014",
+  ndash: "\u2013",
+  rsquo: "\u2019",
+  lsquo: "\u2018",
+  rdquo: "\u201d",
+  ldquo: "\u201c",
+  hellip: "\u2026",
+  middot: "\u00b7",
+};
+
+/**
+ * Decodes the named and the numeric character references of a text, each in one
+ * pass, so that "&amp;mdash;" stays the text "&mdash;". An unknown name stays as it is.
+ */
+export function decodeEntities(text) {
+  return text.replace(/&(#x[0-9a-fA-F]+|#\d+|[A-Za-z]+);/g, (whole, name) => {
+    if (name[0] === "#") {
+      const code = name[1] === "x" || name[1] === "X" ? parseInt(name.slice(2), 16) : Number(name.slice(1));
+      return code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+    }
+    return NAMED_ENTITIES[name] ?? whole;
+  });
 }
 
 /** Reads the prose rules that tools/check_prose.py shares with this check. */
@@ -168,16 +206,17 @@ const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input"
 const TEXT_OFF = new Set(["code", "pre", "script", "style"]);
 const TOKEN = /<!--[\s\S]*?-->|<![^>]*>|<(\/?)([A-Za-z][A-Za-z0-9-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>|[^<]+|</g;
 
-/** Returns the visible text of a page: no code, no figure of code, no attribute and no tag. */
+/**
+ * Returns the visible text of a page: no code, no figure of code, no attribute
+ * and no tag. Character references are decoded, so &amp;mdash; is not a dash.
+ */
 export function visibleText(html) {
-  return html
+  const tagless = html
     .replace(/<figure\b[^>]*class="(?:[^"]*\s)?code(?:\s[^"]*)?"[\s\S]*?<\/figure>/g, " ")
     .replace(/<(code|pre|script|style)\b[\s\S]*?<\/\1>/g, " ")
     .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<[^>]*>/g, " ")
-    .replaceAll("&nbsp;", " ")
-    .replace(/\s+/g, " ")
-    .trim();
+    .replace(/<[^>]*>/g, " ");
+  return decodeEntities(tagless).replace(/\s+/g, " ").trim();
 }
 
 /** Counts the words of a text. A word is a token with a letter or a digit. */
@@ -198,9 +237,10 @@ export function parseElements(html) {
     if (rawTag === undefined) {
       if (whole.startsWith("<!") || whole.startsWith("<?")) continue;
       const inCode = stack.some((el) => TEXT_OFF.has(el.tag));
+      const chunk = decodeEntities(whole);
       for (const el of stack) {
-        el.text += whole;
-        if (!inCode) el.prose += whole;
+        el.text += chunk;
+        if (!inCode) el.prose += chunk;
       }
       continue;
     }
@@ -247,7 +287,8 @@ export function runningText(html) {
 }
 
 /** Returns a problem for each banned phrase or pattern, and for an em dash when the rules forbid it. */
-export function prosePhraseProblems(text, rules, where) {
+export function prosePhraseProblems(raw, rules, where) {
+  const text = raw.replaceAll("\u2019", "'");
   const problems = [];
   for (const phrase of rules.banned_phrases) {
     const words = phrase.split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+");
@@ -292,6 +333,14 @@ export function homeWordProblems(html, site, where) {
   return problems;
 }
 
+/**
+ * Returns the problems of a build: the page checks and the term check. The
+ * command line runs this function, so a test of it tests the command line.
+ */
+export function siteProblems(dist, terms, rules = readProseRules(), roots = [dist, SITE, join(REPO, "tools", "site-shots")]) {
+  return [...checkSite(dist, rules), ...checkTerms(roots, terms)];
+}
+
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const args = process.argv.slice(2);
@@ -302,7 +351,7 @@ if (isMain) {
     process.exit(2);
   }
   const terms = readTerms();
-  const problems = [...checkSite(dist), ...checkTerms([dist, SITE, join(REPO, "tools", "site-shots")], terms)];
+  const problems = siteProblems(dist, terms);
   if (terms.length === 0) {
     if (args.includes("--require-terms")) problems.push("SITE_FORBIDDEN_TERMS is empty, so the term check cannot run.");
     else console.log("Note: SITE_FORBIDDEN_TERMS is empty, so the term check did not run.");
