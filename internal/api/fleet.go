@@ -58,7 +58,7 @@ func fleetStatus(code string) (int, bool) {
 		return http.StatusBadRequest, true
 	case apitypes.CodeModelNotFound, apitypes.CodeInstanceNotFound:
 		return http.StatusNotFound, true
-	case apitypes.CodeBusy, apitypes.CodeModelPinned, apitypes.CodePrepJobRunning:
+	case apitypes.CodeBusy, apitypes.CodeModelPinned, apitypes.CodePrepJobRunning, apitypes.CodeModelIsDraft:
 		return http.StatusConflict, true
 	case apitypes.CodeEngineUnknown, apitypes.CodeLaunchRefused:
 		return http.StatusUnprocessableEntity, true

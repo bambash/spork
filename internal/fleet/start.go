@@ -51,7 +51,8 @@ var idEncoding = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadd
 // when they hold no context length.
 //
 // The fleet runs one instance at a time. While another instance has not
-// ended, Start fails with the code busy.
+// ended, Start fails with the code busy. A draft model fails with the code
+// model_is_draft, before anything else happens.
 //
 // A step that fails undoes the steps before it. A failed Start leaves no
 // process, no key file and no instance.
@@ -68,6 +69,11 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 	found, err := m.resolve(ctx, req.Model)
 	if err != nil {
 		return apitypes.Instance{}, 0, err
+	}
+	// A draft is refused before the place is reserved, so a swap to a draft
+	// stops no running model.
+	if found.model.Kind.IsDraft() {
+		return apitypes.Instance{}, 0, errModelIsDraft(req.Model)
 	}
 	model, adapter, installation, capabilities := found.model, found.adapter, found.installation, found.capabilities
 

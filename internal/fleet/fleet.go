@@ -485,8 +485,9 @@ func loopbackPortFree(port int) bool {
 	return true
 }
 
-// Models returns the models that the fleet can serve, in the order of the
-// model source. The result is never nil.
+// Models returns the models of the model source, drafts included, in the
+// order of the source. Each has its kind, never empty. The result is never
+// nil.
 func (m *Manager) Models(ctx context.Context) ([]apitypes.Model, error) {
 	entries, err := m.models.List(ctx)
 	if err != nil {
@@ -504,9 +505,19 @@ func (m *Manager) Models(ctx context.Context) ([]apitypes.Model, error) {
 			Vision:        e.Ref.Vision,
 			Demo:          e.Demo,
 			Path:          e.Ref.Path,
+			Kind:          wireKind(e.Kind),
 		})
 	}
 	return out, nil
+}
+
+// wireKind returns the kind of a model for the wire. Every kind that is not
+// a draft, the zero value included, is a model.
+func wireKind(k ModelKind) apitypes.ModelKind {
+	if k.IsDraft() {
+		return apitypes.ModelKindDraft
+	}
+	return apitypes.ModelKindModel
 }
 
 // List returns the instances, newest first: the one that runs, and the last

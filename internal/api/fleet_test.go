@@ -236,14 +236,18 @@ func TestMetaNamesTheFleet(t *testing.T) {
 func TestModels(t *testing.T) {
 	h, stub := newFleetHarness(t)
 	stub.models = []apitypes.Model{
-		{ID: "demo-mirepoix-9b", Name: "Mirepoix 9B", Engine: "fake", Format: "fake", SizeBytes: 5637144576, ContextLength: 32768, Demo: true},
-		{ID: "demo-garnish-2b-vision", Name: "Garnish 2B Vision", Engine: "fake", Format: "fake", SizeBytes: 1879048192, ContextLength: 16384, Vision: true, Demo: true},
+		{ID: "demo-mirepoix-9b", Name: "Mirepoix 9B", Engine: "fake", Format: "fake", SizeBytes: 5637144576, ContextLength: 32768, Demo: true, Kind: apitypes.ModelKindModel},
+		{ID: "demo-garnish-2b-vision", Name: "Garnish 2B Vision", Engine: "fake", Format: "fake", SizeBytes: 1879048192, ContextLength: 16384, Vision: true, Demo: true, Kind: apitypes.ModelKindModel},
+		{ID: "gguf-heron-draft-1a2b3c4d", Name: "Heron Draft", Engine: "llamacpp", Format: "gguf", SizeBytes: 314572800, Path: "/models/heron-draft.gguf", Kind: apitypes.ModelKindDraft},
 	}
 	rec := h.serve(request(http.MethodGet, "/api/v1/models", withBearer(h.token)))
 	wantStatus(t, rec, http.StatusOK)
 	got := decode[apitypes.ModelsResponse](t, rec)
 	if !reflect.DeepEqual(got.Models, stub.models) {
 		t.Errorf("models = %+v, want %+v", got.Models, stub.models)
+	}
+	if !strings.Contains(rec.Body.String(), `"kind":"draft"`) {
+		t.Errorf("the body does not carry the kind of the draft: %s", rec.Body.String())
 	}
 }
 
@@ -411,6 +415,7 @@ func TestInstanceStartPassesTheErrorOfTheFleet(t *testing.T) {
 		{apitypes.CodeModelPinned, http.StatusConflict, map[string]any{"instance": "i-abcd2345", "model": "demo-mirepoix-9b"}, map[string]any{"instance": "i-abcd2345", "model": "demo-mirepoix-9b"}},
 		{apitypes.CodePrepJobRunning, http.StatusConflict, map[string]any{"job": "p-0123456789ab"}, map[string]any{"job": "p-0123456789ab"}},
 		{apitypes.CodeModelNotFound, http.StatusNotFound, map[string]any{"model": "nothing"}, map[string]any{"model": "nothing"}},
+		{apitypes.CodeModelIsDraft, http.StatusConflict, map[string]any{"model": "gguf-heron-draft-1a2b3c4d"}, map[string]any{"model": "gguf-heron-draft-1a2b3c4d"}},
 		{apitypes.CodeEngineUnknown, http.StatusUnprocessableEntity, map[string]any{"engine": "basalt"}, map[string]any{"engine": "basalt"}},
 		{
 			apitypes.CodeLaunchRefused, http.StatusUnprocessableEntity,

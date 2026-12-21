@@ -3709,13 +3709,34 @@ export interface Model {
    * of a set, or the folder of a checkpoint. It is empty for a demo model.
    */
   path: string;
+  /**
+   * Kind says what the model is for: ModelKindModel or ModelKindDraft.
+   * The daemon always fills it. The tag allows an empty value only so that
+   * a value built by hand in the workbench tests stays valid.
+   */
+  kind?: ModelKind;
 }
+/**
+ * ModelKind says what a model of the library is for.
+ */
+export type ModelKind = string;
+/**
+ * ModelKindModel is a model that Spork can load and serve.
+ */
+export const ModelKindModel: ModelKind = "model";
+/**
+ * ModelKindDraft is a draft model for speculative decoding. It runs only
+ * beside another model, so Spork does not load it alone. A start of a
+ * draft gets CodeModelIsDraft.
+ */
+export const ModelKindDraft: ModelKind = "draft";
 /**
  * ModelsResponse is the answer of GET /api/v1/models.
  */
 export interface ModelsResponse {
   /**
-   * Models are the models that this daemon can serve.
+   * Models are the models of the library, drafts included. A draft has
+   * the kind ModelKindDraft.
    */
   models: Model[];
 }
@@ -4257,6 +4278,13 @@ export const CodeBusy = "busy";
  * is 404.
  */
 export const CodeModelNotFound = "model_not_found";
+/**
+ * CodeModelIsDraft: the model is a draft model for speculative
+ * decoding, which runs only beside another model. Spork refuses the
+ * start before it reserves the place, so nothing stops. The detail
+ * names the model as "model". The status is 409.
+ */
+export const CodeModelIsDraft = "model_is_draft";
 /**
  * CodeInstanceNotFound: the daemon knows no instance with this ID. The
  * status is 404.

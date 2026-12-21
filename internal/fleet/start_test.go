@@ -673,9 +673,9 @@ func TestModels(t *testing.T) {
 	}
 	const gib = 1 << 30
 	want := []apitypes.Model{
-		{ID: "demo-mirepoix-9b", Name: "Mirepoix 9B", Engine: "fake", Format: "fake", SizeBytes: 21 * gib / 4, ContextLength: 32768, Demo: true},
-		{ID: "demo-brioche-27b", Name: "Brioche 27B", Engine: "fake", Format: "fake", SizeBytes: 33 * gib / 2, ContextLength: 131072, Demo: true},
-		{ID: "demo-garnish-2b-vision", Name: "Garnish 2B Vision", Engine: "fake", Format: "fake", SizeBytes: 7 * gib / 4, ContextLength: 16384, Vision: true, Demo: true},
+		{ID: "demo-mirepoix-9b", Name: "Mirepoix 9B", Engine: "fake", Format: "fake", SizeBytes: 21 * gib / 4, ContextLength: 32768, Demo: true, Kind: apitypes.ModelKindModel},
+		{ID: "demo-brioche-27b", Name: "Brioche 27B", Engine: "fake", Format: "fake", SizeBytes: 33 * gib / 2, ContextLength: 131072, Demo: true, Kind: apitypes.ModelKindModel},
+		{ID: "demo-garnish-2b-vision", Name: "Garnish 2B Vision", Engine: "fake", Format: "fake", SizeBytes: 7 * gib / 4, ContextLength: 16384, Vision: true, Demo: true, Kind: apitypes.ModelKindModel},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Models = %+v, want %+v", got, want)
@@ -705,6 +705,97 @@ func TestModelsGiveThePath(t *testing.T) {
 	got, err := h.m.Models(t.Context())
 	if err != nil || len(got) != 1 || got[0].Path != path {
 		t.Errorf("Models = %+v, %v; want one model with the path %s", got, err, path)
+	}
+}
+
+// draftModel is a draft model of the source that withDraft builds.
+const draftModel = "gguf-heron-draft-1a2b3c4d"
+
+// withDraft gives the fleet the demo models and one draft model.
+func withDraft(t *testing.T) func(*Deps) {
+	t.Helper()
+	var entries []ModelEntry
+	for _, m := range fake.DemoModels() {
+		entries = append(entries, ModelEntry{Engine: engine.Fake, Ref: m.Ref, Title: m.Title, SizeBytes: m.SizeBytes, Demo: true})
+	}
+	entries = append(entries, ModelEntry{
+		Engine:    engine.Fake,
+		Ref:       engine.ModelRef{ID: draftModel, Name: "heron-draft", Format: engine.FormatGGUF, Path: filepath.Join(t.TempDir(), "heron-draft.gguf")},
+		Title:     "Heron Draft",
+		SizeBytes: 300 << 20,
+		Kind:      KindDraft,
+	})
+	source, err := NewStaticModels(entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func(d *Deps) { d.Models = source }
+}
+
+// reservation returns the number of the last start that took the place,
+// and whether a start holds the place now.
+func (h *harness) reservation() (uint64, bool) {
+	h.m.mu.Lock()
+	defer h.m.mu.Unlock()
+	return h.m.startSeq, h.m.reserved
+}
+
+func TestModelsCarryTheKind(t *testing.T) {
+	h := newHarness(t, withDraft(t))
+	got, err := h.m.Models(t.Context())
+	if err != nil {
+		t.Fatalf("Models: %v", err)
+	}
+	if len(got) != 4 {
+		t.Fatalf("Models = %+v, want the three demo models and the draft", got)
+	}
+	for _, m := range got {
+		want := apitypes.ModelKindModel
+		if m.ID == draftModel {
+			want = apitypes.ModelKindDraft
+		}
+		if m.Kind != want {
+			t.Errorf("model %s has the kind %q, want %q", m.ID, m.Kind, want)
+		}
+	}
+}
+
+func TestStartRefusesADraft(t *testing.T) {
+	h := newHarness(t, withDraft(t))
+	seq, _ := h.reservation()
+	_, err := h.m.Start(t.Context(), StartRequest{Model: draftModel})
+	coded := wantCode(t, err, apitypes.CodeModelIsDraft)
+	if want := map[string]any{"model": draftModel}; !reflect.DeepEqual(coded.Detail, want) {
+		t.Errorf("detail = %#v, want %#v", coded.Detail, want)
+	}
+	if after, reserved := h.reservation(); after != seq || reserved {
+		t.Errorf("start number %d to %d, reserved %v; want no reservation", seq, after, reserved)
+	}
+	if n := len(h.procs.specs()); n != 0 {
+		t.Errorf("%d engine processes started, want none", n)
+	}
+	h.wantNothingLeft()
+}
+
+func TestSwapRefusesADraftAndKeepsTheRunningModel(t *testing.T) {
+	h := newHarness(t, withDraft(t))
+	started := h.start(nil)
+	h.untilState(started.ID, apitypes.InstanceReady)
+	seq, _ := h.reservation()
+
+	_, err := h.m.Swap(t.Context(), draftModel, started.ID)
+	wantCode(t, err, apitypes.CodeModelIsDraft)
+	if got := h.get(started.ID); got.State != apitypes.InstanceReady {
+		t.Errorf("the running instance is %s, want ready", got.State)
+	}
+	if n := len(h.procs.stops()); n != 0 {
+		t.Errorf("%d stops, want none", n)
+	}
+	if n := len(h.procs.specs()); n != 1 {
+		t.Errorf("%d engine processes started, want 1: the running model only", n)
+	}
+	if after, reserved := h.reservation(); after != seq || reserved {
+		t.Errorf("start number %d to %d, reserved %v; want no reservation", seq, after, reserved)
 	}
 }
 
