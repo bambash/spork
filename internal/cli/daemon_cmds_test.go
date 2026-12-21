@@ -689,7 +689,7 @@ func TestStatusJSONHasAStableShape(t *testing.T) {
 	deps := fakeDeps(t, c)
 	deps.now = func() time.Time { return info.StartedAt.Add(90 * time.Minute) }
 
-	keys := []string{"control_addr", "demo", "detail", "gateway_addr", "home", "newer_url", "newer_version", "pid", "running", "started_at", "state", "uptime_seconds", "version"}
+	keys := []string{"certificate_fingerprint", "control_addr", "demo", "detail", "gateway_addr", "home", "network_urls", "newer_url", "newer_version", "pid", "running", "started_at", "state", "uptime_seconds", "version"}
 	cases := map[string]struct {
 		metaErr error
 		code    int
@@ -1194,5 +1194,72 @@ func TestStatusNamesANewerRelease(t *testing.T) {
 	_, out, _ = runDaemonCmd(t, fakeDeps(t, c), "status")
 	if strings.Contains(out, "  Update ") {
 		t.Errorf("output = %s, want no Update row without a newer release", out)
+	}
+}
+
+func TestStatusShowsTheNetworkAddresses(t *testing.T) {
+	layout := daemonHome(t)
+	writeStaleRun(t, layout, "127.0.0.1:41234")
+	const fingerprint = "AB:CD:EF"
+	c := &fakeClient{meta: apitypes.Meta{
+		Version:                "0.1.0",
+		NetworkURLs:            []string{"https://192.168.1.20:41234/", "https://10.0.0.7:41234/"},
+		CertificateFingerprint: fingerprint,
+	}}
+	_, out, _ := runDaemonCmd(t, fakeDeps(t, c), "status")
+	// The label column is as wide as "Certificate" when that row is there.
+	rows := []string{
+		fmt.Sprintf("  %-11s %s\n", "Workbench", "http://127.0.0.1:41234"),
+		fmt.Sprintf("  %-11s %s\n", "Network", "https://192.168.1.20:41234/"),
+		fmt.Sprintf("  %-11s %s\n", "", "https://10.0.0.7:41234/"),
+		fmt.Sprintf("  %-11s %s\n", "Certificate", fingerprint),
+		fmt.Sprintf("  %-11s %s\n", "Gateway", "not running"),
+	}
+	last := -1
+	for _, row := range rows {
+		i := strings.Index(out, row)
+		if i < 0 {
+			t.Fatalf("output = %s\nwant the row %q", out, row)
+		}
+		if i < last {
+			t.Errorf("output = %s\nthe row %q is out of order", out, row)
+		}
+		last = i
+	}
+
+	c.meta.NetworkURLs = nil
+	c.meta.CertificateFingerprint = ""
+	_, out, _ = runDaemonCmd(t, fakeDeps(t, c), "status")
+	if strings.Contains(out, "\n  Network ") || strings.Contains(out, "\n  Certificate ") {
+		t.Errorf("output = %s, want no Network or Certificate row without them", out)
+	}
+}
+
+func TestStatusJSONHasTheNewKeys(t *testing.T) {
+	layout := daemonHome(t)
+	writeStaleRun(t, layout, "127.0.0.1:41234")
+	c := &fakeClient{meta: apitypes.Meta{
+		NetworkURLs:            []string{"https://192.168.1.20:41234/"},
+		CertificateFingerprint: "AB:CD:EF",
+	}}
+	code, got := statusJSON(t, fakeDeps(t, c))
+	if code != ExitOK {
+		t.Fatalf("exit code = %d, want %d", code, ExitOK)
+	}
+	if !slices.Equal(anyStrings(got["network_urls"]), []string{"https://192.168.1.20:41234/"}) {
+		t.Errorf("network_urls = %v, want the one address", got["network_urls"])
+	}
+	if got["certificate_fingerprint"] != "AB:CD:EF" {
+		t.Errorf("certificate_fingerprint = %v, want the fingerprint", got["certificate_fingerprint"])
+	}
+
+	// With no daemon answer, the list is an empty array and not null.
+	c.metaErr = fmt.Errorf("%w: nothing listens", client.ErrNotRunning)
+	_, got = statusJSON(t, fakeDeps(t, c))
+	if list, ok := got["network_urls"].([]any); !ok || len(list) != 0 {
+		t.Errorf("network_urls = %#v, want an empty array", got["network_urls"])
+	}
+	if got["certificate_fingerprint"] != "" {
+		t.Errorf("certificate_fingerprint = %v, want empty", got["certificate_fingerprint"])
 	}
 }

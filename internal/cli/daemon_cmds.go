@@ -389,10 +389,16 @@ type status struct {
 	NewerVersion string `json:"newer_version"`
 	// NewerURL is the address of the release page of NewerVersion, or empty.
 	NewerURL string `json:"newer_url"`
+	// NetworkURLs are the https addresses for other devices. Empty in
+	// loopback mode and when the daemon does not answer.
+	NetworkURLs []string `json:"network_urls"`
+	// CertificateFingerprint is the fingerprint of the certificate
+	// authority, or empty.
+	CertificateFingerprint string `json:"certificate_fingerprint"`
 }
 
 func newStatus(p probe, layout config.Layout, now time.Time) status {
-	s := status{State: string(p.state), Detail: p.detail, Home: layout.Home}
+	s := status{State: string(p.state), Detail: p.detail, Home: layout.Home, NetworkURLs: []string{}}
 	if p.state == stateStopped {
 		return s
 	}
@@ -413,6 +419,10 @@ func newStatus(p probe, layout config.Layout, now time.Time) status {
 		if u := p.meta.SporkUpdate; u != nil {
 			s.NewerVersion, s.NewerURL = u.Version, u.URL
 		}
+		if p.meta.NetworkURLs != nil {
+			s.NetworkURLs = p.meta.NetworkURLs
+		}
+		s.CertificateFingerprint = p.meta.CertificateFingerprint
 	}
 	return s
 }
@@ -437,11 +447,21 @@ func writeStatus(w io.Writer, s status, p probe) {
 	if gateway == "" {
 		gateway = "not running"
 	}
-	rows := [][2]string{
-		{"Workbench", "http://" + s.ControlAddr},
-		{"Gateway", gateway},
-		{"Version", s.Version},
+	rows := [][2]string{{"Workbench", "http://" + s.ControlAddr}}
+	for i, u := range s.NetworkURLs {
+		label := ""
+		if i == 0 {
+			label = "Network"
+		}
+		rows = append(rows, [2]string{label, u})
 	}
+	if s.CertificateFingerprint != "" {
+		rows = append(rows, [2]string{"Certificate", s.CertificateFingerprint})
+	}
+	rows = append(rows,
+		[2]string{"Gateway", gateway},
+		[2]string{"Version", s.Version},
+	)
 	if s.NewerVersion != "" {
 		rows = append(rows, [2]string{"Update", s.NewerVersion + " is available: " + s.NewerURL})
 	}
@@ -454,8 +474,14 @@ func writeStatus(w io.Writer, s status, p probe) {
 		rows = append(rows, [2]string{"Demo mode", demo})
 	}
 	rows = append(rows, [2]string{"Process", fmt.Sprint(s.PID)}, [2]string{"Home", s.Home})
+	// The label column is ten wide, and wider when a label needs it, so the
+	// values stay in one column.
+	width := 10
 	for _, row := range rows {
-		fmt.Fprintf(w, "  %-10s %s\n", row[0], row[1])
+		width = max(width, len(row[0]))
+	}
+	for _, row := range rows {
+		fmt.Fprintf(w, "  %-*s %s\n", width, row[0], row[1])
 	}
 }
 
