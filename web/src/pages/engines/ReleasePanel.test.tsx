@@ -5,7 +5,16 @@ import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
 import { ApiProvider } from "../../api/provider";
-import type { Engine, EngineInstall, EngineInstallation, EngineRelease, EngineReleases } from "../../api/types.gen";
+import {
+  EngineChecksumForge,
+  EngineChecksumPublisher,
+  EngineChecksumSigned,
+  type Engine,
+  type EngineInstall,
+  type EngineInstallation,
+  type EngineRelease,
+  type EngineReleases,
+} from "../../api/types.gen";
 import { PrefsProvider } from "../../app/prefs";
 import { signedInApi, type TestApi } from "../../test/api";
 import { FakeDaemon, fakeMeta } from "../../test/fakeDaemon";
@@ -57,7 +66,7 @@ function releasesOf(releases: EngineRelease[], extra: Partial<EngineReleases> = 
 }
 
 const newer: EngineRelease = {
-  checksum: "",
+  checksum: EngineChecksumSigned,
   version: "0.10.0", tag: "v0.10.0", published_at: "2026-01-01T00:00:00Z", prerelease: false,
   notes: "## Changes\n- invented change", notes_cut: false, signed: true, archive_bytes: 97_051_989,
   installed: false, newer: true, verified: true, installable: true, blocked: "",
@@ -157,7 +166,7 @@ describe("the releases of Basalt", () => {
         { name: "libraries", state: "running", done_bytes: 25, total_bytes: 100, note: "" },
       ],
     });
-    expect(await screen.findByRole("meter", { name: "Get the cuBLAS libraries" })).toBeInTheDocument();
+    expect(await screen.findByRole("meter", { name: "Get the libraries beside the program" })).toBeInTheDocument();
   });
 
   test("shows the result of a done update", async () => {
@@ -404,6 +413,148 @@ describe("releases that Spork cannot verify or install", () => {
         "Releases here carry a signed manifest. Spork checks the signature during the install, and an install whose signature passes counts as verified.",
       ),
     ).toBeInTheDocument();
+  });
+});
+
+describe("where the checksum and the build of a release come from", () => {
+  const forgeText =
+    "The checksum comes from GitHub, not from the publisher. It proves the download is complete. It does not prove who built the files.";
+  const publisherText =
+    "The checksum comes from the publisher's manifest in the same release. It proves the download is complete. It does not prove who published it.";
+
+  test("a release with a GitHub checksum says so in the list and in the dialog", async () => {
+    const daemon = installDaemon(
+      releasesOf([{ ...newer, checksum: EngineChecksumForge, verified: false, signed: false }, older], {
+        channel: "upstream",
+        repository: "ggml-org/llama.cpp",
+        trust: "accepted",
+      }),
+    );
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    const panel = await screen.findByRole("region", { name: "Releases" });
+    expect(await within(panel).findByText("Build: Upstream")).toBeInTheDocument();
+    expect(within(panel).getByText(forgeText)).toBeInTheDocument();
+
+    await user.click(within(panel).getByRole("button", { name: "Update Basalt to 0.10.0" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Install a release that Spork cannot verify?" });
+    expect(within(dialog).getByText(forgeText)).toBeInTheDocument();
+    expect(within(dialog).getByText(/^Basalt 0\.10\.0 comes from ggml-org\/llama\.cpp\./)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/signed manifest/)).not.toBeInTheDocument();
+  });
+
+  test("a release with a publisher's checksum says so in the dialog", async () => {
+    const daemon = installDaemon(
+      releasesOf([{ ...newer, checksum: EngineChecksumPublisher, verified: false, signed: false }, older], {
+        channel: "unsloth",
+        repository: "unslothai/basalt",
+        trust: "accepted",
+      }),
+    );
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    const panel = await screen.findByRole("region", { name: "Releases" });
+    expect(await within(panel).findByText("Build: Unsloth")).toBeInTheDocument();
+    expect(within(panel).getByText(publisherText)).toBeInTheDocument();
+
+    await user.click(within(panel).getByRole("button", { name: "Update Basalt to 0.10.0" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Install a release that Spork cannot verify?" });
+    expect(within(dialog).getByText(publisherText)).toBeInTheDocument();
+  });
+
+  test.each([
+    ["forge_digest", EngineChecksumForge, forgeText],
+    ["publisher_manifest", EngineChecksumPublisher, publisherText],
+  ])("the dialog of a %s release says the checksum source once, in the sentence", async (_name, checksum, sentence) => {
+    const daemon = installDaemon(
+      releasesOf([{ ...newer, checksum, verified: false, signed: false }, older], { trust: "accepted" }),
+    );
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    await user.click(await screen.findByRole("button", { name: "Update Basalt to 0.10.0" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Install a release that Spork cannot verify?" });
+    expect(within(dialog).getByText("Spork cannot check who published this release.", { exact: false })).toBeInTheDocument();
+    expect(within(dialog).getByText(sentence)).toBeInTheDocument();
+    expect(dialog.textContent).not.toContain("from the same release");
+  });
+
+  test("the dialog of an older release row shows its checksum sentence", async () => {
+    const daemon = installDaemon(
+      releasesOf([newer, { ...older, checksum: EngineChecksumForge, verified: false, signed: false }], {
+        channel: "upstream",
+        trust: "accepted",
+      }),
+    );
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    const list = await screen.findByRole("list", { name: "Other releases" });
+    await user.click(within(list).getByRole("button", { name: "Install 0.9.0" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Install a release that Spork cannot verify?" });
+    expect(within(dialog).getByText(forgeText)).toBeInTheDocument();
+    expect(within(dialog).getByText(/^Basalt 0\.9\.0 comes from example\/basalt\./)).toBeInTheDocument();
+  });
+
+  test("a checksum label that the page does not know gets one plain line in the list and in the dialog", async () => {
+    const daemon = installDaemon(
+      releasesOf([{ ...newer, checksum: "a_future_label", verified: false, signed: false }, older], { trust: "accepted" }),
+    );
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    const panel = await screen.findByRole("region", { name: "Releases" });
+    expect(await within(panel).findByText("Spork checks the download against a checksum.")).toBeInTheDocument();
+    await user.click(within(panel).getByRole("button", { name: "Update Basalt to 0.10.0" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Install a release that Spork cannot verify?" });
+    expect(within(dialog).getByText("Spork checks the download against a checksum.")).toBeInTheDocument();
+    expect(within(dialog).getByText(/^Basalt 0\.10\.0 comes from example\/basalt\. Spork cannot check who published this release\./)).toBeInTheDocument();
+  });
+
+  test("a channel that the page does not know names no build", async () => {
+    const daemon = installDaemon(releasesOf([newer, older], { channel: "a_future_source" }));
+    await renderEngines(daemon);
+    const panel = await screen.findByRole("region", { name: "Releases" });
+    expect(await within(panel).findByRole("button", { name: "Update Basalt to 0.10.0" })).toBeEnabled();
+    expect(within(panel).queryByText(/^Build: /)).not.toBeInTheDocument();
+  });
+
+  test("the dialog names the repository it opened with, even after the answer changes under it", async () => {
+    const daemon = installDaemon(
+      releasesOf([{ ...newer, checksum: EngineChecksumForge, verified: false, signed: false }, older], {
+        repository: "ggml-org/llama.cpp",
+        trust: "accepted",
+      }),
+    );
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    await user.click(await screen.findByRole("button", { name: "Update Basalt to 0.10.0" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Install a release that Spork cannot verify?" });
+    expect(within(dialog).getByText(/^Basalt 0\.10\.0 comes from ggml-org\/llama\.cpp\./)).toBeInTheDocument();
+
+    const reads = daemon.releaseReads.length;
+    daemon.engineReleases.basalt = { ...daemon.engineReleases.basalt!, repository: "someone/other-build" };
+    await user.click(screen.getByRole("button", { name: "Check for updates", hidden: true }));
+    await waitFor(() => expect(daemon.releaseReads.length).toBeGreaterThan(reads));
+    expect(within(dialog).getByText(/^Basalt 0\.10\.0 comes from ggml-org\/llama\.cpp\./)).toBeInTheDocument();
+  });
+
+  test("a release with an empty checksum label offers no install", async () => {
+    const daemon = installDaemon(releasesOf([{ ...newer, checksum: "", verified: true }, older]));
+    await renderEngines(daemon);
+    const panel = await screen.findByRole("region", { name: "Releases" });
+    expect(await within(panel).findByRole("button", { name: "Update Basalt to 0.10.0" })).toBeDisabled();
+    expect(
+      within(panel).getByText(
+        "This release has no checksum file, so Spork cannot check the download. Spork never installs such a release.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  test("a release of an engine with no source names no build and no checksum sentence", async () => {
+    const daemon = installDaemon(releasesOf([newer, older], { channel: "" }));
+    await renderEngines(daemon);
+    const panel = await screen.findByRole("region", { name: "Releases" });
+    expect(await within(panel).findByRole("button", { name: "Update Basalt to 0.10.0" })).toBeEnabled();
+    expect(within(panel).queryByText(/^Build: /)).not.toBeInTheDocument();
+    expect(within(panel).queryByText(/comes from GitHub|publisher's manifest/)).not.toBeInTheDocument();
   });
 });
 

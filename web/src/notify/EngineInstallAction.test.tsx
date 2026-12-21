@@ -5,7 +5,13 @@ import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
 import { App } from "../App";
-import { type EngineInstall, type EngineRelease, type EngineReleases, type NotificationEntry } from "../api/types.gen";
+import {
+  EngineChecksumSigned,
+  type EngineInstall,
+  type EngineRelease,
+  type EngineReleases,
+  type NotificationEntry,
+} from "../api/types.gen";
 import { signedInApi, type TestApi } from "../test/api";
 import { FakeDaemon, fakeMeta, fakeNotification } from "../test/fakeDaemon";
 
@@ -29,7 +35,7 @@ function cachedReleases(releases: EngineRelease[]): EngineReleases {
 /** A release of Basalt that Spork verifies. Invented values. */
 function verifiedRelease(version: string): EngineRelease {
   return {
-    checksum: "",
+    checksum: EngineChecksumSigned,
     version, tag: `v${version}`, published_at: "2026-01-01T00:00:00Z", prerelease: false, notes: "",
     notes_cut: false, signed: true, archive_bytes: 1_048_576, installed: false, newer: true, verified: true,
     installable: true, blocked: "",
@@ -397,7 +403,7 @@ describe("the engine update notice, continued", () => {
       latest: "0.10.0", can_install: true,
       releases: [
         {
-          checksum: "",
+          checksum: EngineChecksumSigned,
           version: "0.10.0", tag: "v0.10.0", published_at: "2026-01-01T00:00:00Z", prerelease: false, notes: "",
           notes_cut: false, signed: false, archive_bytes: 1_048_576, installed: false, newer: true, verified: false,
           installable: true, blocked: "",
@@ -424,6 +430,21 @@ describe("the one-click update needs a release that is known to be verified", ()
     ).toBeInTheDocument();
     expect(within(region).queryByRole("button", { name: "Update Basalt to 0.10.0" })).not.toBeInTheDocument();
     expect(within(region).getByRole("link", { name: "View" })).toBeInTheDocument();
+    expect(daemon.installRequests).toEqual([]);
+  });
+
+  test("a release with an empty checksum label gets no one-click button, even when verified", async () => {
+    const daemon = withNotifications();
+    daemon.notifications = [updateNote()];
+    daemon.engineReleases.basalt = cachedReleases([{ ...verifiedRelease("0.10.0"), checksum: "" }]);
+    await renderApp(daemon);
+    const region = await popupRegion();
+    expect(
+      await within(region).findByText(
+        "This release has no checksum file, so Spork cannot check the download. Spork never installs such a release.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(region).queryByRole("button", { name: "Update Basalt to 0.10.0" })).not.toBeInTheDocument();
     expect(daemon.installRequests).toEqual([]);
   });
 
