@@ -38,6 +38,14 @@ func newTestSigner(t *testing.T) testSigner {
 	return testSigner{private: private, keyID: binary.LittleEndian.Uint64(id[:])}
 }
 
+// newFixedTestSigner makes a signer from fixed bytes. A test that depends on
+// the base64 text of the key ID or of a signature uses it, so that the text
+// is the same on every run.
+func newFixedTestSigner(seed byte, keyID uint64) testSigner {
+	private := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{seed}, ed25519.SeedSize))
+	return testSigner{private: private, keyID: keyID}
+}
+
 // rawKey returns the bytes of the public key: the algorithm, the key ID and
 // the Ed25519 key.
 func (s testSigner) rawKey() []byte {
@@ -315,7 +323,11 @@ func TestVerifyMinisignRefusesOneChangedBit(t *testing.T) {
 // when its signatures are those of a good file.
 func TestVerifyMinisignRefusesAFileInAnotherForm(t *testing.T) {
 	message := []byte("pear-engine 1.4.0 manifest\n")
-	signer := newTestSigner(t)
+	// The bytes 1 to 3 of the key ID, FB FF BF, are the base64 digits "+/+/"
+	// of the signature line. So the URL form of the line always differs from
+	// the standard form. A random line holds no "+" and no "/" about one time
+	// in 20, and then its URL form is the good line.
+	signer := newFixedTestSigner(7, 0xBFFFFB00)
 	key := signer.publicKey()
 	parts := signer.prehashed(message, "file:manifest.json")
 	lines := parts.lines()
@@ -339,6 +351,9 @@ func TestVerifyMinisignRefusesAFileInAnotherForm(t *testing.T) {
 		t.Fatal("the helper for loose bits changed nothing")
 	}
 	urlForm := func(line string) string { return strings.NewReplacer("+", "-", "/", "_").Replace(line) }
+	if !strings.ContainsAny(urlForm(lines[1]), "-_") {
+		t.Fatalf("the signature line %q has no digit that differs in the URL form", lines[1])
+	}
 
 	tests := []struct {
 		name      string
@@ -375,7 +390,7 @@ func TestVerifyMinisignRefusesAFileInAnotherForm(t *testing.T) {
 		{"a second signature line without padding", join(lines[0], lines[1], lines[2], noPadding(lines[3]))},
 		{"a signature line with loose bits", join(lines[0], looseBits(lines[1]), lines[2], lines[3])},
 		{"a second signature line with loose bits", join(lines[0], lines[1], lines[2], looseBits(lines[3]))},
-		{"a signature line in the URL form of base64", join(lines[0], urlForm(strings.Replace(lines[1], "A", "+", 1)), lines[2], lines[3])},
+		{"a signature line in the URL form of base64", join(lines[0], urlForm(lines[1]), lines[2], lines[3])},
 		{"a space at the end of the signature line", join(lines[0], lines[1]+" ", lines[2], lines[3])},
 		{"a space at the start of the signature line", join(lines[0], " "+lines[1], lines[2], lines[3])},
 		{"a space at the end of the second signature line", join(lines[0], lines[1], lines[2], lines[3]+" ")},
