@@ -30,3 +30,18 @@ func TestGetFillsRuntime(t *testing.T) {
 		t.Error("Get() returned an empty version")
 	}
 }
+
+func TestReleasePageURL(t *testing.T) {
+	tests := []struct {
+		tag  string
+		want string
+	}{
+		{"v0.2.0", "https://github.com/bambash/spork/releases/tag/v0.2.0"},
+		{"1.0", "https://github.com/bambash/spork/releases/tag/1.0"},
+	}
+	for _, tt := range tests {
+		if got := ReleasePageURL(tt.tag); got != tt.want {
+			t.Errorf("ReleasePageURL(%q) = %q, want %q", tt.tag, got, tt.want)
+		}
+	}
+}

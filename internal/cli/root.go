@@ -3,9 +3,11 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -92,27 +94,62 @@ func NewRoot(stdout, stderr io.Writer) *cobra.Command {
 	root.AddCommand(newReportCmd(nil))
 	root.AddCommand(newModelsCmd(nil))
 	root.AddCommand(newLaunchCmd(nil))
-	root.AddCommand(newVersionCmd())
+	root.AddCommand(newVersionCmd(nil))
 	root.AddCommand(newProcSignalCmd())
 	root.AddCommand(newFakeEngineCmd())
 	return root
 }
 
-func newVersionCmd() *cobra.Command {
+func newVersionCmd(deps *daemonDeps) *cobra.Command {
+	if deps == nil {
+		deps = defaultDaemonDeps()
+	}
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "version",
 		Short: "Print the version of this build",
-		Args:  cobra.NoArgs,
+		Long: "Print the version of this build. When the daemon runs and knows of a newer\n" +
+			"release of Spork, a second line on standard error names it.",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			info := version.Get()
 			if asJSON {
 				return writeJSON(cmd.OutOrStdout(), info)
 			}
-			_, err := fmt.Fprintln(cmd.OutOrStdout(), info.String())
-			return err
+			if _, err := fmt.Fprintln(cmd.OutOrStdout(), info.String()); err != nil {
+				return err
+			}
+			writeSporkUpdate(cmd.Context(), cmd.ErrOrStderr(), deps)
+			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print as JSON")
 	return cmd
+}
+
+// versionProbeTime is the most time that "spork version" waits for the daemon.
+// The version of the build prints first, so a busy daemon costs only the wait.
+const versionProbeTime = 2 * time.Second
+
+// writeSporkUpdate prints the newer release of Spork that the running daemon
+// knows of. It prints nothing when no daemon runs, when the daemon does not
+// answer within versionProbeTime, or when it knows of no newer release. It
+// asks only the local daemon.
+func writeSporkUpdate(ctx context.Context, w io.Writer, deps *daemonDeps) {
+	layout, err := resolveLayout()
+	if err != nil {
+		return
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, versionProbeTime)
+	defer cancel()
+	p, err := deps.probe(probeCtx, layout)
+	if err != nil {
+		return
+	}
+	if p.client != nil {
+		p.client.Close()
+	}
+	if p.state == stateRunning && p.meta.SporkUpdate != nil {
+		fmt.Fprintf(w, "Spork %s is available: %s\n", p.meta.SporkUpdate.Version, p.meta.SporkUpdate.URL)
+	}
 }

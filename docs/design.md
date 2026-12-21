@@ -125,7 +125,7 @@ The table is in layer order: entry points first, leaf packages last.
 | `internal/bench` | Benchmarks, results, and the device report. |
 | `internal/gateway` | The data-plane proxy, keys, load on demand, the request log. |
 | `internal/usage` | Usage history. |
-| `internal/notify` | The notifications of the workbench: the list, its file, the keys that stop duplicates, the sources that turn the events of other services into notifications, and the daily check of the engine releases. It imports `store`, `events`, `fetch` (to order versions) and `api/apitypes`, and nothing else from Spork. |
+| `internal/notify` | The notifications of the workbench: the list, its file, the keys that stop duplicates, the sources that turn the events of other services into notifications, and the daily check of the engine releases and of the releases of Spork. It imports `store`, `events`, `fetch` (to order versions), `version` (the release repository of Spork) and `api/apitypes`, and nothing else from Spork. |
 | `internal/fleet` | Instances, admission, the load queue, eviction, re-attach. |
 | `internal/advisor` | Turns a failure into an explanation and next steps. |
 | `internal/doctor` | Checks, findings, fixes, the undo journal, the grade. |
@@ -612,6 +612,11 @@ a session of this machine; the remove of a registered copy, which only forgets i
   page turns it off and shows when the last check ran. With it off, no request leaves the machine
   for it, for any repository. The Engines page also reads a feed when the user asks. A read of the releases without
   that request answers from the cache and sends nothing.
+- The same check reads the release list of `bambash/spork` in a release build, with the same cache and the same
+  switch. A build from source sends no request for it. The newest release that is not a draft or a pre-release, by
+  version, raises `spork_update` with the running version, the new version and the address of its release page,
+  which Spork builds itself. A newer release replaces the notice. The daemon resolves the notice at its start when
+  it runs that version or a newer one. Spork never installs itself (D59).
 - `newer` and the update notification compare a release only with a default copy of the same repository. A managed
   copy records the repository that it came from; a record without one came from the default repository of its
   engine. When the default copy comes from another repository, or is a copy that Spork did not install while the
@@ -847,13 +852,13 @@ arguments, logs, error messages, API responses or the UI after creation.
 
 | Traffic | When | Can be turned off |
 |---|---|---|
-| Engine release feeds: `api.github.com`, or the host of the repository that the owner sets for an engine | 2 minutes after the daemon starts and then daily; and when the user asks on the Engines page. The only traffic without a user action | Yes: `updates.check` turns off the daily check |
+| Engine release feeds: `api.github.com`, or the host of the repository that the owner sets for an engine | 2 minutes after the daemon starts and then daily; and when the user asks on the Engines page | Yes: `updates.check` turns off the daily check |
 | Hugging Face API: search, repos, model cards | When the user searches or opens a repo | Not used unless the user acts |
 | Hugging Face downloads, and the file-storage hosts that the Hub redirects a download to | When the user downloads. A download that was running or queued resumes when the daemon starts | Pause or cancel the download |
 | Engine archives from the release pages of the repository of the engine on `github.com`, or the host of the repository that the owner sets | When the user installs or updates an engine | Not used unless the user acts |
 | The pinned `uv` from `github.com/astral-sh`, and the Python and packages that `uv sync` fetches for the lock file of a Basalt release | During a Basalt install | Not used unless the user acts |
 | NVIDIA CUDA redistributables (`developer.download.nvidia.com`): the cuBLAS archive of Basalt | During an install of Basalt that the user starts, only when no known copy has the libraries | Not used unless the user acts |
-| Spork release feed | Planned, not built (issue 65) | |
+| Spork release feed: `api.github.com`, the releases of `bambash/spork` | 2 minutes after the daemon starts and then daily, in a release build only | Yes: `updates.check` turns off the daily check |
 | Catalog refresh | Planned, not built (issue 38) | |
 
 Every request of Spork sends the user agent `spork/<version>` and nothing about the machine or the
@@ -994,4 +999,5 @@ edit old rows; supersede them.
 | D56 | 2026-12-20 | Spork proposes launch settings from rules in package `recipe`. A rule sets one setting of one engine, names its field note and says whether it was measured on the reference machine. It proposes only on an RTX Spark, only a value that the build takes, and never the context length. Two rules may set one setting in disjoint bands. A start that names no settings, for a model with no saved settings, sends the proposed values unless the owner ignored them. A proposal never fills a gap in the settings of a request or in the saved settings. The full-context rule of D41 stays as it is and applies after the proposal. The choice to ignore is kept with the saved settings of the model. The first rules cap the experts that Basalt keeps in RAM at the two splits where the cap was measured (FN-46), and every other split gets no proposal. | A new owner should load a model with settings that suit the laptop without reading the documentation of the engine. A value is proposed only where it was measured: the cap that loads depends on the RAM that Windows sees, and two splits give two values, not a formula. A merge key by key would put values into a start that the owner did not choose, beside the ones the owner chose, so the owner's settings stay whole, as the saved settings already do. The choice to ignore must outlast the form, or the next load would bring the proposal back. The full context applies on every machine, also one that is not an RTX Spark, so it is not a rule of the proposal. |
 | D57 | 2026-12-20 | The device report is Markdown that the daemon writes from an allow-list of facts, for the workbench and `spork report` alike. Spork never sends it: the owner copies it, or opens the GitHub form with the fields in the query of its address, which the browser then sends to GitHub. A value that looks like a path or holds the user name, the host name or the name of the home folder is withheld whole. | One writer keeps the workbench and the command line the same, and one test proves what the report holds. An allow-list does not pass a field that is added later. A value withheld whole leaves no part of a name. Spork sends nothing about the machine (D11), so the owner reads the text before it leaves the laptop. |
 | D58 | 2026-12-20 | Replaces the CI sentence of D16. The licence check also fails on a licence file whose text matches no template in `tools/notices.py` and no digest in `tools/allowed-licences.txt`, on a `no-text` or `exact-text` line that no component uses, and on a `NOTICE` file of a component that is not under Apache-2.0. | A licence text that no rule matches is a licence that nobody has reviewed. An unused exception is a stale one. A `NOTICE` file adds terms only under Apache-2.0, so another licence with one needs review. |
+| D59 | 2026-12-20 | The daily check also reads the release list of `bambash/spork` and raises `spork_update` for a newer release. It uses the cache, the schedule and the switch `updates.check` of the engine check, and asks nothing in a build without a release version. The meta answer and `spork status` carry the newer release. Spork does not install itself. | The owner asked for it. One switch keeps D11 simple. A build from source has no release to compare with. A self-update replaces a running program and is out of scope. |
 

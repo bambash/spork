@@ -116,9 +116,9 @@ type EngineRepo struct {
 
 // Updates controls the look for new versions.
 type Updates struct {
-	// Check turns the daily look for new versions on or off: today the
-	// release feeds of the repositories of the engines that Spork can install,
-	// 2 minutes after
+	// Check turns the daily look for new versions on or off: the release feeds
+	// of the repositories of the engines that Spork can install, and the
+	// release list of Spork in a release build. The look runs 2 minutes after
 	// the start and then once a day. With it off, no request leaves the
 	// machine for it. The daemon reads it at each check.
 	Check bool `toml:"check" json:"check"`

@@ -138,6 +138,10 @@ const (
 	// Parameters: engine, engine_name, version, step, code, message. Action:
 	// NotifyActionEngineInstall.
 	NotifyKindEngineUpdateFailed = "engine_update_failed"
+	// NotifyKindSporkUpdate: a release of Spork is newer than the running
+	// daemon. Parameters: version, current_version, url. Action:
+	// NotifyActionSporkRelease. It has no target page.
+	NotifyKindSporkUpdate = "spork_update"
 )
 
 // The parameters of the engine updates.
@@ -148,7 +152,8 @@ const (
 	NotifyParamEngineName = "engine_name"
 	// NotifyParamVersion is the version of a release.
 	NotifyParamVersion = "version"
-	// NotifyParamCurrentVersion is the version of the default copy.
+	// NotifyParamCurrentVersion is the version of the default copy of an
+	// engine, or the version of the running daemon for spork_update.
 	NotifyParamCurrentVersion = "current_version"
 	// NotifyParamPreviousVersion is the version of the default copy before
 	// an install changed it.
@@ -161,16 +166,32 @@ const (
 	// NotifyParamMessage is what went wrong in an install that failed, as the
 	// installer wrote it. It is empty when the installer wrote nothing.
 	NotifyParamMessage = "message"
+	// NotifyParamURL is the address of the release page of Spork on GitHub.
+	// The daemon builds it from its release repository and the tag, never
+	// from the text of the release feed.
+	NotifyParamURL = "url"
 )
 
 // NotifyActionEngineInstall is the action that installs the version of the
 // parameters of the engine and makes it the default, in one click.
 const NotifyActionEngineInstall = "engine_install"
 
+// NotifyActionSporkRelease is the action that links to the release page of
+// Spork and to the install steps of the guide. Spork installs nothing.
+const NotifyActionSporkRelease = "spork_release"
+
+// SporkUpdate is a release of Spork that is newer than the running daemon.
+type SporkUpdate struct {
+	// Version is the version of the release, without a leading "v".
+	Version string `json:"version"`
+	// URL is the address of its release page on GitHub.
+	URL string `json:"url"`
+}
+
 // UpdateSettings is the answer of GET and PUT /api/v1/settings/updates.
 type UpdateSettings struct {
 	// Check is updates.check: whether Spork reads the release feeds of the
-	// engines once a day.
+	// engines and the release list of Spork once a day.
 	Check bool `json:"check"`
 	// CheckedAt is when the last check ended, or null before the first
 	// check since the start of the daemon.

@@ -150,6 +150,7 @@ export const fakeMeta: Meta = {
   gateway_port: 7777,
   home: "/home/sample/.spork",
   features: ["daemon", "events"],
+  spork_update: null,
 };
 
 /** How the fake daemon behaves. A test changes it at any time. */

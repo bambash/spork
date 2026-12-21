@@ -19,16 +19,23 @@ func run(t *testing.T, args ...string) (code int, stdout, stderr string) {
 }
 
 func TestVersion(t *testing.T) {
-	code, out, _ := run(t, "version")
+	// The version command asks a daemon in the home. The home is a temporary
+	// folder, so no test reaches a daemon of the machine.
+	configHome(t)
+	code, out, errOut := run(t, "version")
 	if code != ExitOK {
 		t.Fatalf("exit code = %d, want %d", code, ExitOK)
 	}
 	if !strings.HasPrefix(out, "spork "+version.Version) {
 		t.Errorf("output = %q, want it to start with the version", out)
 	}
+	if errOut != "" {
+		t.Errorf("stderr = %q, want none without a daemon that knows of a newer release", errOut)
+	}
 }
 
 func TestVersionJSON(t *testing.T) {
+	configHome(t)
 	code, out, _ := run(t, "version", "--json")
 	if code != ExitOK {
 		t.Fatalf("exit code = %d, want %d", code, ExitOK)
@@ -53,6 +60,7 @@ func TestNoArgumentsPrintsHelp(t *testing.T) {
 }
 
 func TestUnknownFlagIsAUsageError(t *testing.T) {
+	configHome(t)
 	code, _, errOut := run(t, "version", "--nope")
 	if code != ExitUsage {
 		t.Fatalf("exit code = %d, want %d", code, ExitUsage)

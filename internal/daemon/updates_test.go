@@ -2,8 +2,12 @@ package daemon
 
 import (
 	"context"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,6 +17,7 @@ import (
 	"github.com/bambash/spork/internal/engine"
 	"github.com/bambash/spork/internal/enginemgr"
 	"github.com/bambash/spork/internal/events"
+	"github.com/bambash/spork/internal/fetch"
 	"github.com/bambash/spork/internal/notify"
 )
 
@@ -366,5 +371,190 @@ func TestAChangeOfTheRepositoryResolvesItsUpdateNotices(t *testing.T) {
 				t.Errorf("notices left = %v, want basalt %v and llamacpp true", left, tt.keepBasalt)
 			}
 		})
+	}
+}
+
+// sporkTransport is a RoundTripper that answers every request with the body
+// and the status, and records each request. It opens no socket.
+type sporkTransport struct {
+	mu       sync.Mutex
+	requests []*http.Request
+	// status is the answer's status. Zero means 200.
+	status int
+	body   string
+}
+
+func (s *sporkTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.requests = append(s.requests, r)
+	status := s.status
+	if status == 0 {
+		status = http.StatusOK
+	}
+	header := http.Header{"Content-Type": {"application/json"}, "Etag": {`"e1"`}}
+	return &http.Response{
+		StatusCode:    status,
+		Status:        http.StatusText(status),
+		Header:        header,
+		Body:          io.NopCloser(strings.NewReader(s.body)),
+		ContentLength: int64(len(s.body)),
+		Request:       r,
+	}, nil
+}
+
+// count returns the number of requests so far.
+func (s *sporkTransport) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.requests)
+}
+
+// sporkList is the release list of Spork with one published release.
+const sporkList = `[{"tag_name":"v0.2.0","prerelease":false,"draft":false,` +
+	`"published_at":"2031-03-01T00:00:00Z","assets":[]}]`
+
+// noEngines is an update source with no engine, so no feed of an engine is read.
+type noEngines struct{}
+
+func (noEngines) Engines(context.Context) ([]notify.EngineInfo, error) { return nil, nil }
+
+func (noEngines) Releases(context.Context, string) ([]notify.EngineRelease, error) { return nil, nil }
+
+// sporkOptions returns the options of the Spork feed over the transport, with
+// the clock now and a cache folder of the test.
+func sporkOptions(t *testing.T, tr http.RoundTripper, now func() time.Time) fetch.Options {
+	t.Helper()
+	return fetch.Options{
+		HTTPClient:  &http.Client{Transport: tr},
+		CacheDir:    t.TempDir(),
+		UserAgent:   "spork/0.1.0",
+		ReadTimeout: 5 * time.Second,
+		Now:         now,
+	}
+}
+
+func TestTheSporkFeedIsAskedAtMostOncePerDay(t *testing.T) {
+	start := time.Date(2031, 3, 4, 5, 6, 7, 0, time.UTC)
+	cur := start
+	now := func() time.Time { return cur }
+	tr := &sporkTransport{body: sporkList}
+	src := newSporkUpdateSource(sporkOptions(t, tr, now), now)
+	ctx := t.Context()
+
+	releases, err := src.SporkReleases(ctx)
+	if err != nil || len(releases) != 1 || releases[0].Tag != "v0.2.0" {
+		t.Fatalf("first read = %v, %v; want the release v0.2.0", releases, err)
+	}
+	if n := tr.count(); n != 1 {
+		t.Fatalf("requests after the first read = %d, want 1", n)
+	}
+	cur = start.Add(time.Hour)
+	if _, err := src.SporkReleases(ctx); err != nil || tr.count() != 1 {
+		t.Errorf("read an hour later: err %v, requests %d; want the saved answer, 1 request", err, tr.count())
+	}
+	cur = start.Add(25 * time.Hour)
+	if _, err := src.SporkReleases(ctx); err != nil || tr.count() != 2 {
+		t.Errorf("read a day later: err %v, requests %d; want 2 requests", err, tr.count())
+	}
+}
+
+func TestTheSporkRequestCarriesNothingAboutTheMachine(t *testing.T) {
+	start := time.Date(2031, 3, 4, 5, 6, 7, 0, time.UTC)
+	cur := start
+	now := func() time.Time { return cur }
+	tr := &sporkTransport{body: sporkList}
+	src := newSporkUpdateSource(sporkOptions(t, tr, now), now)
+	if _, err := src.SporkReleases(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	cur = start.Add(25 * time.Hour)
+	if _, err := src.SporkReleases(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if tr.count() != 2 {
+		t.Fatalf("requests = %d, want 2", tr.count())
+	}
+	first := tr.requests[0]
+	if first.Method != http.MethodGet {
+		t.Errorf("method = %s, want GET", first.Method)
+	}
+	if got := first.URL.String(); got != "https://api.github.com/repos/bambash/spork/releases" {
+		t.Errorf("URL = %s", got)
+	}
+	if first.URL.RawQuery != "" {
+		t.Errorf("query = %q, want none", first.URL.RawQuery)
+	}
+	allowed := map[string]bool{"Accept": true, "User-Agent": true, "If-None-Match": true, "Accept-Encoding": true}
+	for name := range first.Header {
+		if !allowed[name] {
+			t.Errorf("header %s is sent, want only Accept and User-Agent", name)
+		}
+	}
+	if got := first.Header.Get("User-Agent"); got != "spork/0.1.0" {
+		t.Errorf("User-Agent = %q, want spork/0.1.0", got)
+	}
+	if first.Header.Get("If-None-Match") != "" {
+		t.Error("the first request holds If-None-Match, but no answer is saved yet")
+	}
+	second := tr.requests[1]
+	if second.Header.Get("If-None-Match") == "" {
+		t.Error("the second request has no If-None-Match, so the saved answer is not reused")
+	}
+	for _, name := range []string{"Authorization", "Cookie"} {
+		if second.Header.Get(name) != "" {
+			t.Errorf("header %s is sent", name)
+		}
+	}
+}
+
+func TestTheUpdateCheckOffAsksNoSporkFeed(t *testing.T) {
+	tr := &sporkTransport{body: sporkList}
+	now := func() time.Time { return time.Date(2031, 3, 4, 5, 6, 7, 0, time.UTC) }
+	center := notify.Open(notify.Options{Path: filepath.Join(t.TempDir(), notify.FileName)})
+	checker := notify.NewChecker(notify.CheckerOptions{
+		Center:  center,
+		Source:  noEngines{},
+		Spork:   newSporkUpdateSource(sporkOptions(t, tr, now), now),
+		Running: "0.1.0",
+		Enabled: func() bool { return false },
+		Now:     now,
+		Sleep:   func(context.Context, time.Duration) error { return nil },
+		Logger:  testLogger(&syncBuffer{}),
+	})
+	checker.Check(t.Context())
+	if n := tr.count(); n != 0 {
+		t.Errorf("requests with the switch off = %d, want 0", n)
+	}
+	if n := len(center.List(t.Context()).Notifications); n != 0 {
+		t.Errorf("notifications = %d, want 0", n)
+	}
+}
+
+func TestAFailedSporkFeedRaisesNothing(t *testing.T) {
+	tr := &sporkTransport{status: http.StatusInternalServerError, body: "the body of the answer"}
+	now := func() time.Time { return time.Date(2031, 3, 4, 5, 6, 7, 0, time.UTC) }
+	center := notify.Open(notify.Options{Path: filepath.Join(t.TempDir(), notify.FileName)})
+	logs := &syncBuffer{}
+	checker := notify.NewChecker(notify.CheckerOptions{
+		Center:  center,
+		Source:  noEngines{},
+		Spork:   newSporkUpdateSource(sporkOptions(t, tr, now), now),
+		Running: "0.1.0",
+		Enabled: func() bool { return true },
+		Now:     now,
+		Sleep:   func(context.Context, time.Duration) error { return nil },
+		Logger:  testLogger(logs),
+	})
+	checker.Check(t.Context())
+	checker.Check(t.Context())
+	if n := len(center.List(t.Context()).Notifications); n != 0 {
+		t.Errorf("notifications = %d, want 0", n)
+	}
+	if n := strings.Count(logs.String(), "the check for a new release of Spork failed"); n != 1 {
+		t.Errorf("warnings = %d, want 1; log:\n%s", n, logs.String())
+	}
+	if strings.Contains(logs.String(), "the body of the answer") {
+		t.Errorf("the log holds the body of the answer:\n%s", logs.String())
 	}
 }

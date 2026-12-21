@@ -23,6 +23,7 @@ import (
 	"github.com/bambash/spork/internal/api/client"
 	"github.com/bambash/spork/internal/config"
 	"github.com/bambash/spork/internal/proc"
+	"github.com/bambash/spork/internal/version"
 )
 
 const (
@@ -63,13 +64,14 @@ func runDaemonCmd(t *testing.T, deps *daemonDeps, args ...string) (code int, std
 	t.Helper()
 	var out, errOut bytes.Buffer
 	root := NewRoot(&out, &errOut)
-	names := []string{"start", "stop", "restart", "status", "open"}
+	names := []string{"start", "stop", "restart", "status", "open", "version"}
 	for _, c := range root.Commands() {
 		if slices.Contains(names, c.Name()) {
 			root.RemoveCommand(c)
 		}
 	}
-	root.AddCommand(newStartCmd(deps), newStopCmd(deps), newRestartCmd(deps), newStatusCmd(deps), newOpenCmd(deps))
+	root.AddCommand(newStartCmd(deps), newStopCmd(deps), newRestartCmd(deps), newStatusCmd(deps), newOpenCmd(deps),
+		newVersionCmd(deps))
 	root.SetArgs(args)
 	code = exitCodeOf(root.Execute(), &errOut)
 	return code, out.String(), errOut.String()
@@ -687,7 +689,7 @@ func TestStatusJSONHasAStableShape(t *testing.T) {
 	deps := fakeDeps(t, c)
 	deps.now = func() time.Time { return info.StartedAt.Add(90 * time.Minute) }
 
-	keys := []string{"control_addr", "demo", "detail", "gateway_addr", "home", "pid", "running", "started_at", "state", "uptime_seconds", "version"}
+	keys := []string{"control_addr", "demo", "detail", "gateway_addr", "home", "newer_url", "newer_version", "pid", "running", "started_at", "state", "uptime_seconds", "version"}
 	cases := map[string]struct {
 		metaErr error
 		code    int
@@ -697,12 +699,13 @@ func TestStatusJSONHasAStableShape(t *testing.T) {
 			"running": true, "state": "running", "detail": "", "pid": float64(4242), "control_addr": "127.0.0.1:41234",
 			"gateway_addr": "", "version": "9.8.7", "started_at": info.StartedAt.Format(time.RFC3339),
 			"uptime_seconds": float64(5400), "demo": true, "home": layout.Home,
+			"newer_version": "", "newer_url": "",
 		}},
 		"busy": {fmt.Errorf("%w: test", client.ErrNoAnswer), exitNoAnswer, map[string]any{
 			"running": true, "state": "busy", "detail": "the Spork daemon is running and does not answer at the moment. " +
 				"The machine may be busy, for example with the load of a model. Try again in a moment", "pid": float64(4242),
 			"control_addr": "127.0.0.1:41234", "gateway_addr": "", "version": "0.0.1",
-			"started_at": info.StartedAt.Format(time.RFC3339), "uptime_seconds": float64(5400), "demo": false, "home": layout.Home,
+			"started_at": info.StartedAt.Format(time.RFC3339), "uptime_seconds": float64(5400), "demo": false, "home": layout.Home, "newer_version": "", "newer_url": "",
 		}},
 		"the caller's time ran out": {context.DeadlineExceeded, exitNoAnswer, map[string]any{
 			"running": true, "state": "busy", "detail": "the Spork daemon did not answer within 10 seconds, the time limit of this command. Try again",
@@ -710,7 +713,7 @@ func TestStatusJSONHasAStableShape(t *testing.T) {
 		"stopped": {fmt.Errorf("%w: nothing listens", client.ErrNotRunning), exitNotRunning, map[string]any{
 			"running": false, "state": "stopped", "detail": "the Spork daemon is not running: nothing listens", "pid": float64(0),
 			"control_addr": "", "gateway_addr": "", "version": "", "started_at": "", "uptime_seconds": float64(0),
-			"demo": false, "home": layout.Home,
+			"demo": false, "home": layout.Home, "newer_version": "", "newer_url": "",
 		}},
 	}
 	for name, tc := range cases {
@@ -1100,5 +1103,96 @@ func TestTwoStartsAtTheSameMoment(t *testing.T) {
 	}
 	if code, out, errOut := runDaemonCmd(t, deps, "stop"); code != ExitOK {
 		t.Errorf("stop: code %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
+// sporkUpdateURL is the release page of the newer release in the CLI tests.
+const sporkUpdateURL = "https://github.com/bambash/spork/releases/tag/v0.2.0"
+
+func TestVersionNamesANewerReleaseOfTheDaemon(t *testing.T) {
+	layout := daemonHome(t)
+	writeStaleRun(t, layout, "127.0.0.1:41234")
+	c := &fakeClient{meta: apitypes.Meta{Version: "0.1.0", SporkUpdate: &apitypes.SporkUpdate{Version: "0.2.0", URL: sporkUpdateURL}}}
+	code, out, errOut := runDaemonCmd(t, fakeDeps(t, c), "version")
+	if code != ExitOK {
+		t.Errorf("exit code = %d, want %d", code, ExitOK)
+	}
+	if n := strings.Count(out, "\n"); n != 1 || !strings.HasPrefix(out, "spork ") {
+		t.Errorf("stdout = %q, want one line that starts with spork", out)
+	}
+	if want := "Spork 0.2.0 is available: " + sporkUpdateURL + "\n"; errOut != want {
+		t.Errorf("stderr = %q, want %q", errOut, want)
+	}
+}
+
+func TestVersionSaysNothingWithoutANewerReleaseOrDaemon(t *testing.T) {
+	tests := []struct {
+		name  string
+		run   bool
+		metaE error
+		meta  apitypes.Meta
+	}{
+		{"no daemon", false, nil, apitypes.Meta{}},
+		{"a daemon that knows of no newer release", true, nil, apitypes.Meta{Version: "0.1.0"}},
+		{"a daemon that does not answer in time", true, fmt.Errorf("%w: test", client.ErrNoAnswer), apitypes.Meta{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			layout := daemonHome(t)
+			if tt.run {
+				writeStaleRun(t, layout, "127.0.0.1:41234")
+			}
+			c := &fakeClient{meta: tt.meta, metaErr: tt.metaE}
+			code, out, errOut := runDaemonCmd(t, fakeDeps(t, c), "version")
+			if code != ExitOK {
+				t.Errorf("exit code = %d, want %d", code, ExitOK)
+			}
+			if !strings.HasPrefix(out, "spork ") {
+				t.Errorf("stdout = %q, want the version line", out)
+			}
+			if errOut != "" {
+				t.Errorf("stderr = %q, want none", errOut)
+			}
+		})
+	}
+}
+
+func TestVersionJSONAsksNoDaemon(t *testing.T) {
+	daemonHome(t)
+	deps := fakeDeps(t, &fakeClient{})
+	deps.newClient = func(config.Layout) (daemonClient, error) {
+		t.Error("version --json asked the daemon")
+		return nil, errors.New("no daemon")
+	}
+	code, out, errOut := runDaemonCmd(t, deps, "version", "--json")
+	if code != ExitOK {
+		t.Fatalf("exit code = %d, want %d", code, ExitOK)
+	}
+	if errOut != "" {
+		t.Errorf("stderr = %q, want none", errOut)
+	}
+	var info version.Info
+	if err := json.Unmarshal([]byte(out), &info); err != nil {
+		t.Fatalf("output is not JSON: %v\n%s", err, out)
+	}
+}
+
+func TestStatusNamesANewerRelease(t *testing.T) {
+	layout := daemonHome(t)
+	writeStaleRun(t, layout, "127.0.0.1:41234")
+	c := &fakeClient{meta: apitypes.Meta{Version: "0.1.0", SporkUpdate: &apitypes.SporkUpdate{Version: "0.2.0", URL: sporkUpdateURL}}}
+	_, out, _ := runDaemonCmd(t, fakeDeps(t, c), "status")
+	if want := "  Update     0.2.0 is available: " + sporkUpdateURL; !strings.Contains(out, want) {
+		t.Errorf("output = %s\nwant the row %q", out, want)
+	}
+	_, got := statusJSON(t, fakeDeps(t, c))
+	if got["newer_version"] != "0.2.0" || got["newer_url"] != sporkUpdateURL {
+		t.Errorf("newer_version, newer_url = %v, %v; want 0.2.0 and the release page", got["newer_version"], got["newer_url"])
+	}
+
+	c.meta.SporkUpdate = nil
+	_, out, _ = runDaemonCmd(t, fakeDeps(t, c), "status")
+	if strings.Contains(out, "  Update ") {
+		t.Errorf("output = %s, want no Update row without a newer release", out)
 	}
 }

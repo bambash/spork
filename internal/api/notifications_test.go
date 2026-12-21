@@ -149,3 +149,51 @@ func TestANetworkSessionReadsAndDismissesNotifications(t *testing.T) {
 		wantStatus(t, h.serve(req), http.StatusOK)
 	}
 }
+
+// TestMetaNamesTheNewerSporkRelease: the meta answer names the newest release
+// of Spork that the notifications know of when it is newer than the daemon,
+// and is null otherwise.
+func TestMetaNamesTheNewerSporkRelease(t *testing.T) {
+	const url = "https://github.com/bambash/spork/releases/tag/v1.3.0"
+	tests := []struct {
+		name string
+		tag  string
+		want *apitypes.SporkUpdate
+	}{
+		{"a newer release", "v1.3.0", &apitypes.SporkUpdate{Version: "1.3.0", URL: url}},
+		{"a release that the daemon runs", "v1.2.3", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			center := notify.Open(notify.Options{Path: filepath.Join(t.TempDir(), notify.FileName)})
+			h := newHarness(t, func(o *Options) { o.Services.Notifications = center })
+			_, _, err := center.Raise(t.Context(), notify.Notice{
+				Kind: apitypes.NotifyKindSporkUpdate,
+				Key:  "spork_update|" + tt.tag,
+				Params: map[string]string{
+					apitypes.NotifyParamVersion:        strings.TrimPrefix(tt.tag, "v"),
+					apitypes.NotifyParamCurrentVersion: "1.2.3",
+					apitypes.NotifyParamURL:            "https://github.com/bambash/spork/releases/tag/" + tt.tag,
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := h.serve(request(http.MethodGet, "/api/v1/meta", withBearer(h.token)))
+			wantStatus(t, rec, http.StatusOK)
+			var got apitypes.Meta
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatalf("read the answer: %v", err)
+			}
+			switch {
+			case tt.want == nil && got.SporkUpdate != nil:
+				t.Errorf("spork_update = %+v, want null", *got.SporkUpdate)
+			case tt.want != nil && (got.SporkUpdate == nil || *got.SporkUpdate != *tt.want):
+				t.Errorf("spork_update = %v, want %+v", got.SporkUpdate, *tt.want)
+			}
+			if tt.want == nil && !strings.Contains(rec.Body.String(), `"spork_update":null`) {
+				t.Errorf("body = %s, want the name spork_update with null", rec.Body.String())
+			}
+		})
+	}
+}
