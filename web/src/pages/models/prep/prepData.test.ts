@@ -1,0 +1,319 @@
+import { describe, expect, test } from "vitest";
+
+import { ApiError, UnexpectedAnswerError } from "../../../api/errors";
+import {
+  CodePrepConverterMissing,
+  CodePrepJobEnded,
+  CodePrepJobNotFound,
+  CodePrepJobRunning,
+  CodePrepModelLoaded,
+  CodePrepNameReserved,
+  CodePrepNoEngine,
+  CodePrepNoHardLink,
+  CodePrepNoModelsFolder,
+  CodePrepNoSpace,
+  CodePrepOutputExists,
+  CodePrepRAMLow,
+  CodePrepRecipeNotFound,
+  CodePrepRecipeNotForSource,
+  CodePrepSourceNotFound,
+  CodePrepSourceUnreadable,
+  PrepFailureConverter,
+  PrepFailureConverterDownload,
+  PrepFailureConverterMissing,
+  PrepFailureConverterVerify,
+  PrepFailureInternal,
+  PrepFailureOutputExists,
+  PrepFailurePublish,
+  PrepFailureVerify,
+  PrepJobDone,
+  PrepJobFailed,
+  PrepJobRunning,
+  PrepNoticeNoDrafter,
+  PrepNoticeRAMUnknown,
+  PrepNoticeSpaceUnknown,
+  PrepNoticeUnmeasuredRecipe,
+  PrepPhaseConvert,
+  PrepPhaseVerify,
+  PrepWarningSlowerPack,
+  type PrepJob,
+  type PrepOverview,
+  type PrepRecipe,
+} from "../../../api/types.gen";
+import { translate, type StringKey, type StringVars } from "../../../strings";
+import {
+  PHASES,
+  blockerText,
+  commandText,
+  durationText,
+  failureKey,
+  isPrepMissing,
+  lastEndedJob,
+  noticeKey,
+  phaseKey,
+  progressPercent,
+  recipeKey,
+  recipeLabel,
+  runningJob,
+  sourcesWithRecipes,
+  stateKey,
+  warningKeys,
+  withJob,
+} from "./prepData";
+
+const GB = 1_073_741_824;
+
+/** The English text of a key, as a reader with plain speech sees it. */
+const t = (key: StringKey, vars?: StringVars): string => translate(key, true, vars);
+
+/** A job of the fake daemon. Invented values. */
+function job(overrides: Partial<PrepJob> = {}): PrepJob {
+  return {
+    id: "p-0a1b2c3d4e5f",
+    model_id: "gguf-tern-9b-0a1b2c3d",
+    source_title: "Tern 9B",
+    recipe_id: "gguf-deepseek41",
+    engine_version: "0.10.0",
+    output_name: "tern-9b-basalt",
+    output_path: "/models/main/tern-9b-basalt.basalt",
+    state: PrepJobRunning,
+    phase: PrepPhaseConvert,
+    done_bytes: 0,
+    total_bytes: 0,
+    section: "",
+    log_tail: [],
+    warnings: [],
+    code: "",
+    message: "",
+    detail: "",
+    pack_bytes: 0,
+    started_at: "2026-12-20T10:00:00Z",
+    ended_at: null,
+    ...overrides,
+  };
+}
+
+describe("progressPercent", () => {
+  test("is 0 for a job without a total", () => {
+    expect(progressPercent(job({ done_bytes: 5, total_bytes: 0 }))).toBe(0);
+  });
+
+  test("is at most 99 while the job runs", () => {
+    expect(progressPercent(job({ done_bytes: 100, total_bytes: 100 }))).toBe(99);
+    expect(progressPercent(job({ done_bytes: 250, total_bytes: 100 }))).toBe(99);
+  });
+
+  test("is part of the total while the job runs", () => {
+    expect(progressPercent(job({ done_bytes: 29, total_bytes: 100 }))).toBe(29);
+  });
+
+  test("is 100 when the job is done", () => {
+    expect(progressPercent(job({ state: PrepJobDone, done_bytes: 100, total_bytes: 100 }))).toBe(100);
+  });
+
+  test("is 0 for a job that failed", () => {
+    expect(progressPercent(job({ state: PrepJobFailed, done_bytes: 50, total_bytes: 100 }))).toBe(0);
+  });
+});
+
+describe("blockerText", () => {
+  test.each([
+    [CodePrepNoEngine, {}, "Install Basalt on the Engines page first."],
+    [CodePrepRecipeNotFound, {}, "Spork has no recipe with this ID."],
+    [CodePrepSourceNotFound, {}, "This model is not in the library any more. Look again."],
+    [CodePrepRecipeNotForSource, {}, "This recipe does not apply to this model."],
+    [CodePrepConverterMissing, { version: "0.11.0" }, "Spork has no converter for Basalt 0.11.0."],
+    [CodePrepJobRunning, { job: "p-1" }, "Another prep job runs. One job runs at a time."],
+    [CodePrepJobNotFound, {}, "Spork has no prep job with this ID."],
+    [CodePrepJobEnded, {}, "This prep job has already ended."],
+    [CodePrepModelLoaded, { instances: 1 }, "A model is loaded. Unload it on the Serve page first."],
+    [CodePrepNoModelsFolder, {}, "Choose a models folder under Folders first."],
+    [CodePrepOutputExists, { name: "tern-9b-basalt" }, "The models folder already holds a pack named tern-9b-basalt. Spork never replaces a pack."],
+    [CodePrepSourceUnreadable, { file: "tern-9b.gguf" }, "Spork cannot read the file tern-9b.gguf of this model."],
+    [CodePrepNameReserved, { name: "CON" }, "Windows reserves the name CON. Spork cannot write a pack with it."],
+    [CodePrepNoHardLink, {}, "The models folder cannot hold a pack that Spork publishes safely. Choose another folder under Folders."],
+  ])("names the refusal %s", (code, detail, text) => {
+    expect(blockerText(t, { code, detail })).toBe(text);
+  });
+
+  test("gives the sizes of a memory refusal with their units", () => {
+    const text = blockerText(t, {
+      code: CodePrepRAMLow,
+      detail: { available_bytes: 2 * GB, need_bytes: 9 * GB },
+    });
+    expect(text).toBe("Windows has 2\u00a0GB of free memory. Prep needs 9\u00a0GB.");
+  });
+
+  test("gives the sizes of a space refusal with their units", () => {
+    const text = blockerText(t, { code: CodePrepNoSpace, detail: { free_bytes: 1 * GB, need_bytes: 40 * GB } });
+    expect(text).toBe("The models folder has 1\u00a0GB free. Prep needs 40\u00a0GB.");
+  });
+
+  test("shows a size that is missing as not known", () => {
+    expect(blockerText(t, { code: CodePrepRAMLow, detail: {} })).toBe(
+      "Windows has Not known of free memory. Prep needs Not known.",
+    );
+  });
+
+  test("gives the general text for a code that this workbench does not know", () => {
+    expect(blockerText(t, { code: "prep_from_a_newer_daemon", detail: { anything: 1 } })).toBe(
+      "Spork cannot start prep now. The daemon log has the cause.",
+    );
+  });
+});
+
+describe("failureKey", () => {
+  test.each([
+    [PrepFailureConverter, "prep.job.failure.converter_failed"],
+    [PrepFailureVerify, "prep.job.failure.verify_failed"],
+    [PrepFailureConverterDownload, "prep.job.failure.converter_download_failed"],
+    [PrepFailureConverterVerify, "prep.job.failure.converter_verify_failed"],
+    [PrepFailureConverterMissing, "prep.job.failure.converter_missing"],
+    [PrepFailurePublish, "prep.job.failure.publish_failed"],
+    [PrepFailureOutputExists, "prep.job.failure.output_exists"],
+    [PrepFailureInternal, "prep.job.failure.internal_error"],
+  ])("names the failure %s", (code, key) => {
+    expect(failureKey(code)).toBe(key);
+  });
+
+  test("gives the general text for a code that this workbench does not know", () => {
+    expect(failureKey("disk_on_fire")).toBe("prep.job.failure.unknown");
+  });
+});
+
+describe("recipeKey", () => {
+  test.each([
+    ["gguf-deepseek41", "prep.recipe.gguf-deepseek41"],
+    ["gguf-glm5next", "prep.recipe.gguf-glm5next"],
+    ["checkpoint-qwen4moe", "prep.recipe.checkpoint-qwen4moe"],
+    ["checkpoint-deepseek41", "prep.recipe.checkpoint-deepseek41"],
+  ])("names the recipe %s", (id, key) => {
+    expect(recipeKey(id)).toBe(key);
+  });
+
+  test("gives the general label for an unknown recipe", () => {
+    expect(recipeKey("gguf-future")).toBe("prep.recipe.unknown");
+  });
+
+  test("marks a recipe that is not tested", () => {
+    const recipes: PrepRecipe[] = [
+      { id: "gguf-deepseek41", source: "gguf", architectures: [], engine_versions: [], measured: false, field_notes: [] },
+    ];
+    expect(recipeLabel(t, "gguf-deepseek41", recipes)).toBe(
+      "DeepSeek V4.1 GGUF to a Basalt pack (not tested on an RTX Spark)",
+    );
+    expect(recipeLabel(t, "gguf-deepseek41", [])).toBe("DeepSeek V4.1 GGUF to a Basalt pack");
+  });
+});
+
+describe("durationText", () => {
+  test("shows a short time in minutes, rounded up", () => {
+    expect(durationText(t, 59)).toBe("About 1 min");
+    expect(durationText(t, 0)).toBe("About 1 min");
+  });
+
+  test("shows a long time in hours and minutes", () => {
+    expect(durationText(t, 3700)).toBe("About 1 h 2 min");
+    expect(durationText(t, 36000)).toBe("About 10 h 0 min");
+  });
+
+  test("shows nothing for a time that is not known or cannot be right", () => {
+    expect(durationText(t, null)).toBeNull();
+    expect(durationText(t, -1)).toBeNull();
+    expect(durationText(t, Number.NaN)).toBeNull();
+  });
+});
+
+describe("commandText", () => {
+  test("quotes an argument with a space and keeps the others", () => {
+    expect(commandText(["python", "tools/convert/convert.py", "--out", "C:/Models Dir/x.basalt"])).toBe(
+      'python tools/convert/convert.py --out "C:/Models Dir/x.basalt"',
+    );
+  });
+});
+
+describe("notices, warnings and states", () => {
+  test("names the notices that the page shows", () => {
+    expect(noticeKey(PrepNoticeNoDrafter)).toBe("prep.notice.noDrafter");
+    expect(noticeKey(PrepNoticeUnmeasuredRecipe)).toBe("prep.notice.unmeasured");
+    expect(noticeKey(PrepNoticeRAMUnknown)).toBe("prep.notice.ramUnknown");
+    expect(noticeKey(PrepNoticeSpaceUnknown)).toBe("prep.notice.spaceUnknown");
+    expect(noticeKey("from_a_newer_daemon")).toBeNull();
+  });
+
+  test("shows the slower pack warning as the drafter notice", () => {
+    expect(warningKeys([PrepWarningSlowerPack])).toEqual(["prep.notice.noDrafter"]);
+    expect(warningKeys(["from_a_newer_daemon"])).toEqual(["prep.job.warning.unknown"]);
+  });
+
+  test("names every state and phase of a job", () => {
+    expect(stateKey(PrepJobRunning)).toBe("prep.state.running");
+    expect(stateKey(PrepJobDone)).toBe("prep.state.done");
+    expect(stateKey("cancelled")).toBe("prep.state.cancelled");
+    expect(stateKey("interrupted")).toBe("prep.state.interrupted");
+    expect(stateKey(PrepJobFailed)).toBe("prep.state.failed");
+    expect(PHASES.map((phase) => phaseKey(phase))).toEqual([
+      "prep.job.phase.preflight",
+      "prep.job.phase.converter",
+      "prep.job.phase.convert",
+      "prep.job.phase.verify",
+      "prep.job.phase.publish",
+    ]);
+    expect(phaseKey(PrepPhaseVerify)).toBe("prep.job.phase.verify");
+    expect(phaseKey("from_a_newer_daemon")).toBeNull();
+  });
+});
+
+describe("the list of jobs", () => {
+  test("finds the job that runs and the job that ended last", () => {
+    const running = job({ id: "p-run" });
+    const done = job({ id: "p-done", state: PrepJobDone });
+    const older = job({ id: "p-old", state: PrepJobFailed });
+    expect(runningJob([running, done, older])?.id).toBe("p-run");
+    expect(runningJob([done])).toBeNull();
+    expect(lastEndedJob([running, done, older])?.id).toBe("p-done");
+    expect(lastEndedJob([running])).toBeNull();
+  });
+
+  test("replaces a job that the list holds, and puts a new one first", () => {
+    const overview: PrepOverview = {
+      engine: { version: "0.10.0", converter: "ready" },
+      recipes: [],
+      sources: [],
+      jobs: [job({ id: "p-1", done_bytes: 1 })],
+    };
+    const changed = withJob(overview, job({ id: "p-1", done_bytes: 9 }));
+    expect(changed.jobs.map((entry) => entry.done_bytes)).toEqual([9]);
+    const added = withJob(overview, job({ id: "p-2" }));
+    expect(added.jobs.map((entry) => entry.id)).toEqual(["p-2", "p-1"]);
+    expect(overview.jobs[0]?.done_bytes).toBe(1);
+  });
+
+  test("offers only the sources that a recipe covers", () => {
+    const overview: PrepOverview = {
+      engine: { version: "", converter: "no_engine" },
+      recipes: [],
+      sources: [
+        { model_id: "a", title: "A", source: "gguf", size_bytes: 1, architecture: "x", recipes: ["gguf-glm5next"] },
+        { model_id: "b", title: "B", source: "gguf", size_bytes: 1, architecture: "y", recipes: [] },
+      ],
+      jobs: [],
+    };
+    expect(sourcesWithRecipes(overview).map((source) => source.model_id)).toEqual(["a"]);
+  });
+});
+
+describe("isPrepMissing", () => {
+  test("reports a daemon without a prep service", () => {
+    expect(isPrepMissing(new ApiError(503, "not_available", "", {}))).toBe(true);
+    expect(isPrepMissing(new ApiError(404, "not_found", "", {}))).toBe(true);
+    expect(isPrepMissing(new UnexpectedAnswerError(404))).toBe(true);
+  });
+
+  test("does not report a prep error or another failure as missing", () => {
+    expect(isPrepMissing(new ApiError(404, "prep_job_not_found", "", {}))).toBe(false);
+    expect(isPrepMissing(new ApiError(500, "internal_error", "", {}))).toBe(false);
+    expect(isPrepMissing(new UnexpectedAnswerError(500))).toBe(false);
+    expect(isPrepMissing(new Error("x"))).toBe(false);
+  });
+});
