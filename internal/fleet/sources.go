@@ -34,6 +34,27 @@ type ModelEntry struct {
 	// reads no model file. A fact that the source did not find is zero,
 	// which the fit model reads as unknown.
 	Fit fit.Model
+	// Kind says what the model is for. The zero value is an ordinary model.
+	// Test a draft with Kind.IsDraft, never with Kind == KindModel.
+	Kind ModelKind
+}
+
+// ModelKind says what a library model is for.
+type ModelKind string
+
+const (
+	// KindModel is a model that the fleet can serve. The zero value of
+	// ModelKind means the same.
+	KindModel ModelKind = "model"
+	// KindDraft is a draft model for speculative decoding. It runs only
+	// beside another model, so a draft is never loaded alone.
+	KindDraft ModelKind = "draft"
+)
+
+// IsDraft reports whether the kind is KindDraft. Every other value, the zero
+// value included, is an ordinary model.
+func (k ModelKind) IsDraft() bool {
+	return k == KindDraft
 }
 
 // ModelSource is where the fleet finds the models that it can serve.

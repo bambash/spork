@@ -104,6 +104,7 @@ Repository: [devjeonghwan/vllm-for-rtx-spark](https://github.com/devjeonghwan/vl
 | FN-74 | A unit test once stopped a real server. | Measured | Tests cannot reach real engines, the real home directory or real power settings. |
 | FN-75 | Dividing per-request counters by wall time gives false spikes. | Measured | Speed is tokens over the engine's own decode time, and shows the last finished request. |
 | FN-76 | Decode time runs from the first token to the last, so it covers one token fewer per request. | Measured | The speed formula subtracts one token per request. |
+| FN-77 | A speculative decoding draft head runs only beside another model, so it cannot serve alone. A GGUF draft names an architecture in the llama.cpp architecture table. A checkpoint draft names a class in the vLLM speculative decoding table. A file name, a size or a folder shows nothing. | Upstream: llama.cpp and vLLM source, read on 2026-12-21 | The library gives a file the kind `draft` only when its architecture is in those lists. |
 
 ## Reference speeds
 

@@ -11,6 +11,7 @@ import { NotificationButton } from "./notify/NotificationButton";
 import { NotificationsProvider } from "./notify/NotificationsProvider";
 import { PopupRegion } from "./notify/PopupRegion";
 import { useNotificationsEnabled } from "./notify/notifyData";
+import { ChatDraftProvider } from "./pages/chat/chatDraft";
 import { isActive, useFleet } from "./pages/serve/fleet";
 import { InstanceTicket } from "./pages/serve/InstanceTicket";
 import { NotBuiltYet } from "./pages/NotBuiltYet";
@@ -161,6 +162,14 @@ function Workbench() {
   );
 }
 
+// Keeps the chat draft above the pages, and empties it when the session ends.
+// It sits inside the API provider, which holds the session, and above the
+// gate, so a visit to another page does not unmount it.
+function DraftScope({ children }: { readonly children: ReactNode }) {
+  const ended = useSessionState().kind === "signedOut";
+  return <ChatDraftProvider ended={ended}>{children}</ChatDraftProvider>;
+}
+
 /** Props of the app. */
 export interface AppProps {
   /** The session, the client, the event stream and the query cache of the page. */
@@ -183,9 +192,11 @@ export function App({ api }: AppProps) {
     <RootBoundary>
       <PrefsProvider>
         <ApiProvider api={api}>
-          <SessionGate>
-            <Workbench />
-          </SessionGate>
+          <DraftScope>
+            <SessionGate>
+              <Workbench />
+            </SessionGate>
+          </DraftScope>
         </ApiProvider>
       </PrefsProvider>
     </RootBoundary>
