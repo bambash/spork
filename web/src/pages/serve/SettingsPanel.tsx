@@ -6,11 +6,14 @@ import {
   SettingFloat,
   SettingGroupSimple,
   SettingInt,
+  SettingJSON,
+  SettingPath,
   type ModelSettingsResponse,
   type Setting,
 } from "../../api/types.gen";
 import { useT } from "../../strings";
 import { Button } from "../../ui/Button";
+import { cx } from "../../ui/cx";
 import { formatAmount } from "../../ui/format";
 import { IconChevronRight, IconLoad } from "../../ui/icons";
 import { LeaderList } from "../../ui/LeaderList";
@@ -18,8 +21,10 @@ import { Notice } from "../../ui/Notice";
 import { Select } from "../../ui/Select";
 import { Spinner } from "../../ui/Spinner";
 import { Switch } from "../../ui/Switch";
+import { TextArea } from "../../ui/TextArea";
 import { TextField } from "../../ui/TextField";
 import { useClearModelSettings, useSaveModelSettings } from "./fleet";
+import { checkJSONSetting, jsonHint, jsonHintVars, type JSONProblem } from "./jsonSetting";
 import { ProposalNotice } from "./ProposalNotice";
 import {
   fieldErrors,
@@ -48,11 +53,101 @@ interface SettingFieldProps {
   readonly onChange: (value: DraftValue) => void;
 }
 
+interface JSONSettingFieldProps {
+  readonly setting: Setting;
+  readonly value: string;
+  readonly hint: string;
+  readonly error: string | undefined;
+  readonly onChange: (value: string) => void;
+}
+
+// The result of the last Check, with the text that it checked.
+interface CheckResult {
+  readonly text: string;
+  readonly problem: JSONProblem | null;
+}
+
+// A JSON setting: a text area, and a Check that runs in the browser. Typing
+// clears the result. The daemon's refusal shows in the same place as the other
+// refusals, under the field.
+function JSONSettingField({ setting, value, hint, error, onChange }: JSONSettingFieldProps) {
+  const t = useT();
+  const resultId = useId();
+  const [result, setResult] = useState<CheckResult | null>(null);
+  // A result for an older text does not show: the text changed without a click.
+  const shown = result !== null && result.text === value ? result : null;
+  // A clean check says nothing while the daemon's refusal shows: the refusal stays until the next Load or Save.
+  const status =
+    shown === null
+      ? null
+      : shown.problem === null
+        ? error === undefined
+          ? t("serve.settings.json.valid")
+          : null
+        : t(shown.problem.key, shown.problem.vars);
+  return (
+    <>
+      <TextArea
+        className={styles.json}
+        label={setting.label}
+        hint={[hint, t(jsonHint(setting), jsonHintVars(setting))].join(" ")}
+        error={error}
+        rows={4}
+        spellCheck={false}
+        autoComplete="off"
+        value={value}
+        aria-describedby={status === null ? undefined : resultId}
+        onChange={(event) => {
+          setResult(null);
+          onChange(event.currentTarget.value);
+        }}
+      />
+      <div className={styles.check}>
+        <Button
+          variant="quiet"
+          onClick={() => setResult({ text: value, problem: checkJSONSetting(setting, value) })}
+        >
+          {t("serve.settings.json.check")}
+        </Button>
+        <p
+          id={resultId}
+          aria-live="polite"
+          className={cx(styles.checkResult, shown?.problem && styles.checkProblem)}
+        >
+          {status}
+        </p>
+      </div>
+    </>
+  );
+}
+
 // One control for one setting, by its type.
 function SettingField({ setting, value, hint, error, placeholder, onChange }: SettingFieldProps) {
   const t = useT();
   const text = typeof value === "string" ? value : "";
   switch (setting.type) {
+    case SettingJSON:
+      return (
+        <JSONSettingField
+          setting={setting}
+          value={text}
+          hint={hint}
+          error={error}
+          onChange={(next) => onChange(next)}
+        />
+      );
+    case SettingPath:
+      return (
+        <TextField
+          label={setting.label}
+          hint={[hint, t("serve.settings.path.hint")].join(" ")}
+          error={error}
+          mono
+          placeholder={placeholder}
+          value={text}
+          onChange={(event) => onChange(event.currentTarget.value)}
+        />
+      );
     case SettingBool:
       // A switch has no error line: the refusal takes the place of the hint.
       return (
