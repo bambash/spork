@@ -340,6 +340,8 @@ export function failureKey(code: string): StringKey {
       return "prep.job.failure.publish_failed";
     case PrepFailureOutputExists:
       return "prep.job.failure.output_exists";
+    case CodePrepModelLoaded:
+      return "prep.job.failure.model_loaded";
     case PrepFailureInternal:
       return "prep.job.failure.internal_error";
     default:
