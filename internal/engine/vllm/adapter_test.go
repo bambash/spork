@@ -163,7 +163,7 @@ func TestRecordedSurvey(t *testing.T) {
 	for _, name := range []string{
 		"host", "port", "api-key", "config", "monitor", "middleware", "tool-parser-plugin", "trust-remote-code",
 		"worker-cls", "uds", "ssl-keyfile", "allowed-local-media-path", "hf-token", "enable-log-requests",
-		"lora-modules", "chat-template", "tensor-parallel-size", "compilation-config", "no-trust-remote-code",
+		"lora-modules", "chat-template", "pipeline-parallel-size", "additional-config", "no-trust-remote-code",
 	} {
 		if s.Capabilities.HasOption(name) {
 			t.Errorf("the capabilities offer %q", name)

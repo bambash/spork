@@ -138,10 +138,120 @@ func settings() []engine.Setting {
 			Help: "How the engine caches the state of linear attention layers. align lets prefix caching work for them.",
 		},
 		{
-			Key: "engram-config", Type: engine.TypeString, Group: advanced,
+			Key: "engram-config", Type: engine.TypeJSON, Group: advanced,
 			Help: "Where the n-gram embedding table of a model lives, as a JSON object such as {\"cpu_offload\": false}. The table must stay on the GPU for some models.",
+			JSON: &engine.JSONSpec{MaxBytes: 256, MaxDepth: 1, MaxKeys: 4, Fields: boolFields(
+				"cpu_offload", "embedding_across_dp", "dp_shared_memory", "use_thp")},
+		},
+		{
+			Key: "speculative-config", Type: engine.TypeJSON, Group: advanced,
+			Help: "The speculative decoding of the model: the method, the number of draft tokens, and the draft model when the method needs one. It speeds up decoding when the drafts are often right, and it costs memory for the draft model.",
+			JSON: &engine.JSONSpec{MaxBytes: 1024, MaxDepth: 1, MaxKeys: 8, Fields: []engine.JSONField{
+				{Key: "method", Type: engine.JSONChoice, Choices: []string{"mtp", "ngram", "eagle", "eagle3", "draft_model"}},
+				{Key: "num_speculative_tokens", Type: engine.JSONInt, Min: engine.Known(1.0), Max: engine.Known(16.0)},
+				{Key: "model", Type: engine.JSONPath},
+				{Key: "draft_tensor_parallel_size", Type: engine.JSONInt, Min: engine.Known(1.0), Max: engine.Known(1.0)},
+				{Key: "prompt_lookup_max", Type: engine.JSONInt, Min: engine.Known(1.0), Max: engine.Known(64.0)},
+				{Key: "prompt_lookup_min", Type: engine.JSONInt, Min: engine.Known(1.0), Max: engine.Known(64.0)},
+				{Key: "max_model_len", Type: engine.JSONInt, Min: engine.Known(1.0), Max: engine.Known(67108864.0)},
+			}},
+		},
+		{
+			Key: "hf-overrides", Type: engine.TypeJSON, Group: advanced,
+			Help: "Values of the model config that change before the model loads, as a JSON object. These keys are refused: trust_remote_code, auto_map, _name_or_path, name_or_path, tokenizer_class and processor_class, and every key that starts with two underscores. A text value that holds a path, an address or a module name is refused. A text value is up to 64 characters of letters, digits, dots, dashes and underscores.",
+			JSON: &engine.JSONSpec{MaxBytes: 4096, MaxDepth: 3, MaxKeys: 64, Open: &engine.OpenKeys{
+				KeyPattern: overrideKeyPattern, Denied: hfOverridesDenied(),
+				ValuePattern: overrideValuePattern, ValueNoDoubleDot: true}},
+		},
+		{
+			Key: "hf-config-path", Type: engine.TypePath, Group: advanced,
+			Help: "The folder of a model in your library whose config.json the engine reads. Leave it out to read the config of the checkpoint.",
+		},
+		{
+			Key: "kernel-config", Type: engine.TypeJSON, Group: advanced,
+			Help: "The kernel backends of the layers and the warm-up of the kernels, as a JSON object. The backend names are lowercase words of up to 32 characters.",
+			JSON: &engine.JSONSpec{MaxBytes: 1024, MaxDepth: 1, MaxKeys: 8, Fields: []engine.JSONField{
+				{Key: "moe_backend", Type: engine.JSONString, MaxLen: 32, Pattern: backendNamePattern},
+				{Key: "linear_backend", Type: engine.JSONString, MaxLen: 32, Pattern: backendNamePattern},
+				{Key: "sparse_indexer_topk_backend", Type: engine.JSONString, MaxLen: 32, Pattern: backendNamePattern},
+				{Key: "enable_flashinfer_autotune", Type: engine.JSONBool},
+				{Key: "enable_cutedsl_warmup", Type: engine.JSONBool},
+				{Key: "enable_jit_warmup", Type: engine.JSONBool},
+			}},
+		},
+		{
+			Key: "load-format", Type: engine.TypeChoice, Group: advanced, Choices: []string{"auto", "safetensors", "instanttensor"},
+			Help: "How the engine reads the weights. auto is the choice of the engine and works for most checkpoints.",
+		},
+		{
+			Key: "block-size", Type: engine.TypeInt, Group: advanced, Unit: "tokens",
+			Help: "The number of tokens in one block of the KV cache. The engine takes only the sizes that its kernels support, and it refuses the others when the model starts.",
+			Min:  engine.Known(1.0), Max: engine.Known(4096.0),
+		},
+		{
+			Key: "default-chat-template-kwargs", Type: engine.TypeJSON, Group: advanced,
+			Help: "Extra values for the chat template of the model, as a flat JSON object of true or false, numbers and text. The template decides what they do.",
+			JSON: &engine.JSONSpec{MaxBytes: 2048, MaxDepth: 1, MaxKeys: 32, Open: &engine.OpenKeys{
+				KeyPattern: configKeyPattern, Scalars: true}},
+		},
+		{
+			Key: "compilation-config", Type: engine.TypeJSON, Group: advanced,
+			Help: "How the engine compiles the model and records the graphs of its batch sizes, as a JSON object. Each recorded size costs start time and memory.",
+			JSON: &engine.JSONSpec{MaxBytes: 2048, MaxDepth: 1, MaxKeys: 8, Fields: []engine.JSONField{
+				{Key: "mode", Type: engine.JSONInt, Min: engine.Known(0.0), Max: engine.Known(3.0)},
+				{Key: "cudagraph_mode", Type: engine.JSONChoice, Choices: []string{"NONE", "PIECEWISE", "FULL", "FULL_DECODE_ONLY", "FULL_AND_PIECEWISE"}},
+				{Key: "cudagraph_capture_sizes", Type: engine.JSONIntList, Min: engine.Known(1.0), Max: engine.Known(8192.0), MaxLen: 64},
+				{Key: "max_cudagraph_capture_size", Type: engine.JSONInt, Min: engine.Known(1.0), Max: engine.Known(8192.0)},
+			}},
+		},
+		{
+			Key: "distributed-executor-backend", Type: engine.TypeChoice, Group: advanced, Choices: []string{"uni", "mp"},
+			Help: "How the engine runs its worker. uni runs the worker in the server process. mp runs it in a process of its own on this machine.",
+		},
+		{
+			Key: "tensor-parallel-size", Type: engine.TypeInt, Group: advanced,
+			Help: "How many GPUs the model is split across. This machine has one GPU, so the value is 1.",
+			Min:  engine.Known(1.0), Max: engine.Known(1.0),
 		},
 	}
+}
+
+// configKeyPattern is the form of a key of the model config and of the chat
+// template values: a letter or an underscore, then letters, digits and
+// underscores, up to 64 characters.
+const configKeyPattern = `^[A-Za-z_][A-Za-z0-9_]{0,63}$`
+
+// backendNamePattern is the form of a kernel backend name.
+const backendNamePattern = `^[a-z0-9_]{1,32}$`
+
+// overrideKeyPattern is the form of a key of hf-overrides. A key may start with
+// one underscore, but not with two, so the names that Python reads as private
+// or dunder names are refused at any depth.
+const overrideKeyPattern = `^(?:[A-Za-z]|_[A-Za-z0-9])[A-Za-z0-9_]{0,63}$`
+
+// overrideValuePattern is the form of a text value of hf-overrides: up to 64
+// letters, digits, dots, dashes and underscores. A slash, a backslash, a
+// colon, a tilde or a space cannot be in it, so a path, an address and a
+// module name with its class are refused.
+const overrideValuePattern = `^[A-Za-z0-9_.-]{1,64}$`
+
+// hfOverridesDenied are the keys of the model config that name code, a
+// tokenizer or processor class, or a remote or local name for the config. The
+// engine would load code or read a file for them, so no value may hold them
+// at any depth.
+func hfOverridesDenied() []string {
+	return []string{
+		"auto_map", "trust_remote_code", "_name_or_path", "name_or_path", "tokenizer_class", "processor_class",
+	}
+}
+
+// boolFields returns one switch field for each key.
+func boolFields(keys ...string) []engine.JSONField {
+	out := make([]engine.JSONField, len(keys))
+	for i, key := range keys {
+		out[i] = engine.JSONField{Key: key, Type: engine.JSONBool}
+	}
+	return out
 }
 
 // schemaKeys returns the keys of settings.

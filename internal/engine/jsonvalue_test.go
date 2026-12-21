@@ -387,3 +387,49 @@ func FuzzJSONCanonical(f *testing.F) {
 		}
 	})
 }
+
+// TestJSONFieldPattern: a text field with a pattern takes only a text that
+// matches it in full. A pattern that does not compile, or that sits on a
+// field that is not a text, fails the spec.
+func TestJSONFieldPattern(t *testing.T) {
+	st := Setting{Key: "kernel", Type: TypeJSON, Group: GroupAdvanced, Help: "A test setting.", JSON: &JSONSpec{
+		MaxBytes: 256, MaxDepth: 1, MaxKeys: 4,
+		Fields: []JSONField{{Key: "backend", Type: JSONString, MaxLen: 32, Pattern: `^[a-z0-9_]{1,32}$`}},
+	}}
+	if err := st.Check(String(`{"backend": "triton_2"}`)); err != nil {
+		t.Fatalf("a matching text: %v", err)
+	}
+	for _, text := range []string{`{"backend": "Triton"}`, `{"backend": "a b"}`, `{"backend": "a\nb"}`, `{"backend": ""}`} {
+		wantJSONCode(t, checkJSON(t, st, text), CodeOptionJSONInvalid, "backend")
+	}
+	wantJSONCode(t, checkJSON(t, st, `{"backend": "abcdefghijklmnopqrstuvwxyz0123456"}`), CodeOptionJSONTooLarge, "backend")
+
+	bad := []JSONSpec{
+		{MaxBytes: 64, MaxDepth: 1, MaxKeys: 2, Fields: []JSONField{{Key: "x", Type: JSONString, Pattern: `^[a-z`}}},
+		{MaxBytes: 64, MaxDepth: 1, MaxKeys: 2, Fields: []JSONField{{Key: "x", Type: JSONString, Pattern: `a)(b`}}},
+		{MaxBytes: 64, MaxDepth: 1, MaxKeys: 2, Fields: []JSONField{{Key: "x", Type: JSONInt, Pattern: `^1$`}}},
+	}
+	for i, spec := range bad {
+		if err := spec.Validate(); err == nil {
+			t.Errorf("spec %d: Validate accepted a bad pattern", i)
+		}
+	}
+}
+
+// TestOpenValuePatternValidate: a value pattern that does not compile fails the
+// spec, and a pattern that compiles is applied to every text value.
+func TestOpenValuePatternValidate(t *testing.T) {
+	bad := JSONSpec{MaxBytes: 64, MaxDepth: 1, MaxKeys: 2, Open: &OpenKeys{KeyPattern: `^[a-z]+$`, ValuePattern: `^[a-z`}}
+	if err := bad.Validate(); err == nil {
+		t.Error("Validate accepted a value pattern that does not compile")
+	}
+	good := JSONSpec{MaxBytes: 256, MaxDepth: 2, MaxKeys: 4, Open: &OpenKeys{KeyPattern: `^[a-z]+$`, ValuePattern: `^[a-z]{1,4}$`, ValueNoDoubleDot: true}}
+	if _, err := good.Canonical(`{"a": {"b": ["cd", "e"]}}`); err != nil {
+		t.Errorf("a matching value: %v", err)
+	}
+	wantJSONCode(t, nilErrOf(good.Canonical(`{"a": "toolong"}`)), CodeOptionJSONInvalid, "a")
+	wantJSONCode(t, nilErrOf(good.Canonical(`{"a": {"b": ["c..d"]}}`)), CodeOptionJSONInvalid, "a")
+}
+
+// nilErrOf returns the error of a Canonical call.
+func nilErrOf(_ string, err error) error { return err }

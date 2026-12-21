@@ -63,7 +63,7 @@ func sorting() []sorted {
 			"data-parallel-address", "data-parallel-backend", "data-parallel-external-lb", "data-parallel-hybrid-lb",
 			"data-parallel-multi-port-external-lb", "data-parallel-rank", "data-parallel-rpc-port",
 			"data-parallel-size", "data-parallel-size-local", "data-parallel-start-rank",
-			"master-addr", "master-port", "nnodes", "node-rank", "distributed-executor-backend",
+			"master-addr", "master-port", "nnodes", "node-rank",
 			"enable-scale-out", "tokens-only", "enable-tokenizer-info-endpoint", "tool-server",
 		}, short: []string{"dpa", "dpb", "dpe", "dph", "dpm", "dpn", "dpp", "dp", "dpl", "dpr", "n", "r"}},
 
@@ -71,7 +71,7 @@ func sorting() []sorted {
 			"middleware", "tool-parser-plugin", "reasoning-parser-plugin", "logits-processors",
 			"worker-cls", "worker-extension-cls", "scheduler-cls", "trust-remote-code", "io-processor-plugin",
 			"model-class-overrides", "kv-transfer-config", "ec-transfer-config", "ec-manager-config",
-			"compilation-config", "speculative-config", "spec-method", "logging-config", "log-config-file",
+			"spec-method", "logging-config", "log-config-file",
 		}, short: []string{"cc", "sc"}},
 
 		{class: classRefused, reason: "it loads a second config file, starts the local monitor, or only prints help", names: []string{
@@ -81,7 +81,7 @@ func sorting() []sorted {
 		{class: classRefused, reason: "it reads a local file or a network address for a caller or for the engine", names: []string{
 			"allowed-local-media-path", "allowed-media-domains", "download-dir", "hf-token", "revision",
 			"code-revision", "tokenizer-revision", "lora-modules", "otlp-traces-endpoint", "kv-events-config",
-			"chat-template", "tokenizer", "hf-config-path", "generation-config", "default-mm-loras",
+			"chat-template", "tokenizer", "generation-config", "default-mm-loras",
 			"mm-encoder-fp8-scale-path", "mm-encoder-fp8-scale-save-path", "profiler-config",
 			"trust-request-chat-template", "trust-request-mm-kwargs",
 		}},
@@ -94,7 +94,7 @@ func sorting() []sorted {
 		{class: classSchema, reason: "a setting of the form", names: schemaKeys()},
 
 		{class: classFree, reason: "a plain tuning option of one value, checked by the engine", names: []string{
-			"seed", "block-size", "enable-chunked-prefill", "long-prefill-token-threshold",
+			"seed", "enable-chunked-prefill", "long-prefill-token-threshold",
 			"long-prefill-token-threshold-adaptive", "scheduling-policy", "stream-interval", "watermark",
 			"performance-mode", "optimization-level", "max-cudagraph-capture-size", "num-gpu-blocks-override",
 			"prefix-caching-hash-algo", "prefix-match-unit", "prefix-cache-retention-interval", "use-replayssm",
@@ -102,14 +102,14 @@ func sorting() []sorted {
 			"mamba-cache-dtype", "mamba-ssm-cache-dtype", "mamba-block-size", "mamba-backend", "mamba-ssu-algorithm",
 			"mamba-cache-philox-rounds", "enable-mamba-cache-stochastic-rounding", "kda-decode-backend",
 			"kda-prefill-backend", "kv-sharing-fast-prefill", "cpu-offload-gb", "safetensors-load-strategy",
-			"safetensors-prefetch-block-size", "safetensors-prefetch-num-threads", "use-tqdm-on-load", "load-format",
+			"safetensors-prefetch-block-size", "safetensors-prefetch-num-threads", "use-tqdm-on-load",
 			"disable-log-stats", "uvicorn-log-level", "max-logprobs", "disable-sliding-window",
 			"scheduler-reserve-full-isl", "max-num-scheduled-tokens", "max-num-queued-reqs", "max-num-queued-tokens",
 			"max-num-active-seqs", "disable-hybrid-kv-cache-manager",
 		}},
 
 		{class: classClosed, reason: "it tunes several GPUs, expert parallelism or a cluster, and the machine has one GPU", names: []string{
-			"tensor-parallel-size", "pipeline-parallel-size", "prefill-context-parallel-size",
+			"pipeline-parallel-size", "prefill-context-parallel-size",
 			"decode-context-parallel-size", "enable-expert-parallel", "enable-eplb", "eplb-config",
 			"expert-placement-strategy", "all2all-backend", "enable-elastic-ep", "elastic-ep-max-dp-size",
 			"enable-fault-tolerance", "fault-tolerance-config", "cp-kv-cache-interleave-size",
@@ -129,10 +129,10 @@ func sorting() []sorted {
 		}},
 
 		{class: classClosed, reason: "its value is a JSON text or a config object, and the per-model rules decide which ones are safe", names: []string{
-			"additional-config", "attention-config", "aux-output-config", "diffusion-config", "hf-overrides",
-			"kernel-config", "override-generation-config", "pooler-config", "reasoning-config",
+			"additional-config", "attention-config", "aux-output-config", "diffusion-config",
+			"override-generation-config", "pooler-config", "reasoning-config",
 			"structured-outputs-config", "quantization-config", "watermark-config", "limit-mm-per-prompt",
-			"media-io-kwargs", "mm-processor-kwargs", "default-chat-template-kwargs", "model-loader-extra-config",
+			"media-io-kwargs", "mm-processor-kwargs", "model-loader-extra-config",
 			"custom-histogram-buckets", "ir-op-priority", "spec-model", "spec-tokens",
 		}},
 

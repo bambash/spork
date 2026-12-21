@@ -68,7 +68,8 @@ func TestPlanShape(t *testing.T) {
 	if !file.Secret.IsZero() || file.Mode != 0o600 {
 		t.Errorf("config file: secret %v mode %o", !file.Secret.IsZero(), file.Mode)
 	}
-	wantFile := configHeader + "\"attention-backend\": \"TRITON_ATTN\"\n\"engram-config\": \"{\\\"cpu_offload\\\": false}\"\n\"kv-cache-dtype\": \"fp8\"\n\"max-model-len\": 4096\n"
+	// The engram-config text is canonical JSON: compact, as Spork writes it.
+	wantFile := configHeader + "\"attention-backend\": \"TRITON_ATTN\"\n\"engram-config\": \"{\\\"cpu_offload\\\":false}\"\n\"kv-cache-dtype\": \"fp8\"\n\"max-model-len\": 4096\n"
 	if file.Content != wantFile {
 		t.Errorf("config file %q, want %q", file.Content, wantFile)
 	}
@@ -233,7 +234,7 @@ func TestRefusedKeysInEverySpelling(t *testing.T) {
 		"allowed-local-media-path", "allowed-media-domains", "download-dir", "revision", "lora-modules",
 		"log-config-file", "otlp-traces-endpoint", "kv-transfer-config", "kv-events-config", "chat-template",
 		"enable-log-requests", "no-enable-log-requests", "enable-log-outputs", "data-parallel-size", "dp",
-		"compilation-config", "cc", "speculative-config", "sc", "tokenizer", "hf-config-path",
+		"cc", "sc", "tokenizer",
 	}
 	for _, key := range must {
 		if !slices.Contains(a.RefusedKeys(), key) {
@@ -246,7 +247,7 @@ func TestRefusedKeysInEverySpelling(t *testing.T) {
 // build, an option that is closed is unknown to a recipe.
 func TestRecipeCannotReachClosedOptions(t *testing.T) {
 	a, req := planRequest(t)
-	for _, key := range []string{"tensor-parallel-size", "warm-start-plugin", "enable-lora", "device-memory-utilization", "cudagraph-capture-sizes", "hf-overrides"} {
+	for _, key := range []string{"pipeline-parallel-size", "warm-start-plugin", "enable-lora", "device-memory-utilization", "cudagraph-capture-sizes", "additional-config"} {
 		req.Options = engine.Options{key: engine.String("demo")}
 		if _, err := a.Plan(t.Context(), req); !engine.HasCode(err, engine.CodeOptionUnknown) {
 			t.Errorf("closed key %q: got %v", key, err)
@@ -282,11 +283,26 @@ func TestPlanJSONOptions(t *testing.T) {
 			t.Errorf("%s: %v", v, err)
 		}
 	}
-	bad := []string{``, `cpu_offload`, `[1]`, `null`, `{"cpu_offload": "no"}`, `{"cpu_offload": false, "path": true}`, `{"cpu_offload": {"a": 1}}`, `{"cpu_offload": false`, `{"storage_path": "x"}`}
-	for _, v := range bad {
-		req.Options = engine.Options{"engram-config": engine.String(v)}
-		if _, err := a.Plan(t.Context(), req); !engine.HasCode(err, CodeJSONOption) {
-			t.Errorf("%q: got %v", v, err)
+	// Each refusal is the stable code of the JSON bounds, named with the key.
+	bad := []struct {
+		text string
+		code engine.Code
+	}{
+		{``, engine.CodeOptionJSONInvalid},
+		{`cpu_offload`, engine.CodeOptionJSONInvalid},
+		{`[1]`, engine.CodeOptionJSONInvalid},
+		{`null`, engine.CodeOptionJSONInvalid},
+		{`{"cpu_offload": "no"}`, engine.CodeOptionJSONInvalid},
+		{`{"cpu_offload": false, "path": true}`, engine.CodeOptionJSONKeyRefused},
+		{`{"cpu_offload": {"a": 1}}`, engine.CodeOptionJSONTooLarge},
+		{`{"cpu_offload": false`, engine.CodeOptionJSONInvalid},
+		{`{"storage_path": "x"}`, engine.CodeOptionJSONKeyRefused},
+	}
+	for _, c := range bad {
+		req.Options = engine.Options{"engram-config": engine.String(c.text)}
+		err := mustFailPlan(t, a, req)
+		if !engine.HasCode(err, c.code) || !strings.Contains(err.Error(), "engram-config") {
+			t.Errorf("%q: got %v, want %s with the key", c.text, err, c.code)
 		}
 	}
 }
@@ -414,5 +430,352 @@ func TestCommandLineWinsOverTheFile(t *testing.T) {
 	// The model stays first, and a line of the file cannot move it.
 	if got[1] != req.Model.Path {
 		t.Errorf("model argument %q", got[1])
+	}
+}
+
+// mustFailPlan returns the error of a plan that must be refused.
+func mustFailPlan(t *testing.T, a *Adapter, req engine.LaunchRequest) error {
+	t.Helper()
+	_, err := a.Plan(t.Context(), req)
+	if err == nil {
+		t.Fatalf("the plan accepted the options %v", req.Options)
+	}
+	return err
+}
+
+// structuredOptions is a recipe with the ten settings of a working start and
+// engram-config. The values are invented. Every path is under /models, the
+// model folder of the tests, so the file holds no path of this machine.
+func structuredOptions() engine.Options {
+	return engine.Options{
+		"speculative-config":           engine.String(`{"method": "ngram", "num_speculative_tokens": 4, "model": "/models/draft", "prompt_lookup_max": 4, "prompt_lookup_min": 2, "draft_tensor_parallel_size": 1}`),
+		"hf-overrides":                 engine.String(`{"num_hidden_layers": 2, "rope_scaling": {"factor": 2.5}}`),
+		"hf-config-path":               engine.String("/models/demo-config"),
+		"kernel-config":                engine.String(`{"moe_backend": "triton", "enable_jit_warmup": false}`),
+		"load-format":                  engine.String("safetensors"),
+		"block-size":                   engine.Int(16),
+		"default-chat-template-kwargs": engine.String(`{"enable_hint": true, "style": "short"}`),
+		"compilation-config":           engine.String(`{"mode": 3, "cudagraph_mode": "FULL_AND_PIECEWISE", "cudagraph_capture_sizes": [1, 2, 4], "max_cudagraph_capture_size": 8}`),
+		"distributed-executor-backend": engine.String("uni"),
+		"tensor-parallel-size":         engine.Int(1),
+		"engram-config":                engine.String(`{"cpu_offload": false}`),
+	}
+}
+
+// structuredRequest returns the request of planRequest with the structured
+// options and the model folder /models.
+func structuredRequest(t *testing.T) (*Adapter, engine.LaunchRequest) {
+	t.Helper()
+	a, req := planRequest(t)
+	req.Options = structuredOptions()
+	req.ModelFolders = []string{"/models"}
+	return a, req
+}
+
+// TestWorkingStartConfigLoads: a recipe with the structured settings of a
+// working start passes the check of the request and the plan, and each value
+// reaches the config file.
+func TestWorkingStartConfigLoads(t *testing.T) {
+	a, req := structuredRequest(t)
+	if err := engine.CheckRequest(a, req); err != nil {
+		t.Fatalf("CheckRequest: %v", err)
+	}
+	plan, err := a.Plan(t.Context(), req)
+	if err != nil {
+		t.Fatalf("Plan: %v", err)
+	}
+	for key := range req.Options {
+		if !strings.Contains(plan.Files[0].Content, `"`+key+`": `) {
+			t.Errorf("the config file lacks %q", key)
+		}
+	}
+}
+
+// TestPlanWritesCanonicalJSON: the config file holds the canonical text of a
+// json value, not the text that the recipe typed.
+func TestPlanWritesCanonicalJSON(t *testing.T) {
+	a, req := structuredRequest(t)
+	req.Options = engine.Options{
+		"speculative-config": engine.String(`{ "method" : "ngram",  "num_speculative_tokens": 4, "model":"/models/draft"}`),
+		"kernel-config":      engine.String(`{"moe_backend": "triton"}`),
+	}
+	plan, err := a.Plan(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := configHeader +
+		`"attention-backend": "TRITON_ATTN"` + "\n" +
+		`"kernel-config": "{\"moe_backend\":\"triton\"}"` + "\n" +
+		`"speculative-config": "{\"method\":\"ngram\",\"model\":\"/models/draft\",\"num_speculative_tokens\":4}"` + "\n"
+	if got := plan.Files[0].Content; got != want {
+		t.Errorf("config file\n got %q\nwant %q", got, want)
+	}
+}
+
+// TestPlanJSONNeverInArgs: a structured value never reaches the command line.
+func TestPlanJSONNeverInArgs(t *testing.T) {
+	a, req := structuredRequest(t)
+	plan, err := a.Plan(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, arg := range plan.Args {
+		if strings.Contains(arg, "{") || strings.Contains(arg, "/models") {
+			t.Errorf("argument %q holds a structured value", arg)
+		}
+	}
+}
+
+// TestPlanRefusesPathOutsideFolders: a path that is not in a model folder is
+// refused with the stable code, for a path setting and for a path inside a
+// json value. A sibling folder with the same start is not inside.
+func TestPlanRefusesPathOutsideFolders(t *testing.T) {
+	a, req := structuredRequest(t)
+	req.Options = engine.Options{"hf-config-path": engine.String("/elsewhere/demo")}
+	if err := mustFailPlan(t, a, req); !engine.HasCode(err, engine.CodeOptionPathRefused) {
+		t.Errorf("hf-config-path outside: got %v", err)
+	}
+	req.Options = engine.Options{"hf-config-path": engine.String("/models2/demo")}
+	if err := mustFailPlan(t, a, req); !engine.HasCode(err, engine.CodeOptionPathRefused) {
+		t.Errorf("a sibling folder: got %v", err)
+	}
+	req.Options = engine.Options{"speculative-config": engine.String(`{"model": "/elsewhere/draft"}`)}
+	err := mustFailPlan(t, a, req)
+	if !engine.HasCode(err, engine.CodeOptionPathRefused) || !strings.Contains(err.Error(), "speculative-config") {
+		t.Errorf("speculative-config model outside: got %v", err)
+	}
+}
+
+// TestPlanRefusesPathWithoutFolders: a path is accepted only when a model
+// folder of the request holds it. With no folders, no path is inside one, so
+// every path is refused with the path code.
+func TestPlanRefusesPathWithoutFolders(t *testing.T) {
+	a, req := structuredRequest(t)
+	req.ModelFolders = nil
+	req.Options = engine.Options{"hf-config-path": engine.String("/models/demo-config")}
+	if err := mustFailPlan(t, a, req); !engine.HasCode(err, engine.CodeOptionPathRefused) {
+		t.Errorf("no folders: got %v", err)
+	}
+	req.Options = engine.Options{"hf-config-path": engine.String("models/demo")}
+	if err := mustFailPlan(t, a, req); !engine.HasCode(err, engine.CodeOptionPathRefused) {
+		t.Errorf("a relative path: got %v", err)
+	}
+}
+
+// TestSpeculativeConfigRefusesRevision: a key that the allow-list does not
+// name is refused with the key of the setting.
+func TestSpeculativeConfigRefusesRevision(t *testing.T) {
+	a, req := structuredRequest(t)
+	for _, text := range []string{`{"method": "ngram", "revision": "main"}`, `{"quantization": "fp8"}`} {
+		req.Options = engine.Options{"speculative-config": engine.String(text)}
+		err := mustFailPlan(t, a, req)
+		if !engine.HasCode(err, engine.CodeOptionJSONKeyRefused) || !strings.Contains(err.Error(), "speculative-config") {
+			t.Errorf("%s: got %v", text, err)
+		}
+	}
+}
+
+// TestCompilationConfigRefusesBackend: a key that names a backend or a Python
+// object by its import path is refused. A scalar value keeps the check of the
+// key, since the depth check runs first on a nested value.
+func TestCompilationConfigRefusesBackend(t *testing.T) {
+	a, req := structuredRequest(t)
+	req.Options = engine.Options{"compilation-config": engine.String(`{"backend": "inductor"}`)}
+	if err := mustFailPlan(t, a, req); !engine.HasCode(err, engine.CodeOptionJSONKeyRefused) {
+		t.Errorf("backend: got %v", err)
+	}
+}
+
+func TestCompilationConfigRefusesInductorPasses(t *testing.T) {
+	a, req := structuredRequest(t)
+	req.Options = engine.Options{"compilation-config": engine.String(`{"inductor_passes": "my.module.pass"}`)}
+	if err := mustFailPlan(t, a, req); !engine.HasCode(err, engine.CodeOptionJSONKeyRefused) {
+		t.Errorf("inductor_passes: got %v", err)
+	}
+}
+
+// TestHFOverridesRefusesAutoMap: a denied key is refused at any depth.
+func TestHFOverridesRefusesAutoMap(t *testing.T) {
+	a, req := structuredRequest(t)
+	req.Options = engine.Options{"hf-overrides": engine.String(`{"text_config": {"auto_map": {"AutoConfig": "x.Y"}}}`)}
+	if err := mustFailPlan(t, a, req); !engine.HasCode(err, engine.CodeOptionJSONKeyRefused) {
+		t.Errorf("auto_map two levels down: got %v", err)
+	}
+}
+
+// TestKernelConfigRefusesIrOpPriority: a key that is not on the allow-list
+// is refused.
+func TestKernelConfigRefusesIrOpPriority(t *testing.T) {
+	a, req := structuredRequest(t)
+	req.Options = engine.Options{"kernel-config": engine.String(`{"ir_op_priority": "x"}`)}
+	if err := mustFailPlan(t, a, req); !engine.HasCode(err, engine.CodeOptionJSONKeyRefused) {
+		t.Errorf("ir_op_priority: got %v", err)
+	}
+	req.Options = engine.Options{"kernel-config": engine.String(`{"moe_backend": "Triton Kernel"}`)}
+	if err := mustFailPlan(t, a, req); !engine.HasCode(err, engine.CodeOptionJSONInvalid) {
+		t.Errorf("a backend name with a space: got %v", err)
+	}
+}
+
+// TestLoadFormatChoices: a saved value that the narrowed choice no longer
+// takes is refused at plan time with the stable value code and the name of
+// the setting. The start does not drop it silently.
+func TestLoadFormatChoices(t *testing.T) {
+	a, req := structuredRequest(t)
+	for _, v := range []string{"pt", "dummy", "runai_streamer"} {
+		req.Options = engine.Options{"load-format": engine.String(v)}
+		err := mustFailPlan(t, a, req)
+		if !engine.HasCode(err, engine.CodeOptionValueInvalid) || !strings.Contains(err.Error(), "load-format") {
+			t.Errorf("%s: got %v", v, err)
+		}
+	}
+	for _, v := range []string{"auto", "safetensors", "instanttensor"} {
+		req.Options = engine.Options{"load-format": engine.String(v)}
+		if _, err := a.Plan(t.Context(), req); err != nil {
+			t.Errorf("%s: %v", v, err)
+		}
+	}
+}
+
+// TestDistributedBackendChoices: uni and mp are taken; ray joins a cluster and
+// external_launcher expects another launcher, so both are refused.
+func TestDistributedBackendChoices(t *testing.T) {
+	a, req := structuredRequest(t)
+	for _, v := range []string{"ray", "external_launcher"} {
+		req.Options = engine.Options{"distributed-executor-backend": engine.String(v)}
+		if err := mustFailPlan(t, a, req); !engine.HasCode(err, engine.CodeOptionValueInvalid) {
+			t.Errorf("%s: got %v", v, err)
+		}
+	}
+	for _, v := range []string{"uni", "mp"} {
+		req.Options = engine.Options{"distributed-executor-backend": engine.String(v)}
+		if _, err := a.Plan(t.Context(), req); err != nil {
+			t.Errorf("%s: %v", v, err)
+		}
+	}
+}
+
+// TestTensorParallelOnlyOne: the machine has one GPU, so only 1 is taken.
+func TestTensorParallelOnlyOne(t *testing.T) {
+	a, req := structuredRequest(t)
+	req.Options = engine.Options{"tensor-parallel-size": engine.Int(2)}
+	if err := mustFailPlan(t, a, req); !engine.HasCode(err, engine.CodeOptionValueInvalid) {
+		t.Errorf("2 GPUs: got %v", err)
+	}
+	req.Options = engine.Options{"tensor-parallel-size": engine.Int(1)}
+	if _, err := a.Plan(t.Context(), req); err != nil {
+		t.Errorf("1 GPU: %v", err)
+	}
+}
+
+// TestShortFormsStayRefused: the short forms of the refused options stay
+// refused, so a recipe cannot reach speculative-config or compilation-config
+// through sc or cc.
+func TestShortFormsStayRefused(t *testing.T) {
+	a, req := structuredRequest(t)
+	for _, key := range []string{"sc", "cc"} {
+		req.Options = engine.Options{key: engine.String(`{}`)}
+		if err := mustFailPlan(t, a, req); !engine.HasCode(err, engine.CodeOptionRefused) {
+			t.Errorf("%s: got %v", key, err)
+		}
+	}
+}
+
+// TestGoldenStructured: the config file of a recipe with every structured
+// setting equals the golden file. Regenerate it with SPORK_UPDATE_GOLDEN=1.
+func TestGoldenStructured(t *testing.T) {
+	a, req := structuredRequest(t)
+	plan, err := a.Plan(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	golden(t, "config-structured.golden.yaml", plan.Files[0].Content)
+}
+
+// hfOverridesText returns a plan request whose hf-overrides holds the text.
+func hfOverridesText(t *testing.T, a *Adapter, req engine.LaunchRequest, text string) error {
+	t.Helper()
+	req.Options = engine.Options{"hf-overrides": engine.String(text)}
+	_, err := a.Plan(t.Context(), req)
+	return err
+}
+
+// TestHFOverridesTextRule: a text value of hf-overrides holds no path, no
+// address, no module name and no two dots in a row. A plain word is taken.
+func TestHFOverridesTextRule(t *testing.T) {
+	a, req := structuredRequest(t)
+	for _, v := range []string{"NVEmbedModel", "eager", "float16", "1.5"} {
+		if err := hfOverridesText(t, a, req, `{"architecture": "`+v+`"}`); err != nil {
+			t.Errorf("%s: %v", v, err)
+		}
+		if err := hfOverridesText(t, a, req, `{"text_config": {"architecture": "`+v+`"}}`); err != nil {
+			t.Errorf("%s at depth 2: %v", v, err)
+		}
+	}
+	long := strings.Repeat("a", 65)
+	for _, v := range []string{"org/repo", "C:/x", "../x", "~/x", "pkg.mod:Class", "https://x", "a b", `a\b`, "", long} {
+		err := hfOverridesText(t, a, req, `{"architecture": "`+v+`"}`)
+		if !engine.HasCode(err, engine.CodeOptionJSONInvalid) || !strings.Contains(err.Error(), "architecture") {
+			t.Errorf("%q: got %v, want option_json_invalid with the key", v, err)
+		}
+	}
+}
+
+// TestHFOverridesRefusesDunderKeys: a key that starts with two underscores is
+// refused at depth 1 and depth 2.
+func TestHFOverridesRefusesDunderKeys(t *testing.T) {
+	a, req := structuredRequest(t)
+	for _, text := range []string{`{"__class__": "x"}`, `{"text_config": {"__class__": "x"}}`} {
+		err := hfOverridesText(t, a, req, text)
+		if !engine.HasCode(err, engine.CodeOptionJSONKeyRefused) {
+			t.Errorf("%s: got %v", text, err)
+		}
+	}
+}
+
+// TestHFOverridesRefusesDeniedKeys: each denied key is refused with the key
+// code at depth 1 and at depth 2.
+func TestHFOverridesRefusesDeniedKeys(t *testing.T) {
+	a, req := structuredRequest(t)
+	for _, name := range []string{"trust_remote_code", "auto_map", "_name_or_path", "name_or_path", "tokenizer_class", "processor_class"} {
+		for _, text := range []string{`{"` + name + `": "x"}`, `{"text_config": {"` + name + `": "x"}}`} {
+			if err := hfOverridesText(t, a, req, text); !engine.HasCode(err, engine.CodeOptionJSONKeyRefused) {
+				t.Errorf("%s: got %v", text, err)
+			}
+		}
+	}
+}
+
+// TestClosedObjectsRefuseLeftOutKeys: each key that the closed objects leave
+// out is refused with the key code.
+func TestClosedObjectsRefuseLeftOutKeys(t *testing.T) {
+	a, req := structuredRequest(t)
+	cases := []struct{ setting, key string }{
+		{"compilation-config", "custom_ops"},
+		{"compilation-config", "cache_dir"},
+		{"compilation-config", "local_cache_dir"},
+		{"compilation-config", "debug_dump_path"},
+		{"compilation-config", "backend"},
+		{"compilation-config", "inductor_passes"},
+		{"compilation-config", "inductor_compile_config"},
+		{"speculative-config", "revision"},
+		{"speculative-config", "code_revision"},
+	}
+	for _, c := range cases {
+		req.Options = engine.Options{c.setting: engine.String(`{"` + c.key + `": "x"}`)}
+		err := mustFailPlan(t, a, req)
+		if !engine.HasCode(err, engine.CodeOptionJSONKeyRefused) || !strings.Contains(err.Error(), c.key) {
+			t.Errorf("%s key %s: got %v", c.setting, c.key, err)
+		}
+	}
+}
+
+// TestSpeculativeModelRepoNameRefused: a repository name is not a folder, so a
+// path setting or a model path inside a json value refuses it.
+func TestSpeculativeModelRepoNameRefused(t *testing.T) {
+	a, req := structuredRequest(t)
+	req.Options = engine.Options{"speculative-config": engine.String(`{"model": "org/model"}`)}
+	if err := mustFailPlan(t, a, req); !engine.HasCode(err, engine.CodeOptionPathRefused) {
+		t.Errorf("org/model: got %v", err)
 	}
 }
