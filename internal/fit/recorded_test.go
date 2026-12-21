@@ -203,7 +203,9 @@ func recordedRows() []recordedRow {
 		{
 			name: "14 IQ1_M GGUF, cpu-moe, mmap, expert cache = share - 15000 MiB, split96",
 			note: "FN-51",
-			in: Input{Engine: EngineLlamaCpp, Model: bigGGUF(),
+			// The stated context of 8,192 tokens is the default context, so the
+			// cache of the keys and the values lies in the reserve at the default.
+			in: Input{Engine: EngineLlamaCpp, Model: withContext(bigGGUF(), 8192),
 				Settings: expertSettings(98304 - 15000), Machine: split96()},
 			label:    LabelStreams,
 			statuses: allPass,
@@ -213,7 +215,7 @@ func recordedRows() []recordedRow {
 		{
 			name: "15 IQ2_M GGUF, cpu-moe, mmap, expert cache = share - 18000 MiB, split96",
 			note: "FN-51",
-			in: Input{Engine: EngineLlamaCpp, Model: func() Model { m := bigGGUF(); m.Quant = "IQ2_M"; return m }(),
+			in: Input{Engine: EngineLlamaCpp, Model: func() Model { m := withContext(bigGGUF(), 8192); m.Quant = "IQ2_M"; return m }(),
 				Settings: expertSettings(98304 - 18000), Machine: split96()},
 			label:    LabelStreams,
 			statuses: allPass,
