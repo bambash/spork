@@ -3009,6 +3009,12 @@ export interface Setting {
    * default is off.
    */
   default: string | number | boolean | null;
+  /**
+   * JSON bounds a value of type SettingJSON. It is absent for every other
+   * type. The value is text that holds one JSON object within these
+   * bounds.
+   */
+  json?: SettingJSONBounds;
 }
 /**
  * The types of a Setting.
@@ -3030,6 +3036,106 @@ export const SettingString = "string";
  * The types of a Setting.
  */
 export const SettingChoice = "choice";
+/**
+ * SettingJSON is text that holds one JSON object. Setting.JSON gives its
+ * bounds.
+ */
+export const SettingJSON = "json";
+/**
+ * SettingPath is the absolute path of a folder of a model in the
+ * library. The value is text.
+ */
+export const SettingPath = "path";
+/**
+ * SettingJSONBounds states the bounds of a SettingJSON value. The bounds
+ * are for display: the daemon checks every value again when it is saved and
+ * when a start is planned.
+ */
+export interface SettingJSONBounds {
+  /**
+   * MaxBytes is the largest size of the text, in bytes.
+   */
+  max_bytes: number /* int */;
+  /**
+   * MaxDepth is the number of objects that the value may nest, the top
+   * object included. 1 means a flat object.
+   */
+  max_depth: number /* int */;
+  /**
+   * MaxKeys is the largest number of keys in one object.
+   */
+  max_keys: number /* int */;
+  /**
+   * Open says that the object takes any key that fits KeyPattern. An open
+   * object has no Fields. A closed object takes only the keys of Fields.
+   */
+  open: boolean;
+  /**
+   * KeyPattern is the regular expression that every key must match, in an
+   * open object. It is empty for a closed object.
+   */
+  key_pattern: string;
+  /**
+   * Denied are the keys that no object of an open value may hold, at any
+   * depth. The list is empty for a closed object.
+   */
+  denied: string[];
+  /**
+   * Scalars says that every value of an open object is true or false, a
+   * number or text. A nested object or a list is then refused.
+   */
+  scalars: boolean;
+  /**
+   * ValuePattern is the regular expression that every text value of an
+   * open object must match in full. It is empty for no rule.
+   */
+  value_pattern: string;
+  /**
+   * ValueNoDoubleDot says that no text value of an open object holds two
+   * dots in a row.
+   */
+  value_no_double_dot: boolean;
+  /**
+   * Fields are the keys of a closed object, each with its own bounds. The
+   * list is empty for an open object.
+   */
+  fields: SettingJSONField[];
+}
+/**
+ * SettingJSONField is one key of a closed SettingJSONBounds object.
+ */
+export interface SettingJSONField {
+  /**
+   * Key is the key, as the JSON text spells it.
+   */
+  key: string;
+  /**
+   * Type is the type of the value: "bool", "int", "float", "string",
+   * "choice", "path" or "int_list".
+   */
+  type: string;
+  /**
+   * Min and Max limit a number, or each item of an int_list. Each is null
+   * when the limit is unknown.
+   */
+  min: number | null;
+  max: number | null;
+  /**
+   * Choices are the allowed values of a choice. The list is empty for
+   * every other type.
+   */
+  choices: string[];
+  /**
+   * MaxLen is the longest text in bytes, or the longest list in items. It
+   * is 0 when the type has no such limit.
+   */
+  max_len: number /* int */;
+  /**
+   * Pattern is the regular expression that the whole text must match. It
+   * is empty for no rule.
+   */
+  pattern: string;
+}
 /**
  * SettingGroupSimple holds the settings that most users change.
  */
@@ -3333,10 +3439,37 @@ export const CodeNoFreePort = "no_free_port";
  * the settings of a model, has a key or a value that the engine does not
  * take. It is the code of the engine contract for this case. The detail
  * names the setting as "key" and holds every problem as a LaunchProblem
- * in the list "problems". Nothing was started or saved. The status is
- * 400.
+ * in the list "problems". Each problem has its own code: a value that
+ * does not fit its setting has CodeOptionValueInvalid, and a JSON or a
+ * path value has one of the codes below. Nothing was started or saved.
+ * The status is 400.
  */
 export const CodeOptionValueInvalid = "option_value_invalid";
+/**
+ * CodeOptionJSONInvalid: a JSON launch setting is not text that holds
+ * one JSON object, or a value in it does not fit its field. It is the
+ * code of a problem in the list "problems".
+ */
+export const CodeOptionJSONInvalid = "option_json_invalid";
+/**
+ * CodeOptionJSONTooLarge: a JSON launch setting is over its size, its
+ * depth, its key count or the length of a text. It is the code of a
+ * problem in the list "problems".
+ */
+export const CodeOptionJSONTooLarge = "option_json_too_large";
+/**
+ * CodeOptionJSONKeyRefused: a JSON launch setting holds a key that its
+ * object does not allow. It is the code of a problem in the list
+ * "problems".
+ */
+export const CodeOptionJSONKeyRefused = "option_json_key_refused";
+/**
+ * CodeOptionPathRefused: a path launch setting, or a path inside a JSON
+ * launch setting, is not an absolute folder path, does not exist, or is
+ * not a folder of a model in the library. It is the code of a problem in
+ * the list "problems".
+ */
+export const CodeOptionPathRefused = "option_path_refused";
 /**
  * CodeModelPinned: the loaded model is pinned, so Spork does not stop it
  * to load another model on demand. The detail names the instance as

@@ -63,6 +63,15 @@ func (s *Server) handleModelSettingsPut(w http.ResponseWriter, r *http.Request) 
 	if !checkStartOptions(w, in.Options) {
 		return
 	}
+	// The values are checked as a start checks them, with the schema of the
+	// engine and the folders of the models. Without a fleet no model is
+	// listed, so only the service checks the values.
+	if len(in.Options) > 0 && s.services.Fleet != nil {
+		if !checkLaunchValues(r.Context(), w, s.services.Fleet, id, in.Options,
+			"Spork could not save the launch settings of the model.", "Nothing was saved.") {
+			return
+		}
+	}
 	settings, err := service.SaveSettings(r.Context(), id, in.Options)
 	if err != nil {
 		writeFleetError(w, err, "Spork could not save the launch settings of the model.")

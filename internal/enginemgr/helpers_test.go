@@ -149,6 +149,8 @@ type fakeHost struct {
 	registerWritesThenFails bool
 	// panicDriver makes DriverVersion panic.
 	panicDriver bool
+	// busy is the answer of Busy.
+	busy bool
 }
 
 var _ Host = (*fakeHost)(nil)
@@ -195,6 +197,13 @@ func (h *fakeHost) DriverVersion(context.Context) string {
 		panic("invented fault in the driver probe")
 	}
 	return h.driver
+}
+
+// Busy returns the answer that the test set.
+func (h *fakeHost) Busy(context.Context) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.busy
 }
 
 // fakeRunner stands in for uv and the doctor. "sync" makes the Python of the

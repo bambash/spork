@@ -126,6 +126,12 @@ type Managed struct {
 	LibrariesArchiveSHA256 string `json:"libraries_archive_sha256,omitempty"`
 	// UVVersion is the version of uv that made the Python environment.
 	UVVersion string `json:"uv_version,omitempty"`
+	// Check is the result of the check of the copy at its install: "passed",
+	// or "not_run" when the install skipped it, such as while an instance
+	// ran. Empty is a record that predates the field. CheckAt is when the
+	// result was decided, in UTC.
+	Check   string    `json:"check,omitempty"`
+	CheckAt time.Time `json:"check_at"`
 	// InstalledAt is when the install ended, in UTC.
 	InstalledAt time.Time `json:"installed_at"`
 }

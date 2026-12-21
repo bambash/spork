@@ -11,6 +11,7 @@ import {
   SettingSourceProposal,
   SettingSourceSaved,
   type ModelSettingsResponse,
+  type Setting,
 } from "../../api/types.gen";
 import { translate } from "../../strings";
 import { fakeModelSettings } from "../../test/fakeDaemon";
@@ -279,5 +280,28 @@ describe("sameDraft", () => {
     expect(sameDraft(base, { context: "" })).toBe(false);
     expect(sameDraft({ context: "" }, base)).toBe(false);
     expect(sameDraft({ fail: false }, { fail: "" })).toBe(false);
+  });
+});
+
+describe("JSON launch settings", () => {
+  const kernel: Setting = {
+    key: "kernel-config", label: "Kernel config", help: "Kernel choices.", type: "json", group: "advanced", unit: "",
+    min: null, max: null, choices: [], default: null,
+    json: {
+      max_bytes: 1024, max_depth: 1, max_keys: 8, open: false, key_pattern: "", denied: [], scalars: false,
+      value_pattern: "", value_no_double_dot: false, fields: [],
+    },
+  };
+
+  test("optionsOf keeps a JSON text as typed and leaves out an empty one", () => {
+    const text = '  {"moe_backend": "triton"}\n';
+    expect(optionsOf([kernel], { "kernel-config": text }).options).toEqual({ "kernel-config": text });
+    expect(optionsOf([kernel], { "kernel-config": "" }).options).toEqual({});
+    expect(optionsOf([kernel], { "kernel-config": " \n\t " }).options).toEqual({});
+  });
+
+  test("sameDraft compares a JSON text by its exact text", () => {
+    expect(sameDraft({ "kernel-config": '{"a":1}' }, { "kernel-config": '{"a":1}' })).toBe(true);
+    expect(sameDraft({ "kernel-config": '{"a":1}' }, { "kernel-config": '{ "a": 1 }' })).toBe(false);
   });
 });

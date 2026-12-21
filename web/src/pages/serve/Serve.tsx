@@ -1,13 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
+import { ApiError } from "../../api/errors";
 import {
-  ApiError,
-  NoAnswerError,
-  NotSignedInError,
-  UnexpectedAnswerError,
-} from "../../api/errors";
-import {
-  CodeBusy,
   CodeInstanceNotFound,
   FailureStopFailed,
   type Instance,
@@ -34,8 +28,6 @@ import {
   lastComeback,
   useFleet,
   useInstanceLog,
-  useLoadModel,
-  useModelSettings,
   useModels,
   useUnloadInstance,
 } from "./fleet";
@@ -43,32 +35,15 @@ import { InstanceTicket } from "./InstanceTicket";
 import { LaunchDetails } from "./LaunchDetails";
 import { ModelFactsPanel } from "./ModelFacts";
 import { ModelList } from "./ModelList";
+import { messageOf } from "./messages";
+import { useModelRows } from "./openRows";
 import styles from "./Serve.module.css";
 import { LaunchSettings } from "./SettingsPanel";
 import { fieldErrors, type StartOptions } from "./settings";
 import { UnloadRules } from "./UnloadRules";
 
-/**
- * The text of an error for a person. The message of these errors is a fixed
- * text of the workbench, or a text of the daemon for people. Any other error
- * shows the generic text.
- */
-export function messageOf(t: Translate, error: unknown): string {
-  if (
-    error instanceof ApiError ||
-    error instanceof NoAnswerError ||
-    error instanceof UnexpectedAnswerError ||
-    error instanceof NotSignedInError
-  ) {
-    return error.message;
-  }
-  return t("request.unknownError");
-}
-
-// A load that the daemon refused because another instance runs.
-function isBusy(error: unknown): boolean {
-  return error instanceof ApiError && error.code === CodeBusy;
-}
+// The page of the list of models keeps its import path: other pages take messageOf from here.
+export { messageOf } from "./messages";
 
 // The unload of an instance that the daemon no longer knows needs no notice:
 // the fleet query is refreshed when the unload settles.
@@ -142,32 +117,13 @@ export function Serve() {
   const t = useT();
   const models = useModels();
   const fleet = useFleet();
-  const load = useLoadModel();
   const unload = useUnloadInstance();
+  const rows = useModelRows(models.data?.models);
+  const { load, failedModel, loadText, loadTitle, modelSettings, openId, loadingModel } = rows;
   /** The instance that a Load of this page started: its ready notice shows on this page. */
   const [startedId, setStartedId] = useState<string | null>(null);
-  /** The model whose Load runs now. */
-  const [loadingModel, setLoadingModel] = useState<string | null>(null);
-  /** The ID of the open row of the list, or null. */
-  const [openId, setOpenId] = useState<string | null>(null);
-  const modelSettings = useModelSettings(openId);
   /** The name of the model whose load started last, for the polite announcement. */
   const [announced, setAnnounced] = useState<string | null>(null);
-  const failedModel = load.isError ? (load.variables?.model ?? null) : null;
-  const loadText = load.isError ? (isBusy(load.error) ? t("serve.oneAtATime") : messageOf(t, load.error)) : null;
-  const loadTitle = load.isError
-    ? t(isBusy(load.error) ? "serve.busy.title" : load.variables?.options !== undefined ? "serve.settings.loadFailed" : "serve.failed.load")
-    : "";
-  // A model that leaves the list takes its open row with it, so a model with the same ID does not open by itself.
-  // The list is compared while it renders, the way React suggests for a value that depends on a previous one.
-  const listed = models.data?.models;
-  const [seenList, setSeenList] = useState(listed);
-  if (listed !== seenList) {
-    setSeenList(listed);
-    if (openId !== null && listed !== undefined && !listed.some((model) => model.id === openId)) {
-      setOpenId(null);
-    }
-  }
   const emptyRef = useRef<HTMLDivElement>(null);
   const focusEmpty = useRef(false);
 
@@ -188,31 +144,16 @@ export function Serve() {
     }
   }, [current]);
 
-  const onLoad = (model: Model, options?: StartOptions): void => {
+  const onLoad = (model: Model, options: StartOptions | undefined): void => {
     if (load.isPending) {
       return;
     }
-    load.reset();
     unload.reset();
     setAnnounced(null);
-    setLoadingModel(model.id);
-    load.mutate(options === undefined ? { model: model.id } : { model: model.id, options }, {
-      onSuccess: (instance) => {
-        setStartedId(instance.id);
-        // Only the row of this load closes: another row that the user opened meanwhile keeps its edits.
-        setOpenId((old) => (old === model.id ? null : old));
-        setAnnounced(model.name);
-      },
-      onSettled: () => setLoadingModel(null),
+    rows.onLoad(model, options, (instance) => {
+      setStartedId(instance.id);
+      setAnnounced(model.name);
     });
-  };
-
-  const onToggle = (model: Model): void => {
-    // A reset during a load would drop the callbacks of the load.
-    if (!load.isPending) {
-      load.reset();
-    }
-    setOpenId((old) => (old === model.id ? null : model.id));
   };
 
   const onUnload = (instance: Instance): void => {
@@ -355,13 +296,8 @@ export function Serve() {
       <>
         {anyActive ? <p className={styles.quiet}>{t("serve.oneAtATime")}</p> : null}
         {load.isError && failedModel !== openId ? (
-          <Notice
-            kind="failure"
-            live
-            onDismiss={() => load.reset()}
-            title={t(isBusy(load.error) ? "serve.busy.title" : "serve.failed.load")}
-          >
-            {isBusy(load.error) ? t("serve.oneAtATime") : messageOf(t, load.error)}
+          <Notice kind="failure" live onDismiss={() => load.reset()} title={loadTitle}>
+            {loadText}
           </Notice>
         ) : null}
         <p className="visually-hidden" aria-live="polite">
@@ -372,12 +308,11 @@ export function Serve() {
           instances={fleet.data?.instances ?? []}
           openId={openId}
           label={t("serve.models.caption")}
-          onToggle={onToggle}
-          onClose={() => setOpenId(null)}
+          onToggle={rows.onToggle}
+          onClose={rows.close}
           renderBody={(model) => (
             <>
               <LaunchSettings
-                variant="row"
                 settings={modelSettings.data}
                 readError={modelSettings.isError ? messageOf(t, modelSettings.error) : null}
                 busy={loadingModel === model.id}
@@ -386,7 +321,7 @@ export function Serve() {
                 loadMessage={failedModel === model.id ? loadText : null}
                 loadTitle={loadTitle}
                 describeError={(error) => messageOf(t, error)}
-                onLoad={(options, changed) => (changed ? onLoad(model, options) : onLoad(model))}
+                onLoad={(options, changed) => (changed ? onLoad(model, options) : onLoad(model, undefined))}
               />
               <div className={styles.factsPart}>
                 <ModelFactsPanel model={model.id} describeError={(error) => messageOf(t, error)} />
