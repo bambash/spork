@@ -1526,6 +1526,21 @@ export const table = {
   "engines.install.status": "{title}. Now: {step}.",
   "engines.install.statusNoStep": "{title}. Running.",
   "engines.install.failedCode": "Code: {code}",
+  "engines.install.confirm.title": "Install {engine} {version}?",
+  "engines.install.confirm.from": "{engine} {version} comes from {repo}.",
+  "engines.install.confirm.download": "Download: about {size}.",
+  "engines.install.confirm.disk": "Disk space: about {size}.",
+  "engines.install.confirm.time": "Time: about {minutes} minutes.",
+  "engines.install.confirm.hosts": "Spork downloads from:",
+  "engines.install.confirm.thirdParty": "This installs third-party code. No key that Spork pins signs it.",
+  "engines.install.confirm.pinned":
+    "The Python packages are pinned by version, not by hash. Spork cannot check that a package is the file its publisher released.",
+  "engines.install.confirm.check": "The check at the end uses the GPU. Spork skips it while a model is loaded.",
+  "engines.install.confirm.install": "Install",
+  "engines.install.confirm.cancel": "Cancel",
+  "engines.install.checkSkipped": "A model is loaded, so the check did not run.",
+  "engines.install.failure.requirements_refused": "A requirement file of the release holds a line that Spork does not accept.",
+  "engines.install.failure.engine_install_unconfirmed": "Confirm the install first.",
 
   // What the model list of the gateway tells clients about a model, in the launch settings panel.
   "serve.facts.title": "What clients are told",
@@ -1705,6 +1720,8 @@ export const table = {
   "engines.release.confirm.back": "Do not install",
   "engines.release.librariesNotice":
     "If no copy of {engine} on this laptop has the cuBLAS libraries, Spork downloads them from NVIDIA. The NVIDIA CUDA licence applies to them.",
+  "engines.release.librariesIncluded":
+    "The release of {engine} includes NVIDIA CUDA runtime libraries. The NVIDIA CUDA licence applies to them.",
   "engines.release.librariesLicence": "Read the licence",
   "engines.source.upstream": "Upstream",
   "engines.source.unsloth": "Unsloth",
@@ -1723,6 +1740,8 @@ export const table = {
     "The checksum comes from the publisher's manifest in the same release. It proves the download is complete. It does not prove who published it.",
   "notify.engineInstall.unverified":
     "Spork cannot verify this release, so it does not install it from here. View opens the Engines page, which asks before an install.",
+  "notify.engineInstall.confirm":
+    "This install needs your confirmation. View opens the Engines page, which shows what it does and asks before it starts.",
   "notify.engineInstall.unknown":
     "Spork cannot tell here whether this release is verified. View opens the Engines page, which shows the release and asks before an install.",
 } as const satisfies Record<string, Entry>;

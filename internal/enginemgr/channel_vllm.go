@@ -47,7 +47,7 @@ const (
 	// estimates.
 	vllmDownloadBytes = 5 << 30
 	vllmDiskBytes     = 10 << 30
-	// vllmMinutes is the time that the confirmation shows.
+	// vllmMinutes is the estimated time that the confirmation shows.
 	vllmMinutes = 30
 )
 

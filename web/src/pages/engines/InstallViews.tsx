@@ -1,10 +1,10 @@
 import { EngineStepRunning, type Engine, type EngineInstall } from "../../api/types.gen";
-import { useT } from "../../strings";
+import { useT, type Translate } from "../../strings";
 import { Button } from "../../ui/Button";
 import { Meter } from "../../ui/Meter";
 import { Notice } from "../../ui/Notice";
 import { Spinner } from "../../ui/Spinner";
-import { isCancelled, isDone, stepKey, stepStateKey } from "./installData";
+import { checkSkipped, failureKey, isCancelled, isDone, stepKey, stepStateKey } from "./installData";
 import styles from "./Engines.module.css";
 
 /**
@@ -101,6 +101,12 @@ export function InstallProgress({
   );
 }
 
+/** The plain words of a failure that has them, or the message of the daemon. */
+function failureText(t: Translate, code: string, message: string): string {
+  const key = failureKey(code);
+  return key === null ? message : t(key);
+}
+
 /** The result of the install that ended last. */
 export function InstallResult({ engine, job }: { readonly engine: Engine; readonly job: EngineInstall }) {
   const t = useT();
@@ -113,6 +119,7 @@ export function InstallResult({ engine, job }: { readonly engine: Engine; readon
         {job.default_error !== "" ? (
           <p className={styles.text}>{t("engines.install.done.defaultFailed", { reason: job.default_error })}</p>
         ) : null}
+        {checkSkipped(job) ? <p className={styles.quiet}>{t("engines.install.checkSkipped")}</p> : null}
       </Notice>
     );
   }
@@ -126,7 +133,7 @@ export function InstallResult({ engine, job }: { readonly engine: Engine; readon
   return (
     <Notice kind="failure" title={t("engines.install.failed", { engine: engine.name, version: job.version })}>
       <p className={styles.text}>{t("engines.install.failedAt", { step: t(stepKey(job.failed_step)) })}</p>
-      <p className={styles.text}>{job.message}</p>
+      <p className={styles.text}>{failureText(t, job.code, job.message)}</p>
       {job.code !== "" ? <p className={styles.quiet}>{t("engines.install.failedCode", { code: job.code })}</p> : null}
       {job.detail !== "" ? <pre className={styles.log}>{job.detail}</pre> : null}
       {job.log_tail.length > 0 ? (

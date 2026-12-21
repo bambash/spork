@@ -38,11 +38,6 @@ export function purposeKey(id: string): StringKey {
   }
 }
 
-/** Reports whether the page marks the engine as advanced: it suits users who know it. */
-export function isAdvanced(id: string): boolean {
-  return id === "vllm";
-}
-
 /** Returns the words and the tone of the state of a copy. */
 export function stateLabel(state: string): { readonly key: StringKey; readonly tone: StatusTone } {
   switch (state) {
