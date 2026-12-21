@@ -21,6 +21,7 @@ import { SettingsPanel } from "../serve/SettingsPanel";
 import { fieldErrors, type StartOptions } from "../serve/settings";
 import { DeleteDialog, NoDeleteHint, RemainingPaths } from "./DeleteModel";
 import { Folders } from "./Folders";
+import { PrepSection } from "./prep/PrepSection";
 import { StorageView } from "./StorageView";
 import {
   ALL,
@@ -414,6 +415,9 @@ export function Models() {
           onClose={() => setDeleting(null)}
         />
       ) : null}
+      <Section title={t("prep.title")}>
+        <PrepSection />
+      </Section>
       <Section title={t("models.folders.title")}>
         <Folders />
       </Section>
