@@ -10,6 +10,7 @@ import {
 } from "../../api/types.gen";
 import { useT } from "../../strings";
 import { Badge, Status } from "../../ui/Badge";
+import { engineLicence } from "../about/notices";
 import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
 import { Disclosure } from "../../ui/Disclosure";
@@ -42,6 +43,7 @@ import {
   useEngineReleases,
 } from "./installData";
 import { InstallProgress, InstallResult } from "./InstallViews";
+import { LicenceLine } from "./LicenceLine";
 import { ReleaseAction, ReleaseDialogs, useReleaseFlow, type ReleaseFlow } from "./ReleaseAction";
 import { ReleaseDetails } from "./ReleaseDetails";
 import styles from "./Engines.module.css";
@@ -52,6 +54,8 @@ import { hasNoRepository, offersReleases, useEngineRepository } from "./repoData
 /** The engine that the page recommends. In demo mode it is the pretend engine, and Basalt otherwise. */
 const RECOMMENDED_ENGINE = "basalt";
 const DEMO_ENGINE = "fake";
+/** The engine whose licence shows in its details. Only Basalt has the line for now. */
+const LICENCE_ENGINE = "basalt";
 
 /** Reports whether reading the repository failed for a reason that the page shows: not "no repository" and not "not available". */
 function repoFailed(repo: UseQueryResult<EngineRepository>): boolean {
@@ -167,6 +171,7 @@ function EngineBody({
   };
 
   const found = engine.state !== EngineStateNotFound;
+  const licence = engineLicence(engine.id);
   const repoText = repo.data?.problem ?? "";
   const facts: LeaderItem[] = [
     { label: t("engines.fact.formats"), value: engine.formats.map((format) => format.toUpperCase()).join(", ") },
@@ -224,6 +229,7 @@ function EngineBody({
       >
         <div className={styles.body}>
           <LeaderList items={facts} unknownText={t("engines.unknown")} />
+          {engine.id === LICENCE_ENGINE && licence !== undefined ? <LicenceLine licence={licence} /> : null}
           <CopyList engine={engine} actions={copyActions} />
           {installs ? <RepositoryPanel engine={engine} acceptRef={acceptRef} /> : null}
           {offered ? <ReleaseDetails flow={flow} /> : null}

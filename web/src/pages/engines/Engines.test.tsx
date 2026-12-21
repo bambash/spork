@@ -864,3 +864,35 @@ describe("a row that waits for an acceptance", () => {
     expect(screen.getByRole("region", { name: "Recommended engine" }).contains(primaries[0] ?? null)).toBe(true);
   });
 });
+
+describe("the licence of Basalt in its details", () => {
+  test("Details and sources of Basalt shows the licence and a link to the About page's engines", async () => {
+    const daemon = machineDaemon();
+    daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
+    await renderEngines(daemon);
+    const recommended = screen.getByRole("region", { name: "Recommended engine" });
+    expect(within(recommended).getByText("Licence: MIT.")).toBeVisible();
+    expect(within(recommended).getByRole("link", { name: "Sources and licences" })).toHaveAttribute("href", "/about#engines");
+  });
+
+  test("the licence line shows only for Basalt, not for the row of another engine", async () => {
+    const daemon = machineDaemon();
+    daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
+    await renderEngines(daemon);
+    // The shared data records a licence for llama.cpp too, so a line for it would show here.
+    expect(screen.getAllByText("Licence: MIT.")).toHaveLength(1);
+    const others = screen.getByRole("region", { name: "Other engines" });
+    expect(within(others).queryByText(/^Licence:/)).not.toBeInTheDocument();
+  });
+
+  test("the closed card shows no licence line", async () => {
+    const daemon = machineDaemon();
+    daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
+    await renderEngines(daemon, false);
+    const recommended = await screen.findByRole("region", { name: "Recommended engine" });
+    expect(within(recommended).getByRole("button", { name: "Details and sources", expanded: false })).toBeInTheDocument();
+    // The closed details stay in the page, hidden: the line is there but not visible.
+    expect(screen.queryByRole("link", { name: "Sources and licences" })).not.toBeInTheDocument();
+    expect(screen.getByText("Licence: MIT.")).not.toBeVisible();
+  });
+});
