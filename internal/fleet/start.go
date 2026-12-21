@@ -9,6 +9,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
@@ -147,10 +150,14 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 		m.log.InfoContext(ctx, "the start leaves out saved launch settings that the engine does not take",
 			"model", model.Ref.ID, "keys", problemKeys(resolved.LeftOut))
 	}
+	// The folders come from the source at the start, and no lock is held
+	// here: the reservation keeps other starts out.
+	folders := m.modelFolders(ctx)
 	launch := engine.LaunchRequest{
 		Installation: installation,
 		Capabilities: capabilities,
 		Model:        model.Ref,
+		ModelFolders: folders,
 		Options:      options,
 		BaseEnv:      m.environ(),
 		Host:         engineHost,
@@ -447,4 +454,107 @@ func (m *Manager) keepFailedStart(in *instance, stopErr error) {
 	m.queueLocked(in, now, true)
 	m.mu.Unlock()
 	m.commit()
+}
+
+// maxModelFolders is the most folders that one launch request holds. A
+// library with more folders keeps the first ones in its order and cuts the
+// rest.
+const maxModelFolders = 4096
+
+// modelFolders returns the folders of the models that the source lists, for
+// the path options of a launch request. It reads the disk, so the caller
+// holds no lock of the fleet. A failure to list the models gives no folders:
+// the plan then refuses every path option, and the start goes on.
+func (m *Manager) modelFolders(ctx context.Context) []string {
+	entries, err := m.models.List(ctx)
+	if err != nil {
+		m.log.WarnContext(ctx, "the fleet could not list the models for a start; its path options are refused",
+			"error", err.Error())
+		return nil
+	}
+	folders, cut := modelFoldersOf(entries, maxModelFolders)
+	if cut > 0 {
+		m.log.WarnContext(ctx, "the fleet cut the model folders of a start to the limit",
+			"limit", maxModelFolders, "cut", cut)
+	}
+	return folders
+}
+
+// modelFoldersOf returns the folder of each model that has one. It drops a
+// folder that another model already gave, and it keeps at most limit folders
+// in the order of the entries. It returns the number of folders that it cut,
+// and sorts the folders it keeps by their key.
+func modelFoldersOf(entries []ModelEntry, limit int) ([]string, int) {
+	seen := make(map[string]bool, len(entries))
+	var folders []string
+	for _, e := range entries {
+		dir, ok := folderOf(e.Ref.Path)
+		if !ok {
+			continue
+		}
+		key := folderKey(dir)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		folders = append(folders, dir)
+	}
+	cut := 0
+	if len(folders) > limit {
+		cut = len(folders) - limit
+		folders = folders[:limit]
+	}
+	slices.SortFunc(folders, func(a, b string) int {
+		return strings.Compare(folderKey(a), folderKey(b))
+	})
+	return folders, cut
+}
+
+// folderOf returns the folder that holds the model at p: p itself when p is a
+// folder, and the folder of p when p is a file. Links are resolved first, so
+// a link to a file in another folder names that folder. It reports false for
+// an empty path, a path that cannot be resolved, and a folder that is a root
+// of a file system or that engine.CheckPath refuses. A path option could
+// never match such a folder, and a root would match the whole disk.
+func folderOf(p string) (string, bool) {
+	if p == "" {
+		return "", false
+	}
+	resolved, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return "", false
+	}
+	abs, err := filepath.Abs(resolved)
+	if err != nil {
+		return "", false
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return "", false
+	}
+	dir := abs
+	if !info.IsDir() {
+		dir = filepath.Dir(abs)
+	}
+	dir = filepath.Clean(dir)
+	if filepath.Dir(dir) == dir || engine.CheckPath(dir) != nil {
+		return "", false
+	}
+	return dir, true
+}
+
+// folderKey returns the text by which two folders are compared. On Windows
+// the ASCII letters fold to lower case, as engine.PathWithin folds them. On
+// other systems a folder is its own key.
+func folderKey(dir string) string {
+	if runtime.GOOS != "windows" {
+		return dir
+	}
+	b := []byte(dir)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
 }

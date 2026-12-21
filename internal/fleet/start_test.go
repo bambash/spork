@@ -3,12 +3,15 @@ package fleet
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -864,4 +867,292 @@ func TestAFailedStartWhoseProcessCannotBeEnded(t *testing.T) {
 		t.Errorf("the state file = %+v, want the instance stopped with no failure", saved)
 	}
 	h.start(nil)
+}
+
+// requestRecorder is an engine that records the launch request of each plan
+// and plans with the engine that it wraps.
+type requestRecorder struct {
+	engine.Engine
+
+	mu   sync.Mutex
+	reqs []engine.LaunchRequest
+}
+
+func (r *requestRecorder) Plan(ctx context.Context, req engine.LaunchRequest) (engine.LaunchPlan, error) {
+	r.mu.Lock()
+	r.reqs = append(r.reqs, req)
+	r.mu.Unlock()
+	return r.Engine.Plan(ctx, req)
+}
+
+// last returns the launch request of the newest plan.
+func (r *requestRecorder) last(t *testing.T) engine.LaunchRequest {
+	t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.reqs) == 0 {
+		t.Fatal("the engine planned no start")
+	}
+	return r.reqs[len(r.reqs)-1]
+}
+
+// recordRequests puts a requestRecorder in the place of the fake adapter.
+func recordRequests(t *testing.T, rec *requestRecorder) func(*Deps) {
+	return func(d *Deps) {
+		inner, err := d.Engines.Get(engine.Fake)
+		if err != nil {
+			t.Fatalf("find the fake adapter: %v", err)
+		}
+		rec.Engine = inner
+		d.Engines = mustRegistry(t, rec)
+	}
+}
+
+// diskModels returns a model source that lists one model for each path, all
+// of the fake engine. Model i has the ID disk-model-i and the path paths[i].
+func diskModels(t *testing.T, paths ...string) *StaticModels {
+	t.Helper()
+	var entries []ModelEntry
+	for i, p := range paths {
+		id := fmt.Sprintf("disk-model-%d", i)
+		entries = append(entries, ModelEntry{
+			Engine: engine.Fake,
+			Ref:    engine.ModelRef{ID: id, Name: id, Format: engine.FormatFake, ContextLength: 4096, Path: p},
+			Title:  id,
+		})
+	}
+	models, err := NewStaticModels(entries)
+	if err != nil {
+		t.Fatalf("build the model source: %v", err)
+	}
+	return models
+}
+
+// unlistedModels is a model source whose list fails and whose models still
+// resolve.
+type unlistedModels struct {
+	*StaticModels
+	err error
+}
+
+func (u unlistedModels) List(context.Context) ([]ModelEntry, error) { return nil, u.err }
+
+// resolvedDir returns dir with its links resolved, which is how the fleet
+// names a folder.
+func resolvedDir(t *testing.T, dir string) string {
+	t.Helper()
+	got, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatalf("resolve %s: %v", dir, err)
+	}
+	return filepath.Clean(got)
+}
+
+// makeFiles creates the folders and the files of a test library.
+func makeFiles(t *testing.T, dirs []string, files []string) {
+	t.Helper()
+	for _, dir := range dirs {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatalf("make %s: %v", dir, err)
+		}
+	}
+	for _, file := range files {
+		if err := os.WriteFile(file, []byte("pretend weights"), 0o600); err != nil {
+			t.Fatalf("write %s: %v", file, err)
+		}
+	}
+}
+
+func TestStartPassesModelFolders(t *testing.T) {
+	root := t.TempDir()
+	library := filepath.Join(root, "library")
+	checkpoint := filepath.Join(root, "checkpoints", "garnish")
+	makeFiles(t, []string{library, checkpoint}, []string{
+		filepath.Join(library, "a.gguf"), filepath.Join(library, "b.gguf"),
+	})
+	rec := &requestRecorder{}
+	h := newHarness(t, recordRequests(t, rec), func(d *Deps) {
+		d.Models = diskModels(t, filepath.Join(library, "a.gguf"), filepath.Join(library, "b.gguf"), checkpoint)
+	})
+	if _, err := h.m.Start(t.Context(), StartRequest{Model: "disk-model-0"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	// Two models sit in one folder, so the folder is named once. The
+	// checkpoint folder is named as a folder, and not as its parent.
+	want := []string{resolvedDir(t, checkpoint), resolvedDir(t, library)}
+	slices.Sort(want)
+	got := rec.last(t).ModelFolders
+	if !slices.Equal(got, want) {
+		t.Fatalf("ModelFolders = %q, want %q", got, want)
+	}
+	// The folders cover the models that the source lists, and no folder above
+	// them.
+	if !engine.PathWithin(filepath.Join(library, "config.json"), got) {
+		t.Errorf("a file of the library is not within the model folders %q", got)
+	}
+	if engine.PathWithin(root, got) {
+		t.Errorf("the root %q is within the model folders %q", root, got)
+	}
+}
+
+func TestOnDemandStartPassesModelFolders(t *testing.T) {
+	root := t.TempDir()
+	library := filepath.Join(root, "library")
+	makeFiles(t, []string{library}, []string{filepath.Join(library, "a.gguf")})
+	rec := &requestRecorder{}
+	h := newHarness(t, recordRequests(t, rec), func(d *Deps) {
+		d.Models = diskModels(t, filepath.Join(library, "a.gguf"))
+	})
+	if _, err := h.m.Swap(t.Context(), "disk-model-0", ""); err != nil {
+		t.Fatalf("Swap: %v", err)
+	}
+	want := []string{resolvedDir(t, library)}
+	if got := rec.last(t).ModelFolders; !slices.Equal(got, want) {
+		t.Errorf("ModelFolders = %q, want %q", got, want)
+	}
+}
+
+func TestStartOfAModelWithoutAPathPassesNoFolders(t *testing.T) {
+	rec := &requestRecorder{}
+	h := newHarness(t, recordRequests(t, rec))
+	h.start(nil)
+	if got := rec.last(t).ModelFolders; len(got) != 0 {
+		t.Errorf("ModelFolders = %q, want none for a demo model", got)
+	}
+}
+
+func TestStartWithAModelPathThatDoesNotExist(t *testing.T) {
+	root := t.TempDir()
+	library := filepath.Join(root, "library")
+	makeFiles(t, []string{library}, []string{filepath.Join(library, "a.gguf")})
+	rec := &requestRecorder{}
+	h := newHarness(t, recordRequests(t, rec), func(d *Deps) {
+		d.Models = diskModels(t, filepath.Join(root, "gone", "x.gguf"), filepath.Join(library, "a.gguf"))
+	})
+	if _, err := h.m.Start(t.Context(), StartRequest{Model: "disk-model-0"}); err != nil {
+		t.Fatalf("Start failed for a missing model path: %v", err)
+	}
+	want := []string{resolvedDir(t, library)}
+	if got := rec.last(t).ModelFolders; !slices.Equal(got, want) {
+		t.Errorf("ModelFolders = %q, want only the folder that exists, %q", got, want)
+	}
+}
+
+func TestStartWithAModelInARoot(t *testing.T) {
+	// A root of the file system exists on every system and is a folder, so
+	// the test reads it and writes nothing.
+	root := filepath.VolumeName(t.TempDir()) + string(filepath.Separator)
+	rec := &requestRecorder{}
+	h := newHarness(t, recordRequests(t, rec), func(d *Deps) {
+		d.Models = diskModels(t, root)
+	})
+	if _, err := h.m.Start(t.Context(), StartRequest{Model: "disk-model-0"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if got := rec.last(t).ModelFolders; len(got) != 0 {
+		t.Errorf("ModelFolders = %q, want none: a root would match the whole disk", got)
+	}
+}
+
+func TestStartWhenTheListingFails(t *testing.T) {
+	root := t.TempDir()
+	library := filepath.Join(root, "library")
+	makeFiles(t, []string{library}, []string{filepath.Join(library, "a.gguf")})
+	cause := errors.New("the pretend library cannot list its folders")
+	rec := &requestRecorder{}
+	h := newHarness(t, recordRequests(t, rec), func(d *Deps) {
+		d.Models = unlistedModels{StaticModels: diskModels(t, filepath.Join(library, "a.gguf")), err: cause}
+	})
+	if _, err := h.m.Start(t.Context(), StartRequest{Model: "disk-model-0"}); err != nil {
+		t.Fatalf("Start failed when the listing failed: %v", err)
+	}
+	if got := rec.last(t).ModelFolders; len(got) != 0 {
+		t.Errorf("ModelFolders = %q, want none when the listing fails", got)
+	}
+	if !strings.Contains(h.logs.String(), "could not list the models") {
+		t.Errorf("the log has no line for the failed listing: %s", h.logs.String())
+	}
+}
+
+func TestStartFollowsLinksToTheFolderOfTheTarget(t *testing.T) {
+	root := t.TempDir()
+	library := filepath.Join(root, "library")
+	links := filepath.Join(root, "links")
+	makeFiles(t, []string{library, links}, []string{filepath.Join(library, "a.gguf")})
+	link := filepath.Join(links, "a.gguf")
+	if err := os.Symlink(filepath.Join(library, "a.gguf"), link); err != nil {
+		t.Skipf("the system refuses to make a link: %v", err)
+	}
+	rec := &requestRecorder{}
+	h := newHarness(t, recordRequests(t, rec), func(d *Deps) {
+		d.Models = diskModels(t, link)
+	})
+	if _, err := h.m.Start(t.Context(), StartRequest{Model: "disk-model-0"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	want := []string{resolvedDir(t, library)}
+	if got := rec.last(t).ModelFolders; !slices.Equal(got, want) {
+		t.Errorf("ModelFolders = %q, want %q: the folder of the target, not of the link", got, want)
+	}
+}
+
+func TestModelFoldersStopAtTheLimit(t *testing.T) {
+	root := t.TempDir()
+	var dirs, paths []string
+	for i := range maxModelFolders + 1 {
+		dir := filepath.Join(root, fmt.Sprintf("m%05d", i))
+		dirs = append(dirs, dir)
+		paths = append(paths, dir)
+	}
+	makeFiles(t, dirs, nil)
+	rec := &requestRecorder{}
+	h := newHarness(t, recordRequests(t, rec), func(d *Deps) {
+		d.Models = diskModels(t, paths...)
+	})
+	if _, err := h.m.Start(t.Context(), StartRequest{Model: "disk-model-0"}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if got := len(rec.last(t).ModelFolders); got != maxModelFolders {
+		t.Errorf("%d ModelFolders, want the limit %d", got, maxModelFolders)
+	}
+	logged := h.logs.String()
+	if !strings.Contains(logged, "cut the model folders") {
+		t.Errorf("the log has no line for the cut folders: %s", logged)
+	}
+	if strings.Contains(logged, root) {
+		t.Error("the cut line holds a path")
+	}
+}
+
+func TestModelFoldersOfDropsDuplicatesAndKeepsOrder(t *testing.T) {
+	root := t.TempDir()
+	a := filepath.Join(root, "a")
+	b := filepath.Join(root, "b")
+	makeFiles(t, []string{a, b}, []string{filepath.Join(a, "1.gguf"), filepath.Join(a, "2.gguf"), filepath.Join(b, "3.gguf")})
+	entries := []ModelEntry{
+		{Ref: engine.ModelRef{ID: "one", Path: filepath.Join(b, "3.gguf")}},
+		{Ref: engine.ModelRef{ID: "two", Path: filepath.Join(a, "1.gguf")}},
+		{Ref: engine.ModelRef{ID: "three", Path: filepath.Join(a, "2.gguf")}},
+		{Ref: engine.ModelRef{ID: "four", Path: ""}},
+	}
+	got, cut := modelFoldersOf(entries, maxModelFolders)
+	want := []string{resolvedDir(t, a), resolvedDir(t, b)}
+	slices.Sort(want)
+	if !slices.Equal(got, want) || cut != 0 {
+		t.Errorf("modelFoldersOf = %q, cut %d; want %q, cut 0", got, cut, want)
+	}
+	// With a limit of one the first folder in the order of the source is
+	// kept, and the other is cut.
+	got, cut = modelFoldersOf(entries, 1)
+	if !slices.Equal(got, []string{resolvedDir(t, b)}) || cut != 1 {
+		t.Errorf("modelFoldersOf with limit 1 = %q, cut %d; want the folder of the first model, cut 1", got, cut)
+	}
+}
+
+func TestFolderKeyFoldsCaseOnlyOnWindows(t *testing.T) {
+	same := folderKey(`C:\Models`) == folderKey(`c:\models`)
+	if want := runtime.GOOS == "windows"; same != want {
+		t.Errorf("the keys of two cases of one folder are equal = %v, want %v on %s", same, want, runtime.GOOS)
+	}
 }
