@@ -24,8 +24,8 @@ type Input struct {
 
 // Model holds the facts of a model that the fit model uses.
 type Model struct {
-	// Format names the file format, such as "pack", "gguf" or "safetensors".
-	// The fit model does not branch on it.
+	// Format names the file format: "basalt_pack", "gguf" or "safetensors", the
+	// values of the engine's model formats. The fit model does not branch on it.
 	Format string
 	// SizeBytes is the size of the weights on disk. A value that is not
 	// positive makes the size unknown.

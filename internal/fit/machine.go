@@ -45,6 +45,10 @@ func MachineFrom(p apitypes.MachineProfile, v *apitypes.Vitals, role apitypes.Ma
 // sample of the window stays unread. A null in some samples leaves the worst
 // of the others. A negative reading in any sample leaves the reading unread,
 // which makes the limit unknown.
+//
+// The caller must pass a since no earlier than the end of the last instance.
+// A sample taken while a model was loaded carries that model's memory into
+// the worst values.
 func MachineFromSamples(samples []apitypes.Vitals, since time.Time, role apitypes.MachineFolderRole) (Machine, bool) {
 	var window []apitypes.Vitals
 	for _, s := range samples {

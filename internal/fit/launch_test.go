@@ -20,6 +20,8 @@ func TestLaunchContext(t *testing.T) {
 		{"model context", Input{Engine: EngineLlamaCpp, Model: withContext(model, 32768)}, 32768, true},
 		{"none", Input{Engine: EngineLlamaCpp, Model: withContext(model, 0)}, 0, false},
 		{"engine without coefficients", Input{Engine: "fake", Model: model, Settings: Settings{ContextTokens: 4096}}, 0, false},
+		// Evaluate answers a negative context with input_invalid, so no context is launched.
+		{"negative setting", Input{Engine: EngineBasalt, Model: model, Settings: Settings{ContextTokens: -4096}}, 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, ok := LaunchContext(tc.in, c)
