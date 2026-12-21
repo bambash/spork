@@ -632,6 +632,7 @@ export const table = {
   "engines.purpose.fake": "A pretend engine for the demo, which loads no real model.",
   "engines.purpose.other": "An engine that this workbench has no description for.",
   "engines.advanced": "Advanced",
+  "engines.row.updateAvailable": "Update available",
   "engines.state.working": "Found and working",
   "engines.state.failed": "Found, but it does not run",
   "engines.state.notFound": "Not found",
