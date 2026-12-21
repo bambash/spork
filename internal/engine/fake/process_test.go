@@ -2,19 +2,26 @@ package fake
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"io"
 	"math"
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 // writeKeyFile writes a key file for a test and returns its path.
@@ -432,5 +439,235 @@ func TestRunFailsWhenThePortIsTaken(t *testing.T) {
 	adapter := New(AdapterOptions{Executable: t.TempDir()})
 	if got := adapter.ClassifyExit(code, text); got != engine.ExitPortInUse {
 		t.Errorf("the adapter reads the exit as %q, want %q:\n%s", got, engine.ExitPortInUse, text)
+	}
+}
+
+// workerPattern finds the line in which a first process logs the PID of its
+// worker.
+var workerPattern = regexp.MustCompile(`msg=worker pid=(\d+)`)
+
+// workerPID returns the PID that a first process logged for its worker, or 0
+// when the log has none.
+func workerPID(log *logSink) int {
+	m := workerPattern.FindStringSubmatch(log.String())
+	if m == nil {
+		return 0
+	}
+	pid, err := strconv.Atoi(m[1])
+	if err != nil {
+		return 0
+	}
+	return pid
+}
+
+// pidAlive reports whether the process with the PID runs. A test asks only
+// about a PID that one of its own processes reported. A zombie has ended, so
+// it does not count as running.
+func pidAlive(pid int) bool {
+	switch runtime.GOOS {
+	case "windows":
+		p, err := winsys.OpenProcess(uint32(pid), winsys.ProcessQueryLimited|winsys.ProcessSynchronize)
+		if err != nil {
+			return false
+		}
+		defer p.Close()
+		exited, err := p.Exited()
+		return err == nil && !exited
+	case "linux":
+		data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+		if err != nil {
+			return false
+		}
+		// The state follows the name in parentheses.
+		_, after, ok := strings.Cut(string(data), ") ")
+		return ok && !strings.HasPrefix(after, "Z")
+	default:
+		p, err := os.FindProcess(pid)
+		return err == nil && p.Signal(syscall.Signal(0)) == nil
+	}
+}
+
+// endPID ends the process with the PID when it runs. A test calls it only
+// with a PID that one of its own processes reported.
+func endPID(pid int) {
+	if pid <= 0 || !pidAlive(pid) {
+		return
+	}
+	if p, err := os.FindProcess(pid); err == nil {
+		_ = p.Kill()
+	}
+}
+
+// startTestProgram starts the test program as the fake engine command with
+// args, and returns the process. The test ends it in a cleanup, even when the
+// test fails. The cleanup also ends the worker that the process logged, by
+// its PID.
+func startTestProgram(t *testing.T, args ...string) *child {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &child{cmd: exec.Command(self, append([]string{Command}, args...)...), log: &logSink{}, exit: make(chan int, 1)}
+	c.cmd.Stderr = c.log
+	if err := c.cmd.Start(); err != nil {
+		t.Fatalf("start the fake engine: %v", err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		err := c.cmd.Wait()
+		var exitErr *exec.ExitError
+		switch {
+		case err == nil:
+			c.exit <- 0
+		case errors.As(err, &exitErr):
+			c.exit <- exitErr.ExitCode()
+		default:
+			c.exit <- -1
+		}
+	}()
+	t.Cleanup(func() {
+		// The test ends only the process that it started. The process has
+		// ended already when Kill fails, and that is no harm.
+		_ = c.cmd.Process.Kill()
+		<-done
+		endPID(workerPID(c.log))
+	})
+	return c
+}
+
+// startOrphanEngine starts an engine process that ends with the failure
+// "orphan" after its load and its crash time, and that has the given maximum
+// lifetime. The worker lives as long as that maximum lifetime.
+func startOrphanEngine(t *testing.T, maxLifetime float64) *child {
+	t.Helper()
+	return startTestProgram(t,
+		"--"+optHost, "127.0.0.1", "--"+optPort, "0", "--"+optModel, testModel,
+		"--"+optKeyFile, writeKeyFile(t, testKey+"\n"),
+		"--"+optLoadTime, "0.05", "--"+optSpeed, "400", "--"+optContext, "4096",
+		"--"+optFail, string(failOrphan), "--"+optCrashAfter, "0.05",
+		"--"+optMaxLifetime, strconv.FormatFloat(maxLifetime, 'f', -1, 64),
+	)
+}
+
+func TestOrphanModeLeavesAWorkerThatRuns(t *testing.T) {
+	c := startOrphanEngine(t, testLifetime.Seconds())
+	code := waitExit(t, c.exit)
+	text := c.log.String()
+	if code != ExitCrashed {
+		t.Fatalf("exit code = %d, want %d:\n%s", code, ExitCrashed, text)
+	}
+	pid := workerPID(c.log)
+	if pid <= 0 {
+		t.Fatalf("the engine did not report the PID of its worker:\n%s", text)
+	}
+	if pid == c.cmd.Process.Pid {
+		t.Fatalf("the worker has the PID of the engine: %d", pid)
+	}
+	t.Logf("test worker pid=%d", pid)
+	// The first process has ended. The worker lives on, with its own lifetime.
+	if !pidAlive(pid) {
+		t.Fatalf("the worker %d ended with its engine:\n%s", pid, text)
+	}
+}
+
+func TestOrphanWorkerEndsWhenItsBoundPasses(t *testing.T) {
+	c := startOrphanEngine(t, 1)
+	waitExit(t, c.exit)
+	pid := workerPID(c.log)
+	if pid <= 0 {
+		t.Fatalf("the engine did not report the PID of its worker:\n%s", c.log.String())
+	}
+	eventually(t, "the worker to end", func() bool { return !pidAlive(pid) })
+}
+
+func TestWorkerEndsByItselfWhenItsBoundPasses(t *testing.T) {
+	c := startTestProgram(t, workerArg, "--"+optMaxLifetime, "0.2")
+	start := time.Now()
+	if code := waitExit(t, c.exit); code != ExitExpired {
+		t.Fatalf("exit code = %d, want %d:\n%s", code, ExitExpired, c.log.String())
+	}
+	if elapsed := time.Since(start); elapsed > 20*time.Second {
+		t.Errorf("the worker ended after %v, far past its bound", elapsed)
+	}
+}
+
+func TestWorkerLifetimeIsItsBoundOrTheDefault(t *testing.T) {
+	tests := map[string]struct {
+		maxLifetime float64
+		want        time.Duration
+	}{
+		"no maximum lifetime": {0, workerDefaultLifetime},
+		"a bound of 5 s":      {5, 5 * time.Second},
+		"a bound of half 1 s": {0.5, 500 * time.Millisecond},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			if got := workerLifetime(tc.maxLifetime); got != tc.want {
+				t.Errorf("workerLifetime(%v) = %v, want %v", tc.maxLifetime, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestWorkerRefusesABadBound(t *testing.T) {
+	tests := map[string][]string{
+		"a negative bound":       {workerArg, "--" + optMaxLifetime + "=-1"},
+		"a bound of no number":   {workerArg, "--" + optMaxLifetime + "=NaN"},
+		"a bound above a day":    {workerArg, "--" + optMaxLifetime + "=1e9"},
+		"a bound of text":        {workerArg, "--" + optMaxLifetime + "=abc"},
+		"an argument after them": {workerArg, "--" + optMaxLifetime + "=1", "extra"},
+	}
+	for name, args := range tests {
+		t.Run(name, func(t *testing.T) {
+			var log logSink
+			if code := Main(t.Context(), args, &log); code != ExitUsage {
+				t.Errorf("exit code = %d, want %d:\n%s", code, ExitUsage, log.String())
+			}
+		})
+	}
+}
+
+func TestWithTheModeOffNoWorkerIsStarted(t *testing.T) {
+	cfg := processConfig(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var log logSink
+	exit := make(chan int, 1)
+	go func() { exit <- Run(ctx, cfg, &log) }()
+	listeningAddr(t, &log, exit)
+	cancel()
+	if code := waitExit(t, exit); code != ExitOK {
+		t.Errorf("exit code = %d, want %d:\n%s", code, ExitOK, log.String())
+	}
+	if strings.Contains(log.String(), "worker") {
+		t.Errorf("an engine without the mode logged a worker:\n%s", log.String())
+	}
+}
+
+func TestExistingModesAndTheOrphanModeStayApart(t *testing.T) {
+	for _, f := range Failures() {
+		cfg := processConfig(t)
+		cfg.Fail = string(f)
+		conf, err := cfg.config()
+		if err != nil {
+			t.Fatalf("config with %q: %v", f, err)
+		}
+		if conf.Fail != f {
+			t.Errorf("failure %q became %q", f, conf.Fail)
+		}
+	}
+	if slices.Contains(Failures(), failOrphan) {
+		t.Errorf("the orphan mode is a setting that a recipe could choose")
+	}
+	cfg := processConfig(t)
+	cfg.Fail = string(failOrphan)
+	conf, err := cfg.config()
+	if err != nil {
+		t.Fatalf("config with the orphan mode: %v", err)
+	}
+	if conf.Fail != FailCrash {
+		t.Errorf("the orphan mode ends the engine as %q, want %q", conf.Fail, FailCrash)
 	}
 }
