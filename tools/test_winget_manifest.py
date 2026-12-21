@@ -27,6 +27,10 @@ LOCALE_FILE = "bambash.Spork.locale.en-US.yaml"
 FIELD = re.compile(r'^(?:- |  )?([A-Za-z0-9]+): (".*")$')
 # A list item that is only a quoted value.
 ITEM = re.compile(r'^- (".*")$')
+# The schema line: the manifest type and the schema version.
+SCHEMA_LINE = re.compile(
+    r"# yaml-language-server: \$schema=https://aka\.ms/winget-manifest\.([A-Za-z]+)\.([0-9.]+)\.schema\.json"
+)
 # A key that opens a list.
 OPENER = re.compile(r"^[A-Za-z0-9]+:$")
 
@@ -85,6 +89,14 @@ class RenderTest(unittest.TestCase):
                 f"{kinds[name]}.1.12.0.schema.json",
             )
             self.assertTrue(text.endswith("\n"))
+
+    def test_schema_line_names_the_manifest_type_of_its_file(self) -> None:
+        for name, text in render().items():
+            with self.subTest(name=name):
+                schema = SCHEMA_LINE.fullmatch(text.splitlines()[0])
+                self.assertIsNotNone(schema, text.splitlines()[0])
+                self.assertEqual(schema.group(1), fields(text)["ManifestType"])
+                self.assertEqual(schema.group(2), fields(text)["ManifestVersion"])
 
     def test_version_file(self) -> None:
         self.assertEqual(fields(render()[VERSION_FILE])["DefaultLocale"], "en-US")

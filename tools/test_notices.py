@@ -5,11 +5,14 @@ Run from the repository root: python3 -m unittest discover -s tools -p test_noti
 
 from __future__ import annotations
 
+import io
 import json
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -180,6 +183,14 @@ class IdentifyTest(unittest.TestCase):
             ["MIT", "Apache-2.0"],
         )
 
+    def test_three_licences_in_one_file_pass_only_as_a_listed_sequence(self) -> None:
+        text = f"{MIT}\n\n----\n\n{APACHE}\n\n----\n\n{BSD3}"
+        three = ("MIT", "Apache-2.0", "BSD-3-Clause")
+        self.assertIsNone(notices.identify(text, make_policy(sequences=(("MIT", "Apache-2.0"),))))
+        self.assertIsNone(notices.identify(text, make_policy(sequences=(("Apache-2.0", "MIT", "BSD-3-Clause"),))))
+        self.assertEqual(notices.identify(text, make_policy(sequences=(three,))), list(three))
+        self.assertIsNone(notices.identify(f"{text}\n\n{RIDER}", make_policy(sequences=(three,))))
+
     def test_a_listed_digest_passes(self) -> None:
         text = MIT.replace("Permission is hereby granted", "Sample Tool\n\nPermission is hereby granted")
         self.assertIsNone(notices.identify(text, POLICY))
@@ -218,13 +229,13 @@ class LoadPolicyTest(unittest.TestCase):
             "# comment\nMIT\nApache-2.0  # trailing comment\n\n"
             "sequence MIT Apache-2.0\n"
             f"exact-text MIT {DIGEST} Reviewed sample text.\n"
-            "no-text sample-pkg Ships no file, and its licence asks for none.\n"
+            "no-text sample-pkg MIT Ships no file, and its licence asks for none.\n"
         )
         self.assertEqual(policy.licences, frozenset({"MIT", "Apache-2.0"}))
         self.assertEqual(set(policy.templates), {"MIT", "Apache-2.0"})
         self.assertEqual(policy.sequences, (("MIT", "Apache-2.0"),))
         self.assertEqual(policy.exact, {DIGEST: ("MIT", "Reviewed sample text.")})
-        self.assertEqual(policy.no_text, {"sample-pkg": "Ships no file, and its licence asks for none."})
+        self.assertEqual(policy.no_text, {"sample-pkg": ("MIT", "Ships no file, and its licence asks for none.")})
 
     def test_refuses_a_line_it_cannot_use(self) -> None:
         cases = [
@@ -235,6 +246,8 @@ class LoadPolicyTest(unittest.TestCase):
             "exact-text MIT abc123 Reviewed sample text.",
             f"exact-text GPL-3.0-only {DIGEST} Reviewed sample text.",
             "no-text sample-pkg",
+            "no-text sample-pkg MIT",
+            "no-text sample-pkg GPL-3.0-only Ships no file.",
             "sequence MIT",
             "sequence MIT GPL-3.0-only",
         ]
@@ -251,7 +264,7 @@ class LoadPolicyTest(unittest.TestCase):
         policy = notices.load_policy(notices.ALLOWED, notices.TEMPLATES)
         for identifier in ("Apache-2.0", "BSD-3-Clause", "MIT", "OFL-1.1", "Unlicense"):
             self.assertIn(identifier, policy.licences)
-        self.assertIn("wouter", policy.no_text)
+        self.assertEqual(policy.no_text["wouter"][0], "Unlicense")
 
 
 class CollectWebTest(unittest.TestCase):
@@ -295,7 +308,7 @@ class CollectWebTest(unittest.TestCase):
                     "loose": ({"version": "2.0.0", "license": "Unlicense"}, {}),
                 },
             )
-            policy = make_policy(no_text={"free": "Ships no file, and its licence asks for none."})
+            policy = make_policy(no_text={"free": ("Unlicense", "Ships no file, and its licence asks for none.")})
             found, problems = notices.collect_web(web, policy)
         self.assertEqual([c["name"] for c in found], ["free"])
         self.assertEqual(found[0]["texts"], [])
@@ -309,7 +322,7 @@ class CollectWebTest(unittest.TestCase):
 
     def test_a_notice_file_alone_is_not_a_licence_file(self) -> None:
         notice = {"NOTICE": "Sample notice text.\n"}
-        entry = {"version": "1.0.0", "license": "MIT"}
+        entry = {"version": "1.0.0", "license": "Apache-2.0"}
         with tempfile.TemporaryDirectory() as tmp:
             web = make_web(Path(tmp), {"sample-notice": (entry, notice)})
             _, problems = notices.collect_web(web, POLICY)
@@ -321,10 +334,87 @@ class CollectWebTest(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as tmp:
             web = make_web(Path(tmp), {"sample-notice": (entry, notice)})
-            policy = make_policy(no_text={"sample-notice": "Ships a notice only, and its licence asks for none."})
+            policy = make_policy(no_text={"sample-notice": ("Apache-2.0", "Ships a notice only.")})
             found, problems = notices.collect_web(web, policy)
         self.assertEqual(problems, [])
         self.assertEqual([c["name"] for c in found], ["sample-notice"])
+
+    def test_a_no_text_line_holds_only_for_the_licence_that_it_names(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            web = make_web(Path(tmp), {"free": ({"version": "3.0.0", "license": "MIT"}, {})})
+            policy = make_policy(no_text={"free": ("Unlicense", "Ships no file, and its licence asks for none.")})
+            found, problems = notices.collect_web(web, policy)
+        self.assertEqual(found, [])
+        self.assertEqual(
+            problems,
+            ["npm free 3.0.0: declares 'MIT', but tools/allowed-licences.txt lists it as no-text for Unlicense"],
+        )
+
+    def test_a_no_text_line_does_not_accept_an_or_expression(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            web = make_web(Path(tmp), {"free": ({"version": "3.0.0", "license": "(MIT OR Unlicense)"}, {})})
+            policy = make_policy(no_text={"free": ("Unlicense", "Ships no file, and its licence asks for none.")})
+            found, problems = notices.collect_web(web, policy)
+        self.assertEqual(found, [])
+        self.assertEqual(
+            problems,
+            ["npm free 3.0.0: declares '(MIT OR Unlicense)', but tools/allowed-licences.txt lists it as no-text for Unlicense"],
+        )
+
+    def test_a_notices_file_is_a_notice_file_and_a_similar_name_is_not(self) -> None:
+        notice = "Sample notice text.\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            web = make_web(
+                Path(tmp),
+                {
+                    "apache-pkg": ({"version": "1.0.0", "license": "Apache-2.0"}, {"LICENSE": APACHE, "NOTICES.txt": notice}),
+                    "mit-pkg": (
+                        {"version": "1.0.0", "license": "MIT"},
+                        {"LICENSE": MIT, "notices": notice, "noticed.txt": notice},
+                    ),
+                },
+            )
+            found, problems = notices.collect_web(web, POLICY)
+        self.assertEqual([c["name"] for c in found], ["apache-pkg"])
+        self.assertEqual([t["file"] for t in found[0]["texts"]], ["LICENSE", "NOTICES.txt"])
+        self.assertEqual(
+            problems,
+            ["npm mit-pkg 1.0.0: ships notices, but a NOTICE file is accepted only for Apache-2.0"],
+        )
+
+    def test_a_notice_file_passes_only_for_apache_2_0(self) -> None:
+        notice = "Sample notice text.\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            web = make_web(
+                Path(tmp),
+                {
+                    "apache-pkg": ({"version": "1.0.0", "license": "Apache-2.0"}, {"LICENSE": APACHE, "NOTICE": notice}),
+                    "mit-pkg": ({"version": "1.0.0", "license": "MIT"}, {"LICENSE": MIT, "NOTICE.md": notice}),
+                },
+            )
+            found, problems = notices.collect_web(web, POLICY)
+        self.assertEqual([c["name"] for c in found], ["apache-pkg"])
+        self.assertEqual([t["file"] for t in found[0]["texts"]], ["LICENSE", "NOTICE"])
+        self.assertEqual(
+            problems,
+            ["npm mit-pkg 1.0.0: ships NOTICE.md, but a NOTICE file is accepted only for Apache-2.0"],
+        )
+
+    def test_warns_of_a_file_that_it_does_not_read(self) -> None:
+        files = {"LICENSE": MIT, "PATENTS": "Sample patent grant.\n", "COPYRIGHT.txt": "Sample Authors\n"}
+        with tempfile.TemporaryDirectory() as tmp:
+            web = make_web(Path(tmp), {"sample": ({"version": "1.0.0", "license": "MIT"}, files)})
+            warnings: list[str] = []
+            found, problems = notices.collect_web(web, POLICY, warnings)
+        self.assertEqual(problems, [])
+        self.assertEqual([t["file"] for t in found[0]["texts"]], ["LICENSE"])
+        self.assertEqual(
+            warnings,
+            [
+                "npm sample 1.0.0: ships COPYRIGHT.txt, which the check does not read",
+                "npm sample 1.0.0: ships PATENTS, which the check does not read",
+            ],
+        )
 
     def test_names_a_licence_file_of_another_licence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -403,6 +493,12 @@ class GoComponentsTest(unittest.TestCase):
         write(self.mod_d / "COPYING", GPL)
         self.mod_e = root / "e"
         write(self.mod_e / "README", "A sample module.\n")
+        self.mod_f = root / "f"
+        write(self.mod_f / "LICENSE", MIT)
+        write(self.mod_f / "NOTICE", "Sample notice text.\n")
+        self.mod_g = root / "g"
+        write(self.mod_g / "LICENSE", APACHE)
+        write(self.mod_g / "NOTICE", "Sample notice text.\n")
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -429,6 +525,23 @@ class GoComponentsTest(unittest.TestCase):
         )
         self.assertEqual([t["file"] for t in found[0]["texts"]], ["LICENSE"])
 
+    def test_warns_of_a_file_that_it_does_not_read(self) -> None:
+        listing = f"example.com/a\tv0.1.0\t{self.mod_a}\n"
+        warnings: list[str] = []
+        _, problems = notices.go_components(listing, self.goroot, POLICY, warnings)
+        self.assertEqual(problems, [])
+        self.assertEqual(warnings, ["go Go standard library: ships PATENTS, which the check does not read"])
+
+    def test_a_notice_file_passes_only_for_apache_2_0(self) -> None:
+        listing = f"example.com/f\tv1.0.0\t{self.mod_f}\nexample.com/g\tv1.0.0\t{self.mod_g}\n"
+        found, problems = notices.go_components(listing, self.goroot, POLICY)
+        self.assertEqual([c["name"] for c in found], ["Go standard library", "example.com/g"])
+        self.assertEqual([t["file"] for t in found[1]["texts"]], ["LICENSE", "NOTICE"])
+        self.assertEqual(
+            problems,
+            ["go example.com/f v1.0.0: ships NOTICE, but a NOTICE file is accepted only for Apache-2.0"],
+        )
+
     def test_names_a_module_whose_licence_it_does_not_know(self) -> None:
         listing = f"example.com/c\tv1.0.0\t{self.mod_c}\n"
         found, problems = notices.go_components(listing, self.goroot, POLICY)
@@ -453,6 +566,27 @@ class GoComponentsTest(unittest.TestCase):
         self.assertEqual(
             problems,
             ["go example.com/b v1.2.0: licence 'Apache-2.0' is not in tools/allowed-licences.txt"],
+        )
+
+
+class UnusedExceptionsTest(unittest.TestCase):
+    def test_names_a_line_that_no_component_uses(self) -> None:
+        reviewed = MIT.replace("Permission is hereby granted", "Sample Tool\n\nPermission is hereby granted")
+        policy = make_policy(
+            no_text={"bare": ("MIT", "Reason."), "gone": ("MIT", "Reason.")},
+            exact={notices.text_digest(reviewed): ("MIT", "Reason."), DIGEST: ("MIT", "Reason.")},
+        )
+        components = [
+            notices.component("bare", "1.0.0", "MIT", []),
+            {"licence": "MIT", "name": "kept", "texts": [{"file": "LICENSE", "text": reviewed}], "version": "1.0.0"},
+            {"licence": "MIT", "name": "noted", "texts": [{"file": "NOTICE", "text": "Sample."}], "version": "1.0.0"},
+        ]
+        self.assertEqual(
+            notices.unused_exceptions(policy, components),
+            [
+                "tools/allowed-licences.txt: no-text gone names no package that ships without a licence file",
+                f"tools/allowed-licences.txt: exact-text MIT {DIGEST} matches no licence file",
+            ],
         )
 
 
@@ -501,6 +635,60 @@ class RenderTest(unittest.TestCase):
         )
         with self.assertRaises(notices.InputError):
             notices.replace_statement("# Title\n", "New text.")
+
+
+class MainTest(unittest.TestCase):
+    def run_web(self, packages: dict[str, tuple[dict, dict[str, str]]]) -> tuple[int, str, dict[str, str]]:
+        """Runs the web part in a temporary tree. Returns the exit code, stderr and the written files."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            web = make_web(root, packages)
+            about = web / "src" / "pages" / "about"
+            statement = root / "statement.txt"
+            licence = root / "LICENSE"
+            readme = root / "README.md"
+            notice = root / "NOTICE"
+            allowed = root / "allowed-licences.txt"
+            write(allowed, "MIT\n")
+            write(statement, "Sample statement.\n")
+            write(licence, MIT)
+            write(readme, f"# Sample\n\n{notices.START}\nold\n{notices.END}\n")
+            write(about / "notices.go.gen.json", json.dumps({"components": []}))
+            outputs = {
+                "WEB_JSON": about / "notices.web.gen.json",
+                "SPORK_JSON": about / "notices.spork.gen.json",
+            }
+            err = io.StringIO()
+            with mock.patch.multiple(
+                notices,
+                ALLOWED=allowed,
+                STATEMENT=statement,
+                LICENSE=licence,
+                README=readme,
+                NOTICE=notice,
+                WEB=web,
+                GO_JSON=about / "notices.go.gen.json",
+                **outputs,
+            ), redirect_stdout(io.StringIO()), redirect_stderr(err):
+                code = notices.main(["web"])
+            written = {
+                "NOTICE": notice.read_text(encoding="utf-8"),
+                "README": readme.read_text(encoding="utf-8"),
+                **{name: path.read_text(encoding="utf-8") for name, path in outputs.items()},
+            }
+            return code, err.getvalue(), written
+
+    def test_a_warning_goes_to_stderr_and_leaves_the_outputs_the_same(self) -> None:
+        entry = {"version": "1.0.0", "license": "MIT"}
+        code, err, plain = self.run_web({"sample": (entry, {"LICENSE": MIT})})
+        self.assertEqual((code, err), (0, ""))
+        code, err, warned = self.run_web({"sample": (entry, {"LICENSE": MIT, "PATENTS": "Sample patent grant.\n"})})
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            err,
+            "notices: warning: npm sample 1.0.0: ships PATENTS, which the check does not read\n",
+        )
+        self.assertEqual(warned, plain)
 
 
 if __name__ == "__main__":

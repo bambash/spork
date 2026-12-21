@@ -15,9 +15,9 @@
 #   A reviewed licence text that matches no template. The digest is the one
 #   that tools/notices.py prints for the text. The reason is required.
 #
-# no-text <npm package> <reason>
-#   An npm package that may ship without a licence file. The reason is
-#   required.
+# no-text <npm package> <SPDX identifier> <reason>
+#   An npm package that may ship without a licence file. The package must
+#   declare exactly this licence. The reason is required.
 Apache-2.0
 BSD-2-Clause
 BSD-3-Clause
@@ -27,4 +27,4 @@ OFL-1.1
 Unlicense
 
 exact-text MIT eb142a351424f22011023686a7e74767c9e11125f3e01a38f488a18b0785ed8a The MIT text of go-toml v2, with the project name on a line above the copyright line.
-no-text wouter The package ships no licence file. It declares the Unlicense, which asks for no notice.
+no-text wouter Unlicense The package ships no licence file. It declares the Unlicense, which asks for no notice.

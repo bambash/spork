@@ -47,7 +47,22 @@ class CheckTest(unittest.TestCase):
         return path
 
     def problems(self, path: str) -> list[str]:
-        return check_links.check(path, {})
+        return check_links.check(path, {}, self.root)
+
+    def test_a_link_that_leaves_the_repository_does_not_resolve(self) -> None:
+        self.write("x.md", "# X\n")
+        top = self.write("index.md", "# Index\n\n[a](/../x.md) [b](../x.md) [c](../../x)\n")
+        nested = self.write("guide/page.md", "# Page\n\n[d](../../x.md)\n")
+        got = self.problems(top) + self.problems(nested)
+        self.assertEqual(len(got), 4, got)
+        self.assertTrue(all("leaves the repository" in p for p in got), got)
+        self.assertIn("/../x.md: leaves the repository", got[0])
+
+    def test_a_dot_dot_link_that_stays_inside_resolves(self) -> None:
+        self.write("guide/models.md", "# Models\n")
+        page = self.write("guide/deep/index.md", "# Index\n\n[a](../models.md) [b](../../index.md)\n")
+        self.write("index.md", "# Root\n")
+        self.assertEqual(self.problems(page), [])
 
     def test_accepts_links_that_resolve(self) -> None:
         self.write("guide/models.md", "# Models\n\n## The catalog\n\n## Notes\n\n## Notes\n")
@@ -76,7 +91,43 @@ class CheckTest(unittest.TestCase):
         page = self.write("index.md", "# Index\n\n`[a](gone.md)`\n\n```\n[b](gone.md)\n```\n")
         self.assertEqual(self.problems(page), [])
 
+    def test_a_link_from_the_root_names_a_path_from_the_root(self) -> None:
+        self.write("docs/models.md", "# Models\n\n## The catalog\n")
+        page = self.write(
+            "guide/index.md",
+            "# Index\n\n[a](/docs/models.md#the-catalog) [b](/docs/) [c](/docs/gone.md) [d](/docs/models.md#gone)\n",
+        )
+        got = check_links.check(page, {}, self.root)
+        self.assertEqual(len(got), 2, got)
+        self.assertIn("/docs/gone.md: no such file or folder", got[0])
+        self.assertIn("/docs/models.md#gone: no such anchor", got[1])
+
+    def test_skips_an_indented_code_block_but_not_an_indented_list_line(self) -> None:
+        page = self.write(
+            "index.md",
+            "# Index\n\nRun this:\n\n    [a](gone-a.md)\n\n"
+            "- An item.\n\n    [b](gone-b.md)\n\nText.\n\n\t[c](gone-c.md)\n",
+        )
+        got = self.problems(page)
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("gone-b.md", got[0])
+
+    def test_a_fence_closes_only_with_its_own_character(self) -> None:
+        page = self.write(
+            "index.md",
+            "# Index\n\n~~~\n```\n[a](gone-a.md)\n~~~\n[b](gone-b.md)\n\n"
+            "````\n```\n[c](gone-c.md)\n````\n[d](gone-d.md)\n",
+        )
+        got = self.problems(page)
+        self.assertEqual(len(got), 2, got)
+        self.assertIn("gone-b.md", got[0])
+        self.assertIn("gone-d.md", got[1])
+
     def test_main_fails_on_a_broken_link(self) -> None:
+        # main reads the files of the folder that it runs in, as CI does.
+        cwd = os.getcwd()
+        os.chdir(self.root)
+        self.addCleanup(os.chdir, cwd)
         good = self.write("good.md", "# Good\n\n[a](#good)\n")
         bad = self.write("bad.md", "# Bad\n\n[a](gone.md)\n")
         with redirect_stdout(io.StringIO()):

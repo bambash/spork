@@ -76,7 +76,13 @@ ALLOW_HINT = (
 # Spork itself. Packages of the standard library print an empty line.
 GO_FORMAT = "{{with .Module}}{{if not .Main}}{{.Path}}\t{{.Version}}\t{{.Dir}}{{end}}{{end}}"
 
-LICENCE_FILE = re.compile(r"^(licen[cs]e|copying|notice)([.\-_].*)?$", re.IGNORECASE)
+NOTICE_FILE = re.compile(r"^notices?([.\-_].*)?$", re.IGNORECASE)
+LICENCE_FILE = re.compile(r"^(licen[cs]e|copying)([.\-_].*)?$", re.IGNORECASE)
+# Files that can hold terms or notices but that the check does not read. The
+# script names them, and a person reads them.
+UNREAD_FILE = re.compile(r"^(patents|copyrights?)([.\-_].*)?$", re.IGNORECASE)
+# The one licence whose NOTICE file a component may ship.
+NOTICE_LICENCE = "Apache-2.0"
 
 # A copyright line names a year or carries a copyright sign, or says only "All
 # rights reserved". A line that only starts with the word, such as "copyright
@@ -138,14 +144,14 @@ class Policy:
     of each of them. sequences holds the orders in which one file may hold
     several licence texts. exact maps the digest of a reviewed text to its
     identifier and reason. no_text maps an npm package that may ship without a
-    licence file to the reason.
+    licence file to the licence that it must declare and the reason.
     """
 
     licences: frozenset[str]
     templates: dict[str, re.Pattern[str]] = field(default_factory=dict)
     sequences: tuple[tuple[str, ...], ...] = ()
     exact: dict[str, tuple[str, str]] = field(default_factory=dict)
-    no_text: dict[str, str] = field(default_factory=dict)
+    no_text: dict[str, tuple[str, str]] = field(default_factory=dict)
 
 
 def shown(path: Path) -> str:
@@ -278,7 +284,7 @@ def load_policy(path: Path, templates: dict[str, str]) -> Policy:
     licences: set[str] = set()
     sequences: list[tuple[str, ...]] = []
     exact: dict[str, tuple[str, str]] = {}
-    no_text: dict[str, str] = {}
+    no_text: dict[str, tuple[str, str]] = {}
     for number, line in enumerate(read_text(path).split("\n"), start=1):
         line = line.split("#", 1)[0].strip()
         if not line:
@@ -294,14 +300,15 @@ def load_policy(path: Path, templates: dict[str, str]) -> Policy:
                 raise InputError(f"{where}: expected 'exact-text <SPDX identifier> <sha256> <reason>'")
             exact[parts[2]] = (parts[1], " ".join(parts[3:]))
         elif parts[0] == "no-text":
-            if len(parts) < 3:
-                raise InputError(f"{where}: expected 'no-text <npm package> <reason>'")
-            no_text[parts[1]] = " ".join(parts[2:])
+            if len(parts) < 4:
+                raise InputError(f"{where}: expected 'no-text <npm package> <SPDX identifier> <reason>'")
+            no_text[parts[1]] = (parts[2], " ".join(parts[3:]))
         elif len(parts) == 1:
             licences.add(parts[0])
         else:
             raise InputError(f"{where}: expected '<SPDX identifier>', 'sequence', 'exact-text' or 'no-text'")
     used = [i for sequence in sequences for i in sequence] + [i for i, _ in exact.values()]
+    used += [i for i, _ in no_text.values()]
     for identifier in used:
         if identifier not in licences:
             raise InputError(f"{shown(path)}: {identifier} is used but is not an allowed licence")
@@ -343,8 +350,24 @@ def is_allowed(expression: str, allowed: Container[str]) -> bool:
 
 def licence_files(directory: Path) -> list[Path]:
     """Returns the licence and notice files at the top of a package, sorted by name."""
-    files = [p for p in directory.iterdir() if p.is_file() and LICENCE_FILE.match(p.name)]
+    files = [p for p in directory.iterdir() if p.is_file() and (LICENCE_FILE.match(p.name) or NOTICE_FILE.match(p.name))]
     return sorted(files, key=lambda p: (p.name.lower(), p.name))
+
+
+def is_notice(path: Path) -> bool:
+    """Reports whether a file of licence_files is a NOTICE file."""
+    return NOTICE_FILE.match(path.name) is not None
+
+
+def unread_warnings(label: str, directory: Path) -> list[str]:
+    """Returns a warning for each file at the top of a package that UNREAD_FILE names."""
+    names = sorted(p.name for p in directory.iterdir() if p.is_file() and UNREAD_FILE.match(p.name))
+    return [f"{label}: ships {name}, which the check does not read" for name in names]
+
+
+def notice_problem(label: str, path: Path) -> str:
+    """Returns the problem of a NOTICE file of a component that is not under Apache-2.0."""
+    return f"{label}: ships {path.name}, but a NOTICE file is accepted only for {NOTICE_LICENCE}"
 
 
 def component(name: str, version: str, licence: str, files: list[Path]) -> dict:
@@ -396,12 +419,15 @@ def file_problems(label: str, licence: str, files: list[Path], policy: Policy) -
     """Returns the problems of licence files that do not match the declared licence.
 
     Each file must be the whole text of licences of the declared expression. A
-    NOTICE file is not a licence text and is not checked.
+    NOTICE file is not a licence text. It passes only when the expression names
+    Apache-2.0.
     """
     _, declared = expression_ids(licence)
     problems: list[str] = []
     for f in files:
-        if f.name.lower().startswith("notice"):
+        if is_notice(f):
+            if NOTICE_LICENCE not in declared:
+                problems.append(notice_problem(label, f))
             continue
         text = read_text(f)
         found = identify(text, policy)
@@ -412,8 +438,11 @@ def file_problems(label: str, licence: str, files: list[Path], policy: Policy) -
     return problems
 
 
-def collect_web(web_dir: Path, policy: Policy) -> tuple[list[dict], list[str]]:
-    """Returns the npm packages that the workbench bundles, and the licence problems."""
+def collect_web(web_dir: Path, policy: Policy, warnings: list[str] | None = None) -> tuple[list[dict], list[str]]:
+    """Returns the npm packages that the workbench bundles, and the licence problems.
+
+    A warning for a file that the check does not read goes to warnings.
+    """
     lock_path = web_dir / "package-lock.json"
     try:
         lock = json.loads(read_raw(lock_path))
@@ -452,10 +481,17 @@ def collect_web(web_dir: Path, policy: Policy) -> tuple[list[dict], list[str]]:
             problems += text_problems
             continue
         # A NOTICE file is not a licence text, so it does not count as one.
-        texts = [f for f in files if not f.name.lower().startswith("notice")]
-        if not texts and name not in policy.no_text:
-            problems.append(f"{label}: ships no licence file, and tools/allowed-licences.txt does not list it as no-text")
-            continue
+        texts = [f for f in files if not is_notice(f)]
+        if not texts:
+            bound = policy.no_text.get(name)
+            if bound is None:
+                problems.append(f"{label}: ships no licence file, and tools/allowed-licences.txt does not list it as no-text")
+                continue
+            if expression_ids(licence) != ("ONE", [bound[0]]):
+                problems.append(f"{label}: declares '{licence}', but tools/allowed-licences.txt lists it as no-text for {bound[0]}")
+                continue
+        if warnings is not None:
+            warnings += unread_warnings(label, directory)
         found[(name, version)] = component(name, version, licence, files)
     return [found[k] for k in sorted(found)], problems
 
@@ -495,10 +531,14 @@ def run_go(args: list[str], root: Path) -> str:
     return done.stdout
 
 
-def go_components(listing: str, goroot: Path, policy: Policy) -> tuple[list[dict], list[str]]:
+def go_components(
+    listing: str, goroot: Path, policy: Policy, warnings: list[str] | None = None
+) -> tuple[list[dict], list[str]]:
     """Returns the Go modules of a go list listing with the standard library, and the problems.
 
     Every licence file of a module must be the whole text of allowed licences.
+    A NOTICE file passes only for a module under Apache-2.0. A warning for a
+    file that the check does not read goes to warnings.
     """
     modules: dict[str, tuple[str, Path]] = {}
     for line in listing.splitlines():
@@ -520,7 +560,7 @@ def go_components(listing: str, goroot: Path, policy: Policy) -> tuple[list[dict
         ids: set[str] = set()
         unknown: list[str] = []
         for f in files:
-            if f.name.lower().startswith("notice"):
+            if is_notice(f):
                 continue
             text = read_text(f)
             matched = identify(text, policy)
@@ -538,16 +578,44 @@ def go_components(listing: str, goroot: Path, policy: Policy) -> tuple[list[dict
         if not is_allowed(licence, policy.licences):
             problems.append(f"{label}: licence '{licence}' is not in tools/allowed-licences.txt")
             continue
+        notice_problems = [notice_problem(label, f) for f in files if is_notice(f) and NOTICE_LICENCE not in ids]
+        if notice_problems:
+            problems += notice_problems
+            continue
+        if warnings is not None:
+            warnings += unread_warnings(label, directory)
         found.append(component(name, version, licence, files))
     found.sort(key=lambda c: (c["name"], c["version"]))
     return found, problems
 
 
-def collect_go(root: Path, policy: Policy) -> tuple[list[dict], list[str]]:
+def collect_go(root: Path, policy: Policy, warnings: list[str] | None = None) -> tuple[list[dict], list[str]]:
     """Returns the Go modules that the shipped program links, and the licence problems."""
     listing = run_go(["list", "-deps", "-f", GO_FORMAT, "./cmd/..."], root)
     goroot = Path(run_go(["env", "GOROOT"], root).strip())
-    return go_components(listing, goroot, policy)
+    return go_components(listing, goroot, policy, warnings)
+
+
+def unused_exceptions(policy: Policy, components: list[dict]) -> list[str]:
+    """Returns a problem for each no-text or exact-text line that no component uses."""
+    bare: set[str] = set()
+    digests: set[str] = set()
+    for item in components:
+        texts = [t["text"] for t in item["texts"] if not t["file"].lower().startswith("notice")]
+        if not texts:
+            bare.add(item["name"])
+        digests.update(text_digest(text) for text in texts)
+    problems = [
+        f"tools/allowed-licences.txt: no-text {name} names no package that ships without a licence file"
+        for name in sorted(policy.no_text)
+        if name not in bare
+    ]
+    problems += [
+        f"tools/allowed-licences.txt: exact-text {identifier} {digest} matches no licence file"
+        for digest, (identifier, _) in sorted(policy.exact.items())
+        if digest not in digests
+    ]
+    return problems
 
 
 def spork_data(licence_text: str, statement: str, policy: Policy) -> dict:
@@ -1029,21 +1097,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--check", action="store_true", help="write nothing; fail when a file is stale")
     args = parser.parse_args(argv)
     problems: list[str] = []
+    warnings: list[str] = []
     try:
         policy = load_policy(ALLOWED, TEMPLATES)
         expected: dict[Path, str] = {}
         if args.part in ("web", "all"):
-            web, found = collect_web(WEB, policy)
+            web, found = collect_web(WEB, policy, warnings)
             problems += found
             expected[WEB_JSON] = render_json({"components": web})
         else:
             web = read_json(WEB_JSON)["components"]
         if args.part in ("go", "all"):
-            go, found = collect_go(ROOT, policy)
+            go, found = collect_go(ROOT, policy, warnings)
             problems += found
             expected[GO_JSON] = render_json({"components": go})
         else:
             go = read_json(GO_JSON)["components"]
+        # A part that is not collected comes from its committed file, so every
+        # line of the policy is checked against both parts.
+        problems += unused_exceptions(policy, web + go)
         spork = spork_data(read_text(LICENSE), " ".join(read_text(STATEMENT).split()), policy)
         expected[SPORK_JSON] = render_json(spork)
         expected[NOTICE] = render_notice(spork, go, web)
@@ -1052,6 +1124,8 @@ def main(argv: list[str] | None = None) -> int:
     except InputError as err:
         print(f"notices: {err}", file=sys.stderr)
         return 2
+    for warning in warnings:
+        print(f"notices: warning: {warning}", file=sys.stderr)
     if problems:
         for problem in problems:
             print(f"notices: {problem}", file=sys.stderr)
