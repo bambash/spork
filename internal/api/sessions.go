@@ -29,6 +29,10 @@ const (
 	// maxSessions is the largest number of sessions. One more ends the
 	// session whose last use is the oldest.
 	maxSessions = 16
+	// maxNetworkSessions is the largest number of sessions of the network. A
+	// sign-in from the network then ends the least recently used session of
+	// the network, so it never ends a session of this machine.
+	maxNetworkSessions = 8
 	// sessionSaveInterval is the shortest time between two saves of the last
 	// use of one session. Without it every request of a workbench would
 	// write the session file.
@@ -73,6 +77,8 @@ type sessionEntry struct {
 	// machine. Such a session cannot change the workbench address or the
 	// password.
 	network bool
+	// tls says that the session was made by a request over TLS.
+	tls bool
 	// stamp is the stamp of the workbench password when a session of the
 	// network was made. Setting or clearing the password changes the stamp,
 	// and that ends the session. It is empty for a session of this machine.
@@ -132,6 +138,8 @@ type sessionRecord struct {
 	ExpiresAt time.Time `json:"expires_at"`
 	// Network says that the session was made from another machine.
 	Network bool `json:"network,omitempty"`
+	// TLS says that the session was made over TLS.
+	TLS bool `json:"tls,omitempty"`
 	// PasswordStamp is the stamp of the workbench password when a session of
 	// the network was made.
 	PasswordStamp string `json:"password_stamp,omitempty"`
@@ -281,7 +289,7 @@ func (r sessionRecord) entry() (sessionEntry, bool) {
 		return sessionEntry{}, false
 	}
 	entry.saved = r.LastUsedAt
-	entry.network, entry.stamp = r.Network, r.PasswordStamp
+	entry.network, entry.tls, entry.stamp = r.Network, r.TLS, r.PasswordStamp
 	return entry, true
 }
 
@@ -306,6 +314,32 @@ func (l *sessionList) currentStamp() string {
 	return l.stamp()
 }
 
+// dropLeastRecentlyUsedWhere takes out the least recently used session for
+// which match is true. The list is returned unchanged when none matches.
+func dropLeastRecentlyUsedWhere(list []sessionEntry, match func(*sessionEntry) bool) []sessionEntry {
+	oldest := -1
+	for i := range list {
+		if match(&list[i]) && (oldest < 0 || list[i].lastUsed.Before(list[oldest].lastUsed)) {
+			oldest = i
+		}
+	}
+	if oldest < 0 {
+		return list
+	}
+	return slices.Delete(list, oldest, oldest+1)
+}
+
+// countWhere counts the sessions for which match is true.
+func countWhere(list []sessionEntry, match func(*sessionEntry) bool) int {
+	n := 0
+	for i := range list {
+		if match(&list[i]) {
+			n++
+		}
+	}
+	return n
+}
+
 // dropEndedLocked takes the sessions out of the list that have ended, and
 // reports whether there was one. A session that has ended is gone: it does
 // not come back when the clock of the machine is set back. The caller holds
@@ -316,21 +350,27 @@ func (l *sessionList) dropEndedLocked(now time.Time, stamp string) bool {
 	return len(l.list) != before
 }
 
-// create starts a session of this machine. It is createFor(false).
+// create starts a session of this machine over plain HTTP. It is
+// createFor(false, false, "").
 func (l *sessionList) create() (token string, limit time.Time, err error) {
-	return l.createFor(false, "")
+	return l.createFor(false, false, "")
 }
 
 // createFor starts a session. It returns the session token, which the list
 // does not keep, and the time at which the session ends at the latest.
-// network says that the request came from another machine. A session of the
-// network keeps stamp, the stamp of the password that the caller checked. The
-// function does not read the password itself: a caller that read the stamp
-// before a change of the password gets a session that ends at once.
+// network says that the request came from another machine, and overTLS that
+// it came over TLS. A session of the network keeps stamp, the stamp of the
+// password that the caller checked. The function does not read the password
+// itself: a caller that read the stamp before a change of the password gets
+// a session that ends at once.
 //
-// When maxSessions sessions exist already, the one whose last use is the
-// oldest ends: the newest sign-in is the one that somebody waits for.
-func (l *sessionList) createFor(network bool, stamp string) (token string, limit time.Time, err error) {
+// When maxNetworkSessions sessions of the network exist already, a new one
+// of the network ends the least recently used of them. When maxSessions
+// sessions exist, the one whose last use is the oldest ends: the newest
+// sign-in is the one that somebody waits for. A session of this machine ends
+// for a session of the network only when the list holds no session of the
+// network.
+func (l *sessionList) createFor(network, overTLS bool, stamp string) (token string, limit time.Time, err error) {
 	token, err = randomText(l.rand)
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("make a session token: %w", err)
@@ -340,15 +380,25 @@ func (l *sessionList) createFor(network bool, stamp string) (token string, limit
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("make a session: %w", err)
 	}
-	entry.network = network
+	entry.network, entry.tls = network, overTLS
 	if network {
 		entry.stamp = stamp
 	}
 
+	isNetwork := func(e *sessionEntry) bool { return e.network }
 	current := l.currentStamp()
 	l.mu.Lock()
 	l.dropEndedLocked(now, current)
+	if network {
+		for countWhere(l.list, isNetwork) >= maxNetworkSessions {
+			l.list = dropLeastRecentlyUsedWhere(l.list, isNetwork)
+		}
+	}
 	for len(l.list) >= maxSessions {
+		if network && countWhere(l.list, isNetwork) > 0 {
+			l.list = dropLeastRecentlyUsedWhere(l.list, isNetwork)
+			continue
+		}
 		l.list = dropLeastRecentlyUsed(l.list)
 	}
 	l.list = append(l.list, entry)
@@ -459,18 +509,19 @@ func (l *sessionList) endAll() error {
 	return l.save()
 }
 
-// network reports whether the session with the ID was made from another
-// machine. A session that the list does not hold counts as one of the
-// network, so a session that ends in between gets the stricter answer.
-func (l *sessionList) network(id sessionID) bool {
+// madeBy reports how the session with the ID was made: from another
+// machine, and over TLS. A session that the list does not hold counts as one
+// of the network made over plain HTTP, so a session that ends in between gets
+// the stricter answer.
+func (l *sessionList) madeBy(id sessionID) (network, overTLS bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for i := range l.list {
 		if l.list[i].id == id {
-			return l.list[i].network
+			return l.list[i].network, l.list[i].tls
 		}
 	}
-	return true
+	return true, false
 }
 
 // endNetwork ends every session that was made from another machine. The
@@ -516,6 +567,7 @@ func (l *sessionList) save() error {
 			LastUsedAt:    entry.lastUsed.UTC(),
 			ExpiresAt:     entry.expires().UTC(),
 			Network:       entry.network,
+			TLS:           entry.tls,
 			PasswordStamp: entry.stamp,
 		})
 	}

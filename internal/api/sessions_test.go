@@ -1168,3 +1168,190 @@ func TestSessionListWorksForManyGoroutines(t *testing.T) {
 		t.Errorf("the session file holds %d sessions, want 0", len(got))
 	}
 }
+
+// networkSessionCount counts the sessions that were made from another
+// machine.
+func (h *harness) networkSessionCount() int {
+	h.t.Helper()
+	list := h.srv.auth.sessions
+	list.mu.Lock()
+	defer list.mu.Unlock()
+	return countWhere(list.list, func(e *sessionEntry) bool { return e.network })
+}
+
+// TestNetworkSessionsNeverPushOutASessionOfThisMachine: nine sign-ins from the
+// network keep at most 8 sessions of the network, and the session of this
+// machine that was made before them still works.
+func TestNetworkSessionsNeverPushOutASessionOfThisMachine(t *testing.T) {
+	m := newNetworkMachine()
+	h := newHarness(t, onEveryAddress(m))
+	local := h.signInFrom("127.0.0.1:4000")
+	for range 20 {
+		h.clock.Advance(time.Minute)
+		h.signInFrom(testRemote)
+	}
+	if got := h.networkSessionCount(); got != maxNetworkSessions {
+		t.Fatalf("the server holds %d sessions of the network, want %d", got, maxNetworkSessions)
+	}
+	if got := h.sessionCount(); got != maxNetworkSessions+1 {
+		t.Fatalf("the server holds %d sessions, want %d: this machine's and the network's", got, maxNetworkSessions+1)
+	}
+	wantSignedIn(t, h, withBearer(local), withRemote("127.0.0.1:4000"))
+}
+
+// TestTheNinthNetworkSignInEndsTheLeastRecentlyUsed: the session of the
+// network that was used least recently ends, and no session of this machine.
+func TestTheNinthNetworkSignInEndsTheLeastRecentlyUsed(t *testing.T) {
+	m := newNetworkMachine()
+	h := newHarness(t, onEveryAddress(m))
+	local := h.signInFrom("127.0.0.1:4000")
+	var network []string
+	for range maxNetworkSessions {
+		h.clock.Advance(time.Minute)
+		network = append(network, h.signInFrom(testRemote))
+	}
+	h.clock.Advance(time.Minute)
+	ninth := h.signInFrom(testRemote)
+
+	if got := h.networkSessionCount(); got != maxNetworkSessions {
+		t.Fatalf("the server holds %d sessions of the network, want %d", got, maxNetworkSessions)
+	}
+	wantSignedOut(t, h, withBearer(network[0]), withRemote("127.0.0.1:4000"))
+	for _, token := range append(network[1:], ninth) {
+		wantSignedIn(t, h, withBearer(token), withRemote("127.0.0.1:4000"))
+	}
+	wantSignedIn(t, h, withBearer(local), withRemote("127.0.0.1:4000"))
+}
+
+// TestAFullListMakesRoomFromTheNetworkFirst: when the list is full, a sign-in
+// from the network ends a session of the network before any session of this
+// machine.
+func TestAFullListMakesRoomFromTheNetworkFirst(t *testing.T) {
+	m := newNetworkMachine()
+	h := newHarness(t, onEveryAddress(m))
+	var local []string
+	for range maxSessions - 1 {
+		h.clock.Advance(time.Minute)
+		local = append(local, h.signInFrom("127.0.0.1:4000"))
+	}
+	h.clock.Advance(time.Minute)
+	h.signInFrom(testRemote)
+	h.clock.Advance(time.Minute)
+	h.signInFrom(testRemote)
+
+	if got := h.sessionCount(); got != maxSessions {
+		t.Fatalf("the server holds %d sessions, want %d", got, maxSessions)
+	}
+	for _, token := range local {
+		wantSignedIn(t, h, withBearer(token), withRemote("127.0.0.1:4000"))
+	}
+	if got := h.networkSessionCount(); got != 1 {
+		t.Errorf("the server holds %d sessions of the network, want 1", got)
+	}
+}
+
+// TestTheSessionFileKeepsTheTransport: a session made over TLS and one made
+// over plain HTTP keep their marks through a restart of the daemon.
+func TestTheSessionFileKeepsTheTransport(t *testing.T) {
+	m := newNetworkMachine()
+	h := newHarness(t, onEveryAddress(m))
+	plain := h.signInFrom(testRemote)
+	secure := h.signInOverTLSFrom(testRemote)
+
+	data, err := os.ReadFile(h.sessionsPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file sessionFile
+	if err := json.Unmarshal(data, &file); err != nil {
+		t.Fatal(err)
+	}
+	marks := map[string]bool{}
+	for _, record := range file.Sessions {
+		marks[record.Digest] = record.TLS
+	}
+	if tls, ok := marks[digestOf(plain)]; !ok || tls {
+		t.Errorf("the session file marks the plain session tls=%v (present %v), want tls false", tls, ok)
+	}
+	if tls, ok := marks[digestOf(secure)]; !ok || !tls {
+		t.Errorf("the session file marks the TLS session tls=%v (present %v), want tls true", tls, ok)
+	}
+
+	later := newHarnessIn(t, h.layout, onEveryAddress(m))
+	for _, tc := range []struct {
+		name    string
+		token   string
+		limited bool
+	}{{"plain", plain, true}, {"TLS", secure, false}} {
+		who := later.srv.auth.identify(request(http.MethodGet, "/api/v1/meta", withBearer(tc.token)))
+		if who.how != bySession || !who.network {
+			t.Errorf("the %s session after a restart: how %v network %v, want a session of the network", tc.name, who.how, who.network)
+		}
+		if who.limited != tc.limited {
+			t.Errorf("the %s session after a restart is limited %v, want %v", tc.name, who.limited, tc.limited)
+		}
+	}
+}
+
+// TestASessionFileWithoutTheTLSMarkLoadsAsPlainHTTP: a record of the network
+// that has no tls field loads as a session made over plain HTTP.
+func TestASessionFileWithoutTheTLSMarkLoadsAsPlainHTTP(t *testing.T) {
+	m := newNetworkMachine()
+	first := newHarness(t, onEveryAddress(m))
+	const token = "a session token of a record without the tls field"
+	now := first.clock.Now()
+	file := sessionFile{Version: sessionsFileVersion, Sessions: []sessionRecord{{
+		Digest:     digestOf(token),
+		CreatedAt:  now,
+		LastUsedAt: now,
+		ExpiresAt:  now.Add(sessionMaxLife),
+		Network:    true,
+	}}}
+	data, err := json.Marshal(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(first.sessionsPath(), data, sessionsFileMode); err != nil {
+		t.Fatal(err)
+	}
+
+	later := newHarnessIn(t, first.layout, onEveryAddress(m))
+	who := later.srv.auth.identify(request(http.MethodGet, "/api/v1/meta", withBearer(token)))
+	if who.how != bySession || !who.network || !who.limited {
+		t.Errorf("the session of the older file: how %v network %v limited %v, want a limited session of the network", who.how, who.network, who.limited)
+	}
+}
+
+// TestASignInFromTheNetworkEndsALocalSessionOnlyWhenNoNetworkSessionIsLeft: with
+// all 16 places held by sessions of this machine, a sign-in from the network
+// ends the least recently used of them. After that, the next sign-in from the
+// network ends the session of the network, and no session of this machine.
+func TestASignInFromTheNetworkEndsALocalSessionOnlyWhenNoNetworkSessionIsLeft(t *testing.T) {
+	m := newNetworkMachine()
+	h := newHarness(t, onEveryAddress(m))
+	var local []string
+	for range maxSessions {
+		h.clock.Advance(time.Minute)
+		local = append(local, h.signInFrom("127.0.0.1:4000"))
+	}
+	h.clock.Advance(time.Minute)
+	first := h.signInFrom(testRemote)
+
+	if got := h.sessionCount(); got != maxSessions {
+		t.Fatalf("the server holds %d sessions, want %d", got, maxSessions)
+	}
+	wantSignedOut(t, h, withBearer(local[0]), withRemote("127.0.0.1:4000"))
+	for _, token := range append(local[1:], first) {
+		wantSignedIn(t, h, withBearer(token), withRemote("127.0.0.1:4000"))
+	}
+
+	h.clock.Advance(time.Minute)
+	second := h.signInFrom(testRemote)
+	if got := h.networkSessionCount(); got != 1 {
+		t.Fatalf("the server holds %d sessions of the network, want 1", got)
+	}
+	wantSignedOut(t, h, withBearer(first), withRemote("127.0.0.1:4000"))
+	for _, token := range append(local[1:], second) {
+		wantSignedIn(t, h, withBearer(token), withRemote("127.0.0.1:4000"))
+	}
+}

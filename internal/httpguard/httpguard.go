@@ -13,6 +13,8 @@
 // imports nothing from Spork. The server that calls it decides what to
 // answer, so the admin API and the gateway share the checks and keep their
 // own error answers.
+//
+// OverTLS tells a request over TLS from one over plain HTTP.
 package httpguard
 
 import (

@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -192,6 +193,12 @@ func TestFromThisMachine(t *testing.T) {
 		{"address of the network", network, "192.0.2.50:5000", false},
 		{"not an address", network, "not an address", false},
 		{"network address on loopback", loopback, "192.0.2.50:5000", true},
+		{"IPv4-mapped loopback address", network, "[::ffff:127.0.0.1]:5000", true},
+		{"IPv6 link-local address with a zone", network, "[fe80::1%eth0]:5000", false},
+		{"IPv6 link-local address without a zone", network, "[fe80::1]:5000", false},
+		{"IPv4 link-local address that is not the machine's", network, "169.254.20.30:5000", false},
+		{"empty address", network, "", false},
+		{"text that is no address", network, "not an address", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -263,4 +270,23 @@ func TestTheProofsCoverTheHostOfEachName(t *testing.T) {
 			t.Errorf("a proof of the host %q also covers another port", host)
 		}
 	}
+}
+
+// withTLS marks the request as one that came over TLS.
+func withTLS() func(*http.Request) {
+	return func(r *http.Request) {
+		r.TLS = &tls.ConnectionState{HandshakeComplete: true, Version: tls.VersionTLS13}
+	}
+}
+
+// signInOverTLSFrom signs a workbench in over TLS, from the remote address.
+func (h *harness) signInOverTLSFrom(remote string) string {
+	h.t.Helper()
+	rec := h.serve(tradeRequest(h.nonce().Nonce, withRemote(remote), withTLS()))
+	wantStatus(h.t, rec, http.StatusOK)
+	var session apitypes.SessionResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &session); err != nil {
+		h.t.Fatal(err)
+	}
+	return session.Token
 }

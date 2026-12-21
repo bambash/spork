@@ -69,11 +69,12 @@ func writeEngineInstallError(w http.ResponseWriter, err error, failure string) {
 	writeFailure(w, err, failure)
 }
 
-// fromNetwork reports whether the request comes with a session that was
-// made from another machine.
-func fromNetwork(r *http.Request) bool {
+// limitedCaller reports whether the request comes with a limited session: one
+// that was made from another machine, or whose request comes from another
+// machine over plain HTTP.
+func limitedCaller(r *http.Request) bool {
 	who := callerOf(r)
-	return who.how == bySession && who.network
+	return who.how == bySession && who.limited
 }
 
 // normalInstall makes every list of a job a list in JSON, never null.
@@ -104,7 +105,7 @@ func (s *Server) handleEngineReleases(w http.ResponseWriter, r *http.Request) {
 	}
 	// Only a session of this machine asks the publisher: a network session
 	// gets the cached answer, as for a request without refresh.
-	refresh := r.URL.Query().Get("refresh") == "true" && !fromNetwork(r)
+	refresh := r.URL.Query().Get("refresh") == "true" && !limitedCaller(r)
 	out, err := service.Releases(r.Context(), engineID, refresh)
 	if err != nil {
 		writeEngineInstallError(w, err, "Spork could not read the releases.")
@@ -113,13 +114,16 @@ func (s *Server) handleEngineReleases(w http.ResponseWriter, r *http.Request) {
 	if out.Releases == nil {
 		out.Releases = []apitypes.EngineRelease{}
 	}
-	out.CanInstall = !fromNetwork(r)
+	out.CanInstall = !limitedCaller(r)
 	WriteJSON(w, http.StatusOK, out)
 }
 
 // handleEngineInstallStart starts an install. It runs downloaded code, so a
 // session that was made from another machine may not start one.
 func (s *Server) handleEngineInstallStart(w http.ResponseWriter, r *http.Request) {
+	if !requireLocal(w, r, "install an engine") {
+		return
+	}
 	service := s.services.EngineInstalls
 	if service == nil {
 		writeNotAvailable(w, engineInstallFeature)
@@ -127,9 +131,6 @@ func (s *Server) handleEngineInstallStart(w http.ResponseWriter, r *http.Request
 	}
 	engineID, ok := PathValue(w, r, "engine")
 	if !ok {
-		return
-	}
-	if !requireLocal(w, r, "install an engine") {
 		return
 	}
 	var in apitypes.EngineInstallRequest
@@ -174,6 +175,9 @@ func (s *Server) handleEngineInstalls(w http.ResponseWriter, r *http.Request) {
 // handleEngineInstallCancel cancels a running install. A session that was
 // made from another machine may not.
 func (s *Server) handleEngineInstallCancel(w http.ResponseWriter, r *http.Request) {
+	if !requireLocal(w, r, "cancel the install of an engine") {
+		return
+	}
 	service := s.services.EngineInstalls
 	if service == nil {
 		writeNotAvailable(w, engineInstallFeature)
@@ -185,9 +189,6 @@ func (s *Server) handleEngineInstallCancel(w http.ResponseWriter, r *http.Reques
 	}
 	jobID, ok := PathValue(w, r, "job")
 	if !ok {
-		return
-	}
-	if !requireLocal(w, r, "cancel the install of an engine") {
 		return
 	}
 	job, err := service.Cancel(r.Context(), engineID, jobID)

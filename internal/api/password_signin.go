@@ -14,6 +14,7 @@ import (
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/api/password"
+	"github.com/bambash/spork/internal/httpguard"
 )
 
 const (
@@ -232,13 +233,14 @@ func (s *Server) handlePasswordSignIn(w http.ResponseWriter, r *http.Request) {
 	}
 	gate.refund()
 	network := !s.hosts.fromThisMachine(r.RemoteAddr)
-	token, limit, err := s.auth.sessions.createFor(network, checked)
+	overTLS := httpguard.OverTLS(r)
+	token, limit, err := s.auth.sessions.createFor(network, overTLS, checked)
 	if err != nil {
 		writeFailure(w, err, "Spork could not start a session.")
 		return
 	}
 	s.log.InfoContext(r.Context(), "a workbench signed in with the workbench password",
-		slog.String("remote", r.RemoteAddr), slog.Bool("network", network))
+		slog.String("remote", r.RemoteAddr), slog.Bool("network", network), slog.Bool("tls", overTLS))
 	WriteJSON(w, http.StatusOK, apitypes.SessionResponse{Token: token, ExpiresAt: limit.UTC()})
 }
 

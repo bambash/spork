@@ -25,7 +25,7 @@ func (s *Server) handleEngineRepository(w http.ResponseWriter, r *http.Request) 
 		writeEngineRepositoryError(w, err, "Spork could not read the repository of the engine.")
 		return
 	}
-	out.CanChange = !fromNetwork(r)
+	out.CanChange = !limitedCaller(r)
 	WriteJSON(w, http.StatusOK, out)
 }
 
@@ -33,6 +33,9 @@ func (s *Server) handleEngineRepository(w http.ResponseWriter, r *http.Request) 
 // decides which downloaded code an install runs, so only the admin token and
 // a session of this machine may change it.
 func (s *Server) handleEngineRepositoryPut(w http.ResponseWriter, r *http.Request) {
+	if !requireLocal(w, r, "change the repository of an engine") {
+		return
+	}
 	service := s.services.EngineInstalls
 	if service == nil {
 		writeNotAvailable(w, engineInstallFeature)
@@ -40,9 +43,6 @@ func (s *Server) handleEngineRepositoryPut(w http.ResponseWriter, r *http.Reques
 	}
 	engineID, ok := PathValue(w, r, "engine")
 	if !ok {
-		return
-	}
-	if !requireLocal(w, r, "change the repository of an engine") {
 		return
 	}
 	var in apitypes.EngineRepositoryRequest

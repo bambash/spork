@@ -20,6 +20,7 @@ import (
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/api/proof"
 	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/httpguard"
 	"github.com/bambash/spork/internal/store"
 )
 
@@ -57,6 +58,10 @@ type caller struct {
 	// network says that the session was made by a request from another
 	// machine. It is false for the admin token.
 	network bool
+	// limited says that the caller may not do what requireLocal guards: a
+	// session made over plain HTTP from another machine, or any session
+	// whose request comes over plain HTTP from another machine.
+	limited bool
 }
 
 // callerKey is the key of the caller in the context of a request.
@@ -256,7 +261,8 @@ func (a *authenticator) identify(r *http.Request) caller {
 		return caller{how: byToken}
 	}
 	if id, ok := a.sessions.use(token); ok {
-		return caller{how: bySession, session: id, network: a.sessions.network(id)}
+		network, overTLS := a.sessions.madeBy(id)
+		return caller{how: bySession, session: id, network: network, limited: network && !overTLS}
 	}
 	return caller{}
 }
@@ -341,6 +347,11 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request, need access) 
 			"This route takes the admin token only, as a bearer token. A session of the workbench does not open it.")
 		return caller{}, false
 	}
+	// A session is limited for this request when the request comes over
+	// plain HTTP from another machine, whatever the session was made as.
+	if who.how == bySession && !httpguard.OverTLS(r) && !s.hosts.fromThisMachine(r.RemoteAddr) {
+		who.limited = true
+	}
 	return who, true
 }
 
@@ -357,15 +368,15 @@ func refuseCredentials(w http.ResponseWriter, code, message string) {
 	WriteError(w, http.StatusUnauthorized, code, message)
 }
 
-// requireLocal refuses a session that was made from another machine, and
-// returns false after it wrote the answer. The admin token and a session of
-// this machine pass. The what argument completes the sentence "can ...".
+// requireLocal refuses a limited caller, and returns false after it wrote
+// the answer. The admin token and a session of this machine pass. The what
+// argument completes the sentence "can ...".
 //
 // The answer is 403 and not 401: a 401 tells the workbench that its session
 // has ended, and this one has not.
 func requireLocal(w http.ResponseWriter, r *http.Request, what string) bool {
 	who := callerOf(r)
-	if who.how == bySession && who.network {
+	if who.how == bySession && who.limited {
 		WriteError(w, http.StatusForbidden, apitypes.CodeLocalSessionRequired,
 			"Only a workbench that was signed in on the machine that runs Spork can "+what+
 				". Sign in there, or use the command line there.")

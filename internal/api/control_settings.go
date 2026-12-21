@@ -66,7 +66,7 @@ func (s *Server) controlSettingsOf(saved config.Control, who caller) apitypes.Co
 		WorkbenchURLs: s.hosts.workbenchURLs(),
 		LANFallback:   s.controlFallback,
 		PasswordSet:   s.auth.passwords.isSet(),
-		CanChange:     who.how == byToken || (who.how == bySession && !who.network),
+		CanChange:     who.how == byToken || (who.how == bySession && !who.limited),
 	}
 }
 
