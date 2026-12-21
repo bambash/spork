@@ -151,8 +151,10 @@ func TestRemoveUVLeftoversLeavesTheFilesOfAHeldDownload(t *testing.T) {
 			t.Errorf("%s: %v, want it to stay", filepath.Base(p), err)
 		}
 	}
+	// The download lock comes first and is held, so holdLocks stops there and
+	// never creates the unpack lock file.
 	if _, err := os.Lstat(filepath.Join(root, ".unpack-0.0.3.unpack.lock")); err == nil {
-		t.Error("the unpack lock file stays: it was taken and should be released")
+		t.Error("the unpack lock file exists: holdLocks should have stopped at the held download lock")
 	}
 	released = true
 	if err := unlock(); err != nil {
@@ -163,6 +165,40 @@ func TestRemoveUVLeftoversLeavesTheFilesOfAHeldDownload(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(root); len(entries) != 0 {
 		t.Errorf("the uv folder after the removal holds %d entries, want none", len(entries))
+	}
+}
+
+func TestRemoveUVLeftoversLeavesAVersionWhenItsUnpackLockIsHeld(t *testing.T) {
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{
+		".download-0.0.5.zip.part": "x",
+		".unpack-0.0.5/uv.exe":     "x",
+	})
+	held := filepath.Join(root, ".unpack-0.0.5.unpack.lock")
+	unlock, err := winsys.LockTransientFile(held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = unlock() })
+	if err := removeUVLeftovers(root, "0.0.5"); !errors.Is(err, errLockNotTaken) {
+		t.Fatalf("removeUVLeftovers with a held unpack lock: %v, want errLockNotTaken", err)
+	}
+	for _, p := range []string{
+		filepath.Join(root, ".download-0.0.5.zip.part"),
+		filepath.Join(root, ".unpack-0.0.5", "uv.exe"),
+		held,
+	} {
+		if _, err := os.Lstat(p); err != nil {
+			t.Errorf("%s: %v, want it to stay", filepath.Base(p), err)
+		}
+	}
+	// The download lock was taken first and must be released again.
+	free, err := winsys.LockTransientFile(filepath.Join(root, ".download-0.0.5.zip.part.lock"))
+	if err != nil {
+		t.Fatalf("the download lock is still held: %v", err)
+	}
+	if err := free(); err != nil {
+		t.Fatal(err)
 	}
 }
 

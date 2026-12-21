@@ -2,10 +2,12 @@ package enginemgr
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/bambash/spork/internal/winsys"
@@ -162,5 +164,30 @@ func TestRemoveIfFreeKeepsAHeldLockFile(t *testing.T) {
 	}
 	if _, err := os.Lstat(held); err != nil {
 		t.Errorf("the held lock file: %v, want it to stay", err)
+	}
+}
+
+func TestCauseNamesNoFolder(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.zip.part")
+	pathErr := &fs.PathError{Op: "remove", Path: path, Err: fs.ErrPermission}
+	tests := []struct {
+		name     string
+		err      error
+		wantPart string
+	}{
+		{"path error", pathErr, "remove a.zip.part"},
+		{"joined error", errors.Join(pathErr, errors.New("second")), "a.zip.part"},
+		{"plain error", fmt.Errorf("step: %w", errors.New("plain text")), "plain text"},
+		{"plain error with a path", fmt.Errorf("step: %w", errors.New(path)), "the file could not be removed"},
+	}
+	for _, tt := range tests {
+		got := cause(tt.err)
+		if !strings.Contains(got, tt.wantPart) {
+			t.Errorf("%s: cause = %q, want it to contain %q", tt.name, got, tt.wantPart)
+		}
+		if strings.Contains(got, dir) {
+			t.Errorf("%s: cause = %q names the folder", tt.name, got)
+		}
 	}
 }

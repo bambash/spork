@@ -550,10 +550,10 @@ func (in *Installer) Close(ctx context.Context) error {
 func (in *Installer) Cleanup(keep func(dir string) bool) error {
 	var errs []error
 	if err := in.removeStaging(filepath.Join(in.layout.EnginesDir(), stagingName)); err != nil {
-		errs = append(errs, err)
+		errs = append(errs, briefError(err))
 	}
 	if err := in.removeUVFolders(filepath.Join(in.layout.ToolsDir(), "uv")); err != nil {
-		errs = append(errs, err)
+		errs = append(errs, briefError(err))
 	}
 	for id := range in.channels {
 		parent := filepath.Join(in.layout.EnginesDir(), string(id))
@@ -603,13 +603,13 @@ func (in *Installer) removeStaging(staging string) error {
 			in.log.Warn("a lock file of an engine install is held or could not be taken, so it stays", "job", e.Name())
 			stayed = true
 		default:
-			errs = append(errs, err)
+			errs = append(errs, briefError(err))
 			stayed = true
 		}
 	}
 	if !stayed {
 		if err := os.Remove(staging); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			errs = append(errs, err)
+			errs = append(errs, briefError(err))
 		}
 	}
 	return errors.Join(errs...)
@@ -651,7 +651,7 @@ func (in *Installer) removeUVFolders(root string) error {
 		case errors.Is(err, errLockNotTaken):
 			in.log.Warn("a lock file of a uv download is held or could not be taken, so its files stay", "version", v)
 		case err != nil:
-			errs = append(errs, err)
+			errs = append(errs, briefError(err))
 		}
 	}
 	for _, p := range other {
@@ -660,7 +660,7 @@ func (in *Installer) removeUVFolders(root string) error {
 		case errors.Is(err, errLockNotTaken):
 			in.log.Warn("a lock file of a uv download is held or could not be taken, so it stays", "name", filepath.Base(p))
 		case err != nil:
-			errs = append(errs, err)
+			errs = append(errs, briefError(err))
 		}
 	}
 	return errors.Join(errs...)

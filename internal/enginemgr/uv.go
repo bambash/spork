@@ -86,7 +86,7 @@ func (in *Installer) ensureUV(ctx context.Context, progress func(done, total int
 			if rmErr := removeUVLeftovers(root, pin.Version); errors.Is(rmErr, errLockNotTaken) {
 				in.log.Warn("a lock file of a uv download is held or could not be taken, so its files stay", "version", pin.Version)
 			} else if rmErr != nil {
-				in.log.Warn("the files of a uv step that did not end stay", "version", pin.Version, "error", rmErr)
+				in.log.Warn("the files of a uv step that did not end stay", "version", pin.Version, "cause", cause(rmErr))
 			}
 		}
 	}()

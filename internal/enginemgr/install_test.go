@@ -1,8 +1,10 @@
 package enginemgr
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -691,5 +693,79 @@ func TestCleanupLeavesAHeldLockFile(t *testing.T) {
 		if _, err := os.Lstat(p); err == nil {
 			t.Errorf("%s stays", p)
 		}
+	}
+}
+
+// warningsIn returns the number of warnings in buf.
+func warningsIn(buf *bytes.Buffer) int {
+	return strings.Count(buf.String(), "level=WARN")
+}
+
+func TestCleanupKeepsAJobFolderWithALinkAtALockName(t *testing.T) {
+	fx := newFixture(t)
+	job := filepath.Join(fx.layout.EnginesDir(), stagingName, "j-3")
+	writeFiles(t, fx.layout.Home, map[string]string{
+		"engines/.staging/j-3/archive.zip.part": "x",
+	})
+	outside := filepath.Join(t.TempDir(), "keep.txt")
+	if err := os.WriteFile(outside, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(job, "archive.zip.part.lock")); err != nil {
+		t.Skipf("no symbolic link on this system: %v", err)
+	}
+	in := fx.installer()
+	var buf bytes.Buffer
+	in.log = slog.New(slog.NewTextHandler(&buf, nil))
+	if err := in.Cleanup(nil); err != nil {
+		t.Fatalf("Cleanup with a link at a lock name: %v, want no error", err)
+	}
+	if _, err := os.Lstat(filepath.Join(job, "archive.zip.part")); err != nil {
+		t.Errorf("the job folder does not stay whole: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(job, "archive.zip.part.lock")); err != nil {
+		t.Errorf("the link at the lock name: %v, want it to stay", err)
+	}
+	if data, err := os.ReadFile(outside); err != nil || string(data) != "keep" {
+		t.Errorf("the target of the link = %q, %v; want it unchanged", data, err)
+	}
+	if n := warningsIn(&buf); n != 1 {
+		t.Errorf("warnings = %d, want 1", n)
+	}
+	if strings.Contains(buf.String(), job) || strings.Contains(buf.String(), fx.layout.Home) {
+		t.Errorf("the warning names a folder: %s", buf.String())
+	}
+}
+
+func TestCleanupKeepsAJobFolderWithAHeldLock(t *testing.T) {
+	fx := newFixture(t)
+	job := filepath.Join(fx.layout.EnginesDir(), stagingName, "j-4")
+	writeFiles(t, fx.layout.Home, map[string]string{
+		"engines/.staging/j-4/archive.zip.part": "x",
+		"engines/.staging/j-4/a.unpack.lock":    "",
+		"engines/.staging/j-4/b.zip.part.lock":  "",
+	})
+	held := filepath.Join(job, "b.zip.part.lock")
+	unlock, err := winsys.LockTransientFile(held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = unlock() })
+	in := fx.installer()
+	var buf bytes.Buffer
+	in.log = slog.New(slog.NewTextHandler(&buf, nil))
+	if err := in.Cleanup(nil); err != nil {
+		t.Fatalf("Cleanup with a held lock: %v, want no error", err)
+	}
+	for _, p := range []string{filepath.Join(job, "archive.zip.part"), held} {
+		if _, err := os.Lstat(p); err != nil {
+			t.Errorf("%s: %v, want the job folder to stay whole", filepath.Base(p), err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(job, "a.unpack.lock")); err == nil {
+		t.Error("the free lock file stays: it was taken and should be released")
+	}
+	if n := warningsIn(&buf); n != 1 {
+		t.Errorf("warnings = %d, want 1", n)
 	}
 }

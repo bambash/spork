@@ -77,7 +77,9 @@ func holdLocks(paths []string) (release func() error, err error) {
 // findLockFiles returns the lock files below dir: the regular files whose
 // name isLockName accepts. It does not follow a link. A link or a folder at
 // a lock name is an error that wraps errLockNotTaken, so that the clean-up
-// leaves it and reports it.
+// leaves it and reports it. It needs no depth bound: WalkDir enters real
+// folders only and follows no link, so the walk cannot leave dir, and the
+// installer makes a job folder.
 func findLockFiles(dir string) ([]string, error) {
 	var out []string
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
@@ -100,6 +102,56 @@ func findLockFiles(dir string) ([]string, error) {
 		return nil, fmt.Errorf("look for lock files: %w", err)
 	}
 	return out, nil
+}
+
+// cause returns the text of err for a warning or for a returned error. It
+// names a file by its base name only, so that no folder reaches the log. A
+// path error gives its operation, its base name and its cause. A joined
+// error gives the cause of each part. Any other error gives the text of its
+// innermost error, or a fixed text when that text holds a path separator.
+func cause(err error) string {
+	if err == nil {
+		return ""
+	}
+	if multi, ok := err.(interface{ Unwrap() []error }); ok {
+		var parts []string
+		for _, e := range multi.Unwrap() {
+			if e != nil {
+				parts = append(parts, cause(e))
+			}
+		}
+		return strings.Join(parts, "; ")
+	}
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return fmt.Sprintf("%s %s: %s", pe.Op, filepath.Base(pe.Path), cause(pe.Err))
+	}
+	var le *os.LinkError
+	if errors.As(err, &le) {
+		return fmt.Sprintf("%s %s to %s: %s", le.Op, filepath.Base(le.Old), filepath.Base(le.New), cause(le.Err))
+	}
+	innermost := err
+	for next := errors.Unwrap(innermost); next != nil; next = errors.Unwrap(innermost) {
+		innermost = next
+	}
+	text := innermost.Error()
+	if strings.ContainsAny(text, `/\`) {
+		return "the file could not be removed"
+	}
+	return text
+}
+
+// briefError returns an error whose text is cause(err), so that a returned
+// error reaches the log without a folder. The sentinel errLockNotTaken keeps
+// its meaning for the caller.
+func briefError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, errLockNotTaken) {
+		return errLockNotTaken
+	}
+	return errors.New(cause(err))
 }
 
 // removeIfFree removes the file or folder at path. A path with a lock name is
