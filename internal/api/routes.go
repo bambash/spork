@@ -102,6 +102,12 @@ func (s *Server) routes() {
 	s.route("POST /api/v1/hub/downloads/{id}/resume", session, s.handleHubDownloadResume)
 	s.route("POST /api/v1/hub/downloads/{id}/retry", session, s.handleHubDownloadRetry)
 	s.route("POST /api/v1/hub/downloads/{id}/cancel", session, s.handleHubDownloadCancel)
+
+	s.route("GET /api/v1/prep", session, s.handlePrep)
+	s.route("POST /api/v1/prep/plan", session, s.handlePrepPlan)
+	s.route("GET /api/v1/prep/jobs", session, s.handlePrepJobs)
+	s.route("POST /api/v1/prep/jobs", session, s.handlePrepStart)
+	s.route("POST /api/v1/prep/jobs/{id}/cancel", session, s.handlePrepCancel)
 	s.route("GET /api/v1/integrations", session, s.handleIntegrations)
 	s.route("POST /api/v1/integrations/{id}/preview", session, s.handleIntegrationPreview)
 	s.route("POST /api/v1/integrations/{id}/apply", session, s.handleIntegrationApply)

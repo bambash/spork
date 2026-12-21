@@ -74,6 +74,9 @@ var openToLimited = []routeRule{
 	{"DELETE /api/v1/notifications", "dismisses every notification"},
 	{"DELETE /api/v1/notifications/{id}", "dismisses a notification"},
 	{"PUT /api/v1/settings/updates", "sets the update check of Spork"},
+	{"POST /api/v1/prep/plan", "previews a conversion of a model; it changes nothing"},
+	{"POST /api/v1/prep/jobs", "converts a model of the library with the pinned converter; the request names a model and a recipe only"},
+	{"POST /api/v1/prep/jobs/{id}/cancel", "cancels a conversion of a model with the pinned converter; the request names a job only"},
 }
 
 // fillPathValues gives every {name} of a route pattern a value.
