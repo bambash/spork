@@ -19,6 +19,7 @@ import (
 
 	"github.com/bambash/spork/internal/config"
 	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/fit"
 	"github.com/bambash/spork/internal/fleet"
 	"github.com/bambash/spork/internal/models/basaltpack"
 )
@@ -523,5 +524,60 @@ func TestPackLibraryGivesAStampThatChangesWithTheFile(t *testing.T) {
 	resolved, err := l.Resolve(ctx, id)
 	if err != nil || resolved.Stamp != after {
 		t.Errorf("Resolve = stamp %q, %v; want %q", resolved.Stamp, err, after)
+	}
+}
+
+func TestPackEntryFitFacts(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	path := filepath.Join(root, "tern-9b-IQ1_M.basalt")
+	meta := map[string]any{
+		"name": "Tern 9B",
+		"gguf_kv": map[string]any{
+			"general.architecture":         "tern",
+			"tern.context_length":          4096,
+			"tern.block_count":             32,
+			"tern.attention.head_count_kv": 8,
+			"tern.attention.key_length":    128,
+			"tern.attention.value_length":  128,
+		},
+	}
+	size := writeTestPack(t, path, meta)
+
+	got, err := newModelLibrary([]string{root}, testLogger(&syncBuffer{})).List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("List gave %d models, want 1", len(got))
+	}
+	want := fit.Model{
+		Format:        string(engine.FormatBasaltPack),
+		SizeBytes:     size,
+		OnDisk:        true,
+		Quant:         "IQ1_M",
+		ContextTokens: 4096,
+		Geometry:      fit.Geometry{Layers: 32, KVLayers: 32, KVHeads: 8, KeyDim: 128, ValueDim: 128},
+	}
+	if got[0].Fit != want {
+		t.Errorf("Fit = %+v, want %+v", got[0].Fit, want)
+	}
+}
+
+func TestPackEntryFitFactsWithoutMeta(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "tern-9b.basalt")
+	size := writeTestPack(t, path, nil)
+
+	got, err := newModelLibrary([]string{root}, testLogger(&syncBuffer{})).List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("List gave %d models, want 1", len(got))
+	}
+	want := fit.Model{Format: string(engine.FormatBasaltPack), SizeBytes: size, OnDisk: true}
+	if got[0].Fit != want {
+		t.Errorf("Fit = %+v, want %+v: no geometry and no context without meta", got[0].Fit, want)
 	}
 }

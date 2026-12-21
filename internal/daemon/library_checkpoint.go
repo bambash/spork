@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/fit"
 	"github.com/bambash/spork/internal/fleet"
 	"github.com/bambash/spork/internal/models/checkpoint"
 )
@@ -129,7 +130,43 @@ func checkpointEntry(dir string, info *checkpoint.Info) fleet.ModelEntry {
 		},
 		Title:     title,
 		SizeBytes: info.DiskBytes,
+		Fit:       checkpointFit(info),
 	}
+}
+
+// checkpointFit returns the fit facts of a checkpoint from the values of its
+// config.json that the reader stored. The quantization stays empty: vLLM does
+// not use it.
+func checkpointFit(info *checkpoint.Info) fit.Model {
+	return fit.Model{
+		Format:        string(engine.FormatSafetensors),
+		SizeBytes:     info.DiskBytes,
+		OnDisk:        true,
+		ContextTokens: int64(contextTokens(info.ContextLength)),
+		Geometry:      configGeometry(info.Config),
+	}
+}
+
+// textConfigPrefix is the key prefix of the values of a multimodal model's
+// text model, in config.json.
+const textConfigPrefix = "text_config."
+
+// configGeometry returns the cache shape of a checkpoint. A multimodal model
+// keeps the shape in its text_config object, so when the top level gives no
+// layer count, the keys of that object are read instead, with their prefix
+// removed.
+func configGeometry(cfg checkpoint.Values) fit.Geometry {
+	g := fit.GeometryFromConfig(cfg)
+	if g.Layers != 0 {
+		return g
+	}
+	text := make(map[string]any)
+	for k, v := range cfg {
+		if rest, ok := strings.CutPrefix(k, textConfigPrefix); ok {
+			text[rest] = v
+		}
+	}
+	return fit.GeometryFromConfig(text)
 }
 
 // checkpointFolders returns the paths of the candidates that are checkpoint

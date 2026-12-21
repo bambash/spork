@@ -20,6 +20,7 @@ import (
 	"unicode"
 
 	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/fit"
 	"github.com/bambash/spork/internal/fleet"
 	"github.com/bambash/spork/internal/models/basaltpack"
 	"github.com/bambash/spork/internal/models/checkpoint"
@@ -538,7 +539,25 @@ func packEntry(path string, info *basaltpack.Info) fleet.ModelEntry {
 		},
 		Title:     title,
 		SizeBytes: info.DiskBytes,
+		Fit:       packFit(info),
 	}
+}
+
+// packFit returns the fit facts of a pack from the metadata that the pack
+// reader kept. Without the meta section the geometry and the context stay
+// zero, which is unknown.
+func packFit(info *basaltpack.Info) fit.Model {
+	m := fit.Model{
+		Format:    string(engine.FormatBasaltPack),
+		SizeBytes: info.DiskBytes,
+		OnDisk:    true,
+		Quant:     info.Quant,
+	}
+	if info.Meta != nil {
+		m.ContextTokens = int64(contextTokens(info.Meta.ContextLength))
+		m.Geometry = fit.GeometryFromGGUF(info.Meta.Architecture, info.Meta.KV)
+	}
+	return m
 }
 
 // packStem returns the file name without its extension. For a pack of more
