@@ -25,6 +25,19 @@ type child struct {
 	done  chan struct{}
 	code  int
 	known bool
+	// process is the process that was started, kept for the collection of
+	// a process with keep.
+	process *os.Process
+	// keep says that the process is not collected when it ends: its entry
+	// holds the ID and the process group until its group has ended.
+	keep bool
+	// collected is set when the process has been collected. It is read
+	// and written under Manager.mu.
+	collected bool
+	// emptied is set when a stop has proven that the group of the process
+	// is empty. The name of a group is never given out again, so the proof
+	// holds for every later stop. It is read and written under Manager.mu.
+	emptied bool
 }
 
 // Start starts the process that spec describes and returns its identity.
@@ -107,19 +120,36 @@ func (m *Manager) startBounded(ctx context.Context, spawn func() (*child, error)
 // spawn starts the process, reads its identity, and begins to wait for its
 // end. ctx is for the log messages only.
 func (m *Manager) spawn(ctx context.Context, spec Spec) (*child, error) {
+	name := ""
+	if spec.Group {
+		var err error
+		if name, err = newGroupName(m.random); err != nil {
+			return nil, err
+		}
+	}
 	files, closeFiles, err := openStdio(spec.LogFile, spec.StdoutFile)
 	if err != nil {
 		return nil, err
 	}
-	process, tied, err := m.launch(spec, files)
+	var res launched
+	if name == "" {
+		res.process, res.tied, err = m.launch(spec, files)
+	} else {
+		res, err = m.launchGroup(spec, files, name)
+	}
 	// The new process has its own copies of the files.
 	closeFiles()
 	if err != nil {
 		return nil, err
 	}
-	if tied {
+	process := res.process
+	if res.tied {
 		m.log.WarnContext(ctx, "the process could not leave the job of the caller, and can end when that job ends",
 			"pid", process.Pid, "program", filepath.Base(spec.Program))
+	}
+	if name != "" && res.group == "" {
+		m.log.WarnContext(ctx, "the process could not join a group of its own; a stop ends only its tree",
+			"pid", process.Pid, "program", filepath.Base(spec.Program), "error", res.cause)
 	}
 	created, err := stampOf(process)
 	if err != nil {
@@ -127,14 +157,22 @@ func (m *Manager) spawn(ctx context.Context, spec Spec) (*child, error) {
 		// later. End it while it is still in hand.
 		_ = process.Kill()
 		_, _ = process.Wait()
+		if res.hold != nil {
+			_ = res.hold.Close()
+		}
 		return nil, fmt.Errorf("read the creation stamp of process %d: %w", process.Pid, err)
 	}
 	c := &child{
-		id:   Identity{PID: process.Pid, Created: created},
-		done: make(chan struct{}),
+		id:      Identity{PID: process.Pid, Created: created, Group: res.group},
+		done:    make(chan struct{}),
+		process: process,
+		keep:    res.keep,
 	}
 	m.mu.Lock()
 	m.children[c.id] = c
+	if res.hold != nil {
+		m.holds[res.group] = res.hold
+	}
 	m.mu.Unlock()
 	go m.reap(c, process)
 	return c, nil
@@ -210,11 +248,12 @@ func completeEnv(env []string) []string {
 
 // reap waits for the end of a child and records its exit. It is the only
 // reader of the exit code. Without it an ended child would stay in the
-// process table on Linux.
+// process table on Linux. A child with keep is not collected here: see
+// collectLocked.
 func (m *Manager) reap(c *child, process *os.Process) {
-	state, err := process.Wait()
+	code, known, err := waitExit(process, c.keep)
 	if err == nil {
-		c.code, c.known = exitCodeOf(state), true
+		c.code, c.known = code, known
 	}
 	close(c.done)
 
@@ -222,8 +261,50 @@ func (m *Manager) reap(c *child, process *os.Process) {
 	defer m.mu.Unlock()
 	m.ended = append(m.ended, c.id)
 	for len(m.ended) > rememberedExits {
-		delete(m.children, m.ended[0])
+		m.evictLocked(m.ended[0])
 		m.ended = m.ended[1:]
+	}
+}
+
+// evictLocked forgets the ended child with the identity id. Its leader entry is
+// collected, and the hold of its group name is closed. Nothing else keeps the
+// name in use, so the group of that start can no longer be checked by a stop
+// after this. The caller holds m.mu.
+func (m *Manager) evictLocked(id Identity) {
+	if c := m.children[id]; c != nil {
+		m.collectLocked(c)
+	}
+	if hold := m.holds[id.Group]; id.Group != "" && hold != nil {
+		_ = hold.Close()
+		delete(m.holds, id.Group)
+	}
+	delete(m.children, id)
+}
+
+// collectLocked collects a child with keep, once it has ended. Until then its
+// entry keeps its process ID and its process group, so no other process can
+// take the group while a stop may still signal it. The caller holds m.mu.
+func (m *Manager) collectLocked(c *child) {
+	if !c.keep || c.collected {
+		return
+	}
+	select {
+	case <-c.done:
+	default:
+		// The process runs, or its end is not yet recorded. Collect later.
+		return
+	}
+	c.collected = true
+	_, _ = c.process.Wait()
+}
+
+// collectChild collects the child of id when it has ended. The group of the
+// child is empty at this point, so nothing can still need the entry.
+func (m *Manager) collectChild(id Identity) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if c := m.children[id]; c != nil {
+		m.collectLocked(c)
 	}
 }
 
@@ -265,6 +346,9 @@ func (m *Manager) Wait(ctx context.Context, id Identity) (exitCode int, known bo
 	}
 	if id.PID <= 0 {
 		return 0, false, nil
+	}
+	if id.Group != "" {
+		m.holdGroup(ctx, id.Group)
 	}
 	exitCode, known, err = m.sys.wait(ctx, id)
 	if err != nil {

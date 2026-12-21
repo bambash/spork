@@ -46,6 +46,9 @@ const (
 	// roleSelf prints its own identity, as a program that records itself
 	// does, and then waits like a leaf.
 	roleSelf = "self"
+	// roleOrphan starts a leaf that prints its identity, and then ends at
+	// once. The leaf stays, as a child of a process that has ended.
+	roleOrphan = "orphan"
 
 	// modePlain installs no handler: the request ends the helper the way
 	// the system ends any program.
@@ -138,6 +141,8 @@ func runRole(role string) int {
 		return starter()
 	case roleSelf:
 		return self()
+	case roleOrphan:
+		return orphan()
 	default:
 		fmt.Fprintln(os.Stderr, "unknown helper role:", role)
 		return 2
@@ -250,6 +255,21 @@ func self() int {
 	}
 	fmt.Printf("identity %s\n", saved)
 	return waitForStop("self")
+}
+
+// orphan starts a helper that prints its identity, and then ends. The helper
+// is not waited for, and it keeps running after this process has ended.
+func orphan() int {
+	leaf := exec.Command(os.Args[0])
+	leaf.Env = append(os.Environ(), roleEnv+"="+roleSelf)
+	leaf.Stdout = os.Stdout
+	leaf.Stderr = os.Stderr
+	if err := leaf.Start(); err != nil {
+		fmt.Println("orphan cannot start the leaf:", err)
+		return 2
+	}
+	fmt.Println("orphan ready", leaf.Process.Pid)
+	return 0
 }
 
 // roleEnviron returns the complete environment of a helper.

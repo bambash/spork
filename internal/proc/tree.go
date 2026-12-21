@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 )
 
 // procEntry is one row of the process table.
@@ -41,6 +42,15 @@ type system interface {
 	// wait blocks until the process id has ended. known is false when the
 	// system cannot give the exit code.
 	wait(ctx context.Context, id Identity) (code int, known bool, err error)
+	// openGroup opens the group that a start with Spec.Group made, under the
+	// saved name. leader is the first process of the group, and held
+	// reports that this Manager still holds the leader. The error is
+	// errGroupGone when the group cannot be reached.
+	openGroup(name string, leader Identity, held bool) (groupHandle, error)
+	// holdGroup keeps the group of the name in use after its first process
+	// has ended, so that a later stop can still reach it. The result is nil
+	// when the system has nothing to keep.
+	holdGroup(name string) (io.Closer, error)
 }
 
 // Alive reports whether the process id runs. The process ID and the creation

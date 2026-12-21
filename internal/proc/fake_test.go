@@ -3,6 +3,7 @@ package proc
 import (
 	"context"
 	"errors"
+	"io"
 	"slices"
 	"sync"
 	"testing"
@@ -85,6 +86,8 @@ type fakeProc struct {
 	// deaf is set for a process that stays although the system took the
 	// order to end it.
 	deaf bool
+	// group is the name of the group that the process is a member of.
+	group string
 }
 
 // fakeSystem is a process table that a test fills. It records what the code
@@ -107,16 +110,147 @@ type fakeSystem struct {
 	// A test uses it to change the table between two looks.
 	beforeLook func(pid int)
 
+	// groups holds the group names that the system still has.
+	groups map[string]bool
+	// extraListed holds IDs that the member list of a group adds to the
+	// processes of the group, as a stale ID would.
+	extraListed []int
+
 	snapshots   int
 	asked       []Identity
 	helpers     [][]string
 	killed      []Identity
 	groupKilled []Identity
+	openedGroup int
+	holds       []string
+	// afterKill runs after each end of a group member, outside the lock. A
+	// test uses it to start a process while the group is being stopped.
+	afterKill func()
 }
 
 func newFakeSystem(clk *fakeClock) *fakeSystem {
-	return &fakeSystem{clock: clk, procs: make(map[int]*fakeProc), selfPID: 1}
+	return &fakeSystem{clock: clk, procs: make(map[int]*fakeProc), selfPID: 1, groups: make(map[string]bool)}
 }
+
+// openGroup opens the fake group of the name. The group is reached only when
+// the test holds the leader and the system still has the name.
+func (s *fakeSystem) openGroup(name string, leader Identity, held bool) (groupHandle, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.openedGroup++
+	if !held || !s.groups[name] {
+		return nil, errGroupGone
+	}
+	return fakeGroup{sys: s, name: name}, nil
+}
+
+// holdGroup records the call. The name stays in use while it is in groups.
+func (s *fakeSystem) holdGroup(name string) (io.Closer, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.holds = append(s.holds, name)
+	if !s.groups[name] {
+		return nil, nil
+	}
+	return nopCloser{}, nil
+}
+
+type nopCloser struct{}
+
+func (nopCloser) Close() error { return nil }
+
+// fakeGroup is a group of the fake table: its members are the processes with
+// the group name.
+type fakeGroup struct {
+	sys  *fakeSystem
+	name string
+}
+
+func (g fakeGroup) members() ([]int, error) {
+	g.sys.mu.Lock()
+	defer g.sys.mu.Unlock()
+	var pids []int
+	for pid, p := range g.sys.procs {
+		if p.group == g.name {
+			pids = append(pids, pid)
+		}
+	}
+	slices.Sort(pids)
+	return append(pids, g.sys.extraListed...), nil
+}
+
+func (g fakeGroup) open(pid int) (groupMember, error) {
+	g.sys.mu.Lock()
+	defer g.sys.mu.Unlock()
+	p, ok := g.sys.procs[pid]
+	if !ok {
+		return nil, errGone
+	}
+	if errors.Is(p.lookErr, errRefused) {
+		return nil, errRefused
+	}
+	return fakeMember{sys: g.sys, pid: pid, stamp: p.created, group: g.name}, nil
+}
+
+func (g fakeGroup) active() (int, error) {
+	g.sys.mu.Lock()
+	defer g.sys.mu.Unlock()
+	n := 0
+	for _, p := range g.sys.procs {
+		if p.group == g.name {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (fakeGroup) close() {}
+
+// fakeMember reads the table on each call, as a handle would see the process
+// it holds: the stamp of the open, and the group of the process now.
+type fakeMember struct {
+	sys   *fakeSystem
+	pid   int
+	stamp int64
+	group string
+}
+
+func (m fakeMember) lookup() (*fakeProc, bool) {
+	m.sys.mu.Lock()
+	defer m.sys.mu.Unlock()
+	p, ok := m.sys.procs[m.pid]
+	if !ok || p.created != m.stamp {
+		return nil, false
+	}
+	return p, true
+}
+
+func (m fakeMember) created() (int64, error) {
+	if _, ok := m.lookup(); !ok {
+		return 0, errGone
+	}
+	return m.stamp, nil
+}
+
+func (m fakeMember) inGroup() (bool, error) {
+	p, ok := m.lookup()
+	return ok && p.group == m.group, nil
+}
+
+func (m fakeMember) ended() (bool, error) {
+	_, ok := m.lookup()
+	return !ok, nil
+}
+
+func (m fakeMember) terminate() error {
+	err := m.sys.kill(Identity{PID: m.pid, Created: m.stamp})
+	if hook := m.sys.afterKill; hook != nil {
+		hook()
+	}
+	return err
+}
+
+func (fakeMember) close() {}
 
 // add puts a process into the table and returns its identity.
 func (s *fakeSystem) add(pid, parent int, created int64) Identity {

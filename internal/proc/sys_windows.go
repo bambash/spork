@@ -346,6 +346,17 @@ func (s windowsSystem) waitByLooks(ctx context.Context, id Identity) (int, bool,
 	}
 }
 
+// waitExit waits for the end of the process and returns its exit code. Windows
+// keeps the exit code of a process until the last handle closes, so nothing
+// needs a process to stay uncollected: keep has no effect here.
+func waitExit(process *os.Process, _ bool) (int, bool, error) {
+	state, err := process.Wait()
+	if err != nil {
+		return 0, false, err
+	}
+	return exitCodeOf(state), true, nil
+}
+
 // startFunc is the signature of os.StartProcess. Tests replace the function
 // to see the creation flags.
 type startFunc func(name string, argv []string, attr *os.ProcAttr) (*os.Process, error)

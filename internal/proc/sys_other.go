@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 )
 
@@ -32,5 +33,20 @@ func (noSystem) killGroup(Identity) error { return errNoSystem }
 func (noSystem) wait(context.Context, Identity) (int, bool, error) { return 0, false, errNoSystem }
 
 func launch(Spec, []*os.File) (*os.Process, bool, error) { return nil, false, errNoSystem }
+
+func launchInGroup(Spec, []*os.File, string) (launched, error) { return launched{}, errNoSystem }
+
+func (noSystem) openGroup(string, Identity, bool) (groupHandle, error) { return nil, errNoSystem }
+
+func (noSystem) holdGroup(string) (io.Closer, error) { return nil, errNoSystem }
+
+// waitExit waits for the end of the process and returns its exit code.
+func waitExit(process *os.Process, _ bool) (int, bool, error) {
+	state, err := process.Wait()
+	if err != nil {
+		return 0, false, err
+	}
+	return exitCodeOf(state), true, nil
+}
 
 func stampOf(*os.Process) (int64, error) { return 0, errNoSystem }

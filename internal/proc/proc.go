@@ -13,7 +13,9 @@
 package proc
 
 import (
+	"crypto/rand"
 	"errors"
+	"io"
 	"log/slog"
 	"sync"
 	"time"
@@ -37,6 +39,21 @@ type Identity struct {
 	// reader that holds numbers as floating point would change it, and the
 	// saved identity would name no process any more.
 	Created int64 `json:"created,string"`
+	// Group names the group of a process that a start with Spec.Group
+	// made: the job object on Windows, and the process group of the first
+	// process elsewhere. It is empty for every other process. It has the
+	// form that winsys.ValidJobName accepts.
+	//
+	// Equality with == compares Group too. Use Same to ask whether two
+	// identities name one process.
+	Group string `json:"group,omitempty"`
+}
+
+// Same reports whether id and other name one process: the process ID and the
+// creation stamp are equal. The group does not take part, because the group
+// is a fact about how the process was started, not about which process it is.
+func (id Identity) Same(other Identity) bool {
+	return id.PID == other.PID && id.Created == other.Created
 }
 
 // Spec describes a process to start.
@@ -62,6 +79,11 @@ type Spec struct {
 	// StdoutFile, when set, gets standard output in place of the log. It is
 	// created empty for each start. Standard error still goes to LogFile.
 	StdoutFile string
+	// Group asks for a group of the process and of every process that it
+	// starts. A stop then ends the group too, once the first process has
+	// ended. A process that cannot join a group of its own starts without
+	// one, and the log says so: its identity then has no Group.
+	Group bool
 }
 
 // Info describes one running process of the machine. It holds no command
@@ -135,6 +157,11 @@ type Manager struct {
 	log   *slog.Logger
 	// launch starts a process. Tests replace it.
 	launch launchFunc
+	// launchGroup starts a process in a group of its own, under the given
+	// group name. Tests replace it.
+	launchGroup launchGroupFunc
+	// random is the source of the group names. Tests replace it.
+	random io.Reader
 
 	// endWait is how long Stop waits for the processes to be gone after it
 	// ended them.
@@ -145,6 +172,9 @@ type Manager struct {
 	// ended lists the children that have ended, oldest first. It bounds
 	// the size of children.
 	ended []Identity
+	// holds keeps each group name in use after its first process has
+	// ended, by group name. See holdGroup.
+	holds map[string]io.Closer
 }
 
 // New returns a Manager for the processes of this machine. A nil logger drops
@@ -158,11 +188,14 @@ func newManager(sys system, clk clock, logger *slog.Logger) *Manager {
 		logger = slog.New(slog.DiscardHandler)
 	}
 	return &Manager{
-		sys:      sys,
-		clock:    clk,
-		log:      logger,
-		launch:   launch,
-		endWait:  defaultEndWait,
-		children: make(map[Identity]*child),
+		sys:         sys,
+		clock:       clk,
+		log:         logger,
+		launch:      launch,
+		launchGroup: launchInGroup,
+		random:      rand.Reader,
+		endWait:     defaultEndWait,
+		children:    make(map[Identity]*child),
+		holds:       make(map[string]io.Closer),
 	}
 }

@@ -63,11 +63,28 @@ const (
 // a process of the tree still runs, Stop goes on as for a running process,
 // and returns an error when its waiting time is over.
 //
-// Stop finds the tree through its root. When the root has ended before the
-// call, Stop cannot tell which processes the root left behind, and it ends
-// none of them. A caller that must end them too keeps the result of an
-// earlier Tree call and calls Stop for each process in it. None of them is a
-// root, so Stop ends each one without a request.
+// An identity with a Group names a process that a start made in a group. Stop
+// then also ends the processes of that group, after the tree of the root. It
+// ends a process of the group only when the system confirms that the process
+// belongs to the group at the moment of the end, and that it is not older than
+// the root. A process that fails this check is left alone, and Stop returns an
+// error that gives the count of processes left. When the group of the root
+// cannot be reached, Stop returns ErrGroupNotFound. A group that is not empty
+// keeps its name in use, so a later call to Stop can end its processes.
+//
+// The first process has its grace time, as for a process without a group. The
+// members of its group do not: a member gets no stop request. On Windows a
+// member has no channel for a polite request, because the request goes to a
+// console group that the first process named. On Linux the group gets the hard
+// signal at once, because the leader entry cannot be held for the length of a
+// grace time. A group whose first process has already ended gets no request and
+// no grace time, for the same reasons.
+//
+// Without a group, Stop finds the tree through its root. When the root has
+// ended before the call, Stop cannot tell which processes the root left
+// behind, and it ends none of them. A caller that must end them too keeps the
+// result of an earlier Tree call and calls Stop for each process in it. None
+// of them is a root, so Stop ends each one without a request.
 func (m *Manager) Stop(ctx context.Context, id Identity, opts StopOptions) error {
 	if err := m.stop(ctx, id, opts); err != nil {
 		return fmt.Errorf("stop process %d: %w", id.PID, err)
@@ -79,6 +96,51 @@ func (m *Manager) stop(ctx context.Context, id Identity, opts StopOptions) error
 	if id.PID <= 0 {
 		return nil
 	}
+	if id.Group != "" {
+		return m.stopWithGroup(ctx, id, opts)
+	}
+	return m.stopTree(ctx, id, opts)
+}
+
+// stopWithGroup stops the tree of id, and then the group of id. The group is
+// ended also when the first process has ended already, or when its ID has
+// gone to another process: the group has its own proof. A group that is not
+// empty is reported, and the group keeps its name in use for a later stop.
+func (m *Manager) stopWithGroup(ctx context.Context, id Identity, opts StopOptions) error {
+	if err := checkGroupName(id.Group); err != nil {
+		// The name is damaged, so no job is opened by it. The tree of the
+		// first process is still stopped by its own proof, as it is for an
+		// identity without a group. The group cannot be checked.
+		if err := m.stopTree(ctx, id, opts); err != nil && !errors.Is(err, ErrIdentityMismatch) {
+			return err
+		}
+		m.log.WarnContext(ctx, "the group of a process is not of the form of a spork group, so its group cannot be checked",
+			"pid", id.PID)
+		return ErrGroupNotFound
+	}
+	if err := m.stopTree(ctx, id, opts); err != nil && !errors.Is(err, ErrIdentityMismatch) {
+		return err
+	}
+	if m.groupEmptied(id) {
+		return nil
+	}
+	err := m.stopGroup(ctx, id, id.Group)
+	if err == nil {
+		m.markEmptied(id)
+	}
+	if errors.Is(err, ErrGroupNotFound) || err == nil {
+		m.releaseGroup(id.Group)
+	}
+	if err != nil {
+		m.log.WarnContext(ctx, "the group of an engine is not empty; its place stays taken",
+			"pid", id.PID, "error", err)
+	}
+	return err
+}
+
+// stopTree stops the process id and its tree, as Stop does for a process
+// without a group.
+func (m *Manager) stopTree(ctx context.Context, id Identity, opts StopOptions) error {
 	created, err := m.sys.created(id.PID)
 	switch {
 	case errors.Is(err, errGone):

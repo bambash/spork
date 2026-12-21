@@ -670,3 +670,62 @@ func TestLinuxProcessFileDescriptorOfThisMachine(t *testing.T) {
 		t.Errorf("open a descriptor for an ID that no process has: error = %v, want ESRCH", err)
 	}
 }
+
+// TestLinuxGroupStopSendsNothingWhenTheLeaderPIDHasANewOwner checks that the
+// group of a leader is not opened when the entry of the ID has another stamp,
+// or when the Manager does not hold the leader.
+func TestLinuxGroupStopSendsNothingWhenTheLeaderPIDHasANewOwner(t *testing.T) {
+	tests := []struct {
+		name   string
+		stamp  int64
+		held   bool
+		leader Identity
+	}{
+		{name: "another stamp", stamp: 300, held: true, leader: Identity{PID: 4242, Created: 301}},
+		{name: "the leader is not held", stamp: 300, held: false, leader: Identity{PID: 4242, Created: 300}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newProcFixture(t)
+			rec := &signalRecorder{}
+			sys := fixtureSystem(f, rec)
+			f.set(4242, 'Z', fixtureSelf, 4242, tt.stamp)
+
+			if _, err := sys.openGroup("", tt.leader, tt.held); !errors.Is(err, errGroupGone) {
+				t.Fatalf("openGroup = %v, want errGroupGone", err)
+			}
+			rec.check(t, nil, nil)
+		})
+	}
+}
+
+// TestLinuxGroupStopSignalsTheGroupWhileTheLeaderEntryIsHeld checks that a
+// member of the group is ended with one signal to the group, while the entry of
+// the leader is held and has the saved stamp.
+func TestLinuxGroupStopSignalsTheGroupWhileTheLeaderEntryIsHeld(t *testing.T) {
+	f := newProcFixture(t)
+	rec := &signalRecorder{}
+	sys := fixtureSystem(f, rec)
+	leader := Identity{PID: 4242, Created: 300}
+	f.set(4242, 'Z', fixtureSelf, 4242, 300)
+	member := f.set(4243, 'S', 4242, 4242, 310)
+
+	g, err := sys.openGroup("", leader, true)
+	if err != nil {
+		t.Fatalf("openGroup = %v", err)
+	}
+	defer g.close()
+	pids, err := g.members()
+	if err != nil || !slices.Equal(pids, []int{member.PID}) {
+		t.Fatalf("members = %v, %v; want the member only, not the ended leader", pids, err)
+	}
+	m, err := g.open(member.PID)
+	if err != nil {
+		t.Fatalf("open = %v", err)
+	}
+	defer m.close()
+	if err := m.terminate(); err != nil {
+		t.Fatalf("terminate = %v", err)
+	}
+	rec.check(t, []sentSignal{{-4242, syscall.SIGKILL}}, nil)
+}
