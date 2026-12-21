@@ -65,8 +65,9 @@ Spork cannot read some forms of a settings file. For these forms, Spork changes 
 
 - OpenClaw: `openclaw.json` has an unquoted key or a single-quoted string. Trailing commas are fine.
 - Pi: `models.json` has a comment.
-- Hermes Agent: `config.yaml` indents with tabs, has a `model` block in flow style or with an anchor
-  or an alias, or holds more than one document.
+- Hermes Agent: `config.yaml` has tabs for indentation, flow style in the `model` block, anchors and
+  aliases, more than one document, multi-line values, or unusual characters. Spork then shows the
+  entry to copy by hand.
 
 ## The backup and the undo
 

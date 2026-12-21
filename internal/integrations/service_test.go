@@ -1107,3 +1107,41 @@ func TestOpenClawTrailingCommaStaysValid(t *testing.T) {
 		t.Errorf("the edit is missing:\n%s", got)
 	}
 }
+
+// TestHermesRefusedFormsChangeNothingThroughTheService runs every form that
+// the YAML editor refuses through Preview and Apply. Preview gives the manual
+// state and the cannot-apply code, Apply without a token fails, and the file
+// keeps its bytes with no backup beside it.
+func TestHermesRefusedFormsChangeNothingThroughTheService(t *testing.T) {
+	for _, tc := range yamlRefusalCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			tool := toolByID(t, "hermes")
+			e := newTestEnv(t, func(d *Deps) {
+				d.LookPath = func(string) (string, error) { return "/example/bin/" + tool.Program, nil }
+			})
+			ctx := context.Background()
+			path := filepath.Join(append([]string{e.home}, tool.File...)...)
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, path, tc.in)
+			before := snapshot(t, e.home)
+
+			if _, err := e.svc.Preview(ctx, "hermes"); codeOf(err) != apitypes.CodeIntegrationCannotApply {
+				t.Errorf("preview error = %v, want the cannot-apply code", err)
+			}
+			if _, err := e.svc.Apply(ctx, "hermes", "example-token-not-issued"); err == nil {
+				t.Error("apply with a token that was never issued succeeded")
+			}
+			if !equalSnapshots(before, snapshot(t, e.home)) {
+				t.Error("a file or folder changed")
+			}
+			if got := readFile(t, path); got != tc.in {
+				t.Errorf("the settings file changed:\n%q", got)
+			}
+			if backups, _ := filepath.Glob(path + ".spork-backup-*"); len(backups) != 0 {
+				t.Errorf("a backup was made: %v", backups)
+			}
+		})
+	}
+}

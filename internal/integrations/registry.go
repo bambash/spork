@@ -209,7 +209,7 @@ func hermesTool() Tool {
 		ID: hermes.ID, Title: hermes.Title, DocsURL: hermes.DocsURL, Checked: hermes.Checked,
 		Program: hermes.Program, Dir: hermes.Dir(), File: hermes.File(), Format: FormatYAML,
 		Manual: hermes.Manual, KeyVar: hermes.KeyVar,
-		Note: "Hermes Agent then uses the model on Spork by default, until you undo the change. Hermes Agent reads the API key from the variable SPORK_API_KEY; spork launch hermes sets it.",
+		Note: "Spork sets the model block of config.yaml to the model on Spork, until you undo the change. Spork writes key_env with the value SPORK_API_KEY, and spork launch hermes sets that variable for the run.",
 		Edits: func(s Settings) []Edit {
 			out := []Edit{
 				{Path: at(hermes.KeyProvider), Value: JSONString(hermes.Provider)},

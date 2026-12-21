@@ -19,7 +19,7 @@ const yamlBOM = "\xef\xbb\xbf"
 var yamlKeyRe = regexp.MustCompile(`^( *)([A-Za-z0-9_][A-Za-z0-9_.-]*)[ ]*:(?:[ ]+(.*))?$`)
 
 // yamlAnchorRe finds an anchor or an alias at the start of a token.
-var yamlAnchorRe = regexp.MustCompile(`(^|[ :\-\[{,])[&*]`)
+var yamlAnchorRe = regexp.MustCompile(`(^|[ \t:\-\[{,])[&*]`)
 
 // yamlLine is one line of a document. end is "\n", "\r\n", or "" for the
 // last line of a document that has no final newline.
@@ -58,8 +58,14 @@ func setYAML(doc []byte, path []string, value string) ([]byte, error) {
 	if len(path) != 2 {
 		return nil, fmt.Errorf("a YAML edit needs two keys, not %d", len(path))
 	}
-	if strings.ContainsAny(value, "\r\n") {
-		return nil, errors.New("a YAML value holds a line end")
+	if yamlBadText(value) {
+		return nil, errors.New("a YAML value holds a control or an unusual character")
+	}
+	if strings.HasPrefix(value, `"`) {
+		var s string
+		if json.Unmarshal([]byte(value), &s) == nil && yamlBadText(s) {
+			return nil, errors.New("a YAML value holds a control or an unusual character")
+		}
 	}
 	d, err := parseYAMLDoc(doc)
 	if err != nil {
@@ -75,6 +81,9 @@ func setYAML(doc []byte, path []string, value string) ([]byte, error) {
 	lines := d.lines
 	switch {
 	case f.key < 0:
+		if n := len(d.lines); n > 0 && d.lines[n-1].end == "" && yamlEndsInBlockScalar(d.lines) {
+			return nil, errors.New("the file ends in a block scalar with no final newline, so the editor does not append to it")
+		}
 		lines = yamlInsert(lines, len(lines)-1, []string{path[0] + ":", "  " + path[1] + ": " + value}, d.nl)
 	case f.child >= 0:
 		start, end, _, err := yamlValue(lines, f.child, f.indent, path[1])
@@ -181,11 +190,39 @@ func checkYAMLChars(text string) error {
 		return errors.New("a tab indents the line, and YAML needs spaces")
 	}
 	for _, r := range text {
-		if (r < 0x20 && r != '\t') || r == 0x7f {
-			return fmt.Errorf("the line holds the control character %U", r)
+		if (r < 0x20 && r != '\t') || yamlBadRune(r) {
+			return fmt.Errorf("the line holds the control or unusual character %U", r)
 		}
 	}
 	return nil
+}
+
+// yamlBadRune reports whether a character is one that another YAML parser
+// may read as a line end, a control character, or a character that YAML
+// does not allow. Spork refuses a file that holds one, and a value that
+// holds one.
+func yamlBadRune(r rune) bool {
+	switch {
+	case r >= 0x80 && r <= 0x9f, r == 0x7f:
+		return true
+	case r == 0x2028, r == 0x2029, r == 0xfeff, r == 0xfffe, r == 0xffff:
+		return true
+	}
+	return false
+}
+
+// yamlBadText reports whether a value holds a control or an unusual
+// character, or is not UTF-8.
+func yamlBadText(s string) bool {
+	if !utf8.ValidString(s) {
+		return true
+	}
+	for _, r := range s {
+		if r < 0x20 || yamlBadRune(r) {
+			return true
+		}
+	}
+	return false
 }
 
 // checkYAMLStructure refuses a directive, a second document, a document end,
@@ -211,6 +248,9 @@ func checkYAMLStructure(lines []yamlLine) error {
 		body := yamlBare(t)
 		if yamlAnchorRe.MatchString(body) || strings.Contains(body, "<<") {
 			return fmt.Errorf("line %d holds an anchor, an alias or a merge key", n)
+		}
+		if yamlOpensUnclosed(t) {
+			return fmt.Errorf("line %d opens a quote or a flow collection that does not close on it", n)
 		}
 	}
 	return nil
@@ -246,6 +286,9 @@ func yamlBare(t string) string {
 func findYAML(lines []yamlLine, path []string) (yamlFind, error) {
 	f := yamlFind{key: -1, child: -1, last: -1}
 	seen := false
+	// owned says that a list at column 0 may follow: the last top-level key
+	// that is not the block has an empty value.
+	owned := false
 	for i, l := range lines {
 		t := l.text
 		if yamlSkip(t) || strings.HasPrefix(t, "---") {
@@ -258,13 +301,17 @@ func findYAML(lines []yamlLine, path []string) (yamlFind, error) {
 		if yamlIndent(t) > 0 {
 			continue
 		}
+		if yamlListLine(t) {
+			if !owned {
+				return f, fmt.Errorf("line %d is a list that no key before it owns", i+1)
+			}
+			continue
+		}
 		m := yamlKeyRe.FindStringSubmatchIndex(t)
 		if m == nil {
 			return f, fmt.Errorf("line %d is not a key that the editor reads", i+1)
 		}
-		if yamlOpenQuote(t, m) {
-			return f, fmt.Errorf("line %d has a value over more than one line", i+1)
-		}
+		owned = t[m[4]:m[5]] != path[0] && yamlEmptyRest(t, m)
 		if t[m[4]:m[5]] != path[0] {
 			continue
 		}
@@ -296,15 +343,15 @@ func findYAML(lines []yamlLine, path []string) (yamlFind, error) {
 			return f, fmt.Errorf("line %d: the indent does not match the block", i+1)
 		}
 		f.last = i
+		if yamlBlockHeader(t) {
+			return f, fmt.Errorf("line %d holds a block scalar, which the editor does not set in its block", i+1)
+		}
 		if ind > f.indent {
 			continue
 		}
 		m := yamlKeyRe.FindStringSubmatchIndex(t)
 		if m == nil {
 			return f, fmt.Errorf("line %d is not a key that the editor reads", i+1)
-		}
-		if yamlOpenQuote(t, m) {
-			return f, fmt.Errorf("line %d has a value over more than one line", i+1)
 		}
 		if t[m[4]:m[5]] != path[1] {
 			continue
@@ -430,15 +477,125 @@ func yamlRestStart(t string, m []int) int {
 	return m[6]
 }
 
-// yamlOpenQuote reports whether the value of a key line starts with a quote
-// that does not close on that line.
-func yamlOpenQuote(t string, m []int) bool {
+// yamlListLine reports whether a line is an item of a list: a dash that
+// is followed by a space or by nothing.
+func yamlListLine(t string) bool {
+	return t == "-" || strings.HasPrefix(t, "- ")
+}
+
+// yamlEmptyRest reports whether a key line has no value on its line.
+func yamlEmptyRest(t string, m []int) bool {
 	s := yamlRestStart(t, m)
-	if s >= len(t) || (t[s] != '"' && t[s] != '\'') {
+	return s >= len(t) || t[s] == '#'
+}
+
+// yamlValuePos returns the index of the value in a key line or a list item,
+// or -1 when the line has none. A list item of a key is read the same way.
+func yamlValuePos(t string) int {
+	s := strings.TrimLeft(t, " ")
+	base := len(t) - len(s)
+	if yamlListLine(s) {
+		inner := strings.TrimLeft(s[1:], " ")
+		if inner == "" {
+			return -1
+		}
+		off := base + len(s) - len(inner)
+		if p := yamlValuePos(inner); p >= 0 {
+			return off + p
+		}
+		return off
+	}
+	if m := yamlKeyRe.FindStringSubmatchIndex(t); m != nil {
+		return yamlRestStart(t, m)
+	}
+	return -1
+}
+
+// yamlBlockHeader reports whether the value of a line is a block scalar: a
+// literal or a folded scalar with any indicators.
+func yamlBlockHeader(t string) bool {
+	p := yamlValuePos(t)
+	return p >= 0 && p < len(t) && (t[p] == '|' || t[p] == '>')
+}
+
+// yamlEndsInBlockScalar reports whether the last top-level key of the
+// document holds a block scalar, or a line after it does.
+func yamlEndsInBlockScalar(lines []yamlLine) bool {
+	k := -1
+	for i, l := range lines {
+		if !yamlSkip(l.text) && !strings.HasPrefix(l.text, "---") && yamlIndent(l.text) == 0 {
+			k = i
+		}
+	}
+	if k < 0 {
 		return false
 	}
-	_, ok := yamlQuoteEnd(t, s)
-	return !ok
+	for _, l := range lines[k:] {
+		if yamlBlockHeader(l.text) {
+			return true
+		}
+	}
+	return false
+}
+
+// yamlOpensUnclosed reports whether a quote or a flow collection starts in
+// a value on the line and does not close on it. A comment ends the scan.
+func yamlOpensUnclosed(t string) bool {
+	prev := byte(' ')
+	for i := 0; i < len(t); i++ {
+		c := t[i]
+		if c == '#' && (prev == ' ' || prev == '\t') {
+			return false
+		}
+		if strings.IndexByte(" \t:-[{,", prev) >= 0 {
+			switch c {
+			case '"', '\'':
+				end, ok := yamlQuoteEnd(t, i)
+				if !ok {
+					return true
+				}
+				i, prev = end-1, '"'
+				continue
+			case '[', '{':
+				end, ok := yamlFlowEnd(t, i)
+				if !ok {
+					return true
+				}
+				i, prev = end-1, ']'
+				continue
+			}
+		}
+		prev = c
+	}
+	return false
+}
+
+// yamlFlowEnd returns the index after the bracket that closes the flow
+// collection at i, and false when the line does not close it.
+func yamlFlowEnd(t string, i int) (int, bool) {
+	depth := 0
+	for j := i; j < len(t); j++ {
+		switch t[j] {
+		case '"', '\'':
+			end, ok := yamlQuoteEnd(t, j)
+			if !ok {
+				return 0, false
+			}
+			j = end - 1
+		case '[', '{':
+			depth++
+		case ']', '}':
+			depth--
+			if depth == 0 {
+				return j + 1, true
+			}
+		case '#':
+			if j > 0 && (t[j-1] == ' ' || t[j-1] == '\t') {
+				return 0, false
+			}
+		}
+	}
+	return 0, false
 }
 
 // yamlQuoteEnd returns the index after the quote that closes the string at s,
