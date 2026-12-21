@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import { Button, IconButton, type ButtonVariant } from "../../ui/Button";
 import { Checkbox } from "../../ui/Checkbox";
+import { Disclosure } from "../../ui/Disclosure";
 import { IconCopy, IconDownload, IconLoad, IconMore, IconUndo } from "../../ui/icons";
 import { Link } from "../../ui/Link";
 import { Section } from "../../ui/Section";
@@ -315,12 +316,39 @@ function Choices() {
   );
 }
 
+function Disclosures() {
+  return (
+    <Group title="Disclosure" note="A section that a person opens. A problem inside opens it, and the button counts it.">
+      <Specimens>
+        <Specimen label="Closed">
+          <Disclosure label="Advanced settings" description="Every engine setting, one step away.">
+            <p>The settings sit here.</p>
+          </Disclosure>
+        </Specimen>
+        <Specimen label="Open">
+          <Disclosure label="Advanced settings" defaultOpen>
+            <p>The settings sit here.</p>
+          </Disclosure>
+        </Specimen>
+        <Specimen label="With a problem">
+          <Disclosure label="Advanced settings" problems={1}>
+            <p>The setting that the engine refused sits here.</p>
+          </Disclosure>
+        </Specimen>
+      </Specimens>
+    </Group>
+  );
+}
+
 /** The controls: buttons, links, fields and choices. */
 export function Controls() {
   return (
     <>
       <Section id="buttons" title="Buttons and links">
         <Buttons />
+      </Section>
+      <Section id="disclosure" title="Disclosure">
+        <Disclosures />
       </Section>
       <Section id="fields" title="Fields">
         <Fields />

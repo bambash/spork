@@ -5,7 +5,7 @@ import styles from "./LeaderList.module.css";
 
 /** One line of a leader list. */
 export interface LeaderItem {
-  readonly label: string;
+  readonly label: ReactNode;
   /** The value. Give a number its unit. Null shows a dash: not known yet. */
   readonly value: ReactNode | null;
 }
@@ -27,8 +27,7 @@ export function LeaderList({ items, unknownText, className }: LeaderListProps) {
   return (
     <dl className={cx(styles.list, className)}>
       {items.map((item, index) => (
-        // Two lines may share a label, so the place is part of the key.
-        <div key={`${index}:${item.label}`} className={styles.row}>
+        <div key={index} className={styles.row}>
           <dt className={styles.label}>{item.label}</dt>
           <dd className={styles.value}>
             {item.value ?? (

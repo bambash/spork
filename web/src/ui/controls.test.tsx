@@ -468,3 +468,20 @@ describe("Link", () => {
     expect(link.getAttribute("rel")).toContain("noreferrer");
   });
 });
+
+describe("a control with its engine name", () => {
+  test("a field shows its code as secondary text, apart from its name", () => {
+    render(<TextField label="Context length" code="max-context" />);
+    const field = screen.getByRole("textbox", { name: "Context length" });
+    expect(field).toHaveAccessibleName("Context length");
+    expect(field).toHaveAccessibleDescription("max-context");
+    expect(screen.getByText("max-context")).toBeInTheDocument();
+  });
+
+  test("a switch shows its code as secondary text, apart from its name", () => {
+    render(<Switch label="Warm start" code="warm-start" />);
+    const toggle = screen.getByRole("switch", { name: "Warm start" });
+    expect(toggle).toHaveAccessibleName("Warm start");
+    expect(toggle).toHaveAccessibleDescription("warm-start");
+  });
+});

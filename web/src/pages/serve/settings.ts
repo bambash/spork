@@ -77,6 +77,18 @@ export function initialDraft(settings: readonly Setting[], saved: StartOptions, 
   return draft;
 }
 
+/** Returns how many fields hold another value than the one in the baseline. */
+export function changedCount(draft: Draft, baseline: Draft): number {
+  const keys = new Set([...Object.keys(draft), ...Object.keys(baseline)]);
+  let count = 0;
+  for (const key of keys) {
+    if (draft[key] !== baseline[key]) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
 /** Reports whether two sets of fields hold the same values. */
 export function sameDraft(a: Draft, b: Draft): boolean {
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
@@ -396,4 +408,35 @@ export function sourcedText(t: Translate, value: unknown, unit: string, source: 
   const text = valueText(t, value, unit);
   const label = source === undefined ? null : sourceLabel(t, source);
   return label === null ? text : t("serve.launch.from", { value: text, source: label });
+}
+
+/**
+ * Returns the sentence that says which settings a load uses, for the row
+ * before its disclosure. Changed fields come first, then saved settings, then
+ * a proposal, then the engine's defaults. The context length follows when the
+ * plan holds the context key, with the same value as the plan.
+ */
+export function loadSummary(
+  t: Translate,
+  settings: ModelSettingsResponse,
+  changed: boolean,
+  readNow: StartOptions,
+): string {
+  let sentence: string;
+  if (changed) {
+    sentence = t("serve.summary.changed");
+  } else if (Object.keys(settings.saved).length > 0) {
+    sentence = t("serve.summary.saved");
+  } else if (shownProposal(settings).length > 0) {
+    sentence = t("serve.summary.proposal");
+  } else {
+    sentence = t("serve.summary.auto", { engine: settings.engine_name });
+  }
+  const key = settings.context_key;
+  const context = key === "" ? undefined : plannedValues(settings, changed ? readNow : {}).find((entry) => entry.key === key);
+  if (context !== undefined) {
+    const unit = settings.settings.find((setting) => setting.key === key)?.unit ?? "";
+    sentence = `${sentence} ${t("serve.summary.context", { context: valueText(t, context.value, unit) })}`;
+  }
+  return sentence;
 }

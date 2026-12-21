@@ -4,9 +4,25 @@
   min-width: 0;
 }
 
+/* The label, and the engine name of the setting after it. Both wrap. */
+.labelRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-2);
+  min-width: 0;
+}
+
 .label {
   font: var(--type-small);
   font-weight: var(--weight-strong);
+  overflow-wrap: anywhere;
+}
+
+.code {
+  color: var(--ink-2);
+  font: var(--type-data);
+  overflow-wrap: anywhere;
 }
 
 .hint {
