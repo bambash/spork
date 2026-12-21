@@ -51,11 +51,12 @@
 // while it waits; any other request waits for a set time and then gets 503
 // with Retry-After. A client that goes away does not cancel the load. A
 // load that fails gets 503 with the code model_load_failed and the failure
-// class of the fleet. While the fleet remembers that the last load of the
-// model failed and nothing has changed, a request for it gets that answer at
-// once, without Retry-After, and nothing is loaded or unloaded. A
-// request for the loaded model, or with no model field, is routed as
-// before.
+// class of the fleet. A load that a model conversion refuses gets the class
+// prep_running and Retry-After of 60 seconds. While the fleet remembers that
+// the last load of the model failed and nothing has changed, a request for it
+// gets that answer at once, without Retry-After, and nothing is loaded or
+// unloaded. A request for the loaded model, or with no model field, is
+// routed as before.
 //
 // The daemon stops the gateway in two steps. Demand.BeginStop makes every
 // request for a model get 503 with the code gateway_stopping and

@@ -137,12 +137,15 @@ Anthropic paths:
 | `no_model_running` | 503 | No model is loaded. |
 | `model_loading` | 503 | The model is still loading. |
 | `model_busy` | 503 | A swap of the model is about to happen, or the loaded model still answers another request. |
-| `model_load_failed` | 503 | The load on demand failed. The error adds `failure_class`, `failure_code`, and `failed_at`. |
+| `model_load_failed` | 503 | The load on demand failed, or a model conversion runs. The error adds `failure_class`, `failure_code`, and `failed_at`. The class `prep_running` means that a model conversion runs. |
 | `gateway_stopping` | 503 | Spork is stopping. |
 
 `model_loading`, `model_busy`, `model_load_failed`, and `gateway_stopping` carry `Retry-After: 10`.
 `model_load_failed` has no `Retry-After` while Spork remembers the failure: it answers the same at
 once until something changes, for at most 15 minutes.
+
+`model_load_failed` with the class `prep_running` carries `Retry-After: 60`. Spork does not know when
+a conversion ends, and a conversion can run for an hour.
 
 ## The control API
 

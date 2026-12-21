@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/fit"
 	"github.com/bambash/spork/internal/models/checkpoint"
 )
 
@@ -315,5 +316,91 @@ func TestFolderStampSeesANewShardInASubfolder(t *testing.T) {
 	after, _ := folderStamp(dir)
 	if after.same(before) {
 		t.Error("the stamp did not change when a shard was added to a subfolder")
+	}
+}
+
+func TestCheckpointEntryFitFacts(t *testing.T) {
+	cases := []struct {
+		name   string
+		config string
+		want   fit.Geometry
+		ctx    int64
+	}{
+		{
+			name:   "top level",
+			config: `{"architectures":["TernForCausalLM"],"model_type":"tern","max_position_embeddings":4096,"num_hidden_layers":24,"num_key_value_heads":2,"head_dim":128}`,
+			want:   fit.Geometry{Layers: 24, KVLayers: 24, KVHeads: 2, KeyDim: 128, ValueDim: 128},
+			ctx:    4096,
+		},
+		{
+			name:   "text_config only",
+			config: `{"architectures":["TernForCausalLM"],"model_type":"tern","max_position_embeddings":2048,"text_config":{"num_hidden_layers":30,"num_key_value_heads":3,"head_dim":64}}`,
+			want:   fit.Geometry{Layers: 30, KVLayers: 30, KVHeads: 3, KeyDim: 64, ValueDim: 64},
+			ctx:    2048,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, "gull-1b")
+			writeFile(t, filepath.Join(dir, "config.json"), []byte(tc.config))
+			weights := safetensorsBytes(4)
+			writeFile(t, filepath.Join(dir, "model.safetensors"), weights)
+
+			got, err := newModelLibrary([]string{root}, testLogger(&syncBuffer{})).List(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 1 {
+				t.Fatalf("List gave %d models, want 1", len(got))
+			}
+			want := fit.Model{
+				Format:        string(engine.FormatSafetensors),
+				SizeBytes:     int64(len(weights)),
+				OnDisk:        true,
+				ContextTokens: tc.ctx,
+				Geometry:      tc.want,
+			}
+			if got[0].Fit != want {
+				t.Errorf("Fit = %+v, want %+v", got[0].Fit, want)
+			}
+		})
+	}
+}
+
+func TestCheckpointContextUnderPositionScaling(t *testing.T) {
+	const base = `"architectures":["TernForCausalLM"],"model_type":"tern","max_position_embeddings":32768,"num_hidden_layers":24,"num_key_value_heads":2,"head_dim":128`
+	cases := []struct {
+		name   string
+		config string
+		want   int64
+	}{
+		{"yarn factor 4 at the top level", `{` + base + `,"rope_scaling":{"rope_type":"yarn","factor":4}}`, 0},
+		{"yarn factor 4 under text_config", `{` + base + `,"text_config":{"rope_scaling":{"rope_type":"yarn","factor":4}}}`, 0},
+		{"factor 1 keeps the context", `{` + base + `,"rope_scaling":{"rope_type":"linear","factor":1}}`, 32768},
+		{"no scaling keeps the context", `{` + base + `}`, 32768},
+		{"a factor that is a string keeps the context", `{` + base + `,"rope_scaling":{"rope_type":"yarn","factor":"4"}}`, 32768},
+		{"a factor below 1 keeps the context", `{` + base + `,"rope_scaling":{"rope_type":"linear","factor":0.5}}`, 32768},
+		{"rope_parameters factor 2 at the top level", `{` + base + `,"rope_parameters":{"rope_type":"yarn","factor":2}}`, 0},
+		{"rope_parameters factor 2 under text_config", `{` + base + `,"text_config":{"rope_parameters":{"rope_type":"yarn","factor":2}}}`, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, "gull-1b")
+			writeFile(t, filepath.Join(dir, "config.json"), []byte(tc.config))
+			writeFile(t, filepath.Join(dir, "model.safetensors"), safetensorsBytes(4))
+
+			got, err := newModelLibrary([]string{root}, testLogger(&syncBuffer{})).List(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 1 {
+				t.Fatalf("List gave %d models, want 1", len(got))
+			}
+			if got[0].Fit.ContextTokens != tc.want {
+				t.Errorf("ContextTokens = %d, want %d", got[0].Fit.ContextTokens, tc.want)
+			}
+		})
 	}
 }

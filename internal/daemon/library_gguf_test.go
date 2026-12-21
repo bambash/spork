@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/fit"
 	"github.com/bambash/spork/internal/models/gguf"
 )
 
@@ -697,5 +698,127 @@ func TestCheckSetStopsAtTheBudget(t *testing.T) {
 	budget = 2
 	if changed, _ := checkSet(set, &budget); !changed {
 		t.Error("checkSet did not see a changed file")
+	}
+}
+
+// ggufFitModel returns the pairs of a model of the llama architecture with
+// the keys that the fit facts read.
+func ggufFitModel() []ggufKV {
+	return append(ggufModel("Tern 9B", "llama", 8192),
+		ggufKV{"general.file_type", uint32(15)},
+		ggufKV{"llama.block_count", uint32(16)},
+		ggufKV{"llama.attention.head_count_kv", uint32(4)},
+		ggufKV{"llama.attention.key_length", uint32(64)},
+		ggufKV{"llama.attention.value_length", uint32(64)},
+	)
+}
+
+func TestGGUFEntryFitFacts(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "tern-9b.gguf")
+	size := writeGGUF(t, path, ggufFitModel()...)
+
+	got, err := newModelLibrary([]string{root}, testLogger(&syncBuffer{})).List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("List gave %d models, want 1", len(got))
+	}
+	want := fit.Model{
+		Format:        string(engine.FormatGGUF),
+		SizeBytes:     size,
+		OnDisk:        true,
+		Quant:         "Q4_K_M",
+		ContextTokens: 8192,
+		Geometry:      fit.Geometry{Layers: 16, KVLayers: 16, KVHeads: 4, KeyDim: 64, ValueDim: 64},
+	}
+	if got[0].Fit != want {
+		t.Errorf("Fit = %+v, want %+v", got[0].Fit, want)
+	}
+}
+
+func TestGGUFFitSkippedValueIsUnknown(t *testing.T) {
+	info := &gguf.Info{
+		Architecture:  "llama",
+		ContextLength: 4096,
+		DiskBytes:     100,
+		Metadata: gguf.Metadata{
+			"llama.block_count":             gguf.Skipped{Len: 64},
+			"llama.attention.head_count_kv": uint32(4),
+		},
+	}
+	got := ggufFit(info)
+	if got.Geometry.Layers != 0 || got.Geometry.KVLayers != 0 {
+		t.Errorf("layers = %d, KV layers = %d for a skipped block count, want 0 and 0", got.Geometry.Layers, got.Geometry.KVLayers)
+	}
+	if got.Geometry.KVHeads != 4 {
+		t.Errorf("KV heads = %d, want 4", got.Geometry.KVHeads)
+	}
+}
+
+func TestScanKeepsFitFactsWithoutReading(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	writeGGUF(t, filepath.Join(root, "tern-9b.gguf"), ggufFitModel()...)
+
+	l := newModelLibrary([]string{root}, testLogger(&syncBuffer{}))
+	calls := 0
+	read := l.readGGUF
+	l.readGGUF = func(ctx context.Context, p string) (*gguf.Info, error) {
+		calls++
+		return read(ctx, p)
+	}
+	first, err := l.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := l.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatalf("reads after two scans = %d, want 1", calls)
+	}
+	if len(second) != 1 || len(first) != 1 {
+		t.Fatalf("scans gave %d and %d models, want 1 each", len(first), len(second))
+	}
+	if second[0].Fit.ContextTokens != 8192 || second[0].Fit.Geometry.Layers != 16 {
+		t.Errorf("Fit after the second scan = %+v, want the facts of the first read", second[0].Fit)
+	}
+	if second[0].Fit != first[0].Fit {
+		t.Errorf("Fit changed between scans: %+v, then %+v", first[0].Fit, second[0].Fit)
+	}
+}
+
+func TestGGUFSplitSetFitFactsSumTheShards(t *testing.T) {
+	root := t.TempDir()
+	first := filepath.Join(root, "plover", "plover-3b-00001-of-00002.gguf")
+	second := filepath.Join(root, "plover", "plover-3b-00002-of-00002.gguf")
+	size := writeGGUF(t, first, append(ggufModel("Plover 3B", "llama", 4096),
+		append(ggufSplit(0, 2),
+			ggufKV{"llama.block_count", uint32(16)},
+			ggufKV{"llama.attention.head_count_kv", uint32(4)},
+			ggufKV{"llama.attention.key_length", uint32(64)},
+			ggufKV{"llama.attention.value_length", uint32(64)},
+		)...)...)
+	size += writeGGUF(t, second, ggufSplit(1, 2)...)
+
+	got, err := newModelLibrary([]string{root}, testLogger(&syncBuffer{})).List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("List gave %d models, want 1", len(got))
+	}
+	want := fit.Model{
+		Format:        string(engine.FormatGGUF),
+		SizeBytes:     size,
+		OnDisk:        true,
+		ContextTokens: 4096,
+		Geometry:      fit.Geometry{Layers: 16, KVLayers: 16, KVHeads: 4, KeyDim: 64, ValueDim: 64},
+	}
+	if got[0].Fit != want {
+		t.Errorf("Fit = %+v, want %+v", got[0].Fit, want)
 	}
 }

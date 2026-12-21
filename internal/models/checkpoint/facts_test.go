@@ -177,6 +177,12 @@ func TestConfigValues(t *testing.T) {
 			Values{"rope_scaling.factor": 8.0, "rope_scaling.rope_type": "yarn", "rope_scaling.long_factor": []any{1.5, 2.5}, "text_config.rope_scaling.factor": 32.0}, 0},
 		{"the scaling of the positions counts as a config for the depth", `{"thinker_config": {"text_config": {"rope_scaling": {"factor": 2.0}, "a": 1}}, "rope_scaling": {"a_config": {"b": 2, "rope_scaling": {"c": 3}}}}`,
 			Values{"thinker_config.text_config.a": int64(1), "rope_scaling.a_config.b": int64(2)}, 0},
+		{"the parameters of the positions", `{"rope_parameters": {"factor": 8.0, "rope_type": "yarn", "long_factor": [1.5, 2.5]}, "text_config": {"rope_parameters": {"factor": 32.0}}}`,
+			Values{"rope_parameters.factor": 8.0, "rope_parameters.rope_type": "yarn", "rope_parameters.long_factor": []any{1.5, 2.5}, "text_config.rope_parameters.factor": 32.0}, 0},
+		{"the parameters of the positions count as a config for the depth", `{"thinker_config": {"text_config": {"rope_parameters": {"factor": 2.0}, "a": 1}}}`,
+			Values{"thinker_config.text_config.a": int64(1)}, 0},
+		{"the parameters of the positions with a string too long", `{"rope_parameters": {"factor": 8.0, "rope_type": "` + long + `"}}`, Values{"rope_parameters.factor": 8.0}, 1},
+		{"the parameters of the positions with a list above the limit", `{"rope_parameters": {"factor": 8.0, "long_factor": ` + ones(maxValueListLen+1) + `}}`, Values{"rope_parameters.factor": 8.0}, 1},
 		{"a scaling of the positions that is no object", `{"rope_scaling": null, "text_config": {"rope_scaling": 7}}`, Values{"text_config.rope_scaling": int64(7)}, 0},
 		{"the scaling of the positions twice", `{"rope_scaling": {"factor": 8.0, "rope_type": "yarn"}, "rope_scaling": {"factor": 4.0}}`, Values{"rope_scaling.factor": 4.0}, 0},
 

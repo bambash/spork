@@ -20,10 +20,12 @@ const (
 	maxConfigDepth = 2
 	// configSuffix ends the key of an object that the reader walks into.
 	configSuffix = "_config"
-	// ropeScalingKey is the key of one more object that the reader walks
-	// into: the settings of the position encoding of the model. It counts
-	// for the depth as a config does.
-	ropeScalingKey = "rope_scaling"
+	// ropeScalingKey and ropeParametersKey are the keys of more objects that
+	// the reader walks into: the settings of the position encoding of the
+	// model, in the two forms that the writers use. They count for the depth
+	// as a config does.
+	ropeScalingKey    = "rope_scaling"
+	ropeParametersKey = "rope_parameters"
 
 	// maxLength is the largest context length that the reader believes.
 	// Files hold placeholders far above it, such as 1e30 for "no limit".
@@ -236,7 +238,7 @@ func (w *configWalk) member(depth, base int) error {
 		case fact == factAutoMap:
 			w.c.autoMap, err = readAutoMap(l, false)
 			return err
-		case depth < maxConfigDepth && (hasSuffix(name, configSuffix) || string(name) == ropeScalingKey):
+		case depth < maxConfigDepth && (hasSuffix(name, configSuffix) || string(name) == ropeScalingKey || string(name) == ropeParametersKey):
 			w.span[depth+1].from, w.span[depth+1].to = base, len(w.path)
 			w.path = append(w.path, '.')
 			w.open[depth+1] = nil

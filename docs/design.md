@@ -775,10 +775,11 @@ States: `queued → starting → loading → ready → stopping → stopped`, an
 classified reason and the log tail.
 
 - **One load at a time.** Other requests wait in a queue; they are not refused.
-- **Prep runs alone.** While a prep job is reserved or runs, the fleet starts no engine. A start gets
-  `prep_job_running` with the job as `job`. A load on demand gets a failed load of class `prep_running`
-  at once, and nothing stops. A prep job asks the fleet again before its converter starts, and ends with
-  `prep_model_loaded` when an instance may run or a start is under way (D63).
+- **Prep runs alone.** While a prep job is reserved or runs, or the converter of an ended job may still
+  run, the fleet starts no engine. A start gets `prep_job_running` with the job as `job`. A load on
+  demand gets a failed load of class `prep_running` at once, and nothing stops. A swap reserves its
+  start before it stops the old model. A prep job asks the fleet again before its converter starts, and
+  ends with `prep_model_loaded` when an instance may run or a start is under way (D63, D74).
 - **Admission** uses the fit model with live numbers. An engine that sizes itself to the
   whole GPU is exclusive. Memory used by processes Spork did not start is counted.
 - **Eviction**: least recently used first, never a pinned model, never a model with a
@@ -1048,3 +1049,4 @@ edit old rows; supersede them.
 | D71 | 2026-12-21 | A version folder can be named by a build tag: `b<digits>` for upstream, and `b<digits>-mix-<commit>` for Unsloth. For upstream, Spork ignores the pre-release mark of a build release, because the project marks every build. | Otherwise no upstream build is ever the latest release or an update. |
 | D72 | 2026-12-21 | An install can carry extra archives of the same release. Each is checked by size and SHA-256 and unpacked beside the program. An engine can require files beside the program after the unpack; a miss is `runtime_library_missing`. | Upstream ships the CUDA runtime as a second archive (FN-50). |
 | D73 | 2026-12-21 | The advice texts for a failed load live in Go, in `internal/advisor`. The workbench shows the words that the daemon sends and holds only the labels around them. | One set of texts serves the page, the CLI and the API. A rule is tested beside the log excerpt that it matches. The advice holds no log text. |
+| D74 | 2026-12-21 | A converter that did not stop counts as a running conversion while the system reports its process alive, so the fleet starts no engine beside it. A swap reserves the start of the new model before it stops the old one; a conversion that reserved first refuses the swap, and the old model keeps serving. This supersedes the swap clause of D63. The gateway answers a load that a conversion refuses with `Retry-After: 60`. | A conversion and a model never run together, also after a failed stop. The owner keeps a model while a conversion holds the machine. Spork does not know when a conversion ends, and a retry each minute costs one answer from memory. |

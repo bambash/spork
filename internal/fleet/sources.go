@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/fit"
 )
 
 // ModelEntry is one model that the fleet can serve.
@@ -28,6 +29,11 @@ type ModelEntry struct {
 	Stamp string
 	// Demo says that the model is a pretend model of the fake engine.
 	Demo bool
+	// Fit holds the facts of the model that the fit model needs. The source
+	// fills it from what it read when it found the model, so a fit check
+	// reads no model file. A fact that the source did not find is zero,
+	// which the fit model reads as unknown.
+	Fit fit.Model
 }
 
 // ModelSource is where the fleet finds the models that it can serve.
