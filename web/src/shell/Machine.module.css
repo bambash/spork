@@ -31,7 +31,9 @@
    then wraps to the second line, and the height of one line cuts that line
    away. So a reading is shown whole or not at all. The readings are in the
    order of their priority: GPU memory, Windows RAM, GPU use. The space
-   between readings is a margin, not a gap, so the empty item adds none. */
+   between readings is a margin, not a gap, so the empty item adds none. The
+   empty item has the height of a line: a first line of no height would let
+   the second line show in its place. */
 .readings {
   display: flex;
   flex: 0 1 auto;
@@ -48,7 +50,9 @@
 .readings::before {
   content: "";
   flex: none;
+  align-self: flex-start;
   width: 0;
+  height: var(--leading-small);
 }
 
 .reading {
