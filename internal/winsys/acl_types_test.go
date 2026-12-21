@@ -45,6 +45,8 @@ func TestOwnerOnly(t *testing.T) {
 		{"owned by the system account", AccessList{Owner: TrusteeSystem, Protected: true, Entries: []AccessEntry{user, system, administrators}}, true},
 		{"owned by the administrators group", AccessList{Owner: TrusteeAdministrators, Protected: true, Entries: []AccessEntry{user, system, administrators}}, true},
 		{"owned by another account", AccessList{Owner: TrusteeOther, Protected: true, Entries: []AccessEntry{user, system, administrators}}, false},
+		{"owned by CREATOR OWNER", AccessList{Owner: TrusteeCreatorOwner, Protected: true, Entries: []AccessEntry{user, system, administrators}}, false},
+		{"owned by a kind the package does not know", AccessList{Owner: Trustee(99), Protected: true, Entries: []AccessEntry{user, system, administrators}}, false},
 		{"owner not read", AccessList{Protected: true, Entries: []AccessEntry{user, system, administrators}}, false},
 		{"the zero value", AccessList{}, false},
 		{"an entry that names no trustee", AccessList{Owner: TrusteeCurrentUser, Protected: true, Entries: []AccessEntry{user, {Allow: true, FullControl: true, Mask: fileAllAccess}}}, false},

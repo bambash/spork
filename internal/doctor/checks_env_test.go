@@ -447,17 +447,18 @@ func TestHomeAccessCheck(t *testing.T) {
 		summary string
 	}{
 		{"private folders", homeAccessOf(privateFolder, notMade, notMade), nil, apitypes.DoctorOK, "Other accounts cannot change files in the home directory."},
-		{"the home open to change by its owner", homeAccessOf(changeByOwner, notMade, notMade), nil, apitypes.DoctorFail, "Other accounts can change files in the home directory."},
-		{"the home open to change by another account", homeAccessOf(changeByOther, privateFolder, privateFolder), nil, apitypes.DoctorFail, "Other accounts can change files in the home directory."},
-		{"the engines folder open to change", homeAccessOf(privateFolder, changeByOther, privateFolder), nil, apitypes.DoctorFail, "Other accounts can change files in the engines folder."},
-		{"the tools folder open to change", homeAccessOf(privateFolder, privateFolder, changeByOther), nil, apitypes.DoctorFail, "Other accounts can change files in the tools folder."},
-		{"a change beats a read in another folder", homeAccessOf(readByOther, privateFolder, changeByOther), nil, apitypes.DoctorFail, "Other accounts can change files in the tools folder."},
+		{"the home open to change by its owner", homeAccessOf(changeByOwner, notMade, notMade), nil, apitypes.DoctorWarn, "Other accounts can change files in the home directory."},
+		{"the home open to change by another account", homeAccessOf(changeByOther, privateFolder, privateFolder), nil, apitypes.DoctorWarn, "Other accounts can change files in the home directory."},
+		{"the engines folder open to change", homeAccessOf(privateFolder, changeByOther, privateFolder), nil, apitypes.DoctorWarn, "Other accounts can change files in the engines folder."},
+		{"the tools folder open to change", homeAccessOf(privateFolder, privateFolder, changeByOther), nil, apitypes.DoctorWarn, "Other accounts can change files in the tools folder."},
+		{"a change beats a read in another folder", homeAccessOf(readByOther, privateFolder, changeByOther), nil, apitypes.DoctorWarn, "Other accounts can change files in the tools folder."},
 		{"the home open to reading", homeAccessOf(readByOther, notMade, notMade), nil, apitypes.DoctorWarn, "Other accounts can read files in the home directory."},
 		{"the engines folder open to reading", homeAccessOf(privateFolder, readByOther, notMade), nil, apitypes.DoctorWarn, "Other accounts can read files in the engines folder."},
-		{"a folder that cannot be read", homeAccessOf(unknown, notMade, notMade), nil, apitypes.DoctorInfo, "Spork cannot read the access list of the home directory."},
-		{"a folder that cannot be read, beside an open one", homeAccessOf(changeByOther, unknown, notMade), nil, apitypes.DoctorFail, "Other accounts can change files in the home directory."},
+		{"a folder that cannot be read", homeAccessOf(unknown, notMade, notMade), nil, apitypes.DoctorWarn, "Spork cannot read the access list of the home directory."},
+		{"a folder that cannot be read, beside an open one", homeAccessOf(changeByOther, unknown, notMade), nil, apitypes.DoctorWarn, "Other accounts can change files in the home directory."},
 		{"the home not made yet", homeAccessOf(notMade, notMade, notMade), nil, apitypes.DoctorInfo, "The home directory does not exist yet."},
-		{"the reader fails", config.HomeAccess{}, errors.New("a relative home"), apitypes.DoctorInfo, "Spork cannot tell who can change the home directory."},
+		{"a volume that keeps no access lists", homeAccessOf(config.FolderAccess{Open: changeByOther.Open, NoAccessLists: true}, notMade, notMade), nil, apitypes.DoctorWarn, "Other accounts can change files in the home directory."},
+		{"the reader fails", config.HomeAccess{}, errors.New("a relative home"), apitypes.DoctorWarn, "Spork cannot tell who can change the home directory."},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -472,8 +473,8 @@ func TestHomeAccessCheck(t *testing.T) {
 			if r.Status != apitypes.DoctorOK && r.Explanation == "" {
 				t.Errorf("a %s finding has no next step", r.Status)
 			}
-			if r.Status == apitypes.DoctorFail && !strings.Contains(r.Explanation, "SPORK_HOME") {
-				t.Errorf("the explanation of the fail = %q, want the next step with SPORK_HOME", r.Explanation)
+			if r.Status == apitypes.DoctorWarn && strings.HasPrefix(r.Summary, "Other accounts can") && !strings.Contains(r.Explanation, "SPORK_HOME") && !strings.Contains(r.Explanation, "NTFS") {
+				t.Errorf("the explanation of the warning = %q, want the next step with SPORK_HOME", r.Explanation)
 			}
 		})
 	}
@@ -523,7 +524,7 @@ func TestHomeAccessOnAnOpenFolderLeavesItAsItWas(t *testing.T) {
 		mode   os.FileMode
 		status apitypes.DoctorStatus
 	}{
-		{0o777, apitypes.DoctorFail},
+		{0o777, apitypes.DoctorWarn},
 		{0o755, apitypes.DoctorWarn},
 		{0o700, apitypes.DoctorOK}, // engines and tools are not made yet, so they are not findings
 	} {

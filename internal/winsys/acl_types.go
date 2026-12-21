@@ -82,7 +82,13 @@ func (l AccessList) OwnerOnly() bool {
 // account or the administrators group. The owner of a file can change its list
 // at any time, so only these three may own a file that holds a secret.
 func (l AccessList) OwnedByTrusted() bool {
-	return l.Owner != TrusteeOther
+	// Each trusted kind is named, so a kind added later is not trusted by default.
+	switch l.Owner {
+	case TrusteeCurrentUser, TrusteeSystem, TrusteeAdministrators:
+		return true
+	default:
+		return false
+	}
 }
 
 // InheritsOwnerOnly reports whether the list came from an owner-only folder

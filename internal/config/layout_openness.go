@@ -195,6 +195,10 @@ type FolderAccess struct {
 	// unknown: it is neither open nor private. A folder that does not exist
 	// yet has an Err that matches fs.ErrNotExist.
 	Err error
+	// NoAccessLists is true when the volume of the folder keeps no access lists.
+	// Such a folder reads as open to all, and no list of Spork can change that.
+	// It is false when the volume cannot be asked.
+	NoAccessLists bool
 }
 
 // HomeAccess holds the result of CheckHomeAccess: the home folder, then the
@@ -229,7 +233,13 @@ func checkHomeAccess(l Layout, ops folderOps) (HomeAccess, error) {
 	var out HomeAccess
 	for _, r := range roles {
 		open, err := folderOpenness(r.path, ops)
-		out.Folders = append(out.Folders, FolderAccess{Role: r.role, Open: open, Err: err})
+		folder := FolderAccess{Role: r.role, Open: open, Err: err}
+		if err == nil && ops.keeps != nil {
+			if keeps, kerr := ops.keeps(r.path); kerr == nil && !keeps {
+				folder.NoAccessLists = true
+			}
+		}
+		out.Folders = append(out.Folders, folder)
 	}
 	return out, nil
 }

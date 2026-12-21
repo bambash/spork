@@ -255,10 +255,17 @@ func TestEnsureGivesTheRunFolderATrustedOwner(t *testing.T) {
 	}
 }
 
-// setUsersEntryOn gives the users group the rights of a folder that the test
-// made, and removes the other entries of its list. The owner keeps the right
+// usersGrant is one entry for the users group in a list that a test sets.
+type usersGrant struct {
+	mode        windows.ACCESS_MODE
+	rights      windows.ACCESS_MASK
+	inheritance uint32
+}
+
+// setUsersEntries replaces the list of a folder that the test made with the
+// given entries for the users group, in that order. The owner keeps the right
 // to change the list, so the temporary folder can still be removed.
-func setUsersEntryOn(t *testing.T, path string, rights windows.ACCESS_MASK) {
+func setUsersEntries(t *testing.T, path string, grants ...usersGrant) {
 	t.Helper()
 	users, err := windows.CreateWellKnownSid(windows.WinBuiltinUsersSid)
 	if err != nil {
@@ -267,21 +274,32 @@ func setUsersEntryOn(t *testing.T, path string, rights windows.ACCESS_MASK) {
 	var pinner runtime.Pinner
 	pinner.Pin(users)
 	defer pinner.Unpin()
-	list, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{{
-		AccessPermissions: rights,
-		AccessMode:        windows.GRANT_ACCESS,
-		Inheritance:       windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT,
-		Trustee: windows.TRUSTEE{
-			TrusteeForm:  windows.TRUSTEE_IS_SID,
-			TrusteeValue: windows.TrusteeValueFromSID(users),
-		},
-	}}, nil)
+	entries := make([]windows.EXPLICIT_ACCESS, 0, len(grants))
+	for _, g := range grants {
+		entries = append(entries, windows.EXPLICIT_ACCESS{
+			AccessPermissions: g.rights,
+			AccessMode:        g.mode,
+			Inheritance:       g.inheritance,
+			Trustee: windows.TRUSTEE{
+				TrusteeForm:  windows.TRUSTEE_IS_SID,
+				TrusteeValue: windows.TrusteeValueFromSID(users),
+			},
+		})
+	}
+	list, err := windows.ACLFromEntries(entries, nil)
 	if err != nil {
 		t.Fatalf("SetEntriesInAclW: %v", err)
 	}
 	if err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION, nil, nil, list, nil); err != nil {
 		t.Fatalf("SetNamedSecurityInfoW: %v", err)
 	}
+}
+
+// setUsersEntryOn gives the users group the rights of a folder that the test
+// made, with inheritance to what is made inside it.
+func setUsersEntryOn(t *testing.T, path string, rights windows.ACCESS_MASK) {
+	t.Helper()
+	setUsersEntries(t, path, usersGrant{windows.GRANT_ACCESS, rights, windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT})
 }
 
 // TestCheckHomeAccessOnWindows reads three folders that the test makes: one
@@ -330,6 +348,59 @@ func TestCheckHomeAccessOnWindows(t *testing.T) {
 			}
 			if after := accessOf(t, tt.home); !reflect.DeepEqual(before, after) {
 				t.Errorf("the check changed the access list: before %+v, after %+v", before, after)
+			}
+		})
+	}
+}
+
+// TestCheckHomeAccessOnWindowsEntryKinds reads folders whose lists hold an
+// inherit-only entry, a deny entry beside an allow entry, and the default list
+// of a folder made in the temporary folder.
+func TestCheckHomeAccessOnWindowsEntryKinds(t *testing.T) {
+	dir := needAccessLists(t)
+
+	inheritOnly := filepath.Join(dir, "inherit-only")
+	if err := os.Mkdir(inheritOnly, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	setUsersEntries(t, inheritOnly, usersGrant{windows.GRANT_ACCESS, windows.FILE_GENERIC_WRITE,
+		windows.CONTAINER_INHERIT_ACE | windows.OBJECT_INHERIT_ACE | windows.INHERIT_ONLY_ACE})
+
+	deniedBeside := filepath.Join(dir, "denied-beside")
+	if err := os.Mkdir(deniedBeside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// The deny entry comes first, so it applies before the allow entry.
+	setUsersEntries(t, deniedBeside,
+		usersGrant{windows.DENY_ACCESS, windows.FILE_WRITE_DATA, windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT},
+		usersGrant{windows.GRANT_ACCESS, windows.FILE_GENERIC_READ, windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT})
+
+	fresh := filepath.Join(dir, "fresh")
+	if err := os.Mkdir(fresh, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name          string
+		home          string
+		change, reads bool
+	}{
+		{"an inherit-only write entry for users", inheritOnly, true, false},
+		{"a deny entry beside an allow entry", deniedBeside, false, true},
+		{"the default list of a new folder", fresh, false, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := CheckHomeAccess(Layout{Home: tt.home})
+			if err != nil {
+				t.Fatalf("CheckHomeAccess: %v", err)
+			}
+			home := got.Folders[0]
+			if home.Err != nil {
+				t.Fatalf("the home is unknown: %v", home.Err)
+			}
+			if home.Open.Change != tt.change || home.Open.Read != tt.reads {
+				t.Errorf("Change=%v Read=%v, want %v and %v; list %+v", home.Open.Change, home.Open.Read, tt.change, tt.reads, accessOf(t, tt.home))
 			}
 		})
 	}

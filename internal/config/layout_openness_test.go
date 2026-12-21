@@ -79,6 +79,7 @@ func TestAccessOpenness(t *testing.T) {
 		{"owned by the system account", winsys.AccessList{Owner: winsys.TrusteeSystem, Protected: true, Entries: trusted()}, Openness{}},
 		{"owned by the administrators group", winsys.AccessList{Owner: winsys.TrusteeAdministrators, Protected: true, Entries: trusted()}, Openness{}},
 		{"owned by another account", winsys.AccessList{Owner: winsys.TrusteeOther, Protected: true, Entries: trusted()}, ownerOpen},
+		{"owned by CREATOR OWNER", winsys.AccessList{Owner: winsys.TrusteeCreatorOwner, Protected: true, Entries: trusted()}, ownerOpen},
 		{"owner not read", winsys.AccessList{Protected: true, Entries: trusted()}, ownerOpen},
 		{"the zero value", winsys.AccessList{}, ownerOpen},
 		{"no entry at all, owned by the user", owned(), Openness{}},
@@ -237,7 +238,8 @@ func TestModeOpenness(t *testing.T) {
 		{"0600, the owner only", 0o600, true, Openness{}},
 		{"0700, owned by another account", 0o700, false, ownerChange},
 		{"0755, owned by another account", 0o755, false, Openness{Change: true, Read: true, Reason: ownerChange.Reason}},
-		{"the sticky bit does not count", 0o1700, true, Openness{}},
+		{"0o1700, the sticky bit and no group or other bit", 0o1700, true, Openness{}},
+		{"0o1777, the sticky bit and everyone writes", 0o1777, true, changeAndRead(changeGroup.Reason)},
 	}
 	for _, tt := range tests {
 		if got := modeOpenness(tt.mode, tt.trusted); got != tt.want {
@@ -421,5 +423,46 @@ func TestCheckHomeAccessOnLinux(t *testing.T) {
 		if !errors.Is(folder.Err, fs.ErrNotExist) {
 			t.Errorf("%s: error %v, want fs.ErrNotExist", folder.Role, folder.Err)
 		}
+	}
+}
+
+// fakeKeeps answers the volume question of the rule for the folders of a
+// fake set. A folder that is not listed keeps access lists.
+func fakeKeeps(noLists ...string) func(string) (bool, error) {
+	return func(path string) (bool, error) {
+		for _, p := range noLists {
+			if p == path {
+				return false, nil
+			}
+		}
+		return true, nil
+	}
+}
+
+// TestCheckHomeAccessFlagsAVolumeWithoutAccessLists checks that a folder on a
+// volume that keeps no access lists is flagged, and that a volume that cannot
+// be asked is not.
+func TestCheckHomeAccessFlagsAVolumeWithoutAccessLists(t *testing.T) {
+	l := homeLayout(t)
+	f := fakeFolders{open: map[string]Openness{l.Home: {}, l.EnginesDir(): {}}}
+	ops := f.ops()
+	ops.keeps = fakeKeeps(l.Home)
+	got, err := checkHomeAccess(l, ops)
+	if err != nil {
+		t.Fatalf("checkHomeAccess: %v", err)
+	}
+	if !got.Folders[0].NoAccessLists {
+		t.Error("the home on a volume without access lists is not flagged")
+	}
+	if got.Folders[1].NoAccessLists {
+		t.Error("the engines folder on a volume with access lists is flagged")
+	}
+	ops.keeps = func(string) (bool, error) { return false, errors.New("no answer") }
+	got, err = checkHomeAccess(l, ops)
+	if err != nil {
+		t.Fatalf("checkHomeAccess: %v", err)
+	}
+	if got.Folders[0].NoAccessLists {
+		t.Error("a volume that cannot be asked is flagged")
 	}
 }
