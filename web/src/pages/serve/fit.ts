@@ -19,6 +19,9 @@ import { type StringKey, type Translate } from "../../strings";
 import { formatAmount } from "../../ui/format";
 import type { StartOptions } from "./settings";
 
+/** The query key of a verdict. The query adds the model ID, the options and the settings read. */
+export const FIT_MODEL_KEY = "fit.model";
+
 /** The wait after an edit of the settings before the page asks for a verdict. */
 export const FIT_DEBOUNCE_MS = 400;
 
@@ -330,7 +333,7 @@ export function useModelFit(
   const client = useApiClient();
   const state = useSessionState();
   return useQuery({
-    queryKey: ["fit.model", id ?? "", optionsKey ?? "", settingsRead],
+    queryKey: [FIT_MODEL_KEY, id ?? "", optionsKey ?? "", settingsRead],
     queryFn: ({ signal }) =>
       client.request<FitAnswer>("POST", `/models/${encodeURIComponent(id ?? "")}/fit`, {
         body: { options: JSON.parse(optionsKey ?? "{}") as FitRequest["options"] } satisfies Partial<FitRequest>,

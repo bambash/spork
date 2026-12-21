@@ -57,3 +57,20 @@
   padding: 0;
   list-style: none;
 }
+
+/* The verdict and the line that covers it share one grid cell, so the box keeps the verdict's height. */
+.panel > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+
+/* The verdict of other settings: it keeps its box, and nothing shows of it. */
+.covered {
+  visibility: hidden;
+}
+
+.checking {
+  align-self: start;
+  margin: 0;
+  color: var(--ink-2);
+}

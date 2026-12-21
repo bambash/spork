@@ -90,7 +90,11 @@ function ModelRow({ model, instance, open, buttonRef, onToggle, onEscape, fit, c
           {view !== undefined || model.demo || fitTone !== null ? (
             <span className={styles.badges}>
               {view !== undefined ? <Status tone={view.tone}>{t(view.text)}</Status> : null}
-              {fit !== null && fitTone !== null ? <Status tone={fitTone}>{labelWord(t, fit)}</Status> : null}
+              {fit !== null && fitTone !== null ? (
+                <span className={styles.fitBadge}>
+                  <Status tone={fitTone}>{labelWord(t, fit)}</Status>
+                </span>
+              ) : null}
               {model.demo ? <Badge>{t("serve.demo")}</Badge> : null}
             </span>
           ) : null}

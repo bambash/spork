@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
@@ -10,6 +10,7 @@ import { ApiProvider } from "../../api/provider";
 import { PLAIN_SPEECH_KEY, PrefsProvider } from "../../app/prefs";
 import { signedInApi, testApi, type TestApi } from "../../test/api";
 import { FakeDaemon, fakeInstance, fakeModel } from "../../test/fakeDaemon";
+import { FIT_DEBOUNCE_MS, FIT_SETTLING_MS } from "./fit";
 import { settleUntil } from "../../test/sessionEnv";
 import serveStyles from "./Serve.module.css";
 import { Serve } from "./Serve";
@@ -842,41 +843,143 @@ describe("Serve: the fit of a model before a load", () => {
     expect(screen.getByRole("button", { name: "Load" })).toBeEnabled();
   });
 
-  test("a slow answer for older settings does not replace the newer one", async () => {
-    const user = userEvent.setup();
-    const daemon = new FakeDaemon();
-    let release: () => void = () => undefined;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const fetch = withFit(daemon, async (input, init) => {
-      if (isListRequest(input, init)) {
-        return json(listOf("fits"));
-      }
-      if (isVerdictRequest(input, init)) {
-        const options = sentOptions(init);
-        if (options.context === 2048) {
-          // The older settings: the answer comes last, after the newer one.
-          await gate;
-          return json(verdictOf("will_not_fit", "smaller_model", "gpu_memory"));
+  test("a late answer for older settings never replaces the answer for the newer settings", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const daemon = new FakeDaemon();
+      const sent: string[] = [];
+      let releaseOld: () => void = () => undefined;
+      const oldGate = new Promise<void>((resolve) => {
+        releaseOld = resolve;
+      });
+      const fetch = withFit(daemon, async (input, init) => {
+        if (isListRequest(input, init)) {
+          return json(listOf("will_not_fit"));
         }
-        if (options.context === 4096) {
-          return json(verdictOf("tight", "shorter_context"));
+        if (isVerdictRequest(input, init)) {
+          const options = sentOptions(init);
+          sent.push(JSON.stringify(options));
+          if (options.context === 2048) {
+            // The older settings: the answer arrives only after the newer one has been shown.
+            await oldGate;
+            return json(verdictOf("will_not_fit", "smaller_model", "gpu_memory"));
+          }
+          if (options.context === 4096) {
+            return json(verdictOf("tight", "shorter_context"));
+          }
+          return json(verdictOf("fits", null));
         }
+        return null;
+      });
+      await renderServe(daemon, fetch);
+      const box = await openRow(user);
+      await screen.findByText("Fits this machine with these settings.");
+
+      await user.clear(box);
+      await user.type(box, "2048");
+      await vi.advanceTimersByTimeAsync(FIT_DEBOUNCE_MS);
+      await waitFor(() => expect(sent).toContain('{"context":2048}'));
+      // The request for these settings is on its way: the page shows that it checks, not the old verdict.
+      expect(screen.getByText("Checking…")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /^Demo Chat 1B/ })).not.toHaveTextContent("Will not fit");
+
+      await user.clear(box);
+      await user.type(box, "4096");
+      await vi.advanceTimersByTimeAsync(FIT_DEBOUNCE_MS);
+      await screen.findByText("This load may fail.");
+
+      releaseOld();
+      await vi.advanceTimersByTimeAsync(FIT_DEBOUNCE_MS);
+      expect(screen.getByText("This load may fail.")).toBeInTheDocument();
+      expect(screen.queryByText("This load will fail.")).not.toBeInTheDocument();
+      expect(screen.queryByText("Checking…")).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("saving or clearing the settings asks for the verdict and the list again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const daemon = new FakeDaemon();
+      // The answer for the form's unchanged settings follows nextLabel, so a new request shows a new answer.
+      let nextLabel = "fits";
+      let listReads = 0;
+      const sent: string[] = [];
+      const fetch = withFit(daemon, (input, init) => {
+        if (isListRequest(input, init)) {
+          listReads += 1;
+          return json(listOf("fits"));
+        }
+        if (isVerdictRequest(input, init)) {
+          const options = sentOptions(init);
+          sent.push(JSON.stringify(options));
+          if (options.context === 4096) {
+            return json(verdictOf("will_not_fit", "smaller_model", "gpu_memory"));
+          }
+          return json(nextLabel === "fits" ? verdictOf("fits", null) : verdictOf("tight", "shorter_context"));
+        }
+        return null;
+      });
+      await renderServe(daemon, fetch);
+      const box = await openRow(user);
+      await screen.findByText("Fits this machine with these settings.");
+
+      await user.clear(box);
+      await user.type(box, "4096");
+      await vi.advanceTimersByTimeAsync(FIT_DEBOUNCE_MS);
+      await screen.findByText("This load will fail.");
+
+      // Save: the form now holds the saved settings, so it sends {} again. Its verdict must be asked again.
+      nextLabel = "tight";
+      const readsBeforeSave = listReads;
+      await user.click(screen.getByRole("button", { name: "Save for this model" }));
+      await waitFor(() => expect(sent.filter((options) => options === "{}")).toHaveLength(2));
+      await screen.findByText("This load may fail.");
+      expect(listReads).toBeGreaterThan(readsBeforeSave);
+
+      // Clear: the form is back at the defaults, so it sends {} again, and the new verdict is asked again.
+      nextLabel = "fits";
+      const readsBeforeClear = listReads;
+      await user.click(await screen.findByRole("button", { name: "Clear saved settings" }));
+      await waitFor(() => expect(sent.filter((options) => options === "{}")).toHaveLength(3));
+      await screen.findByText("Fits this machine with these settings.");
+      expect(listReads).toBeGreaterThan(readsBeforeClear);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("a verdict that keeps settling is asked for at most six times", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const daemon = new FakeDaemon();
+      let verdictReads = 0;
+      const fetch = withFit(daemon, (input, init) => {
+        if (isListRequest(input, init)) {
+          return json(listOf("fits"));
+        }
+        if (isVerdictRequest(input, init)) {
+          verdictReads += 1;
+          return json({ model: "demo-chat", engine: "fake", basis: null, verdict: null, unavailable: "machine_settling", shown: null });
+        }
+        return null;
+      });
+      await renderServe(daemon, fetch);
+      await openRow(user);
+      await vi.advanceTimersByTimeAsync(FIT_DEBOUNCE_MS);
+      await waitFor(() => expect(verdictReads).toBe(1));
+      // Each settling answer schedules the next ask, FIT_SETTLING_MS later, until the sixth answer.
+      for (let step = 0; step < 10; step += 1) {
+        await vi.advanceTimersByTimeAsync(FIT_SETTLING_MS);
       }
-      return null;
-    });
-    await renderServe(daemon, fetch);
-    const box = await openRow(user);
-    await user.clear(box);
-    await user.type(box, "2048");
-    await new Promise((resolve) => setTimeout(resolve, 600));
-    await user.clear(box);
-    await user.type(box, "4096");
-    await screen.findByText("This load may fail.");
-    release();
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(screen.getByText("This load may fail.")).toBeInTheDocument();
-    expect(screen.queryByText("This load will fail.")).not.toBeInTheDocument();
+      expect(verdictReads).toBe(6);
+      expect(screen.getByText("Spork has no fresh memory reading yet. Open this row again in a moment.")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -195,11 +195,19 @@ export function Serve() {
     modelSettings.data !== undefined,
   );
   const fitLabels = useMemo(() => labelsOf(fitList.data), [fitList.data]);
-  // The header of the open row shows the verdict of its settings once it has loaded.
+  // The header of the open row shows the verdict of its settings once it has loaded. While an answer for
+  // other settings is on show (placeholder data), the header shows no label: that answer is not for the form.
   const openLabel =
     fitModel.data !== undefined && fitModel.data.model === openId ? (fitModel.data.verdict?.label ?? null) : null;
-  const fitOf = (model: Model): string | null =>
-    model.id === openId && openLabel !== null ? openLabel : (fitLabels.get(model.id) ?? null);
+  const fitOf = (model: Model): string | null => {
+    if (model.id !== openId) {
+      return fitLabels.get(model.id) ?? null;
+    }
+    if (fitModel.isPlaceholderData) {
+      return null;
+    }
+    return openLabel ?? fitLabels.get(model.id) ?? null;
+  };
   const reportFit = (id: string, options: StartOptions | null, changed: boolean): void => {
     const key = optionsKeyOf(options, changed);
     setFitDraft(key === null ? null : { id, key });
@@ -434,6 +442,7 @@ export function Serve() {
                     model={model.id}
                     answer={fitModel.data}
                     busy={fitModel.isFetching || fitModel.isPlaceholderData}
+                    checking={fitModel.isPlaceholderData}
                   />
                 }
               />

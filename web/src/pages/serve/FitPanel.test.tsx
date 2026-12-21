@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 
@@ -196,5 +196,36 @@ describe("FitPanel", () => {
     const { container } = panel(answerOf(), true);
     expect(screen.getByText(t("serve.fit.line.fits"))).toBeInTheDocument();
     expect(container.firstElementChild).toHaveAttribute("aria-busy", "true");
+  });
+
+  test("an answer for other settings is covered by Checking, and keeps its box", () => {
+    const { container } = render(
+      <PrefsProvider>
+        <FitPanel model={MODEL} answer={answerOf()} busy checking />
+      </PrefsProvider>,
+    );
+    expect(screen.getByText(t("serve.fit.checking"))).toBeInTheDocument();
+    // The verdict stays in the box, hidden from the reader: it is not shown as current.
+    const covered = container.querySelector('div[aria-hidden="true"]');
+    expect(covered).not.toBeNull();
+    expect(covered).toHaveTextContent(t("serve.fit.line.fits"));
+  });
+
+  test("the panel shows no Checking line while the answer is current", () => {
+    const { container } = panel(answerOf());
+    expect(screen.queryByText(t("serve.fit.checking"))).not.toBeInTheDocument();
+    expect(container.querySelector('div[aria-hidden="true"]')).toBeNull();
+  });
+
+  test("the field note of a part of a sum is not on the page", () => {
+    const limits = FIVE.map((code) =>
+      limitOf(code, {
+        terms: [{ code: "weights_gpu", bytes: 1_000, source: "measured", refuses: false, field_note: "FN-46" }],
+      }),
+    );
+    const { container } = panel(answerOf({ verdict: verdictOf("fits", { limits }) }));
+    fireEvent.click(screen.getByRole("button", { name: "How Spork checked" }));
+    expect(container.textContent).not.toContain("FN-46");
+    expect(container.textContent).not.toContain("Field note");
   });
 });

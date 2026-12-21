@@ -28,6 +28,11 @@ export interface FitPanelProps {
   readonly answer: FitAnswer | undefined;
   /** True while a newer answer is on its way. The panel keeps the last answer and marks itself busy. */
   readonly busy: boolean;
+  /**
+   * True while the answer on show is for other settings than the form now has.
+   * The verdict is covered by a line that says so; the box keeps its height.
+   */
+  readonly checking?: boolean;
 }
 
 // The tone of a label that reads as a status. The quiet labels have no tone.
@@ -69,12 +74,7 @@ function LimitTrail({ t, limit }: { readonly t: Translate; readonly limit: FitLi
       {limit.terms.length === 0 ? null : (
         <LeaderList
           items={limit.terms.map((term) => ({
-            label: [
-              t("serve.fit.trail.termSource", { term: termWord(t, term.code), source: sourceWord(t, term.source) }),
-              term.field_note === "" ? "" : t("serve.fit.trail.note", { note: term.field_note }),
-            ]
-              .filter((part) => part !== "")
-              .join(", "),
+            label: t("serve.fit.trail.termSource", { term: termWord(t, term.code), source: sourceWord(t, term.source) }),
             value: sized(t, term.bytes),
           }))}
           unknownText={t("serve.fit.trail.unknown")}
@@ -89,7 +89,7 @@ function LimitTrail({ t, limit }: { readonly t: Translate; readonly limit: FitLi
  * that explains it, one next step, and the arithmetic in a closed disclosure.
  * A fit is advice. The panel never disables Load and never changes a setting.
  */
-export function FitPanel({ model, answer, busy }: FitPanelProps) {
+export function FitPanel({ model, answer, busy, checking = false }: FitPanelProps) {
   const t = useT();
   // No answer, or an answer for another model: the panel shows nothing.
   if (answer === undefined || answer.model !== model) {
@@ -169,35 +169,39 @@ export function FitPanel({ model, answer, busy }: FitPanelProps) {
 
   return (
     <div className={styles.panel} aria-busy={busy || undefined}>
-      {body}
-      {answer.basis === "before_load" && basis !== null ? <p className={styles.quiet}>{basis}</p> : null}
-      <Disclosure label={t("serve.fit.trail.title")} lazy>
-        <div className={styles.trail}>
-          <p className={styles.quiet}>{t("serve.fit.trail.intro")}</p>
-          {answer.basis === "current" && basis !== null ? <p className={styles.quiet}>{basis}</p> : null}
-          <p className={styles.quiet}>
-            {contextTokens === null
-              ? t("serve.fit.trail.unknown")
-              : t("serve.fit.trail.context", { tokens: formatAmount(contextTokens) })}
-          </p>
-          {verdict.limits.map((entry) => (
-            <LimitTrail key={entry.code} t={t} limit={entry} />
-          ))}
-          {verdict.largest_context.map((entry) => (
-            <p key={`${entry.k_type}/${entry.v_type}`} className={styles.quiet}>
-              {contextLine(t, entry)}
+      {/* While the answer is for other settings, the verdict is hidden but keeps its box. */}
+      <div className={checking ? styles.covered : undefined} aria-hidden={checking || undefined}>
+        {body}
+        {answer.basis === "before_load" && basis !== null ? <p className={styles.quiet}>{basis}</p> : null}
+        <Disclosure label={t("serve.fit.trail.title")} lazy>
+          <div className={styles.trail}>
+            <p className={styles.quiet}>{t("serve.fit.trail.intro")}</p>
+            {answer.basis === "current" && basis !== null ? <p className={styles.quiet}>{basis}</p> : null}
+            <p className={styles.quiet}>
+              {contextTokens === null
+                ? t("serve.fit.trail.unknown")
+                : t("serve.fit.trail.context", { tokens: formatAmount(contextTokens) })}
             </p>
-          ))}
-          <p className={styles.quiet}>{planWord(t, verdict.engine_plan)}</p>
-          {verdict.reasons.length === 0 ? null : (
-            <ul className={styles.reasons}>
-              {verdict.reasons.map((code) => (
-                <li key={code}>{reasonSentence(t, code)}</li>
-              ))}
-            </ul>
-          )}
-        </div>
-      </Disclosure>
+            {verdict.limits.map((entry) => (
+              <LimitTrail key={entry.code} t={t} limit={entry} />
+            ))}
+            {verdict.largest_context.map((entry) => (
+              <p key={`${entry.k_type}/${entry.v_type}`} className={styles.quiet}>
+                {contextLine(t, entry)}
+              </p>
+            ))}
+            <p className={styles.quiet}>{planWord(t, verdict.engine_plan)}</p>
+            {verdict.reasons.length === 0 ? null : (
+              <ul className={styles.reasons}>
+                {verdict.reasons.map((code) => (
+                  <li key={code}>{reasonSentence(t, code)}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </Disclosure>
+      </div>
+      {checking ? <p className={styles.checking}>{t("serve.fit.checking")}</p> : null}
     </div>
   );
 }
