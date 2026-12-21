@@ -72,7 +72,8 @@ func TestCertShowPrintsBothFingerprints(t *testing.T) {
 		"  Fingerprint  " + info.Fingerprint + "\n",
 		"  Addresses    127.0.0.1, 192.168.1.20\n",
 		"  Network      https://192.168.1.20:41234/\n",
-		"Compare the fingerprint of the authority with the one that the browser of the other device shows.\n",
+		"On a browser warning page, compare the workbench certificate fingerprint.\n",
+		"When you install the certificate authority on a device, compare the authority fingerprint.\n",
 	}
 	for _, want := range wantRows {
 		if !strings.Contains(out, want) {
