@@ -70,10 +70,10 @@ describe("the Doctor page", () => {
     expect(leaderValue(counts, "OK")).toBe("1");
   });
 
-  test("shows each finding in its group, with its status in words, its explanation and its field note as text", async () => {
+  test("shows the findings that need attention first, in full, with their status in words", async () => {
     await renderDoctor();
-    const machine = await screen.findByRole("region", { name: "This machine" });
-    const finding = within(machine).getByRole("listitem", { name: "Sample switch" });
+    const attention = await screen.findByRole("region", { name: "Needs attention" });
+    const finding = within(attention).getByRole("listitem", { name: "Sample switch" });
     expect(within(finding).getByText("Warning")).toBeInTheDocument();
     expect(within(finding).getByText("The sample switch is off.")).toBeInTheDocument();
     expect(
@@ -81,11 +81,29 @@ describe("the Doctor page", () => {
     ).toBeInTheDocument();
     expect(within(finding).getByText("Field notes: sample-switch")).toBeInTheDocument();
     expect(within(finding).queryByRole("link")).not.toBeInTheDocument();
+    // The attention section comes before the groups, so a problem is never below a passing check.
+    expect(screen.getAllByRole("region")[0]).toBe(attention);
+  });
 
-    const spork = screen.getByRole("region", { name: "Spork itself" });
-    const ok = within(spork).getByRole("listitem", { name: "Sample folder" });
-    expect(within(ok).getByText("OK")).toBeInTheDocument();
-    expect(within(ok).queryByText("Field notes:", { exact: false })).not.toBeInTheDocument();
+  test("shows a passing finding as its title and status, and opens to its detail", async () => {
+    const user = userEvent.setup();
+    await renderDoctor();
+    const spork = await screen.findByRole("region", { name: "Spork itself" });
+    const button = within(spork).getByRole("button", { name: "Sample folder" });
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(within(spork).getByText("OK")).toBeInTheDocument();
+    expect(within(spork).queryByText("The sample folder can be written.")).not.toBeInTheDocument();
+    await user.click(button);
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    expect(within(spork).getByText("The sample folder can be written.")).toBeInTheDocument();
+  });
+
+  test("says so when no finding needs attention", async () => {
+    const daemon = new FakeDaemon();
+    daemon.doctorReport = fakeCleanReport();
+    await renderDoctor(daemon);
+    const attention = await screen.findByRole("region", { name: "Needs attention" });
+    expect(within(attention).getByText("No finding needs attention.")).toBeInTheDocument();
   });
 
   test("shows the evidence on request", async () => {
@@ -236,7 +254,10 @@ describe("the fix flow", () => {
       ],
     });
     await renderDoctor(daemon);
-    const finding = await findFinding("Sample switch");
+    // A passing finding is compact: it opens in place first.
+    const machine = await screen.findByRole("region", { name: "This machine" });
+    await user.click(within(machine).getByRole("button", { name: "Sample switch" }));
+    const finding = within(machine).getByRole("group", { name: "Sample switch" });
     expect(within(finding).getByText("This fix is applied. Undo puts the old value back.")).toBeInTheDocument();
     expect(within(finding).queryByRole("button", { name: "Preview the fix" })).not.toBeInTheDocument();
     await user.click(within(finding).getByRole("button", { name: "Undo" }));

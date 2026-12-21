@@ -52,3 +52,9 @@
   font: var(--type-small);
   font-weight: var(--weight-strong);
 }
+
+.network {
+  display: grid;
+  gap: var(--space-6);
+  min-width: 0;
+}

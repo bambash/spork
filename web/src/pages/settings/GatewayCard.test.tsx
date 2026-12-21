@@ -103,7 +103,16 @@ async function renderSettings(gateway = new FakeGateway()) {
       </PrefsProvider>
     </Router>,
   );
+  await openNetwork();
   return gateway;
+}
+
+/** Opens Gateway and network settings, as a person does. Some saved values open it by themselves, so it is opened only when closed. */
+async function openNetwork(): Promise<void> {
+  const button = await screen.findByRole("button", { name: /Gateway and network settings/ });
+  if (button.getAttribute("aria-expanded") === "false") {
+    await userEvent.setup().click(button);
+  }
 }
 
 /** The Gateway card of the page. The workbench cards of the same page have the same controls, so these queries stay inside this card. */

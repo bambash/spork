@@ -84,7 +84,7 @@ The `keys` commands work whether Spork runs or not.
 A request can name a model that is not loaded. When the engine of that model is in the setting
 `gateway.on_demand_engines`, the gateway loads it, and the request waits.
 
-By default only Basalt models load on demand. To choose the engines, use **Load on demand** on the **Settings** page.
+By default only Basalt models load on demand. To choose the engines, use **Load on demand** under **Gateway and network settings** on the **Settings** page.
 
 A load on demand unloads the model that runs, once no request for it is in flight. It never unloads
 a pinned model. While the model loads:
@@ -161,7 +161,7 @@ needs a key, also from this machine, except the health check.
 **The connection is not encrypted.** Anybody who can watch the network can read the keys, the prompts, and the replies. Use this only on a network that you trust.
 
 1. Create a key, if none exists. Spork refuses a network address while no key exists.
-2. Open the **Settings** page. Under **Gateway**, set **Address** to **Every address**, or to **One
+2. Open the **Settings** page, then **Gateway and network settings**. Under **Gateway**, set **Address** to **Every address**, or to **One
    address** with an IP address of this machine.
    - Save.
    - Spork listens on the new address at once.

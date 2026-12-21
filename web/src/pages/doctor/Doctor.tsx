@@ -12,11 +12,26 @@ import { Section } from "../../ui/Section";
 import { Spinner } from "../../ui/Spinner";
 import { isNotAvailable } from "../serve/fleet";
 import { messageOf } from "../serve/Serve";
-import { countByStatus, gradeOf, reportText, STATUS_ORDER, statusView, useDoctorReport, useRunDoctor } from "./report";
+import { DoctorFail, DoctorWarn, type DoctorFinding } from "../../api/types.gen";
+import {
+  attentionFindings,
+  countByStatus,
+  gradeOf,
+  reportText,
+  STATUS_ORDER,
+  statusView,
+  useDoctorReport,
+  useRunDoctor,
+} from "./report";
 import { Finding } from "./Finding";
 import styles from "./Doctor.module.css";
 
 type CopyState = "idle" | "copied" | "byHand";
+
+/** A finding needs attention when its status is warn or fail. */
+function needsAttention(finding: DoctorFinding): boolean {
+  return finding.status === DoctorWarn || finding.status === DoctorFail;
+}
 
 /**
  * The button that copies the report as plain text. Where the browser does
@@ -126,6 +141,11 @@ export function Doctor() {
   }
 
   const counts = countByStatus(data);
+  const attention = attentionFindings(data);
+  // A group shows its findings that do not need attention. Those are compact.
+  const others = data.groups
+    .map((group) => ({ ...group, findings: group.findings.filter((finding) => !needsAttention(finding)) }))
+    .filter((group) => group.findings.length > 0);
   return (
     <div className={styles.doctor}>
       <div className={styles.summary}>
@@ -155,11 +175,22 @@ export function Doctor() {
         </div>
       </div>
       {data.groups.length === 0 ? <EmptyState title={t("doctor.empty")} /> : null}
-      {data.groups.map((group) => (
+      <Section title={t("doctor.attention.title")}>
+        {attention.length > 0 ? (
+          <ul className={styles.findings}>
+            {attention.map((finding) => (
+              <Finding key={finding.check} finding={finding} />
+            ))}
+          </ul>
+        ) : (
+          <p className={styles.quiet}>{t("doctor.attention.none")}</p>
+        )}
+      </Section>
+      {others.map((group) => (
         <Section key={group.id} title={group.title}>
           <ul className={styles.findings}>
             {group.findings.map((finding) => (
-              <Finding key={finding.check} finding={finding} />
+              <Finding key={finding.check} finding={finding} compact />
             ))}
           </ul>
         </Section>

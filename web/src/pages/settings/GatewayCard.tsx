@@ -1,6 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 
-import type { GatewaySettings } from "../../api/types.gen";
+import type { GatewaySettings as GatewayState } from "../../api/types.gen";
 import { useT } from "../../strings";
 import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
@@ -32,7 +32,7 @@ interface LocalProblem {
 }
 
 /** Where the gateway listens now, with the URLs that clients use. */
-function Listening({ settings }: { readonly settings: GatewaySettings }) {
+function Listening({ settings }: { readonly settings: GatewayState }) {
   const t = useT();
   if (settings.client_urls.length === 0) {
     return <Notice kind="caution" title={t("settings.gateway.notListening")} />;
@@ -48,7 +48,7 @@ function Listening({ settings }: { readonly settings: GatewaySettings }) {
 }
 
 /** The form. It mounts when the saved values are there, and takes them as its first values. */
-function GatewayForm({ saved }: { readonly saved: GatewaySettings }) {
+function GatewayForm({ saved }: { readonly saved: GatewayState }) {
   const t = useT();
   const save = useSaveGateway();
   const keys = useGatewayKeys();
@@ -192,13 +192,26 @@ function GatewayForm({ saved }: { readonly saved: GatewaySettings }) {
           {t("settings.gateway.fallback.body", { host: saved.host })}
         </Notice>
       ) : null}
-      <Listening settings={saved} />
     </form>
   );
 }
 
-/** The Gateway card of the Settings page: where the gateway listens, and the form that moves it. */
-export function GatewayCard() {
+/**
+ * Where the gateway listens now, with the URLs that clients use. It sits
+ * under Connect a client, so a person sees the address first. It shows
+ * nothing while the value is read or when the service does not exist: the
+ * form under Gateway and network settings shows those states.
+ */
+export function GatewayStatus() {
+  const settings = useGatewaySettings();
+  if (settings.data === undefined) {
+    return null;
+  }
+  return <Listening settings={settings.data} />;
+}
+
+/** The gateway form in its card: the address, the port and the engines that load on demand. */
+export function GatewaySettings() {
   const t = useT();
   const settings = useGatewaySettings();
   let body: ReactNode;
