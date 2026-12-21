@@ -1300,6 +1300,16 @@ export interface EngineRelease {
    */
   archive_bytes: number /* int64 */;
   /**
+   * Checksum says how the SHA-256 of the archive of this release is checked:
+   * one of the EngineChecksum values. signed_manifest: a file list that a key
+   * which Spork pins has signed. publisher_manifest: a checksum file from the
+   * publisher; an install must still find the archive in it, and it refuses
+   * the install when it does not. forge_digest: the digest that the release
+   * host reports for the file; the publisher signs nothing. Empty means that
+   * Spork cannot install the release.
+   */
+  checksum: string;
+  /**
    * Installed is true when a copy that Spork knows has this version.
    */
   installed: boolean;
@@ -1389,6 +1399,15 @@ export interface EngineReleases {
    * It is absent when an install of the engine downloads no libraries.
    */
   libraries_licence?: string;
+  /**
+   * Channel is the ID of the source that names Repository, such as "unsloth".
+   * It is one of the ID values of EngineRepository.Channels. It is empty when
+   * the engine lists no choices, or when Repository is not one of the listed
+   * repositories. Empty is not an error: the page shows the repository and no
+   * source name. For llama.cpp, an install from such a repository still uses
+   * the source of its owner: unslothai is Unsloth, any other owner is upstream.
+   */
+  channel: string;
   /**
    * Releases are the releases, the latest publication first, at most 30.
    */
@@ -1488,6 +1507,27 @@ export interface EngineRepository {
    * CanChange is false for a session that was made from another machine.
    */
   can_change: boolean;
+  /**
+   * Channels are the sources that the engine can follow, the default source
+   * first. The values are fixed by Spork: a repository that the owner typed
+   * never becomes an ID. It is empty for an engine that has one source.
+   */
+  channels: EngineChannelChoice[];
+}
+/**
+ * EngineChannelChoice is one source of an engine, such as the upstream
+ * releases or the Unsloth releases of llama.cpp.
+ */
+export interface EngineChannelChoice {
+  /**
+   * ID names the source, such as "upstream" or "unsloth". Spork sets it.
+   */
+  id: string;
+  /**
+   * Repository is the repository that the source follows, in its canonical
+   * form, such as "owner/name". Saving it as the repository selects the source.
+   */
+  repository: string;
 }
 /**
  * EngineRepositoryRequest is the body of PUT

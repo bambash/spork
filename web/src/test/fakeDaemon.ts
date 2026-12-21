@@ -62,6 +62,7 @@ import { markSecret } from "./fetchLog";
 /** The repository settings of the three engines, as a daemon with no setting saved answers them. Invented values. */
 export function fakeEngineRepositories(): Record<string, EngineRepository> {
   const entry = (engine: string, name: string, trust: string, hasChannel: boolean): EngineRepository => ({
+    channels: [],
     engine,
     saved: "",
     default: name,
@@ -1732,6 +1733,7 @@ export class FakeDaemon {
       const refresh = params.get("refresh") === "true";
       this.releaseReads.push(refresh ? "refresh" : "cache");
       const saved = this.engineReleases[engineId] ?? {
+        channel: "",
         engine: engineId, platform: "windows-arm64", checked_at: null, check_error: "",
         default_version: "", repository: "example/basalt", trust: "verified", default_comparable: true,
         latest: "", can_install: true, releases: [],

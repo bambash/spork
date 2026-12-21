@@ -48,6 +48,7 @@ const basaltWithCopy: Engine = {
 /** The releases of Basalt. Invented values. */
 function releasesOf(releases: EngineRelease[], extra: Partial<EngineReleases> = {}): EngineReleases {
   return {
+    channel: "",
     engine: "basalt", platform: "windows-arm64", checked_at: "2026-01-01T00:00:00Z", check_error: "",
     default_version: "0.8.0", repository: "example/basalt", trust: "verified", default_comparable: true,
     latest: "", can_install: true, releases,
@@ -56,6 +57,7 @@ function releasesOf(releases: EngineRelease[], extra: Partial<EngineReleases> = 
 }
 
 const newer: EngineRelease = {
+  checksum: "",
   version: "0.10.0", tag: "v0.10.0", published_at: "2026-01-01T00:00:00Z", prerelease: false,
   notes: "## Changes\n- invented change", notes_cut: false, signed: true, archive_bytes: 97_051_989,
   installed: false, newer: true, verified: true, installable: true, blocked: "",

@@ -170,3 +170,30 @@ func TestTheRepositoryRouteNeverReturnsASavedPassword(t *testing.T) {
 		t.Errorf("answer = saved %q, problem %q; want no saved text and a problem", out.Saved, out.Problem)
 	}
 }
+
+// TestEngineRepositoryCarriesItsChannels: the repository answer lists the
+// sources of an engine with more than one, and an empty list otherwise.
+func TestEngineRepositoryCarriesItsChannels(t *testing.T) {
+	stub := &stubEngineInstalls{repo: apitypes.EngineRepository{
+		Engine: "llamacpp", Effective: "ggml-org/llama.cpp", Trust: apitypes.EngineRepoNotAccepted, HasChannel: true,
+		Channels: []apitypes.EngineChannelChoice{
+			{ID: "upstream", Repository: "ggml-org/llama.cpp"},
+			{ID: "unsloth", Repository: "unslothai/llama.cpp"},
+		},
+	}}
+	h := newHarness(t, func(o *Options) { o.Services.EngineInstalls = stub })
+	get := h.serve(request(http.MethodGet, "/api/v1/engines/llamacpp/repository", withBearer(h.token), withHost(h.host)))
+	wantStatus(t, get, http.StatusOK)
+	want := `"channels":[{"id":"upstream","repository":"ggml-org/llama.cpp"},{"id":"unsloth","repository":"unslothai/llama.cpp"}]`
+	if !strings.Contains(get.Body.String(), want) {
+		t.Errorf("repository body lacks %s: %s", want, get.Body.String())
+	}
+
+	// Basalt has one source, so the service answers an empty list. The key
+	// stays in the body.
+	stub.repo = apitypes.EngineRepository{Engine: "basalt", Channels: []apitypes.EngineChannelChoice{}}
+	get = h.serve(request(http.MethodGet, "/api/v1/engines/basalt/repository", withBearer(h.token), withHost(h.host)))
+	if !strings.Contains(get.Body.String(), `"channels":[]`) {
+		t.Errorf("repository body lacks an empty channels list: %s", get.Body.String())
+	}
+}

@@ -63,6 +63,15 @@ type Channel interface {
 	// SourceOf is the ID of the source that repo belongs to, such as
 	// "upstream".
 	SourceOf(repo Repo) string
+	// Sources are the sources that the channel knows, the default one first.
+	// Each has the fixed repository that the source follows. An engine with one
+	// source returns one entry.
+	Sources() []Source
+	// ChecksumSource is the source of the checksum of an archive of repo, as
+	// the release list labels it: one of the apitypes.EngineChecksum values.
+	// The label may claim less than the install later proves, never more. Where
+	// the install could prove more, the label names the weaker source.
+	ChecksumSource(repo Repo) string
 	// ChecksumAssets are the files of a release that hold the checksums of
 	// its archives, such as a manifest. A release that lacks one is never
 	// installed. Empty means that Resolve finds the checksums elsewhere.
@@ -110,6 +119,13 @@ type Channel interface {
 	Probe(ctx context.Context, root string) (engine.Installation, error)
 }
 
+// Source is one source of an engine: its ID, such as "upstream", and the
+// repository that it follows, in its canonical form. A channel sets both; no
+// text that the owner typed becomes a Source.
+type Source struct {
+	ID, Repository string
+}
+
 // basaltChannel is the channel of Basalt.
 type basaltChannel struct {
 	spec    basalt.InstallSpec
@@ -139,6 +155,22 @@ func (c basaltChannel) Feed(repo Repo) fetch.Feed {
 
 // SourceOf returns the source of Basalt.
 func (c basaltChannel) SourceOf(Repo) string { return basaltSource }
+
+// Sources returns the one source of Basalt, which follows its default
+// repository.
+func (c basaltChannel) Sources() []Source {
+	return []Source{{ID: basaltSource, Repository: basalt.ReleaseOwner + "/" + basalt.ReleaseRepo}}
+}
+
+// ChecksumSource returns the signed manifest for the default repository, which
+// a pinned key signs, and the publisher's manifest for any other repository.
+// The release list reads the same rule when it sets Verified.
+func (c basaltChannel) ChecksumSource(repo Repo) string {
+	if repo.Default && len(c.SignatureAssets(repo)) > 0 {
+		return apitypes.EngineChecksumSigned
+	}
+	return apitypes.EngineChecksumPublisher
+}
 
 // ChecksumAssets returns the manifest.
 func (c basaltChannel) ChecksumAssets(Repo) []string { return []string{basalt.ManifestName} }
