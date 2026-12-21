@@ -125,13 +125,16 @@ describe("the install names the repository that the page showed", () => {
     const card = await screen.findByRole("group", { name: (name: string) => name.startsWith("Basalt") });
     const region = await within(card).findByRole("region", { name: "Repository" });
 
-    await user.click(await within(region).findByRole("button", { name: "Accept unverified installs" }));
+    const field = await within(region).findByRole("textbox", { name: "Repository to follow" });
+    await user.click(within(region).getByRole("button", { name: "Accept unverified installs" }));
     const dialog = await screen.findByRole("alertdialog", { name: `Accept installs from ${firstFork}?` });
 
+    const reads = daemon.repositoryReads.basalt ?? 0;
     daemon.engineRepositories.basalt = { ...daemon.engineRepositories.basalt!, saved: secondFork, effective: secondFork };
     focusWindow();
-    // The pause lets the read that the focus started finish before the owner confirms.
-    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    // The field sits under the dialog, but its value still shows the read that the focus started.
+    await waitFor(() => expect(daemon.repositoryReads.basalt ?? 0).toBeGreaterThan(reads));
+    await waitFor(() => expect(field).toHaveValue(secondFork));
 
     await user.click(within(dialog).getByRole("button", { name: "Accept" }));
     await waitFor(() => expect(daemon.repositorySaves).toEqual([{ repo: firstFork, accept: true }]));
@@ -216,10 +219,10 @@ describe("the repository form follows the saved text", () => {
     await user.clear(field);
     await user.type(field, thirdFork);
 
+    const reads = daemon.repositoryReads.basalt ?? 0;
     daemon.engineRepositories.basalt = { ...daemon.engineRepositories.basalt!, saved: secondFork, effective: secondFork };
     focusWindow();
-    // A read that follows the focus has no effect on the typed text. The pause lets the read finish.
-    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    await waitFor(() => expect(daemon.repositoryReads.basalt ?? 0).toBeGreaterThan(reads));
     expect(field).toHaveValue(thirdFork);
   });
 });

@@ -7,7 +7,6 @@ import {
   type Engine,
   type EngineInstall,
   type EngineInstallFacts,
-  type EngineInstallRequest,
   type EngineRelease,
   type EngineReleases,
 } from "../../api/types.gen";
@@ -31,6 +30,7 @@ import {
   useEngineInstalls,
   useEngineReleases,
   useStartInstall,
+  type InstallStart,
 } from "./installData";
 import { InstallConfirm } from "./InstallConfirm";
 import { InstallProgress, InstallResult } from "./InstallViews";
@@ -64,7 +64,7 @@ export interface ReleaseFlow {
   readonly running: EngineInstall | null;
   readonly ended: EngineInstall | null;
   readonly check: UseMutationResult<EngineReleases, unknown, void>;
-  readonly start: UseMutationResult<EngineInstall, unknown, EngineInstallRequest>;
+  readonly start: UseMutationResult<EngineInstall, unknown, InstallStart>;
   readonly cancel: UseMutationResult<EngineInstall, unknown, string>;
   /** A refusal of the start that is not a running install: the page shows it. */
   readonly startRefused: boolean;

@@ -89,12 +89,19 @@ export function useEngineInstalls(engineId: string, enabled = true): UseQueryRes
   });
 }
 
+/**
+ * What a start of an install sends. The repository is required: it is the
+ * one that the page showed, and the daemon refuses the start when another
+ * one is in effect.
+ */
+export type InstallStart = EngineInstallRequest & { readonly repository: string };
+
 /** POST /api/v1/engines/{engine}/installs. The list of the jobs is read again. */
-export function useStartInstall(engineId: string): UseMutationResult<EngineInstall, unknown, EngineInstallRequest> {
+export function useStartInstall(engineId: string): UseMutationResult<EngineInstall, unknown, InstallStart> {
   const client = useApiClient();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: EngineInstallRequest) =>
+    mutationFn: (body: InstallStart) =>
       client.request<EngineInstall>("POST", `${enginePath(engineId)}/installs`, { body }),
     onError: (error) => {
       // A refusal for a missing confirmation means the page held stale facts: the next read brings the current ones.
