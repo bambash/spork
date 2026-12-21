@@ -353,6 +353,12 @@ export interface BenchTarget {
    * them. It is empty for a start with the defaults.
    */
   launch_settings: { [key: string]: string | number | boolean };
+  /**
+   * LoadSeconds is the load time of the instance in seconds, as the fleet
+   * gave it when the run started. It is null for a run saved before Spork
+   * stored the load time.
+   */
+  load_seconds?: number | null;
 }
 /**
  * BenchMachine is the machine that a run measures on. It holds no host

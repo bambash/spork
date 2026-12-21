@@ -184,3 +184,15 @@ where the table says otherwise. The wire types are in
 | Notifications | `GET /api/v1/notifications`, `POST /api/v1/notifications/read`, `POST /api/v1/notifications/{id}/read`, `DELETE /api/v1/notifications`, `DELETE /api/v1/notifications/{id}` |
 
 A route of a service that this daemon does not have answers 503 with the code `not_available`.
+
+`POST /api/v1/bench/report` takes `{"runs": [...]}`, a list of saved benchmark IDs. It answers with these error codes:
+
+| Code | Status | Meaning |
+|---|---|---|
+| `invalid_json` | 400 | The body is not JSON, is empty, or has a field that the route does not know. |
+| `bench_report_too_many` | 400 | The body names more than 10 benchmarks. A repeated ID counts once. |
+| `bench_not_found` | 404 | An ID names no saved benchmark. |
+| `bench_not_done` | 409 | An ID names a benchmark that did not finish. |
+| `body_too_large` | 413 | The body is larger than 1 MiB. |
+| `internal_error` | 500 | Spork could not read a saved benchmark. The daemon log has the details. |
+| `not_available` | 503 | This daemon runs without the bench. |

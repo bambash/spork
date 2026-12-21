@@ -209,3 +209,53 @@ func TestBenchReportHoldsNothingPrivate(t *testing.T) {
 		}
 	}
 }
+
+func TestBenchReportShowsTheStoredLoadTimeWhenTheInstanceIsGone(t *testing.T) {
+	run := doneRun()
+	stored := 22.5
+	run.Target.LoadSeconds = &stored
+	h := reportHarness(t, func(o *Options) {
+		o.Services.Bench = &fakeBench{run: run}
+		o.Services.Fleet = listFleet{}
+	})
+	rec := h.serve(postReport(h, reportBody(run.ID)))
+	wantStatus(t, rec, http.StatusOK)
+	got := decode[apitypes.BenchReport](t, rec)
+	if !strings.Contains(got.Markdown, "| 22.5 s | 618.03 |") {
+		t.Errorf("Markdown lacks the stored load time:\n%s", got.Markdown)
+	}
+}
+
+func TestBenchReportPrefersTheStoredLoadTime(t *testing.T) {
+	run := doneRun()
+	stored := 22.5
+	run.Target.LoadSeconds = &stored
+	load := reportLoad
+	h := reportHarness(t, func(o *Options) {
+		o.Services.Bench = &fakeBench{run: run}
+		o.Services.Fleet = listFleet{instances: []apitypes.Instance{{ID: "i-1", LoadSeconds: &load}}}
+	})
+	rec := h.serve(postReport(h, reportBody(run.ID)))
+	wantStatus(t, rec, http.StatusOK)
+	got := decode[apitypes.BenchReport](t, rec)
+	if !strings.Contains(got.Markdown, "| 22.5 s | 618.03 |") {
+		t.Errorf("Markdown lacks the stored load time:\n%s", got.Markdown)
+	}
+	if strings.Contains(got.Markdown, "15.0 s") {
+		t.Errorf("Markdown shows the fleet load time, want the stored one:\n%s", got.Markdown)
+	}
+}
+
+func TestBenchReportWithoutALoadTimeSaysNotRecorded(t *testing.T) {
+	run := doneRun()
+	h := reportHarness(t, func(o *Options) {
+		o.Services.Bench = &fakeBench{run: run}
+		o.Services.Fleet = listFleet{}
+	})
+	rec := h.serve(postReport(h, reportBody(run.ID)))
+	wantStatus(t, rec, http.StatusOK)
+	got := decode[apitypes.BenchReport](t, rec)
+	if !strings.Contains(got.Markdown, "| Not recorded | 618.03 |") {
+		t.Errorf("Markdown lacks the not recorded load time:\n%s", got.Markdown)
+	}
+}

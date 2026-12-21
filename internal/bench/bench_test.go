@@ -487,3 +487,28 @@ func TestCloseCancelsTheRunAndRefusesNewStarts(t *testing.T) {
 		t.Errorf("Start after Close = %v, want a plain error", err)
 	}
 }
+
+// TestStartStoresTheLoadTimeWithTheRun checks that a run keeps the load time
+// of its instance after it ends, so a later report can show it.
+func TestStartStoresTheLoadTimeWithTheRun(t *testing.T) {
+	clock := fake.NewManualClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	h := engineHandler(t, fake.Config{Speed: 25, PromptSpeed: 500, Clock: clock})
+	target := exampleTarget()
+	load := 12.5
+	target.LoadSeconds = &load
+	s := newService(t, h, &fakeInstances{ready: true, target: target}, clock, func(o *Options) { o.Runs = 1 })
+	run, err := s.Start(context.Background())
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if run.Target.LoadSeconds == nil || *run.Target.LoadSeconds != 12.5 {
+		t.Fatalf("the started run has LoadSeconds %v, want 12.5", run.Target.LoadSeconds)
+	}
+	ended := waitEnded(t, s, run.ID)
+	if ended.State != apitypes.BenchDone {
+		t.Fatalf("state = %q, want done (failure %+v)", ended.State, ended.Failure)
+	}
+	if ended.Target.LoadSeconds == nil || *ended.Target.LoadSeconds != 12.5 {
+		t.Errorf("the ended run has LoadSeconds %v, want 12.5", ended.Target.LoadSeconds)
+	}
+}

@@ -387,6 +387,57 @@ func TestCleanerWithholds(t *testing.T) {
 	}
 }
 
+// TestCleanerPathRulesWithoutAPrivateWord checks the rules of paths, addresses
+// and variables alone. The values hold no private word, so only one of those
+// rules can withhold them. Each value is built from pieces, so no literal of a
+// user folder stands in the source.
+func TestCleanerPathRulesWithoutAPrivateWord(t *testing.T) {
+	c := newCleaner(privateTest)
+	tests := []struct{ name, in string }{
+		{name: "a drive path", in: "D" + ":" + "/" + "data" + "/" + "models"},
+		{name: "a UNC path", in: sep + sep + "fileserver" + sep + "share"},
+		{name: "a rooted path", in: "/" + "opt" + "/" + "models" + "/" + "x.gguf"},
+		{name: "a home path", in: "~" + "/" + "models"},
+		{name: "an environment variable", in: "%" + "PROGRAMDATA" + "%"},
+		{name: "a MAC address", in: strings.Join([]string{"0a", "1b", "2c", "3d", "4e", "5f"}, "-")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := c.guard(tt.in); got != tt.in {
+				t.Fatalf("guard(%q) = %q: the value holds a private word, so the case tests nothing", tt.in, got)
+			}
+			if got := c.text(tt.in); got != withheld {
+				t.Errorf("text(%q) = %q, want %q", tt.in, got, withheld)
+			}
+		})
+	}
+}
+
+// TestRenderReportPrefersTheStoredLoadTime checks which load time the report
+// writes: the one stored with the run, else the one that the fleet lists.
+func TestRenderReportPrefersTheStoredLoadTime(t *testing.T) {
+	stored, listed := 12.34, 15.24
+	tests := []struct {
+		name          string
+		stored, fleet *float64
+		want          string
+	}{
+		{name: "the instance is gone", stored: &stored, want: "12.3 s"},
+		{name: "the fleet still lists the instance", stored: &stored, fleet: &listed, want: "12.3 s"},
+		{name: "a run without a stored load time", fleet: &listed, want: "15.2 s"},
+		{name: "no load time at all", want: notRecorded},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			run := reportRun(reportCase(caseConversation, 0, 90, 0.3, 0))
+			run.Target.LoadSeconds = tt.stored
+			got := RenderReport(ReportInput{Now: reportNow, Version: reportVersion,
+				Runs: []ReportRun{{Run: run, LoadSeconds: tt.fleet}}})
+			wantContains(t, got.Markdown, "| "+tt.want+" | 618.03 |")
+		})
+	}
+}
+
 // The sources of the tests are invented. No test reads the real names of the
 // machine: each test passes these, and never calls SystemPrivateWords.
 func inventedSources() Sources {

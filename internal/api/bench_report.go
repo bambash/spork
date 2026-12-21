@@ -73,7 +73,8 @@ func uniqueIDs(ids []string) []string {
 }
 
 // fillLoadSeconds sets the load time of each run from the instance that the
-// fleet still lists. A run whose instance is no longer listed keeps nil.
+// fleet still lists. A run whose instance is no longer listed keeps nil. The
+// report prefers the load time stored with the run.
 func (s *Server) fillLoadSeconds(runs []bench.ReportRun) {
 	if s.services.Fleet == nil {
 		return

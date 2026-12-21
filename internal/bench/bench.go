@@ -419,6 +419,10 @@ func cloneRun(run apitypes.BenchRun) apitypes.BenchRun {
 	if out.Target.LaunchSettings == nil {
 		out.Target.LaunchSettings = map[string]any{}
 	}
+	if run.Target.LoadSeconds != nil {
+		l := *run.Target.LoadSeconds
+		out.Target.LoadSeconds = &l
+	}
 	if run.EndedAt != nil {
 		t := *run.EndedAt
 		out.EndedAt = &t
