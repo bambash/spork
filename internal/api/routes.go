@@ -130,6 +130,9 @@ func (s *Server) routes() {
 
 	s.route("GET /api/v1/settings/updates", session, s.handleUpdateSettings)
 	s.route("PUT /api/v1/settings/updates", session, s.handleUpdateSettingsPut)
+
+	s.route("GET /api/v1/setup", session, s.handleSetup)
+	s.route("PUT /api/v1/setup", session, s.handleSetupPut)
 }
 
 // access says who may call a route.

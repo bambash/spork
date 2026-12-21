@@ -7365,6 +7365,95 @@ export const ControlFieldHost = "host";
 export const ControlFieldPort = "port";
 
 //////////
+// source: setup.go
+
+/**
+ * SetupStep names one step of the first-run setup. The steps come in this
+ * order, and a list of skipped steps is kept in this order too.
+ */
+export type SetupStep = string;
+/**
+ * SetupStepEngine: an engine is installed or adopted.
+ */
+export const SetupStepEngine: SetupStep = "engine";
+/**
+ * SetupStepFolder: the models folder is set.
+ */
+export const SetupStepFolder: SetupStep = "folder";
+/**
+ * SetupStepModel: a model is downloaded.
+ */
+export const SetupStepModel: SetupStep = "model";
+/**
+ * SetupStepLoad: a model is loaded.
+ */
+export const SetupStepLoad: SetupStep = "load";
+/**
+ * SetupStepReply: the person got a first reply in setup.
+ */
+export const SetupStepReply: SetupStep = "reply";
+/**
+ * SetupStepConnect: a coding tool is connected.
+ */
+export const SetupStepConnect: SetupStep = "connect";
+/**
+ * SetupState is the answer of GET and PUT /api/v1/setup: the choices that
+ * the person made in setup. It holds no fact about the machine. The
+ * workbench works out what is done from the other routes.
+ */
+export interface SetupState {
+  /**
+   * Dismissed says that the person chose Not now. The invite of Home then
+   * stays away on every device.
+   */
+  dismissed: boolean;
+  /**
+   * Finished says that the person selected Finish.
+   */
+  finished: boolean;
+  /**
+   * Replied says that the person got a first reply in setup.
+   */
+  replied: boolean;
+  /**
+   * Skipped are the steps that the person skipped, in the order of the
+   * SetupStep constants. It is never null.
+   */
+  skipped: SetupStep[];
+  /**
+   * UpdatedAt is the time of the last save in RFC 3339 form, or null when
+   * no state was saved.
+   */
+  updated_at: string | null;
+}
+/**
+ * SetupRequest is the body of PUT /api/v1/setup. It replaces the whole
+ * state. A step that is not known, or that is named twice, gets
+ * CodeInvalidRequest with the step in the detail. A list of more than six
+ * steps is refused the same way. The answer is the SetupState after the
+ * save.
+ */
+export interface SetupRequest {
+  /**
+   * Dismissed is the new value of SetupState.Dismissed.
+   */
+  dismissed: boolean;
+  /**
+   * Finished is the new value of SetupState.Finished.
+   */
+  finished: boolean;
+  /**
+   * Replied is the new value of SetupState.Replied.
+   */
+  replied: boolean;
+  /**
+   * Skipped is the new list of skipped steps. A null or empty list skips
+   * no step.
+   */
+  skipped: SetupStep[];
+}
+
+//////////
 // source: usage.go
 
 /**
