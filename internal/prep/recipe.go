@@ -90,13 +90,53 @@ type FileRule struct {
 	// zero value checks no shard.
 	Shards Shards
 	// Required lists the names of the files that the folder must hold, in the order
-	// of the check. A directory with a name does not count.
+	// of the check. A name is a path relative to the folder, with "/" between the
+	// parts. A directory with a name does not count.
 	Required []string
+	// Tokenizer lists the layouts that the converter takes for the tokenizer. A layout
+	// is met when every name in it is a file. One layout must be met. Each name is a
+	// path relative to the folder, with "/" between the parts. The layouts are tried in
+	// order, so a subfolder is read only when the layouts before it are not met.
+	Tokenizer [][]string
 }
 
 // isZero reports whether the rule checks nothing.
 func (f FileRule) isZero() bool {
-	return f.Shards == "" && len(f.Required) == 0
+	return f.Shards == "" && len(f.Required) == 0 && len(f.Tokenizer) == 0
+}
+
+// tokenizerLayouts returns the tokenizer layouts that tokenizer_kv takes
+// (checkpoint.py, lines 78 to 85), in the order that the function tries them:
+//
+//   - tokenizer.json and tokenizer_config.json in the top folder: the first branch,
+//     with the top folder as the tokenizer folder.
+//   - tiktoken.model and tokenizer_config.json in the top folder: the branch that runs
+//     when the top folder has no tokenizer.json and has tiktoken.model.
+//   - tokenizer-compat/tokenizer.json and tokenizer-compat/tokenizer_config.json: the
+//     first branch with tokenizer-compat/ as the tokenizer folder.
+//   - tokenizer-compat/tokenizer.json and tokenizer_config.json in the top folder: the
+//     same branch, where the config falls back to the top folder.
+//
+// The function returns a new slice each time, so a recipe owns its copy.
+func tokenizerLayouts() [][]string {
+	return [][]string{
+		{"tokenizer.json", "tokenizer_config.json"},
+		{"tiktoken.model", "tokenizer_config.json"},
+		{"tokenizer-compat/tokenizer.json", "tokenizer-compat/tokenizer_config.json"},
+		{"tokenizer-compat/tokenizer.json", "tokenizer_config.json"},
+	}
+}
+
+// cloneLayouts returns a copy of the layouts.
+func cloneLayouts(layouts [][]string) [][]string {
+	if layouts == nil {
+		return nil
+	}
+	out := make([][]string, len(layouts))
+	for i, l := range layouts {
+		out[i] = slices.Clone(l)
+	}
+	return out
 }
 
 // ConfigRule is what config.json of a checkpoint must state for the recipe. Prep
@@ -201,11 +241,15 @@ var recipeTable = []Recipe{
 		MinFreeRAM:     minFreeRAM,
 		Measured:       false,
 		FieldNotes:     fieldNotes,
-		// The shards come from Checkpoint, which takes the numbered pattern
-		// (checkpoint.py, line 42; convert_sources.py, from_checkpoint, line 77). No
-		// tokenizer file is named: tokenizer_kv takes tokenizer.json or tiktoken.model
-		// (checkpoint.py, lines 78 to 83).
-		Files: FileRule{Shards: ShardsNumbered},
+		// The shards come from Checkpoint, in the top folder or in tensors/
+		// (checkpoint_file.py, lines 41 and 42). Checkpoint reads config.json
+		// (checkpoint_file.py, lines 36 to 38). The tokenizer comes from model_kv, which
+		// calls tokenizer_kv (checkpoint.py, lines 177 and 278, and 70 to 86).
+		Files: FileRule{
+			Shards:    ShardsNumbered,
+			Required:  []string{"config.json"},
+			Tokenizer: tokenizerLayouts(),
+		},
 	},
 	{
 		ID:             "checkpoint-deepseek41",
@@ -218,11 +262,12 @@ var recipeTable = []Recipe{
 		MinFreeRAM:     minFreeRAM,
 		Measured:       false,
 		FieldNotes:     fieldNotes,
-		// The shards are named by model.safetensors.index.json, which Shards reads
-		// (checkpoint_deepseek41.py, lines 167 and 171). The build reads the two
-		// tokenizer files without a guard (checkpoint_deepseek41.py, lines 544 and
-		// 545, and deepseek41_release.py, lines 98 and 99).
-		Files: FileRule{Required: []string{"model.safetensors.index.json", "tokenizer.json", "tokenizer_config.json"}},
+		// Shards reads config.json and model.safetensors.index.json in the top folder
+		// only (checkpoint_deepseek41.py, lines 167 and 171). The build and the release
+		// reader read tokenizer.json and tokenizer_config.json in the top folder only,
+		// with no alternative layout (checkpoint_deepseek41.py, lines 544 and 545;
+		// deepseek41_release.py, lines 98 and 99).
+		Files: FileRule{Required: []string{"config.json", "model.safetensors.index.json", "tokenizer.json", "tokenizer_config.json"}},
 	},
 	{
 		ID:             "checkpoint-qwen35",
@@ -248,10 +293,9 @@ var recipeTable = []Recipe{
 			},
 			Quant: QuantNVFP4,
 		},
-		// The shards come from Checkpoint (checkpoint.py, line 42). tokenizer_kv
-		// (checkpoint.py, lines 81, 84 and 85) reads tokenizer.json and
-		// tokenizer_config.json at the folder root.
-		Files:             FileRule{Shards: ShardsNumbered, Required: []string{"tokenizer.json", "tokenizer_config.json"}},
+		// The shards come from Checkpoint (checkpoint_file.py, lines 41 and 42). The
+		// tokenizer comes from tokenizer_kv (checkpoint.py, lines 70 to 86).
+		Files:             FileRule{Shards: ShardsNumbered, Tokenizer: tokenizerLayouts()},
 		GGUFArchitectures: []string{"qwen35"},
 	},
 	{
@@ -272,10 +316,10 @@ var recipeTable = []Recipe{
 			TextModelType: "muse_glimmer_text",
 			Quant:         QuantNVFP4ModelOptMixed,
 		},
-		// The shards come from Checkpoint (checkpoint.py, line 42), and the tokenizer
-		// from tokenizer_kv, as for the Qwen3.5 recipe (checkpoint_museglimmer.py,
-		// line 315).
-		Files: FileRule{Shards: ShardsNumbered, Required: []string{"tokenizer.json", "tokenizer_config.json"}},
+		// The shards come from Checkpoint (checkpoint_file.py, lines 41 and 42). The
+		// tokenizer comes from tokenizer_kv (checkpoint.py, lines 70 to 86), called at
+		// checkpoint_museglimmer.py, line 315.
+		Files: FileRule{Shards: ShardsNumbered, Tokenizer: tokenizerLayouts()},
 	},
 }
 
@@ -288,6 +332,7 @@ func (r Recipe) clone() Recipe {
 	r.Config.TextAbsent = slices.Clone(r.Config.TextAbsent)
 	r.Config.TextInts = maps.Clone(r.Config.TextInts)
 	r.Files.Required = slices.Clone(r.Files.Required)
+	r.Files.Tokenizer = cloneLayouts(r.Files.Tokenizer)
 	return r
 }
 

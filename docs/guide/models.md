@@ -116,10 +116,10 @@ Keep these limits in mind:
 - **Muse Glimmer 1.5 NVFP4 checkpoint to a Basalt pack** takes only the NVFP4 release that NVIDIA
   Model Optimizer exported with `MIXED_PRECISION`.
 - A checkpoint folder must hold the files of its recipe, or **Check** refuses it. Weight files are
-  named `model-00001-of-0000N.safetensors`; a single `model.safetensors` file is not enough. The
-  Qwen3.5-family and Muse Glimmer 1.5 recipes also need `tokenizer.json` and
-  `tokenizer_config.json`; the DeepSeek V4.1 recipe needs `model.safetensors.index.json` and both
-  tokenizer files instead.
+  named `model-NNNNN-of-NNNNN.safetensors`, in the folder or its `tensors` folder; a single
+  `model.safetensors` file is not enough. The DeepSeek V4.1 recipe needs `config.json`,
+  `model.safetensors.index.json`, `tokenizer.json` and `tokenizer_config.json` in the folder itself;
+  the other checkpoint recipes need a tokenizer in a layout that the converter reads.
 - A pack that Prep makes has no tuned drafter. It decodes slower than a published pack. Use a
   published pack from **Discover** when one exists.
 - A conversion can take hours. Keep the laptop plugged in and awake until it ends.

@@ -787,9 +787,10 @@ func (s *Service) preflight(ctx context.Context, req apitypes.PrepRequest, v sta
 	// The files of a checkpoint come after its config, and only when the config passed.
 	// A folder that cannot be listed is not judged here: the converter reports it.
 	if fits && !fileBad && !configBlocked && !r.Files.isZero() {
-		if names, err := listFolder(src.Path); err != nil {
-			s.opts.Logger.Debug("the folder of a checkpoint cannot be listed", "model_id", req.ModelID)
-		} else if code, detail := checkFiles(names, r.Files); code != "" {
+		code, detail, err := checkSourceFiles(src.Path, r.Files)
+		if err != nil {
+			s.opts.Logger.Debug("the folder of a checkpoint cannot be judged", "model_id", req.ModelID)
+		} else if code != "" {
 			block(p, code, detail)
 		}
 	}
