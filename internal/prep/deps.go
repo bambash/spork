@@ -78,7 +78,8 @@ type Procs interface {
 
 // Fleet reports the engine instances that may run.
 type Fleet interface {
-	// Busy returns the number of instances that may run.
+	// Busy returns the number of instances that may run, plus one while a start
+	// under way has no instance yet.
 	Busy() int
 }
 

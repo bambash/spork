@@ -242,6 +242,11 @@ type Manager struct {
 	// marks holds the failed loads on demand that the fleet remembers, by
 	// model ID. See CheckLoad. They live in memory only.
 	marks map[string]loadMark
+	// prepCheck reports whether a prep job is reserved or runs, and the ID of
+	// that job. It is nil until the daemon sets it. reserve, CheckLoad and
+	// Swap call it with mu held, so it must take no lock that is held while
+	// the fleet is called.
+	prepCheck func() (busy bool, job string)
 }
 
 // queued is one event in the outbox.
@@ -514,6 +519,48 @@ func (m *Manager) InUse() []Use {
 		}
 	}
 	return out
+}
+
+// Occupied returns the number of instances that may run, plus one while a start
+// is under way and has no instance in the list yet. Prep asks it before a
+// conversion starts, so a start that reserved the slot first is seen.
+func (m *Manager) Occupied() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, in := range m.list {
+		if mayRun(in) {
+			n++
+		}
+	}
+	if m.reserved || m.pending != nil {
+		n++
+	}
+	return n
+}
+
+// SetPrepCheck gives the fleet the question whether a prep job runs. While the
+// answer is yes, the fleet starts no engine and refuses a load on demand. check
+// is called with the mutex of the Manager held, so it must take no lock that is
+// held while the fleet is called. Nil removes the check.
+func (m *Manager) SetPrepCheck(check func() (busy bool, job string)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.prepCheck = check
+}
+
+// prepRunningLocked returns the job that the prep check names, and whether a
+// job runs. The caller holds the mutex. It is false when no check is set.
+//
+// Lock order: the fleet calls the check with m.mu held, and the check is
+// prep's Running, which reads an atomic and takes no lock. Prep calls the fleet
+// (Occupied) only with its own mutex released, so no cycle of locks can form.
+func (m *Manager) prepRunningLocked() (job string, busy bool) {
+	if m.prepCheck == nil {
+		return "", false
+	}
+	busy, job = m.prepCheck()
+	return job, busy
 }
 
 // LogTail returns the last lines of the engine log of an instance, oldest

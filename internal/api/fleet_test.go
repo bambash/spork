@@ -398,6 +398,7 @@ func TestInstanceStartPassesTheErrorOfTheFleet(t *testing.T) {
 		{apitypes.CodeBusy, http.StatusConflict, map[string]any{"instance": "i-abcd2345"}, map[string]any{"instance": "i-abcd2345"}},
 		{apitypes.CodeBusy, http.StatusConflict, nil, map[string]any{}},
 		{apitypes.CodeModelPinned, http.StatusConflict, map[string]any{"instance": "i-abcd2345", "model": "demo-mirepoix-9b"}, map[string]any{"instance": "i-abcd2345", "model": "demo-mirepoix-9b"}},
+		{apitypes.CodePrepJobRunning, http.StatusConflict, map[string]any{"job": "p-0123456789ab"}, map[string]any{"job": "p-0123456789ab"}},
 		{apitypes.CodeModelNotFound, http.StatusNotFound, map[string]any{"model": "nothing"}, map[string]any{"model": "nothing"}},
 		{apitypes.CodeEngineUnknown, http.StatusUnprocessableEntity, map[string]any{"engine": "basalt"}, map[string]any{"engine": "basalt"}},
 		{
