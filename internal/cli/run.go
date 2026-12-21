@@ -105,6 +105,7 @@ func newRunCmd(deps *runDeps) *cobra.Command {
 			}
 			return nil
 		},
+		ValidArgsFunction: completeModels(deps.serveDeps, libraryRefs),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runChat(commandContext(cmd), deps, args[0], args[1:], cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
 		},
@@ -125,8 +126,8 @@ func runChat(ctx context.Context, deps *runDeps, arg string, words []string, std
 	if err != nil {
 		return apiError(err)
 	}
+	defer api.Close()
 	model, err := chooseModel(ctx, api, arg)
-	api.Close()
 	if err != nil {
 		return err
 	}
@@ -155,7 +156,7 @@ func runChat(ctx context.Context, deps *runDeps, arg string, words []string, std
 		}
 	}
 
-	if err := runLoad(ctx, deps.serveDeps, model.ID, loadOptions{}, stderr, stderr); err != nil {
+	if err := loadModel(ctx, deps.serveDeps, api, model, loadOptions{}, stderr, stderr); err != nil {
 		return err
 	}
 	chat, err := deps.chat(layout)
@@ -187,15 +188,14 @@ func runChat(ctx context.Context, deps *runDeps, arg string, words []string, std
 	return s.interactive(ctx, ch, bufio.NewReader(stdin))
 }
 
-// chooseModel matches arg against the models that the daemon can serve.
+// chooseModel matches arg against the models that the daemon can serve. It
+// makes the one call of the library that the match needs.
 func chooseModel(ctx context.Context, api fleetAPI, arg string) (modelRef, error) {
-	models, err := bounded(ctx, api.Models)
+	cands, err := bounded(ctx, func(c context.Context) ([]modelRef, error) {
+		return libraryRefs(c, api)
+	})
 	if err != nil {
 		return modelRef{}, apiError(err)
-	}
-	cands := make([]modelRef, 0, len(models))
-	for _, m := range models {
-		cands = append(cands, modelRef{ID: m.ID, Name: m.Name})
 	}
 	return matchModel(cands, arg)
 }
