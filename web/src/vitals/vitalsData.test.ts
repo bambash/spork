@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 
-import { fakeVitals } from "../../test/fakeDaemon";
-import { appendSample, commitCharge, gpuMemory, seriesOf, usedOf, windowsRam } from "./vitalsData";
+import { fakeVitals } from "../test/fakeDaemon";
+import { appendSample, commitCharge, gpuMemory, isStale, seriesOf, usedOf, VITALS_MAX_GAP_MS, windowsRam } from "./vitalsData";
 
 const GIB = 2 ** 30;
 
@@ -60,5 +60,23 @@ describe("the plate readings", () => {
   test("usedOf refuses a negative use", () => {
     expect(usedOf(-1, 10)).toBeNull();
     expect(usedOf(0, 10)).toEqual({ used: 0, total: 10 });
+  });
+});
+
+describe("isStale", () => {
+  const at = Date.parse("2026-01-01T00:10:00Z");
+
+  test("a sample within the gap is current", () => {
+    expect(isStale(at, at)).toBe(false);
+    expect(isStale(at, at + VITALS_MAX_GAP_MS)).toBe(false);
+  });
+
+  test("a sample older than the gap is stale", () => {
+    expect(isStale(at, at + VITALS_MAX_GAP_MS + 1)).toBe(true);
+  });
+
+  test("no sample, or a time that cannot be read, is stale", () => {
+    expect(isStale(null, at)).toBe(true);
+    expect(isStale(Number.NaN, at)).toBe(true);
   });
 });

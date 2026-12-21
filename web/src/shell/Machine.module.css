@@ -1,0 +1,38 @@
+/* The machine readings at the end of the pass: one link to Home. The digits
+   take the tabular figures, so the group does not move as a value changes. */
+.machine {
+  display: inline-flex;
+  flex: none;
+  gap: var(--space-3);
+  align-items: center;
+  max-width: 100%;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  font: var(--type-small);
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.machine:hover {
+  text-decoration: underline;
+}
+
+.reading {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: baseline;
+}
+
+.label {
+  color: var(--ink-2);
+}
+
+.value {
+  font-weight: var(--weight-strong);
+}
+
+.none {
+  color: var(--ink-2);
+}

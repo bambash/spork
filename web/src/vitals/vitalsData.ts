@@ -1,25 +1,58 @@
-// The vitals of the machine as Home reads them: the samples of the last ten
-// minutes, kept current from the event stream while the page is shown, and
-// the rules that turn a sample into the numbers of the plate.
+// The vitals of the machine as the workbench reads them: the samples of the
+// last ten minutes, kept current from the event stream while the page is
+// shown, and the rules that turn a sample into the numbers of a reading.
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
-import { useApiClient, useSessionState, useTopic } from "../../api/provider";
-import { queryKeys } from "../../api/queries";
-import { TopicVitals, type Vitals, type VitalsHistoryResponse } from "../../api/types.gen";
-import type { SparkPoint } from "../../ui/spark/sparkLine";
+import { useApiClient, useSessionState, useTopic } from "../api/provider";
+import { queryKeys } from "../api/queries";
+import { TopicVitals, type Vitals, type VitalsHistoryResponse } from "../api/types.gen";
+import type { SparkPoint } from "../ui/spark/sparkLine";
 
 /** The span of the history, in milliseconds: ten minutes, as the daemon keeps. */
 export const VITALS_WINDOW_MS = 10 * 60 * 1000;
 
+/** The period of the sampler, in milliseconds. */
+export const VITALS_SAMPLE_MS = 2_000;
+
 /**
  * The sampler takes a sample every two seconds. Two samples further apart
- * than three periods are not joined on a history line.
+ * than three periods are not joined on a history line, and a newest sample
+ * older than this gap is not a current reading.
  */
 export const VITALS_MAX_GAP_MS = 6_000;
 
 const NO_SAMPLES: readonly Vitals[] = [];
+
+/**
+ * Returns true when the newest sample is too old to be a current reading, or
+ * when there is none. A time that cannot be read is too old too.
+ */
+export function isStale(at: number | null, now: number): boolean {
+  return at === null || !(now - at <= VITALS_MAX_GAP_MS);
+}
+
+/**
+ * Returns true while the sample at the time is stale. The clock is read when
+ * the sample changes and on each sampler period. The state holds only the
+ * answer, so the component renders again only when the answer changes. The
+ * first answer comes before the first paint, so a stale sample never shows as
+ * a reading for a frame.
+ */
+export function useStale(at: number | null): boolean {
+  const [stale, setStale] = useState<boolean | null>(null);
+  useLayoutEffect(() => {
+    const check = (): void => setStale(isStale(at, Date.now()));
+    check();
+    if (at === null) {
+      return;
+    }
+    const timer = setInterval(check, VITALS_SAMPLE_MS);
+    return () => clearInterval(timer);
+  }, [at]);
+  return stale ?? true;
+}
 
 /**
  * Returns the history with the sample added at its end, without the samples

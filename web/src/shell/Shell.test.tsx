@@ -1,11 +1,14 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useEffect } from "react";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
+import { ApiProvider } from "../api/provider";
 import { PLAIN_SPEECH_KEY, PrefsProvider, THEME_KEY } from "../app/prefs";
+import { signedInApi, testApi } from "../test/api";
+import { FakeDaemon, fakeVitals } from "../test/fakeDaemon";
 import { focusableWithin } from "../ui/focus";
 import { Status } from "../ui/Badge";
 import { Ticket } from "../ui/Ticket";
@@ -25,9 +28,11 @@ function renderShell(path = "/") {
   const view = render(
     <Router hook={location.hook}>
       <PrefsProvider>
-        <Shell>
-          <p>The page</p>
-        </Shell>
+        <ApiProvider api={testApi().api}>
+          <Shell>
+            <p>The page</p>
+          </Shell>
+        </ApiProvider>
       </PrefsProvider>
     </Router>,
   );
@@ -140,9 +145,11 @@ describe("Shell", () => {
     render(
       <Router hook={hook}>
         <PrefsProvider>
-          <Shell generating>
-            <p>The page</p>
-          </Shell>
+          <ApiProvider api={testApi().api}>
+            <Shell generating>
+              <p>The page</p>
+            </Shell>
+          </ApiProvider>
         </PrefsProvider>
       </Router>,
     );
@@ -386,14 +393,69 @@ describe("Shell with tickets", () => {
     render(
       <Router hook={memoryLocation({ path: "/" }).hook}>
         <PrefsProvider>
-          <Shell tickets={[<Ticket key="a" compact number="1" title="Sample model" status="Ready" />]}>
-            <p>The page</p>
-          </Shell>
+          <ApiProvider api={testApi().api}>
+            <Shell tickets={[<Ticket key="a" compact number="1" title="Sample model" status="Ready" />]}>
+              <p>The page</p>
+            </Shell>
+          </ApiProvider>
         </PrefsProvider>
       </Router>,
     );
     const pass = screen.getByRole("group", { name: "Now serving" });
     expect(within(pass).getAllByRole("listitem")).toHaveLength(1);
     expect(within(pass).getByText("Sample model")).toBeInTheDocument();
+  });
+});
+
+describe("the machine readings in the pass", () => {
+  // The rail breakpoint decides the width of the readings. Other tests of the
+  // shell have no matchMedia here, so the window counts as wide.
+  const original = window.matchMedia;
+  afterEach(() => {
+    window.matchMedia = original;
+  });
+
+  function stubWidth(wide: boolean): void {
+    window.matchMedia = ((query: string) => ({
+      matches: query === RAIL_QUERY ? wide : false,
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    })) as unknown as typeof window.matchMedia;
+  }
+
+  async function renderWithSample() {
+    const daemon = new FakeDaemon();
+    daemon.vitals = [fakeVitals({ at: new Date().toISOString() })];
+    const made = await signedInApi(daemon);
+    render(
+      <Router hook={memoryLocation({ path: "/" }).hook}>
+        <PrefsProvider>
+          <ApiProvider api={made.api}>
+            <Shell>
+              <p>The page</p>
+            </Shell>
+          </ApiProvider>
+        </PrefsProvider>
+      </Router>,
+    );
+    const link = screen.getByRole("link", { name: /^Machine/ });
+    await waitFor(() => expect(link.getAttribute("aria-label")).toContain("37%"));
+    return { link, made };
+  }
+
+  test("shows all three readings in a wide window", async () => {
+    stubWidth(true);
+    const { link, made } = await renderWithSample();
+    expect(link.textContent).toContain("Windows RAM");
+    made.api.stop();
+  });
+
+  test("shows only the GPU memory in a narrow window, and keeps the others in the name", async () => {
+    stubWidth(false);
+    const { link, made } = await renderWithSample();
+    expect(link.textContent).not.toContain("Windows RAM");
+    expect(link.getAttribute("aria-label")).toContain("Windows RAM");
+    made.api.stop();
   });
 });

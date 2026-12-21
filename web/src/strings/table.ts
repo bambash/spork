@@ -56,6 +56,18 @@ export const table = {
   "pass.label": { flavoured: "Now serving", literal: "Loaded models" },
   "pass.empty": { flavoured: "The kitchen is closed", literal: "Nothing is loaded" },
 
+  // The header: the machine readings at the end of the pass. The name holds
+  // every reading in words, for a screen reader.
+  "machine.name": "Machine: {memory}, {ram}, {gpu}. Open Home.",
+  "machine.nameNone": "Machine: no reading. Open Home.",
+  "machine.part": "{label} {value}",
+  "machine.noneWords": "no reading",
+  "machine.none": "No reading",
+  "machine.gpuMemory": "GPU memory",
+  "machine.gpu": "GPU",
+  "machine.ram": "Windows RAM",
+  "machine.gpuUse": "GPU use",
+
   // Preferences.
   "prefs.label": "Appearance",
   "prefs.theme": "Theme",

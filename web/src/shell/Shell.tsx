@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactElement, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
 import { Link } from "wouter";
 
 import type { SporkUpdate } from "../api/types.gen";
@@ -7,12 +7,28 @@ import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { IconNavigation } from "../ui/icons";
 import { Mark, Wordmark } from "../ui/Mark";
+import { Machine } from "./Machine";
 import { Pass } from "./Pass";
 import { Rail } from "./Rail";
 import styles from "./Shell.module.css";
 
 /** The window width from which the rail stands beside the page. */
 export const RAIL_QUERY = "(min-width: 56.25rem)";
+
+// Subscribes to the change of the rail breakpoint. Without matchMedia the
+// window counts as wide, so the readings show in full.
+function subscribeRail(listener: () => void): () => void {
+  if (typeof window.matchMedia !== "function") {
+    return () => undefined;
+  }
+  const query = window.matchMedia(RAIL_QUERY);
+  query.addEventListener("change", listener);
+  return () => query.removeEventListener("change", listener);
+}
+
+function railIsWide(): boolean {
+  return typeof window.matchMedia !== "function" || window.matchMedia(RAIL_QUERY).matches;
+}
 
 /** Props of the shell. */
 export interface ShellProps {
@@ -60,6 +76,7 @@ export function Shell({
 }: ShellProps) {
   const t = useT();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const wide = useSyncExternalStore(subscribeRail, railIsWide);
 
   // The drawer belongs to the narrow layout. When the window grows and the
   // rail returns, an open drawer would show the navigation twice.
@@ -101,7 +118,9 @@ export function Shell({
           >
             <span className={styles.navButtonText}>{t("rail.open")}</span>
           </Button>
-          <Pass generating={generating}>{tickets}</Pass>
+          <Pass generating={generating} machine={<Machine narrow={!wide} />}>
+            {tickets}
+          </Pass>
           {tools ? <div className={styles.tools}>{tools}</div> : null}
           {/* One live region that stays, so a screen reader hears the line
               when it comes. */}
