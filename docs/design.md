@@ -794,7 +794,10 @@ classified reason and the log tail.
   alone; a proven engine that fails a later check is stopped. Idle unload counts from
   the take-over at the earliest.
 - A failed start is classified (out of memory, missing library, bad setting, port in
-  use, crash) and the user gets the next step, not only the log.
+  use, crash) and the user gets the next step, not only the log. The fleet stores an advice
+  with the failure: the cause, the next step, one action, and the indexes of the log lines
+  that are expected noise (FN-55). A refusal of `launch_refused` or `no_free_port` carries
+  one too.
 - **A swap that fails.** A load on demand unloads the ready model in its place (stop
   reason `swap`). When the new model fails before it is ready, the fleet starts the
   unloaded model again with the launch settings that its instance ran with, sent as named
@@ -1044,3 +1047,4 @@ edit old rows; supersede them.
 | D70 | 2026-12-21 | An upstream llama.cpp release has no checksum file and no signature. Spork takes the SHA-256 digest that the GitHub release API states for each asset, and names it as a GitHub checksum. A release without that digest is `checksum_missing`. Both sources are unverified and need the acceptance of the repository. | A checksum from the forge proves that the download is complete. It does not prove who built the file, and the page says so. |
 | D71 | 2026-12-21 | A version folder can be named by a build tag: `b<digits>` for upstream, and `b<digits>-mix-<commit>` for Unsloth. For upstream, Spork ignores the pre-release mark of a build release, because the project marks every build. | Otherwise no upstream build is ever the latest release or an update. |
 | D72 | 2026-12-21 | An install can carry extra archives of the same release. Each is checked by size and SHA-256 and unpacked beside the program. An engine can require files beside the program after the unpack; a miss is `runtime_library_missing`. | Upstream ships the CUDA runtime as a second archive (FN-50). |
+| D73 | 2026-12-21 | The advice texts for a failed load live in Go, in `internal/advisor`. The workbench shows the words that the daemon sends and holds only the labels around them. | One set of texts serves the page, the CLI and the API. A rule is tested beside the log excerpt that it matches. The advice holds no log text. |
