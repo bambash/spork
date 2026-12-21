@@ -443,7 +443,7 @@ describe("Models", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: /^Prep/ })).toHaveAttribute("aria-expanded", "true"));
   });
 
-  test("a short list has no Search; a long list has Search; Format and Engine show with two values or more", async () => {
+  test("a short list has no filters; a long list has Search; Format and Engine show with two values or more", async () => {
     await renderModels(libraryDaemon());
     await screen.findByRole("list", { name: LIST });
     expect(screen.queryByRole("searchbox", { name: "Search" })).not.toBeInTheDocument();
