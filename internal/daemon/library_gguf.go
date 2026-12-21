@@ -158,7 +158,17 @@ func ggufEntry(path string, info *gguf.Info) fleet.ModelEntry {
 		Title:     title,
 		SizeBytes: info.DiskBytes,
 		Fit:       ggufFit(info),
+		Kind:      ggufKind(info),
 	}
+}
+
+// ggufKind returns the kind of a GGUF model. A file is a draft when its
+// architecture is a draft head, and only then.
+func ggufKind(info *gguf.Info) fleet.ModelKind {
+	if info.Draft {
+		return fleet.KindDraft
+	}
+	return fleet.KindModel
 }
 
 // ggufFit returns the fit facts of a GGUF model from the key-value pairs that
