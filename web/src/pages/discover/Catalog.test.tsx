@@ -48,6 +48,16 @@ async function findCatalog(): Promise<HTMLElement> {
   return catalog;
 }
 
+/** Opens the measured speeds of each variant of the catalog, which sit in closed disclosures. */
+async function openSpeeds(catalog: HTMLElement): Promise<void> {
+  const user = userEvent.setup();
+  for (const button of within(catalog).queryAllByRole("button", { name: "Measured speeds" })) {
+    if (button.getAttribute("aria-expanded") === "false") {
+      await user.click(button);
+    }
+  }
+}
+
 /** Returns the rows of the body of a table: the row header and the cells of each, as text. */
 function bodyRows(table: HTMLElement): { header: string; cells: string[] }[] {
   return within(table)
@@ -152,6 +162,7 @@ describe("the catalog on the Discover page", () => {
     const daemon = daemonWith("hub", "catalog");
     await renderDiscover(daemon);
     const catalog = await findCatalog();
+    await openSpeeds(catalog);
 
     const search = screen.getByRole("search", { name: "Search the Hub" });
     expect(catalog.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -179,9 +190,33 @@ describe("the catalog on the Discover page", () => {
     expect(daemon.hubRequests).toEqual([]);
   });
 
+  test("Measured speeds is closed and opens to the table", async () => {
+    const user = userEvent.setup();
+    await renderDiscover(daemonWith("hub", "catalog"));
+    const catalog = await findCatalog();
+    const variant = within(catalog).getByRole("article", { name: "Q4_K_M, GGUF" });
+    const button = within(variant).getByRole("button", { name: "Measured speeds" });
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(within(variant).queryByRole("table", { hidden: false })).not.toBeInTheDocument();
+    await user.click(button);
+    expect(within(variant).getByRole("table", { name: /^Measured speeds in tokens per second/ })).toBeInTheDocument();
+  });
+
+  test("with no main folder, each Download is off and says why", async () => {
+    const daemon = daemonWith("hub", "catalog", "downloads");
+    daemon.modelFolders = { dir: "", extra_dirs: [] };
+    await renderDiscover(daemon);
+    const catalog = await findCatalog();
+    const variant = within(catalog).getByRole("article", { name: "Q4_K_M, GGUF" });
+    expect(within(variant).getByRole("button", { name: /^Download/ })).toBeDisabled();
+    expect(within(variant).getByText("Choose a main folder for models first.")).toBeInTheDocument();
+    expect(within(variant).getByRole("link", { name: "Choose a folder for models" })).toHaveAttribute("href", "/models#folders");
+  });
+
   test("shows a range as low to high, and a workload without a speed as no reading", async () => {
     await renderDiscover(daemonWith("hub", "catalog"));
     const catalog = await findCatalog();
+    await openSpeeds(catalog);
 
     const variant = within(catalog).getByRole("article", { name: "NVFP4, Pack" });
     const speeds = within(variant).getByRole("table");
@@ -209,6 +244,7 @@ describe("the catalog on the Discover page", () => {
   test("names the source of each claim as text, with no link", async () => {
     await renderDiscover(daemonWith("hub", "catalog"));
     const catalog = await findCatalog();
+    await openSpeeds(catalog);
 
     expect(within(catalog).getByText("Source: FN-90")).toBeInTheDocument();
     const variant = within(catalog).getByRole("article", { name: "Q4_K_M, GGUF" });

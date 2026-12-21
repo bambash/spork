@@ -7,7 +7,7 @@ import { memoryLocation } from "wouter/memory-location";
 import { ApiProvider } from "../../api/provider";
 import { PrefsProvider } from "../../app/prefs";
 import { signedInApi, type TestApi } from "../../test/api";
-import { FakeDaemon, fakeHubRepo, fakeMeta } from "../../test/fakeDaemon";
+import { FakeDaemon, fakeDownload, fakeHubRepo, fakeMeta } from "../../test/fakeDaemon";
 import { Discover } from "./Discover";
 
 let current: TestApi | null = null;
@@ -66,6 +66,7 @@ describe("Discover page", () => {
     await renderDiscover(daemon);
     const user = userEvent.setup();
 
+    await user.click(screen.getByRole("button", { name: "Search options" }));
     await user.type(screen.getByLabelText("Search text"), "  heron ");
     await user.click(screen.getByRole("radio", { name: "GGUF" }));
     await user.selectOptions(screen.getByLabelText("Task"), "Text generation");
@@ -203,6 +204,65 @@ describe("Discover page", () => {
     const list = await screen.findByRole("table", { name: "Downloads from the Hugging Face Hub" });
     expect(await within(list).findByText("Waiting")).toBeInTheDocument();
     expect(await screen.findByText("In the download list")).toBeInTheDocument();
+  });
+
+  test("with no main folder, the notice shows and each Download is off with its reason", async () => {
+    const daemon = downloadDaemon();
+    daemon.modelFolders = { dir: "", extra_dirs: [] };
+    await renderDiscover(daemon);
+    expect(await screen.findByText("Choose a folder for models before you download.")).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: "Choose a folder for models" })[0]).toHaveAttribute("href", "/models#folders");
+    const user = userEvent.setup();
+    await searchOnce(user);
+    await user.click(screen.getByRole("button", { name: "mapleworks/heron-7b-gguf" }));
+
+    const downloads = await screen.findAllByRole("button", { name: "Download" });
+    expect(downloads.length).toBeGreaterThan(0);
+    for (const button of downloads) {
+      expect(button).toBeDisabled();
+    }
+    expect(screen.getAllByText("Choose a main folder for models first.").length).toBeGreaterThan(0);
+  });
+
+  test("with a folder and no engine, the line links to Engines", async () => {
+    const daemon = hubDaemon();
+    daemon.engines = [];
+    await renderDiscover(daemon);
+    expect(
+      await screen.findByText("These models need an engine to run. Install Basalt on the Engines page."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/engines");
+    expect(screen.queryByText("Choose a folder for models before you download.")).not.toBeInTheDocument();
+  });
+
+  test("Search options is closed, and opens to its three fields", async () => {
+    await renderDiscover(hubDaemon());
+    const user = userEvent.setup();
+    const options = screen.getByRole("button", { name: "Search options" });
+    expect(options).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("combobox", { name: "Task" })).not.toBeInTheDocument();
+    await user.click(options);
+    expect(screen.getByRole("radio", { name: "GGUF" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Task" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Order" })).toBeInTheDocument();
+  });
+
+  test("Search options stays open while a value differs from its default", async () => {
+    await renderDiscover(hubDaemon());
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Search options" }));
+    await user.click(screen.getByRole("radio", { name: "GGUF" }));
+    expect(screen.getByRole("button", { name: "Search options" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("radio", { name: "GGUF" })).toBeChecked();
+  });
+
+  test("Downloads comes first while it holds an item", async () => {
+    const daemon = downloadDaemon();
+    daemon.hubDownloads = [fakeDownload({ state: "running" })];
+    await renderDiscover(daemon);
+    const list = await screen.findByRole("table", { name: "Downloads from the Hugging Face Hub" });
+    const search = screen.getByRole("search", { name: "Search the Hub" });
+    expect(list.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   test("offers no download of a choice that misses a part", async () => {

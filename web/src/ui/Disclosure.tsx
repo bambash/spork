@@ -123,7 +123,7 @@ export function Disclosure({
         </p>
       ) : null}
       <div id={regionId} role="group" aria-labelledby={buttonId} className={styles.body} hidden={!isOpen}>
-        {lazy && !everOpen ? null : children}
+        {lazy && !everOpen && !isOpen ? null : children}
       </div>
     </div>
   );
