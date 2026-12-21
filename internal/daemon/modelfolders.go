@@ -10,7 +10,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/bambash/spork/internal/api"
 	"github.com/bambash/spork/internal/api/apitypes"
@@ -30,9 +29,6 @@ type folderSettings struct {
 	layout  config.Layout
 	library *modelLibrary
 	log     *slog.Logger
-	// mu lets one change run at a time, so two saves that read the same
-	// file do not undo each other.
-	mu sync.Mutex
 }
 
 var _ api.ModelFolders = (*folderSettings)(nil)
@@ -55,26 +51,27 @@ func (f *folderSettings) ModelFolders(context.Context) (apitypes.ModelFolders, e
 // ApplyModelFolders checks the folders, saves them, and gives them to the
 // model library, which scans them at the next list. The order matters: the
 // library changes only after a save that worked, so the daemon never scans
-// a folder that the config file does not hold.
+// a folder that the config file does not hold. The check and the save run
+// under the lock of the config file, on the file as it is then.
 func (f *folderSettings) ApplyModelFolders(ctx context.Context, req apitypes.ModelFoldersRequest) (apitypes.ModelFolders, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	cfg, err := config.Load(f.layout.ConfigFile())
+	models := config.Models{Dir: strings.TrimSpace(req.Dir), ExtraDirs: trimmed(req.ExtraDirs)}
+	var refused error
+	saved, err := config.Update(ctx, f.layout.ConfigFile(), func(c *config.Config) error {
+		before := c.Models
+		c.Models = models
+		refused = modelFolderProblems(*c, before)
+		return refused
+	})
+	if refused != nil {
+		return apitypes.ModelFolders{}, refused
+	}
 	if err != nil {
-		return apitypes.ModelFolders{}, fmt.Errorf("read the config file: %w", err)
-	}
-	want := cfg
-	want.Models = config.Models{Dir: strings.TrimSpace(req.Dir), ExtraDirs: trimmed(req.ExtraDirs)}
-	if err := modelFolderProblems(want, cfg.Models); err != nil {
-		return apitypes.ModelFolders{}, err
-	}
-	if err := config.Save(f.layout.ConfigFile(), want); err != nil {
 		return apitypes.ModelFolders{}, fmt.Errorf("save the model folders: %w", err)
 	}
-	dirs := modelFolders(want.Models)
+	dirs := modelFolders(saved.Models)
 	f.library.setDirs(dirs)
 	f.log.InfoContext(ctx, "the model folders changed", "folders", len(dirs))
-	return foldersOf(want.Models), nil
+	return foldersOf(saved.Models), nil
 }
 
 // modelFolderProblems checks the model folders of want. saved holds the

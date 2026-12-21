@@ -920,3 +920,49 @@ func TestAnInstanceOnAManagedCopyRefusesTheRemove(t *testing.T) {
 		})
 	}
 }
+
+func TestAddManagedKeepsAChangeOfAnotherKey(t *testing.T) {
+	s := newInstallSetup(t, stubUsers(nil), testLogger(&syncBuffer{}), nil)
+	newRoot := filepath.Join(s.layout.EnginesDir(), "basalt", "0.10.0")
+	writeBasaltCopyAt(t, newRoot)
+	inst, m := managedInstall(newRoot, "0.10.0")
+	release := holdConfigLock(t, s.layout.ConfigFile(), func(c *config.Config) { c.Updates.Check = false })
+	result := make(chan error, 1)
+	go func() {
+		_, err := s.folders.addManaged(t.Context(), engine.Basalt, newRoot, inst, m)
+		result <- err
+	}()
+	release()
+	if err := <-result; err != nil {
+		t.Fatalf("addManaged: %v", err)
+	}
+	cfg, err := config.Load(s.layout.ConfigFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{s.oldRoot, newRoot}; !slices.Equal(cfg.Engines.Dirs, want) {
+		t.Errorf("engines.dirs = %q, want %q", cfg.Engines.Dirs, want)
+	}
+	if cfg.Updates.Check {
+		t.Error("updates.check = true, want the false that the other change saved")
+	}
+}
+
+func TestAddManagedKeepsAFolderThatIsThere(t *testing.T) {
+	s := newInstallSetup(t, stubUsers(nil), testLogger(&syncBuffer{}), nil)
+	body, err := os.ReadFile(s.layout.ConfigFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	hand := "# a comment that a hand edit put here\n" + string(body)
+	writeFile(t, s.layout.ConfigFile(), []byte(hand))
+	inst, m := managedInstall(s.oldRoot, "0.10.0")
+
+	if _, err := s.folders.addManaged(t.Context(), engine.Basalt, s.oldRoot, inst, m); err != nil {
+		t.Fatalf("addManaged: %v", err)
+	}
+	got, err := os.ReadFile(s.layout.ConfigFile())
+	if err != nil || string(got) != hand {
+		t.Errorf("the config file changed: %v; want it byte-identical", err)
+	}
+}

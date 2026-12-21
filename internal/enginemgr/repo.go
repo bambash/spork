@@ -270,17 +270,13 @@ func (in *Installer) SetRepository(ctx context.Context, engineID string, req api
 		set.Accepted = effective.String()
 	}
 
-	in.cfgMu.Lock()
-	defer in.cfgMu.Unlock()
-	cfg, err := config.Load(in.layout.ConfigFile())
-	if err != nil {
-		return apitypes.EngineRepository{}, fmt.Errorf("read the config file: %w", err)
-	}
-	cfg.Engines.Repos.Set(engineID, set)
 	if err := os.MkdirAll(filepath.Dir(in.layout.ConfigFile()), 0o700); err != nil {
 		return apitypes.EngineRepository{}, fmt.Errorf("make the folder of the config file: %w", err)
 	}
-	if err := config.Save(in.layout.ConfigFile(), cfg); err != nil {
+	if _, err := config.Update(ctx, in.layout.ConfigFile(), func(c *config.Config) error {
+		c.Engines.Repos.Set(engineID, set)
+		return nil
+	}); err != nil {
 		return apitypes.EngineRepository{}, err
 	}
 	in.log.InfoContext(ctx, "the repository of an engine is saved; the next check uses it",

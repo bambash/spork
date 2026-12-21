@@ -177,8 +177,6 @@ type Installer struct {
 	wg   sync.WaitGroup
 	// uvMu lets one job at a time get uv.
 	uvMu sync.Mutex
-	// cfgMu lets one save of a repository setting run at a time.
-	cfgMu sync.Mutex
 
 	// mu guards jobs and the start of a job.
 	mu   sync.Mutex

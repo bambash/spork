@@ -661,3 +661,40 @@ func TestTheChatNeedsNoKeyWhenKeysExist(t *testing.T) {
 		t.Fatalf("the chat route answered %d, want 200", rec.Code)
 	}
 }
+
+func TestApplyGatewayKeepsTheOtherSettings(t *testing.T) {
+	h := newTestHost(t, &scriptedListen{})
+	dir := t.TempDir()
+	cfg, err := config.Load(h.layout.ConfigFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Models.Dir = dir
+	if err := config.Save(h.layout.ConfigFile(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	port := freePort(t)
+	release := holdConfigLock(t, h.layout.ConfigFile(), func(c *config.Config) { c.Updates.Check = false })
+	result := make(chan error, 1)
+	go func() {
+		_, err := h.ApplyGateway(t.Context(), apitypes.GatewaySettingsRequest{Host: "127.0.0.1", Port: port})
+		result <- err
+	}()
+	release()
+	if err := <-result; err != nil {
+		t.Fatalf("ApplyGateway: %v", err)
+	}
+	cfg, err = config.Load(h.layout.ConfigFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Gateway.Port != port {
+		t.Errorf("gateway.port = %d, want %d", cfg.Gateway.Port, port)
+	}
+	if cfg.Models.Dir != dir {
+		t.Errorf("models.dir = %q, want %q", cfg.Models.Dir, dir)
+	}
+	if cfg.Updates.Check {
+		t.Error("updates.check = true, want the false that the other change saved")
+	}
+}

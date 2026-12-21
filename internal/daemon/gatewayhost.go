@@ -98,8 +98,9 @@ type gatewayHost struct {
 	// pid is the ID of this process. The run file of this daemon names it.
 	pid int
 
-	// mu lets one change run at a time, and keeps a change and the shutdown
-	// apart.
+	// mu guards the gateway listener, closed and the revoke of a key. It
+	// keeps a change of the address and the shutdown apart. It does not
+	// guard the config file, which the lock of the file guards.
 	mu     sync.Mutex
 	closed bool
 	// cur is the gateway that serves now. buildGateway sets it before the
@@ -278,13 +279,20 @@ func (h *gatewayHost) ApplyGateway(ctx context.Context, req apitypes.GatewaySett
 			return apitypes.GatewaySettings{}, err
 		}
 	}
-	if err := config.Save(h.layout.ConfigFile(), want); err != nil {
+	saved, err := config.Update(ctx, h.layout.ConfigFile(), func(c *config.Config) error {
+		c.Gateway.Host, c.Gateway.Port, c.Gateway.LAN = want.Gateway.Host, want.Gateway.Port, want.Gateway.LAN
+		if req.OnDemandEngines != nil {
+			c.Gateway.OnDemandEngines = append([]string{}, *req.OnDemandEngines...)
+		}
+		return nil
+	})
+	if err != nil {
 		return apitypes.GatewaySettings{}, fmt.Errorf("save the gateway settings: %w", err)
 	}
 	if h.setOnDemand != nil {
-		h.setOnDemand(want.Gateway.OnDemandEngines)
+		h.setOnDemand(saved.Gateway.OnDemandEngines)
 	}
-	return h.settingsOf(want.Gateway), nil
+	return h.settingsOf(saved.Gateway), nil
 }
 
 // rebind moves the gateway to the address in want. It binds the new address

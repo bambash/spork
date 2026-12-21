@@ -159,25 +159,23 @@ func (f *foundInstalls) holdsRecord(dir string) bool {
 
 // addManaged adds dir to engines.dirs of the config file when it is not
 // there, and records the managed copy in it. It holds the lock of the
-// engine folder settings, so it never races a save of the folders.
-func (f *engineFolderSettings) addManaged(_ context.Context, id engine.ID, dir string, inst engine.Installation, m enginemgr.Managed) (enginemgr.Record, error) {
+// engine folder settings, so it never races a change of the records. The
+// lock of the config file guards the save.
+func (f *engineFolderSettings) addManaged(ctx context.Context, id engine.ID, dir string, inst engine.Installation, m enginemgr.Managed) (enginemgr.Record, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	cfg, err := config.Load(f.layout.ConfigFile())
-	if err != nil {
-		return enginemgr.Record{}, fmt.Errorf("read the config file: %w", err)
-	}
-	dirs := cfg.Engines.Dirs
 	clean := filepath.Clean(dir)
-	if !slices.ContainsFunc(cleanFolders(dirs), func(d string) bool { return sameFolder(d, clean) }) {
-		want := cfg
-		want.Engines.Dirs = append(slices.Clone(cfg.Engines.Dirs), clean)
-		if err := config.Save(f.layout.ConfigFile(), want); err != nil {
-			return enginemgr.Record{}, fmt.Errorf("save the engine folders: %w", err)
+	saved, err := config.Update(ctx, f.layout.ConfigFile(), func(c *config.Config) error {
+		if slices.ContainsFunc(cleanFolders(c.Engines.Dirs), func(d string) bool { return sameFolder(d, clean) }) {
+			return config.ErrNoChange
 		}
-		dirs = want.Engines.Dirs
+		c.Engines.Dirs = append(slices.Clone(c.Engines.Dirs), clean)
+		return nil
+	})
+	if err != nil {
+		return enginemgr.Record{}, fmt.Errorf("save the engine folders: %w", err)
 	}
-	r, err := f.installs.recordManaged(id, dirs, clean, inst, m)
+	r, err := f.installs.recordManaged(id, saved.Engines.Dirs, clean, inst, m)
 	if err != nil {
 		return enginemgr.Record{}, fmt.Errorf("record the new copy: %w", err)
 	}

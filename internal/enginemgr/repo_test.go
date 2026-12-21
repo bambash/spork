@@ -1,6 +1,7 @@
 package enginemgr
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -541,5 +542,65 @@ func TestRepositoryNeverReturnsASavedTextThatItCannotFollow(t *testing.T) {
 				t.Errorf("%s: the answer holds %q: %s", text, secret, answer)
 			}
 		}
+	}
+}
+
+// holdConfigLock starts a change of the config file that holds the lock
+// until release is called. The change sets the settings with set. It
+// returns once the change holds the lock, so a writer that starts after it
+// waits for the lock.
+func holdConfigLock(t *testing.T, path string, set func(*config.Config)) (release func()) {
+	t.Helper()
+	entered := make(chan struct{})
+	gate := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		_, err := config.Update(context.Background(), path, func(c *config.Config) error {
+			close(entered)
+			<-gate
+			set(c)
+			return nil
+		})
+		done <- err
+	}()
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatalf("take the config lock: %v", err)
+	}
+	return func() {
+		close(gate)
+		if err := <-done; err != nil {
+			t.Errorf("hold the config lock: %v", err)
+		}
+	}
+}
+
+func TestSetRepositoryKeepsTheOtherSettings(t *testing.T) {
+	fx := newFixture(t)
+	in := fx.installer()
+	ctx := t.Context()
+	if err := os.MkdirAll(filepath.Dir(fx.layout.ConfigFile()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	release := holdConfigLock(t, fx.layout.ConfigFile(), func(c *config.Config) { c.Updates.Check = false })
+	result := make(chan error, 1)
+	go func() {
+		_, err := in.SetRepository(ctx, "basalt", apitypes.EngineRepositoryRequest{Repo: fx.forkName()})
+		result <- err
+	}()
+	release()
+	if err := <-result; err != nil {
+		t.Fatalf("SetRepository: %v", err)
+	}
+	cfg, err := config.Load(fx.layout.ConfigFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if set, _ := cfg.Engines.Repos.Of("basalt"); set.Repo == "" {
+		t.Error("the repository of basalt is not saved")
+	}
+	if cfg.Updates.Check {
+		t.Error("updates.check = true, want the false that the other change saved")
 	}
 }
