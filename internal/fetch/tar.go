@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,12 +32,21 @@ func (c *Client) ExtractTarGz(ctx context.Context, tarPath, destDir string, limi
 		return fmt.Errorf("read the tar.gz archive: %w", err)
 	}
 	defer compressed.Close()
-	reader := tar.NewReader(compressed)
+	stream := &streamReader{
+		ctx:    ctx,
+		reader: compressed,
+		left:   maxStreamBytes(info.Size(), limits),
+	}
+	reader := tar.NewReader(stream)
 	return c.writeArchiveStream(destDir, 0, func(root *os.Root) error {
 		if err := c.writeTarEntries(ctx, root, reader, destDir, info.Size(), limits); err != nil {
 			return err
 		}
-		if _, err := io.Copy(io.Discard, compressed); err != nil {
+		if _, err := io.Copy(io.Discard, stream); err != nil {
+			var refused *ArchiveError
+			if errors.As(err, &refused) {
+				return refused
+			}
 			if errors.Is(err, gzip.ErrChecksum) || errors.Is(err, io.ErrUnexpectedEOF) {
 				return &ArchiveError{Reason: ReasonContentMismatch}
 			}
@@ -44,6 +54,68 @@ func (c *Client) ExtractTarGz(ctx context.Context, tarPath, destDir string, limi
 		}
 		return nil
 	})
+}
+
+// streamReader bounds the bytes of the decompressed stream of a tar.gz
+// archive. The stream holds headers, padding and data after the end of the
+// archive besides the files, and the entry limits do not count any of that.
+// It also ends the read when ctx ends.
+type streamReader struct {
+	ctx    context.Context
+	reader io.Reader
+	// left is the number of bytes that the reader may still return.
+	left int64
+}
+
+// Read returns at most the bytes that are left. When none is left, it
+// returns a ratio refusal, so a stream of zeros after the archive ends
+// the extraction.
+func (s *streamReader) Read(p []byte) (int, error) {
+	if err := s.ctx.Err(); err != nil {
+		return 0, err
+	}
+	if s.left <= 0 {
+		return 0, &ArchiveError{Reason: ReasonRatio}
+	}
+	if int64(len(p)) > s.left {
+		p = p[:s.left]
+	}
+	n, err := s.reader.Read(p)
+	s.left -= int64(n)
+	return n, err
+}
+
+// The overhead of the tar stream that the entry limits do not count: a
+// 512-byte header, up to 511 bytes of padding and room for a PAX header for
+// each allowed entry, and 1 MiB for the end marker and any trailer.
+const (
+	perEntryStreamBytes = 2048
+	trailerStreamBytes  = 1 << 20
+	// maxStreamEntries keeps the overhead product within int64. A larger
+	// entry limit only loosens the bound, and no archive needs that room.
+	maxStreamEntries = 1 << 32
+)
+
+// maxStreamBytes returns the most bytes that the decompressed stream of an
+// archive of archiveSize bytes may hold. The files of the archive may total
+// at most limits.MaxTotalBytes, and at most max(ratioFloor, archiveSize *
+// limits.MaxRatio), as writeTarEntries enforces. The result adds the tar
+// overhead to that. The limits must have their defaults, so MaxRatio is
+// positive.
+func maxStreamBytes(archiveSize int64, limits Limits) int64 {
+	content := limits.MaxTotalBytes
+	// archiveSize*MaxRatio can overflow. When archiveSize is more than
+	// content/MaxRatio, the ratio rule allows at least content, so the total
+	// stays as it is.
+	if archiveSize <= content/limits.MaxRatio {
+		content = min(content, max(int64(ratioFloor), archiveSize*limits.MaxRatio))
+	}
+	entries := min(int64(limits.MaxEntries), maxStreamEntries)
+	overhead := trailerStreamBytes + entries*perEntryStreamBytes
+	if content > math.MaxInt64-overhead {
+		return math.MaxInt64
+	}
+	return content + overhead
 }
 
 // tarClaim is one path that an archive entry creates.
@@ -79,6 +151,10 @@ func (c *Client) writeTarEntries(ctx context.Context, root *os.Root, reader *tar
 			return nil
 		}
 		if err != nil {
+			var refused *ArchiveError
+			if errors.As(err, &refused) {
+				return refused
+			}
 			if errors.Is(err, gzip.ErrChecksum) || errors.Is(err, io.ErrUnexpectedEOF) {
 				return &ArchiveError{Reason: ReasonContentMismatch}
 			}
@@ -164,6 +240,10 @@ type tarContentReader struct {
 
 func (r tarContentReader) Read(p []byte) (int, error) {
 	n, err := r.reader.Read(p)
+	var refused *ArchiveError
+	if errors.As(err, &refused) {
+		return n, err
+	}
 	if errors.Is(err, gzip.ErrChecksum) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return n, io.ErrUnexpectedEOF
 	}

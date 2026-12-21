@@ -147,8 +147,21 @@ func TestFindToolDoesNotTryWindowsNameOnLinux(t *testing.T) {
 	if !errors.Is(err, ErrToolMissing) {
 		t.Fatalf("findTool error = %v, want ErrToolMissing", err)
 	}
-	if !slices.Equal(asked, []string{"nvidia-smi"}) {
-		t.Errorf("lookups = %q, want only nvidia-smi", asked)
+	if !slices.Equal(asked, []string{"nvidia-smi", wslToolPath}) {
+		t.Errorf("lookups = %q, want nvidia-smi then %s", asked, wslToolPath)
+	}
+}
+
+func TestFindToolUsesTheWSLPathWhenPATHHasNoTool(t *testing.T) {
+	program := filepath.Join(t.TempDir(), "nvidia-smi")
+	got, err := findTool("linux", func(string) string { return "" }, func(name string) (string, error) {
+		if name == wslToolPath {
+			return program, nil
+		}
+		return "", errors.New("not found")
+	})
+	if err != nil || got != program {
+		t.Errorf("findTool = %q, %v, want %q", got, err, program)
 	}
 }
 

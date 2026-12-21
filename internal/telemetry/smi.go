@@ -28,6 +28,9 @@ const (
 	// and on PATH. The look-up uses the whole name, so it finds no .bat or
 	// .cmd file of that name.
 	toolFile = "nvidia-smi.exe"
+	// wslToolPath is the full path of the tool under WSL2. WSL2 keeps the
+	// tool in this folder, and a service has no such folder on its PATH.
+	wslToolPath = "/usr/lib/wsl/lib/nvidia-smi"
 	// staleAfter is the age from which the last line of the tool no longer
 	// counts. The tool prints every Interval.
 	staleAfter = 3 * Interval
@@ -220,7 +223,7 @@ func findTool(goos string, getenv func(string) string, lookPath func(string) (st
 	}
 	names := []string{toolFile}
 	if goos != "windows" {
-		names = []string{"nvidia-smi"}
+		names = []string{"nvidia-smi", wslToolPath}
 	}
 	for _, name := range names {
 		path, err := lookPath(name)

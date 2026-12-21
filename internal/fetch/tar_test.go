@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -317,5 +318,90 @@ func TestExtractTarGzRefusesAnExistingDestination(t *testing.T) {
 	}
 	if err := extractTar(context.Background(), archive, l.dest, Limits{}); !errors.Is(err, fs.ErrExist) {
 		t.Fatalf("ExtractTarGz returned %v, want fs.ErrExist", err)
+	}
+}
+
+// appendZeros adds a gzip member of n zero bytes to the end of an archive.
+func appendZeros(t *testing.T, path string, n int) {
+	t.Helper()
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compressed := gzip.NewWriter(file)
+	if _, err := compressed.Write(make([]byte, n)); err != nil {
+		t.Fatal(err)
+	}
+	if err := compressed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExtractTarGzBoundsTheStreamAfterTheArchive(t *testing.T) {
+	l := newLayout(t)
+	archive := writeTar(t, l.dir, tarEntry{name: "file", data: []byte("x")})
+	// The bound is 16 MiB plus the tar overhead, far below the 32 MiB of zeros.
+	appendZeros(t, archive, 32<<20)
+	err := extractTar(context.Background(), archive, l.dest, Limits{MaxEntries: 1, MaxRatio: 1})
+	var refused *ArchiveError
+	if !errors.As(err, &refused) || refused.Reason != ReasonRatio {
+		t.Fatalf("ExtractTarGz returned %v, want ratio refusal", err)
+	}
+	if _, err := os.Stat(l.dest); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the destination exists after a refusal: %v", err)
+	}
+	mustHoldOnly(t, l.dir, "archive.tar.gz")
+	mustHoldOnly(t, l.outer, "engines")
+}
+
+func TestExtractTarGzAcceptsPaddingAfterTheArchive(t *testing.T) {
+	l := newLayout(t)
+	archive := writeTar(t, l.dir, tarEntry{name: "file", data: []byte("x")})
+	appendZeros(t, archive, 4<<10)
+	if err := extractTar(context.Background(), archive, l.dest, Limits{}); err != nil {
+		t.Fatalf("ExtractTarGz: %v", err)
+	}
+	if got := tree(t, l.dest); got["file"] != "x" {
+		t.Errorf("file = %q, want %q", got["file"], "x")
+	}
+}
+
+func TestExtractTarGzStopsWhenTheContextEnds(t *testing.T) {
+	l := newLayout(t)
+	archive := writeTar(t, l.dir, tarEntry{name: "file", data: []byte("x")})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := extractTar(ctx, archive, l.dest, Limits{}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("ExtractTarGz returned %v, want context.Canceled", err)
+	}
+	mustHoldOnly(t, l.dir, "archive.tar.gz")
+	mustHoldOnly(t, l.outer, "engines")
+}
+
+func TestMaxStreamBytes(t *testing.T) {
+	defaults := Limits{}.withDefaults()
+	overhead := int64(trailerStreamBytes) + int64(defaults.MaxEntries)*perEntryStreamBytes
+	tests := []struct {
+		name   string
+		size   int64
+		limits Limits
+		want   int64
+	}{
+		{"a small archive gets the ratio floor", 10, defaults, ratioFloor + overhead},
+		{"the total caps a large archive", 1 << 30, defaults, defaults.MaxTotalBytes + overhead},
+		{"the total caps the ratio", 1 << 30, Limits{MaxTotalBytes: 1 << 20}, 1<<20 + overhead},
+		{"a huge ratio does not overflow", 1 << 40, Limits{MaxRatio: math.MaxInt64}, defaults.MaxTotalBytes + overhead},
+		{"a sum that overflows is capped", math.MaxInt64 / 50, Limits{MaxTotalBytes: math.MaxInt64}, math.MaxInt64},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := maxStreamBytes(tt.size, tt.limits.withDefaults())
+			if got != tt.want {
+				t.Errorf("maxStreamBytes = %d, want %d", got, tt.want)
+			}
+		})
 	}
 }

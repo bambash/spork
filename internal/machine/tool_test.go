@@ -212,8 +212,22 @@ func TestFindDoesNotTryWindowsNameOnLinux(t *testing.T) {
 	if !errors.Is(err, ErrToolMissing) {
 		t.Fatalf("find error = %v, want ErrToolMissing", err)
 	}
-	if !slices.Equal(asked, []string{toolName}) {
-		t.Errorf("lookups = %q, want only %q", asked, toolName)
+	if !slices.Equal(asked, []string{toolName, wslToolPath}) {
+		t.Errorf("lookups = %q, want %q", asked, []string{toolName, wslToolPath})
+	}
+}
+
+func TestFindUsesTheWSLPathWhenPATHHasNoTool(t *testing.T) {
+	program := filepath.Join(t.TempDir(), toolName)
+	tool := &smi{goos: "linux", getenv: func(string) string { return "" }, lookPath: func(name string) (string, error) {
+		if name == wslToolPath {
+			return program, nil
+		}
+		return "", errors.New("not found")
+	}}
+	got, err := tool.find()
+	if err != nil || got != program {
+		t.Errorf("find = %q, %v, want %q", got, err, program)
 	}
 }
 

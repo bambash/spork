@@ -81,6 +81,9 @@ const (
 	// would also find a .bat or a .cmd file of that name, and Windows runs
 	// such a file through the command interpreter.
 	toolFile = "nvidia-smi.exe"
+	// wslToolPath is the full path of the tool under WSL2. WSL2 keeps the
+	// tool in this folder, and a service has no such folder on its PATH.
+	wslToolPath = "/usr/lib/wsl/lib/nvidia-smi"
 	// maxToolOutput is the most that Query keeps of what the tool writes,
 	// in bytes. A list of devices has less than a hundred bytes for each
 	// device.
@@ -101,11 +104,13 @@ func toolEnvironment() []string {
 	return []string{"SystemRoot", "ProgramFiles"}
 }
 
+// toolNames returns the names to look for, in order. On Windows it is the
+// file name. Elsewhere it is the plain name on PATH, then the WSL2 path.
 func toolNames(goos string) []string {
 	if goos == "windows" {
 		return []string{toolFile}
 	}
-	return []string{toolName}
+	return []string{toolName, wslToolPath}
 }
 
 // smi is the real Tool. Its fields stand in for the system, so a test can
