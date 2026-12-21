@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +21,20 @@ import (
 
 // Command is the name of the hidden Spork command that runs the fake engine.
 const Command = "fake-engine"
+
+// failOrphan is the failure "orphan". The engine process ends as it does with
+// FailCrash, and before it ends it starts a worker process that outlives it.
+// The engine never offers it as a setting: only a test asks for it, so a
+// recipe cannot start a worker by accident.
+const failOrphan Failure = "orphan"
+
+// workerArg is the first argument of a worker process. It is not a flag: it
+// is left out of the help of the command.
+const workerArg = "--worker"
+
+// workerDefaultLifetime bounds a worker whose first process has no maximum
+// lifetime. No worker lives longer than this time after its start.
+const workerDefaultLifetime = 2 * time.Minute
 
 // The defaults of the command line. The times are in seconds.
 const (
@@ -51,7 +66,8 @@ type ProcessConfig struct {
 	Speed float64
 	// Context is the context length in tokens.
 	Context int
-	// Fail is the failure to inject.
+	// Fail is the failure to inject. The value "orphan" makes the process
+	// end as it does with "crash", and start a worker that outlives it.
 	Fail string
 	// CrashAfter is the time between ready and the crash, in seconds, with
 	// the failure "crash".
@@ -123,6 +139,10 @@ func (c ProcessConfig) config() (Config, error) {
 		// printed in the source code, so it is not a key.
 		return Config{}, errors.New("the key file holds the mask in the place of a key")
 	}
+	fail := Failure(c.Fail)
+	if fail == failOrphan {
+		fail = FailCrash
+	}
 	return Config{
 		Model:         c.Model,
 		ContextLength: c.Context,
@@ -130,7 +150,7 @@ func (c ProcessConfig) config() (Config, error) {
 		Key:           key,
 		LoadTime:      seconds(c.LoadTime),
 		Speed:         c.Speed,
-		Fail:          Failure(c.Fail),
+		Fail:          fail,
 		CrashAfter:    seconds(c.CrashAfter),
 		Clock:         systemClock{},
 	}, nil
@@ -140,6 +160,9 @@ func (c ProcessConfig) config() (Config, error) {
 // code of the process. A test binary calls it to start itself again as a
 // fake engine.
 func Main(ctx context.Context, args []string, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == workerArg {
+		return runWorker(ctx, args[1:], stderr)
+	}
 	fs := flag.NewFlagSet(Command, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var cfg ProcessConfig
@@ -165,6 +188,7 @@ func Main(ctx context.Context, args []string, stderr io.Writer) int {
 // Its log goes to stderr and holds no key, no prompt and no reply.
 func Run(ctx context.Context, cfg ProcessConfig, stderr io.Writer) int {
 	log := slog.New(slog.NewTextHandler(stderr, nil))
+	orphan := cfg.Fail == string(failOrphan)
 	conf, err := cfg.config()
 	var srv *Server
 	if err == nil {
@@ -228,6 +252,11 @@ func Run(ctx context.Context, cfg ProcessConfig, stderr io.Writer) int {
 		} else {
 			log.ErrorContext(ctx, loadFailureText)
 		}
+		if orphan {
+			if err := startWorker(ctx, cfg, log); err != nil {
+				log.ErrorContext(ctx, "the worker did not start", "error", err.Error())
+			}
+		}
 		// A process that dies closes its connections with no goodbye.
 		_ = httpServer.Close()
 		return code
@@ -240,4 +269,54 @@ func Run(ctx context.Context, cfg ProcessConfig, stderr io.Writer) int {
 		log.ErrorContext(ctx, "the listener failed", "error", err.Error())
 		return ExitFailed
 	}
+}
+
+// startWorker starts a worker process and logs its PID as "worker pid=<n>".
+// The worker is not bound to ctx: it must outlive this process. It gets no
+// standard stream, so it holds no pipe of this process, and a reader of the
+// log does not wait for the worker to end.
+func startWorker(ctx context.Context, cfg ProcessConfig, log *slog.Logger) error {
+	self, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("find the program: %w", err)
+	}
+	life := workerLifetime(cfg.MaxLifetime)
+	// The context of the worker can never end, so ending the first process
+	// does not end the worker.
+	cmd := exec.CommandContext(context.WithoutCancel(ctx), self, Command, workerArg, "--"+optMaxLifetime,
+		strconv.FormatFloat(life.Seconds(), 'f', -1, 64))
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("start the worker: %w", err)
+	}
+	log.InfoContext(ctx, "worker", "pid", cmd.Process.Pid)
+	return cmd.Process.Release()
+}
+
+// workerLifetime returns how long a worker lives: the maximum lifetime of its
+// first process, or workerDefaultLifetime when that has none.
+func workerLifetime(maxLifetime float64) time.Duration {
+	if maxLifetime > 0 {
+		return seconds(maxLifetime)
+	}
+	return workerDefaultLifetime
+}
+
+// runWorker is the worker process. It listens on no port and writes nothing.
+// It returns ExitExpired when its lifetime is over, and ExitOK when ctx ends
+// first. A bad lifetime is a usage error.
+func runWorker(ctx context.Context, args []string, stderr io.Writer) int {
+	fs := flag.NewFlagSet(Command, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var cfg ProcessConfig
+	cfg.Bind(fs)
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
+		return ExitUsage
+	}
+	if math.IsNaN(cfg.MaxLifetime) || cfg.MaxLifetime < 0 || cfg.MaxLifetime > maxSeconds {
+		return ExitUsage
+	}
+	if err := (systemClock{}).Sleep(ctx, workerLifetime(cfg.MaxLifetime)); err != nil {
+		return ExitOK
+	}
+	return ExitExpired
 }

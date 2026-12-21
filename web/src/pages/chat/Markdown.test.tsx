@@ -2,11 +2,32 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
+import type * as MarkdownParser from "./markdownParser";
+import type { Meter } from "./markdownParser";
 import { Markdown } from "./Markdown";
+
+// The source of each inline text that the reader parses, in order.
+const inlineSources = vi.hoisted(() => [] as string[]);
+
+vi.mock("./markdownParser", async (importOriginal) => {
+  const actual = await importOriginal<typeof MarkdownParser>();
+  return {
+    ...actual,
+    parseInline: (source: string, depth?: number, meter?: Meter) => {
+      inlineSources.push(source);
+      return actual.parseInline(source, depth, meter);
+    },
+  };
+});
 
 afterEach(() => {
   vi.restoreAllMocks();
+  inlineSources.length = 0;
 });
+
+function parsesOf(source: string): number {
+  return inlineSources.filter((text) => text === source).length;
+}
 
 describe("Markdown", () => {
   test("renders headings, a level below the page title", () => {
@@ -119,5 +140,18 @@ describe("Markdown", () => {
     expect(quote).toHaveTextContent("Quoted words still quoted");
     expect(quote?.querySelector("strong")).toHaveTextContent("words");
     expect(container.querySelector("hr")).not.toBeNull();
+  });
+
+  test("does not parse a settled block again when the reply grows", () => {
+    const { rerender } = render(<Markdown text={"First *para*.\n\nSecond para.\n\nThird"} />);
+    expect(parsesOf("First *para*.")).toBe(1);
+    rerender(<Markdown text={"First *para*.\n\nSecond para.\n\nThird and more.\n\nFourth"} />);
+    rerender(<Markdown text={"First *para*.\n\nSecond para.\n\nThird and more.\n\nFourth and more."} />);
+    expect(parsesOf("First *para*.")).toBe(1);
+    expect(parsesOf("Second para.")).toBeLessThanOrEqual(2);
+    const settled = parsesOf("Second para.");
+    rerender(<Markdown text={"First *para*.\n\nSecond para.\n\nThird and more.\n\nFourth and more. Yet more."} />);
+    expect(parsesOf("Second para.")).toBe(settled);
+    expect(screen.getByText("Yet more.", { exact: false })).toBeInTheDocument();
   });
 });

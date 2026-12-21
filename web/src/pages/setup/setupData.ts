@@ -51,11 +51,15 @@ export const SETUP_ENGINE = "basalt";
 /** The feature of the chat route in the meta. */
 export const CHAT_FEATURE = "chat";
 
-/** At most this many catalog picks are offered. */
-export const MAX_PICKS = 3;
+/**
+ * At most this many catalog picks are offered: one for each family of the
+ * owner's list. The first is the primary pick, and the rest show in a
+ * closed disclosure.
+ */
+export const MAX_PICKS = 4;
 
-/** The other picks that show in a closed disclosure. */
-const OTHER_PICKS = 2;
+/** The other picks that show in a closed disclosure: every pick but the primary one. */
+const OTHER_PICKS = MAX_PICKS - 1;
 
 /** The result of one read of the workbench. */
 export interface Read<T> {
@@ -204,9 +208,10 @@ export interface CatalogPick {
 }
 
 /**
- * The picks of the first model: the variants with a download source, whose
- * engine works or is Basalt, in the order of the catalog, at most three.
- * A pick larger than the free space is kept, with `fits` false.
+ * The picks of the first model: one for each family. A family's pick is its
+ * first variant with a download source, whose engine works or is Basalt. The
+ * picks keep the order of the catalog, and there are at most MAX_PICKS. A
+ * pick larger than the free space is kept, with `fits` false.
  */
 export function catalogPicks(catalog: Catalog | undefined, engines: readonly Engine[], freeBytes: number | null): CatalogPick[] {
   if (catalog === undefined) {
@@ -215,18 +220,19 @@ export function catalogPicks(catalog: Catalog | undefined, engines: readonly Eng
   const working = new Set(engines.filter((engine) => engine.state === EngineStateWorking).map((engine) => engine.id));
   const picks: CatalogPick[] = [];
   for (const family of catalog.families) {
-    for (const variant of family.variants) {
-      const download = variant.download;
-      if (download === null || (variant.engine !== SETUP_ENGINE && !working.has(variant.engine))) {
-        continue;
-      }
-      picks.push({ family, variant, download, fits: freeBytes === null || download.size_bytes <= freeBytes });
+    const variant = family.variants.find(
+      (item) => item.download !== null && (item.engine === SETUP_ENGINE || working.has(item.engine)),
+    );
+    const download = variant?.download ?? null;
+    if (variant === undefined || download === null) {
+      continue;
     }
+    picks.push({ family, variant, download, fits: freeBytes === null || download.size_bytes <= freeBytes });
   }
   return picks.slice(0, MAX_PICKS);
 }
 
-/** What the model step shows: the first pick that fits, and up to two others. */
+/** What the model step shows: the first pick that fits, and up to OTHER_PICKS others. */
 export interface PickView {
   readonly primary: CatalogPick | null;
   readonly others: readonly CatalogPick[];

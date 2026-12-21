@@ -688,11 +688,22 @@ describe("the setup page: the other models", () => {
     if (first === undefined) {
       throw new Error("the fake catalog has no variant");
     }
-    catalog.families[0]?.variants.push({
-      ...first,
-      id: "heron-7b-q8",
-      quant: "Q8_0",
-      download: first.download === null ? null : { ...first.download, choice: "gguf:heron-7b-Q8_0.gguf" },
+    const family = catalog.families[0];
+    if (family === undefined) {
+      throw new Error("the fake catalog has no family");
+    }
+    // A pick is one per family, so the second variant is a second family.
+    catalog.families.push({
+      ...family,
+      id: "heron-7b-q8-family",
+      variants: [
+        {
+          ...first,
+          id: "heron-7b-q8",
+          quant: "Q8_0",
+          download: first.download === null ? null : { ...first.download, choice: "gguf:heron-7b-Q8_0.gguf" },
+        },
+      ],
     });
     daemon.catalog = catalog;
     await renderSetup(daemon);
