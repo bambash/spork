@@ -829,3 +829,24 @@ func TestTheLimitedMessageNamesHTTPS(t *testing.T) {
 		t.Errorf("the message does not name HTTPS: %s", rec.Body.String())
 	}
 }
+
+// TestASessionSetsNoCookie: the API sets no cookie, over TLS or over plain HTTP
+// on loopback, so there is no cookie to mark Secure, HttpOnly or SameSite. A
+// session works only as the bearer token of the Authorization header.
+func TestASessionSetsNoCookie(t *testing.T) {
+	m := newNetworkMachine()
+	h := newHarness(t, onEveryAddress(m))
+	for _, rec := range []*httptest.ResponseRecorder{
+		h.serve(tradeRequest(h.nonce().Nonce, withRemote(testRemote), withTLS())),
+		h.serve(tradeRequest(h.nonce().Nonce, withRemote(testLocal))),
+	} {
+		wantStatus(t, rec, http.StatusOK)
+		if got := rec.Header().Values("Set-Cookie"); len(got) != 0 {
+			t.Errorf("a sign-in set cookies: %q", got)
+		}
+	}
+	token := h.signInOverTLSFrom(testRemote)
+	onlyCookie := h.serve(request(http.MethodGet, "/api/v1/meta", withRemote(testLocal), withTLS(),
+		withCookie(&http.Cookie{Name: "spork_session", Value: token})))
+	wantError(t, onlyCookie, http.StatusUnauthorized, apitypes.CodeUnauthorized)
+}

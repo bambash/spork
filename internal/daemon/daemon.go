@@ -199,6 +199,7 @@ func run(ctx context.Context, opts Options, sys system) error {
 	// HTTP, and refuses the other machines with https_required: it never
 	// falls back to plain HTTP for the network.
 	var certs *tlscert.Manager
+	httpsFailed := false
 	if bind.host == controlEveryAddress {
 		certs, err = tlscert.Open(tlscert.Options{
 			Files: tlscert.FilesOf(layout),
@@ -210,7 +211,8 @@ func run(ctx context.Context, opts Options, sys system) error {
 			log.ErrorContext(ctx, "the certificate of the workbench could not be made or read, so the workbench refuses other devices until it can be; "+
 				"this machine still reaches the workbench", "error", err)
 			certs = nil
-			bind.reason = apitypes.LANFallbackCertificate
+			bind.fallback, bind.reason = true, apitypes.LANFallbackCertificate
+			httpsFailed = true
 		}
 	}
 	ln, err := sys.listen(ctx, sys.clock, bind.host, cfg.Control.Port, "control.port")
@@ -221,7 +223,7 @@ func run(ctx context.Context, opts Options, sys system) error {
 	if certs != nil {
 		// One port serves both: plain HTTP for this machine, TLS for every
 		// device. The API sends a plain page load of another device to HTTPS.
-		ln = newSplitListener(ln, certs.TLSConfig(), readHeaderTimeout)
+		ln = newSplitListener(ln, certs.TLSConfig(), defaultSplitOptions(readHeaderTimeout))
 	}
 
 	runCtx, endRun := context.WithCancel(context.WithoutCancel(ctx))
@@ -242,6 +244,7 @@ func run(ctx context.Context, opts Options, sys system) error {
 		controlPort:  portOf(ln.Addr().String()),
 		controlBind:  bind,
 		certs:        certs,
+		httpsFailed:  httpsFailed,
 		endSessions:  stale,
 		daemon:       newStopper(),
 		procs:        proc.New(log),
@@ -402,12 +405,13 @@ func effectiveConfig(opts Options) (config.Config, error) {
 type controlBind struct {
 	// host is controlDialHost, or controlEveryAddress.
 	host string
-	// fallback says that the settings name every address, but no workbench
-	// password was set at the start, so the listener holds 127.0.0.1.
+	// fallback says that the settings name every address, but the workbench
+	// does not serve the network as they say: no workbench password was set,
+	// or the certificate could not be read. It is true exactly when reason is set.
 	fallback bool
-	// reason says why the settings name every address while the listener
-	// does not hold the settings: apitypes.LANFallbackNoPassword, or
-	// apitypes.LANFallbackCertificate. It is empty without a fallback.
+	// reason says why: apitypes.LANFallbackNoPassword (the listener holds
+	// 127.0.0.1), or apitypes.LANFallbackCertificate (the listener keeps every
+	// address and refuses other machines). It is empty without a fallback.
 	reason string
 }
 

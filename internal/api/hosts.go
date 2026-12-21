@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/bambash/spork/internal/httpguard"
+	"github.com/bambash/spork/internal/tlscert"
 )
 
 // hostCacheLife is how long the addresses of the machine are kept. A request
@@ -24,8 +25,8 @@ const hostCacheLife = 5 * time.Second
 // On loopback the listener holds 127.0.0.1 with the control port, and that is
 // the one host. On every address the listener holds the port on every IPv4
 // address of the machine, so no other program of the machine answers there.
-// The hosts are then 127.0.0.1 and each IPv4 address of the machine, each with
-// the port. The host name of the machine is not a host: a name that a DNS or
+// The hosts are then 127.0.0.1 and each private IPv4 address of the machine
+// that the certificate can name, each with the port. The host name of the machine is not a host: a name that a DNS or
 // a name service gives can point anywhere, and no certificate names it.
 //
 // On every address the listener serves plain HTTP to this machine, on the one
@@ -66,7 +67,7 @@ func (h *hostRules) hosts() []string {
 	if !h.network {
 		return out
 	}
-	for _, a := range h.machineNow() {
+	for _, a := range h.namedAddrs() {
 		out = append(out, net.JoinHostPort(a.String(), h.port))
 	}
 	return out
@@ -82,20 +83,23 @@ func (h *hostRules) allowedHost(host string) bool {
 }
 
 // allowedOrigin reports whether the Origin value of a request is a page of
-// this server: http:// or https:// and one of its hosts. A page of the
-// workbench can open the server under either scheme on the network; the
-// Host check still decides the host.
-func (h *hostRules) allowedOrigin(origin string) bool {
-	if httpguard.AllowedOrigin(origin, []string{"http://" + h.loopbackHost()}) {
+// this server, under the scheme of the request: https:// for a request over
+// TLS, http:// for a plain one, and one of the hosts of the server.
+func (h *hostRules) allowedOrigin(origin string, overTLS bool) bool {
+	scheme := "http://"
+	if overTLS {
+		scheme = "https://"
+	}
+	if httpguard.AllowedOrigin(origin, []string{scheme + h.loopbackHost()}) {
 		return true
 	}
 	if !h.network {
 		return false
 	}
 	hosts := h.hosts()
-	origins := make([]string, 0, 2*len(hosts))
+	origins := make([]string, 0, len(hosts))
 	for _, host := range hosts {
-		origins = append(origins, "http://"+host, "https://"+host)
+		origins = append(origins, scheme+host)
 	}
 	return httpguard.AllowedOrigin(origin, origins)
 }
@@ -127,7 +131,7 @@ func (h *hostRules) workbenchURLs() []string {
 	if !h.network {
 		return out
 	}
-	for _, a := range h.machineNow() {
+	for _, a := range h.namedAddrs() {
 		out = append(out, h.scheme()+"://"+net.JoinHostPort(a.String(), h.port)+"/")
 	}
 	return out
@@ -141,8 +145,22 @@ func (h *hostRules) networkURLs() []string {
 		return nil
 	}
 	var out []string
-	for _, a := range h.machineNow() {
+	for _, a := range h.namedAddrs() {
 		out = append(out, "https://"+net.JoinHostPort(a.String(), h.port)+"/")
+	}
+	return out
+}
+
+// namedAddrs returns the addresses of the machine that the certificate of the
+// authority can name: the private IPv4 addresses that tlscert.Permitted accepts.
+// The Host allow-list and the URLs use only these, so a host the certificate
+// could not name is never offered. fromThisMachine still uses every address.
+func (h *hostRules) namedAddrs() []netip.Addr {
+	var out []netip.Addr
+	for _, a := range h.machineNow() {
+		if tlscert.Permitted(a) {
+			out = append(out, a)
+		}
 	}
 	return out
 }

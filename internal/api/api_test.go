@@ -420,7 +420,12 @@ func tradeRequest(code string, changes ...func(*http.Request)) *http.Request {
 		withHeader("Origin", testOrigin),
 		withHeader("Sec-Fetch-Site", "same-origin"),
 	}
-	return request(http.MethodPost, "/api/v1/auth/session", append(all, changes...)...)
+	req := request(http.MethodPost, "/api/v1/auth/session", append(all, changes...)...)
+	// A page of the workbench over TLS sends its https origin.
+	if req.TLS != nil && req.Header.Get("Origin") == testOrigin {
+		req.Header.Set("Origin", "https://"+testHost)
+	}
+	return req
 }
 
 // wantCodeRefused checks that the server refuses a login code with the one
@@ -471,7 +476,7 @@ func TestNewChecksItsOptions(t *testing.T) {
 		{"no home", func(o *Options) { o.Layout = config.Layout{} }, "not a full path"},
 		{"no control port", func(o *Options) { o.ControlPort = 0 }, "control port"},
 		{"a control port that is too large", func(o *Options) { o.ControlPort = 70000 }, "control port"},
-		{"a control host that is not one of the two", func(o *Options) { o.ControlHost = "192.0.2.10" }, "control host"},
+		{"a control host that is not one of the two", func(o *Options) { o.ControlHost = "192.168.1.20" }, "control host"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1027,7 +1032,7 @@ func TestTheMetaHasTheNetworkURLsAndTheFingerprint(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"https://192.0.2.10:7776/", "https://198.51.100.7:7776/"}
+	want := []string{"https://192.168.1.20:7776/"}
 	if !reflect.DeepEqual(got.NetworkURLs, want) {
 		t.Errorf("network_urls = %q, want %q", got.NetworkURLs, want)
 	}

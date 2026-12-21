@@ -19,6 +19,10 @@ const (
 	// NotifyKindWorkbenchHTTPS: the workbench serves other devices over HTTPS,
 	// with a new certificate authority of Spork. Parameters: fingerprint.
 	NotifyKindWorkbenchHTTPS = "workbench_https"
+	// NotifyKindHTTPSFailed: the workbench could not start HTTPS for the
+	// network at this start, so other devices cannot connect. It has no
+	// parameters, and the log of the daemon has the reason.
+	NotifyKindHTTPSFailed = "https_failed"
 	// NotifyKindWorkbenchHTTPSReplaced: the certificate authority of Spork was
 	// made again, so devices that trusted the old one must trust the new one.
 	// Parameters: fingerprint.

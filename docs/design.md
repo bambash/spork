@@ -227,8 +227,8 @@ retention. There is no database (decision D7).
   address or `0.0.0.0` only, because the command line reaches the daemon at `127.0.0.1`, which the run file
   names in both cases. A change of the address takes effect at the next start of the daemon. The `Host`
   allow-list names only addresses that the daemon itself holds: `127.0.0.1` with the port, and on every address
-  also each IPv4 address of the machine, each with the port. The host name of the machine is no host, because no
-  certificate names it. The daemon reads
+  also each private IPv4 address of the machine that the certificate of the authority can name (`tlscert.Permitted`),
+  each with the port. A public address and the host name of the machine are no hosts: no certificate names them. The daemon reads
   the addresses at request time and keeps them for 5 seconds. Another program can hold `[::1]` with the same
   port, and the name `localhost` can lead a browser there. So Spork gives no answer under `localhost`: a page
   load is sent on to `127.0.0.1`, and every other request is refused.

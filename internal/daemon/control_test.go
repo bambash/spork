@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"net"
 	"net/http"
 	"os"
@@ -200,7 +201,7 @@ func TestTheDaemonServesHTTPSOnTheNetwork(t *testing.T) {
 	}
 }
 
-func TestACertificateFailureFallsBackToLoopback(t *testing.T) {
+func TestACertificateFailureRefusesTheNetworkWithAFallbackReason(t *testing.T) {
 	sys, rec := recordingSystem()
 	opts := networkOptions(t)
 	// A folder where the authority file belongs: the certificate cannot be read.
@@ -221,8 +222,24 @@ func TestACertificateFailureFallsBackToLoopback(t *testing.T) {
 	if err := newClient(t, opts.Layout).Do(callContext(t), http.MethodGet, "/api/v1/settings/control", nil, &got); err != nil {
 		t.Fatalf("GET /api/v1/settings/control: %v", err)
 	}
-	if got.LANFallbackReason != apitypes.LANFallbackCertificate || got.Certificate != nil || got.LANFallback {
-		t.Errorf("settings = %+v, want the certificate fallback and no certificate", got)
+	if got.LANFallbackReason != apitypes.LANFallbackCertificate || got.Certificate != nil || !got.LANFallback {
+		t.Errorf("settings = %+v, want the certificate fallback, the flag set, and no certificate", got)
+	}
+	var list apitypes.NotificationList
+	if err := newClient(t, opts.Layout).Do(callContext(t), http.MethodGet, "/api/v1/notifications", nil, &list); err != nil {
+		t.Fatalf("GET /api/v1/notifications: %v", err)
+	}
+	found := 0
+	for _, n := range list.Notifications {
+		if n.Kind == apitypes.NotifyKindHTTPSFailed {
+			found++
+			if len(n.Params) != 0 {
+				t.Errorf("the notice has parameters %v", n.Params)
+			}
+		}
+	}
+	if found != 1 {
+		t.Errorf("the notice of the failure appears %d times, want once", found)
 	}
 }
 
@@ -245,4 +262,176 @@ func TestTheFirstStartWithTheNetworkRaisesTheNotice(t *testing.T) {
 		}
 	}
 	t.Errorf("no notice of the new authority %s in %+v", info.AuthorityFingerprint, list.Notifications)
+}
+
+// TestTheCommandLineWorksInNetworkMode: the requests that spork status, spork
+// open and spork stop send reach the daemon over plain HTTP on 127.0.0.1 with
+// the admin token, and get their answers in network mode.
+func TestTheCommandLineWorksInNetworkMode(t *testing.T) {
+	sys, _ := recordingSystem()
+	opts := networkOptions(t)
+	d := startWith(t, opts, sys)
+	c := newClient(t, opts.Layout)
+	ctx := callContext(t)
+
+	var meta apitypes.Meta
+	if err := c.Do(ctx, http.MethodGet, "/api/v1/meta", nil, &meta); err != nil {
+		t.Fatalf("status: GET /api/v1/meta: %v", err)
+	}
+	if meta.CertificateFingerprint == "" {
+		t.Error("status: the meta answer has no certificate fingerprint in network mode")
+	}
+	var nonce apitypes.NonceResponse
+	if err := c.Do(ctx, http.MethodPost, "/api/v1/auth/nonce", nil, &nonce); err != nil {
+		t.Fatalf("open: POST /api/v1/auth/nonce: %v", err)
+	}
+	// spork open signs in on this machine, at the loopback address of the run file.
+	if want := "http://" + d.info.ControlAddr + "/#"; !strings.HasPrefix(nonce.LoginURL, want) {
+		t.Errorf("open: the sign-in address is %q, want it to start with %q", nonce.LoginURL, want)
+	}
+	if _, err := c.StopDaemon(ctx, 0, false); err != nil {
+		t.Fatalf("stop: POST /api/v1/daemon/stop: %v", err)
+	}
+	if err := d.wait(t); err != nil {
+		t.Errorf("the daemon did not stop cleanly after the stop request: %v", err)
+	}
+}
+
+// remoteFakeConn claims a remote address of another machine, so the daemon
+// treats the connection as one from the network. The bytes are the real ones.
+type remoteFakeConn struct {
+	net.Conn
+	remote net.Addr
+}
+
+func (c *remoteFakeConn) RemoteAddr() net.Addr { return c.remote }
+
+// remoteFakeListener hands out the connections of the listener with a remote
+// address of another machine.
+type remoteFakeListener struct {
+	net.Listener
+	remote string
+}
+
+func (l *remoteFakeListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	addr, err := net.ResolveTCPAddr("tcp", l.remote)
+	if err != nil {
+		return nil, err
+	}
+	return &remoteFakeConn{Conn: c, remote: addr}, nil
+}
+
+// TestASignInOverTLSFromTheNetworkIsAFullSession: a device signs in with the
+// password over real TLS through the daemon's listener. The session is saved
+// with the TLS mark, and it passes a route that only a session of this machine
+// may call.
+func TestASignInOverTLSFromTheNetworkIsAFullSession(t *testing.T) {
+	sys, rec := recordingSystem()
+	listen := sys.listen
+	sys.listen = func(ctx context.Context, clk clock, host string, port int, setting string) (net.Listener, error) {
+		ln, err := listen(ctx, clk, host, port, setting)
+		if err != nil {
+			return nil, err
+		}
+		return &remoteFakeListener{Listener: ln, remote: "192.168.1.50:4000"}, nil
+	}
+	opts := networkOptions(t)
+	d := startWith(t, opts, sys)
+	_ = rec
+
+	authority, err := os.ReadFile(opts.Layout.CAFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(authority) {
+		t.Fatal("the authority file holds no certificate")
+	}
+	secure := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{RootCAs: pool},
+	}}
+	base := "https://" + d.info.ControlAddr
+	body := strings.NewReader(`{"password":"an invented test password"}`)
+	req, err := http.NewRequest(http.MethodPost, base+"/api/v1/auth/password", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := secure.Do(req)
+	if err != nil {
+		t.Fatalf("sign-in over TLS: %v", err)
+	}
+	var session apitypes.SessionResponse
+	err = json.NewDecoder(resp.Body).Decode(&session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || err != nil || session.Token == "" {
+		t.Fatalf("sign-in over TLS: status %d, decode %v", resp.StatusCode, err)
+	}
+
+	// A route that only a session of this machine may call: the network session
+	// over TLS may call it too.
+	req, err = http.NewRequest(http.MethodPut, base+"/api/v1/settings/control", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+session.Token)
+	resp, err = secure.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var answer apitypes.ErrorInfo
+	_ = json.NewDecoder(resp.Body).Decode(&answer)
+	resp.Body.Close()
+	if resp.StatusCode == http.StatusForbidden && answer.Code == apitypes.CodeLocalSessionRequired {
+		t.Errorf("a session over TLS was refused for its session: %+v", answer)
+	}
+
+	// The session file keeps the mark of the transport.
+	data, err := os.ReadFile(opts.Layout.SessionsFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Sessions []struct {
+			Network bool `json:"network"`
+			TLS     bool `json:"tls"`
+		} `json:"sessions"`
+	}
+	if err := json.Unmarshal(data, &file); err != nil {
+		t.Fatal(err)
+	}
+	marked := 0
+	for _, s := range file.Sessions {
+		if s.Network && s.TLS {
+			marked++
+		}
+	}
+	if marked != 1 {
+		t.Errorf("the session file holds %d sessions of the network made over TLS, want 1", marked)
+	}
+}
+
+// TestAClientThatOffersOnlyTLS12IsRefused: the listener takes TLS 1.3 only.
+func TestAClientThatOffersOnlyTLS12IsRefused(t *testing.T) {
+	sys, _ := recordingSystem()
+	opts := networkOptions(t)
+	d := startWith(t, opts, sys)
+	authority, err := os.ReadFile(opts.Layout.CAFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM(authority)
+	old := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{RootCAs: pool, MaxVersion: tls.VersionTLS12},
+	}}
+	if resp, err := old.Get("https://" + d.info.ControlAddr + "/api/v1/ping"); err == nil {
+		resp.Body.Close()
+		t.Error("a client that offers only TLS 1.2 was served")
+	}
 }

@@ -218,7 +218,7 @@ func requestLevel(r *http.Request, status int, code string) slog.Level {
 	switch {
 	case status >= http.StatusInternalServerError && status != http.StatusServiceUnavailable:
 		return slog.LevelError
-	case code == apitypes.CodeForbiddenHost, code == apitypes.CodeForbiddenOrigin:
+	case code == apitypes.CodeForbiddenHost, code == apitypes.CodeForbiddenOrigin, code == apitypes.CodeHTTPSRequired:
 		return slog.LevelDebug
 	case isAPIPath(r.URL.Path):
 		return slog.LevelInfo
@@ -261,7 +261,10 @@ func (s *Server) checkHost(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if location, ok := s.sendOn(r); ok {
+		// A page of this machine under an alias is sent on to the one origin. A
+		// request from another machine gets no redirect to an address of this
+		// machine: it is refused.
+		if location, ok := s.sendOn(r); ok && s.hosts.fromThisMachine(r.RemoteAddr) {
 			h := w.Header()
 			h.Set("Location", location)
 			// A browser must ask again each time, so the answer never
@@ -291,7 +294,10 @@ func (s *Server) checkTransport(next http.Handler) http.Handler {
 			return
 		}
 		target := r.URL.RequestURI()
-		pageLoad := (r.Method == http.MethodGet || r.Method == http.MethodHead) && !isAPIPath(r.URL.Path) && strings.HasPrefix(target, "/")
+		// A page load has no body. A GET or HEAD with one is not a page load.
+		hasBody := r.ContentLength != 0 || len(r.TransferEncoding) > 0
+		pageLoad := (r.Method == http.MethodGet || r.Method == http.MethodHead) && !hasBody &&
+			!isAPIPath(r.URL.Path) && strings.HasPrefix(target, "/")
 		if s.certs != nil && pageLoad {
 			h := w.Header()
 			h.Set("Location", "https://"+r.Host+target)
@@ -358,7 +364,7 @@ func (s *Server) checkOrigin(next http.Handler) http.Handler {
 				"The admin API does not answer OPTIONS requests. It allows no requests from other origins.")
 			return
 		}
-		if origin := r.Header.Get("Origin"); origin != "" && !s.hosts.allowedOrigin(origin) {
+		if origin := r.Header.Get("Origin"); origin != "" && !s.hosts.allowedOrigin(origin, httpguard.OverTLS(r)) {
 			s.refuseOrigin(w)
 			return
 		}

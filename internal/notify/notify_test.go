@@ -608,6 +608,24 @@ func workbenchHTTPS(kind string) Notice {
 	}
 }
 
+// TestTheHTTPSFailedNoticeTakesNoParameter: the notice that HTTPS could not
+// start has no parameter, and a parameter is refused.
+func TestTheHTTPSFailedNoticeTakesNoParameter(t *testing.T) {
+	f := newFixture(t)
+	c := f.open()
+	entry, raised, err := c.Raise(t.Context(), Notice{Kind: apitypes.NotifyKindHTTPSFailed, Key: "https_failed"})
+	if err != nil || !raised {
+		t.Fatalf("Raise = %v, %v; want a new notification", raised, err)
+	}
+	if entry.Severity != apitypes.NotifySeverityProblem || len(entry.Params) != 0 {
+		t.Errorf("entry = %+v", entry)
+	}
+	extra := Notice{Kind: apitypes.NotifyKindHTTPSFailed, Key: "https_failed2", Params: map[string]string{"x": "y"}}
+	if _, _, err := c.Raise(t.Context(), extra); !errors.Is(err, ErrInvalid) {
+		t.Errorf("a parameter: err = %v, want ErrInvalid", err)
+	}
+}
+
 // TestTheWorkbenchHTTPSNoticeHasItsRule: both kinds take the fingerprint and
 // nothing else, and a notice without it is refused.
 func TestTheWorkbenchHTTPSNoticeHasItsRule(t *testing.T) {

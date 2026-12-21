@@ -50,7 +50,7 @@ func TestControlSettingsOnEveryAddress(t *testing.T) {
 		t.Errorf("bound_addr = %q, want 0.0.0.0:7776", got.BoundAddr)
 	}
 	// The machine's addresses are HTTPS addresses: the listener serves TLS there.
-	wantURLs := []string{"http://127.0.0.1:7776/", "https://192.0.2.10:7776/", "https://198.51.100.7:7776/"}
+	wantURLs := []string{"http://127.0.0.1:7776/", "https://192.168.1.20:7776/"}
 	if !equalStrings(got.WorkbenchURLs, wantURLs) {
 		t.Errorf("workbench_urls = %q, want %q", got.WorkbenchURLs, wantURLs)
 	}
@@ -122,7 +122,7 @@ func TestControlSettingsPutRefusesWhatTheRulesRefuse(t *testing.T) {
 		code  string
 		field string
 	}{
-		{"a host of the network", `{"host":"192.0.2.10","port":7780}`, config.CodeInvalidHost, apitypes.ControlFieldHost},
+		{"a host of the network", `{"host":"192.168.1.20","port":7780}`, config.CodeInvalidHost, apitypes.ControlFieldHost},
 		{"a name", `{"host":"localhost","port":7780}`, config.CodeInvalidHost, apitypes.ControlFieldHost},
 		{"port 0", `{"host":"127.0.0.1","port":0}`, config.CodePortOutOfRange, apitypes.ControlFieldPort},
 		{"port 80", `{"host":"127.0.0.1","port":80}`, config.CodePortHTTPDefault, apitypes.ControlFieldPort},

@@ -56,7 +56,12 @@ func passwordRequest(method, pw string, changes ...func(*http.Request)) *http.Re
 		withHeader("Origin", testOrigin),
 		withHeader("Sec-Fetch-Site", "same-origin"),
 	}
-	return request(method, "/api/v1/auth/password", append(all, changes...)...)
+	req := request(method, "/api/v1/auth/password", append(all, changes...)...)
+	// A page of the workbench over TLS sends its https origin.
+	if req.TLS != nil && req.Header.Get("Origin") == testOrigin {
+		req.Header.Set("Origin", "https://"+testHost)
+	}
+	return req
 }
 
 // signInWith signs in with the password and returns the answer.
@@ -335,7 +340,7 @@ func TestSessionsRememberWhereTheyWereMade(t *testing.T) {
 	}
 	// Two sessions of this machine: loopback, and the machine's own address.
 	h.signInFrom("127.0.0.1:4000")
-	h.signInFrom("192.0.2.10:4000")
+	h.signInFrom("192.168.1.20:4000")
 
 	var file struct {
 		Sessions []struct {
@@ -399,7 +404,7 @@ func TestASessionOfThisMachineChangesTheAddressAndThePassword(t *testing.T) {
 	m := newNetworkMachine()
 	h := newHarness(t, onEveryAddress(m))
 	fastPasswords(h)
-	tokens := []string{h.signInFrom("127.0.0.1:4000"), h.signInFrom("192.0.2.10:4000"), h.token}
+	tokens := []string{h.signInFrom("127.0.0.1:4000"), h.signInFrom("192.168.1.20:4000"), h.token}
 	for _, token := range tokens {
 		control := request(http.MethodPut, "/api/v1/settings/control", withBearer(token), withRemote("127.0.0.1:4000"),
 			withJSON(`{"host":"127.0.0.1","port":7776}`))

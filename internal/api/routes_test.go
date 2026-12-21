@@ -189,3 +189,73 @@ func TestEveryLocalOnlyRouteAcceptsASessionOverTLS(t *testing.T) {
 		}
 	}
 }
+
+// authSnapshot is what a refused request must not move: the sessions, the login
+// codes, the wrong tries of the password, and the stops of the daemon.
+type authSnapshot struct {
+	sessions, nonces, tries, stops int
+}
+
+func (h *harness) snapshot() authSnapshot {
+	h.t.Helper()
+	a := h.srv.auth
+	a.mu.Lock()
+	nonces := len(a.nonces)
+	a.mu.Unlock()
+	g := a.passwords
+	g.mu.Lock()
+	tries := g.tries
+	g.mu.Unlock()
+	return authSnapshot{sessions: h.sessionCount(), nonces: nonces, tries: tries, stops: h.daemon.Stops()}
+}
+
+// TestEveryWritingRouteRefusesPlainHTTPFromTheNetworkAtTheTransportCheck goes
+// through the whole handler. For every writing route of the three lists, a
+// plain request from another machine is refused with https_required, whether
+// it has no credential, a session cookie, the admin token, a session token, or
+// both. No session is made, no login code is made, no password try counts, and
+// the daemon does not stop.
+func TestEveryWritingRouteRefusesPlainHTTPFromTheNetworkAtTheTransportCheck(t *testing.T) {
+	m := newNetworkMachine()
+	h := newHarness(t, onEveryAddress(m))
+	fastPasswords(h)
+	setPassword(t, h, testPassword)
+	session := h.signInOverTLSFrom(testRemote)
+	cookie := func(r *http.Request) {
+		r.AddCookie(&http.Cookie{Name: "spork_session", Value: session})
+	}
+	variants := []struct {
+		name    string
+		changes []func(*http.Request)
+	}{
+		{"no credential", nil},
+		{"a session cookie", []func(*http.Request){cookie}},
+		{"the admin token", []func(*http.Request){withBearer(h.token)}},
+		{"a session token", []func(*http.Request){withBearer(session)}},
+		{"the admin token and a session cookie", []func(*http.Request){withBearer(h.token), cookie}},
+	}
+	var routes []routeRule
+	routes = append(routes, localOnly...)
+	routes = append(routes, openToLimited...)
+	routes = append(routes, outsideSessionClass...)
+	if len(routes) == 0 {
+		t.Fatal("the route lists are empty")
+	}
+	for _, rule := range routes {
+		method, path, _ := strings.Cut(rule.pattern, " ")
+		if method == http.MethodGet {
+			continue
+		}
+		for _, v := range variants {
+			before := h.snapshot()
+			changes := append([]func(*http.Request){withRemote(testRemote), withJSON("{}")}, v.changes...)
+			rec := h.serve(request(method, fillPathValues(path), changes...))
+			if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), apitypes.CodeHTTPSRequired) {
+				t.Errorf("%s with %s: status %d, want 403 %s: %s", rule.pattern, v.name, rec.Code, apitypes.CodeHTTPSRequired, rec.Body.String())
+			}
+			if after := h.snapshot(); after != before {
+				t.Errorf("%s with %s moved the auth state: before %+v, after %+v", rule.pattern, v.name, before, after)
+			}
+		}
+	}
+}

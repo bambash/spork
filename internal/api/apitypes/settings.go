@@ -131,13 +131,15 @@ type ControlSettings struct {
 	// workbench now: http://127.0.0.1:<port>/, and on every address one for
 	// each IPv4 address of the machine.
 	WorkbenchURLs []string `json:"workbench_urls"`
-	// LANFallback says that the config file names every address, but no
-	// workbench password was set when the daemon started, so the listener
-	// holds 127.0.0.1. Set a password and start Spork again.
+	// LANFallback says that the config file names every address, but the
+	// workbench does not serve the network as the settings say. It is true
+	// exactly when LANFallbackReason is set. Set a password and start Spork
+	// again, or see the reason.
 	LANFallback bool `json:"lan_fallback,omitempty"`
-	// LANFallbackReason says why the listener holds 127.0.0.1 while the
-	// settings name every address: no_password or certificate. It is empty
-	// without a fallback.
+	// LANFallbackReason says why the workbench does not serve the network as
+	// the settings say: no_password, or certificate. It is empty without a
+	// fallback. With no_password the listener holds 127.0.0.1; with
+	// certificate it holds every address, and it refuses other machines.
 	LANFallbackReason string `json:"lan_fallback_reason,omitempty"`
 	// Certificate is the certificate of the workbench on the network, or
 	// null in loopback mode.
@@ -155,8 +157,9 @@ const (
 	// LANFallbackNoPassword: no workbench password was set at the start.
 	LANFallbackNoPassword = "no_password"
 	// LANFallbackCertificate: Spork could not make or read the certificate of
-	// the workbench at the start, so the workbench listens on 127.0.0.1 and
-	// refuses the other machines.
+	// the workbench at the start. The listener keeps every address, serves this
+	// machine over plain HTTP, and refuses the other machines with
+	// https_required until the certificate can be read.
 	LANFallbackCertificate = "certificate"
 )
 

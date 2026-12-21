@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -1366,4 +1367,128 @@ func TestNetworkWithoutACertificateRefusesOtherMachines(t *testing.T) {
 	rec := h.serve(request(http.MethodGet, "/models", withHost(host), withRemote(testRemote)))
 	wantError(t, rec, http.StatusForbidden, apitypes.CodeHTTPSRequired)
 	wantStatus(t, h.serve(request(http.MethodGet, "/api/v1/ping", withRemote(testLocal))), http.StatusOK)
+}
+
+// TestPageLoadsAndAPIGetsOverPlainHTTPFromTheNetwork: a page load keeps its
+// host, port, path and query on the redirect. An API read is refused, not
+// redirected. A request whose Host fails the Host check gets 403 and no
+// redirect.
+func TestPageLoadsAndAPIGetsOverPlainHTTPFromTheNetwork(t *testing.T) {
+	m := newNetworkMachine()
+	h := newHarness(t, onEveryAddress(m))
+	host := testMachineAddr + ":" + strconv.Itoa(testPort)
+
+	wantRedirectToHTTPS(t, h.serve(request(http.MethodGet, "/models/a%20b?x=1&y=2", withHost(host), withRemote(testRemote))),
+		"https://"+host+"/models/a%20b?x=1&y=2")
+
+	api := h.serve(request(http.MethodGet, "/api/v1/meta", withHost(host), withRemote(testRemote)))
+	wantError(t, api, http.StatusForbidden, apitypes.CodeHTTPSRequired)
+	if api.Header().Get("Location") != "" {
+		t.Errorf("an API read got a Location header: %q", api.Header().Get("Location"))
+	}
+
+	bad := h.serve(request(http.MethodGet, "/models", withHost("attacker.example:"+strconv.Itoa(testPort)), withRemote(testRemote)))
+	wantError(t, bad, http.StatusForbidden, apitypes.CodeForbiddenHost)
+	if bad.Header().Get("Location") != "" {
+		t.Errorf("a request with a refused Host got a Location header: %q", bad.Header().Get("Location"))
+	}
+}
+
+// TestPlainPostAndOptionsFromTheNetworkAreRefused: a plain POST to a page path,
+// and a plain OPTIONS to a page or an API path, are not page loads. They get
+// https_required.
+func TestPlainPostAndOptionsFromTheNetworkAreRefused(t *testing.T) {
+	m := newNetworkMachine()
+	h := newHarness(t, onEveryAddress(m))
+	host := testMachineAddr + ":" + strconv.Itoa(testPort)
+	for _, req := range []*http.Request{
+		request(http.MethodPost, "/models", withHost(host), withRemote(testRemote)),
+		request(http.MethodOptions, "/models", withHost(host), withRemote(testRemote)),
+		request(http.MethodOptions, "/api/v1/meta", withHost(host), withRemote(testRemote)),
+	} {
+		wantError(t, h.serve(req), http.StatusForbidden, apitypes.CodeHTTPSRequired)
+	}
+}
+
+// wantNoForeignLocation checks that a redirect, if there is one, keeps the Host
+// of the request: a Location with another host is never sent.
+func wantNoForeignLocation(t *testing.T, rec *httptest.ResponseRecorder, host string) {
+	t.Helper()
+	loc := rec.Header().Get("Location")
+	if loc == "" {
+		return
+	}
+	u, err := url.Parse(loc)
+	if err != nil {
+		t.Fatalf("Location %q does not parse: %v", loc, err)
+	}
+	if u.Host != host {
+		t.Errorf("Location %q names host %q, want the request's host %q", loc, u.Host, host)
+	}
+}
+
+// TestRedirectsNeverNameAnotherHost: a path that starts with two slashes, a Host
+// with user information, an absolute-form target and a GET with a body do not
+// produce a Location of another host.
+func TestRedirectsNeverNameAnotherHost(t *testing.T) {
+	m := newNetworkMachine()
+	h := newHarness(t, onEveryAddress(m))
+	host := testMachineAddr + ":" + strconv.Itoa(testPort)
+
+	slashes := h.serve(request(http.MethodGet, "//evil.example/x", withHost(host), withRemote(testRemote)))
+	wantRedirectToHTTPS(t, slashes, "https://"+host+"//evil.example/x")
+	wantNoForeignLocation(t, slashes, host)
+
+	userInfo := h.serve(request(http.MethodGet, "/models", withHost("evil.example@"+host), withRemote(testRemote)))
+	wantError(t, userInfo, http.StatusForbidden, apitypes.CodeForbiddenHost)
+	if userInfo.Header().Get("Location") != "" {
+		t.Errorf("a Host with user information got a Location: %q", userInfo.Header().Get("Location"))
+	}
+
+	absReq := httptest.NewRequest(http.MethodGet, "http://evil.example/models", nil)
+	absReq.Host = host
+	absReq.RemoteAddr = testRemote
+	absolute := h.serve(absReq)
+	wantRedirectToHTTPS(t, absolute, "https://"+host+"/models")
+	wantNoForeignLocation(t, absolute, host)
+
+	withBody := h.serve(request(http.MethodGet, "/models", withHost(host), withRemote(testRemote), withBody("text/plain", "payload")))
+	wantError(t, withBody, http.StatusForbidden, apitypes.CodeHTTPSRequired)
+	if withBody.Header().Get("Location") != "" {
+		t.Errorf("a GET with a body got a Location: %q", withBody.Header().Get("Location"))
+	}
+}
+
+// TestALocalhostAliasIsNotSentToThisMachineFromTheNetwork: a device that sends
+// the alias localhost gets no redirect to this machine's loopback address. The
+// alias redirect is for a page of this machine.
+func TestALocalhostAliasIsNotSentToThisMachineFromTheNetwork(t *testing.T) {
+	m := newNetworkMachine()
+	h := newHarness(t, onEveryAddress(m))
+	rec := h.serve(request(http.MethodGet, "/models", withHost("localhost:"+strconv.Itoa(testPort)), withRemote(testRemote)))
+	wantError(t, rec, http.StatusForbidden, apitypes.CodeForbiddenHost)
+	if rec.Header().Get("Location") != "" {
+		t.Errorf("the alias from the network got a Location: %q", rec.Header().Get("Location"))
+	}
+}
+
+// TestHTTPSRequiredIsLoggedAtDebug: a refusal of the transport check is logged
+// at debug, so a device on the network cannot fill the log at the default level.
+func TestHTTPSRequiredIsLoggedAtDebug(t *testing.T) {
+	m := newNetworkMachine()
+	h := newHarness(t, onEveryAddress(m))
+	host := testMachineAddr + ":" + strconv.Itoa(testPort)
+	h.serve(request(http.MethodPost, "/api/v1/auth/password", withHost(host), withRemote(testRemote)))
+	found := false
+	for _, line := range strings.Split(h.logs.String(), "\n") {
+		if strings.Contains(line, "https_required") {
+			found = true
+			if !strings.Contains(line, "level=DEBUG") {
+				t.Errorf("the refusal is not logged at debug: %s", line)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("the refusal is not in the log:\n%s", h.logs.String())
+	}
 }

@@ -22,7 +22,7 @@ import (
 // The machine of the network tests. Invented values from the documentation
 // ranges.
 const (
-	testMachineAddr  = "192.0.2.10"
+	testMachineAddr  = "192.168.1.20"
 	testMachineAddr2 = "198.51.100.7"
 	testRemote       = "192.0.2.50:4000"
 	// testLocal is a request of this machine: plain HTTP from loopback.
@@ -123,12 +123,12 @@ func TestHostsOnEveryAddress(t *testing.T) {
 	h, _ := newNetworkHarness(t)
 	allowed := []string{
 		"127.0.0.1:7776",
-		"192.0.2.10:7776",
-		"198.51.100.7:7776",
+		"192.168.1.20:7776",
 	}
 	refused := []string{
-		"192.0.2.10:7777",
-		"192.0.2.10",
+		"198.51.100.7:7776",
+		"192.168.1.20:7777",
+		"192.168.1.20",
 		"[2001:db8::5]:7776",
 		"192.0.2.99:7776",
 		"0.0.0.0:7776",
@@ -155,33 +155,40 @@ func TestHostsOnEveryAddress(t *testing.T) {
 
 func TestOriginsOnEveryAddress(t *testing.T) {
 	h, _ := newNetworkHarness(t)
-	for _, origin := range []string{"http://192.0.2.10:7776", "https://192.0.2.10:7776"} {
+	// A plain request takes the http origin, and a request over TLS the https origin.
+	for _, origin := range []string{"http://192.168.1.20:7776"} {
 		rec := h.serve(tradeRequest("not-a-code", withHeader("Origin", origin), withRemote(testLocal)))
 		wantError(t, rec, http.StatusUnauthorized, apitypes.CodeInvalidLoginCode)
 	}
-	for _, origin := range []string{"http://192.0.2.99:7776", "http://192.0.2.10:7777", "http://workbench-host:7776", "https://example.com:7776"} {
+	for _, origin := range []string{"https://192.168.1.20:7776", "http://192.168.1.99:7776", "http://192.168.1.20:7777", "http://workbench-host:7776"} {
 		rec := h.serve(tradeRequest("not-a-code", withHeader("Origin", origin), withRemote(testLocal)))
 		wantError(t, rec, http.StatusForbidden, apitypes.CodeForbiddenOrigin)
 	}
+	for _, origin := range []string{"https://192.168.1.20:7776", "https://127.0.0.1:7776"} {
+		rec := h.serve(tradeRequest("not-a-code", withHeader("Origin", origin), withRemote(testLocal), withTLS()))
+		wantError(t, rec, http.StatusUnauthorized, apitypes.CodeInvalidLoginCode)
+	}
+	rec := h.serve(tradeRequest("not-a-code", withHeader("Origin", "http://192.168.1.20:7776"), withRemote(testLocal), withTLS()))
+	wantError(t, rec, http.StatusForbidden, apitypes.CodeForbiddenOrigin)
 }
 
 func TestOriginOfAnotherAddressIsRefusedOnLoopback(t *testing.T) {
 	h := newHarness(t)
-	rec := h.serve(tradeRequest("not-a-code", withHeader("Origin", "http://192.0.2.10:7776"), withRemote(testLocal)))
+	rec := h.serve(tradeRequest("not-a-code", withHeader("Origin", "http://192.168.1.20:7776"), withRemote(testLocal)))
 	wantError(t, rec, http.StatusForbidden, apitypes.CodeForbiddenOrigin)
 }
 
 func TestTheAddressesAreReadAgainAfterAFewSeconds(t *testing.T) {
 	h, m := newNetworkHarness(t)
-	wantStatus(t, h.serve(request(http.MethodGet, "/api/v1/ping", withHost("192.0.2.10:7776"), withRemote(testLocal))), http.StatusOK)
+	wantStatus(t, h.serve(request(http.MethodGet, "/api/v1/ping", withHost("192.168.1.20:7776"), withRemote(testLocal))), http.StatusOK)
 
-	m.set("192.0.2.11")
+	m.set("192.168.1.21")
 	h.clock.Advance(4 * time.Second)
-	wantError(t, h.serve(request(http.MethodGet, "/api/v1/ping", withHost("192.0.2.11:7776"), withRemote(testLocal))), http.StatusForbidden, apitypes.CodeForbiddenHost)
+	wantError(t, h.serve(request(http.MethodGet, "/api/v1/ping", withHost("192.168.1.21:7776"), withRemote(testLocal))), http.StatusForbidden, apitypes.CodeForbiddenHost)
 
 	h.clock.Advance(2 * time.Second)
-	wantStatus(t, h.serve(request(http.MethodGet, "/api/v1/ping", withHost("192.0.2.11:7776"), withRemote(testLocal))), http.StatusOK)
-	wantError(t, h.serve(request(http.MethodGet, "/api/v1/ping", withHost("192.0.2.10:7776"), withRemote(testLocal))), http.StatusForbidden, apitypes.CodeForbiddenHost)
+	wantStatus(t, h.serve(request(http.MethodGet, "/api/v1/ping", withHost("192.168.1.21:7776"), withRemote(testLocal))), http.StatusOK)
+	wantError(t, h.serve(request(http.MethodGet, "/api/v1/ping", withHost("192.168.1.20:7776"), withRemote(testLocal))), http.StatusForbidden, apitypes.CodeForbiddenHost)
 }
 
 func TestAnAddressListThatCannotBeReadLeavesLoopback(t *testing.T) {
@@ -191,7 +198,7 @@ func TestAnAddressListThatCannotBeReadLeavesLoopback(t *testing.T) {
 	m.mu.Unlock()
 
 	wantStatus(t, h.serve(request(http.MethodGet, "/api/v1/ping", withHost("127.0.0.1:7776"), withRemote(testLocal))), http.StatusOK)
-	wantError(t, h.serve(request(http.MethodGet, "/api/v1/ping", withHost("192.0.2.10:7776"), withRemote(testLocal))), http.StatusForbidden, apitypes.CodeForbiddenHost)
+	wantError(t, h.serve(request(http.MethodGet, "/api/v1/ping", withHost("192.168.1.20:7776"), withRemote(testLocal))), http.StatusForbidden, apitypes.CodeForbiddenHost)
 	wantError(t, h.serve(request(http.MethodGet, "/api/v1/ping", withHost("workbench-host:7776"), withRemote(testLocal))), http.StatusForbidden, apitypes.CodeForbiddenHost)
 }
 
@@ -208,7 +215,7 @@ func TestFromThisMachine(t *testing.T) {
 		{"loopback address", network, "127.0.0.1:5000", true},
 		{"another loopback address", network, "127.0.0.9:5000", true},
 		{"IPv6 loopback", network, "[::1]:5000", true},
-		{"address of the machine", network, "192.0.2.10:5000", true},
+		{"address of the machine", network, "192.168.1.20:5000", true},
 		{"address of the network", network, "192.0.2.50:5000", false},
 		{"not an address", network, "not an address", false},
 		{"network address on loopback", loopback, "192.0.2.50:5000", true},
@@ -243,7 +250,7 @@ func TestTheProofsCoverTheHostOfEachName(t *testing.T) {
 	}
 	challenge := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
 
-	for _, host := range []string{"127.0.0.1:7776", "192.0.2.10:7776"} {
+	for _, host := range []string{"127.0.0.1:7776", "192.168.1.20:7776"} {
 		target := "/api/v1/ping?challenge=" + challenge + "&session=" + id
 		rec := h.serve(request(http.MethodGet, target, withHost(host), withRemote(testLocal)))
 		wantStatus(t, rec, http.StatusOK)
@@ -257,7 +264,7 @@ func TestTheProofsCoverTheHostOfEachName(t *testing.T) {
 		if !server.Check(challenge, host, ping.Proof) {
 			t.Errorf("the server proof does not cover the host %q", host)
 		}
-		if key.Check(challenge, "192.0.2.10:7777", ping.SessionProof) || server.Check(challenge, "192.0.2.10:7777", ping.Proof) {
+		if key.Check(challenge, "192.168.1.20:7777", ping.SessionProof) || server.Check(challenge, "192.168.1.20:7777", ping.Proof) {
 			t.Errorf("a proof of the host %q also covers another port", host)
 		}
 	}
@@ -312,11 +319,15 @@ func (h *harness) signInOverTLSFrom(remote string) string {
 // there. Another host is refused in both modes.
 func TestTheHTTPSOriginIsAllowed(t *testing.T) {
 	h, _ := newNetworkHarness(t)
-	for _, origin := range []string{"https://127.0.0.1:7776", "https://192.0.2.10:7776"} {
-		rec := h.serve(tradeRequest("not-a-code", withHeader("Origin", origin), withRemote(testLocal)))
+	// Over TLS the https origin of an allowed host is accepted.
+	for _, origin := range []string{"https://127.0.0.1:7776", "https://192.168.1.20:7776"} {
+		rec := h.serve(tradeRequest("not-a-code", withHeader("Origin", origin), withRemote(testLocal), withTLS()))
 		wantError(t, rec, http.StatusUnauthorized, apitypes.CodeInvalidLoginCode)
 	}
-	rec := h.serve(tradeRequest("not-a-code", withHeader("Origin", "https://example.com:7776"), withRemote(testLocal)))
+	// A plain request with an https origin is refused: its scheme is not its origin.
+	rec := h.serve(tradeRequest("not-a-code", withHeader("Origin", "https://192.168.1.20:7776"), withRemote(testLocal)))
+	wantError(t, rec, http.StatusForbidden, apitypes.CodeForbiddenOrigin)
+	rec = h.serve(tradeRequest("not-a-code", withHeader("Origin", "https://example.com:7776"), withRemote(testLocal), withTLS()))
 	wantError(t, rec, http.StatusForbidden, apitypes.CodeForbiddenOrigin)
 
 	loopback := newHarness(t)

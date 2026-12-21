@@ -5238,6 +5238,12 @@ export const NotifyKindDownloadFinished = "download_finished";
  */
 export const NotifyKindWorkbenchHTTPS = "workbench_https";
 /**
+ * NotifyKindHTTPSFailed: the workbench could not start HTTPS for the
+ * network at this start, so other devices cannot connect. It has no
+ * parameters, and the log of the daemon has the reason.
+ */
+export const NotifyKindHTTPSFailed = "https_failed";
+/**
  * NotifyKindWorkbenchHTTPSReplaced: the certificate authority of Spork was
  * made again, so devices that trusted the old one must trust the new one.
  * Parameters: fingerprint.
@@ -6217,15 +6223,17 @@ export interface ControlSettings {
    */
   workbench_urls: string[];
   /**
-   * LANFallback says that the config file names every address, but no
-   * workbench password was set when the daemon started, so the listener
-   * holds 127.0.0.1. Set a password and start Spork again.
+   * LANFallback says that the config file names every address, but the
+   * workbench does not serve the network as the settings say. It is true
+   * exactly when LANFallbackReason is set. Set a password and start Spork
+   * again, or see the reason.
    */
   lan_fallback?: boolean;
   /**
-   * LANFallbackReason says why the listener holds 127.0.0.1 while the
-   * settings name every address: no_password or certificate. It is empty
-   * without a fallback.
+   * LANFallbackReason says why the workbench does not serve the network as
+   * the settings say: no_password, or certificate. It is empty without a
+   * fallback. With no_password the listener holds 127.0.0.1; with
+   * certificate it holds every address, and it refuses other machines.
    */
   lan_fallback_reason?: string;
   /**
@@ -6250,8 +6258,9 @@ export interface ControlSettings {
 export const LANFallbackNoPassword = "no_password";
 /**
  * LANFallbackCertificate: Spork could not make or read the certificate of
- * the workbench at the start, so the workbench listens on 127.0.0.1 and
- * refuses the other machines.
+ * the workbench at the start. The listener keeps every address, serves this
+ * machine over plain HTTP, and refuses the other machines with
+ * https_required until the certificate can be read.
  */
 export const LANFallbackCertificate = "certificate";
 /**

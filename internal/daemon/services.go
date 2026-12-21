@@ -67,6 +67,9 @@ type wiring struct {
 	// certs is the certificate of the workbench on the network, or nil in
 	// loopback mode and when the certificate could not be made or read.
 	certs *tlscert.Manager
+	// httpsFailed says that the network was asked for and its certificate
+	// could not be made or read, so the workbench refuses other devices.
+	httpsFailed bool
 	// endSessions says that the daemon before this one did not stop
 	// cleanly, so the control API ends every workbench session.
 	endSessions bool
@@ -444,6 +447,13 @@ func buildServices(ctx context.Context, w *wiring) error {
 	// new one.
 	if w.certs != nil && w.certs.Created() {
 		raiseWorkbenchHTTPS(ctx, w, notes)
+	}
+	// The failure of the certificate is told once per start, with no
+	// parameter: the log has the reason.
+	if w.httpsFailed {
+		if _, _, err := notes.Raise(ctx, notify.Notice{Kind: apitypes.NotifyKindHTTPSFailed, Key: "https_failed"}); err != nil {
+			w.log.WarnContext(ctx, "the notice that HTTPS could not start could not be raised", "error", err)
+		}
 	}
 
 	// The installs of engine releases. A job downloads a release of an
