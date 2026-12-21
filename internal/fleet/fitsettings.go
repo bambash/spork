@@ -2,6 +2,7 @@ package fleet
 
 import (
 	"math"
+	"reflect"
 	"slices"
 
 	"github.com/bambash/spork/internal/engine"
@@ -191,9 +192,19 @@ func llamaSettings(r *settingReader, s *fit.Settings, shareBytes int64) {
 	case hasKey(r.opts, "spork-moe-cache-reserve-mib") && shareBytes > 0:
 		if reserve, ok := r.int("spork-moe-cache-reserve-mib"); ok {
 			shareMiB := shareBytes / fitMiB
-			cache := (shareMiB - reserve) * fitMiB
-			if cache >= fitMinExpertCacheBytes {
-				s.ExpertCacheBytes = &cache
+			switch {
+			case reserve < 0:
+				// The engine refuses a negative reserve, so it is an invalid
+				// input, and it leaves no cache.
+				r.fail("spork-moe-cache-reserve-mib")
+			case reserve >= shareMiB:
+				// A reserve of the whole share, or more, leaves no room for a
+				// cache. The subtraction below is never taken then.
+			default:
+				cache := satMul(shareMiB-reserve, fitMiB)
+				if cache >= fitMinExpertCacheBytes {
+					s.ExpertCacheBytes = &cache
+				}
 			}
 		}
 	}
@@ -269,6 +280,8 @@ var unmodeledRules = []unmodeledRule{
 	{engine.Basalt, "media-cache", isOn},
 	{engine.Basalt, "no-pool", isOn},
 	{engine.Basalt, "pool-workers", present},
+	{engine.Basalt, "ple-row-cache", aboveDefault},
+	{engine.Basalt, "kv-pool", notDefault},
 	{engine.LlamaCpp, "batch-size", aboveDefault},
 	{engine.LlamaCpp, "ubatch-size", present},
 	{engine.LlamaCpp, "flash-attn", isValue("off")},
@@ -276,6 +289,14 @@ var unmodeledRules = []unmodeledRule{
 	{engine.LlamaCpp, "spork-moe-cache-reserve-mib", moeCacheUnused},
 	{engine.VLLM, "speculative-config", present},
 	{engine.VLLM, "engram-config", present},
+	{engine.VLLM, "hf-overrides", notDefault},
+	{engine.VLLM, "hf-config-path", notDefault},
+	{engine.VLLM, "max-num-seqs", notDefault},
+	{engine.VLLM, "max-num-batched-tokens", notDefault},
+	{engine.VLLM, "compilation-config", notDefault},
+	{engine.VLLM, "quantization", notDefault},
+	{engine.VLLM, "dtype", notDefault},
+	{engine.VLLM, "mamba-cache-mode", notDefault},
 }
 
 // unmodeledKeys returns the chosen settings of the options that the fit model
@@ -330,7 +351,7 @@ func notDefault(v engine.Value, _ engine.Options, st engine.Setting) bool {
 	if st.Default.IsZero() {
 		return true
 	}
-	return v.Any() != st.Default.Any()
+	return !reflect.DeepEqual(v.Any(), st.Default.Any())
 }
 
 // moeCacheUnused reports the case of llama.cpp where an expert cache size has

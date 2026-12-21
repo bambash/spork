@@ -97,11 +97,11 @@ func (m *Manager) listLabel(entry ModelEntry, st fitState, rd fitReading, copies
 	saved := m.saved.get(entry.Ref.ID)
 	proposed := m.keptProposals(entry, schema, saved)
 	resolved := launchOptions(nil, saved, proposed, schema, entry.Ref.ContextLength).Options
-	res, _, ok := m.fitCheck(entry, fe, resolved, rd.machine, schema, false)
+	res, ok := m.fitCheck(entry, fe, resolved, rd.machine, schema, false)
 	if !ok {
 		return nil, unavailable(apitypes.FitUnavailableCheckFailed)
 	}
-	label := apitypes.FitLabel(res.verdict.Label)
+	label := res.label
 	return &label, nil
 }
 
@@ -169,70 +169,79 @@ func (m *Manager) Fit(ctx context.Context, modelID string, options map[string]an
 		proposed := m.keptProposals(entry, schema, saved)
 		resolved = launchOptions(nil, saved, proposed, schema, entry.Ref.ContextLength).Options
 	}
-	res, ctxs, ok := m.fitCheck(entry, fe, resolved, rd.machine, schema, true)
+	res, ok := m.fitCheck(entry, fe, resolved, rd.machine, schema, true)
 	if !ok {
 		out.Unavailable = unavailable(apitypes.FitUnavailableCheckFailed)
 		return out, nil
 	}
-	verdict := res.verdict.Wire(ctxs)
-	shown := shownOf(res.verdict, ctxs, fe, res.launch)
+	verdict := res.verdict
+	shown := res.shown
 	out.Verdict = &verdict
 	out.Shown = &shown
 	return out, nil
 }
 
-// fitResult is what the fit model gave for one load, with the launch values
-// that the page shows.
+// fitResult is what the fit model gave for one load. label is always set when
+// the check is ok. verdict and shown are set only when the check asked for them,
+// which is the single-model route.
 type fitResult struct {
-	verdict fit.Verdict
-	launch  fitLaunch
+	label   apitypes.FitLabel
+	verdict apitypes.FitVerdict
+	shown   apitypes.FitShown
 }
 
-// fitCheck runs the fit model for one load of a model. resolved holds the
-// launch options as a start would send them. The function calls only the fit
-// model. A panic in the fit model is contained: the result is then not ok, and
-// the log has the fault type.
+// fitCheck runs the whole fit check of one load of a model: the settings, the
+// fit model, and when withContexts is true the largest contexts, the launch
+// values, the wire form and the shown answer. Everything runs inside one guard,
+// so a panic in any of it gives ok false for this model only.
 //
 // A launch value that did not parse makes the verdict tight with the reason
-// input_invalid, so a value that was read as unset is never a fits.
+// input_invalid, so a value that was read as unset is never a fits. The fit
+// model is given no plan, and a start gives it none either.
 func (m *Manager) fitCheck(entry ModelEntry, fe fit.Engine, resolved engine.Options,
-	mach fit.Machine, schema engine.Schema, withContexts bool) (fitResult, []fit.ContextFit, bool) {
-	settings, bad := fitSettings(entry.Engine, resolved, mach.GPUShareBytes, schema)
-	in := fit.Input{Engine: fe, Model: entry.Fit, Settings: settings, Machine: mach}
-	coef := *m.fitCoef
-	var (
-		verdict fit.Verdict
-		ctxs    []fit.ContextFit
-	)
-	if m.safely(entry.Ref.ID, func() {
-		verdict = m.fitEvaluate(in, coef)
-		if withContexts {
-			ctxs = fit.LargestContext(in, coef)
+	mach fit.Machine, schema engine.Schema, withContexts bool) (fitResult, bool) {
+	model := entry.Ref.ID
+	var out fitResult
+	err := m.safely(model, func() {
+		m.fitStageAt(model, "settings")
+		settings, bad := fitSettings(entry.Engine, resolved, mach.GPUShareBytes, schema)
+		in := fit.Input{Engine: fe, Model: entry.Fit, Settings: settings, Machine: mach}
+		coef := *m.fitCoef
+		m.fitStageAt(model, "evaluate")
+		verdict := m.fitEvaluate(in, coef)
+		if len(bad) > 0 {
+			forceInvalid(&verdict)
 		}
-	}) != nil {
-		return fitResult{}, nil, false
-	}
-	if len(bad) > 0 {
-		forceInvalid(&verdict)
-	}
-	launch := fitLaunch{}
-	launch.ContextTokens, launch.ContextKnown = fit.LaunchContext(in, coef)
-	launch.KType, launch.VType = fit.LaunchCacheTypes(in, coef)
-	if fe == fit.EngineBasalt {
-		if _, ok := resolved["kv"]; !ok {
-			// Basalt's default cache type is an assumption of the fit model,
-			// not a fact of the model, so the page does not match it.
-			launch.KType, launch.VType = "", ""
+		out.label = apitypes.FitLabel(verdict.Label)
+		if !withContexts {
+			return
 		}
-	}
-	return fitResult{verdict: verdict, launch: launch}, ctxs, true
+		m.fitStageAt(model, "contexts")
+		ctxs := fit.LargestContext(in, coef)
+		m.fitStageAt(model, "launch")
+		launch := fitLaunch{}
+		launch.ContextTokens, launch.ContextKnown = fit.LaunchContext(in, coef)
+		launch.KType, launch.VType = fit.LaunchCacheTypes(in, coef)
+		if fe == fit.EngineBasalt {
+			if _, ok := resolved["kv"]; !ok {
+				// Basalt's default cache type is an assumption of the fit model,
+				// not a fact of the model, so the page does not match it.
+				launch.KType, launch.VType = "", ""
+			}
+		}
+		m.fitStageAt(model, "wire")
+		out.verdict = verdict.Wire(ctxs)
+		m.fitStageAt(model, "shown")
+		out.shown = shownOf(verdict, ctxs, fe, launch)
+	})
+	return out, err == nil
 }
 
-// adapterOf returns the adapter of the engine, and false when none is
-// registered.
-func (m *Manager) adapterOf(id engine.ID) (engine.Engine, bool) {
-	adapter, err := m.engines.Get(id)
-	return adapter, err == nil
+// fitStageAt runs the test hook of a stage of the fit check, when a test set one.
+func (m *Manager) fitStageAt(model, stage string) {
+	if m.fitStage != nil {
+		m.fitStage(model, stage)
+	}
 }
 
 // safely runs f and turns a panic of f into errFitFault. The log holds the model
@@ -385,35 +394,36 @@ func (m *Manager) idleReading(lastEnd time.Time) (fit.Machine, bool) {
 	return machine, true
 }
 
-// keepFitReading keeps the machine reading of a start that takes the place. It
-// runs after reserve, so no other start runs while it works. A start that
-// replaces an instance keeps the reading that the replaced start kept: the old
-// model is still loaded at this moment, so a new reading would hold its memory.
-// Without a reading the labels say no_idle_reading.
-func (m *Manager) keepFitReading(replacing bool) {
-	if replacing {
-		return
-	}
+// keepFitReading keeps the machine reading of a start that has taken the place.
+// It runs after reserve, so no other start runs while it works. Without a
+// reading the labels say no_idle_reading.
+//
+// The reading that the start replaces is cleared in the first locked section,
+// before the new reading is worked out with the lock released. In that gap the
+// routes answer with no label, and never with the reading of an earlier
+// instance. A replaced instance that has ended gives a fresh reading. The
+// replaced instance is looked up by evict, the ID of the instance a swap stops.
+func (m *Manager) keepFitReading(evict string) {
 	m.mu.Lock()
+	if evict != "" {
+		if in := m.findLocked(evict); in != nil && mayRun(in) {
+			// The replaced model is still loaded, so its reading holds.
+			m.mu.Unlock()
+			return
+		}
+	}
+	m.fitKept = nil
 	st := m.fitStateLocked()
 	m.mu.Unlock()
+	if m.fitGap != nil {
+		m.fitGap()
+	}
 	machine, ok := m.idleReading(st.lastEnd)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if ok {
 		m.fitKept = &machine
-	} else {
-		m.fitKept = nil
 	}
-}
-
-// dropFitReading drops the kept reading of a start that failed. A start that
-// replaces an instance keeps the reading, because the replaced instance may
-// still run.
-func (m *Manager) dropFitReading() {
-	m.mu.Lock()
-	m.fitKept = nil
-	m.mu.Unlock()
 }
 
 // copyCache holds the kept copies of the engines for one request. It asks the
@@ -458,4 +468,11 @@ func basisPtr(b apitypes.FitBasis) *apitypes.FitBasis {
 		return nil
 	}
 	return &b
+}
+
+// adapterOf returns the adapter of the engine, and false when none is
+// registered.
+func (m *Manager) adapterOf(id engine.ID) (engine.Engine, bool) {
+	adapter, err := m.engines.Get(id)
+	return adapter, err == nil
 }

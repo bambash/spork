@@ -242,3 +242,8 @@ func serverBlock() map[string]bool {
 		"queue-timeout": true, "max-payload-mib": true, "force-call-on-reopen": true,
 	}
 }
+
+// AllSettings returns every setting that the engine can print, whatever the
+// build prints. Schema keeps only the settings of the build's options. A test
+// uses AllSettings to check that every key has a fit classification.
+func AllSettings() []engine.Setting { return allSettings() }

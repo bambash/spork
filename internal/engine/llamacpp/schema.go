@@ -154,3 +154,8 @@ func settings() []engine.Setting {
 		},
 	}
 }
+
+// AllSettings returns every setting that the engine can print, whatever the
+// build prints. Schema keeps only the settings of the build's options. A test
+// uses AllSettings to check that every key has a fit classification.
+func AllSettings() []engine.Setting { return settings() }

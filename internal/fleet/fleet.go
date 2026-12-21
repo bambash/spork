@@ -275,7 +275,6 @@ type Manager struct {
 	// lives in memory only. The fit route reads it while an instance has not
 	// ended, and it is dropped when none may still run.
 	fitKept *fit.Machine
-	// fitCoef is the table of the fit model. It is nil when the fit routes
 	// are off.
 	fitCoef *fit.Coefficients
 	// fitSamples, fitMachineKept and fitEvaluate are the inputs of the fit
@@ -284,6 +283,12 @@ type Manager struct {
 	fitSamples     func() []apitypes.Vitals
 	fitMachineKept func() (machine.Profile, bool)
 	fitEvaluate    func(fit.Input, fit.Coefficients) fit.Verdict
+	// fitGap, when it is set, runs in the gap of a start that works out its
+	// reading, with the lock released. Tests use it to ask the routes meanwhile.
+	fitGap func()
+	// fitStage, when it is set, runs at each stage of a fit check with the model
+	// ID. Tests use it to make one stage fail.
+	fitStage func(model, stage string)
 }
 
 // queued is one event in the outbox.

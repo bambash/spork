@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/engine"
@@ -84,5 +85,38 @@ func TestMachineRecordKeepsTheLastRead(t *testing.T) {
 	}
 	if got, _ := r.Kept(); got.GPU == nil || got.GPU.Name != "second" {
 		t.Errorf("Kept = %+v, want the newest profile", got)
+	}
+}
+
+// TestFoundInstallsKeptDoesNotWaitForASearch checks that Kept answers while the
+// lock of a search is held: with the copy that was kept, and without one for an
+// engine that has no copy yet.
+func TestFoundInstallsKeptDoesNotWaitForASearch(t *testing.T) {
+	d1 := t.TempDir()
+	p := &probeEngine{id: engine.Basalt, copies: map[string]engine.Installation{d1: okCopy(d1)}}
+	f := newFoundInstalls([]engine.Engine{p}, []string{d1}, noEnv, testLogger(&syncBuffer{}))
+	if _, _, err := f.Installation(context.Background(), engine.Basalt); err != nil {
+		t.Fatal(err)
+	}
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	answers := make(chan bool, 2)
+	go func() {
+		_, kept := f.Kept(engine.Basalt)
+		_, other := f.Kept(engine.VLLM)
+		answers <- kept
+		answers <- other
+	}()
+	select {
+	case kept := <-answers:
+		if !kept {
+			t.Error("Kept lost the copy that was kept, while a search held the lock")
+		}
+		if other := <-answers; other {
+			t.Error("Kept found a copy of an engine that has none")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Kept waited for the lock of a search")
 	}
 }

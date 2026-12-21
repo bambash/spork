@@ -78,7 +78,7 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 	defer m.work.Done()
 	// The machine reading of this moment is kept for the fit route, before
 	// the replaced instance stops and before the new one starts.
-	m.keepFitReading(note.evict != "")
+	m.keepFitReading(note.evict)
 	// undo holds what a failed step must take back, in the order of the
 	// steps.
 	var undo []func()
@@ -93,11 +93,11 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 		for i := len(undo) - 1; i >= 0; i-- {
 			undo[i]()
 		}
-		if note.evict == "" {
-			m.dropFitReading()
-		}
+		// The place is given back here. The kept reading goes with it, unless an
+		// instance may still run.
 		m.mu.Lock()
 		m.reserved = false
+		m.fitStateLocked()
 		m.mu.Unlock()
 	}()
 

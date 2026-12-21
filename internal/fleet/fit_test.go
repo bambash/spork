@@ -52,28 +52,6 @@ func (a fitAdapter) Plan(context.Context, engine.LaunchRequest) (engine.LaunchPl
 	return engine.LaunchPlan{}, errors.New("plan")
 }
 
-// fitSchemaOf returns the settings of an engine that the fit tests set.
-func fitSchemaOf(id engine.ID) engine.Schema {
-	switch id {
-	case engine.Basalt:
-		return engine.Schema{ContextKey: "max-context", ContextGrows: true, Settings: []engine.Setting{
-			{Key: "max-context", Type: engine.TypeInt, Unit: "tokens", Min: engine.Known(256.0), Max: engine.Known(float64(1 << 22))},
-			{Key: "kv", Type: engine.TypeChoice, Choices: []string{"f16", "q8_0", "q4_0"}},
-			{Key: "resident-budget-gib", Type: engine.TypeInt, Unit: "GiB", Min: engine.Known(0.0), Max: engine.Known(float64(1 << 20))},
-		}}
-	case engine.LlamaCpp:
-		return engine.Schema{ContextKey: "ctx-size", Settings: []engine.Setting{
-			{Key: "ctx-size", Type: engine.TypeInt, Unit: "tokens", Min: engine.Known(0.0), Max: engine.Known(float64(1 << 22))},
-			{Key: "cache-type-k", Type: engine.TypeChoice, Choices: []string{"f16", "q8_0"}},
-			{Key: "cache-type-v", Type: engine.TypeChoice, Choices: []string{"f16", "q8_0"}},
-		}}
-	}
-	return engine.Schema{ContextKey: "max-model-len", Settings: []engine.Setting{
-		{Key: "max-model-len", Type: engine.TypeInt, Unit: "tokens", Min: engine.Known(1.0), Max: engine.Known(float64(1 << 22))},
-		{Key: "kv-cache-dtype", Type: engine.TypeChoice, Choices: []string{"auto", "fp8"}},
-	}}
-}
-
 // fitEntry returns a model of the fit tests. Its facts are invented: a model
 // of 4 GiB with 32 layers and 8 KV heads of 128 dimensions.
 func fitEntry(id engine.ID, name string) ModelEntry {
@@ -174,7 +152,8 @@ func fitHarness(t *testing.T, ids []engine.ID, models []ModelEntry, installs fit
 	}
 	adapters := make([]engine.Engine, 0, len(ids))
 	for _, id := range ids {
-		adapters = append(adapters, fitAdapter{t: t, id: id, schema: fitSchemaOf(id)})
+		schema, _ := realSchemaOf(t, id)
+		adapters = append(adapters, fitAdapter{t: t, id: id, schema: schema})
 	}
 	src, err := NewStaticModels(models)
 	if err != nil {
@@ -282,7 +261,7 @@ func TestFitKeptReadingLifecycle(t *testing.T) {
 	h.m.mu.Lock()
 	h.m.reserved = true
 	h.m.mu.Unlock()
-	h.m.keepFitReading(false)
+	h.m.keepFitReading("")
 	h.addInstance("i-kept", apitypes.InstanceReady, nil)
 	h.m.mu.Lock()
 	h.m.reserved = false
@@ -329,30 +308,6 @@ func TestFitStartKeepsTheReading(t *testing.T) {
 	h.m.mu.Unlock()
 	if kept == nil || kept.GPUShareBytes != 16*fitGiBTest {
 		t.Fatalf("the start kept %+v, want the 16 GiB reading", kept)
-	}
-}
-
-// TestFitSwapKeepsTheReadingOfTheReplacedStart checks that a start which
-// replaces an instance keeps the reading of the replaced start, because the
-// replaced model is still loaded at that moment.
-func TestFitSwapKeepsTheReadingOfTheReplacedStart(t *testing.T) {
-	entry := fitEntry(engine.Basalt, fitModelName)
-	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, []ModelEntry{entry}, keptCopy(t, engine.Basalt))
-	*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
-	h.m.keepFitReading(false)
-	h.m.mu.Lock()
-	before := *h.m.fitKept
-	h.m.mu.Unlock()
-
-	bad := fitSample(h.clock.Now().Add(time.Second), 16*fitGiBTest)
-	*bad.Memory.AvailableBytes = 1 * fitGiBTest
-	*samples = append(*samples, bad)
-	h.m.keepFitReading(true)
-	h.m.mu.Lock()
-	after := *h.m.fitKept
-	h.m.mu.Unlock()
-	if before != after {
-		t.Errorf("the swap changed the reading: %+v, want %+v", after, before)
 	}
 }
 
@@ -558,7 +513,7 @@ func TestFitContainsAFault(t *testing.T) {
 	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, []ModelEntry{entry}, keptCopy(t, engine.Basalt))
 	*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
 	h.m.fitEvaluate = func(fit.Input, fit.Coefficients) fit.Verdict { panic("a fault with a value") }
-	answer, err := h.m.Fit(t.Context(), fitModelName, map[string]any{"kv": "q8_0"})
+	answer, err := h.m.Fit(t.Context(), fitModelName, map[string]any{"kv": "int8"})
 	if err != nil {
 		t.Fatalf("Fit: %v", err)
 	}
@@ -569,7 +524,7 @@ func TestFitContainsAFault(t *testing.T) {
 	if !strings.Contains(logged, fitModelName) || !strings.Contains(logged, "fault=string") {
 		t.Errorf("the log = %q, want the model ID and the fault type", logged)
 	}
-	if strings.Contains(logged, "q8_0") || strings.Contains(logged, "a fault with a value") {
+	if strings.Contains(logged, "int8") || strings.Contains(logged, "a fault with a value") {
 		t.Errorf("the log holds an option value or the text of the fault: %q", logged)
 	}
 }

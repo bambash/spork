@@ -1,6 +1,7 @@
 package fleet
 
 import (
+	"math"
 	"reflect"
 	"testing"
 
@@ -93,6 +94,19 @@ func TestFitSettingsLlamaCpp(t *testing.T) {
 			func(s *fit.Settings) { s.Unmodeled = []string{"spork-moe-cache-reserve-mib"} }},
 		{"reserve without a share gives no cache", engine.Options{"spork-moe-cache-reserve-mib": engine.Int(1024)}, 0,
 			func(s *fit.Settings) { s.Unmodeled = []string{"spork-moe-cache-reserve-mib"} }},
+		// A reserve that leaves no room for the cache gives no cache. The subtraction
+		// is never made for it, so the largest values cannot overflow.
+		{"reserve equal to the share", engine.Options{"spork-moe-cache-reserve-mib": engine.Int(16384)}, 16 << 30,
+			func(s *fit.Settings) { s.Unmodeled = []string{"spork-moe-cache-reserve-mib"} }},
+		{"reserve one above the share", engine.Options{"spork-moe-cache-reserve-mib": engine.Int(16385)}, 16 << 30,
+			func(s *fit.Settings) { s.Unmodeled = []string{"spork-moe-cache-reserve-mib"} }},
+		{"reserve near the largest int64", engine.Options{"spork-moe-cache-reserve-mib": engine.Int(math.MaxInt64 - 1)}, 16 << 30,
+			func(s *fit.Settings) { s.Unmodeled = []string{"spork-moe-cache-reserve-mib"} }},
+		{"share near the largest int64", engine.Options{"spork-moe-cache-reserve-mib": engine.Int(1024)}, math.MaxInt64,
+			func(s *fit.Settings) {
+				s.ExpertCacheBytes = int64Ptr(satMul(math.MaxInt64/fitMiB-1024, fitMiB))
+				s.Unmodeled = []string{"spork-moe-cache-reserve-mib"}
+			}},
 		{"kv offload off", engine.Options{"kv-offload": engine.Bool(false)}, 0, func(s *fit.Settings) { s.KVOffload = boolPtr(false) }},
 	}
 	for _, tt := range tests {
@@ -213,5 +227,17 @@ func TestFitSettingsUnmodeled(t *testing.T) {
 				t.Errorf("unmodeled = %v, want %v", got.Unmodeled, tt.want)
 			}
 		})
+	}
+}
+
+// TestFitSettingsNegativeReserveIsInvalid checks that a negative expert-cache
+// reserve gives no cache and that its key is reported as an invalid value.
+func TestFitSettingsNegativeReserveIsInvalid(t *testing.T) {
+	got, bad := fitSettings(engine.LlamaCpp, engine.Options{"spork-moe-cache-reserve-mib": engine.Int(-5)}, 16<<30, engine.Schema{})
+	if got.ExpertCacheBytes != nil {
+		t.Errorf("ExpertCacheBytes = %d, want none", *got.ExpertCacheBytes)
+	}
+	if !reflect.DeepEqual(bad, []string{"spork-moe-cache-reserve-mib"}) {
+		t.Errorf("bad = %v, want the reserve key", bad)
 	}
 }
