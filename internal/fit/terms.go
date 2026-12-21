@@ -3,6 +3,8 @@ package fit
 import (
 	"math"
 	"math/bits"
+	"strconv"
+	"strings"
 )
 
 // mib is one mebibyte in bytes.
@@ -16,6 +18,9 @@ type Term struct {
 	Source Source
 	// Note is a field note ID such as "FN-46", or "".
 	Note string
+	// Refuses says the engine refuses the load when this known term is in the
+	// sum, so the limit is over whatever the sum is.
+	Refuses bool
 }
 
 func known(code TermCode, bytes int64, src Source, note string) Term {
@@ -55,38 +60,6 @@ func anyEstimate(ts []Term) bool {
 		}
 	}
 	return false
-}
-
-// combine makes one term from several. Its bytes are the sum of the known
-// parts, and it is unknown when any part is unknown. Its source is the least
-// certain source of the parts.
-func combine(code TermCode, parts []Term) Term {
-	t := Term{Code: code, Known: true, Source: SourceMeasured}
-	for _, p := range parts {
-		if p.Known {
-			t.Bytes = satAdd(t.Bytes, p.Bytes)
-		} else {
-			t.Known = false
-		}
-		if sourceRank(p.Source) > sourceRank(t.Source) {
-			t.Source = p.Source
-		}
-	}
-	return t
-}
-
-// sourceRank orders sources from the most certain to the least certain.
-func sourceRank(s Source) int {
-	switch s {
-	case SourceEstimate:
-		return 3
-	case SourceSetting:
-		return 2
-	case SourceEngine:
-		return 1
-	default:
-		return 0
-	}
 }
 
 // satAdd adds two sizes that are not negative. The result saturates at
@@ -223,4 +196,34 @@ func absU(v int64) uint64 {
 		return uint64(-v)
 	}
 	return uint64(v)
+}
+
+// anyRefuses reports whether a known term refuses the load.
+func anyRefuses(ts []Term) bool {
+	for _, t := range ts {
+		if t.Known && t.Refuses {
+			return true
+		}
+	}
+	return false
+}
+
+// thousandths returns a fraction from 0 to 1 in thousandths, cut down. The cut
+// reads the shortest decimal text of the value, so 0.92 is 920 and 0.9199999 is
+// 919, and no binary rounding enters. A value that is not in range is 0.
+func thousandths(u float64) int64 {
+	s := strconv.FormatFloat(u, 'f', -1, 64)
+	whole, frac, _ := strings.Cut(s, ".")
+	switch whole {
+	case "1":
+		return 1000
+	case "0":
+	default:
+		return 0
+	}
+	n, err := strconv.ParseInt((frac + "000")[:3], 10, 64)
+	if err != nil {
+		return 0
+	}
+	return n
 }

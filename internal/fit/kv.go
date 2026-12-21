@@ -60,13 +60,15 @@ func kvBytes(tokens int64, g Geometry, kt, vt cacheType) (int64, bool) {
 }
 
 // LargestContext returns, for each cache type of the engine, the largest
-// context that fits with the other settings as given. The answer is a multiple
-// of 256 tokens, and it is found by a binary search that uses Evaluate as the
-// test. The label is monotonic in the context, so the search is exact.
+// context whose label is not will_not_fit, with the other settings as given.
+// The answer carries its label. The search is a binary search on the context,
+// with Evaluate as the test. The label is monotonic in the context, so the
+// search is exact.
 //
-// The search answers no context when the geometry is unknown, when the
-// expert cache mode keeps the cache inside its reserve, or when the model
-// states no context and the settings give none either.
+// An answer has Tokens of at least 256 and a Reason of "". Without an answer,
+// Tokens is 0 and Reason says why: the context is unknown, the geometry is
+// unknown, the expert cache keeps the cache in its reserve, or even 256 tokens
+// are will_not_fit.
 func LargestContext(in Input, c Coefficients) []ContextFit {
 	out := []ContextFit{}
 	ec, ok := c.engine(in.Engine)
@@ -84,60 +86,78 @@ func largestFor(in Input, c Coefficients, name string) ContextFit {
 	cf := ContextFit{KType: name, VType: name}
 	in.Settings.KType, in.Settings.VType = name, name
 
-	hi := in.Model.ContextTokens
+	// The search stops at the model's stated context. A model that states none
+	// stops it at the settings context.
+	hi, stop := in.Model.ContextTokens, LimitModelContext
 	if hi <= 0 {
-		hi = in.Settings.ContextTokens
+		hi, stop = in.Settings.ContextTokens, LimitSettingsContext
 	}
 	if hi <= 0 {
+		cf.Reason = ReasonContextUnknown
 		return cf
 	}
-	// The search bound is the model's context, or the settings context when
-	// the model states none.
 	maxN := hi / contextStep
 	at := func(n int64) Verdict {
 		probe := in
 		probe.Settings.ContextTokens = n * contextStep
 		return Evaluate(probe, c)
 	}
-	fits := func(v Verdict) bool {
-		return v.Label == LabelFits || v.Label == LabelStreams
-	}
+	notWillNotFit := func(v Verdict) bool { return v.Label != LabelWillNotFit }
 
 	first := at(1)
-	if hasReason(first.Reasons, ReasonKVGeometryUnknown) || hasReason(first.Reasons, ReasonKVInsideReserve) {
+	switch {
+	case hasReason(first.Reasons, ReasonKVGeometryUnknown):
+		cf.Reason = ReasonKVGeometryUnknown
+		return cf
+	case hasReason(first.Reasons, ReasonKVInsideReserve):
+		cf.Reason = ReasonKVInsideReserve
 		return cf
 	}
-	if maxN < 1 || !fits(first) {
-		cf.BoundBy = bindingAt(maxN, at)
+	if maxN < 1 || !notWillNotFit(first) {
+		cf.Label = LabelWillNotFit
+		cf.BoundBy = first.Binding
+		cf.Reason = noFitReason(first)
 		return cf
 	}
-	if last := at(maxN); fits(last) {
+	if top := at(maxN); notWillNotFit(top) {
 		cf.Tokens = maxN * contextStep
-		cf.BoundBy = LimitModelContext
+		cf.Label = top.Label
+		cf.BoundBy = stop
 		return cf
 	}
-	// Invariant: fits at lo, not at hi.
+	// Invariant: not will_not_fit at lo, will_not_fit at high.
 	lo, high := int64(1), maxN
 	for high-lo > 1 {
 		mid := lo + (high-lo)/2
-		if fits(at(mid)) {
+		if notWillNotFit(at(mid)) {
 			lo = mid
 		} else {
 			high = mid
 		}
 	}
 	cf.Tokens = lo * contextStep
+	cf.Label = at(lo).Label
 	cf.BoundBy = at(lo + 1).Binding
 	return cf
 }
 
-// bindingAt returns the binding limit at the first step of the search. It is
-// "" when the search has no step.
-func bindingAt(maxN int64, at func(int64) Verdict) LimitCode {
-	if maxN < 1 {
-		return ""
+// noFitReason says why even the smallest context does not fit. The reason is
+// ReasonNoContextFits when the context moves the binding limit, and
+// ReasonLimitIgnoresContext when it does not.
+func noFitReason(v Verdict) Reason {
+	for _, l := range v.Limits {
+		if l.Code != v.Binding {
+			continue
+		}
+		for _, t := range l.Terms {
+			switch t.Code {
+			case TermKVCache, TermKVLocked, TermKVRAM, TermKVCacheShortfall, TermWeightsGPU, TermWeightsRAM:
+				return ReasonNoContextFits
+			}
+		}
+		return ReasonLimitIgnoresContext
 	}
-	return at(1).Binding
+	return ReasonNoContextFits
 }
 
 func hasReason(rs []Reason, r Reason) bool {

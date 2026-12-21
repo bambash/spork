@@ -1,6 +1,10 @@
 package fit
 
-import "math"
+import (
+	"encoding/json"
+	"math"
+	"strconv"
+)
 
 // maxGeometryValue bounds each geometry field. A larger value is read as
 // unknown, so no later product can overflow.
@@ -122,6 +126,13 @@ func wholeNumber(v any) int64 {
 			return 0
 		}
 		n = int64(x)
+	case json.Number:
+		// Only a whole number is read. A fraction or an exponent is 0.
+		v, err := strconv.ParseInt(string(x), 10, 64)
+		if err != nil {
+			return 0
+		}
+		n = v
 	case float64:
 		if !(x >= 1 && x <= maxGeometryValue) || x != math.Trunc(x) {
 			return 0

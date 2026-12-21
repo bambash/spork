@@ -19,9 +19,11 @@ func (st *evalState) place() placement {
 		return st.placeBasalt()
 	case EngineLlamaCpp:
 		return st.placeLlama()
-	default:
+	case EngineVLLM:
 		return st.placeVLLM()
 	}
+	// place runs only for an engine of the three, so this is not reached.
+	return placement{}
 }
 
 // placeBasalt places the packs of Basalt. The GPU holds the weights first,
@@ -116,6 +118,12 @@ func (st *evalState) placeLlama() placement {
 	if s.CPUMoE && s.ExpertCacheBytes != nil {
 		return st.placeExpertCache(mmap, proc)
 	}
+	// cpu-moe without a cache keeps the expert weights in RAM. Their share is not
+	// in the model facts, so the weights on the GPU and in RAM are unknown.
+	expertUnknown := s.CPUMoE && s.ExpertCacheBytes == nil
+	if expertUnknown {
+		st.reasons.add(ReasonExpertShareUnknown)
+	}
 
 	kvOnGPU := true
 	if s.KVOffload != nil {
@@ -135,10 +143,15 @@ func (st *evalState) placeLlama() placement {
 	if kvOnGPU {
 		gpuFixed = append(gpuFixed, kvTerm)
 	}
-	if s.GPULayers != nil {
+	if expertUnknown {
+		w = unknown(TermWeightsGPU, SourceSetting)
+	} else if s.GPULayers != nil {
+		// Zero is a setting: every layer stays off the GPU.
 		n := int64(*s.GPULayers)
 		layers := st.geom.Layers
-		if st.sizeKnown && layers > 0 {
+		if n == 0 {
+			w = known(TermWeightsGPU, 0, SourceSetting, "")
+		} else if st.sizeKnown && layers > 0 {
 			capped := n
 			if capped > layers+1 {
 				capped = layers + 1
@@ -250,16 +263,30 @@ func (st *evalState) expertReserve() Term {
 // engine takes the whole budget, so the budget counts as the GPU allocations.
 func (st *evalState) placeVLLM() placement {
 	var p placement
-	kv := st.cacheTerm(TermKVCache, st.tokens, st.tokensOK)
-	if st.s.KVCacheBytes != nil && kv.Known && *st.s.KVCacheBytes >= kv.Bytes {
-		kv = known(TermKVCache, *st.s.KVCacheBytes, SourceSetting, "")
+	need := st.cacheTerm(TermKVCache, st.tokens, st.tokensOK)
+	kv := need
+	var shortfall []Term
+	if fixed := st.s.KVCacheBytes; fixed != nil {
+		// The fixed cache is the cache. A need above it refuses the load. A need
+		// that is unknown leaves the shortfall unknown, so the label is not fits.
+		kv = known(TermKVCache, *fixed, SourceSetting, "")
+		switch {
+		case need.Known && need.Bytes > *fixed:
+			sf := known(TermKVCacheShortfall, need.Bytes-*fixed, SourceEstimate, "")
+			sf.Refuses = true
+			shortfall = []Term{sf}
+			st.reasons.add(ReasonKVCacheTooSmall)
+		case !need.Known:
+			shortfall = []Term{unknown(TermKVCacheShortfall, SourceEstimate)}
+		}
 	}
 	oh := st.coefTerm(TermGPUOverhead, st.ec.GPUOverheadMiB)
 	w := unknown(TermWeightsGPU, SourceMeasured)
 	if st.sizeKnown {
 		w = known(TermWeightsGPU, st.size, SourceMeasured, "")
 	}
-	gpu := []Term{w, kv, oh}
+	gpu := append([]Term{w, kv}, shortfall...)
+	gpu = append(gpu, oh)
 	p.gpu = gpu
 	if st.s.KVCacheBytes != nil {
 		p.commitGPU = gpu

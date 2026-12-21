@@ -249,26 +249,39 @@ func knownSum(ts []Term) (int64, bool) {
 	return total.Int64(), unk
 }
 
-// expectStatus is the rule of the fit model, written out for the test. The
-// locked_ram limit reaches its capacity at a sum equal to it, and the other
-// limits exceed it.
+// expectStatus is the rule of the fit model, written out for the test. A known
+// refusing term makes the limit over. The locked_ram limit reaches its capacity
+// at a sum equal to it, and the other limits exceed it. Outside the measured
+// band, a locked_ram limit with a term that passes is tight.
 func expectStatus(l Limit, unk bool) Status {
 	if !l.CapacityKnown {
 		return StatusUnknown
+	}
+	refuse := false
+	for _, t := range l.Terms {
+		if t.Known && t.Refuses {
+			refuse = true
+		}
 	}
 	over := l.SumBytes > l.CapacityBytes
 	if l.Code == LimitLockedRAM {
 		over = l.SumBytes >= l.CapacityBytes
 	}
+	var st Status
 	switch {
-	case over:
+	case over || refuse:
 		return StatusOver
 	case unk:
 		return StatusUnknown
 	case l.SumBytes > l.TightAboveBytes:
-		return StatusTight
+		st = StatusTight
+	default:
+		st = StatusPass
 	}
-	return StatusPass
+	if st == StatusPass && l.Code == LimitLockedRAM && l.CapacitySource == SourceEstimate && len(l.Terms) > 0 {
+		st = StatusTight
+	}
+	return st
 }
 
 func labelFromStatuses(ls []Limit, streamed int64) Label {

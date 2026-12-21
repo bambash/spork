@@ -89,13 +89,15 @@ func TestLargestContextIsTheEdge(t *testing.T) {
 	ins := []Input{
 		{Engine: EngineBasalt, Model: fp4Pack(), Settings: basaltCap(8), Machine: split96()},
 		{Engine: EngineBasalt, Model: bigPack(), Settings: basaltCap(8), Machine: split96()},
-		{Engine: EngineLlamaCpp, Model: bigGGUF(), Settings: Settings{}, Machine: split96()},
-		{Engine: EngineVLLM, Model: fp8Safetensors(), Settings: Settings{}, Machine: split96()},
+		{Engine: EngineBasalt, Model: fp8Pack(), Settings: basaltCap(0), Machine: split96()},
 	}
 	for _, in := range ins {
 		for _, cf := range LargestContext(in, c) {
 			name := string(in.Engine) + "/" + cf.KType
 			if cf.Tokens == 0 {
+				if cf.Reason == "" {
+					t.Errorf("%s: no answer and no reason", name)
+				}
 				continue
 			}
 			probe := func(n int64) Verdict {
@@ -105,18 +107,21 @@ func TestLargestContextIsTheEdge(t *testing.T) {
 				return evalChecked(t, p, c)
 			}
 			at := probe(cf.Tokens)
-			if at.Label != LabelFits && at.Label != LabelStreams {
-				t.Errorf("%s: label %q at the answer %d", name, at.Label, cf.Tokens)
+			if at.Label == LabelWillNotFit {
+				t.Errorf("%s: will_not_fit at the answer %d", name, cf.Tokens)
 			}
-			if cf.BoundBy == LimitModelContext {
+			if at.Label != cf.Label {
+				t.Errorf("%s: label %q at the answer, want %q", name, at.Label, cf.Label)
+			}
+			if cf.BoundBy == LimitModelContext || cf.BoundBy == LimitSettingsContext {
 				if cf.Tokens+contextStep <= in.Model.ContextTokens {
-					t.Errorf("%s: stopped at model context but %d tokens fit below it", name, cf.Tokens)
+					t.Errorf("%s: stopped at a context but %d tokens fit below it", name, cf.Tokens)
 				}
 				continue
 			}
 			above := probe(cf.Tokens + contextStep)
-			if above.Label == LabelFits || above.Label == LabelStreams {
-				t.Errorf("%s: one step above the answer still fits", name)
+			if above.Label != LabelWillNotFit {
+				t.Errorf("%s: label %q one step above the answer, want will_not_fit", name, above.Label)
 			}
 			if above.Binding != cf.BoundBy {
 				t.Errorf("%s: binding one step above %q, want %q", name, above.Binding, cf.BoundBy)

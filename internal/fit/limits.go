@@ -19,12 +19,13 @@ func (st *evalState) limits(p placement) []Limit {
 	charge := unknown(TermCommitCharge, SourceMeasured)
 	if st.m.CommitChargeBytes != nil {
 		charge = known(TermCommitCharge, *st.m.CommitChargeBytes, SourceMeasured, "")
+	} else {
+		st.reasons.add(ReasonReadingMissing)
 	}
-	commitTerms := []Term{
-		charge,
-		combine(TermGPUAllocations, p.commitGPU),
-		combine(TermEngineRAM, p.commitRAM),
-	}
+	// The parts stay separate, so a known part still counts when another part is
+	// unknown.
+	commitTerms := append([]Term{charge}, p.commitGPU...)
+	commitTerms = append(commitTerms, p.commitRAM...)
 	var commitCap int64
 	if st.m.CommitLimitBytes != nil {
 		commitCap = *st.m.CommitLimitBytes
@@ -53,6 +54,9 @@ func (st *evalState) finish(code LimitCode, capOK bool, capBytes int64, capSrc S
 	l.CapacityBytes = capBytes
 	l.TightAboveBytes = threshold(capBytes, st.c.TightMargin.PerMille, anyEstimate(terms))
 	l.Status = statusFor(true, capBytes, l.TightAboveBytes, l.SumBytes, anyUnknown(terms))
+	if anyRefuses(terms) {
+		l.Status = StatusOver
+	}
 	return l
 }
 
@@ -126,9 +130,14 @@ func (st *evalState) lockedLimit(terms []Term) Limit {
 	l.TightAboveBytes = floorMulDiv(loaded.lockedMiB, wr, loaded.windowsMiB)
 	const lo, hi = 29 * 1024, 48 * 1024
 	l.CapacitySource = SourceMeasured
-	if wr < lo*mib || wr > hi*mib {
+	// The band applies only to an engine with a locked term. Outside the band,
+	// the rule is not tested, so a pass is tight.
+	outside := wr < lo*mib || wr > hi*mib
+	if outside {
 		l.CapacitySource = SourceEstimate
-		st.reasons.add(ReasonSplitUntested)
+		if len(terms) > 0 {
+			st.reasons.add(ReasonSplitUntested)
+		}
 	}
 
 	sum := l.SumBytes
@@ -145,6 +154,9 @@ func (st *evalState) lockedLimit(terms []Term) Limit {
 		l.Status = StatusTight
 	default:
 		l.Status = StatusPass
+	}
+	if outside && len(terms) > 0 && l.Status == StatusPass {
+		l.Status = StatusTight
 	}
 	return l
 }

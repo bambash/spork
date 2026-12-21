@@ -218,16 +218,13 @@ func TestPlanUnusedWithoutGPU(t *testing.T) {
 // TestEvaluateNeverPanics feeds Evaluate and LargestContext the inputs that
 // could break it: missing, negative, zero, huge and unknown values, nil pointers
 // and an empty table. Each verdict must pass the trail check.
-func TestEvaluateNeverPanics(t *testing.T) {
+// weirdInputs returns the inputs that could break Evaluate: missing, negative,
+// zero, huge and unknown values, nil pointers and non-finite numbers.
+func weirdInputs() map[string]Input {
 	nan := math.NaN()
 	inf := math.Inf(1)
 	huge := int64(math.MaxInt64)
-	fullCoef := testCoefficients()
-	emptyCoef := Coefficients{}
-	noEngines := Coefficients{SchemaVersion: 1, Version: 1}
-	noKinds := testCoefficients()
-	noKinds.Engines[0].KVTypes = nil
-	inputs := map[string]Input{
+	return map[string]Input{
 		"zero input":            {},
 		"unknown engine":        {Engine: "nope", Model: fp4Pack(), Machine: split96()},
 		"negative model size":   {Engine: EngineBasalt, Model: Model{SizeBytes: -1, Geometry: moeGeometry()}, Machine: split96()},
@@ -259,6 +256,15 @@ func TestEvaluateNeverPanics(t *testing.T) {
 		"plan with huge values": {Engine: EngineBasalt, Model: fp4Pack(), Settings: basaltCap(0), Machine: split96(), Plan: &EnginePlan{
 			GPUFree: true, WeightsGPUBytes: ptr(huge), KVCacheBytes: ptr(huge), GPUOverheadBytes: ptr(huge), RAMTierBytes: ptr(huge), LockedBytes: ptr(huge)}},
 	}
+}
+
+func TestEvaluateNeverPanics(t *testing.T) {
+	fullCoef := testCoefficients()
+	emptyCoef := Coefficients{}
+	noEngines := Coefficients{SchemaVersion: 1, Version: 1}
+	noKinds := testCoefficients()
+	noKinds.Engines[0].KVTypes = nil
+	inputs := weirdInputs()
 	coefs := map[string]Coefficients{
 		"full": fullCoef, "empty": emptyCoef, "no engines": noEngines, "no kv types": noKinds,
 	}

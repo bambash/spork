@@ -165,6 +165,9 @@ const (
 	// LimitModelContext says a context search stopped at the context that
 	// the model states, and not at a limit.
 	LimitModelContext LimitCode = "model_context"
+	// LimitSettingsContext says a context search stopped at the context of the
+	// settings, because the model states none.
+	LimitSettingsContext LimitCode = "settings_context"
 )
 
 // Source says where a number comes from.
@@ -187,22 +190,23 @@ type TermCode string
 
 // The terms of the limits.
 const (
-	TermWeightsGPU     TermCode = "weights_gpu"
-	TermExpertCache    TermCode = "expert_cache"
-	TermExpertReserve  TermCode = "expert_cache_reserve"
-	TermKVCache        TermCode = "kv_cache"
-	TermGPUOverhead    TermCode = "gpu_overhead"
-	TermRAMTier        TermCode = "ram_tier"
-	TermKVLocked       TermCode = "kv_locked"
-	TermKVRAM          TermCode = "kv_ram"
-	TermWeightsRAM     TermCode = "weights_ram"
-	TermEngineProcess  TermCode = "engine_process"
-	TermRAMFloor       TermCode = "ram_floor"
-	TermCommitCharge   TermCode = "commit_charge"
-	TermGPUAllocations TermCode = "gpu_allocations"
-	TermEngineRAM      TermCode = "engine_ram"
-	TermDownload       TermCode = "download"
-	TermEngineCache    TermCode = "engine_cache"
+	TermWeightsGPU       TermCode = "weights_gpu"
+	TermExpertCache      TermCode = "expert_cache"
+	TermExpertReserve    TermCode = "expert_cache_reserve"
+	TermKVCache          TermCode = "kv_cache"
+	TermGPUOverhead      TermCode = "gpu_overhead"
+	TermRAMTier          TermCode = "ram_tier"
+	TermKVLocked         TermCode = "kv_locked"
+	TermKVRAM            TermCode = "kv_ram"
+	TermWeightsRAM       TermCode = "weights_ram"
+	TermEngineProcess    TermCode = "engine_process"
+	TermRAMFloor         TermCode = "ram_floor"
+	TermCommitCharge     TermCode = "commit_charge"
+	TermGPUAllocations   TermCode = "gpu_allocations"
+	TermEngineRAM        TermCode = "engine_ram"
+	TermDownload         TermCode = "download"
+	TermEngineCache      TermCode = "engine_cache"
+	TermKVCacheShortfall TermCode = "kv_cache_shortfall"
 )
 
 // Reason names a fact that limits a verdict. A caller shows the reason and
@@ -232,6 +236,18 @@ const (
 	ReasonInputInvalid Reason = "input_invalid"
 	// ReasonContextUnknown: no context length is known.
 	ReasonContextUnknown Reason = "context_unknown"
+	// ReasonExpertShareUnknown: cpu-moe is set without an expert cache size, so
+	// the expert weights stay in RAM and their share is not known.
+	ReasonExpertShareUnknown Reason = "expert_share_unknown"
+	// ReasonKVCacheTooSmall: the fixed KV cache of vLLM is smaller than the
+	// cache that the model length needs.
+	ReasonKVCacheTooSmall Reason = "kv_cache_too_small"
+	// ReasonNoContextFits: even the smallest context is will_not_fit, and the
+	// binding limit depends on the context.
+	ReasonNoContextFits Reason = "no_context_fits"
+	// ReasonLimitIgnoresContext: even the smallest context is will_not_fit, and
+	// the binding limit does not depend on the context.
+	ReasonLimitIgnoresContext Reason = "limit_ignores_context"
 )
 
 // PlanUse says whether the engine's plan changed the verdict.
@@ -282,12 +298,18 @@ type Limit struct {
 type ContextFit struct {
 	KType string
 	VType string
-	// Tokens is the context length. It is a multiple of 256, and 0 when even
-	// 256 tokens do not fit or when no answer is possible.
+	// Tokens is the largest context whose label is not will_not_fit. It is a
+	// multiple of 256, and 0 when no context is answered.
 	Tokens int64
-	// BoundBy is the limit that binds one step above Tokens, or
-	// LimitModelContext when the model's stated context stops the search. It
-	// is "" when no answer is possible.
+	// Label is the label at Tokens.
+	Label Label
+	// Reason is "" when Tokens is an answer. Otherwise it says why there is no
+	// answer: ReasonNoContextFits or ReasonLimitIgnoresContext when even the
+	// smallest context is will_not_fit, or the reason of the geometry, the
+	// expert cache, or the missing context.
+	Reason Reason
+	// BoundBy is the limit that binds one step above Tokens, or the context
+	// that stopped the search: LimitModelContext or LimitSettingsContext.
 	BoundBy LimitCode
 }
 

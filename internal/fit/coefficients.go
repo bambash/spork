@@ -118,6 +118,16 @@ func requiredEngines() []Engine {
 	return []Engine{EngineBasalt, EngineLlamaCpp, EngineVLLM}
 }
 
+// knownEngine reports whether a name is one of the three engines.
+func knownEngine(e Engine) bool {
+	for _, k := range requiredEngines() {
+		if k == e {
+			return true
+		}
+	}
+	return false
+}
+
 // engine returns the coefficients of an engine, and reports false when the table
 // has none.
 func (c Coefficients) engine(e Engine) (EngineCoefficients, bool) {
@@ -152,6 +162,9 @@ func (c Coefficients) Validate() error {
 	for _, ec := range c.Engines {
 		if seen[ec.Engine] {
 			return fmt.Errorf("engine %q is listed twice", ec.Engine)
+		}
+		if !knownEngine(ec.Engine) {
+			return fmt.Errorf("engine %q is not basalt, llamacpp or vllm", ec.Engine)
 		}
 		seen[ec.Engine] = true
 		if err := ec.validate(); err != nil {

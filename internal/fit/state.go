@@ -1,7 +1,6 @@
 package fit
 
 import (
-	"math"
 	"strings"
 )
 
@@ -48,6 +47,10 @@ type cacheType struct {
 
 func newState(in Input, c Coefficients) *evalState {
 	st := &evalState{in: in, c: c, planUse: PlanNone}
+	if !knownEngine(in.Engine) {
+		st.reasons.add(ReasonInputInvalid)
+		return st
+	}
 	ec, ok := c.engine(in.Engine)
 	if !ok {
 		return st
@@ -65,7 +68,9 @@ func newState(in Input, c Coefficients) *evalState {
 }
 
 func (st *evalState) missingEngine() Verdict {
-	st.reasons.add(ReasonCoefficientMissing)
+	if knownEngine(st.in.Engine) {
+		st.reasons.add(ReasonCoefficientMissing)
+	}
 	limits := make([]Limit, 0, 5)
 	for _, code := range []LimitCode{LimitGPUMemory, LimitWindowsRAM, LimitLockedRAM, LimitCommit, LimitDisk} {
 		limits = append(limits, Limit{Code: code, Status: StatusUnknown})
@@ -85,6 +90,9 @@ func (st *evalState) cleanModel() {
 		st.size, st.sizeKnown = m.SizeBytes, true
 	case m.SizeBytes < 0:
 		st.reasons.add(ReasonInputInvalid)
+	default:
+		// A size of 0 is a size that was not read.
+		st.reasons.add(ReasonReadingMissing)
 	}
 	if m.ContextTokens < 0 {
 		st.reasons.add(ReasonInputInvalid)
@@ -160,9 +168,10 @@ func (st *evalState) cleanSettings() {
 	out.ExpertCacheBytes = st.posPtr(s.ExpertCacheBytes)
 	out.KVCacheBytes = st.posPtr(s.KVCacheBytes)
 	if s.GPULayers != nil {
+		// Zero is kept: it is a setting. Only a nil pointer is unset.
 		if *s.GPULayers < 0 {
 			st.reasons.add(ReasonInputInvalid)
-		} else if *s.GPULayers > 0 {
+		} else {
 			n := *s.GPULayers
 			out.GPULayers = &n
 		}
@@ -170,7 +179,10 @@ func (st *evalState) cleanSettings() {
 	st.s = out
 	switch {
 	case s.GPUMemoryUtilization > 0 && s.GPUMemoryUtilization <= 1:
-		st.utilPerMill = int64(math.Round(s.GPUMemoryUtilization * 1000))
+		st.utilPerMill = thousandths(s.GPUMemoryUtilization)
+		if st.utilPerMill == 0 {
+			st.reasons.add(ReasonInputInvalid)
+		}
 	case s.GPUMemoryUtilization != 0:
 		st.reasons.add(ReasonInputInvalid)
 	}
