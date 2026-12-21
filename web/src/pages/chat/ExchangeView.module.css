@@ -1,0 +1,106 @@
+.user,
+.reply {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+}
+
+.user {
+  justify-items: end;
+}
+
+.who {
+  margin: 0;
+  color: var(--ink-2);
+  font: var(--type-label);
+}
+
+.bubble {
+  max-width: 85%;
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
+  border: var(--line) solid var(--rule);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.text {
+  min-width: 0;
+}
+
+.quiet {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  margin: 0;
+  color: var(--ink-2);
+  font: var(--type-small);
+}
+
+.unanswered {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: flex-end;
+}
+
+/* The thinking of the model: open while it thinks, closed when the reply
+   starts. */
+.thinking {
+  padding-left: var(--space-3);
+  border-left: var(--line) solid var(--rule-strong);
+  color: var(--ink-2);
+  font: var(--type-small);
+}
+
+.thinking > summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.thinking > summary svg {
+  margin-right: var(--space-2);
+  vertical-align: middle;
+}
+
+.thought {
+  margin: var(--space-2) 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The actions keep their room while they are out of sight, so nothing moves
+   when they show. They stay in the tab order and for a screen reader. */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  align-items: center;
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+
+.actions[data-shown],
+.actions:focus-within,
+.user:hover .actions,
+.reply:hover .actions {
+  opacity: 1;
+}
+
+/* A touch screen has no hover. */
+@media (hover: none) {
+  .actions {
+    opacity: 1;
+  }
+}
+
+/* The header and the message box cover the ends of the window. A control that
+   takes the focus stops clear of them. */
+.user :is(a, button, summary),
+.reply :is(a, button, summary) {
+  scroll-margin-block: 3.5rem 9rem;
+}

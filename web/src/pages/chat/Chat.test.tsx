@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { Router } from "wouter";
@@ -9,6 +9,8 @@ import { PrefsProvider } from "../../app/prefs";
 import { signedInApi, type TestApi } from "../../test/api";
 import { consoleLines } from "../../test/fetchLog";
 import { chatEnd, chatEvent, ChatStream, FakeDaemon, fakeInstance, textChunk } from "../../test/fakeDaemon";
+import type { ClipboardWriter } from "../../ui/useCopy";
+import type { LogScroller } from "./followEnd";
 import type * as MarkdownParser from "./markdownParser";
 import { Chat } from "./Chat";
 
@@ -47,18 +49,56 @@ const microtaskFrame = (callback: () => void) => {
 };
 
 /** Renders the chat page signed in to the daemon, with a clock the test sets. */
-async function renderChat(daemon: FakeDaemon, clock: { now: number } = { now: 0 }) {
+async function renderChat(
+  daemon: FakeDaemon,
+  clock: { now: number } = { now: 0 },
+  extra: { scroller?: LogScroller; clipboard?: ClipboardWriter } = {},
+) {
   current = await signedInApi(daemon);
   const { hook } = memoryLocation({ path: "/chat" });
   return render(
     <Router hook={hook}>
       <PrefsProvider>
         <ApiProvider api={current.api}>
-          <Chat now={() => clock.now} frame={microtaskFrame} />
+          <Chat now={() => clock.now} frame={microtaskFrame} {...extra} />
         </ApiProvider>
       </PrefsProvider>
     </Router>,
   );
+}
+
+/**
+ * A log scroller that holds its position. The page is 1000 px and the window
+ * 400 px, so the end is at top 600. moveTo fires the scroll event, as a move of
+ * the reader does.
+ */
+function fakeScroller() {
+  const state = { top: 0, viewport: 400, content: 1000 };
+  const listeners: { onScroll: () => void; onResize: () => void }[] = [];
+  const calls = { toEnd: 0 };
+  const scroller: LogScroller = {
+    position: () => ({ ...state }),
+    toEnd() {
+      calls.toEnd += 1;
+      state.top = state.content - state.viewport;
+    },
+    listen(onScroll, onResize) {
+      const entry = { onScroll, onResize };
+      listeners.push(entry);
+      return () => {
+        listeners.splice(listeners.indexOf(entry), 1);
+      };
+    },
+  };
+  const moveTo = (top: number): void => {
+    state.top = top;
+    act(() => {
+      for (const listener of [...listeners]) {
+        listener.onScroll();
+      }
+    });
+  };
+  return { scroller, calls, moveTo };
 }
 
 function readyDaemon(): FakeDaemon {
@@ -103,6 +143,15 @@ function manualFrames() {
     }
   };
   return { frame, queued, cancelled, runAll };
+}
+
+/** The copy button of the item at index in the log: 0 copies the first message, 1 its reply. */
+function copyButton(log: HTMLElement, index: number): HTMLElement {
+  const button = within(log).getAllByRole("button", { name: "Copy" }).at(index);
+  if (button === undefined) {
+    throw new Error(`no copy button at ${index}`);
+  }
+  return button;
 }
 
 /** Renders the chat page with a frame scheduler the test gives. */
@@ -676,6 +725,312 @@ describe("Chat", () => {
     view.unmount();
     expect(frames.cancelled.count).toBe(1);
     expect(frames.queued).toHaveLength(0);
+  });
+});
+
+describe("Chat layout", () => {
+  test("shows the model name and one line without a message, and no header", async () => {
+    await renderChat(readyDaemon());
+    expect(await screen.findByRole("heading", { name: "Demo Chat 1B" })).toBeInTheDocument();
+    expect(screen.getByText("Write a message to start the conversation.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "New conversation" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("log")).not.toBeInTheDocument();
+  });
+
+  test("keeps the same text area, with the focus, after the first send", async () => {
+    const daemon = readyDaemon();
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    const box = await message();
+    await user.type(box, "Hello{Enter}");
+    await screen.findByRole("log", { name: "Conversation" });
+    expect(await message()).toBe(box);
+    expect(box).toHaveFocus();
+    stream.send(chatEnd(1));
+  });
+
+  test("copies the reply without the thinking, from the field and from a think block", async () => {
+    const daemon = readyDaemon();
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const clipboard = { writeText: vi.fn().mockResolvedValue(undefined) };
+    const user = userEvent.setup();
+    await renderChat(daemon, { now: 0 }, { clipboard });
+
+    await user.type(await message(), "Hello{Enter}");
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    stream.send(chatEvent(thinkingChunk("Field thought.")));
+    stream.send(chatEvent(textChunk("<think>Block thought.</think>\n\nHi there.")));
+    await within(log).findByText("Hi there.");
+    stream.send(chatEnd(3));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument());
+
+    await user.click(copyButton(log, 1));
+    expect(clipboard.writeText).toHaveBeenCalledWith("Hi there.");
+    expect(await within(log).findByRole("button", { name: "Copied" })).toBeInTheDocument();
+  });
+
+  test("copies the message of the person", async () => {
+    const daemon = readyDaemon();
+    const clipboard = { writeText: vi.fn().mockResolvedValue(undefined) };
+    const user = userEvent.setup();
+    await renderChat(daemon, { now: 0 }, { clipboard });
+
+    await user.type(await message(), "Hello{Enter}");
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    await within(log).findByText("Hello there.");
+    await user.click(copyButton(log, 0));
+    expect(clipboard.writeText).toHaveBeenCalledWith("Hello");
+  });
+
+  test("selects the text when the clipboard refuses, and says so", async () => {
+    const daemon = readyDaemon();
+    const clipboard = { writeText: vi.fn().mockRejectedValue(new Error("refused")) };
+    const user = userEvent.setup();
+    await renderChat(daemon, { now: 0 }, { clipboard });
+
+    await user.type(await message(), "Hello{Enter}");
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    await within(log).findByText("Hello there.");
+    await user.click(copyButton(log, 0));
+    expect(await within(log).findByText("Selected. Copy it with Ctrl+C.")).toBeInTheDocument();
+    expect(window.getSelection()?.toString()).toContain("Hello");
+  });
+
+  test("Try again drops the last reply and sends its message with the earlier history", async () => {
+    const daemon = readyDaemon();
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    await user.type(await message(), "Hello{Enter}");
+    await screen.findByText("Hello there.");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument());
+    daemon.chatHandler = () => quickReply("Fine.");
+    await user.type(await message(), "Again{Enter}");
+    const log = screen.getByRole("log", { name: "Conversation" });
+    await within(log).findByText("Fine.");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument());
+
+    daemon.chatHandler = () => quickReply("Second try.");
+    await user.click(within(log).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(daemon.chats).toHaveLength(3));
+    expect(daemon.chats[2]).toMatchObject({
+      messages: [
+        { role: "user", content: "Hello" },
+        { role: "assistant", content: "Hello there." },
+        { role: "user", content: "Again" },
+      ],
+    });
+    expect(await within(log).findByText("Second try.")).toBeInTheDocument();
+    expect(within(log).queryByText("Fine.")).not.toBeInTheDocument();
+    expect(within(log).getAllByRole("listitem")).toHaveLength(4);
+  });
+
+  test("Try again keeps the draft", async () => {
+    const daemon = readyDaemon();
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    await user.type(await message(), "Hello{Enter}");
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    await within(log).findByText("Hello there.");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument());
+    await user.type(await message(), "Draft");
+    await user.click(within(log).getByRole("button", { name: "Try again" }));
+    expect(await message()).toHaveValue("Draft");
+  });
+
+  test("Try again is on the last reply only, and not while a reply streams", async () => {
+    const daemon = readyDaemon();
+    const stream = new ChatStream();
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    await user.type(await message(), "Hello{Enter}");
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    await within(log).findByText("Hello there.");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument());
+
+    daemon.chatHandler = () => stream.response;
+    await user.type(await message(), "Again{Enter}");
+    stream.send(chatEvent(textChunk("Fine.")));
+    await within(log).findByText("Fine.");
+    expect(within(log).queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+    stream.send(chatEnd(1));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument());
+    expect(within(log).getAllByRole("button", { name: "Try again" })).toHaveLength(1);
+  });
+
+  test("Try again is not offered on a message without an answer", async () => {
+    const daemon = readyDaemon();
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    await user.type(await message(), "Hello{Enter}");
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    stream.send(chatEvent(thinkingChunk("Let me think.")));
+    await within(log).findByText("Let me think.");
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(stream.cancelled).toBe(true));
+    expect(await within(log).findByText(/^Not answered\./)).toBeInTheDocument();
+    expect(within(log).queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+  });
+
+  test("Try again works after a cut reply that has text", async () => {
+    const daemon = readyDaemon();
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    await user.type(await message(), "Hello{Enter}");
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    stream.send(chatEvent(textChunk("Hi")));
+    await within(log).findByText("Hi");
+    stream.cut();
+    await within(log).findByText("The reply was cut off.");
+
+    daemon.chatHandler = () => quickReply("Second.");
+    await user.click(within(log).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(daemon.chats).toHaveLength(2));
+    expect(daemon.chats[1]).toMatchObject({ messages: [{ role: "user", content: "Hello" }] });
+    expect(await within(log).findByText("Second.")).toBeInTheDocument();
+  });
+
+  test("Escape stops a reply when the focus is on the Stop button, with one key press", async () => {
+    const daemon = readyDaemon();
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    await user.type(await message(), "Hello{Enter}");
+    stream.send(chatEvent(textChunk("Hi")));
+    await screen.findByText("Hi");
+    const stop = screen.getByRole("button", { name: "Stop" });
+    act(() => stop.focus());
+    expect(stop).toHaveFocus();
+    await user.keyboard("{Escape}");
+
+    await waitFor(() => expect(stream.cancelled).toBe(true));
+    expect(await screen.findByText(/Stopped\. The text above/)).toBeInTheDocument();
+  });
+
+  test("an Enter that ends a composition sends nothing", async () => {
+    const daemon = readyDaemon();
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    const box = await message();
+    await user.type(box, "Hello");
+    fireEvent.keyDown(box, { key: "Enter", isComposing: true });
+    expect(box).toHaveValue("Hello");
+    expect(daemon.chats).toHaveLength(0);
+  });
+
+  test("follows the reply while at the end: the log is taken to its end with each piece", async () => {
+    const daemon = readyDaemon();
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const { scroller, calls } = fakeScroller();
+    const user = userEvent.setup();
+    await renderChat(daemon, { now: 0 }, { scroller });
+
+    await user.type(await message(), "Hello{Enter}");
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    const before = calls.toEnd;
+    stream.send(chatEvent(textChunk("Hi")));
+    await within(log).findByText("Hi");
+    const afterFirst = calls.toEnd;
+    expect(afterFirst).toBeGreaterThan(before);
+    stream.send(chatEvent(textChunk(" there")));
+    await within(log).findByText("Hi there");
+    expect(calls.toEnd).toBeGreaterThan(afterFirst);
+    stream.send(chatEnd(2));
+  });
+
+  test("does not move after the reader scrolls up during a stream, and shows the button", async () => {
+    const daemon = readyDaemon();
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const { scroller, calls, moveTo } = fakeScroller();
+    const user = userEvent.setup();
+    await renderChat(daemon, { now: 0 }, { scroller });
+
+    await user.type(await message(), "Hello{Enter}");
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    stream.send(chatEvent(textChunk("Hi")));
+    await within(log).findByText("Hi");
+    moveTo(100);
+    expect(await screen.findByRole("button", { name: "Go to the latest message" })).toBeInTheDocument();
+
+    const before = calls.toEnd;
+    stream.send(chatEvent(textChunk(" there")));
+    await within(log).findByText("Hi there");
+    expect(calls.toEnd).toBe(before);
+    stream.send(chatEnd(2));
+  });
+
+  test("the button goes to the end, moves the focus to the log, and goes away", async () => {
+    const daemon = readyDaemon();
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const { scroller, calls, moveTo } = fakeScroller();
+    const user = userEvent.setup();
+    await renderChat(daemon, { now: 0 }, { scroller });
+
+    await user.type(await message(), "Hello{Enter}");
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    stream.send(chatEvent(textChunk("Hi")));
+    await within(log).findByText("Hi");
+    moveTo(100);
+    const latest = await screen.findByRole("button", { name: "Go to the latest message" });
+
+    const before = calls.toEnd;
+    await user.click(latest);
+    expect(calls.toEnd).toBeGreaterThan(before);
+    expect(log).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "Go to the latest message" })).not.toBeInTheDocument();
+    stream.send(chatEnd(2));
+  });
+
+  test("sending a message follows again", async () => {
+    const daemon = readyDaemon();
+    const { scroller, moveTo } = fakeScroller();
+    const user = userEvent.setup();
+    await renderChat(daemon, { now: 0 }, { scroller });
+
+    await user.type(await message(), "Hello{Enter}");
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    await within(log).findByText("Hello there.");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument());
+    moveTo(100);
+    expect(await screen.findByRole("button", { name: "Go to the latest message" })).toBeInTheDocument();
+
+    await user.type(await message(), "Again{Enter}");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Go to the latest message" })).not.toBeInTheDocument());
+  });
+
+  test("a log that does not stream has aria-busy false, and one that streams has true", async () => {
+    const daemon = readyDaemon();
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const user = userEvent.setup();
+    await renderChat(daemon);
+
+    await user.type(await message(), "Hello{Enter}");
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    expect(log).toHaveAttribute("aria-busy", "true");
+    stream.send(chatEvent(textChunk("Hi")));
+    await within(log).findByText("Hi");
+    stream.send(chatEnd(1));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument());
+    expect(log).toHaveAttribute("aria-busy", "false");
   });
 });
 

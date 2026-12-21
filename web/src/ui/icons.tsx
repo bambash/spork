@@ -126,6 +126,18 @@ export const IconUnload = createIcon(
 /** A square: stop what is running. */
 export const IconStop = createIcon("stop", <rect x="5" y="5" width="10" height="10" rx="1.5" />);
 
+/** An arrow that points up: send a message. */
+export const IconSend = createIcon("send", <path d="M10 15.5V4.5M5.25 9.25 10 4.5l4.75 4.75" />);
+
+/** An arrow that points down: go to the end. */
+export const IconArrowDown = createIcon("arrow-down", <path d="M10 4.5v11M5.25 10.75 10 15.5l4.75-4.75" />);
+
+/** An arrow that goes round: try again. */
+export const IconRetry = createIcon(
+  "retry",
+  <path d="M15.75 10a5.75 5.75 0 1 1-1.68-4.07M14.5 2.9v3.5H11" />,
+);
+
 /** An arrow that turns back: undo. */
 export const IconUndo = createIcon(
   "undo",

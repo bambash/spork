@@ -28,3 +28,26 @@
 .area:disabled {
   cursor: not-allowed;
 }
+
+/* A box that also holds a control. The control stays at the last line. */
+.boxed {
+  align-items: flex-end;
+  border-radius: var(--radius-card);
+}
+
+/* A short window keeps room for the page above the box. */
+.boxed .area {
+  max-height: min(12rem, 30dvh);
+}
+
+.action {
+  display: flex;
+  flex: none;
+  padding: var(--space-1);
+}
+
+/* The ring of the box is for the text. The control inside has its own. */
+.boxed:focus-within:not(:has(textarea:focus)) {
+  border-color: var(--rule-strong);
+  outline: none;
+}

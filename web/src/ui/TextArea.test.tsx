@@ -27,6 +27,23 @@ describe("TextArea", () => {
     expect(ref.current).toBe(screen.getByRole("textbox", { name: "Message" }));
   });
 
+  test("holds a control in the box, and the control takes the focus by Tab", async () => {
+    const user = userEvent.setup();
+    render(<TextArea label="Message" action={<button type="button">Send</button>} />);
+    const box = screen.getByRole("textbox", { name: "Message" });
+    await user.click(box);
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Send" })).toHaveFocus();
+  });
+
+  test("leaves no minimum height on the box after a change", async () => {
+    const user = userEvent.setup();
+    render(<Box />);
+    const box = screen.getByRole("textbox", { name: "Message" });
+    await user.type(box, "one{Enter}two");
+    expect(box.parentElement?.style.minHeight).toBe("");
+  });
+
   test("shows an error in place of the hint", () => {
     render(<TextArea label="Message" hint="A hint." error="Too long." />);
     expect(screen.getByRole("textbox", { name: "Message" })).toHaveAttribute("aria-invalid", "true");

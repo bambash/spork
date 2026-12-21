@@ -69,12 +69,14 @@ export interface IconButtonProps extends Omit<ButtonProps, "children" | "icon" |
   /** The name of the action. It is the accessible name and the tooltip. */
   readonly label: string;
   readonly children: ReactNode;
+  /** Turns the tooltip off. An open tooltip takes the Escape key, so a control that shares Escape with an action needs this. */
+  readonly hideTooltip?: boolean;
 }
 
 /** A square button that shows only an icon. The label names it. */
-export function IconButton({ label, className, children, ...rest }: IconButtonProps) {
+export function IconButton({ label, className, children, hideTooltip = false, ...rest }: IconButtonProps) {
   return (
-    <Tooltip text={label} role="label">
+    <Tooltip text={label} role="label" disabled={hideTooltip}>
       <Button {...rest} className={cx(styles.iconOnly, className)} aria-label={label}>
         {children}
       </Button>

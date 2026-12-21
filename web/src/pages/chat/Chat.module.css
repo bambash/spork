@@ -1,48 +1,9 @@
+/* The page column. The page sets the width of the masthead; the column keeps
+   the measure of a reading line and centers in the page. */
 .chat {
-  display: grid;
-  gap: var(--space-5);
+  width: 100%;
   max-width: var(--measure);
-}
-
-.partner {
-  display: flex;
-  gap: var(--space-4);
-  align-items: center;
-  justify-content: space-between;
-  color: var(--ink-2);
-}
-
-.log {
-  display: grid;
-  gap: var(--space-4);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.user,
-.reply {
-  display: grid;
-  gap: var(--space-1);
-  padding: var(--space-3) var(--space-4);
-  border: var(--line) solid var(--rule);
-  border-radius: var(--radius-control);
-}
-
-.user {
-  background: var(--surface);
-}
-
-.who {
-  font: var(--type-label);
-  color: var(--ink-2);
-  margin: 0;
-}
-
-.text {
-  margin: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  margin-inline: auto;
 }
 
 .quiet {
@@ -52,43 +13,4 @@
   color: var(--ink-2);
   font: var(--type-small);
   margin: 0;
-}
-
-.form {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--space-3);
-  align-items: end;
-}
-
-/* The thinking of the model: open while it thinks, closed when the reply
-   starts. */
-.thinking {
-  padding-left: var(--space-3);
-  border-left: var(--line) solid var(--rule-strong);
-  color: var(--ink-2);
-  font: var(--type-small);
-}
-
-.thinking > summary {
-  width: fit-content;
-  cursor: pointer;
-}
-
-.thinking > summary svg {
-  margin-right: var(--space-2);
-  vertical-align: middle;
-}
-
-.thought {
-  margin: var(--space-2) 0 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.unanswered {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  align-items: center;
 }

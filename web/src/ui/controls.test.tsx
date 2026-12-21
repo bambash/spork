@@ -84,6 +84,19 @@ describe("Button", () => {
     // The tooltip repeats the name, so it must not also be a description.
     expect(button).not.toHaveAttribute("aria-describedby");
   });
+
+  test("an icon button with hideTooltip shows no tooltip on focus and keeps its name", async () => {
+    const user = userEvent.setup();
+    render(
+      <IconButton label="Stop" hideTooltip>
+        <IconCopy />
+      </IconButton>,
+    );
+    await user.tab();
+    const button = screen.getByRole("button", { name: "Stop" });
+    expect(button).toHaveFocus();
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  });
 });
 
 describe("Switch", () => {

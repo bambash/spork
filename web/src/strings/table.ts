@@ -540,12 +540,11 @@ export const table = {
   "chat.none.hint": "Load a model on Serve. When it is ready, you can talk to it here.",
   "chat.loading.title": "The model is still loading.",
   "chat.loading.hint": "The conversation can start when the model is ready. Serve shows the progress.",
-  "chat.partner": "Talking to {model}",
-  "chat.empty.title": "No messages yet.",
-  "chat.empty.hint": "Write a message below. The reply shows as the model writes it.",
+  "chat.empty.hint": "Write a message to start the conversation.",
   "chat.log.label": "Conversation",
   "chat.you": "You",
   "chat.input.label": "Message",
+  "chat.input.placeholder": "Write a message",
   "chat.input.hint": "Enter sends the message. Shift+Enter starts a new line. Escape stops a reply.",
   "chat.waiting": "Waiting for the reply",
   "chat.speed": "{speed} for this reply, measured from its first token",
@@ -560,6 +559,7 @@ export const table = {
   "chat.unanswered": "Not answered. This message is left out of what the model sees next.",
   "chat.reply.table": "Table from the reply",
   "action.sendAgain": "Send again",
+  "action.latestMessage": "Go to the latest message",
   "action.copyCode": "Copy code",
 
   // The Settings page: the gateway.
