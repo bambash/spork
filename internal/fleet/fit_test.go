@@ -601,3 +601,75 @@ func TestFitBasaltGrowingCache(t *testing.T) {
 		t.Errorf("full pool: label %q, want will_not_fit; reasons %v", held.Verdict.Label, held.Verdict.Reasons)
 	}
 }
+
+// TestFitBasaltGrowingCacheShowsAShorterContext checks the numbers of a second
+// read on the reference machine with the same invented pack and a kept reading of
+// 35.2 GiB committed and 10.4 GiB of available RAM. The pack is tight by the
+// cache of its whole context, and the page shows the context at which the cache
+// fits beside the weights, not a smaller model.
+func TestFitBasaltGrowingCacheShowsAShorterContext(t *testing.T) {
+	entry := fitEntry(engine.Basalt, fitModelName)
+	entry.Ref.ContextLength = 1048576
+	entry.SizeBytes = 56422 << 20
+	entry.Fit.SizeBytes = 56422 << 20
+	entry.Fit.ContextTokens = 1048576
+	entry.Fit.Geometry = fit.Geometry{Layers: 63, KVLayers: 63, KVHeads: 4, KeyDim: 128, ValueDim: 128}
+	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, []ModelEntry{entry}, keptCopy(t, engine.Basalt))
+	sample := fitSample(h.clock.Now(), 96*fitGiBTest)
+	sample.Memory.TotalBytes = ptrInt(32742236160)
+	sample.Memory.AvailableBytes = ptrInt(10650 << 20)
+	sample.Memory.CommitChargeBytes = ptrInt(36045 << 20)
+	sample.Memory.CommitLimitBytes = ptrInt(129536 << 20)
+	*samples = append(*samples, sample)
+
+	got, err := h.m.Fit(t.Context(), fitModelName, map[string]any{"resident-budget-gib": 8})
+	if err != nil || got.Verdict == nil || got.Shown == nil {
+		t.Fatalf("fit: %v, %+v", err, got)
+	}
+	if got.Verdict.Label != apitypes.FitLabelTight {
+		t.Errorf("label %q, want tight; reasons %v", got.Verdict.Label, got.Verdict.Reasons)
+	}
+	if step := got.Shown.NextStep; step == nil || *step != apitypes.FitNextStepShorterContext {
+		t.Fatalf("next step %v, want shorter_context", step)
+	}
+	if tokens := got.Shown.Tokens; tokens == nil || *tokens != 202752 {
+		t.Errorf("tokens %v, want 202752", tokens)
+	}
+
+	short, err := h.m.Fit(t.Context(), fitModelName, map[string]any{"resident-budget-gib": 8, "max-context": 202752})
+	if err != nil || short.Verdict == nil {
+		t.Fatalf("fit at the shorter context: %v, %+v", err, short)
+	}
+	if short.Verdict.Label != apitypes.FitLabelFits {
+		t.Errorf("label at 202752 tokens %q, want fits; reasons %v", short.Verdict.Label, short.Verdict.Reasons)
+	}
+}
+
+// TestFitBasaltWeightsThatFillTheGPUKeepTheirStep checks an invented pack of 241.2 GiB on a 96 GiB share with a growing cache: the weights fill the GPU, so the step is a smaller model and not a shorter context.
+func TestFitBasaltWeightsThatFillTheGPUKeepTheirStep(t *testing.T) {
+	entry := fitEntry(engine.Basalt, fitModelName)
+	entry.Ref.ContextLength = 1048576
+	entry.SizeBytes = 246989 << 20
+	entry.Fit.SizeBytes = 246989 << 20
+	entry.Fit.ContextTokens = 1048576
+	entry.Fit.Geometry = fit.Geometry{Layers: 40, KVLayers: 40, KVHeads: 4, KeyDim: 128, ValueDim: 128}
+	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, []ModelEntry{entry}, keptCopy(t, engine.Basalt))
+	sample := fitSample(h.clock.Now(), 96*fitGiBTest)
+	sample.Memory.TotalBytes = ptrInt(32742236160)
+	sample.Memory.AvailableBytes = ptrInt(10650 << 20)
+	sample.Memory.CommitChargeBytes = ptrInt(36045 << 20)
+	sample.Memory.CommitLimitBytes = ptrInt(129536 << 20)
+	*samples = append(*samples, sample)
+
+	got, err := h.m.Fit(t.Context(), fitModelName, map[string]any{"resident-budget-gib": 8})
+	if err != nil || got.Verdict == nil || got.Shown == nil {
+		t.Fatalf("fit: %v, %+v", err, got)
+	}
+	t.Logf("binding %v, limit %v, next step %v, tokens %v", got.Verdict.Binding, got.Shown.Limit, got.Shown.NextStep, got.Shown.Tokens)
+	if got.Verdict.Label != apitypes.FitLabelTight {
+		t.Errorf("label %q, want tight; reasons %v", got.Verdict.Label, got.Verdict.Reasons)
+	}
+	if step := got.Shown.NextStep; step == nil || *step != apitypes.FitNextStepSmallerModel {
+		t.Errorf("next step %v, want smaller_model", step)
+	}
+}

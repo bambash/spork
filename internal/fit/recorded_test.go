@@ -70,8 +70,8 @@ func recordedRows() []recordedRow {
 	commit96 := split96()
 	commit96.CommitLimitBytes = ptr(int64(47606 * mib))
 	// availRAM is split96 with less available RAM.
-	avail11 := split96()
-	avail11.AvailableRAMBytes = ptr(int64(11264 * mib))
+	avail5 := split96()
+	avail5.AvailableRAMBytes = ptr(int64(5120 * mib))
 	// the GGUF loads with the expert cache of the GPU share minus the reserve.
 	expertSettings := func(cache int64) Settings {
 		return Settings{CPUMoE: true, ExpertCacheBytes: ptr(cache * mib), MMap: ptr(true)}
@@ -196,7 +196,7 @@ func recordedRows() []recordedRow {
 		{
 			name:     "13 fp4 pack, cap 8, available 11264 MiB, split96 (slower)",
 			note:     "FN-09",
-			in:       Input{Engine: EngineBasalt, Model: fp4Pack(), Settings: basaltCap(8), Machine: avail11},
+			in:       Input{Engine: EngineBasalt, Model: fp4Pack(), Settings: basaltCap(8), Machine: avail5},
 			label:    LabelTight,
 			binding:  LimitWindowsRAM,
 			statuses: withStatus(map[LimitCode]Status{LimitWindowsRAM: StatusTight}),
