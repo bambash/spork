@@ -34,6 +34,10 @@ export interface ChatProps {
 export function Chat({ now = defaultNow }: ChatProps) {
   const t = useT();
   const fleet = useFleet();
+  // The draft lives here, in memory, so a model swap, a load and a failed
+  // fleet read keep it. It is not stored anywhere else. Signing out or leaving
+  // the page unmounts this component, and the draft goes with it.
+  const [draft, setDraft] = useState("");
   let body: ReactNode;
   if (fleet.isPending) {
     body = (
@@ -65,7 +69,7 @@ export function Chat({ now = defaultNow }: ChatProps) {
     const instances = fleet.data?.instances ?? [];
     const ready = readyInstance(instances);
     if (ready) {
-      body = <Conversation key={ready.id} instance={ready} now={now} />;
+      body = <Conversation key={ready.id} instance={ready} now={now} draft={draft} onDraftChange={setDraft} />;
     } else if (loadingInstance(instances)) {
       body = (
         <EmptyState title={t("chat.loading.title")} action={<Link href="/serve">{t("action.openServe")}</Link>}>
@@ -178,17 +182,19 @@ function Thinking({ text, live }: ThinkingProps) {
 interface ConversationProps {
   readonly instance: Instance;
   readonly now: () => number;
+  /** The text of the box. It belongs to the page, not to the conversation. */
+  readonly draft: string;
+  readonly onDraftChange: (draft: string) => void;
 }
 
 /**
  * The conversation with one instance. Prompts and replies live in this
  * component's state only: they are not stored, put in the URL or cached.
  */
-function Conversation({ instance, now }: ConversationProps) {
+function Conversation({ instance, now, draft, onDraftChange: setDraft }: ConversationProps) {
   const t = useT();
   const client = useApiClient();
   const [exchanges, setExchanges] = useState<readonly Exchange[]>([]);
-  const [draft, setDraft] = useState("");
   const [streaming, setStreaming] = useState(false);
   const controller = useRef<AbortController | null>(null);
   const nextId = useRef(0);
@@ -203,8 +209,10 @@ function Conversation({ instance, now }: ConversationProps) {
   const update = (id: number, change: (exchange: Exchange) => Exchange): void =>
     setExchanges((all) => all.map((exchange) => (exchange.id === id ? change(exchange) : exchange)));
 
-  const send = async (): Promise<void> => {
-    const text = draft.trim();
+  // Sends a message. From the box, the box is cleared; a message sent again
+  // leaves the box as it is.
+  const send = async (message: string, fromBox: boolean): Promise<void> => {
+    const text = message.trim();
     if (text === "" || streaming) {
       return;
     }
@@ -212,7 +220,9 @@ function Conversation({ instance, now }: ConversationProps) {
     const id = nextId.current;
     nextId.current += 1;
     setExchanges((all) => [...all, { id, prompt: text, thinking: "", text: "", outcome: "streaming" }]);
-    setDraft("");
+    if (fromBox) {
+      setDraft("");
+    }
     setStreaming(true);
 
     const abort = new AbortController();
@@ -245,9 +255,9 @@ function Conversation({ instance, now }: ConversationProps) {
     inputRef.current?.focus();
   };
 
-  // A message without an answer goes back into the box. The user sends it.
+  // A message without an answer is sent again at once. The box keeps its text.
   const sendAgain = (prompt: string): void => {
-    setDraft(prompt);
+    void send(prompt, false);
     inputRef.current?.focus();
   };
 
@@ -263,7 +273,7 @@ function Conversation({ instance, now }: ConversationProps) {
     }
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      void send();
+      void send(draft, true);
     }
   };
 
@@ -296,7 +306,12 @@ function Conversation({ instance, now }: ConversationProps) {
                   {!live && !hasReply ? (
                     <div className={styles.unanswered}>
                       <p className={styles.quiet}>{t("chat.unanswered")}</p>
-                      <Button size="small" variant="quiet" onClick={() => sendAgain(exchange.prompt)}>
+                      <Button
+                        size="small"
+                        variant="quiet"
+                        disabled={streaming}
+                        onClick={() => sendAgain(exchange.prompt)}
+                      >
                         {t("action.sendAgain")}
                       </Button>
                     </div>
@@ -320,7 +335,7 @@ function Conversation({ instance, now }: ConversationProps) {
         className={styles.form}
         onSubmit={(event) => {
           event.preventDefault();
-          void send();
+          void send(draft, true);
         }}
       >
         <TextArea

@@ -109,6 +109,9 @@ type serveDeps struct {
 	interrupts func() (ch <-chan struct{}, stop func())
 	// isTerminal reports whether a reader or a writer is a terminal.
 	isTerminal func(f any) bool
+	// completeWait is the longest wait for the daemon while a shell completes
+	// a model name. Zero means completeLimit.
+	completeWait time.Duration
 }
 
 // defaultServeDeps returns the real dependencies.
@@ -125,10 +128,11 @@ func defaultServeDeps() *serveDeps {
 			}
 			return c, nil
 		},
-		now:        time.Now,
-		poll:       pollInterval,
-		logEvery:   logPollInterval,
-		interrupts: notifyInterrupts,
+		now:          time.Now,
+		poll:         pollInterval,
+		logEvery:     logPollInterval,
+		completeWait: completeLimit,
+		interrupts:   notifyInterrupts,
 		isTerminal: func(f any) bool {
 			file, ok := f.(*os.File)
 			return ok && isTerminal(file)
@@ -427,7 +431,8 @@ func newLoadCmd(deps *serveDeps) *cobra.Command {
 			"progress on standard error. Spork loads one model at a time: unload the loaded\n" +
 			"model first with spork unload.\n\n" +
 			"Ctrl+C ends the wait only. Spork goes on loading the model.",
-		Args: usageArgs(1, 1),
+		Args:              usageArgs(1, 1),
+		ValidArgsFunction: completeModels(deps, libraryRefs),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runLoad(commandContext(cmd), deps, args[0], o, cmd.OutOrStdout(), cmd.ErrOrStderr())
 		},
@@ -456,7 +461,8 @@ func newUnloadCmd(deps *serveDeps) *cobra.Command {
 			"the models that Spork knows. Pass --all to unload every loaded model.\n\n" +
 			"The command waits until the model has stopped. Ctrl+C ends the wait, and the\n" +
 			"unload goes on.",
-		Args: usageArgs(0, 1),
+		Args:              usageArgs(0, 1),
+		ValidArgsFunction: completeModels(deps, instanceRefs(false)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if all == (len(args) == 1) {
 				return usageError{errors.New("unload takes a MODEL or --all, and not both")}
@@ -739,7 +745,8 @@ func busyRefusal(ctx context.Context, api fleetAPI, ce *client.Error) error {
 		message: "Another model is loaded. Unload it first with spork unload --all."}
 }
 
-// runLoad starts the model, or attaches to its load, and waits for it.
+// runLoad matches arg against the library, then loads the model and waits for
+// it. The model is matched once, here.
 func runLoad(ctx context.Context, deps *serveDeps, arg string, o loadOptions, stdout, stderr io.Writer) error {
 	layout, err := deps.layout()
 	if err != nil {
@@ -751,23 +758,20 @@ func runLoad(ctx context.Context, deps *serveDeps, arg string, o loadOptions, st
 	}
 	defer api.Close()
 
+	model, err := chooseModel(ctx, api, arg)
+	if err != nil {
+		return err
+	}
+	return loadModel(ctx, deps, api, model, o, stdout, stderr)
+}
+
+// loadModel starts the model, or attaches to its load, and waits for it. The
+// caller has matched the model already, and keeps api open.
+func loadModel(ctx context.Context, deps *serveDeps, api fleetAPI, model modelRef, o loadOptions, stdout, stderr io.Writer) error {
 	// Human text goes to standard error when the output is JSON.
 	result := stdout
 	if o.json {
 		result = stderr
-	}
-
-	models, err := bounded(ctx, api.Models)
-	if err != nil {
-		return apiError(err)
-	}
-	cands := make([]modelRef, 0, len(models))
-	for _, m := range models {
-		cands = append(cands, modelRef{ID: m.ID, Name: m.Name})
-	}
-	model, err := matchModel(cands, arg)
-	if err != nil {
-		return err
 	}
 
 	fleet, err := bounded(ctx, api.Fleet)
@@ -1330,7 +1334,8 @@ func newLogsCmd(deps *serveDeps) *cobra.Command {
 			"failed to load prints the last lines of its failure.\n\n" +
 			"The lines come from the engine. The command writes them nowhere else.\n" +
 			"With -f, the command keeps printing the new lines until the instance ends.",
-		Args: usageArgs(1, 1),
+		Args:              usageArgs(1, 1),
+		ValidArgsFunction: completeModels(deps, instanceRefs(true)),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if o.lines < 1 || o.lines > apitypes.InstanceLogMaxLines {
 				return usageError{fmt.Errorf("logs: -n must be a whole number from 1 to %d", apitypes.InstanceLogMaxLines)}

@@ -105,8 +105,9 @@ type fleetStep struct {
 type fakeFleet struct {
 	mu sync.Mutex
 
-	models    []apitypes.Model
-	modelsErr error
+	models      []apitypes.Model
+	modelsErr   error
+	modelsCalls int
 
 	// steps answer the calls of Fleet in turn. The last step repeats.
 	steps      []fleetStep
@@ -151,6 +152,9 @@ func (f *fakeFleet) InstanceLog(_ context.Context, _ string, lines int) ([]strin
 }
 
 func (f *fakeFleet) Models(context.Context) ([]apitypes.Model, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.modelsCalls++
 	return f.models, f.modelsErr
 }
 
