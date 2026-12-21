@@ -329,8 +329,8 @@ func newStatusCmd(deps *daemonDeps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "status",
 		Short: "Show whether Spork is running",
-		Long: "Show whether the Spork daemon is running, its addresses, its version and\n" +
-			"its uptime." + exitCodesHelp,
+		Long: "Show whether the Spork daemon is running, its addresses, its version,\n" +
+			"its uptime and a newer release of Spork that it knows of." + exitCodesHelp,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			layout, err := resolveLayout()
@@ -384,6 +384,11 @@ type status struct {
 	UptimeSeconds int64  `json:"uptime_seconds"`
 	Demo          bool   `json:"demo"`
 	Home          string `json:"home"`
+	// NewerVersion is a newer release of Spork that the daemon knows of, or
+	// empty.
+	NewerVersion string `json:"newer_version"`
+	// NewerURL is the address of the release page of NewerVersion, or empty.
+	NewerURL string `json:"newer_url"`
 }
 
 func newStatus(p probe, layout config.Layout, now time.Time) status {
@@ -405,6 +410,9 @@ func newStatus(p probe, layout config.Layout, now time.Time) status {
 	if p.state == stateRunning {
 		s.Version = p.meta.Version
 		s.Demo = p.meta.Demo
+		if u := p.meta.SporkUpdate; u != nil {
+			s.NewerVersion, s.NewerURL = u.Version, u.URL
+		}
 	}
 	return s
 }
@@ -433,8 +441,11 @@ func writeStatus(w io.Writer, s status, p probe) {
 		{"Workbench", "http://" + s.ControlAddr},
 		{"Gateway", gateway},
 		{"Version", s.Version},
-		{"Uptime", uptime(time.Duration(s.UptimeSeconds) * time.Second)},
 	}
+	if s.NewerVersion != "" {
+		rows = append(rows, [2]string{"Update", s.NewerVersion + " is available: " + s.NewerURL})
+	}
+	rows = append(rows, [2]string{"Uptime", uptime(time.Duration(s.UptimeSeconds) * time.Second)})
 	if p.state == stateRunning {
 		demo := "off"
 		if s.Demo {

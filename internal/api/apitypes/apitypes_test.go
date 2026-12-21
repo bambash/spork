@@ -86,7 +86,7 @@ func TestWireForm(t *testing.T) {
 		{
 			"the meta",
 			Meta{Version: "1.2.3", Commit: "0123456789abcdef", Demo: true, ControlPort: 7776, GatewayPort: 7775, Home: "/home/of/spork", Features: []string{"daemon"}},
-			`{"version":"1.2.3","commit":"0123456789abcdef","demo":true,"control_port":7776,"gateway_port":7775,"home":"/home/of/spork","features":["daemon"]}`,
+			`{"version":"1.2.3","commit":"0123456789abcdef","demo":true,"control_port":7776,"gateway_port":7775,"home":"/home/of/spork","features":["daemon"],"spork_update":null}`,
 		},
 		{
 			"a nonce",

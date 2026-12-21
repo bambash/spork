@@ -71,6 +71,12 @@ func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {
 	if service := s.services.GatewaySettings; service != nil {
 		meta.GatewayPort = service.GatewayPort()
 	}
+	// The notifications know the newer release of Spork from the daily check.
+	if source, ok := s.services.Notifications.(SporkUpdates); ok {
+		if update, found := source.SporkUpdate(r.Context(), meta.Version); found {
+			meta.SporkUpdate = &update
+		}
+	}
 	WriteJSON(w, http.StatusOK, meta)
 }
 

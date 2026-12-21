@@ -63,4 +63,9 @@ type Meta struct {
 	// route of a service that is not in the list answers with the code
 	// CodeNotAvailable.
 	Features []string `json:"features"`
+	// SporkUpdate is the newest release of Spork that the daily check found
+	// newer than this daemon, or null: none is known, the check is off, or
+	// this build has no release version. It stays while its notice is in the
+	// list, or was dismissed in the last 30 days.
+	SporkUpdate *SporkUpdate `json:"spork_update" tstype:"SporkUpdate | null,required"`
 }

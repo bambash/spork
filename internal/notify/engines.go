@@ -72,13 +72,22 @@ type CheckerOptions struct {
 	Sleep func(ctx context.Context, d time.Duration) error
 	// Logger takes the warnings. Nil means slog.Default.
 	Logger *slog.Logger
+	// Spork reads the release list of Spork. Nil checks no release of Spork.
+	Spork SporkSource
+	// Running is the version of this daemon, such as "0.1.0". A version that
+	// IsReleaseVersion refuses checks no release of Spork, and sends no
+	// request for it.
+	Running string
 }
 
 // Checker raises "Update <engine> to <version>" when an engine has a newer
-// release than its default copy. It is safe for use by several goroutines.
+// release than its default copy, and spork_update when Spork has a newer
+// release than the running daemon. It is safe for use by several goroutines.
 type Checker struct {
 	center  *Center
 	source  UpdateSource
+	spork   SporkSource
+	running string
 	enabled func() bool
 	now     func() time.Time
 	sleep   func(ctx context.Context, d time.Duration) error
@@ -87,15 +96,16 @@ type Checker struct {
 	// wake ends a wait of Run. It holds one wake at most.
 	wake chan struct{}
 
-	mu        sync.Mutex
-	checkedAt time.Time
-	failed    bool
+	mu          sync.Mutex
+	checkedAt   time.Time
+	failed      bool
+	sporkFailed bool
 }
 
 // NewChecker returns a checker. It does nothing until Run or Check.
 func NewChecker(opts CheckerOptions) *Checker {
-	k := &Checker{center: opts.Center, source: opts.Source, enabled: opts.Enabled, now: opts.Now, sleep: opts.Sleep, log: opts.Logger,
-		wake: make(chan struct{}, 1)}
+	k := &Checker{center: opts.Center, source: opts.Source, spork: opts.Spork, running: opts.Running,
+		enabled: opts.Enabled, now: opts.Now, sleep: opts.Sleep, log: opts.Logger, wake: make(chan struct{}, 1)}
 	if k.now == nil {
 		k.now = time.Now
 	}
@@ -150,29 +160,53 @@ func (k *Checker) wait(ctx context.Context, d time.Duration) error {
 }
 
 // LastCheck returns when the last check ended, the zero time before the
-// first one, and whether it failed.
+// first one, and whether a part of it failed.
 func (k *Checker) LastCheck() (time.Time, bool) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	return k.checkedAt, k.failed
+	return k.checkedAt, k.failed || k.sporkFailed
 }
 
-// Check reads the releases of every engine with a channel once, and raises
-// or resolves the update notices. With Enabled false it calls nothing. A
-// failure raises nothing; the first failure after a check that worked is
-// logged, and the next ones are not.
+// Check reads the releases of every engine with a channel, and the releases
+// of Spork, once, and raises or resolves the update notices. With Enabled
+// false it calls nothing. A failure raises nothing. The first failure of each
+// part after a check that worked is logged, and the next ones are not.
 func (k *Checker) Check(ctx context.Context) {
 	if !k.enabled() {
 		return
 	}
 	err := k.checkEngines(ctx)
+	sporkErr := k.checkSpork(ctx)
 	k.mu.Lock()
-	wasFailing := k.failed
-	k.checkedAt, k.failed = k.now().UTC(), err != nil
+	wasFailing, sporkWasFailing := k.failed, k.sporkFailed
+	k.checkedAt, k.failed, k.sporkFailed = k.now().UTC(), err != nil, sporkErr != nil
 	k.mu.Unlock()
 	if err != nil && !wasFailing {
 		k.log.WarnContext(ctx, "the check for engine updates failed; Spork tries again in a day", "error", err.Error())
 	}
+	if sporkErr != nil && !sporkWasFailing {
+		k.log.WarnContext(ctx, "the check for a new release of Spork failed; Spork tries again in a day", "error", sporkErr.Error())
+	}
+}
+
+// checkSpork reads the release list of Spork once and notes it. It sends no
+// request without a source, or for a running version that is not a release
+// version. A panic ends the check as a failure.
+func (k *Checker) checkSpork(ctx context.Context) (err error) {
+	if k.spork == nil || !IsReleaseVersion(k.running) {
+		return nil
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("the check of the Spork releases panicked: %v", r)
+		}
+	}()
+	releases, err := k.spork.SporkReleases(ctx)
+	if err != nil {
+		return err
+	}
+	k.center.NoteSporkReleases(ctx, k.running, releases)
+	return nil
 }
 
 // checkEngines reads each engine once. A panic ends the check as a failure:

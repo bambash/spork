@@ -47,3 +47,22 @@ func (i Info) String() string {
 	}
 	return s + " (" + i.OS + "/" + i.Arch + ")"
 }
+
+// ReleaseOwner and ReleaseRepo name the GitHub repository whose releases are
+// the releases of Spork. The daily check reads its release list, and the notice
+// of a newer release links to its release page. A fork that publishes its own
+// releases changes them.
+const (
+	// ReleaseOwner is the owner of the repository of the releases of Spork.
+	ReleaseOwner = "bambash"
+	// ReleaseRepo is the name of the repository of the releases of Spork.
+	ReleaseRepo = "spork"
+)
+
+// ReleasePageURL returns the address of the release page of a tag, such as
+// "https://github.com/bambash/spork/releases/tag/v0.2.0". The tag comes from
+// the release list. The caller passes it as the list gives it, and the
+// address is built here, never copied from the list.
+func ReleasePageURL(tag string) string {
+	return "https://github.com/" + ReleaseOwner + "/" + ReleaseRepo + "/releases/tag/" + tag
+}
