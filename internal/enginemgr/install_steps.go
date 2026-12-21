@@ -188,6 +188,19 @@ type work struct {
 	libsArchiveSHA string
 	uvExe          string
 	uvVersion      string
+	// The values that the channel gives for the parts, read once by
+	// checkParts. The hasEnv and hasCheck flags say whether the channel gives
+	// them.
+	hasEnv, hasCheck bool
+	envTimeout       time.Duration
+	envBytes         int64
+	checkTimeout     time.Duration
+	checkIdle        bool
+	facts            *InstallFacts
+	// checkState and checkAt say what the check of the copy did, for the
+	// record: checkPassed, or checkNotRun with the time it was decided.
+	checkState string
+	checkAt    time.Time
 	// placed is true while the version folder exists and belongs to this
 	// job.
 	placed bool
@@ -327,7 +340,12 @@ func (w *work) preflight(ctx context.Context) (stepOutcome, error) {
 	need := uint64(2 * size)
 	what := "the archive and the unpacked copy"
 	if w.ch.NeedsEnvironment() {
-		need += uint64(w.environmentBytes())
+		// The channel's bytes were read once by checkParts; Basalt keeps envBound.
+		envNeed := uint64(envBound)
+		if w.hasEnv {
+			envNeed = uint64(w.envBytes)
+		}
+		need += envNeed
 		what = "the archive, the unpacked copy and its Python environment"
 	}
 	if free, err := w.in.freeSpace(dir); err == nil && free < need {
@@ -419,7 +437,7 @@ func (w *work) unpack(ctx context.Context) (stepOutcome, error) {
 	if err != nil {
 		return stepOutcome{}, err
 	}
-	if err := checkInnerFiles(root, w.archive.Inner); err != nil {
+	if err := checkInnerFiles(ctx, root, w.archive.Inner); err != nil {
 		return stepOutcome{}, err
 	}
 	w.root = root
@@ -754,11 +772,12 @@ func (w *work) environment(ctx context.Context) (stepOutcome, error) {
 // port that the system gave free, so it touches no port in use.
 func (w *work) doctor(ctx context.Context) (stepOutcome, error) {
 	timeout := doctorTimeout
-	if cc, ok := w.ch.(CheckChannel); ok {
-		timeout = cc.CheckTimeout()
+	if w.hasCheck {
+		timeout = w.checkTimeout
 		// The install never unloads, stops or waits for an instance to run the
-		// check, so a busy machine skips it.
-		if cc.CheckNeedsIdleGPU() && w.in.host.Busy(ctx) {
+		// check, so a busy machine skips it when the check needs an idle GPU.
+		if w.checkIdle && w.in.host.Busy(ctx) {
+			w.checkState, w.checkAt = checkNotRun, w.in.now().UTC()
 			return stepOutcome{note: "Spork skipped the check: an instance runs or loads, and this check needs an idle GPU. Spork does not stop or wait for an instance.", skipped: true}, nil
 		}
 	}
@@ -785,6 +804,7 @@ func (w *work) doctor(ctx context.Context) (stepOutcome, error) {
 		return stepOutcome{}, &failure{code: apitypes.InstallFailureDoctorFailed, detail: w.in.scrub.joinTail(res.Tail),
 			message: fmt.Sprintf("The doctor of %s found a problem with the new copy (exit code %d). The detail holds its last lines.", w.ch.Engine(), res.ExitCode)}
 	}
+	w.checkState, w.checkAt = checkPassed, w.in.now().UTC()
 	return stepOutcome{note: "The doctor of the engine passed."}, nil
 }
 
@@ -815,6 +835,7 @@ func (w *work) register(ctx context.Context) (stepOutcome, error) {
 		Checksum: w.archive.ChecksumSource, Extras: extras,
 		Libraries: w.libs, LibrariesFrom: w.libsFrom, LibrariesPackage: w.libsPackage,
 		LibrariesArchiveSHA256: w.libsArchiveSHA, UVVersion: w.uvVersion,
+		Check: w.checkState, CheckAt: w.checkAt,
 		InstalledAt: w.in.now().UTC(),
 	})
 	if err != nil {

@@ -2,6 +2,7 @@ package enginemgr
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -50,7 +51,8 @@ func (c factsPartsChannel) InstallFacts() InstallFacts { return c.facts }
 // innerPartsChannel is the Basalt channel whose archive names files inside it.
 type innerPartsChannel struct {
 	basaltChannel
-	inner []InnerFile
+	inner  []InnerFile
+	extras []ArchiveFile
 }
 
 func (c innerPartsChannel) Resolve(ctx context.Context, client *fetch.Client, repo Repo, version, platform string) (Archive, error) {
@@ -59,6 +61,7 @@ func (c innerPartsChannel) Resolve(ctx context.Context, client *fetch.Client, re
 		return Archive{}, err
 	}
 	a.Inner = c.inner
+	a.Extras = c.extras
 	return a, nil
 }
 
@@ -138,6 +141,26 @@ func TestBasaltStepsUnchanged(t *testing.T) {
 	}
 	if doctor.Timeout != doctorTimeout {
 		t.Errorf("doctor limit = %v, want %v", doctor.Timeout, doctorTimeout)
+	}
+	// The environment of uv has the fixed names of the install, and none of the
+	// caller's token or index.
+	want := map[string]string{
+		"UV_CACHE_DIR":          filepath.Join(fx.layout.CacheDir(), "uv"),
+		"UV_PYTHON_INSTALL_DIR": filepath.Join(fx.layout.ToolsDir(), "python"),
+		"UV_PYTHON_PREFERENCE":  "only-managed",
+		"UV_NO_PROGRESS":        "1",
+		"UV_NO_CONFIG":          "1",
+		"NO_COLOR":              "1",
+	}
+	for k, v := range want {
+		if got, ok := envValue(syncCmd.Env, k); !ok || got != v {
+			t.Errorf("uv environment %s = %q, %v; want %q", k, got, ok, v)
+		}
+	}
+	for _, k := range []string{"EXAMPLE_TOKEN", "UV_INDEX_URL"} {
+		if hasEnvPrefix(syncCmd.Env, k+"=") {
+			t.Errorf("uv environment holds %s, which the caller sets", k)
+		}
 	}
 }
 
@@ -385,7 +408,16 @@ func TestCheckIsSkippedWhileAnInstanceRuns(t *testing.T) {
 				t.Error("the skipped check has no note")
 			}
 			if len(fx.host.registered) != 1 {
-				t.Errorf("registered %d copies, want the copy to be kept", len(fx.host.registered))
+				t.Fatalf("registered %d copies, want the copy to be kept", len(fx.host.registered))
+			}
+			// The record keeps the result of the check, not only the step.
+			wantCheck := checkPassed
+			if tc.wantSkip {
+				wantCheck = checkNotRun
+			}
+			m := fx.host.registered[0].Managed
+			if m == nil || m.Check != wantCheck || m.CheckAt.IsZero() {
+				t.Errorf("record check = %+v, want %q with a time", m, wantCheck)
 			}
 		})
 	}
@@ -537,7 +569,7 @@ func TestInnerFileLinkIsRefused(t *testing.T) {
 	if err := os.Symlink(filepath.Join(root, "bin", "real.dll"), filepath.Join(root, "bin", "link.dll")); err != nil {
 		t.Skipf("this system does not make links: %v", err)
 	}
-	err := checkInnerFiles(root, []InnerFile{{Path: "bin/link.dll", SHA256: sumHex([]byte("invented"))}})
+	err := checkInnerFiles(t.Context(), root, []InnerFile{{Path: "bin/link.dll", SHA256: sumHex([]byte("invented"))}})
 	wantInstallCode(t, err, apitypes.InstallFailureLayoutWrong)
 }
 
@@ -548,6 +580,325 @@ func TestInnerFileOutsideTheArchiveIsRefused(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(root, "bin")); err != nil {
 		t.Skipf("this system does not make links: %v", err)
 	}
-	err := checkInnerFiles(root, []InnerFile{{Path: "bin/secret.dll", SHA256: sumHex([]byte("invented"))}})
+	err := checkInnerFiles(t.Context(), root, []InnerFile{{Path: "bin/secret.dll", SHA256: sumHex([]byte("invented"))}})
 	wantInstallCode(t, err, apitypes.InstallFailureLayoutWrong)
+}
+
+// envCommandsOf returns a channel whose environment is the commands that the
+// returns for the uv of the install.
+func envCommandsOf(fx *fixture, is func(uvExe string) []EnvCommand) envPartsChannel {
+	return envPartsChannel{
+		basaltChannel: fx.basaltOf(), bytes: envBound, timeout: 30 * time.Minute,
+		cmds: func(_, uvExe string) ([]EnvCommand, error) { return is(uvExe), nil },
+	}
+}
+
+func TestEnvironmentCommandBoundsRefuseBeforeAnyRun(t *testing.T) {
+	long := strings.Repeat("a", maxEnvArgBytes+1)
+	manyArgs := func(uvExe string) []EnvCommand {
+		args := []string{uvExe}
+		for len(args) <= maxEnvArgs {
+			args = append(args, "x")
+		}
+		return []EnvCommand{{Args: args}}
+	}
+	manyCmds := func(uvExe string) []EnvCommand {
+		var out []EnvCommand
+		for range maxEnvCommands + 1 {
+			out = append(out, uvSync(uvExe))
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name string
+		is   func(uvExe string) []EnvCommand
+	}{
+		{"nil list", func(string) []EnvCommand { return nil }},
+		{"empty list", func(string) []EnvCommand { return []EnvCommand{} }},
+		{"seventeen commands", manyCmds},
+		{"sixty-five arguments", manyArgs},
+		{"argument of 8 KiB and one byte", func(uvExe string) []EnvCommand {
+			return []EnvCommand{{Args: []string{uvExe, "pip", long}}}
+		}},
+		{"argument with a NUL byte", func(uvExe string) []EnvCommand {
+			return []EnvCommand{{Args: []string{uvExe, "pip", "in\x00vented"}}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newFixture(t)
+			r := &partsRunner{}
+			usePartsRunner(fx, r)
+			end := runInstall(t, fx, envCommandsOf(fx, tc.is))
+			wantStop(t, end, apitypes.EngineInstallStepEnvironment, apitypes.InstallFailureInternal)
+			if n := len(r.commands()); n != 0 {
+				t.Errorf("the runs = %d, want none: the bound is checked before the first command", n)
+			}
+			fx.assertNothingLeft()
+		})
+	}
+}
+
+func TestEnvironmentCommandBoundsAcceptTheLimits(t *testing.T) {
+	fx := newFixture(t)
+	r := &partsRunner{}
+	usePartsRunner(fx, r)
+	limit := strings.Repeat("a", maxEnvArgBytes)
+	ch := envCommandsOf(fx, func(uvExe string) []EnvCommand {
+		var out []EnvCommand
+		for range maxEnvCommands {
+			out = append(out, uvSync(uvExe))
+		}
+		args := []string{uvExe, "pip", limit}
+		for len(args) < maxEnvArgs {
+			args = append(args, "x")
+		}
+		out[0] = EnvCommand{Args: args}
+		return out
+	})
+	end := runInstall(t, fx, ch)
+	if end.State != apitypes.EngineInstallDone {
+		t.Fatalf("state %s, code %s: %s", end.State, end.Code, end.Message)
+	}
+}
+
+func TestEnvironmentFirstElementMustBeTheUVOfTheInstall(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		variant func(uvExe string) string
+	}{
+		{"uv in another folder", func(string) string { return filepath.Join(t.TempDir(), "uv.exe") }},
+		{"same path in another letter case", strings.ToUpper},
+		{"path with a dot-dot part", func(uvExe string) string {
+			dir := filepath.Dir(uvExe)
+			return dir + string(filepath.Separator) + ".." + string(filepath.Separator) +
+				filepath.Base(dir) + string(filepath.Separator) + filepath.Base(uvExe)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newFixture(t)
+			r := &partsRunner{}
+			usePartsRunner(fx, r)
+			ch := envCommandsOf(fx, func(uvExe string) []EnvCommand {
+				v := tc.variant(uvExe)
+				if v == uvExe {
+					t.Fatalf("the variant %q is the same path; the case does not test a variant", v)
+				}
+				return []EnvCommand{{Args: []string{v, "sync", "--locked"}}}
+			})
+			end := runInstall(t, fx, ch)
+			wantStop(t, end, apitypes.EngineInstallStepEnvironment, apitypes.InstallFailureInternal)
+			if n := len(r.commands()); n != 0 {
+				t.Errorf("the runs = %d, want none", n)
+			}
+			fx.assertNothingLeft()
+		})
+	}
+}
+
+func TestEnvironmentCommandsErrorFailsTheStep(t *testing.T) {
+	fx := newFixture(t)
+	ch := envPartsChannel{
+		basaltChannel: fx.basaltOf(), bytes: envBound, timeout: 30 * time.Minute,
+		cmds: func(string, string) ([]EnvCommand, error) { return nil, errors.New("invented refusal") },
+	}
+	end := runInstall(t, fx, ch)
+	wantStop(t, end, apitypes.EngineInstallStepEnvironment, apitypes.InstallFailureEnvFailed)
+	fx.assertNothingLeft()
+}
+
+// readCounts counts how often the install reads each value of the parts.
+type readCounts struct {
+	envTimeout, envBytes, checkTimeout, checkIdle, facts int
+}
+
+// readOnceChannel gives a good value on the first read of each value and a bad
+// one on each later read. A step that reads again sees the bad value.
+type readOnceChannel struct {
+	basaltChannel
+	n *readCounts
+}
+
+func (c readOnceChannel) EnvironmentCommands(_, uvExe string) ([]EnvCommand, error) {
+	return []EnvCommand{uvSync(uvExe)}, nil
+}
+
+func (c readOnceChannel) EnvironmentTimeout() time.Duration {
+	c.n.envTimeout++
+	if c.n.envTimeout == 1 {
+		return 30 * time.Minute
+	}
+	return time.Second // below the bound: a second read would refuse the copy
+}
+
+func (c readOnceChannel) EnvironmentBytes() int64 {
+	c.n.envBytes++
+	if c.n.envBytes == 1 {
+		return envBound
+	}
+	return 1 << 40 // more than the disk of the test: a second read would refuse the space
+}
+
+func (c readOnceChannel) CheckTimeout() time.Duration {
+	c.n.checkTimeout++
+	if c.n.checkTimeout == 1 {
+		return 2 * time.Minute
+	}
+	return time.Second
+}
+
+func (c readOnceChannel) CheckNeedsIdleGPU() bool {
+	c.n.checkIdle++
+	return c.n.checkIdle > 1 // a second read says the check needs an idle GPU
+}
+
+func (c readOnceChannel) InstallFacts() InstallFacts {
+	c.n.facts++
+	if c.n.facts == 1 {
+		return InstallFacts{}
+	}
+	return InstallFacts{Hosts: []string{"bad host"}}
+}
+
+func TestChannelValuesAreReadOnce(t *testing.T) {
+	fx := newFixture(t)
+	fx.host.busy = true // only a second read of the idle flag would skip the check
+	r := &partsRunner{}
+	usePartsRunner(fx, r)
+	n := &readCounts{}
+	end := runInstall(t, fx, readOnceChannel{basaltChannel: fx.basaltOf(), n: n})
+	if end.State != apitypes.EngineInstallDone {
+		t.Fatalf("state %s, code %s: %s", end.State, end.Code, end.Message)
+	}
+	if want := (readCounts{envTimeout: 1, envBytes: 1, checkTimeout: 1, checkIdle: 1, facts: 1}); *n != want {
+		t.Errorf("reads = %+v, want each value read once: %+v", *n, want)
+	}
+	cmds := r.commands()
+	if len(cmds) != 2 {
+		t.Fatalf("the runs = %d, want 2", len(cmds))
+	}
+	if cmds[0].Timeout != 30*time.Minute || cmds[1].Timeout != 2*time.Minute {
+		t.Errorf("limits = %v, %v; want the values read first", cmds[0].Timeout, cmds[1].Timeout)
+	}
+}
+
+func TestEnvironmentTimeoutAtALoweredBound(t *testing.T) {
+	fx := newFixture(t)
+	fx.opts.Channels = []Channel{envPartsChannel{
+		basaltChannel: fx.basaltOf(), bytes: envBound, timeout: 200 * time.Millisecond,
+		cmds: func(_, uvExe string) ([]EnvCommand, error) { return []EnvCommand{uvSync(uvExe)}, nil },
+	}}
+	r := &partsRunner{answer: func(ctx context.Context, _ Command) (RunResult, error) {
+		<-ctx.Done()
+		return RunResult{}, ctx.Err()
+	}}
+	usePartsRunner(fx, r)
+	in := fx.installer()
+	in.envMinTimeout = 100 * time.Millisecond
+	if _, err := in.Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion}); err != nil {
+		t.Fatal(err)
+	}
+	end := fx.wait()
+	wantStop(t, end, apitypes.EngineInstallStepEnvironment, apitypes.InstallFailureEnvTimedOut)
+	fx.assertNothingLeft()
+}
+
+func TestCheckRunsWhileBusyWithoutAnIdleGPU(t *testing.T) {
+	fx := newFixture(t)
+	fx.host.busy = true
+	r := &partsRunner{}
+	usePartsRunner(fx, r)
+	end := runInstall(t, fx, checkPartsChannel{basaltChannel: fx.basaltOf(), timeout: 2 * time.Minute, idleGPU: false})
+	if end.State != apitypes.EngineInstallDone {
+		t.Fatalf("state %s, code %s: %s", end.State, end.Code, end.Message)
+	}
+	if n := len(r.commands()); n != 2 {
+		t.Errorf("the runs = %d, want 2: the check runs when it does not need an idle GPU", n)
+	}
+	if st := stepNamed(t, end, apitypes.EngineInstallStepDoctor).State; st != apitypes.EngineStepDone {
+		t.Errorf("doctor step = %s, want done", st)
+	}
+}
+
+func TestBasaltInstallIgnoresBusy(t *testing.T) {
+	fx := newFixture(t)
+	fx.host.busy = true
+	end := runInstall(t, fx, fx.basaltOf())
+	if end.State != apitypes.EngineInstallDone {
+		t.Fatalf("state %s, code %s: %s", end.State, end.Code, end.Message)
+	}
+	if n := len(fx.runner.commands()); n != 2 {
+		t.Errorf("the runs = %d, want 2: Basalt runs its check while an instance runs", n)
+	}
+}
+
+func TestInnerFolderInPlaceOfAFileIsRefused(t *testing.T) {
+	fx := newFixture(t)
+	ch := innerPartsChannel{basaltChannel: fx.basaltOf(), inner: []InnerFile{
+		{Path: "bin", SHA256: sumHex([]byte("x"))},
+	}}
+	end := runInstall(t, fx, ch)
+	wantStop(t, end, apitypes.EngineInstallStepUnpack, apitypes.InstallFailureLayoutWrong)
+	fx.assertNothingLeft()
+}
+
+func TestInnerFileFailureLeavesTheExtrasUnplaced(t *testing.T) {
+	fx := newFixture(t)
+	data := zipOf(t, map[string]string{"cudart64_13.dll": "invented runtime"})
+	extra := fx.extraOf("cudart-extra.zip", data, sumHex(data))
+	ch := innerPartsChannel{basaltChannel: fx.basaltOf(), extras: []ArchiveFile{extra},
+		inner: []InnerFile{{Path: "bin/basalt-vision.exe", SHA256: sumHex([]byte("other bytes"))}}}
+	end := runInstall(t, fx, ch)
+	wantStop(t, end, apitypes.EngineInstallStepUnpack, apitypes.InstallFailureHashMismatch)
+	fx.assertNothingLeft()
+}
+
+func TestInnerFileCheckStopsOnACancelledContext(t *testing.T) {
+	root := t.TempDir()
+	data := []byte("invented sidecar")
+	writeFiles(t, root, map[string]string{"bin/sidecar.exe": string(data)})
+	files := []InnerFile{{Path: "bin/sidecar.exe", SHA256: sumHex(data)}}
+
+	// A context that is fine gives the file its hash.
+	if err := checkInnerFiles(t.Context(), root, files); err != nil {
+		t.Fatalf("the check of a good file = %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	err := checkInnerFiles(ctx, root, files)
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want the cancel of the context", err)
+	}
+	if _, err := hashFile(ctx, filepath.Join(root, "bin", "sidecar.exe")); !errors.Is(err, context.Canceled) {
+		t.Errorf("hashFile err = %v, want the cancel of the context", err)
+	}
+}
+
+func TestHostNamesThatAreNotPlain(t *testing.T) {
+	for _, h := range []string{"127.0.0.1", "10.0.0.1", "1.2.3", "999", "2001:db8::1", "::1"} {
+		if err := checkInstallFacts(InstallFacts{Hosts: []string{h}}); err == nil {
+			t.Errorf("host %q is accepted, want it refused", h)
+		}
+	}
+	for _, h := range []string{"localhost", "pypi.org", "pypi.nvidia.com", "a1.example"} {
+		if err := checkInstallFacts(InstallFacts{Hosts: []string{h}}); err != nil {
+			t.Errorf("host %q = %v, want it accepted", h, err)
+		}
+	}
+}
+
+func TestDurationTextIsSingularForOne(t *testing.T) {
+	for _, tc := range []struct {
+		d    time.Duration
+		want string
+	}{
+		{time.Minute, "1 minute"},
+		{2 * time.Minute, "2 minutes"},
+		{15 * time.Minute, "15 minutes"},
+		{time.Second, "1 second"},
+		{10 * time.Second, "10 seconds"},
+	} {
+		if got := durationText(tc.d); got != tc.want {
+			t.Errorf("durationText(%v) = %q, want %q", tc.d, got, tc.want)
+		}
+	}
 }

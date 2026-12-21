@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -38,6 +39,14 @@ const (
 	maxInnerBytes = 4 << 30
 	// maxFactHosts is the most hosts that the facts of an engine name.
 	maxFactHosts = 16
+	// maxEnvCommands, maxEnvArgs and maxEnvArgBytes bound the commands of the
+	// environment: how many, how many arguments each, and how long an argument.
+	maxEnvCommands = 16
+	maxEnvArgs     = 64
+	maxEnvArgBytes = 8 << 10
+	// checkNotRun and checkPassed are the check states that a record keeps.
+	checkNotRun = "not_run"
+	checkPassed = "passed"
 )
 
 // hostText is a host name: labels of letters, digits and hyphens, joined by
@@ -112,31 +121,42 @@ type InnerFile struct {
 	Path, SHA256 string
 }
 
-// checkParts reads the limits and the facts that the channel gives, and
-// refuses a value outside its bound. It runs first, before the release is read,
-// so a bad channel runs nothing.
+// checkParts reads each value that the channel gives for the parts once,
+// checks it, and keeps it on the job. The later steps use the kept values and
+// never ask the channel again. It runs first, before the release is read, so a
+// bad channel runs nothing.
 func (w *work) checkParts() error {
 	if ec, ok := w.ch.(EnvironmentChannel); ok {
-		if err := checkEnvLimits(ec.EnvironmentTimeout(), ec.EnvironmentBytes()); err != nil {
+		timeout, bytes := ec.EnvironmentTimeout(), ec.EnvironmentBytes()
+		if err := checkEnvLimits(w.in.envMinTimeout, timeout, bytes); err != nil {
 			return err
 		}
+		w.envTimeout, w.envBytes, w.hasEnv = timeout, bytes, true
 	}
 	if cc, ok := w.ch.(CheckChannel); ok {
-		if err := checkCheckTimeout(cc.CheckTimeout()); err != nil {
+		timeout, idle := cc.CheckTimeout(), cc.CheckNeedsIdleGPU()
+		if err := checkCheckTimeout(timeout); err != nil {
 			return err
 		}
+		w.checkTimeout, w.checkIdle, w.hasCheck = timeout, idle, true
 	}
 	if fc, ok := w.ch.(InstallFactsChannel); ok {
-		return checkInstallFacts(fc.InstallFacts())
+		f := fc.InstallFacts()
+		if err := checkInstallFacts(f); err != nil {
+			return err
+		}
+		w.facts = &f
 	}
 	return nil
 }
 
 // checkEnvLimits checks the time and the space of the environment of a copy.
-func checkEnvLimits(timeout time.Duration, bytes int64) error {
-	if timeout < minEnvTimeout || timeout > maxEnvTimeout {
+// The time is at least lowest and at most 2 hours. The installer passes
+// minEnvTimeout as lowest; a test may pass a lower one.
+func checkEnvLimits(lowest, timeout time.Duration, bytes int64) error {
+	if timeout < lowest || timeout > maxEnvTimeout {
 		return fail(apitypes.InstallFailureInternal,
-			"The environment of the engine has a time limit of %s. Spork takes a limit from 1 minute to 2 hours.", durationText(timeout))
+			"The environment of the engine has a time limit of %s. Spork takes a limit from %s to 2 hours.", durationText(timeout), durationText(lowest))
 	}
 	if bytes <= 0 || bytes > maxEnvBytes {
 		return fail(apitypes.InstallFailureInternal,
@@ -164,42 +184,63 @@ func checkInstallFacts(f InstallFacts) error {
 		return fail(apitypes.InstallFailureInternal, "The facts of the engine name %d hosts. Spork takes at most %d.", len(f.Hosts), maxFactHosts)
 	}
 	for _, h := range f.Hosts {
-		if len(h) > 253 || !hostText.MatchString(h) {
+		if len(h) > 253 || !hostText.MatchString(h) || !strings.ContainsAny(h, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") || net.ParseIP(h) != nil {
 			return fail(apitypes.InstallFailureInternal, "The facts of the engine name the host %q, which is not a plain host name.", h)
 		}
 	}
 	return nil
 }
 
-// environmentBytes returns the space that the environment of the copy needs.
-func (w *work) environmentBytes() int64 {
-	if ec, ok := w.ch.(EnvironmentChannel); ok {
-		return ec.EnvironmentBytes()
+// checkEnvCommands checks the commands of the environment before the first one
+// runs: at least one, at most 16; each with at most 64 arguments; each argument
+// at most 8 KiB and free of NUL; and each first element is the uv that the
+// install resolved. A path that names uv another way, with a ".." part or in
+// another letter case, is refused, because only the exact path is the one.
+func checkEnvCommands(cmds []EnvCommand, uvExe string) error {
+	if len(cmds) == 0 {
+		return fail(apitypes.InstallFailureInternal, "The environment of the engine has no command, so it is not ready.")
 	}
-	return envBound
+	if len(cmds) > maxEnvCommands {
+		return fail(apitypes.InstallFailureInternal, "The environment of the engine has %d commands. Spork takes at most %d.", len(cmds), maxEnvCommands)
+	}
+	for i, c := range cmds {
+		if len(c.Args) > maxEnvArgs {
+			return fail(apitypes.InstallFailureInternal, "The environment command %d has %d arguments. Spork takes at most %d.", i+1, len(c.Args), maxEnvArgs)
+		}
+		for _, a := range c.Args {
+			if len(a) > maxEnvArgBytes {
+				return fail(apitypes.InstallFailureInternal, "An argument of the environment command %d is longer than %d bytes.", i+1, maxEnvArgBytes)
+			}
+			if strings.IndexByte(a, 0) >= 0 {
+				return fail(apitypes.InstallFailureInternal, "An argument of the environment command %d holds a NUL byte.", i+1)
+			}
+		}
+		if len(c.Args) == 0 || c.Args[0] != uvExe {
+			return fail(apitypes.InstallFailureInternal,
+				"The environment command %d does not start with the uv that Spork installed, so Spork does not run it.", i+1)
+		}
+	}
+	return nil
 }
 
 // environmentCommands runs the commands that the channel gives, one after the
 // other, in the version folder, with the environment of uv. The commands are
-// checked before the first one runs. The whole step has the time limit of the
-// channel. A command that fails, a time limit and a cancel stop the step. The
-// caller removes the version folder then.
+// checked before the first one runs. The whole step has the time limit that
+// checkParts kept. A command that fails, a time limit and a cancel stop the
+// step. The caller removes the version folder then.
 func (w *work) environmentCommands(ctx context.Context, ec EnvironmentChannel) (stepOutcome, error) {
 	cmds, err := ec.EnvironmentCommands(w.final, w.uvExe)
 	if err != nil {
 		return stepOutcome{}, fmt.Errorf("build the environment of %s: %w", w.ch.Engine(), err)
 	}
-	for i, c := range cmds {
-		if len(c.Args) == 0 || c.Args[0] != w.uvExe {
-			return stepOutcome{}, fail(apitypes.InstallFailureInternal,
-				"The environment command %d of %s does not start with the uv that Spork installed, so Spork does not run it.", i+1, w.ch.Engine())
-		}
+	if err := checkEnvCommands(cmds, w.uvExe); err != nil {
+		return stepOutcome{}, err
 	}
 	env, err := uvEnv(w.in.environ(), w.in.layout)
 	if err != nil {
 		return stepOutcome{}, fmt.Errorf("build the environment of uv: %w", err)
 	}
-	timeout := ec.EnvironmentTimeout()
+	timeout := w.envTimeout
 	stepCtx, end := context.WithTimeout(ctx, timeout)
 	defer end()
 	var notes []string
@@ -288,18 +329,25 @@ func plainInnerPath(p string) string {
 }
 
 // checkInnerFiles checks the files that the archive must hold inside root. A
-// missing file, a link, a file that leads out of root, and a file that is
-// larger than 4 GiB stop the install with layout_wrong. A file whose SHA-256
-// differs stops it with hash_mismatch. Nothing is run or moved here.
-func checkInnerFiles(root string, files []InnerFile) error {
+// missing file, a link, a file that leads out of root, a folder, and a file
+// that is larger than 4 GiB stop the install with layout_wrong. A file whose
+// SHA-256 differs stops it with hash_mismatch. A cancel of ctx ends the check
+// with the error of ctx. Nothing is run or moved here.
+func checkInnerFiles(ctx context.Context, root string, files []InnerFile) error {
 	if len(files) == 0 {
 		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	rootReal, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return fail(apitypes.InstallFailureLayoutWrong, "Spork could not read the unpacked archive: %v", err)
 	}
 	for _, f := range files {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		p := filepath.Join(root, filepath.FromSlash(f.Path))
 		info, err := os.Lstat(p)
 		switch {
@@ -308,14 +356,17 @@ func checkInnerFiles(root string, files []InnerFile) error {
 		case err != nil:
 			return fail(apitypes.InstallFailureLayoutWrong, "Spork could not read %s in the archive: %v", f.Path, err)
 		case !info.Mode().IsRegular():
-			return fail(apitypes.InstallFailureLayoutWrong, "The archive holds %s as a link or as something that is not a file. Spork reads only plain files.", f.Path)
+			return fail(apitypes.InstallFailureLayoutWrong, "The archive holds %s as a link, a folder or something that is not a file. Spork reads only plain files.", f.Path)
 		}
 		resolved, err := filepath.EvalSymlinks(p)
 		if err != nil || !insideFolder(rootReal, resolved) {
 			return fail(apitypes.InstallFailureLayoutWrong, "The archive holds %s behind a link that leads out of the archive.", f.Path)
 		}
-		sum, err := hashFile(resolved)
+		sum, err := hashFile(ctx, resolved)
 		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return ctxErr
+			}
 			return fail(apitypes.InstallFailureLayoutWrong, "Spork could not read %s in the archive: %v", f.Path, err)
 		}
 		if sum != f.SHA256 {
@@ -332,9 +383,14 @@ func insideFolder(folder, p string) bool {
 	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
+// hashReadPiece is how much of a file one read takes. The context is checked
+// between the pieces, as copyFile does.
+const hashReadPiece = 1 << 20
+
 // hashFile returns the SHA-256 of the file in lower case. The read stops at
-// maxInnerBytes: a larger file is an error.
-func hashFile(path string) (string, error) {
+// maxInnerBytes: a larger file is an error. It returns the error of ctx when
+// ctx ends during the read.
+func hashFile(ctx context.Context, path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err
@@ -348,21 +404,43 @@ func hashFile(path string) (string, error) {
 		return "", fmt.Errorf("the file is larger than %d bytes", int64(maxInnerBytes))
 	}
 	h := sha256.New()
-	n, err := io.Copy(h, io.LimitReader(f, maxInnerBytes+1))
-	if err != nil {
-		return "", err
-	}
-	if n > maxInnerBytes {
-		return "", fmt.Errorf("the file grew beyond %d bytes while it was read", int64(maxInnerBytes))
+	buf := make([]byte, hashReadPiece)
+	var total int64
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		n, rerr := f.Read(buf)
+		if n > 0 {
+			total += int64(n)
+			if total > maxInnerBytes {
+				return "", fmt.Errorf("the file grew beyond %d bytes while it was read", int64(maxInnerBytes))
+			}
+			h.Write(buf[:n])
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			return "", rerr
+		}
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// durationText returns a time as the messages show it, in whole minutes or in
-// seconds below a minute.
+// durationText returns a time as the messages show it: whole minutes, or
+// seconds below a minute. One unit of one is singular.
 func durationText(d time.Duration) string {
 	if d < time.Minute {
-		return fmt.Sprintf("%d seconds", int(d.Seconds()))
+		return countText(int(d.Seconds()), "second")
 	}
-	return fmt.Sprintf("%d minutes", int(d.Minutes()))
+	return countText(int(d.Minutes()), "minute")
+}
+
+// countText returns n and the unit, singular for one.
+func countText(n int, unit string) string {
+	if n == 1 {
+		return "1 " + unit
+	}
+	return fmt.Sprintf("%d %ss", n, unit)
 }
