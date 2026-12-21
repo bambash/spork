@@ -389,7 +389,7 @@ func TestVLLMInstallSteps(t *testing.T) {
 	if !slices.Equal(m.Indexes, []string{vllm.NvidiaIndex, vllm.PyPIIndex}) {
 		t.Errorf("indexes = %q", m.Indexes)
 	}
-	if m.UVVersion != vlUVVersion || m.Check != checkPassed || m.Checksum != apitypes.EngineChecksumPublisher || m.Channel != vllmSource {
+	if m.UVVersion != vlUVVersion || m.Check != checkPassed || m.Checksum != apitypes.EngineChecksumForge || m.Channel != vllmSource {
 		t.Errorf("record = uv %q, check %q, checksum %q, channel %q", m.UVVersion, m.Check, m.Checksum, m.Channel)
 	}
 }

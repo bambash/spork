@@ -392,6 +392,17 @@ func (l modelLayout) models() []apitypes.Model {
 	return []apitypes.Model{{ID: "demo-mirepoix-9b", Name: "Demo", Path: l.model}}
 }
 
+// folders returns the folders that the fleet lists for the layout: the
+// folder of the model, with its links resolved. The model file is not one.
+func (l modelLayout) folders(t *testing.T) []string {
+	t.Helper()
+	resolved, err := filepath.EvalSymlinks(l.folder)
+	if err != nil {
+		t.Fatalf("resolve the model folder: %v", err)
+	}
+	return []string{resolved}
+}
+
 // jsonText returns the text of a JSON object for a setting value.
 func jsonText(t *testing.T, obj map[string]any) string {
 	t.Helper()
@@ -545,6 +556,7 @@ func TestStartRefusesBadJSON(t *testing.T) {
 			h, stub := newFleetHarness(t)
 			stub.settingsOut = fleet.ModelSettings{Model: "demo-mirepoix-9b", Schema: jsonSettingsSchema()}
 			stub.models = l.models()
+			stub.folders = l.folders(t)
 			body := jsonText(t, map[string]any{"model": "demo-mirepoix-9b", "options": c.options})
 			rec := h.serve(request(http.MethodPost, "/api/v1/fleet/instances", withBearer(h.token), withJSON(body)))
 			checkRefusal(t, rec, c, l)
@@ -560,6 +572,7 @@ func TestStartAcceptsJSONAndPathWithinModels(t *testing.T) {
 	h, stub := newFleetHarness(t)
 	stub.settingsOut = fleet.ModelSettings{Model: "demo-mirepoix-9b", Schema: jsonSettingsSchema()}
 	stub.models = l.models()
+	stub.folders = l.folders(t)
 	stub.startOut = stubInstance(apitypes.InstanceStarting)
 	body := jsonText(t, map[string]any{"model": "demo-mirepoix-9b", "options": map[string]any{
 		"speculative-config": jsonText(t, map[string]any{"method": "ngram", "num_speculative_tokens": 4, "model": l.draft}),
@@ -587,12 +600,87 @@ func TestPathCheckFollowsLinks(t *testing.T) {
 	}
 }
 
+// TestPathInParentOfModelFileIsRefused: the parent folder of a model file is
+// not a model folder. The fleet does not list it, so the API refuses a path
+// there, on a save and on a start.
+func TestPathInParentOfModelFileIsRefused(t *testing.T) {
+	l := newModelLayout(t)
+	c := settingsCase{key: "hf-config-path", code: apitypes.CodeOptionPathRefused}
+	options := map[string]any{"hf-config-path": l.draft}
+
+	t.Run("save", func(t *testing.T) {
+		h, fleetStub, ms := newLaunchSettingsHarness(t, l)
+		fleetStub.folders = nil
+		body := jsonText(t, map[string]any{"options": options})
+		rec := h.serve(request(http.MethodPut, settingsPath, withBearer(h.token), withJSON(body)))
+		checkRefusal(t, rec, c, l)
+		if len(ms.saves) != 0 {
+			t.Errorf("the service got %d saves, want none", len(ms.saves))
+		}
+	})
+	t.Run("start", func(t *testing.T) {
+		h, stub := newFleetHarness(t)
+		stub.settingsOut = fleet.ModelSettings{Model: "demo-mirepoix-9b", Schema: jsonSettingsSchema()}
+		stub.models = l.models()
+		body := jsonText(t, map[string]any{"model": "demo-mirepoix-9b", "options": options})
+		rec := h.serve(request(http.MethodPost, "/api/v1/fleet/instances", withBearer(h.token), withJSON(body)))
+		checkRefusal(t, rec, c, l)
+		if len(stub.started) != 0 {
+			t.Errorf("the fleet got %d starts, want none", len(stub.started))
+		}
+	})
+}
+
+// TestPathSettingRefusedWhenFleetListsNoFolder: a path setting is refused
+// when the fleet lists no folder, so the check fails closed.
+func TestPathSettingRefusedWhenFleetListsNoFolder(t *testing.T) {
+	l := newModelLayout(t)
+	h, fleetStub, ms := newLaunchSettingsHarness(t, l)
+	fleetStub.folders = []string{}
+	body := jsonText(t, map[string]any{"options": map[string]any{"hf-config-path": l.folder}})
+	rec := h.serve(request(http.MethodPut, settingsPath, withBearer(h.token), withJSON(body)))
+	checkRefusal(t, rec, settingsCase{key: "hf-config-path", code: apitypes.CodeOptionPathRefused}, l)
+	if len(ms.saves) != 0 {
+		t.Errorf("the service got %d saves, want none", len(ms.saves))
+	}
+	if fleetStub.foldersAsked != 1 {
+		t.Errorf("ModelFolders calls = %d, want 1", fleetStub.foldersAsked)
+	}
+}
+
+// TestNoPathSettingDoesNotAskForFolders: the API reads the folders of the
+// fleet only when the request holds a path setting.
+func TestNoPathSettingDoesNotAskForFolders(t *testing.T) {
+	l := newModelLayout(t)
+	h, fleetStub, ms := newLaunchSettingsHarness(t, l)
+	body := jsonText(t, map[string]any{"options": map[string]any{
+		"tags": jsonText(t, map[string]any{"alpha": "beta"}),
+	}})
+	rec := h.serve(request(http.MethodPut, settingsPath, withBearer(h.token), withJSON(body)))
+	wantStatus(t, rec, http.StatusOK)
+	if len(ms.saves) != 1 {
+		t.Errorf("the service got %d saves, want 1", len(ms.saves))
+	}
+	if fleetStub.foldersAsked != 0 {
+		t.Errorf("ModelFolders calls = %d, want none", fleetStub.foldersAsked)
+	}
+
+	start := jsonText(t, map[string]any{"model": "demo-mirepoix-9b", "options": map[string]any{}})
+	fleetStub.startOut = stubInstance(apitypes.InstanceStarting)
+	rec = h.serve(request(http.MethodPost, "/api/v1/fleet/instances", withBearer(h.token), withJSON(start)))
+	wantStatus(t, rec, http.StatusAccepted)
+	if fleetStub.foldersAsked != 0 {
+		t.Errorf("ModelFolders calls after a start = %d, want none", fleetStub.foldersAsked)
+	}
+}
+
 // newLaunchSettingsHarness builds a server whose fleet lists the layout's model
 // and whose settings service is a stub. Both routes of the settings use it.
 func newLaunchSettingsHarness(t *testing.T, l modelLayout) (*harness, *stubFleet, *stubModelSettings) {
 	t.Helper()
 	fleetStub := &stubFleet{
 		models:      l.models(),
+		folders:     l.folders(t),
 		settingsOut: fleet.ModelSettings{Model: "demo-mirepoix-9b", Schema: jsonSettingsSchema()},
 	}
 	ms := &stubModelSettings{out: fleet.ModelSettings{Model: "demo-mirepoix-9b", Schema: jsonSettingsSchema()}}

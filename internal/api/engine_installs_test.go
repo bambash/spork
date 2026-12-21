@@ -201,3 +201,31 @@ func TestANetworkSessionRefreshesNoReleases(t *testing.T) {
 		t.Errorf("calls = %q, want a read without refresh", stub.calls)
 	}
 }
+
+// TestEngineReleasesCarryTheChannelAndTheChecksum: the release list names the
+// source of the repository and the checksum label of each release, as the
+// service gives them.
+func TestEngineReleasesCarryTheChannelAndTheChecksum(t *testing.T) {
+	stub := &stubEngineInstalls{releases: apitypes.EngineReleases{
+		Engine: "llamacpp", Channel: "upstream", Repository: "ggml-org/llama.cpp",
+		Releases: []apitypes.EngineRelease{{Version: "b13504", Tag: "b13504", Checksum: apitypes.EngineChecksumForge}},
+	}}
+	h := newHarness(t, func(o *Options) { o.Services.EngineInstalls = stub })
+	get := h.serve(request(http.MethodGet, "/api/v1/engines/llamacpp/releases", withBearer(h.token), withHost(h.host)))
+	wantStatus(t, get, http.StatusOK)
+	for _, want := range []string{`"channel":"upstream"`, `"checksum":"forge_digest"`} {
+		if !strings.Contains(get.Body.String(), want) {
+			t.Errorf("releases body lacks %s: %s", want, get.Body.String())
+		}
+	}
+
+	// A repository that no source names has an empty channel, and a release
+	// that has no checksum has an empty label. Both keys are still present.
+	stub.releases = apitypes.EngineReleases{Engine: "llamacpp", Releases: []apitypes.EngineRelease{{Version: "b13504", Tag: "b13504"}}}
+	get = h.serve(request(http.MethodGet, "/api/v1/engines/llamacpp/releases", withBearer(h.token), withHost(h.host)))
+	for _, want := range []string{`"channel":""`, `"checksum":""`} {
+		if !strings.Contains(get.Body.String(), want) {
+			t.Errorf("releases body lacks %s: %s", want, get.Body.String())
+		}
+	}
+}

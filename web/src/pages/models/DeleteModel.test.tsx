@@ -70,7 +70,7 @@ async function openedRow(user: ReturnType<typeof userEvent.setup>, name: string)
   if (region === null) {
     throw new Error(`no region for ${name}`);
   }
-  await within(region).findByRole("textbox", { name: "Context" });
+  await within(region).findByRole("button", { name: /^Advanced settings/ });
   return region;
 }
 

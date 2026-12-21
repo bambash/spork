@@ -28,6 +28,10 @@ type stubFleet struct {
 	models    []apitypes.Model
 	modelsErr error
 
+	// folders is what ModelFolders returns. foldersAsked counts its calls.
+	folders      []string
+	foldersAsked int
+
 	instances []apitypes.Instance
 
 	started  []fleet.StartRequest
@@ -61,6 +65,13 @@ func (s *stubFleet) Models(context.Context) ([]apitypes.Model, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.models, s.modelsErr
+}
+
+func (s *stubFleet) ModelFolders(context.Context) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.foldersAsked++
+	return s.folders
 }
 
 func (s *stubFleet) Settings(_ context.Context, modelID string) (fleet.ModelSettings, error) {

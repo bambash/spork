@@ -41,6 +41,14 @@ type EngineRelease struct {
 	// ArchiveBytes is the size of the archive of this platform as the feed
 	// states it, or 0 when the release has none.
 	ArchiveBytes int64 `json:"archive_bytes"`
+	// Checksum says how the SHA-256 of the archive of this release is checked:
+	// one of the EngineChecksum values. signed_manifest: a file list that a key
+	// which Spork pins has signed. publisher_manifest: a checksum file from the
+	// publisher; an install must still find the archive in it, and it refuses
+	// the install when it does not. forge_digest: the digest that the release
+	// host reports for the file; the publisher signs nothing. Empty means that
+	// Spork cannot install the release.
+	Checksum string `json:"checksum"`
 	// Installed is true when a copy that Spork knows has this version.
 	Installed bool `json:"installed"`
 	// Newer is true when the release is newer than the default copy by the
@@ -98,6 +106,13 @@ type EngineReleases struct {
 	// cuBLAS for Basalt. The Engines page links it before an install starts.
 	// It is absent when an install of the engine downloads no libraries.
 	LibrariesLicence string `json:"libraries_licence,omitempty"`
+	// Channel is the ID of the source that names Repository, such as "unsloth".
+	// It is one of the ID values of EngineRepository.Channels. It is empty when
+	// the engine lists no choices, or when Repository is not one of the listed
+	// repositories. Empty is not an error: the page shows the repository and no
+	// source name. For llama.cpp, an install from such a repository still uses
+	// the source of its owner: unslothai is Unsloth, any other owner is upstream.
+	Channel string `json:"channel"`
 	// Releases are the releases, the latest publication first, at most 30.
 	Releases []EngineRelease `json:"releases"`
 }
@@ -170,6 +185,20 @@ type EngineRepository struct {
 	Problem string `json:"problem"`
 	// CanChange is false for a session that was made from another machine.
 	CanChange bool `json:"can_change"`
+	// Channels are the sources that the engine can follow, the default source
+	// first. The values are fixed by Spork: a repository that the owner typed
+	// never becomes an ID. It is empty for an engine that has one source.
+	Channels []EngineChannelChoice `json:"channels"`
+}
+
+// EngineChannelChoice is one source of an engine, such as the upstream
+// releases or the Unsloth releases of llama.cpp.
+type EngineChannelChoice struct {
+	// ID names the source, such as "upstream" or "unsloth". Spork sets it.
+	ID string `json:"id"`
+	// Repository is the repository that the source follows, in its canonical
+	// form, such as "owner/name". Saving it as the repository selects the source.
+	Repository string `json:"repository"`
 }
 
 // EngineRepositoryRequest is the body of PUT

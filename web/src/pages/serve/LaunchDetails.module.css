@@ -28,3 +28,10 @@
   padding-left: var(--space-4);
   overflow-wrap: anywhere;
 }
+
+/* The engine name of a setting, after its plain label. */
+.code {
+  color: var(--ink-2);
+  font: var(--type-data);
+  overflow-wrap: anywhere;
+}

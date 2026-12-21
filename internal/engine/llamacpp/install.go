@@ -23,6 +23,9 @@ const (
 	// UnslothOwner is the owner of the repository of the Unsloth build. A
 	// repository of this owner is the Unsloth source; any other is upstream.
 	UnslothOwner = "unslothai"
+	// UnslothRepo is the repository of the Unsloth build that the Unsloth source
+	// follows by default.
+	UnslothRepo = UnslothOwner + "/llama.cpp"
 	// UnslothChecksumFile is the file of an Unsloth release that holds the
 	// SHA-256 of its archives.
 	UnslothChecksumFile = "llama-prebuilt-sha256.json"

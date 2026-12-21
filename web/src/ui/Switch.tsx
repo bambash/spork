@@ -1,7 +1,8 @@
 import { useId, type InputHTMLAttributes, type Ref } from "react";
 
 import { cx } from "./cx";
-import { joinIds } from "./Field";
+import { codeIdOf, joinIds } from "./Field";
+import fieldStyles from "./Field.module.css";
 import styles from "./Switch.module.css";
 
 /** Props of the switch. */
@@ -11,6 +12,8 @@ export interface SwitchProps
   readonly label: string;
   /** A short help text under the label. */
   readonly hint?: string;
+  /** The engine name of the setting, shown after the label. It is not part of the accessible name. */
+  readonly code?: string | undefined;
   /** Gives the caller the input element, to move the focus to it. */
   readonly ref?: Ref<HTMLInputElement> | undefined;
 }
@@ -22,6 +25,7 @@ export interface SwitchProps
 export function Switch({
   label,
   hint,
+  code,
   id,
   className,
   "aria-describedby": describedBy,
@@ -39,7 +43,7 @@ export function Switch({
           type="checkbox"
           role="switch"
           className={styles.input}
-          aria-describedby={joinIds(hint ? hintId : undefined, describedBy)}
+          aria-describedby={joinIds(hint ? hintId : undefined, code ? codeIdOf(controlId) : undefined, describedBy)}
         />
         <span className={styles.track} aria-hidden="true">
           <span className={styles.thumb} />
@@ -49,6 +53,11 @@ export function Switch({
         <label htmlFor={controlId} className={styles.label}>
           {label}
         </label>
+        {code ? (
+          <span id={codeIdOf(controlId)} className={fieldStyles.code}>
+            {code}
+          </span>
+        ) : null}
         {hint ? (
           <span id={hintId} className={styles.hint}>
             {hint}
