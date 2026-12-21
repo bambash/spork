@@ -23,6 +23,8 @@ import {
   CodePrepRecipeNotFound,
   CodePrepRecipeNotForSource,
   CodePrepSourceNotFound,
+  CodePrepSourceNotNVFP4,
+  CodePrepSourceShapeUnsupported,
   CodePrepSourceUnreadable,
   PrepFailureConverter,
   PrepFailureConverterDownload,
@@ -32,11 +34,15 @@ import {
   PrepFailureOutputExists,
   PrepFailurePublish,
   PrepFailureVerify,
+  PrepFoundGGUF,
+  PrepFoundNone,
+  PrepFoundOther,
   PrepJobCancelled,
   PrepJobDone,
   PrepJobFailed,
   PrepJobInterrupted,
   PrepJobRunning,
+  PrepNeedNVFP4ModelOptMixed,
   PrepNoticeConverterDownload,
   PrepNoticeNoDrafter,
   PrepNoticeRAMUnknown,
@@ -164,6 +170,10 @@ export function recipeKey(id: string): StringKey {
       return "prep.recipe.checkpoint-qwen4moe";
     case "checkpoint-deepseek41":
       return "prep.recipe.checkpoint-deepseek41";
+    case "checkpoint-qwen35":
+      return "prep.recipe.checkpoint-qwen35";
+    case "checkpoint-museglimmer":
+      return "prep.recipe.checkpoint-museglimmer";
     default:
       return "prep.recipe.unknown";
   }
@@ -195,6 +205,20 @@ function detailText(t: Translate, value: unknown): string {
 /** Returns a size of a blocker's detail with its unit, or "not known" when the value is not a count of bytes. */
 function detailSize(t: Translate, value: unknown): string {
   return sizeText(t, typeof value === "number" ? value : undefined) ?? t("prep.plan.unknown");
+}
+
+/** The key of the second sentence of a refusal for a source that is not NVFP4, or null for a value that this workbench does not know. */
+export function foundKey(found: unknown): StringKey | null {
+  switch (found) {
+    case PrepFoundGGUF:
+      return "prep.source.found.gguf";
+    case PrepFoundNone:
+      return "prep.source.found.none";
+    case PrepFoundOther:
+      return "prep.source.found.other";
+    default:
+      return null;
+  }
 }
 
 /**
@@ -237,6 +261,17 @@ export function blockerText(t: Translate, blocker: Pick<PrepBlocker, "code" | "d
         free: detailSize(t, detail["free_bytes"]),
         need: detailSize(t, detail["need_bytes"]),
       });
+    case CodePrepSourceNotNVFP4: {
+      const base =
+        detail["need"] === PrepNeedNVFP4ModelOptMixed
+          ? "prep.blocker.prep_source_not_nvfp4.modelopt"
+          : "prep.blocker.prep_source_not_nvfp4.nvfp4";
+      const found = foundKey(detail["found"]);
+      // A value that this workbench does not know leaves out the second sentence.
+      return found === null ? t(base, { found: "" }).trim() : t(base, { found: t(found) });
+    }
+    case CodePrepSourceShapeUnsupported:
+      return t("prep.blocker.prep_source_shape_unsupported");
     case CodePrepSourceUnreadable:
       return t("prep.blocker.prep_source_unreadable", { file: detailText(t, detail["file"]) });
     case CodePrepNameReserved:
@@ -377,6 +412,34 @@ export function durationText(t: Translate, seconds: number | null): string | nul
 /** Joins a command line for the reader: an argument with a space gets quotes. Nothing here is run. */
 export function commandText(argv: readonly string[]): string {
   return argv.map((arg) => (/\s/.test(arg) ? `"${arg}"` : arg)).join(" ");
+}
+
+/**
+ * Returns the bytes done that a running job shows. The total is an estimate,
+ * so the done bytes never show more than the total.
+ */
+export function shownDoneBytes(job: PrepJob): number {
+  return job.total_bytes > 0 ? Math.min(job.done_bytes, job.total_bytes) : job.done_bytes;
+}
+
+/**
+ * Returns the time since a job started as m:ss, or h:mm:ss from one hour on.
+ * It returns null for a start time that cannot be read. A moment before the
+ * start shows 0:00.
+ */
+export function elapsedText(startedAt: string, now: number): string | null {
+  const started = Date.parse(startedAt);
+  if (!Number.isFinite(started)) {
+    return null;
+  }
+  const total = Math.max(0, Math.floor((now - started) / 1000));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = String(total % 60).padStart(2, "0");
+  if (hours > 0) {
+    return `${hours}:${String(minutes).padStart(2, "0")}:${seconds}`;
+  }
+  return `${minutes}:${seconds}`;
 }
 
 /** Returns the job that runs now, or null. */

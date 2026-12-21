@@ -1,6 +1,6 @@
 # Models
 
-This page explains the model library, the catalog, Hugging Face search, downloads, and how to
+This page explains the model library, the catalog, Hugging Face search, downloads, Prep, and how to
 delete a model.
 
 ## The library and its folders
@@ -78,6 +78,43 @@ A download resumes after a stop. If the network or Spork stops, the files that a
 Spork checks each file when it arrives: its size, and its SHA-256 when the Hub states one. A file
 that fails the check is deleted, and **Retry** downloads it again. The model shows in the library
 once every file has passed its check.
+
+## Convert a model with prep
+
+Prep converts a model into a Basalt pack. It adds the pack to the main models folder. The source
+files do not change.
+
+The **Prep** section of the **Models** page offers these recipes:
+
+| Recipe | Source | Architecture | Format |
+|---|---|---|---|
+| **DeepSeek V4.1 GGUF to a Basalt pack** | GGUF file | `deepseek41` | GGUF file |
+| **GLM-5.3-Flash GGUF to a Basalt pack** | GGUF file | `glm5-next` | GGUF file |
+| **Qwen4 MoE checkpoint to a Basalt pack** | Checkpoint | `qwen4_moe`, `qwen4_moe_text`, `qwen4_exp`, `qwen4_exp_text`, `qwen4`, `qwen4_text` | Checkpoint folder |
+| **DeepSeek V4.1 checkpoint to a Basalt pack** | Checkpoint | `deepseek_v41` | Checkpoint folder |
+| **Qwen3.5-family NVFP4 checkpoint to a Basalt pack** | Checkpoint | `qwen3_5`, `qwen3_5_text` | NVFP4 checkpoint folder |
+| **Muse Glimmer 1.5 NVFP4 checkpoint to a Basalt pack** | Checkpoint | `muse_glimmer` | NVFP4 checkpoint folder |
+
+The recipe list marks a recipe that is not tested on an RTX Spark.
+
+To convert a model:
+
+1. Open the **Models** page.
+2. Under **Prep**, choose the **Model**.
+3. Choose the **Recipe**.
+4. Select **Check**. Read **Before you start**.
+5. Fix each reason that blocks a start. The page names the reason and what to do.
+6. Select **Start prep**, then select **Start prep** in the dialog.
+
+Keep these points in mind:
+
+- The two NVFP4 recipes need an NVFP4 checkpoint. For any other source, **Check** says which
+  source the recipe converts.
+- A pack that Prep makes has no tuned drafter. It decodes slower than a published pack. Use a
+  published pack from **Discover** when one exists.
+- A conversion can take hours. Keep the laptop plugged in and awake until it ends.
+- While a job runs, its view shows the time since it started. The largest part can take several
+  minutes with no visible progress.
 
 ## Delete a model
 

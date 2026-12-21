@@ -1,0 +1,109 @@
+import { act, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+
+import { PrepJobDone, PrepJobRunning, type PrepJob } from "../../../api/types.gen";
+import { PrefsProvider } from "../../../app/prefs";
+import { RunningJob } from "./PrepJobView";
+
+const GB = 1_073_741_824;
+const STARTED = "2026-12-20T10:00:00Z";
+
+/** A job of the fake daemon. Invented values. */
+function job(overrides: Partial<PrepJob> = {}): PrepJob {
+  return {
+    id: "p-0a1b2c3d4e5f",
+    model_id: "gguf-tern-9b-0a1b2c3d",
+    source_title: "Tern 9B",
+    recipe_id: "gguf-deepseek41",
+    engine_version: "0.10.0",
+    output_name: "tern-9b-basalt",
+    output_path: "/models/main/tern-9b-basalt.basalt",
+    state: PrepJobRunning,
+    phase: "convert",
+    done_bytes: 30 * GB,
+    total_bytes: 100 * GB,
+    section: "",
+    log_tail: [],
+    warnings: [],
+    code: "",
+    message: "",
+    detail: "",
+    pack_bytes: 0,
+    started_at: STARTED,
+    ended_at: null,
+    ...overrides,
+  };
+}
+
+/** Renders the running job with the speech preferences of the page. */
+function renderJob(value: PrepJob) {
+  return render(
+    <PrefsProvider>
+      <RunningJob job={value} onCancel={() => undefined} />
+    </PrefsProvider>,
+  );
+}
+
+const clock = (): HTMLElement => screen.getByText(/^Time since the start: /);
+
+describe("RunningJob", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(STARTED));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  test("counts the time up each second while the job runs", () => {
+    renderJob(job());
+    expect(clock().textContent).toBe("Time since the start: 0:00");
+    act(() => {
+      vi.advanceTimersByTime(65_000);
+    });
+    expect(clock().textContent).toBe("Time since the start: 1:05");
+  });
+
+  test("stops the time when the job ends", () => {
+    const view = renderJob(job());
+    act(() => {
+      vi.advanceTimersByTime(10_000);
+    });
+    view.rerender(
+      <PrefsProvider>
+        <RunningJob job={job({ state: PrepJobDone, ended_at: "2026-12-20T10:00:10Z" })} onCancel={() => undefined} />
+      </PrefsProvider>,
+    );
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(clock().textContent).toBe("Time since the start: 0:10");
+  });
+
+  test("clears the timer when the view goes away", () => {
+    const clear = vi.spyOn(window, "clearInterval");
+    const view = renderJob(job());
+    view.unmount();
+    expect(clear).toHaveBeenCalled();
+  });
+
+  test("keeps the time out of a live region, so a reader is not told each second", () => {
+    renderJob(job());
+    expect(clock().closest('[aria-live], [role="status"], [role="alert"]')).toBeNull();
+  });
+
+  test("says that the largest part can take several minutes with no visible progress", () => {
+    renderJob(job());
+    expect(
+      screen.getByText("The largest part can take several minutes with no visible progress."),
+    ).toBeInTheDocument();
+  });
+
+  test("shows the total, not more, when the done bytes pass the total", () => {
+    renderJob(job({ done_bytes: 250 * GB, total_bytes: 100 * GB }));
+    expect(screen.getByText("100 GB of about 100 GB")).toBeInTheDocument();
+    expect(screen.getByRole("meter")).toHaveAttribute("aria-valuenow", "99");
+  });
+});
