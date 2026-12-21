@@ -283,7 +283,8 @@ retention. There is no database (decision D7).
   it; `spork password clear` and `DELETE /api/v1/auth/password` clear it. It is in no log, no error and no answer.
 - A session records where it was made: on this machine (a request from a loopback address or from an address
   of the machine) or on the network. Only the admin token and a session of this machine may change the
-  workbench address or the repository of an engine, or set or clear the password; a session of the network gets `local_session_required`.
+  workbench address, the repository of an engine, the engine folders or the model folders, or set or
+  clear the password; a session of the network gets `local_session_required`.
   Setting or clearing the password ends every session of the network, also when the command line does it
   while the daemon runs: such a session keeps a stamp of the password that it was made under.
 - The connection is plain HTTP. On the network, anybody who can watch the network can read the password and

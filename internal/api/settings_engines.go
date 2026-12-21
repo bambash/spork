@@ -49,6 +49,11 @@ func (s *Server) handleEngineFoldersPut(w http.ResponseWriter, r *http.Request) 
 		writeNotAvailable(w, engineFoldersFeature)
 		return
 	}
+	// An engine folder names programs that Spork starts, so only this
+	// machine may change the list.
+	if !requireLocal(w, r, "change the engine folders") {
+		return
+	}
 	var in apitypes.EngineFoldersRequest
 	if !DecodeJSON(w, r, &in) {
 		return
