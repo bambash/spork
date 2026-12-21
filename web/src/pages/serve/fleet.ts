@@ -2,7 +2,14 @@
 // instances and the engine log, the two changes (load and unload), and the
 // rules that decide what a page shows of an instance.
 
-import { useMutation, useQuery, useQueryClient, type UseMutationResult, type UseQueryResult } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+  type UseMutationResult,
+  type UseQueryResult,
+} from "@tanstack/react-query";
 
 import { ApiError } from "../../api/errors";
 import { useApiClient, useSessionState } from "../../api/provider";
@@ -32,7 +39,18 @@ import {
   type ProposalRequest,
   type StartInstanceRequest,
 } from "../../api/types.gen";
+import { FIT_LIST_KEY, FIT_MODEL_KEY } from "./fit";
 import type { StartOptions } from "./settings";
+
+/**
+ * A change of the launch settings of a model makes its verdicts and the list
+ * of labels out of date: the form may send the same options, with other values
+ * saved. The page asks again for each verdict that is still in use.
+ */
+function invalidateFit(queryClient: QueryClient, model: string): void {
+  void queryClient.invalidateQueries({ queryKey: [FIT_MODEL_KEY, model] });
+  void queryClient.invalidateQueries({ queryKey: [FIT_LIST_KEY] });
+}
 
 /** The number of lines of the engine log that a page asks for. */
 export const LOG_LINES = 40;
@@ -186,6 +204,7 @@ export function useSaveModelSettings(): UseMutationResult<ModelSettingsResponse,
       queryClient.setQueryData([...queryKeys.modelSettings, answer.model], answer);
       // A saved context changes the context that the model list states.
       void queryClient.invalidateQueries({ queryKey: [...queryKeys.modelFacts, answer.model] });
+      invalidateFit(queryClient, answer.model);
     },
   });
 }
@@ -201,6 +220,7 @@ export function useClearModelSettings(): UseMutationResult<ModelSettingsResponse
       queryClient.setQueryData([...queryKeys.modelSettings, answer.model], answer);
       // A saved context changes the context that the model list states.
       void queryClient.invalidateQueries({ queryKey: [...queryKeys.modelFacts, answer.model] });
+      invalidateFit(queryClient, answer.model);
     },
   });
 }
@@ -222,6 +242,7 @@ export function useIgnoreProposal(): UseMutationResult<ModelSettingsResponse, un
       }),
     onSuccess: (answer) => {
       queryClient.setQueryData([...queryKeys.modelSettings, answer.model], answer);
+      invalidateFit(queryClient, answer.model);
     },
   });
 }

@@ -350,6 +350,12 @@ func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, ro
 		refuse(w, r, c, *p)
 		return
 	}
+	// A draft is refused before the load checks, the scope check, a failed
+	// load record and any swap, so a request for it stops and starts nothing.
+	if m.Draft {
+		refuse(w, r, c, draftRefusal)
+		return
+	}
 	// A model of an engine that does not load on demand is never loaded
 	// here. This check comes before the scope, the record of a failed load
 	// and any drain, so such a request starts, stops, drains and waits for

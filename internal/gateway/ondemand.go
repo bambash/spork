@@ -82,6 +82,10 @@ type Model struct {
 	// ReasoningLevels are the reasoning levels of the model, such as "low".
 	// The model list states them only when Reasoning is true.
 	ReasoningLevels []string
+	// Draft says that the model is a draft for speculative decoding. It runs
+	// only beside another model, so the gateway never loads it, and it leaves
+	// it out of the model list unless an instance of it is loaded.
+	Draft bool
 }
 
 // Fleet is what load on demand asks of the fleet. The daemon adapts the
@@ -333,6 +337,11 @@ func (d *Demand) refusal(ctx context.Context, modelID string) *LoadFailure {
 	return nil
 }
 
+// draftRefusal is the answer to a request that names a draft. It is refused
+// before any load, swap or drain, because the engine cannot serve a draft alone.
+var draftRefusal = problem{http.StatusNotFound, codeModelNotFound,
+	"The model in the model field is a draft model for speculative decoding. It runs only beside another model, so Spork does not load it alone. GET /v1/models lists the models."}
+
 // find returns the servable model that a name in the model field names.
 func (d *Demand) find(ctx context.Context, name string) (Model, bool) {
 	models, err := d.fleet.Models(ctx)
@@ -345,22 +354,32 @@ func (d *Demand) find(ctx context.Context, name string) (Model, bool) {
 
 // pickModel returns the model with the ID name, or else the one model with
 // the served name name. A served name that two models share names neither:
-// the client sends the model ID then.
+// the client sends the model ID then. An ordinary model with the served name
+// always wins over a draft with it, and a draft is picked by its served name
+// only when no ordinary model has that name.
 func pickModel(models []Model, name string) (Model, bool) {
 	if name == "" {
 		return Model{}, false
 	}
-	var byName []Model
+	var byName, drafts []Model
 	for _, m := range models {
 		if m.ID == name {
 			return m, true
 		}
-		if m.Name == name {
+		if m.Name != name {
+			continue
+		}
+		if m.Draft {
+			drafts = append(drafts, m)
+		} else {
 			byName = append(byName, m)
 		}
 	}
 	if len(byName) == 1 {
 		return byName[0], true
+	}
+	if len(byName) == 0 && len(drafts) == 1 {
+		return drafts[0], true
 	}
 	return Model{}, false
 }
@@ -420,16 +439,20 @@ func joinNames(names []string) string {
 
 // publicIDs returns the ID that the model list shows for each model, by
 // model ID: the served name when no other model has it, and the model ID
-// otherwise. The rule reads the model list only, so the ID of a model does
-// not change when it loads or stops.
+// otherwise. Drafts do not count, so a draft never changes the ID of an
+// ordinary model, and a draft is shown by its model ID. The rule reads the
+// model list only, so the ID of a model does not change when it loads or
+// stops.
 func publicIDs(models []Model) map[string]string {
 	count := map[string]int{}
 	for _, m := range models {
-		count[m.Name]++
+		if !m.Draft {
+			count[m.Name]++
+		}
 	}
 	out := make(map[string]string, len(models))
 	for _, m := range models {
-		if m.Name != "" && count[m.Name] == 1 {
+		if !m.Draft && m.Name != "" && count[m.Name] == 1 {
 			out[m.ID] = m.Name
 		} else {
 			out[m.ID] = m.ID
@@ -440,7 +463,8 @@ func publicIDs(models []Model) map[string]string {
 
 // list returns the entries of GET /v1/models: each loaded model, and each
 // servable model that is not loaded and loads on demand (see onDemand). A
-// loaded model that the model list does not hold is in it too.
+// draft is listed only while an instance of it is loaded. A loaded model that
+// the model list does not hold is in it too.
 func (d *Demand) list(ctx context.Context, targets []Target, created int64) []map[string]any {
 	models, err := d.fleet.Models(ctx)
 	if err != nil {
@@ -456,6 +480,9 @@ func (d *Demand) list(ctx context.Context, targets []Target, created int64) []ma
 	data := []map[string]any{}
 	for _, m := range models {
 		known[m.ID] = true
+		if m.Draft && !loaded[m.ID] {
+			continue
+		}
 		if !loaded[m.ID] && !d.onDemand(m) {
 			continue
 		}

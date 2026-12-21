@@ -189,4 +189,30 @@ describe("translate", () => {
     expect(translate("grade.letter", false, {})).toBe("Grade {grade}");
     expect(translate("grade.letter", false)).toBe("Grade {grade}");
   });
+
+  test("keeps the fit words of the Serve page literal, each with the marks its caller fills", () => {
+    // A fit is a status line of the engine's memory: one plain string in both modes (docs/brand.md section 2).
+    // Each mark names a value that the page passes; a mark the page does not pass, or a value it does not
+    // fill, would show a raw mark or drop a number.
+    const takes: Readonly<Record<string, readonly string[]>> = {
+      "serve.fit.line.streams": ["size"],
+      "serve.fit.step.shorter_context": ["tokens"],
+      "serve.fit.trail.sum": ["sum", "capacity"],
+      "serve.fit.trail.tightAbove": ["size"],
+      "serve.fit.trail.context": ["tokens"],
+      "serve.fit.trail.largest": ["type", "tokens"],
+      "serve.fit.trail.largestNone": ["type"],
+      "serve.fit.trail.termSource": ["term", "source"],
+    };
+    const fit = entries.filter(([key]) => key.startsWith("serve.fit."));
+    expect(fit.length).toBeGreaterThan(100);
+    for (const [key, entry] of fit) {
+      expect(typeof entry, `${key} is literal`).toBe("string");
+      const text = entry as string;
+      const marks = [...text.matchAll(/\{(\w+)\}/g)].map((match) => match[1] ?? "").sort();
+      expect(marks, key).toEqual([...(takes[key] ?? [])].sort());
+      expect(translate(key, true), key).toBe(text);
+      expect(translate(key, false), key).toBe(text);
+    }
+  });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { ApiError } from "../../api/errors";
 import {
@@ -37,6 +37,8 @@ import {
 } from "./fleet";
 import { adviceOf } from "./advice";
 import { FailureAdvice } from "./FailureAdvice";
+import { FIT_DEBOUNCE_MS, labelsOf, optionsKeyOf, useDebounced, useEngineChecks, useFitList, useModelFit } from "./fit";
+import { FitPanel } from "./FitPanel";
 import { InstanceTicket } from "./InstanceTicket";
 import { LaunchDetails } from "./LaunchDetails";
 import { ModelFactsPanel } from "./ModelFacts";
@@ -50,6 +52,12 @@ import { UnloadRules } from "./UnloadRules";
 
 // The page of the list of models keeps its import path: other pages take messageOf from here.
 export { messageOf } from "./messages";
+
+/** The settings of the open row whose fit the page asks for: the model, and the options as text (see optionsKeyOf). */
+interface FitDraft {
+  readonly id: string;
+  readonly key: string;
+}
 
 // The unload of an instance that the daemon no longer knows needs no notice:
 // the fleet query is refreshed when the unload settles.
@@ -170,6 +178,40 @@ export function Serve() {
   const modelsOff = fleetOff || (models.isError && isNotAvailable(models.error));
   // Called unconditionally: the log of a failed instance comes from its failure.
   const log = useInstanceLog(current === null || current.state === "failed" ? null : current.id);
+
+  // The fit of the models: the labels of the list, and the verdict of the open row. The form
+  // reports its settings; the verdict asks for them after the pause that FIT_DEBOUNCE_MS sets.
+  const [fitDraft, setFitDraft] = useState<FitDraft | null>(null);
+  const fitRequest = useMemo(() => (fitDraft !== null && fitDraft.id === openId ? fitDraft : null), [fitDraft, openId]);
+  const shownRequest = useDebounced(fitRequest, FIT_DEBOUNCE_MS);
+  const fitList = useFitList(
+    models.data?.models.map((model) => model.id),
+    anyActive,
+  );
+  useEngineChecks(models.data?.models, fitList.data);
+  const fitModel = useModelFit(
+    shownRequest?.id ?? null,
+    shownRequest?.key ?? null,
+    modelSettings.data !== undefined,
+  );
+  const fitLabels = useMemo(() => labelsOf(fitList.data), [fitList.data]);
+  // The header of the open row shows the verdict of its settings once it has loaded. While an answer for
+  // other settings is on show (placeholder data), the header shows no label: that answer is not for the form.
+  const openLabel =
+    fitModel.data !== undefined && fitModel.data.model === openId ? (fitModel.data.verdict?.label ?? null) : null;
+  const fitOf = (model: Model): string | null => {
+    if (model.id !== openId) {
+      return fitLabels.get(model.id) ?? null;
+    }
+    if (fitModel.isPlaceholderData) {
+      return null;
+    }
+    return openLabel ?? fitLabels.get(model.id) ?? null;
+  };
+  const reportFit = (id: string, options: StartOptions | null, changed: boolean): void => {
+    const key = optionsKeyOf(options, changed);
+    setFitDraft(key === null ? null : { id, key });
+  };
 
   // When the ticket goes away after an unload, the focus would fall to the body.
   useEffect(() => {
@@ -373,6 +415,7 @@ export function Serve() {
           label={t("serve.models.caption")}
           onToggle={rows.onToggle}
           onClose={rows.close}
+          fitOf={fitOf}
           renderBody={(model) => (
             <div
               ref={(el) => {
@@ -393,6 +436,15 @@ export function Serve() {
                 loadTitle={loadTitle}
                 describeError={(error) => messageOf(t, error)}
                 onLoad={(options, changed) => (changed ? onLoad(model, options) : onLoad(model, undefined))}
+                onDraftChange={(options, changed) => reportFit(model.id, options, changed)}
+                fit={
+                  <FitPanel
+                    model={model.id}
+                    answer={fitModel.data}
+                    busy={fitModel.isFetching || fitModel.isPlaceholderData}
+                    checking={fitModel.isPlaceholderData}
+                  />
+                }
               />
               <div className={styles.factsPart}>
                 <ModelFactsPanel model={model.id} describeError={(error) => messageOf(t, error)} />
