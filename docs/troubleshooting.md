@@ -76,22 +76,57 @@ terminal. Spork does not set this for you.
 
 ## The model does not load
 
-The **Serve** page shows why a load failed, with the last lines of the engine log. The class of the
-failure says where to look:
+The **Serve** page shows why a load failed, and one next step. Open **Details** to see the failure code, the class and the engine log.
 
-| Class | Likely cause | What to do |
-|---|---|---|
-| `out_of_memory` | The model and its context do not fit in the GPU share, or Windows has too little free RAM or commit. | Close programs that use much RAM. Check `memory.pagefile` in Doctor. Load the model with a shorter context, or choose a smaller variant. |
-| `missing_library` | A library that the engine needs is not beside its program. | Run Doctor. For llama.cpp, copy the CUDA runtime libraries next to `llama-server.exe`. For Basalt, install another version on the **Engines** page. The install puts `cublas64_13.dll` and `cublasLt64_13.dll` beside the program of the new copy. For a copy that Spork did not install, copy the two files beside its program yourself. |
-| `refused_setting` | The engine refused a launch setting. | Open the launch settings of the model on the **Serve** page, and remove the setting that the log names. |
-| `port_in_use` | Another program holds a port of the engine range. | Close that program, or move the range with `engines.port_min` and `engines.port_max`. |
-| `crash` | The engine ended by itself. | Read the engine log on the **Serve** page. Run Doctor. |
+| The page says | What to do | Field note | Code |
+|---|---|---|---|
+| A library of the engine is built for another processor. | Install the engine again, from a build for Windows on Arm. | | `library_wrong_processor` |
+| No model passed the checks of Basalt. Basalt probably does not run the architecture of this model. | Update Basalt, or choose another model. | | `model_not_supported` |
+| The model was not ready in the time that this engine gets for a load, so Spork ended the engine. | Load the model again, because a large model can take a long time to load. | [FN-65](field-notes.md) | `ready_timeout` |
+| The engine cannot read the model file. The file is incomplete or damaged, or this engine does not read its format. | Download the model again, then load it. | [FN-73](field-notes.md) | `model_file` |
+| The expert cache probably did not fit in the GPU memory that was free. | Lower the expert cache size (`moe-cache-mib`) in the launch settings, and load again. | | `expert_cache_memory` |
+| The model and its context probably did not fit in the GPU memory. Or Windows could not promise the GPU memory, because the page file is too small. | Load it again with a shorter context. | [FN-07](field-notes.md) | `gpu_memory` |
+| The engine probably tried to page-lock host memory for a table that must stay on the GPU, and the start failed. | Report it on GitHub with the vLLM version. | [FN-63](field-notes.md) | `vllm_host_memory` |
+| The driver refused to lock the RAM that the engine asked for. It locks only part of the RAM that Windows sees. | Lower the RAM tier (`resident-budget-gib`) in the launch settings, and load again. | [FN-08](field-notes.md) | `locked_ram` |
+| Windows reached its commit limit. The RAM and the page file together are too small for this load. | Read the page file finding. Spork does not change the page file for you. | [FN-07](field-notes.md) | `commit_limit` |
+| Windows probably ran out of free RAM while the engine loaded the model. | Close programs that use much RAM, and load the model again. | | `windows_ram` |
+| The vLLM install probably lacks a Python module that this model needs. | Report it on GitHub with the vLLM version and the module that the log names. | [FN-62](field-notes.md) | `python_module_missing` |
+| Basalt cannot load its cuBLAS libraries. | Install Basalt again. The install puts the two libraries beside the program. | [FN-32](field-notes.md) | `cublas_missing` |
+| The NVIDIA driver is too old for this engine. Windows on Arm needs driver branch R616 or newer. | Update the NVIDIA driver, then load again. | [FN-32](field-notes.md) | `driver_too_old` |
+| The NVIDIA driver is probably too old for this engine. Windows on Arm needs driver branch R616 or newer. | If Doctor also marks the driver, update the NVIDIA driver, then load again. | [FN-32](field-notes.md) | `driver_too_old` |
+| Basalt probably kept too much of the model in RAM. A large pack needs a cap on the RAM that Basalt keeps. | Set the RAM tier (`resident-budget-gib`) to the proposed value in the launch settings, and load again. | [FN-39](field-notes.md) | `basalt_ram_tier` |
+| The engine probably ran out of memory while it loaded the model. The log does not say which memory. | Load it again with a shorter context. | | `out_of_memory` |
+| A CUDA runtime library is probably missing beside the llama.cpp program. | Install llama.cpp again. The install puts the runtime files beside the program. | [FN-50](field-notes.md) | `cuda_runtime_missing` |
+| The engine probably could not load a library that it needs. | Install the engine again. | | `library_missing` |
+| The engine refused the launch setting `{setting}`. | Open the launch settings, set `{setting}` back to its default, and load again. | [FN-37](field-notes.md) | `setting_refused` |
+| The engine refused a launch setting. | Open the launch settings, remove the settings that you added, and load again. | [FN-37](field-notes.md) | `setting_refused` |
+| Another program took the port of the engine while it started. | Load the model again. Spork picks a free port for each load. | | `port_in_use` |
+| Every port of the engine port range is in use, so the engine has no port to listen on. | Unload a model, or close the program that holds the engine ports, then load again. | | `no_free_port` |
+| The engine stopped suddenly. | Load the model again. If it stops again, report it on GitHub. | | `crash` |
+| Spork does not know why the load failed. | Report it on GitHub, after you remove folder names from the log lines. | | `unknown` |
+
+The page names the setting in `{setting}` only when the log names a setting that the start sent.
+
+In **Details**:
+
+- The failure code and the class, in code font, and the message of the failure.
+- The last lines of the engine log.
+- Dimmed lines. An engine prints them at its start. They are expected, and they are not the cause.
+
+**Report the problem on GitHub** opens an empty form. Spork sends nothing. Copy the lines that you need, remove each folder name, and paste them into the form yourself.
+
+Other facts for the rows above:
+
+- The page file finding is `memory.pagefile` in Doctor. The steps to set the page file are under [Doctor reports a problem](#doctor-reports-a-problem).
+- For `out_of_memory` and `gpu_memory`, you can also close programs that use much RAM, check `memory.pagefile` in Doctor, or choose a smaller variant of the model.
+- The driver check in Doctor is `driver.version`.
+- For llama.cpp, the CUDA runtime libraries must sit beside `llama-server.exe` ([FN-50](field-notes.md)).
+- The two Basalt libraries are `cublas64_13.dll` and `cublasLt64_13.dll`. For a copy that Spork did not install, copy the two files beside its program yourself.
+- For `port_in_use`, close the program that holds the port, or move the engine range with `engines.port_min` and `engines.port_max`.
+- For `crash`, you can also run Doctor.
 
 Other answers:
 
-- **`no_free_port`**: every port of the engine range is taken. Unload a model, or widen the range.
-- **`ready_timeout`**: the engine was not ready in time. A large model can take long to load.
-  Try again, and read the engine log.
 - **`model_load_failed`** from the gateway: a load on demand failed. The workbench shows why.
   - While nothing changes, Spork answers this at once for 15 minutes and does not try again.
   - Load the model on the **Serve** page: a load that a person starts always tries.
