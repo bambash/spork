@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
@@ -9,7 +9,22 @@ import { PrefsProvider } from "../../app/prefs";
 import { signedInApi, type TestApi } from "../../test/api";
 import { consoleLines } from "../../test/fetchLog";
 import { chatEnd, chatEvent, ChatStream, FakeDaemon, fakeInstance, textChunk } from "../../test/fakeDaemon";
+import type * as MarkdownParser from "./markdownParser";
 import { Chat } from "./Chat";
+
+// The number of parses of a reply: each call that reads the text of a reply.
+const parses = vi.hoisted(() => ({ count: 0 }));
+
+vi.mock("./markdownParser", async (importOriginal) => {
+  const actual = await importOriginal<typeof MarkdownParser>();
+  return {
+    ...actual,
+    parseBlockLines: (...args: Parameters<typeof actual.parseBlockLines>) => {
+      parses.count += 1;
+      return actual.parseBlockLines(...args);
+    },
+  };
+});
 
 let current: TestApi | null = null;
 
@@ -17,6 +32,19 @@ afterEach(() => {
   current?.api.stop();
   current = null;
 });
+
+// Runs a frame on the next microtask, so a test never waits for a real frame.
+const microtaskFrame = (callback: () => void) => {
+  let live = true;
+  queueMicrotask(() => {
+    if (live) {
+      callback();
+    }
+  });
+  return () => {
+    live = false;
+  };
+};
 
 /** Renders the chat page signed in to the daemon, with a clock the test sets. */
 async function renderChat(daemon: FakeDaemon, clock: { now: number } = { now: 0 }) {
@@ -26,7 +54,7 @@ async function renderChat(daemon: FakeDaemon, clock: { now: number } = { now: 0 
     <Router hook={hook}>
       <PrefsProvider>
         <ApiProvider api={current.api}>
-          <Chat now={() => clock.now} />
+          <Chat now={() => clock.now} frame={microtaskFrame} />
         </ApiProvider>
       </PrefsProvider>
     </Router>,
@@ -50,6 +78,46 @@ function quickReply(text: string): Response {
     status: 200,
     headers: { "Content-Type": "text/event-stream" },
   });
+}
+
+/**
+ * Frames that a test runs by hand. A frame that is cancelled leaves the queue,
+ * and the count of cancelled frames shows the cancels.
+ */
+function manualFrames() {
+  const queued: (() => void)[] = [];
+  const cancelled = { count: 0 };
+  const frame = (callback: () => void) => {
+    queued.push(callback);
+    return () => {
+      cancelled.count += 1;
+      const at = queued.indexOf(callback);
+      if (at !== -1) {
+        queued.splice(at, 1);
+      }
+    };
+  };
+  const runAll = (): void => {
+    for (const callback of queued.splice(0)) {
+      act(() => callback());
+    }
+  };
+  return { frame, queued, cancelled, runAll };
+}
+
+/** Renders the chat page with a frame scheduler the test gives. */
+async function renderChatWithFrames(daemon: FakeDaemon, frame: (callback: () => void) => () => void) {
+  current = await signedInApi(daemon);
+  const { hook } = memoryLocation({ path: "/chat" });
+  return render(
+    <Router hook={hook}>
+      <PrefsProvider>
+        <ApiProvider api={current.api}>
+          <Chat now={() => 0} frame={frame} />
+        </ApiProvider>
+      </PrefsProvider>
+    </Router>,
+  );
 }
 
 /** Waits for the form of the page, then returns its message field. */
@@ -537,6 +605,77 @@ describe("Chat", () => {
     expect(log.querySelector("details")).not.toHaveAttribute("open");
     expect(within(log).getByText("Thinking before the reply")).toBeInTheDocument();
     expect(within(log).getByRole("button", { name: "Send again" })).toBeEnabled();
+  });
+  test("parses a burst of tokens once per frame", async () => {
+    const daemon = readyDaemon();
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const frames = manualFrames();
+    const user = userEvent.setup();
+    await renderChatWithFrames(daemon, frames.frame);
+
+    await user.type(await message(), "Hello{Enter}");
+    const log = await screen.findByRole("log", { name: "Conversation" });
+    parses.count = 0;
+    // Ten reads of one hundred tokens each. A frame runs after each read.
+    const burst = chatEvent(textChunk("x")).repeat(100);
+    for (let frameNumber = 0; frameNumber < 10; frameNumber += 1) {
+      stream.send(burst);
+      await waitFor(() => expect(frames.queued).toHaveLength(1));
+      frames.runAll();
+    }
+    stream.send(chatEnd(1000));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument());
+    expect(within(log).getByText("x".repeat(1000))).toBeInTheDocument();
+    expect(parses.count).toBeLessThanOrEqual(11);
+  });
+
+  test("shows all text after a stop, without a frame", async () => {
+    const daemon = readyDaemon();
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const frames = manualFrames();
+    const user = userEvent.setup();
+    await renderChatWithFrames(daemon, frames.frame);
+
+    await user.type(await message(), "Hello{Enter}");
+    stream.send(chatEvent(textChunk("Hi there")));
+    await waitFor(() => expect(frames.queued).toHaveLength(1));
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    expect(await screen.findByText("Hi there")).toBeInTheDocument();
+    expect(await screen.findByText(/Stopped\. The text above/)).toBeInTheDocument();
+    expect(frames.queued).toHaveLength(0);
+  });
+
+  test("shows all text when the reply ends, without a frame", async () => {
+    const daemon = readyDaemon();
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const frames = manualFrames();
+    const user = userEvent.setup();
+    await renderChatWithFrames(daemon, frames.frame);
+
+    await user.type(await message(), "Hello{Enter}");
+    stream.send(chatEvent(textChunk("Hi there.")) + chatEnd(2));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument());
+    expect(screen.getByText("Hi there.")).toBeInTheDocument();
+    expect(frames.queued).toHaveLength(0);
+  });
+
+  test("drops the frame that was to update a reply when the page leaves", async () => {
+    const daemon = readyDaemon();
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const frames = manualFrames();
+    const user = userEvent.setup();
+    const view = await renderChatWithFrames(daemon, frames.frame);
+
+    await user.type(await message(), "Hello{Enter}");
+    stream.send(chatEvent(textChunk("Hi")));
+    await waitFor(() => expect(frames.queued).toHaveLength(1));
+    view.unmount();
+    expect(frames.cancelled.count).toBe(1);
+    expect(frames.queued).toHaveLength(0);
   });
 });
 

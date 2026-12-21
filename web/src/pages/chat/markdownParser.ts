@@ -577,10 +577,41 @@ function readList(
  */
 export function parseBlocks(source: string, depth = 0, meter?: Meter): Block[] {
   advance(meter, source.length);
-  const lines = source.replace(/\r\n?/g, "\n").split("\n");
+  return readBlocks(splitLines(source), 0, depth, meter).blocks;
+}
+
+/** Splits a text into the lines that the block reader reads. A "\r\n" or a "\r" is one line break. */
+export function splitLines(source: string): string[] {
+  return source.replace(/\r\n?/g, "\n").split("\n");
+}
+
+/** The top-level blocks read from one line on, and the line where each block ends. */
+export interface LineBlocks {
+  readonly blocks: Block[];
+  /** ends[k] is the index of the first line after blocks[k]. */
+  readonly ends: number[];
+}
+
+/**
+ * Reads the top-level blocks of lines from one line on. Each block is read
+ * from the line where the block before it ends, so a parse that starts at the
+ * end of a block gives the blocks that parseBlocks gives after it. A streamed
+ * reply uses this to read only the lines that are new. The cost is counted for
+ * the lines read, not for the whole text.
+ */
+export function parseBlockLines(lines: readonly string[], from: number, meter?: Meter): LineBlocks {
+  return readBlocks(lines, from, 0, meter);
+}
+
+function readBlocks(lines: readonly string[], from: number, depth: number, meter: Meter | undefined): LineBlocks {
   const blocks: Block[] = [];
-  let i = 0;
+  const ends: number[] = [];
+  let i = from;
   while (i < lines.length) {
+    // The line where the block before this one ends is the line that this iteration starts at.
+    while (ends.length < blocks.length) {
+      ends.push(i);
+    }
     const line = lines[i] ?? "";
     if (isBlank(line, meter)) {
       i += 1;
@@ -666,7 +697,10 @@ export function parseBlocks(source: string, depth = 0, meter?: Meter): Block[] {
     }
     blocks.push({ kind: "paragraph", text: text.join("\n") });
   }
-  return blocks;
+  while (ends.length < blocks.length) {
+    ends.push(i);
+  }
+  return { blocks, ends };
 }
 
 /**

@@ -1,6 +1,15 @@
 import { describe, expect, test } from "vitest";
 
-import { parseBlocks, parseInline, safeHref, type Block, type Inline, type Meter } from "./markdownParser";
+import {
+  parseBlockLines,
+  parseBlocks,
+  parseInline,
+  safeHref,
+  splitLines,
+  type Block,
+  type Inline,
+  type Meter,
+} from "./markdownParser";
 import * as reference from "./markdownParser.reference";
 
 // The reader stops nesting quotes and lists at a depth of 16. A block in the
@@ -462,5 +471,17 @@ describe("safeHref before the URL parser", () => {
   test("gives no link for a target with no colon", () => {
     expect(safeHref("example.com")).toBeNull();
     expect(safeHref("")).toBeNull();
+  });
+
+  test("resumes a parse at the end of a block, and gives the blocks that one parse gives", () => {
+    const text = "# Head\n\n- a\n- b\n\n| x | y |\n|---|---|\n| 1 | 2 |\n\nLast para\r\nwith a break";
+    const lines = splitLines(text);
+    const whole = parseBlockLines(lines, 0);
+    expect(whole.blocks).toEqual(parseBlocks(text));
+    expect(whole.ends).toHaveLength(whole.blocks.length);
+    for (let k = 0; k < whole.blocks.length; k += 1) {
+      const resumed = parseBlockLines(lines, whole.ends[k] ?? lines.length);
+      expect(resumed.blocks).toEqual(whole.blocks.slice(k + 1));
+    }
   });
 });
