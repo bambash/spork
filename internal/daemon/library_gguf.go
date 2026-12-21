@@ -23,9 +23,9 @@ const (
 // complete split set, is a model that llama.cpp can serve. A later file of a
 // set, a projector and an adapter are no models of their own, and are left
 // out without a warning.
-func (l *modelLibrary) ggufRecord(ctx context.Context, path string, budget *int) record {
-	if *budget < 0 {
-		// Earlier reads of this scan went past the budget. This read would
+func (l *modelLibrary) ggufRecord(ctx context.Context, path string, setBudget *int) record {
+	if *setBudget < 0 {
+		// Earlier reads of this scan went past the allowance. This read would
 		// stat more names, so the file waits for the next scan.
 		return record{partial: true}
 	}
@@ -33,8 +33,8 @@ func (l *modelLibrary) ggufRecord(ctx context.Context, path string, budget *int)
 	if err == nil {
 		// The reader stats every other file of the set, whatever the kind of
 		// this file. Each costs one unit, and the reads after a negative
-		// budget wait.
-		*budget -= len(laterFiles(path, info))
+		// allowance wait.
+		*setBudget -= len(laterFiles(path, info))
 	}
 	switch {
 	case ctx.Err() != nil:
@@ -51,7 +51,7 @@ func (l *modelLibrary) ggufRecord(ctx context.Context, path string, budget *int)
 			"file", path, "kind", string(info.Kind))
 		return record{}
 	case !info.Complete():
-		set, ok := ggufSet(path, info, *budget)
+		set, ok := ggufSet(path, info, *setBudget)
 		if !ok {
 			return record{partial: true}
 		}
@@ -59,7 +59,7 @@ func (l *modelLibrary) ggufRecord(ctx context.Context, path string, budget *int)
 		rec.set = set
 		return rec
 	}
-	set, ok := ggufSet(path, info, *budget)
+	set, ok := ggufSet(path, info, *setBudget)
 	if !ok {
 		return record{partial: true}
 	}
@@ -101,11 +101,11 @@ func laterFiles(path string, info *gguf.Info) []gguf.File {
 }
 
 // ggufSet returns the other files of the split set of path, with the stamps
-// that the read saw. ok is false when the scan's budget is negative after the
-// read charged its later files: the set is then not complete for this scan,
-// and the caller leaves the model out.
-func ggufSet(path string, info *gguf.Info, budget int) (set []setFile, ok bool) {
-	if budget < 0 {
+// that the read saw. ok is false when the scan's allowance is negative after
+// the read charged its later files: the set is then not complete for this
+// scan, and the caller leaves the model out.
+func ggufSet(path string, info *gguf.Info, setBudget int) (set []setFile, ok bool) {
+	if setBudget < 0 {
 		return nil, false
 	}
 	names := laterFiles(path, info)

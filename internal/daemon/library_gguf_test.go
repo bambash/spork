@@ -582,8 +582,12 @@ func TestModelLibraryBoundsTheLaterFilesOfASetByTheBudget(t *testing.T) {
 	if reads != 1 {
 		t.Errorf("reads = %d, want 1: the reads after the budget ran out must wait", reads)
 	}
-	if !strings.Contains(buf.String(), "the model folders hold more entries than one scan looks at") {
-		t.Errorf("no limit warning; log:\n%s", buf.String())
+	const setWarn = "the GGUF split sets in the model folders name more than 100 other files, and one scan checks 100"
+	if !strings.Contains(buf.String(), setWarn) {
+		t.Errorf("no allowance warning; log:\n%s", buf.String())
+	}
+	if strings.Contains(buf.String(), "the model folders hold more entries than one scan looks at") {
+		t.Errorf("the entry-limit warning is logged for a later-file allowance; log:\n%s", buf.String())
 	}
 	for path, rec := range l.files {
 		if len(rec.set) > l.limit {
@@ -615,6 +619,37 @@ func TestModelLibraryKeepsASingleFileModelAtTheBudgetLimit(t *testing.T) {
 	}
 	if strings.Contains(buf.String(), "the model folders hold more than") {
 		t.Errorf("a single file caused the limit warning; log:\n%s", buf.String())
+	}
+}
+
+func TestModelLibraryServesSetsInAFolderAtTheEntryLimit(t *testing.T) {
+	buf := &syncBuffer{}
+	root := t.TempDir()
+	first := filepath.Join(root, "ibis-00001-of-00002.gguf")
+	writeGGUF(t, first, append(ggufModel("Ibis", "ibis", 4096), ggufSplit(0, 2)...)...)
+	writeFile(t, filepath.Join(root, "ibis-00002-of-00002.gguf"), ggufTensorBytes(ggufSplit(1, 2)...))
+	tern := filepath.Join(root, "tern.gguf")
+	writeGGUF(t, tern, ggufModel("Tern", "tern", 4096)...)
+	writeFile(t, filepath.Join(root, "notes.txt"), []byte("notes"))
+	l := newModelLibrary([]string{root}, testLogger(buf))
+	l.limit = 4 // the folder holds exactly the limit, so the walk uses all of it
+
+	got, err := l.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := map[string]bool{}
+	for _, m := range got {
+		paths[m.Ref.Path] = true
+	}
+	if len(got) != 2 || !paths[first] || !paths[tern] {
+		t.Fatalf("List = %+v, want the set at %s and %s", got, first, tern)
+	}
+	if !strings.Contains(buf.String(), "the model folders hold more entries than one scan looks at") {
+		t.Errorf("no entry-limit warning for a full folder; log:\n%s", buf.String())
+	}
+	if strings.Contains(buf.String(), "the GGUF split sets in the model folders") {
+		t.Errorf("an allowance warning for a set that fits; log:\n%s", buf.String())
 	}
 }
 
