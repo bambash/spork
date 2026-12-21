@@ -2,12 +2,14 @@ import { useState, type FormEvent } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
 
 import { useMeta } from "../../api/provider";
-import type { HubSearchResponse } from "../../api/types.gen";
+import { EngineStateWorking, type HubSearchResponse } from "../../api/types.gen";
 import { useT } from "../../strings";
 import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
+import { Disclosure } from "../../ui/Disclosure";
 import { EmptyState } from "../../ui/EmptyState";
 import { formatAmount } from "../../ui/format";
+import { Link } from "../../ui/Link";
 import { Notice } from "../../ui/Notice";
 import { Section } from "../../ui/Section";
 import { Segmented } from "../../ui/Segmented";
@@ -15,8 +17,10 @@ import { Select } from "../../ui/Select";
 import { Spinner } from "../../ui/Spinner";
 import { Table, TBody, TD, TH, THead, TR } from "../../ui/Table";
 import { TextField } from "../../ui/TextField";
+import { useEngines } from "../engines/engineData";
 import { isNotAvailable } from "../serve/fleet";
 import { messageOf } from "../serve/Serve";
+import { useModelFolders } from "../models/library";
 import {
   EMPTY_SEARCH,
   FORMAT_FILTERS,
@@ -30,28 +34,68 @@ import {
   type SearchInput,
 } from "./discoverData";
 import { CatalogView } from "./Catalog";
+import { DOWNLOADS_FEATURE, useHubDownloads } from "./downloadData";
 import { Downloads } from "./Downloads";
 import { RepoView } from "./RepoView";
 import styles from "./Discover.module.css";
 
 /**
- * The Discover page: the catalog of the models that Spork knows to run, a
- * search of the Hugging Face Hub, the detail of a repo with its choices and
- * its model card, and the download list. It asks the Hub nothing until the
- * user presses Search. It reads the catalog, and with the download manager
- * the download list, at once. Without the Hub client the catalog stays, and
- * a notice takes the place of the search.
+ * The Discover page: the download list when it holds an item, the catalog of
+ * the models that Spork knows to run, a search of the Hugging Face Hub, the
+ * detail of a repo with its choices and its model card, and the download
+ * list otherwise. It says at once when a download cannot start: no main
+ * models folder, or no engine to run the model. It asks the Hub nothing until
+ * the user presses Search. Without the Hub client the catalog stays, and a
+ * notice takes the place of the search.
  */
 export function Discover() {
   const t = useT();
   const meta = useMeta();
+  const folders = useModelFolders();
+  const engines = useEngines();
+  const downloadsEnabled = meta.data?.features.includes(DOWNLOADS_FEATURE) ?? false;
+  const downloadList = useHubDownloads(downloadsEnabled);
   const [draft, setDraft] = useState<SearchInput>(EMPTY_SEARCH);
   const [submitted, setSubmitted] = useState<SearchInput | null>(null);
   const [repo, setRepo] = useState<string | null>(null);
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const search = useHubSearch(submitted);
 
+  // A download needs the main folder. The folder is unknown while it is read,
+  // so the page says nothing then, and a read that fails says nothing either.
+  const noMainFolder = folders.data !== undefined && folders.data.dir.trim() === "";
+  // While the folders are read, every Download is off and says nothing yet.
+  const folderPending = folders.isPending;
+  const working = engines.data?.engines.some((engine) => engine.state === EngineStateWorking) ?? false;
+  const noEngine = engines.isSuccess && !working;
+  // The download list comes first while it holds an item, and last otherwise.
+  const downloadsFirst = (downloadList.data?.downloads.length ?? 0) > 0;
+  // The search options open by themselves when one of them is not the default.
+  const changed = [
+    draft.format !== EMPTY_SEARCH.format,
+    draft.task !== EMPTY_SEARCH.task,
+    draft.sort !== EMPTY_SEARCH.sort,
+  ].filter(Boolean).length;
+  const optionsDiffer = changed > 0;
+  // The change is seen during the render, not in an effect.
+  const [optionsSeen, setOptionsSeen] = useState(false);
+  if (optionsDiffer !== optionsSeen) {
+    setOptionsSeen(optionsDiffer);
+    if (optionsDiffer) {
+      setOptionsOpen(true);
+    }
+  }
+
   if (repo !== null) {
-    return <RepoView repo={repo} onBack={() => setRepo(null)} after={<Downloads />} />;
+    return (
+      <RepoView
+        repo={repo}
+        noMainFolder={noMainFolder}
+        folderPending={folderPending}
+        onBack={() => setRepo(null)}
+        after={<Downloads />}
+      />
+    );
   }
 
   const hubMissing =
@@ -65,7 +109,22 @@ export function Discover() {
 
   return (
     <div className={styles.discover}>
-      <CatalogView />
+      {downloadsFirst ? <Downloads /> : null}
+      {noMainFolder ? (
+        <Notice
+          kind="caution"
+          title={t("discover.noFolder.title")}
+          actions={<Link href="/models#folders">{t("action.chooseModelsFolder")}</Link>}
+        >
+          {t("discover.noFolder.body")}
+        </Notice>
+      ) : null}
+      {!noMainFolder && noEngine ? (
+        <p className={styles.hint}>
+          {t("discover.noEngine")} <Link href="/engines">{t("action.openEngines")}</Link>
+        </p>
+      ) : null}
+      <CatalogView noMainFolder={noMainFolder} folderPending={folderPending} />
       {hubMissing ? (
         <Notice kind="info" title={t("discover.notAvailable.title")}>
           {t("discover.notAvailable.body")}
@@ -80,24 +139,43 @@ export function Discover() {
                 maxLength={MAX_QUERY_LENGTH}
                 onChange={(event) => setDraft({ ...draft, text: event.target.value })}
               />
-              <Segmented
-                label={t("discover.search.format")}
-                value={draft.format}
-                options={FORMAT_FILTERS.map(([value, key]) => ({ value, label: t(key) }))}
-                onChange={(format) => setDraft({ ...draft, format })}
-              />
-              <Select
-                label={t("discover.search.task")}
-                value={draft.task}
-                options={TASKS.map(([value, key]) => ({ value, label: t(key) }))}
-                onChange={(event) => setDraft({ ...draft, task: event.target.value })}
-              />
-              <Select
-                label={t("discover.search.sort")}
-                value={draft.sort}
-                options={SORTS.map(([value, key]) => ({ value, label: t(key) }))}
-                onChange={(event) => setDraft({ ...draft, sort: toSort(event.target.value) })}
-              />
+              <div className={styles.options}>
+                <Disclosure
+                  label={t("discover.search.options")}
+                  aside={
+                    changed === 0 ? undefined : (
+                      <span className={styles.quiet}>
+                        {t(changed === 1 ? "serve.settings.changed.one" : "serve.settings.changed.other", {
+                          count: formatAmount(changed),
+                        })}
+                      </span>
+                    )
+                  }
+                  open={optionsOpen}
+                  onOpenChange={setOptionsOpen}
+                >
+                  <div className={styles.optionFields}>
+                    <Segmented
+                      label={t("discover.search.format")}
+                      value={draft.format}
+                      options={FORMAT_FILTERS.map(([value, key]) => ({ value, label: t(key) }))}
+                      onChange={(format) => setDraft({ ...draft, format })}
+                    />
+                    <Select
+                      label={t("discover.search.task")}
+                      value={draft.task}
+                      options={TASKS.map(([value, key]) => ({ value, label: t(key) }))}
+                      onChange={(event) => setDraft({ ...draft, task: event.target.value })}
+                    />
+                    <Select
+                      label={t("discover.search.sort")}
+                      value={draft.sort}
+                      options={SORTS.map(([value, key]) => ({ value, label: t(key) }))}
+                      onChange={(event) => setDraft({ ...draft, sort: toSort(event.target.value) })}
+                    />
+                  </div>
+                </Disclosure>
+              </div>
               <Button type="submit" variant="primary">
                 {t("action.search")}
               </Button>
@@ -109,7 +187,7 @@ export function Discover() {
           </Section>
         </>
       )}
-      <Downloads />
+      {downloadsFirst ? null : <Downloads />}
     </div>
   );
 }
@@ -145,7 +223,7 @@ function Results({ submitted, search, onOpen }: ResultsProps) {
     return <EmptyState title={t("discover.results.empty.title")}>{t("discover.results.empty.hint")}</EmptyState>;
   }
   return (
-    <Table caption={t("discover.results.caption")}>
+    <Table caption={t("discover.results.caption")} stack>
       <THead>
         <TR>
           <TH>{t("discover.col.repo")}</TH>
@@ -158,21 +236,25 @@ function Results({ submitted, search, onOpen }: ResultsProps) {
       <TBody>
         {results.map((result) => (
           <TR key={result.id}>
-            <TD>
+            <TD label={t("discover.col.repo")}>
               <Button variant="quiet" size="small" onClick={() => onOpen(result.id)}>
                 {result.id}
               </Button>
             </TD>
-            <TD>
+            <TD label={t("discover.col.formats")}>
               <span className={styles.badges}>
                 {result.formats.length === 0
                   ? t("discover.cell.none")
                   : result.formats.map((format) => <Badge key={format}>{t(formatKey(format))}</Badge>)}
               </span>
             </TD>
-            <TD>{result.task === "" ? t("discover.cell.none") : result.task}</TD>
-            <TD numeric>{formatAmount(result.downloads)}</TD>
-            <TD numeric>{formatAmount(result.likes)}</TD>
+            <TD label={t("discover.col.task")}>{result.task === "" ? t("discover.cell.none") : result.task}</TD>
+            <TD numeric label={t("discover.col.downloads")}>
+              {formatAmount(result.downloads)}
+            </TD>
+            <TD numeric label={t("discover.col.likes")}>
+              {formatAmount(result.likes)}
+            </TD>
           </TR>
         ))}
       </TBody>

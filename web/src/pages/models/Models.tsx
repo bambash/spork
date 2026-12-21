@@ -1,8 +1,9 @@
 import { useDeferredValue, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 
-import type { Model, ModelDeleteResult } from "../../api/types.gen";
+import { PrepJobFailed, PrepJobRunning, type Model, type ModelDeleteResult } from "../../api/types.gen";
 import { useT } from "../../strings";
 import { Button } from "../../ui/Button";
+import { Disclosure } from "../../ui/Disclosure";
 import { EmptyState } from "../../ui/EmptyState";
 import { formatAmount, sizeText } from "../../ui/format";
 import { Link } from "../../ui/Link";
@@ -15,13 +16,14 @@ import { TextField } from "../../ui/TextField";
 import { isActive, isNotAvailable, useFleet, useModels } from "../serve/fleet";
 import { ModelFactsPanel } from "../serve/ModelFacts";
 import { ModelList } from "../serve/ModelList";
+import { FILTER_ABOVE } from "../serve/list";
 import { useModelRows } from "../serve/openRows";
 import { messageOf } from "../serve/Serve";
 import { LaunchSettings } from "../serve/SettingsPanel";
 import { fieldErrors, type StartOptions } from "../serve/settings";
 import { DeleteDialog, NoDeleteHint, RemainingPaths } from "./DeleteModel";
-import { useHashFocus } from "./hashFocus";
 import { Folders } from "./Folders";
+import { usePrep, usePrepTopics } from "./prep/prepData";
 import { PrepSection } from "./prep/PrepSection";
 import { StorageView } from "./StorageView";
 import {
@@ -108,12 +110,36 @@ function DeleteAction({
   );
 }
 
-/** The Models page: every model that Spork found, its storage, and the folders that it scans. */
+/** Scrolls the folders into view. The motion stops when the person asks for less motion. jsdom has no scrollIntoView. */
+function scrollToFolders(): void {
+  const section = document.getElementById("folders");
+  if (section === null || typeof section.scrollIntoView !== "function") {
+    return;
+  }
+  const reduce = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  section.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
+}
+
+/** The Models page: the library first, then the disk space, Prep and the folders, each one step away. */
 export function Models() {
   const t = useT();
-  useHashFocus("folders");
   const models = useModels();
   const fleet = useFleet();
+  // The folders open for a link to #folders, and for a folder setting that
+  // needs the person. The Main folder field takes the focus once it is there.
+  const [foldersOpen, setFoldersOpen] = useState(() => window.location.hash === "#folders");
+  const [pendingFocus, setPendingFocus] = useState(() => window.location.hash === "#folders");
+  const mainRef = useRef<HTMLInputElement>(null);
+  const [prepOpen, setPrepOpen] = useState(false);
+  const prep = usePrep();
+  // The Prep overview follows the job events on this page too, so a job that
+  // starts while Prep is closed opens it. PrepSection calls the same subscription
+  // when it is open: both only write the overview, so the two do not conflict.
+  usePrepTopics();
+  const prepRunning = prep.data?.jobs.some((job) => job.state === PrepJobRunning) ?? false;
+  // The newest job lists first. A failed newest job counts on the button of Prep.
+  const prepFailed = prep.data?.jobs[0]?.state === PrepJobFailed;
+
   const [filter, setFilter] = useState<ModelFilter>(NO_FILTER);
   const search = useDeferredValue(filter.search);
   const list = models.data?.models;
@@ -139,6 +165,66 @@ export function Models() {
   const engines = useMemo(() => distinct(all, "engine"), [all]);
   const anyActive = fleet.data?.instances.some(isActive) ?? false;
   const off = models.isError && isNotAvailable(models.error);
+  const noMainFolder = folders.data !== undefined && folders.data.dir.trim() === "";
+  const foldersUnread = folders.isError && !isNotAvailable(folders.error);
+  /** The folder problems that the button of the folders counts. */
+  const folderProblems = (noMainFolder ? 1 : 0) + (foldersUnread ? 1 : 0);
+
+  // A folder problem opens the folders once, when it arrives. A person can
+  // close them. The change is seen during the render, not in an effect.
+  const folderProblem = noMainFolder || foldersUnread;
+  // A failed read drops the pending focus: a retry that works later does not take the focus.
+  if (foldersUnread && pendingFocus) {
+    setPendingFocus(false);
+  }
+  const [folderProblemSeen, setFolderProblemSeen] = useState(false);
+  if (folderProblem !== folderProblemSeen) {
+    setFolderProblemSeen(folderProblem);
+    if (folderProblem) {
+      setFoldersOpen(true);
+    }
+  }
+
+  // A prep job that starts opens Prep once. A person can close it while it runs.
+  const [prepSeen, setPrepSeen] = useState(false);
+  if (prepRunning !== prepSeen) {
+    setPrepSeen(prepRunning);
+    if (prepRunning) {
+      setPrepOpen(true);
+    }
+  }
+
+  // The hash can change while the page is mounted: a link to #folders opens the folders again.
+  useEffect(() => {
+    const onHash = (): void => {
+      if (window.location.hash === "#folders") {
+        setFoldersOpen(true);
+        setPendingFocus(true);
+      }
+    };
+    window.addEventListener("hashchange", onHash);
+    window.addEventListener("popstate", onHash);
+    return () => {
+      window.removeEventListener("hashchange", onHash);
+      window.removeEventListener("popstate", onHash);
+    };
+  }, []);
+
+  // The hand-off to the folders: they are open, so the Main folder field takes the focus.
+  useEffect(() => {
+    if (!pendingFocus || !foldersOpen || mainRef.current === null) {
+      return;
+    }
+    scrollToFolders();
+    mainRef.current.focus({ preventScroll: true });
+    setPendingFocus(false);
+  }, [pendingFocus, foldersOpen, folders.data]);
+
+  /** Opens the folders and moves the focus to the Main folder field. */
+  const chooseFolder = (): void => {
+    setFoldersOpen(true);
+    setPendingFocus(true);
+  };
 
   const onLoad = (model: Model, options: StartOptions | undefined): void => {
     if (load.isPending) {
@@ -240,49 +326,85 @@ export function Models() {
       </Notice>
     );
   } else if (all.length === 0) {
-    body = <EmptyState title={t("models.empty")}>{t("models.emptyHint")}</EmptyState>;
+    body = (
+      <EmptyState
+        title={t("models.empty")}
+        action={
+          noMainFolder ? (
+            <div className={styles.actions}>
+              <Button variant="primary" onClick={chooseFolder}>
+                {t("action.chooseModelsFolder")}
+              </Button>
+              <Link href="/discover">{t("action.findModel")}</Link>
+            </div>
+          ) : (
+            <div className={styles.actions}>
+              <Link href="/discover">{t("action.findModel")}</Link>
+              <Button size="small" onClick={() => setFoldersOpen(true)}>
+                {t("action.addFolder")}
+              </Button>
+            </div>
+          )
+        }
+      >
+        {noMainFolder ? t("models.empty.noFolder") : t("models.emptyHint")}
+      </EmptyState>
+    );
   } else {
+    // A filter shows when a short list would not need it: Search above 8
+    // models, Format and Engine when the list has more than one value.
+    const showSearch = all.length > FILTER_ABOVE || filter.search !== "";
+    const showFormat = formats.length > 1 || filter.format !== ALL;
+    const showEngine = engines.length > 1 || filter.engine !== ALL;
     body = (
       <>
-        <div className={styles.filters}>
-          <TextField
-            type="search"
-            label={t("models.search")}
-            hint={t("models.search.hint")}
-            className={styles.search}
-            value={filter.search}
-            onChange={(event) => {
-              const value = event.target.value;
-              setFilter((old) => ({ ...old, search: value }));
-            }}
-            autoComplete="off"
-            spellCheck={false}
-          />
-          <Select
-            label={t("models.filter.format")}
-            value={filter.format}
-            options={[
-              { value: ALL, label: t("models.filter.allFormats") },
-              ...formats.map((value) => ({ value, label: formatLabel(value) })),
-            ]}
-            onChange={(event) => {
-              const value = event.target.value;
-              setFilter((old) => ({ ...old, format: value }));
-            }}
-          />
-          <Select
-            label={t("models.filter.engine")}
-            value={filter.engine}
-            options={[
-              { value: ALL, label: t("models.filter.allEngines") },
-              ...engines.map((value) => ({ value, label: value })),
-            ]}
-            onChange={(event) => {
-              const value = event.target.value;
-              setFilter((old) => ({ ...old, engine: value }));
-            }}
-          />
-        </div>
+        {showSearch || showFormat || showEngine ? (
+          <div className={styles.filters}>
+            {showSearch ? (
+              <TextField
+                type="search"
+                label={t("models.search")}
+                hint={t("models.search.hint")}
+                className={styles.search}
+                value={filter.search}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setFilter((old) => ({ ...old, search: value }));
+                }}
+                autoComplete="off"
+                spellCheck={false}
+              />
+            ) : null}
+            {showFormat ? (
+              <Select
+                label={t("models.filter.format")}
+                value={filter.format}
+                options={[
+                  { value: ALL, label: t("models.filter.allFormats") },
+                  ...formats.map((value) => ({ value, label: formatLabel(value) })),
+                ]}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setFilter((old) => ({ ...old, format: value }));
+                }}
+              />
+            ) : null}
+            {showEngine ? (
+              <Select
+                label={t("models.filter.engine")}
+                value={filter.engine}
+                options={[
+                  { value: ALL, label: t("models.filter.allEngines") },
+                  ...engines.map((value) => ({ value, label: value })),
+                ]}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setFilter((old) => ({ ...old, engine: value }));
+                }}
+              />
+            ) : null}
+          </div>
+        ) : null}
         <p className={styles.quiet} aria-live="polite">
           {t("models.count", { shown: formatAmount(listed.length), total: formatAmount(all.length) })}
         </p>
@@ -359,16 +481,6 @@ export function Models() {
 
   return (
     <div className={styles.models}>
-      {list !== undefined && list.length > 0 ? (
-        <Section title={t("models.storage.title")}>
-          <StorageTable models={all} />
-          <StorageView
-            instances={instances}
-            noMainFolder={folders.data !== undefined && folders.data.dir.trim() === ""}
-            onDelete={onOpenDelete}
-          />
-        </Section>
-      ) : null}
       <Section title={t("models.list.title")}>
         <div ref={resultRef} tabIndex={-1} className={styles.result}>
           {resultModel !== null && remove.data !== undefined ? (
@@ -407,12 +519,39 @@ export function Models() {
           onClose={() => setDeleting(null)}
         />
       ) : null}
-      <Section title={t("prep.title")}>
+      {list !== undefined && list.length > 0 ? (
+        <Disclosure variant="section" label={t("models.storage.title")} description={t("models.storage.description")} lazy>
+          <StorageTable models={all} />
+          <StorageView
+            instances={instances}
+            noMainFolder={noMainFolder}
+            onDelete={onOpenDelete}
+          />
+        </Disclosure>
+      ) : null}
+      <Disclosure
+        variant="section"
+        label={t("prep.title")}
+        description={t("prep.caption")}
+        problems={prepFailed ? 1 : 0}
+        open={prepOpen}
+        onOpenChange={setPrepOpen}
+        lazy
+      >
         <PrepSection />
-      </Section>
-      <Section title={t("models.folders.title")} id="folders">
-        <Folders />
-      </Section>
+      </Disclosure>
+      <div id="folders">
+        <Disclosure
+          variant="section"
+          label={t("models.folders.title")}
+          description={t("models.folders.summary")}
+          problems={folderProblems}
+          open={foldersOpen}
+          onOpenChange={setFoldersOpen}
+        >
+          <Folders mainRef={mainRef} />
+        </Disclosure>
+      </div>
     </div>
   );
 }
