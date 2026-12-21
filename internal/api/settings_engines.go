@@ -44,14 +44,14 @@ func (s *Server) handleEngineFolders(w http.ResponseWriter, r *http.Request) {
 // handleEngineFoldersPut saves the engine folders. The service probes each
 // new folder before it saves, so a folder with no engine is refused.
 func (s *Server) handleEngineFoldersPut(w http.ResponseWriter, r *http.Request) {
-	service := s.services.EngineFolders
-	if service == nil {
-		writeNotAvailable(w, engineFoldersFeature)
-		return
-	}
 	// An engine folder names programs that Spork starts, so only this
 	// machine may change the list.
 	if !requireLocal(w, r, "change the engine folders") {
+		return
+	}
+	service := s.services.EngineFolders
+	if service == nil {
+		writeNotAvailable(w, engineFoldersFeature)
 		return
 	}
 	var in apitypes.EngineFoldersRequest

@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"strings"
 	"testing"
@@ -80,47 +81,89 @@ func fillPathValues(path string) string {
 	return regexp.MustCompile(`\{[^}]*\}`).ReplaceAllString(path, "x")
 }
 
+// outsideSessionClass are the writing routes of the classes open and tokenOnly.
+// No session calls them, so the rule for a limited session does not reach
+// them. Each one is listed with its reason, and a new one must be listed too.
+var outsideSessionClass = []routeRule{
+	{"POST /api/v1/auth/nonce", "makes a login code; only the admin token calls it"},
+	{"POST /api/v1/auth/session", "trades a login code for a session; the code is the secret"},
+	{"POST /api/v1/auth/password", "signs in with the workbench password; the password is the secret"},
+}
+
+// refusedForSession reports whether an answer refused a request because of its
+// session.
+func refusedForSession(rec *httptest.ResponseRecorder) bool {
+	return rec.Code == http.StatusForbidden && strings.Contains(rec.Body.String(), apitypes.CodeLocalSessionRequired)
+}
+
 // TestEveryWritingRouteDecidesForALimitedSession walks the route table. Every
-// route that is not GET must be in localOnly or in openToLimited, so a new
-// route fails this test until somebody decides what a limited session may do.
+// writing route must be in one of the three lists, so a new route fails this
+// test until somebody decides what a limited session may do. Each route of
+// localOnly must refuse a limited session, and each route of openToLimited
+// must accept one.
 func TestEveryWritingRouteDecidesForALimitedSession(t *testing.T) {
 	m := newNetworkMachine()
-	// Some handlers check that their service exists before they check the
-	// rights. The test gives those services a stub, so each route answers the
-	// rights.
-	h := newHarness(t, onEveryAddress(m), func(o *Options) {
-		o.Services.EngineFolders = &stubEngineFolders{}
-		o.Services.EngineInstalls = &stubEngineInstalls{}
-	})
+	h := newHarness(t, onEveryAddress(m))
 	token := h.signInFrom(testRemote) // plain HTTP from the network: limited
 
-	decided := map[string]string{}
-	for _, list := range [][]routeRule{localOnly, openToLimited} {
-		for _, rule := range list {
-			if _, ok := h.srv.access[rule.pattern]; !ok {
-				t.Errorf("%s is in a list of the guard test, but no route has it: remove it from the list", rule.pattern)
+	decided := map[string]string{} // pattern -> the name of its list
+	for _, list := range []struct {
+		name  string
+		rules []routeRule
+	}{
+		{"localOnly", localOnly},
+		{"openToLimited", openToLimited},
+		{"outsideSessionClass", outsideSessionClass},
+	} {
+		for _, rule := range list.rules {
+			access, ok := h.srv.access[rule.pattern]
+			if !ok {
+				t.Errorf("%s is in %s, but no route has it: remove it from the list", rule.pattern, list.name)
 			}
-			if _, dup := decided[rule.pattern]; dup {
-				t.Errorf("%s is in both lists, or twice: keep it in one", rule.pattern)
+			if prev, dup := decided[rule.pattern]; dup {
+				t.Errorf("%s is in %s and in %s: keep it in one list", rule.pattern, prev, list.name)
 			}
 			if rule.reason == "" {
-				t.Errorf("%s has no reason: say why a limited session may or may not call it", rule.pattern)
+				t.Errorf("%s has no reason in %s: say why it is in the list", rule.pattern, list.name)
 			}
-			decided[rule.pattern] = rule.reason
+			wantSession := list.name != "outsideSessionClass"
+			if ok && (access == session) != wantSession {
+				t.Errorf("%s is in %s, but the route's class does not fit that list: move it", rule.pattern, list.name)
+			}
+			decided[rule.pattern] = list.name
 		}
 	}
 	for pattern, who := range h.srv.access {
 		method, _, _ := strings.Cut(pattern, " ")
-		if method == http.MethodGet || who != session {
+		if method == http.MethodGet {
 			continue
 		}
-		if _, ok := decided[pattern]; !ok {
+		if _, ok := decided[pattern]; ok {
+			continue
+		}
+		if who == session {
 			t.Errorf("%s is in neither localOnly nor openToLimited in routes_test.go: add it to localOnly when it changes what Spork runs, who can connect, or another program; add it to openToLimited with a reason when it manages Spork", pattern)
+		} else {
+			t.Errorf("%s takes no session and is in neither list in routes_test.go: add it to outsideSessionClass with the reason that no session calls it", pattern)
 		}
 	}
+
 	for _, rule := range localOnly {
 		method, path, _ := strings.Cut(rule.pattern, " ")
 		rec := h.serve(request(method, fillPathValues(path), withBearer(token), withRemote(testRemote), withJSON("{}")))
 		wantError(t, rec, http.StatusForbidden, apitypes.CodeLocalSessionRequired)
+	}
+	// Each route of openToLimited gets a session of its own, because a route
+	// may end the session that calls it. The body is empty: a handler that
+	// starts work refuses it, and a handler that needs the service answers
+	// that it is not there. The harness holds fakes or nothing.
+	for _, rule := range openToLimited {
+		method, path, _ := strings.Cut(rule.pattern, " ")
+		own := h.signInFrom(testRemote)
+		rec := h.serve(request(method, fillPathValues(path), withBearer(own), withRemote(testRemote), withJSON("{}")))
+		if refusedForSession(rec) {
+			t.Errorf("%s refuses a limited session with %s: the route is in openToLimited, so it must accept one: %s",
+				rule.pattern, apitypes.CodeLocalSessionRequired, rec.Body.String())
+		}
 	}
 }

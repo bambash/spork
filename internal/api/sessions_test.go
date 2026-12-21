@@ -1321,3 +1321,37 @@ func TestASessionFileWithoutTheTLSMarkLoadsAsPlainHTTP(t *testing.T) {
 		t.Errorf("the session of the older file: how %v network %v limited %v, want a limited session of the network", who.how, who.network, who.limited)
 	}
 }
+
+// TestASignInFromTheNetworkEndsALocalSessionOnlyWhenNoNetworkSessionIsLeft: with
+// all 16 places held by sessions of this machine, a sign-in from the network
+// ends the least recently used of them. After that, the next sign-in from the
+// network ends the session of the network, and no session of this machine.
+func TestASignInFromTheNetworkEndsALocalSessionOnlyWhenNoNetworkSessionIsLeft(t *testing.T) {
+	m := newNetworkMachine()
+	h := newHarness(t, onEveryAddress(m))
+	var local []string
+	for range maxSessions {
+		h.clock.Advance(time.Minute)
+		local = append(local, h.signInFrom("127.0.0.1:4000"))
+	}
+	h.clock.Advance(time.Minute)
+	first := h.signInFrom(testRemote)
+
+	if got := h.sessionCount(); got != maxSessions {
+		t.Fatalf("the server holds %d sessions, want %d", got, maxSessions)
+	}
+	wantSignedOut(t, h, withBearer(local[0]), withRemote("127.0.0.1:4000"))
+	for _, token := range append(local[1:], first) {
+		wantSignedIn(t, h, withBearer(token), withRemote("127.0.0.1:4000"))
+	}
+
+	h.clock.Advance(time.Minute)
+	second := h.signInFrom(testRemote)
+	if got := h.networkSessionCount(); got != 1 {
+		t.Fatalf("the server holds %d sessions of the network, want 1", got)
+	}
+	wantSignedOut(t, h, withBearer(first), withRemote("127.0.0.1:4000"))
+	for _, token := range append(local[1:], second) {
+		wantSignedIn(t, h, withBearer(token), withRemote("127.0.0.1:4000"))
+	}
+}

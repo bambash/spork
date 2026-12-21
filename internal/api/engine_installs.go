@@ -121,6 +121,9 @@ func (s *Server) handleEngineReleases(w http.ResponseWriter, r *http.Request) {
 // handleEngineInstallStart starts an install. It runs downloaded code, so a
 // session that was made from another machine may not start one.
 func (s *Server) handleEngineInstallStart(w http.ResponseWriter, r *http.Request) {
+	if !requireLocal(w, r, "install an engine") {
+		return
+	}
 	service := s.services.EngineInstalls
 	if service == nil {
 		writeNotAvailable(w, engineInstallFeature)
@@ -128,9 +131,6 @@ func (s *Server) handleEngineInstallStart(w http.ResponseWriter, r *http.Request
 	}
 	engineID, ok := PathValue(w, r, "engine")
 	if !ok {
-		return
-	}
-	if !requireLocal(w, r, "install an engine") {
 		return
 	}
 	var in apitypes.EngineInstallRequest
@@ -175,6 +175,9 @@ func (s *Server) handleEngineInstalls(w http.ResponseWriter, r *http.Request) {
 // handleEngineInstallCancel cancels a running install. A session that was
 // made from another machine may not.
 func (s *Server) handleEngineInstallCancel(w http.ResponseWriter, r *http.Request) {
+	if !requireLocal(w, r, "cancel the install of an engine") {
+		return
+	}
 	service := s.services.EngineInstalls
 	if service == nil {
 		writeNotAvailable(w, engineInstallFeature)
@@ -186,9 +189,6 @@ func (s *Server) handleEngineInstallCancel(w http.ResponseWriter, r *http.Reques
 	}
 	jobID, ok := PathValue(w, r, "job")
 	if !ok {
-		return
-	}
-	if !requireLocal(w, r, "cancel the install of an engine") {
 		return
 	}
 	job, err := service.Cancel(r.Context(), engineID, jobID)
