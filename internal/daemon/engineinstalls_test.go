@@ -641,15 +641,32 @@ type testReleaseChannel struct {
 
 var _ enginemgr.Channel = testReleaseChannel{}
 
-func (c testReleaseChannel) Engine() engine.ID              { return engine.Basalt }
-func (c testReleaseChannel) Feed(enginemgr.Repo) fetch.Feed { return c.feed }
-func (c testReleaseChannel) ChecksumAssets() []string       { return nil }
-func (c testReleaseChannel) SignatureAssets() []string      { return nil }
-func (c testReleaseChannel) Libraries() []string            { return nil }
-func (c testReleaseChannel) BinDir(root string) string      { return root }
-func (c testReleaseChannel) NeedsEnvironment() bool         { return false }
-func (c testReleaseChannel) ArchiveName(version, platform string) string {
-	return "basalt-v" + version + "-" + platform + ".zip"
+func (c testReleaseChannel) Engine() engine.ID                       { return engine.Basalt }
+func (c testReleaseChannel) Feed(enginemgr.Repo) fetch.Feed          { return c.feed }
+func (c testReleaseChannel) SourceOf(enginemgr.Repo) string          { return "upstream" }
+func (c testReleaseChannel) ChecksumAssets(enginemgr.Repo) []string  { return nil }
+func (c testReleaseChannel) SignatureAssets(enginemgr.Repo) []string { return nil }
+func (c testReleaseChannel) Libraries() []string                     { return nil }
+func (c testReleaseChannel) LibrariesLicence(enginemgr.Repo, string) string {
+	return ""
+}
+func (c testReleaseChannel) BinDir(root string) string  { return root }
+func (c testReleaseChannel) NeedsEnvironment() bool     { return false }
+func (c testReleaseChannel) CheckComplete(string) error { return nil }
+
+func (c testReleaseChannel) ReleaseVersion(_ enginemgr.Repo, r fetch.Release) (string, bool, bool) {
+	version := strings.TrimPrefix(r.Tag, "v")
+	return version, r.Prerelease || strings.Contains(version, "-"), version != ""
+}
+
+func (c testReleaseChannel) PickArchive(_ enginemgr.Repo, r fetch.Release, platform string) (fetch.Asset, bool) {
+	name := "basalt-v" + strings.TrimPrefix(r.Tag, "v") + "-" + platform + ".zip"
+	for _, a := range r.Assets {
+		if a.Name == name {
+			return a, true
+		}
+	}
+	return fetch.Asset{}, false
 }
 
 func (c testReleaseChannel) Resolve(context.Context, *fetch.Client, enginemgr.Repo, string, string) (enginemgr.Archive, error) {

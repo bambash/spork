@@ -116,6 +116,19 @@ const (
 	EngineReleaseBlockedNotAccepted = "not_accepted"
 )
 
+// The sources of the checksum of a file of a release.
+const (
+	// EngineChecksumSigned: the checksum comes from a manifest that a key that
+	// Spork pins signed.
+	EngineChecksumSigned = "signed_manifest"
+	// EngineChecksumPublisher: the checksum comes from a manifest of the
+	// publisher. No key that Spork pins signed it.
+	EngineChecksumPublisher = "publisher_manifest"
+	// EngineChecksumForge: the checksum is the digest that the forge gives
+	// for the file. It proves the download is complete, not who built it.
+	EngineChecksumForge = "forge_digest"
+)
+
 // The trust states of the repository of an engine.
 const (
 	// EngineRepoVerified: Spork checks the releases of the repository with a
@@ -286,6 +299,7 @@ const (
 	InstallFailurePathOutsideHome    = "path_outside_home"
 	InstallFailureChecksumMissing    = "checksum_missing"
 	InstallFailureRepoNotAccepted    = "repository_not_accepted"
+	InstallFailureRuntimeMissing     = "runtime_library_missing"
 )
 
 // EngineInstallStep is one step of an install job.

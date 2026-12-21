@@ -108,6 +108,12 @@ type Managed struct {
 	// Archive is the file name of the archive, and ArchiveSHA256 its hash.
 	Archive       string `json:"archive"`
 	ArchiveSHA256 string `json:"archive_sha256"`
+	// Checksum says where the checksums of the release came from, as one of
+	// the apitypes.EngineChecksum values.
+	Checksum string `json:"checksum,omitempty"`
+	// Extras are the extra archives that the install unpacked beside the
+	// program, each with the hash it was checked against.
+	Extras []LibraryCopy `json:"extras,omitempty"`
 	// Libraries are the files that the install put beside the program.
 	// LibrariesFrom is the folder that they were copied from, or the address
 	// of the archive that they were downloaded from.

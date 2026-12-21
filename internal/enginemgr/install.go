@@ -56,9 +56,25 @@ var reservedPorts = []int{7775, 7776, 8000, 8001, 8765}
 // versionPattern is the text of a release version without its "v".
 var versionPattern = regexp.MustCompile(`^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?$`)
 
-// ValidVersion reports whether v is a release version such as "1.2.3" or
-// "1.2.3-rc.1". Such a text is safe as the name of a folder.
-func ValidVersion(v string) bool { return len(v) <= 64 && versionPattern.MatchString(v) }
+// buildPattern is the text of a build tag: the letter b, a build number and up
+// to four parts of letters and digits, as in "b13559" or "b13171-mix-ed41b12".
+var buildPattern = regexp.MustCompile(`^b\d+(?:-[0-9A-Za-z]+){0,4}$`)
+
+// maxVersionBytes bounds the length of a version, which is a folder name.
+const maxVersionBytes = 64
+
+// isSemver reports whether v is a version of three numbers, such as "1.2.3" or
+// "1.2.3-rc.1".
+func isSemver(v string) bool { return len(v) <= maxVersionBytes && versionPattern.MatchString(v) }
+
+// ValidVersion reports whether v is a version that a channel may name: a
+// version of three numbers, such as "1.2.3" or "1.2.3-rc.1", or a build tag,
+// such as "b13559". Only the characters of these forms appear in a folder
+// name, so the version is safe as a path part of the install folder. A channel
+// still decides which of these forms it accepts, through ReleaseVersion.
+func ValidVersion(v string) bool {
+	return isSemver(v) || (len(v) <= maxVersionBytes && buildPattern.MatchString(v))
+}
 
 // Platform returns the name of this system in the form of the release
 // manifests: windows-arm64, windows-x64, linux-arm64 or linux-x64, or
@@ -157,6 +173,9 @@ type Installer struct {
 	// libraryLimit is the largest size of a library file that the install
 	// copies. NewInstaller sets maxLibraryBytes; a test may lower it.
 	libraryLimit int64
+	// unpackLimits is the budget of one install for the unpack of all its
+	// archives together. NewInstaller sets archiveLimits.
+	unpackLimits fetch.Limits
 	fetch        *fetch.Client
 	cached       *fetch.Client
 	runner       Runner
@@ -199,7 +218,7 @@ func NewInstaller(opts InstallOptions) (*Installer, error) {
 		runner = NewProcRunner(opts.Procs)
 	}
 	in := &Installer{
-		scrub: newScrubber(opts.Layout.Home), libraryLimit: maxLibraryBytes,
+		scrub: newScrubber(opts.Layout.Home), libraryLimit: maxLibraryBytes, unpackLimits: archiveLimits,
 		layout: opts.Layout, channels: make(map[engine.ID]Channel), host: opts.Host,
 		fetch: opts.Fetch, cached: opts.Cached, runner: runner, platform: opts.Platform,
 		uvPins: opts.UVPins, libraryPins: opts.LibraryPins, freeSpace: opts.FreeSpace, freePort: opts.FreePort,
@@ -300,7 +319,7 @@ func (in *Installer) Releases(ctx context.Context, engineID string, refresh bool
 	res, feedErr := client.Releases(ctx, ch.Feed(repo))
 	out := apitypes.EngineReleases{
 		Engine: engineID, Platform: in.platform, Repository: repo.Name, Trust: trustOf(ch, repo),
-		LibrariesLicence: in.librariesLicence(ch), Releases: []apitypes.EngineRelease{},
+		LibrariesLicence: in.librariesLicence(ch, repo), Releases: []apitypes.EngineRelease{},
 	}
 	switch {
 	case feedErr == nil, errors.Is(feedErr, fetch.ErrOffline):
@@ -317,34 +336,29 @@ func (in *Installer) Releases(ctx context.Context, engineID string, refresh bool
 		out.CheckedAt = &at
 	}
 	records, defaultID := in.host.Copies(ch.Engine())
-	installed := make(map[string]bool)
-	for _, r := range records {
-		if r.Version != "" {
-			installed[strings.TrimPrefix(r.Version, "v")] = true
-		}
-	}
+	installed := installedVersions(records)
 	def := recordByID(records, defaultID)
 	out.DefaultVersion = strings.TrimPrefix(def.Version, "v")
 	out.DefaultComparable = defaultComparable(def, repo)
 	defRel := defaultRelease(def, res.Releases)
-	required := ch.ChecksumAssets()
+	required := ch.ChecksumAssets(repo)
 	if repo.Default {
 		// From the default repository a channel with a pinned key needs the
 		// signature too: the install refuses a release without it.
-		required = append(slices.Clone(required), ch.SignatureAssets()...)
+		required = append(slices.Clone(required), ch.SignatureAssets(repo)...)
 	}
 	var latest fetch.Release
 	for _, r := range res.Releases {
 		if len(out.Releases) == maxReleases {
 			break
 		}
-		version := strings.TrimPrefix(r.Tag, "v")
-		if !ValidVersion(version) {
+		version, prerelease, ok := ch.ReleaseVersion(repo, r)
+		if !ok || !ValidVersion(version) {
 			continue
 		}
 		e := apitypes.EngineRelease{
 			Version: version, Tag: r.Tag, Installed: installed[version],
-			Prerelease: r.Prerelease || strings.Contains(version, "-"),
+			Prerelease: prerelease,
 		}
 		if !r.PublishedAt.IsZero() {
 			at := r.PublishedAt.UTC()
@@ -352,14 +366,11 @@ func (in *Installer) Releases(ctx context.Context, engineID string, refresh bool
 		}
 		e.Notes = cut(r.Notes, maxNotesBytes)
 		e.NotesCut = len(e.Notes) < len(r.Notes)
-		signatures := ch.SignatureAssets()
-		e.Signed = len(signatures) > 0 && hasAll(r.Assets, ch.ChecksumAssets()) && hasAll(r.Assets, signatures)
+		signatures := ch.SignatureAssets(repo)
+		e.Signed = len(signatures) > 0 && hasAll(r.Assets, ch.ChecksumAssets(repo)) && hasAll(r.Assets, signatures)
 		e.Verified = e.Signed && repo.Default
-		archive := ch.ArchiveName(version, in.platform)
-		for _, a := range r.Assets {
-			if a.Name == archive {
-				e.ArchiveBytes = a.Size
-			}
+		if archive, ok := ch.PickArchive(repo, r, in.platform); ok {
+			e.ArchiveBytes = archive.Size
 		}
 		e.Installable, e.Blocked = installability(e.ArchiveBytes, hasAll(r.Assets, required), e.Verified, repo.Accepted)
 		e.Newer = out.DefaultComparable && newerThanDefault(r, def, defRel)
@@ -395,7 +406,9 @@ func (in *Installer) Install(ctx context.Context, engineID string, req apitypes.
 			return apitypes.EngineInstall{}, err
 		}
 	}
-	if !ValidVersion(version) {
+	// The channel decides which versions it has, and ValidVersion keeps the
+	// version safe as a folder name.
+	if got, _, ok := ch.ReleaseVersion(repo, fetch.Release{Tag: version}); !ok || got != version || !ValidVersion(version) {
 		return apitypes.EngineInstall{}, &Error{Code: apitypes.CodeEngineVersionInvalid,
 			Message: fmt.Sprintf("%q is not a version such as 1.2.3.", req.Version)}
 	}
@@ -460,17 +473,51 @@ func (in *Installer) Install(ctx context.Context, engineID string, req apitypes.
 }
 
 // newestVersion asks the feed of the repository for the newest release that
-// is not a pre-release.
+// the channel names a version for and that is not a pre-release.
 func (in *Installer) newestVersion(ctx context.Context, ch Channel, repo Repo) (string, error) {
 	res, err := in.fetch.Releases(ctx, ch.Feed(repo))
 	if err != nil && len(res.Releases) == 0 {
 		return "", &Error{Code: apitypes.CodeEngineFeedFailed, Message: fmt.Sprintf("Spork could not read the releases of %s: %v", ch.Engine(), err)}
 	}
-	newest, ok := fetch.Newest(res.Releases, fetch.VersionTags, false)
-	if !ok {
+	var newest fetch.Release
+	var version string
+	for _, r := range res.Releases {
+		v, prerelease, ok := ch.ReleaseVersion(repo, r)
+		if !ok || prerelease || !ValidVersion(v) {
+			continue
+		}
+		// Of two releases that name one version, the later publication is the
+		// newer one.
+		if version != "" {
+			c := compareInRepo(r, newest)
+			if c < 0 || (c == 0 && !r.PublishedAt.After(newest.PublishedAt)) {
+				continue
+			}
+		}
+		newest, version = r, v
+	}
+	if version == "" {
 		return "", &Error{Code: apitypes.CodeEngineReleaseNotFound, Message: fmt.Sprintf("The repository %s of %s has no release to install.", repo.Name, ch.Engine())}
 	}
-	return strings.TrimPrefix(newest.Tag, "v"), nil
+	return version, nil
+}
+
+// installedVersions returns the versions that the records of a copy name as
+// installed. A copy that Spork installed is named by the tag of its release,
+// because the version that the copy reports can differ from the tag. An
+// adopted copy is named by the version that it reports.
+func installedVersions(records []Record) map[string]bool {
+	out := make(map[string]bool)
+	for _, r := range records {
+		v := r.Version
+		if r.Managed != nil && r.Managed.Tag != "" {
+			v = r.Managed.Tag
+		}
+		if v != "" {
+			out[strings.TrimPrefix(v, "v")] = true
+		}
+	}
+	return out
 }
 
 // Installs returns the jobs of the engine since the start, oldest first.

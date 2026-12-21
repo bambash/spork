@@ -10,10 +10,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/engine"
@@ -41,8 +43,31 @@ const (
 // copies beside the program.
 const maxLibraryBytes = 2 << 30
 
-// archiveLimits bounds the unpack of an engine archive.
+// archiveLimits is the budget of one install: the bytes and the entries that
+// the unpack of all its archives may create together.
 var archiveLimits = fetch.Limits{MaxTotalBytes: 16 << 30, MaxFileBytes: 8 << 30, MaxEntries: 50_000}
+
+const (
+	// maxExtras is the most extra archives that one release may name.
+	maxExtras = 8
+	// maxArchiveBytes bounds the declared size of an archive of a release. It
+	// is the bound that the manifest of Basalt has.
+	maxArchiveBytes = 4 << 30
+	// maxNameBytes bounds the length of the name of an archive.
+	maxNameBytes = 128
+	// archiveFolder and extrasFolder are the folders of the downloads in the
+	// staging folder. Each holds only the files of its kind, so a name of an
+	// archive can never meet a folder that the install makes.
+	archiveFolder = "archive"
+	extrasFolder  = "extras"
+)
+
+// hashText is a SHA-256 digest in hexadecimal, in either letter case.
+var hashText = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
+
+// deviceNames are the names that Windows reads as devices, with a number
+// where one is needed.
+var deviceNames = regexp.MustCompile(`^(?i:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$`)
 
 // stepCodes are the codes of a failure of each step that has no code of
 // its own.
@@ -149,9 +174,14 @@ type work struct {
 	archive     Archive
 	archivePath string
 	archiveSHA  string
-	root        string
-	libs        []LibraryCopy
-	libsFrom    string
+	// extraPaths and extraSHA are the downloaded extra archives and the
+	// SHA-256 of each as the download computed it, in the order of
+	// archive.Extras.
+	extraPaths []string
+	extraSHA   []string
+	root       string
+	libs       []LibraryCopy
+	libsFrom   string
 	// libsPackage and libsArchiveSHA name the pinned archive that the
 	// libraries came from. Both are empty when a copy lent them.
 	libsPackage    string
@@ -237,14 +267,30 @@ func (w *work) release(ctx context.Context) (stepOutcome, error) {
 		return stepOutcome{}, err
 	}
 	// The name becomes a file name in the staging folder.
-	if a.Name == "" || filepath.Base(a.Name) != a.Name || strings.ContainsAny(a.Name, `/\:`) {
-		return stepOutcome{}, fail(apitypes.InstallFailureManifestUnreadable, "The manifest names the archive %q, which is not a plain file name.", a.Name)
+	if reason := plainArchiveName(a.Name); reason != "" {
+		return stepOutcome{}, fail(apitypes.InstallFailureManifestUnreadable, "The release names the archive %q, which %s.", a.Name, reason)
 	}
-	if a.SHA256 == "" {
-		return stepOutcome{}, fail(apitypes.InstallFailureChecksumMissing,
-			"%s %s from %s names no SHA-256 for its archive, so Spork cannot check the download. Spork does not install a release without a checksum.",
-			w.ch.Engine(), w.version, w.repo.Name)
+	if a.Channel == "" {
+		return stepOutcome{}, fail(apitypes.InstallFailureManifestUnreadable,
+			"The release of %s %s names no source, so Spork cannot record where it came from.", w.ch.Engine(), w.version)
 	}
+	sum, err := checkedHash(a.SHA256, a.Name)
+	if err != nil {
+		return stepOutcome{}, err
+	}
+	a.SHA256 = sum
+	if err := checkLabel(a.ChecksumSource, a.Verified, a.Name); err != nil {
+		return stepOutcome{}, err
+	}
+	if a.Size <= 0 || a.Size > maxArchiveBytes {
+		return stepOutcome{}, fail(apitypes.InstallFailureManifestUnreadable,
+			"The release names a size of %d bytes for %s. Spork takes a size from 1 byte to 4 GiB.", a.Size, a.Name)
+	}
+	extras, err := checkExtras(a.Extras, a.Name)
+	if err != nil {
+		return stepOutcome{}, err
+	}
+	a.Extras = extras
 	if !a.Verified && !w.repo.Accepted {
 		return stepOutcome{}, fail(apitypes.InstallFailureRepoNotAccepted,
 			"No key that Spork pins signs %s %s from %s, so Spork cannot verify it. Spork installs it only after you accept this repository on the Engines page.",
@@ -266,11 +312,20 @@ func (w *work) preflight(ctx context.Context) (stepOutcome, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return stepOutcome{}, fmt.Errorf("make the engines folder: %w", err)
 	}
-	need := uint64(2*w.archive.Size) + envBound
+	size := w.archive.Size
+	for _, x := range w.archive.Extras {
+		size += x.Size
+	}
+	need := uint64(2 * size)
+	what := "the archive and the unpacked copy"
+	if w.ch.NeedsEnvironment() {
+		need += envBound
+		what = "the archive, the unpacked copy and its Python environment"
+	}
 	if free, err := w.in.freeSpace(dir); err == nil && free < need {
 		return stepOutcome{}, fail(apitypes.InstallFailureNoSpace,
-			"The disk of %s has %s free. The install needs about %s for the archive, the unpacked copy and its Python environment. Free some space, then try again.",
-			dir, sizeText(int64(free)), sizeText(int64(need)))
+			"The disk of %s has %s free. The install needs about %s for %s. Free some space, then try again.",
+			dir, sizeText(int64(free)), sizeText(int64(need)), what)
 	}
 	floor := w.archive.MinDriver
 	if w.in.platform == "windows-arm64" && floor < winArmDriverFloor {
@@ -299,18 +354,40 @@ func (w *work) preflight(ctx context.Context) (stepOutcome, error) {
 // download gets the archive and checks its size and SHA-256 against the
 // manifest before the file gets its name.
 func (w *work) download(ctx context.Context) (stepOutcome, error) {
-	if err := os.MkdirAll(w.staging, 0o700); err != nil {
-		return stepOutcome{}, fmt.Errorf("make the staging folder: %w", err)
+	for _, sub := range []string{archiveFolder, extrasFolder} {
+		if err := os.MkdirAll(filepath.Join(w.staging, sub), 0o700); err != nil {
+			return stepOutcome{}, fmt.Errorf("make the staging folder: %w", err)
+		}
+	}
+	// The progress of the step counts the archive and each extra archive.
+	const step = apitypes.EngineInstallStepDownload
+	total := w.archive.Size
+	for _, x := range w.archive.Extras {
+		total += x.Size
 	}
 	res, err := w.in.fetch.Download(ctx, fetch.DownloadRequest{
-		URL: w.archive.URL, Dest: filepath.Join(w.staging, w.archive.Name),
+		URL: w.archive.URL, Dest: filepath.Join(w.staging, archiveFolder, w.archive.Name),
 		Size: w.archive.Size, SHA256: w.archive.SHA256,
-		Progress: func(done, total int64) { w.progress(apitypes.EngineInstallStepDownload, done, total) },
+		Progress: func(done, _ int64) { w.progress(step, done, total) },
 	})
 	if err != nil {
 		return stepOutcome{}, err
 	}
-	w.archivePath, w.archiveSHA = res.Path, res.SHA256
+	w.archivePath, w.archiveSHA = res.Path, strings.ToLower(res.SHA256)
+	done := w.archive.Size
+	for _, x := range w.archive.Extras {
+		base := done
+		extra, err := w.in.fetch.Download(ctx, fetch.DownloadRequest{
+			URL: x.URL, Dest: filepath.Join(w.staging, extrasFolder, x.Name), Size: x.Size, SHA256: x.SHA256,
+			Progress: func(n, _ int64) { w.progress(step, base+n, total) },
+		})
+		if err != nil {
+			return stepOutcome{}, err
+		}
+		w.extraPaths = append(w.extraPaths, extra.Path)
+		w.extraSHA = append(w.extraSHA, strings.ToLower(extra.SHA256))
+		done += x.Size
+	}
 	if w.archive.Verified {
 		return stepOutcome{note: "The size and the SHA-256 match the signed manifest."}, nil
 	}
@@ -318,10 +395,14 @@ func (w *work) download(ctx context.Context) (stepOutcome, error) {
 }
 
 // unpack unpacks the archive with the limits of the unpack and checks the
-// layout of the copy.
+// layout of the copy. Each extra archive is unpacked beside the program, and
+// then the channel checks the complete copy.
 func (w *work) unpack(ctx context.Context) (stepOutcome, error) {
+	// The budget of the install is shared by the program archive and every
+	// extra archive: each unpack gets what the earlier ones left.
+	budget := w.in.unpackLimits
 	dir := filepath.Join(w.staging, "unpacked")
-	if err := w.in.fetch.ExtractZip(ctx, w.archivePath, dir, archiveLimits); err != nil {
+	if err := w.unpackInto(ctx, w.archivePath, dir, &budget); err != nil {
 		return stepOutcome{}, err
 	}
 	// The archive takes space and is not needed any more.
@@ -331,7 +412,205 @@ func (w *work) unpack(ctx context.Context) (stepOutcome, error) {
 		return stepOutcome{}, err
 	}
 	w.root = root
+	for i, x := range w.archive.Extras {
+		from := filepath.Join(w.staging, fmt.Sprintf("extra-%d", i+1))
+		if err := w.unpackInto(ctx, w.extraPaths[i], from, &budget); err != nil {
+			return stepOutcome{}, err
+		}
+		_ = os.Remove(w.extraPaths[i])
+		if err := placeExtra(from, w.ch.BinDir(root)); err != nil {
+			return stepOutcome{}, fmt.Errorf("place the files of %s: %w", x.Name, err)
+		}
+	}
+	if err := w.ch.CheckComplete(root); err != nil {
+		return stepOutcome{}, err
+	}
 	return stepOutcome{}, nil
+}
+
+// unpackInto unpacks the archive at path into dir with the safe unpack, under
+// the limits that the budget has left. Then it takes what the unpack created
+// from the budget. A spent budget is refused before the unpack: a zero limit
+// means the default limit of fetch, which is larger.
+func (w *work) unpackInto(ctx context.Context, path, dir string, budget *fetch.Limits) error {
+	if budget.MaxTotalBytes <= 0 || budget.MaxEntries <= 0 {
+		return fail(apitypes.InstallFailureArchiveRefused,
+			"The archives of this install hold more than the unpack allows, so Spork stops before %s.", filepath.Base(path))
+	}
+	if err := w.in.fetch.ExtractZip(ctx, path, dir, *budget); err != nil {
+		return err
+	}
+	used, entries, err := treeSize(dir)
+	if err != nil {
+		return fmt.Errorf("measure the unpacked archive: %w", err)
+	}
+	if used > budget.MaxTotalBytes || entries > budget.MaxEntries {
+		return fail(apitypes.InstallFailureArchiveRefused,
+			"The archives of this install hold more than the unpack allows, so Spork stops at %s.", filepath.Base(path))
+	}
+	budget.MaxTotalBytes -= used
+	budget.MaxEntries -= entries
+	return nil
+}
+
+// treeSize returns the bytes of the files under dir and the number of the
+// entries under it, folders included, but not dir itself.
+func treeSize(dir string) (bytes int64, entries int, err error) {
+	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if p == dir {
+			return nil
+		}
+		entries++
+		if d.Type().IsRegular() {
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			bytes += info.Size()
+		}
+		return nil
+	})
+	return bytes, entries, err
+}
+
+// checkedHash returns the SHA-256 of file in lower case. An empty text is the
+// refusal checksum_missing. A text that is not 64 hexadecimal digits cannot
+// check a download, so the release is refused before any download.
+func checkedHash(sum, file string) (string, error) {
+	if sum == "" {
+		return "", fail(apitypes.InstallFailureChecksumMissing,
+			"The release names no SHA-256 for %s, so Spork cannot check the download. Spork does not install a file without a checksum.", file)
+	}
+	if !hashText.MatchString(sum) {
+		return "", fail(apitypes.InstallFailureManifestUnreadable,
+			"The release names a SHA-256 for %s that is not 64 hexadecimal digits.", file)
+	}
+	return strings.ToLower(sum), nil
+}
+
+// checkLabel checks the source that the release gives for the checksum of an
+// archive. The source must be one of the three that Spork knows. A signed
+// checksum needs a manifest that a key that Spork pins signed.
+func checkLabel(source string, verified bool, file string) error {
+	switch source {
+	case apitypes.EngineChecksumPublisher, apitypes.EngineChecksumForge:
+		return nil
+	case apitypes.EngineChecksumSigned:
+		if verified {
+			return nil
+		}
+		return fail(apitypes.InstallFailureSignatureBad,
+			"The release says the checksum of %s is signed, but no key that Spork pins signed it.", file)
+	case "":
+		return fail(apitypes.InstallFailureChecksumMissing,
+			"The release names no source for the checksum of %s, so Spork cannot check it.", file)
+	}
+	return fail(apitypes.InstallFailureChecksumMissing,
+		"The release names the checksum source %q for %s, which Spork does not know.", source, file)
+}
+
+// plainArchiveName returns why name cannot be the name of an archive file on
+// Windows, or "" when it can. The name is a file name in a folder of its own,
+// so it must not be a path, a device, or a name that Windows changes.
+func plainArchiveName(name string) string {
+	switch {
+	case name == "":
+		return "is empty"
+	case len(name) > maxNameBytes:
+		return fmt.Sprintf("is longer than %d bytes", maxNameBytes)
+	case name == "." || name == "..":
+		return "is not a file name"
+	case strings.ContainsAny(name, `/\:`):
+		return "holds a separator or a colon"
+	case strings.ContainsAny(name, `<>"|?*`):
+		return "holds a character that Windows does not allow in a file name"
+	case strings.TrimRight(name, ". ") != name:
+		return "ends in a dot or a space"
+	}
+	for _, r := range name {
+		if unicode.IsControl(r) {
+			return "holds a control character"
+		}
+	}
+	base, _, _ := strings.Cut(name, ".")
+	if deviceNames.MatchString(strings.TrimRight(base, " ")) {
+		return "is the name of a device"
+	}
+	return ""
+}
+
+// checkExtras checks the extra archives of a release before any download. The
+// names must be plain names that differ from the archive and from each other,
+// ignoring letter case. Each has a size within the bound and a SHA-256. It
+// returns the extras with their SHA-256 in lower case.
+func checkExtras(extras []ArchiveFile, archive string) ([]ArchiveFile, error) {
+	if len(extras) > maxExtras {
+		return nil, fail(apitypes.InstallFailureManifestUnreadable,
+			"The release names %d extra archives. Spork takes at most %d.", len(extras), maxExtras)
+	}
+	taken := map[string]bool{strings.ToLower(archive): true}
+	out := make([]ArchiveFile, 0, len(extras))
+	for _, x := range extras {
+		if reason := plainArchiveName(x.Name); reason != "" {
+			return nil, fail(apitypes.InstallFailureManifestUnreadable, "The release names the extra archive %q, which %s.", x.Name, reason)
+		}
+		key := strings.ToLower(x.Name)
+		if taken[key] {
+			return nil, fail(apitypes.InstallFailureLayoutWrong,
+				"The release names the file %s more than once, or with the name of the archive in another letter case. Spork cannot place its files.", x.Name)
+		}
+		taken[key] = true
+		if x.Size <= 0 || x.Size > maxArchiveBytes {
+			return nil, fail(apitypes.InstallFailureManifestUnreadable,
+				"The release names a size of %d bytes for the extra archive %s. Spork takes a size from 1 byte to 4 GiB.", x.Size, x.Name)
+		}
+		sum, err := checkedHash(x.SHA256, x.Name)
+		if err != nil {
+			return nil, err
+		}
+		x.SHA256 = sum
+		out = append(out, x)
+	}
+	return out, nil
+}
+
+// placeExtra moves the files of an unpacked extra archive into dest. The
+// archive holds its files at the top or inside exactly one folder. A file that
+// dest already holds is a clash, and nothing is moved then.
+func placeExtra(dir, dest string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fail(apitypes.InstallFailureLayoutWrong, "Spork could not read the unpacked archive: %v", err)
+	}
+	if len(entries) == 1 && entries[0].IsDir() {
+		dir = filepath.Join(dir, entries[0].Name())
+		if entries, err = os.ReadDir(dir); err != nil {
+			return fail(apitypes.InstallFailureLayoutWrong, "Spork could not read the unpacked archive: %v", err)
+		}
+	}
+	if len(entries) == 0 {
+		return fail(apitypes.InstallFailureLayoutWrong, "The archive holds no files.")
+	}
+	for _, e := range entries {
+		if !e.Type().IsRegular() {
+			return fail(apitypes.InstallFailureLayoutWrong, "The archive holds %s, which is not a file at its top level or in one folder.", e.Name())
+		}
+		if _, err := os.Lstat(filepath.Join(dest, e.Name())); err == nil {
+			return fail(apitypes.InstallFailureLayoutWrong, "The archive holds %s, which the program or another archive holds already.", e.Name())
+		}
+	}
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		return fmt.Errorf("make the folder of the program: %w", err)
+	}
+	for _, e := range entries {
+		if err := os.Rename(filepath.Join(dir, e.Name()), filepath.Join(dest, e.Name())); err != nil {
+			return fmt.Errorf("move %s: %w", e.Name(), err)
+		}
+	}
+	return nil
 }
 
 // libraries puts the files that the archive lacks beside the program and
@@ -501,9 +780,16 @@ func (w *work) register(ctx context.Context) (stepOutcome, error) {
 		return stepOutcome{}, fail(apitypes.InstallFailureCopyBroken, "The new copy cannot run: %s", strings.Join(problems, " "))
 	}
 	inst.Managed = true
+	// The hashes are the ones that the downloads computed, and the source is
+	// the one that the release gave: release refuses an archive without one.
+	var extras []LibraryCopy
+	for i, x := range w.archive.Extras {
+		extras = append(extras, LibraryCopy{Name: x.Name, SHA256: w.extraSHA[i]})
+	}
 	rec, err := w.in.host.Register(ctx, w.ch.Engine(), w.final, inst, Managed{
-		Channel: "upstream", Repo: w.repo.Name, Tag: w.archive.Tag, Commit: w.archive.Commit,
+		Channel: w.archive.Channel, Repo: w.repo.Name, Tag: w.archive.Tag, Commit: w.archive.Commit,
 		Archive: w.archive.Name, ArchiveSHA256: w.archiveSHA,
+		Checksum: w.archive.ChecksumSource, Extras: extras,
 		Libraries: w.libs, LibrariesFrom: w.libsFrom, LibrariesPackage: w.libsPackage,
 		LibrariesArchiveSHA256: w.libsArchiveSHA, UVVersion: w.uvVersion,
 		InstalledAt: w.in.now().UTC(),

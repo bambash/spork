@@ -75,7 +75,7 @@ func (in *Installer) ensureUV(ctx context.Context, progress func(done, total int
 	if !ok {
 		return "", "", fail(apitypes.InstallFailureUVNotPinned, "This Spork has no pinned uv for %s, so it cannot make the Python environment.", in.platform)
 	}
-	if !ValidVersion(pin.Version) || pin.Exe == "" || filepath.Base(pin.Exe) != pin.Exe {
+	if !isSemver(pin.Version) || pin.Exe == "" || filepath.Base(pin.Exe) != pin.Exe {
 		return "", "", fail(apitypes.InstallFailureUVNotPinned, "The pinned uv for %s is not valid.", in.platform)
 	}
 	root := filepath.Join(in.layout.ToolsDir(), "uv")
@@ -190,14 +190,14 @@ func removeUVLeftovers(root, version string) error {
 // uvLeftoverVersion returns the version that the name of an entry in tools\uv
 // carries: a download, its part, state or lock file, an unpack folder, or the
 // lock file of an unpack. dir says that the entry is a folder. ok is false for
-// any other name, and for a version that ValidVersion refuses.
+// any other name, and for a version that is not three numbers.
 func uvLeftoverVersion(name string, dir bool) (version string, ok bool) {
 	if rest, found := strings.CutPrefix(name, uvDownloadPrefix); found && !dir {
 		// The longest suffix first: a pre-release version can itself end in
 		// ".zip".
 		for _, suffix := range []string{".zip" + downloadLockSuffix, ".zip.part.json", ".zip.part", ".zip"} {
 			if v, cut := strings.CutSuffix(rest, suffix); cut {
-				return v, ValidVersion(v)
+				return v, isSemver(v)
 			}
 		}
 		return "", false
@@ -209,7 +209,7 @@ func uvLeftoverVersion(name string, dir bool) (version string, ok bool) {
 				return "", false
 			}
 		}
-		return rest, ValidVersion(rest)
+		return rest, isSemver(rest)
 	}
 	return "", false
 }

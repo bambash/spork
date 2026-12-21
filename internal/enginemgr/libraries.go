@@ -125,9 +125,12 @@ func checkLibraryPin(pin LibraryPin, names []string) error {
 // an install of the channel can download on this platform. It is empty when
 // the channel needs no libraries or no archive is pinned for the platform,
 // so the install can download nothing.
-func (in *Installer) librariesLicence(ch Channel) string {
+func (in *Installer) librariesLicence(ch Channel, repo Repo) string {
 	if len(ch.Libraries()) == 0 {
 		return ""
+	}
+	if licence := ch.LibrariesLicence(repo, in.platform); licence != "" {
+		return licence
 	}
 	pin, ok := in.libraryPins[in.platform]
 	if !ok || !strings.HasPrefix(pin.Licence, "https://") {
