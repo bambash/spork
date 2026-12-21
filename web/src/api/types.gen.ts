@@ -1411,6 +1411,21 @@ export const EngineReleaseBlockedNoChecksum = "no_checksum";
  */
 export const EngineReleaseBlockedNotAccepted = "not_accepted";
 /**
+ * EngineChecksumSigned: the checksum comes from a manifest that a key that
+ * Spork pins signed.
+ */
+export const EngineChecksumSigned = "signed_manifest";
+/**
+ * EngineChecksumPublisher: the checksum comes from a manifest of the
+ * publisher. No key that Spork pins signed it.
+ */
+export const EngineChecksumPublisher = "publisher_manifest";
+/**
+ * EngineChecksumForge: the checksum is the digest that the forge gives
+ * for the file. It proves the download is complete, not who built it.
+ */
+export const EngineChecksumForge = "forge_digest";
+/**
  * EngineRepoVerified: Spork checks the releases of the repository with a
  * key that it pins. Today that is the default repository of Basalt.
  */
@@ -1739,6 +1754,10 @@ export const InstallFailureChecksumMissing = "checksum_missing";
  * The codes of a failed or cancelled install job, in EngineInstall.Code.
  */
 export const InstallFailureRepoNotAccepted = "repository_not_accepted";
+/**
+ * The codes of a failed or cancelled install job, in EngineInstall.Code.
+ */
+export const InstallFailureRuntimeMissing = "runtime_library_missing";
 /**
  * EngineInstallStep is one step of an install job.
  */

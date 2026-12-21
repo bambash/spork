@@ -149,9 +149,12 @@ type work struct {
 	archive     Archive
 	archivePath string
 	archiveSHA  string
-	root        string
-	libs        []LibraryCopy
-	libsFrom    string
+	// extraPaths are the downloaded extra archives, in the order of
+	// archive.Extras.
+	extraPaths []string
+	root       string
+	libs       []LibraryCopy
+	libsFrom   string
 	// libsPackage and libsArchiveSHA name the pinned archive that the
 	// libraries came from. Both are empty when a copy lent them.
 	libsPackage    string
@@ -245,6 +248,16 @@ func (w *work) release(ctx context.Context) (stepOutcome, error) {
 			"%s %s from %s names no SHA-256 for its archive, so Spork cannot check the download. Spork does not install a release without a checksum.",
 			w.ch.Engine(), w.version, w.repo.Name)
 	}
+	if err := checkExtras(a.Extras, a.Name); err != nil {
+		return stepOutcome{}, err
+	}
+	// The channel must state how a file is verified, and the archive must say
+	// where its checksum came from. Otherwise nothing is checked.
+	if w.ch.ChecksumSource(w.repo) == "" || a.ChecksumSource == "" {
+		return stepOutcome{}, fail(apitypes.InstallFailureChecksumMissing,
+			"Spork has no way to verify the files of %s %s from %s, so it does not install them.",
+			w.ch.Engine(), w.version, w.repo.Name)
+	}
 	if !a.Verified && !w.repo.Accepted {
 		return stepOutcome{}, fail(apitypes.InstallFailureRepoNotAccepted,
 			"No key that Spork pins signs %s %s from %s, so Spork cannot verify it. Spork installs it only after you accept this repository on the Engines page.",
@@ -266,11 +279,20 @@ func (w *work) preflight(ctx context.Context) (stepOutcome, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return stepOutcome{}, fmt.Errorf("make the engines folder: %w", err)
 	}
-	need := uint64(2*w.archive.Size) + envBound
+	size := w.archive.Size
+	for _, x := range w.archive.Extras {
+		size += x.Size
+	}
+	need := uint64(2 * size)
+	what := "the archive and the unpacked copy"
+	if w.ch.NeedsEnvironment() {
+		need += envBound
+		what = "the archive, the unpacked copy and its Python environment"
+	}
 	if free, err := w.in.freeSpace(dir); err == nil && free < need {
 		return stepOutcome{}, fail(apitypes.InstallFailureNoSpace,
-			"The disk of %s has %s free. The install needs about %s for the archive, the unpacked copy and its Python environment. Free some space, then try again.",
-			dir, sizeText(int64(free)), sizeText(int64(need)))
+			"The disk of %s has %s free. The install needs about %s for %s. Free some space, then try again.",
+			dir, sizeText(int64(free)), sizeText(int64(need)), what)
 	}
 	floor := w.archive.MinDriver
 	if w.in.platform == "windows-arm64" && floor < winArmDriverFloor {
@@ -302,15 +324,34 @@ func (w *work) download(ctx context.Context) (stepOutcome, error) {
 	if err := os.MkdirAll(w.staging, 0o700); err != nil {
 		return stepOutcome{}, fmt.Errorf("make the staging folder: %w", err)
 	}
+	// The progress of the step counts the archive and each extra archive.
+	const step = apitypes.EngineInstallStepDownload
+	total := w.archive.Size
+	for _, x := range w.archive.Extras {
+		total += x.Size
+	}
 	res, err := w.in.fetch.Download(ctx, fetch.DownloadRequest{
 		URL: w.archive.URL, Dest: filepath.Join(w.staging, w.archive.Name),
 		Size: w.archive.Size, SHA256: w.archive.SHA256,
-		Progress: func(done, total int64) { w.progress(apitypes.EngineInstallStepDownload, done, total) },
+		Progress: func(done, _ int64) { w.progress(step, done, total) },
 	})
 	if err != nil {
 		return stepOutcome{}, err
 	}
 	w.archivePath, w.archiveSHA = res.Path, res.SHA256
+	done := w.archive.Size
+	for _, x := range w.archive.Extras {
+		base := done
+		extra, err := w.in.fetch.Download(ctx, fetch.DownloadRequest{
+			URL: x.URL, Dest: filepath.Join(w.staging, x.Name), Size: x.Size, SHA256: x.SHA256,
+			Progress: func(n, _ int64) { w.progress(step, base+n, total) },
+		})
+		if err != nil {
+			return stepOutcome{}, err
+		}
+		w.extraPaths = append(w.extraPaths, extra.Path)
+		done += x.Size
+	}
 	if w.archive.Verified {
 		return stepOutcome{note: "The size and the SHA-256 match the signed manifest."}, nil
 	}
@@ -318,7 +359,8 @@ func (w *work) download(ctx context.Context) (stepOutcome, error) {
 }
 
 // unpack unpacks the archive with the limits of the unpack and checks the
-// layout of the copy.
+// layout of the copy. Each extra archive is unpacked beside the program, and
+// then the channel checks the complete copy.
 func (w *work) unpack(ctx context.Context) (stepOutcome, error) {
 	dir := filepath.Join(w.staging, "unpacked")
 	if err := w.in.fetch.ExtractZip(ctx, w.archivePath, dir, archiveLimits); err != nil {
@@ -331,7 +373,77 @@ func (w *work) unpack(ctx context.Context) (stepOutcome, error) {
 		return stepOutcome{}, err
 	}
 	w.root = root
+	for i, x := range w.archive.Extras {
+		from := filepath.Join(w.staging, fmt.Sprintf("extra-%d", i+1))
+		if err := w.in.fetch.ExtractZip(ctx, w.extraPaths[i], from, archiveLimits); err != nil {
+			return stepOutcome{}, err
+		}
+		_ = os.Remove(w.extraPaths[i])
+		if err := placeExtra(from, w.ch.BinDir(root)); err != nil {
+			return stepOutcome{}, fmt.Errorf("place the files of %s: %w", x.Name, err)
+		}
+	}
+	if err := w.ch.CheckComplete(root); err != nil {
+		return stepOutcome{}, err
+	}
 	return stepOutcome{}, nil
+}
+
+// checkExtras checks the extra archives of a release before any download. Each
+// has a plain name that differs from the name of the archive and from the
+// other extras, and each has a SHA-256 to check the download against.
+func checkExtras(extras []ArchiveFile, archive string) error {
+	seen := map[string]bool{archive: true}
+	for _, x := range extras {
+		if x.Name == "" || filepath.Base(x.Name) != x.Name || strings.ContainsAny(x.Name, `/\:`) {
+			return fail(apitypes.InstallFailureManifestUnreadable, "The release names the extra archive %q, which is not a plain file name.", x.Name)
+		}
+		if seen[x.Name] {
+			return fail(apitypes.InstallFailureLayoutWrong, "The release names the file %s twice, so Spork cannot place its files.", x.Name)
+		}
+		seen[x.Name] = true
+		if x.SHA256 == "" {
+			return fail(apitypes.InstallFailureChecksumMissing,
+				"The release names no SHA-256 for the extra archive %s, so Spork cannot check the download. Spork does not install a file without a checksum.", x.Name)
+		}
+	}
+	return nil
+}
+
+// placeExtra moves the files of an unpacked extra archive into dest. The
+// archive holds its files at the top or inside exactly one folder. A file that
+// dest already holds is a clash, and nothing is moved then.
+func placeExtra(dir, dest string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fail(apitypes.InstallFailureLayoutWrong, "Spork could not read the unpacked archive: %v", err)
+	}
+	if len(entries) == 1 && entries[0].IsDir() {
+		dir = filepath.Join(dir, entries[0].Name())
+		if entries, err = os.ReadDir(dir); err != nil {
+			return fail(apitypes.InstallFailureLayoutWrong, "Spork could not read the unpacked archive: %v", err)
+		}
+	}
+	if len(entries) == 0 {
+		return fail(apitypes.InstallFailureLayoutWrong, "The archive holds no files.")
+	}
+	for _, e := range entries {
+		if !e.Type().IsRegular() {
+			return fail(apitypes.InstallFailureLayoutWrong, "The archive holds %s, which is not a file at its top level or in one folder.", e.Name())
+		}
+		if _, err := os.Lstat(filepath.Join(dest, e.Name())); err == nil {
+			return fail(apitypes.InstallFailureLayoutWrong, "The archive holds %s, which the program or another archive holds already.", e.Name())
+		}
+	}
+	if err := os.MkdirAll(dest, 0o755); err != nil {
+		return fmt.Errorf("make the folder of the program: %w", err)
+	}
+	for _, e := range entries {
+		if err := os.Rename(filepath.Join(dir, e.Name()), filepath.Join(dest, e.Name())); err != nil {
+			return fmt.Errorf("move %s: %w", e.Name(), err)
+		}
+	}
+	return nil
 }
 
 // libraries puts the files that the archive lacks beside the program and
@@ -501,9 +613,18 @@ func (w *work) register(ctx context.Context) (stepOutcome, error) {
 		return stepOutcome{}, fail(apitypes.InstallFailureCopyBroken, "The new copy cannot run: %s", strings.Join(problems, " "))
 	}
 	inst.Managed = true
+	source := w.archive.Channel
+	if source == "" {
+		source = w.ch.SourceOf(w.repo)
+	}
+	var extras []LibraryCopy
+	for _, x := range w.archive.Extras {
+		extras = append(extras, LibraryCopy{Name: x.Name, SHA256: x.SHA256})
+	}
 	rec, err := w.in.host.Register(ctx, w.ch.Engine(), w.final, inst, Managed{
-		Channel: "upstream", Repo: w.repo.Name, Tag: w.archive.Tag, Commit: w.archive.Commit,
+		Channel: source, Repo: w.repo.Name, Tag: w.archive.Tag, Commit: w.archive.Commit,
 		Archive: w.archive.Name, ArchiveSHA256: w.archiveSHA,
+		Checksum: w.archive.ChecksumSource, Extras: extras,
 		Libraries: w.libs, LibrariesFrom: w.libsFrom, LibrariesPackage: w.libsPackage,
 		LibrariesArchiveSHA256: w.libsArchiveSHA, UVVersion: w.uvVersion,
 		InstalledAt: w.in.now().UTC(),

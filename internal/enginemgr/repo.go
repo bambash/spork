@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/bambash/spork/internal/api/apitypes"
@@ -99,7 +100,7 @@ func (in *Installer) repoOf(id engine.ID) (Repo, error) {
 // verified.
 func trustOf(ch Channel, repo Repo) string {
 	switch {
-	case ch != nil && repo.Default && len(ch.SignatureAssets()) > 0:
+	case ch != nil && repo.Default && len(ch.SignatureAssets(repo)) > 0:
 		return apitypes.EngineRepoVerified
 	case repo.Accepted:
 		return apitypes.EngineRepoAccepted
@@ -170,13 +171,31 @@ func defaultRelease(def Record, releases []fetch.Release) fetch.Release {
 }
 
 // newerThanDefault reports whether r is newer than the default copy. A copy
-// that Spork did not install compares by version as before.
+// that Spork did not install compares by version as before, except that two
+// build tags compare by their build number.
 func newerThanDefault(r fetch.Release, def Record, defRel fetch.Release) bool {
 	if def.Managed == nil {
 		v := strings.TrimPrefix(def.Version, "v")
-		return v != "" && fetch.CompareTags(fetch.VersionTags, strings.TrimPrefix(r.Tag, "v"), v) > 0
+		tag := strings.TrimPrefix(r.Tag, "v")
+		if n, ok := buildNumber(tag); ok {
+			if m, ok := buildNumber(v); ok {
+				return n > m
+			}
+		}
+		return v != "" && fetch.CompareTags(fetch.VersionTags, tag, v) > 0
 	}
 	return compareInRepo(r, defRel) > 0
+}
+
+// buildNumber returns the build number of a build tag such as "b13171" or
+// "b13171-mix-ed41b12", and false for any other text.
+func buildNumber(v string) (int64, bool) {
+	if !buildPattern.MatchString(v) {
+		return 0, false
+	}
+	digits, _, _ := strings.Cut(v[1:], "-")
+	n, err := strconv.ParseInt(digits, 10, 64)
+	return n, err == nil
 }
 
 // hasAll reports whether every name is the name of one of the assets.
