@@ -16,10 +16,11 @@ You need:
 ## Turn on network mode
 
 1. On the laptop, run `spork password set`. Type the password twice.
-2. Set the workbench address. Use one of these methods:
-   - On the **Settings** page, set **Workbench address** to **Every network address**, and select **Save**.
-   - In a terminal, run `spork config set control.lan true`, then run `spork config set control.host 0.0.0.0`.
-3. Run `spork restart`. The change takes effect at the next start.
+2. On the **Settings** page, open **Gateway and network settings**.
+3. Set **Workbench address** to **Every network address**, and select **Save**.
+4. Run `spork restart`. The change takes effect at the next start.
+
+To set the address in a terminal instead, run `spork config set control.lan true`, then run `spork config set control.host 0.0.0.0`.
 
 Spork keeps the workbench on this machine when no password is set.
 
@@ -41,7 +42,7 @@ Workbench certificate
   Fingerprint  CC:DD:...:EE
 ```
 
-The **Certificate** card on the **Settings** page shows both fingerprints.
+The **Certificate** card under **Gateway and network settings** on the **Settings** page shows both fingerprints.
 
 ## Trust the workbench on the device
 
@@ -61,7 +62,7 @@ The workbench certificate changes when Spork issues it again. Read the fingerpri
 
 1. Get the file. Choose one:
    - On the laptop, run `spork cert export spork-ca.crt`.
-   - On the laptop, open the **Settings** page, and select **Download the certificate of the authority** in the **Certificate** card.
+   - On the laptop, open **Gateway and network settings** on the **Settings** page. Select **Download the certificate of the authority** in the **Certificate** card.
 2. Copy the file to the device by a means that you already trust, such as a cable or a sync folder
    that you already use. Do not download it through the workbench on the device.
 3. Install the file on the device, using the steps in the table.

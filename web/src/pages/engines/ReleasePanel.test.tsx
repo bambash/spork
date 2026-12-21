@@ -580,6 +580,23 @@ describe("the licence of the libraries that an install downloads", () => {
     expect(screen.getByRole("button", { name: "Update Basalt to 0.10.0" })).toBeEnabled();
   });
 
+  test("says that the release of an engine with bundled libraries includes them", async () => {
+    const llama: Engine = { ...basaltWithCopy, id: "llamacpp", name: "llama.cpp" };
+    const daemon = installDaemon(releasesOf([newer, older], { libraries_licence: librariesLicence }));
+    daemon.engines = [llama];
+    daemon.engineReleases.llamacpp = { ...daemon.engineReleases.basalt!, engine: "llamacpp" };
+    daemon.engineRepositories.llamacpp = { ...daemon.engineRepositories.llamacpp!, has_channel: true };
+    delete daemon.engineReleases.basalt;
+    await renderEngines(daemon);
+    expect(
+      await screen.findByText(
+        "The release of llama.cpp includes NVIDIA CUDA runtime libraries. The NVIDIA CUDA licence applies to them.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Spork downloads them from NVIDIA/)).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Read the licence/ })).toHaveAttribute("href", librariesLicence);
+  });
+
   test("shows no line for an engine whose install downloads no libraries", async () => {
     // The daemon leaves libraries_licence out for such an engine.
     await renderEngines(installDaemon(releasesOf([newer, older])));

@@ -26,6 +26,8 @@ export interface DisclosureProps {
   /** The heading level of the section variant. Default: 2. */
   readonly headingLevel?: 2 | 3 | 4 | undefined;
   readonly id?: string | undefined;
+  /** Shown inside the button, after the name, so it is part of the accessible name: for example, a status word. */
+  readonly status?: ReactNode;
   /** Shown beside the button, outside its name: for example, how many values changed. */
   readonly aside?: ReactNode;
   readonly children?: ReactNode;
@@ -48,6 +50,7 @@ export function Disclosure({
   variant = "inline",
   headingLevel = 2,
   id,
+  status,
   aside,
   children,
 }: DisclosureProps) {
@@ -60,6 +63,10 @@ export function Disclosure({
   const [everOpen, setEverOpen] = useState(defaultOpen || problems > 0);
   const isControlled = controlled !== undefined;
   const isOpen = isControlled ? controlled : ownOpen;
+  // Open by any means, the section has been open: its content stays mounted after a close.
+  if (isOpen && !everOpen) {
+    setEverOpen(true);
+  }
 
   // A count that goes from zero to more opens the section, once.
   const previous = useRef(problems);
@@ -69,7 +76,6 @@ export function Disclosure({
     previous.current = problems;
     if (problems > 0 && before === 0) {
       setOwnOpen(true);
-      setEverOpen(true);
       onOpenChange?.(true);
     }
   }, [problems, onOpenChange]);
@@ -77,9 +83,6 @@ export function Disclosure({
   const setOpen = (next: boolean): void => {
     if (!isControlled) {
       setOwnOpen(next);
-    }
-    if (next) {
-      setEverOpen(true);
     }
     onOpenChange?.(next);
   };
@@ -96,6 +99,7 @@ export function Disclosure({
     >
       <IconChevronRight size={16} className={styles.chevron} />
       <span className={styles.name}>{label}</span>
+      {status !== undefined ? <span className={styles.status}>{status}</span> : null}
       {problems > 0 ? (
         <span className={styles.problems}>
           <IconFailure size={16} label={t("field.error")} />

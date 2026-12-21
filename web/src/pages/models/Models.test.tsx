@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test } from "vitest";
 import { Router } from "wouter";
@@ -6,7 +6,7 @@ import { memoryLocation } from "wouter/memory-location";
 
 import { SESSION_KEY } from "../../api/session";
 import { ApiProvider } from "../../api/provider";
-import type { Model } from "../../api/types.gen";
+import { TopicPrepJob, type Model, type PrepJob } from "../../api/types.gen";
 import { PrefsProvider } from "../../app/prefs";
 import { signedInApi, testApi, type TestApi } from "../../test/api";
 import { FakeDaemon, fakeInstance, fakeModel } from "../../test/fakeDaemon";
@@ -19,6 +19,7 @@ afterEach(() => {
   current?.api.stop();
   current = null;
   window.localStorage.clear();
+  window.history.replaceState(null, "", "/");
 });
 
 type FetchOf = (input: string, init: RequestInit) => Promise<Response>;
@@ -136,6 +137,56 @@ async function openRow(user: User, name: string): Promise<HTMLElement> {
   return region;
 }
 
+/** The demo library and six more models: nine, so the Search filter shows. Invented values. */
+function libraryOfNine(): FakeDaemon {
+  const daemon = libraryDaemon();
+  daemon.models = [...daemon.models, ...manyModels(6)];
+  return daemon;
+}
+
+/** Opens a closed section of the page by the start of its button name, when it is closed. */
+async function openSection(user: User, name: string): Promise<void> {
+  const button = await screen.findByRole("button", { name: new RegExp(`^${name}`) });
+  if (button.getAttribute("aria-expanded") === "false") {
+    await user.click(button);
+  }
+}
+
+/** A prep job of the given state. Invented values. */
+function prepJob(state: string, id = "job-0001"): PrepJob {
+  return {
+    id, model_id: tern.id, source_title: tern.name, recipe_id: "", engine_version: "0.9.0",
+    output_name: "tern-9b", output_path: "/models/main/tern-9b.basalt", state, phase: "convert",
+    done_bytes: 0, total_bytes: 0, section: "", log_tail: [], warnings: [], code: "", message: "", detail: "",
+    pack_bytes: 0, started_at: "2026-03-04T12:00:00Z", ended_at: "",
+  } as PrepJob;
+}
+
+/** A fetch that answers the prep overview with the jobs that the test holds. The list may change. */
+function withPrep(daemon: FakeDaemon, jobs: PrepJob[]): FetchOf {
+  return async (input, init) => {
+    if (/\/api\/v1\/prep$/.test(new URL(input, "http://localhost").pathname)) {
+      const overview = { engine: { version: "0.9.0", converter: "ready" }, recipes: [], sources: [], jobs };
+      return new Response(JSON.stringify(overview), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    return daemon.fetch(input, init);
+  };
+}
+
+/** A fetch whose first read of the model folders fails, then answers as the daemon does. */
+function failFolderRead(daemon: FakeDaemon): FetchOf {
+  let failed = false;
+  return async (input, init) => {
+    const path = new URL(input, "http://localhost").pathname;
+    if (!failed && path === "/api/v1/settings/models" && (init.method ?? "GET") === "GET") {
+      failed = true;
+      const body = { error: { code: "internal", message: "The folders could not be read.", detail: {} } };
+      return new Response(JSON.stringify(body), { status: 500, headers: { "Content-Type": "application/json" } });
+    }
+    return daemon.fetch(input, init);
+  };
+}
+
 describe("Models", () => {
   test("lists every model as a row, and shows where its files are in the open row", async () => {
     const user = userEvent.setup();
@@ -158,7 +209,9 @@ describe("Models", () => {
   });
 
   test("sums the storage by format", async () => {
+    const user = userEvent.setup();
     await renderModels(libraryDaemon());
+    await openSection(user, "Disk space");
     const storage = await screen.findByRole("table", { name: "Models and their size on the disk, by format" });
     expect(within(storage).getByRole("row", { name: /GGUF/ })).toHaveTextContent("2");
     expect(within(storage).getByRole("row", { name: /GGUF/ })).toHaveTextContent("5.7 GB");
@@ -167,12 +220,16 @@ describe("Models", () => {
   });
 
   test("shows the empty library", async () => {
+    const user = userEvent.setup();
     const daemon = new FakeDaemon();
     daemon.models = [];
     await renderModels(daemon);
     expect(await screen.findByText("No model is on this machine yet.")).toBeInTheDocument();
+    expect(
+      screen.getByText("Download a model from the catalog, or add a folder that already holds models."),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("list", { name: LIST })).not.toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Model folders" })).toBeInTheDocument();
+    await openSection(user, "Model folders");
     expect(await screen.findByRole("textbox", { name: "Folder to add" })).toBeInTheDocument();
   });
 
@@ -196,7 +253,7 @@ describe("Models", () => {
 
   test("filters by engine, and clears the filters when nothing matches", async () => {
     const user = userEvent.setup();
-    await renderModels(libraryDaemon());
+    await renderModels(libraryOfNine());
     const list = await screen.findByRole("list", { name: LIST });
     await user.selectOptions(screen.getByRole("combobox", { name: "Engine" }), "basalt");
     await waitFor(() => expect(within(list).queryByRole("button", { name: /Tern 9B/ })).not.toBeInTheDocument());
@@ -205,7 +262,7 @@ describe("Models", () => {
     await user.type(screen.getByRole("searchbox", { name: "Search" }), "nothing-like-this");
     expect(await screen.findByText("No model matches.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Clear filters" }));
-    expect(await screen.findByText("Showing 3 of 3")).toBeInTheDocument();
+    expect(await screen.findByText("Showing 9 of 9")).toBeInTheDocument();
   });
 
   test("a closed row holds only its row button", async () => {
@@ -299,42 +356,193 @@ describe("Models", () => {
 
   test("an open row stays while the search does not match it", async () => {
     const user = userEvent.setup();
-    await renderModels(libraryDaemon());
+    await renderModels(libraryOfNine());
     const region = await openRow(user, "Tern 9B");
     await user.type(screen.getByRole("searchbox", { name: "Search" }), "plover");
     // Demo Chat 1B does not match, so its row leaves the list: the filter has applied.
     await waitFor(() => expect(screen.queryByText("Demo Chat 1B", { selector: "button span" })).not.toBeInTheDocument());
     expect(await rowButton("Tern 9B")).toHaveAttribute("aria-expanded", "true");
     expect(within(region).getByRole("textbox", { name: "Context length" })).toBeInTheDocument();
-    expect(screen.getByText("Showing 2 of 3")).toBeInTheDocument();
+    expect(screen.getByText("Showing 2 of 9")).toBeInTheDocument();
   });
 
   test("the count includes an open row that the filters do not match", async () => {
     const user = userEvent.setup();
-    await renderModels(libraryDaemon());
+    await renderModels(libraryOfNine());
     await openRow(user, "Tern 9B");
     await user.type(screen.getByRole("searchbox", { name: "Search" }), "plover");
-    expect(await screen.findByText("Showing 2 of 3")).toBeInTheDocument();
+    expect(await screen.findByText("Showing 2 of 9")).toBeInTheDocument();
   });
 
   test("with no match and an open row, the page shows the row and its count", async () => {
     const user = userEvent.setup();
-    await renderModels(libraryDaemon());
+    await renderModels(libraryOfNine());
     await openRow(user, "Tern 9B");
     await user.type(screen.getByRole("searchbox", { name: "Search" }), "nothing-like-this");
-    expect(await screen.findByText("Showing 1 of 3")).toBeInTheDocument();
+    expect(await screen.findByText("Showing 1 of 9")).toBeInTheDocument();
     expect(screen.queryByText("No model matches.")).not.toBeInTheDocument();
     expect(await rowButton("Tern 9B")).toHaveAttribute("aria-expanded", "true");
   });
 
   test("with no match and no open row, the page offers to clear the filters", async () => {
     const user = userEvent.setup();
-    await renderModels(libraryDaemon());
+    await renderModels(libraryOfNine());
     await screen.findByRole("list", { name: LIST });
     await user.type(screen.getByRole("searchbox", { name: "Search" }), "nothing-like-this");
     expect(await screen.findByText("No model matches.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Clear filters" }));
-    expect(await screen.findByText("Showing 3 of 3")).toBeInTheDocument();
+    expect(await screen.findByText("Showing 9 of 9")).toBeInTheDocument();
+  });
+
+  test("the page opens on the library, with Disk space, Prep and Model folders closed", async () => {
+    await renderModels(libraryDaemon());
+    const list = await screen.findByRole("list", { name: LIST });
+    for (const name of ["Disk space", "Prep", "Model folders"]) {
+      expect(screen.getByRole("button", { name: new RegExp(`^${name}`) })).toHaveAttribute("aria-expanded", "false");
+    }
+    const library = screen.getByRole("heading", { name: "Library" });
+    const disk = screen.getByRole("button", { name: /^Disk space/ });
+    expect(library.compareDocumentPosition(disk) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(list).toBeInTheDocument();
+  });
+
+  test("each closed section opens to its controls", async () => {
+    const user = userEvent.setup();
+    await renderModels(libraryDaemon());
+    await openSection(user, "Disk space");
+    expect(await screen.findByRole("table", { name: "Models and their size on the disk, by format" })).toBeInTheDocument();
+    await openSection(user, "Prep");
+    expect(await screen.findByText("Convert a GGUF model or a checkpoint into a Basalt pack.")).toBeInTheDocument();
+    await openSection(user, "Model folders");
+    expect(await screen.findByRole("textbox", { name: "Main folder" })).toHaveValue("/models/main");
+  });
+
+  test("with no main folder, Model folders is open and the empty state offers Choose a folder for models", async () => {
+    const daemon = new FakeDaemon();
+    daemon.models = [];
+    daemon.modelFolders = { dir: "", extra_dirs: [] };
+    await renderModels(daemon);
+    expect(await screen.findByText("Choose a main folder first. Spork downloads models into it.")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^Model folders/ })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: "Choose a folder for models" })).toBeInTheDocument();
+  });
+
+  test("Choose a folder for models moves the focus to Main folder", async () => {
+    const user = userEvent.setup();
+    const daemon = new FakeDaemon();
+    daemon.models = [];
+    daemon.modelFolders = { dir: "", extra_dirs: [] };
+    await renderModels(daemon);
+    // The folders open by themselves with no main folder. Wait for the read, then close them to see the hand-off.
+    await screen.findByText("Choose a main folder first. Spork downloads models into it.");
+    await user.click(screen.getByRole("button", { name: /^Model folders/ }));
+    expect(screen.getByRole("button", { name: /^Model folders/ })).toHaveAttribute("aria-expanded", "false");
+    await user.click(screen.getByRole("button", { name: "Choose a folder for models" }));
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Main folder" })).toHaveFocus());
+    expect(screen.getByRole("button", { name: /^Model folders/ })).toHaveAttribute("aria-expanded", "true");
+  });
+
+  test("the address with #folders opens Model folders", async () => {
+    window.history.replaceState(null, "", "#folders");
+    await renderModels(libraryDaemon());
+    expect(await screen.findByRole("button", { name: /^Model folders/ })).toHaveAttribute("aria-expanded", "true");
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Main folder" })).toHaveFocus());
+  });
+
+  test("Prep opens while a prep job runs", async () => {
+    const daemon = libraryDaemon();
+    await renderModels(daemon, withPrep(daemon, [prepJob("running")]));
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Prep/ })).toHaveAttribute("aria-expanded", "true"));
+  });
+
+  test("a job event after mount opens Prep, which was closed", async () => {
+    const daemon = libraryDaemon();
+    await renderModels(daemon, withPrep(daemon, []));
+    const prep = await screen.findByRole("button", { name: /^Prep/ });
+    expect(prep).toHaveAttribute("aria-expanded", "false");
+    // The overview may not be read yet when the event comes: the event repeats until it is.
+    await waitFor(() => {
+      act(() => daemon.publish(TopicPrepJob, prepJob("running")));
+      expect(screen.getByRole("button", { name: /^Prep/ })).toHaveAttribute("aria-expanded", "true");
+    });
+  });
+
+  test("closing Prep while a job runs and opening it again keeps its state", async () => {
+    const user = userEvent.setup();
+    const daemon = libraryDaemon();
+    await renderModels(daemon, withPrep(daemon, [prepJob("running")]));
+    const prep = await screen.findByRole("button", { name: /^Prep/ });
+    await waitFor(() => expect(prep).toHaveAttribute("aria-expanded", "true"));
+    const region = document.getElementById(prep.getAttribute("aria-controls") ?? "");
+    if (region === null) {
+      throw new Error("Prep has no region");
+    }
+    // The content of Prep is mounted while it is open. Its first element is the state to keep.
+    const content = region.firstElementChild;
+    expect(content).not.toBeNull();
+    await user.click(prep);
+    expect(prep).toHaveAttribute("aria-expanded", "false");
+    expect(region.firstElementChild).toBe(content);
+    await user.click(prep);
+    expect(prep).toHaveAttribute("aria-expanded", "true");
+    expect(region.firstElementChild).toBe(content);
+  });
+
+  test("a failed newest job counts on the Prep button, also when Prep is closed", async () => {
+    const user = userEvent.setup();
+    const daemon = libraryDaemon();
+    await renderModels(daemon, withPrep(daemon, [prepJob("failed")]));
+    const prep = await screen.findByRole("button", { name: /^Prep/ });
+    await waitFor(() => expect(prep).toHaveAccessibleName(/1 to fix/));
+    await user.click(prep);
+    expect(prep).toHaveAttribute("aria-expanded", "false");
+    expect(prep).toHaveAccessibleName(/1 to fix/);
+  });
+
+  test("a hash change on a mounted page opens Model folders and moves the focus", async () => {
+    await renderModels(libraryDaemon());
+    const folders = await screen.findByRole("button", { name: /^Model folders/ });
+    expect(folders).toHaveAttribute("aria-expanded", "false");
+    act(() => {
+      window.history.replaceState(null, "", "#folders");
+      window.dispatchEvent(new Event("hashchange"));
+    });
+    expect(folders).toHaveAttribute("aria-expanded", "true");
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Main folder" })).toHaveFocus());
+  });
+
+  test("a failed folder read with #folders takes no focus after a later retry", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "#folders");
+    const daemon = libraryDaemon();
+    await renderModels(daemon, failFolderRead(daemon));
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    await user.click(retry);
+    const main = await screen.findByRole("textbox", { name: "Main folder" });
+    expect(main).toHaveValue("/models/main");
+    expect(main).not.toHaveFocus();
+  });
+
+  test("a short list has no filters; a long list has Search; Format and Engine show with two values or more", async () => {
+    await renderModels(libraryDaemon());
+    await screen.findByRole("list", { name: LIST });
+    expect(screen.queryByRole("searchbox", { name: "Search" })).not.toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Format" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Engine" })).toBeInTheDocument();
+    current?.api.stop();
+    current = null;
+    await renderModels(libraryOfNine());
+    expect(await screen.findByRole("searchbox", { name: "Search" })).toBeInTheDocument();
+  });
+
+  test("a list of one format and one engine shows no filter row", async () => {
+    const daemon = new FakeDaemon();
+    daemon.models = [tern, { ...tern, id: "gguf-tern-9b-second", name: "Tern 9B Second", path: "/models/main/tern-second.gguf" }];
+    await renderModels(daemon);
+    await screen.findByRole("list", { name: LIST });
+    expect(screen.queryByRole("searchbox", { name: "Search" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Format" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Engine" })).not.toBeInTheDocument();
   });
 
   test("Escape on the row button closes the row and returns the focus to it", async () => {
@@ -437,7 +645,9 @@ describe("Models", () => {
 
 describe("the model folders", () => {
   test("shows the folders that Spork scans", async () => {
+    const user = userEvent.setup();
     await renderModels();
+    await openSection(user, "Model folders");
     expect(await screen.findByRole("textbox", { name: "Main folder" })).toHaveValue("/models/main");
     const list = screen.getByRole("list", { name: "Other folders" });
     expect(within(list).getByText("/models/more")).toBeInTheDocument();
@@ -447,6 +657,7 @@ describe("the model folders", () => {
     const daemon = new FakeDaemon();
     const user = userEvent.setup();
     await renderModels(daemon);
+    await openSection(user, "Model folders");
     await screen.findByRole("list", { name: LIST });
     const before = daemon.modelReads;
     await user.type(await screen.findByRole("textbox", { name: "Folder to add" }), " /models/new ");
@@ -464,6 +675,7 @@ describe("the model folders", () => {
     const daemon = new FakeDaemon();
     const user = userEvent.setup();
     await renderModels(daemon);
+    await openSection(user, "Model folders");
     await user.click(await screen.findByRole("button", { name: "Remove /models/more" }));
     await waitFor(() => expect(daemon.folderSaves).toEqual([{ dir: "/models/main", extra_dirs: [] }]));
     expect(await screen.findByText("No other folder is set.")).toBeInTheDocument();
@@ -475,6 +687,7 @@ describe("the model folders", () => {
     daemon.refuseFolders = { status: 400, code: "folder_not_found", message, field: "extra_dirs" };
     const user = userEvent.setup();
     await renderModels(daemon);
+    await openSection(user, "Model folders");
     const field = await screen.findByRole("textbox", { name: "Folder to add" });
     await user.type(field, "/models/nothing");
     await user.click(screen.getByRole("button", { name: "Add" }));
@@ -488,6 +701,7 @@ describe("the model folders", () => {
     daemon.refuseFolders = { status: 400, code: "path_not_absolute", message: "models.dir is not a full path.", field: "dir" };
     const user = userEvent.setup();
     await renderModels(daemon);
+    await openSection(user, "Model folders");
     const field = await screen.findByRole("textbox", { name: "Main folder" });
     await user.clear(field);
     await user.type(field, "models");
@@ -500,6 +714,7 @@ describe("the model folders", () => {
     const daemon = new FakeDaemon();
     const user = userEvent.setup();
     await renderModels(daemon);
+    await openSection(user, "Model folders");
     await screen.findByRole("textbox", { name: "Folder to add" });
     await user.click(screen.getByRole("button", { name: "Add" }));
     expect(await screen.findByText("Type the full path of a folder.")).toBeInTheDocument();
@@ -510,6 +725,7 @@ describe("the model folders", () => {
     const daemon = new FakeDaemon();
     const user = userEvent.setup();
     await renderModels(daemon);
+    await openSection(user, "Model folders");
     await screen.findByRole("list", { name: LIST });
     const before = daemon.modelReads;
     await user.click(await screen.findByRole("button", { name: "Scan again" }));

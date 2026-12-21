@@ -1,5 +1,5 @@
 import { useIsFetching, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useState, type FormEvent, type ReactNode, type Ref } from "react";
 
 import { queryKeys } from "../../api/queries";
 import type { ModelFolders, ModelFoldersRequest } from "../../api/types.gen";
@@ -24,7 +24,7 @@ import styles from "./Models.module.css";
 type Action = "main" | "add" | "remove";
 
 /** The folders and their controls. It mounts when the saved folders are there. */
-function FolderForm({ saved }: { readonly saved: ModelFolders }) {
+function FolderForm({ saved, mainRef }: { readonly saved: ModelFolders; readonly mainRef: Ref<HTMLInputElement> | undefined }) {
   const t = useT();
   const save = useSaveModelFolders();
   const queryClient = useQueryClient();
@@ -85,6 +85,7 @@ function FolderForm({ saved }: { readonly saved: ModelFolders }) {
       <p className={styles.quiet}>{t("models.folders.intro")}</p>
       <form className={styles.form} onSubmit={onMain} noValidate>
         <TextField
+          ref={mainRef}
           label={t("models.folders.main")}
           hint={t("models.folders.main.hint")}
           error={mainError}
@@ -157,8 +158,14 @@ function FolderForm({ saved }: { readonly saved: ModelFolders }) {
   );
 }
 
+/** Props of the model folders. */
+export interface FoldersProps {
+  /** Gives the caller the Main folder field, to move the focus to it. */
+  readonly mainRef?: Ref<HTMLInputElement> | undefined;
+}
+
 /** The model folders: the folders that Spork scans, and the controls that change them. */
-export function Folders() {
+export function Folders({ mainRef }: FoldersProps) {
   const t = useT();
   const folders = useModelFolders();
   let body: ReactNode;
@@ -189,7 +196,7 @@ export function Folders() {
       </p>
     );
   } else {
-    body = <FolderForm saved={folders.data} />;
+    body = <FolderForm saved={folders.data} mainRef={mainRef} />;
   }
   return <>{body}</>;
 }

@@ -517,6 +517,21 @@ describe("the one-click update needs a release that is known to be verified", ()
 });
 
 describe("the update notice of an engine that needs a confirmation", () => {
+  test("shows no one-click button after a failed read of the releases", async () => {
+    const daemon = withNotifications();
+    daemon.engineReleases.basalt = {
+      ...daemon.engineReleases.basalt!,
+      install: { advanced: true, needs_confirm: true, download_bytes: 0, disk_bytes: 0, minutes: 0, hosts: [], unpinned_packages: false },
+    };
+    daemon.notifications = [updateNote()];
+    daemon.engineInstallService = "off";
+    await renderApp(daemon);
+    const region = await popupRegion();
+    expect(await within(region).findByRole("link", { name: "View" })).toBeInTheDocument();
+    expect(within(region).queryByRole("button", { name: "Update Basalt to 0.10.0" })).not.toBeInTheDocument();
+    expect(daemon.installRequests).toEqual([]);
+  });
+
   test("shows no one-click button, and View leads to the Engines page", async () => {
     const daemon = withNotifications();
     daemon.engineReleases.basalt = {

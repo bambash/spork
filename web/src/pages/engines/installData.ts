@@ -3,6 +3,7 @@
 
 import { useMutation, useQuery, useQueryClient, type UseMutationResult, type UseQueryResult } from "@tanstack/react-query";
 
+import { ApiError } from "../../api/errors";
 import { useApiClient, useSessionState } from "../../api/provider";
 import { queryKeys } from "../../api/queries";
 import {
@@ -89,6 +90,12 @@ export function useStartInstall(engineId: string): UseMutationResult<EngineInsta
   return useMutation({
     mutationFn: (body: EngineInstallRequest) =>
       client.request<EngineInstall>("POST", `${enginePath(engineId)}/installs`, { body }),
+    onError: (error) => {
+      // A refusal for a missing confirmation means the page held stale facts: the next read brings the current ones.
+      if (error instanceof ApiError && error.code === CodeEngineInstallUnconfirmed) {
+        void queryClient.invalidateQueries({ queryKey: [...queryKeys.engineReleases, engineId] });
+      }
+    },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: [...queryKeys.engineInstalls, engineId] });
     },

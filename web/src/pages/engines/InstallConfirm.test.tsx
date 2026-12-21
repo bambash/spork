@@ -138,16 +138,45 @@ describe("the confirmation of an install that needs one", () => {
     expect(daemon.installRequests).toEqual([]);
   });
 
-  test("focus goes to the dialog on open and back to the row button on Cancel", async () => {
+  test("focus goes to Cancel on open and back to the row button on Cancel", async () => {
     const daemon = installDaemon(releasesOf([newer, older], { install: confirmFacts }));
     const user = userEvent.setup();
     await renderEngines(daemon);
     const button = await screen.findByRole("button", { name: updateButton });
     await user.click(button);
     const dialog = await screen.findByRole("alertdialog", { name: "Install Basalt 0.10.0?" });
-    expect(dialog).toHaveFocus();
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(button).toHaveFocus());
+  });
+
+  test("Escape and the close button send nothing", async () => {
+    const daemon = installDaemon(releasesOf([newer, older], { install: confirmFacts }));
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    await user.click(await screen.findByRole("button", { name: updateButton }));
+    await screen.findByRole("alertdialog", { name: "Install Basalt 0.10.0?" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+
+    await user.click(await screen.findByRole("button", { name: updateButton }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Install Basalt 0.10.0?" });
+    await user.click(within(dialog).getByRole("button", { name: /close/i }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(daemon.installRequests).toEqual([]);
+  });
+
+  test("a refusal for a missing confirmation reads the releases again", async () => {
+    const daemon = installDaemon(releasesOf([newer, older], { install: confirmFacts }));
+    daemon.refuseInstall = { status: 409, code: "engine_install_unconfirmed", message: "The install needs a confirmation." };
+    const user = userEvent.setup();
+    await renderEngines(daemon);
+    await user.click(await screen.findByRole("button", { name: updateButton }));
+    const dialog = await screen.findByRole("alertdialog", { name: "Install Basalt 0.10.0?" });
+    const reads = daemon.releaseReads.length;
+    await user.click(within(dialog).getByRole("button", { name: "Install" }));
+    await screen.findByRole("alert");
+    await waitFor(() => expect(daemon.releaseReads.length).toBeGreaterThan(reads));
   });
 
   test("shows sizes and hosts from the facts", async () => {
@@ -157,7 +186,7 @@ describe("the confirmation of an install that needs one", () => {
     await user.click(await screen.findByRole("button", { name: updateButton }));
     const dialog = await screen.findByRole("alertdialog", { name: "Install Basalt 0.10.0?" });
     expect(within(dialog).getByText("Download: about 5 GB.")).toBeInTheDocument();
-    expect(within(dialog).getByText(/^Disk space: about 10 GB, plus about 32 GB/)).toBeInTheDocument();
+    expect(within(dialog).getByText("Disk space: about 10 GB.")).toBeInTheDocument();
     expect(within(dialog).getByText("Time: about 30 minutes.")).toBeInTheDocument();
     const hosts = within(dialog).getByText("files.example.invalid").closest("ul");
     expect(hosts?.tagName).toBe("UL");

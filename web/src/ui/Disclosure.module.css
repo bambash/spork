@@ -66,12 +66,25 @@
   transform: rotate(90deg);
 }
 
+/* The name takes the rest of the row beside the arrow, and wraps inside itself.
+   Its basis is 0, so a long name never moves the arrow to a line of its own.
+   The status and the count keep their width and wrap to the next line only
+   when the name leaves no room for them. */
 .name {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.status {
+  display: inline-flex;
+  flex: none;
   min-width: 0;
 }
 
 .problems {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 0.375rem;
   color: var(--beet);

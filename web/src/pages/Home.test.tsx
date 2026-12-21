@@ -1,4 +1,5 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
@@ -18,6 +19,12 @@ import {
 import { settle, settleUntil } from "../test/sessionEnv";
 import { formatDate } from "../ui/format";
 import { Home } from "./Home";
+
+/** Opens About this Spork, as a person does. The section starts closed. */
+async function openAbout(): Promise<HTMLElement> {
+  await userEvent.setup().click(screen.getByRole("button", { name: "About this Spork" }));
+  return screen.getByRole("group", { name: "About this Spork" });
+}
 
 let current: TestApi | null = null;
 
@@ -103,6 +110,12 @@ describe("Home", () => {
     expect(screen.queryByRole("article")).not.toBeInTheDocument();
   });
 
+  test("keeps About this Spork closed until a person opens it", () => {
+    renderHome();
+    expect(screen.getByRole("button", { name: "About this Spork" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("group", { name: "About this Spork" })).not.toBeInTheDocument();
+  });
+
   test("gives every part a heading of the same level, and the grade card names itself", () => {
     renderHome();
     expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual([
@@ -131,7 +144,7 @@ describe("Home", () => {
     const daemon = new FakeDaemon();
     daemon.meta = { ...daemon.meta, version: "0.9.1", control_port: 49152, gateway_port: 49153, home: "/home/sample/spork" };
     await renderSignedIn(daemon);
-    const about = screen.getByRole("region", { name: "About this Spork" });
+    const about = await openAbout();
     await waitFor(() => expect(within(about).getByText("0.9.1")).toBeInTheDocument());
     const value = (label: string) => within(about).getByText(label).closest("div")?.querySelector("dd")?.textContent;
     expect(value("Workbench and API port")).toBe("49152");
@@ -148,7 +161,7 @@ describe("Home", () => {
       spork_update: { version: "0.9.2", url: "https://github.com/bambash/spork/releases/tag/v0.9.2" },
     };
     await renderSignedIn(daemon);
-    const about = screen.getByRole("region", { name: "About this Spork" });
+    const about = await openAbout();
     await waitFor(() =>
       expect(within(about).getByRole("link", { name: /^Spork 0\.9\.2 is available/ })).toHaveAttribute(
         "href",
@@ -157,22 +170,22 @@ describe("Home", () => {
     );
   });
 
-  test("shows a dash, not a guess, before the meta arrives", () => {
+  test("shows a dash, not a guess, before the meta arrives", async () => {
     renderHome();
-    const about = screen.getByRole("region", { name: "About this Spork" });
+    const about = await openAbout();
     expect(within(about).getAllByText("No reading yet")).toHaveLength(5);
   });
 
-  test("links to the licence and credits", () => {
+  test("links to the licence and credits", async () => {
     renderHome();
-    const about = screen.getByRole("region", { name: "About this Spork" });
+    const about = await openAbout();
     expect(within(about).getByRole("link", { name: "Licence and credits" })).toHaveAttribute("href", "/about");
   });
 
   test("says that the live updates reconnect after a break", async () => {
     const daemon = new FakeDaemon();
     await renderSignedIn(daemon);
-    const about = screen.getByRole("region", { name: "About this Spork" });
+    const about = await openAbout();
     await waitFor(() => expect(within(about).getByText("Connected")).toBeInTheDocument());
     daemon.mode = "down";
     daemon.closeStreams();

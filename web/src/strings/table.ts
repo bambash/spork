@@ -203,6 +203,7 @@ export const table = {
   "home.start.connect.todo": "Set up a coding agent or a chat client to use the gateway.",
   "home.start.connect.done": "{tool} is set up.",
   "action.findModel": "Find a model",
+  "action.addFolder": "Add a folder",
   "action.chooseModelsFolder": "Choose a folder for models",
   "action.openIntegrations": "Open Integrations",
   "action.connectClient": "Connect a client",
@@ -386,6 +387,13 @@ export const table = {
   "settings.gateway.fallback.body":
     "The saved address is {host}, but no API key existed when Spork started, so the gateway listens on 127.0.0.1. Create a key, then save the address again.",
 
+  // The Settings page: the client address first, the network settings in a disclosure.
+  "settings.connect.title": "Connect a client",
+  "settings.connect.integrations": "To set up a coding agent, use the Integrations page.",
+  "settings.network.title": "Gateway and network settings",
+  "settings.network.description": "Address, port, load on demand, use from other devices, password and certificate.",
+  "settings.network.open": "Other devices can reach this Spork. The gateway or the workbench listens on the network.",
+
   // The Settings page: the API keys of the gateway.
   "settings.keys.title": "API keys",
   "settings.keys.intro":
@@ -428,8 +436,8 @@ export const table = {
   "models.reading": "Reading the list of models",
   "models.failed": "The list of models could not be read.",
   "models.empty": "No model is on this machine yet.",
-  "models.emptyHint":
-    "Spork lists the GGUF files, Basalt packs and safetensors checkpoints in the model folders and in their subfolders, two levels deep. Add a folder below.",
+  "models.emptyHint": "Download a model from the catalog, or add a folder that already holds models.",
+  "models.empty.noFolder": "Choose a main folder first. Spork downloads models into it.",
   "models.search": "Search",
   "models.search.hint": "Matches the name, the ID and the location.",
   "models.filter.format": "Format",
@@ -447,13 +455,15 @@ export const table = {
   "models.path.label": "Files",
   "models.loadStarted": "{model} is loading.",
   "models.loadStarted.body": "Serve shows its progress and the engine log.",
-  "models.storage.title": "Storage",
+  "models.storage.title": "Disk space",
+  "models.storage.description": "The size of the models by format and by folder, and the duplicates.",
   "models.storage.caption": "Models and their size on the disk, by format",
   "models.storage.count": "Models",
   "models.storage.total": "All formats",
   "models.folders.title": "Model folders",
   "models.folders.intro":
     "Spork reads models from these folders and from their subfolders, two levels deep. A change takes effect at once.",
+  "models.folders.summary": "The main folder for downloads, and the folders that Spork reads.",
   "models.folders.reading": "Reading the model folders",
   "models.folders.readFailed": "The model folders could not be read.",
   "models.folders.notAvailable.title": "Model folders are not available",
@@ -651,6 +661,8 @@ export const table = {
   "doctor.notAvailable.title": "Doctor is not available",
   "doctor.notAvailable.body": "This Spork runs without the doctor, so it cannot check this machine.",
   "doctor.runFailed": "The checks did not run again.",
+  "doctor.attention.title": "Needs attention",
+  "doctor.attention.none": "No finding needs attention.",
   "doctor.empty": "The report holds no findings.",
   "doctor.counts": "Findings by status",
   "doctor.status.ok": "OK",
@@ -995,6 +1007,8 @@ export const table = {
   "integrations.intro":
     "Spork changes the settings of another program only after you see the change. It keeps a copy of the file first, and Undo puts the copy back.",
   "integrations.gateway": "Gateway address: {url}",
+  "integrations.notFound.title": "Agents that are not on this machine ({count})",
+  "integrations.noModel": "Load a model on Serve first. The setup writes the name of the loaded model.",
   "integrations.empty": "Spork knows no integrations yet.",
   "integrations.state.ready": "Found, not set up",
   "integrations.state.applied": "Set up",
@@ -1039,6 +1053,11 @@ export const table = {
   "discover.search.format": "Format",
   "discover.search.task": "Task",
   "discover.search.sort": "Order",
+  "discover.search.options": "Search options",
+  "discover.noFolder.title": "Choose a folder for models before you download.",
+  "discover.noFolder.body": "Spork downloads into the main folder. Set it under Model folders on the Models page.",
+  "discover.download.noFolder": "Choose a main folder for models first.",
+  "discover.noEngine": "These models need an engine to run. Install Basalt on the Engines page.",
   "discover.search.privacy":
     "Spork sends the search text and the filters to the Hugging Face Hub when you press Search, and nothing else.",
   "discover.search.error": "The search did not work.",
@@ -1249,6 +1268,7 @@ export const table = {
   "catalog.note": "Note: {note}",
   "catalog.source": "Source: {source}",
   "catalog.speeds.caption": "Measured speeds in tokens per second: {family}, {variant}",
+  "catalog.speeds.title": "Measured speeds",
   "catalog.col.measuredOn": "Measured on",
   "catalog.col.source": "Source",
   "catalog.workload.conversation": "Conversation",
@@ -1509,7 +1529,7 @@ export const table = {
   "engines.install.confirm.title": "Install {engine} {version}?",
   "engines.install.confirm.from": "{engine} {version} comes from {repo}.",
   "engines.install.confirm.download": "Download: about {size}.",
-  "engines.install.confirm.disk": "Disk space: about {size}, plus about 32 GB for the cache of the first start of a model.",
+  "engines.install.confirm.disk": "Disk space: about {size}.",
   "engines.install.confirm.time": "Time: about {minutes} minutes.",
   "engines.install.confirm.hosts": "Spork downloads from:",
   "engines.install.confirm.thirdParty": "This installs third-party code. No key that Spork pins signs it.",
@@ -1700,6 +1720,8 @@ export const table = {
   "engines.release.confirm.back": "Do not install",
   "engines.release.librariesNotice":
     "If no copy of {engine} on this laptop has the cuBLAS libraries, Spork downloads them from NVIDIA. The NVIDIA CUDA licence applies to them.",
+  "engines.release.librariesIncluded":
+    "The release of {engine} includes NVIDIA CUDA runtime libraries. The NVIDIA CUDA licence applies to them.",
   "engines.release.librariesLicence": "Read the licence",
   "engines.source.upstream": "Upstream",
   "engines.source.unsloth": "Unsloth",

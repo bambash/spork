@@ -11,6 +11,7 @@ import { Link } from "../ui/Link";
 import { Meter } from "../ui/Meter";
 import { Notice } from "../ui/Notice";
 import { Plate, PlateBar } from "../ui/Plate";
+import { Disclosure } from "../ui/Disclosure";
 import { Section } from "../ui/Section";
 import { AttentionList } from "./doctor/Attention";
 import { attentionFindings, gradeOf, useDoctorReport } from "./doctor/report";
@@ -39,7 +40,7 @@ function AboutSpork() {
   const data = meta.data;
   const live = stream === "off" ? null : liveText[stream];
   return (
-    <Section title={t("home.about.title")}>
+    <Disclosure variant="section" label={t("home.about.title")} problems={meta.isError ? 1 : 0}>
       {meta.isError ? <Notice kind="failure" title={t("home.about.failed")} /> : null}
       <LeaderList
         unknownText={t("reading.none")}
@@ -71,7 +72,7 @@ function AboutSpork() {
       <p className={styles.hint}>
         <Link href="/about">{t("home.about.credits")}</Link>
       </p>
-    </Section>
+    </Disclosure>
   );
 }
 

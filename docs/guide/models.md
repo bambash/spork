@@ -26,15 +26,21 @@ Spork has two kinds of model folder:
 To set the folders:
 
 1. Open the **Models** page.
-2. Under **Model folders**, type the full path of the main folder.
-3. Add other folders, such as a folder that another program downloads into.
-4. Save. The change takes effect at once.
+2. Select **Model folders**. The section opens by itself when no main folder is set.
+3. Type the full path of the main folder, then select **Save**. The change takes effect at once.
+4. To add another folder, such as one that another program downloads into, type its full path, then
+   select **Add**.
 
 You can also set them with `spork config set models.dir <folder>` and
 `spork config set models.extra_dirs <folder> <folder>`. Restart Spork after such a change.
 
-The **Models** page also shows how much space each folder takes, and models that were downloaded more
-than once.
+The **Models** page lists the models first. These sections are closed until you select them:
+
+| Section | Shows |
+|---|---|
+| **Disk space** | The size of each format and each folder, and the models that were downloaded more than once. |
+| **Prep** | The conversion of a model into a Basalt pack. It opens when a conversion runs. |
+| **Model folders** | The main folder and the other folders. It opens when no main folder is set. |
 
 To load a model from the **Library**, select the model, then select **Load**. Its row also shows where its files are. Select **Advanced settings** in the row to change its launch settings.
 
@@ -48,8 +54,8 @@ Spork fetches no newer copy.
 ## Search Hugging Face
 
 1. Open the **Discover** page.
-2. Under **Search the Hugging Face Hub**, type a search, pick a format, and select **Search**.
-   Spork asks the Hub only when you search.
+2. Under **Search the Hugging Face Hub**, type a search and select **Search**. Spork asks the Hub only
+   when you search. To filter by format, task, or order, open **Search options** first.
 3. Open a result to see its model card and its **Choices**: the files or sets of files that you can
    download.
 
@@ -65,7 +71,8 @@ request, and it never stores, prints, or logs the token.
 
 ## Download a model
 
-1. Choose the main models folder first. A download needs it.
+1. Choose the main models folder first. A download needs it. Until you do, each **Download** is off,
+   and the page links to **Model folders**.
 2. On the **Discover** page, open a repo and select **Download** on a choice.
 3. Follow the download in the **Downloads** list.
 

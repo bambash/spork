@@ -4,7 +4,9 @@ import { useMeta } from "../../api/provider";
 import type { CatalogFamily, CatalogMeasurement, CatalogVariant, HubDownloadList } from "../../api/types.gen";
 import { useT } from "../../strings";
 import { Button } from "../../ui/Button";
+import { Disclosure } from "../../ui/Disclosure";
 import { sizeText } from "../../ui/format";
+import { Link } from "../../ui/Link";
 import { Notice } from "../../ui/Notice";
 import { Section } from "../../ui/Section";
 import { Spinner } from "../../ui/Spinner";
@@ -32,6 +34,10 @@ interface DownloadContext {
   readonly downloads: boolean;
   /** The download list, or undefined while it is not read. */
   readonly list: HubDownloadList | undefined;
+  /** The main models folder is not set: a download cannot start. */
+  readonly noMainFolder: boolean;
+  /** The folder settings are still read: a download waits, with no reason yet. */
+  readonly folderPending: boolean;
 }
 
 /**
@@ -42,7 +48,13 @@ interface DownloadContext {
  * repo view. The catalog shows nothing when the daemon has no catalog, when
  * the route answers not_available, or when the catalog has no family.
  */
-export function CatalogView() {
+export function CatalogView({
+  noMainFolder = false,
+  folderPending = false,
+}: {
+  readonly noMainFolder?: boolean | undefined;
+  readonly folderPending?: boolean | undefined;
+}) {
   const t = useT();
   const meta = useMeta();
   const features = meta.data?.features ?? [];
@@ -72,7 +84,7 @@ export function CatalogView() {
       </Notice>
     );
   } else {
-    const context: DownloadContext = { downloads, list: list.data };
+    const context: DownloadContext = { downloads, list: list.data, noMainFolder, folderPending };
     body = (
       <>
         <p className={styles.hint}>{t("catalog.intro")}</p>
@@ -145,10 +157,12 @@ function Variant({ family, variant, context }: VariantProps) {
         </p>
       )}
       {variant.measurements.length === 0 ? null : (
-        <Speeds
-          caption={t("catalog.speeds.caption", { family: family.name, variant: title })}
-          measurements={variant.measurements}
-        />
+        <Disclosure label={t("catalog.speeds.title")}>
+          <Speeds
+            caption={t("catalog.speeds.caption", { family: family.name, variant: title })}
+            measurements={variant.measurements}
+          />
+        </Disclosure>
       )}
       <VariantDownload family={family} title={title} variant={variant} context={context} />
     </article>
@@ -210,8 +224,10 @@ interface VariantDownloadProps {
  */
 function VariantDownload({ family, title, variant, context }: VariantDownloadProps) {
   const t = useT();
-  const { downloads, list } = context;
+  const { downloads, list, noMainFolder, folderPending } = context;
   const add = useAddDownload();
+  const reasonId = useId();
+  const blocked = noMainFolder || folderPending;
   if (variant.download === null) {
     return <p className={styles.quiet}>{t("catalog.download.none")}</p>;
   }
@@ -228,14 +244,20 @@ function VariantDownload({ family, title, variant, context }: VariantDownloadPro
         <div className={styles.downloadAction}>
           <Button
             size="small"
-            disabled={listed}
+            disabled={listed || blocked}
             busy={add.isPending}
             aria-label={t("catalog.download.named", { family: family.name, variant: title })}
+            aria-describedby={noMainFolder ? reasonId : undefined}
             onClick={() => add.mutate(request)}
           >
             {t("action.download")}
           </Button>
-          {listed ? <span className={styles.quiet}>{t("discover.download.inList")}</span> : null}
+          {noMainFolder ? (
+            <span id={reasonId} className={styles.quiet}>
+              {t("discover.download.noFolder")} <Link href="/models#folders">{t("action.chooseModelsFolder")}</Link>
+            </span>
+          ) : null}
+          {listed && !blocked ? <span className={styles.quiet}>{t("discover.download.inList")}</span> : null}
         </div>
       ) : (
         <p className={styles.quiet}>{t("discover.choices.noDownloads")}</p>

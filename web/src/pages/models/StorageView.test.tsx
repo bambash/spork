@@ -19,6 +19,15 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
+/** Opens Disk space, the closed section of the page that holds the storage. */
+async function openDiskSpace(): Promise<void> {
+  const user = userEvent.setup();
+  const button = await screen.findByRole("button", { name: "Disk space" });
+  if (button.getAttribute("aria-expanded") === "false") {
+    await user.click(button);
+  }
+}
+
 async function renderModels(daemon: FakeDaemon) {
   current = await signedInApi(daemon);
   const { hook } = memoryLocation({ path: "/models" });
@@ -138,6 +147,7 @@ function storageDaemon(): FakeDaemon {
 describe("Storage view", () => {
   test("shows each folder with the space of its disk and its models by size", async () => {
     await renderModels(storageDaemon());
+    await openDiskSpace();
     const main = await screen.findByRole("table", { name: "Models in /models/main, largest first" });
     const rows = within(main).getAllByRole("row");
     expect(rows[1]).toHaveTextContent("Tern 9B");
@@ -154,6 +164,7 @@ describe("Storage view", () => {
 
   test("the table is stacked, and its actions keep their names", async () => {
     await renderModels(storageDaemon());
+    await openDiskSpace();
     const more = await screen.findByRole("table", { name: "Models in /models/more, largest first" });
     const row = within(more).getByRole("row", { name: /Plover 3B/ });
     const labels = Array.from(row.children, (cell) => cell.querySelector('[aria-hidden="true"]')?.textContent);
@@ -164,12 +175,14 @@ describe("Storage view", () => {
 
   test("offers Delete only for a model of the main folder", async () => {
     await renderModels(storageDaemon());
+    await openDiskSpace();
     expect(await screen.findByRole("button", { name: "Delete Tern 9B from this folder" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Delete Plover 3B from this folder" })).not.toBeInTheDocument();
   });
 
   test("says why a model of a read-only folder has no Delete", async () => {
     await renderModels(storageDaemon());
+    await openDiskSpace();
     const more = await screen.findByRole("table", { name: "Models in /models/more, largest first" });
     const row = within(more).getByRole("row", { name: /Plover 3B/ });
     expect(row).toHaveTextContent("Spork deletes only in the main models folder.");
@@ -180,6 +193,7 @@ describe("Storage view", () => {
     const user = userEvent.setup();
     const daemon = storageDaemon();
     await renderModels(daemon);
+    await openDiskSpace();
     await user.click(await screen.findByRole("button", { name: "Delete Tern 9B from this folder" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Delete Tern 9B?" });
     const reads = daemon.storageReads;
@@ -189,6 +203,7 @@ describe("Storage view", () => {
 
   test("names the models downloaded more than once from one repo", async () => {
     await renderModels(storageDaemon());
+    await openDiskSpace();
     const table = await screen.findByRole("table", {
       name: "Models that Spork downloaded more than once from the same repo",
     });
@@ -202,6 +217,7 @@ describe("Storage view", () => {
     const daemon = storageDaemon();
     daemon.storageService = "off";
     await renderModels(daemon);
+    await openDiskSpace();
     await screen.findByRole("list", { name: "Models that Spork found on this machine" });
     expect(screen.queryByText("Spork could not measure the model folders.")).not.toBeInTheDocument();
     expect(screen.queryByRole("table", { name: "Models in /models/main, largest first" })).not.toBeInTheDocument();
@@ -211,12 +227,14 @@ describe("Storage view", () => {
     const daemon = storageDaemon();
     daemon.instances = [fakeInstance({ state: "ready", id: "i-tern", model: tern.id })];
     await renderModels(daemon);
+    await openDiskSpace();
     expect(await screen.findByRole("button", { name: "Delete Tern 9B from this folder" })).toBeDisabled();
   });
 
   test("reads the storage again on each visit of the page", async () => {
     const daemon = storageDaemon();
     const first = await renderModels(daemon);
+    await openDiskSpace();
     await screen.findByRole("table", { name: "Models in /models/main, largest first" });
     const reads = daemon.storageReads;
     const api = current?.api;
@@ -225,6 +243,7 @@ describe("Storage view", () => {
     }
     first.unmount();
     visit(api);
+    await openDiskSpace();
     await screen.findByRole("table", { name: "Models in /models/main, largest first" });
     await waitFor(() => expect(daemon.storageReads).toBeGreaterThan(reads));
   });

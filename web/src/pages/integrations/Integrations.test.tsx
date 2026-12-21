@@ -39,8 +39,16 @@ function card(title: string): Promise<HTMLElement> {
   return screen.findByRole("group", { name: title });
 }
 
+/** Opens the disclosure of the agents that are not on this machine, as a person does. */
+async function openNotFound(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+  const button = await screen.findByRole("button", { name: /Agents that are not on this machine/ });
+  expect(button).toHaveAttribute("aria-expanded", "false");
+  await user.click(button);
+}
+
 describe("the Integrations page", () => {
-  test("shows each tool with its state in words, its file, its docs link and date, and the snippet", async () => {
+  test("shows the agents on this machine first, and the missing ones in a closed disclosure with their count", async () => {
+    const user = userEvent.setup();
     await renderIntegrations();
     const claude = await card("Claude Code");
     expect(within(claude).getByText("Found, not set up")).toBeInTheDocument();
@@ -51,12 +59,27 @@ describe("the Integrations page", () => {
     );
     expect(within(claude).getByText(/ANTHROPIC_AUTH_TOKEN/)).toBeInTheDocument();
     expect(within(claude).getByRole("button", { name: /copy/i })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Agents that are not on this machine (1)" })).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Example Tool" })).not.toBeInTheDocument();
+    await openNotFound(user);
     const example = await card("Example Tool");
     expect(within(example).getByText("Not found")).toBeInTheDocument();
   });
 
-  test("the not-found card has no Preview and no Apply", async () => {
+  test("the card of the agents on this machine shows its state, and the page says to load a model first", async () => {
     await renderIntegrations();
+    const claude = await card("Claude Code");
+    expect(within(claude).getByText("/home/example/.claude/settings.json")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Load a model on Serve first. The setup writes the name of the loaded model."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open Serve" })).toHaveAttribute("href", "/serve");
+  });
+
+  test("the not-found card has no Preview and no Apply", async () => {
+    const user = userEvent.setup();
+    await renderIntegrations();
+    await openNotFound(user);
     const example = await card("Example Tool");
     expect(within(example).queryByRole("button", { name: "Preview" })).toBeNull();
     expect(within(example).queryByRole("button", { name: "Apply" })).toBeNull();

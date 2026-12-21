@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { describe, expect, test, vi } from "vitest";
 
 import { Disclosure } from "./Disclosure";
@@ -63,6 +63,38 @@ describe("Disclosure", () => {
     expect(query).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole("button", { name: "What clients are told" }));
     await user.click(screen.getByRole("button", { name: "What clients are told" }));
+    expect(query).toHaveBeenCalledTimes(1);
+  });
+
+  test("a controlled lazy section keeps its content mounted after a parent open and a close", async () => {
+    const user = userEvent.setup();
+    const query = vi.fn();
+    function Lazy() {
+      useEffect(() => {
+        query();
+      }, []);
+      return <input aria-label="Draft" />;
+    }
+    function Host() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>
+            Open from the parent
+          </button>
+          <Disclosure label="Prep" lazy open={open} onOpenChange={setOpen}>
+            <Lazy />
+          </Disclosure>
+        </>
+      );
+    }
+    render(<Host />);
+    expect(query).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Open from the parent" }));
+    await user.type(screen.getByRole("textbox", { name: "Draft" }), "kept");
+    await user.click(screen.getByRole("button", { name: "Prep" }));
+    expect(screen.getByRole("button", { name: "Prep" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("textbox", { name: "Draft", hidden: true })).toHaveValue("kept");
     expect(query).toHaveBeenCalledTimes(1);
   });
 

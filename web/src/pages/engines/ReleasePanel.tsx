@@ -195,7 +195,10 @@ export function ReleasePanel({ engine }: ReleasePanelProps) {
       ) : null}
       {data !== undefined && data.libraries_licence !== undefined && data.libraries_licence !== "" ? (
         <p className={styles.quiet}>
-          {t("engines.release.librariesNotice", { engine: engine.name })}{" "}
+          {/* Basalt downloads its libraries from NVIDIA when no copy has them. The upstream llama.cpp release carries them. */}
+          {t(engine.id === "basalt" ? "engines.release.librariesNotice" : "engines.release.librariesIncluded", {
+            engine: engine.name,
+          })}{" "}
           <Link href={data.libraries_licence} external>
             {t("engines.release.librariesLicence")}
           </Link>

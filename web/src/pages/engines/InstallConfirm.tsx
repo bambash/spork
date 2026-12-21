@@ -1,3 +1,5 @@
+import { useRef } from "react";
+
 import { type EngineInstallFacts, type EngineRelease } from "../../api/types.gen";
 import { useT, type StringKey } from "../../strings";
 import { Button } from "../../ui/Button";
@@ -35,6 +37,8 @@ export function InstallConfirm({
   onInstall,
 }: InstallConfirmProps) {
   const t = useT();
+  // Focus goes to Cancel on open, as it does in the dialog of a release that Spork cannot verify.
+  const cancel = useRef<HTMLButtonElement>(null);
   const vars = { engine: engineName, version: release.version, repo: repository };
   const download = sizeText(t, facts.download_bytes);
   const disk = sizeText(t, facts.disk_bytes);
@@ -52,9 +56,12 @@ export function InstallConfirm({
       onClose={onCancel}
       kind="confirm"
       title={t("engines.install.confirm.title", { engine: engineName, version: release.version })}
+      initialFocus={cancel}
       actions={
         <>
-          <Button onClick={onCancel}>{t("engines.install.confirm.cancel")}</Button>
+          <Button ref={cancel} onClick={onCancel}>
+            {t("engines.install.confirm.cancel")}
+          </Button>
           <Button variant="primary" onClick={onInstall}>
             {t("engines.install.confirm.install")}
           </Button>
