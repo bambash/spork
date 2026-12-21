@@ -41,12 +41,57 @@ const (
 // store.WriteFileAtomic makes such a file owner only.
 const fileMode = 0o600
 
-// maxPEMFile is more than a certificate or a key of this package ever takes.
+// maxPEMFile is the largest file that this package reads. A certificate or a
+// key of this package is far smaller.
 const maxPEMFile = 64 << 10
 
+// Reason says why the authority of Spork was replaced. The list is fixed.
+type Reason string
+
+const (
+	// ReasonMissing is the reason when one of the two authority files is missing.
+	ReasonMissing Reason = "missing"
+	// ReasonUnusable is the reason when a file does not parse, holds more than one block or
+	// text after it, or is open to other users.
+	ReasonUnusable Reason = "unusable"
+	// ReasonMismatch is the reason when the key does not belong to the certificate.
+	ReasonMismatch Reason = "mismatch"
+	// ReasonLimits is the reason when the certificate lacks one of the limits of the authority.
+	ReasonLimits Reason = "limits"
+	// ReasonEnding is the reason when the authority has ended, or ends within the life of a leaf.
+	ReasonEnding Reason = "ending"
+	// ReasonValidity is the reason when the authority is not valid yet.
+	ReasonValidity Reason = "validity"
+)
+
 // errUnusable marks a file that exists and must be replaced or made again.
-// Its wrappers never quote the file.
 var errUnusable = errors.New("the file is not usable")
+
+// unusableError is errUnusable with the reason that the caller reports. Its
+// message never quotes the file.
+type unusableError struct {
+	reason Reason
+	msg    string
+}
+
+func (e *unusableError) Error() string { return e.msg }
+
+// Is makes errors.Is(err, errUnusable) true.
+func (e *unusableError) Is(target error) bool { return target == errUnusable }
+
+// unusable returns an unusable error with a reason.
+func unusable(reason Reason, format string, args ...any) error {
+	return &unusableError{reason: reason, msg: errUnusable.Error() + ": " + fmt.Sprintf(format, args...)}
+}
+
+// reasonOf returns the reason of an unusable error, or "" for another error.
+func reasonOf(err error) Reason {
+	var u *unusableError
+	if errors.As(err, &u) {
+		return u.reason
+	}
+	return ""
+}
 
 // permittedRanges are the only addresses that the authority may vouch for. A
 // device that trusts the authority then trusts it for no site of the internet,
@@ -62,6 +107,16 @@ func permittedRanges() []*net.IPNet {
 		out[i] = n
 	}
 	return out
+}
+
+// ipv6Excluded is the whole IPv6 space. The authority excludes it, so no IPv6
+// address is inside the authority.
+func ipv6Excluded() []*net.IPNet {
+	_, n, err := net.ParseCIDR("::/0")
+	if err != nil {
+		panic(err)
+	}
+	return []*net.IPNet{n}
 }
 
 // Permitted reports whether the authority may name the address.
@@ -123,11 +178,21 @@ func newAuthority(now time.Time, random io.Reader) (*Authority, error) {
 		IsCA:                  true,
 		MaxPathLen:            0,
 		MaxPathLenZero:        true,
+		// The purpose limit: a device that trusts the authority trusts it for
+		// server authentication only.
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		// RFC 5280 asks for a critical extension. The DNS constraint
 		// "invalid" leaves no real host name inside it.
 		PermittedDNSDomainsCritical: true,
 		PermittedDNSDomains:         []string{"invalid"},
 		PermittedIPRanges:           permittedRanges(),
+		// The IPv6 limit: the exclusion covers the whole IPv6 space.
+		ExcludedIPRanges: ipv6Excluded(),
+		// The mail limit: no real mail domain is inside the authority. The
+		// authority adds no URI constraint. The purpose limit covers URIs, and
+		// a name type that a device does not know in a critical extension can
+		// make the device refuse the authority.
+		PermittedEmailAddresses: []string{"invalid"},
 	}
 	der, err := x509.CreateCertificate(random, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {
@@ -137,25 +202,42 @@ func newAuthority(now time.Time, random io.Reader) (*Authority, error) {
 }
 
 // parseAuthority parses the certificate of an authority and checks what the
-// authority must be: a certificate authority with an ECDSA P-256 key and the
-// name constraints of this package. It does not check the time. A failure
-// wraps errUnusable.
+// authority must be: a certificate authority with an ECDSA P-256 key, and the
+// limits of this package. It does not check the time.
 func parseAuthority(der []byte) (*x509.Certificate, error) {
 	cert, err := x509.ParseCertificate(der)
 	if err != nil {
-		return nil, fmt.Errorf("%w: the certificate does not parse", errUnusable)
+		return nil, unusable(ReasonUnusable, "the certificate does not parse")
 	}
 	if !cert.IsCA || cert.KeyUsage&x509.KeyUsageCertSign == 0 {
-		return nil, fmt.Errorf("%w: it is not a certificate authority", errUnusable)
+		return nil, unusable(ReasonUnusable, "it is not a certificate authority")
 	}
 	pub, ok := cert.PublicKey.(*ecdsa.PublicKey)
 	if !ok || pub.Curve != elliptic.P256() {
-		return nil, fmt.Errorf("%w: its key is not ECDSA P-256", errUnusable)
+		return nil, unusable(ReasonUnusable, "its key is not ECDSA P-256")
 	}
-	if !cert.PermittedDNSDomainsCritical || !slices.Equal(cert.PermittedDNSDomains, []string{"invalid"}) || !sameRanges(cert.PermittedIPRanges, permittedRanges()) {
-		return nil, fmt.Errorf("%w: it lacks the name constraints", errUnusable)
+	if err := checkLimits(cert); err != nil {
+		return nil, err
 	}
 	return cert, nil
+}
+
+// checkLimits checks the purpose limit and the name limits. It names the limit
+// that is missing.
+func checkLimits(c *x509.Certificate) error {
+	switch {
+	case !slices.Equal(c.ExtKeyUsage, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}):
+		return unusable(ReasonLimits, "it lacks the purpose limit (server authentication only)")
+	case !c.PermittedDNSDomainsCritical || !slices.Equal(c.PermittedDNSDomains, []string{"invalid"}):
+		return unusable(ReasonLimits, "it lacks the DNS limit")
+	case !sameRanges(c.PermittedIPRanges, permittedRanges()):
+		return unusable(ReasonLimits, "it lacks the IPv4 limit")
+	case !sameRanges(c.ExcludedIPRanges, ipv6Excluded()):
+		return unusable(ReasonLimits, "it lacks the IPv6 limit")
+	case !slices.Equal(c.PermittedEmailAddresses, []string{"invalid"}):
+		return unusable(ReasonLimits, "it lacks the mail limit")
+	}
+	return nil
 }
 
 // sameRanges reports whether both lists hold the same networks.
@@ -186,7 +268,7 @@ func authorityOf(der []byte, key *ecdsa.PrivateKey) (*Authority, error) {
 		return nil, err
 	}
 	if !key.PublicKey.Equal(cert.PublicKey) {
-		return nil, fmt.Errorf("%w: its key does not belong to the certificate", errUnusable)
+		return nil, unusable(ReasonMismatch, "its key does not belong to the certificate")
 	}
 	return &Authority{
 		cert: cert,
@@ -256,15 +338,6 @@ func (a *Authority) issueLeaf(addrs []netip.Addr, keyPath string, now time.Time,
 		return nil, fmt.Errorf("write the key of the workbench certificate: %w", err)
 	}
 	return &tls.Certificate{Certificate: [][]byte{der, a.der}, PrivateKey: key, Leaf: leaf}, nil
-}
-
-// chainPEM encodes the workbench certificate and the authority in PEM.
-func chainPEM(chain [][]byte) []byte {
-	var out []byte
-	for _, der := range chain {
-		out = append(out, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...)
-	}
-	return out
 }
 
 // Fingerprint returns the SHA-256 fingerprint of a certificate as the browsers

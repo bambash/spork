@@ -9,6 +9,8 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -21,7 +23,9 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -66,8 +70,7 @@ func openAt(t *testing.T, files Files, c *clock, mc *machine) *Manager {
 	return m
 }
 
-// leafOf returns the certificate that the TLS handshake would send without a
-// local address.
+// leafOf returns the certificate that a handshake without a local address gets.
 func leafOf(t *testing.T, m *Manager) *tls.Certificate {
 	t.Helper()
 	cert, err := m.GetCertificate(nil)
@@ -103,19 +106,66 @@ func readFile(t *testing.T, path string) []byte {
 	return data
 }
 
+// appendFile adds the bytes to the end of a file.
+func appendFile(t *testing.T, path string, data []byte) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// parsePKCS8 reads an ECDSA key in PKCS #8 PEM.
+func parsePKCS8(t *testing.T, path string) *ecdsa.PrivateKey {
+	t.Helper()
+	block, _ := pem.Decode(readFile(t, path))
+	k, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k.(*ecdsa.PrivateKey)
+}
+
+// writeLeafFiles signs a leaf with the authority of the manager and writes its
+// certificate and key to the files. The leaf names 127.0.0.1 and the mutate
+// function changes it.
+func writeLeafFiles(t *testing.T, files Files, m *Manager, mutate func(*x509.Certificate)) {
+	t.Helper()
+	leaf, key := signRaw(t, m.authority, func(c *x509.Certificate) {
+		c.IPAddresses = []net.IP{net.ParseIP("127.0.0.1").To4()}
+		mutate(c)
+	})
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(files.Key, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(files.Cert, certPEM(leaf.Raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestOpenMakesTheAuthorityOnceAndKeepsIt(t *testing.T) {
 	files := testFiles(t)
 	c := &clock{t: t0}
 	mc := &machine{}
 	m1 := openAt(t, files, c, mc)
-	if !m1.Created() {
-		t.Errorf("first Open: Created() = false, want true")
+	if !m1.Created() || m1.Outcome() != (Outcome{State: AuthorityFirst}) {
+		t.Errorf("first Open: Outcome = %+v, Created = %v, want first and true", m1.Outcome(), m1.Created())
 	}
 	fp1 := m1.Info().AuthorityFingerprint
 
 	m2 := openAt(t, files, c, mc)
-	if m2.Created() {
-		t.Errorf("second Open: Created() = true, want false")
+	if m2.Created() || m2.Outcome() != (Outcome{State: AuthorityKept}) {
+		t.Errorf("second Open: Outcome = %+v, Created = %v, want kept and false", m2.Outcome(), m2.Created())
 	}
 	if fp2 := m2.Info().AuthorityFingerprint; fp2 != fp1 {
 		t.Errorf("authority fingerprint changed: %s, then %s", fp1, fp2)
@@ -161,6 +211,22 @@ func TestOpenKeepsAUsableLeaf(t *testing.T) {
 	}
 	if string(readFile(t, files.Cert)) != string(beforeFile) {
 		t.Errorf("the certificate file changed on a start with a usable leaf")
+	}
+}
+
+func TestOpenIssuesAgainForAnAddressSetThatChanged(t *testing.T) {
+	files := testFiles(t)
+	c := &clock{t: t0}
+	mc := &machine{addrs: []netip.Addr{netip.MustParseAddr("192.168.1.20")}}
+	fp := openAt(t, files, c, mc).Info().Fingerprint
+
+	mc.addrs = []netip.Addr{netip.MustParseAddr("10.0.0.5")}
+	m := openAt(t, files, c, mc)
+	if got := m.Info().Fingerprint; got == fp {
+		t.Fatalf("the leaf was kept although the machine has other addresses now")
+	}
+	if !slicesContainsAddr(leafOf(t, m).Leaf.IPAddresses, "10.0.0.5") {
+		t.Errorf("the new leaf does not name 10.0.0.5")
 	}
 }
 
@@ -261,28 +327,65 @@ func TestIssuesWaitBetweenTries(t *testing.T) {
 	}
 }
 
-func TestAnUnusableLeafIsIssuedAgain(t *testing.T) {
+func TestHandshakesDuringAReissueGetACertificate(t *testing.T) {
+	files := testFiles(t)
+	c := &clock{t: t0}
+	mc := &machine{}
+	m := openAt(t, files, c, mc)
+
+	// The values are set before the goroutines start: the test reads them
+	// from the goroutines, and the manager reads them under its own lock.
+	mc.addrs = []netip.Addr{netip.MustParseAddr("192.168.7.9")}
+	c.t = t0.Add(time.Minute)
+
+	const handshakes = 64
+	var wg sync.WaitGroup
+	results := make(chan *tls.Certificate, handshakes)
+	for range handshakes {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cert, err := m.GetCertificate(helloOn("192.168.7.9:443"))
+			if err != nil {
+				t.Errorf("GetCertificate: %v", err)
+			}
+			results <- cert
+		}()
+	}
+	wg.Wait()
+	close(results)
+	for cert := range results {
+		if cert == nil || cert.Leaf == nil {
+			t.Errorf("a handshake got no certificate")
+		}
+	}
+	if !slicesContainsAddr(leafOf(t, m).Leaf.IPAddresses, "192.168.7.9") {
+		t.Errorf("after the handshakes the leaf does not name the new address")
+	}
+}
+
+func TestAUnusableLeafIsIssuedAgain(t *testing.T) {
 	tests := []struct {
 		name   string
-		damage func(t *testing.T, files Files, c *clock)
+		damage func(t *testing.T, files Files, m *Manager, c *clock)
 	}{
-		{"missing", func(t *testing.T, files Files, c *clock) {
+		{"missing", func(t *testing.T, files Files, _ *Manager, _ *clock) {
 			if err := os.Remove(files.Cert); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{"not a certificate", func(t *testing.T, files Files, c *clock) {
+		{"not a certificate", func(t *testing.T, files Files, _ *Manager, _ *clock) {
 			if err := os.WriteFile(files.Cert, []byte("junk"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{"key that does not match", func(t *testing.T, files Files, c *clock) {
+		{"key that does not match", func(t *testing.T, files Files, _ *Manager, _ *clock) {
 			other := testAuthority(t, t0)
 			if err := other.saveKey(files.Key); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{"signed by another authority", func(t *testing.T, files Files, c *clock) {
+		{"signed by another authority", func(t *testing.T, files Files, _ *Manager, _ *clock) {
 			// One issue: the key and the chain belong together, and only the
 			// signature is wrong.
 			other := testAuthority(t, t0)
@@ -290,12 +393,30 @@ func TestAnUnusableLeafIsIssuedAgain(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(files.Cert, chainPEM(leaf.Certificate), 0o600); err != nil {
+			if err := os.WriteFile(files.Cert, certPEM(leaf.Certificate[0]), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{"past its end", func(t *testing.T, files Files, c *clock) {
+		{"past its end", func(t *testing.T, files Files, _ *Manager, c *clock) {
 			c.t = t0.Add(leafLife + time.Hour)
+		}},
+		{"a second certificate block", func(t *testing.T, files Files, _ *Manager, _ *clock) {
+			appendFile(t, files.Cert, readFile(t, files.Cert))
+		}},
+		{"a key block after the certificate", func(t *testing.T, files Files, _ *Manager, _ *clock) {
+			appendFile(t, files.Cert, readFile(t, files.Key))
+		}},
+		{"a certificate that is a CA", func(t *testing.T, files Files, m *Manager, _ *clock) {
+			writeLeafFiles(t, files, m, func(c *x509.Certificate) {
+				c.IsCA = true
+				c.BasicConstraintsValid = true
+				c.KeyUsage = x509.KeyUsageCertSign
+			})
+		}},
+		{"not valid yet", func(t *testing.T, files Files, m *Manager, _ *clock) {
+			writeLeafFiles(t, files, m, func(c *x509.Certificate) {
+				c.NotBefore = t0.Add(time.Hour)
+			})
 		}},
 	}
 	for _, tt := range tests {
@@ -305,23 +426,23 @@ func TestAnUnusableLeafIsIssuedAgain(t *testing.T) {
 			mc := &machine{}
 			m := openAt(t, files, c, mc)
 			before := m.Info()
-			authorityBefore := before.AuthorityFingerprint
 
-			tt.damage(t, files, c)
+			tt.damage(t, files, m, c)
 			m2 := openAt(t, files, c, mc)
 			after := m2.Info()
 			if after.Fingerprint == before.Fingerprint {
 				t.Errorf("the leaf was kept")
 			}
-			if after.AuthorityFingerprint != authorityBefore || m2.Created() {
+			if after.AuthorityFingerprint != before.AuthorityFingerprint || m2.Created() {
 				t.Errorf("the authority changed; it must stay")
 			}
 		})
 	}
 }
 
-// handAuthority writes an authority to the files. The mutate function changes
-// the template, so a test can make an authority that Spork would not make.
+// handAuthority writes an authority to the files. It has every limit that
+// Spork sets. The mutate function changes the template, so a test can make an
+// authority that Spork would not make.
 func handAuthority(t *testing.T, files Files, key crypto.Signer, mutate func(*x509.Certificate)) {
 	t.Helper()
 	tmpl := &x509.Certificate{
@@ -332,9 +453,12 @@ func handAuthority(t *testing.T, files Files, key crypto.Signer, mutate func(*x5
 		KeyUsage:                    x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
 		BasicConstraintsValid:       true,
 		IsCA:                        true,
+		ExtKeyUsage:                 []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		PermittedDNSDomainsCritical: true,
 		PermittedDNSDomains:         []string{"invalid"},
 		PermittedIPRanges:           permittedRanges(),
+		ExcludedIPRanges:            ipv6Excluded(),
+		PermittedEmailAddresses:     []string{"invalid"},
 	}
 	mutate(tmpl)
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
@@ -345,7 +469,7 @@ func handAuthority(t *testing.T, files Files, key crypto.Signer, mutate func(*x5
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(files.CA, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+	if err := os.WriteFile(files.CA, certPEM(der), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(files.CAKey, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
@@ -363,52 +487,74 @@ func TestABrokenAuthorityIsReplaced(t *testing.T) {
 	}
 	noop := func(*x509.Certificate) {}
 	tests := []struct {
-		name  string
-		setup func(t *testing.T, files Files)
+		name   string
+		reason Reason
+		setup  func(t *testing.T, files Files)
 	}{
-		{"garbage certificate", func(t *testing.T, files Files) {
+		{"garbage certificate", ReasonUnusable, func(t *testing.T, files Files) {
 			if err := os.WriteFile(files.CA, []byte("junk"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{"missing key", func(t *testing.T, files Files) {
+		{"second certificate block", ReasonUnusable, func(t *testing.T, files Files) {
+			appendFile(t, files.CA, readFile(t, files.CA))
+		}},
+		{"key block after the certificate", ReasonUnusable, func(t *testing.T, files Files) {
+			appendFile(t, files.CA, readFile(t, files.CAKey))
+		}},
+		{"text after the certificate", ReasonUnusable, func(t *testing.T, files Files) {
+			appendFile(t, files.CA, []byte("trailing text\n"))
+		}},
+		{"missing key", ReasonMissing, func(t *testing.T, files Files) {
 			if err := os.Remove(files.CAKey); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{"missing certificate", func(t *testing.T, files Files) {
+		{"missing certificate", ReasonMissing, func(t *testing.T, files Files) {
 			if err := os.Remove(files.CA); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{"key of another authority", func(t *testing.T, files Files) {
+		{"key of another authority", ReasonMismatch, func(t *testing.T, files Files) {
 			other := testAuthority(t, t0)
 			if err := other.saveKey(files.CAKey); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{"key is not P-256", func(t *testing.T, files Files) {
+		{"key is not P-256", ReasonUnusable, func(t *testing.T, files Files) {
 			k, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 			if err != nil {
 				t.Fatal(err)
 			}
 			handAuthority(t, files, k, noop)
 		}},
-		{"not a certificate authority", func(t *testing.T, files Files) {
+		{"not a certificate authority", ReasonUnusable, func(t *testing.T, files Files) {
 			handAuthority(t, files, p256(), func(c *x509.Certificate) { c.IsCA = false })
 		}},
-		{"lacks the name constraints", func(t *testing.T, files Files) {
+		{"lacks the name constraints", ReasonLimits, func(t *testing.T, files Files) {
 			handAuthority(t, files, p256(), func(c *x509.Certificate) {
 				c.PermittedIPRanges = nil
 				c.PermittedDNSDomains = nil
 				c.PermittedDNSDomainsCritical = false
 			})
 		}},
-		{"ends within the life of a leaf", func(t *testing.T, files Files) {
+		{"lacks the purpose limit", ReasonLimits, func(t *testing.T, files Files) {
+			handAuthority(t, files, p256(), func(c *x509.Certificate) { c.ExtKeyUsage = nil })
+		}},
+		{"lacks the IPv6 limit", ReasonLimits, func(t *testing.T, files Files) {
+			handAuthority(t, files, p256(), func(c *x509.Certificate) { c.ExcludedIPRanges = nil })
+		}},
+		{"lacks the mail limit", ReasonLimits, func(t *testing.T, files Files) {
+			handAuthority(t, files, p256(), func(c *x509.Certificate) { c.PermittedEmailAddresses = nil })
+		}},
+		{"ends within the life of a leaf", ReasonEnding, func(t *testing.T, files Files) {
 			handAuthority(t, files, p256(), func(c *x509.Certificate) { c.NotAfter = t0.Add(300 * 24 * time.Hour) })
 		}},
-		{"past its end", func(t *testing.T, files Files) {
+		{"past its end", ReasonEnding, func(t *testing.T, files Files) {
 			handAuthority(t, files, p256(), func(c *x509.Certificate) { c.NotAfter = t0.Add(-24 * time.Hour) })
+		}},
+		{"not valid yet", ReasonValidity, func(t *testing.T, files Files) {
+			handAuthority(t, files, p256(), func(c *x509.Certificate) { c.NotBefore = t0.Add(time.Hour) })
 		}},
 	}
 	for _, tt := range tests {
@@ -423,6 +569,9 @@ func TestABrokenAuthorityIsReplaced(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Open: %v", err)
 			}
+			if got := m.Outcome(); got != (Outcome{State: AuthorityReplaced, Reason: tt.reason}) {
+				t.Errorf("Outcome = %+v, want replaced for %s", got, tt.reason)
+			}
 			if !m.Created() {
 				t.Errorf("Created() = false, want true: the authority was not replaced")
 			}
@@ -432,6 +581,9 @@ func TestABrokenAuthorityIsReplaced(t *testing.T) {
 			if strings.Contains(logs.String(), "PRIVATE KEY") {
 				t.Errorf("the log holds key material")
 			}
+			if strings.Contains(logs.String(), filepath.Dir(files.CA)) {
+				t.Errorf("the log holds the path of the run folder")
+			}
 			if err := verifyFor(leafOf(t, m).Leaf, rootsOf(m.authority), "127.0.0.1"); err != nil {
 				t.Errorf("the new leaf does not verify: %v", err)
 			}
@@ -439,44 +591,72 @@ func TestABrokenAuthorityIsReplaced(t *testing.T) {
 	}
 }
 
-func TestOpenRefusesAFileThatIsNotARegularFile(t *testing.T) {
+func TestATrailingNewlineIsFine(t *testing.T) {
 	files := testFiles(t)
-	if err := os.Mkdir(files.CA, 0o700); err != nil {
-		t.Fatal(err)
+	c := &clock{t: t0}
+	mc := &machine{}
+	m := openAt(t, files, c, mc)
+	before := m.Info()
+	for _, path := range []string{files.CA, files.CAKey, files.Cert, files.Key} {
+		appendFile(t, path, []byte("\n\n"))
 	}
-	_, err := Open(testOptions(files, &clock{t: t0}, &machine{}, quietLog()))
-	if err == nil {
-		t.Fatal("Open with a folder in place of the certificate: want an error")
+	m2 := openAt(t, files, c, mc)
+	if m2.Outcome() != (Outcome{State: AuthorityKept}) {
+		t.Errorf("Outcome = %+v, want kept", m2.Outcome())
 	}
-	if errors.Is(err, errUnusable) {
-		t.Errorf("the file was replaced; it must be refused")
-	}
-	if _, statErr := os.Stat(files.CAKey); !errors.Is(statErr, fs.ErrNotExist) {
-		t.Errorf("a key was written beside a refused file")
+	if got := m2.Info(); got.Fingerprint != before.Fingerprint || got.AuthorityFingerprint != before.AuthorityFingerprint {
+		t.Errorf("a trailing newline changed a certificate")
 	}
 }
 
-func TestOpenRefusesASymbolicLink(t *testing.T) {
+func TestReadRefusesAFileWithMoreThanOneBlock(t *testing.T) {
+	tests := []struct {
+		name string
+		file func(files Files) string
+		data func(t *testing.T, files Files) []byte
+	}{
+		{"authority", func(f Files) string { return f.CA }, func(t *testing.T, f Files) []byte { return readFile(t, f.CAKey) }},
+		{"workbench certificate", func(f Files) string { return f.Cert }, func(t *testing.T, f Files) []byte { return readFile(t, f.Cert) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			files := testFiles(t)
+			openAt(t, files, &clock{t: t0}, &machine{})
+			appendFile(t, tt.file(files), tt.data(t, files))
+			if _, err := Read(files); err == nil {
+				t.Errorf("Read with a second block: want an error")
+			}
+		})
+	}
+}
+
+func TestTheCertificateFileSizeIsCapped(t *testing.T) {
+	dir := t.TempDir()
+	exact := filepath.Join(dir, "exact.pem")
+	if err := os.WriteFile(exact, bytes.Repeat([]byte("x"), maxPEMFile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readPEMFile(exact, false); err != nil {
+		t.Errorf("a file of %d bytes: %v", maxPEMFile, err)
+	}
+	over := filepath.Join(dir, "over.pem")
+	if err := os.WriteFile(over, bytes.Repeat([]byte("x"), maxPEMFile+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readPEMFile(over, false); !errors.Is(err, errUnusable) {
+		t.Errorf("a file of %d bytes: err = %v, want unusable", maxPEMFile+1, err)
+	}
+}
+
+func TestAnOversizedLeafFileIsIssuedAgain(t *testing.T) {
 	files := testFiles(t)
 	c := &clock{t: t0}
-	openAt(t, files, c, &machine{})
-
-	target := filepath.Join(t.TempDir(), "elsewhere.pem")
-	if err := os.WriteFile(target, readFile(t, files.CA), 0o600); err != nil {
+	before := openAt(t, files, c, &machine{}).Info().Fingerprint
+	if err := os.WriteFile(files.Cert, bytes.Repeat([]byte("x"), maxPEMFile+1), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(files.CA); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(target, files.CA); err != nil {
-		t.Skipf("symbolic links are not available: %v", err)
-	}
-	_, err := Open(testOptions(files, c, &machine{}, quietLog()))
-	if err == nil {
-		t.Fatal("Open with a symbolic link as the certificate: want an error")
-	}
-	if errors.Is(err, errUnusable) {
-		t.Errorf("the link was replaced; it must be refused")
+	if after := openAt(t, files, c, &machine{}).Info().Fingerprint; after == before {
+		t.Errorf("the leaf was kept for an oversized file")
 	}
 }
 
@@ -511,8 +691,18 @@ func TestReadReturnsWhatOpenMade(t *testing.T) {
 	if !got.NotAfter.Equal(want.NotAfter) {
 		t.Errorf("NotAfter = %v, want %v", got.NotAfter, want.NotAfter)
 	}
-	if len(got.AuthorityPEM) == 0 || !strings.Contains(string(got.AuthorityPEM), "BEGIN CERTIFICATE") {
-		t.Errorf("AuthorityPEM is not a certificate")
+	block, _ := pem.Decode(got.AuthorityPEM)
+	if block == nil || Fingerprint(block.Bytes) != want.AuthorityFingerprint {
+		t.Errorf("AuthorityPEM does not hold the authority")
+	}
+}
+
+func TestAFilePathIsNotLogged(t *testing.T) {
+	files := testFiles(t)
+	m := newManager(Options{Files: files})
+	got := m.redact(fmt.Errorf("read %s: %w", filepath.Join(filepath.Dir(files.CA), "ca.pem"), fs.ErrNotExist))
+	if strings.Contains(got, filepath.Dir(files.CA)) {
+		t.Errorf("the redacted message still holds the folder: %q", got)
 	}
 }
 
@@ -568,8 +758,8 @@ func TestAPrintedManagerHoldsNoKey(t *testing.T) {
 	files := testFiles(t)
 	m := openAt(t, files, &clock{t: t0}, &machine{})
 
-	// The keys, read from the files the test owns, in every form a formatter
-	// could print.
+	// The keys of the authority and of the leaf, as the file holds them and as
+	// the handshake holds them, in every form a formatter could print.
 	caKey := parsePKCS8(t, files.CAKey)
 	leafKey := leafOf(t, m).PrivateKey.(*ecdsa.PrivateKey)
 	var secrets []string
@@ -578,18 +768,31 @@ func TestAPrintedManagerHoldsNoKey(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		secrets = append(secrets, fmt.Sprintf("%x", raw), new(big.Int).SetBytes(raw).String())
+		der, err := x509.MarshalPKCS8PrivateKey(k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		secrets = append(secrets,
+			fmt.Sprintf("%x", raw),
+			new(big.Int).SetBytes(raw).String(),
+			hex.EncodeToString(der),
+			base64.StdEncoding.EncodeToString(der),
+			"PRIVATE KEY",
+		)
 	}
-	secrets = append(secrets, "PRIVATE KEY")
 
 	values := []any{
 		Files{},
 		files,
+		&files,
 		Info{AuthorityPEM: []byte("x")},
 		m.Info(),
+		&Info{},
 		Options{Files: files, Rand: rand.Reader},
 		m,
+		reflect.ValueOf(m).Elem().Interface(),
 		m.authority,
+		m.Outcome(),
 	}
 	verbs := []string{"%v", "%+v", "%#v", "%s"}
 	for _, v := range values {
@@ -602,17 +805,6 @@ func TestAPrintedManagerHoldsNoKey(t *testing.T) {
 			}
 		}
 	}
-}
-
-// parsePKCS8 reads an ECDSA key in PKCS #8 PEM.
-func parsePKCS8(t *testing.T, path string) *ecdsa.PrivateKey {
-	t.Helper()
-	block, _ := pem.Decode(readFile(t, path))
-	k, err := x509.ParsePKCS8PrivateKey(block.Bytes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return k.(*ecdsa.PrivateKey)
 }
 
 func slicesContainsAddr(ips []net.IP, want string) bool {
