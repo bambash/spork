@@ -157,6 +157,10 @@ type BenchTarget struct {
 	// differs from the default of the engine, as Instance.Settings gives
 	// them. It is empty for a start with the defaults.
 	LaunchSettings map[string]any `json:"launch_settings" tstype:"{ [key: string]: string | number | boolean },required"`
+	// LoadSeconds is the load time of the instance in seconds, as the fleet
+	// gave it when the run started. It is null for a run saved before Spork
+	// stored the load time.
+	LoadSeconds *float64 `json:"load_seconds" tstype:"number | null"`
 }
 
 // BenchMachine is the machine that a run measures on. It holds no host

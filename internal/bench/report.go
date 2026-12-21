@@ -62,13 +62,14 @@ const withheld = "(withheld)"
 const unreadNames = "Spork could not read the names of this machine. Read the report before you post it."
 
 // ReportRun is one saved run of a report, with the load time of its
-// instance.
+// instance as the fleet lists it now.
 type ReportRun struct {
 	// Run is the saved run. Its state is done.
 	Run apitypes.BenchRun
 	// LoadSeconds is the load time of the instance that the run measured,
 	// as the fleet still lists it. It is nil when the fleet no longer lists
-	// the instance.
+	// the instance. The report uses it only when the run has no stored load
+	// time in Run.Target.LoadSeconds.
 	LoadSeconds *float64
 }
 
@@ -552,7 +553,7 @@ func runRow(r ReportRun, c cleaner) string {
 		speedCell(run, caseConversation, "%.1f tok/s", func(m apitypes.BenchMedians) *float64 { return m.DecodeTokensPerSecond }),
 		speedCell(run, caseConversation, "%.2f s", func(m apitypes.BenchMedians) *float64 { return m.TTFTSeconds }),
 		promptCell(run),
-		loadCell(r.LoadSeconds),
+		loadCell(loadSecondsOf(r)),
 		orText(c.text(run.Machine.DriverVersion), notRecorded),
 	}
 	for i := range cells {
@@ -636,6 +637,31 @@ func promptCell(run apitypes.BenchRun) string {
 			" tok/s (" + groupDigits(int64(cs.PromptWords)) + " words)"
 	}
 	return notMeasured
+}
+
+// UsableSeconds reports whether a load time in seconds is a real duration: a
+// number that is not negative. A NaN, an infinite value and a negative value
+// are not.
+func UsableSeconds(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0
+}
+
+// loadSecondsOf returns the load time of the run: the one stored with the
+// run, or else the one that the fleet still lists. A value that is not usable
+// is skipped. It is nil when neither has a usable value.
+func loadSecondsOf(r ReportRun) *float64 {
+	if usableLoad(r.Run.Target.LoadSeconds) {
+		return r.Run.Target.LoadSeconds
+	}
+	if usableLoad(r.LoadSeconds) {
+		return r.LoadSeconds
+	}
+	return nil
+}
+
+// usableLoad reports whether a load time is set and usable.
+func usableLoad(v *float64) bool {
+	return v != nil && UsableSeconds(*v)
 }
 
 // loadCell writes the load time of the instance of a run.

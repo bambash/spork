@@ -22,6 +22,8 @@ works helps as much as a report of a problem.
      results, add `--run ID` once for each result, up to 10.
 3. Read the report. It holds no user name, host name, serial number, or path. Spork sends the
    report nowhere.
+   - Spork finds the user name and the host name only as whole words. A name inside a longer
+     word stays in the report, so read the model names and the settings before you post it.
 4. Open the form:
    - On the **Bench** page, click **Open the device report form**. The link opens GitHub in your
      browser with the fields filled in. The report text goes to GitHub when the link opens.

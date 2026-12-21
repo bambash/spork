@@ -836,15 +836,28 @@ func (b benchInstances) Target(ctx context.Context) (apitypes.BenchTarget, bool)
 		if in.State != apitypes.InstanceReady {
 			continue
 		}
-		return apitypes.BenchTarget{
-			InstanceID: in.ID, Model: in.Model, ModelName: in.ModelName, ServedName: in.ServedName,
-			Engine: in.Engine, EngineName: in.EngineName,
-			EngineVersion:  b.engineVersion(in.ID, engine.ID(in.Engine)),
-			ContextLength:  in.ContextLength,
-			LaunchSettings: maps.Clone(in.Settings),
-		}, true
+		return benchTargetOf(in, b.engineVersion(in.ID, engine.ID(in.Engine))), true
 	}
 	return apitypes.BenchTarget{}, false
+}
+
+// benchTargetOf returns the instance as a benchmark result records it, with
+// the version of its engine copy. The load time is copied when it is usable,
+// so the saved run keeps it after the fleet no longer lists the instance.
+func benchTargetOf(in apitypes.Instance, engineVersion string) apitypes.BenchTarget {
+	var load *float64
+	if in.LoadSeconds != nil && bench.UsableSeconds(*in.LoadSeconds) {
+		v := *in.LoadSeconds
+		load = &v
+	}
+	return apitypes.BenchTarget{
+		InstanceID: in.ID, Model: in.Model, ModelName: in.ModelName, ServedName: in.ServedName,
+		Engine: in.Engine, EngineName: in.EngineName,
+		EngineVersion:  engineVersion,
+		ContextLength:  in.ContextLength,
+		LaunchSettings: maps.Clone(in.Settings),
+		LoadSeconds:    load,
+	}
 }
 
 // engineVersion returns the version of the kept engine copy that the

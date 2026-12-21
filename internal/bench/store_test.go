@@ -93,3 +93,52 @@ func TestListSkipsAFileThatCannotBeRead(t *testing.T) {
 		t.Errorf("results = %d, want none", len(list.Results))
 	}
 }
+
+// TestAnOldRunWithoutTheLoadTimeReadsAndSaysNotRecorded reads a run that was
+// saved before Spork stored the load time. The run has no load_seconds field,
+// so the report writes the value as not recorded.
+func TestAnOldRunWithoutTheLoadTimeReadsAndSaysNotRecorded(t *testing.T) {
+	clock := fake.NewManualClock(time.Unix(0, 0))
+	s := newService(t, engineHandler(t, fake.Config{Clock: clock}), &fakeInstances{ready: true, target: exampleTarget()}, clock)
+	old := `{"id":"b-20260101-000000-0a0b0c0d","state":"done","started_at":"2026-01-01T00:00:00Z",` +
+		`"suite":"spork-bench-1","target":{"instance_id":"i-gone0001","model":"demo-chat",` +
+		`"model_name":"Demo Chat 1B","served_name":"demo-chat","engine":"fake","engine_name":"Fake engine",` +
+		`"engine_version":"0.0.1-test","context_length":8192,"launch_settings":{}},` +
+		`"machine":{"driver_version":"600.01"},"cases":[]}`
+	if err := os.WriteFile(filepath.Join(s.dir, "b-20260101-000000-0a0b0c0d.json"), []byte(old), 0o600); err != nil {
+		t.Fatalf("write the old run: %v", err)
+	}
+	run, err := s.Get(context.Background(), "b-20260101-000000-0a0b0c0d")
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if run.State != apitypes.BenchDone {
+		t.Errorf("state = %q, want done", run.State)
+	}
+	if run.Target.LoadSeconds != nil {
+		t.Errorf("LoadSeconds = %v, want nil for a run saved before the load time", *run.Target.LoadSeconds)
+	}
+	got := RenderReport(ReportInput{Now: reportNow, Version: reportVersion, Runs: []ReportRun{{Run: run}}})
+	wantContains(t, got.Markdown, "| "+notRecorded+" | 600.01 |")
+}
+
+// TestAStoredNegativeLoadTimeReadsAndSaysNotRecorded reads a hand-written run
+// whose load time is negative. The report does not show the value.
+func TestAStoredNegativeLoadTimeReadsAndSaysNotRecorded(t *testing.T) {
+	clock := fake.NewManualClock(time.Unix(0, 0))
+	s := newService(t, engineHandler(t, fake.Config{Clock: clock}), &fakeInstances{ready: true, target: exampleTarget()}, clock)
+	bad := `{"id":"b-20260101-000000-0a0b0c0d","state":"done","started_at":"2026-01-01T00:00:00Z",` +
+		`"suite":"spork-bench-1","target":{"instance_id":"i-gone0001","model":"demo-chat",` +
+		`"model_name":"Demo Chat 1B","served_name":"demo-chat","engine":"fake","engine_name":"Fake engine",` +
+		`"engine_version":"0.0.1-test","context_length":8192,"launch_settings":{},"load_seconds":-5},` +
+		`"machine":{"driver_version":"600.01"},"cases":[]}`
+	if err := os.WriteFile(filepath.Join(s.dir, "b-20260101-000000-0a0b0c0d.json"), []byte(bad), 0o600); err != nil {
+		t.Fatalf("write the run: %v", err)
+	}
+	run, err := s.Get(context.Background(), "b-20260101-000000-0a0b0c0d")
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	got := RenderReport(ReportInput{Now: reportNow, Version: reportVersion, Runs: []ReportRun{{Run: run}}})
+	wantContains(t, got.Markdown, "| "+notRecorded+" | 600.01 |")
+}

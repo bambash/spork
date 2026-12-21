@@ -2,6 +2,7 @@ package bench
 
 import (
 	"errors"
+	"math"
 	"net/url"
 	"os/user"
 	"slices"
@@ -383,6 +384,154 @@ func TestCleanerWithholds(t *testing.T) {
 			if got := c.text(tt.in); got != tt.want {
 				t.Errorf("text(%q) = %q, want %q", tt.in, got, tt.want)
 			}
+		})
+	}
+}
+
+// pathRules names each rule that marks a value as a path, a MAC address or an
+// environment variable. The test checks each rule on its own.
+func pathRules() map[string]func(string) bool {
+	return map[string]func(string) bool{
+		"separator":   func(s string) bool { return strings.Contains(s, `\`) },
+		"drive":       drivePattern.MatchString,
+		"driveIn":     driveInPattern.MatchString,
+		"rooted":      rootedPattern.MatchString,
+		"rootedIn":    rootedInPattern.MatchString,
+		"doubleSlash": doubleSlashPattern.MatchString,
+		"envVar":      envVarPattern.MatchString,
+		"mac":         macPattern.MatchString,
+	}
+}
+
+// TestCleanerPathRulesWithoutAPrivateWord checks the rules of paths, addresses
+// and variables alone. The values hold no private word, so only these rules
+// can withhold them. Each case names the rules that match its value, and the
+// test asserts that exactly those rules match. A case with more than one name
+// is a value that one rule always covers together with another: "//" at the
+// start of a token also starts a rooted path, so doubleSlash never matches alone.
+// Each value is built from pieces, so no literal of a user folder stands in the
+// source.
+func TestCleanerPathRulesWithoutAPrivateWord(t *testing.T) {
+	c := newCleaner(privateTest)
+	rules := pathRules()
+	tests := []struct {
+		name, in string
+		want     []string
+	}{
+		{name: "a drive letter and colon with no separator", in: "D" + ":" + "data", want: []string{"drive"}},
+		{name: "a drive path", in: "D" + ":" + "/" + "data" + "/" + "models", want: []string{"drive", "driveIn", "rootedIn"}},
+		{name: "a UNC path", in: sep + sep + "fileserver" + sep + "share", want: []string{"separator"}},
+		{name: "a rooted path after an equals sign", in: "x=" + "/" + "opt", want: []string{"rootedIn"}},
+		{name: "a slash followed by a hyphen", in: "/" + "-" + "x", want: []string{"rooted"}},
+		{name: "a home path", in: "~" + "/" + "models", want: []string{"rooted", "rootedIn"}},
+		{name: "two slashes and a host", in: "/" + "/" + "host" + "/" + "share", want: []string{"doubleSlash", "rooted", "rootedIn"}},
+		{name: "an environment variable", in: "%" + "PROGRAMDATA" + "%", want: []string{"envVar"}},
+		{name: "a MAC address", in: strings.Join([]string{"0a", "1b", "2c", "3d", "4e", "5f"}, "-"), want: []string{"mac"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, name := range tt.want {
+				if _, ok := rules[name]; !ok {
+					t.Fatalf("the case names the rule %q, which is not in pathRules", name)
+				}
+			}
+			for name, match := range rules {
+				want := false
+				for _, w := range tt.want {
+					want = want || w == name
+				}
+				if got := match(tt.in); got != want {
+					t.Errorf("rule %q matches %q = %v, want %v", name, tt.in, got, want)
+				}
+			}
+			if got := c.guard(tt.in); got != tt.in {
+				t.Fatalf("guard(%q) = %q: the value holds a private word, so the case tests nothing", tt.in, got)
+			}
+			if got := c.text(tt.in); got != withheld {
+				t.Errorf("text(%q) = %q, want %q", tt.in, got, withheld)
+			}
+		})
+	}
+}
+
+// TestUsableSeconds checks which load times are real durations.
+func TestUsableSeconds(t *testing.T) {
+	tests := []struct {
+		name string
+		v    float64
+		want bool
+	}{
+		{name: "zero", v: 0, want: true},
+		{name: "a positive value", v: 12.5, want: true},
+		{name: "a negative value", v: -5, want: false},
+		{name: "NaN", v: math.NaN(), want: false},
+		{name: "positive infinity", v: math.Inf(1), want: false},
+		{name: "negative infinity", v: math.Inf(-1), want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := UsableSeconds(tt.v); got != tt.want {
+				t.Errorf("UsableSeconds(%v) = %v, want %v", tt.v, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestRenderReportSkipsAnUnusableLoadTime checks that a load time that is not
+// a real duration never reaches the report: the report falls back to the
+// fleet's value, or else says not recorded.
+func TestRenderReportSkipsAnUnusableLoadTime(t *testing.T) {
+	listed := 15.24
+	ptr := func(v float64) *float64 { return &v }
+	tests := []struct {
+		name          string
+		stored, fleet *float64
+		want          string
+	}{
+		{name: "a negative stored value", stored: ptr(-5), want: notRecorded},
+		{name: "a NaN stored value", stored: ptr(math.NaN()), want: notRecorded},
+		{name: "a positive infinite stored value", stored: ptr(math.Inf(1)), want: notRecorded},
+		{name: "a negative infinite stored value", stored: ptr(math.Inf(-1)), want: notRecorded},
+		{name: "a zero stored value is usable", stored: ptr(0), want: "0.0 s"},
+		{name: "a negative stored value falls back to the fleet", stored: ptr(-5), fleet: &listed, want: "15.2 s"},
+		{name: "a negative fleet value", fleet: ptr(-5), want: notRecorded},
+		{name: "a NaN fleet value", fleet: ptr(math.NaN()), want: notRecorded},
+		{name: "a positive infinite fleet value", fleet: ptr(math.Inf(1)), want: notRecorded},
+		{name: "a negative infinite fleet value", fleet: ptr(math.Inf(-1)), want: notRecorded},
+		{name: "a zero fleet value is usable", fleet: ptr(0), want: "0.0 s"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			run := reportRun(reportCase(caseConversation, 0, 90, 0.3, 0))
+			run.Target.LoadSeconds = tt.stored
+			got := RenderReport(ReportInput{Now: reportNow, Version: reportVersion,
+				Runs: []ReportRun{{Run: run, LoadSeconds: tt.fleet}}})
+			wantContains(t, got.Markdown, "| "+tt.want+" | 618.03 |")
+		})
+	}
+}
+
+// TestRenderReportPrefersTheStoredLoadTime checks which load time the report
+// writes: the one stored with the run, else the one that the fleet lists.
+func TestRenderReportPrefersTheStoredLoadTime(t *testing.T) {
+	stored, listed := 12.34, 15.24
+	tests := []struct {
+		name          string
+		stored, fleet *float64
+		want          string
+	}{
+		{name: "the instance is gone", stored: &stored, want: "12.3 s"},
+		{name: "the fleet still lists the instance", stored: &stored, fleet: &listed, want: "12.3 s"},
+		{name: "a run without a stored load time", fleet: &listed, want: "15.2 s"},
+		{name: "no load time at all", want: notRecorded},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			run := reportRun(reportCase(caseConversation, 0, 90, 0.3, 0))
+			run.Target.LoadSeconds = tt.stored
+			got := RenderReport(ReportInput{Now: reportNow, Version: reportVersion,
+				Runs: []ReportRun{{Run: run, LoadSeconds: tt.fleet}}})
+			wantContains(t, got.Markdown, "| "+tt.want+" | 618.03 |")
 		})
 	}
 }

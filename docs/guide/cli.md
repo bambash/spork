@@ -77,6 +77,12 @@ The rules of `spork config set`:
 `spork launch` ends with the exit code of the agent. `spork doctor` ends with 0 also when a finding
 fails: read the grade.
 
+`spork report` ends with 1 when Spork refuses the report. The message ends with one of these codes:
+
+- `[bench_not_found]`: a `--run` ID names no saved benchmark.
+- `[bench_not_done]`: a `--run` ID names a benchmark that did not finish.
+- `[bench_report_too_many]`: the command names more than 10 benchmarks.
+
 ## Environment
 
 | Variable | What it does |
