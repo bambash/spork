@@ -11,6 +11,8 @@ The commands, in the order that `spork --help` lists them:
 
 | Command | What it does |
 |---|---|
+| `spork cert show [--json]` | Show two fingerprints: the one of the certificate authority of Spork, which a device shows when it installs the authority, and the one of the workbench certificate, which the browser warning shows. It also shows their end dates, the addresses that the workbench certificate names, and the `https://` addresses while the workbench is on the network now. It needs no running Spork. |
+| `spork cert export <file> [--force]` | Write the certificate of the authority to a file, to install on another device. The file holds no key. It refuses a path inside the `run` folder. An existing file stays, unless you pass `--force`. |
 | `spork config` | Show and change the settings. The `config` commands read and write the config file, and work while Spork is stopped. |
 | `spork config get <key>` | Print the value of one setting. A list prints one entry on each line. |
 | `spork config path` | Print the path of the config file. The file does not have to exist. |
@@ -31,7 +33,7 @@ The commands, in the order that `spork --help` lists them:
 | `spork restart [--wait DURATION \| --now]` | Stop Spork and start it again in the background. Loaded models keep running. |
 | `spork serve [--demo] [--control-port PORT] [--gateway-port PORT]` | Run Spork in the terminal, with its log on the screen. Ctrl+C stops it. |
 | `spork start` | Start Spork in the background and wait until it answers. |
-| `spork status [--json]` | Show whether Spork runs, its addresses, its version, its uptime, and a newer release of Spork that the daemon knows of. With `--json`, the keys `newer_version` and `newer_url` hold that release, or are empty. |
+| `spork status [--json]` | Show whether Spork runs, its addresses, its version, its uptime, and a newer release of Spork that the daemon knows of. In network mode, it lists each `https://` address under **Network**, and the fingerprint of the authority under **Certificate**. With `--json`, the keys `newer_version` and `newer_url` hold that release, or are empty. |
 | `spork stop [--engines] [--wait DURATION \| --now]` | Stop Spork. Loaded models keep running unless you pass `--engines`. |
 | `spork version [--json]` | Print the version of this build. When the daemon runs and knows of a newer release of Spork, a second line on standard error names it. |
 
@@ -50,8 +52,9 @@ The rules of `spork config set`:
 | `--demo` | `serve` | Run with a pretend engine and pretend models, in a temporary home folder that Spork removes when it stops. A later demo removes the folder of a demo that ended without this cleanup. |
 | `--engines` | `stop` | Unload every model after the replies in flight end. With `--now`, unload at once. |
 | `--fix ID` | `doctor` | Preview the fix with this ID, and apply it after a yes. Doctor offers no fix today. |
+| `--force` | `cert export` | Replace the file if it exists. |
 | `--gateway-port PORT` | `serve` | The port of the gateway, in place of `gateway.port`. `0` lets the system choose. With `--demo`, the system chooses unless you name a port. |
-| `--json` | `config show`, `doctor`, `report`, `status`, `version` | Print JSON for a script. The keys of `status --json` are the same in every state. |
+| `--json` | `cert show`, `config show`, `doctor`, `report`, `status`, `version` | Print JSON for a script. The keys of `status --json` are the same in every state. |
 | `--model MODEL` | `launch` | The model ID or the served name. For every tool except Claude Code, it must be the model of the tool's settings file. |
 | `--now` | `stop`, `restart` | Stop at once and cut the replies in flight. |
 | `--run ID` | `report` | Put the saved benchmark with this ID in the report. Repeat it for more, up to 10. Without it, the report holds the newest finished benchmark. |
@@ -100,7 +103,7 @@ effect. A change on a page of the workbench takes effect as the page says.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `control.host` | `127.0.0.1` | The address of the workbench and the control API: `127.0.0.1` for this machine only, or `0.0.0.0` for every IPv4 address of the machine. `0.0.0.0` needs `control.lan` and a workbench password. |
+| `control.host` | `127.0.0.1` | The address of the workbench and the control API: `127.0.0.1` for this machine only, or `0.0.0.0` for every IPv4 address of the machine. `0.0.0.0` serves other devices over HTTPS. It needs `control.lan` and a workbench password. |
 | `control.port` | `8765` | The port of the workbench and the control API. |
 | `control.lan` | `false` | Allows a `control.host` that other machines reach. |
 | `gateway.host` | `127.0.0.1` | The IP address of the gateway: a loopback address, an IP address of this machine, or `0.0.0.0`. An address that other machines reach needs `gateway.lan` and an API key. |
