@@ -815,12 +815,12 @@ func PathWithin(p string, folders []string) bool {
 	if CheckPath(p) != nil {
 		return false
 	}
-	want := foldPath(slashes(p))
+	want := FoldPath(slashes(p))
 	for _, f := range folders {
 		if CheckPath(f) != nil {
 			continue
 		}
-		dir := strings.TrimSuffix(foldPath(slashes(f)), "/")
+		dir := strings.TrimSuffix(FoldPath(slashes(f)), "/")
 		if want == dir || strings.HasPrefix(want, dir+"/") {
 			return true
 		}
@@ -858,10 +858,10 @@ func isReservedName(seg string) bool {
 	return size == len(base)-3 && (digit >= '0' && digit <= '9' || digit == '¹' || digit == '²' || digit == '³')
 }
 
-// foldPath folds the case of a path on Windows, where a name in any case is
+// FoldPath folds the case of a path on Windows, where a name in any case is
 // the same file. It folds the ASCII letters only. Other letters that have
 // an uppercase form are not folded, because the file system keeps them apart.
-func foldPath(p string) string {
+func FoldPath(p string) string {
 	if runtime.GOOS == "windows" {
 		return asciiLower(p)
 	}
