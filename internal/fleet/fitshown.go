@@ -171,15 +171,17 @@ func shorterContext(l fit.Limit, ctxs []fit.ContextFit, launch fitLaunch) (int64
 
 // cacheOnlyTight reports whether a limit is tight only by a cache that grows
 // with the conversations: its sum passes the tight threshold, and without the
-// soft cache term the sum is at or below it. A shorter context is then the step
-// that helps, and the step of the limit would mislead.
+// soft cache term the sum is below it. A shorter context is then the step that
+// helps, and the step of the limit would mislead. A sum that only reaches the
+// threshold without the cache belongs to weights that fill the GPU, and keeps
+// the step of the limit.
 func cacheOnlyTight(l fit.Limit) bool {
 	if l.Status != fit.StatusTight || !l.CapacityKnown || l.SumBytes <= l.TightAboveBytes {
 		return false
 	}
 	for _, t := range l.Terms {
 		if t.Code == fit.TermKVCache && t.Known && t.Soft {
-			return l.SumBytes-t.Bytes <= l.TightAboveBytes
+			return l.SumBytes-t.Bytes < l.TightAboveBytes
 		}
 	}
 	return false
