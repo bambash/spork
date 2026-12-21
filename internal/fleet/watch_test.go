@@ -855,10 +855,28 @@ func TestStoppedHasNoAdvice(t *testing.T) {
 		t.Fatalf("Stop: %v", err)
 	}
 	stopped := h.ended(started.ID)
-	if stopped.State != apitypes.InstanceStopped {
-		t.Fatalf("state = %s, want stopped", stopped.State)
+	if stopped.State != apitypes.InstanceStopped || stopped.Failure != nil {
+		t.Errorf("state = %s, failure = %+v; want a stopped instance with no failure", stopped.State, stopped.Failure)
 	}
-	if stopped.Failure != nil && stopped.Failure.Advice != nil {
-		t.Errorf("a stopped instance has advice %+v, want none", stopped.Failure.Advice)
+}
+
+// A stop that Spork could not confirm is a failure with the code stop_failed.
+// It gets no advice.
+func TestAStopThatFailsHasNoAdvice(t *testing.T) {
+	h := newHarness(t)
+	started := h.start(nil)
+	h.untilState(started.ID, apitypes.InstanceReady)
+	cause := errors.New("the pretend system cannot say whether the process runs")
+	h.procs.set(func(p *fakeProcs) { p.stopErr = cause })
+	if err := h.m.Stop(t.Context(), started.ID); !errors.Is(err, cause) {
+		t.Fatalf("Stop = %v, want the cause", err)
+	}
+	got := h.get(started.ID)
+	if got.State != apitypes.InstanceStopped {
+		t.Fatalf("state = %s, want stopped", got.State)
+	}
+	failure := wantFailure(t, got, apitypes.FailureStopFailed, engine.ExitUnknown)
+	if failure.Advice != nil {
+		t.Errorf("advice = %+v, want none for a stop that failed", failure.Advice)
 	}
 }

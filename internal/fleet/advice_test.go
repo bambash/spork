@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -31,16 +32,10 @@ func dropKey(doc any, name string) {
 	}
 }
 
-// An earlier build kept no advice. The restored failure gets one, which it
-// keeps, so every later read gives the same advice.
-func TestRestoredFailureWithoutAdvice(t *testing.T) {
-	h := newHarness(t)
-	started := h.start(map[string]any{"fail": "refuse"})
-	failed := h.ended(started.ID)
-	if failed.Failure == nil || failed.Failure.Advice == nil {
-		t.Fatal("the failure has no advice before the restart")
-	}
-
+// rewriteStateFile closes the harness, applies edit to the decoded state file,
+// and returns a harness that starts on the edited file.
+func (h *harness) rewriteStateFile(t *testing.T, edit func(doc any), changes ...func(*Deps)) *harness {
+	t.Helper()
 	h.close()
 	raw, err := os.ReadFile(h.statePath())
 	if err != nil {
@@ -50,7 +45,7 @@ func TestRestoredFailureWithoutAdvice(t *testing.T) {
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		t.Fatalf("decode the state file: %v", err)
 	}
-	dropKey(doc, "advice")
+	edit(doc)
 	out, err := json.Marshal(doc)
 	if err != nil {
 		t.Fatalf("encode the state file: %v", err)
@@ -58,8 +53,37 @@ func TestRestoredFailureWithoutAdvice(t *testing.T) {
 	if err := os.WriteFile(h.statePath(), out, 0o600); err != nil {
 		t.Fatalf("write the state file: %v", err)
 	}
+	return buildHarness(t, h.layout, h.clock, h.procs, changes...)
+}
 
-	again := buildHarness(h.t, h.layout, h.clock, h.procs)
+// editAdvice applies edit to every advice object of the decoded state file.
+func editAdvice(doc any, edit func(advice map[string]any)) {
+	switch v := doc.(type) {
+	case map[string]any:
+		if advice, ok := v["advice"].(map[string]any); ok {
+			edit(advice)
+		}
+		for _, child := range v {
+			editAdvice(child, edit)
+		}
+	case []any:
+		for _, child := range v {
+			editAdvice(child, edit)
+		}
+	}
+}
+
+// A record may hold no advice. The fleet gives the failure its advice when it
+// restores the record, and keeps it.
+func TestRestoredFailureWithoutAdvice(t *testing.T) {
+	h := newHarness(t)
+	started := h.start(map[string]any{"fail": "refuse"})
+	failed := h.ended(started.ID)
+	if failed.Failure == nil || failed.Failure.Advice == nil {
+		t.Fatal("the failure has no advice before the restart")
+	}
+
+	again := h.rewriteStateFile(t, func(doc any) { dropKey(doc, "advice") })
 	got, ok := again.m.Get(started.ID)
 	if !ok || got.Failure == nil {
 		t.Fatalf("the restored instance %s has no failure", started.ID)
@@ -78,6 +102,108 @@ func TestRestoredFailureWithoutAdvice(t *testing.T) {
 	}
 	if !bytes.Equal(first, second) {
 		t.Errorf("advice changed between two reads:\n%s\n%s", first, second)
+	}
+}
+
+// A record whose advice fails the check is computed again. The advice that the
+// failure gave before the edit is the one that comes back.
+func TestRestoredAdviceThatFailsTheCheckIsComputedAgain(t *testing.T) {
+	tests := []struct {
+		name string
+		edit func(advice map[string]any)
+	}{
+		{"an unknown action", func(a map[string]any) { a["action"] = "reboot_machine" }},
+		{"a text of more than 1 KiB", func(a map[string]any) { a["cause"] = strings.Repeat("x", 2048) }},
+		{"a harmless line outside the log tail", func(a map[string]any) { a["harmless_lines"] = []any{float64(99)} }},
+		{"a negative harmless line", func(a map[string]any) { a["harmless_lines"] = []any{float64(-1)} }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t)
+			started := h.start(map[string]any{"fail": "refuse"})
+			failed := h.ended(started.ID)
+			want, err := json.Marshal(failed.Failure.Advice)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			again := h.rewriteStateFile(t, func(doc any) { editAdvice(doc, tt.edit) })
+			got, ok := again.m.Get(started.ID)
+			if !ok || got.Failure == nil || got.Failure.Advice == nil {
+				t.Fatalf("the restored instance %s has no advice", started.ID)
+			}
+			have, err := json.Marshal(got.Failure.Advice)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(have, want) {
+				t.Errorf("restored advice = %s, want the computed %s", have, want)
+			}
+		})
+	}
+}
+
+// A fault in the advisor leaves the failure recorded, with no advice.
+func TestAdvisorFaultKeepsTheFailure(t *testing.T) {
+	h := newHarness(t, func(d *Deps) {
+		d.Advise = func(advisor.Input) advisor.Advice { panic("pretend advisor fault") }
+	})
+	started := h.start(map[string]any{"fail": "refuse"})
+	failed := h.ended(started.ID)
+	wantFailure(t, failed, apitypes.FailureEngineExited, engine.ExitRefusedSetting)
+	if failed.Failure.Advice != nil {
+		t.Errorf("advice = %+v, want none after a fault", failed.Failure.Advice)
+	}
+	raw, err := json.Marshal(failed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"advice":null`) {
+		t.Errorf("the JSON holds no null advice: %s", raw)
+	}
+}
+
+// A fault in the advisor on a restore does not stop the fleet from starting.
+func TestAdvisorFaultOnRestoreStartsTheFleet(t *testing.T) {
+	h := newHarness(t)
+	started := h.start(map[string]any{"fail": "refuse"})
+	h.ended(started.ID)
+
+	again := h.rewriteStateFile(t,
+		func(doc any) { dropKey(doc, "advice") },
+		func(d *Deps) { d.Advise = func(advisor.Input) advisor.Advice { panic("pretend advisor fault") } })
+	got, ok := again.m.Get(started.ID)
+	if !ok || got.Failure == nil {
+		t.Fatalf("the restored instance %s is missing", started.ID)
+	}
+	if got.Failure.Advice != nil {
+		t.Errorf("restored advice = %+v, want none after a fault", got.Failure.Advice)
+	}
+	if n := len(again.m.List()); n != 1 {
+		t.Errorf("the fleet lists %d instances, want 1", n)
+	}
+}
+
+// A caller that changes a returned advice changes nothing in the fleet.
+func TestReturnedAdviceIsACopy(t *testing.T) {
+	h := newHarness(t)
+	started := h.start(map[string]any{"fail": "refuse"})
+	h.ended(started.ID)
+
+	h.m.mu.Lock()
+	in := h.m.findLocked(started.ID)
+	in.snap.Failure.Advice.HarmlessLines = []int{3, 4}
+	h.m.mu.Unlock()
+
+	first, _ := h.m.Get(started.ID)
+	first.Failure.Advice.HarmlessLines[0] = 99
+	first.Failure.Advice.Cause = "changed by the caller"
+	second, _ := h.m.Get(started.ID)
+	if got := second.Failure.Advice.HarmlessLines; !slices.Equal(got, []int{3, 4}) {
+		t.Errorf("harmless lines = %v after a change of a returned copy, want [3 4]", got)
+	}
+	if second.Failure.Advice.Cause == "changed by the caller" {
+		t.Error("the cause of the stored advice changed with a returned copy")
 	}
 }
 
@@ -239,5 +365,30 @@ func TestAdviceHoldsNoMarker(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// The read ends with the manager's context, so a shutdown does not wait for the
+// NVIDIA tool.
+func TestFactsReadEndsWithTheManagerContext(t *testing.T) {
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	m := &Manager{
+		ctx:          ctx,
+		factsTimeout: time.Minute,
+		readMachine: func(context.Context) (machine.Profile, error) {
+			<-release
+			return machine.Profile{GPU: &apitypes.MachineGPU{DriverVersion: "611.00"}}, nil
+		},
+	}
+	began := time.Now()
+	got := m.factsFor(&instance{engineID: engine.Basalt}, engine.ExitMissingLibrary)
+	if waited := time.Since(began); waited > time.Second {
+		t.Errorf("the read held the failure for %s after the context ended", waited)
+	}
+	if got.DriverVersion != "" {
+		t.Errorf("driver version = %q after the context ended, want none", got.DriverVersion)
 	}
 }

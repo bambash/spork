@@ -179,8 +179,9 @@ type FailureAdvice struct {
 	// FieldNote names the field note that says what the cause says, such as
 	// "FN-07". It is empty when no note says it.
 	FieldNote string `json:"field_note"`
-	// Setting is the launch setting that the log names, when the start sent
-	// that key. It is empty otherwise.
+	// Setting is the launch setting that the log names. It is set only when
+	// the start sent that key: a key of the instance's setting sources. It is
+	// empty otherwise.
 	Setting string `json:"setting"`
 	// HarmlessLines holds the indexes into log_tail of the lines that are
 	// expected noise at the start of the engine. It is never null: it is an

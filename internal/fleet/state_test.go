@@ -471,19 +471,27 @@ func TestANewFleetKeepsTheInstancesThatHadEnded(t *testing.T) {
 	// The processes "run": an ended instance is never a reason to stop one.
 	h := newHarnessIn(t, layout, adopt(failed, stopped))
 
+	// A record may hold no advice. The fleet gives the failure its advice
+	// when it restores the record, and keeps it. The advice of a load that
+	// ran out of memory is the out_of_memory rule.
 	got := h.m.List()
-	// A record of an earlier build has no advice. The fleet gives the
-	// failure its advice when it restores the record, and keeps it.
-	if len(got) != 2 || got[0].Failure == nil || got[0].Failure.Advice == nil || got[0].Failure.Advice.Code == "" {
+	if len(got) != 2 || got[0].Failure == nil || got[0].Failure.Advice == nil {
 		t.Fatalf("List = %+v, want the failed instance with advice", got)
 	}
-	failedWithAdvice := *failed.Instance.Failure
-	failedWithAdvice.Advice = got[0].Failure.Advice
-	kept := failed.Instance
-	kept.Failure = &failedWithAdvice
-	want := []apitypes.Instance{kept, stopped.Instance}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("List = %+v, want %+v", got, want)
+	if a := got[0].Failure.Advice; a.Code != "out_of_memory" || a.Action != apitypes.AdviceActionLaunchSettings {
+		t.Errorf("advice = code %q and action %q, want out_of_memory and launch_settings", a.Code, a.Action)
+	}
+	// Apart from the advice, the restored failed instance and the stopped one
+	// are kept as they were written.
+	restored := got[0]
+	restored.Failure = nil
+	written := failed.Instance
+	written.Failure = nil
+	if !reflect.DeepEqual(restored, written) {
+		t.Errorf("restored instance = %+v, want %+v", restored, written)
+	}
+	if !reflect.DeepEqual(got[1], stopped.Instance) {
+		t.Errorf("stopped instance = %+v, want %+v", got[1], stopped.Instance)
 	}
 	if n := len(h.procs.stops()); n != 0 {
 		t.Errorf("%d stops for instances that had ended, want none", n)

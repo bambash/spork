@@ -2877,8 +2877,9 @@ export interface FailureAdvice {
    */
   field_note: string;
   /**
-   * Setting is the launch setting that the log names, when the start sent
-   * that key. It is empty otherwise.
+   * Setting is the launch setting that the log names. It is set only when
+   * the start sent that key: a key of the instance's setting sources. It is
+   * empty otherwise.
    */
   setting: string;
   /**
