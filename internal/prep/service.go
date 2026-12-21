@@ -35,7 +35,7 @@ const (
 	maxListed = 20
 	// spaceMargin is the free space that a start keeps on top of the estimate.
 	spaceMargin = 4 << 30
-	// stopTimeout is the time that a cancel waits for the converter to end.
+	// stopTimeout is the time that a stop waits for the converter to end.
 	stopTimeout = 30 * time.Second
 	// workFolder is the folder of the models folder that holds the work folders.
 	workFolder = ".spork-prep"
@@ -48,7 +48,8 @@ const (
 	logMaxBytes    = 512 << 20
 )
 
-// jobFolder matches the name of a work folder that prep makes.
+// jobFolder matches the name of a work folder that prep makes. A job ID is used in
+// a path only when it matches.
 var jobFolder = regexp.MustCompile(`^p-[0-9a-f]{12}$`)
 
 // Options are the dependencies of the service. The daemon fills them. Tests pass
@@ -80,12 +81,16 @@ type Options struct {
 	Events events.Publisher
 	// OnEnd is called once when a job ends. Nil does nothing.
 	OnEnd func(apitypes.PrepJob)
+	// Clock gives the time and the waits. Nil means the system clock.
+	Clock Clock
 	// Environ returns the environment of the caller. Nil means os.Environ.
 	Environ func() []string
-	// Now returns the current time. Nil means time.Now.
-	Now func() time.Time
 	// NewID returns the ID of a new job. Nil makes "p-" and 12 random hex digits.
 	NewID func() string
+	// Link makes a hard link. Nil means os.Link.
+	Link func(oldname, newname string) error
+	// RemoveAll removes a folder tree. Nil means os.RemoveAll.
+	RemoveAll func(path string) error
 	// Logger receives the messages of the service. Nil drops them.
 	Logger *slog.Logger
 }
@@ -131,14 +136,20 @@ func New(opts Options) (*Service, error) {
 	if opts.Verify == nil {
 		opts.Verify = Verify
 	}
+	if opts.Clock == nil {
+		opts.Clock = systemClock{}
+	}
 	if opts.Environ == nil {
 		opts.Environ = os.Environ
 	}
-	if opts.Now == nil {
-		opts.Now = time.Now
-	}
 	if opts.NewID == nil {
 		opts.NewID = randomID
+	}
+	if opts.Link == nil {
+		opts.Link = os.Link
+	}
+	if opts.RemoveAll == nil {
+		opts.RemoveAll = os.RemoveAll
 	}
 	opts.Logger = logger(opts.Logger)
 	return &Service{
@@ -155,73 +166,131 @@ func randomID() string {
 	return "p-" + hex.EncodeToString(b[:])
 }
 
-// Recover cleans up after a daemon that stopped during a job. It runs once, before
-// the service is offered. It stops a converter that still runs, removes the
-// partial pack of an unfinished job, and removes the work folders that no job
-// owns.
+// Recover settles the work of a daemon that stopped during a job. It runs once,
+// before the service is offered, and it refuses to run while a job runs.
+//
+// It acts only on the entries that the state file names. Each entry must name a
+// folder that the job ID and the models folder give. A converter that still runs
+// is stopped first. A folder that is still there after that is left, and logged.
+// A folder under .spork-prep that the state does not name is never removed: it
+// may belong to another Spork that shares the models folder.
 func (s *Service) Recover(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.cur != nil {
+		return errors.New("prep: a job runs; recovery waits for its end")
+	}
 	st, err := loadState(s.statePath)
 	if err != nil {
 		s.opts.Logger.Warn("the prep state is unreadable; it starts empty", "error", err)
 		st = stateFile{}
 	}
-	if r := st.Running; r != nil {
-		s.recoverRunning(ctx, &st, r)
-		st.Running = nil
+	dir := s.opts.ModelsDir()
+	names := map[string]bool{}
+	if st.Running != nil {
+		names[st.Running.JobID] = true
 	}
-	s.removeStrayFolders()
+	for _, r := range st.Pending {
+		names[r.JobID] = true
+	}
+
+	running := st.Running
+	st.Running = nil
+	if running != nil && s.settle(ctx, dir, running, &st) {
+		st.Pending = append(st.Pending, running)
+	}
+	pending := st.Pending
+	st.Pending = nil
+	for _, r := range pending {
+		if s.settle(ctx, dir, r, nil) {
+			st.Pending = append(st.Pending, r)
+		}
+	}
+	s.logUnnamed(dir, names)
 	s.st = st
 	return saveState(s.statePath, st)
 }
 
-// recoverRunning settles the job that was running when the daemon stopped. It
-// appends its record to the history of st.
-func (s *Service) recoverRunning(ctx context.Context, st *stateFile, r *running) {
-	if r.Process != (proc.Identity{}) && s.opts.Procs.Alive(r.Process) {
-		if err := s.opts.Procs.Stop(ctx, r.Process, proc.StopOptions{}); err != nil {
-			s.opts.Logger.Warn("stop the converter of an unfinished prep job", "job", r.JobID, "error", err)
-		}
+// settle acts on one entry of the state. It returns true when the entry must
+// wait for a later Recover. When st is not nil, the entry was a running job: its
+// record goes into the history.
+func (s *Service) settle(ctx context.Context, dir string, r *running, st *stateFile) (keep bool) {
+	log := s.opts.Logger
+	if !jobFolder.MatchString(r.JobID) {
+		log.Warn("drop a prep entry whose job ID is not valid")
+		return false
 	}
-	rec := r.Record
-	rec.EndedAt = s.opts.Now()
-	if r.Published {
-		rec.State = apitypes.PrepJobDone
-		rec.OutputFiles = r.Targets
-	} else {
+	if dir == "" || !filepath.IsAbs(dir) {
+		log.Warn("keep a prep folder until the models folder is set", "job", r.JobID)
+		return true
+	}
+	if r.WorkDir != filepath.Join(dir, workFolder, r.JobID) {
+		log.Warn("refuse a prep entry that names another folder", "job", r.JobID)
+		return false
+	}
+	if st != nil {
+		rec := r.Record
+		rec.EndedAt = s.opts.Clock.Now()
 		rec.State = apitypes.PrepJobInterrupted
 		rec.Code = apitypes.PrepFailureInterrupted
+		if r.Published {
+			rec.State = apitypes.PrepJobDone
+			rec.Code = ""
+			rec.OutputFiles = r.Targets
+		}
+		st.History = appendHistory(st.History, rec)
+	}
+	if r.Process != (proc.Identity{}) && s.opts.Procs.Alive(r.Process) {
+		if err := s.opts.Procs.Stop(ctx, r.Process, proc.StopOptions{}); err != nil {
+			log.Warn("stop the converter of an unfinished prep job", "job", r.JobID, "error", err)
+			return true
+		}
+		if s.opts.Procs.Alive(r.Process) {
+			log.Warn("the converter of an unfinished prep job still runs; its folder stays", "job", r.JobID)
+			return true
+		}
+	}
+	if !r.Published {
 		for _, t := range r.Targets {
+			if filepath.Dir(t) != filepath.Clean(dir) {
+				log.Warn("skip a pack name outside the models folder", "job", r.JobID)
+				continue
+			}
 			removeOwnLink(t, filepath.Join(r.WorkDir, "out", filepath.Base(t)))
 		}
 	}
-	if err := removeWorkFolder(r.WorkDir, r.JobID); err != nil {
-		s.opts.Logger.Warn("remove the work folder of an unfinished prep job", "job", r.JobID, "error", err)
+	err := s.removeWork(dir, r.JobID, r.WorkDir)
+	switch {
+	case err == nil:
+		return false
+	case errors.Is(err, errUnsafeFolder):
+		log.Warn("refuse to remove a prep folder", "job", r.JobID)
+		return false
+	default:
+		log.Warn("the prep work folder stays until the next start", "job", r.JobID, "error", err)
+		return true
 	}
-	st.History = appendHistory(st.History, rec)
 }
 
-// removeStrayFolders removes the work folders that no job owns, and the
-// .spork-prep folder when it is then empty.
-func (s *Service) removeStrayFolders() {
-	dir := s.opts.ModelsDir()
-	if dir == "" {
+// logUnnamed logs once how many folders under .spork-prep the state does not name.
+// It removes none of them.
+func (s *Service) logUnnamed(dir string, names map[string]bool) {
+	if dir == "" || !filepath.IsAbs(dir) {
 		return
 	}
-	root := filepath.Join(dir, workFolder)
-	entries, err := os.ReadDir(root)
+	entries, err := os.ReadDir(filepath.Join(dir, workFolder))
 	if err != nil {
 		return
 	}
+	n := 0
 	for _, e := range entries {
-		if e.IsDir() && jobFolder.MatchString(e.Name()) {
-			if err := os.RemoveAll(filepath.Join(root, e.Name())); err != nil {
-				s.opts.Logger.Warn("remove a stray prep work folder", "error", err)
-			}
+		if e.IsDir() && jobFolder.MatchString(e.Name()) && !names[e.Name()] {
+			n++
 		}
 	}
-	_ = os.Remove(root) // fails, and so is kept, when the folder is not empty
+	if n > 0 {
+		s.opts.Logger.Info("leave prep folders that this state does not name", "count", n)
+	}
 }
 
 // Overview returns the state of prep that the workbench shows.
@@ -282,8 +351,15 @@ func (s *Service) Start(ctx context.Context, req apitypes.PrepRequest) (apitypes
 		b := pf.plan.Blockers[0]
 		return apitypes.PrepJob{}, &Error{Code: b.Code, Message: blockerMessage(b.Code), Detail: b.Detail}
 	}
+	if err := s.checkLinks(pf.dir); err != nil {
+		s.opts.Logger.Warn("the models folder refuses hard links", "error", err)
+		return apitypes.PrepJob{}, &Error{
+			Code:    apitypes.CodePrepNoHardLink,
+			Message: "The models folder cannot hold a pack that Spork publishes safely. Use a folder on a volume that supports hard links.",
+		}
+	}
 	id := s.opts.NewID()
-	started := s.opts.Now()
+	started := s.opts.Clock.Now()
 	workDir := filepath.Join(pf.dir, workFolder, id)
 	j := &job{
 		pf: pf,
@@ -329,6 +405,27 @@ func (s *Service) Start(ctx context.Context, req apitypes.PrepRequest) (apitypes
 	s.publishLocked(j, true)
 	go s.runJob(jobCtx, j)
 	return cloneJob(j.view), nil
+}
+
+// checkLinks makes two files in the .spork-prep folder and links one to the other,
+// then removes both. A models folder that refuses a hard link cannot hold a pack that
+// Spork publishes. Spork does not fall back to a rename: a rename can replace a file.
+func (s *Service) checkLinks(dir string) error {
+	root := filepath.Join(dir, workFolder)
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return err
+	}
+	suffix := randomID()
+	a := filepath.Join(root, ".linkcheck-"+suffix+"-a")
+	b := filepath.Join(root, ".linkcheck-"+suffix+"-b")
+	if err := os.WriteFile(a, nil, 0o600); err != nil {
+		return err
+	}
+	defer func() {
+		_ = os.Remove(a)
+		_ = os.Remove(b)
+	}()
+	return s.opts.Link(a, b)
 }
 
 // Jobs lists the running job first, then the ended jobs, newest first.
@@ -409,14 +506,14 @@ type preflight struct {
 	recipe   Recipe
 	source   Source
 	engine   Engine
-	dir      string // the models folder, or "" when none is set
+	dir      string // the models folder, or "" when none is usable
 	name     string // the stem of the pack
 	estimate int64  // the expected pack size
 	plan     apitypes.PrepPlan
 }
 
 // preflightLocked runs the checks of a start and returns the plan. The caller holds
-// s.mu. The checks are in the order of the plan: each blocker has its code.
+// s.mu. Each blocker has its code, and the blockers come in the order of the plan.
 func (s *Service) preflightLocked(ctx context.Context, req apitypes.PrepRequest) (preflight, error) {
 	r, ok := RecipeByID(req.RecipeID)
 	if !ok {
@@ -431,7 +528,7 @@ func (s *Service) preflightLocked(ctx context.Context, req apitypes.PrepRequest)
 	}
 	eng := s.engine(ctx)
 	name := OutputName(src)
-	estimate := int64(float64(src.Bytes) * r.SizeFactor)
+	estimate := estimateBytes(src.Bytes, r.SizeFactor)
 	pf := preflight{recipe: r, source: src, engine: eng, name: name, estimate: estimate}
 	p := &pf.plan
 	p.ModelID = req.ModelID
@@ -448,41 +545,48 @@ func (s *Service) preflightLocked(ctx context.Context, req apitypes.PrepRequest)
 		p.Notices = append(p.Notices, apitypes.PrepNoticeUnmeasuredRecipe)
 	}
 
+	// A model file that is missing or unreadable stops the start.
+	if file, bad := unreadable(src); bad {
+		block(p, apitypes.CodePrepSourceUnreadable, map[string]any{"file": file})
+	}
 	state := s.converterState(eng)
 	if state == apitypes.PrepConverterDownload {
 		p.Notices = append(p.Notices, apitypes.PrepNoticeConverterDownload)
 	}
-	// 3 and 4: the copy and the recipe.
+	// The copy and the recipe.
 	if !usable(eng) {
 		block(p, apitypes.CodePrepNoEngine, nil)
 	} else if !r.Applies(src, eng.Version) {
 		block(p, apitypes.CodePrepRecipeNotForSource, nil)
 	}
-	// 5: the converter. It is not checked without a copy.
+	// The converter. It is not checked without a copy.
 	if usable(eng) && state == apitypes.PrepConverterNotSupported {
 		block(p, apitypes.CodePrepConverterMissing, map[string]any{"version": eng.Version})
 	}
-	// 6: one job at a time.
+	// One job at a time.
 	if s.cur != nil {
 		block(p, apitypes.CodePrepJobRunning, map[string]any{"job": s.cur.view.ID})
 	}
-	// 7 and 8: the models folder, and no pack with the name.
+	// The models folder, the name, and no pack with the name.
 	pf.dir = s.opts.ModelsDir()
-	if pf.dir == "" {
+	if pf.dir == "" || !filepath.IsAbs(pf.dir) {
 		block(p, apitypes.CodePrepNoModelsFolder, nil)
+		pf.dir = ""
 	} else {
 		p.OutputPath = filepath.Join(pf.dir, name+".basalt")
-		if packExists(pf.dir, name) {
+		if isDeviceName(name) {
+			block(p, apitypes.CodePrepNameReserved, map[string]any{"name": name})
+		} else if packExists(pf.dir, name) {
 			block(p, apitypes.CodePrepOutputExists, map[string]any{"name": name})
 		}
 	}
-	// 9: no instance may run.
+	// No instance may run.
 	busy := s.opts.Fleet.Busy()
 	p.LoadedModels = busy
 	if busy > 0 {
 		block(p, apitypes.CodePrepModelLoaded, map[string]any{"instances": busy})
 	}
-	// 10: free RAM.
+	// Free RAM.
 	if avail, known := s.opts.Memory.AvailableRAM(); known {
 		p.AvailableRAMBytes = &avail
 		if avail < r.MinFreeRAM {
@@ -491,8 +595,8 @@ func (s *Service) preflightLocked(ctx context.Context, req apitypes.PrepRequest)
 	} else {
 		p.Notices = append(p.Notices, apitypes.PrepNoticeRAMUnknown)
 	}
-	// 11: free space in the models folder.
-	p.NeedFreeBytes = estimate + estimate/10 + spaceMargin
+	// Free space in the models folder.
+	p.NeedFreeBytes = needBytes(estimate)
 	if pf.dir != "" {
 		free, err := s.opts.FreeSpace(pf.dir)
 		if err != nil {
@@ -508,6 +612,49 @@ func (s *Service) preflightLocked(ctx context.Context, req apitypes.PrepRequest)
 	p.EstimateSeconds = s.estimateSeconds(r.ID, src.Bytes)
 	p.Command = s.command(pf, state)
 	return pf, nil
+}
+
+// estimateBytes returns the expected pack size: the source size times the factor.
+// It is never negative, and it stops at half the largest int64, so the sums that
+// follow cannot overflow.
+func estimateBytes(src int64, factor float64) int64 {
+	if src <= 0 || !(factor > 0) {
+		return 0
+	}
+	f := float64(src) * factor
+	if f >= math.MaxInt64/2 {
+		return math.MaxInt64 / 2
+	}
+	return int64(f)
+}
+
+// needBytes returns the free space that a start needs: the estimate, a tenth of
+// it, and the margin. The sum stops at the largest int64.
+func needBytes(estimate int64) int64 {
+	if estimate < 0 {
+		estimate = 0
+	}
+	tenth := estimate / 10
+	if estimate > math.MaxInt64-tenth-spaceMargin {
+		return math.MaxInt64
+	}
+	return estimate + tenth + spaceMargin
+}
+
+// unreadable reports the base name of the first file of the model that is missing or
+// cannot be opened for reading. A model with no file at all is unreadable.
+func unreadable(src Source) (string, bool) {
+	if len(src.Files) == 0 {
+		return filepath.Base(src.Path), true
+	}
+	for _, f := range src.Files {
+		fh, err := os.Open(f)
+		if err != nil {
+			return filepath.Base(f), true
+		}
+		_ = fh.Close()
+	}
+	return "", false
 }
 
 // block adds a blocker. A nil detail becomes an empty object, which the wire needs.
@@ -533,7 +680,7 @@ func (s *Service) command(pf preflight, state string) []string {
 
 // estimateSeconds returns the time that the done jobs of the recipe took for a
 // source of this size, from their rate. It returns nil when no job of the recipe
-// is done.
+// is done. The caller holds s.mu.
 func (s *Service) estimateSeconds(recipeID string, bytes int64) *int64 {
 	var srcBytes int64
 	var secs float64
@@ -574,7 +721,7 @@ func stampFiles(files []string) []FileStamp {
 	return out
 }
 
-// blockerMessage returns the message of a blocker code. It holds no path.
+// blockerMessage returns the message of a blocker code. It names no path.
 func blockerMessage(code string) string {
 	switch code {
 	case apitypes.CodePrepNoEngine:
@@ -586,9 +733,13 @@ func blockerMessage(code string) string {
 	case apitypes.CodePrepJobRunning:
 		return "A conversion is already running."
 	case apitypes.CodePrepNoModelsFolder:
-		return "Set a models folder before you convert a model."
+		return "Set an absolute models folder before you convert a model."
 	case apitypes.CodePrepOutputExists:
 		return "A pack with this name is already in the models folder."
+	case apitypes.CodePrepNameReserved:
+		return "This name is a reserved Windows device name. Rename the model file."
+	case apitypes.CodePrepSourceUnreadable:
+		return "A file of the model is missing or cannot be read."
 	case apitypes.CodePrepModelLoaded:
 		return "Unload the models before you convert a model."
 	case apitypes.CodePrepRAMLow:

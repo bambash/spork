@@ -12,7 +12,8 @@ import (
 )
 
 // realHarness returns a service whose converter is this test binary in the role,
-// started by the real process manager. The real verification reads the pack.
+// started by the real process manager. The script path names the role. The real
+// verification reads the pack.
 func realHarness(t *testing.T, role string) *harness {
 	t.Helper()
 	exe, err := os.Executable()
@@ -21,9 +22,9 @@ func realHarness(t *testing.T, role string) *harness {
 	}
 	return newHarness(t, nil, func(o *Options, h *harness) {
 		h.engines.eng.Python = exe
+		h.convs.conv.Script = filepath.Join(h.home, rolePrefix+role+".py")
 		o.Procs = proc.New(nil)
 		o.Verify = Verify
-		o.Environ = func() []string { return append(os.Environ(), roleVar+"="+role) }
 	})
 }
 

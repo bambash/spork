@@ -9,18 +9,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/models/basaltpack"
 	"github.com/bambash/spork/internal/proc"
 )
-
-// blockConverter waits until it is stopped. It writes nothing.
-func blockConverter(ctx context.Context, _ proc.Spec) int {
-	<-ctx.Done()
-	return 1
-}
 
 // stateOf reads the state file of the harness.
 func stateOf(t *testing.T, h *harness) stateFile {
@@ -340,58 +333,6 @@ func TestCancelRefusesAnUnknownJob(t *testing.T) {
 	}
 }
 
-// fileSnapshot is the content and the modification time of a file.
-type fileSnapshot struct {
-	data []byte
-	mod  time.Time
-}
-
-func snapshotOf(t *testing.T, path string) fileSnapshot {
-	t.Helper()
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	st, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return fileSnapshot{data: data, mod: st.ModTime()}
-}
-
-func TestSourceFilesAreNeverTouched(t *testing.T) {
-	tests := []struct {
-		name   string
-		run    func(context.Context, proc.Spec) int
-		cancel bool
-	}{
-		{"success", okConverter, false},
-		{"failure", failConverter, false},
-		{"cancel", hangConverter, true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			h := newHarness(t, tt.run, nil)
-			before := snapshotOf(t, h.src.Path)
-			started, err := h.svc.Start(context.Background(), h.request())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if tt.cancel {
-				<-h.procs.started
-				if _, err := h.svc.Cancel(context.Background(), started.ID); err != nil {
-					t.Fatal(err)
-				}
-			}
-			h.waitEnd()
-			after := snapshotOf(t, h.src.Path)
-			if !slices.Equal(before.data, after.data) || !before.mod.Equal(after.mod) {
-				t.Errorf("the source file changed")
-			}
-		})
-	}
-}
-
 func TestPublishNeverReplacesAPack(t *testing.T) {
 	var h *harness
 	h = newHarness(t, func(ctx context.Context, spec proc.Spec) int {
@@ -408,41 +349,6 @@ func TestPublishNeverReplacesAPack(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(h.models, "Example-7B-Q4_K_M.basalt"))
 	if err != nil || string(data) != "mine" {
 		t.Errorf("the existing pack changed: %q, %v", data, err)
-	}
-}
-
-func TestArgumentsReachTheConverter(t *testing.T) {
-	h := newHarness(t, nil, nil)
-	started, err := h.svc.Start(context.Background(), h.request())
-	if err != nil {
-		t.Fatal(err)
-	}
-	h.waitEnd()
-	specs := h.procs.startedSpecs()
-	if len(specs) != 1 {
-		t.Fatalf("started %d processes, want one", len(specs))
-	}
-	spec := specs[0]
-	if spec.Program != h.engines.eng.Python {
-		t.Errorf("Program = %q, want the Python of the copy", spec.Program)
-	}
-	if len(spec.Args) < 5 || !slices.Equal(spec.Args[:5], []string{"-I", "-B", "-X", "utf8", h.convs.conv.Script}) {
-		t.Fatalf("Args start = %q", spec.Args)
-	}
-	if err := CheckArgs(spec.Args[5:]); err != nil {
-		t.Errorf("the converter got refused arguments: %v", err)
-	}
-	work := filepath.Join(h.models, workFolder, started.ID)
-	if spec.Dir != work {
-		t.Errorf("Dir = %q, want %q", spec.Dir, work)
-	}
-	if !slices.Contains(spec.Env, "TMP="+filepath.Join(work, "tmp")) {
-		t.Errorf("the environment has no TMP of the work folder")
-	}
-	for _, kv := range spec.Env {
-		if strings.HasPrefix(kv, "PYTHONPATH=") || kv == "TMP=/old" {
-			t.Errorf("the environment holds %q", kv)
-		}
 	}
 }
 

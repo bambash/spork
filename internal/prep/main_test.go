@@ -4,21 +4,42 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
 
-// roleVar selects what this test binary does when it runs as the fake converter.
-const roleVar = "SPORK_PREP_TEST_ROLE"
+// rolePrefix starts the name of the script that selects what this test binary does
+// when it runs as the fake converter. The role is in the script path, not in the
+// environment, because the converter gets only the allow-listed variables.
+const rolePrefix = "prep-role-"
 
-// TestMain runs the fake converter when the role variable is set. Otherwise it
-// runs the tests. The fake converter ignores the arguments before --out, as a
-// converter ignores the script path of the interpreter.
+// TestMain runs the fake converter when the script path of the arguments names a
+// role. Otherwise it runs the tests. The fake converter ignores the interpreter
+// flags, as an interpreter runs its script.
 func TestMain(m *testing.M) {
-	if role := os.Getenv(roleVar); role != "" {
+	if role := roleOf(os.Args); role != "" {
 		os.Exit(converterRole(role))
 	}
 	os.Exit(m.Run())
+}
+
+// roleOf returns the role named by the script of a converter run, or "".
+// The script is the sixth argument: the interpreter flags come first.
+func roleOf(args []string) string {
+	if len(args) < 6 || args[1] != "-I" {
+		return ""
+	}
+	name := filepath.Base(args[5])
+	role, ok := strings.CutPrefix(name, rolePrefix)
+	if !ok {
+		return ""
+	}
+	role, ok = strings.CutSuffix(role, ".py")
+	if !ok {
+		return ""
+	}
+	return role
 }
 
 // converterRole acts as the converter of the role. ok writes a pack, fail stops

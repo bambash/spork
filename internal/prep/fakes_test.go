@@ -17,6 +17,28 @@ import (
 	"github.com/bambash/spork/internal/proc"
 )
 
+// fakeClock does not wait. A wait for a stop never ends unless expireWaits is set,
+// so a test that needs a stop to time out sets it before the start.
+type fakeClock struct {
+	expireWaits bool
+}
+
+func (c *fakeClock) Now() time.Time { return time.Now() }
+
+func (c *fakeClock) Sleep(time.Duration) {}
+
+func (c *fakeClock) After(time.Duration) <-chan time.Time {
+	ch := make(chan time.Time, 1)
+	if c.expireWaits {
+		ch <- time.Now()
+	}
+	return ch
+}
+
+func (c *fakeClock) Every(time.Duration) (<-chan time.Time, func()) {
+	return make(chan time.Time), func() {}
+}
+
 // fakeSources lists a fixed set of models.
 type fakeSources struct {
 	list []Source
@@ -61,18 +83,24 @@ func (f *fakeConverters) Ensure(_ context.Context, _ string, _ Engine, onBytes f
 }
 
 // fakeProcs runs each started process as a Go function. The function gets a
-// context that Stop cancels, and returns the exit code.
+// context that a stop cancels, and returns the exit code. The flags change how a
+// stop behaves, for the tests of the cases where a stop does not end the process.
 type fakeProcs struct {
 	run      func(ctx context.Context, spec proc.Spec) int
 	startErr error
-	started  chan struct{}
+	// stopErr is returned by Stop after the process was cancelled.
+	stopErr error
+	// ignoreStop makes Stop do nothing: the process keeps running.
+	ignoreStop bool
+	// forceAlive makes Alive report a stopped process as alive.
+	forceAlive bool
+	started    chan struct{}
 
-	mu     sync.Mutex
-	next   int
-	specs  []proc.Spec
-	stops  []fakeStop
-	procs  map[proc.Identity]*fakeProc
-	starts int
+	mu    sync.Mutex
+	next  int
+	specs []proc.Spec
+	stops []fakeStop
+	procs map[proc.Identity]*fakeProc
 }
 
 // fakeStop records one call of Stop.
@@ -83,9 +111,10 @@ type fakeStop struct {
 
 // fakeProc is one process of a fakeProcs.
 type fakeProc struct {
-	cancel context.CancelFunc
-	done   chan struct{}
-	code   int
+	cancel  context.CancelFunc
+	done    chan struct{}
+	code    int
+	stopped bool
 }
 
 func newFakeProcs(run func(ctx context.Context, spec proc.Spec) int) *fakeProcs {
@@ -102,7 +131,6 @@ func (f *fakeProcs) Start(_ context.Context, spec proc.Spec) (proc.Identity, err
 		return proc.Identity{}, err
 	}
 	f.next++
-	f.starts++
 	id := proc.Identity{PID: 1000 + f.next, Created: int64(f.next)}
 	pctx, cancel := context.WithCancel(context.Background())
 	p := &fakeProc{cancel: cancel, done: make(chan struct{})}
@@ -138,11 +166,17 @@ func (f *fakeProcs) Stop(ctx context.Context, id proc.Identity, opts proc.StopOp
 	f.mu.Lock()
 	f.stops = append(f.stops, fakeStop{id: id, opts: opts})
 	p := f.procs[id]
+	if p != nil {
+		p.stopped = true
+	}
 	f.mu.Unlock()
-	if p == nil {
+	if p == nil || f.ignoreStop {
 		return nil
 	}
 	p.cancel()
+	if f.stopErr != nil {
+		return f.stopErr
+	}
 	select {
 	case <-p.done:
 		return nil
@@ -154,15 +188,29 @@ func (f *fakeProcs) Stop(ctx context.Context, id proc.Identity, opts proc.StopOp
 func (f *fakeProcs) Alive(id proc.Identity) bool {
 	f.mu.Lock()
 	p := f.procs[id]
+	forced := f.forceAlive && p != nil && p.stopped
 	f.mu.Unlock()
 	if p == nil {
 		return false
+	}
+	if forced {
+		return true
 	}
 	select {
 	case <-p.done:
 		return false
 	default:
 		return true
+	}
+}
+
+// killAll cancels every process that the fake still runs. A test calls it at its
+// end, so a process that ignored a stop does not outlive the test.
+func (f *fakeProcs) killAll() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, p := range f.procs {
+		p.cancel()
 	}
 }
 
@@ -291,7 +339,7 @@ func appendLine(path, line string) {
 	_, _ = f.WriteString(line + "\n")
 }
 
-// sectionRow returns a section row in the form of the converter.
+// converterSectionRow returns a section row in the form of the converter.
 func converterSectionRow(name string, gib float64, mbs int) string {
 	return fmt.Sprintf("  %-44s %9.3f GiB %9d MB/s", name, gib, mbs)
 }
@@ -325,6 +373,27 @@ func hangConverter(ctx context.Context, spec proc.Spec) int {
 	return 1
 }
 
+// blockConverter waits until it is stopped. It writes nothing.
+func blockConverter(ctx context.Context, _ proc.Spec) int {
+	<-ctx.Done()
+	return 1
+}
+
+// hostileEnv is an environment with credentials, a proxy and loader variables. The
+// converter must get none of them. The values are invented.
+var hostileEnv = []string{
+	"PATH=/bin",
+	"HF_TOKEN=invented-hf-value",
+	"GITHUB_TOKEN=invented-github-value",
+	"GH_TOKEN=invented-gh-value",
+	"SPORK_ADMIN_KEY=invented-spork-value",
+	"LD_PRELOAD=/invented/preload.so",
+	"PYTHONPATH=/invented/path",
+	"PYTHONSTARTUP=/invented/startup.py",
+	"CUDA_INJECTION64_PATH=/invented/inject.dll",
+	"TMP=/old",
+}
+
 // harness is a service with fakes for every dependency.
 type harness struct {
 	t       *testing.T
@@ -340,12 +409,13 @@ type harness struct {
 	fleet   *fakeFleet
 	mem     *fakeMemory
 	space   *fakeSpace
+	clock   *fakeClock
 	ended   chan apitypes.PrepJob
 	svc     *Service
 }
 
 // newHarness builds a service with fakes. The edit function may change the
-// options before the service is made.
+// options before the service is made. The converter environment is hostileEnv.
 func newHarness(t *testing.T, run func(context.Context, proc.Spec) int, edit func(*Options, *harness)) *harness {
 	t.Helper()
 	root := t.TempDir()
@@ -384,11 +454,13 @@ func newHarness(t *testing.T, run func(context.Context, proc.Spec) int, edit fun
 		run = okConverter
 	}
 	h.procs = newFakeProcs(run)
+	t.Cleanup(h.procs.killAll)
 	h.events = &fakeEvents{}
 	h.guard = &fakeGuard{}
 	h.fleet = &fakeFleet{}
 	h.mem = &fakeMemory{avail: 64 << 30, known: true}
 	h.space = &fakeSpace{free: 1 << 40}
+	h.clock = &fakeClock{}
 	h.ended = make(chan apitypes.PrepJob, 8)
 	var n int
 	opts := Options{
@@ -405,7 +477,8 @@ func newHarness(t *testing.T, run func(context.Context, proc.Spec) int, edit fun
 		Verify:     fakeVerify,
 		Events:     h.events,
 		OnEnd:      func(j apitypes.PrepJob) { h.ended <- j },
-		Environ:    func() []string { return []string{"PATH=/bin", "PYTHONPATH=/elsewhere", "TMP=/old"} },
+		Clock:      h.clock,
+		Environ:    func() []string { return append([]string(nil), hostileEnv...) },
 		NewID: func() string {
 			n++
 			return fmt.Sprintf("p-%012x", n)

@@ -65,6 +65,9 @@ type stateFile struct {
 	Running *running `json:"running"`
 	// History lists the ended jobs, newest last, at most maxHistory.
 	History []Record `json:"history"`
+	// Pending lists the jobs whose work folder could not be removed when they
+	// ended: the converter still ran, or the files were in use. Recover settles them.
+	Pending []*running `json:"pending"`
 }
 
 // loadState reads the state file. A missing file is an empty state. A broken

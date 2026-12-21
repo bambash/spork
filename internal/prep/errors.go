@@ -4,7 +4,7 @@ package prep
 type Error struct {
 	// Code is one of the apitypes.CodePrep values.
 	Code string
-	// Message is for people. It holds no path.
+	// Message is for people. It can hold the last error line of the converter.
 	Message string
 	// Detail holds the detail of the code, or nil.
 	Detail map[string]any

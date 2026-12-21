@@ -17,7 +17,8 @@ const (
 )
 
 // engineVersions lists the Basalt versions whose converter takes the arguments
-// of the recipes.
+// of the recipes. The list is not measured: a version is added only after a run
+// on the reference machine.
 var engineVersions = []string{"0.10.0"}
 
 // fieldNotes lists the field notes that every recipe depends on.

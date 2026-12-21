@@ -4,9 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -19,25 +20,43 @@ import (
 // logPoll is the time between two reads of the converter log.
 const logPoll = 200 * time.Millisecond
 
+// interpreterFlags start every converter run: an isolated interpreter, no byte code
+// cache, and UTF-8 mode. They are compared with the list that spawnArgs builds.
+var interpreterFlags = []string{"-I", "-B", "-X", "utf8"}
+
 // job is one run of a conversion. The fields that the service reads while the
 // job runs are guarded by Service.mu. The job goroutine owns the rest.
 type job struct {
 	pf   preflight
 	done chan struct{} // closed after the job ends and its state is saved
 
-	view    apitypes.PrepJob // guarded by Service.mu
-	run     *running         // guarded by Service.mu
-	final   apitypes.PrepJob // guarded by Service.mu; set before done is closed
-	lastPub time.Time        // guarded by Service.mu
-	tail    []string         // guarded by Service.mu
-	warned  bool             // guarded by Service.mu
+	view  apitypes.PrepJob // guarded by Service.mu
+	run   *running         // guarded by Service.mu
+	final apitypes.PrepJob // guarded by Service.mu; set before done is closed
+	// lastPub is the time of the last progress event. Guarded by Service.mu.
+	lastPub time.Time
+	// tail holds the last converter lines. Guarded by Service.mu.
+	tail []string
 	// converterErr is the text of the last "convert:" line. Guarded by Service.mu.
 	converterErr string
 
-	cancel      context.CancelFunc
+	cancel context.CancelFunc
+	// keepWork is set when the converter did not stop. Its folder then stays.
+	keepWork    bool
 	targets     []string
 	info        *basaltpack.Info
 	convertSecs float64
+}
+
+// converterEnd says how the converter process ended.
+type converterEnd struct {
+	exit  int
+	known bool
+	// cancelled is true when the job context ended first.
+	cancelled bool
+	// stopped is true when a stop was asked, it did not fail, the end arrived, and
+	// the process is no longer alive.
+	stopped bool
 }
 
 // runJob runs the job in its own goroutine. It holds the sleep guard while the
@@ -66,7 +85,7 @@ func (s *Service) execute(ctx context.Context, j *job) *Error {
 			return pe
 		}
 		s.opts.Logger.Warn("make the converter ready", "error", err)
-		return &Error{Code: apitypes.PrepFailureInternal, Message: "Spork could not get the converter."}
+		return internalError("Spork could not get the converter.")
 	}
 	if fail := s.convert(ctx, j, conv); fail != nil {
 		return fail
@@ -75,6 +94,30 @@ func (s *Service) execute(ctx context.Context, j *job) *Error {
 		return fail
 	}
 	return s.publish(j)
+}
+
+// spawnArgs returns the argument list of the converter: the interpreter flags, the
+// script, and the converter's own arguments. It refuses a Python path that is not
+// absolute, a script path that is not absolute or starts with "-", and arguments
+// that CheckArgs refuses. It starts nothing.
+func spawnArgs(python, script string, args []string) ([]string, error) {
+	if !filepath.IsAbs(python) {
+		return nil, errors.New("the interpreter path is not absolute")
+	}
+	if !filepath.IsAbs(script) || strings.HasPrefix(script, "-") {
+		return nil, errors.New("the converter script path is not absolute")
+	}
+	if err := CheckArgs(args); err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(interpreterFlags)+1+len(args))
+	out = append(out, interpreterFlags...)
+	out = append(out, script)
+	out = append(out, args...)
+	if !slices.Equal(out[:len(interpreterFlags)], interpreterFlags) {
+		return nil, errors.New("the interpreter flags differ from the constants")
+	}
+	return out, nil
 }
 
 // convert runs the converter and follows its log until the process ends.
@@ -97,7 +140,17 @@ func (s *Service) convert(ctx context.Context, j *job, conv Converter) *Error {
 		s.opts.Logger.Warn("build the converter arguments", "error", err)
 		return internalError("The converter arguments were refused.")
 	}
-	started := s.opts.Now()
+	argv, err := spawnArgs(pf.engine.Python, conv.Script, args)
+	if err != nil {
+		s.opts.Logger.Warn("check the converter command", "error", err)
+		return internalError("The converter command was refused. Nothing was started.")
+	}
+	env, err := converterEnv(s.opts.Environ(), tmpDir)
+	if err != nil {
+		s.opts.Logger.Warn("build the converter environment", "error", err)
+		return internalError("The converter environment was refused.")
+	}
+	started := s.opts.Clock.Now()
 	logPath := filepath.Join(s.logsDir, proc.LogName("prep", started))
 	if err := os.MkdirAll(s.logsDir, 0o700); err != nil {
 		s.opts.Logger.Warn("make the prep log folder", "error", err)
@@ -106,8 +159,8 @@ func (s *Service) convert(ctx context.Context, j *job, conv Converter) *Error {
 	}
 	spec := proc.Spec{
 		Program: pf.engine.Python,
-		Args:    append([]string{"-I", "-B", "-X", "utf8", conv.Script}, args...),
-		Env:     converterEnv(s.opts.Environ(), tmpDir),
+		Args:    argv,
+		Env:     env,
 		Dir:     j.run.WorkDir,
 		LogFile: logPath,
 	}
@@ -125,30 +178,33 @@ func (s *Service) convert(ctx context.Context, j *job, conv Converter) *Error {
 	s.saveLocked()
 	s.mu.Unlock()
 
-	exit, known, cancelled := s.watch(ctx, j, id, logPath)
-	j.convertSecs = s.opts.Now().Sub(started).Seconds()
-	if cancelled || ctx.Err() != nil {
+	end := s.watch(ctx, j, id, logPath)
+	j.convertSecs = s.opts.Clock.Now().Sub(started).Seconds()
+	if end.cancelled {
+		if !end.stopped {
+			j.keepWork = true
+			return internalError("The converter did not stop. Spork keeps its work folder until the next start.")
+		}
 		return cancelledError()
 	}
-	if known && exit == 0 {
+	if end.known && end.exit == 0 {
 		return nil
 	}
 	s.mu.Lock()
 	msg := j.converterErr
 	j.view.Detail = tailDetail(j.tail)
 	s.mu.Unlock()
-	if !known {
+	if !end.known {
 		msg = "The converter stopped with an unknown exit code."
 	} else if msg == "" {
-		msg = fmt.Sprintf("The converter stopped with exit code %d.", exit)
+		msg = fmt.Sprintf("The converter stopped with exit code %d.", end.exit)
 	}
 	return &Error{Code: apitypes.PrepFailureConverter, Message: msg}
 }
 
-// watch follows the converter log until the process ends, or until ctx ends. On
-// the end of ctx it ends the process tree and waits for the end. It returns the exit
-// code, whether the code is known, and whether ctx ended first.
-func (s *Service) watch(ctx context.Context, j *job, id proc.Identity, logPath string) (exit int, known, cancelled bool) {
+// watch follows the converter log until the process ends, or until ctx ends. On the
+// end of ctx it asks the process tree to stop, and it waits for the end.
+func (s *Service) watch(ctx context.Context, j *job, id proc.Identity, logPath string) converterEnd {
 	type result struct {
 		code  int
 		known bool
@@ -161,29 +217,33 @@ func (s *Service) watch(ctx context.Context, j *job, id proc.Identity, logPath s
 	}()
 	lr := &logReader{path: logPath}
 	emit := func(line string) { s.handleLine(j, line) }
-	tick := time.NewTicker(logPoll)
-	defer tick.Stop()
+	ticks, stopTicks := s.opts.Clock.Every(logPoll)
+	defer stopTicks()
 	for {
 		select {
 		case <-ctx.Done():
 			stopCtx, cancel := context.WithTimeout(context.Background(), stopTimeout)
-			if err := s.opts.Procs.Stop(stopCtx, id, proc.StopOptions{}); err != nil {
+			err := s.opts.Procs.Stop(stopCtx, id, proc.StopOptions{})
+			cancel()
+			if err != nil {
 				s.opts.Logger.Warn("stop the converter", "error", err)
 			}
-			cancel()
+			gone := false
 			select {
 			case <-ended:
-			case <-time.After(stopTimeout):
+				gone = true
+			case <-s.opts.Clock.After(stopTimeout):
 			}
-			return 0, false, true
+			alive := s.opts.Procs.Alive(id)
+			return converterEnd{cancelled: true, stopped: err == nil && gone && !alive}
 		case r := <-ended:
 			lr.read(emit)
 			lr.flush(emit)
 			if r.err != nil {
 				s.opts.Logger.Warn("wait for the converter", "error", r.err)
 			}
-			return r.code, r.known && r.err == nil, false
-		case <-tick.C:
+			return converterEnd{exit: r.code, known: r.known && r.err == nil}
+		case <-ticks:
 			lr.read(emit)
 		}
 	}
@@ -192,8 +252,7 @@ func (s *Service) watch(ctx context.Context, j *job, id proc.Identity, logPath s
 // handleLine records one line of the converter output: the section, the warning
 // and the error, and the tail. The progress goes out at most every publishEvery.
 func (s *Service) handleLine(j *job, raw string) {
-	text := ansiCode.ReplaceAllString(raw, "")
-	line := ParseLine(text)
+	line := ParseLine(raw)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch line.Kind {
@@ -201,16 +260,20 @@ func (s *Service) handleLine(j *job, raw string) {
 		j.view.DoneBytes += line.Bytes
 		j.view.Section = line.Section
 	case LineWarning:
-		if strings.Contains(line.Text, "slower") && !j.warned {
-			j.warned = true
-			j.view.Warnings = append(j.view.Warnings, apitypes.PrepWarningSlowerPack)
-		}
+		addWarning(&j.view)
 	case LineError:
 		j.converterErr = line.Text
 	}
-	j.tail = appendTail(j.tail, truncateText(text, maxTailLine))
+	j.tail = appendTail(j.tail, truncateText(ansiCode.ReplaceAllString(raw, ""), maxTailLine))
 	j.view.LogTail = append([]string{}, j.tail...)
 	s.publishLocked(j, false)
+}
+
+// addWarning adds the slower-pack warning once.
+func addWarning(v *apitypes.PrepJob) {
+	if !slices.Contains(v.Warnings, apitypes.PrepWarningSlowerPack) {
+		v.Warnings = append(v.Warnings, apitypes.PrepWarningSlowerPack)
+	}
 }
 
 // verify checks the pack that the converter wrote.
@@ -250,8 +313,8 @@ func (s *Service) verify(ctx context.Context, j *job) *Error {
 }
 
 // publish gives the pack its names in the models folder. Each name is a hard link
-// to the work file, which refuses a name that exists. A failure removes the links that
-// this job made.
+// to the work file. A link refuses a name that exists, so a pack never replaces
+// one. A failure removes the links that this job made, and nothing else.
 func (s *Service) publish(j *job) *Error {
 	s.setPhase(j, apitypes.PrepPhasePublish, 0)
 	dir := j.pf.dir
@@ -273,7 +336,7 @@ func (s *Service) publish(j *job) *Error {
 	s.saveLocked()
 	s.mu.Unlock()
 	for i := range files {
-		if err := os.Link(files[i], targets[i]); err != nil {
+		if err := s.opts.Link(files[i], targets[i]); err != nil {
 			for k := 0; k < i; k++ {
 				removeOwnLink(targets[k], files[k])
 			}
@@ -293,13 +356,18 @@ func (s *Service) publish(j *job) *Error {
 }
 
 // finish ends the job: it removes the work folder, saves the record, clears the
-// running state, and tells the subscribers. It runs once.
+// running state, and tells the subscribers. It runs once. A work folder that cannot
+// be removed now stays, and its entry waits in the state for Recover.
 func (s *Service) finish(j *job, fail *Error) {
-	if err := removeWorkFolder(j.run.WorkDir, j.run.JobID); err != nil {
-		s.opts.Logger.Warn("remove the prep work folder", "error", err)
+	keep := j.keepWork
+	if !keep {
+		if err := s.removeWork(j.pf.dir, j.run.JobID, j.run.WorkDir); err != nil {
+			keep = true
+			s.opts.Logger.Warn("keep the prep work folder until the next start", "error", err)
+		}
 	}
 	s.mu.Lock()
-	now := s.opts.Now()
+	now := s.opts.Clock.Now()
 	v := &j.view
 	v.Phase = ""
 	v.EndedAt = &now
@@ -307,6 +375,7 @@ func (s *Service) finish(j *job, fail *Error) {
 	if fail == nil {
 		v.State = apitypes.PrepJobDone
 		v.Code, v.Message, v.Detail = "", "", ""
+		addWarning(v)
 		if len(j.targets) > 0 {
 			v.OutputPath = j.targets[0]
 			rec.OutputFiles = j.targets
@@ -326,6 +395,9 @@ func (s *Service) finish(j *job, fail *Error) {
 	rec.Seconds = j.convertSecs
 	s.st.History = appendHistory(s.st.History, rec)
 	s.st.Running = nil
+	if keep {
+		s.st.Pending = append(s.st.Pending, j.run)
+	}
 	s.cur = nil
 	s.saveLocked()
 	j.final = cloneJob(j.view)
@@ -376,7 +448,7 @@ func (s *Service) publishLocked(j *job, force bool) {
 	if s.opts.Events == nil {
 		return
 	}
-	now := s.opts.Now()
+	now := s.opts.Clock.Now()
 	if !force && now.Sub(j.lastPub) < publishEvery {
 		return
 	}
@@ -384,25 +456,61 @@ func (s *Service) publishLocked(j *job, force bool) {
 	s.opts.Events.Publish(apitypes.TopicPrepJob, cloneJob(j.view))
 }
 
-// removeWorkFolder removes the work folder of the job. It refuses any folder that
-// is not named by the job ID inside the .spork-prep folder. It tries again a few times,
-// because Windows can hold a file for a moment.
-func removeWorkFolder(workDir, jobID string) error {
-	if filepath.Base(workDir) != jobID || filepath.Base(filepath.Dir(workDir)) != workFolder {
-		return errors.New("prep: the folder is not the work folder of the job")
+// errUnsafeFolder means that a folder is not a plain folder where prep works.
+var errUnsafeFolder = errors.New("prep: the folder is not a plain work folder of the models folder")
+
+// removeWork removes the work folder of a job. The folder is always the one that the
+// models folder and the job ID give: a stored path that differs is refused. Before
+// the removal, the .spork-prep folder and the work folder must both be real
+// folders, not links or junctions. A removal that the files in use stop is tried
+// again, waiting through the clock. A missing folder is not an error.
+func (s *Service) removeWork(modelsDir, jobID, stored string) error {
+	if !filepath.IsAbs(modelsDir) || !jobFolder.MatchString(jobID) {
+		return errUnsafeFolder
+	}
+	expected := filepath.Join(modelsDir, workFolder, jobID)
+	if stored != expected {
+		return fmt.Errorf("%w: the state names another folder", errUnsafeFolder)
+	}
+	root := filepath.Join(modelsDir, workFolder)
+	if err := plainDir(root); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if err := plainDir(expected); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
 	}
 	var err error
 	for i := 0; i < removeTries; i++ {
-		if err = os.RemoveAll(workDir); err == nil {
+		if err = s.opts.RemoveAll(expected); err == nil {
 			return nil
 		}
-		time.Sleep(removeWait)
+		s.opts.Clock.Sleep(removeWait)
 	}
 	return fmt.Errorf("remove the work folder: %w", err)
 }
 
-// removeOwnLink removes target when it is the same file as work. A link made by
-// the job is such a file, and a file that another process made is not.
+// plainDir returns an error unless the path is a real folder: not a symbolic link,
+// a junction or another reparse point. It returns the error of Lstat when the path
+// is missing.
+func plainDir(p string) error {
+	fi, err := os.Lstat(p)
+	if err != nil {
+		return err
+	}
+	if fi.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || !fi.IsDir() {
+		return errUnsafeFolder
+	}
+	return nil
+}
+
+// removeOwnLink removes target when it is the same file as work. A link made by the
+// job is such a file. A file that another process made is not.
 func removeOwnLink(target, work string) {
 	wi, err := os.Stat(work)
 	if err != nil {
@@ -417,70 +525,6 @@ func removeOwnLink(target, work string) {
 	}
 }
 
-// logReader reads the lines that a process writes to its log file. It keeps the
-// position between reads, and the part of a line that is not finished.
-type logReader struct {
-	path    string
-	off     int64
-	partial string
-}
-
-// read emits the complete lines that were written since the last read.
-func (r *logReader) read(emit func(string)) {
-	f, err := os.Open(r.path)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	if _, err := f.Seek(r.off, io.SeekStart); err != nil {
-		return
-	}
-	data, err := io.ReadAll(f)
-	if err != nil || len(data) == 0 {
-		return
-	}
-	r.off += int64(len(data))
-	lines, rest := splitLines(r.partial + string(data))
-	r.partial = rest
-	for _, l := range lines {
-		emit(l)
-	}
-}
-
-// flush emits the unfinished line, if any. The process has ended.
-func (r *logReader) flush(emit func(string)) {
-	if r.partial != "" {
-		emit(r.partial)
-		r.partial = ""
-	}
-}
-
-// splitLines splits text at "\n", "\r" and "\r\n". It returns the complete lines and
-// the text after the last line end.
-func splitLines(text string) (lines []string, rest string) {
-	start := 0
-	for i := 0; i < len(text); i++ {
-		if text[i] != '\n' && text[i] != '\r' {
-			continue
-		}
-		lines = append(lines, text[start:i])
-		if text[i] == '\r' && i+1 < len(text) && text[i+1] == '\n' {
-			i++
-		}
-		start = i + 1
-	}
-	return lines, text[start:]
-}
-
-// appendTail adds a line to the tail and keeps the last maxTailLines lines.
-func appendTail(tail []string, line string) []string {
-	tail = append(tail, line)
-	if len(tail) > maxTailLines {
-		tail = append([]string{}, tail[len(tail)-maxTailLines:]...)
-	}
-	return tail
-}
-
 // tailDetail joins the tail and keeps the last maxDetailBytes bytes, cut at a
 // character boundary.
 func tailDetail(tail []string) string {
@@ -493,6 +537,15 @@ func tailDetail(tail []string) string {
 		s = s[1:]
 	}
 	return s
+}
+
+// appendTail adds a line to the tail and keeps the last maxTailLines lines.
+func appendTail(tail []string, line string) []string {
+	tail = append(tail, line)
+	if len(tail) > maxTailLines {
+		tail = append([]string{}, tail[len(tail)-maxTailLines:]...)
+	}
+	return tail
 }
 
 // truncateText keeps the first n characters of s.

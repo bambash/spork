@@ -84,6 +84,9 @@ func BuildArgs(r Recipe, in Inputs) ([]string, error) {
 	if !nameRule.MatchString(in.Name) {
 		return nil, fmt.Errorf("pack name %q is not valid", in.Name)
 	}
+	if isDeviceName(in.Name) {
+		return nil, fmt.Errorf("pack name %q is a Windows device name", in.Name)
+	}
 	var args []string
 	switch r.Source {
 	case SourceGGUF:
@@ -156,6 +159,25 @@ func isRefusedAbbreviation(tok string) bool {
 		if strings.HasPrefix(flag, tok) {
 			return true
 		}
+	}
+	return false
+}
+
+// isDeviceName reports whether the name is a Windows device name, in any case and
+// with or without an extension: "CON", "nul.basalt" and "COM1" all are. Windows
+// reads such a name as the device, so a pack with it cannot be published.
+func isDeviceName(name string) bool {
+	stem := name
+	if i := strings.IndexByte(name, '.'); i >= 0 {
+		stem = name[:i]
+	}
+	upper := strings.ToUpper(stem)
+	switch upper {
+	case "CON", "PRN", "AUX", "NUL":
+		return true
+	}
+	if len(upper) == 4 && (strings.HasPrefix(upper, "COM") || strings.HasPrefix(upper, "LPT")) {
+		return upper[3] >= '1' && upper[3] <= '9'
 	}
 	return false
 }

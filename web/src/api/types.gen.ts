@@ -5855,7 +5855,9 @@ export interface PrepJob {
    */
   code: string;
   /**
-   * Message is the reason for people. It holds no path.
+   * Message is the reason for people. A failure of Spork has a fixed text. A
+   * failure of the converter carries the last error line of the converter,
+   * which can name a file of the model. The workbench shows it as plain text.
    */
   message: string;
   /**
@@ -5932,6 +5934,18 @@ export const CodePrepOutputExists = "prep_output_exists";
  * CodePrepNoEngine means that no Basalt copy is installed. It is a 409.
  */
 export const CodePrepNoEngine = "prep_no_engine";
+/**
+ * CodePrepSourceUnreadable means that a file of the model is missing or cannot be read. It is a 409 with the detail "file", the base name of the file.
+ */
+export const CodePrepSourceUnreadable = "prep_source_unreadable";
+/**
+ * CodePrepNameReserved means that the pack name is a Windows device name. It is a 409 with the detail "name".
+ */
+export const CodePrepNameReserved = "prep_name_reserved";
+/**
+ * CodePrepNoHardLink means that the models folder cannot hold a pack that Spork publishes safely, because a hard link fails there. It is a 409.
+ */
+export const CodePrepNoHardLink = "prep_no_hard_link";
 /**
  * CodePrepConverterMissing means that Spork has no converter for the version. It is a 409 with the detail "version".
  */
