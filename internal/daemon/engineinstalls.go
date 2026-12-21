@@ -14,6 +14,7 @@ import (
 	"github.com/bambash/spork/internal/config"
 	"github.com/bambash/spork/internal/engine"
 	"github.com/bambash/spork/internal/engine/basalt"
+	"github.com/bambash/spork/internal/engine/llamacpp"
 	"github.com/bambash/spork/internal/enginemgr"
 	"github.com/bambash/spork/internal/fetch"
 	"github.com/bambash/spork/internal/fleet"
@@ -279,6 +280,7 @@ func buildInstaller(w *wiring, fleetMgr *fleet.Manager) (*enginemgr.Installer, e
 		Layout: w.layout,
 		Channels: []enginemgr.Channel{
 			enginemgr.NewBasaltChannel(basalt.DefaultInstallSpec(), basalt.New(basalt.Options{Logger: w.log})),
+			enginemgr.NewLlamaCppChannel(llamacpp.New(llamacpp.Deps{Logger: w.log})),
 		},
 		Host: &installHost{
 			installs: w.installs, folders: folders, copies: copies, users: fleetMgr, fleet: fleetMgr, machine: w.services.Machine,

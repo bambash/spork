@@ -265,3 +265,45 @@ func TestConfigGoldenFiles(t *testing.T) {
 	}
 	golden(t, "config-all-types.golden.yaml", renderConfig(all))
 }
+
+// TestStructuredTextInConfigFile: a canonical JSON value with the characters
+// that YAML reads as syntax is written as one double-quoted scalar. The repository
+// has no YAML parser, so the test compares the exact bytes. Each escape is the
+// one that YAML's double-quoted form and PyYAML read back as the same text.
+func TestStructuredTextInConfigFile(t *testing.T) {
+	spec := engine.JSONSpec{MaxBytes: 1024, MaxDepth: 1, MaxKeys: 8, Open: &engine.OpenKeys{KeyPattern: `^[a-z]$`, Scalars: true}}
+	// The engine refuses a backslash and a control character inside a JSON
+	// value, so the escapes of the file are tested on plain text below.
+	typed := `{"b": "- \"q\" yes null", "a": "x: y # {{z}}", "d": "caf\u00e9 \u4e2d"}`
+	canonical, err := spec.Canonical(typed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := renderConfig(engine.Options{"conf": engine.String(canonical)})
+	want := configHeader + `"conf": "{\"a\":\"x: y # {{z}}\",\"b\":\"- \\\"q\\\" yes null\",\"d\":\"caf\xE9 \u4E2D\"}"` + "\n"
+	if got != want {
+		t.Errorf("config file\n got %q\nwant %q", got, want)
+	}
+
+	// A real line break and a tab are escapes of their own, and a text that
+	// looks like a number, a boolean, a null or a list stays text.
+	cases := map[string]string{
+		"a\nb":         `"a\x0Ab"`,
+		"line\\nbreak": `"line\\nbreak"`,
+		"a\tb":         `"a\x09b"`,
+		"-x":           `"-x"`,
+		"yes":          `"yes"`,
+		"null":         `"null"`,
+		"~":            `"~"`,
+		"{{x}}":        `"{{x}}"`,
+		"12":           `"12"`,
+		"\u00e9":       `"\xE9"`,
+		"\u4e2d":       `"\u4E2D"`,
+		"\U0001F600":   `"\U0001F600"`,
+	}
+	for text, quoted := range cases {
+		if got := quoteYAML(text); got != quoted {
+			t.Errorf("quoteYAML(%q) = %s, want %s", text, got, quoted)
+		}
+	}
+}

@@ -1,0 +1,13 @@
+# Written by Spork for one start. Change the recipe, not this file.
+"attention-backend": "TRITON_ATTN"
+"block-size": 16
+"compilation-config": "{\"cudagraph_capture_sizes\":[1,2,4],\"cudagraph_mode\":\"FULL_AND_PIECEWISE\",\"max_cudagraph_capture_size\":8,\"mode\":3}"
+"default-chat-template-kwargs": "{\"enable_hint\":true,\"style\":\"short\"}"
+"distributed-executor-backend": "uni"
+"engram-config": "{\"cpu_offload\":false}"
+"hf-config-path": "/models/demo-config"
+"hf-overrides": "{\"num_hidden_layers\":2,\"rope_scaling\":{\"factor\":2.5}}"
+"kernel-config": "{\"enable_jit_warmup\":false,\"moe_backend\":\"triton\"}"
+"load-format": "safetensors"
+"speculative-config": "{\"draft_tensor_parallel_size\":1,\"method\":\"ngram\",\"model\":\"/models/draft\",\"num_speculative_tokens\":4,\"prompt_lookup_max\":4,\"prompt_lookup_min\":2}"
+"tensor-parallel-size": 1

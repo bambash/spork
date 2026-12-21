@@ -90,6 +90,10 @@ type JSONField struct {
 	// that the list has the ceiling of the package, and that a text has its
 	// ceiling only. It must be from 1 to 256 for an int_list.
 	MaxLen int `json:"max_len,omitempty"`
+	// Pattern is a regular expression that the whole text must match. It is
+	// for a string field only. A pattern that does not compile fails
+	// JSONSpec.Validate.
+	Pattern string `json:"pattern,omitempty"`
 }
 
 // OpenKeys allows any key that fits KeyPattern. A denied key is refused at
@@ -103,6 +107,13 @@ type OpenKeys struct {
 	// Scalars says that every value is a scalar: true or false, a number or
 	// text. A nested object or a list is then refused.
 	Scalars bool `json:"scalars,omitempty"`
+	// ValuePattern is a regular expression that every text value of the
+	// object must match in full, at any depth and in any list. It is empty
+	// for no rule. A pattern that does not compile fails Validate.
+	ValuePattern string `json:"value_pattern,omitempty"`
+	// ValueNoDoubleDot refuses a text value that holds two dots in a row, at
+	// any depth. A pattern cannot say that, so the rule has its own flag.
+	ValueNoDoubleDot bool `json:"value_no_double_dot,omitempty"`
 }
 
 // Validate reports whether the spec states bounds that Canonical can use.
@@ -137,6 +148,14 @@ func (s JSONSpec) Validate() error {
 }
 
 func (f JSONField) validate() error {
+	if f.Pattern != "" {
+		if f.Type != JSONString {
+			return fmt.Errorf("json spec: field %q has a pattern and is not a text", f.Key)
+		}
+		if _, err := compileWhole(f.Pattern); err != nil {
+			return fmt.Errorf("json spec: field %q has a pattern that does not compile: %w", f.Key, err)
+		}
+	}
 	number := f.Type == JSONInt || f.Type == JSONFloat || f.Type == JSONIntList
 	if !number && (f.Min.IsKnown() || f.Max.IsKnown()) {
 		return fmt.Errorf("json spec: field %q has a limit and is not a number", f.Key)
@@ -177,6 +196,11 @@ func (o OpenKeys) validate() error {
 	}
 	if _, err := regexp.Compile(o.KeyPattern); err != nil {
 		return fmt.Errorf("json spec: the key pattern does not compile: %w", err)
+	}
+	if o.ValuePattern != "" {
+		if _, err := compileWhole(o.ValuePattern); err != nil {
+			return fmt.Errorf("json spec: the value pattern does not compile: %w", err)
+		}
 	}
 	for _, key := range o.Denied {
 		if !plainName(key) {
@@ -449,6 +473,15 @@ func (f JSONField) check(v any) error {
 		if f.Type == JSONChoice && !slices.Contains(f.Choices, text) {
 			return jsonWrong(f.Key, "must be one of: "+strings.Join(f.Choices, ", "))
 		}
+		if f.Pattern != "" {
+			re, err := compileWhole(f.Pattern)
+			if err != nil {
+				return fmt.Errorf("json field %q has a pattern that does not compile: %w", f.Key, err)
+			}
+			if !re.MatchString(text) {
+				return jsonWrong(f.Key, "has a text that does not match the allowed form")
+			}
+		}
 	case JSONPath:
 		text, ok := v.(string)
 		if !ok {
@@ -535,7 +568,28 @@ func (o OpenKeys) checkValue(key string, v any) error {
 			}
 		}
 	case string:
-		return checkJSONText(key, x)
+		if err := checkJSONText(key, x); err != nil {
+			return err
+		}
+		return o.checkText(key, x)
+	}
+	return nil
+}
+
+// checkText applies the text rules of an open object to one text value.
+func (o OpenKeys) checkText(key, text string) error {
+	if o.ValueNoDoubleDot && strings.Contains(text, "..") {
+		return jsonWrong(key, "is text that holds two dots in a row")
+	}
+	if o.ValuePattern == "" {
+		return nil
+	}
+	re, err := compileWhole(o.ValuePattern)
+	if err != nil {
+		return fmt.Errorf("json spec: the value pattern does not compile: %w", err)
+	}
+	if !re.MatchString(text) {
+		return jsonWrong(key, "is text that does not match the allowed form")
 	}
 	return nil
 }
@@ -555,6 +609,15 @@ func checkJSONText(key, text string) error {
 		return jsonWrong(key, "is text that starts with a slash")
 	}
 	return nil
+}
+
+// compileWhole compiles a pattern that must match the whole text. The pattern
+// alone must compile, so that its own parts cannot close the group around it.
+func compileWhole(pattern string) (*regexp.Regexp, error) {
+	if _, err := regexp.Compile(pattern); err != nil {
+		return nil, err
+	}
+	return regexp.Compile("^(?:" + pattern + ")$")
 }
 
 func jsonWrong(key, reason string) error {

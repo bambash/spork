@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
@@ -21,7 +21,7 @@ import {
 import { PrefsProvider } from "../../app/prefs";
 import { signedInApi, type TestApi } from "../../test/api";
 import { FakeDaemon, fakeModel, fakeModelSettings } from "../../test/fakeDaemon";
-import { SettingsPanel, type SettingsPanelProps } from "./SettingsPanel";
+import { LaunchSettings, SettingsPanel, type LaunchSettingsProps, type SettingsPanelProps } from "./SettingsPanel";
 
 let current: TestApi | null = null;
 
@@ -77,15 +77,22 @@ describe("SettingsPanel", () => {
     expect(screen.getByRole("dialog", { name: "Launch settings for Demo Chat 1B" })).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Context" })).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Load time" })).toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: "Chat template" })).toBeInTheDocument();
     expect(screen.getByLabelText("Warm start")).toBeInTheDocument();
     const fail = screen.getByRole("combobox", { name: "Fail" });
+    expect(screen.getByRole("textbox", { name: "Chat template" })).toBeInTheDocument();
     expect(Array.from(fail.querySelectorAll("option")).map((o) => o.textContent)).toEqual(["none", "load", "crash"]);
     expect(screen.getByRole("group", { name: "Common settings" })).toBeInTheDocument();
     expect(screen.getByRole("group", { name: "Advanced settings" })).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Context" })).toHaveAccessibleDescription(
       expect.stringContaining("The model states a context of 262,144 tokens."),
     );
+  });
+
+  test("the dialog shows the advanced settings open", async () => {
+    await renderPanel();
+    expect(screen.queryByRole("button", { name: /Advanced settings \(/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Advanced settings" })).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Fail" })).toBeVisible();
   });
 
   test("shows what clients are told under the launch settings", async () => {
@@ -514,5 +521,145 @@ describe("SettingsPanel", () => {
     expect(screen.queryByText(/no proposed settings/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Use the proposed settings" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Ignore the proposal" })).not.toBeInTheDocument();
+  });
+});
+
+interface RowOverrides extends Partial<LaunchSettingsProps> {
+  readonly onLoad?: LaunchSettingsProps["onLoad"];
+}
+
+// The body of an open row: the launch settings, with a row variant and no Cancel.
+async function renderRow(overrides: RowOverrides = {}, daemon = new FakeDaemon()) {
+  current = await signedInApi(daemon);
+  const props: LaunchSettingsProps = {
+    variant: "row",
+    settings: fakeModelSettings,
+    readError: null,
+    busy: false,
+    problems: {},
+    loadMessage: null,
+    describeError: (error) => (error instanceof Error ? error.message : "unknown"),
+    onLoad: vi.fn(),
+    ...overrides,
+  };
+  render(
+    <PrefsProvider>
+      <ApiProvider api={current.api}>
+        <LaunchSettings {...props} />
+      </ApiProvider>
+    </PrefsProvider>,
+  );
+  return { props, daemon };
+}
+
+describe("LaunchSettings in a row", () => {
+  test("the advanced settings are closed and give their count", async () => {
+    await renderRow();
+    const disclosure = screen.getByRole("button", { name: "Advanced settings (2)" });
+    expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("textbox", { name: "Chat template" })).not.toBeInTheDocument();
+  });
+
+  test("the advanced settings open by themselves when one of them is refused", async () => {
+    await renderRow({ problems: { fail: "x" } });
+    expect(screen.getByRole("button", { name: /Advanced settings/ })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("combobox", { name: "Fail" })).toBeInTheDocument();
+  });
+
+  test("Use the proposed settings opens the advanced settings when it fills one", async () => {
+    const user = userEvent.setup();
+    const proposal: ModelSettingsResponse = {
+      ...fakeModelSettings,
+      proposal: {
+        ...proposedSettings.proposal,
+        values: [
+          {
+            key: "chat-template", value: "chatml", rule: ProposalRuleResidentBudget30, note: "FN-46", verified: true,
+            reason: "A sample reason.", replaces: 2, replaces_source: ReplacesDefault,
+          },
+        ],
+      },
+    };
+    await renderRow({ settings: proposal });
+    expect(screen.getByRole("button", { name: /Advanced settings/ })).toHaveAttribute("aria-expanded", "false");
+    await user.click(screen.getByRole("button", { name: "Use the proposed settings" }));
+    expect(screen.getByRole("button", { name: /Advanced settings/ })).toHaveAttribute("aria-expanded", "true");
+  });
+
+  test("in a row, an unchanged Load reports no change", async () => {
+    const user = userEvent.setup();
+    const onLoad = vi.fn();
+    await renderRow({ onLoad });
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    expect(onLoad).toHaveBeenCalledTimes(1);
+    expect(onLoad.mock.calls[0]?.[1]).toBe(false);
+  });
+
+  test("in a row, Load after a change reports the change", async () => {
+    const user = userEvent.setup();
+    const onLoad = vi.fn();
+    await renderRow({ onLoad });
+    const context = screen.getByRole("textbox", { name: "Context" });
+    await user.clear(context);
+    await user.type(context, "4096");
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    expect(onLoad).toHaveBeenCalledWith({ context: 4096 }, true);
+  });
+
+  test("in a row, a field changed back counts as unchanged", async () => {
+    const user = userEvent.setup();
+    const onLoad = vi.fn();
+    await renderRow({ onLoad });
+    const context = screen.getByRole("textbox", { name: "Context" });
+    await user.clear(context);
+    await user.type(context, "4096");
+    await user.clear(context);
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    expect(onLoad.mock.calls[0]?.[1]).toBe(false);
+  });
+
+  test("in a row, the actions are Load, Save and Clear, with no Cancel", async () => {
+    const saved: ModelSettingsResponse = { ...fakeModelSettings, saved: { context: 4096 } };
+    await renderRow({ settings: saved });
+    const names = screen
+      .getAllByRole("button")
+      .map((button) => button.textContent)
+      .filter((name) => ["Load", "Save as the settings of this model", "Clear saved settings", "Cancel"].includes(name ?? ""));
+    expect(names).toEqual(["Load", "Save as the settings of this model", "Clear saved settings"]);
+  });
+
+  test("in a row, Load works while the settings are read", async () => {
+    const user = userEvent.setup();
+    const onLoad = vi.fn();
+    await renderRow({ settings: undefined, onLoad });
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    expect(onLoad).toHaveBeenCalledWith({}, false);
+  });
+
+  test("in a row, the plan of an unchanged form shows the effective values", async () => {
+    const saved: ModelSettingsResponse = {
+      ...fakeModelSettings,
+      saved: { context: 4096 },
+      effective: [{ key: "context", value: 4096, source: SettingSourceSaved }],
+    };
+    await renderRow({ settings: saved });
+    const plan = screen.getByRole("heading", { name: "This load uses" }).closest("section");
+    expect(plan).not.toBeNull();
+    expect(within(plan as HTMLElement).getByText(/4,096/)).toBeInTheDocument();
+  });
+
+  test("the load failure shows above the actions", async () => {
+    await renderRow({ loadMessage: "The engine refused a launch setting." });
+    const alert = screen.getByRole("alert");
+    const load = screen.getByRole("button", { name: "Load" });
+    expect(alert.compareDocumentPosition(load) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  test("in a row, endActions come last in the action row", async () => {
+    await renderRow({ endActions: <button type="button">Keep open</button> });
+    const end = screen.getByRole("button", { name: "Keep open" });
+    const save = screen.getByRole("button", { name: "Save as the settings of this model" });
+    expect(save.compareDocumentPosition(end) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(end.parentElement?.parentElement?.lastElementChild).toBe(end.parentElement);
   });
 });
