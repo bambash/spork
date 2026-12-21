@@ -97,6 +97,11 @@ type Settings struct {
 	GPUMemoryUtilization float64
 	// KVCacheBytes is vLLM's kv-cache-memory-bytes. It fixes the cache.
 	KVCacheBytes *int64
+
+	// Unmodeled lists the launch settings that hold memory the fit model does
+	// not count. A non-empty list adds ReasonSettingNotModeled, and a label of
+	// fits or streams_from_disk becomes tight. No sum changes.
+	Unmodeled []string
 }
 
 // Machine holds one sample of the machine. A value that is 0 or nil was not
@@ -253,6 +258,9 @@ const (
 	// RAM, is smaller than the GPU share. FN-07 records loads that fail with free
 	// GPU memory in that case, and the arithmetic of one load cannot show it.
 	ReasonPageFileBelowShare Reason = "page_file_below_share"
+	// ReasonSettingNotModeled: a launch setting holds memory that the fit model
+	// does not count, so the label is at most tight.
+	ReasonSettingNotModeled Reason = "setting_not_modeled"
 )
 
 // PlanUse says whether the engine's plan changed the verdict.
@@ -334,12 +342,16 @@ func Evaluate(in Input, c Coefficients) Verdict {
 	}
 	p := st.place()
 	limits := st.limits(p)
+	label := labelOf(limits, p.streamed)
+	if len(st.s.Unmodeled) > 0 && (label == LabelFits || label == LabelStreams) {
+		label = LabelTight
+	}
 	v := Verdict{
 		Limits:        limits,
 		StreamedBytes: p.streamed,
 		Plan:          st.planUse,
 		Reasons:       st.reasons.list(),
-		Label:         labelOf(limits, p.streamed),
+		Label:         label,
 		Binding:       bindingOf(limits),
 	}
 	return v

@@ -282,3 +282,92 @@ func TestEvaluateNeverPanics(t *testing.T) {
 func intPtr(v int) *int {
 	return &v
 }
+
+// unmodeledCases are one input for each label, from the recorded rows. The
+// fits and streams rows are checked against their labels before a test uses them.
+func unmodeledCases() []struct {
+	name  string
+	in    Input
+	label Label
+} {
+	return []struct {
+		name  string
+		in    Input
+		label Label
+	}{
+		{"fits", Input{Engine: EngineBasalt, Model: fp8Pack(), Settings: basaltCap(8), Machine: split96()}, LabelFits},
+		{"streams", Input{Engine: EngineBasalt, Model: bigPack(),
+			Settings: Settings{ResidentBudgetBytes: ptr(int64(8 * 1024 * mib)), VRAMReserveBytes: ptr(int64(2048 * mib))},
+			Machine:  split96()}, LabelStreams},
+		{"will not fit", Input{Engine: EngineBasalt, Model: bigPack(), Settings: bigBasalt(12), Machine: split96()}, LabelWillNotFit},
+	}
+}
+
+// TestEvaluateUnmodeledSettingIsTight checks that a setting the fit model does
+// not count makes fits and streams_from_disk tight, and leaves will_not_fit.
+// The sums and the binding limit do not change.
+func TestEvaluateUnmodeledSettingIsTight(t *testing.T) {
+	c := testCoefficients()
+	for _, tc := range unmodeledCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			base := evalChecked(t, tc.in, c)
+			if base.Label != tc.label {
+				t.Fatalf("baseline label %q, want %q", base.Label, tc.label)
+			}
+			if hasReasonOf(base, ReasonSettingNotModeled) {
+				t.Fatalf("baseline reasons %v hold setting_not_modeled", base.Reasons)
+			}
+			in := tc.in
+			in.Settings.Unmodeled = []string{"checkpoint-pool-mib"}
+			// The label is set by the unmodeled rule, not by the statuses, so
+			// checkTrail, which compares the label with the statuses, does not apply.
+			v := Evaluate(in, c)
+
+			want := tc.label
+			if want == LabelFits || want == LabelStreams {
+				want = LabelTight
+			}
+			if v.Label != want {
+				t.Errorf("label %q, want %q", v.Label, want)
+			}
+			if !hasReasonOf(v, ReasonSettingNotModeled) {
+				t.Errorf("reasons %v lack setting_not_modeled", v.Reasons)
+			}
+			if v.Binding != base.Binding {
+				t.Errorf("binding %q, want %q", v.Binding, base.Binding)
+			}
+			if v.StreamedBytes != base.StreamedBytes {
+				t.Errorf("streamed %d, want %d", v.StreamedBytes, base.StreamedBytes)
+			}
+			for i, l := range base.Limits {
+				if v.Limits[i].SumBytes != l.SumBytes {
+					t.Errorf("%s sum %d, want %d", l.Code, v.Limits[i].SumBytes, l.SumBytes)
+				}
+			}
+		})
+	}
+}
+
+// TestLargestContextWithUnmodeled checks that an unmodeled setting does not move
+// the largest context, and that no label of the search is fits.
+func TestLargestContextWithUnmodeled(t *testing.T) {
+	c := testCoefficients()
+	in := Input{Engine: EngineBasalt, Model: fp8Pack(), Settings: basaltCap(8), Machine: split96()}
+	without := LargestContext(in, c)
+
+	in.Settings.Unmodeled = []string{"conversation-cache-mib"}
+	with := LargestContext(in, c)
+
+	if len(with) != len(without) {
+		t.Fatalf("%d entries, want %d", len(with), len(without))
+	}
+	for i := range without {
+		if with[i].Tokens != without[i].Tokens || with[i].Reason != without[i].Reason {
+			t.Errorf("%s/%s: tokens %d reason %q, want %d reason %q",
+				with[i].KType, with[i].VType, with[i].Tokens, with[i].Reason, without[i].Tokens, without[i].Reason)
+		}
+		if with[i].Label == LabelFits || with[i].Label == LabelStreams {
+			t.Errorf("%s/%s: label %q, want tight or will_not_fit", with[i].KType, with[i].VType, with[i].Label)
+		}
+	}
+}
