@@ -747,3 +747,136 @@ describe("Serve", () => {
     expect(primary[0]?.textContent).toBe("Load");
   });
 });
+
+// The fit routes of the tests. A handler answers a request, or returns null to let the fake daemon answer it.
+type FitHandler = (input: string, init: RequestInit) => Response | null | Promise<Response | null>;
+
+/** A fetch that answers the fit routes with the handler, and every other request with the same fake daemon. */
+function withFit(daemon: FakeDaemon, handle: FitHandler): FetchOf {
+  return async (input, init) => (await handle(input, init)) ?? daemon.fetch(input, init);
+}
+
+function json(value: unknown): Response {
+  return new Response(JSON.stringify(value), { status: 200, headers: { "Content-Type": "application/json" } });
+}
+
+/** The list of labels: one entry for the demo model. */
+function listOf(label: string | null, unavailable: string | null = null) {
+  return { models: [{ model: "demo-chat", label, unavailable }], truncated: false, basis: null };
+}
+
+/** The verdict of the demo model with a label, one next step and the limit that binds. */
+function verdictOf(label: string, next: string | null, limit: string | null = null) {
+  return {
+    model: "demo-chat",
+    engine: "fake",
+    basis: "current",
+    verdict: { label, binding: limit, limits: [], streamed_bytes: 0, engine_plan: "none", reasons: [], largest_context: [] },
+    unavailable: null,
+    shown: { limit, reason: null, next_step: next, tokens: null, context_tokens: 8192 },
+  };
+}
+
+/** The options that a verdict request sent, parsed. */
+function sentOptions(init: RequestInit): Record<string, unknown> {
+  const body = JSON.parse(typeof init.body === "string" ? init.body : "{}") as { options?: Record<string, unknown> };
+  return body.options ?? {};
+}
+
+const isVerdictRequest = (input: string, init: RequestInit) =>
+  init.method === "POST" && /\/models\/demo-chat\/fit$/.test(input);
+
+const isListRequest = (input: string, init: RequestInit) =>
+  (init.method ?? "GET") === "GET" && input.endsWith("/models/fit");
+
+describe("Serve: the fit of a model before a load", () => {
+  test("the list shows the label of a model", async () => {
+    const daemon = new FakeDaemon();
+    const fetch = withFit(daemon, (input, init) => (isListRequest(input, init) ? json(listOf("will_not_fit")) : null));
+    await renderServe(daemon, fetch);
+    const row = await screen.findByRole("button", { name: /^Demo Chat 1B/ });
+    await waitFor(() => expect(row).toHaveTextContent("Will not fit"));
+  });
+
+  test("a daemon without the fit route shows no label and no error", async () => {
+    await renderServe();
+    const row = await screen.findByRole("button", { name: /^Demo Chat 1B/ });
+    expect(row).not.toHaveTextContent(/Fits|Tight|Will not fit|Streams from disk/);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("a list that is unavailable for the model shows no label and no error", async () => {
+    const daemon = new FakeDaemon();
+    const fetch = withFit(daemon, (input, init) =>
+      isListRequest(input, init) ? json(listOf(null, "machine_settling")) : null,
+    );
+    await renderServe(daemon, fetch);
+    const row = await screen.findByRole("button", { name: /^Demo Chat 1B/ });
+    expect(row).not.toHaveTextContent(/Fits|Tight|Will not fit|Streams from disk/);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("the open row asks for its verdict with the form's settings, and Load stays enabled", async () => {
+    const user = userEvent.setup();
+    const daemon = new FakeDaemon();
+    const sent: Record<string, unknown>[] = [];
+    const fetch = withFit(daemon, (input, init) => {
+      if (isListRequest(input, init)) {
+        return json(listOf("will_not_fit"));
+      }
+      if (isVerdictRequest(input, init)) {
+        sent.push(sentOptions(init));
+        return json(verdictOf("will_not_fit", "smaller_model", "gpu_memory"));
+      }
+      return null;
+    });
+    await renderServe(daemon, fetch);
+    const box = await openRow(user);
+    await screen.findByText(/Spork expects this load to fail/);
+    expect(screen.getByRole("button", { name: "Load" })).toBeEnabled();
+    expect(sent[0]).toEqual({});
+
+    await user.clear(box);
+    await user.type(box, "4096");
+    await waitFor(() => expect(sent.at(-1)).toEqual({ context: 4096 }));
+    expect(screen.getByRole("button", { name: "Load" })).toBeEnabled();
+  });
+
+  test("a slow answer for older settings does not replace the newer one", async () => {
+    const user = userEvent.setup();
+    const daemon = new FakeDaemon();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const fetch = withFit(daemon, async (input, init) => {
+      if (isListRequest(input, init)) {
+        return json(listOf("fits"));
+      }
+      if (isVerdictRequest(input, init)) {
+        const options = sentOptions(init);
+        if (options.context === 2048) {
+          // The older settings: the answer comes last, after the newer one.
+          await gate;
+          return json(verdictOf("will_not_fit", "smaller_model", "gpu_memory"));
+        }
+        if (options.context === 4096) {
+          return json(verdictOf("tight", "shorter_context"));
+        }
+      }
+      return null;
+    });
+    await renderServe(daemon, fetch);
+    const box = await openRow(user);
+    await user.clear(box);
+    await user.type(box, "2048");
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    await user.clear(box);
+    await user.type(box, "4096");
+    await screen.findByText("This load may fail.");
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getByText("This load may fail.")).toBeInTheDocument();
+    expect(screen.queryByText("This load will fail.")).not.toBeInTheDocument();
+  });
+});

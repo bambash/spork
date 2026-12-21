@@ -189,4 +189,13 @@ describe("translate", () => {
     expect(translate("grade.letter", false, {})).toBe("Grade {grade}");
     expect(translate("grade.letter", false)).toBe("Grade {grade}");
   });
+
+  test("keeps the fit words of the Serve page literal", () => {
+    // A fit is a status line of the engine's memory: plain words in both modes (docs/brand.md section 2).
+    const fitKeys = entries.map(([key]) => key).filter((key) => key.startsWith("serve.fit."));
+    expect(fitKeys.length).toBeGreaterThan(100);
+    for (const key of fitKeys) {
+      expect(typeof table[key], key).toBe("string");
+    }
+  });
 });

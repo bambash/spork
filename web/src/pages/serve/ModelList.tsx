@@ -7,6 +7,7 @@ import { cx } from "../../ui/cx";
 import { formatAmount } from "../../ui/format";
 import { IconChevronRight } from "../../ui/icons";
 import { TextField } from "../../ui/TextField";
+import { labelWord } from "./fit";
 import { activeInstanceOf, factParts, FILTER_ABOVE, matchesModel, orderModels } from "./list";
 import { stateView } from "./InstanceTicket";
 import styles from "./ModelList.module.css";
@@ -28,6 +29,8 @@ export interface ModelListProps {
   readonly label: string;
   /** Shows the filter field when the list is long. Default: true. */
   readonly filter?: boolean | undefined;
+  /** The fit label of a model, or null when the model has none. Default: no labels. */
+  readonly fitOf?: ((model: Model) => string | null) | undefined;
 }
 
 interface ModelRowProps {
@@ -37,16 +40,25 @@ interface ModelRowProps {
   readonly buttonRef: (element: HTMLButtonElement | null) => void;
   readonly onToggle: () => void;
   readonly onEscape: () => void;
+  /** The fit label of the model, or null. */
+  readonly fit: string | null;
   readonly children: ReactNode;
 }
 
+// The labels that read as a quiet fact at the end of the facts line. The other
+// labels are drawn in the badges, as a status.
+const quietFits: readonly string[] = ["fits", "streams_from_disk"];
+
 // One model: a button that opens the row, and the body of the open row.
-function ModelRow({ model, instance, open, buttonRef, onToggle, onEscape, children }: ModelRowProps) {
+function ModelRow({ model, instance, open, buttonRef, onToggle, onEscape, fit, children }: ModelRowProps) {
   const t = useT();
   const buttonId = useId();
   const bodyId = useId();
   const view = instance === null ? undefined : stateView[instance.state];
-  const parts = factParts(t, model);
+  const quiet = fit !== null && quietFits.includes(fit);
+  const parts = quiet ? [...factParts(t, model), labelWord(t, fit)] : factParts(t, model);
+  // A label that is not quiet is a status: tight is a caution, will_not_fit a failure, any other label is neutral.
+  const fitTone = fit === null || quiet ? null : fit === "tight" ? "caution" : fit === "will_not_fit" ? "failure" : "neutral";
   return (
     <li
       className={cx(styles.row, open && styles.open)}
@@ -75,9 +87,10 @@ function ModelRow({ model, instance, open, buttonRef, onToggle, onEscape, childr
       >
         <span className={styles.head}>
           <span className={styles.name}>{model.name}</span>
-          {view !== undefined || model.demo ? (
+          {view !== undefined || model.demo || fitTone !== null ? (
             <span className={styles.badges}>
               {view !== undefined ? <Status tone={view.tone}>{t(view.text)}</Status> : null}
+              {fit !== null && fitTone !== null ? <Status tone={fitTone}>{labelWord(t, fit)}</Status> : null}
               {model.demo ? <Badge>{t("serve.demo")}</Badge> : null}
             </span>
           ) : null}
@@ -116,6 +129,7 @@ export function ModelList({
   renderBody,
   label,
   filter = true,
+  fitOf,
 }: ModelListProps) {
   const t = useT();
   const [query, setQuery] = useState("");
@@ -194,6 +208,7 @@ export function ModelList({
               }}
               onToggle={() => onToggle(model)}
               onEscape={() => onEscape(model)}
+              fit={fitOf === undefined ? null : fitOf(model)}
             >
               {model.id === openId ? renderBody(model) : null}
             </ModelRow>

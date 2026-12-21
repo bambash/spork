@@ -35,15 +35,17 @@ interface HarnessProps {
   readonly models: Model[];
   readonly instances?: Instance[];
   readonly filter?: boolean;
+  readonly fitOf?: ((model: Model) => string | null) | undefined;
 }
 
 // The list with its own open row, as the page holds it.
-function Harness({ models, instances = [], filter }: HarnessProps) {
+function Harness({ models, instances = [], filter, fitOf }: HarnessProps) {
   const [openId, setOpenId] = useState<string | null>(null);
   return (
     <ModelList
       models={models}
       instances={instances}
+      fitOf={fitOf}
       openId={openId}
       label={LABEL}
       filter={filter}
@@ -205,5 +207,42 @@ describe("ModelList", () => {
     await user.type(screen.getByRole("searchbox", { name: "Filter models" }), "heron");
     expect(screen.getByRole("button", { name: /^Tern 9B/ })).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("Body of Tern 9B")).toBeInTheDocument();
+  });
+});
+
+// The fit label of each model of the list: a quiet fact, a status, or none.
+const FITS: Record<string, string | null> = {
+  "tern-9b": "fits",
+  "heron-4b": "streams_from_disk",
+  "plover-12b": "tight",
+  "gannet-2b": "will_not_fit",
+  "avocet-30b": "mystery_fit",
+  "curlew-7b": null,
+};
+const fitOfTest = (model: Model): string | null => FITS[model.id] ?? null;
+
+describe("ModelList fit labels", () => {
+  test("shows Fits and Streams from disk as quiet facts at the end of the facts line", () => {
+    renderList({ models: NINE, fitOf: fitOfTest });
+    expect(screen.getByRole("button", { name: /^Tern 9B/ })).toHaveTextContent(/·\s*Fits$/);
+    expect(screen.getByRole("button", { name: /^Heron 4B/ })).toHaveTextContent(/·\s*Streams from disk$/);
+  });
+
+  test("shows Tight and Will not fit as statuses in the badges", () => {
+    renderList({ models: NINE, fitOf: fitOfTest });
+    expect(screen.getByRole("button", { name: /^Plover 12B/ })).toHaveTextContent("Tight");
+    expect(screen.getByRole("button", { name: /^Gannet 2B/ })).toHaveTextContent("Will not fit");
+  });
+
+  test("shows nothing for a model without a label, and not known for a label the page lacks", () => {
+    renderList({ models: NINE, fitOf: fitOfTest });
+    const none = screen.getByRole("button", { name: /^Curlew 7B/ });
+    expect(none).not.toHaveTextContent(/Fits|Tight|Will not fit|Streams|Not known/);
+    expect(screen.getByRole("button", { name: /^Avocet 30B/ })).toHaveTextContent("Not known");
+  });
+
+  test("shows no label without fitOf", () => {
+    renderList({ models: NINE });
+    expect(screen.getByRole("button", { name: /^Gannet 2B/ })).not.toHaveTextContent(/Will not fit|Fits|Tight/);
   });
 });

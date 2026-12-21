@@ -37,6 +37,24 @@ With more than eight models, the **Filter models** field narrows the list by nam
 
 Spork loads one model at a time. Other loads wait in a queue.
 
+## Check the memory fit
+
+The **Serve** page shows a fit label for each model. The label says whether the model fits this
+machine with its launch settings. The check starts no engine.
+
+| Label | Meaning | What to do |
+|---|---|---|
+| **Fits** | Every memory limit passes. | Select **Load**. |
+| **Streams from disk** | Every limit passes, and part of the model is read from the disk while it runs. Replies are slower. | Select **Load**. To keep the model in memory, close other programs or choose a smaller quantization. |
+| **Tight** | A limit is close to full, or Spork cannot check a value. The load may fail. | Select the model to open its row. Follow the next step. |
+| **Will not fit** | A limit is over. The load is expected to fail. | Select the model to open its row. Follow the next step. You can still select **Load**. |
+
+Spork checks five limits: GPU memory, free RAM of Windows, locked RAM, the commit limit of Windows,
+and free disk space. The open row shows the limit that binds and one next step. To see the numbers,
+select **How Spork checked** in the row.
+
+- While a model is loaded, Spork uses the memory readings from before that load.
+
 ## API keys
 
 While no API key exists, a program on this machine can use the gateway without a key. Once a key
