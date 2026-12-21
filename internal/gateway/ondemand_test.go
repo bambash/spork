@@ -854,3 +854,170 @@ func TestAMarkedModelIsAnsweredAtOnceWithoutASwap(t *testing.T) {
 		t.Errorf("the loaded model: status %d, want 200", st.StatusCode)
 	}
 }
+
+// The draft of the tests of draft models. Its served name is shared with
+// no other model, and modelTern shares the served name of its draft.
+var (
+	modelDraft = gateway.Model{ID: "lib/heron-0.5b", Name: "heron-0.5b", Engine: "fake", Format: "gguf", Draft: true}
+	modelTern  = gateway.Model{ID: "lib/tern-7b", Name: "tern", Engine: "fake", Format: "gguf"}
+	modelTernD = gateway.Model{ID: "lib/tern-draft", Name: "tern", Engine: "fake", Format: "gguf", Draft: true}
+)
+
+// draftMessage is the message of the answer to a request that names a draft.
+const draftMessage = "a draft model for speculative decoding"
+
+// wantDraftRefusal checks the answer to a request that names a draft: the
+// status, the code and the text of the OpenAI error form.
+func wantDraftRefusal(t *testing.T, resp *http.Response, body string) {
+	t.Helper()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("status %d, want 404: %s", resp.StatusCode, body)
+	}
+	message, _, code := openAIError(t, body)
+	if code != "model_not_found" {
+		t.Errorf("code = %q, want model_not_found", code)
+	}
+	if !strings.Contains(message, draftMessage) || !strings.Contains(message, "runs only beside another model") {
+		t.Errorf("message = %q, want the draft text", message)
+	}
+	if resp.Header.Get("Retry-After") != "" {
+		t.Errorf("Retry-After set on a refusal that a retry does not change")
+	}
+}
+
+func TestListLeavesOutADraft(t *testing.T) {
+	f := newFakeFleet(t, modelAlpha, modelBeta, modelDraft)
+	f.freeAll()
+	r, _ := demandRig(t, f)
+
+	_, got, _ := listModels(t, r)
+	for _, e := range got {
+		if e.ID == "lib/heron-0.5b" || e.ID == "heron-0.5b" {
+			t.Fatalf("the model list holds the draft: %+v", got)
+		}
+	}
+	if len(got) != 2 {
+		t.Errorf("the model list = %+v, want the two ordinary models", got)
+	}
+
+	f.run(modelDraft.ID, "inst-draft")
+	_, got, _ = listModels(t, r)
+	var loaded []modelEntry
+	for _, e := range got {
+		if e.ID == "lib/heron-0.5b" {
+			loaded = append(loaded, e)
+		}
+	}
+	if len(loaded) != 1 || loaded[0].State != "loaded" {
+		t.Errorf("with the draft loaded, the list = %+v, want the draft as loaded", got)
+	}
+}
+
+func TestAmbiguityOfADraftAndAModelOnTheList(t *testing.T) {
+	f := newFakeFleet(t, modelTern, modelTernD)
+	f.freeAll()
+	r, _ := demandRig(t, f)
+
+	_, got, _ := listModels(t, r)
+	if len(got) != 1 || got[0].ID != "tern" {
+		t.Errorf("the model list = %+v, want the ordinary model under its served name alone", got)
+	}
+}
+
+func TestRequestForADraftStartsNothing(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		for _, name := range []string{modelDraft.ID, modelDraft.Name} {
+			f := newFakeFleet(t, modelAlpha, modelDraft)
+			f.freeAll()
+			f.run(modelAlpha.ID, "inst-alpha")
+			r, _ := demandRig(t, f)
+
+			resp, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody(name, stream, 4))
+			wantDraftRefusal(t, resp, body)
+			if swaps, stopped := f.counts(); swaps != 0 || len(stopped) != 0 {
+				t.Errorf("stream %v, %s: %d swaps, stopped %v; want no swap and no stop", stream, name, swaps, stopped)
+			}
+			f.change(func(f *fakeFleet) {
+				if f.loading != nil {
+					t.Errorf("stream %v, %s: a load of %s started", stream, name, f.loading.ModelID)
+				}
+			})
+			if n := len(f.engines[modelDraft.ID].Requests()); n != 0 {
+				t.Errorf("stream %v, %s: the draft engine saw %d requests, want none", stream, name, n)
+			}
+
+			resp, body = r.send(http.MethodPost, "/v1/chat/completions", chatBody("alpha-7b", stream, 4))
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("stream %v, %s: the loaded model after the refusal: status %d: %s", stream, name, resp.StatusCode, body)
+			}
+		}
+	}
+}
+
+func TestRequestForADraftWithNothingLoadedStartsNothing(t *testing.T) {
+	f := newFakeFleet(t, modelBeta, modelDraft)
+	f.freeAll()
+	r, _ := demandRig(t, f)
+
+	resp, body := r.send(http.MethodPost, "/v1/messages", messagesBody(modelDraft.ID, false, 4))
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("status %d, want 404: %s", resp.StatusCode, body)
+	}
+	if swaps, _ := f.counts(); swaps != 0 {
+		t.Errorf("%d swaps, want none", swaps)
+	}
+}
+
+func TestAnOrdinaryModelBesideADraftStillLoadsOnDemand(t *testing.T) {
+	f := newFakeFleet(t, modelAlpha, modelDraft)
+	f.freeAll()
+	r, _ := demandRig(t, f)
+
+	resp, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody("alpha-7b", false, 4))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("alpha on demand beside a draft: status %d: %s", resp.StatusCode, body)
+	}
+	if swaps, _ := f.counts(); swaps != 1 {
+		t.Errorf("%d swaps, want 1", swaps)
+	}
+	if n := len(f.engines[modelAlpha.ID].Requests()); n != 1 {
+		t.Errorf("alpha engine saw %d requests, want 1", n)
+	}
+}
+
+func TestAServedNameOfADraftAndAModelResolvesToTheModel(t *testing.T) {
+	f := newFakeFleet(t, modelTern, modelTernD)
+	f.freeAll()
+	r, _ := demandRig(t, f)
+
+	resp, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody("tern", false, 4))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("the shared served name: status %d, want 200: %s", resp.StatusCode, body)
+	}
+	if n := len(f.engines[modelTern.ID].Requests()); n != 1 {
+		t.Errorf("the ordinary model's engine saw %d requests, want 1", n)
+	}
+	if n := len(f.engines[modelTernD.ID].Requests()); n != 0 {
+		t.Errorf("the draft's engine saw %d requests, want none", n)
+	}
+	if swaps, _ := f.counts(); swaps != 1 {
+		t.Errorf("%d swaps, want 1", swaps)
+	}
+
+	resp, body = r.send(http.MethodPost, "/v1/chat/completions", chatBody(modelTernD.ID, false, 4))
+	wantDraftRefusal(t, resp, body)
+}
+
+func TestALoadedDraftStillAnswersByItsID(t *testing.T) {
+	f := newFakeFleet(t, modelAlpha, modelDraft)
+	f.freeAll()
+	f.run(modelDraft.ID, "inst-draft")
+	r, _ := demandRig(t, f)
+
+	if st, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody(modelDraft.ID, false, 4)); st.StatusCode != http.StatusOK {
+		t.Fatalf("the loaded draft by ID: status %d: %s", st.StatusCode, body)
+	}
+	if swaps, _ := f.counts(); swaps != 0 {
+		t.Errorf("%d swaps for the loaded draft, want none", swaps)
+	}
+}

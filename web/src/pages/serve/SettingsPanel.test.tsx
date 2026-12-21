@@ -901,3 +901,33 @@ describe("JSON and path launch settings", () => {
     expect(area).toHaveAccessibleDescription(expect.stringContaining(message));
   });
 });
+
+describe("LaunchSettings fit and draft", () => {
+  test("the fit slot sits above Load", async () => {
+    await renderPanel({ fit: <p>Fit slot of the test</p> });
+    const slot = screen.getByText("Fit slot of the test");
+    const load = screen.getByRole("button", { name: "Load" });
+    expect(slot.compareDocumentPosition(load) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  test("reports the form when it opens, and after an edit", async () => {
+    const user = userEvent.setup();
+    const onDraftChange = vi.fn();
+    await renderPanel({ onDraftChange });
+    expect(onDraftChange).toHaveBeenLastCalledWith(expect.any(Object), false);
+    const context = screen.getByRole("textbox", { name: "Context length" });
+    await user.clear(context);
+    await user.type(context, "4096");
+    expect(onDraftChange).toHaveBeenLastCalledWith(expect.objectContaining({ context: 4096 }), true);
+  });
+
+  test("reports null while a field holds no number", async () => {
+    const user = userEvent.setup();
+    const onDraftChange = vi.fn();
+    await renderPanel({ onDraftChange });
+    const context = screen.getByRole("textbox", { name: "Context length" });
+    await user.clear(context);
+    await user.type(context, "abc");
+    expect(onDraftChange).toHaveBeenLastCalledWith(null, true);
+  });
+});

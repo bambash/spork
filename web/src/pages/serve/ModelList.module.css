@@ -124,3 +124,17 @@
     outline: var(--line) solid CanvasText;
   }
 }
+
+/* A fit label in the badges wraps inside the row: the page never scrolls sideways at 360 CSS px. */
+.fitBadge {
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.fitBadge > span {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

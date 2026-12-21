@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type Ref } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type Ref } from "react";
 
 import {
   EngineStateWorking,
@@ -232,6 +232,14 @@ export interface LaunchSettingsProps {
   readonly endActions?: ReactNode;
   /** True while a load of another model runs: this row cannot load now, and says why. Default: false. */
   readonly locked?: boolean;
+  /**
+   * Reports the values of the form: the options that Load would send, and
+   * whether a field changed. It gets null while a field holds text that is no
+   * number. The form reports when it opens and when either value changes.
+   */
+  readonly onDraftChange?: ((options: StartOptions | null, changed: boolean) => void) | undefined;
+  /** Shown above the action row, beside Load. The fit of the model goes here. */
+  readonly fit?: ReactNode;
 }
 
 interface SettingsFormProps {
@@ -246,6 +254,10 @@ interface SettingsFormProps {
   readonly locked?: boolean;
   /** Gives the Load of the form to the caller, to move the focus to it. */
   readonly loadRef?: Ref<HTMLButtonElement>;
+  /** Reports the values of the form. See LaunchSettingsProps. */
+  readonly onDraftChange?: ((options: StartOptions | null, changed: boolean) => void) | undefined;
+  /** The fit of the model, above the action row. */
+  readonly fit?: ReactNode;
 }
 
 /** What the panel says after a save or a clear. */
@@ -264,6 +276,8 @@ function SettingsForm({
   endActions,
   locked = false,
   loadRef,
+  onDraftChange,
+  fit,
 }: SettingsFormProps) {
   const t = useT();
   const planId = useId();
@@ -344,7 +358,18 @@ function SettingsForm({
   const errorOf = (key: string): string | undefined =>
     notNumbers.includes(key) ? t("serve.settings.notANumber") : (saveProblems[key] ?? problems[key]);
   const unitOf = (key: string): string => settings.settings.find((setting) => setting.key === key)?.unit ?? "";
-  const readNow = optionsOf(settings.settings, draft, settings.context_key).options;
+  const reading = optionsOf(settings.settings, draft, settings.context_key);
+  const readNow = reading.options;
+  const unreadable = reading.notNumbers.length > 0;
+  // The report goes to the latest callback. The effect runs when the values change, not on every render.
+  const reportRef = useRef(onDraftChange);
+  useEffect(() => {
+    reportRef.current = onDraftChange;
+  }, [onDraftChange]);
+  const readKey = JSON.stringify(readNow);
+  useEffect(() => {
+    reportRef.current?.(unreadable ? null : (JSON.parse(readKey) as StartOptions), changed);
+  }, [readKey, unreadable, changed]);
   // An unchanged row sends no options, so it shows the values that the daemon gives.
   const planned = plannedValues(settings, changed ? readNow : {});
   const hasSaved = Object.keys(settings.saved).length > 0;
@@ -399,6 +424,7 @@ function SettingsForm({
       {noOptions ? <Notice kind="info" title={t("serve.settings.noOptions")} /> : null}
       {locked ? <p className={styles.quiet}>{t("serve.oneAtATime")}</p> : null}
       {loadNotice}
+      {fit}
       <div className={styles.rowActions} data-row-actions="true">
         <Button
           type="submit"
@@ -484,11 +510,12 @@ interface BareLoadProps {
   readonly endActions: ReactNode;
   readonly onLoad: () => void;
   readonly handoff: { current: boolean };
+  readonly fit?: ReactNode;
 }
 
 // The Load of a row whose settings are not read yet. When it leaves with the
 // focus, the form marks the handoff, so the focus moves to the Load of the form.
-function BareLoad({ busy, locked, endActions, onLoad, handoff }: BareLoadProps) {
+function BareLoad({ busy, locked, endActions, onLoad, handoff, fit }: BareLoadProps) {
   const t = useT();
   const ref = useRef<HTMLButtonElement>(null);
   useLayoutEffect(
@@ -500,6 +527,7 @@ function BareLoad({ busy, locked, endActions, onLoad, handoff }: BareLoadProps) 
   return (
     <>
       {locked ? <p className={styles.quiet}>{t("serve.oneAtATime")}</p> : null}
+      {fit}
       <div className={styles.rowActions} data-row-actions="true">
         <Button ref={ref} variant="primary" icon={<IconLoad />} busy={busy} disabled={locked} onClick={onLoad}>
           {t("action.load")}
@@ -521,6 +549,8 @@ export function LaunchSettings({
   onLoad,
   endActions,
   locked = false,
+  onDraftChange,
+  fit,
 }: LaunchSettingsProps) {
   const t = useT();
   // Set when the bare Load of a row had the focus and leaves for the form.
@@ -540,7 +570,14 @@ export function LaunchSettings({
     );
   // A row can load before its settings are read, or when they cannot be read.
   const bare = (
-    <BareLoad busy={busy} locked={locked} endActions={endActions} onLoad={() => onLoad({}, false)} handoff={handoff} />
+    <BareLoad
+      busy={busy}
+      locked={locked}
+      endActions={endActions}
+      onLoad={() => onLoad({}, false)}
+      handoff={handoff}
+      fit={fit}
+    />
   );
   if (readError !== null) {
     return (
@@ -575,6 +612,8 @@ export function LaunchSettings({
       endActions={endActions}
       locked={locked}
       loadRef={loadRef}
+      onDraftChange={onDraftChange}
+      fit={fit}
     />
   );
 }
