@@ -280,6 +280,46 @@ func ReadJSON(path string, v any) error {
 // WriteFileAtomic. The mode perm has the meaning that it has there: a perm
 // such as 0o600 makes the file owner only on Windows.
 func WriteJSON(path string, v any, perm os.FileMode) error {
+	data, err := encodeJSON(path, v)
+	if err != nil {
+		return err
+	}
+	return WriteFileAtomic(path, data, perm)
+}
+
+// WriteSecretFile writes data to path as a file that holds a secret. Only
+// the owner of the file can open it, from the moment it exists: on Windows
+// the file is created with an owner-only access list, and on other systems
+// it is created with mode 0o600 by an exclusive create. The temporary file
+// of the write is private in the same way, and the rename keeps the list.
+// A reader sees the old content or the new, as with WriteFileAtomic.
+//
+// The access list of the folder does not matter here. The folder must
+// exist. Errors never hold data.
+func WriteSecretFile(path string, data []byte) error {
+	return writeSecret(systemOps(), path, data)
+}
+
+// WriteSecretJSON writes v to path as indented JSON, as WriteJSON does, and
+// the file is private as WriteSecretFile makes it.
+func WriteSecretJSON(path string, v any) error {
+	data, err := encodeJSON(path, v)
+	if err != nil {
+		return err
+	}
+	return writeSecret(systemOps(), path, data)
+}
+
+// secretMode is the mode of a file that holds a secret. Its bits give no
+// right to the group and to others, so the write makes an owner-only file.
+const secretMode os.FileMode = 0o600
+
+func writeSecret(ops fileOps, path string, data []byte) error {
+	return writeFileAtomic(ops, path, data, secretMode)
+}
+
+// encodeJSON returns v as indented JSON with a final newline.
+func encodeJSON(path string, v any) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetIndent("", "  ")
@@ -287,7 +327,7 @@ func WriteJSON(path string, v any, perm os.FileMode) error {
 	// encoder would write as escapes.
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(v); err != nil {
-		return fmt.Errorf("encode JSON for %s: %w", path, err)
+		return nil, fmt.Errorf("encode JSON for %s: %w", path, err)
 	}
-	return WriteFileAtomic(path, buf.Bytes(), perm)
+	return buf.Bytes(), nil
 }

@@ -884,6 +884,10 @@ classified reason and the log tail.
 The Hugging Face token, gateway keys, the admin token and engine keys never appear in
 arguments, logs, error messages, API responses or the UI after creation.
 
+A file that holds a secret is written with `store.WriteSecretFile` or `store.WriteSecretJSON`.
+The file admits its owner only from the moment it exists, whatever folder holds it. A guard
+test fails on a raw `os` write of a file outside the list of that test.
+
 ### 7.4 Network traffic
 
 | Traffic | When | Can be turned off |
@@ -1057,3 +1061,4 @@ edit old rows; supersede them.
 | D77 | 2026-12-21 | The Go side sends codes only. The workbench writes every word of the fit page from the codes, so an answer holds no sentence for a person. | One place holds the words of the page, and the codes stay testable in Go. |
 | D78 | 2026-12-21 | Adds to D67. The daemon keeps the person's setup choices (dismissed, finished, a first reply in setup, the skipped steps) in `state\setup.json` through `GET` and `PUT /api/v1/setup`. What is done still comes from the state that the daemon reports. A file that cannot be read counts as no choice. | A second device must agree with the first, and a skip must survive a restart. A stored fact could disagree with the machine, and a choice cannot. |
 | D79 | 2026-12-21 | Setup is a page at `/setup`, outside the rail. Home invites it only on a first run (no working engine, or no model that one serves) until the person dismisses or finishes it. Nothing opens it on its own. It offers Basalt only, and links the other engines and copies on **Engines**. | A new owner needs one path with one action per step. A set-up machine must stay calm, and an expert keeps every page as it is. |
+| D82 | 2026-12-21 | Adds to D33. A file that holds a secret is written with `store.WriteSecretFile` or `store.WriteSecretJSON`, the engine key files of a launch plan included. A guard test fails on a raw `os` write outside an allow list. | The list is part of the creation call, so the file is private whatever its folder is. One named call is easy to review. |

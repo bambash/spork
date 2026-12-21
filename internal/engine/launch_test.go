@@ -1326,3 +1326,47 @@ func TestPathWithinParts(t *testing.T) {
 		})
 	}
 }
+
+// TestWriteFilesSecretIsPrivateWhateverTheMode writes a secret file that
+// the plan gives mode 0o644, in a folder that is open to others. On
+// systems with modes the file is 0o600, and its text is the key.
+func TestWriteFilesSecretIsPrivateWhateverTheMode(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "instance")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	key, err := KeyFile(dir, NewSecret(testKey))
+	if err != nil {
+		t.Fatalf("KeyFile: %v", err)
+	}
+	key.Mode = 0o644
+	if err := (LaunchPlan{Files: []PlanFile{key}}).WriteFiles(dir); err != nil {
+		t.Fatalf("WriteFiles: %v", err)
+	}
+	data, err := os.ReadFile(key.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != testKey {
+		t.Error("the key file does not hold the key")
+	}
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(key.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != 0o600 {
+			t.Errorf("key file mode = %o, want 600", got)
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Errorf("the folder holds %d entries, want only the key file", len(entries))
+	}
+}
