@@ -1,12 +1,14 @@
 package enginemgr
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/winsys"
 )
 
 func TestEnsureUVKeepsOneVerifiedCopy(t *testing.T) {
@@ -87,5 +89,130 @@ func TestUVEnvHoldsOnlyWhatUVNeeds(t *testing.T) {
 		if hasEnvPrefix(env, prefix) {
 			t.Errorf("the environment holds %s", prefix)
 		}
+	}
+}
+
+func TestUVLeftoverVersion(t *testing.T) {
+	tests := []struct {
+		name    string
+		dir     bool
+		version string
+		ok      bool
+	}{
+		{".download-0.14.0.zip", false, "0.14.0", true},
+		{".download-0.14.0.zip.part", false, "0.14.0", true},
+		{".download-0.14.0.zip.part.json", false, "0.14.0", true},
+		{".download-0.14.0.zip.part.lock", false, "0.14.0", true},
+		{".download-1.2.3-rc.zip.zip", false, "1.2.3-rc.zip", true},
+		{".download-1.2.3-rc.zip.part", false, "1.2.3-rc", true},
+		{".unpack-0.14.0", true, "0.14.0", true},
+		{".unpack-0.14.0.unpack.lock", false, "0.14.0", true},
+		{".unpack-0.14.0", false, "", false},
+		{".download-junk", false, "", false},
+		{".unpack-", true, "", false},
+		{".download-.zip", false, "", false},
+		{"uv.exe", false, "", false},
+		{"0.14.0", true, "", false},
+	}
+	for _, tt := range tests {
+		version, ok := uvLeftoverVersion(tt.name, tt.dir)
+		if version != tt.version || ok != tt.ok {
+			t.Errorf("uvLeftoverVersion(%q, %v) = %q, %v; want %q, %v", tt.name, tt.dir, version, ok, tt.version, tt.ok)
+		}
+	}
+}
+
+func TestRemoveUVLeftoversLeavesTheFilesOfAHeldDownload(t *testing.T) {
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{
+		".download-0.0.3.zip.part": "x",
+		".unpack-0.0.3/uv.exe":     "x",
+	})
+	held := filepath.Join(root, ".download-0.0.3.zip.part.lock")
+	unlock, err := winsys.LockTransientFile(held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := false
+	t.Cleanup(func() {
+		if !released {
+			_ = unlock()
+		}
+	})
+	if err := removeUVLeftovers(root, "0.0.3"); !errors.Is(err, winsys.ErrLockHeld) {
+		t.Fatalf("removeUVLeftovers with a held download: %v, want ErrLockHeld", err)
+	}
+	for _, p := range []string{
+		filepath.Join(root, ".download-0.0.3.zip.part"),
+		filepath.Join(root, ".unpack-0.0.3"),
+		held,
+	} {
+		if _, err := os.Lstat(p); err != nil {
+			t.Errorf("%s: %v, want it to stay", filepath.Base(p), err)
+		}
+	}
+	// The download lock comes first and is held, so holdLocks stops there and
+	// never creates the unpack lock file.
+	if _, err := os.Lstat(filepath.Join(root, ".unpack-0.0.3.unpack.lock")); err == nil {
+		t.Error("the unpack lock file exists: holdLocks should have stopped at the held download lock")
+	}
+	released = true
+	if err := unlock(); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeUVLeftovers(root, "0.0.3"); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir(root); len(entries) != 0 {
+		t.Errorf("the uv folder after the removal holds %d entries, want none", len(entries))
+	}
+}
+
+func TestRemoveUVLeftoversLeavesAVersionWhenItsUnpackLockIsHeld(t *testing.T) {
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{
+		".download-0.0.5.zip.part": "x",
+		".unpack-0.0.5/uv.exe":     "x",
+	})
+	held := filepath.Join(root, ".unpack-0.0.5.unpack.lock")
+	unlock, err := winsys.LockTransientFile(held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = unlock() })
+	if err := removeUVLeftovers(root, "0.0.5"); !errors.Is(err, errLockNotTaken) {
+		t.Fatalf("removeUVLeftovers with a held unpack lock: %v, want errLockNotTaken", err)
+	}
+	for _, p := range []string{
+		filepath.Join(root, ".download-0.0.5.zip.part"),
+		filepath.Join(root, ".unpack-0.0.5", "uv.exe"),
+		held,
+	} {
+		if _, err := os.Lstat(p); err != nil {
+			t.Errorf("%s: %v, want it to stay", filepath.Base(p), err)
+		}
+	}
+	// The download lock was taken first and must be released again.
+	free, err := winsys.LockTransientFile(filepath.Join(root, ".download-0.0.5.zip.part.lock"))
+	if err != nil {
+		t.Fatalf("the download lock is still held: %v", err)
+	}
+	if err := free(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRemoveUVLeftoversRemovesLeftoverLockFiles(t *testing.T) {
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{
+		".download-0.0.4.zip.part.lock": "",
+		".unpack-0.0.4.unpack.lock":     "",
+		".download-0.0.4.zip.part.json": "{}",
+	})
+	if err := removeUVLeftovers(root, "0.0.4"); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir(root); len(entries) != 0 {
+		t.Errorf("the uv folder after the removal holds %d entries, want none", len(entries))
 	}
 }

@@ -886,12 +886,78 @@ func TestReadFolderRecordReadsTheRecordOfItsFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		"heron-7b-Q4_K_M.gguf", "heron-7b-Q4_K_M.gguf.part", "heron-7b-Q4_K_M.gguf.part.json",
-		"mmproj-heron-7b-F16.gguf", "mmproj-heron-7b-F16.gguf.part", "mmproj-heron-7b-F16.gguf.part.json",
+		"heron-7b-Q4_K_M.gguf", "heron-7b-Q4_K_M.gguf.part", "heron-7b-Q4_K_M.gguf.part.json", "heron-7b-Q4_K_M.gguf.part.lock",
+		"mmproj-heron-7b-F16.gguf", "mmproj-heron-7b-F16.gguf.part", "mmproj-heron-7b-F16.gguf.part.json", "mmproj-heron-7b-F16.gguf.part.lock",
 		recordName,
 	}
 	if rec.Repo != dlRepo || rec.Label != "Q4_K_M" || !slices.Equal(rec.Owned, want) {
 		t.Errorf("record = %+v, want the repo, the label Q4_K_M and the owned names %q", rec, want)
+	}
+}
+
+// A lock file that a crash left in a finished download must not keep the
+// folder: the delete of the model removes it with the rest of the download.
+func TestALeftoverLockFileDoesNotKeepTheDownloadFolder(t *testing.T) {
+	root := t.TempDir()
+	folder := finishedFolder(t, root)
+	writes := map[string]string{
+		"heron-7b-Q4_K_M.gguf":           "1234567",
+		"mmproj-heron-7b-F16.gguf":       "123456789",
+		"heron-7b-Q4_K_M.gguf.part.lock": "",
+	}
+	for name, body := range writes {
+		if err := os.WriteFile(filepath.Join(folder, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec, err := ReadFolderRecord(root, folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := models.PlanDelete(root, models.Unit{
+		Files:    []string{filepath.Join(folder, "heron-7b-Q4_K_M.gguf")},
+		Download: &models.Download{Dir: folder, Owned: rec.Owned},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Download != folder || plan.StayCount != 0 || len(plan.Entries) != 5 {
+		t.Fatalf("plan: download %q, %d stays, %d entries; want the whole folder with 5 entries", plan.Download, plan.StayCount, len(plan.Entries))
+	}
+	if _, err := models.Delete(t.Context(), plan, models.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(folder); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the download folder after the delete: %v, want it gone", err)
+	}
+}
+
+// A link at the name of a lock file must not reach the download: the lock of
+// package fetch would follow it, and its unlock would remove the target.
+func TestFileDestRefusesALinkAtTheLockName(t *testing.T) {
+	folder := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "keep.txt")
+	if err := os.WriteFile(outside, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lock := filepath.Join(folder, "heron.gguf.part.lock")
+	if err := os.Symlink(outside, lock); err != nil {
+		t.Skipf("no symbolic link on this system: %v", err)
+	}
+	if _, err := fileDest(folder, "heron.gguf"); !errors.Is(err, errFolderRefused) {
+		t.Errorf("fileDest with a link at the lock name: %v, want a refusal", err)
+	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lock, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fileDest(folder, "heron.gguf"); err != nil {
+		t.Errorf("fileDest with a plain leftover lock file: %v, want no error", err)
+	}
+	if data, err := os.ReadFile(outside); err != nil || string(data) != "keep" {
+		t.Errorf("the target of the link = %q, %v; want it unchanged", data, err)
 	}
 }
 
