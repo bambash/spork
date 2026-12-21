@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -154,7 +155,7 @@ func TestReadChatStream(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var out bytes.Buffer
-			rep := &reply{out: &out}
+			rep := &reply{out: &out, maxThink: maxThinkBytes, maxVisible: maxReplyBytes}
 			err := rep.read(strings.NewReader(tt.input))
 			if ferr := rep.finish(); ferr != nil {
 				t.Fatalf("finish: %v", ferr)
@@ -196,7 +197,7 @@ func TestThinkFilterAcrossChunks(t *testing.T) {
 		{"split close tag over three chunks", []string{"<think>a</", "thi", "nk>Shown"}, "Shown"},
 		{"a block that never closes", []string{"<think>never ends", " and more"}, ""},
 		{"a text that starts like a tag", []string{"<thing>", " here"}, "<thing> here"},
-		{"white space before the block", []string{"\n", "<think>x</think>", "\n Shown"}, "\nShown"},
+		{"white space before the block is dropped", []string{"\n", "<think>x</think>", "\n Shown"}, "Shown"},
 		{"a tag in the middle is text", []string{"Hi <think>x</think>"}, "Hi <think>x</think>"},
 	}
 	for _, tt := range tests {
@@ -482,18 +483,97 @@ func waitOrReply(ctx context.Context, call int) io.Reader {
 	return strings.NewReader(textEvent("Done") + done)
 }
 
-// TestRunInterruptAtThePromptLeaves checks that a Ctrl+C at the prompt leaves
-// with exit code 0 and the leave line.
+// syncBuf is a buffer that a test can wait on while a command writes to it.
+type syncBuf struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuf) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+// waitFor returns once the text has been written, or fails after a few seconds.
+func (b *syncBuf) waitFor(t *testing.T, text string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		b.mu.Lock()
+		found := strings.Contains(b.buf.String(), text)
+		b.mu.Unlock()
+		if found {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("the output never showed %q", text)
+}
+
+// TestRunInterruptAtThePromptLeaves checks that a Ctrl+C while the prompt
+// waits leaves with exit code 0 and the leave line.
 func TestRunInterruptAtThePromptLeaves(t *testing.T) {
 	in := newPipeInput()
 	interrupt := make(chan struct{}, 1)
-	interrupt <- struct{}{}
 	deps := chatDeps(&fakeChat{fakeFleet: readyFleet("demo-mirepoix-9b"), body: scripted(done)}, in.r)
 	deps.interrupts = func() (<-chan struct{}, func()) { return interrupt, func() {} }
-	got := runWithInput(t, newRunCmd(deps), in.r, "demo-mirepoix-9b")
+	var out syncBuf
+	var errOut syncBuf
+	cmd := newRunCmd(deps)
+	cmd.SetIn(in.r)
+	cmd.SetOut(&out)
+	cmd.SetErr(&errOut)
+	cmd.SetArgs([]string{"demo-mirepoix-9b"})
+	cmd.SilenceUsage = true
+	cmd.SilenceErrors = true
+	done := make(chan error, 1)
+	go func() { done <- cmd.ExecuteContext(context.Background()) }()
+	out.waitFor(t, "> ")
+	interrupt <- struct{}{}
+	if err := <-done; err != nil {
+		t.Fatalf("the session ended with %v", err)
+	}
+	errOut.mu.Lock()
+	defer errOut.mu.Unlock()
+	if !strings.Contains(errOut.buf.String(), "Mirepoix 9B stays loaded. Unload it with spork unload demo-mirepoix-9b.") {
+		t.Errorf("stderr = %q", errOut.buf.String())
+	}
+}
+
+// TestRunSecondPressDuringReplyDoesNotLeave checks that two presses aimed at
+// one reply stop the reply, and that the session goes on to read the next line.
+func TestRunSecondPressDuringReplyDoesNotLeave(t *testing.T) {
+	in := newPipeInput()
+	started := make(chan struct{}, 4)
+	c := &fakeChat{fakeFleet: readyFleet("demo-mirepoix-9b"), body: waitOrReply, started: started}
+	interrupt := make(chan struct{}, 2)
+	deps := chatDeps(c, in.r)
+	deps.interrupts = func() (<-chan struct{}, func()) { return interrupt, func() {} }
+	// Both presses come while the reply streams. The reply stops at the first.
+	go func() {
+		<-started
+		interrupt <- struct{}{}
+		interrupt <- struct{}{}
+	}()
+
+	var got result
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		got = runWithInput(t, newRunCmd(deps), in.r, "demo-mirepoix-9b")
+	}()
+	in.send("hello")
+	in.send("next")
+	in.send("/exit")
+	<-finished
 	got.wantCode(t, ExitOK)
-	if !strings.Contains(got.stderr, "Mirepoix 9B stays loaded. Unload it with spork unload demo-mirepoix-9b.") {
-		t.Errorf("stderr = %q", got.stderr)
+	reqs := c.sent()
+	if len(reqs) != 2 {
+		t.Fatalf("requests = %d, want 2", len(reqs))
+	}
+	if want := []string{"user: hello", "assistant: Partial", "user: next"}; !slices.Equal(messagesOf(reqs[1]), want) {
+		t.Errorf("second request = %v, want %v", messagesOf(reqs[1]), want)
 	}
 }
 
@@ -574,7 +654,9 @@ func TestRunReplyFailuresAndNotes(t *testing.T) {
 		{name: "an engine error", body: textEvent("x") + sse(map[string]any{"error": map[string]any{"message": "boom"}}), wantExit: exitFailed, wantStderr: "[reply_failed]", wantStdout: "x\n"},
 		{name: "cut off", body: textEvent("x"), wantExit: exitFailed, wantStderr: "The reply was cut off. [reply_cut_off]", wantStdout: "x\n"},
 		{name: "the token limit", body: textEvent("x") + sse(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{}, "finish_reason": "length"}}}) + done, wantExit: ExitOK, wantStderr: "The reply reached its token limit.", wantStdout: "x\n"},
-		{name: "only thinking", body: textEvent("<think>nothing shown") + done, wantExit: ExitOK, wantStderr: "The reply held only thinking.", wantStdout: ""},
+		{name: "only a closed thinking block", body: textEvent("<think>nothing shown</think>") + done, wantExit: ExitOK, wantStderr: "The reply held only thinking.", wantStdout: ""},
+		{name: "an unclosed thinking block", body: textEvent("<think>nothing shown") + done, wantExit: ExitOK, wantStderr: "The thinking did not end, so the reply has no text.", wantStdout: ""},
+		{name: "white space before an unclosed block", body: textEvent("\n") + textEvent("<think>never ends") + done, wantExit: ExitOK, wantStderr: "The thinking did not end, so the reply has no text.", wantStdout: ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -591,27 +673,70 @@ func TestRunReplyFailuresAndNotes(t *testing.T) {
 	}
 }
 
-// TestRunNeverLogsText checks that neither the prompt nor the reply reaches
-// the log, or the text of an error.
+// TestRunNeverLogsText drives the error paths of a reply. The logger and the
+// errors of the command must never hold the prompt or the reply. The one
+// exception is the text of an engine error that echoes the prompt: the engine
+// wrote it, and it reaches standard error through plain. It never reaches the
+// logger.
 func TestRunNeverLogsText(t *testing.T) {
-	var logs bytes.Buffer
-	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(prev) })
-
 	const prompt = "tell me about the secret garden"
 	const reply = "the garden is full of blue herbs"
-	c := &fakeChat{fakeFleet: readyFleet("demo-mirepoix-9b"),
-		body: scripted(textEvent(reply)+done, textEvent(reply)+sse(map[string]any{"error": map[string]any{"message": "failed"}}))}
-	first := runWithInput(t, newRunCmd(chatDeps(c, nil)), strings.NewReader(""), "demo-mirepoix-9b", prompt)
-	first.wantCode(t, ExitOK)
-	second := runWithInput(t, newRunCmd(chatDeps(c, nil)), strings.NewReader(""), "demo-mirepoix-9b", prompt)
-	second.wantCode(t, exitFailed)
+	tests := []struct {
+		name string
+		// echo allows the prompt on standard error: the engine's own error echoed it.
+		echo bool
+		run  func(t *testing.T) result
+	}{
+		{name: "an HTTP error before the stream", run: func(t *testing.T) result {
+			c := &fakeChat{fakeFleet: readyFleet("demo-mirepoix-9b"),
+				err: &client.Error{Status: 503, Code: "not_available", Message: "The chat is not available."}}
+			return runWithInput(t, newRunCmd(chatDeps(c, nil)), strings.NewReader(""), "demo-mirepoix-9b", prompt)
+		}},
+		{name: "a bad event", run: func(t *testing.T) result {
+			body := "data: {\"choices\": \"" + prompt + reply + "\n\n" + done
+			c := &fakeChat{fakeFleet: readyFleet("demo-mirepoix-9b"), body: scripted(body)}
+			return runWithInput(t, newRunCmd(chatDeps(c, nil)), strings.NewReader(""), "demo-mirepoix-9b", prompt)
+		}},
+		{name: "an error chunk that echoes the prompt", echo: true, run: func(t *testing.T) result {
+			c := &fakeChat{fakeFleet: readyFleet("demo-mirepoix-9b"),
+				body: scripted(sse(map[string]any{"error": map[string]any{"message": "could not answer: " + prompt}}))}
+			return runWithInput(t, newRunCmd(chatDeps(c, nil)), strings.NewReader(""), "demo-mirepoix-9b", prompt)
+		}},
+		{name: "a cut stream", run: func(t *testing.T) result {
+			c := &fakeChat{fakeFleet: readyFleet("demo-mirepoix-9b"), body: scripted(textEvent(reply))}
+			return runWithInput(t, newRunCmd(chatDeps(c, nil)), strings.NewReader(""), "demo-mirepoix-9b", prompt)
+		}},
+		{name: "a stop", run: func(t *testing.T) result {
+			started := make(chan struct{}, 1)
+			interrupt := make(chan struct{}, 1)
+			c := &fakeChat{fakeFleet: readyFleet("demo-mirepoix-9b"), started: started,
+				body: func(ctx context.Context, _ int) io.Reader {
+					return io.MultiReader(strings.NewReader(textEvent(reply)), &waitReader{ctx: ctx})
+				}}
+			deps := chatDeps(c, nil)
+			deps.interrupts = func() (<-chan struct{}, func()) { return interrupt, func() {} }
+			go func() {
+				<-started
+				interrupt <- struct{}{}
+			}()
+			return runWithInput(t, newRunCmd(deps), strings.NewReader(""), "demo-mirepoix-9b", prompt)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(prev) })
 
-	for name, text := range map[string]string{"log": logs.String(), "stderr": first.stderr + second.stderr} {
-		if strings.Contains(text, "secret garden") || strings.Contains(text, "blue herbs") {
-			t.Errorf("the %s holds the prompt or the reply: %q", name, text)
-		}
+			got := tt.run(t)
+			if strings.Contains(logs.String(), "secret garden") || strings.Contains(logs.String(), "blue herbs") {
+				t.Errorf("the logger holds the prompt or the reply: %q", logs.String())
+			}
+			if !tt.echo && (strings.Contains(got.stderr, "secret garden") || strings.Contains(got.stderr, "blue herbs")) {
+				t.Errorf("stderr holds the prompt or the reply: %q", got.stderr)
+			}
+		})
 	}
 }
 
@@ -658,5 +783,164 @@ func TestRunAgainstDemoDaemon(t *testing.T) {
 	got.wantCode(t, ExitOK)
 	if strings.TrimSpace(got.stdout) == "" {
 		t.Errorf("the reply is empty; stderr = %q", got.stderr)
+	}
+}
+
+// TestRunBoundsStopTheReply checks the bounds of one reply with low limits:
+// the thinking, in a field or in a block, and the visible text.
+func TestRunBoundsStopTheReply(t *testing.T) {
+	tests := []struct {
+		name       string
+		thinkLimit int
+		replyLimit int
+		body       string
+		wantStdout string
+		wantStderr string
+	}{
+		{
+			name: "thinking in a field past the limit", thinkLimit: 10,
+			body:       sse(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"reasoning_content": "0123456789ABC"}}}}) + done,
+			wantStderr: "The model kept thinking past the limit, so Spork stopped the reply. [reply_bad_stream]",
+		},
+		{
+			name: "thinking in a block past the limit", thinkLimit: 10,
+			body:       textEvent("<think>0123456789ABC</think>x") + done,
+			wantStderr: "The model kept thinking past the limit, so Spork stopped the reply. [reply_bad_stream]",
+		},
+		{
+			name: "text past the limit keeps what was shown", replyLimit: 5,
+			body:       textEvent("abc") + textEvent("defgh") + done,
+			wantStdout: "abc\n",
+			wantStderr: "The reply passed the size limit, so Spork stopped it. [reply_too_long]",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := &fakeChat{fakeFleet: readyFleet("demo-mirepoix-9b"), body: scripted(tt.body)}
+			deps := chatDeps(c, nil)
+			deps.thinkLimit = tt.thinkLimit
+			deps.replyLimit = tt.replyLimit
+			got := runWithInput(t, newRunCmd(deps), strings.NewReader(""), "demo-mirepoix-9b", "hi")
+			got.wantCode(t, exitFailed)
+			if !strings.Contains(got.stderr, tt.wantStderr) {
+				t.Errorf("stderr = %q, want %q", got.stderr, tt.wantStderr)
+			}
+			if got.stdout != tt.wantStdout {
+				t.Errorf("stdout = %q, want %q", got.stdout, tt.wantStdout)
+			}
+		})
+	}
+}
+
+// TestRunBlankReplyIsNotKept checks that a reply with no visible text is
+// rolled back: the next request holds only the new message.
+func TestRunBlankReplyIsNotKept(t *testing.T) {
+	in := newPipeInput()
+	c := &fakeChat{fakeFleet: readyFleet("demo-mirepoix-9b"), body: scripted(textEvent("  ")+done, textEvent("Done")+done)}
+	var got result
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		got = runWithInput(t, newRunCmd(chatDeps(c, in.r)), in.r, "demo-mirepoix-9b")
+	}()
+	in.send("first")
+	in.send("second")
+	in.send("/exit")
+	<-finished
+	got.wantCode(t, ExitOK)
+	reqs := c.sent()
+	if len(reqs) != 2 || !slices.Equal(messagesOf(reqs[1]), []string{"user: second"}) {
+		t.Errorf("requests = %+v, want the second request to hold only its message", reqs)
+	}
+}
+
+// TestRunEngineErrorIsEscaped checks that the text of an engine error goes
+// through the same escapes as the reply.
+func TestRunEngineErrorIsEscaped(t *testing.T) {
+	c := &fakeChat{fakeFleet: readyFleet("demo-mirepoix-9b"),
+		body: scripted(sse(map[string]any{"error": map[string]any{"message": "boom\u202e\x1b[2J"}}))}
+	got := runWithInput(t, newRunCmd(chatDeps(c, nil)), strings.NewReader(""), "demo-mirepoix-9b", "hi")
+	got.wantCode(t, exitFailed)
+	if !strings.Contains(got.stderr, `boom\u202e\u001b[2J`) || strings.ContainsAny(got.stderr, "\u202e\x1b") {
+		t.Errorf("stderr = %q", got.stderr)
+	}
+}
+
+// TestPlainEscapesDirectionControls checks the one rule of plain: the unsafe
+// runes, a line break, a tab, and an invalid byte are written as escapes.
+func TestPlainEscapesDirectionControls(t *testing.T) {
+	tests := []struct {
+		name, in, want string
+	}{
+		{"a line feed", "a\nb", `a\u000ab`},
+		{"a right-to-left override", "x\u202ey", `x\u202ey`},
+		{"an isolate", "x\u2066y", `x\u2066y`},
+		{"a mark", "x\u200fy", `x\u200fy`},
+		{"an invalid byte with no control character", "ok\xffno", `ok\xffno`},
+		{"a joiner is kept", "a\u200db", "a\u200db"},
+		{"plain text is kept", "Mirepoix 9B", "Mirepoix 9B"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := plain(tt.in); got != tt.want {
+				t.Errorf("plain(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+// TestPsEscapesAModelName checks that a model name with a direction control
+// reaches the table as an escape.
+func TestPsEscapesAModelName(t *testing.T) {
+	f := &fakeFleet{steps: []fleetStep{{insts: []apitypes.Instance{readyInst("i-1", "demo-x\u2066y")}}}}
+	got := runCmd(t, newPsCmd(fakeServeDeps(f)))
+	got.wantCode(t, ExitOK)
+	if !strings.Contains(got.stdout, `demo-x\u2066y`) || strings.ContainsRune(got.stdout, 0x2066) {
+		t.Errorf("stdout = %q", got.stdout)
+	}
+}
+
+// TestUnsafeRune checks the set of runes that the reply and plain escape.
+func TestUnsafeRune(t *testing.T) {
+	tests := []struct {
+		r    rune
+		want bool
+	}{
+		{0x0a, true}, {0x1b, true}, {0x7f, true}, {0x9b, true},
+		{0x061c, true}, {0x200e, true}, {0x200f, true},
+		{0x202e, true}, {0x2066, true}, {0x2069, true},
+		{0x200b, true}, {0x2060, true}, {0x2064, true},
+		{0x2028, true}, {0x2029, true}, {0xfeff, true},
+		{0xe0001, true}, {0xe007f, true},
+		{0x200c, false}, {0x200d, false}, {0x00e9, false}, {0x1f600, false}, {0xe0080, false},
+	}
+	for _, tt := range tests {
+		if got := unsafeRune(tt.r); got != tt.want {
+			t.Errorf("unsafeRune(%U) = %v, want %v", tt.r, got, tt.want)
+		}
+	}
+}
+
+// TestReadChatStreamJoinsDataLines checks that the data lines of one event
+// are joined by a line feed, and that a plain JSON answer is not a stream.
+func TestReadChatStreamJoinsDataLines(t *testing.T) {
+	var out bytes.Buffer
+	rep := &reply{out: &out, maxThink: maxThinkBytes, maxVisible: maxReplyBytes}
+	input := "data: {\"choices\":[{\"delta\":\n" + "data: {\"content\":\"joined\"}}]}\n\n" + done
+	if err := rep.read(strings.NewReader(input)); err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if err := rep.finish(); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "joined" {
+		t.Errorf("printed %q, want %q", out.String(), "joined")
+	}
+
+	rep = &reply{out: &out, maxThink: maxThinkBytes, maxVisible: maxReplyBytes}
+	err := rep.read(strings.NewReader(`{"choices":[{"delta":{"content":"x"}}]}`))
+	var se serveError
+	if !errors.As(err, &se) || se.code != codeReplyBadStream || se.message != "The daemon did not send a stream." {
+		t.Errorf("plain JSON: error = %v", err)
 	}
 }

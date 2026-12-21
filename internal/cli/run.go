@@ -40,6 +40,7 @@ const (
 	codeReplyCutOff    = "reply_cut_off"
 	codeReplyFailed    = "reply_failed"
 	codeReplyBadStream = "reply_bad_stream"
+	codeReplyTooLong   = "reply_too_long"
 )
 
 // chatAPI is what spork run asks of the daemon: the fleet calls and the chat.
@@ -55,6 +56,17 @@ type chatAPI interface {
 type runDeps struct {
 	*serveDeps
 	chat func(config.Layout) (chatAPI, error)
+	// thinkLimit and replyLimit replace the bounds of one reply, in bytes, when
+	// they are above zero. A test sets them low.
+	thinkLimit, replyLimit int
+}
+
+// bound returns v when it is set, and the default otherwise.
+func bound(v, def int) int {
+	if v > 0 {
+		return v
+	}
+	return def
 }
 
 // defaultRunDeps returns the real dependencies.
@@ -235,6 +247,9 @@ func (s *session) interactive(ctx context.Context, ch <-chan struct{}, in *bufio
 	name := plain(displayName(s.inst))
 	fmt.Fprintf(s.stderr, "Chatting with %s. Type /exit to leave. Ctrl+C stops a reply.\n", name)
 	for {
+		// A press that came during a reply was aimed at the reply. Only a press
+		// while the prompt waits leaves the session.
+		drainInterrupts(ch)
 		fmt.Fprint(s.stdout, "> ")
 		line, interrupted := readPrompt(in, ch)
 		if interrupted || errors.Is(line.err, io.EOF) {
@@ -270,6 +285,17 @@ func (s *session) interactive(ctx context.Context, ch <-chan struct{}, in *bufio
 				return err
 			}
 			s.report(err)
+		}
+	}
+}
+
+// drainInterrupts drops the presses that are waiting, without blocking.
+func drainInterrupts(ch <-chan struct{}) {
+	for {
+		select {
+		case <-ch:
+		default:
+			return
 		}
 	}
 }
@@ -358,7 +384,7 @@ func (s *session) turn(ctx context.Context, ch <-chan struct{}, text string) (bo
 	s.historyBytes += len(text)
 
 	stopped, visible, err := s.stream(ctx, ch)
-	if visible != "" || (err == nil && !stopped) {
+	if strings.TrimSpace(visible) != "" {
 		s.history = append(s.history, apitypes.ChatMessage{Role: "assistant", Content: visible})
 		s.historyBytes += len(visible)
 	} else {
@@ -389,7 +415,9 @@ func (s *session) stream(ctx context.Context, ch <-chan struct{}) (stopped bool,
 	if s.deps.isTerminal(s.stderr) {
 		status = &progressWriter{w: s.stderr, terminal: true}
 	}
-	rep := &reply{out: s.stdout, status: status}
+	rep := &reply{out: s.stdout, status: status,
+		maxThink:   bound(s.deps.thinkLimit, maxThinkBytes),
+		maxVisible: bound(s.deps.replyLimit, maxReplyBytes)}
 	req := apitypes.ChatRequest{
 		Model:         s.inst.ServedName,
 		Messages:      slices.Clone(s.history),
@@ -420,7 +448,10 @@ func (s *session) stream(ctx context.Context, ch <-chan struct{}) (stopped bool,
 	if rep.limit {
 		fmt.Fprintln(s.stderr, "The reply reached its token limit.")
 	}
-	if rep.thinking && rep.visible.Len() == 0 {
+	switch {
+	case rep.think.unclosed():
+		fmt.Fprintln(s.stderr, "The thinking did not end, so the reply has no text.")
+	case rep.thinking && strings.TrimSpace(rep.visible.String()) == "":
 		fmt.Fprintln(s.stderr, "The reply held only thinking.")
 	}
 	return false, visible, nil
@@ -457,11 +488,23 @@ type reply struct {
 	safe    safeText
 	visible strings.Builder // the text of the reply, without thinking and before the escapes
 	last    byte            // the last byte written to out; 0 before the first write
+	// thinkBytes counts the thinking of the reply: the reasoning fields and
+	// the text inside the thinking blocks.
+	thinkBytes int
+	// maxThink and maxVisible are the bounds of one reply, in bytes.
+	maxThink   int
+	maxVisible int
 	// thinking is set when any thinking arrived, in a field or in a block.
 	thinking bool
 	// limit is set when a choice ended at its token limit.
 	limit bool
 }
+
+// The bounds of one reply, in bytes. runDeps can replace them in a test.
+const (
+	maxThinkBytes = 1 << 20
+	maxReplyBytes = 8 << 20
+)
 
 // streamChunk is one event of the stream, with the fields that spork run reads.
 // The thinking fields are not in apitypes, which carries only the answer.
@@ -477,21 +520,48 @@ type streamChunk struct {
 	Error *apitypes.ChatFault `json:"error"`
 }
 
-// read reads the events of the stream. It returns nil when the stream ends
-// with [DONE]. Any other end is a failed reply.
+// read reads the events of the stream. An event is its data lines, joined by
+// a line feed, and it ends with a blank line. It returns nil when the stream
+// ends with [DONE]. Any other end is a failed reply.
 func (r *reply) read(src io.Reader) error {
 	sc := bufio.NewScanner(src)
 	sc.Buffer(make([]byte, 0, 4096), maxStreamLine)
+	var data []string
+	sawField := false
 	for sc.Scan() {
-		data, ok := sseData(sc.Text())
-		if !ok {
+		line := sc.Text()
+		if line == "" {
+			if len(data) == 0 {
+				continue
+			}
+			payload := strings.Join(data, "\n")
+			data = data[:0]
+			if payload == apitypes.ChatStreamDone {
+				return nil
+			}
+			if err := r.chunk(payload); err != nil {
+				return err
+			}
 			continue
 		}
-		if data == apitypes.ChatStreamDone {
-			return nil
+		if strings.HasPrefix(line, ":") {
+			sawField = true
+			continue
 		}
-		if err := r.chunk(data); err != nil {
-			return err
+		name, value, _ := strings.Cut(line, ":")
+		switch name {
+		case "data":
+			sawField = true
+			data = append(data, strings.TrimPrefix(value, " "))
+		case "event", "id", "retry":
+			sawField = true
+		default:
+			// A line that is no field before the first event is not a stream,
+			// such as a plain JSON answer.
+			if !sawField {
+				return serveError{exit: exitFailed, code: codeReplyBadStream,
+					message: "The daemon did not send a stream."}
+			}
 		}
 	}
 	if err := sc.Err(); err != nil {
@@ -501,20 +571,15 @@ func (r *reply) read(src io.Reader) error {
 		}
 		return serveError{exit: exitFailed, code: codeReplyCutOff, message: "The reply was cut off."}
 	}
+	if !sawField {
+		return serveError{exit: exitFailed, code: codeReplyBadStream,
+			message: "The daemon did not send a stream."}
+	}
 	return serveError{exit: exitFailed, code: codeReplyCutOff, message: "The reply was cut off."}
 }
 
-// sseData returns the data of one line of an event stream.
-func sseData(line string) (string, bool) {
-	data, ok := strings.CutPrefix(line, "data:")
-	if !ok {
-		return "", false
-	}
-	return strings.TrimPrefix(data, " "), true
-}
-
-// chunk handles the data of one event. The text of an error is not put in
-// the error of a bad event: a bad event may hold the reply.
+// chunk handles the data of one event. The text of a bad event is not put in
+// the error: the event may hold the reply.
 func (r *reply) chunk(data string) error {
 	var c streamChunk
 	if err := json.Unmarshal([]byte(data), &c); err != nil {
@@ -529,8 +594,13 @@ func (r *reply) chunk(data string) error {
 		return nil
 	}
 	first := c.Choices[0]
-	if hasText(first.Delta.ReasoningContent) || hasText(first.Delta.Reasoning) {
-		r.markThinking()
+	for _, field := range []*string{first.Delta.ReasoningContent, first.Delta.Reasoning} {
+		if field != nil && *field != "" {
+			r.markThinking()
+			if err := r.addThinking(len(*field)); err != nil {
+				return err
+			}
+		}
 	}
 	if first.Delta.Content != nil {
 		if err := r.content(*first.Delta.Content); err != nil {
@@ -543,22 +613,33 @@ func (r *reply) chunk(data string) error {
 	return nil
 }
 
-// hasText reports whether a delta field is set and not empty.
-func hasText(s *string) bool { return s != nil && *s != "" }
+// addThinking counts n bytes of thinking. Past the bound, the reply stops.
+func (r *reply) addThinking(n int) error {
+	r.thinkBytes += n
+	if r.thinkBytes > r.maxThink {
+		return serveError{exit: exitFailed, code: codeReplyBadStream,
+			message: "The model kept thinking past the limit, so Spork stopped the reply."}
+	}
+	return nil
+}
 
 // markThinking records thinking and shows it, while no text has arrived.
 func (r *reply) markThinking() {
 	r.thinking = true
-	if r.status != nil && r.visible.Len() == 0 {
+	if r.status != nil && strings.TrimSpace(r.visible.String()) == "" {
 		r.status.show("thinking...")
 	}
 }
 
 // content filters the text of one delta and prints the text that is left.
 func (r *reply) content(s string) error {
+	before := r.think.dropped
 	vis := r.think.feed(s)
 	if r.think.entered {
 		r.markThinking()
+	}
+	if err := r.addThinking(r.think.dropped - before); err != nil {
+		return err
 	}
 	return r.emit(vis)
 }
@@ -574,10 +655,15 @@ func (r *reply) finish() error {
 	return r.write(r.safe.flush())
 }
 
-// emit prints visible text, after the escapes of the control characters.
+// emit prints visible text, after the escapes of the control characters. Past
+// the bound, the reply stops, and the text shown before it stays.
 func (r *reply) emit(vis string) error {
 	if vis == "" {
 		return nil
+	}
+	if r.visible.Len()+len(vis) > r.maxVisible {
+		return serveError{exit: exitFailed, code: codeReplyTooLong,
+			message: "The reply passed the size limit, so Spork stopped it."}
 	}
 	if r.status != nil {
 		r.status.clear()
@@ -598,16 +684,23 @@ func (r *reply) write(text string) error {
 	return nil
 }
 
+// maxHeldBlanks is the most white space, and the most text of a tag, that
+// the filter holds before it decides that the reply is text.
+const maxHeldBlanks = 64 << 10
+
 // thinkFilter hides the thinking block of a reply: a <think> block that
-// opens the reply and closes with </think>. It holds only the bytes that
-// may begin a tag, so a tag split over two chunks is still found.
+// opens the reply and closes with </think>. It holds the white space before
+// the block and the bytes that may begin a tag, so a tag split over two
+// chunks is still found.
 type thinkFilter struct {
 	state int
-	// pending holds the start of the text, or the end of a thinking block,
-	// that is not decided yet.
+	// pending holds the white space and the start of the text that is not
+	// decided yet, or the end of a thinking block.
 	pending string
 	// entered is set once a thinking block has opened.
 	entered bool
+	// dropped counts the bytes of the text inside a thinking block.
+	dropped int
 }
 
 // The states of thinkFilter.
@@ -640,6 +733,7 @@ func (f *thinkFilter) feed(s string) string {
 			f.state = thText
 			s = t
 		case thThink:
+			f.dropped += len(s)
 			text := f.pending + s
 			f.pending = ""
 			i := strings.Index(text, thinkClose)
@@ -653,22 +747,26 @@ func (f *thinkFilter) feed(s string) string {
 		case thStart:
 			text := f.pending + s
 			f.pending = ""
-			blanks := len(text) - len(strings.TrimLeft(text, thinkBlanks))
-			out.WriteString(text[:blanks])
-			t := text[blanks:]
+			if len(text) > maxHeldBlanks {
+				f.state = thText
+				s = text
+				continue
+			}
+			t := strings.TrimLeft(text, thinkBlanks)
 			switch {
 			case t == "":
+				f.pending = text
 				return out.String()
 			case strings.HasPrefix(t, thinkOpen):
 				f.state = thThink
 				f.entered = true
 				s = t[len(thinkOpen):]
 			case strings.HasPrefix(thinkOpen, t):
-				f.pending = t
+				f.pending = text
 				return out.String()
 			default:
 				f.state = thText
-				s = t
+				s = text
 			}
 		}
 	}
@@ -679,12 +777,15 @@ func (f *thinkFilter) feed(s string) string {
 func (f *thinkFilter) finish() string {
 	p := f.pending
 	f.pending = ""
-	if f.state == thStart && p != "" {
+	if f.state == thStart {
 		f.state = thText
 		return p
 	}
 	return ""
 }
+
+// unclosed reports whether the reply ended inside a thinking block.
+func (f *thinkFilter) unclosed() bool { return f.state == thThink }
 
 // safeText writes text so that it cannot drive a terminal. Control
 // characters, other than the line break and the tab, and the bidirectional
@@ -731,8 +832,10 @@ func (s *safeText) flush() string {
 	return b.String()
 }
 
-// unsafeRune reports whether a rune must be escaped: a control character, or
-// a bidirectional control that reorders the text on a screen.
+// unsafeRune reports whether a rune must be escaped on a screen. It holds the
+// control characters, the bidirectional controls, the separators and the
+// invisible format characters that hide or reorder text. The joiners that
+// scripts and emoji need are not in the set.
 func unsafeRune(r rune) bool {
 	switch {
 	case r < 0x20, r >= 0x7f && r <= 0x9f:
@@ -740,6 +843,12 @@ func unsafeRune(r rune) bool {
 	case r == 0x061c, r == 0x200e, r == 0x200f:
 		return true
 	case r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069:
+		return true
+	case r == 0x200b, r >= 0x2060 && r <= 0x2064:
+		return true
+	case r == 0x2028, r == 0x2029, r == 0xfeff:
+		return true
+	case r >= 0xe0000 && r <= 0xe007f:
 		return true
 	}
 	return false

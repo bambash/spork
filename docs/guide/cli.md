@@ -69,7 +69,11 @@ spork unload --all
 - Ctrl+C during `logs -f` ends the command with 130. The model keeps running.
 - `run` keeps the model loaded when it leaves. It writes no chat to disk.
 - `run` prints the reply on standard output. It does not print the thinking of a model.
-- Ctrl+C during a reply stops the reply. A session goes on. Ctrl+C at the prompt ends it.
+- Ctrl+C during a reply stops the reply. The model stays loaded, and a session goes on. Ctrl+C at the prompt ends the session.
+- `run` writes a control character in a reply as a visible escape, such as `\u001b`.
+- `run` limits a line of input to 1 MiB. A longer line is refused, and the session goes on.
+- `run` joins PROMPT and piped input with a blank line. Piped input is the whole prompt when no PROMPT is given.
+- `run` stops a reply that holds more than 1 MiB of thinking, or more than 8 MiB of text.
 
 `run` takes one of two input modes:
 
