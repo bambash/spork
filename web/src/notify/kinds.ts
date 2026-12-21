@@ -12,6 +12,7 @@ import {
   NotifyKindEngineUpdate,
   NotifyKindEngineUpdated,
   NotifyKindEngineUpdateFailed,
+  NotifyKindHTTPSFailed,
   NotifyKindLoadFailed,
   NotifyKindSporkUpdate,
   NotifyTargetEngines,
@@ -67,6 +68,10 @@ export const kindWords: Readonly<Record<string, KindWords>> = {
   [NotifyKindSporkUpdate]: {
     title: "notify.sporkUpdate.title",
     body: () => "notify.sporkUpdate.body",
+  },
+  [NotifyKindHTTPSFailed]: {
+    title: "notify.httpsFailed.title",
+    body: () => "notify.httpsFailed.body",
   },
 };
 

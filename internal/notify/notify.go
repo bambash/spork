@@ -145,6 +145,13 @@ func ruleOf(kind string) (rule, bool) {
 			params: []string{apitypes.NotifyParamVersion, apitypes.NotifyParamCurrentVersion,
 				apitypes.NotifyParamURL},
 		}, true
+	case apitypes.NotifyKindHTTPSFailed:
+		return rule{severity: apitypes.NotifySeverityProblem}, true
+	case apitypes.NotifyKindWorkbenchHTTPS, apitypes.NotifyKindWorkbenchHTTPSReplaced:
+		return rule{
+			severity: apitypes.NotifySeverityInfo,
+			params:   []string{apitypes.NotifyParamFingerprint},
+		}, true
 	}
 	return rule{}, false
 }

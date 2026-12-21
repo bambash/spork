@@ -369,8 +369,10 @@ func refuseCredentials(w http.ResponseWriter, code, message string) {
 }
 
 // requireLocal refuses a limited caller, and returns false after it wrote
-// the answer. The admin token and a session of this machine pass. The what
-// argument completes the sentence "can ...".
+// the answer. The admin token, a session of this machine and a session over
+// HTTPS pass. The what argument completes the sentence "can ...". With the
+// transport check, no request of another machine over plain HTTP reaches a
+// route, so this is a second line.
 //
 // The answer is 403 and not 401: a 401 tells the workbench that its session
 // has ended, and this one has not.
@@ -378,7 +380,7 @@ func requireLocal(w http.ResponseWriter, r *http.Request, what string) bool {
 	who := callerOf(r)
 	if who.how == bySession && who.limited {
 		WriteError(w, http.StatusForbidden, apitypes.CodeLocalSessionRequired,
-			"Only a workbench that was signed in on the machine that runs Spork can "+what+
+			"Only the command line, or a workbench that signed in on the machine that runs Spork or over HTTPS, can "+what+
 				". Sign in there, or use the command line there.")
 		return false
 	}

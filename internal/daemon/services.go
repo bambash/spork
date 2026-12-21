@@ -31,8 +31,10 @@ import (
 	hubclient "github.com/bambash/spork/internal/hub"
 	"github.com/bambash/spork/internal/integrations"
 	"github.com/bambash/spork/internal/machine"
+	"github.com/bambash/spork/internal/notify"
 	"github.com/bambash/spork/internal/proc"
 	"github.com/bambash/spork/internal/telemetry"
+	"github.com/bambash/spork/internal/tlscert"
 	"github.com/bambash/spork/internal/usage"
 	"github.com/bambash/spork/internal/version"
 	"github.com/bambash/spork/internal/webui"
@@ -62,6 +64,12 @@ type wiring struct {
 	controlPort int
 	// controlBind is where the control listener is bound.
 	controlBind controlBind
+	// certs is the certificate of the workbench on the network, or nil in
+	// loopback mode and when the certificate could not be made or read.
+	certs *tlscert.Manager
+	// httpsFailed says that the network was asked for and its certificate
+	// could not be made or read, so the workbench refuses other devices.
+	httpsFailed bool
 	// endSessions says that the daemon before this one did not stop
 	// cleanly, so the control API ends every workbench session.
 	endSessions bool
@@ -434,6 +442,19 @@ func buildServices(ctx context.Context, w *wiring) error {
 	// too: a load of the fake engine can fail.
 	notes := startNotifications(ctx, w)
 	w.services.Notifications = notes
+	// The first start that made the certificate authority tells the user once
+	// which fingerprint devices must compare, and whether they must trust a
+	// new one.
+	if w.certs != nil && w.certs.Created() {
+		raiseWorkbenchHTTPS(ctx, w, notes)
+	}
+	// The failure of the certificate is told once per start, with no
+	// parameter: the log has the reason.
+	if w.httpsFailed {
+		if _, _, err := notes.Raise(ctx, notify.Notice{Kind: apitypes.NotifyKindHTTPSFailed, Key: "https_failed"}); err != nil {
+			w.log.WarnContext(ctx, "the notice that HTTPS could not start could not be raised", "error", err)
+		}
+	}
 
 	// The installs of engine releases. A job downloads a release of an
 	// engine that has a channel, checks it, and records it as a managed
@@ -479,22 +500,31 @@ func buildServices(ctx context.Context, w *wiring) error {
 	// Add a new service above this line.
 
 	// The control API.
-	server, err := api.New(api.Options{
+	apiOpts := api.Options{
 		Layout:          w.layout,
 		ControlPort:     w.controlPort,
 		ControlHost:     w.controlBind.host,
 		ControlFallback: w.controlBind.fallback,
-		Addrs:           gateway.SystemAddrs,
-		EndSessions:     w.endSessions,
-		GatewayPort:     portOf(w.gatewayAddr),
-		Version:         w.version,
-		Demo:            w.demo,
-		Logger:          w.log,
-		Static:          webui.Handler(),
-		Events:          w.hub,
-		Now:             w.clock.Now,
-		Services:        w.services,
-	})
+		// The reason of a fallback goes to the settings, so the workbench can
+		// say why the listener holds 127.0.0.1 or refuses the network.
+		ControlFallbackReason: w.controlBind.reason,
+		Addrs:                 gateway.SystemAddrs,
+		EndSessions:           w.endSessions,
+		GatewayPort:           portOf(w.gatewayAddr),
+		Version:               w.version,
+		Demo:                  w.demo,
+		Logger:                w.log,
+		Static:                webui.Handler(),
+		Events:                w.hub,
+		Now:                   w.clock.Now,
+		Services:              w.services,
+	}
+	if w.certs != nil {
+		// Only a manager that exists is an interface value: a nil manager in
+		// the interface would count as a certificate.
+		apiOpts.Certificates = workbenchCerts{m: w.certs}
+	}
+	server, err := api.New(apiOpts)
 	if err != nil {
 		return fmt.Errorf("build the control API: %w", err)
 	}
@@ -1051,3 +1081,41 @@ func (s *stopper) waitLimit() time.Duration {
 }
 
 var _ api.Daemon = (*stopper)(nil)
+
+// workbenchCerts gives the API what it shows of the certificate of the
+// workbench. It never gives a key.
+type workbenchCerts struct{ m *tlscert.Manager }
+
+// WorkbenchCertificate returns the certificate that the workbench sends now,
+// with the authority that signed it.
+func (c workbenchCerts) WorkbenchCertificate() apitypes.WorkbenchCertificate {
+	info := c.m.Info()
+	addrs := make([]string, len(info.Addresses))
+	for i, a := range info.Addresses {
+		addrs[i] = a.String()
+	}
+	return apitypes.WorkbenchCertificate{
+		Fingerprint:          info.Fingerprint,
+		AuthorityFingerprint: info.AuthorityFingerprint,
+		AuthorityPEM:         string(info.AuthorityPEM),
+		NotAfter:             info.NotAfter.UTC(),
+		Addresses:            addrs,
+	}
+}
+
+// raiseWorkbenchHTTPS raises the notice of the new certificate authority. A
+// replaced authority has its own kind, because devices must trust the new one.
+func raiseWorkbenchHTTPS(ctx context.Context, w *wiring, notes *notify.Center) {
+	kind := apitypes.NotifyKindWorkbenchHTTPS
+	if w.certs.Outcome().State == tlscert.AuthorityReplaced {
+		kind = apitypes.NotifyKindWorkbenchHTTPSReplaced
+	}
+	_, _, err := notes.Raise(ctx, notify.Notice{
+		Kind:   kind,
+		Key:    "workbench_https",
+		Params: map[string]string{apitypes.NotifyParamFingerprint: w.certs.Info().AuthorityFingerprint},
+	})
+	if err != nil {
+		w.log.WarnContext(ctx, "the notice of the workbench certificate could not be raised", "error", err)
+	}
+}

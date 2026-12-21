@@ -110,6 +110,12 @@ func (c Config) validate(goos string) []Problem {
 
 		case "control.port":
 			listener(d.Key, c.Control.Port)
+			// In network mode the workbench serves HTTPS on this port. A
+			// browser leaves port 443 out of an https address, and Spork
+			// refuses a request whose Host has no port, so 443 cannot work.
+			if c.Control.LAN && c.Control.Port == httpsDefaultPort {
+				add(CodePortHTTPSDefault, d.Key, "control.port is 443 and control.lan is true. Browsers leave port 443 out of an https address, and Spork refuses a request whose address has no port. Use another port.")
+			}
 
 		case "gateway.host":
 			// The host must be an IP address, so that "is it loopback" has
@@ -167,6 +173,10 @@ func (c Config) validate(goos string) []Problem {
 // request. Each listener compares those headers with the address and the
 // port that it holds, so a listener on this port would refuse the request.
 const httpDefaultPort = 80
+
+// httpsDefaultPort is the default port of HTTPS. A browser leaves it out of an
+// https address, so the workbench on the network cannot be opened on it.
+const httpsDefaultPort = 443
 
 // onHTTPDefaultPort reports whether key is the port of a listener and value
 // is the default port of HTTP. The rule is for the two listeners only: they

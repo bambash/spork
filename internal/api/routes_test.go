@@ -107,7 +107,10 @@ func refusedForSession(rec *httptest.ResponseRecorder) bool {
 func TestEveryWritingRouteDecidesForALimitedSession(t *testing.T) {
 	m := newNetworkMachine()
 	h := newHarness(t, onEveryAddress(m))
-	token := h.signInFrom(testRemote) // plain HTTP from the network: limited
+	// A session of the network that signed in over plain HTTP: limited. The
+	// transport check refuses its plain requests first, so the calls below
+	// go under that check, where requireLocal is the second line.
+	token := h.plainNetworkSession()
 
 	decided := map[string]string{} // pattern -> the name of its list
 	for _, list := range []struct {
@@ -153,7 +156,7 @@ func TestEveryWritingRouteDecidesForALimitedSession(t *testing.T) {
 
 	for _, rule := range localOnly {
 		method, path, _ := strings.Cut(rule.pattern, " ")
-		rec := h.serve(request(method, fillPathValues(path), withBearer(token), withRemote(testRemote), withJSON("{}")))
+		rec := h.serveBelowTransport(request(method, fillPathValues(path), withBearer(token), withRemote(testRemote), withJSON("{}")))
 		wantError(t, rec, http.StatusForbidden, apitypes.CodeLocalSessionRequired)
 	}
 	// Each route of openToLimited gets a session of its own, because a route
@@ -162,11 +165,97 @@ func TestEveryWritingRouteDecidesForALimitedSession(t *testing.T) {
 	// that it is not there. The harness holds fakes or nothing.
 	for _, rule := range openToLimited {
 		method, path, _ := strings.Cut(rule.pattern, " ")
-		own := h.signInFrom(testRemote)
-		rec := h.serve(request(method, fillPathValues(path), withBearer(own), withRemote(testRemote), withJSON("{}")))
+		own := h.plainNetworkSession()
+		rec := h.serveBelowTransport(request(method, fillPathValues(path), withBearer(own), withRemote(testRemote), withJSON("{}")))
 		if refusedForSession(rec) {
 			t.Errorf("%s refuses a limited session with %s: the route is in openToLimited, so it must accept one: %s",
 				rule.pattern, apitypes.CodeLocalSessionRequired, rec.Body.String())
+		}
+	}
+}
+
+// TestEveryLocalOnlyRouteAcceptsASessionOverTLS: a session that signed in over
+// HTTPS has every right of a session of this machine, so no route of the
+// local-only list refuses it for its session.
+func TestEveryLocalOnlyRouteAcceptsASessionOverTLS(t *testing.T) {
+	m := newNetworkMachine()
+	h := newHarness(t, onEveryAddress(m))
+	for _, rule := range localOnly {
+		own := h.signInOverTLSFrom(testRemote)
+		method, path, _ := strings.Cut(rule.pattern, " ")
+		rec := h.serve(request(method, fillPathValues(path), withBearer(own), withRemote(testRemote), withTLS(), withJSON("{}")))
+		if refusedForSession(rec) {
+			t.Errorf("%s refuses a session over HTTPS with %s: %s", rule.pattern, apitypes.CodeLocalSessionRequired, rec.Body.String())
+		}
+	}
+}
+
+// authSnapshot is what a refused request must not move: the sessions, the login
+// codes, the wrong tries of the password, and the stops of the daemon.
+type authSnapshot struct {
+	sessions, nonces, tries, stops int
+}
+
+func (h *harness) snapshot() authSnapshot {
+	h.t.Helper()
+	a := h.srv.auth
+	a.mu.Lock()
+	nonces := len(a.nonces)
+	a.mu.Unlock()
+	g := a.passwords
+	g.mu.Lock()
+	tries := g.tries
+	g.mu.Unlock()
+	return authSnapshot{sessions: h.sessionCount(), nonces: nonces, tries: tries, stops: h.daemon.Stops()}
+}
+
+// TestEveryWritingRouteRefusesPlainHTTPFromTheNetworkAtTheTransportCheck goes
+// through the whole handler. For every writing route of the three lists, a
+// plain request from another machine is refused with https_required, whether
+// it has no credential, a session cookie, the admin token, a session token, or
+// both. No session is made, no login code is made, no password try counts, and
+// the daemon does not stop.
+func TestEveryWritingRouteRefusesPlainHTTPFromTheNetworkAtTheTransportCheck(t *testing.T) {
+	m := newNetworkMachine()
+	h := newHarness(t, onEveryAddress(m))
+	fastPasswords(h)
+	setPassword(t, h, testPassword)
+	session := h.signInOverTLSFrom(testRemote)
+	cookie := func(r *http.Request) {
+		r.AddCookie(&http.Cookie{Name: "spork_session", Value: session})
+	}
+	variants := []struct {
+		name    string
+		changes []func(*http.Request)
+	}{
+		{"no credential", nil},
+		{"a session cookie", []func(*http.Request){cookie}},
+		{"the admin token", []func(*http.Request){withBearer(h.token)}},
+		{"a session token", []func(*http.Request){withBearer(session)}},
+		{"the admin token and a session cookie", []func(*http.Request){withBearer(h.token), cookie}},
+	}
+	var routes []routeRule
+	routes = append(routes, localOnly...)
+	routes = append(routes, openToLimited...)
+	routes = append(routes, outsideSessionClass...)
+	if len(routes) == 0 {
+		t.Fatal("the route lists are empty")
+	}
+	for _, rule := range routes {
+		method, path, _ := strings.Cut(rule.pattern, " ")
+		if method == http.MethodGet {
+			continue
+		}
+		for _, v := range variants {
+			before := h.snapshot()
+			changes := append([]func(*http.Request){withRemote(testRemote), withJSON("{}")}, v.changes...)
+			rec := h.serve(request(method, fillPathValues(path), changes...))
+			if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), apitypes.CodeHTTPSRequired) {
+				t.Errorf("%s with %s: status %d, want 403 %s: %s", rule.pattern, v.name, rec.Code, apitypes.CodeHTTPSRequired, rec.Body.String())
+			}
+			if after := h.snapshot(); after != before {
+				t.Errorf("%s with %s moved the auth state: before %+v, after %+v", rule.pattern, v.name, before, after)
+			}
 		}
 	}
 }

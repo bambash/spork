@@ -1493,6 +1493,9 @@ export const table = {
   "notify.sporkUpdate.body":
     "You have {current_version}. Spork does not install it for you. The release page has the download, and the install guide has the steps in its section Update Spork.",
   "notify.sporkUpdate.release": "Release page",
+  "notify.httpsFailed.title": "The workbench cannot use HTTPS on the network",
+  "notify.httpsFailed.body":
+    "Devices on the network cannot reach the workbench until Spork can start HTTPS. This machine still reaches the workbench. The log of Spork in the logs folder has the reason.",
   "settings.updates.title": "Updates",
   "settings.updates.check": "Check for updates once a day",
   "settings.updates.hint":

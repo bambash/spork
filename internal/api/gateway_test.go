@@ -196,17 +196,17 @@ func TestANetworkSessionCannotCreateOrRevokeAKey(t *testing.T) {
 		{http.MethodDelete, "/api/v1/gateway/keys/a1b2c3d4e5f6", ""},
 	}
 	for _, tt := range routes {
-		rec := h.serve(requestWithBody(tt.method, tt.path, tt.body, withBearer(network), withRemote(testRemote)))
+		rec := h.serveBelowTransport(requestWithBody(tt.method, tt.path, tt.body, withBearer(network), withRemote(testRemote)))
 		wantError(t, rec, http.StatusForbidden, apitypes.CodeLocalSessionRequired)
 	}
 	if created, revoked := stub.requests(); len(created) != 0 || len(revoked) != 0 {
 		t.Errorf("the service got %d creates and %d revokes, want none", len(created), len(revoked))
 	}
-	get := h.serve(request(http.MethodGet, "/api/v1/gateway/keys", withBearer(network), withRemote(testRemote)))
+	get := h.serveBelowTransport(request(http.MethodGet, "/api/v1/gateway/keys", withBearer(network), withRemote(testRemote)))
 	wantStatus(t, get, http.StatusOK)
 
 	for _, tt := range routes {
-		wantSuccess(t, h.serve(requestWithBody(tt.method, tt.path, tt.body, withBearer(h.token), withHost(h.host))))
-		wantSuccess(t, h.serve(requestWithBody(tt.method, tt.path, tt.body, withBearer(local), withRemote("127.0.0.1:4000"))))
+		wantSuccess(t, h.serveBelowTransport(requestWithBody(tt.method, tt.path, tt.body, withBearer(h.token), withHost(h.host))))
+		wantSuccess(t, h.serveBelowTransport(requestWithBody(tt.method, tt.path, tt.body, withBearer(local), withRemote("127.0.0.1:4000"))))
 	}
 }

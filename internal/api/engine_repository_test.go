@@ -48,9 +48,9 @@ func TestANetworkSessionCannotChangeTheRepository(t *testing.T) {
 
 	put := request(http.MethodPut, "/api/v1/engines/basalt/repository", withBearer(network), withRemote(testRemote),
 		withJSON(`{"repo":"someone/basalt-fork","accept":true}`))
-	wantError(t, h.serve(put), http.StatusForbidden, apitypes.CodeLocalSessionRequired)
+	wantError(t, h.serveBelowTransport(put), http.StatusForbidden, apitypes.CodeLocalSessionRequired)
 
-	get := h.serve(request(http.MethodGet, "/api/v1/engines/basalt/repository", withBearer(network), withRemote(testRemote)))
+	get := h.serveBelowTransport(request(http.MethodGet, "/api/v1/engines/basalt/repository", withBearer(network), withRemote(testRemote)))
 	wantStatus(t, get, http.StatusOK)
 	if !strings.Contains(get.Body.String(), `"can_change":false`) {
 		t.Errorf("GET body lacks can_change false: %s", get.Body.String())
@@ -60,7 +60,7 @@ func TestANetworkSessionCannotChangeTheRepository(t *testing.T) {
 	}
 
 	local := h.signInFrom("127.0.0.1:4000")
-	wantStatus(t, h.serve(request(http.MethodPut, "/api/v1/engines/basalt/repository", withBearer(local),
+	wantStatus(t, h.serveBelowTransport(request(http.MethodPut, "/api/v1/engines/basalt/repository", withBearer(local),
 		withRemote("127.0.0.1:4000"), withJSON(`{"repo":"","accept":false}`))), http.StatusOK)
 }
 
