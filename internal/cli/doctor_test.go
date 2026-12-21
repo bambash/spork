@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bambash/spork/internal/engine"
+
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/api/client"
 	"github.com/bambash/spork/internal/config"
@@ -304,5 +306,24 @@ func TestDoctorHelpSaysThatNoFixIsOffered(t *testing.T) {
 	}
 	if strings.Contains(out, "fix what can be fixed") {
 		t.Errorf("the help of doctor still offers fixes:\n%s", out)
+	}
+}
+
+// TestDoctorAdaptersPutBasaltFirst checks the order of the engines of the
+// command line, which is the order of the daemon. The primary engine is the
+// first one, and the engine checks depend on it.
+func TestDoctorAdaptersPutBasaltFirst(t *testing.T) {
+	var ids []engine.ID
+	for _, a := range doctorAdapters() {
+		ids = append(ids, a.ID())
+	}
+	want := []engine.ID{engine.Basalt, engine.LlamaCpp, engine.VLLM}
+	if len(ids) != len(want) {
+		t.Fatalf("adapters = %v, want %v", ids, want)
+	}
+	for i := range want {
+		if ids[i] != want[i] {
+			t.Errorf("adapter %d = %s, want %s", i, ids[i], want[i])
+		}
 	}
 }

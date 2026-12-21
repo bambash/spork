@@ -254,6 +254,15 @@ func buildServices(ctx context.Context, w *wiring) error {
 	// doctor.SystemEnv. A port of an engine that this fleet started is not
 	// another program's. device.wifi lists the network adapters through
 	// winsys.NetAdapters.
+	// The engine checks read the record of the engine copies and the cached
+	// release lists. Demo mode has no engine copies, so it has no engine
+	// checks.
+	var doctorEngines *doctor.EngineSource
+	if w.installs != nil {
+		doctorEngines = newDoctorEngines(w.engines.engines, w.installs.records, w.cfg.Engines.Dirs, func() api.EngineInstalls {
+			return w.services.EngineInstalls
+		})
+	}
 	doc, err := doctor.New(doctor.Deps{
 		Layout: w.layout,
 		Config: w.cfg,
@@ -267,6 +276,7 @@ func buildServices(ctx context.Context, w *wiring) error {
 		NetAdapters: winsys.NetAdapters,
 		Power:       doctor.SystemPower(),
 		Env:         doctor.SystemEnv(),
+		Engines:     doctorEngines,
 		EnginePorts: func(context.Context) []int {
 			var ports []int
 			for _, in := range fleetMgr.List() {
@@ -1117,5 +1127,38 @@ func raiseWorkbenchHTTPS(ctx context.Context, w *wiring, notes *notify.Center) {
 	})
 	if err != nil {
 		w.log.WarnContext(ctx, "the notice of the workbench certificate could not be raised", "error", err)
+	}
+}
+
+// newDoctorEngines gives the doctor the record of the engine copies and the
+// release lists read from the installer. Copies follow the order of the
+// engine folders, as the start does (recordsLocked), so the copy that the
+// doctor names is the one a start uses. It reads the record and holds no lock
+// of the engine search, so a running search never blocks the doctor. installs
+// is read at each call, because the installer is set after the doctor is built.
+func newDoctorEngines(adapters []engine.Engine, records *enginemgr.Store, dirs []string, installs func() api.EngineInstalls) *doctor.EngineSource {
+	refs := make([]doctor.EngineRef, 0, len(adapters))
+	for _, a := range adapters {
+		refs = append(refs, doctor.EngineRef{ID: a.ID(), Name: a.Name()})
+	}
+	folders := cleanFolders(dirs)
+	return &doctor.EngineSource{
+		Engines: refs,
+		Copies: func(_ context.Context, id engine.ID) ([]enginemgr.Record, string, error) {
+			var out []enginemgr.Record
+			for _, dir := range folders {
+				if r, ok := records.Get(enginemgr.RecordID(id, dir)); ok {
+					out = append(out, r)
+				}
+			}
+			return out, records.Default(id), nil
+		},
+		Releases: func(ctx context.Context, id engine.ID) (apitypes.EngineReleases, error) {
+			s := installs()
+			if s == nil {
+				return apitypes.EngineReleases{}, errors.New("the engine installer is not built yet")
+			}
+			return s.Releases(ctx, string(id), false)
+		},
 	}
 }
