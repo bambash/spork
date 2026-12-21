@@ -17,6 +17,7 @@ import (
 	"github.com/bambash/spork/internal/config"
 	"github.com/bambash/spork/internal/engine"
 	"github.com/bambash/spork/internal/engine/basalt"
+	"github.com/bambash/spork/internal/engine/llamacpp"
 	"github.com/bambash/spork/internal/fetch"
 )
 
@@ -866,4 +867,74 @@ func TestLlamaCppReleasesNameTheSourceAndTheChecksum(t *testing.T) {
 			}
 		})
 	}
+}
+
+// mustDefaultRepo returns the default repository of id, as the setting of an
+// empty config file names it.
+func mustDefaultRepo(t *testing.T, id engine.ID) Repo {
+	t.Helper()
+	repo, err := ResolveRepo(id, config.EngineRepo{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return repo
+}
+
+// TestChecksumLabelOfTheListMatchesTheInstall: for each engine, the label that
+// ChecksumSource gives the release list is the label that Resolve gives the
+// archive of the same release. The list and the record cannot drift apart.
+// The vLLM port is served by its fixture, because the default repository of
+// the port is not reachable from a test. Its label does not depend on the
+// repository, so the check holds for the default too.
+func TestChecksumLabelOfTheListMatchesTheInstall(t *testing.T) {
+	check := func(t *testing.T, ch Channel, repo Repo, archive string) {
+		t.Helper()
+		if got := ch.ChecksumSource(repo); got != archive {
+			t.Errorf("the list labels the checksum %q, the install records %q", got, archive)
+		}
+		if archive == "" {
+			t.Errorf("the install records no checksum source")
+		}
+	}
+
+	t.Run("basalt", func(t *testing.T) {
+		fx := newFixture(t)
+		fx.publish(fx.manifest(), "basalt v"+testVersion, fx.signer)
+		ch := fx.opts.Channels[0]
+		repo := mustDefaultRepo(t, engine.Basalt)
+		a, err := ch.Resolve(t.Context(), fx.opts.Fetch, repo, testVersion, testPlatform)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(t, ch, repo, a.ChecksumSource)
+	})
+
+	t.Run("llama.cpp upstream", func(t *testing.T) {
+		fx := newLCFixture(t, "ggml-org", true, lcUpstreamText)
+		fx.useGitHub(config.EngineRepo{})
+		fx.srv.mu.Lock()
+		fx.srv.feed = []map[string]any{ghRelease("ggml-org", lcTestUpstreamTag, true, true, lcTestUpstreamProgram, lcTestUpstreamRuntime)}
+		fx.srv.mu.Unlock()
+		ch := fx.opts.Channels[0]
+		repo := mustDefaultRepo(t, engine.LlamaCpp)
+		a, err := ch.Resolve(t.Context(), fx.opts.Fetch, repo, lcTestUpstreamTag, llamacpp.Platform)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(t, ch, repo, a.ChecksumSource)
+	})
+
+	t.Run("vLLM port", func(t *testing.T) {
+		fx := newVLFixture(t, nil)
+		ch := fx.opts.Channels[0]
+		repo, err := ResolveRepo(engine.VLLM, config.EngineRepo{Repo: fx.srv.url("/" + vlOwner + "/" + vlRepoName)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, err := ch.Resolve(t.Context(), fx.opts.Fetch, repo, vlVersion, vlPlatform)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(t, ch, repo, a.ChecksumSource)
+	})
 }

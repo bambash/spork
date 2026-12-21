@@ -199,10 +199,12 @@ func (c vllmChannel) Resolve(ctx context.Context, client *fetch.Client, repo Rep
 	if err != nil {
 		return Archive{}, err
 	}
+	// The digests come from the release API. No file of the publisher holds
+	// them, so the label is the forge digest.
 	return Archive{
 		Version: version, Tag: rel.Tag,
 		Name: p.Archive.Name, URL: p.Archive.URL, Size: p.Archive.Size, SHA256: p.Archive.SHA256,
-		Channel: vllmSource, ChecksumSource: apitypes.EngineChecksumPublisher,
+		Channel: vllmSource, ChecksumSource: apitypes.EngineChecksumForge,
 		Inner: []InnerFile{{Path: vllmWheelDir + "/" + p.Wheel.Name, SHA256: p.Wheel.SHA256}},
 	}, nil
 }
