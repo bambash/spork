@@ -39,9 +39,17 @@ const (
 // config is what config.json says.
 type config struct {
 	architectures []string
-	modelType     string
-	dtype         string
-	autoMap       autoMap
+
+	// archElems counts the elements of the architectures list, all of them.
+	// archOther is set when one element is not a draft name, or when the list
+	// has more than maxListLen elements. The list is a draft when archElems
+	// is above 0 and archOther is false: a longer list is a model.
+	archElems int
+	archOther bool
+
+	modelType string
+	dtype     string
+	autoMap   autoMap
 	// quant is the quantisation config that counts: the first of quantPaths
 	// that is there.
 	quant      quantConfig
@@ -313,8 +321,19 @@ func (w *configWalk) list(depth int, name []byte, sign, texts bool) error {
 		// The walk decodes an element only when something keeps it, so a
 		// long list makes no value for each element.
 		keep := !mixed && !over
-		text := texts && first == '"' && len(w.c.architectures) < maxListLen
-		if !keep && !text {
+		// For the architectures, the walk counts every element. It decodes a
+		// name to judge it only while the list can still be a draft, and at
+		// most maxListLen names, so a long list costs no allocation per name.
+		var judge, keepName bool
+		if texts {
+			w.c.archElems++
+			if first != '"' || w.c.archElems > maxListLen {
+				w.c.archOther = true
+			}
+			judge = first == '"' && !w.c.archOther
+			keepName = first == '"' && len(w.c.architectures) < maxListLen
+		}
+		if !keep && !judge && !keepName {
 			if err := l.skip(); err != nil {
 				return err
 			}
@@ -326,14 +345,25 @@ func (w *configWalk) list(depth int, name []byte, sign, texts bool) error {
 		}
 		if !ok {
 			// A string or a number that the values do not hold.
-			over = true
+			if texts {
+				w.c.archOther = true
+			}
+			if keep {
+				over = true
+			}
 			continue
 		}
 		if keep {
 			w.elems = append(w.elems, v)
 		}
-		if s, isText := v.(string); text && isText {
-			w.c.architectures = append(w.c.architectures, s)
+		if texts && (judge || keepName) {
+			s, isText := v.(string)
+			if judge && (!isText || !isDraftName(s)) {
+				w.c.archOther = true
+			}
+			if keepName && isText {
+				w.c.architectures = append(w.c.architectures, s)
+			}
 		}
 	}
 
@@ -404,6 +434,7 @@ func (w *configWalk) note(kind factKind, n int, v any, isObject bool) {
 	switch kind {
 	case factArchitectures:
 		w.c.architectures = nil
+		w.c.archElems, w.c.archOther = 0, false
 	case factAutoMap:
 		w.c.autoMap = autoMap{}
 	case factModelType:

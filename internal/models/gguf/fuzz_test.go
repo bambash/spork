@@ -141,6 +141,9 @@ func checkInfo(t *testing.T, info *Info, data []byte, name string) {
 	if info.ContextLength < 0 {
 		t.Fatalf("ContextLength = %d", info.ContextLength)
 	}
+	if info.Draft != IsDraftArchitecture(info.Architecture) {
+		t.Fatalf("Draft = %v for the architecture %q", info.Draft, info.Architecture)
+	}
 
 	switch info.Kind {
 	case KindModel, KindProjector, KindAdapter, KindOther:
