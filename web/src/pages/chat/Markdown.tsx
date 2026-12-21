@@ -1,10 +1,11 @@
-import { Fragment, useMemo, type CSSProperties, type ReactNode } from "react";
+import { Fragment, memo, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 
 import { useT } from "../../strings";
 import { Link } from "../../ui/Link";
 import { Table, TBody, TD, TH, THead, TR } from "../../ui/Table";
 import { CodeBlock } from "./CodeBlock";
-import { parseBlocks, parseInline, type Align, type Block, type Inline } from "./markdownParser";
+import { parseInline, type Align, type Block, type Inline } from "./markdownParser";
+import { ReplyReader } from "./replyReader";
 import styles from "./Markdown.module.css";
 
 /** Props of a reply drawn from its Markdown. */
@@ -19,9 +20,26 @@ export interface MarkdownProps {
  * an http, https or mailto address becomes a link.
  */
 export function Markdown({ text }: MarkdownProps) {
-  const blocks = useMemo(() => parseBlocks(text), [text]);
-  return <div className={styles.markdown}>{blocksOf(blocks)}</div>;
+  // The reader keeps the blocks that cannot change, so a growing reply is read
+  // again only from its open block on.
+  const [reader] = useState(() => new ReplyReader());
+  const blocks = useMemo(() => reader.update(text), [reader, text]);
+  return (
+    <div className={styles.markdown}>
+      {blocks.map((block, index) => (
+        <BlockView key={index} block={block} />
+      ))}
+    </div>
+  );
 }
+
+/**
+ * One top-level block. A block that does not change keeps its object, so the
+ * memo skips it, and its inline text is not parsed again.
+ */
+const BlockView = memo(function BlockView({ block }: { readonly block: Block }) {
+  return <>{blocksOf([block])}</>;
+});
 
 // The page title is the h1 and the reply sits under it, so a heading of the
 // reply starts at h3.
