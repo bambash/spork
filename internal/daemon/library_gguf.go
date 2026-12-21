@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/fit"
 	"github.com/bambash/spork/internal/fleet"
 	"github.com/bambash/spork/internal/models/gguf"
 )
@@ -156,6 +157,20 @@ func ggufEntry(path string, info *gguf.Info) fleet.ModelEntry {
 		},
 		Title:     title,
 		SizeBytes: info.DiskBytes,
+		Fit:       ggufFit(info),
+	}
+}
+
+// ggufFit returns the fit facts of a GGUF model from the key-value pairs that
+// the reader stored. A key that the reader skipped gives 0, which is unknown.
+func ggufFit(info *gguf.Info) fit.Model {
+	return fit.Model{
+		Format:        string(engine.FormatGGUF),
+		SizeBytes:     info.DiskBytes,
+		OnDisk:        true,
+		Quant:         info.Quant,
+		ContextTokens: int64(contextTokens(info.ContextLength)),
+		Geometry:      fit.GeometryFromGGUF(info.Architecture, info.Metadata),
 	}
 }
 
