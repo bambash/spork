@@ -3,6 +3,7 @@ package vllm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 
@@ -60,10 +61,32 @@ func (a *Adapter) SelfCheck(ctx context.Context, inst engine.Installation) ([]en
 		return nil, engine.NewError(CodeSelfCheckFailed, "",
 			"the check of the port did not finish: %s", sanitize(err.Error()))
 	}
-	reply, ok := readSelfCheck(res.Stdout)
-	if !ok {
+	problems, readable := answerProblems(res.Stdout)
+	if !readable {
 		return []engine.Problem{{Code: ProblemSelfCheckUnreadable,
 			Message: "The check of the port ran and its answer cannot be read. Install the port again."}}, nil
+	}
+	return problems, nil
+}
+
+// ReadCheckAnswer reads the standard output of the port's check the way
+// SelfCheck does, and returns one problem for each check that failed. An empty
+// list means that every check passed. An answer that cannot be read is an
+// error. The install of the port uses it, so both read the answer alike.
+func ReadCheckAnswer(stdout []byte) ([]engine.Problem, error) {
+	problems, readable := answerProblems(stdout)
+	if !readable {
+		return nil, errors.New("the answer of the check of the port cannot be read")
+	}
+	return problems, nil
+}
+
+// answerProblems returns the problems that an answer of the check names. It
+// reports false when the text is not the answer.
+func answerProblems(stdout []byte) ([]engine.Problem, bool) {
+	reply, ok := readSelfCheck(stdout)
+	if !ok {
+		return nil, false
 	}
 	var problems []engine.Problem
 	natives := 0
@@ -94,7 +117,7 @@ func (a *Adapter) SelfCheck(ctx context.Context, inst engine.Installation) ([]en
 		problems = append(problems, engine.Problem{Code: ProblemSelfCheckUnreadable,
 			Message: "The check of the port says that it failed and names no check. Install the port again."})
 	}
-	return problems, nil
+	return problems, true
 }
 
 // readSelfCheck reads the JSON of the check. It reports false for a text that

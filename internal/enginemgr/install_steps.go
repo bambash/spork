@@ -330,6 +330,11 @@ func (w *work) preflight(ctx context.Context) (stepOutcome, error) {
 	if err := w.in.checkContained(w.final); err != nil {
 		return stepOutcome{}, err
 	}
+	if hc, ok := w.ch.(homeChannel); ok {
+		if err := hc.checkHome(w.in.layout.Home); err != nil {
+			return stepOutcome{}, err
+		}
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return stepOutcome{}, fmt.Errorf("make the engines folder: %w", err)
 	}
@@ -790,6 +795,10 @@ func (w *work) doctor(ctx context.Context) (stepOutcome, error) {
 		return stepOutcome{}, fmt.Errorf("build the check of the copy: %w", err)
 	}
 	cmd.Timeout, cmd.LogFile, cmd.OnTail = timeout, w.logFile(apitypes.EngineInstallStepDoctor), w.tail
+	if _, ok := w.ch.(answerChannel); ok {
+		// The answer is read from standard output, which the log does not hold.
+		cmd.StdoutFile = filepath.Join(w.in.layout.LogsDir(), "installs", w.j.id+"-"+apitypes.EngineInstallStepDoctor+".out")
+	}
 	res, err := w.in.runner.Run(ctx, cmd)
 	w.tail(res.Tail)
 	switch {
@@ -803,6 +812,11 @@ func (w *work) doctor(ctx context.Context) (stepOutcome, error) {
 	case res.ExitCode != 0:
 		return stepOutcome{}, &failure{code: apitypes.InstallFailureDoctorFailed, detail: w.in.scrub.joinTail(res.Tail),
 			message: fmt.Sprintf("The doctor of %s found a problem with the new copy (exit code %d). The detail holds its last lines.", w.ch.Engine(), res.ExitCode)}
+	}
+	if ac, ok := w.ch.(answerChannel); ok {
+		if err := ac.checkAnswer(res.Stdout); err != nil {
+			return stepOutcome{}, err
+		}
 	}
 	w.checkState, w.checkAt = checkPassed, w.in.now().UTC()
 	return stepOutcome{note: "The doctor of the engine passed."}, nil
@@ -829,7 +843,7 @@ func (w *work) register(ctx context.Context) (stepOutcome, error) {
 	for i, x := range w.archive.Extras {
 		extras = append(extras, LibraryCopy{Name: x.Name, SHA256: w.extraSHA[i]})
 	}
-	rec, err := w.in.host.Register(ctx, w.ch.Engine(), w.final, inst, Managed{
+	m := Managed{
 		Channel: w.archive.Channel, Repo: w.repo.Name, Tag: w.archive.Tag, Commit: w.archive.Commit,
 		Archive: w.archive.Name, ArchiveSHA256: w.archiveSHA,
 		Checksum: w.archive.ChecksumSource, Extras: extras,
@@ -837,7 +851,11 @@ func (w *work) register(ctx context.Context) (stepOutcome, error) {
 		LibrariesArchiveSHA256: w.libsArchiveSHA, UVVersion: w.uvVersion,
 		Check: w.checkState, CheckAt: w.checkAt,
 		InstalledAt: w.in.now().UTC(),
-	})
+	}
+	if rc, ok := w.ch.(recordChannel); ok {
+		rc.recordFacts(w.archive, &m)
+	}
+	rec, err := w.in.host.Register(ctx, w.ch.Engine(), w.final, inst, m)
 	if err != nil {
 		return stepOutcome{}, fail(apitypes.InstallFailureRegister, "Spork could not record the new copy: %v", err)
 	}

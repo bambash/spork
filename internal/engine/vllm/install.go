@@ -39,9 +39,8 @@ const (
 	RuntimeFile       = "requirements/runtime.txt"
 
 	// FailureRequirementsRefused is the code of an install whose requirement
-	// file holds a line outside the grammar of this package. It is not yet
-	// in apitypes.
-	FailureRequirementsRefused = "requirements_refused"
+	// file holds a line outside the grammar of this package.
+	FailureRequirementsRefused = apitypes.InstallFailureRequirementsRefused
 )
 
 const (
@@ -97,7 +96,7 @@ const (
 )
 
 // InstallError is the failure of a step of the install of the port. Code is
-// a stable code of package apitypes, or FailureRequirementsRefused.
+// a stable code of package apitypes.
 type InstallError struct {
 	Code    string
 	Message string
@@ -319,6 +318,10 @@ func CheckLayout(files []string, m Manifest, version string) (string, error) {
 	var wheels []string
 	for _, raw := range files {
 		f := strings.ReplaceAll(raw, `\`, "/")
+		if first, _, _ := strings.Cut(strings.ToLower(strings.TrimSuffix(f, "/")), "/"); first == ".venv" {
+			return "", installErr(apitypes.InstallFailureLayoutWrong, nil,
+				"The archive holds %s under .venv. Spork makes that folder itself, so the archive may not hold it.", f)
+		}
 		if strings.HasSuffix(f, "/") {
 			continue
 		}
@@ -387,7 +390,7 @@ func checkListedName(f string) error {
 }
 
 // CheckRequirements checks one requirement file. The file holds only bytes
-// from 0x20 to 0x7E, with tab, LF and CR. It has at most 2,000 lines and
+// from 0x20 to 0x7E, with tab and LF, and CR only as the pair CR LF. It has at most 2,000 lines and
 // 256 KiB, and no line has more than 2,048 bytes or ends with a backslash.
 //
 // A line is accepted when it is blank, a comment, a requirement pinned by
@@ -403,12 +406,19 @@ func CheckRequirements(name string, data []byte) error {
 		return installErr(FailureRequirementsRefused, nil,
 			"The requirement file %s is larger than %d bytes.", name, maxRequirementBytes)
 	}
-	for _, b := range data {
+	for i, b := range data {
 		switch {
 		case b > 0x7e:
 			return installErr(FailureRequirementsRefused, nil,
 				"The requirement file %s holds a byte above 0x7E. Spork accepts only plain ASCII.", name)
-		case b == '\t' || b == '\n' || b == '\r':
+		case b == '\r':
+			// A carriage return ends a line only as the pair CR LF. A lone one
+			// is a line end to some tools and text to others.
+			if i+1 >= len(data) || data[i+1] != '\n' {
+				return installErr(FailureRequirementsRefused, nil,
+					"The requirement file %s holds a carriage return that is not followed by a line feed. Spork accepts only CR LF line ends.", name)
+			}
+		case b == '\t' || b == '\n':
 		case b < 0x20 || b == 0x7f:
 			return installErr(FailureRequirementsRefused, nil,
 				"The requirement file %s holds a control character.", name)
@@ -522,18 +532,9 @@ func EnvironmentArgs(root, uvExe, wheel string, m Manifest) ([][]string, error) 
 	}, nil
 }
 
-// InstallInheritedNames returns the variables that the install keeps from the
-// caller's environment, besides the system variables: the proxy settings and
-// the two certificate variables. The install of enginemgr keeps the same
-// names in uvEnv. This package cannot import enginemgr, so the two lists are
-// kept equal by hand until the install uses this list.
-func InstallInheritedNames() []string {
-	return []string{"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "ALL_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR"}
-}
-
 // InstallEnv returns the environment of the uv commands as NAME=value
 // entries, in the form of os.Environ. It is closed: it keeps the system
-// variables of base, the names of InstallInheritedNames, and the variables
+// variables of base, the names of engine.InstallInheritedNames, and the variables
 // that this package sets. Nothing else comes from base: no token, no
 // PYTHON* variable, no index, and no UV_* variable. cacheDir and pythonDir
 // are absolute paths; the uv cache and the managed Python go there.
@@ -545,7 +546,7 @@ func InstallEnv(base []string, cacheDir, pythonDir string) ([]string, error) {
 		return nil, installErr(apitypes.InstallFailureInternal, err, "The managed Python folder is not usable.")
 	}
 	env, err := engine.BuildEnv(base, engine.EnvSpec{
-		Inherit: InstallInheritedNames(),
+		Inherit: engine.InstallInheritedNames(),
 		Refuse:  []string{"UV_*", "PIP_*", "PYTHON*", "VIRTUAL_ENV", "CONDA_*"},
 		Set: map[string]string{
 			"UV_NO_CONFIG":          "1",

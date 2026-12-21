@@ -307,3 +307,10 @@ func buildEnv(base []string, recipe map[string]string, key engine.Secret) ([]str
 func (a *Adapter) programEnv() ([]string, error) {
 	return buildEnv(a.baseEnv(), nil, engine.Secret{})
 }
+
+// ProgramEnv returns the environment of a run of the program from base, the
+// same one that the adapter gives its own runs. The install of an engine uses
+// it for the port's check, because the install has no adapter of its runs.
+func ProgramEnv(base []string) ([]string, error) {
+	return buildEnv(base, nil, engine.Secret{})
+}

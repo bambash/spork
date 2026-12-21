@@ -482,7 +482,7 @@ func TestInstallEnvDropsHostileBase(t *testing.T) {
 	}
 	// The allow-list: a name is either a system variable or one that this
 	// package sets. Nothing else survives.
-	allowed := append(append(engine.SystemEnv(), InstallInheritedNames()...), "UV_NO_CONFIG", "UV_PYTHON_PREFERENCE", "UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR", "UV_NO_PROGRESS", "NO_COLOR")
+	allowed := append(append(engine.SystemEnv(), engine.InstallInheritedNames()...), "UV_NO_CONFIG", "UV_PYTHON_PREFERENCE", "UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR", "UV_NO_PROGRESS", "NO_COLOR")
 	for _, e := range env {
 		name, _, _ := strings.Cut(e, "=")
 		if !slices.Contains(allowed, strings.ToUpper(name)) {
@@ -720,7 +720,60 @@ func TestInstallEnvKeepsCallerProxyAndCertificates(t *testing.T) {
 			t.Errorf("a value of the base survived: %s", e)
 		}
 	}
-	if !slices.Equal(InstallInheritedNames(), []string{"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "ALL_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR"}) {
-		t.Errorf("InstallInheritedNames = %q", InstallInheritedNames())
+	if !slices.Equal(engine.InstallInheritedNames(), []string{"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "ALL_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR"}) {
+		t.Errorf("InstallInheritedNames = %q", engine.InstallInheritedNames())
+	}
+}
+
+// TestCheckRequirementsRefusesLoneLineSeparators checks that each character
+// that a tool could read as a line end, other than CR LF, is refused: a lone
+// carriage return in a comment and in a pin, and the separators outside ASCII.
+func TestCheckRequirementsRefusesLoneLineSeparators(t *testing.T) {
+	cases := map[string]string{
+		"lone CR in a comment":       "# a\rb\ntorch==2.14.0+cu134\n",
+		"lone CR in a pin":           "torch==2.14.0+cu134\rnumpy==2.3.1\n",
+		"CR at the end":              "torch==2.14.0+cu134\r",
+		"form feed":                  "torch==2.14.0+cu134\f\n",
+		"vertical tab":               "torch==2.14.0+cu134\v\n",
+		"NEL U+0085":                 "torch==2.14.0+cu134\u0085\n",
+		"line separator U+2028":      "torch==2.14.0+cu134\u2028numpy==2.3.1\n",
+		"paragraph separator U+2029": "torch==2.14.0+cu134\u2029numpy==2.3.1\n",
+	}
+	for name, text := range cases {
+		err := CheckRequirements("requirements/runtime.txt", []byte(text))
+		if err == nil {
+			t.Errorf("%s: accepted", name)
+			continue
+		}
+		if code := err.(interface{ InstallCode() string }).InstallCode(); code != FailureRequirementsRefused {
+			t.Errorf("%s: code %s", name, code)
+		}
+	}
+	if err := CheckRequirements("requirements/runtime.txt", []byte("# a\r\ntorch==2.14.0+cu134\r\n")); err != nil {
+		t.Errorf("CR LF refused: %v", err)
+	}
+}
+
+// TestCheckLayoutRefusesVenvEntries checks that the archive holds nothing at or
+// under .venv, the folder that Spork makes itself, not even an empty folder.
+func TestCheckLayoutRefusesVenvEntries(t *testing.T) {
+	good := []string{
+		"manifest.json", ConstraintsFile, RuntimeVendorFile, RuntimeFile,
+		"wheels/vllm-0.32.0+rtx_spark.0.2.2-cp313-cp313-win_arm64.whl",
+	}
+	m := Manifest{Python: "3.13", VLLMVersion: "0.32.0", Constraints: ConstraintsFile,
+		RuntimeVendor: RuntimeVendorFile, Runtime: RuntimeFile}
+	if _, err := CheckLayout(good, m, "0.2.2"); err != nil {
+		t.Fatalf("the layout of the release refused: %v", err)
+	}
+	for _, extra := range []string{".venv", ".venv/", ".venv/Scripts/python.exe", ".VENV/pyvenv.cfg"} {
+		_, err := CheckLayout(append(slices.Clone(good), extra), m, "0.2.2")
+		if err == nil {
+			t.Errorf("entry %q accepted", extra)
+			continue
+		}
+		if code := err.(interface{ InstallCode() string }).InstallCode(); code != apitypes.InstallFailureLayoutWrong {
+			t.Errorf("entry %q: code %s", extra, code)
+		}
 	}
 }

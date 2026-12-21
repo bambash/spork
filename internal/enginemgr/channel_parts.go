@@ -12,10 +12,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/config"
 )
 
 // The bounds of what a channel may give beyond Channel. The install reads each
@@ -223,6 +225,84 @@ func checkEnvCommands(cmds []EnvCommand, uvExe string) error {
 	return nil
 }
 
+// uvEnvChannel is the optional part of Channel whose uv commands take an
+// environment of its own. A channel without it gets uvEnv.
+type uvEnvChannel interface {
+	// uvEnvironment returns the environment of each uv command of the copy,
+	// built from base and the folders of layout.
+	uvEnvironment(base []string, layout config.Layout) ([]string, error)
+}
+
+// homeChannel is the optional part of Channel that refuses the Spork home
+// before anything is downloaded, when the home holds a character that the
+// channel's commands cannot take. It gets the home, and returns an error that
+// names no path.
+type homeChannel interface {
+	checkHome(home string) error
+}
+
+// recordChannel is the optional part of Channel that adds its own facts to the
+// record of a copy, after the install has checked them.
+type recordChannel interface {
+	recordFacts(a Archive, m *Managed)
+}
+
+// answerChannel is the optional part of Channel whose check writes its answer
+// on standard output. The install calls checkAnswer after the exit code is 0,
+// with the standard output of the check, bounded. The check passes only when
+// checkAnswer returns nil.
+type answerChannel interface {
+	checkAnswer(stdout []byte) error
+}
+
+// commandEnv returns the environment of the uv commands of the environment
+// step. A channel that gives its own environment takes precedence.
+func (w *work) commandEnv(ec EnvironmentChannel) ([]string, error) {
+	var env []string
+	var err error
+	if uc, ok := ec.(uvEnvChannel); ok {
+		env, err = uc.uvEnvironment(w.in.environ(), w.in.layout)
+	} else {
+		env, err = uvEnv(w.in.environ(), w.in.layout)
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range env {
+		if name, refused := refusedUVName(entry); refused {
+			return nil, fail(apitypes.InstallFailureInternal,
+				"The environment of uv holds %s, which Spork does not pass to uv. The install stops before uv runs.", name)
+		}
+	}
+	return env, nil
+}
+
+// uvSetNames are the variables with the UV_ prefix that the install itself
+// sets for uv. No other UV_ variable reaches a command.
+var uvSetNames = []string{
+	"UV_NO_CONFIG", "UV_NO_PROGRESS", "UV_PYTHON_PREFERENCE", "UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR",
+}
+
+// refusedUVName reports whether an entry of NAME=value may not reach a uv
+// command: a UV_ variable that the install does not set, any PIP_, PYTHON,
+// VIRTUAL_ENV or CONDA_ variable, and any name that reads like a credential.
+// It returns the name, never the value.
+func refusedUVName(entry string) (string, bool) {
+	name, _, _ := strings.Cut(entry, "=")
+	upper := strings.ToUpper(name)
+	switch {
+	case strings.HasPrefix(upper, "UV_"):
+		return name, !slices.Contains(uvSetNames, upper)
+	case strings.HasPrefix(upper, "PIP_"), strings.HasPrefix(upper, "PYTHON"),
+		upper == "VIRTUAL_ENV", strings.HasPrefix(upper, "CONDA_"):
+		return name, true
+	case strings.Contains(upper, "TOKEN"), strings.Contains(upper, "SECRET"),
+		strings.Contains(upper, "PASSWORD"), strings.Contains(upper, "_KEY"), strings.HasSuffix(upper, "KEY"):
+		return name, true
+	}
+	return "", false
+}
+
 // environmentCommands runs the commands that the channel gives, one after the
 // other, in the version folder, with the environment of uv. The commands are
 // checked before the first one runs. The whole step has the time limit that
@@ -236,7 +316,7 @@ func (w *work) environmentCommands(ctx context.Context, ec EnvironmentChannel) (
 	if err := checkEnvCommands(cmds, w.uvExe); err != nil {
 		return stepOutcome{}, err
 	}
-	env, err := uvEnv(w.in.environ(), w.in.layout)
+	env, err := w.commandEnv(ec)
 	if err != nil {
 		return stepOutcome{}, fmt.Errorf("build the environment of uv: %w", err)
 	}
