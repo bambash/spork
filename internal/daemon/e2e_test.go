@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -152,7 +153,27 @@ func processExists(pid int) bool {
 		// keeps the process object in the system.
 		return true
 	}
-	return p.Signal(syscall.Signal(0)) == nil
+	if p.Signal(syscall.Signal(0)) != nil {
+		return false
+	}
+	return !endedButNotCollected(pid)
+}
+
+// endedButNotCollected reports whether the process pid has ended and only its
+// entry is left, because its parent has not collected it. Such a process
+// still takes a signal on Linux. A test that restarts the daemon inside one
+// process stays the parent of an engine that the first daemon started, so no
+// daemon collects that engine after its end. A system without /proc reports
+// false.
+func endedButNotCollected(pid int) bool {
+	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return false
+	}
+	// The state is the field after the command name. The name can hold any
+	// character, so the last closing parenthesis ends it.
+	i := bytes.LastIndexByte(stat, ')')
+	return i >= 0 && i+2 < len(stat) && stat[i+2] == 'Z'
 }
 
 // processIdentity returns the identity of the running process pid. Alive with
