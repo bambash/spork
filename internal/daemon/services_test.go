@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"math"
 	"testing"
 
 	"github.com/bambash/spork/internal/api/apitypes"
@@ -36,5 +37,30 @@ func TestBenchTargetOfWithoutALoadTime(t *testing.T) {
 	got := benchTargetOf(apitypes.Instance{ID: "i-test0001"}, "")
 	if got.LoadSeconds != nil {
 		t.Errorf("LoadSeconds = %v, want nil", *got.LoadSeconds)
+	}
+}
+
+// TestBenchTargetOfDropsAnUnusableLoadTime checks that a load time that is not
+// a real duration is not stored with the run. A zero load time is usable.
+func TestBenchTargetOfDropsAnUnusableLoadTime(t *testing.T) {
+	tests := []struct {
+		name string
+		v    float64
+		want bool
+	}{
+		{name: "a negative value", v: -5, want: false},
+		{name: "NaN", v: math.NaN(), want: false},
+		{name: "positive infinity", v: math.Inf(1), want: false},
+		{name: "negative infinity", v: math.Inf(-1), want: false},
+		{name: "zero", v: 0, want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			v := tt.v
+			got := benchTargetOf(apitypes.Instance{ID: "i-test0001", LoadSeconds: &v}, "")
+			if kept := got.LoadSeconds != nil; kept != tt.want {
+				t.Errorf("kept the load time = %v, want %v (value %v)", kept, tt.want, tt.v)
+			}
+		})
 	}
 }

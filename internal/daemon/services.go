@@ -842,11 +842,11 @@ func (b benchInstances) Target(ctx context.Context) (apitypes.BenchTarget, bool)
 }
 
 // benchTargetOf returns the instance as a benchmark result records it, with
-// the version of its engine copy. The load time is copied, so the saved run
-// keeps it after the fleet no longer lists the instance.
+// the version of its engine copy. The load time is copied when it is usable,
+// so the saved run keeps it after the fleet no longer lists the instance.
 func benchTargetOf(in apitypes.Instance, engineVersion string) apitypes.BenchTarget {
 	var load *float64
-	if in.LoadSeconds != nil {
+	if in.LoadSeconds != nil && bench.UsableSeconds(*in.LoadSeconds) {
 		v := *in.LoadSeconds
 		load = &v
 	}

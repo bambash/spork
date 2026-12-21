@@ -639,14 +639,29 @@ func promptCell(run apitypes.BenchRun) string {
 	return notMeasured
 }
 
+// UsableSeconds reports whether a load time in seconds is a real duration: a
+// number that is not negative. A NaN, an infinite value and a negative value
+// are not.
+func UsableSeconds(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0
+}
+
 // loadSecondsOf returns the load time of the run: the one stored with the
-// run, or else the one that the fleet still lists. It is nil when neither
-// has it.
+// run, or else the one that the fleet still lists. A value that is not usable
+// is skipped. It is nil when neither has a usable value.
 func loadSecondsOf(r ReportRun) *float64 {
-	if r.Run.Target.LoadSeconds != nil {
+	if usableLoad(r.Run.Target.LoadSeconds) {
 		return r.Run.Target.LoadSeconds
 	}
-	return r.LoadSeconds
+	if usableLoad(r.LoadSeconds) {
+		return r.LoadSeconds
+	}
+	return nil
+}
+
+// usableLoad reports whether a load time is set and usable.
+func usableLoad(v *float64) bool {
+	return v != nil && UsableSeconds(*v)
 }
 
 // loadCell writes the load time of the instance of a run.

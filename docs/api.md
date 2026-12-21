@@ -185,7 +185,9 @@ where the table says otherwise. The wire types are in
 
 A route of a service that this daemon does not have answers 503 with the code `not_available`.
 
-`POST /api/v1/bench/report` takes `{"runs": [...]}`, a list of saved benchmark IDs. It answers with these error codes:
+### Errors of the device report route
+
+`POST /api/v1/bench/report` takes `{"runs": [...]}`, a list of saved benchmark IDs. These are the errors of this route:
 
 | Code | Status | Meaning |
 |---|---|---|
@@ -196,3 +198,5 @@ A route of a service that this daemon does not have answers 503 with the code `n
 | `body_too_large` | 413 | The body is larger than 1 MiB. |
 | `internal_error` | 500 | Spork could not read a saved benchmark. The daemon log has the details. |
 | `not_available` | 503 | This daemon runs without the bench. |
+
+The table does not list the sign-in refusal, which any route can give.
