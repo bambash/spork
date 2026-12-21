@@ -64,6 +64,9 @@ const (
 	unloadLimit = 2 * time.Minute
 	// listLimit is the most candidates that a refusal of a model name lists.
 	listLimit = 10
+	// logPollInterval is the time between two reads of the log in spork logs -f.
+	// Tests set a shorter one.
+	logPollInterval = time.Second
 )
 
 // serveError is a message for the user with its exit code and its stable
@@ -89,6 +92,7 @@ type fleetAPI interface {
 	StopInstance(ctx context.Context, id string) (apitypes.Instance, error)
 	FleetPolicy(ctx context.Context) (apitypes.FleetPolicy, error)
 	SetFleetPolicy(ctx context.Context, p apitypes.FleetPolicy) (apitypes.FleetPolicy, error)
+	InstanceLog(ctx context.Context, id string, lines int) ([]string, error)
 	Close()
 }
 
@@ -99,6 +103,8 @@ type serveDeps struct {
 	now    func() time.Time
 	// poll is the time between two looks at the fleet.
 	poll time.Duration
+	// logEvery is the time between two reads of the log in spork logs -f.
+	logEvery time.Duration
 	// interrupts delivers one value for each Ctrl+C until stop is called.
 	interrupts func() (ch <-chan struct{}, stop func())
 	// isTerminal reports whether a reader or a writer is a terminal.
@@ -121,6 +127,7 @@ func defaultServeDeps() *serveDeps {
 		},
 		now:        time.Now,
 		poll:       pollInterval,
+		logEvery:   logPollInterval,
 		interrupts: notifyInterrupts,
 		isTerminal: func(f any) bool {
 			file, ok := f.(*os.File)
@@ -607,9 +614,11 @@ func pinnedFlag(ctx context.Context, api fleetAPI, model string) bool {
 // block names the cause and the next step, and never the log of the engine.
 func loadFailure(in apitypes.Instance) error {
 	name := displayName(in)
+	// The log is the place for the engine's own words, so the block points to it.
+	logLine := "\n  The engine log: spork logs " + plain(in.Model)
 	f := in.Failure
 	if f == nil {
-		return serveError{exit: exitFailed, code: codeLoadStopped, message: name + " did not load."}
+		return serveError{exit: exitFailed, code: codeLoadStopped, message: name + " did not load.", detail: logLine}
 	}
 	code := plain(f.Code)
 	if code == "" {
@@ -627,6 +636,7 @@ func loadFailure(in apitypes.Instance) error {
 	} else if f.Message != "" {
 		b.WriteString("\n  " + plain(f.Message))
 	}
+	b.WriteString(logLine)
 	return serveError{exit: exitFailed, code: code, message: name + " did not load.", detail: b.String()}
 }
 
@@ -1281,3 +1291,237 @@ func worseOf(a, b error) error {
 // serveCallTimeout is the longest wait for one call to the daemon that is not a
 // look in a wait.
 const serveCallTimeout = 30 * time.Second
+
+// logsOptions are the flags of spork logs.
+type logsOptions struct {
+	lines  int
+	follow bool
+	json   bool
+}
+
+// logsOutput is the JSON of spork logs.
+type logsOutput struct {
+	Instance string   `json:"instance"`
+	Model    string   `json:"model"`
+	Lines    []string `json:"lines"`
+}
+
+// newLogsCmd builds spork logs.
+func newLogsCmd(deps *serveDeps) *cobra.Command {
+	if deps == nil {
+		deps = defaultServeDeps()
+	}
+	var o logsOptions
+	cmd := &cobra.Command{
+		Use:   "logs MODEL",
+		Short: "Print the engine log of a model",
+		Long: "Print the last lines of the engine log of the newest instance of a model. MODEL is\n" +
+			"matched against the models that have an instance, ended or not. A model that\n" +
+			"failed to load prints the last lines of its failure.\n\n" +
+			"The lines come from the engine. The command writes them nowhere else.\n" +
+			"With -f, the command keeps printing the new lines until the instance ends.",
+		Args: usageArgs(1, 1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if o.lines < 1 || o.lines > apitypes.InstanceLogMaxLines {
+				return usageError{fmt.Errorf("logs: -n must be a whole number from 1 to %d", apitypes.InstanceLogMaxLines)}
+			}
+			if o.follow && o.json {
+				return usageError{errors.New("logs takes -f or --json, and not both")}
+			}
+			return runLogs(commandContext(cmd), deps, args[0], o, cmd.OutOrStdout(), cmd.ErrOrStderr())
+		},
+	}
+	cmd.Flags().IntVarP(&o.lines, "lines", "n", apitypes.InstanceLogDefaultLines, "print this many lines, from 1 to 2000")
+	cmd.Flags().BoolVarP(&o.follow, "follow", "f", false, "keep printing the new lines until the instance ends")
+	cmd.Flags().BoolVar(&o.json, "json", false, "print the lines as JSON")
+	return cmd
+}
+
+// runLogs prints the last lines of the engine log of the newest instance of a
+// model, or follows the log with -f.
+func runLogs(ctx context.Context, deps *serveDeps, arg string, o logsOptions, stdout, stderr io.Writer) error {
+	layout, err := deps.layout()
+	if err != nil {
+		return err
+	}
+	api, err := deps.api(layout)
+	if err != nil {
+		return apiError(err)
+	}
+	defer api.Close()
+
+	fleet, err := bounded(ctx, api.Fleet)
+	if err != nil {
+		return apiError(err)
+	}
+	// Each model with an instance is one candidate. The fleet lists the newest
+	// instance first, so the first instance of a model is its newest.
+	var cands []modelRef
+	seen := map[string]bool{}
+	for _, in := range fleet {
+		if seen[in.Model] {
+			continue
+		}
+		seen[in.Model] = true
+		name := in.ModelName
+		if name == "" {
+			name = in.Model
+		}
+		cands = append(cands, modelRef{ID: in.Model, Name: name, ServedName: in.ServedName})
+	}
+	ref, err := matchModel(cands, arg)
+	if err != nil {
+		return err
+	}
+	var inst apitypes.Instance
+	for _, in := range fleet {
+		if in.Model == ref.ID {
+			inst = in
+			break
+		}
+	}
+
+	if o.follow {
+		return followLog(ctx, deps, api, inst, o.lines, stdout, stderr)
+	}
+	lines, err := instanceLines(ctx, api, inst, o.lines)
+	if err != nil {
+		return apiError(err)
+	}
+	if o.json {
+		return writeJSON(stdout, logsOutput{Instance: inst.ID, Model: inst.Model, Lines: lines})
+	}
+	printLines(stdout, lines)
+	return nil
+}
+
+// instanceLines returns the last n lines of the engine log of an instance. A
+// failed instance keeps the last lines of its failure, so the daemon sends them
+// without a read of the log file. The error is the error of the call, and the
+// caller turns it into the error of the command.
+func instanceLines(ctx context.Context, api fleetAPI, in apitypes.Instance, n int) ([]string, error) {
+	if in.State == apitypes.InstanceFailed {
+		var kept []string
+		if in.Failure != nil {
+			kept = in.Failure.LogTail
+		}
+		return lastLines(kept, n), nil
+	}
+	lines, err := bounded(ctx, func(c context.Context) ([]string, error) {
+		return api.InstanceLog(c, in.ID, n)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return lastLines(lines, n), nil
+}
+
+// lastLines returns the last n lines of a read.
+func lastLines(lines []string, n int) []string {
+	if len(lines) > n {
+		return lines[len(lines)-n:]
+	}
+	return lines
+}
+
+// printLines writes each line of the log on a line of its own. The control
+// characters of a line are written as plain escapes.
+func printLines(w io.Writer, lines []string) {
+	for _, l := range lines {
+		fmt.Fprintln(w, plain(l))
+	}
+}
+
+// newLogLines returns the lines of a read that the previous read did not
+// print. It finds the largest k for which the last k lines of prev equal the
+// first k lines of next. When no k fits and prev holds lines, the window has
+// moved past the last line that was printed: skipped is true and the whole
+// read is new.
+func newLogLines(prev, next []string) (fresh []string, skipped bool) {
+	for k := min(len(prev), len(next)); k > 0; k-- {
+		if slices.Equal(prev[len(prev)-k:], next[:k]) {
+			return next[k:], false
+		}
+	}
+	return next, len(prev) > 0
+}
+
+// followLog prints the new lines of the log of an instance until the instance
+// ends. The first read prints the last n lines. Each later read prints only the
+// lines that the previous read did not hold. A Ctrl+C ends the follow with 130.
+// The engine can write more than one window of lines in one poll, so a follow
+// can skip lines in a burst; it is for reading the log, not for a copy of it.
+func followLog(ctx context.Context, deps *serveDeps, api fleetAPI, in apitypes.Instance, n int, stdout, stderr io.Writer) error {
+	ictx, done := interruptible(ctx, deps)
+	defer done()
+	name := displayName(in)
+	every := deps.logEvery
+	if every <= 0 {
+		every = logPollInterval
+	}
+	started := false
+	var prev []string
+	for {
+		cur, found, lines, err := followRead(ictx, api, in.ID)
+		if ictx.Err() != nil {
+			return interruptedFollow(name)
+		}
+		switch {
+		case err == nil && !found:
+			fmt.Fprintln(stderr, "The instance ended, and Spork no longer lists it.")
+			return nil
+		case err == nil:
+			if !started {
+				printLines(stdout, lastLines(lines, n))
+				started = true
+			} else {
+				fresh, skipped := newLogLines(prev, lines)
+				if skipped {
+					fmt.Fprintln(stderr, "... lines skipped ...")
+				}
+				printLines(stdout, fresh)
+			}
+			prev = lines
+			if isEnded(cur) {
+				fmt.Fprintf(stderr, "The instance ended: %s.\n", cur.State)
+				return nil
+			}
+		case errors.Is(err, client.ErrNotRunning):
+			return apiError(err)
+		case errors.Is(err, client.ErrNoAnswer) || errors.Is(err, context.DeadlineExceeded):
+			// A busy daemon: the next read tries again.
+		default:
+			return apiError(err)
+		}
+		timer := time.NewTimer(every)
+		select {
+		case <-ictx.Done():
+			timer.Stop()
+			return interruptedFollow(name)
+		case <-timer.C:
+		}
+	}
+}
+
+// followRead reads the state of an instance, and then its lines. The state
+// comes first, so a read that finds the instance ended holds its last lines.
+// found is false when the fleet no longer lists the instance.
+func followRead(ctx context.Context, api fleetAPI, id string) (cur apitypes.Instance, found bool, lines []string, err error) {
+	fleet, err := bounded(ctx, api.Fleet)
+	if err != nil {
+		return apitypes.Instance{}, false, nil, err
+	}
+	cur, found = instanceByID(fleet, id)
+	if !found {
+		return cur, false, nil, nil
+	}
+	lines, err = instanceLines(ctx, api, cur, apitypes.InstanceLogMaxLines)
+	return cur, true, lines, err
+}
+
+// interruptedFollow is the end of a follow that a Ctrl+C ended. The model
+// goes on, so the message says so.
+func interruptedFollow(name string) error {
+	return serveError{exit: exitInterrupted, code: codeInterrupted,
+		message: fmt.Sprintf("Stopped following the log of %s. The model keeps running.", name)}
+}

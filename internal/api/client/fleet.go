@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 )
@@ -68,4 +69,26 @@ func (c *Client) SetFleetPolicy(ctx context.Context, p apitypes.FleetPolicy) (ap
 	var out apitypes.FleetPolicy
 	err := c.Do(ctx, http.MethodPut, "/api/v1/fleet/policy", p, &out)
 	return out, err
+}
+
+// InstanceLog returns the last lines of the engine log of an instance, oldest
+// first. The daemon masks the engine key in them. A count of 0 sends no
+// parameter, so the daemon sends its default. A nil list in the answer is an
+// empty list here.
+func (c *Client) InstanceLog(ctx context.Context, id string, lines int) ([]string, error) {
+	if id == "" {
+		return nil, errors.New("read the log of an instance: the ID is empty")
+	}
+	path := "/api/v1/fleet/instances/" + url.PathEscape(id) + "/log"
+	if lines > 0 {
+		path += "?" + apitypes.InstanceLogLinesParameter + "=" + strconv.Itoa(lines)
+	}
+	var resp apitypes.InstanceLogResponse
+	if err := c.Do(ctx, http.MethodGet, path, nil, &resp); err != nil {
+		return nil, err
+	}
+	if resp.Lines == nil {
+		return []string{}, nil
+	}
+	return resp.Lines, nil
 }

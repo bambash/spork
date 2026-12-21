@@ -127,6 +127,27 @@ type fakeFleet struct {
 	policy    apitypes.FleetPolicy
 	policyErr error
 	puts      []apitypes.FleetPolicy
+
+	// logSteps answer the calls of InstanceLog in turn. The last step repeats.
+	logSteps  [][]string
+	logCalls  int
+	logCounts []int
+	logErr    error
+}
+
+func (f *fakeFleet) InstanceLog(_ context.Context, _ string, lines int) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.logCounts = append(f.logCounts, lines)
+	if f.logErr != nil {
+		return nil, f.logErr
+	}
+	if len(f.logSteps) == 0 {
+		return []string{}, nil
+	}
+	i := min(f.logCalls, len(f.logSteps)-1)
+	f.logCalls++
+	return f.logSteps[i], nil
 }
 
 func (f *fakeFleet) Models(context.Context) ([]apitypes.Model, error) {
@@ -206,6 +227,7 @@ func fakeServeDeps(f *fakeFleet) *serveDeps {
 		api:        func(config.Layout) (fleetAPI, error) { return f, nil },
 		now:        func() time.Time { return testNow },
 		poll:       time.Millisecond,
+		logEvery:   time.Millisecond,
 		interrupts: func() (<-chan struct{}, func()) { return make(chan struct{}), func() {} },
 		isTerminal: func(any) bool { return false },
 	}
@@ -352,8 +374,11 @@ func TestLoadFailedPrintsTheAdvice(t *testing.T) {
 				t.Errorf("stderr lacks %q:\n%s", want, got.stderr)
 			}
 		}
-		if strings.Contains(got.stderr, "secret log line") || strings.Contains(got.stderr, "log_tail") || strings.Contains(got.stderr, "spork logs") {
+		if strings.Contains(got.stderr, "secret log line") || strings.Contains(got.stderr, "log_tail") {
 			t.Errorf("stderr prints the log of the engine:\n%s", got.stderr)
+		}
+		if !strings.Contains(got.stderr, "  The engine log: spork logs demo-mirepoix-9b\n") {
+			t.Errorf("stderr lacks the line that names spork logs:\n%s", got.stderr)
 		}
 	})
 	t.Run("without advice", func(t *testing.T) {
@@ -365,6 +390,9 @@ func TestLoadFailedPrintsTheAdvice(t *testing.T) {
 		got.wantCode(t, exitFailed)
 		if !strings.Contains(got.stderr, "[load_failed]") || !strings.Contains(got.stderr, "  the weights are short") {
 			t.Errorf("stderr = %q, want the failure message and its code", got.stderr)
+		}
+		if !strings.Contains(got.stderr, "  The engine log: spork logs demo-mirepoix-9b\n") {
+			t.Errorf("stderr lacks the line that names spork logs:\n%s", got.stderr)
 		}
 	})
 }
@@ -743,6 +771,7 @@ func TestServeCommandsNotRunning(t *testing.T) {
 		{"load", func() *cobra.Command { return newLoadCmd(defaultServeDeps()) }, []string{"demo-mirepoix-9b"}},
 		{"unload", func() *cobra.Command { return newUnloadCmd(defaultServeDeps()) }, []string{"demo-mirepoix-9b"}},
 		{"ps", func() *cobra.Command { return newPsCmd(defaultServeDeps()) }, nil},
+		{"logs", func() *cobra.Command { return newLogsCmd(defaultServeDeps()) }, []string{"demo-mirepoix-9b"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1130,4 +1159,269 @@ func TestProgressWriterPadsByRunes(t *testing.T) {
 	if buf.String() != want {
 		t.Errorf("output = %q, want %q", buf.String(), want)
 	}
+}
+
+// logsFleet is the fleet of a logs test: the instance i-1 of Mirepoix 9B in
+// the state.
+func logsFleet(state apitypes.InstanceState) []apitypes.Instance {
+	return []apitypes.Instance{fleetInst("i-1", "demo-mirepoix-9b", state)}
+}
+
+// TestLogsPrintsTheTail: the command prints the last lines that the daemon
+// sends, and asks for the count.
+func TestLogsPrintsTheTail(t *testing.T) {
+	f := &fakeFleet{steps: []fleetStep{{insts: logsFleet(apitypes.InstanceReady)}},
+		logSteps: [][]string{{"one", "two", "three"}}}
+	got := runCmd(t, newLogsCmd(fakeServeDeps(f)), "demo-mirepoix-9b", "-n", "2")
+	got.wantCode(t, ExitOK)
+	if got.stdout != "two\nthree\n" {
+		t.Errorf("stdout = %q, want the last two lines", got.stdout)
+	}
+	if len(f.logCounts) != 1 || f.logCounts[0] != 2 {
+		t.Errorf("log counts = %v, want [2]", f.logCounts)
+	}
+}
+
+// TestLogsLinesRange: the count must be from 1 to 2000, or the command is used
+// wrongly.
+func TestLogsLinesRange(t *testing.T) {
+	for _, n := range []string{"0", "2001", "-3"} {
+		t.Run(n, func(t *testing.T) {
+			f := &fakeFleet{steps: []fleetStep{{insts: logsFleet(apitypes.InstanceReady)}}}
+			got := runCmd(t, newLogsCmd(fakeServeDeps(f)), "demo-mirepoix-9b", "--lines="+n)
+			got.wantCode(t, ExitUsage)
+			if f.fleetCalls != 0 {
+				t.Errorf("the command called the daemon %d times for a wrong count", f.fleetCalls)
+			}
+		})
+	}
+}
+
+// TestLogsJSON: one JSON document with the instance, the model, and the lines.
+func TestLogsJSON(t *testing.T) {
+	f := &fakeFleet{steps: []fleetStep{{insts: logsFleet(apitypes.InstanceReady)}},
+		logSteps: [][]string{{"alpha", "beta"}}}
+	got := runCmd(t, newLogsCmd(fakeServeDeps(f)), "demo-mirepoix-9b", "--json")
+	got.wantCode(t, ExitOK)
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(got.stdout), &obj); err != nil {
+		t.Fatalf("logs --json: %v\n%s", err, got.stdout)
+	}
+	wantKeys(t, obj, []string{"instance", "model", "lines"})
+	if obj["instance"] != "i-1" || obj["model"] != "demo-mirepoix-9b" {
+		t.Errorf("logs --json = %v", obj)
+	}
+	lines, _ := obj["lines"].([]any)
+	if len(lines) != 2 || lines[0] != "alpha" || lines[1] != "beta" {
+		t.Errorf("lines = %v, want alpha and beta", obj["lines"])
+	}
+}
+
+// TestLogsJSONKeepsTheEscapesOfTheEncoder: the JSON holds the lines as
+// encoding/json writes them, so an escape byte is a \u001b in the text.
+func TestLogsJSONKeepsTheEscapesOfTheEncoder(t *testing.T) {
+	f := &fakeFleet{steps: []fleetStep{{insts: logsFleet(apitypes.InstanceReady)}},
+		logSteps: [][]string{{"\x1b[31mred"}}}
+	got := runCmd(t, newLogsCmd(fakeServeDeps(f)), "demo-mirepoix-9b", "--json")
+	got.wantCode(t, ExitOK)
+	if !strings.Contains(got.stdout, `"\u001b[31mred"`) {
+		t.Errorf("stdout = %q, want the escape as encoding/json writes it", got.stdout)
+	}
+}
+
+// TestLogsPicksTheNewestInstance: the fleet lists the newest instance first.
+// A failed load after a stopped one shows the log of the failed load.
+func TestLogsPicksTheNewestInstance(t *testing.T) {
+	failure := &apitypes.InstanceFailure{Code: apitypes.FailureEngineExited, LogTail: []string{"failed line"}}
+	f := &fakeFleet{steps: []fleetStep{{insts: []apitypes.Instance{
+		failedInst("i-2", "demo-mirepoix-9b", failure),
+		fleetInst("i-1", "demo-mirepoix-9b", apitypes.InstanceStopped),
+	}}}, logSteps: [][]string{{"old line"}}}
+	got := runCmd(t, newLogsCmd(fakeServeDeps(f)), "demo-mirepoix-9b")
+	got.wantCode(t, ExitOK)
+	if got.stdout != "failed line\n" {
+		t.Errorf("stdout = %q, want the failed instance's line", got.stdout)
+	}
+	if len(f.logCounts) != 0 {
+		t.Errorf("the command read the log file of a failed instance: %v", f.logCounts)
+	}
+}
+
+// TestLogsFailedPrintsKeptLines: a failed load prints the kept lines of its
+// failure, the last ones of them when -n is smaller.
+func TestLogsFailedPrintsKeptLines(t *testing.T) {
+	failure := &apitypes.InstanceFailure{Code: apitypes.FailureEngineExited,
+		LogTail: []string{"a", "b", "c"}}
+	f := &fakeFleet{steps: []fleetStep{{insts: []apitypes.Instance{failedInst("i-1", "demo-mirepoix-9b", failure)}}}}
+	got := runCmd(t, newLogsCmd(fakeServeDeps(f)), "demo-mirepoix-9b", "-n", "2")
+	got.wantCode(t, ExitOK)
+	if got.stdout != "b\nc\n" {
+		t.Errorf("stdout = %q, want the last two kept lines", got.stdout)
+	}
+}
+
+// TestLogsNoInstance: a model with no instance fits no candidate, so the
+// command refuses the name with exit 5.
+func TestLogsNoInstance(t *testing.T) {
+	f := &fakeFleet{steps: []fleetStep{{insts: []apitypes.Instance{fleetInst("i-1", "demo-brioche-27b", apitypes.InstanceReady)}}}}
+	got := runCmd(t, newLogsCmd(fakeServeDeps(f)), "demo-mirepoix-9b")
+	got.wantCode(t, exitNotFound)
+	if !strings.Contains(got.stderr, `Spork knows no model "demo-mirepoix-9b". [model_not_found]`) {
+		t.Errorf("stderr = %q", got.stderr)
+	}
+}
+
+// TestLogsEscapesControlCharacters: no escape byte reaches the output.
+func TestLogsEscapesControlCharacters(t *testing.T) {
+	f := &fakeFleet{steps: []fleetStep{{insts: logsFleet(apitypes.InstanceReady)}},
+		logSteps: [][]string{{"\x1b[31mred\x1b[0m", "bell\x07"}}}
+	got := runCmd(t, newLogsCmd(fakeServeDeps(f)), "demo-mirepoix-9b")
+	got.wantCode(t, ExitOK)
+	if got.stdout != `\u001b[31mred\u001b[0m`+"\n"+`bell\u0007`+"\n" {
+		t.Errorf("stdout = %q", got.stdout)
+	}
+	assertNoEscape(t, got.stdout)
+}
+
+// TestLogsFollowWithJSONIsUsage: follow prints text, so it takes no --json.
+func TestLogsFollowWithJSONIsUsage(t *testing.T) {
+	f := &fakeFleet{steps: []fleetStep{{insts: logsFleet(apitypes.InstanceReady)}}}
+	got := runCmd(t, newLogsCmd(fakeServeDeps(f)), "demo-mirepoix-9b", "-f", "--json")
+	got.wantCode(t, ExitUsage)
+	if f.fleetCalls != 0 {
+		t.Errorf("the command called the daemon %d times for a wrong use", f.fleetCalls)
+	}
+}
+
+// TestLogsFollowPrintsOnlyNewLines: each read after the first prints the lines
+// that the previous read did not hold. The last read finds the instance ended,
+// so the follow ends with 0.
+func TestLogsFollowPrintsOnlyNewLines(t *testing.T) {
+	tests := []struct {
+		name     string
+		reads    [][]string
+		wantOut  string
+		wantErr  string
+		wantSkip bool
+	}{
+		{name: "growth", reads: [][]string{{"a", "b"}, {"a", "b", "c"}}, wantOut: "a\nb\nc\n"},
+		{name: "no growth", reads: [][]string{{"a", "b"}, {"a", "b"}}, wantOut: "a\nb\n"},
+		{name: "a repeated line", reads: [][]string{{"a", "a"}, {"a", "a", "a"}}, wantOut: "a\na\na\n"},
+		{name: "the window moved past the last line", reads: [][]string{{"a", "b"}, {"c", "d"}},
+			wantOut: "a\nb\nc\nd\n", wantSkip: true},
+		{name: "one read of an ended instance", reads: [][]string{{"a"}}, wantOut: "a\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// The first look is the lookup of the command. Then one look for
+			// each read, and the last look finds the instance stopped.
+			steps := make([]fleetStep, len(tt.reads)+1)
+			for i := range steps {
+				steps[i] = fleetStep{insts: logsFleet(apitypes.InstanceReady)}
+			}
+			steps[len(steps)-1] = fleetStep{insts: logsFleet(apitypes.InstanceStopped)}
+			f := &fakeFleet{steps: steps, logSteps: tt.reads}
+			got := runCmd(t, newLogsCmd(fakeServeDeps(f)), "demo-mirepoix-9b", "-f")
+			got.wantCode(t, ExitOK)
+			if got.stdout != tt.wantOut {
+				t.Errorf("stdout = %q, want %q", got.stdout, tt.wantOut)
+			}
+			if !strings.Contains(got.stderr, "The instance ended: stopped.") {
+				t.Errorf("stderr = %q, want the end of the instance", got.stderr)
+			}
+			if skipped := strings.Contains(got.stderr, "... lines skipped ..."); skipped != tt.wantSkip {
+				t.Errorf("skipped note = %v, want %v\nstderr: %s", skipped, tt.wantSkip, got.stderr)
+			}
+		})
+	}
+}
+
+// TestNewLogLines: the overlap of two reads.
+func TestNewLogLines(t *testing.T) {
+	tests := []struct {
+		name        string
+		prev, next  []string
+		wantFresh   []string
+		wantSkipped bool
+	}{
+		{"nothing printed yet", nil, []string{"a", "b"}, []string{"a", "b"}, false},
+		{"growth", []string{"a", "b"}, []string{"a", "b", "c"}, []string{"c"}, false},
+		{"no growth", []string{"a", "b"}, []string{"a", "b"}, []string{}, false},
+		{"a repeated line", []string{"a", "a"}, []string{"a", "a", "a"}, []string{"a"}, false},
+		{"the longest overlap wins", []string{"a", "b", "a"}, []string{"a", "b", "a", "b"}, []string{"b"}, false},
+		{"the window shrank", []string{"a", "b", "c"}, []string{"b", "c"}, []string{}, false},
+		{"no overlap", []string{"a", "b"}, []string{"c", "d"}, []string{"c", "d"}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fresh, skipped := newLogLines(tt.prev, tt.next)
+			if skipped != tt.wantSkipped || strings.Join(fresh, "|") != strings.Join(tt.wantFresh, "|") {
+				t.Errorf("newLogLines = %q, %v; want %q, %v", fresh, skipped, tt.wantFresh, tt.wantSkipped)
+			}
+		})
+	}
+}
+
+// TestLogsFollowEndsAtOnceForAFailedInstance: a failed instance has nothing more
+// to say, so follow prints its kept lines and ends with 0.
+func TestLogsFollowEndsAtOnceForAFailedInstance(t *testing.T) {
+	failure := &apitypes.InstanceFailure{Code: apitypes.FailureEngineExited, LogTail: []string{"x", "y"}}
+	f := &fakeFleet{steps: []fleetStep{{insts: []apitypes.Instance{failedInst("i-1", "demo-mirepoix-9b", failure)}}}}
+	got := runCmd(t, newLogsCmd(fakeServeDeps(f)), "demo-mirepoix-9b", "-f")
+	got.wantCode(t, ExitOK)
+	if got.stdout != "x\ny\n" || !strings.Contains(got.stderr, "The instance ended: failed.") {
+		t.Errorf("stdout = %q, stderr = %q", got.stdout, got.stderr)
+	}
+}
+
+// TestLogsFollowInterruptWhileACallHangs: a Ctrl+C ends follow at once, even
+// while a call to the daemon has not answered, with exit 130.
+func TestLogsFollowInterruptWhileACallHangs(t *testing.T) {
+	intr := make(chan struct{}, 1)
+	f := &fakeFleet{steps: []fleetStep{{insts: logsFleet(apitypes.InstanceReady)}},
+		logSteps: [][]string{{"a"}},
+		hungFrom: 2,
+		hung:     make(chan struct{}, 1)}
+	deps := fakeServeDeps(f)
+	deps.interrupts = func() (<-chan struct{}, func()) { return intr, func() {} }
+	done := make(chan result, 1)
+	go func() { done <- runCmd(t, newLogsCmd(deps), "demo-mirepoix-9b", "-f") }()
+	<-f.hung
+	intr <- struct{}{}
+	select {
+	case got := <-done:
+		got.wantCode(t, exitInterrupted)
+		if got.stdout != "a\n" || !strings.Contains(got.stderr, "Stopped following the log of Mirepoix 9B.") {
+			t.Errorf("stdout = %q, stderr = %q", got.stdout, got.stderr)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("follow did not end after the interrupt")
+	}
+}
+
+// TestLogsAgainstDemoDaemon runs the command against a demo daemon of this
+// process: the engine log of a loaded model, and of a model whose load failed.
+func TestLogsAgainstDemoDaemon(t *testing.T) {
+	d := startTestDaemon(t)
+	setModelOptions(t, d, "demo-mirepoix-9b", map[string]any{"load-time": 0.2})
+	setModelOptions(t, d, "demo-brioche-27b", map[string]any{"load-time": 0.2, "fail": "load"})
+
+	got := runCmd(t, newLoadCmd(fastDeps()), "demo-mirepoix-9b")
+	got.wantCode(t, ExitOK)
+
+	logs := runCmd(t, newLogsCmd(fastDeps()), "demo-mirepoix-9b", "--json")
+	logs.wantCode(t, ExitOK)
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(logs.stdout), &obj); err != nil {
+		t.Fatalf("logs --json: %v\n%s", err, logs.stdout)
+	}
+	if obj["model"] != "demo-mirepoix-9b" || obj["instance"] == "" {
+		t.Errorf("logs --json = %v", obj)
+	}
+	assertNoEscape(t, logs.stdout)
+
+	runCmd(t, newUnloadCmd(fastDeps()), "demo-mirepoix-9b").wantCode(t, ExitOK)
+	failed := runCmd(t, newLoadCmd(fastDeps()), "demo-brioche-27b")
+	failed.wantCode(t, exitFailed)
+	runCmd(t, newLogsCmd(fastDeps()), "demo-brioche-27b").wantCode(t, ExitOK)
 }
