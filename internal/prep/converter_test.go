@@ -346,6 +346,16 @@ func TestNewRefusesAnUnsafePinPath(t *testing.T) {
 		{"NUL before extension", "tools/NUL.txt"},
 		{"COM1", "tools/COM1"},
 		{"lpt9 with extension", "tools/lpt9.log"},
+		{"hash sign", "tools/a#b.py"},
+		{"question mark", "tools/a?b.py"},
+		{"percent sign", "tools/a%20b.py"},
+		{"star", "tools/*.py"},
+		{"angle brackets", "tools/<a>.py"},
+		{"double quote", `tools/"a".py`},
+		{"pipe", "tools/a|b.py"},
+		{"non-ASCII letter", "tools/\u00e9.py"},
+		{"tilde", "tools/~a.py"},
+		{"plus", "tools/a+b.py"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -356,6 +366,15 @@ func TestNewRefusesAnUnsafePinPath(t *testing.T) {
 				t.Fatalf("NewPinnedConverters accepted the path %q", tc.path)
 			}
 		})
+	}
+}
+
+func TestNewRefusesAFileThatIsAFolderOfAnother(t *testing.T) {
+	pin := testPin()
+	pin.Files = append(pin.Files, PinnedFile{Path: "tools/model_file.py/inner.py", Size: 1, SHA256: testSum("x")})
+	_, err := NewPinnedConverters(PinnedOptions{Dir: t.TempDir(), Pins: map[string]ConverterPin{"0.10.0": pin}})
+	if err == nil {
+		t.Fatal("NewPinnedConverters accepted a file that is also a folder")
 	}
 }
 

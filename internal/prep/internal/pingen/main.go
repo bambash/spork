@@ -84,7 +84,24 @@ type pinnedFile struct {
 	SHA256 string
 }
 
-var httpClient = &http.Client{Timeout: 10 * time.Minute}
+// skippedFolders are the subfolders of the selected folders that the pin leaves out
+// on purpose: test data, and the bytecode cache of a Python run. Any other subfolder
+// stops the command, so a new folder of the converter is never left out by accident.
+var skippedFolders = []string{"testdata", "__pycache__"}
+
+// httpClient follows a redirect only to https, as the addresses of the pin do.
+var httpClient = &http.Client{
+	Timeout: 10 * time.Minute,
+	CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if req.URL.Scheme != "https" {
+			return fmt.Errorf("refuse a redirect to the scheme %q", req.URL.Scheme)
+		}
+		if len(via) >= 10 {
+			return fmt.Errorf("stop after %d redirects", len(via))
+		}
+		return nil
+	},
+}
 
 func main() {
 	version := flag.String("version", "", "the Basalt version, such as 0.10.0")
@@ -150,10 +167,17 @@ func listFiles(commit string) ([]listing, error) {
 			return nil, err
 		}
 		for _, it := range items {
-			if it.Type != "file" {
-				if it.Type == "dir" {
+			if it.Type == "dir" {
+				// arch is listed by its own entry of flatDirs.
+				if dir == "tools/convert" && it.Name == "arch" {
 					continue
 				}
+				if contains(skippedFolders, it.Name) {
+					continue
+				}
+				return nil, fmt.Errorf("%s holds the folder %s, which the selection does not take: add it to the selection or to skippedFolders", dir, it.Name)
+			}
+			if it.Type != "file" {
 				return nil, fmt.Errorf("%s: unexpected entry type %q", it.Path, it.Type)
 			}
 			if strings.HasPrefix(it.Name, "test_") {
@@ -231,8 +255,12 @@ func hashFile(commit string, e listing) (pinnedFile, error) {
 		return pinnedFile{}, fmt.Errorf("download %s: %w", e.Path, err)
 	}
 	defer resp.Body.Close()
+	if e.Size < 0 {
+		return pinnedFile{}, fmt.Errorf("%s: the listing gives no size", e.Path)
+	}
 	h := sha256.New()
-	n, err := io.Copy(h, resp.Body)
+	// One byte past the listed size shows a longer body without reading all of it.
+	n, err := io.Copy(h, io.LimitReader(resp.Body, e.Size+1))
 	if err != nil {
 		return pinnedFile{}, fmt.Errorf("download %s: %w", e.Path, err)
 	}
@@ -240,6 +268,16 @@ func hashFile(commit string, e listing) (pinnedFile, error) {
 		return pinnedFile{}, fmt.Errorf("%s: %d bytes, the listing says %d", e.Path, n, e.Size)
 	}
 	return pinnedFile{Path: e.Path, Size: n, SHA256: hex.EncodeToString(h.Sum(nil))}, nil
+}
+
+// contains reports whether list holds s.
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
 }
 
 // safeRepoPath accepts a relative path with forward slashes and plain names only.

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/fetch"
@@ -77,6 +78,12 @@ type PinnedOptions struct {
 	Download func(ctx context.Context, req fetch.DownloadRequest) (fetch.DownloadResult, error)
 	// Logger gets the log records. Nil drops them.
 	Logger *slog.Logger
+	// Sleep waits between two tries of a removal or a rename. Nil means time.Sleep.
+	Sleep func(time.Duration)
+	// Remove removes a folder tree. Nil means os.RemoveAll.
+	Remove func(path string) error
+	// Rename moves a folder. Nil means os.Rename.
+	Rename func(oldpath, newpath string) error
 }
 
 // PinnedConverters makes the converter of a Basalt version ready from the pinned
@@ -88,6 +95,9 @@ type PinnedConverters struct {
 	pins     map[string]ConverterPin
 	download func(ctx context.Context, req fetch.DownloadRequest) (fetch.DownloadResult, error)
 	log      *slog.Logger
+	sleep    func(time.Duration)
+	remove   func(path string) error
+	rename   func(oldpath, newpath string) error
 	mu       sync.Mutex
 }
 
@@ -121,12 +131,25 @@ func NewPinnedConverters(opts PinnedOptions) (*PinnedConverters, error) {
 	if download == nil {
 		download = fetch.New(fetch.Options{Logger: opts.Logger}).Download
 	}
+	sleep, remove, rename := opts.Sleep, opts.Remove, opts.Rename
+	if sleep == nil {
+		sleep = time.Sleep
+	}
+	if remove == nil {
+		remove = os.RemoveAll
+	}
+	if rename == nil {
+		rename = os.Rename
+	}
 	return &PinnedConverters{
 		dir:      opts.Dir,
 		base:     base,
 		pins:     pins,
 		download: download,
 		log:      logger(opts.Logger),
+		sleep:    sleep,
+		remove:   remove,
+		rename:   rename,
 	}, nil
 }
 
@@ -159,8 +182,21 @@ func checkPin(key string, pin ConverterPin) error {
 			return fmt.Errorf("file %q has no SHA-256", f.Path)
 		}
 	}
+	// A file cannot also be the folder of another pinned file.
+	for _, f := range pin.Files {
+		parts := strings.Split(strings.ToLower(f.Path), "/")
+		for i := 1; i < len(parts); i++ {
+			if seen[strings.Join(parts[:i], "/")] {
+				return fmt.Errorf("file %q is also a folder of another file", f.Path)
+			}
+		}
+	}
 	return nil
 }
+
+// pinElement is the set of characters that a name of a pinned file may hold. The
+// generator emits names of this set only.
+var pinElement = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 // checkPinPath accepts a relative path with forward slashes whose elements are
 // plain names on Windows and elsewhere.
@@ -186,6 +222,8 @@ func checkPinPath(p string) error {
 			return errors.New("the path holds a . or .. element")
 		case el[0] == ' ' || el[0] == '.' || el[len(el)-1] == ' ' || el[len(el)-1] == '.':
 			return errors.New("an element starts or ends with a space or a dot")
+		case !pinElement.MatchString(el):
+			return errors.New("an element holds a character other than A-Z, a-z, 0-9, dot, underscore and hyphen")
 		case windowsDevicePart.MatchString(strings.ToUpper(strings.SplitN(el, ".", 2)[0])):
 			return errors.New("an element is a Windows device name")
 		}
@@ -235,6 +273,10 @@ func (p *PinnedConverters) Ensure(ctx context.Context, version string, e Engine,
 	}
 	p.removeStaging()
 	target := p.versionDir(pin)
+	// A link or a junction at the version folder is refused before any request.
+	if err := plainDir(target); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return Converter{}, p.downloadFailed("check the version folder", err)
+	}
 	ready, err := checkTree(ctx, target, pin, true)
 	if ctx.Err() != nil {
 		return Converter{}, fmt.Errorf("check the converter: %w", ctx.Err())
@@ -361,7 +403,8 @@ func (p *PinnedConverters) fetchInto(ctx context.Context, pin ConverterPin, targ
 			}
 			var hm *fetch.HashMismatchError
 			var sm *fetch.SizeMismatchError
-			if errors.As(err, &hm) || errors.As(err, &sm) {
+			var tl *fetch.TooLargeError
+			if errors.As(err, &hm) || errors.As(err, &sm) || errors.As(err, &tl) {
 				p.log.Warn("a converter file does not match its pin", "file", f.Path, "error", err)
 				return &Error{
 					Code:    apitypes.PrepFailureConverterVerify,
@@ -377,10 +420,27 @@ func (p *PinnedConverters) fetchInto(ctx context.Context, pin ConverterPin, targ
 	if err := plainDir(staging); err != nil {
 		return p.downloadFailed("check the staging folder", err)
 	}
-	if err := removeOldVersion(target); err != nil {
-		return p.downloadFailed("remove the old converter folder", err)
+	// Only a staging folder that passes the same check as the version folder is
+	// swapped in. A file that a download left behind makes it fail here.
+	staged, err := checkTree(ctx, staging, pin, true)
+	if ctx.Err() != nil {
+		return fmt.Errorf("check the staging folder: %w", ctx.Err())
 	}
-	if err := os.Rename(staging, target); err != nil {
+	if err != nil || !staged {
+		p.log.Warn("the staging folder does not match the pin", "error", err)
+		return &Error{
+			Code:    apitypes.PrepFailureConverterVerify,
+			Message: "The downloaded converter did not match its pin, so Spork did not use it.",
+		}
+	}
+	if err := p.removeVersion(target); err != nil {
+		p.log.Warn("remove the old converter folder", "error", err)
+		return &Error{
+			Code:    apitypes.PrepFailureConverterDownload,
+			Message: "Spork could not remove the old converter folder. The old folder is kept as it was.",
+		}
+	}
+	if err := p.retry(func() error { return p.rename(staging, target) }); err != nil {
 		p.log.Warn("put the converter in place", "error", err)
 		return &Error{
 			Code:    apitypes.PrepFailureConverterDownload,
@@ -389,6 +449,22 @@ func (p *PinnedConverters) fetchInto(ctx context.Context, pin ConverterPin, targ
 	}
 	placed = true
 	return nil
+}
+
+// retry calls op until it succeeds. It makes at most removeTries tries, and waits
+// removeWait between two tries, as the work folders of a job do. A held file is
+// often free after a moment.
+func (p *PinnedConverters) retry(op func() error) error {
+	var err error
+	for i := 0; i < removeTries; i++ {
+		if err = op(); err == nil {
+			return nil
+		}
+		if i < removeTries-1 {
+			p.sleep(removeWait)
+		}
+	}
+	return err
 }
 
 // insideDir reports whether path is a file below dir. Both must be absolute.
@@ -400,16 +476,16 @@ func insideDir(dir, path string) bool {
 	return err == nil && rel != "." && filepath.IsLocal(rel)
 }
 
-// removeOldVersion removes the version folder. It removes nothing that is not a
-// real folder.
-func removeOldVersion(target string) error {
+// removeVersion removes the version folder, with retries. It removes nothing that is
+// not a real folder.
+func (p *PinnedConverters) removeVersion(target string) error {
 	if _, err := os.Lstat(target); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err := plainDir(target); err != nil {
 		return err
 	}
-	return os.RemoveAll(target)
+	return p.retry(func() error { return p.remove(target) })
 }
 
 // downloadFailed returns the error of a download step. The cause goes to the log
