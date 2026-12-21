@@ -15,43 +15,30 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import notices  # noqa: E402
 
-MIT = (
-    "MIT License\n\nCopyright (c) 2026 Sample Authors\n\n"
-    "Permission is hereby granted, free of charge, to any person obtaining a copy\n"
-    "of this software and associated documentation files.\n"
-)
-APACHE = "                Apache License\n          Version 2.0, January 2004\n"
-BSD3 = (
-    "Copyright 2009 Sample Authors.\n\n"
-    "Redistribution and use in source and binary forms, with or without\n"
-    "modification, are permitted.\n\n"
-    "   * Neither the name of Sample nor the names of its contributors may be used.\n"
-)
-BSD2 = (
-    "Copyright 2009 Sample Authors.\n\n"
-    "Redistribution and use in source and binary forms, with or without\n"
-    "modification, are permitted.\n"
-)
-OFL = (
-    "Copyright 2020 The Sample Project Authors\n\n"
-    "This Font Software is licensed under the SIL Open Font License, Version 1.1.\n"
-)
-UNLICENSE = "This is free and unencumbered software released into the public domain.\n"
-ISC = (
-    "Permission to use, copy, modify, and/or distribute this software for any purpose\n"
-    "with or without fee is hereby granted.\n"
-)
+HOLDER = "Copyright (c) 2026 Sample Authors"
+RIDER = "The Software may not be sold on its own, and these terms apply to every copy."
 GPL = "GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\n"
+DIGEST = "a" * 64
 
-ALLOWED = {
-    "Apache-2.0": False,
-    "BSD-2-Clause": False,
-    "BSD-3-Clause": False,
-    "ISC": False,
-    "MIT": False,
-    "OFL-1.1": False,
-    "Unlicense": True,
-}
+
+def licence_text(spdx: str, holder: str = HOLDER) -> str:
+    """Returns a full licence text built from a template of the script, with every optional part."""
+    text = notices.TEMPLATES[spdx].replace("{{", "").replace("}}", "").replace("<<var>>", "Sample Project")
+    return f"{holder}\n\n{text}"
+
+
+def make_policy(**kwargs) -> notices.Policy:
+    """Returns a policy that allows every licence with a template."""
+    templates = {i: notices.compile_template(t, i) for i, t in notices.TEMPLATES.items()}
+    return notices.Policy(frozenset(notices.TEMPLATES), templates, **kwargs)
+
+
+POLICY = make_policy()
+MIT = licence_text("MIT")
+APACHE = licence_text("Apache-2.0", "Copyright 2026 Sample Authors")
+BSD3 = licence_text("BSD-3-Clause", "Copyright 2009 Sample Authors.")
+OFL = licence_text("OFL-1.1", "Copyright 2020 The Sample Project Authors")
+ISC = licence_text("ISC")
 
 
 def write(path: Path, text: str) -> None:
@@ -73,23 +60,99 @@ def make_web(root: Path, packages: dict[str, tuple[dict, dict[str, str]]]) -> Pa
     return web
 
 
-class ClassifyTest(unittest.TestCase):
-    def test_knows_the_permissive_licences(self) -> None:
-        cases = [
-            (MIT, "MIT"),
-            (APACHE, "Apache-2.0"),
-            (BSD3, "BSD-3-Clause"),
-            (BSD2, "BSD-2-Clause"),
-            (OFL, "OFL-1.1"),
-            (UNLICENSE, "Unlicense"),
-            (ISC, "ISC"),
-        ]
-        for text, want in cases:
-            with self.subTest(want=want):
-                self.assertEqual(notices.classify(text), want)
+def unknown(label: str, file_name: str, text: str) -> str:
+    """Returns the problem that the script reports for a text that is not an allowed licence."""
+    return (
+        f"{label}: licence file {file_name} is not exactly the text of an allowed licence "
+        f"(normalised sha256 {notices.text_digest(text)})"
+    )
 
-    def test_returns_none_for_a_text_it_does_not_know(self) -> None:
-        self.assertIsNone(notices.classify(GPL))
+
+class NormaliseTest(unittest.TestCase):
+    def test_drops_copyright_lines_markers_rules_case_and_spaces(self) -> None:
+        text = "Copyright (c) 2026 Sample Authors\nAll rights reserved.\n-----\n  * One   Rule.\n1. Two\n"
+        self.assertEqual(notices.normalise(text), "one rule. two")
+
+    def test_keeps_a_line_that_only_starts_with_the_word_copyright(self) -> None:
+        text = "copyright notice, this list of conditions"
+        self.assertEqual(notices.normalise(text), text)
+
+    def test_keeps_a_copyright_line_that_states_a_term(self) -> None:
+        text = f"{HOLDER}. Commercial use is prohibited."
+        self.assertEqual(notices.normalise(text), text.casefold())
+
+
+class TemplateTest(unittest.TestCase):
+    def test_every_template_matches_its_own_full_text(self) -> None:
+        for spdx in notices.TEMPLATES:
+            with self.subTest(spdx=spdx):
+                self.assertEqual(notices.identify(licence_text(spdx), POLICY), [spdx])
+
+    def test_optional_parts_may_be_left_out(self) -> None:
+        body = notices.TEMPLATES["MIT"].split("\n", 2)[2].replace("{{.}}", ".")
+        for title in ("", "MIT License\n\n", "The MIT License (MIT)\n\n"):
+            with self.subTest(title=title):
+                self.assertEqual(notices.identify(f"{HOLDER}\n\n{title}{body}", POLICY), ["MIT"])
+
+    def test_refuses_a_template_with_broken_optional_parts(self) -> None:
+        for text in ("a {{b {{c}} d}}", "a {{b", "a }} b"):
+            with self.subTest(text=text):
+                with self.assertRaises(notices.InputError):
+                    notices.compile_template(text, "Sample-1.0")
+
+    def test_the_licence_of_spork_is_mit(self) -> None:
+        self.assertEqual(notices.identify(notices.read_text(notices.LICENSE), POLICY), ["MIT"])
+
+
+class IdentifyTest(unittest.TestCase):
+    def test_an_exact_allowed_text_passes(self) -> None:
+        self.assertEqual(notices.identify(MIT, POLICY), ["MIT"])
+
+    def test_other_copyright_lines_pass(self) -> None:
+        text = MIT.replace(HOLDER, "Copyright 2019-2024 Other Sample Holders\nCopyright (c) Sample Corporation.")
+        self.assertEqual(notices.identify(text, POLICY), ["MIT"])
+        self.assertEqual(notices.text_digest(text), notices.text_digest(MIT))
+
+    def test_an_allowed_text_with_a_rider_fails(self) -> None:
+        cases = {
+            "after": f"{MIT}\n\n{RIDER}\n",
+            "before": f"{RIDER}\n\n{MIT}",
+            "on the copyright line": MIT.replace(HOLDER, f"{HOLDER}. {RIDER}"),
+            "in a variable part": BSD3.replace(
+                "Neither the name of Sample Project nor",
+                "Neither the name of Sample Project, which must not be sold, nor",
+            ),
+        }
+        for where, text in cases.items():
+            with self.subTest(where=where):
+                self.assertIsNone(notices.identify(text, POLICY))
+
+    def test_a_text_that_differs_by_one_sentence_fails(self) -> None:
+        text = MIT.replace(
+            "copies or substantial portions of the Software.",
+            "copies or substantial portions of the Software that you sell.",
+        )
+        self.assertNotEqual(text, MIT)
+        self.assertIsNone(notices.identify(text, POLICY))
+
+    def test_two_licences_in_one_file_pass_only_as_a_listed_sequence(self) -> None:
+        text = f"{MIT}\n\n----\n\n{APACHE}"
+        self.assertIsNone(notices.identify(text, POLICY))
+        self.assertIsNone(notices.identify(text, make_policy(sequences=(("Apache-2.0", "MIT"),))))
+        self.assertEqual(
+            notices.identify(text, make_policy(sequences=(("MIT", "Apache-2.0"),))),
+            ["MIT", "Apache-2.0"],
+        )
+
+    def test_a_listed_digest_passes(self) -> None:
+        text = MIT.replace("Permission is hereby granted", "Sample Tool\n\nPermission is hereby granted")
+        self.assertIsNone(notices.identify(text, POLICY))
+        reviewed = make_policy(exact={notices.text_digest(text): ("MIT", "Reviewed sample text.")})
+        self.assertEqual(notices.identify(text, reviewed), ["MIT"])
+
+    def test_an_unknown_text_fails(self) -> None:
+        self.assertIsNone(notices.identify(GPL, POLICY))
+        self.assertIsNone(notices.identify("", POLICY))
 
 
 class ExpressionTest(unittest.TestCase):
@@ -104,33 +167,55 @@ class ExpressionTest(unittest.TestCase):
         ]
         for expression, want in cases:
             with self.subTest(expression=expression):
-                self.assertEqual(notices.is_allowed(expression, ALLOWED), want)
-
-    def test_needs_a_text_unless_the_licence_is_text_optional(self) -> None:
-        self.assertTrue(notices.needs_text("MIT", ALLOWED))
-        self.assertFalse(notices.needs_text("Unlicense", ALLOWED))
-        self.assertFalse(notices.needs_text("(Unlicense OR MIT)", ALLOWED))
+                self.assertEqual(notices.is_allowed(expression, POLICY.licences), want)
 
 
-class LoadAllowedTest(unittest.TestCase):
-    def test_reads_identifiers_and_the_optional_flag(self) -> None:
+class LoadPolicyTest(unittest.TestCase):
+    def load(self, text: str, templates: dict[str, str] | None = None) -> notices.Policy:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "allowed.txt"
-            write(path, "# comment\nMIT\n\nUnlicense text-optional  # public domain\n")
-            self.assertEqual(notices.load_allowed(path), {"MIT": False, "Unlicense": True})
+            write(path, text)
+            return notices.load_policy(path, notices.TEMPLATES if templates is None else templates)
 
-    def test_refuses_an_unknown_flag(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "allowed.txt"
-            write(path, "MIT sometimes\n")
-            with self.assertRaises(notices.InputError):
-                notices.load_allowed(path)
+    def test_reads_every_kind_of_line(self) -> None:
+        policy = self.load(
+            "# comment\nMIT\nApache-2.0  # trailing comment\n\n"
+            "sequence MIT Apache-2.0\n"
+            f"exact-text MIT {DIGEST} Reviewed sample text.\n"
+            "no-text sample-pkg Ships no file, and its licence asks for none.\n"
+        )
+        self.assertEqual(policy.licences, frozenset({"MIT", "Apache-2.0"}))
+        self.assertEqual(set(policy.templates), {"MIT", "Apache-2.0"})
+        self.assertEqual(policy.sequences, (("MIT", "Apache-2.0"),))
+        self.assertEqual(policy.exact, {DIGEST: ("MIT", "Reviewed sample text.")})
+        self.assertEqual(policy.no_text, {"sample-pkg": "Ships no file, and its licence asks for none."})
+
+    def test_refuses_a_line_it_cannot_use(self) -> None:
+        cases = [
+            "MIT sometimes",
+            "Unlicense text-optional",
+            f"exact-text MIT {DIGEST}",
+            f"exact-text MIT {DIGEST}  # the reason sits in a comment",
+            "exact-text MIT abc123 Reviewed sample text.",
+            f"exact-text GPL-3.0-only {DIGEST} Reviewed sample text.",
+            "no-text sample-pkg",
+            "sequence MIT",
+            "sequence MIT GPL-3.0-only",
+        ]
+        for line in cases:
+            with self.subTest(line=line):
+                with self.assertRaises(notices.InputError):
+                    self.load(f"MIT\nUnlicense\n{line}\n")
+
+    def test_refuses_an_allowed_licence_without_a_template(self) -> None:
+        with self.assertRaises(notices.InputError):
+            self.load("MIT\nSample-1.0\n")
 
     def test_the_repository_list_allows_what_spork_ships(self) -> None:
-        allowed = notices.load_allowed(notices.ALLOWED)
+        policy = notices.load_policy(notices.ALLOWED, notices.TEMPLATES)
         for identifier in ("Apache-2.0", "BSD-3-Clause", "MIT", "OFL-1.1", "Unlicense"):
-            self.assertIn(identifier, allowed)
-        self.assertTrue(allowed["Unlicense"])
+            self.assertIn(identifier, policy.licences)
+        self.assertIn("wouter", policy.no_text)
 
 
 class CollectWebTest(unittest.TestCase):
@@ -144,7 +229,7 @@ class CollectWebTest(unittest.TestCase):
                     "dev-tool": ({"version": "1.0.0", "license": "GPL-3.0-only", "dev": True}, {}),
                 },
             )
-            found, problems = notices.collect_web(web, ALLOWED)
+            found, problems = notices.collect_web(web, POLICY)
         self.assertEqual(problems, [])
         self.assertEqual([c["name"] for c in found], ["a-font", "b-pkg"])
         self.assertEqual(found[0]["licence"], "OFL-1.1")
@@ -157,27 +242,33 @@ class CollectWebTest(unittest.TestCase):
                 Path(tmp),
                 {"left-pad": ({"version": "1.0.0", "license": "GPL-3.0-only"}, {"LICENSE": GPL})},
             )
-            found, problems = notices.collect_web(web, ALLOWED)
+            found, problems = notices.collect_web(web, POLICY)
         self.assertEqual(found, [])
         self.assertEqual(
             problems,
             ["npm left-pad 1.0.0: licence 'GPL-3.0-only' is not in tools/allowed-licences.txt"],
         )
 
-    def test_needs_a_licence_file_unless_the_licence_is_text_optional(self) -> None:
+    def test_needs_a_licence_file_unless_the_package_is_listed_as_no_text(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             web = make_web(
                 Path(tmp),
                 {
                     "plain": ({"version": "1.0.0", "license": "MIT"}, {}),
                     "free": ({"version": "3.0.0", "license": "Unlicense"}, {}),
+                    "loose": ({"version": "2.0.0", "license": "Unlicense"}, {}),
                 },
             )
-            found, problems = notices.collect_web(web, ALLOWED)
+            policy = make_policy(no_text={"free": "Ships no file, and its licence asks for none."})
+            found, problems = notices.collect_web(web, policy)
         self.assertEqual([c["name"] for c in found], ["free"])
         self.assertEqual(found[0]["texts"], [])
         self.assertEqual(
-            problems, ["npm plain 1.0.0: ships no licence file, and MIT asks for its text"]
+            problems,
+            [
+                "npm loose 2.0.0: ships no licence file, and tools/allowed-licences.txt does not list it as no-text",
+                "npm plain 1.0.0: ships no licence file, and tools/allowed-licences.txt does not list it as no-text",
+            ],
         )
 
     def test_names_a_licence_file_of_another_licence(self) -> None:
@@ -186,12 +277,23 @@ class CollectWebTest(unittest.TestCase):
                 Path(tmp),
                 {"mixed": ({"version": "1.0.0", "license": "MIT"}, {"LICENSE": APACHE})},
             )
-            found, problems = notices.collect_web(web, ALLOWED)
+            found, problems = notices.collect_web(web, POLICY)
         self.assertEqual(found, [])
         self.assertEqual(
             problems,
             ["npm mixed 1.0.0: declares 'MIT' but licence file LICENSE is Apache-2.0"],
         )
+
+    def test_names_an_mit_text_with_one_more_clause(self) -> None:
+        text = f"{MIT}\n\n{RIDER}\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            web = make_web(
+                Path(tmp),
+                {"extra": ({"version": "1.0.0", "license": "MIT"}, {"LICENSE": text})},
+            )
+            found, problems = notices.collect_web(web, POLICY)
+        self.assertEqual(found, [])
+        self.assertEqual(problems, [unknown("npm extra 1.0.0", "LICENSE", text.strip())])
 
     def test_names_a_licence_file_that_it_does_not_recognise(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -199,12 +301,9 @@ class CollectWebTest(unittest.TestCase):
                 Path(tmp),
                 {"unknown": ({"version": "1.0.0", "license": "MIT"}, {"LICENSE": GPL})},
             )
-            found, problems = notices.collect_web(web, ALLOWED)
+            found, problems = notices.collect_web(web, POLICY)
         self.assertEqual(found, [])
-        self.assertEqual(
-            problems,
-            ["npm unknown 1.0.0: licence file LICENSE is not a licence text that tools/notices.py recognises"],
-        )
+        self.assertEqual(problems, [unknown("npm unknown 1.0.0", "LICENSE", GPL.strip())])
 
     def test_reads_the_licence_from_package_json_when_the_lockfile_has_none(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -217,7 +316,7 @@ class CollectWebTest(unittest.TestCase):
                     )
                 },
             )
-            found, problems = notices.collect_web(web, ALLOWED)
+            found, problems = notices.collect_web(web, POLICY)
         self.assertEqual(problems, [])
         self.assertEqual(found[0]["licence"], "ISC")
         self.assertEqual(found[0]["texts"][0]["file"], "license")
@@ -228,7 +327,7 @@ class CollectWebTest(unittest.TestCase):
             lock = {"lockfileVersion": 3, "packages": {"node_modules/gone": {"version": "1.0.0"}}}
             write(web / "package-lock.json", json.dumps(lock))
             with self.assertRaises(notices.InputError):
-                notices.collect_web(web, ALLOWED)
+                notices.collect_web(web, POLICY)
 
 
 class GoComponentsTest(unittest.TestCase):
@@ -244,6 +343,11 @@ class GoComponentsTest(unittest.TestCase):
         write(self.mod_b / "LICENSE.txt", APACHE)
         self.mod_c = root / "c"
         write(self.mod_c / "LICENSE", GPL)
+        self.mod_d = root / "d"
+        write(self.mod_d / "LICENSE", MIT)
+        write(self.mod_d / "COPYING", GPL)
+        self.mod_e = root / "e"
+        write(self.mod_e / "README", "A sample module.\n")
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -258,7 +362,7 @@ class GoComponentsTest(unittest.TestCase):
                 f"example.com/a\tv0.1.0\t{self.mod_a}",
             ]
         )
-        found, problems = notices.go_components(listing, self.goroot, ALLOWED)
+        found, problems = notices.go_components(listing, self.goroot, POLICY)
         self.assertEqual(problems, [])
         self.assertEqual(
             [(c["name"], c["version"], c["licence"]) for c in found],
@@ -272,17 +376,25 @@ class GoComponentsTest(unittest.TestCase):
 
     def test_names_a_module_whose_licence_it_does_not_know(self) -> None:
         listing = f"example.com/c\tv1.0.0\t{self.mod_c}\n"
-        found, problems = notices.go_components(listing, self.goroot, ALLOWED)
+        found, problems = notices.go_components(listing, self.goroot, POLICY)
         self.assertEqual([c["name"] for c in found], ["Go standard library"])
-        self.assertEqual(
-            problems,
-            ["go example.com/c v1.0.0: no licence file that tools/notices.py recognises"],
-        )
+        self.assertEqual(problems, [unknown("go example.com/c v1.0.0", "LICENSE", GPL.strip())])
+
+    def test_names_a_module_with_a_second_licence_file_that_it_does_not_know(self) -> None:
+        listing = f"example.com/d\tv1.0.0\t{self.mod_d}\n"
+        found, problems = notices.go_components(listing, self.goroot, POLICY)
+        self.assertEqual([c["name"] for c in found], ["Go standard library"])
+        self.assertEqual(problems, [unknown("go example.com/d v1.0.0", "COPYING", GPL.strip())])
+
+    def test_names_a_module_without_a_licence_file(self) -> None:
+        listing = f"example.com/e\tv1.0.0\t{self.mod_e}\n"
+        _, problems = notices.go_components(listing, self.goroot, POLICY)
+        self.assertEqual(problems, ["go example.com/e v1.0.0: ships no licence file"])
 
     def test_names_a_module_whose_licence_is_not_listed(self) -> None:
-        allowed = {k: v for k, v in ALLOWED.items() if k != "Apache-2.0"}
+        policy = notices.Policy(POLICY.licences - {"Apache-2.0"}, POLICY.templates)
         listing = f"example.com/b\tv1.2.0\t{self.mod_b}\n"
-        _, problems = notices.go_components(listing, self.goroot, allowed)
+        _, problems = notices.go_components(listing, self.goroot, policy)
         self.assertEqual(
             problems,
             ["go example.com/b v1.2.0: licence 'Apache-2.0' is not in tools/allowed-licences.txt"],
@@ -306,7 +418,7 @@ class RenderTest(unittest.TestCase):
 
     def test_notice_holds_the_licence_the_statement_and_every_component(self) -> None:
         go, web = self.components()
-        spork = notices.spork_data(self.LICENSE_TEXT, "Sample is independent.")
+        spork = notices.spork_data(self.LICENSE_TEXT, "Sample is independent.", POLICY)
         text = notices.render_notice(spork, go, web)
         self.assertTrue(text.startswith("Spork\nCopyright (c) 2026 Sample Authors\n"))
         self.assertIn("Spork is under the MIT licence.", text)
@@ -318,8 +430,13 @@ class RenderTest(unittest.TestCase):
         self.assertEqual(text, notices.render_notice(spork, go, web))
 
     def test_spork_data_needs_one_copyright_line(self) -> None:
+        text = self.LICENSE_TEXT.replace(HOLDER, f"{HOLDER}\nCopyright (c) 2026 Other Sample Authors")
         with self.assertRaises(notices.InputError):
-            notices.spork_data(self.LICENSE_TEXT.replace("Copyright", "Held"), "S.")
+            notices.spork_data(text, "S.", POLICY)
+
+    def test_spork_data_needs_exactly_an_allowed_licence(self) -> None:
+        with self.assertRaises(notices.InputError):
+            notices.spork_data(f"{self.LICENSE_TEXT}\n\n{RIDER}", "S.", POLICY)
 
     def test_replaces_the_statement_between_the_markers(self) -> None:
         readme = f"# Title\n\n{notices.START}\nold text\n{notices.END}\n"

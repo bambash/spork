@@ -1,12 +1,30 @@
-# The licences that a third-party component of Spork may carry, by SPDX
-# identifier. One identifier per line. "text-optional" after an identifier
-# means that a package under it may ship without a licence file, because the
-# licence asks for no notice. Add an identifier only after a review of its
-# terms against the MIT licence of Spork. tools/notices.py reads this file.
+# What a third-party component of Spork may carry. tools/notices.py reads this
+# file. Change it only after a review of the terms against the MIT licence of
+# Spork.
+#
+# <SPDX identifier>
+#   A licence that a component may carry. A licence file must hold the whole
+#   text of its template in tools/notices.py and nothing more. Copyright
+#   lines, case, line breaks, list markers and separator rules may differ.
+#
+# sequence <SPDX identifier> <SPDX identifier> ...
+#   A licence file may hold these licence texts one after the other, in this
+#   order, and nothing more.
+#
+# exact-text <SPDX identifier> <sha256> <reason>
+#   A reviewed licence text that matches no template. The digest is the one
+#   that tools/notices.py prints for the text. The reason is required.
+#
+# no-text <npm package> <reason>
+#   An npm package that may ship without a licence file. The reason is
+#   required.
 Apache-2.0
 BSD-2-Clause
 BSD-3-Clause
 ISC
 MIT
 OFL-1.1
-Unlicense text-optional
+Unlicense
+
+exact-text MIT eb142a351424f22011023686a7e74767c9e11125f3e01a38f488a18b0785ed8a The MIT text of go-toml v2, with the project name on a line above the copyright line.
+no-text wouter The package ships no licence file. It declares the Unlicense, which asks for no notice.
