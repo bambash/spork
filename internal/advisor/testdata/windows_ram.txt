@@ -1,0 +1,1 @@
+llama_model_load: failed to allocate 2048.00 MiB: not enough memory
