@@ -184,10 +184,19 @@ func writeProblemWith(w http.ResponseWriter, r *http.Request, p problem, f *Load
 		h.Set("Connection", "close")
 	}
 	if retryable(p.code) && (f == nil || !f.Marked) {
-		h.Set("Retry-After", retryAfterSeconds)
+		h.Set("Retry-After", retryAfterOf(f))
 	}
 	w.WriteHeader(p.status)
 	_, _ = w.Write(append(data, '\n'))
+}
+
+// retryAfterOf returns the Retry-After value of a retry answer: a longer one for
+// a load that a model conversion refuses.
+func retryAfterOf(f *LoadFailure) string {
+	if f != nil && f.Class == prepRunningClass {
+		return prepRetryAfterSeconds
+	}
+	return retryAfterSeconds
 }
 
 // writeStreamProblem ends a stream whose head is sent with the problem as

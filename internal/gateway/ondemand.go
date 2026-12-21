@@ -38,6 +38,17 @@ const (
 	loadLimit = time.Hour
 	// retryAfterSeconds is the Retry-After header of a retry answer.
 	retryAfterSeconds = "10"
+	// prepRunningClass is the failure class that the fleet gives a load on demand
+	// that a model conversion refuses.
+	prepRunningClass = "prep_running"
+	// prepRetryAfterSeconds is the Retry-After header of a load that a model
+	// conversion refuses. Spork does not know when a conversion ends, and one
+	// can run for an hour. A retry each minute costs one answer from memory, and
+	// the client gets the model within a minute of the end.
+	prepRetryAfterSeconds = "60"
+	// prepRunningText is the message of a load that a model conversion refuses.
+	// It names no path, no log and no prompt.
+	prepRunningText = "A model conversion is running, and Spork loads no model while it runs. Send the request again after the conversion ends. The Spork workbench shows the conversion."
 	// The values of the field state in the model list.
 	stateLoaded    = "loaded"
 	stateNotLoaded = "not_loaded"
@@ -773,6 +784,9 @@ func failedLoadProblem(f *LoadFailure) problem {
 	reason := strings.TrimSpace(f.Reason)
 	if reason != "" {
 		reason = " " + reason
+	}
+	if f.Class == prepRunningClass {
+		return problem{http.StatusServiceUnavailable, codeLoadFailed, prepRunningText}
 	}
 	if f.Marked {
 		when := "a short time ago"
