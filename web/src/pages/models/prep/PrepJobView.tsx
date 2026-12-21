@@ -15,10 +15,14 @@ import { Button } from "../../../ui/Button";
 import { sizeText } from "../../../ui/format";
 import { Meter } from "../../../ui/Meter";
 import { Notice } from "../../../ui/Notice";
-import { failureKey, PHASES, phaseKey, progressPercent, warningKeys } from "./prepData";
+import { currentPhaseText, failureKey, PHASES, phaseKey, progressPercent, warningKeys } from "./prepData";
 import styles from "./Prep.module.css";
 
-/** The running job: its phases, the progress, the last lines of the output, and Cancel. */
+/**
+ * The running job: its phases, the progress, the last lines of the output,
+ * and Cancel. The phase sits in a status line, so a change of phase is read
+ * out; the rest is read on demand.
+ */
 export function RunningJob({
   job,
   onCancel,
@@ -32,6 +36,9 @@ export function RunningJob({
   return (
     <div className={styles.job}>
       <h3 className={styles.subhead}>{t("prep.job.title", { source: job.source_title })}</h3>
+      <p role="status" className={styles.quiet}>
+        {currentPhaseText(t, job)}
+      </p>
       <ol className={styles.phases} aria-label={t("prep.job.phases")}>
         {PHASES.map((phase, index) => {
           const key = phaseKey(phase);
@@ -85,25 +92,29 @@ export function RunningJob({
   );
 }
 
-/** The job that ended last: its result, its failure text, and its output. */
-export function FinishedJob({ job }: { readonly job: PrepJob }) {
+/**
+ * The job that ended last: its result, its failure text, and its output.
+ * `live` says that the job ended while the page was open, so its result is
+ * announced. A result that was already over when the page opened is not.
+ * The drafter notice of a done job is shown by the history, not here.
+ */
+export function FinishedJob({ job, live }: { readonly job: PrepJob; readonly live: boolean }) {
   const t = useT();
-  const warnings = warningKeys(job.warnings);
   let result: ReactNode;
   if (job.state === PrepJobDone) {
     result = (
-      <Notice kind="success" title={t("prep.job.done", { output: job.output_name })}>
+      <Notice kind="success" live={live} title={t("prep.job.done", { output: job.output_name })}>
         {job.output_path !== "" ? <p className={styles.path}>{job.output_path}</p> : null}
         {job.pack_bytes > 0 ? <p className={styles.quiet}>{sizeText(t, job.pack_bytes)}</p> : null}
       </Notice>
     );
   } else if (job.state === PrepJobCancelled) {
-    result = <Notice kind="info" title={t("prep.job.cancelled", { source: job.source_title })} />;
+    result = <Notice kind="info" live={live} title={t("prep.job.cancelled", { source: job.source_title })} />;
   } else if (job.state === PrepJobInterrupted) {
-    result = <Notice kind="caution" title={t("prep.job.interrupted", { source: job.source_title })} />;
+    result = <Notice kind="caution" live={live} title={t("prep.job.interrupted", { source: job.source_title })} />;
   } else if (job.state === PrepJobFailed) {
     result = (
-      <Notice kind="failure" title={t("prep.job.failed", { source: job.source_title })}>
+      <Notice kind="failure" live={live} title={t("prep.job.failed", { source: job.source_title })}>
         <p>{t(failureKey(job.code))}</p>
         {job.message !== "" ? <p>{job.message}</p> : null}
         {job.detail !== "" ? <pre className={styles.log}>{job.detail}</pre> : null}
@@ -111,14 +122,14 @@ export function FinishedJob({ job }: { readonly job: PrepJob }) {
     );
   } else {
     // A state from a newer daemon: the page says so and shows no result.
-    result = <Notice kind="info" title={t("prep.job.unknownState")} />;
+    result = <Notice kind="info" live={live} title={t("prep.job.unknownState")} />;
   }
   return (
     <div className={styles.job}>
       {result}
-      {warnings.map((key) => (
-        <Notice key={key} kind="caution" title={t(key)} />
-      ))}
+      {job.state === PrepJobDone
+        ? null
+        : warningKeys(job.warnings).map((key) => <Notice key={key} kind="caution" title={t(key)} />)}
     </div>
   );
 }

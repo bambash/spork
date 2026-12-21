@@ -556,6 +556,8 @@ export const table = {
   "prep.job.phases": "Phases of the prep",
   "prep.job.meter": "Progress of the conversion",
   "prep.plan.failed": "Spork could not check this prep.",
+  "prep.plan.stale": "The choice changed. Check again before you start.",
+  "prep.job.current": "Now: {phase}",
 
   // The Engines page.
   "engines.list.title": "Known engines",

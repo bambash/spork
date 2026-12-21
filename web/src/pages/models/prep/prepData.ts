@@ -400,3 +400,22 @@ export function warningKeys(warnings: readonly string[]): StringKey[] {
     warning === PrepWarningSlowerPack ? "prep.notice.noDrafter" : "prep.job.warning.unknown",
   );
 }
+
+/**
+ * Reports whether a job ended at or after a moment, such as the time the page
+ * opened. A result that ended before the page opened is shown without an
+ * announcement; one that ended while the page was open is announced.
+ */
+export function endedAfter(job: PrepJob, moment: number): boolean {
+  if (job.ended_at === null) {
+    return false;
+  }
+  const time = Date.parse(job.ended_at);
+  return Number.isFinite(time) && time >= moment;
+}
+
+/** The text of the phase that a running job is in, or the title when the phase is not known. */
+export function currentPhaseText(t: Translate, job: PrepJob): string {
+  const key = phaseKey(job.phase);
+  return key === null ? t("prep.job.title", { source: job.source_title }) : t("prep.job.current", { phase: t(key) });
+}

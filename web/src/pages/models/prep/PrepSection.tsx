@@ -2,13 +2,15 @@
 // conversion, the start and the cancel of a job, the job that runs or ended
 // last, and the history of the jobs.
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import {
   PrepConverterDownload,
   PrepConverterNotSupported,
   PrepConverterReady,
+  PrepJobDone,
   PrepNoticeNoDrafter,
+  PrepWarningSlowerPack,
   type PrepJob,
   type PrepOverview,
   type PrepPlan,
@@ -30,6 +32,7 @@ import {
   blockerText,
   commandText,
   durationText,
+  endedAfter,
   isPrepMissing,
   jobSizeText,
   lastEndedJob,
@@ -87,7 +90,6 @@ function PlanView({
   readonly onStart: () => void;
 }) {
   const t = useT();
-  const unknown = t("prep.plan.unknown");
   const items: LeaderItem[] = [
     { label: t("prep.plan.output"), value: plan.output_name },
     { label: t("prep.plan.size"), value: sizeText(t, plan.estimate_bytes) },
@@ -100,7 +102,7 @@ function PlanView({
   return (
     <div className={styles.plan}>
       <h3 className={styles.subhead}>{t("prep.plan.title")}</h3>
-      <LeaderList items={items} unknownText={unknown} />
+      <LeaderList items={items} unknownText={t("prep.plan.unknown")} />
       {plan.output_path !== "" ? <p className={styles.path}>{plan.output_path}</p> : null}
       <Command command={commandText(plan.command)} label={t("prep.plan.command")} />
       <Notice kind="caution" title={t("prep.notice.noDrafter")} actions={<Link href="/discover">{t("prep.notice.discover")}</Link>} />
@@ -126,89 +128,131 @@ function PlanView({
   );
 }
 
-/** The history of the jobs, newest first. */
+/** The history of the jobs, newest first, and the drafter notice of a done pack that the daemon marks as slower. */
 function History({ overview }: { readonly overview: PrepOverview }) {
   const t = useT();
   if (overview.jobs.length === 0) {
     return <p className={styles.quiet}>{t("prep.history.empty")}</p>;
   }
+  const slower = overview.jobs.some(
+    (job) => job.state === PrepJobDone && job.warnings.includes(PrepWarningSlowerPack),
+  );
   return (
-    <Table caption={t("prep.history.title")}>
-      <THead>
-        <TR>
-          <TH>{t("prep.history.recipe")}</TH>
-          <TH>{t("prep.history.model")}</TH>
-          <TH>{t("prep.history.state")}</TH>
-          <TH numeric>{t("prep.history.size")}</TH>
-          <TH>{t("prep.history.date")}</TH>
-        </TR>
-      </THead>
-      <TBody>
-        {overview.jobs.map((job) => (
-          <TR key={job.id}>
-            <TD>{t(recipeKey(job.recipe_id), { id: job.recipe_id })}</TD>
-            <TD>{job.source_title}</TD>
-            <TD>{t(stateKey(job.state))}</TD>
-            <TD numeric>{jobSizeText(t, job) ?? t("reading.none")}</TD>
-            <TD>{formatDate(new Date(job.started_at)) ?? t("reading.none")}</TD>
+    <>
+      <Table caption={t("prep.history.title")}>
+        <THead>
+          <TR>
+            <TH>{t("prep.history.recipe")}</TH>
+            <TH>{t("prep.history.model")}</TH>
+            <TH>{t("prep.history.state")}</TH>
+            <TH numeric>{t("prep.history.size")}</TH>
+            <TH>{t("prep.history.date")}</TH>
           </TR>
-        ))}
-      </TBody>
-    </Table>
+        </THead>
+        <TBody>
+          {overview.jobs.map((job) => (
+            <TR key={job.id}>
+              <TD>{t(recipeKey(job.recipe_id), { id: job.recipe_id })}</TD>
+              <TD>{job.source_title}</TD>
+              <TD>{t(stateKey(job.state))}</TD>
+              <TD numeric>{jobSizeText(t, job) ?? t("reading.none")}</TD>
+              <TD>{formatDate(new Date(job.started_at)) ?? t("reading.none")}</TD>
+            </TR>
+          ))}
+        </TBody>
+      </Table>
+      {slower ? <Notice kind="caution" title={t("prep.notice.noDrafter")} /> : null}
+    </>
   );
 }
 
-/** The part of the section that needs the overview: the form, the plan, the jobs and the history. */
-function PrepBody({ overview }: { readonly overview: PrepOverview }) {
+/**
+ * The part of the section that needs the overview: the form, the plan, the
+ * jobs and the history. `openedAt` is when the page opened: a job that ended
+ * before it is shown without an announcement.
+ */
+function PrepBody({ overview, openedAt }: { readonly overview: PrepOverview; readonly openedAt: number }) {
   const t = useT();
   const sources = sourcesWithRecipes(overview);
   const running = runningJob(overview.jobs);
   const ended = lastEndedJob(overview.jobs);
   const [sourceId, setSourceId] = useState("");
   const [recipeId, setRecipeId] = useState("");
-  const [confirming, setConfirming] = useState(false);
+  /** The plan whose confirm dialog is open. The dialog starts exactly this plan. */
+  const [confirmFor, setConfirmFor] = useState<PrepPlan | null>(null);
   const [cancelling, setCancelling] = useState<PrepJob | null>(null);
   const plan = usePrepPlan();
   const start = useStartPrep();
   const cancel = useCancelPrep();
+  // A request in flight is never sent twice, even when two clicks land before the page re-renders.
+  const startInFlight = useRef(false);
+  const cancelInFlight = useRef(false);
 
   const source = sources.find((entry) => entry.model_id === sourceId) ?? sources[0] ?? null;
   const recipes = source?.recipes ?? [];
   const recipe = recipes.includes(recipeId) ? recipeId : (recipes[0] ?? "");
   const planned = plan.data;
+  // The plan on screen counts only while it is for the choice on screen. A
+  // refetch that removes the chosen model makes it stale.
+  const checked: PrepPlan | undefined =
+    planned !== undefined && source !== null && planned.model_id === source.model_id && planned.recipe_id === recipe
+      ? planned
+      : undefined;
+  const stale = planned !== undefined && checked === undefined;
+  const confirmed = confirmFor !== null && checked === confirmFor ? confirmFor : null;
+  const confirmedTitle =
+    confirmed === null ? "" : (overview.sources.find((entry) => entry.model_id === confirmed.model_id)?.title ?? confirmed.model_id);
 
   // A new choice makes the plan and the last start stale.
   const choose = (model: string, recipeChoice: string) => {
     setSourceId(model);
     setRecipeId(recipeChoice);
+    setConfirmFor(null);
     plan.reset();
     start.reset();
   };
 
   const onStart = () => {
-    if (source === null || recipe === "") {
+    if (checked === undefined || startInFlight.current) {
       return;
     }
     start.reset();
-    setConfirming(true);
+    setConfirmFor(checked);
   };
 
   const confirmStart = () => {
-    if (source === null || recipe === "") {
+    if (confirmed === null || startInFlight.current) {
       return;
     }
+    startInFlight.current = true;
     start.mutate(
-      { model_id: source.model_id, recipe_id: recipe },
+      { model_id: confirmed.model_id, recipe_id: confirmed.recipe_id },
       {
         onSuccess: () => {
-          setConfirming(false);
+          setConfirmFor(null);
           plan.reset();
+        },
+        onSettled: () => {
+          startInFlight.current = false;
         },
       },
     );
   };
 
-  const canStart = planned !== undefined && planned.blockers.length === 0 && running === null;
+  const confirmCancel = () => {
+    if (cancelling === null || cancelInFlight.current) {
+      return;
+    }
+    cancelInFlight.current = true;
+    cancel.mutate(cancelling.id, {
+      onSuccess: () => setCancelling(null),
+      onSettled: () => {
+        cancelInFlight.current = false;
+      },
+    });
+  };
+
+  const canStart = checked !== undefined && checked.blockers.length === 0 && running === null;
 
   return (
     <>
@@ -250,23 +294,31 @@ function PrepBody({ overview }: { readonly overview: PrepOverview }) {
           {refusalText(t, plan.error)}
         </Notice>
       ) : null}
-      {planned !== undefined ? <PlanView plan={planned} canStart={canStart} onStart={onStart} /> : null}
-      {confirming && planned !== undefined && source !== null ? (
+      {stale ? <Notice kind="caution" live title={t("prep.plan.stale")} /> : null}
+      {checked !== undefined ? <PlanView plan={checked} canStart={canStart} onStart={onStart} /> : null}
+      {confirmed !== null ? (
         <Dialog
           open
-          onClose={() => setConfirming(false)}
+          onClose={() => {
+            if (!start.isPending) {
+              setConfirmFor(null);
+            }
+          }}
           kind="confirm"
           title={t("prep.confirm.title")}
           actions={
             <>
-              <Button onClick={() => setConfirming(false)}>{t("prep.confirm.cancel")}</Button>
+              <Button disabled={start.isPending} onClick={() => setConfirmFor(null)}>
+                {t("prep.confirm.cancel")}
+              </Button>
               <Button variant="primary" busy={start.isPending} onClick={confirmStart}>
                 {t("prep.confirm.start")}
               </Button>
             </>
           }
         >
-          <p>{t("prep.confirm.body", { source: source.title, output: planned.output_name })}</p>
+          <p>{t("prep.confirm.body", { source: confirmedTitle, output: confirmed.output_name })}</p>
+          <p>{t("prep.notice.power")}</p>
           {start.isError ? (
             <Notice kind="failure" live title={t("prep.startFailed")}>
               {refusalText(t, start.error)}
@@ -283,26 +335,24 @@ function PrepBody({ overview }: { readonly overview: PrepOverview }) {
           }}
         />
       ) : ended !== null ? (
-        <FinishedJob job={ended} />
+        <FinishedJob job={ended} live={endedAfter(ended, openedAt)} />
       ) : null}
       {cancelling !== null ? (
         <Dialog
           open
-          onClose={() => setCancelling(null)}
+          onClose={() => {
+            if (!cancel.isPending) {
+              setCancelling(null);
+            }
+          }}
           kind="confirm"
           title={t("prep.job.cancelConfirm.title")}
           actions={
             <>
-              <Button onClick={() => setCancelling(null)}>{t("prep.job.cancelConfirm.no")}</Button>
-              <Button
-                variant="destructive"
-                busy={cancel.isPending}
-                onClick={() =>
-                  cancel.mutate(cancelling.id, {
-                    onSuccess: () => setCancelling(null),
-                  })
-                }
-              >
+              <Button disabled={cancel.isPending} onClick={() => setCancelling(null)}>
+                {t("prep.job.cancelConfirm.no")}
+              </Button>
+              <Button variant="destructive" busy={cancel.isPending} onClick={confirmCancel}>
                 {t("prep.job.cancelConfirm.yes")}
               </Button>
             </>
@@ -327,8 +377,10 @@ export function PrepSection() {
   const t = useT();
   const prep = usePrep();
   usePrepTopics();
+  // The moment the page opened. It tells a result that ended before from one that ended while the page was open.
+  const [openedAt] = useState(() => Date.now());
   let body: ReactNode;
-  if (isPrepMissing(prep.error) && prep.isError) {
+  if (prep.isError && isPrepMissing(prep.error)) {
     body = (
       <Notice kind="info" title={t("prep.notAvailable.title")}>
         {t("prep.notAvailable.body")}
@@ -358,7 +410,7 @@ export function PrepSection() {
     body = (
       <>
         <EngineLine overview={prep.data} />
-        <PrepBody overview={prep.data} />
+        <PrepBody overview={prep.data} openedAt={openedAt} />
       </>
     );
   }

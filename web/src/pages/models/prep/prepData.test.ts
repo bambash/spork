@@ -226,8 +226,8 @@ describe("durationText", () => {
 
 describe("commandText", () => {
   test("quotes an argument with a space and keeps the others", () => {
-    expect(commandText(["python", "tools/convert/convert.py", "--out", "C:/Models Dir/x.basalt"])).toBe(
-      'python tools/convert/convert.py --out "C:/Models Dir/x.basalt"',
+    expect(commandText(["python", "tools/convert/convert.py", "--out", "/models dir/x.basalt"])).toBe(
+      'python tools/convert/convert.py --out "/models dir/x.basalt"',
     );
   });
 });
