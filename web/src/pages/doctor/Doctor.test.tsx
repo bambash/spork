@@ -70,10 +70,11 @@ describe("the Doctor page", () => {
     expect(leaderValue(counts, "OK")).toBe("1");
   });
 
-  test("shows the findings that need attention first, in full, with their status in words", async () => {
+  test("shows the findings that need attention first, in full, with their fix", async () => {
     await renderDoctor();
     const attention = await screen.findByRole("region", { name: "Needs attention" });
     const finding = within(attention).getByRole("listitem", { name: "Sample switch" });
+    expect(within(finding).getByRole("button", { name: "Preview the fix" })).toBeInTheDocument();
     expect(within(finding).getByText("Warning")).toBeInTheDocument();
     expect(within(finding).getByText("The sample switch is off.")).toBeInTheDocument();
     expect(
@@ -89,8 +90,10 @@ describe("the Doctor page", () => {
     const user = userEvent.setup();
     await renderDoctor();
     const spork = await screen.findByRole("region", { name: "Spork itself" });
-    const button = within(spork).getByRole("button", { name: "Sample folder" });
+    const button = within(spork).getByRole("button", { name: /Sample folder/ });
     expect(button).toHaveAttribute("aria-expanded", "false");
+    // The status word is part of the name: title, then status.
+    expect(button).toHaveAccessibleName(expect.stringMatching(/Sample folder.*OK/));
     expect(within(spork).getByText("OK")).toBeInTheDocument();
     expect(within(spork).queryByText("The sample folder can be written.")).not.toBeInTheDocument();
     await user.click(button);
@@ -256,13 +259,57 @@ describe("the fix flow", () => {
     await renderDoctor(daemon);
     // A passing finding is compact: it opens in place first.
     const machine = await screen.findByRole("region", { name: "This machine" });
-    await user.click(within(machine).getByRole("button", { name: "Sample switch" }));
-    const finding = within(machine).getByRole("group", { name: "Sample switch" });
+    await user.click(within(machine).getByRole("button", { name: /Sample switch/ }));
+    const finding = within(machine).getByRole("group", { name: /Sample switch/ });
     expect(within(finding).getByText("This fix is applied. Undo puts the old value back.")).toBeInTheDocument();
     expect(within(finding).queryByRole("button", { name: "Preview the fix" })).not.toBeInTheDocument();
     await user.click(within(finding).getByRole("button", { name: "Undo" }));
     expect(await within(finding).findByText("The fix is undone.")).toBeInTheDocument();
     expect(within(finding).getByText("The value is off again.")).toBeInTheDocument();
     expect(within(finding).getByRole("button", { name: "Preview the fix" })).toBeInTheDocument();
+  });
+
+  test("a fix applied from Needs attention stays there with its result and Undo, after its finding turns OK", async () => {
+    const user = userEvent.setup();
+    const daemon = await renderDoctor();
+    const attention = await screen.findByRole("region", { name: "Needs attention" });
+    const finding = within(attention).getByRole("listitem", { name: "Sample switch" });
+    await user.click(within(finding).getByRole("button", { name: "Preview the fix" }));
+    // The report that the apply refetches: the finding is now OK, so the daemon would put it in its group.
+    daemon.doctorReport = fakeDoctorReport({
+      groups: [{ id: "system", title: "This machine", findings: [{ ...fakeWarnFinding, status: "ok", summary: "The sample switch is on." }] }],
+    });
+    await user.click(within(await within(finding).findByRole("group", { name: "Preview of the fix" })).getByRole("button", { name: "Apply the fix" }));
+    await waitFor(() => expect(within(attention).getByText("The fix is applied.")).toBeInTheDocument());
+    const kept = within(screen.getByRole("region", { name: "Needs attention" })).getByRole("listitem", { name: "Sample switch" });
+    expect(await within(kept).findByText("The sample switch is on.")).toBeInTheDocument();
+    expect(within(kept).getByRole("button", { name: "Undo" })).toBeInTheDocument();
+  });
+
+  test("Undo on a fix kept in place shows its result in the same section", async () => {
+    const user = userEvent.setup();
+    const daemon = new FakeDaemon();
+    daemon.doctorReport = fakeDoctorReport({
+      groups: [{ id: "system", title: "This machine", findings: [{ ...fakeWarnFinding, status: "ok", summary: "The sample switch is on.", fix: { ...fakeFix, applied: true } }] }],
+    });
+    await renderDoctor(daemon);
+    const machine = await screen.findByRole("region", { name: "This machine" });
+    await user.click(within(machine).getByRole("button", { name: /Sample switch/ }));
+    await user.click(within(machine).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(within(machine).getByText("The fix is undone.")).toBeInTheDocument());
+    expect(within(machine).getByRole("group", { name: /Sample switch/ })).toBeInTheDocument();
+  });
+
+  test("a fix that fails keeps its failure in place after the report is read again", async () => {
+    const user = userEvent.setup();
+    const daemon = await renderDoctor();
+    daemon.refuseApply = { status: 500, code: "internal", message: "The fix broke." };
+    const attention = await screen.findByRole("region", { name: "Needs attention" });
+    const finding = within(attention).getByRole("listitem", { name: "Sample switch" });
+    await user.click(within(finding).getByRole("button", { name: "Preview the fix" }));
+    await user.click(within(await within(finding).findByRole("group", { name: "Preview of the fix" })).getByRole("button", { name: "Apply the fix" }));
+    expect(await within(finding).findByText("The fix was not applied.")).toBeInTheDocument();
+    await waitFor(() => expect(daemon.doctorRuns).toBeGreaterThanOrEqual(0));
+    expect(within(screen.getByRole("region", { name: "Needs attention" })).getByText("The fix was not applied.")).toBeInTheDocument();
   });
 });

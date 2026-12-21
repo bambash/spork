@@ -1,9 +1,3 @@
-/** Opens About this Spork, as a person does. The section starts closed. */
-async function openAbout(): Promise<HTMLElement> {
-  await userEvent.setup().click(screen.getByRole("button", { name: "About this Spork" }));
-  return screen.getByRole("group", { name: "About this Spork" });
-}
-
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test } from "vitest";
@@ -25,6 +19,12 @@ import {
 import { settle, settleUntil } from "../test/sessionEnv";
 import { formatDate } from "../ui/format";
 import { Home } from "./Home";
+
+/** Opens About this Spork, as a person does. The section starts closed. */
+async function openAbout(): Promise<HTMLElement> {
+  await userEvent.setup().click(screen.getByRole("button", { name: "About this Spork" }));
+  return screen.getByRole("group", { name: "About this Spork" });
+}
 
 let current: TestApi | null = null;
 

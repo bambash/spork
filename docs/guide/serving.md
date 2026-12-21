@@ -161,15 +161,12 @@ needs a key, also from this machine, except the health check.
 **The connection is not encrypted.** Anybody who can watch the network can read the keys, the prompts, and the replies. Use this only on a network that you trust.
 
 1. Create a key, if none exists. Spork refuses a network address while no key exists.
-2. Open the **Settings** page, then **Gateway and network settings**. Under **Gateway**, set **Address** to **Every address**, or to **One
-   address** with an IP address of this machine.
-   - Save.
-   - Spork listens on the new address at once.
-   - **Base URL for clients** shows the addresses to use.
-
-3. If Windows asks whether Spork may use the network, allow it for the networks that you trust.
+2. Open the **Settings** page, then open **Gateway and network settings**.
+3. Under **Gateway**, set **Address** to **Every address**, or to **One address** with an IP address of this machine.
+4. Select **Save**. Spork listens on the new address at once. **Base URL for clients** shows the addresses to use.
+5. If Windows asks whether Spork may use the network, allow it for the networks that you trust.
    Spork changes no firewall rule.
-4. On the other machine, use the IP address of this machine, such as
+6. On the other machine, use the IP address of this machine, such as
    `http://192.0.2.10:7775/v1`. The gateway does not answer under a host name.
 
 To do the same from the command line, run these commands in this order, then restart Spork:

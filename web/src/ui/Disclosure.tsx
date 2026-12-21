@@ -26,6 +26,8 @@ export interface DisclosureProps {
   /** The heading level of the section variant. Default: 2. */
   readonly headingLevel?: 2 | 3 | 4 | undefined;
   readonly id?: string | undefined;
+  /** Shown inside the button, after the name, so it is part of the accessible name: for example, a status word. */
+  readonly status?: ReactNode;
   /** Shown beside the button, outside its name: for example, how many values changed. */
   readonly aside?: ReactNode;
   readonly children?: ReactNode;
@@ -48,6 +50,7 @@ export function Disclosure({
   variant = "inline",
   headingLevel = 2,
   id,
+  status,
   aside,
   children,
 }: DisclosureProps) {
@@ -96,6 +99,7 @@ export function Disclosure({
     >
       <IconChevronRight size={16} className={styles.chevron} />
       <span className={styles.name}>{label}</span>
+      {status !== undefined ? <span className={styles.status}>{status}</span> : null}
       {problems > 0 ? (
         <span className={styles.problems}>
           <IconFailure size={16} label={t("field.error")} />

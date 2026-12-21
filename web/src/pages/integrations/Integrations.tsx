@@ -4,6 +4,7 @@ import { Button } from "../../ui/Button";
 import { Disclosure } from "../../ui/Disclosure";
 import { EmptyState } from "../../ui/EmptyState";
 import { Link } from "../../ui/Link";
+import { formatAmount } from "../../ui/format";
 import { Notice } from "../../ui/Notice";
 import { Spinner } from "../../ui/Spinner";
 import { isNotAvailable, readyInstance, useFleet } from "../serve/fleet";
@@ -85,7 +86,7 @@ export function Integrations() {
       {notFound.length > 0 ? (
         <Disclosure
           variant="section"
-          label={t("integrations.notFound.title", { count: String(notFound.length) })}
+          label={t("integrations.notFound.title", { count: formatAmount(notFound.length) })}
           lazy
         >
           <Cards items={notFound} readOnly={data.read_only} />

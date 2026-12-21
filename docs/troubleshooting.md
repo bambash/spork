@@ -96,7 +96,7 @@ Other answers:
   - While nothing changes, Spork answers this at once for 15 minutes and does not try again.
   - Load the model on the **Serve** page: a load that a person starts always tries.
 - **`model_not_on_demand`** from the gateway: the model belongs to an engine that does not load on
-  demand. Load it on the **Serve** page, or add its engine under **Load on demand** on the **Settings** page.
+  demand. Load it on the **Serve** page, or add its engine under **Load on demand**. That control is in **Gateway and network settings** on the **Settings** page, so open that section first.
 - **`key_scope`** from the gateway: the key has the scope `inference` and cannot start a load. Load
   the model first, or use a key with the scope `inference+models`.
 

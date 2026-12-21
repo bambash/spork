@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
+import { DoctorFail, DoctorWarn, type DoctorFinding } from "../../api/types.gen";
 import { useT } from "../../strings";
 import { Button } from "../../ui/Button";
 import { COPIED_MS } from "../../ui/Command";
@@ -12,21 +13,26 @@ import { Section } from "../../ui/Section";
 import { Spinner } from "../../ui/Spinner";
 import { isNotAvailable } from "../serve/fleet";
 import { messageOf } from "../serve/Serve";
-import { DoctorFail, DoctorWarn, type DoctorFinding } from "../../api/types.gen";
-import {
-  attentionFindings,
-  countByStatus,
-  gradeOf,
-  reportText,
-  STATUS_ORDER,
-  statusView,
-  useDoctorReport,
-  useRunDoctor,
-} from "./report";
 import { Finding } from "./Finding";
+import type { FixOutcome } from "./FixFlow";
+import { countByStatus, gradeOf, reportText, STATUS_ORDER, statusView, useDoctorReport, useRunDoctor } from "./report";
 import styles from "./Doctor.module.css";
 
 type CopyState = "idle" | "copied" | "byHand";
+
+/** The place of the findings that need attention. A group has its own id. */
+const ATTENTION_PLACE = "#attention";
+
+/** What the page keeps for a fix that the person used: where its finding sits, and the result of the last step. */
+interface FixHold {
+  readonly place: string;
+  readonly outcome: FixOutcome | null;
+}
+
+/** The order of the findings that need attention: a failure before a warning. */
+function attentionRank(finding: DoctorFinding): number {
+  return finding.status === DoctorFail ? 0 : finding.status === DoctorWarn ? 1 : 2;
+}
 
 /** A finding needs attention when its status is warn or fail. */
 function needsAttention(finding: DoctorFinding): boolean {
@@ -104,6 +110,21 @@ export function Doctor() {
   const t = useT();
   const report = useDoctorReport();
   const run = useRunDoctor();
+  // A finding whose fix the person used stays where it is, with its result, for as long as the page is open.
+  const [holds, setHolds] = useState<Readonly<Record<string, FixHold>>>({});
+  const holdFix = useCallback(
+    (check: string, place: string) =>
+      setHolds((previous) => (previous[check] ? previous : { ...previous, [check]: { place, outcome: null } })),
+    [],
+  );
+  const setFixOutcome = useCallback(
+    (check: string, outcome: FixOutcome | null) =>
+      setHolds((previous) => ({
+        ...previous,
+        [check]: { place: previous[check]?.place ?? ATTENTION_PLACE, outcome },
+      })),
+    [],
+  );
 
   if (report.isError && isNotAvailable(report.error)) {
     return (
@@ -141,11 +162,24 @@ export function Doctor() {
   }
 
   const counts = countByStatus(data);
-  const attention = attentionFindings(data);
+  // Each finding sits in the place it was used in, or else where its status puts it.
+  const placeOf = (finding: DoctorFinding, groupId: string): string =>
+    holds[finding.check]?.place ?? (needsAttention(finding) ? ATTENTION_PLACE : groupId);
+  const fixProps = (finding: DoctorFinding, place: string) => ({
+    fixOutcome: holds[finding.check]?.outcome ?? null,
+    onFixUse: () => holdFix(finding.check, place),
+    onFixOutcome: (outcome: FixOutcome | null) => setFixOutcome(finding.check, outcome),
+  });
+  const placed = data.groups.flatMap((group) =>
+    group.findings.map((finding) => ({ finding, group: group.id, place: placeOf(finding, group.id) })),
+  );
+  const attention = placed
+    .filter((item) => item.place === ATTENTION_PLACE)
+    .sort((a, b) => attentionRank(a.finding) - attentionRank(b.finding));
   // A group shows its findings that do not need attention. Those are compact.
   const others = data.groups
-    .map((group) => ({ ...group, findings: group.findings.filter((finding) => !needsAttention(finding)) }))
-    .filter((group) => group.findings.length > 0);
+    .map((group) => ({ ...group, items: placed.filter((item) => item.place === group.id) }))
+    .filter((group) => group.items.length > 0);
   return (
     <div className={styles.doctor}>
       <div className={styles.summary}>
@@ -178,8 +212,8 @@ export function Doctor() {
       <Section title={t("doctor.attention.title")}>
         {attention.length > 0 ? (
           <ul className={styles.findings}>
-            {attention.map((finding) => (
-              <Finding key={finding.check} finding={finding} />
+            {attention.map(({ finding }) => (
+              <Finding key={finding.check} finding={finding} {...fixProps(finding, ATTENTION_PLACE)} />
             ))}
           </ul>
         ) : (
@@ -189,8 +223,8 @@ export function Doctor() {
       {others.map((group) => (
         <Section key={group.id} title={group.title}>
           <ul className={styles.findings}>
-            {group.findings.map((finding) => (
-              <Finding key={finding.check} finding={finding} compact />
+            {group.items.map(({ finding }) => (
+              <Finding key={finding.check} finding={finding} compact {...fixProps(finding, group.id)} />
             ))}
           </ul>
         </Section>

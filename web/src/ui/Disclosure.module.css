@@ -70,6 +70,11 @@
   min-width: 0;
 }
 
+.status {
+  display: inline-flex;
+  min-width: 0;
+}
+
 .problems {
   display: inline-flex;
   align-items: center;

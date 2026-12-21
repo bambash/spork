@@ -21,10 +21,18 @@ export function listensBeyond(host: string): boolean {
   return !(host === "localhost" || host === "::1" || host.startsWith("127."));
 }
 
+/** The host of a bound address, such as 127.0.0.1:7777 or [::]:7776. */
+export function hostOfBound(address: string): string {
+  const cut = address.lastIndexOf(":");
+  return (cut < 0 ? address : address.slice(0, cut)).replace(/^\[|\]$/g, "");
+}
+
 /** The facts of the gateway and the workbench that need a decision. */
 export interface NetworkFacts {
-  /** The gateway or the workbench listens beyond this machine. */
+  /** The saved host listens beyond this machine. It opens the section. */
   readonly beyond: boolean;
+  /** The address that is bound now listens beyond this machine, and no fallback holds it on this machine. */
+  readonly bound: boolean;
   /** The count of problems: a failed read or a fallback notice. */
   readonly problems: number;
 }
@@ -37,12 +45,15 @@ export function networkFacts(
   const beyond =
     (gateway.data !== undefined && listensBeyond(gateway.data.host)) ||
     (controls.data !== undefined && listensBeyond(controls.data.host));
+  const boundBeyond = (data: { readonly bound_addr: string; readonly lan_fallback?: boolean | undefined } | undefined) =>
+    data !== undefined && data.bound_addr !== "" && data.lan_fallback !== true && listensBeyond(hostOfBound(data.bound_addr));
+  const bound = boundBeyond(gateway.data) || boundBeyond(controls.data);
   const problems =
     (gateway.failed ? 1 : 0) +
     (controls.failed ? 1 : 0) +
     (gateway.data?.lan_fallback === true ? 1 : 0) +
     (controls.data?.lan_fallback === true || controls.data?.lan_fallback_reason === LANFallbackCertificate ? 1 : 0);
-  return { beyond, problems };
+  return { beyond, bound, problems };
 }
 
 /**
@@ -65,11 +76,17 @@ export function Settings() {
     },
     { data: controls.data, failed: controls.isError },
   );
-  const open = chosen ?? (facts.beyond || facts.problems > 0);
+  const wantOpen = facts.beyond || facts.problems > 0;
+  // Once a fact opens the section, it stays open until the person closes it.
+  const [opened, setOpened] = useState(false);
+  if (wantOpen && !opened) {
+    setOpened(true);
+  }
+  const open = chosen ?? (opened || wantOpen);
 
   return (
     <div className={styles.settings}>
-      {facts.beyond ? <p className={styles.quiet}>{t("settings.network.open")}</p> : null}
+      {facts.bound ? <p className={styles.quiet}>{t("settings.network.open")}</p> : null}
       <Section title={t("settings.connect.title")}>
         <GatewayStatus />
         <p className={styles.quiet}>

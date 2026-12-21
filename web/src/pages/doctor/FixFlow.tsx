@@ -9,15 +9,15 @@ import { messageOf } from "../serve/Serve";
 import { isTokenInvalid, useApplyFix, usePreviewFix, useUndoFix } from "./report";
 import styles from "./Doctor.module.css";
 
-/** What the last step of the flow ended with. */
-type Outcome =
+/** What the last step of the flow ended with. The page keeps it for each finding. */
+export type FixOutcome =
   | { readonly kind: "applied"; readonly result: DoctorFixResult }
   | { readonly kind: "undone"; readonly result: DoctorFixResult }
   | { readonly kind: "expired" }
   | { readonly kind: "failed"; readonly title: StringKey; readonly error: unknown };
 
 /** The notice for the outcome of the last step. It is live: it says what just happened. */
-function OutcomeNotice({ outcome }: { readonly outcome: Outcome }) {
+function OutcomeNotice({ outcome }: { readonly outcome: FixOutcome }) {
   const t = useT();
   switch (outcome.kind) {
     case "applied":
@@ -51,6 +51,12 @@ function OutcomeNotice({ outcome }: { readonly outcome: Outcome }) {
 export interface FixFlowProps {
   /** The fix of the finding, as the last report gives it. */
   readonly fix: DoctorFix;
+  /** The result of the last step, kept by the page for this finding. */
+  readonly outcome: FixOutcome | null;
+  /** Called when the person starts the flow: the finding then stays where it is. */
+  readonly onUse: () => void;
+  /** Called with the result of each step. */
+  readonly onOutcome: (outcome: FixOutcome | null) => void;
 }
 
 /**
@@ -60,22 +66,22 @@ export interface FixFlowProps {
  * every other failed apply, asks for a new preview. The token lives in this
  * component only.
  */
-export function FixFlow({ fix }: FixFlowProps) {
+export function FixFlow({ fix, outcome, onUse, onOutcome }: FixFlowProps) {
   const t = useT();
   const previewFix = usePreviewFix();
   const applyFix = useApplyFix();
   const undoFix = useUndoFix();
   const [preview, setPreview] = useState<DoctorFixPreview | null>(null);
-  const [outcome, setOutcome] = useState<Outcome | null>(null);
   // The last step of this flow wins over the report, which is read again
   // after the step and may arrive later.
   const applied = outcome?.kind === "applied" ? true : outcome?.kind === "undone" ? false : fix.applied;
 
   const startPreview = (): void => {
-    setOutcome(null);
+    onUse();
+    onOutcome(null);
     previewFix.mutate(fix.id, {
       onSuccess: (answer) => setPreview(answer),
-      onError: (error) => setOutcome({ kind: "failed", title: "doctor.fix.previewFailed", error }),
+      onError: (error) => onOutcome({ kind: "failed", title: "doctor.fix.previewFailed", error }),
     });
   };
 
@@ -85,23 +91,22 @@ export function FixFlow({ fix }: FixFlowProps) {
       {
         onSuccess: (result) => {
           setPreview(null);
-          setOutcome({ kind: "applied", result });
+          onOutcome({ kind: "applied", result });
         },
         onError: (error) => {
           setPreview(null);
-          setOutcome(
-            isTokenInvalid(error) ? { kind: "expired" } : { kind: "failed", title: "doctor.fix.applyFailed", error },
-          );
+          onOutcome(isTokenInvalid(error) ? { kind: "expired" } : { kind: "failed", title: "doctor.fix.applyFailed", error });
         },
       },
     );
   };
 
   const undo = (): void => {
-    setOutcome(null);
+    onUse();
+    onOutcome(null);
     undoFix.mutate(fix.id, {
-      onSuccess: (result) => setOutcome({ kind: "undone", result }),
-      onError: (error) => setOutcome({ kind: "failed", title: "doctor.fix.undoFailed", error }),
+      onSuccess: (result) => onOutcome({ kind: "undone", result }),
+      onError: (error) => onOutcome({ kind: "failed", title: "doctor.fix.undoFailed", error }),
     });
   };
 

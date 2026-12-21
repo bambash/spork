@@ -16,10 +16,11 @@ You need:
 ## Turn on network mode
 
 1. On the laptop, run `spork password set`. Type the password twice.
-2. Set the workbench address. Use one of these methods:
-   - On the **Settings** page, open **Gateway and network settings**. Set **Workbench address** to **Every network address**, and select **Save**.
-   - In a terminal, run `spork config set control.lan true`, then run `spork config set control.host 0.0.0.0`.
-3. Run `spork restart`. The change takes effect at the next start.
+2. On the **Settings** page, open **Gateway and network settings**.
+3. Set **Workbench address** to **Every network address**, and select **Save**.
+4. Run `spork restart`. The change takes effect at the next start.
+
+To set the address in a terminal instead, run `spork config set control.lan true`, then run `spork config set control.host 0.0.0.0`.
 
 Spork keeps the workbench on this machine when no password is set.
 
