@@ -51,7 +51,17 @@ func TestPortTableHolders(t *testing.T) {
 		{"all interfaces, IPv4 ask", []winsys.TCPListener{row("0.0.0.0", port, 10)},
 			nil, nil, "127.0.0.1", []PortHolder{{PID: 10}}},
 		{"all IPv6 interfaces, IPv4 ask", []winsys.TCPListener{row("::", port, 11)},
-			nil, nil, "127.0.0.1", []PortHolder{{PID: 11}}},
+			nil, nil, "127.0.0.1", []PortHolder{{PID: 11, Likely: true}}},
+		{"all IPv6 interfaces, IPv4 wildcard ask", []winsys.TCPListener{row("::", port, 11)},
+			nil, nil, "0.0.0.0", []PortHolder{{PID: 11, Likely: true}}},
+		{"all IPv6 interfaces, IPv6 ask", []winsys.TCPListener{row("::", port, 12)},
+			nil, nil, "::1", []PortHolder{{PID: 12}}},
+		{"IPv6 wildcard and IPv4 wildcard of one process", []winsys.TCPListener{
+			row("::", port, 13), row("0.0.0.0", port, 13)},
+			nil, nil, "127.0.0.1", []PortHolder{{PID: 13}}},
+		{"exact address beats the likely wildcard", []winsys.TCPListener{
+			row("::", port, 14), row("127.0.0.1", port, 14)},
+			nil, nil, "127.0.0.1", []PortHolder{{PID: 14}}},
 		{"all IPv4 interfaces, IPv6 ask", []winsys.TCPListener{row("0.0.0.0", port, 10)},
 			nil, nil, "::1", nil},
 		{"ask all interfaces, loopback held", []winsys.TCPListener{row("127.0.0.1", port, 10)},
@@ -140,12 +150,20 @@ func TestHolderWords(t *testing.T) {
 		{"no holder", nil, "", ""},
 		{"this daemon", []PortHolder{{PID: 10, Image: "x.test.exe", Self: true}},
 			"this Spork daemon", "Set gateway.port to a port that no other listener of this daemon uses."},
-		{"another daemon", []PortHolder{{PID: 77, Image: "SPORK.EXE"}},
-			"another Spork daemon (SPORK.EXE, process ID 77)", "Stop that daemon, or set gateway.port to another port."},
+		{"a program named spork.exe is not this daemon", []PortHolder{{PID: 77, Image: "spork.exe"}},
+			"spork.exe (process ID 77)", "Stop that program, or set gateway.port to another port."},
 		{"a named program", []PortHolder{{PID: 4120, Image: "node.exe"}},
 			"node.exe (process ID 4120)", "Stop that program, or set gateway.port to another port."},
-		{"an unnamed program", []PortHolder{{PID: 4}},
-			"a program with process ID 4", "Stop that program, or set gateway.port to another port."},
+		{"an unnamed program", []PortHolder{{PID: 4120}},
+			"a program with process ID 4120", "Stop that program, or set gateway.port to another port."},
+		{"the System process", []PortHolder{{PID: 4, Image: "System"}},
+			"Windows (the System process, process ID 4)", "Set gateway.port to another port."},
+		{"the System process without a name", []PortHolder{{PID: 4}},
+			"Windows (the System process, process ID 4)", "Set gateway.port to another port."},
+		{"this process sorts second", []PortHolder{{PID: 10, Image: "node.exe"}, {PID: 20, Image: "daemon.test.exe", Self: true}},
+			"node.exe (process ID 10)", "Stop that program, or set gateway.port to another port."},
+		{"this process sorts first, one other", []PortHolder{{PID: 20, Image: "daemon.test.exe", Self: true}, {PID: 10, Image: "node.exe"}},
+			"this Spork daemon and 1 other program", "Set gateway.port to a port that no other listener of this daemon uses."},
 		{"two programs", []PortHolder{{PID: 10, Image: "node.exe"}, {PID: 11, Image: "go.exe"}},
 			"node.exe (process ID 10) and 1 other program", "Stop those programs, or set gateway.port to another port."},
 		{"three programs", []PortHolder{{PID: 10, Image: "node.exe"}, {PID: 11}, {PID: 12}},
@@ -272,5 +290,81 @@ func TestBindFailureKeepsTheMessageWithoutAHolder(t *testing.T) {
 				t.Error("the message shows the lookup error")
 			}
 		})
+	}
+}
+
+func TestHolderUse(t *testing.T) {
+	if got := HolderUse(nil); got != "" {
+		t.Errorf("no holder: HolderUse = %q, want empty", got)
+	}
+	if got := HolderUse([]PortHolder{{PID: 4120, Image: "node.exe"}}); got != "is in use by" {
+		t.Errorf("certain holder: HolderUse = %q, want %q", got, "is in use by")
+	}
+	if got := HolderUse([]PortHolder{{PID: 4120, Image: "node.exe", Likely: true}}); got != "is in use, probably by" {
+		t.Errorf("likely holder: HolderUse = %q, want %q", got, "is in use, probably by")
+	}
+}
+
+func TestBindFailureWordings(t *testing.T) {
+	tests := []struct {
+		name    string
+		holders []PortHolder
+		want    string
+	}{
+		{"likely holder", []PortHolder{{PID: 4120, Image: "node.exe", Likely: true}},
+			"The address 127.0.0.1:7775 is in use, probably by node.exe (process ID 4120). Stop that program, or set gateway.port to another port."},
+		{"the System process", []PortHolder{{PID: 4, Image: "System"}},
+			"The address 127.0.0.1:7775 is in use by Windows (the System process, process ID 4). Set gateway.port to another port."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := &scripted{fail: func(address string, _ int) error {
+				if address == "127.0.0.1:7775" {
+					return inUse(address)
+				}
+				return nil
+			}}
+			b, _, _ := newBinder(s)
+			b.holders = &fakeHolders{found: tt.holders}
+			_, err := b.listen(context.Background(), "127.0.0.1", 7775)
+			var ge *Error
+			if !errors.As(err, &ge) || ge.Code != CodePortInUse {
+				t.Fatalf("error = %v, want code %s", err, CodePortInUse)
+			}
+			if ge.Message != tt.want {
+				t.Errorf("message = %q, want %q", ge.Message, tt.want)
+			}
+		})
+	}
+}
+
+func TestBindFailureSkipsPortZero(t *testing.T) {
+	f := &fakeHolders{found: []PortHolder{{PID: 4120, Image: "node.exe"}}}
+	b, _, _ := newBinder(&scripted{})
+	b.holders = f
+	err := b.bindFailure(context.Background(), "127.0.0.1", 0, inUse("x"))
+	var ge *Error
+	if !errors.As(err, &ge) || ge.Code != CodePortInUse {
+		t.Fatalf("error = %v, want code %s", err, CodePortInUse)
+	}
+	if want := "Another program holds 127.0.0.1:0. Close that program, or set gateway.port to a free port."; ge.Message != want {
+		t.Errorf("message = %q, want %q", ge.Message, want)
+	}
+	if len(f.asked) != 0 {
+		t.Errorf("the lookup ran for port 0: asked %v", f.asked)
+	}
+}
+
+func TestPortTableOutOfRange(t *testing.T) {
+	for _, port := range []int{0, -1, 65536} {
+		called := false
+		pt := PortTable{Listeners: func() ([]winsys.TCPListener, error) { called = true; return nil, nil }}
+		got, err := pt.Holders(context.Background(), netip.MustParseAddr("127.0.0.1"), port)
+		if err != nil || got != nil {
+			t.Errorf("port %d: Holders = %v, %v; want nil, nil", port, got, err)
+		}
+		if called {
+			t.Errorf("port %d: the tables were read", port)
+		}
 	}
 }

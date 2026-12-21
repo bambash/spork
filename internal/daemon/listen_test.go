@@ -108,11 +108,33 @@ func TestPortInUseNamesTheHolders(t *testing.T) {
 		wantHolders []map[string]any
 	}{
 		{
-			name:        "another Spork daemon",
+			name:        "a program named spork.exe is not this daemon",
 			cause:       &gateway.PortHeld{Holders: []gateway.PortHolder{{PID: 77, Image: "spork.exe"}}, Err: bindErr},
 			setting:     "gateway.port",
-			wantMsg:     "Port 7 is in use by another Spork daemon (spork.exe, process ID 77). Stop that daemon, or set gateway.port to another port.",
+			wantMsg:     "Port 7 is in use by spork.exe (process ID 77). Stop that program, or set gateway.port to another port.",
 			wantHolders: []map[string]any{{"pid": 77, "image": "spork.exe"}},
+		},
+		{
+			name:        "the System process",
+			cause:       &gateway.PortHeld{Holders: []gateway.PortHolder{{PID: 4, Image: "System"}}, Err: bindErr},
+			setting:     "control.port",
+			wantMsg:     "Port 7 is in use by Windows (the System process, process ID 4). Set control.port to another port.",
+			wantHolders: []map[string]any{{"pid": 4, "image": "System"}},
+		},
+		{
+			name:        "a likely holder",
+			cause:       &gateway.PortHeld{Holders: []gateway.PortHolder{{PID: 4120, Image: "node.exe", Likely: true}}, Err: bindErr},
+			setting:     "control.port",
+			wantMsg:     "Port 7 is in use, probably by node.exe (process ID 4120). Stop that program, or set control.port to another port.",
+			wantHolders: []map[string]any{{"pid": 4120, "image": "node.exe"}},
+		},
+		{
+			name: "this process sorts second and is not counted",
+			cause: &gateway.PortHeld{Holders: []gateway.PortHolder{
+				{PID: 10, Image: "node.exe"}, {PID: 20, Image: "daemon.test.exe", Self: true}}, Err: bindErr},
+			setting:     "control.port",
+			wantMsg:     "Port 7 is in use by node.exe (process ID 10). Stop that program, or set control.port to another port.",
+			wantHolders: []map[string]any{{"pid": 10, "image": "node.exe"}, {"pid": 20, "image": "daemon.test.exe"}},
 		},
 		{
 			name:        "this daemon",
@@ -123,10 +145,10 @@ func TestPortInUseNamesTheHolders(t *testing.T) {
 		},
 		{
 			name:        "a program without an image name",
-			cause:       &gateway.PortHeld{Holders: []gateway.PortHolder{{PID: 4}}, Err: bindErr},
+			cause:       &gateway.PortHeld{Holders: []gateway.PortHolder{{PID: 4120}}, Err: bindErr},
 			setting:     "control.port",
-			wantMsg:     "Port 7 is in use by a program with process ID 4. Stop that program, or set control.port to another port.",
-			wantHolders: []map[string]any{{"pid": 4}},
+			wantMsg:     "Port 7 is in use by a program with process ID 4120. Stop that program, or set control.port to another port.",
+			wantHolders: []map[string]any{{"pid": 4120}},
 		},
 		{
 			name: "a gateway error that wraps the holders",
@@ -165,5 +187,24 @@ func TestPortInUseNamesTheHolders(t *testing.T) {
 				t.Error("the error does not wrap its cause")
 			}
 		})
+	}
+}
+
+func TestListenExclusiveHostNotAnIPAddress(t *testing.T) {
+	port := holdPort(t)
+	f := &fakeHolders{found: []gateway.PortHolder{{PID: 4120, Image: "node.exe"}}}
+
+	_, err := listenExclusiveWith(callContext(t), newFakeClock(), f, "localhost", port, "control.port")
+	var de *Error
+	if !errors.As(err, &de) || de.Code != CodePortInUse {
+		t.Fatalf("error = %v, want code %s", err, CodePortInUse)
+	}
+	wantMsg := "Port " + strconv.Itoa(port) + " is in use by another program, or Windows keeps it for itself. " +
+		"Stop the program that holds it, or set control.port to another port."
+	if de.Message != wantMsg {
+		t.Errorf("message = %q, want %q", de.Message, wantMsg)
+	}
+	if len(f.asked) != 0 {
+		t.Errorf("the lookup ran for a host that is not an IP address: asked %v", f.asked)
 	}
 }

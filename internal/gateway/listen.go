@@ -262,7 +262,7 @@ func (b *binder) bindFailure(ctx context.Context, ip string, port int, err error
 		var held *PortHeld
 		if errors.As(err, &held) {
 			who, todo := HolderWords(held.Holders, "gateway.port")
-			message = "The address " + where + " is in use by " + who + ". " + todo
+			message = "The address " + where + " " + HolderUse(held.Holders) + " " + who + ". " + todo
 		}
 		return &Error{Code: CodePortInUse, Message: message, Err: err}
 	}
@@ -288,6 +288,10 @@ type PortHolder struct {
 	Image string
 	// Self is true when the holder is this process.
 	Self bool
+	// Likely is true when the holder matches the address only through the
+	// IPv6 wildcard [::]. The table does not say whether that socket also
+	// takes IPv4, so the message says "probably".
+	Likely bool
 }
 
 // PortHolders finds the programs whose listening sockets make a bind of
@@ -312,7 +316,8 @@ type PortTable struct {
 // Holders returns the holders of addr with the port: those on the same
 // address first, then those on an address of every interface, each by
 // process ID. A holder that the snapshot does not list, or a failed
-// snapshot, gives an empty Image. A port that nobody holds gives nil.
+// snapshot, gives an empty Image. A port that nobody holds gives nil. A port
+// outside 1 to 65535 gives nil without a read of the tables.
 func (t PortTable) Holders(ctx context.Context, addr netip.Addr, port int) ([]PortHolder, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -335,17 +340,26 @@ func (t PortTable) Holders(ctx context.Context, addr netip.Addr, port int) ([]Po
 		return nil, fmt.Errorf("find the holder of port %d: %w", port, err)
 	}
 	addr = addr.Unmap()
-	rank := map[uint32]int{}
+	type match struct {
+		rank   int
+		likely bool
+	}
+	matches := map[uint32]match{}
 	for _, row := range rows {
-		r, ok := blocks(row, addr, port)
+		rank, likely, ok := blocks(row, addr, port)
 		if !ok || row.PID == 0 {
 			continue
 		}
-		if old, seen := rank[row.PID]; !seen || r < old {
-			rank[row.PID] = r
+		old, seen := matches[row.PID]
+		switch {
+		case !seen || rank < old.rank:
+			matches[row.PID] = match{rank, likely}
+		case rank == old.rank && !likely:
+			// A certain match of the same rank outranks a likely one.
+			matches[row.PID] = match{rank, false}
 		}
 	}
-	if len(rank) == 0 {
+	if len(matches) == 0 {
 		return nil, nil
 	}
 	images := map[uint32]string{}
@@ -354,12 +368,12 @@ func (t PortTable) Holders(ctx context.Context, addr netip.Addr, port int) ([]Po
 			images[p.PID] = imageName(p.Exe)
 		}
 	}
-	out := make([]PortHolder, 0, len(rank))
-	for pid := range rank {
-		out = append(out, PortHolder{PID: pid, Image: images[pid], Self: pid == self})
+	out := make([]PortHolder, 0, len(matches))
+	for pid, m := range matches {
+		out = append(out, PortHolder{PID: pid, Image: images[pid], Self: pid == self, Likely: m.likely})
 	}
 	slices.SortFunc(out, func(a, b PortHolder) int {
-		if c := cmp.Compare(rank[a.PID], rank[b.PID]); c != 0 {
+		if c := cmp.Compare(matches[a.PID].rank, matches[b.PID].rank); c != 0 {
 			return c
 		}
 		return cmp.Compare(a.PID, b.PID)
@@ -368,23 +382,27 @@ func (t PortTable) Holders(ctx context.Context, addr netip.Addr, port int) ([]Po
 }
 
 // blocks reports whether a listening socket makes a bind of addr with the
-// port fail, and ranks it: 0 for the same address, 1 for an overlap through
-// an address of every interface. A socket on [::] can take IPv4 too, so it
-// counts for every address; 0.0.0.0 counts for IPv4 only.
-func blocks(row winsys.TCPListener, addr netip.Addr, port int) (int, bool) {
+// port fail. It ranks the socket: 0 for the same address, 1 for an overlap
+// through an address of every interface. A [::] socket can take IPv4 too, so
+// it counts for every address. For an IPv4 address the table does not say
+// whether [::] takes it, so that match is likely, not certain. A 0.0.0.0
+// socket counts for IPv4 only, and that match is certain.
+func blocks(row winsys.TCPListener, addr netip.Addr, port int) (rank int, likely, ok bool) {
 	if int(row.Port) != port {
-		return 0, false
+		return 0, false, false
 	}
 	a := row.Address.Unmap()
 	switch {
 	case a == addr:
-		return 0, true
-	case a.IsUnspecified() && (a.Is6() || addr.Is4()):
-		return 1, true
+		return 0, false, true
+	case a.IsUnspecified() && a.Is6():
+		return 1, addr.Is4(), true
+	case a.IsUnspecified() && addr.Is4():
+		return 1, false, true
 	case addr.IsUnspecified() && a.Is4() == addr.Is4():
-		return 1, true
+		return 1, false, true
 	}
-	return 0, false
+	return 0, false, false
 }
 
 // imageName keeps the file name of a program and drops any folder, so no
@@ -428,14 +446,41 @@ func HeldBy(ctx context.Context, holders PortHolders, addr netip.Addr, port int,
 	return &PortHeld{Holders: found, Err: err}
 }
 
+// systemPID is the process ID of the System process of Windows. Windows does
+// not let a user stop it, so a message does not tell the user to stop it.
+const systemPID = 4
+
+// HolderUse returns the verb of a message that names the holders of an
+// address. It is "is in use, probably by" when the first holder is only a
+// likely match, and "is in use by" otherwise. It returns "" for no holder.
+func HolderUse(holders []PortHolder) string {
+	switch {
+	case len(holders) == 0:
+		return ""
+	case holders[0].Likely:
+		return "is in use, probably by"
+	}
+	return "is in use by"
+}
+
 // HolderWords returns the words of a message that name the holders of a
 // port, and the sentence that says what to do, with setting as the key of
 // the setting that moves the port. Both are empty for no holder.
+//
+// The first holder is named. The count of other programs leaves out this
+// process: a holder that is this process is never counted, so a message
+// never says "1 other program" for it.
 func HolderWords(holders []PortHolder, setting string) (who, todo string) {
 	if len(holders) == 0 {
 		return "", ""
 	}
-	first, others := holders[0], len(holders)-1
+	first := holders[0]
+	others := 0
+	for _, h := range holders[1:] {
+		if !h.Self {
+			others++
+		}
+	}
 	stop := "Stop that program"
 	if others > 0 {
 		stop = "Stop those programs"
@@ -444,9 +489,9 @@ func HolderWords(holders []PortHolder, setting string) (who, todo string) {
 	case first.Self:
 		who = "this Spork daemon"
 		todo = "Set " + setting + " to a port that no other listener of this daemon uses."
-	case strings.EqualFold(first.Image, sporkImage):
-		who = fmt.Sprintf("another Spork daemon (%s, process ID %d)", first.Image, first.PID)
-		todo = "Stop that daemon, or set " + setting + " to another port."
+	case first.PID == systemPID:
+		who = fmt.Sprintf("Windows (the System process, process ID %d)", first.PID)
+		todo = "Set " + setting + " to another port."
 	case first.Image != "":
 		who = fmt.Sprintf("%s (process ID %d)", first.Image, first.PID)
 		todo = stop + ", or set " + setting + " to another port."
@@ -462,6 +507,3 @@ func HolderWords(holders []PortHolder, setting string) (who, todo string) {
 	}
 	return who, todo
 }
-
-// sporkImage is the image name of the Spork program.
-const sporkImage = "spork.exe"

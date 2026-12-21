@@ -84,7 +84,7 @@ func portInUse(port int, setting string, cause error) *Error {
 	detail["holders"] = holders
 	return &Error{
 		Code:    CodePortInUse,
-		Message: fmt.Sprintf("Port %d is in use by %s. %s", port, who, todo),
+		Message: fmt.Sprintf("Port %d %s %s. %s", port, gateway.HolderUse(held.Holders), who, todo),
 		Detail:  detail,
 		Err:     cause,
 	}

@@ -12,10 +12,12 @@ import (
 	"github.com/bambash/spork/internal/winsys"
 )
 
-// TestPortTableFindsThisProcess holds a port with this process and reads it
-// back from the system tables. It runs as the plain user, so it also shows
-// that the lookup needs no administrator rights. It asserts on this process
-// only.
+// TestPortTableFindsThisProcess holds a port with this process and reads the
+// system tables. Other programs of the machine may be in the list too, so the
+// test looks only at the entry of this process. Its failure messages print no
+// other entry: not its name, not its process ID and not the list itself. It
+// runs as the plain user, so it also shows that the lookup needs no
+// administrator rights.
 func TestPortTableFindsThisProcess(t *testing.T) {
 	lc := net.ListenConfig{Control: winsys.ControlExclusive}
 	ln, err := lc.Listen(context.Background(), "tcp4", "127.0.0.1:0")
@@ -29,21 +31,27 @@ func TestPortTableFindsThisProcess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Holders: %v", err)
 	}
-	if len(got) != 1 {
-		t.Fatalf("holders = %+v, want exactly this process", got)
+	self := uint32(os.Getpid())
+	var mine *PortHolder
+	for i := range got {
+		if got[i].PID == self {
+			mine = &got[i]
+		}
 	}
-	h := got[0]
-	if h.PID != uint32(os.Getpid()) || !h.Self {
-		t.Errorf("holder PID %d, Self %v; want this process", h.PID, h.Self)
+	if mine == nil {
+		t.Fatalf("this process is not in the list of %d holders", len(got))
+	}
+	if !mine.Self {
+		t.Error("the entry of this process is not marked as this process")
 	}
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.EqualFold(h.Image, filepath.Base(exe)) {
-		t.Errorf("Image = %q, want the file name of this program", h.Image)
+	if !strings.EqualFold(mine.Image, filepath.Base(exe)) {
+		t.Error("the image name of this process is not the file name of this program")
 	}
-	if strings.ContainsAny(h.Image, `\/:`) {
-		t.Errorf("Image %q holds a folder", h.Image)
+	if strings.ContainsAny(mine.Image, `\/:`) {
+		t.Error("the image name of this process holds a folder")
 	}
 }
