@@ -1,0 +1,28 @@
+{
+  "banned_phrases": [
+    "simply", "easily", "effortless", "effortlessly", "seamless", "seamlessly",
+    "powerful", "robust", "blazing", "lightning-fast", "cutting-edge",
+    "state-of-the-art", "world-class", "best-in-class", "game-changing",
+    "revolutionary", "next-generation", "leverage", "leverages", "delve",
+    "unlock", "unleash", "supercharge", "elevate", "streamline", "empower",
+    "harness the", "it's worth noting", "it is worth noting", "note that",
+    "in order to", "rest assured", "under the hood", "out of the box",
+    "at its core", "more than just", "whether you're", "whether you are",
+    "look no further", "dive in", "deep dive", "say goodbye", "peace of mind",
+    "in today's", "coming soon", "stay tuned", "work in progress",
+    "and it says so", "that's it", "that is it", "the best part"
+  ],
+  "banned_patterns": [
+    "\\bnot (?:just|only|merely)\\b[^.]*\\bbut\\b",
+    "\\b(?:is|are|isn't|aren't) not just\\b",
+    "\\bisn't just\\b"
+  ],
+  "em_dash": false,
+  "max_sentences": 3,
+  "site": {
+    "point_max_words": 9,
+    "point_condition_words": ["unless", "when", "if", "after", "until", "while", "once"],
+    "home_running_text_max_words": 80
+  },
+  "heading_names": ["Anthropic", "Basalt", "Doctor", "Hugging Face", "OpenAI", "Spork"]
+}

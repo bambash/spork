@@ -206,7 +206,8 @@ To manage a proposal:
 - To put the proposed values into the form, select **Use the proposed settings**. Spork does not
   load the model when you select it.
 - To stop the proposal for one model, select **Ignore the proposal**. The saved settings of the
-  model do not change. Saving at least one setting keeps the choice. Saving no setting clears the
-  saved settings and the choice, as a clear does.
+  model do not change.
+  - Saving at least one setting keeps the choice.
+  - Saving no setting clears the saved settings and the choice, as a clear does.
 - To get the proposal back, select **Show the proposal again**, or clear the saved settings of the
   model.

@@ -86,6 +86,7 @@ jobs:
               - 'web/public/**'
               - 'web/package-lock.json'
               - 'tools/ci.sh'
+              - 'tools/prose-rules.json'
               - 'tools/site-shots/**'
               - 'docs/non-affiliation.txt'
               - '.github/workflows/pr.yaml'
@@ -95,6 +96,9 @@ jobs:
               - 'tools/ci.sh'
               - 'tools/check_links.py'
               - 'tools/test_check_links.py'
+              - 'tools/check_prose.py'
+              - 'tools/test_check_prose.py'
+              - 'tools/prose-rules.json'
               - '.github/workflows/pr.yaml'
             workflows:
               - '.github/**'

@@ -42,7 +42,7 @@ function plainLink(tag, attr, attrs) {
 }
 
 /** Returns the problems of the build in dist. An empty list means it passed. */
-export function checkSite(dist) {
+export function checkSite(dist, rules = readProseRules()) {
   const problems = [];
   const files = walk(dist, new Set());
   const name = (file) => relative(dist, file).split(sep).join("/");
@@ -50,6 +50,8 @@ export function checkSite(dist) {
 
   for (const [file, html] of pages) {
     const where = name(file);
+    problems.push(...prosePhraseProblems(visibleText(html), rules, where));
+    if (file === join(dist, "index.html")) problems.push(...homeWordProblems(html, rules.site, where));
     if (/<script\b/i.test(html)) problems.push(`${where}: has a script`);
     if (/<(iframe|object|embed)\b/i.test(html)) problems.push(`${where}: embeds another document`);
     if (/http:\/\//i.test(html)) problems.push(`${where}: has an http:// address`);
@@ -141,6 +143,141 @@ export function checkTerms(roots, terms) {
         if (text.includes(term)) problems.push(`${file}: holds forbidden term number ${index + 1}`);
       });
     }
+  }
+  return problems;
+}
+
+/** Reads the prose rules that tools/check_prose.py shares with this check. */
+export function readProseRules(path = join(REPO, "tools", "prose-rules.json")) {
+  return JSON.parse(readFileSync(path, "utf8"));
+}
+
+const WORD = /[\p{L}\p{N}]/u;
+const EDGE = /^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu;
+const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
+const TEXT_OFF = new Set(["code", "pre", "script", "style"]);
+const TOKEN = /<!--[\s\S]*?-->|<![^>]*>|<(\/?)([A-Za-z][A-Za-z0-9-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>|[^<]+|</g;
+
+/** Returns the visible text of a page: no code, no figure of code, no attribute and no tag. */
+export function visibleText(html) {
+  return html
+    .replace(/<figure\b[^>]*class="(?:[^"]*\s)?code(?:\s[^"]*)?"[\s\S]*?<\/figure>/g, " ")
+    .replace(/<(code|pre|script|style)\b[\s\S]*?<\/\1>/g, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<[^>]*>/g, " ")
+    .replaceAll("&nbsp;", " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Counts the words of a text. A word is a token with a letter or a digit. */
+export function countWords(text) {
+  return text.split(/\s+/).filter((token) => WORD.test(token)).length;
+}
+
+/**
+ * Returns the elements of a page, each with its tag, its classes, its open
+ * ancestors, its text and its prose. The prose leaves out code and preformatted text.
+ */
+export function parseElements(html) {
+  const done = [];
+  const stack = [];
+  const finish = (el) => done.push(el);
+  for (const match of html.matchAll(TOKEN)) {
+    const [whole, slash, rawTag, attrs = ""] = match;
+    if (rawTag === undefined) {
+      if (whole.startsWith("<!") || whole.startsWith("<?")) continue;
+      const inCode = stack.some((el) => TEXT_OFF.has(el.tag));
+      for (const el of stack) {
+        el.text += whole;
+        if (!inCode) el.prose += whole;
+      }
+      continue;
+    }
+    const tag = rawTag.toLowerCase();
+    if (slash) {
+      const at = stack.findLastIndex((el) => el.tag === tag);
+      if (at >= 0) while (stack.length > at) finish(stack.pop());
+      continue;
+    }
+    const cls = /\sclass="([^"]*)"/.exec(attrs)?.[1] ?? "";
+    const el = {
+      tag,
+      classes: cls.split(/\s+/).filter(Boolean),
+      parents: stack.map(({ tag: t, classes }) => ({ tag: t, classes })),
+      text: "",
+      prose: "",
+    };
+    if (VOID.has(tag) || /\/\s*$/.test(attrs)) {
+      finish(el);
+    } else {
+      stack.push(el);
+    }
+  }
+  while (stack.length > 0) finish(stack.pop());
+  return done;
+}
+
+/** Returns the feature points of a page: each li of a ul with class points. */
+export function featurePoints(html) {
+  return parseElements(html).filter((el) => el.tag === "li" && isPointList(el.parents.at(-1)));
+}
+
+function isPointList(parent) {
+  return parent?.tag === "ul" && parent.classes.includes("points");
+}
+
+const OUTSIDE_RUNNING_TEXT = new Set(["figure", "table", "ul", "ol", "li", "dl", "header", "footer"]);
+
+/** Returns the prose of the running text of a page: each p outside a figure, a table, a list, a header or a footer. */
+export function runningText(html) {
+  return parseElements(html)
+    .filter((el) => el.tag === "p" && !el.parents.some((p) => OUTSIDE_RUNNING_TEXT.has(p.tag)))
+    .map((el) => el.prose);
+}
+
+/** Returns a problem for each banned phrase or pattern, and for an em dash when the rules forbid it. */
+export function prosePhraseProblems(text, rules, where) {
+  const problems = [];
+  for (const phrase of rules.banned_phrases) {
+    const words = phrase.split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+");
+    if (new RegExp(`(?<![A-Za-z])${words}(?![A-Za-z])`, "i").test(text)) {
+      problems.push(`${where}: has the banned phrase "${phrase}"`);
+    }
+  }
+  const sentences = text.split(/(?<=[.?!])\s+/);
+  for (const source of rules.banned_patterns) {
+    const pattern = new RegExp(source, "i");
+    if (sentences.some((sentence) => pattern.test(sentence))) {
+      problems.push(`${where}: has the banned pattern ${source}`);
+    }
+  }
+  if (!rules.em_dash && text.includes("\u2014")) {
+    problems.push(`${where}: has an em dash`);
+  }
+  return problems;
+}
+
+/** Returns the problems of the words of the home page: feature points and running text. */
+export function homeWordProblems(html, site, where) {
+  const problems = [];
+  for (const point of featurePoints(html)) {
+    const text = point.text.replace(/\s+/g, " ").trim();
+    const words = countWords(text);
+    if (words > site.point_max_words) {
+      problems.push(`${where}: a feature point has ${words} words; the limit is ${site.point_max_words}: "${text}"`);
+    }
+    const tokens = text.toLowerCase().split(/\s+/).map((token) => token.replace(EDGE, ""));
+    for (const word of site.point_condition_words) {
+      if (tokens.includes(word.toLowerCase())) {
+        problems.push(`${where}: a feature point has the condition word "${word}": "${text}"`);
+      }
+    }
+    if (text.endsWith(".")) problems.push(`${where}: a feature point ends with a period: "${text}"`);
+  }
+  const total = runningText(html).reduce((sum, text) => sum + countWords(text), 0);
+  if (total > site.home_running_text_max_words) {
+    problems.push(`${where}: the running text has ${total} words; the limit is ${site.home_running_text_max_words}`);
   }
   return problems;
 }
