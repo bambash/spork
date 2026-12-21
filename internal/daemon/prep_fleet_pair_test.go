@@ -21,7 +21,7 @@ import (
 type pairEngines struct{ root string }
 
 func (e pairEngines) Basalt(context.Context) (prep.Engine, error) {
-	return prep.Engine{Version: "0.10.0", Root: e.root, Python: pythonPath(e.root, "windows"), Healthy: true, Default: true}, nil
+	return prep.Engine{Version: "v0.10.0", Root: e.root, Python: pythonPath(e.root, "windows"), Healthy: true, Default: true}, nil
 }
 
 // pairConverters reports a ready converter with no download.

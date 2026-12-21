@@ -12,6 +12,7 @@ import {
   SettingBool,
   SettingFloat,
   SettingInt,
+  SettingJSON,
   SettingSourceDefaultContext,
   SettingSourceProposal,
   SettingSourceRequest,
@@ -109,6 +110,13 @@ export function optionsOf(settings: readonly Setting[], draft: Draft, keep = "")
       const on = field === true;
       if (on !== (setting.default === true)) {
         options[setting.key] = on;
+      }
+      continue;
+    }
+    if (setting.type === SettingJSON) {
+      // The daemon parses the text, so it goes as typed. A blank text is left out.
+      if (typeof field === "string" && field.trim() !== "") {
+        options[setting.key] = field;
       }
       continue;
     }

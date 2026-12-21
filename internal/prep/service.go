@@ -683,14 +683,23 @@ func (s *Service) Close(ctx context.Context) error {
 }
 
 // engine returns the default Basalt copy. A failure to read it is logged, and
-// the copy counts as missing.
+// the copy counts as missing. The version has no leading v, so that every later
+// step finds the pins and the recipes by the same key.
 func (s *Service) engine(ctx context.Context) Engine {
 	eng, err := s.opts.Engines.Basalt(ctx)
 	if err != nil {
 		s.opts.Logger.Warn("read the Basalt copy for prep", "error", err)
 		return Engine{}
 	}
+	eng.Version = versionOf(eng.Version)
 	return eng
+}
+
+// versionOf returns the version of a Basalt copy without the surrounding space
+// and one leading v. Basalt reports its version with the v, and the pins and the
+// recipes are keyed without it.
+func versionOf(v string) string {
+	return strings.TrimPrefix(strings.TrimSpace(v), "v")
 }
 
 // usable reports whether the copy can run a conversion.

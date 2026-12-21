@@ -18,13 +18,6 @@
   padding: 0;
 }
 
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--space-2);
-}
-
 .rowActions {
   display: flex;
   flex-wrap: wrap;
@@ -84,4 +77,32 @@
 .proposal {
   display: grid;
   gap: var(--space-3);
+}
+
+/* The text of a JSON setting: monospace, resized up and down only, and wrapped
+   inside the box at any width. */
+.json textarea {
+  font: var(--type-data);
+  resize: vertical;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.check {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.checkResult {
+  min-width: 0;
+  margin: 0;
+  color: var(--ink-2);
+  font: var(--type-small);
+  overflow-wrap: anywhere;
+}
+
+.checkProblem {
+  color: var(--beet);
 }
