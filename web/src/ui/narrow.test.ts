@@ -11,10 +11,8 @@ const sheets = import.meta.glob<string>("../**/*.css", {
 // A fixed grid minimum that is allowed for now, by file, with the pattern it
 // holds. The entry lapses with its pattern: the test below fails once the file
 // no longer holds it, so the entry is removed with the change that removes the
-// pattern.
-const FIXED_GRID_ALLOWED: ReadonlyMap<string, RegExp> = new Map([
-  ["../pages/engines/Engines.module.css", /minmax\(\s*20rem\s*,/],
-]);
+// pattern. None is allowed now.
+const FIXED_GRID_ALLOWED: ReadonlyMap<string, RegExp> = new Map<string, RegExp>();
 
 // Longest plain length that a declaration may hold: the width of the narrowest
 // content box the workbench shows, 360 CSS pixels less the gutters.

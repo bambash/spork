@@ -1,5 +1,5 @@
 import { useIsFetching, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useState, type FormEvent, type ReactNode, type Ref } from "react";
 
 import { queryKeys } from "../../api/queries";
 import type { EngineFolders, EngineFoldersRequest } from "../../api/types.gen";
@@ -23,7 +23,13 @@ import styles from "./Engines.module.css";
 type Action = "add" | "remove";
 
 /** The folders and their controls. It mounts when the saved folders are there. */
-function FolderForm({ saved }: { readonly saved: EngineFolders }) {
+function FolderForm({
+  saved,
+  addRef,
+}: {
+  readonly saved: EngineFolders;
+  readonly addRef?: Ref<HTMLInputElement> | undefined;
+}) {
   const t = useT();
   const save = useSaveEngineFolders();
   const queryClient = useQueryClient();
@@ -97,6 +103,7 @@ function FolderForm({ saved }: { readonly saved: EngineFolders }) {
 
       <form className={styles.form} onSubmit={onAdd} noValidate>
         <TextField
+          ref={addRef}
           label={t("engines.folders.add")}
           hint={t("engines.folders.add.hint")}
           error={addError}
@@ -130,7 +137,7 @@ function FolderForm({ saved }: { readonly saved: EngineFolders }) {
 }
 
 /** The engine folders: where Spork looks for the engine copies, and the controls that change the list. */
-export function FolderSettings() {
+export function FolderSettings({ addRef }: { readonly addRef?: Ref<HTMLInputElement> | undefined }) {
   const t = useT();
   const folders = useEngineFolders();
   let body: ReactNode;
@@ -161,7 +168,7 @@ export function FolderSettings() {
       </p>
     );
   } else {
-    body = <FolderForm saved={folders.data} />;
+    body = <FolderForm saved={folders.data} addRef={addRef} />;
   }
   return <>{body}</>;
 }
