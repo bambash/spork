@@ -161,6 +161,15 @@ describe("elapsedText", () => {
   test("shows nothing for a start time that cannot be read", () => {
     expect(elapsedText("not a time", at(5))).toBeNull();
   });
+
+  test("shows nothing for a start before the year 2000, such as a zero time from the daemon", () => {
+    expect(elapsedText("0001-01-01T00:00:00Z", at(5))).toBeNull();
+    expect(elapsedText("1999-12-31T23:59:59Z", at(5))).toBeNull();
+  });
+
+  test("shows the time for a start in the year 2000", () => {
+    expect(elapsedText("2000-01-01T00:00:00Z", Date.parse("2000-01-01T00:00:07Z"))).toBe("0:07");
+  });
 });
 
 describe("blockerText", () => {
@@ -232,9 +241,25 @@ describe("blockerText", () => {
     );
   });
 
-  test("gives the shape refusal without a detail", () => {
-    expect(blockerText(t, { code: CodePrepSourceShapeUnsupported, detail: { key: "num_experts" } })).toBe(
-      "The converter does not support this size of the model family.",
+  test("gives the Qwen3.5 size refusal with the size that works", () => {
+    expect(
+      blockerText(t, { code: CodePrepSourceShapeUnsupported, detail: { key: "num_experts" } }, "checkpoint-qwen35"),
+    ).toBe(
+      "The converter takes only the 27B size of the Qwen3.5 family. Another size does not convert, in any format.",
+    );
+  });
+
+  test("gives the general size refusal, with no other download that helps, for another recipe", () => {
+    expect(
+      blockerText(t, { code: CodePrepSourceShapeUnsupported, detail: { key: "num_experts" } }, "checkpoint-museglimmer"),
+    ).toBe(
+      "The converter does not take this size of the model family. Another download of the same size does not convert either.",
+    );
+  });
+
+  test("gives the general size refusal when no recipe is named", () => {
+    expect(blockerText(t, { code: CodePrepSourceShapeUnsupported, detail: {} })).toBe(
+      "The converter does not take this size of the model family. Another download of the same size does not convert either.",
     );
   });
 });

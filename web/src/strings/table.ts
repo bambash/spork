@@ -514,7 +514,8 @@ export const table = {
   "prep.source.found.gguf": "This model is a GGUF file.",
   "prep.source.found.none": "config.json of this model names no quantization.",
   "prep.source.found.other": "config.json of this model names another quantization.",
-  "prep.blocker.prep_source_shape_unsupported": "The converter does not support this size of the model family.",
+  "prep.blocker.prep_source_shape_unsupported": "The converter does not take this size of the model family. Another download of the same size does not convert either.",
+  "prep.blocker.prep_source_shape_unsupported.qwen35": "The converter takes only the 27B size of the Qwen3.5 family. Another size does not convert, in any format.",
   "prep.blocker.unknown": "Spork cannot start prep now. The daemon log has the cause.",
   "prep.start": "Start prep",
   "prep.confirm.title": "Start prep?",
@@ -573,7 +574,7 @@ export const table = {
   "prep.plan.stale": "The choice changed. Check again before you start.",
   "prep.job.current": "Now: {phase}",
   "prep.job.elapsed": "Time since the start: {time}",
-  "prep.job.patience": "The largest part can take several minutes with no visible progress.",
+  "prep.job.patience": "The conversion can take several minutes at a time with no visible progress.",
 
   // The Engines page.
   "engines.list.title": "Known engines",

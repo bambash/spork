@@ -79,7 +79,7 @@ Spork checks each file when it arrives: its size, and its SHA-256 when the Hub s
 that fails the check is deleted, and **Retry** downloads it again. The model shows in the library
 once every file has passed its check.
 
-## Convert a model with prep
+## Convert a model to a Basalt pack
 
 Prep converts a model into a Basalt pack. It adds the pack to the main models folder. The source
 files do not change.
@@ -102,19 +102,24 @@ To convert a model:
 1. Open the **Models** page.
 2. Under **Prep**, choose the **Model**.
 3. Choose the **Recipe**.
-4. Select **Check**. Read **Before you start**.
-5. Fix each reason that blocks a start. The page names the reason and what to do.
-6. Select **Start prep**, then select **Start prep** in the dialog.
+4. Select **Check**.
+5. Read each reason under **Before you start** that blocks a start. **Start prep** stays off
+   until no reason is left.
+6. Select **Start prep**.
+7. In the dialog, select **Start prep**.
 
-Keep these points in mind:
+Keep these limits in mind:
 
-- The two NVFP4 recipes need an NVFP4 checkpoint. For any other source, **Check** says which
-  source the recipe converts.
+- **Qwen3.5-family NVFP4 checkpoint to a Basalt pack** takes only the 27B size, as an NVFP4
+  checkpoint. A GGUF file of the Qwen3.5 family is listed with this recipe. **Check** refuses it,
+  because the recipe reads a checkpoint.
+- **Muse Glimmer 1.5 NVFP4 checkpoint to a Basalt pack** takes only the NVFP4 release that NVIDIA
+  Model Optimizer exported with `MIXED_PRECISION`.
 - A pack that Prep makes has no tuned drafter. It decodes slower than a published pack. Use a
   published pack from **Discover** when one exists.
 - A conversion can take hours. Keep the laptop plugged in and awake until it ends.
-- While a job runs, its view shows the time since it started. The largest part can take several
-  minutes with no visible progress.
+- During the conversion, the job view shows the time since the start. The conversion can take
+  several minutes at a time with no visible progress.
 
 ## Delete a model
 

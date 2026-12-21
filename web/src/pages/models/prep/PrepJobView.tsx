@@ -9,6 +9,7 @@ import {
   PrepJobFailed,
   PrepJobInterrupted,
   PrepJobRunning,
+  PrepPhaseConvert,
   type PrepJob,
 } from "../../../api/types.gen";
 import { useT } from "../../../strings";
@@ -100,7 +101,7 @@ export function RunningJob({
         </p>
       ) : null}
       <JobClock startedAt={job.started_at} active={job.state === PrepJobRunning} />
-      <p className={styles.quiet}>{t("prep.job.patience")}</p>
+      {job.phase === PrepPhaseConvert ? <p className={styles.quiet}>{t("prep.job.patience")}</p> : null}
       {job.section !== "" ? <p className={styles.quiet}>{t("prep.job.section", { name: job.section })}</p> : null}
       {warningKeys(job.warnings).map((key) => (
         <Notice key={key} kind="caution" title={t(key)} />

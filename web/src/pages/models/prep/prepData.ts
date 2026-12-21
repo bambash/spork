@@ -226,7 +226,11 @@ export function foundKey(found: unknown): StringKey | null {
  * blocker and its detail. A code that this workbench does not know, from a
  * newer daemon, gets the general text.
  */
-export function blockerText(t: Translate, blocker: Pick<PrepBlocker, "code" | "detail">): string {
+export function blockerText(
+  t: Translate,
+  blocker: Pick<PrepBlocker, "code" | "detail">,
+  recipeID = "",
+): string {
   const detail = blocker.detail;
   switch (blocker.code) {
     case CodePrepNoEngine:
@@ -271,7 +275,10 @@ export function blockerText(t: Translate, blocker: Pick<PrepBlocker, "code" | "d
       return found === null ? t(base, { found: "" }).trim() : t(base, { found: t(found) });
     }
     case CodePrepSourceShapeUnsupported:
-      return t("prep.blocker.prep_source_shape_unsupported");
+      // The text names the size that works for the recipe. Other recipes get the general text.
+      return recipeID === "checkpoint-qwen35"
+        ? t("prep.blocker.prep_source_shape_unsupported.qwen35")
+        : t("prep.blocker.prep_source_shape_unsupported");
     case CodePrepSourceUnreadable:
       return t("prep.blocker.prep_source_unreadable", { file: detailText(t, detail["file"]) });
     case CodePrepNameReserved:
@@ -284,9 +291,9 @@ export function blockerText(t: Translate, blocker: Pick<PrepBlocker, "code" | "d
 }
 
 /** The text of a refused request: the blocker text for a code of prep, and the message of the error for the rest. */
-export function refusalText(t: Translate, error: unknown): string {
+export function refusalText(t: Translate, error: unknown, recipeID = ""): string {
   if (error instanceof ApiError && error.code.startsWith("prep_")) {
-    return blockerText(t, { code: error.code, detail: error.detail });
+    return blockerText(t, { code: error.code, detail: error.detail }, recipeID);
   }
   return messageOf(t, error);
 }
@@ -422,14 +429,18 @@ export function shownDoneBytes(job: PrepJob): number {
   return job.total_bytes > 0 ? Math.min(job.done_bytes, job.total_bytes) : job.done_bytes;
 }
 
+/** The earliest start that the clock trusts: a zero time from the daemon is before it. */
+const EARLIEST_START = Date.UTC(2000, 0, 1);
+
 /**
  * Returns the time since a job started as m:ss, or h:mm:ss from one hour on.
- * It returns null for a start time that cannot be read. A moment before the
- * start shows 0:00.
+ * It returns null for a start time that cannot be read, and for one before the
+ * year 2000, such as a zero time from the daemon. A moment before the start
+ * shows 0:00.
  */
 export function elapsedText(startedAt: string, now: number): string | null {
   const started = Date.parse(startedAt);
-  if (!Number.isFinite(started)) {
+  if (!Number.isFinite(started) || started < EARLIEST_START) {
     return null;
   }
   const total = Math.max(0, Math.floor((now - started) / 1000));

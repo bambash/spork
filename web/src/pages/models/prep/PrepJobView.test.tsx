@@ -94,11 +94,21 @@ describe("RunningJob", () => {
     expect(clock().closest('[aria-live], [role="status"], [role="alert"]')).toBeNull();
   });
 
-  test("says that the largest part can take several minutes with no visible progress", () => {
+  test("says that the conversion can take several minutes at a time with no visible progress", () => {
     renderJob(job());
     expect(
-      screen.getByText("The largest part can take several minutes with no visible progress."),
+      screen.getByText("The conversion can take several minutes at a time with no visible progress."),
     ).toBeInTheDocument();
+  });
+
+  test("shows the patience line only while the conversion runs", () => {
+    renderJob(job({ phase: "verify" }));
+    expect(screen.queryByText(/The conversion can take several minutes/)).toBeNull();
+  });
+
+  test("shows 0:00 for a start in the future", () => {
+    renderJob(job({ started_at: "2026-12-20T10:05:00Z" }));
+    expect(clock().textContent).toBe("Time since the start: 0:00");
   });
 
   test("shows the total, not more, when the done bytes pass the total", () => {
