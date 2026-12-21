@@ -615,3 +615,87 @@ func TestWatchReadsTheLogOnATick(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestJobEndsWhenAModelLoadsBeforeTheConverter: a model that loads after the start
+// was accepted ends the job before the converter starts. The work folder goes, the
+// history gets the record, and the source files stay.
+func TestJobEndsWhenAModelLoadsBeforeTheConverter(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	h.convs.onEnsure = func() { h.fleet.busy.Store(1) }
+	job, err := h.svc.Start(context.Background(), h.request())
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := h.waitEnd()
+	if end.State != apitypes.PrepJobFailed || end.Code != apitypes.CodePrepModelLoaded || end.Message == "" {
+		t.Fatalf("job ended as state %q code %q message %q", end.State, end.Code, end.Message)
+	}
+	if n := len(h.procs.startedSpecs()); n != 0 {
+		t.Errorf("processes started = %d, want 0", n)
+	}
+	if _, err := os.Stat(filepath.Join(h.models, workFolder, job.ID)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the work folder is still there: %v", err)
+	}
+	st := stateOf(t, h)
+	if st.Running != nil || len(st.Pending) != 0 {
+		t.Errorf("state running = %v, pending = %d; want none", st.Running != nil, len(st.Pending))
+	}
+	if len(st.History) != 1 || st.History[0].Code != apitypes.CodePrepModelLoaded {
+		t.Errorf("history = %+v, want one record with %s", st.History, apitypes.CodePrepModelLoaded)
+	}
+	if holds, releases := h.guard.counts(); holds != 1 || releases != 1 {
+		t.Errorf("guard holds = %d, releases = %d; want 1 and 1", holds, releases)
+	}
+	if busy, _ := h.svc.Running(); busy {
+		t.Error("Running after the job ended")
+	}
+	if _, err := os.Stat(h.src.Path); err != nil {
+		t.Errorf("the source file changed: %v", err)
+	}
+}
+
+// TestRemoveWorkTriesUntilTheLimit: a removal that always fails is tried removeTries
+// times, and the error comes back.
+func TestRemoveWorkTriesUntilTheLimit(t *testing.T) {
+	var calls int
+	h := newHarness(t, nil, func(o *Options, _ *harness) {
+		o.RemoveAll = func(string) error {
+			calls++
+			return errors.New("invented: file in use")
+		}
+	})
+	const jobID = "p-0123456789ab"
+	work := filepath.Join(h.models, workFolder, jobID)
+	writeFile(t, filepath.Join(work, "out", "x.basalt"), "partial")
+	if err := h.svc.removeWork(context.Background(), h.models, jobID, work); err == nil {
+		t.Fatal("removeWork succeeded while every try fails")
+	}
+	if calls != removeTries {
+		t.Errorf("RemoveAll calls = %d, want %d", calls, removeTries)
+	}
+}
+
+// TestRemoveWorkWaitEndsWithTheContext: a cancelled context ends the wait between two
+// tries, so only the first try runs.
+func TestRemoveWorkWaitEndsWithTheContext(t *testing.T) {
+	var calls int
+	h := newHarness(t, nil, func(o *Options, h *harness) {
+		o.RemoveAll = func(string) error {
+			calls++
+			return errors.New("invented: file in use")
+		}
+		h.clock.holdWaits = true
+	})
+	const jobID = "p-0123456789ab"
+	work := filepath.Join(h.models, workFolder, jobID)
+	writeFile(t, filepath.Join(work, "out", "x.basalt"), "partial")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := h.svc.removeWork(ctx, h.models, jobID, work)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("removeWork error = %v, want context.Canceled", err)
+	}
+	if calls != 1 {
+		t.Errorf("RemoveAll calls = %d, want 1", calls)
+	}
+}

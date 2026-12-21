@@ -1,6 +1,7 @@
 package prep
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -52,7 +53,7 @@ func TestRemoveWorkRefusesAJunctionWorkFolder(t *testing.T) {
 
 	s := &Service{opts: Options{RemoveAll: os.RemoveAll, Clock: systemClock{}, Logger: nil}}
 	s.opts.Logger = logger(nil)
-	if err := s.removeWork(models, jobID, work); err == nil {
+	if err := s.removeWork(context.Background(), models, jobID, work); err == nil {
 		t.Fatal("removeWork accepted a junction work folder")
 	}
 	keeps(t, target)
@@ -69,7 +70,7 @@ func TestRemoveWorkRefusesAJunctionWorkArea(t *testing.T) {
 
 	s := &Service{opts: Options{RemoveAll: os.RemoveAll, Clock: systemClock{}}}
 	s.opts.Logger = logger(nil)
-	if err := s.removeWork(models, jobID, filepath.Join(models, workFolder, jobID)); err == nil {
+	if err := s.removeWork(context.Background(), models, jobID, filepath.Join(models, workFolder, jobID)); err == nil {
 		t.Fatal("removeWork accepted a junction work area")
 	}
 	if err := checkWorkArea(models); err == nil {
