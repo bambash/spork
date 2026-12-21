@@ -1,6 +1,7 @@
 import { useMeta, useStreamStatus } from "../api/provider";
 import type { StreamStatus } from "../api/events";
 import type { Vitals } from "../api/types.gen";
+import { SporkUpdateLink } from "../notify/SporkUpdateLink";
 import { useT, type StringKey } from "../strings";
 import { Status, type StatusTone } from "../ui/Badge";
 import { EmptyState } from "../ui/EmptyState";
@@ -41,7 +42,18 @@ function AboutSpork() {
       <LeaderList
         unknownText={t("reading.none")}
         items={[
-          { label: t("home.about.version"), value: data ? data.version : null },
+          {
+            label: t("home.about.version"),
+            value: data ? (
+              data.spork_update ? (
+                <>
+                  {data.version} <SporkUpdateLink update={data.spork_update} />
+                </>
+              ) : (
+                data.version
+              )
+            ) : null,
+          },
           {
             label: t("home.about.controlPort"),
             value: data ? String(data.control_port) : null,

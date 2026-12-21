@@ -94,3 +94,26 @@ describe("the engine update notice", () => {
     expect(actionViewOf(entry)).not.toBeNull();
   });
 });
+
+describe("the Spork release notice", () => {
+  test("writes the words of a newer release from its parameters, and leads to the release page", () => {
+    const entry = fakeNotification({
+      kind: "spork_update",
+      severity: "info",
+      target: "",
+      action: "spork_release",
+      params: {
+        version: "0.2.0",
+        current_version: "0.1.0",
+        url: "https://github.com/bambash/spork/releases/tag/v0.2.0",
+      },
+    });
+    expect(textOf(t, entry)).toEqual({
+      title: "Spork 0.2.0 is available",
+      body: "You have 0.1.0. Spork does not install it for you. The release page has the download, and the install guide has the steps in its section Update Spork.",
+      known: true,
+    });
+    expect(targetPath(entry)).toBeNull();
+    expect(actionViewOf(entry)).not.toBeNull();
+  });
+});

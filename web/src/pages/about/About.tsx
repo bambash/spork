@@ -1,4 +1,5 @@
 import { useMeta } from "../../api/provider";
+import { SporkUpdateLink } from "../../notify/SporkUpdateLink";
 import { useT } from "../../strings";
 import { LeaderList } from "../../ui/LeaderList";
 import { Link } from "../../ui/Link";
@@ -110,7 +111,18 @@ export function About() {
         <LeaderList
           unknownText={t("reading.none")}
           items={[
-            { label: t("about.spork.version"), value: meta.data ? meta.data.version : null },
+            {
+              label: t("about.spork.version"),
+              value: meta.data ? (
+                meta.data.spork_update ? (
+                  <>
+                    {meta.data.version} <SporkUpdateLink update={meta.data.spork_update} />
+                  </>
+                ) : (
+                  meta.data.version
+                )
+              ) : null,
+            },
             { label: t("about.spork.licence"), value: spork.licence },
             { label: t("about.spork.copyright"), value: spork.copyright },
           ]}

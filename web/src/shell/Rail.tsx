@@ -4,6 +4,8 @@ import { Link, useLocation } from "wouter";
 import { nav, navGroups, type NavGroup } from "../app/nav";
 import { themeChoices, usePrefs, type ThemeChoice } from "../app/prefs";
 import { routeById } from "../app/routes";
+import type { SporkUpdate } from "../api/types.gen";
+import { SporkUpdateLink } from "../notify/SporkUpdateLink";
 import { useT, type StringKey } from "../strings";
 import { Button } from "../ui/Button";
 import { Spark } from "../ui/Mark";
@@ -72,6 +74,8 @@ export interface RailProps {
   readonly onNavigate?: () => void;
   /** The version of the daemon. Nothing shows until it is known. */
   readonly version?: string | null | undefined;
+  /** A newer release of Spork, beside the version. */
+  readonly update?: SporkUpdate | null | undefined;
   /** Signs this browser out. The control shows only when it is given. */
   readonly onSignOut?: (() => void) | undefined;
 }
@@ -82,7 +86,7 @@ export interface RailProps {
  * belong to this browser, the theme and plain speech, with the control that
  * signs this browser out, and the version of Spork.
  */
-export function Rail({ onNavigate, version, onSignOut }: RailProps) {
+export function Rail({ onNavigate, version, update, onSignOut }: RailProps) {
   const t = useT();
   const { theme, setTheme, plainSpeech, setPlainSpeech } = usePrefs();
   return (
@@ -119,6 +123,7 @@ export function Rail({ onNavigate, version, onSignOut }: RailProps) {
               </Button>
             ) : null}
             {version ? <span className={styles.version}>{t("rail.version", { version })}</span> : null}
+            {version && update ? <SporkUpdateLink update={update} className={styles.version} /> : null}
           </div>
         ) : null}
       </section>

@@ -345,3 +345,59 @@ function listReads(daemon: FakeDaemon): number {
 function postsTo(path: string): number {
   return fetchCalls().filter((call) => call.method === "POST" && call.url.includes(path)).length;
 }
+
+/** A notice of a newer release of Spork, as the daemon raises it. */
+function sporkEntry(url: string) {
+  return fakeNotification({
+    id: "n-spork-0-2-0",
+    kind: "spork_update",
+    severity: "info",
+    target: "",
+    action: "spork_release",
+    params: { version: "0.2.0", current_version: "0.1.0", url },
+  });
+}
+
+describe("a notice of a newer release of Spork", () => {
+  test("a notice of a newer release of Spork links to its release page and the update steps", async () => {
+    const release = "https://github.com/bambash/spork/releases/tag/v0.2.0";
+    const daemon = withNotifications();
+    await renderApp(daemon);
+    await bell();
+    act(() => daemon.raiseNotification(sporkEntry(release)));
+    const region = await popupRegion();
+    expect(within(region).getByText("Spork 0.2.0 is available")).toBeInTheDocument();
+    const releaseLink = within(region).getByRole("link", { name: /^Release page/ });
+    expect(releaseLink).toHaveAttribute("href", release);
+    expect(releaseLink).toHaveAttribute("target", "_blank");
+    expect(releaseLink).toHaveAttribute("rel", expect.stringContaining("noopener"));
+    expect(releaseLink).toHaveAttribute("rel", expect.stringContaining("noreferrer"));
+    expect(within(region).queryByRole("link", { name: /^Install steps/ })).not.toBeInTheDocument();
+    expect(within(region).getByText(/Update Spork/)).toBeInTheDocument();
+    expect(within(region).queryByRole("link", { name: "View" })).not.toBeInTheDocument();
+  });
+
+  test("a release address that is not safe to open shows the text with no link", async () => {
+    const daemon = withNotifications();
+    await renderApp(daemon);
+    await bell();
+    act(() => daemon.raiseNotification(sporkEntry("http://example.com/x")));
+    const region = await popupRegion();
+    expect(within(region).getByText("Spork 0.2.0 is available")).toBeInTheDocument();
+    expect(within(region).queryByRole("link", { name: /^Release page/ })).not.toBeInTheDocument();
+  });
+
+  test("a Spork notice reads the meta again", async () => {
+    const release = "https://github.com/bambash/spork/releases/tag/v0.2.0";
+    const daemon = withNotifications();
+    await renderApp(daemon);
+    await bell();
+    const metaReads = () => fetchCalls().filter((call) => call.url.includes("/api/v1/meta")).length;
+    const before = metaReads();
+    daemon.meta = { ...daemon.meta, spork_update: { version: "0.2.0", url: release } };
+    act(() => daemon.raiseNotification(sporkEntry(release)));
+    await waitFor(() => expect(metaReads()).toBeGreaterThan(before));
+    const rail = screen.getByRole("region", { name: "Appearance" });
+    expect(await within(rail).findByRole("link", { name: /^Spork 0\.2\.0 is available/ })).toHaveAttribute("href", release);
+  });
+});

@@ -45,7 +45,7 @@ describe("Settings: Updates", () => {
     await renderCard(withUpdates());
     expect(
       screen.getByRole("switch", {
-        name: "Check for engine updates once a day",
+        name: "Check for updates once a day",
       }),
     ).toBeChecked();
     expect(screen.getByText("No check since Spork started.")).toBeInTheDocument();
@@ -57,14 +57,14 @@ describe("Settings: Updates", () => {
     const user = userEvent.setup();
     await user.click(
       screen.getByRole("switch", {
-        name: "Check for engine updates once a day",
+        name: "Check for updates once a day",
       }),
     );
     await waitFor(() => expect(daemon.updatePuts).toEqual([{ check: false }]));
     await waitFor(() =>
       expect(
         screen.getByRole("switch", {
-          name: "Check for engine updates once a day",
+          name: "Check for updates once a day",
         }),
       ).not.toBeChecked(),
     );

@@ -45,6 +45,41 @@ describe("the shell with a session", () => {
     expect(await within(rail()).findByText("Spork 0.9.3")).toBeInTheDocument();
   });
 
+  test("names a newer release of Spork beside the version", async () => {
+    const daemon = new FakeDaemon();
+    daemon.meta = {
+      ...daemon.meta,
+      version: "0.9.0",
+      spork_update: { version: "1.0.0", url: "https://github.com/bambash/spork/releases/tag/v1.0.0" },
+    };
+    await renderSignedIn(daemon);
+    expect(await within(rail()).findByText("Spork 0.9.0")).toBeInTheDocument();
+    expect(within(rail()).getByRole("link", { name: /^Spork 1\.0\.0 is available/ })).toHaveAttribute(
+      "href",
+      "https://github.com/bambash/spork/releases/tag/v1.0.0",
+    );
+  });
+
+  test("shows the newer release as plain text when the daemon names no safe address", async () => {
+    const daemon = new FakeDaemon();
+    daemon.meta = {
+      ...daemon.meta,
+      version: "0.9.0",
+      spork_update: { version: "1.0.0", url: "http://example.com/x" },
+    };
+    await renderSignedIn(daemon);
+    expect(await within(rail()).findByText("Spork 1.0.0 is available")).toBeInTheDocument();
+    expect(within(rail()).queryByRole("link", { name: /is available/ })).not.toBeInTheDocument();
+  });
+
+  test("shows no link to a newer release when the daemon names none", async () => {
+    const daemon = new FakeDaemon();
+    daemon.meta = { ...daemon.meta, version: "0.9.0", spork_update: null };
+    await renderSignedIn(daemon);
+    await within(rail()).findByText("Spork 0.9.0");
+    expect(within(rail()).queryByRole("link", { name: /is available/ })).not.toBeInTheDocument();
+  });
+
   test("says in demo mode that the engine and the models are pretend", async () => {
     await renderSignedIn();
     const notice = await screen.findByText("Demo mode");
