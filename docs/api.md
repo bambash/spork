@@ -195,6 +195,7 @@ where the table says otherwise. The wire types are in
 | Catalog | `GET /api/v1/catalog` |
 | Integrations | `GET /api/v1/integrations`, `POST /api/v1/integrations/{id}/preview`, `.../apply`, `.../undo`, and `.../test` |
 | Notifications | `GET /api/v1/notifications`, `POST /api/v1/notifications/read`, `POST /api/v1/notifications/{id}/read`, `DELETE /api/v1/notifications`, `DELETE /api/v1/notifications/{id}` |
+| Setup | `GET` and `PUT /api/v1/setup`, the choices of the first-run setup only |
 
 A route of a service that this daemon does not have answers 503 with the code `not_available`.
 
