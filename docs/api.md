@@ -217,7 +217,7 @@ The table does not list the sign-in refusal, which any route can give.
 
 ### Errors of the conversation routes
 
-The conversation routes answer these codes. A route that changes a conversation sends nothing when it refuses.
+The conversation routes answer these codes. A route that changes a conversation changes nothing when it refuses.
 
 | Code | Status | Meaning |
 |---|---|---|

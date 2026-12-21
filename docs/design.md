@@ -126,7 +126,7 @@ The table is in layer order: entry points first, leaf packages last.
 | `internal/gateway` | The data-plane proxy, keys, load on demand, the request log. |
 | `internal/usage` | Usage history. |
 | `internal/notify` | The notifications of the workbench: the list, its file, the keys that stop duplicates, the sources that turn the events of other services into notifications, and the daily check of the engine releases and of the releases of Spork. It imports `store`, `events`, `fetch` (to order versions), `version` (the release repository of Spork) and `api/apitypes`, and nothing else from Spork. |
-| `internal/chats` | The conversations of the workbench Chat: one file each, their IDs, revisions, and limits. It imports `store`, `events`, and `api/apitypes`, and nothing else from Spork. |
+| `internal/chats` | The saved conversations, which clients write through `/api/v1/chats`: one file each, their IDs, revisions, and limits. It imports `store`, `events`, and `api/apitypes`, and nothing else from Spork. |
 | `internal/fleet` | Instances, admission, the load queue, eviction, re-attach. |
 | `internal/advisor` | Turns a failure into an explanation and next steps. |
 | `internal/doctor` | Checks, findings, fixes, the undo journal, the grade. |
@@ -201,7 +201,7 @@ logs\                  daemon log, one log per engine start, job logs (rotated)
 logs\installs\         the output of uv and of the doctor of an engine, per install
 cache\                 release feeds (cache\releases), the cache of uv (cache\uv), catalog, model cards
 history\               request log, usage history, benchmark results (bench\, one JSON file per run)
-history\chats\<id>.json one conversation of the workbench Chat each (readable by the user only): title, prompts, replies, and thinking; at most 500, kept until the user deletes them
+history\chats\<id>.json one saved conversation each (readable by the user only): title, prompts, replies, and thinking; at most 500, kept until the user deletes them
 ```
 
 Models are **not** under the home directory by default. The user picks a models folder at
@@ -353,8 +353,8 @@ retention. There is no database (decision D7).
   dismiss, for one or all. Every change of the list sends the topic `notification`. A new
   notification carries itself, so an open page shows it at once. A session of the network
   may read and dismiss notifications.
-- The conversations of the workbench Chat are under `/api/v1/chats`. The workbench saves them.
-  The daemon never reads the chat stream to do it. A PUT carries the revision that it read, and
+- The conversations that a client saves are under `/api/v1/chats`. A client saves them through
+  these routes. The daemon never reads the chat stream to do it. A PUT carries the revision that it read, and
   a stale one gets 409 `chat_revision_stale`. Every change sends the topic `chats` with the ID
   only. An ID that Spork did not make gets 404 and reaches no path. `chat.keep_history` off
   refuses a new conversation and a save with `chat_history_off`, empties the list, and deletes
@@ -929,11 +929,12 @@ host. Nothing else: no analytics, no crash reports, no identifiers.
 
 ### 7.5 Kept conversations
 
-The workbench Chat keeps each conversation in `history\chats\`, one file for each. A file holds
-the title, the prompts, the replies, the thinking, and the model name. Only the owner account,
-SYSTEM, and the Administrators group can read a file. Spork sends a conversation only to a
-workbench session. It never writes the text to a log or to an event, and it never deletes a
-conversation by itself. Software that runs as the same user can read the files.
+The daemon keeps each conversation that a client saves through `/api/v1/chats`, in
+`history\chats\`, one file for each. A file holds the title, the prompts, the replies, the
+thinking, and the model name. Only the owner account, SYSTEM, and the Administrators group can
+read a file. Spork sends a conversation only to a holder of the admin token or a workbench
+session. It never writes the text to a log or to an event, and it never deletes a conversation
+by itself. Software that runs as the same user can read the files.
 
 ## 8. Workbench
 
