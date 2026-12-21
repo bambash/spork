@@ -112,14 +112,28 @@ function repositoryPath(engineId: string): string {
 }
 
 /** Reads GET /api/v1/engines/{engine}/repository while signed in. The daemon reads its config file and asks nobody. */
-export function useEngineRepository(engineId: string): UseQueryResult<EngineRepository> {
+export function useEngineRepository(engineId: string, enabled = true): UseQueryResult<EngineRepository> {
   const client = useApiClient();
   const state = useSessionState();
   return useQuery({
     queryKey: [...queryKeys.engineRepository, engineId],
     queryFn: ({ signal }) => client.request<EngineRepository>("GET", repositoryPath(engineId), { signal }),
-    enabled: state.kind === "signedIn",
+    enabled: enabled && state.kind === "signedIn",
   });
+}
+
+/**
+ * Reports whether the engine has releases to offer: its repository has a
+ * channel, and the repository has no problem. A problem hides the releases,
+ * and the page shows the problem instead.
+ */
+export function offersReleases(repo: EngineRepository | undefined): boolean {
+  return repo !== undefined && repo.has_channel && repo.problem === "";
+}
+
+/** Reads the repository of an engine and reports whether the engine has releases to offer. */
+export function useReleaseChannel(engineId: string, enabled = true): boolean {
+  return offersReleases(useEngineRepository(engineId, enabled).data);
 }
 
 /**

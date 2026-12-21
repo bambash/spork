@@ -1,11 +1,17 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useMeta } from "../../api/provider";
-import { EngineStateNotFound, type Engine } from "../../api/types.gen";
+import {
+  EngineHealthBroken,
+  EngineStateNotFound,
+  type Engine,
+  type EngineRepository,
+} from "../../api/types.gen";
 import { useT } from "../../strings";
 import { Badge, Status } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
+import { Disclosure } from "../../ui/Disclosure";
 import { formatAmount } from "../../ui/format";
 import { LeaderList, type LeaderItem } from "../../ui/LeaderList";
 import { Link } from "../../ui/Link";
@@ -15,11 +21,41 @@ import { Spinner } from "../../ui/Spinner";
 import { isNotAvailable, useModels } from "../serve/fleet";
 import { messageOf } from "../serve/Serve";
 import { CopyList } from "./CopyList";
-import { ENGINE_COPIES_FEATURE, modelCount, purposeKey, stateLabel, useEngines } from "./engineData";
-import { ENGINE_INSTALL_FEATURE, useEngineReleases } from "./installData";
+import {
+  ENGINE_COPIES_FEATURE,
+  modelCount,
+  purposeKey,
+  stateLabel,
+  useEngineFolders,
+  useEngines,
+} from "./engineData";
+import {
+  ENGINE_INSTALL_FEATURE,
+  currentInstall,
+  isCancelled,
+  isDone,
+  lastEnded,
+  useCancelInstall,
+  useEngineInstalls,
+  useEngineReleases,
+} from "./installData";
+import { InstallProgress, InstallResult } from "./InstallViews";
+import { ReleaseAction, ReleaseDialogs, useReleaseFlow } from "./ReleaseAction";
+import { ReleaseDetails } from "./ReleaseDetails";
 import styles from "./Engines.module.css";
 import { FolderSettings } from "./FolderSettings";
 import { RepositoryPanel } from "./RepositoryPanel";
+import { useEngineRepository, useReleaseChannel } from "./repoData";
+
+/** The engine that the page recommends. In demo mode it is the pretend engine, and Basalt otherwise. */
+const RECOMMENDED_ENGINE = "basalt";
+const DEMO_ENGINE = "fake";
+
+/** Returns the number of problems that a closed part of an engine holds: a broken copy, and a repository problem. */
+function countProblems(engine: Engine, repo: EngineRepository | undefined): number {
+  const broken = engine.installations.filter((copy) => copy.health === EngineHealthBroken).length;
+  return broken + (repo !== undefined && repo.problem !== "" ? 1 : 0);
+}
 
 /** The Advanced badge of an engine whose install facts say it suits users who know it. The facts come with the releases. */
 function AdvancedBadge({ engineId }: { readonly engineId: string }) {
@@ -28,21 +64,35 @@ function AdvancedBadge({ engineId }: { readonly engineId: string }) {
   return releases.data?.install.advanced === true ? <Badge>{t("engines.advanced")}</Badge> : null;
 }
 
-/** One engine: what it is for, the copy that Spork found, and the models it would serve. */
-function EngineCard({
+/**
+ * The parts of one engine: what it is for, the one primary action, a
+ * caution for a repository problem, and the details that stay closed until
+ * a person asks for them. A problem in the details opens them.
+ */
+function EngineBody({
   engine,
   models,
   copyActions,
   installs,
+  onUseCopy,
 }: {
   readonly engine: Engine;
   readonly models: number | null;
   readonly copyActions: boolean;
   readonly installs: boolean;
+  readonly onUseCopy: () => void;
 }) {
   const t = useT();
-  const state = stateLabel(engine.state);
+  const repo = useEngineRepository(engine.id, installs);
+  const offered = useReleaseChannel(engine.id, installs);
+  const flow = useReleaseFlow(engine, offered);
+  // The details start open when a problem is there at mount, and open once when a problem arrives.
+  const [details, setDetails] = useState(() => countProblems(engine, repo.data) > 0);
+  // A refused install counts as a problem of the details, so they open once. The notice shows outside them too.
+  const problems = countProblems(engine, repo.data) + (flow.startRefused ? 1 : 0);
+
   const found = engine.state !== EngineStateNotFound;
+  const repoText = repo.data?.problem ?? "";
   const facts: LeaderItem[] = [
     { label: t("engines.fact.formats"), value: engine.formats.map((format) => format.toUpperCase()).join(", ") },
   ];
@@ -53,43 +103,220 @@ function EngineCard({
         label: t("engines.fact.program"),
         value: engine.program === "" ? null : <span className={styles.path}>{engine.program}</span>,
       },
-      { label: t("engines.fact.version"), value: engine.version === "" ? null : engine.version },
     );
   }
+
   return (
-    <Card
-      title={engine.name}
-      aside={
-        <span className={styles.aside}>
-          {installs ? <AdvancedBadge engineId={engine.id} /> : null}
-          <Status tone={state.tone}>{t(state.key)}</Status>
-        </span>
-      }
-    >
+    <div className={styles.body}>
       <p className={styles.text}>{t(purposeKey(engine.id))}</p>
-      <LeaderList items={facts} unknownText={t("engines.unknown")} />
+      {installs ? <AdvancedBadge engineId={engine.id} /> : null}
+      {found ? (
+        <LeaderList
+          items={[{ label: t("engines.fact.version"), value: engine.version === "" ? null : engine.version }]}
+          unknownText={t("engines.unknown")}
+        />
+      ) : null}
       {engine.problem !== "" && engine.installations.length === 0 ? <p className={styles.text}>{engine.problem}</p> : null}
-      <CopyList engine={engine} actions={copyActions} />
-      {installs ? <RepositoryPanel engine={engine} /> : null}
-      {found ? null : <p className={styles.quiet}>{t("engines.notFound.hint")}</p>}
+      {found ? null : (
+        <>
+          <p className={styles.quiet}>{t("engines.notFound.hint")}</p>
+          <Link
+            href="/engines#folders"
+            onClick={(event) => {
+              event.preventDefault();
+              onUseCopy();
+            }}
+          >
+            {t("engines.useCopy")}
+          </Link>
+        </>
+      )}
+      {offered ? <ReleaseAction flow={flow} /> : null}
+      {repoText === "" ? null : (
+        <Notice kind="caution" title={t("engines.repo.problem.title")}>
+          {repoText}
+        </Notice>
+      )}
+
+      <Disclosure
+        label={t("engines.details")}
+        description={t("engines.details.summary")}
+        problems={problems}
+        open={details}
+        onOpenChange={setDetails}
+      >
+        <div className={styles.body}>
+          <LeaderList items={facts} unknownText={t("engines.unknown")} />
+          <CopyList engine={engine} actions={copyActions} />
+          {installs ? <RepositoryPanel engine={engine} /> : null}
+          {offered ? <ReleaseDetails flow={flow} /> : null}
+        </div>
+      </Disclosure>
+      {offered ? <ReleaseDialogs flow={flow} /> : null}
+
       {models === null ? null : (
         <p className={styles.quiet}>
           {t("engines.models", { count: formatAmount(models) })} <Link href="/models">{t("action.openModels")}</Link>
         </p>
       )}
+    </div>
+  );
+}
+
+/** The recommended engine: a card with its state, and the parts of the engine inside it. */
+function RecommendedCard(props: {
+  readonly engine: Engine;
+  readonly models: number | null;
+  readonly copyActions: boolean;
+  readonly installs: boolean;
+  readonly onUseCopy: () => void;
+}) {
+  const t = useT();
+  const state = stateLabel(props.engine.state);
+  return (
+    <Card title={props.engine.name} aside={<Status tone={state.tone}>{t(state.key)}</Status>}>
+      <EngineBody {...props} />
     </Card>
   );
 }
 
-/** The Engines page: the engines that Spork knows, the copy of each, and the folders it looks in. */
+/**
+ * One other engine: a row with its name and state. Its parts open in place,
+ * and a problem opens it once. A running or failed install of a closed row
+ * shows above the row, outside its closed part.
+ */
+function EngineRow({
+  engine,
+  installs,
+  ...rest
+}: {
+  readonly engine: Engine;
+  readonly models: number | null;
+  readonly copyActions: boolean;
+  readonly installs: boolean;
+  readonly onUseCopy: () => void;
+}) {
+  const t = useT();
+  const repo = useEngineRepository(engine.id, installs);
+  const state = stateLabel(engine.state);
+  const [open, setOpen] = useState(() => countProblems(engine, repo.data) > 0);
+  return (
+    <>
+      <RunningInstall engine={engine} enabled={installs && !open} />
+      <Disclosure
+        label={engine.name}
+        status={t(state.key)}
+        problems={countProblems(engine, repo.data)}
+        open={open}
+        onOpenChange={setOpen}
+        lazy
+      >
+        <EngineBody engine={engine} installs={installs} {...rest} />
+      </Disclosure>
+    </>
+  );
+}
+
+/**
+ * A running install of an engine whose row is closed, and a failed install
+ * that the row has not shown yet. The row holds both when it is open, so this
+ * notice shows only while it is closed: a closed row never hides them.
+ */
+function RunningInstall({ engine, enabled }: { readonly engine: Engine; readonly enabled: boolean }) {
+  const t = useT();
+  const installs = useEngineInstalls(engine.id, enabled);
+  const releases = useEngineReleases(engine.id, enabled);
+  const cancel = useCancelInstall(engine.id);
+  const jobs = installs.data?.installs ?? [];
+  const running = currentInstall(jobs);
+  const ended = running === null ? lastEnded(jobs) : null;
+  const failed = ended !== null && !isDone(ended) && !isCancelled(ended) ? ended : null;
+  if (!enabled) {
+    return null;
+  }
+  if (running === null && failed !== null) {
+    return <InstallResult engine={engine} job={failed} />;
+  }
+  if (running === null) {
+    return null;
+  }
+  return (
+    <Notice kind="info" live title={t("engines.install.title", { engine: engine.name, version: running.version })}>
+      <InstallProgress
+        engine={engine}
+        job={running}
+        compact
+        canCancel={releases.data?.can_install ?? false}
+        cancelling={cancel.isPending}
+        onCancel={() => cancel.mutate(running.id)}
+      />
+    </Notice>
+  );
+}
+
+/** Scrolls the folders into view. The motion stops when the person asks for less motion. jsdom has no scrollIntoView. */
+function scrollToFolders(): void {
+  const section = document.getElementById("folders");
+  if (section === null || typeof section.scrollIntoView !== "function") {
+    return;
+  }
+  const reduce = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  section.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
+}
+
+/**
+ * The Engines page: the recommended engine first, with its one primary
+ * action, then the other engines as rows, then the engine folders, closed
+ * until a person opens them.
+ */
 export function Engines() {
   const t = useT();
   const engines = useEngines();
   const models = useModels();
   const meta = useMeta();
+  const folders = useEngineFolders();
   const copyActions = meta.data?.features.includes(ENGINE_COPIES_FEATURE) ?? false;
   const installs = meta.data?.features.includes(ENGINE_INSTALL_FEATURE) ?? false;
   const list = models.data?.models;
+
+  // The folders open for a link to #folders, and for a link on a card of an engine that is not found.
+  const hashOpens = (): boolean => window.location.hash === "#folders";
+  const [foldersOpen, setFoldersOpen] = useState(hashOpens);
+  const [pendingFocus, setPendingFocus] = useState(hashOpens);
+  const addRef = useRef<HTMLInputElement>(null);
+  const foldersUnread = folders.isError && !isNotAvailable(folders.error);
+  const folderProblems = foldersUnread ? 1 : 0;
+
+  // The hash can change while the page is mounted: a link to #folders opens the folders again.
+  useEffect(() => {
+    const onHash = (): void => {
+      if (hashOpens()) {
+        setFoldersOpen(true);
+        setPendingFocus(true);
+      }
+    };
+    window.addEventListener("hashchange", onHash);
+    window.addEventListener("popstate", onHash);
+    return () => {
+      window.removeEventListener("hashchange", onHash);
+      window.removeEventListener("popstate", onHash);
+    };
+  }, []);
+
+  // The hand-off to the folders: they are open, so the Add field takes the focus.
+  useEffect(() => {
+    if (!pendingFocus || !foldersOpen || addRef.current === null) {
+      return;
+    }
+    scrollToFolders();
+    addRef.current.focus({ preventScroll: true });
+    setPendingFocus(false);
+  }, [pendingFocus, foldersOpen, folders.data]);
+
+  const openFolders = (): void => {
+    setFoldersOpen(true);
+    setPendingFocus(true);
+  };
 
   let body: ReactNode;
   if (engines.isError && isNotAvailable(engines.error)) {
@@ -119,27 +346,58 @@ export function Engines() {
       </p>
     );
   } else {
+    const all = engines.data.engines;
+    const recommended = all.find((engine) => engine.id === DEMO_ENGINE) ?? all.find((engine) => engine.id === RECOMMENDED_ENGINE);
+    const others = all.filter((engine) => engine !== recommended);
+    const modelsOf = (engine: Engine): number | null => (list === undefined ? null : modelCount(list, engine.id));
     body = (
-      <div className={styles.cards}>
-        {engines.data.engines.map((engine) => (
-          <EngineCard
-            key={engine.id}
-            engine={engine}
-            models={list === undefined ? null : modelCount(list, engine.id)}
-            copyActions={copyActions}
-            installs={installs}
-          />
-        ))}
-      </div>
+      <>
+        {recommended === undefined ? null : (
+          <Section title={t("engines.section.recommended")}>
+            <RecommendedCard
+              engine={recommended}
+              models={modelsOf(recommended)}
+              copyActions={copyActions}
+              installs={installs}
+              onUseCopy={openFolders}
+            />
+          </Section>
+        )}
+        {others.length === 0 ? null : (
+          <Section title={t("engines.list.title")}>
+            <div className={styles.rows}>
+              {others.map((engine) => (
+                <EngineRow
+                  key={engine.id}
+                  engine={engine}
+                  models={modelsOf(engine)}
+                  copyActions={copyActions}
+                  installs={installs}
+                  onUseCopy={openFolders}
+                />
+              ))}
+            </div>
+          </Section>
+        )}
+      </>
     );
   }
 
   return (
     <div className={styles.engines}>
-      <Section title={t("engines.list.title")}>{body}</Section>
-      <Section title={t("engines.folders.title")}>
-        <FolderSettings />
-      </Section>
+      {body}
+      <div id="folders">
+        <Disclosure
+          variant="section"
+          label={t("engines.folders.title")}
+          description={t("engines.folders.summary")}
+          problems={folderProblems}
+          open={foldersOpen}
+          onOpenChange={setFoldersOpen}
+        >
+          <FolderSettings addRef={addRef} />
+        </Disclosure>
+      </div>
     </div>
   );
 }

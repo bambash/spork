@@ -48,14 +48,17 @@ function enginePath(engineId: string): string {
   return `/engines/${encodeURIComponent(engineId)}`;
 }
 
-/** Reads GET /api/v1/engines/{engine}/releases while signed in. The daemon answers from its cache and asks nobody. */
-export function useEngineReleases(engineId: string): UseQueryResult<EngineReleases> {
+/**
+ * Reads GET /api/v1/engines/{engine}/releases while signed in. The daemon answers from its cache and asks nobody.
+ * A caller that shows no releases passes false, so the page does not ask for them.
+ */
+export function useEngineReleases(engineId: string, enabled = true): UseQueryResult<EngineReleases> {
   const client = useApiClient();
   const state = useSessionState();
   return useQuery({
     queryKey: [...queryKeys.engineReleases, engineId],
     queryFn: ({ signal }) => client.request<EngineReleases>("GET", `${enginePath(engineId)}/releases`, { signal }),
-    enabled: state.kind === "signedIn",
+    enabled: enabled && state.kind === "signedIn",
   });
 }
 
@@ -73,13 +76,13 @@ export function useCheckReleases(engineId: string): UseMutationResult<EngineRele
 }
 
 /** Reads GET /api/v1/engines/{engine}/installs while signed in. The event stream says when it changes. */
-export function useEngineInstalls(engineId: string): UseQueryResult<EngineInstallList> {
+export function useEngineInstalls(engineId: string, enabled = true): UseQueryResult<EngineInstallList> {
   const client = useApiClient();
   const state = useSessionState();
   return useQuery({
     queryKey: [...queryKeys.engineInstalls, engineId],
     queryFn: ({ signal }) => client.request<EngineInstallList>("GET", `${enginePath(engineId)}/installs`, { signal }),
-    enabled: state.kind === "signedIn",
+    enabled: enabled && state.kind === "signedIn",
   });
 }
 

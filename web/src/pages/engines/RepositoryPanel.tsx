@@ -20,7 +20,6 @@ import { isNotAvailable } from "../serve/fleet";
 import { messageOf } from "../serve/Serve";
 import { isLocalRefusal } from "../settings/workbench";
 import styles from "./Engines.module.css";
-import { ReleasePanel } from "./ReleasePanel";
 import {
   chosenSource,
   fieldErrorOf,
@@ -109,12 +108,6 @@ function RepositoryView({ engine, repo }: { readonly engine: Engine; readonly re
       <LeaderList items={facts} unknownText={t("engines.unknown")} />
       {repo.has_channel ? null : <p className={styles.quiet}>{t("engines.repo.noChannel", { engine: engine.name })}</p>}
       {showTrust ? <p className={styles.quiet}>{t(trustTextKey(repo.trust))}</p> : null}
-      {repo.problem !== "" ? (
-        <Notice kind="caution" title={t("engines.repo.problem.title")}>
-          {repo.problem}
-        </Notice>
-      ) : null}
-
       {canChange ? (
         <>
           {showTrust && repo.trust === EngineRepoNotAccepted ? (
@@ -227,9 +220,9 @@ function RepositoryView({ engine, repo }: { readonly engine: Engine; readonly re
 }
 
 /**
- * The repository that an engine follows, and under it the releases of that
- * repository when Spork can install the engine. An engine without a
- * repository setting shows nothing.
+ * The repository that an engine follows and its controls. An engine without
+ * a repository setting shows nothing. The releases sit in their own panel,
+ * and a problem of the repository shows outside the details, on the card.
  */
 export function RepositoryPanel({ engine }: RepositoryPanelProps) {
   const t = useT();
@@ -263,14 +256,10 @@ export function RepositoryPanel({ engine }: RepositoryPanelProps) {
     body = <RepositoryView engine={engine} repo={repo.data} />;
   }
 
-  const releases = repo.data !== undefined && repo.data.has_channel && repo.data.problem === "";
   return (
-    <>
-      <section className={styles.repository} aria-label={t("engines.repo.title")}>
-        <p className={styles.quiet}>{t("engines.repo.title")}</p>
-        {body}
-      </section>
-      {releases ? <ReleasePanel engine={engine} /> : null}
-    </>
+    <section className={styles.repository} aria-label={t("engines.repo.title")}>
+      <p className={styles.quiet}>{t("engines.repo.title")}</p>
+      {body}
+    </section>
   );
 }

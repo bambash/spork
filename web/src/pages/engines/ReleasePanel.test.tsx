@@ -27,10 +27,25 @@ afterEach(() => {
   current = null;
 });
 
-async function renderEngines(daemon: FakeDaemon) {
+/** Opens each closed part of the page, the way a person does: the rows, the details, and the folders. */
+async function openParts(): Promise<void> {
+  const user = userEvent.setup();
+  for (let pass = 0; pass < 3; pass++) {
+    const closed = screen.queryAllByRole("button", { expanded: false });
+    if (closed.length === 0) {
+      return;
+    }
+    for (const button of closed) {
+      await user.click(button);
+    }
+  }
+}
+
+/** Renders the page. By default every closed part is opened, so a test reads the content; pass false to see the default view. */
+async function renderEngines(daemon: FakeDaemon, opened = true) {
   current = await signedInApi(daemon);
   const { hook } = memoryLocation({ path: "/engines" });
-  return render(
+  const result = render(
     <Router hook={hook}>
       <PrefsProvider>
         <ApiProvider api={current.api}>
@@ -39,6 +54,11 @@ async function renderEngines(daemon: FakeDaemon) {
       </PrefsProvider>
     </Router>,
   );
+  if (opened) {
+    await waitFor(() => expect(screen.queryByText("Looking for the engine copies")).not.toBeInTheDocument());
+    await openParts();
+  }
+  return result;
 }
 
 /** The copy of Basalt that is the default. Invented values. */
@@ -122,7 +142,7 @@ describe("the releases of Basalt", () => {
     const user = userEvent.setup();
     await renderEngines(daemon);
     const list = await screen.findByRole("list", { name: "Other releases" });
-    await user.click(within(list).getByRole("button", { name: "Install 0.9.0" }));
+    await user.click(within(list).getByRole("button", { name: "Install Basalt 0.9.0" }));
     await waitFor(() => expect(daemon.installRequests).toEqual([{ version: "0.9.0", make_default: false }]));
   });
 
@@ -130,7 +150,7 @@ describe("the releases of Basalt", () => {
     const daemon = installDaemon();
     daemon.engines = [{ ...basaltWithCopy, installations: [{ ...defaultCopy, default: false }] }];
     await renderEngines(daemon);
-    expect(await screen.findByRole("button", { name: "Install 0.10.0" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Install Basalt 0.10.0" })).toBeInTheDocument();
     expect(screen.getByText(/does not change the default/)).toBeInTheDocument();
   });
 
@@ -356,8 +376,8 @@ describe("releases that Spork cannot verify or install", () => {
         "Spork cannot verify this release, and the repository is not accepted. Accept the repository to install it.",
       ),
     ).toBeInTheDocument();
-    const list = within(panel).getByRole("list", { name: "Other releases" });
-    expect(within(list).getByRole("button", { name: "Install 0.9.0" })).toBeDisabled();
+    const list = screen.getByRole("list", { name: "Other releases" });
+    expect(within(list).getByRole("button", { name: "Install Basalt 0.9.0" })).toBeDisabled();
     expect(within(list).getByText("This release has no archive for this machine.")).toBeInTheDocument();
   });
 
@@ -398,7 +418,7 @@ describe("releases that Spork cannot verify or install", () => {
     );
     await renderEngines(daemon);
     expect(await screen.findByText(/^Latest release of someone\/basalt-fork: 0\.10\.0\./)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Install 0.10.0" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Install Basalt 0.10.0" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Update/ })).not.toBeInTheDocument();
   });
 
@@ -435,7 +455,7 @@ describe("where the checksum and the build of a release come from", () => {
     const user = userEvent.setup();
     await renderEngines(daemon);
     const panel = await screen.findByRole("region", { name: "Releases" });
-    expect(await within(panel).findByText("Build: Upstream")).toBeInTheDocument();
+    expect(await screen.findByText("Build: Upstream")).toBeInTheDocument();
     expect(within(panel).getByText(forgeText)).toBeInTheDocument();
 
     await user.click(within(panel).getByRole("button", { name: "Update Basalt to 0.10.0" }));
@@ -456,7 +476,7 @@ describe("where the checksum and the build of a release come from", () => {
     const user = userEvent.setup();
     await renderEngines(daemon);
     const panel = await screen.findByRole("region", { name: "Releases" });
-    expect(await within(panel).findByText("Build: Unsloth")).toBeInTheDocument();
+    expect(await screen.findByText("Build: Unsloth")).toBeInTheDocument();
     expect(within(panel).getByText(publisherText)).toBeInTheDocument();
 
     await user.click(within(panel).getByRole("button", { name: "Update Basalt to 0.10.0" }));
@@ -490,7 +510,7 @@ describe("where the checksum and the build of a release come from", () => {
     const user = userEvent.setup();
     await renderEngines(daemon);
     const list = await screen.findByRole("list", { name: "Other releases" });
-    await user.click(within(list).getByRole("button", { name: "Install 0.9.0" }));
+    await user.click(within(list).getByRole("button", { name: "Install Basalt 0.9.0" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Install a release that Spork cannot verify?" });
     expect(within(dialog).getByText(forgeText)).toBeInTheDocument();
     expect(within(dialog).getByText(/^Basalt 0\.9\.0 comes from example\/basalt\./)).toBeInTheDocument();
@@ -623,5 +643,43 @@ describe("the end of an install", () => {
     expect(await screen.findByText("A model is loaded, so the check did not run.")).toBeInTheDocument();
     expect(screen.getByText("Basalt 0.10.0 is installed")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
+describe("the action of the recommended engine", () => {
+  test("with no copy, the action is Check for releases, then Install Basalt with its version", async () => {
+    const daemon = installDaemon(null);
+    daemon.engines = [{ ...basaltWithCopy, installations: [], state: "not_found", folder: "", program: "", version: "" }];
+    daemon.engineReleases.basalt = releasesOf([newer, older], { checked_at: null });
+    const user = userEvent.setup();
+    await renderEngines(daemon, false);
+    const action = await screen.findByRole("region", { name: "Releases" });
+    await user.click(within(action).getByRole("button", { name: "Check for releases" }));
+    expect(await within(action).findByRole("button", { name: "Install Basalt 0.10.0" })).toBeInTheDocument();
+    expect(within(action).getByRole("button", { name: "Check for updates" })).toBeInTheDocument();
+  });
+
+  test("the action and the details render apart, and an install still asks first for an unverified release", async () => {
+    const unverified: EngineRelease = { ...newer, checksum: EngineChecksumForge, verified: false, signed: false };
+    const daemon = installDaemon(releasesOf([unverified, older]));
+    const user = userEvent.setup();
+    await renderEngines(daemon, false);
+    const action = await screen.findByRole("region", { name: "Releases" });
+    // The install sits in the action area, outside the closed details.
+    await user.click(await within(action).findByRole("button", { name: "Update Basalt to 0.10.0" }));
+    expect(await screen.findByRole("alertdialog", { name: "Install a release that Spork cannot verify?" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(daemon.installRequests).toEqual([]);
+    expect(screen.queryByRole("list", { name: "Other releases" })).not.toBeInTheDocument();
+  });
+
+  test("a refused install opens the details and shows the refusal outside them", async () => {
+    const daemon = installDaemon();
+    daemon.refuseInstall = { status: 409, code: "engine_version_installed", message: "Basalt 0.10.0 is already here." };
+    const user = userEvent.setup();
+    await renderEngines(daemon, false);
+    await user.click(await screen.findByRole("button", { name: "Update Basalt to 0.10.0" }));
+    expect(await screen.findByText("The install did not start")).toBeVisible();
+    expect(screen.getByRole("button", { name: /^Details and sources/, expanded: true })).toBeInTheDocument();
   });
 });

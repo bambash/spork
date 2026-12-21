@@ -18,10 +18,25 @@ afterEach(() => {
   current = null;
 });
 
-async function renderEngines(daemon: FakeDaemon) {
+/** Opens each closed part of the page, the way a person does: the rows, the details, and the folders. */
+async function openParts(): Promise<void> {
+  const user = userEvent.setup();
+  for (let pass = 0; pass < 3; pass++) {
+    const closed = screen.queryAllByRole("button", { expanded: false });
+    if (closed.length === 0) {
+      return;
+    }
+    for (const button of closed) {
+      await user.click(button);
+    }
+  }
+}
+
+/** Renders the page. By default every closed part is opened, so a test reads the content; pass false to see the default view. */
+async function renderEngines(daemon: FakeDaemon, opened = true) {
   current = await signedInApi(daemon);
   const { hook } = memoryLocation({ path: "/engines" });
-  return render(
+  const result = render(
     <Router hook={hook}>
       <PrefsProvider>
         <ApiProvider api={current.api}>
@@ -30,6 +45,11 @@ async function renderEngines(daemon: FakeDaemon) {
       </PrefsProvider>
     </Router>,
   );
+  if (opened) {
+    await waitFor(() => expect(screen.queryByText("Looking for the engine copies")).not.toBeInTheDocument());
+    await openParts();
+  }
+  return result;
 }
 
 /** Basalt and llama.cpp with no copy. Invented values. */
@@ -68,7 +88,7 @@ function setBasaltRepo(daemon: FakeDaemon, change: Partial<EngineRepository>): v
 
 /** The repository section of the card of an engine. */
 async function repoRegion(name: string): Promise<HTMLElement> {
-  const card = await screen.findByRole("group", { name });
+  const card = await screen.findByRole("group", { name: (accessible: string) => accessible.startsWith(name) });
   return within(card).findByRole("region", { name: "Repository" });
 }
 
@@ -216,8 +236,8 @@ describe("the repository of an engine", () => {
     const user = userEvent.setup();
     await renderEngines(daemon);
     const region = await repoRegion("Basalt");
-    expect(await within(region).findByText("Spork cannot follow the saved repository")).toBeInTheDocument();
-    expect(within(region).getByText("The config file names a repository for basalt that Spork cannot follow.")).toBeInTheDocument();
+    expect(await screen.findByText("Spork cannot follow the saved repository")).toBeInTheDocument();
+    expect(screen.getByText("The config file names a repository for basalt that Spork cannot follow.")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Releases" })).not.toBeInTheDocument();
 
     await user.click(within(region).getByRole("button", { name: "Save repository" }));
