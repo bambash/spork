@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sync"
 	"syscall"
+	"time"
 )
 
 // lockFileMode is the mode of a lock file that LockFile creates. Nobody but
@@ -104,16 +105,18 @@ func lockDescriptor(path string) (int, error) {
 // unlock can be called more than once. It releases the lock also when it
 // cannot remove the file, and then returns that error.
 func LockTransientFile(path string) (unlock func() error, err error) {
-	return lockTransient(path, nil)
+	return lockTransient(path, nil, time.Sleep)
 }
 
 // lockTransient is LockTransientFile. afterLock, when set, runs after each
 // lock and before the check of the path. Tests replace the file in it.
-func lockTransient(path string, afterLock func()) (func() error, error) {
-	for range transientTries {
+// sleep waits between two tries. On this system no try waits: the system
+// removes the name at once and refuses no open of a removed file.
+func lockTransient(path string, afterLock func(), sleep func(time.Duration)) (func() error, error) {
+	return retryTransient(path, sleep, func() (func() error, openFault, error) {
 		fd, err := lockDescriptor(path)
 		if err != nil {
-			return nil, err
+			return nil, faultFatal, err
 		}
 		if afterLock != nil {
 			afterLock()
@@ -121,16 +124,16 @@ func lockTransient(path string, afterLock func()) (func() error, error) {
 		same, err := namesDescriptor(path, fd)
 		if err != nil {
 			_ = syscall.Close(fd)
-			return nil, fmt.Errorf("lock file %s: %w", path, err)
+			return nil, faultFatal, fmt.Errorf("lock file %s: %w", path, err)
 		}
-		if same {
-			return transientUnlock(path, fd), nil
+		if !same {
+			// The holder before removed the file after this open. The name
+			// can belong to a new file with a holder of its own.
+			_ = syscall.Close(fd)
+			return nil, faultReplaced, nil
 		}
-		// The holder before removed the file after this open. The name can
-		// belong to a new file with a holder of its own.
-		_ = syscall.Close(fd)
-	}
-	return nil, fmt.Errorf("lock file %s: the file was replaced %d times: %w", path, transientTries, ErrLockHeld)
+		return transientUnlock(path, fd), faultNone, nil
+	})
 }
 
 // namesDescriptor reports whether path names the file that fd has open.

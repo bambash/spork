@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -100,17 +101,24 @@ func lockHandle(path string, access, share uint32) (windows.Handle, error) {
 // is none. The folder of path must exist. Use it for a lock file in a folder
 // that must not collect files.
 //
-// LockTransientFile does not wait. When another holder has the file, the
-// error is ErrLockHeld. The lock lasts until unlock is called or the process
-// ends. A process that ends without unlock leaves the file without a holder,
-// and the next call takes it.
+// LockTransientFile answers a live holder at once: when another holder has
+// the file, the error is ErrLockHeld, without a wait. It waits up to 95 ms
+// only for a file that its holder is removing, or that another program holds
+// open. The lock lasts until unlock is called or the process ends. A process
+// that ends without unlock leaves the file without a holder, and the next
+// call takes it.
 //
 // The removal is safe against a second caller: a caller that opened the
 // file before the holder removed it finds, after its lock, that path names
-// no file or another file, and opens path again. Windows removes the name
-// at once on a file system with POSIX semantics, such as NTFS. On another
-// file system the name goes when the last handle closes, and Windows refuses
-// an open in that moment; that counts as one try.
+// no file or another file, and opens path again.
+//
+// The holder marks the file for removal and then closes it. Between the two,
+// Windows refuses every open of the path with "Access is denied", with POSIX
+// semantics too. A caller that meets this refusal waits a few milliseconds
+// and tries again, at most transientTries times. When the file is still in
+// removal after the last try, the error is ErrLockHeld. Another refusal,
+// such as a folder that does not let the user create a file, returns its
+// own error after the tries.
 //
 // The file is shared for deletion, so other programs can remove or rename
 // it while it is held. The lock binds callers of LockTransientFile only. Do
@@ -119,24 +127,19 @@ func lockHandle(path string, access, share uint32) (windows.Handle, error) {
 // unlock can be called more than once. It releases the lock also when it
 // cannot remove the file, and then returns that error.
 func LockTransientFile(path string) (unlock func() error, err error) {
-	return lockTransient(path, nil)
+	return lockTransient(path, nil, time.Sleep)
 }
 
 // lockTransient is LockTransientFile. afterLock, when set, runs after each
 // lock and before the check of the path. Tests replace the file in it.
-func lockTransient(path string, afterLock func()) (func() error, error) {
-	lastErr := fmt.Errorf("lock file %s: the file was replaced %d times: %w", path, transientTries, ErrLockHeld)
-	for range transientTries {
+// sleep waits between two tries.
+func lockTransient(path string, afterLock func(), sleep func(time.Duration)) (func() error, error) {
+	return retryTransient(path, sleep, func() (func() error, openFault, error) {
 		handle, err := lockHandle(path,
 			windows.GENERIC_READ|windows.GENERIC_WRITE|windows.DELETE,
 			windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE)
-		if errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, windows.ERROR_DELETE_PENDING) {
-			// The file can be removed and still have a handle open.
-			lastErr = err
-			continue
-		}
 		if err != nil {
-			return nil, err
+			return nil, openFaultOf(path, err), err
 		}
 		if afterLock != nil {
 			afterLock()
@@ -144,17 +147,54 @@ func lockTransient(path string, afterLock func()) (func() error, error) {
 		same, err := namesHandle(path, handle)
 		if err != nil {
 			_ = windows.CloseHandle(handle)
-			return nil, fmt.Errorf("lock file %s: %w", path, err)
+			return nil, faultFatal, fmt.Errorf("lock file %s: %w", path, err)
 		}
-		if same {
-			return transientUnlock(path, handle), nil
+		if !same {
+			// The holder before removed the file after this open. The name
+			// can belong to a new file with a holder of its own.
+			_ = windows.CloseHandle(handle)
+			return nil, faultReplaced, nil
 		}
-		// The holder before removed the file after this open. The name can
-		// belong to a new file with a holder of its own.
-		_ = windows.CloseHandle(handle)
-		lastErr = fmt.Errorf("lock file %s: the file was replaced %d times: %w", path, transientTries, ErrLockHeld)
+		return transientUnlock(path, handle), faultNone, nil
+	})
+}
+
+// openFaultOf says what the error of lockHandle on the file at path means
+// for the next try.
+func openFaultOf(path string, err error) openFault {
+	switch {
+	case errors.Is(err, windows.ERROR_SHARING_VIOLATION):
+		return faultBusy
+	case errors.Is(err, windows.ERROR_ACCESS_DENIED), errors.Is(err, windows.ERROR_DELETE_PENDING):
+		if inRemoval(path) {
+			return faultPending
+		}
+		return faultRefused
+	default:
+		return faultFatal
 	}
-	return nil, lastErr
+}
+
+// inRemoval reports whether the file at path is marked for removal and still
+// open. Such a file refuses every open, also one that asks for its
+// attributes only and shares everything. A file or a folder that a
+// permission closes to this user still gives its attributes, when the
+// folder above lets the user list it.
+func inRemoval(path string) bool {
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return false
+	}
+	// Backup semantics let the open succeed on a folder, so a folder at path
+	// is not taken for a file in removal.
+	probe, err := windows.CreateFile(name, windows.FILE_READ_ATTRIBUTES,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err == nil {
+		_ = windows.CloseHandle(probe)
+		return false
+	}
+	return errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, windows.ERROR_DELETE_PENDING)
 }
 
 // namesHandle reports whether path names the file that handle has open.
@@ -209,9 +249,11 @@ func transientUnlock(path string, handle windows.Handle) func() error {
 	}
 }
 
-// markDeleted removes the file that handle has open. The POSIX form removes
-// the name at once. Not every file system has it; the plain form removes
-// the name when the last handle closes.
+// markDeleted marks the file that handle has open for removal. The POSIX
+// form removes the name when this handle closes, also while another handle
+// has the file open. Not every file system has it; the plain form removes
+// the name when the last handle closes. Until the name goes, Windows refuses
+// every open of it.
 func markDeleted(handle windows.Handle) error {
 	flags := uint32(windows.FILE_DISPOSITION_DELETE | windows.FILE_DISPOSITION_POSIX_SEMANTICS)
 	err := windows.SetFileInformationByHandle(handle, windows.FileDispositionInfoEx,
