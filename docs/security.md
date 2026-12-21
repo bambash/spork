@@ -37,32 +37,57 @@ Both listeners can listen on the network, and each needs two steps:
 The network traffic of each listener differs:
 
 - The workbench and the control API use HTTPS on the network. The gateway on the network uses plain HTTP, so a gateway key, the prompts, and the replies cross the network in the clear.
-- The control port answers plain HTTP only to this machine. A page load over plain HTTP from another device goes to the `https://` address of the same port. Any other plain request from another device gets `https_required`, so a password or a session token never crosses the network in the clear.
+- The control port answers plain HTTP only to this machine. A page load over plain HTTP from another device goes to the `https://` address of the same port.
+- Spork refuses every other plain request from another device with `https_required`, but that request has already crossed the network. Never type the password on an `http://` address.
+- If Spork cannot make or read its certificate, the workbench still listens on the network, and it refuses other devices with `https_required`. This machine still reaches the workbench.
 
 Use the network mode only on a network that you trust. Spork changes no firewall rule: Windows decides whether another device reaches the port.
 
 ## The certificate of the workbench
 
-Spork makes the certificate on the first start with the workbench on the network.
+Spork makes a certificate authority of its own, called the certificate authority of Spork (the
+authority in this page). The authority signs the workbench certificate, which the workbench sends
+to other devices on the network.
+
+The ranges are `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, `169.254.0.0/16`,
+and `127.0.0.0/8`. All of them are IPv4 ranges. The authority covers no other address.
 
 | Question | Answer |
 |---|---|
-| Who makes it | Spork. It makes the certificate authority once. It makes the workbench certificate again when the machine has a new address, and 30 days before the certificate ends. |
+| Who makes it | Spork. It makes the authority once. It makes the workbench certificate again when the machine has a new address, and 30 days before the certificate ends. |
 | Where | `run\ca.pem` and `run\ca.key` hold the authority. `run\workbench.pem` and `run\workbench.key` hold the workbench certificate. Only your account can read the `run` folder. |
-| What the workbench certificate names | The private IPv4 addresses of the machine, and `127.0.0.1`. It names no host name. |
-| What the authority can sign | Certificates for private IPv4 addresses and `127.0.0.1`. Its name constraints limit it to these addresses, and it names no host name. |
-| What a device that trusts the authority learns | That the workbench answers at one of these addresses, with a key that is in the `run` folder of this machine. |
+| What the workbench certificate names | `127.0.0.1` and the IPv4 addresses of the machine in these ranges. It names no host name. |
+| What the authority can sign | Server certificates for IPv4 addresses in these ranges. Its certificate bars IPv6 addresses and host names. |
+| What a device that trusts the authority accepts | Any certificate that this authority signs for an address in these ranges. |
 | What it does not prove | That the program is Spork. A copy of the `run` folder gives the same proof. |
-| When the authority is replaced | When its files are missing or unusable, or when it ends too soon to sign a workbench certificate. The workbench then shows a notice, and each device must trust the new authority. |
+| When the authority is replaced | When one of its two files is missing, a file cannot be read, the key does not match the certificate, the certificate lacks its limits, or the certificate is not yet valid or ends within 397 days. The workbench then shows a notice, and each device must trust the new authority. |
 
-Trust the authority on a device only when you want that device to use the workbench over HTTPS
-without the browser warning. Then:
+Anybody who holds `run\ca.key` can sign such a certificate.
 
-- The authority can sign for private IPv4 addresses only. A browser that enforces its name
-  constraints refuses it for a public address.
-- Not every device enforces the name constraints. Spork does not test every device.
-- HTTPS does not protect a device that is itself compromised.
-- The key stays in `run\ca.key` on this machine. Only your account can read it.
+Installing the authority makes the device accept server certificates that the authority signs.
+The authority certificate limits it to the ranges above and to server authentication.
+
+A device that ignores these limits would accept a certificate for any site from whoever holds the
+key. So the key must stay private in every case.
+
+It is `run\ca.key` on this machine, and only your account can read it.
+
+Not every device enforces these limits. Spork has not been tested with every browser and device.
+
+### What HTTPS protects
+
+For a device that trusts the workbench certificate:
+
+- HTTPS protects the password, the session tokens, and the control API traffic, which carries
+  what the workbench shows and sends. Someone on the network path cannot read or change them.
+
+HTTPS does not protect:
+
+- The gateway. Its traffic on the network is plain HTTP.
+- A device that accepts the browser warning without comparing the fingerprint of the workbench
+  certificate.
+- A device that is itself compromised.
+- A copy of the `run` folder. See [If the `run` folder was copied](#if-the-run-folder-was-copied).
 
 ## Sign-in and the admin token
 
@@ -80,11 +105,18 @@ reads no token from an address or a cookie.
   - Sessions end after 30 days without use, and at the latest after 90 days.
 - **The workbench password.** It lets a device on the network sign in.
   - Spork allows at most 5 wrong passwords a minute, for all callers together.
-  - A session that signs in over HTTPS can do everything that a session on the machine can do.
+  - A session that signs in over HTTPS can do everything that a session on the machine can do. That includes:
+    - Install, cancel, or remove an engine, and change the engine repositories and folders.
+    - Change a setting of Windows through a Doctor fix.
+    - Set up, test, or undo the settings file of a coding agent.
+    - Create and revoke gateway keys.
+    - Change the workbench address, the gateway address, and the workbench password.
   - Spork keeps at most 8 sessions from other devices. A new one ends the least recently used of them.
   - Setting or clearing the password ends every session of another device.
   - A device signs out with **Sign out** in the workbench. That ends its session.
   - A device that signs in sees the folder paths that the workbench shows.
+
+Treat the workbench password as control of Spork on this machine.
 
 Before the `spork` command sends the admin token on a connection, it asks the server to prove that
 it knows the token. A program that took the port of a stopped Spork cannot pass that proof, so it
@@ -171,13 +203,32 @@ Spork changes the settings file of a coding agent only when you apply a change t
 It keeps a copy of the old file and records the SHA-256 of what it wrote, so Undo can tell whether
 you changed the file since. See [Coding agents](guide/tools.md).
 
+## If the `run` folder was copied
+
+A copy of the `run` folder holds the key of the authority, the key of the workbench certificate, the
+admin token, the hash of the workbench password, and the keys of the engines. Use these steps when the folder may have been
+copied or taken with the laptop. They apply to the workbench on the network.
+
+1. Stop Spork. Run `spork stop`.
+2. In the `run` folder, delete `ca.pem`, `ca.key`, `workbench.pem`, `workbench.key`, and
+   `admin.token`.
+3. Run `spork start`. Spork makes a new authority, a new workbench certificate, and a new admin
+   token. Every session ends.
+4. On each device that trusted the old authority, remove the old authority. Then install the new
+   one. Run `spork cert export spork-ca.crt`, and see
+   [Use the workbench from another device](guide/network.md#install-the-authority).
+5. Set a new workbench password. Run `spork password set`.
+
 ## What Spork does not defend against
 
 - Software that already runs as your user. It can read the files that Spork can read.
-- A device that accepts the browser warning without comparing the fingerprint. Anybody on the
-  network path can then show their own certificate, and read the password and the session.
+- A device that accepts the browser warning without comparing the fingerprint of the workbench
+  certificate. Anybody on the network path can then show their own certificate, and read the
+  password and the session.
+- Anybody who can watch the network while the gateway listens on it. Gateway keys, prompts, and
+  replies are not encrypted.
 - Anybody who copies the `run` folder. They can show a certificate that a device which trusts the
-  authority accepts, for a private IPv4 address.
+  authority accepts, for an address in the ranges above. They also hold the admin token.
 - A proxy or a tunnel on this machine in front of the workbench. Every caller behind it counts as a
   caller on this machine. Do not put one in front of the workbench.
 

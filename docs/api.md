@@ -162,8 +162,10 @@ same address and port.
 
 | Code | Status | Meaning |
 |---|---|---|
-| `https_required` | 403 | A plain HTTP request from another device. A page load is redirected to `https://`. Other requests get this error. |
-| `local_session_required` | 403 | A session that is limited: it signed in over plain HTTP from another device, or its request came over plain HTTP from another device. |
+| `https_required` | 403 | A plain HTTP request from another device. A page load is redirected to `https://`. Other requests get this error. Spork also answers it when the certificate is not ready. |
+| `forbidden_host` | 403 | The `Host` header is not `127.0.0.1`, or an IPv4 address of this machine that Spork names. A host name gets this error. |
+| `local_session_required` | 403 | A second line behind `https_required`. A normal request does not get it. |
+| `file_busy` | 503 | Another writer holds the config file. Send the request again. Only `PUT /api/v1/settings/control` and `PUT /api/v1/settings/updates` answer it. |
 
 Every route needs `Authorization: Bearer` with the admin token or a workbench session token, except
 where the table says otherwise. The wire types are in

@@ -168,38 +168,43 @@ machine is busy, most often with the load of a model, which can make Windows pag
 
 ## The browser warns about the certificate
 
-**Cause.** The device does not trust the certificate of the authority yet. This is the case for the
-first visit from another device. Other causes:
+**Cause.** The device does not trust the authority yet. This is the case on the first visit from a
+device. Other causes:
 
-- The device accepted the warning for an older certificate of the workbench.
-- The address that you open is not one that the certificate names. Spork names only private IPv4
-  addresses of the laptop and `127.0.0.1`.
+- The device accepted the warning for an older workbench certificate.
+- The address that you open is not one that the certificate names. The certificate names `127.0.0.1`
+  and the IPv4 addresses of the laptop in the [ranges of the security model](security.md#the-certificate-of-the-workbench).
 
 **What to do.**
 
-1. Open the workbench by its IP address, such as `https://192.168.1.20:8765/`. A host name gets no
-   answer in network mode.
-2. Compare the SHA-256 fingerprint of **Spork local authority** with the one from `spork cert show`.
-   If they differ, stop.
-3. Install the certificate of the authority on the device. See
-   [Use the workbench from another device](guide/network.md#install-the-certificate-of-the-authority).
+1. Open the workbench by its IP address, such as `https://192.168.1.20:8765/`. A host name gets
+   `forbidden_host`.
+2. Open the certificate details of the warning page. Compare the SHA-256 fingerprint of the
+   certificate with the **Workbench certificate** fingerprint from `spork cert show`. If they differ,
+   stop.
+3. Install the authority on the device. See
+   [Use the workbench from another device](guide/network.md#install-the-authority).
 
 ## The workbench answers forbidden_host to another device
 
-**Cause.** The address in the request is not one that Spork holds in network mode. A public IPv4
-address of the laptop is one example: Spork names only private addresses.
+**Cause.** The `Host` header names an address that Spork does not hold in network mode. Spork holds
+`127.0.0.1` and the IPv4 addresses of the laptop in the ranges of the security model. A host name and
+a public IPv4 address are not held.
 
-**What to do.** Open the **Network** address from `spork status`. A public address is not used.
+**What to do.** Open the **Network** address from `spork status`.
 
 ## The workbench answers https_required
 
 **Cause.** A device sent a plain HTTP request that is not a page load. Spork answers a page load
 over plain HTTP from another device with a redirect to HTTPS. Any other plain request, such as a
-sign-in or an API call, gets `https_required`, so the password never crosses the network in the
-clear.
+sign-in or an API call, gets `https_required`.
 
-**What to do.** Use `https://` with the same address and port. A script must use HTTPS too, and
-trust the certificate of the authority:
+This code also appears when the certificate is not ready.
+
+**What to do.** Use `https://` with the same address and port. Spork refuses the plain request, but
+it has already crossed the network. Never send a password or a token over plain HTTP.
+
+A script must use HTTPS too, and trust the certificate of the authority:
 
 ```
 curl --cacert spork-ca.crt https://192.168.1.20:8765/api/v1/ping
@@ -209,38 +214,45 @@ curl --cacert spork-ca.crt https://192.168.1.20:8765/api/v1/ping
 
 **Cause.** The warning returns in one of these cases:
 
-- The device accepted the warning, not the authority. The warning returns when the certificate of
-  the workbench changes.
-- Spork made the authority again. It does this when its files are missing or unusable, or when it
-  ends too soon. The workbench shows the notice **The certificate authority of Spork is new**, and
-  the daemon log has a warning with the reason.
+- The device accepted the warning, not the authority. The warning returns when the workbench
+  certificate changes.
+- Spork made the authority again. It does this when one of its two files is missing, a file cannot
+  be read, the key does not match the certificate, the certificate lacks its limits, or the
+  certificate is not yet valid or ends within 397 days.
 
-**What to do.** Compare the fingerprint of the authority with `spork cert show`. If it is a new
-authority, export it with `spork cert export spork-ca.crt`, install it on the device, and remove
-the old one from the same place.
+The workbench shows the notice **The certificate authority of Spork is new**. The daemon log has a
+warning with the reason.
+
+**What to do.** If the notice appears, run `spork cert export spork-ca.crt`, install the file on the
+device, and remove the old authority from the same place. If the `run` folder may have been copied,
+see [If the `run` folder was copied](security.md#if-the-run-folder-was-copied).
 
 ## A device refuses the certificate after the install
 
-Some devices refuse a certificate even after you install the certificate of the authority. Check
-these in order:
+Some devices refuse a certificate even after you install the authority. Check these in order:
 
-1. **The address.** The address is the **Network** address from `spork status`. It is a private
-   IPv4 address of the laptop, and the certificate names it. Run `spork cert show` and check the
-   **Addresses** row.
+1. **The address.** Open the **Network** address from `spork status`. It is an IPv4 address of the
+   laptop in one of the ranges that the [security model](security.md#the-certificate-of-the-workbench)
+   lists, and the certificate names it. Run `spork cert show` and check the **Addresses** row.
 2. **The date and time.** The clock of the device is right. A device with a wrong clock sees the
    certificate as not yet valid, or as ended.
-3. **The fingerprint.** The **Spork local authority** on the device has the fingerprint that
-   `spork cert show` prints. Another fingerprint means that you installed another file.
+3. **The fingerprint.** If the device shows a fingerprint for the authority, it matches the one under
+   **Certificate authority of Spork** in `spork cert show`. Another fingerprint means that you
+   installed another file.
+4. **The TLS version.** The device supports TLS 1.3. Spork accepts only TLS 1.3. A browser or a
+   system without TLS 1.3 cannot connect.
 
-If the device still refuses the install, you can accept the warning for this device. Compare the
-fingerprint first, and do not continue past the warning when the fingerprints differ.
+If the device still refuses after these checks, you can accept the warning for this device. Compare
+the workbench certificate fingerprint first. Do not continue past the warning when the fingerprints
+differ.
 
-## The workbench listens on this machine only
+## Other devices cannot connect because Spork has no certificate
 
-**Cause.** Spork could not make or read its certificate, so it kept the workbench on `127.0.0.1`.
-The Settings page says **The workbench listens on this machine only**, and `spork status` shows no
-**Network** row. The daemon log has the warning **the certificate of the workbench could not be made
-or read, so the workbench listens on 127.0.0.1 only**, with the error.
+**Cause.** Spork could not make or read its certificate. The workbench still listens on the network,
+but it refuses other devices with `https_required`. This machine still reaches the workbench.
+
+The workbench shows the notice **The workbench cannot use HTTPS on the network**. The daemon log has
+the error **the certificate of the workbench could not be made or read**.
 
 **What to do.**
 
@@ -268,7 +280,7 @@ The session belongs to the address of the workbench. A browser that opens anothe
 such as after a change of `control.port`, has no session there. Spork answers a page load at
 `localhost` by sending the browser to `127.0.0.1`.
 
-The `https` address has its own session. A session of `http://127.0.0.1:8765` does not carry over to it.
+For the `https` address, see [Use the workbench from another device](guide/network.md#sign-in).
 
 A sign-in link works once, and for 60 seconds. If it did not work, run `spork open` again.
 

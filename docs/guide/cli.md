@@ -11,8 +11,8 @@ The commands, in the order that `spork --help` lists them:
 
 | Command | What it does |
 |---|---|
-| `spork cert show [--json]` | Show the fingerprints of the certificate authority of Spork and of the workbench certificate, their end dates, and the addresses that the workbench certificate names. Compare the fingerprint of the authority with the one that another device shows. It needs no running Spork. |
-| `spork cert export <file> [--force]` | Write the certificate of the authority to a file, to install on another device. The file holds no key. An existing file stays, unless you pass `--force`. |
+| `spork cert show [--json]` | Show two fingerprints: the one of the certificate authority of Spork, which a device shows when it installs the authority, and the one of the workbench certificate, which the browser warning shows. It also shows their end dates, the addresses that the workbench certificate names, and the `https://` addresses while the workbench is on the network now. It needs no running Spork. |
+| `spork cert export <file> [--force]` | Write the certificate of the authority to a file, to install on another device. The file holds no key. It refuses a path inside the `run` folder. An existing file stays, unless you pass `--force`. |
 | `spork config` | Show and change the settings. The `config` commands read and write the config file, and work while Spork is stopped. |
 | `spork config get <key>` | Print the value of one setting. A list prints one entry on each line. |
 | `spork config path` | Print the path of the config file. The file does not have to exist. |
@@ -33,7 +33,7 @@ The commands, in the order that `spork --help` lists them:
 | `spork restart [--wait DURATION \| --now]` | Stop Spork and start it again in the background. Loaded models keep running. |
 | `spork serve [--demo] [--control-port PORT] [--gateway-port PORT]` | Run Spork in the terminal, with its log on the screen. Ctrl+C stops it. |
 | `spork start` | Start Spork in the background and wait until it answers. |
-| `spork status [--json]` | Show whether Spork runs, its addresses, its version, its uptime, and a newer release of Spork that the daemon knows of. In network mode, it adds a **Network** row for each `https://` address and a **Certificate** row with the fingerprint of the authority. With `--json`, the keys `newer_version` and `newer_url` hold that release, or are empty. |
+| `spork status [--json]` | Show whether Spork runs, its addresses, its version, its uptime, and a newer release of Spork that the daemon knows of. In network mode, it lists each `https://` address under **Network**, and the fingerprint of the authority under **Certificate**. With `--json`, the keys `newer_version` and `newer_url` hold that release, or are empty. |
 | `spork stop [--engines] [--wait DURATION \| --now]` | Stop Spork. Loaded models keep running unless you pass `--engines`. |
 | `spork version [--json]` | Print the version of this build. When the daemon runs and knows of a newer release of Spork, a second line on standard error names it. |
 
