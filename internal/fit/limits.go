@@ -23,6 +23,7 @@ func (st *evalState) limits(p placement) []Limit {
 	charge := unknown(TermCommitCharge, SourceMeasured)
 	if st.m.CommitChargeBytes != nil {
 		charge = known(TermCommitCharge, *st.m.CommitChargeBytes, SourceMeasured, "")
+		charge.Soft = p.softCharge
 	} else {
 		st.reasons.add(ReasonReadingMissing)
 	}
@@ -61,7 +62,8 @@ func (st *evalState) limits(p placement) []Limit {
 }
 
 // finish builds a limit whose threshold follows the margin rule: the tight
-// threshold sits below the capacity when a known term is an estimate.
+// threshold sits below the capacity when a known term is an estimate. A sum
+// that passes the capacity only with soft terms is tight.
 func (st *evalState) finish(code LimitCode, capOK bool, capBytes int64, capSrc Source, terms []Term) Limit {
 	l := Limit{Code: code, Terms: terms, SumBytes: sumKnown(terms), CapacitySource: capSrc}
 	if !capOK {
@@ -75,6 +77,9 @@ func (st *evalState) finish(code LimitCode, capOK bool, capBytes int64, capSrc S
 	l.Status = statusFor(true, capBytes, l.TightAboveBytes, l.SumBytes, anyUnknown(terms))
 	if anyRefuses(terms) {
 		l.Status = StatusOver
+	} else if l.Status == StatusOver && sumHard(terms) <= capBytes {
+		// Only soft terms pass the capacity, and they cannot prove a failure.
+		l.Status = StatusTight
 	}
 	return l
 }

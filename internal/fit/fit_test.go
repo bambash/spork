@@ -61,20 +61,21 @@ func TestUnknownTermsMakeTight(t *testing.T) {
 
 // TestKnownTermsAboveCapacityAreOver checks that known terms above the capacity
 // are over even when another term is unknown: an unknown term is never negative.
+// The tier is unknown, and the other parts of the commit sum pass 1 MiB.
 func TestKnownTermsAboveCapacityAreOver(t *testing.T) {
 	c := testCoefficients()
 	m := split96()
-	m.AvailableRAMBytes = ptr(int64(1 * mib))
+	m.CommitLimitBytes = ptr(int64(1 * mib))
 	v := evalChecked(t, Input{Engine: EngineBasalt, Model: fp4Pack(), Settings: Settings{}, Machine: m}, c)
 	if v.Label != LabelWillNotFit {
 		t.Errorf("label %q, want will_not_fit", v.Label)
 	}
-	win := limitOf(t, v, LimitWindowsRAM)
-	if win.Status != StatusOver {
-		t.Errorf("windows_ram %q, want over: its known terms are above the capacity", win.Status)
+	commit := limitOf(t, v, LimitCommit)
+	if commit.Status != StatusOver {
+		t.Errorf("commit_limit %q, want over: its known terms are above the capacity", commit.Status)
 	}
-	if v.Binding != LimitWindowsRAM {
-		t.Errorf("binding %q, want windows_ram", v.Binding)
+	if v.Binding != LimitCommit {
+		t.Errorf("binding %q, want commit_limit", v.Binding)
 	}
 }
 

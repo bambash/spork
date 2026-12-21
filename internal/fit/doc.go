@@ -46,6 +46,16 @@
 //     tight, with setting_not_modeled. The sums and the binding limit do not
 //     change, and will_not_fit stays.
 //
+// One rule makes a label less strict than the arithmetic does:
+//
+//   - Soft terms. A soft term cannot prove a failure by itself. A limit whose
+//     sum passes its capacity, while the sum of its other known terms does not,
+//     is tight and not over. Only Basalt has soft terms: the cache when the pool
+//     grows with the conversations (FN-47), and the weights then take the GPU
+//     before it; every term of the Windows RAM limit (FN-09); and the commit
+//     charge of the reading (FN-21). The locked-RAM limit has no soft term, and a
+//     refusing term still makes its limit over.
+//
 // # Larger GPU share
 //
 // A larger GPU share can give a worse label. The commit charge grows with the

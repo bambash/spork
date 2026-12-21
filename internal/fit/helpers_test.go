@@ -255,10 +255,24 @@ func knownSum(ts []Term) (int64, bool) {
 	return total.Int64(), unk
 }
 
+// hardSum returns the sum of the known terms that are not soft, with the clamp
+// of knownSum.
+func hardSum(ts []Term) int64 {
+	var hard []Term
+	for _, term := range ts {
+		if !term.Soft {
+			hard = append(hard, term)
+		}
+	}
+	s, _ := knownSum(hard)
+	return s
+}
+
 // expectStatus is the rule of the fit model, written out for the test. A known
 // refusing term makes the limit over. The locked_ram limit reaches its capacity
 // at a sum equal to it, and the other limits exceed it. Outside the measured
-// band, a locked_ram limit with a term that passes is tight.
+// band, a locked_ram limit with a term that passes is tight. A sum that passes
+// the capacity only with soft terms is tight.
 func expectStatus(l Limit, unk bool) Status {
 	if !l.CapacityKnown {
 		return StatusUnknown
@@ -275,7 +289,12 @@ func expectStatus(l Limit, unk bool) Status {
 	}
 	var st Status
 	switch {
-	case over || refuse:
+	case refuse:
+		return StatusOver
+	case over && l.Code != LimitLockedRAM && hardSum(l.Terms) <= l.CapacityBytes:
+		// Only soft terms pass the capacity.
+		return StatusTight
+	case over:
 		return StatusOver
 	case unk:
 		return StatusUnknown

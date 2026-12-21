@@ -79,6 +79,10 @@ type Settings struct {
 	// KVResidentTokens is the count of cache cells that stay on the GPU.
 	// The cells above it live in page-locked RAM.
 	KVResidentTokens int64
+	// KVGrows says that Basalt's cache pool grows with the conversations:
+	// kv-pool is unset or on. The load then holds less than the cache of the
+	// whole context.
+	KVGrows bool
 
 	// GPULayers is llama.cpp's n-gpu-layers.
 	GPULayers *int
