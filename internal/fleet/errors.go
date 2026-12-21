@@ -67,6 +67,20 @@ func errBusy(active string) *Error {
 	return busy
 }
 
+// prepRunningMessage is what a user reads when a model load waits for a prep
+// job. It is the same text for a start and for a load on demand.
+const prepRunningMessage = "A model conversion is running. Start the model when it has finished, or cancel the conversion."
+
+// errPrepRunning is the error of a start while a prep job is reserved or runs.
+// job is the ID of that job, or "" when the check names none.
+func errPrepRunning(job string) *Error {
+	e := &Error{Code: apitypes.CodePrepJobRunning, Message: prepRunningMessage}
+	if job != "" {
+		e.Detail = map[string]any{"job": job}
+	}
+	return e
+}
+
 // errUnconfirmed is the error of a start while the end of the engine of an
 // instance is not confirmed. That engine may still hold its memory.
 func errUnconfirmed(id string) *Error {

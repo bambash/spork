@@ -316,6 +316,11 @@ func (m *Manager) reserve(expectSeq uint64) (uint64, error) {
 		// follows.
 		return 0, errBusy("")
 	}
+	// A conversion needs most of the free memory for as long as it runs, so no
+	// engine starts while a prep job is reserved or runs.
+	if job, busy := m.prepRunningLocked(); busy {
+		return 0, errPrepRunning(job)
+	}
 	if active := m.activeLocked(); active != nil {
 		return 0, errBusy(active.id)
 	}
