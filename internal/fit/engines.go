@@ -78,24 +78,16 @@ func (st *evalState) placeBasalt() placement {
 		w = st.fitIn(TermWeightsGPU, st.size, st.sizeKnown, st.gpuCap, st.gpuCapOK, []Term{kv, oh})
 	}
 
-	var tier Term
-	switch {
-	case s.ResidentBudgetBytes != nil:
-		tier = known(TermRAMTier, *s.ResidentBudgetBytes, SourceSetting, "")
-	case pl != nil && pl.RAMTierBytes != nil:
-		tier = known(TermRAMTier, *pl.RAMTierBytes, SourceEngine, "")
-	default:
-		tier = unknown(TermRAMTier, SourceEngine)
-		st.reasons.add(ReasonRAMTierEngineDecides)
-	}
-
+	tier, placed := st.basaltTier(w)
 	ramLocked := []Term{tier}
+	ramPlaced := []Term{placed}
 	if resident > 0 {
 		kvl := st.cacheTerm(TermKVLocked, lockTok, st.tokensOK)
 		if pl != nil && pl.LockedBytes != nil {
 			kvl = known(TermKVLocked, *pl.LockedBytes, SourceEngine, "")
 		}
 		ramLocked = append(ramLocked, kvl)
+		ramPlaced = append(ramPlaced, kvl)
 	}
 
 	proc := st.coefTerm(TermEngineProcess, st.ec.EngineProcessMiB)
@@ -107,19 +99,56 @@ func (st *evalState) placeBasalt() placement {
 	p.gpu = []Term{w, kv, oh}
 	p.commitGPU = p.gpu
 	p.locked = ramLocked
-	p.ram = softened(append(append(append([]Term{}, ramLocked...), proc), floor))
-	p.commitRAM = append(append([]Term{}, ramLocked...), proc)
+	p.ram = softened(append(append(append([]Term{}, ramPlaced...), proc), floor))
+	p.commitRAM = append(append([]Term{}, ramPlaced...), proc)
 	p.disk = st.diskTerms()
 	p.softCharge = true
 
 	if st.sizeKnown && w.Known {
 		rest := st.size - w.Bytes
-		if tier.Known {
-			rest -= tier.Bytes
+		if placed.Known {
+			rest -= placed.Bytes
 		}
 		p.streamed = nonNegBytes(rest)
 	}
 	return p
+}
+
+// basaltHostWeightsMiB is the part of the weights that Basalt placed in RAM
+// when the GPU held every expert, in the one load that FN-48 records.
+const basaltHostWeightsMiB = 1536
+
+// basaltTier returns the RAM tier of Basalt twice. The first term is the one
+// that the locked-RAM limit counts: the cap, because the engine checks the cap
+// at the start (FN-46). The second term is the one that the Windows RAM and the
+// commit limits count: the weights that the placement leaves off the GPU, at
+// least the part that FN-48 records in RAM, and at most the cap. With no cap and
+// no plan, the engine sizes the tier, and both terms are unknown (FN-46).
+func (st *evalState) basaltTier(w Term) (Term, Term) {
+	s, pl := st.s, st.plan
+	switch {
+	case s.ResidentBudgetBytes != nil:
+		capBytes := *s.ResidentBudgetBytes
+		tier := known(TermRAMTier, capBytes, SourceSetting, "")
+		if !st.sizeKnown || !w.Known {
+			return tier, tier
+		}
+		rest := nonNegBytes(st.size - w.Bytes)
+		host := min(mibBytes(basaltHostWeightsMiB), st.size)
+		switch {
+		case rest >= capBytes || host >= capBytes:
+			return tier, tier
+		case rest >= host:
+			return tier, known(TermRAMTier, rest, SourceEngine, "")
+		}
+		return tier, known(TermRAMTier, host, SourceEstimate, "FN-48")
+	case pl != nil && pl.RAMTierBytes != nil:
+		tier := known(TermRAMTier, *pl.RAMTierBytes, SourceEngine, "")
+		return tier, tier
+	}
+	st.reasons.add(ReasonRAMTierEngineDecides)
+	tier := unknown(TermRAMTier, SourceEngine)
+	return tier, tier
 }
 
 // placeLlama places a GGUF model in llama.cpp. Two modes exist. With

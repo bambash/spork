@@ -141,6 +141,66 @@ func largestFor(in Input, c Coefficients, name string) ContextFit {
 	return cf
 }
 
+// SoftCacheContext returns the largest context below the launch context at which
+// each limit that holds a soft cache term has its sum at or below its tight
+// threshold. It is a multiple of 256. The second value is false when the launch
+// context is unknown or below 512 tokens, when no limit holds a soft cache term,
+// or when even 256 tokens are too many. The cache types are those of the input,
+// so for Basalt with no kv setting they are the assumed default. Only the cache
+// grows with the context, so the search is exact.
+func SoftCacheContext(in Input, c Coefficients) (int64, bool) {
+	launch, ok := LaunchContext(in, c)
+	if !ok {
+		return 0, false
+	}
+	maxN := (launch - 1) / contextStep
+	if maxN < 1 {
+		return 0, false
+	}
+	// fitsAt reports whether, at n steps, a limit holds a soft cache term and
+	// every such limit has its sum at or below its tight threshold.
+	fitsAt := func(n int64) bool {
+		probe := in
+		probe.Settings.ContextTokens = n * contextStep
+		v := Evaluate(probe, c)
+		soft := false
+		for _, l := range v.Limits {
+			if !hasSoftCache(l) {
+				continue
+			}
+			if !l.CapacityKnown || l.SumBytes > l.TightAboveBytes {
+				return false
+			}
+			soft = true
+		}
+		return soft
+	}
+	if !fitsAt(1) {
+		return 0, false
+	}
+	// Invariant: the sums fit at lo, and they do not fit at high or high is past maxN.
+	lo, high := int64(1), maxN+1
+	for high-lo > 1 {
+		mid := lo + (high-lo)/2
+		if fitsAt(mid) {
+			lo = mid
+		} else {
+			high = mid
+		}
+	}
+	return lo * contextStep, true
+}
+
+// hasSoftCache reports whether a limit holds a known cache term that is soft.
+func hasSoftCache(l Limit) bool {
+	for _, t := range l.Terms {
+		if t.Code == TermKVCache && t.Known && t.Soft {
+			return true
+		}
+	}
+	return false
+}
+
 // noFitReason says why even the smallest context does not fit. The reason is
 // ReasonNoContextFits when the context moves the binding limit, and
 // ReasonLimitIgnoresContext when it does not.

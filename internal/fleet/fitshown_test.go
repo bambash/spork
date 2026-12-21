@@ -35,6 +35,15 @@ func TestShownOf(t *testing.T) {
 	}
 	launchQ8 := fitLaunch{ContextTokens: 32768, ContextKnown: true, KType: "q8_0", VType: "q8_0"}
 	kvLimit := shownLimit(fit.LimitGPUMemory, fit.StatusOver, 9<<30, 7<<30, knownTerm(fit.TermKVCache))
+	// softCache is a growing cache of 6 GiB beside 3 GiB of weights: the limit is
+	// tight by the cache alone.
+	softCache := fit.Term{Code: fit.TermKVCache, Known: true, Soft: true, Bytes: 6 << 30}
+	cacheLimit := fit.Limit{Code: fit.LimitGPUMemory, Status: fit.StatusTight, CapacityKnown: true, CapacityBytes: 8 << 30,
+		TightAboveBytes: 7 << 30, SumBytes: 9 << 30, Terms: []fit.Term{{Code: fit.TermWeightsGPU, Known: true, Bytes: 3 << 30}, softCache}}
+	// fullLimit has 8 GiB of weights, above the tight threshold without the cache.
+	fullLimit := fit.Limit{Code: fit.LimitGPUMemory, Status: fit.StatusTight, CapacityKnown: true, CapacityBytes: 8 << 30,
+		TightAboveBytes: 7 << 30, SumBytes: 14 << 30, Terms: []fit.Term{{Code: fit.TermWeightsGPU, Known: true, Bytes: 8 << 30}, softCache}}
+	launchSoft := fitLaunch{ContextTokens: 32768, ContextKnown: true, softTokens: 20480}
 	tests := []struct {
 		name    string
 		v       fit.Verdict
@@ -90,6 +99,16 @@ func TestShownOf(t *testing.T) {
 		{name: "a cache too small on vLLM asks for a larger cache", v: fit.Verdict{Label: fit.LabelTight,
 			Reasons: []fit.Reason{fit.ReasonKVCacheTooSmall}}, eng: fit.EngineVLLM, launch: launchQ8,
 			limit: "<nil>", reason: "kv_cache_too_small", step: "larger_kv_cache", tokens: "<nil>", context: "32768"},
+		{name: "a limit tight by a growing cache alone gives the context where the cache fits", v: fit.Verdict{Label: fit.LabelTight,
+			Binding: fit.LimitGPUMemory, Limits: []fit.Limit{cacheLimit}}, eng: fit.EngineBasalt, launch: launchSoft,
+			limit: "gpu_memory", reason: "<nil>", step: "shorter_context", tokens: "20480", context: "32768"},
+		{name: "a limit tight by a growing cache alone with no such context gives no step", v: fit.Verdict{Label: fit.LabelTight,
+			Binding: fit.LimitGPUMemory, Limits: []fit.Limit{cacheLimit}}, eng: fit.EngineBasalt,
+			launch: fitLaunch{ContextTokens: 32768, ContextKnown: true},
+			limit:  "gpu_memory", reason: "<nil>", step: "<nil>", tokens: "<nil>", context: "32768"},
+		{name: "a limit tight by its weights keeps the step of the limit", v: fit.Verdict{Label: fit.LabelTight,
+			Binding: fit.LimitGPUMemory, Limits: []fit.Limit{fullLimit}}, eng: fit.EngineBasalt, launch: launchSoft,
+			limit: "gpu_memory", reason: "<nil>", step: "smaller_model", tokens: "<nil>", context: "32768"},
 		{name: "a tight label with no reason shows nothing", v: fit.Verdict{Label: fit.LabelTight,
 			Binding: fit.LimitDisk, Limits: []fit.Limit{shownLimit(fit.LimitDisk, fit.StatusUnknown, 0, 0)}}, launch: launchQ8,
 			limit: "<nil>", reason: "<nil>", step: "<nil>", tokens: "<nil>", context: "32768"},

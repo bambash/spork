@@ -39,17 +39,21 @@ func loadedPack() Input {
 }
 
 // TestGrowingCacheLoadedPackIsTight checks that the pack that loaded is tight:
-// its cache is soft, the weights take the GPU, and the commit limit binds.
+// its cache is soft, the weights take the GPU, and the commit limit binds. The
+// Windows RAM passes, because the weights fit on the GPU.
 func TestGrowingCacheLoadedPackIsTight(t *testing.T) {
 	in := loadedPack()
 	v := evalChecked(t, in, testCoefficients())
 	if v.Label != LabelTight {
 		t.Fatalf("label %q, want tight: reasons %v", v.Label, v.Reasons)
 	}
-	for _, code := range []LimitCode{LimitGPUMemory, LimitWindowsRAM, LimitCommit} {
+	for _, code := range []LimitCode{LimitGPUMemory, LimitCommit} {
 		if l := limitOf(t, v, code); l.Status != StatusTight {
 			t.Errorf("%s %q, want tight", code, l.Status)
 		}
+	}
+	if l := limitOf(t, v, LimitWindowsRAM); l.Status != StatusPass {
+		t.Errorf("windows_ram %q, want pass: the RAM holds only the part of FN-48", l.Status)
 	}
 	if v.Binding != LimitCommit {
 		t.Errorf("binding %q, want commit_limit", v.Binding)

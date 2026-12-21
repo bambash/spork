@@ -12,6 +12,10 @@ type fitLaunch struct {
 	ContextTokens int64
 	ContextKnown  bool
 	KType, VType  string
+	// softTokens is the largest context below the launch context at which a cache
+	// that grows with the conversations fits beside the rest of each limit
+	// (fit.SoftCacheContext). It is 0 when there is none.
+	softTokens int64
 }
 
 // reasonSteps gives the next step of each reason that a verdict can show when no
@@ -55,8 +59,10 @@ var limitSteps = map[fit.LimitCode]apitypes.FitNextStep{
 // only. The page writes the words.
 //
 // A limit that is tight by a rule and not by its sum shows the rule as its
-// reason. A context that fits the same cache types shows a shorter context.
-// Otherwise the step of the limit applies.
+// reason. A limit that is tight only by a cache that grows with the
+// conversations shows the context at which that cache fits, or no step when no
+// context does. A context that fits the same cache types shows a shorter
+// context. Otherwise the step of the limit applies.
 func shownOf(v fit.Verdict, ctxs []fit.ContextFit, eng fit.Engine, launch fitLaunch) apitypes.FitShown {
 	var out apitypes.FitShown
 	if launch.ContextKnown {
@@ -77,6 +83,15 @@ func shownOf(v fit.Verdict, ctxs []fit.ContextFit, eng fit.Engine, launch fitLau
 		if reason, step, ok := ruleShown(v, l); ok {
 			out.Reason = &reason
 			out.NextStep = &step
+			return out
+		}
+		if cacheOnlyTight(l) {
+			if launch.softTokens > 0 {
+				step := apitypes.FitNextStepShorterContext
+				tokens := launch.softTokens
+				out.NextStep = &step
+				out.Tokens = &tokens
+			}
 			return out
 		}
 		if tokens, ok := shorterContext(l, ctxs, launch); ok {
@@ -152,6 +167,22 @@ func shorterContext(l fit.Limit, ctxs []fit.ContextFit, launch fitLaunch) (int64
 		}
 	}
 	return 0, false
+}
+
+// cacheOnlyTight reports whether a limit is tight only by a cache that grows
+// with the conversations: its sum passes the tight threshold, and without the
+// soft cache term the sum is at or below it. A shorter context is then the step
+// that helps, and the step of the limit would mislead.
+func cacheOnlyTight(l fit.Limit) bool {
+	if l.Status != fit.StatusTight || !l.CapacityKnown || l.SumBytes <= l.TightAboveBytes {
+		return false
+	}
+	for _, t := range l.Terms {
+		if t.Code == fit.TermKVCache && t.Known && t.Soft {
+			return l.SumBytes-t.Bytes <= l.TightAboveBytes
+		}
+	}
+	return false
 }
 
 // hasKVTerm reports whether a limit has a part of the cache in its sum.

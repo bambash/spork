@@ -45,11 +45,16 @@ func gridMachine(shareMiB int64) Machine {
 func grid(shareMiB int64) []gridCase {
 	m := gridMachine(shareMiB)
 	basaltResident := Settings{ContextTokens: 8192, KVResidentTokens: 4096, ResidentBudgetBytes: ptr(int64(8 * 1024 * mib))}
+	basaltGrows := basaltCap(8)
+	basaltGrows.KVGrows = true
+	basaltF32 := Settings{ContextTokens: 8192, KType: "f32", VType: "f32", ResidentBudgetBytes: ptr(int64(10 * 1024 * mib))}
 	return []gridCase{
 		{"basalt fp4, no cap", Input{Engine: EngineBasalt, Model: fp4Pack(), Settings: Settings{}, Machine: m}},
 		{"basalt fp8, cap 8", Input{Engine: EngineBasalt, Model: fp8Pack(), Settings: basaltCap(8), Machine: m}},
 		{"basalt big, cap 8", Input{Engine: EngineBasalt, Model: bigPack(), Settings: basaltCap(8), Machine: m}},
 		{"basalt big, cap 16, resident kv", Input{Engine: EngineBasalt, Model: bigPack(), Settings: basaltResident, Machine: m}},
+		{"basalt fp8, cap 8, cache grows", Input{Engine: EngineBasalt, Model: fp8Pack(), Settings: basaltGrows, Machine: m}},
+		{"basalt fp8, cap 10, kv f32", Input{Engine: EngineBasalt, Model: fp8Pack(), Settings: basaltF32, Machine: m}},
 		{"llama big gguf, layers unset", Input{Engine: EngineLlamaCpp, Model: bigGGUF(), Settings: Settings{ContextTokens: 8192}, Machine: m}},
 		{"llama big gguf, expert cache 80 GiB", Input{Engine: EngineLlamaCpp, Model: withContext(bigGGUF(), 8192),
 			Settings: Settings{CPUMoE: true, ExpertCacheBytes: ptr(int64(80 * 1024 * mib)), MMap: ptr(true)}, Machine: m}},
@@ -82,10 +87,10 @@ func TestMoreShareNeverWorse(t *testing.T) {
 	}
 }
 
-// TestShareTradesWithRAM checks that the RAM limits do not depend on the GPU
-// share for Basalt, which places the RAM tier by its cap. So a larger share
-// leaves windows_ram and locked_ram as they are. When gpu_memory binds at the
-// smaller share, a larger share never gives a worse label.
+// TestShareTradesWithRAM checks that the RAM limits keep their status across the
+// GPU shares for these Basalt loads. The locked-RAM limit counts the cap, and the
+// Windows RAM counts at most the cap. When gpu_memory binds at the smaller share,
+// a larger share never gives a worse label.
 func TestShareTradesWithRAM(t *testing.T) {
 	c := testCoefficients()
 	shares := []int64{64, 80, 96, 112}
