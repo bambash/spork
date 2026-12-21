@@ -574,8 +574,12 @@ func TestPlanIsCleanForTheDefaultHarness(t *testing.T) {
 // TestWatchReadsTheLogOnATick drives the tick path of the job: the log line is written
 // before the tick, and the job shows the section only after the tick reads the log.
 func TestWatchReadsTheLogOnATick(t *testing.T) {
+	// wrote is closed after the line is in the log. The fake process reports its
+	// start before run writes, so the test waits for wrote before it sends the tick.
+	wrote := make(chan struct{})
 	run := func(ctx context.Context, spec proc.Spec) int {
 		appendLine(spec.LogFile, converterSectionRow("layers/0", 0.001, 100))
+		close(wrote)
 		<-ctx.Done()
 		return 1
 	}
@@ -587,6 +591,11 @@ func TestWatchReadsTheLogOnATick(t *testing.T) {
 		t.Fatal(err)
 	}
 	<-h.procs.started
+	select {
+	case <-wrote:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the converter did not write its log line")
+	}
 	h.clock.tick <- time.Now()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
