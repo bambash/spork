@@ -20,8 +20,9 @@ import {
 } from "../../api/types.gen";
 import { PrefsProvider } from "../../app/prefs";
 import { signedInApi, type TestApi } from "../../test/api";
-import { FakeDaemon, fakeModel, fakeModelSettings } from "../../test/fakeDaemon";
-import { LaunchSettings, SettingsPanel, type LaunchSettingsProps, type SettingsPanelProps } from "./SettingsPanel";
+import { FakeDaemon, fakeModelSettings } from "../../test/fakeDaemon";
+import { ModelFactsPanel } from "./ModelFacts";
+import { LaunchSettings, type LaunchSettingsProps } from "./SettingsPanel";
 
 let current: TestApi | null = null;
 
@@ -30,10 +31,10 @@ afterEach(() => {
   current = null;
 });
 
-async function renderPanel(overrides: Partial<SettingsPanelProps> = {}, daemon = new FakeDaemon()) {
+/** The open row of a model: its launch settings, then its facts. */
+async function renderPanel(overrides: Partial<LaunchSettingsProps> = {}, daemon = new FakeDaemon()) {
   current = await signedInApi(daemon);
-  const props: SettingsPanelProps = {
-    model: fakeModel,
+  const props: LaunchSettingsProps = {
     settings: fakeModelSettings,
     readError: null,
     busy: false,
@@ -41,13 +42,13 @@ async function renderPanel(overrides: Partial<SettingsPanelProps> = {}, daemon =
     loadMessage: null,
     describeError: (error) => (error instanceof Error ? error.message : "unknown"),
     onLoad: vi.fn(),
-    onClose: vi.fn(),
     ...overrides,
   };
   render(
     <PrefsProvider>
       <ApiProvider api={current.api}>
-        <SettingsPanel {...props} />
+        <LaunchSettings {...props} />
+        <ModelFactsPanel model="demo-chat" describeError={(error) => (error instanceof Error ? error.message : "unknown")} />
       </ApiProvider>
     </PrefsProvider>,
   );
@@ -71,10 +72,11 @@ const proposedSettings: ModelSettingsResponse = {
   },
 };
 
-describe("SettingsPanel", () => {
+describe("LaunchSettings", () => {
   test("renders a control for each type of setting", async () => {
+    const user = userEvent.setup();
     await renderPanel();
-    expect(screen.getByRole("dialog", { name: "Launch settings for Demo Chat 1B" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Advanced settings (2)" }));
     expect(screen.getByRole("textbox", { name: "Context" })).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Load time" })).toBeInTheDocument();
     expect(screen.getByLabelText("Warm start")).toBeInTheDocument();
@@ -86,13 +88,6 @@ describe("SettingsPanel", () => {
     expect(screen.getByRole("textbox", { name: "Context" })).toHaveAccessibleDescription(
       expect.stringContaining("The model states a context of 262,144 tokens."),
     );
-  });
-
-  test("the dialog shows the advanced settings open", async () => {
-    await renderPanel();
-    expect(screen.queryByRole("button", { name: /Advanced settings \(/ })).not.toBeInTheDocument();
-    expect(screen.getByRole("group", { name: "Advanced settings" })).toBeVisible();
-    expect(screen.getByRole("combobox", { name: "Fail" })).toBeVisible();
   });
 
   test("shows what clients are told under the launch settings", async () => {
@@ -150,7 +145,7 @@ describe("SettingsPanel", () => {
     await user.click(screen.getByLabelText("Warm start"));
     await user.click(screen.getByRole("button", { name: "Load" }));
     expect(props.onLoad).toHaveBeenCalledTimes(1);
-    expect(props.onLoad).toHaveBeenCalledWith({ context: 4096, "warm-start": true });
+    expect(props.onLoad).toHaveBeenCalledWith({ context: 4096, "warm-start": true }, true);
   });
 
   test("shows a refused value beside its field", async () => {
@@ -191,7 +186,7 @@ describe("SettingsPanel", () => {
     await user.type(context, "4096");
     await user.click(screen.getByRole("button", { name: "Save as the settings of this model" }));
     await waitFor(() => expect(daemon.settingsSaves).toEqual([{ model: "demo-chat", options: { context: 4096 } }]));
-    expect(await screen.findByText("The settings are saved. Load in the list uses them.")).toBeInTheDocument();
+    expect(await screen.findByText("The settings are saved. A load uses them unless you change a field first.")).toBeInTheDocument();
     expect(props.onLoad).not.toHaveBeenCalled();
   });
 
@@ -229,7 +224,6 @@ describe("SettingsPanel", () => {
     const plan = screen.getByRole("region", { name: "This load uses" });
     expect(plan).toHaveTextContent(/load-time1\ss, saved setting/);
     expect(plan).toHaveTextContent(/context8,192\stokens, full context of the model/);
-    expect(plan).toHaveTextContent("Load in the list uses the saved settings of the model.");
 
     const context = screen.getByRole("textbox", { name: "Context" });
     await user.type(context, "4096");
@@ -282,7 +276,7 @@ describe("SettingsPanel", () => {
     expect(plan).not.toHaveTextContent(/changed here/);
 
     await user.click(screen.getByRole("button", { name: "Load" }));
-    expect(props.onLoad).toHaveBeenCalledWith({});
+    expect(props.onLoad).toHaveBeenCalledWith({}, false);
 
     await user.click(screen.getByRole("button", { name: "Save as the settings of this model" }));
     await waitFor(() => expect(daemon.settingsSaves).toEqual([{ model: "demo-chat", options: {} }]));
@@ -297,7 +291,7 @@ describe("SettingsPanel", () => {
       /context8,192\stokens, changed here/,
     );
     await user.click(screen.getByRole("button", { name: "Load" }));
-    expect(props.onLoad).toHaveBeenCalledWith({ context: 8192 });
+    expect(props.onLoad).toHaveBeenCalledWith({ context: 8192 }, true);
   });
 
   test("a saved context fills the field and is sent", async () => {
@@ -310,7 +304,7 @@ describe("SettingsPanel", () => {
     const { props } = await renderPanel({ settings });
     expect(screen.getByRole("textbox", { name: "Context" })).toHaveValue("4096");
     await user.click(screen.getByRole("button", { name: "Load" }));
-    expect(props.onLoad).toHaveBeenCalledWith({ context: 4096 });
+    expect(props.onLoad).toHaveBeenCalledWith({ context: 4096 }, false);
   });
 
   test("says that the load uses the saved settings when the form names none", async () => {
@@ -329,7 +323,7 @@ describe("SettingsPanel", () => {
       ),
     ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Load" }));
-    expect(props.onLoad).toHaveBeenCalledWith({});
+    expect(props.onLoad).toHaveBeenCalledWith({}, true);
   });
 
   test("an edit removes the mark of a refused save", async () => {
@@ -416,7 +410,7 @@ describe("SettingsPanel", () => {
       threads: 0,
       "warm-start": true,
       "chat-template": "chatml",
-    });
+    }, true);
   });
 
   test("shows each proposed value beside its field, with what it replaces and why", async () => {
@@ -438,7 +432,7 @@ describe("SettingsPanel", () => {
     await user.click(screen.getByRole("button", { name: "Use the proposed settings" }));
     expect(screen.getByRole("textbox", { name: "Load time" })).toHaveValue("0.5");
     await user.click(screen.getByRole("button", { name: "Load" }));
-    expect(props.onLoad).toHaveBeenCalledWith({ "load-time": 0.5 });
+    expect(props.onLoad).toHaveBeenCalledWith({ "load-time": 0.5 }, true);
     expect(daemon.proposalChoices).toEqual([]);
     expect(daemon.settingsSaves).toEqual([]);
   });
@@ -524,44 +518,16 @@ describe("SettingsPanel", () => {
   });
 });
 
-interface RowOverrides extends Partial<LaunchSettingsProps> {
-  readonly onLoad?: LaunchSettingsProps["onLoad"];
-}
-
-// The body of an open row: the launch settings, with a row variant and no Cancel.
-async function renderRow(overrides: RowOverrides = {}, daemon = new FakeDaemon()) {
-  current = await signedInApi(daemon);
-  const props: LaunchSettingsProps = {
-    variant: "row",
-    settings: fakeModelSettings,
-    readError: null,
-    busy: false,
-    problems: {},
-    loadMessage: null,
-    describeError: (error) => (error instanceof Error ? error.message : "unknown"),
-    onLoad: vi.fn(),
-    ...overrides,
-  };
-  render(
-    <PrefsProvider>
-      <ApiProvider api={current.api}>
-        <LaunchSettings {...props} />
-      </ApiProvider>
-    </PrefsProvider>,
-  );
-  return { props, daemon };
-}
-
-describe("LaunchSettings in a row", () => {
+describe("LaunchSettings in an open row", () => {
   test("the advanced settings are closed and give their count", async () => {
-    await renderRow();
+    await renderPanel();
     const disclosure = screen.getByRole("button", { name: "Advanced settings (2)" });
     expect(disclosure).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("textbox", { name: "Chat template" })).not.toBeInTheDocument();
   });
 
   test("the advanced settings open by themselves when one of them is refused", async () => {
-    await renderRow({ problems: { fail: "x" } });
+    await renderPanel({ problems: { fail: "x" } });
     expect(screen.getByRole("button", { name: /Advanced settings/ })).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByRole("combobox", { name: "Fail" })).toBeInTheDocument();
   });
@@ -580,25 +546,25 @@ describe("LaunchSettings in a row", () => {
         ],
       },
     };
-    await renderRow({ settings: proposal });
+    await renderPanel({ settings: proposal });
     expect(screen.getByRole("button", { name: /Advanced settings/ })).toHaveAttribute("aria-expanded", "false");
     await user.click(screen.getByRole("button", { name: "Use the proposed settings" }));
     expect(screen.getByRole("button", { name: /Advanced settings/ })).toHaveAttribute("aria-expanded", "true");
   });
 
-  test("in a row, an unchanged Load reports no change", async () => {
+  test("an unchanged Load reports no change", async () => {
     const user = userEvent.setup();
     const onLoad = vi.fn();
-    await renderRow({ onLoad });
+    await renderPanel({ onLoad });
     await user.click(screen.getByRole("button", { name: "Load" }));
     expect(onLoad).toHaveBeenCalledTimes(1);
     expect(onLoad.mock.calls[0]?.[1]).toBe(false);
   });
 
-  test("in a row, Load after a change reports the change", async () => {
+  test("Load after a change reports the change", async () => {
     const user = userEvent.setup();
     const onLoad = vi.fn();
-    await renderRow({ onLoad });
+    await renderPanel({ onLoad });
     const context = screen.getByRole("textbox", { name: "Context" });
     await user.clear(context);
     await user.type(context, "4096");
@@ -606,10 +572,10 @@ describe("LaunchSettings in a row", () => {
     expect(onLoad).toHaveBeenCalledWith({ context: 4096 }, true);
   });
 
-  test("in a row, a field changed back counts as unchanged", async () => {
+  test("a field changed back counts as unchanged", async () => {
     const user = userEvent.setup();
     const onLoad = vi.fn();
-    await renderRow({ onLoad });
+    await renderPanel({ onLoad });
     const context = screen.getByRole("textbox", { name: "Context" });
     await user.clear(context);
     await user.type(context, "4096");
@@ -618,9 +584,9 @@ describe("LaunchSettings in a row", () => {
     expect(onLoad.mock.calls[0]?.[1]).toBe(false);
   });
 
-  test("in a row, the actions are Load, Save and Clear, with no Cancel", async () => {
+  test("the actions are Load, Save and Clear, with no Cancel", async () => {
     const saved: ModelSettingsResponse = { ...fakeModelSettings, saved: { context: 4096 } };
-    await renderRow({ settings: saved });
+    await renderPanel({ settings: saved });
     const names = screen
       .getAllByRole("button")
       .map((button) => button.textContent)
@@ -628,35 +594,35 @@ describe("LaunchSettings in a row", () => {
     expect(names).toEqual(["Load", "Save as the settings of this model", "Clear saved settings"]);
   });
 
-  test("in a row, Load works while the settings are read", async () => {
+  test("Load works while the settings are read", async () => {
     const user = userEvent.setup();
     const onLoad = vi.fn();
-    await renderRow({ settings: undefined, onLoad });
+    await renderPanel({ settings: undefined, onLoad });
     await user.click(screen.getByRole("button", { name: "Load" }));
     expect(onLoad).toHaveBeenCalledWith({}, false);
   });
 
-  test("in a row, the plan of an unchanged form shows the effective values", async () => {
+  test("the plan of an unchanged form shows the effective values", async () => {
     const saved: ModelSettingsResponse = {
       ...fakeModelSettings,
       saved: { context: 4096 },
       effective: [{ key: "context", value: 4096, source: SettingSourceSaved }],
     };
-    await renderRow({ settings: saved });
+    await renderPanel({ settings: saved });
     const plan = screen.getByRole("heading", { name: "This load uses" }).closest("section");
     expect(plan).not.toBeNull();
     expect(within(plan as HTMLElement).getByText(/4,096/)).toBeInTheDocument();
   });
 
   test("the load failure shows above the actions", async () => {
-    await renderRow({ loadMessage: "The engine refused a launch setting." });
+    await renderPanel({ loadMessage: "The engine refused a launch setting." });
     const alert = screen.getByRole("alert");
     const load = screen.getByRole("button", { name: "Load" });
     expect(alert.compareDocumentPosition(load) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  test("in a row, endActions come last in the action row", async () => {
-    await renderRow({ endActions: <button type="button">Keep open</button> });
+  test("endActions come last in the action row", async () => {
+    await renderPanel({ endActions: <button type="button">Keep open</button> });
     const end = screen.getByRole("button", { name: "Keep open" });
     const save = screen.getByRole("button", { name: "Save as the settings of this model" });
     expect(save.compareDocumentPosition(end) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
