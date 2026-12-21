@@ -3044,6 +3044,235 @@ export const FitPlanUsed: FitPlanUse = "used";
 export const FitPlanIgnoredGPUBusy: FitPlanUse = "ignored_gpu_busy";
 
 //////////
+// source: fit_route.go
+
+/**
+ * FitListResponse is the answer of GET /api/v1/models/fit: one label for each
+ * model of the library, in the order of GET /api/v1/models.
+ */
+export interface FitListResponse {
+  /**
+   * Models holds one entry for each model, at most 512. It is never null.
+   */
+  models: FitListEntry[];
+  /**
+   * Truncated says the library holds more models than Models shows.
+   */
+  truncated: boolean;
+  /**
+   * Basis says which machine reading the labels use. It is null when no
+   * label uses a reading: a prep job runs, or an instance runs and no
+   * reading was kept for it.
+   */
+  basis: FitBasis | null;
+}
+/**
+ * FitListEntry is the label of one model in the list. Exactly one of Label
+ * and Unavailable is set.
+ */
+export interface FitListEntry {
+  /**
+   * Model is the ID of the model.
+   */
+  model: string;
+  /**
+   * Label is the verdict of the model. It is null when Unavailable is set.
+   */
+  label: FitLabel | null;
+  /**
+   * Unavailable says why there is no label. It is null when Label is set.
+   */
+  unavailable: FitUnavailable | null;
+}
+/**
+ * FitRequest is the body of POST /api/v1/models/{id}/fit. The body changes
+ * nothing on the daemon.
+ */
+export interface FitRequest {
+  /**
+   * Options are the launch settings to check. Null or an empty object
+   * means the settings that a start with no settings sends.
+   */
+  options: { [key: string]: unknown};
+}
+/**
+ * FitAnswer is the answer of POST /api/v1/models/{id}/fit: the verdict of one
+ * load with the settings of the request.
+ */
+export interface FitAnswer {
+  /**
+   * Model is the ID of the model.
+   */
+  model: string;
+  /**
+   * Engine is the ID of the engine that the model would run on.
+   */
+  engine: string;
+  /**
+   * Basis says which machine reading the verdict uses. It is null when no
+   * reading was used.
+   */
+  basis: FitBasis | null;
+  /**
+   * Verdict is the full verdict. It is null when Unavailable is set.
+   */
+  verdict: FitVerdict | null;
+  /**
+   * Unavailable says why there is no verdict. It is null when Verdict is set.
+   */
+  unavailable: FitUnavailable | null;
+  /**
+   * Shown says what the page shows. It is null when Verdict is null.
+   */
+  shown: FitShown | null;
+}
+/**
+ * FitShown is the short form of a verdict that the page shows. It holds codes
+ * and numbers only. The page writes the words.
+ */
+export interface FitShown {
+  /**
+   * Limit is the binding limit, when its status is over or tight.
+   */
+  limit: FitLimitCode | null;
+  /**
+   * Reason explains the label when no limit explains it by its sum, or it
+   * is the rule that made a limit tight. It is null when none applies.
+   */
+  reason: FitReason | null;
+  /**
+   * NextStep is the one next step. It is null for fits, and when no step
+   * applies.
+   */
+  next_step: FitNextStep | null;
+  /**
+   * Tokens is the context of the shorter_context step. It is null for every
+   * other step.
+   */
+  tokens: number | null;
+  /**
+   * ContextTokens is the launch context that the verdict checked. It is
+   * null when the context is not known.
+   */
+  context_tokens: number | null;
+}
+/**
+ * FitBasis says which machine reading a label uses.
+ */
+export type FitBasis = string;
+/**
+ * FitBasisCurrent: no instance has not ended, so the reading is the window
+ * of samples since the last instance ended.
+ */
+export const FitBasisCurrent: FitBasis = "current";
+/**
+ * FitBasisBeforeLoad: an instance has not ended, so the reading is the one
+ * that the fleet kept when the start of that instance began.
+ */
+export const FitBasisBeforeLoad: FitBasis = "before_load";
+/**
+ * FitUnavailable says why a label or a verdict is not given.
+ */
+export type FitUnavailable = string;
+/**
+ * FitUnavailablePrepRunning: a prep job is reserved or runs.
+ */
+export const FitUnavailablePrepRunning: FitUnavailable = "prep_running";
+/**
+ * FitUnavailableEngineNotChecked: no copy of the engine is kept in this run
+ * of the daemon. The fit route never searches for one.
+ */
+export const FitUnavailableEngineNotChecked: FitUnavailable = "engine_not_checked";
+/**
+ * FitUnavailableEngineNotModeled: the engine is not basalt, llamacpp or vllm.
+ */
+export const FitUnavailableEngineNotModeled: FitUnavailable = "engine_not_modeled";
+/**
+ * FitUnavailableNoIdleReading: an instance has not ended, and no reading
+ * was kept for it. The daemon may have started with the model loaded.
+ */
+export const FitUnavailableNoIdleReading: FitUnavailable = "no_idle_reading";
+/**
+ * FitUnavailableMachineSettling: no vitals sample is in the window, or the
+ * newest sample is older than 10 seconds.
+ */
+export const FitUnavailableMachineSettling: FitUnavailable = "machine_settling";
+/**
+ * FitUnavailableCheckFailed: the fit model failed. The daemon log has the
+ * model ID and the fault type.
+ */
+export const FitUnavailableCheckFailed: FitUnavailable = "check_failed";
+/**
+ * FitNextStep is the one step that the page suggests for a verdict. Each code
+ * names an action. The page writes the words.
+ */
+export type FitNextStep = string;
+/**
+ * The codes of FitNextStep.
+ */
+export const FitNextStepShorterContext: FitNextStep = "shorter_context";
+/**
+ * The codes of FitNextStep.
+ */
+export const FitNextStepSmallerModel: FitNextStep = "smaller_model";
+/**
+ * The codes of FitNextStep.
+ */
+export const FitNextStepFreeRAM: FitNextStep = "free_ram";
+/**
+ * The codes of FitNextStep.
+ */
+export const FitNextStepLowerRAMTier: FitNextStep = "lower_ram_tier";
+/**
+ * The codes of FitNextStep.
+ */
+export const FitNextStepLargerPageFile: FitNextStep = "larger_page_file";
+/**
+ * The codes of FitNextStep.
+ */
+export const FitNextStepFreeDisk: FitNextStep = "free_disk";
+/**
+ * The codes of FitNextStep.
+ */
+export const FitNextStepSetRAMTier: FitNextStep = "set_ram_tier";
+/**
+ * The codes of FitNextStep.
+ */
+export const FitNextStepSetExpertCache: FitNextStep = "set_expert_cache";
+/**
+ * The codes of FitNextStep.
+ */
+export const FitNextStepSetContext: FitNextStep = "set_context";
+/**
+ * The codes of FitNextStep.
+ */
+export const FitNextStepCheckSettings: FitNextStep = "check_settings";
+/**
+ * The codes of FitNextStep.
+ */
+export const FitNextStepRemoveSetting: FitNextStep = "remove_setting";
+/**
+ * The codes of FitNextStep.
+ */
+export const FitNextStepKeepDefaultContext: FitNextStep = "keep_default_context";
+/**
+ * The codes of FitNextStep.
+ */
+export const FitNextStepLargerKVCache: FitNextStep = "larger_kv_cache";
+/**
+ * The codes of FitNextStep.
+ */
+export const FitNextStepWatchFirstLoad: FitNextStep = "watch_first_load";
+/**
+ * The codes of FitNextStep.
+ */
+export const FitNextStepOpenDoctor: FitNextStep = "open_doctor";
+/**
+ * The codes of FitNextStep.
+ */
+export const FitNextStepExpectSlower: FitNextStep = "expect_slower";
+
+//////////
 // source: fleet.go
 
 /**

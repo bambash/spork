@@ -560,6 +560,7 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 	// running yet.
 	s.srv.services.Machine = &fakeMachine{profile: fullProfile()}
 	s.srv.services.Fleet = &stubFleet{}
+	s.srv.services.Fit = &stubFit{}
 	s.srv.services.Vitals = &fakeVitals{}
 	s.srv.services.Doctor = &fakeDoctor{}
 	s.srv.services.Usage = &fakeUsage{}
@@ -628,6 +629,8 @@ func TestNoAnswerOfAnyRouteSetsACookie(t *testing.T) {
 		request(http.MethodGet, "/api/v1/vitals", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/vitals/history", at, withBearer(s.token)),
 		request(http.MethodGet, "/api/v1/models", at, withBearer(s.token)),
+		request(http.MethodGet, "/api/v1/models/fit", at, withBearer(s.token)),
+		request(http.MethodPost, "/api/v1/models/demo-mirepoix-9b/fit", at, withBearer(s.token), withJSON(`{"options":{}}`)),
 		request(http.MethodGet, "/api/v1/models/demo-mirepoix-9b/settings", at, withBearer(s.token)),
 		request(http.MethodPut, "/api/v1/models/demo-mirepoix-9b/settings", at, withBearer(s.token), withJSON(`{"options":{"load-time":0.5}}`)),
 		request(http.MethodDelete, "/api/v1/models/demo-mirepoix-9b/settings", at, withBearer(s.token)),

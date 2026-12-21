@@ -1,0 +1,567 @@
+package fleet
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/catalog"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/fit"
+	"github.com/bambash/spork/internal/proc"
+)
+
+const (
+	fitGiBTest = int64(1) << 30
+	// fitModelName is the model of the fit tests. Its facts are invented.
+	fitModelName = "demo-tarragon-7b"
+)
+
+// fitAdapter is an engine adapter for the fit tests. It answers with the ID
+// and the schema of the test. A test fails when the fit route probes a copy,
+// reads its capabilities or plans a load, because the route may do none of them.
+type fitAdapter struct {
+	engine.Engine
+	t      *testing.T
+	id     engine.ID
+	schema engine.Schema
+}
+
+func (a fitAdapter) ID() engine.ID            { return a.id }
+func (a fitAdapter) Name() string             { return "Test engine" }
+func (a fitAdapter) Formats() []engine.Format { return []engine.Format{engine.FormatGGUF} }
+
+func (a fitAdapter) Schema(engine.Capabilities) engine.Schema { return a.schema }
+
+func (a fitAdapter) Probe(context.Context, string) (engine.Installation, error) {
+	a.t.Error("the fit route probed a copy")
+	return engine.Installation{}, errors.New("probe")
+}
+
+func (a fitAdapter) Capabilities(context.Context, engine.Installation) (engine.Capabilities, error) {
+	a.t.Error("the fit route read the capabilities of a copy")
+	return engine.Capabilities{}, errors.New("capabilities")
+}
+
+func (a fitAdapter) Plan(context.Context, engine.LaunchRequest) (engine.LaunchPlan, error) {
+	a.t.Error("the fit route planned a load")
+	return engine.LaunchPlan{}, errors.New("plan")
+}
+
+// fitEntry returns a model of the fit tests. Its facts are invented: a model
+// of 4 GiB with 32 layers and 8 KV heads of 128 dimensions.
+func fitEntry(id engine.ID, name string) ModelEntry {
+	return ModelEntry{
+		Engine:    id,
+		Ref:       engine.ModelRef{ID: name, Name: name, Format: engine.FormatGGUF, ContextLength: 32768},
+		Title:     "Test model",
+		SizeBytes: 4 * fitGiBTest,
+		Fit: fit.Model{
+			Format:        string(engine.FormatGGUF),
+			SizeBytes:     4 * fitGiBTest,
+			OnDisk:        true,
+			Quant:         "Q4_K_M",
+			ContextTokens: 32768,
+			Geometry:      fit.Geometry{Layers: 32, KVLayers: 32, KVHeads: 8, KeyDim: 128, ValueDim: 128},
+		},
+	}
+}
+
+// testInstalls holds one copy for each engine. A test fails when the fit route
+// searches for a copy. Kept says which engines hold a copy that is kept.
+type testInstalls struct {
+	t    *testing.T
+	kept map[engine.ID]Install
+}
+
+func (s *testInstalls) Installation(context.Context, engine.ID) (engine.Installation, engine.Capabilities, error) {
+	s.t.Error("the fit route searched for a copy")
+	return engine.Installation{}, engine.Capabilities{}, fmt.Errorf("search: %w", ErrNotInstalled)
+}
+
+func (s *testInstalls) Kept(id engine.ID) (Install, bool) {
+	in, ok := s.kept[id]
+	return in, ok
+}
+
+// keptCopy returns an installs with one kept copy of the engine.
+func keptCopy(t *testing.T, id engine.ID) *testInstalls {
+	t.Helper()
+	return &testInstalls{t: t, kept: map[engine.ID]Install{
+		id: {Installation: engine.Installation{Engine: id}, Capabilities: engine.NewCapabilities(nil, nil, nil)},
+	}}
+}
+
+// failingProcs fails a test that starts or stops a process.
+type failingProcs struct{ t *testing.T }
+
+func (p failingProcs) Start(context.Context, proc.Spec) (proc.Identity, error) {
+	p.t.Error("the fit route started a process")
+	return proc.Identity{}, errors.New("start")
+}
+
+func (p failingProcs) Stop(context.Context, proc.Identity, proc.StopOptions) error {
+	p.t.Error("the fit route stopped a process")
+	return errors.New("stop")
+}
+
+func (p failingProcs) Wait(context.Context, proc.Identity) (int, bool, error) {
+	return 0, false, errors.New("wait")
+}
+
+func (p failingProcs) Alive(proc.Identity) bool { return false }
+
+func (p failingProcs) Processes() ([]proc.Info, error) { return nil, nil }
+
+// fitSample returns a vitals sample of the test machine: 16 GiB of GPU share,
+// 32 GiB of Windows RAM, 20 GiB free, 10 GiB committed of a 64 GiB limit, so the page file is above the share, and
+// 400 GiB free on the home disk. A zero argument leaves its reading nil.
+func fitSample(at time.Time, gpuShare int64) apitypes.Vitals {
+	v := apitypes.Vitals{At: at}
+	v.GPU.MemoryTotalBytes = ptrInt(gpuShare)
+	v.Memory.TotalBytes = ptrInt(32 * fitGiBTest)
+	v.Memory.AvailableBytes = ptrInt(20 * fitGiBTest)
+	v.Memory.CommitChargeBytes = ptrInt(10 * fitGiBTest)
+	v.Memory.CommitLimitBytes = ptrInt(64 * fitGiBTest)
+	v.Disks = []apitypes.VitalsDisk{{Role: apitypes.MachineFolderHome, FreeBytes: ptrInt(400 * fitGiBTest)}}
+	return v
+}
+
+func ptrInt(v int64) *int64 { return &v }
+
+// fitInstalls is what the fit tests give the fleet as its copies: a copy that
+// the route may read without a search.
+type fitInstalls interface {
+	Installs
+	KeptInstalls
+}
+
+// fitHarness builds a fleet for the fit tests. It holds one adapter for each
+// engine ID, the models and the copies that the test names, the coefficients of
+// the fit model and a sample list that the test fills. It returns the harness
+// and a pointer to the samples.
+func fitHarness(t *testing.T, ids []engine.ID, models []ModelEntry, installs fitInstalls, changes ...func(*Deps)) (*harness, *[]apitypes.Vitals) {
+	t.Helper()
+	coef, err := catalog.FitCoefficients()
+	if err != nil {
+		t.Fatalf("load the fit coefficients: %v", err)
+	}
+	adapters := make([]engine.Engine, 0, len(ids))
+	for _, id := range ids {
+		schema, _ := realSchemaOf(t, id)
+		adapters = append(adapters, fitAdapter{t: t, id: id, schema: schema})
+	}
+	src, err := NewStaticModels(models)
+	if err != nil {
+		t.Fatalf("build the model source: %v", err)
+	}
+	samples := &[]apitypes.Vitals{}
+	h := newHarness(t, func(d *Deps) {
+		d.Engines = mustRegistry(t, adapters...)
+		d.Models = src
+		d.Installs = installs
+		d.FitCoefficients = &coef
+		d.Samples = func() []apitypes.Vitals { return append([]apitypes.Vitals(nil), (*samples)...) }
+		d.Procs = failingProcs{t: t}
+		for _, change := range changes {
+			change(d)
+		}
+	})
+	return h, samples
+}
+
+// addInstance puts an instance of the given state into the fleet's list, the
+// way a start does, and returns it. The stop time may be nil.
+func (h *harness) addInstance(id string, state apitypes.InstanceState, stopped *time.Time) {
+	h.t.Helper()
+	h.m.mu.Lock()
+	defer h.m.mu.Unlock()
+	h.m.list = append([]*instance{{id: id, snap: apitypes.Instance{ID: id, State: state, StoppedAt: stopped}}}, h.m.list...)
+}
+
+// setInstance changes the state of an instance in the fleet's list.
+func (h *harness) setInstance(id string, state apitypes.InstanceState, stopped *time.Time) {
+	h.t.Helper()
+	h.m.mu.Lock()
+	defer h.m.mu.Unlock()
+	in := h.m.findLocked(id)
+	if in == nil {
+		h.t.Fatalf("no instance %s", id)
+	}
+	in.snap.State = state
+	in.snap.StoppedAt = stopped
+}
+
+// labelOf returns the label or the reason of one model in the list.
+func labelOf(t *testing.T, list apitypes.FitListResponse, model string) (string, string) {
+	t.Helper()
+	for _, e := range list.Models {
+		if e.Model != model {
+			continue
+		}
+		if e.Label != nil {
+			return string(*e.Label), ""
+		}
+		return "", string(*e.Unavailable)
+	}
+	t.Fatalf("the list has no model %s", model)
+	return "", ""
+}
+
+// TestFitListLabelsAModelOnAnIdleMachine checks the labels of an idle machine:
+// a small model fits, and the basis is current.
+func TestFitListLabelsAModelOnAnIdleMachine(t *testing.T) {
+	entry := fitEntry(engine.LlamaCpp, fitModelName)
+	h, samples := fitHarness(t, []engine.ID{engine.LlamaCpp}, []ModelEntry{entry}, keptCopy(t, engine.LlamaCpp))
+	*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
+	list, err := h.m.FitList(t.Context())
+	if err != nil {
+		t.Fatalf("FitList: %v", err)
+	}
+	if label, reason := labelOf(t, list, fitModelName); label != "fits" {
+		t.Errorf("label = %q (%q), want fits", label, reason)
+	}
+	if list.Basis == nil || *list.Basis != apitypes.FitBasisCurrent {
+		t.Errorf("basis = %v, want current", list.Basis)
+	}
+}
+
+// listOf returns the list of the fit route, and fails the test on an error.
+func listOf(t *testing.T, h *harness) apitypes.FitListResponse {
+	t.Helper()
+	list, err := h.m.FitList(t.Context())
+	if err != nil {
+		t.Fatalf("FitList: %v", err)
+	}
+	return list
+}
+
+// TestFitKeptReadingLifecycle checks the rule of the readings. A start keeps the
+// reading of its moment. While the instance runs, the labels use that reading
+// (before_load), whatever the samples say now. After the instance ends, the
+// labels use the window after its end (current), and the kept reading is gone.
+func TestFitKeptReadingLifecycle(t *testing.T) {
+	entry := fitEntry(engine.Basalt, fitModelName)
+	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, []ModelEntry{entry}, keptCopy(t, engine.Basalt))
+	t0 := h.clock.Now()
+	*samples = append(*samples, fitSample(t0, 16*fitGiBTest))
+
+	idle := listOf(t, h)
+	idleLabel, _ := labelOf(t, idle, fitModelName)
+	if idle.Basis == nil || *idle.Basis != apitypes.FitBasisCurrent {
+		t.Fatalf("idle basis = %v, want current", idle.Basis)
+	}
+
+	// A start holds the place while it keeps the reading, then its instance
+	// takes over from the place.
+	h.m.mu.Lock()
+	h.m.reserved = true
+	h.m.mu.Unlock()
+	h.m.keepFitReading("")
+	h.addInstance("i-kept", apitypes.InstanceReady, nil)
+	h.m.mu.Lock()
+	h.m.reserved = false
+	h.m.mu.Unlock()
+
+	low := fitSample(t0.Add(time.Second), 16*fitGiBTest)
+	*low.Memory.AvailableBytes = 1 * fitGiBTest
+	*samples = append(*samples, low)
+	running := listOf(t, h)
+	if running.Basis == nil || *running.Basis != apitypes.FitBasisBeforeLoad {
+		t.Fatalf("running basis = %v, want before_load", running.Basis)
+	}
+	if label, _ := labelOf(t, running, fitModelName); label != idleLabel {
+		t.Errorf("running label = %q, want the label before the start, %q", label, idleLabel)
+	}
+
+	stopped := t0.Add(2 * time.Second)
+	h.setInstance("i-kept", apitypes.InstanceStopped, &stopped)
+	after := listOf(t, h)
+	if after.Basis == nil || *after.Basis != apitypes.FitBasisCurrent {
+		t.Errorf("basis after the instance ended = %v, want current", after.Basis)
+	}
+	if label, reason := labelOf(t, after, fitModelName); label != "" || reason != "machine_settling" {
+		t.Errorf("after the end with no sample since = %q (%q), want machine_settling", label, reason)
+	}
+	h.m.mu.Lock()
+	kept := h.m.fitKept
+	h.m.mu.Unlock()
+	if kept != nil {
+		t.Errorf("the kept reading is still there after the last instance ended: %+v", *kept)
+	}
+}
+
+// TestFitStartKeepsTheReading checks that a start keeps the reading of its
+// moment, with the fake engine that the harness runs.
+func TestFitStartKeepsTheReading(t *testing.T) {
+	var h *harness
+	h = newHarness(t, func(d *Deps) {
+		d.Samples = func() []apitypes.Vitals { return []apitypes.Vitals{fitSample(h.clock.Now(), 16*fitGiBTest)} }
+	})
+	h.start(nil)
+	h.m.mu.Lock()
+	kept := h.m.fitKept
+	h.m.mu.Unlock()
+	if kept == nil || kept.GPUShareBytes != 16*fitGiBTest {
+		t.Fatalf("the start kept %+v, want the 16 GiB reading", kept)
+	}
+}
+
+// TestFitNoIdleReading checks that an instance with no kept reading gives no
+// label to any model, and that the basis is not given.
+func TestFitNoIdleReading(t *testing.T) {
+	entry := fitEntry(engine.Basalt, fitModelName)
+	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, []ModelEntry{entry}, keptCopy(t, engine.Basalt))
+	*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
+	h.addInstance("i-adopted", apitypes.InstanceReady, nil)
+	list := listOf(t, h)
+	if label, reason := labelOf(t, list, fitModelName); label != "" || reason != "no_idle_reading" {
+		t.Errorf("label = %q (%q), want no_idle_reading", label, reason)
+	}
+	if list.Basis != nil {
+		t.Errorf("basis = %v, want none", *list.Basis)
+	}
+	_, err := h.m.Fit(t.Context(), fitModelName, nil)
+	if err != nil {
+		t.Fatalf("Fit: %v", err)
+	}
+	answer, _ := h.m.Fit(t.Context(), fitModelName, nil)
+	if answer.Unavailable == nil || *answer.Unavailable != apitypes.FitUnavailableNoIdleReading {
+		t.Errorf("answer = %+v, want no_idle_reading", answer)
+	}
+}
+
+// TestFitPrepJobGivesNoLabel checks that a prep job that runs or is reserved
+// gives no label.
+func TestFitPrepJobGivesNoLabel(t *testing.T) {
+	entry := fitEntry(engine.Basalt, fitModelName)
+	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, []ModelEntry{entry}, keptCopy(t, engine.Basalt))
+	*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
+	h.m.SetPrepCheck(func() (bool, string) { return true, "job-1" })
+	list := listOf(t, h)
+	if label, reason := labelOf(t, list, fitModelName); label != "" || reason != "prep_running" {
+		t.Errorf("label = %q (%q), want prep_running", label, reason)
+	}
+	answer, err := h.m.Fit(t.Context(), fitModelName, nil)
+	if err != nil {
+		t.Fatalf("Fit: %v", err)
+	}
+	if answer.Unavailable == nil || *answer.Unavailable != apitypes.FitUnavailablePrepRunning || answer.Basis != nil {
+		t.Errorf("answer = %+v, want prep_running with no basis", answer)
+	}
+}
+
+// TestFitStaleSamplerIsSettling checks that a newest sample older than ten
+// seconds gives machine_settling, with the basis current.
+func TestFitStaleSamplerIsSettling(t *testing.T) {
+	entry := fitEntry(engine.Basalt, fitModelName)
+	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, []ModelEntry{entry}, keptCopy(t, engine.Basalt))
+	*samples = append(*samples, fitSample(h.clock.Now().Add(-11*time.Second), 16*fitGiBTest))
+	list := listOf(t, h)
+	if label, reason := labelOf(t, list, fitModelName); label != "" || reason != "machine_settling" {
+		t.Errorf("label = %q (%q), want machine_settling", label, reason)
+	}
+	if list.Basis == nil || *list.Basis != apitypes.FitBasisCurrent {
+		t.Errorf("basis = %v, want current", list.Basis)
+	}
+}
+
+// TestFitNoSampleIsSettling checks that a fleet with no sample gives
+// machine_settling for every model.
+func TestFitNoSampleIsSettling(t *testing.T) {
+	entry := fitEntry(engine.Basalt, fitModelName)
+	h, _ := fitHarness(t, []engine.ID{engine.Basalt}, []ModelEntry{entry}, keptCopy(t, engine.Basalt))
+	if label, reason := labelOf(t, listOf(t, h), fitModelName); label != "" || reason != "machine_settling" {
+		t.Errorf("label = %q (%q), want machine_settling", label, reason)
+	}
+}
+
+// TestFitNeverSearchesForACopy checks that a copy that is not kept gives
+// engine_not_checked, and that no search runs. The test copies fail on a search.
+func TestFitNeverSearchesForACopy(t *testing.T) {
+	entry := fitEntry(engine.Basalt, fitModelName)
+	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, []ModelEntry{entry}, &testInstalls{t: t, kept: map[engine.ID]Install{}})
+	*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
+	if label, reason := labelOf(t, listOf(t, h), fitModelName); label != "" || reason != "engine_not_checked" {
+		t.Errorf("label = %q (%q), want engine_not_checked", label, reason)
+	}
+	answer, err := h.m.Fit(t.Context(), fitModelName, nil)
+	if err != nil {
+		t.Fatalf("Fit: %v", err)
+	}
+	if answer.Unavailable == nil || *answer.Unavailable != apitypes.FitUnavailableEngineNotChecked {
+		t.Errorf("answer = %+v, want engine_not_checked", answer)
+	}
+}
+
+// TestFitFakeEngineNotModeled checks that the fake engine gives no label.
+func TestFitFakeEngineNotModeled(t *testing.T) {
+	h := newHarness(t, func(d *Deps) {
+		coef, err := catalog.FitCoefficients()
+		if err != nil {
+			t.Fatalf("load the fit coefficients: %v", err)
+		}
+		d.FitCoefficients = &coef
+	})
+	list := listOf(t, h)
+	if len(list.Models) == 0 {
+		t.Fatal("the demo models are missing")
+	}
+	for _, e := range list.Models {
+		if e.Unavailable == nil || *e.Unavailable != apitypes.FitUnavailableEngineNotModeled {
+			t.Errorf("%s: %+v, want engine_not_modeled", e.Model, e)
+		}
+	}
+}
+
+// TestFitUnknownNeverFits checks that a passing input with one fact removed never
+// gives fits. The check runs for each modeled engine: no size, no cache shape,
+// and no GPU reading.
+func TestFitUnknownNeverFits(t *testing.T) {
+	cases := []struct {
+		name   string
+		change func(e *ModelEntry)
+		gpu    int64
+	}{
+		{"size unknown", func(e *ModelEntry) { e.Fit.SizeBytes = 0 }, 16 * fitGiBTest},
+		{"cache shape unknown", func(e *ModelEntry) { e.Fit.Geometry = fit.Geometry{} }, 16 * fitGiBTest},
+		{"GPU reading missing", func(e *ModelEntry) {}, 0},
+	}
+	// Basalt holds its RAM tier itself, so a verdict needs a cap on it: the
+	// resident budget. The other engines need no launch setting.
+	optionsOf := func(id engine.ID) map[string]any {
+		if id == engine.Basalt {
+			return map[string]any{"resident-budget-gib": 1}
+		}
+		return nil
+	}
+	for _, id := range []engine.ID{engine.Basalt, engine.LlamaCpp, engine.VLLM} {
+		t.Run(string(id), func(t *testing.T) {
+			base := fitEntry(id, fitModelName)
+			h, samples := fitHarness(t, []engine.ID{id}, []ModelEntry{base}, keptCopy(t, id))
+			*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
+			answer, err := h.m.Fit(t.Context(), fitModelName, optionsOf(id))
+			if err != nil || answer.Verdict == nil {
+				t.Fatalf("the base input: %v, %+v", err, answer)
+			}
+			if label := answer.Verdict.Label; label != apitypes.FitLabelFits {
+				t.Fatalf("the base input gives %q with %v, want fits, so the other cases mean something", label, answer.Verdict.Reasons)
+			}
+			for _, c := range cases {
+				t.Run(c.name, func(t *testing.T) {
+					entry := fitEntry(id, fitModelName)
+					c.change(&entry)
+					h, samples := fitHarness(t, []engine.ID{id}, []ModelEntry{entry}, keptCopy(t, id))
+					*samples = append(*samples, fitSample(h.clock.Now(), c.gpu))
+					answer, err := h.m.Fit(t.Context(), fitModelName, optionsOf(id))
+					if err != nil {
+						t.Fatalf("Fit: %v", err)
+					}
+					if answer.Verdict == nil {
+						// No label is also a refusal to say fits.
+						if answer.Unavailable == nil {
+							t.Fatalf("the answer holds neither a verdict nor a reason: %+v", answer)
+						}
+						return
+					}
+					if label := answer.Verdict.Label; label == apitypes.FitLabelFits || label == apitypes.FitLabelStreams {
+						t.Errorf("label = %q with %v, want a label that is not fits", label, answer.Verdict.Reasons)
+					}
+				})
+			}
+			t.Run("copy not kept", func(t *testing.T) {
+				h, samples := fitHarness(t, []engine.ID{id}, []ModelEntry{base}, &testInstalls{t: t, kept: map[engine.ID]Install{}})
+				*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
+				if label, reason := labelOf(t, listOf(t, h), fitModelName); label != "" || reason != "engine_not_checked" {
+					t.Errorf("label = %q (%q), want engine_not_checked", label, reason)
+				}
+			})
+		})
+	}
+}
+
+// TestFitInvalidOptionValue checks that a value that does not fit its setting
+// fails with the code option_value_invalid and names its key.
+func TestFitInvalidOptionValue(t *testing.T) {
+	entry := fitEntry(engine.Basalt, fitModelName)
+	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, []ModelEntry{entry}, keptCopy(t, engine.Basalt))
+	*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
+	_, err := h.m.Fit(t.Context(), fitModelName, map[string]any{"kv": "no-such-type"})
+	coded := wantCode(t, err, apitypes.CodeOptionValueInvalid)
+	if coded.Detail["key"] != "kv" {
+		t.Errorf("detail = %v, want the key kv", coded.Detail)
+	}
+}
+
+// TestFitModelNotFound checks that an unknown model gives model_not_found.
+func TestFitModelNotFound(t *testing.T) {
+	entry := fitEntry(engine.Basalt, fitModelName)
+	h, _ := fitHarness(t, []engine.ID{engine.Basalt}, []ModelEntry{entry}, keptCopy(t, engine.Basalt))
+	_, err := h.m.Fit(t.Context(), "no-such-model", nil)
+	wantCode(t, err, apitypes.CodeModelNotFound)
+}
+
+// TestFitContainsAFault checks that a fault of the fit model gives check_failed,
+// and that the log holds the model ID and the type of the fault, never an option
+// value.
+func TestFitContainsAFault(t *testing.T) {
+	entry := fitEntry(engine.Basalt, fitModelName)
+	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, []ModelEntry{entry}, keptCopy(t, engine.Basalt))
+	*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
+	h.m.fitEvaluate = func(fit.Input, fit.Coefficients) fit.Verdict { panic("a fault with a value") }
+	answer, err := h.m.Fit(t.Context(), fitModelName, map[string]any{"kv": "int8"})
+	if err != nil {
+		t.Fatalf("Fit: %v", err)
+	}
+	if answer.Unavailable == nil || *answer.Unavailable != apitypes.FitUnavailableCheckFailed {
+		t.Errorf("answer = %+v, want check_failed", answer)
+	}
+	logged := h.logs.String()
+	if !strings.Contains(logged, fitModelName) || !strings.Contains(logged, "fault=string") {
+		t.Errorf("the log = %q, want the model ID and the fault type", logged)
+	}
+	if strings.Contains(logged, "int8") || strings.Contains(logged, "a fault with a value") {
+		t.Errorf("the log holds an option value or the text of the fault: %q", logged)
+	}
+}
+
+// TestFitListCapsAt512 checks that a library of 513 models gives 512 entries and
+// says that it is truncated.
+func TestFitListCapsAt512(t *testing.T) {
+	var models []ModelEntry
+	for i := range 513 {
+		models = append(models, fitEntry(engine.Basalt, fmt.Sprintf("demo-model-%03d", i)))
+	}
+	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, models, keptCopy(t, engine.Basalt))
+	*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
+	list := listOf(t, h)
+	if len(list.Models) != fitListLimit || !list.Truncated {
+		t.Errorf("entries = %d, truncated = %v, want %d and true", len(list.Models), list.Truncated, fitListLimit)
+	}
+}
+
+// TestFitContextChangesTheLabel checks that the context of the settings moves the
+// label, with no start.
+func TestFitContextChangesTheLabel(t *testing.T) {
+	entry := fitEntry(engine.Basalt, fitModelName)
+	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, []ModelEntry{entry}, keptCopy(t, engine.Basalt))
+	*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
+	short, err := h.m.Fit(t.Context(), fitModelName, map[string]any{"max-context": 256})
+	if err != nil || short.Verdict == nil {
+		t.Fatalf("short context: %v, %+v", err, short)
+	}
+	long, err := h.m.Fit(t.Context(), fitModelName, map[string]any{"max-context": 1 << 22})
+	if err != nil || long.Verdict == nil {
+		t.Fatalf("long context: %v, %+v", err, long)
+	}
+	if short.Verdict.Label == long.Verdict.Label {
+		t.Errorf("both contexts give %q, want the label to move", short.Verdict.Label)
+	}
+	if long.Verdict.Label == apitypes.FitLabelFits {
+		t.Errorf("a context of 4 M tokens gives fits")
+	}
+}

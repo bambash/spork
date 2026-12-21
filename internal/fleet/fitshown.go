@@ -1,0 +1,186 @@
+package fleet
+
+import (
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/fit"
+)
+
+// fitLaunch is what the fit route checked for one load: the launch context
+// and the cache types. A type name is "" when it is not known, or when it is
+// the fit model's assumed default and not a fact of the model.
+type fitLaunch struct {
+	ContextTokens int64
+	ContextKnown  bool
+	KType, VType  string
+}
+
+// reasonSteps gives the next step of each reason that a verdict can show when no
+// limit explains it. The steps follow the order of the reasons: the first
+// reason of a verdict in this order is shown.
+var reasonSteps = []struct {
+	reason fit.Reason
+	step   apitypes.FitNextStep
+}{
+	{fit.ReasonInputInvalid, apitypes.FitNextStepCheckSettings},
+	{fit.ReasonSettingNotModeled, apitypes.FitNextStepRemoveSetting},
+	{fit.ReasonExpertShareUnknown, apitypes.FitNextStepSetExpertCache},
+	{fit.ReasonRAMTierEngineDecides, apitypes.FitNextStepSetRAMTier},
+	{fit.ReasonContextUnknown, apitypes.FitNextStepSetContext},
+	{fit.ReasonKVTypeUnknown, apitypes.FitNextStepCheckSettings},
+	{fit.ReasonKVGeometryUnknown, apitypes.FitNextStepWatchFirstLoad},
+	{fit.ReasonKVInsideReserve, apitypes.FitNextStepKeepDefaultContext},
+	{fit.ReasonKVCacheTooSmall, apitypes.FitNextStepLargerKVCache},
+	{fit.ReasonCoefficientMissing, apitypes.FitNextStepWatchFirstLoad},
+	{fit.ReasonSplitUntested, apitypes.FitNextStepWatchFirstLoad},
+	{fit.ReasonPageFileBelowShare, apitypes.FitNextStepLargerPageFile},
+	{fit.ReasonReadingMissing, apitypes.FitNextStepOpenDoctor},
+	{fit.ReasonPlanGPUBusy, apitypes.FitNextStepWatchFirstLoad},
+}
+
+// limitSteps gives the step of a limit that binds with no rule and no context
+// that explains it.
+var limitSteps = map[fit.LimitCode]apitypes.FitNextStep{
+	fit.LimitGPUMemory:  apitypes.FitNextStepSmallerModel,
+	fit.LimitWindowsRAM: apitypes.FitNextStepFreeRAM,
+	fit.LimitLockedRAM:  apitypes.FitNextStepLowerRAMTier,
+	fit.LimitCommit:     apitypes.FitNextStepLargerPageFile,
+	fit.LimitDisk:       apitypes.FitNextStepFreeDisk,
+}
+
+// shownOf returns what the page shows for one verdict. It follows the order of
+// the rules of the fit route: a fits verdict shows only the context; a
+// streaming verdict shows its slower step; a tight or refused verdict shows its
+// binding limit when that limit is over or tight; and any other verdict shows
+// the first reason that the verdict holds. The result holds codes and numbers
+// only. The page writes the words.
+//
+// A limit that is tight by a rule and not by its sum shows the rule as its
+// reason. A context that fits the same cache types shows a shorter context.
+// Otherwise the step of the limit applies.
+func shownOf(v fit.Verdict, ctxs []fit.ContextFit, eng fit.Engine, launch fitLaunch) apitypes.FitShown {
+	var out apitypes.FitShown
+	if launch.ContextKnown {
+		tokens := launch.ContextTokens
+		out.ContextTokens = &tokens
+	}
+	switch v.Label {
+	case fit.LabelFits:
+		return out
+	case fit.LabelStreams:
+		step := apitypes.FitNextStepExpectSlower
+		out.NextStep = &step
+		return out
+	}
+	if l, ok := bindingLimit(v); ok {
+		code := apitypes.FitLimitCode(l.Code)
+		out.Limit = &code
+		if reason, step, ok := ruleShown(v, l); ok {
+			out.Reason = &reason
+			out.NextStep = &step
+			return out
+		}
+		if tokens, ok := shorterContext(l, ctxs, launch); ok {
+			step := apitypes.FitNextStepShorterContext
+			out.NextStep = &step
+			out.Tokens = &tokens
+			return out
+		}
+		if step, ok := limitSteps[l.Code]; ok {
+			out.NextStep = &step
+			return out
+		}
+	}
+	for _, rs := range reasonSteps {
+		if !hasFitReason(v.Reasons, rs.reason) {
+			continue
+		}
+		reason := apitypes.FitReason(rs.reason)
+		step := rs.step
+		if rs.reason == fit.ReasonKVCacheTooSmall && eng == fit.EngineLlamaCpp {
+			step = apitypes.FitNextStepKeepDefaultContext
+		}
+		out.Reason = &reason
+		out.NextStep = &step
+		return out
+	}
+	return out
+}
+
+// bindingLimit returns the limit that binds the verdict, when it is over or
+// tight. A limit that is unknown does not count.
+func bindingLimit(v fit.Verdict) (fit.Limit, bool) {
+	for _, l := range v.Limits {
+		if l.Code == v.Binding && (l.Status == fit.StatusOver || l.Status == fit.StatusTight) {
+			return l, true
+		}
+	}
+	return fit.Limit{}, false
+}
+
+// ruleShown returns the reason and the step of a limit that is tight by a rule
+// of the fit model, not by its sum. A rule that makes the limit tight needs
+// every term known and a sum at or below the tight threshold.
+func ruleShown(v fit.Verdict, l fit.Limit) (apitypes.FitReason, apitypes.FitNextStep, bool) {
+	if l.Status != fit.StatusTight || l.SumBytes > l.TightAboveBytes || !allTermsKnown(l) {
+		return "", "", false
+	}
+	switch {
+	case l.Code == fit.LimitCommit && l.PageFileBelowShare:
+		return apitypes.FitReason(fit.ReasonPageFileBelowShare), apitypes.FitNextStepLargerPageFile, true
+	case l.Code == fit.LimitGPUMemory && l.ReserveTight:
+		return apitypes.FitReason(fit.ReasonKVInsideReserve), apitypes.FitNextStepKeepDefaultContext, true
+	case l.Code == fit.LimitLockedRAM && hasFitReason(v.Reasons, fit.ReasonSplitUntested):
+		return apitypes.FitReason(fit.ReasonSplitUntested), apitypes.FitNextStepWatchFirstLoad, true
+	}
+	return "", "", false
+}
+
+// shorterContext returns the largest context of the launch cache types that
+// fits the limit, when the limit has a cache term, and that context is below
+// the launch context. The cache types must be facts of the model: a type that
+// is "" is never matched.
+func shorterContext(l fit.Limit, ctxs []fit.ContextFit, launch fitLaunch) (int64, bool) {
+	if !launch.ContextKnown || launch.KType == "" || launch.VType == "" || !hasKVTerm(l) {
+		return 0, false
+	}
+	for _, c := range ctxs {
+		if c.Reason != "" || c.Tokens <= 0 || c.KType != launch.KType || c.VType != launch.VType {
+			continue
+		}
+		if c.Tokens < launch.ContextTokens {
+			return c.Tokens, true
+		}
+	}
+	return 0, false
+}
+
+// hasKVTerm reports whether a limit has a part of the cache in its sum.
+func hasKVTerm(l fit.Limit) bool {
+	for _, t := range l.Terms {
+		switch t.Code {
+		case fit.TermKVCache, fit.TermKVLocked, fit.TermKVRAM, fit.TermKVCacheShortfall:
+			return true
+		}
+	}
+	return false
+}
+
+// allTermsKnown reports whether every part of a limit's sum is known.
+func allTermsKnown(l fit.Limit) bool {
+	for _, t := range l.Terms {
+		if !t.Known {
+			return false
+		}
+	}
+	return true
+}
+
+// hasFitReason reports whether the reasons hold the reason.
+func hasFitReason(rs []fit.Reason, r fit.Reason) bool {
+	for _, x := range rs {
+		if x == r {
+			return true
+		}
+	}
+	return false
+}

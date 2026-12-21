@@ -1,0 +1,132 @@
+package fleet
+
+import (
+	"reflect"
+	"strconv"
+	"testing"
+
+	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/fit"
+)
+
+// shownLimit returns a limit with the given status and its sum.
+func shownLimit(code fit.LimitCode, status fit.Status, sum, tightAbove int64, terms ...fit.Term) fit.Limit {
+	return fit.Limit{Code: code, Status: status, SumBytes: sum, TightAboveBytes: tightAbove, CapacityKnown: true, CapacityBytes: 1 << 40, Terms: terms}
+}
+
+// knownTerm returns a known part of a sum.
+func knownTerm(code fit.TermCode) fit.Term {
+	return fit.Term{Code: code, Known: true}
+}
+
+func kindOf[T ~string](v *T) string {
+	if v == nil {
+		return "<nil>"
+	}
+	return string(*v)
+}
+
+// TestShownOf checks each rule of the page: the label, the limit, the reason and
+// the next step. A nil value is "<nil>" in the table.
+func TestShownOf(t *testing.T) {
+	ctxs := []fit.ContextFit{
+		{KType: "q8_0", VType: "q8_0", Tokens: 8192, Label: fit.LabelFits},
+		{KType: "f16", VType: "f16", Tokens: 4096, Label: fit.LabelFits},
+	}
+	launchQ8 := fitLaunch{ContextTokens: 32768, ContextKnown: true, KType: "q8_0", VType: "q8_0"}
+	kvLimit := shownLimit(fit.LimitGPUMemory, fit.StatusOver, 9<<30, 7<<30, knownTerm(fit.TermKVCache))
+	tests := []struct {
+		name    string
+		v       fit.Verdict
+		ctxs    []fit.ContextFit
+		eng     fit.Engine
+		launch  fitLaunch
+		limit   string
+		reason  string
+		step    string
+		tokens  string
+		context string
+	}{
+		{name: "fits shows the context only", v: fit.Verdict{Label: fit.LabelFits}, launch: launchQ8,
+			limit: "<nil>", reason: "<nil>", step: "<nil>", tokens: "<nil>", context: "32768"},
+		{name: "streams shows the slower step", v: fit.Verdict{Label: fit.LabelStreams}, launch: launchQ8,
+			limit: "<nil>", reason: "<nil>", step: "expect_slower", tokens: "<nil>", context: "32768"},
+		{name: "a refused gpu limit gives a smaller model", v: fit.Verdict{Label: fit.LabelWillNotFit, Binding: fit.LimitGPUMemory,
+			Limits: []fit.Limit{shownLimit(fit.LimitGPUMemory, fit.StatusOver, 20, 10)}}, launch: launchQ8,
+			limit: "gpu_memory", reason: "<nil>", step: "smaller_model", tokens: "<nil>", context: "32768"},
+		{name: "a kv limit gives the largest shorter context of the same types", v: fit.Verdict{Label: fit.LabelWillNotFit,
+			Binding: fit.LimitGPUMemory, Limits: []fit.Limit{kvLimit}}, ctxs: ctxs, launch: launchQ8,
+			limit: "gpu_memory", reason: "<nil>", step: "shorter_context", tokens: "8192", context: "32768"},
+		{name: "the assumed cache type is never matched", v: fit.Verdict{Label: fit.LabelWillNotFit,
+			Binding: fit.LimitGPUMemory, Limits: []fit.Limit{kvLimit}}, ctxs: ctxs,
+			launch: fitLaunch{ContextTokens: 32768, ContextKnown: true},
+			limit:  "gpu_memory", reason: "<nil>", step: "smaller_model", tokens: "<nil>", context: "32768"},
+		{name: "an unknown context gives no shorter context", v: fit.Verdict{Label: fit.LabelWillNotFit,
+			Binding: fit.LimitGPUMemory, Limits: []fit.Limit{kvLimit}}, ctxs: ctxs,
+			launch: fitLaunch{KType: "q8_0", VType: "q8_0"},
+			limit:  "gpu_memory", reason: "<nil>", step: "smaller_model", tokens: "<nil>", context: "<nil>"},
+		{name: "a commit limit below the share gives a larger page file", v: fit.Verdict{Label: fit.LabelTight,
+			Binding: fit.LimitCommit, Limits: []fit.Limit{{Code: fit.LimitCommit, Status: fit.StatusTight, CapacityKnown: true,
+				CapacityBytes: 40, SumBytes: 10, TightAboveBytes: 20, PageFileBelowShare: true, Terms: []fit.Term{knownTerm(fit.TermCommitCharge)}}}},
+			launch: launchQ8, limit: "commit_limit", reason: "page_file_below_share", step: "larger_page_file", tokens: "<nil>", context: "32768"},
+		{name: "a gpu limit tight by the reserve gives the default context", v: fit.Verdict{Label: fit.LabelTight,
+			Binding: fit.LimitGPUMemory, Limits: []fit.Limit{{Code: fit.LimitGPUMemory, Status: fit.StatusTight, CapacityKnown: true,
+				CapacityBytes: 40, SumBytes: 10, TightAboveBytes: 20, ReserveTight: true, Terms: []fit.Term{knownTerm(fit.TermWeightsGPU)}}}},
+			launch: launchQ8, limit: "gpu_memory", reason: "kv_inside_reserve", step: "keep_default_context", tokens: "<nil>", context: "32768"},
+		{name: "a tight rule with an unknown part is not a rule", v: fit.Verdict{Label: fit.LabelTight,
+			Binding: fit.LimitCommit, Limits: []fit.Limit{{Code: fit.LimitCommit, Status: fit.StatusTight, CapacityKnown: true,
+				CapacityBytes: 40, SumBytes: 10, TightAboveBytes: 20, PageFileBelowShare: true, Terms: []fit.Term{{Code: fit.TermCommitCharge}}}}},
+			launch: launchQ8, limit: "commit_limit", reason: "<nil>", step: "larger_page_file", tokens: "<nil>", context: "32768"},
+		{name: "an unmodeled setting with every limit passing gives its reason", v: fit.Verdict{Label: fit.LabelTight,
+			Binding: fit.LimitDisk, Limits: []fit.Limit{shownLimit(fit.LimitDisk, fit.StatusPass, 1, 10)},
+			Reasons: []fit.Reason{fit.ReasonSettingNotModeled}}, launch: launchQ8,
+			limit: "<nil>", reason: "setting_not_modeled", step: "remove_setting", tokens: "<nil>", context: "32768"},
+		{name: "input_invalid comes before the other reasons", v: fit.Verdict{Label: fit.LabelTight,
+			Reasons: []fit.Reason{fit.ReasonSettingNotModeled, fit.ReasonInputInvalid}}, launch: launchQ8,
+			limit: "<nil>", reason: "input_invalid", step: "check_settings", tokens: "<nil>", context: "32768"},
+		{name: "a cache too small on llama.cpp keeps the default context", v: fit.Verdict{Label: fit.LabelTight,
+			Reasons: []fit.Reason{fit.ReasonKVCacheTooSmall}}, eng: fit.EngineLlamaCpp, launch: launchQ8,
+			limit: "<nil>", reason: "kv_cache_too_small", step: "keep_default_context", tokens: "<nil>", context: "32768"},
+		{name: "a cache too small on vLLM asks for a larger cache", v: fit.Verdict{Label: fit.LabelTight,
+			Reasons: []fit.Reason{fit.ReasonKVCacheTooSmall}}, eng: fit.EngineVLLM, launch: launchQ8,
+			limit: "<nil>", reason: "kv_cache_too_small", step: "larger_kv_cache", tokens: "<nil>", context: "32768"},
+		{name: "a tight label with no reason shows nothing", v: fit.Verdict{Label: fit.LabelTight,
+			Binding: fit.LimitDisk, Limits: []fit.Limit{shownLimit(fit.LimitDisk, fit.StatusUnknown, 0, 0)}}, launch: launchQ8,
+			limit: "<nil>", reason: "<nil>", step: "<nil>", tokens: "<nil>", context: "32768"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := shownOf(tt.v, tt.ctxs, tt.eng, tt.launch)
+			checks := map[string][2]string{
+				"limit":   {kindOf(got.Limit), tt.limit},
+				"reason":  {kindOf(got.Reason), tt.reason},
+				"step":    {kindOf(got.NextStep), tt.step},
+				"tokens":  {numOf(got.Tokens), tt.tokens},
+				"context": {numOf(got.ContextTokens), tt.context},
+			}
+			for field, pair := range checks {
+				if pair[0] != pair[1] {
+					t.Errorf("%s = %s, want %s", field, pair[0], pair[1])
+				}
+			}
+		})
+	}
+}
+
+// numOf returns the value of a number pointer, or "<nil>".
+func numOf(p *int64) string {
+	if p == nil {
+		return "<nil>"
+	}
+	return strconv.FormatInt(*p, 10)
+}
+
+// TestShownOfStaysWithCodes checks that a shown result holds codes and numbers
+// only, and that a fits verdict holds no step.
+func TestShownOfStaysWithCodes(t *testing.T) {
+	got := shownOf(fit.Verdict{Label: fit.LabelFits}, nil, fit.EngineBasalt, fitLaunch{})
+	want := apitypes.FitShown{}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("shown = %+v, want an empty answer when the context is not known", got)
+	}
+}
