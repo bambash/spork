@@ -1,10 +1,12 @@
 // The event stream of the daemon (docs/design.md 2.4): one connection for the
 // whole workbench, read with fetch so the session token travels in a header.
 //
-// The stream stays open also while the tab is in the background: it is how
-// the page sees the daemon end. It is not a use of the session, so it does
-// not keep a session alive; a reconnect that the daemon refuses with 401
-// signs the browser out, through the client.
+// While the page is shown, the stream stays open: it is how the page sees the
+// daemon end. A page that the browser puts away, or a tab hidden for a while,
+// pauses the stream (pageLife.ts), because a browser allows six connections
+// to one origin for all its tabs together. The stream is not a use of the
+// session, so it does not keep a session alive; a reconnect that the daemon
+// refuses with 401 signs the browser out, through the client.
 
 import { pauseBefore } from "./backoff";
 import type { ApiClient } from "./client";
@@ -34,6 +36,8 @@ export interface StreamSession {
   subscribe(listener: () => void): () => void;
   /** The stream broke: the proof must be asked for again. */
   lost(): void;
+  /** Asks the daemon for the proof again at once. */
+  retry(): void;
 }
 
 /** Called for each event of a topic. */
@@ -67,6 +71,8 @@ export class EventStream {
   /** A hello came under this session, so the next one follows a break. */
   #helloSeen = false;
   #stopSession: (() => void) | null = null;
+  /** The page is put away or hidden: the stream stays closed until resume. */
+  #paused = false;
 
   constructor(session: StreamSession, options: { random?: () => number; silenceMs?: number } = {}) {
     this.#session = session;
@@ -87,8 +93,46 @@ export class EventStream {
   stop(): void {
     this.#stopSession?.();
     this.#stopSession = null;
+    this.#paused = false;
     this.#close();
     this.#setStatus("off");
+  }
+
+  /**
+   * Closes the stream while the page is put away or hidden, and frees its
+   * connection. The stream keeps following the session. Events of the pause
+   * are missed, so the hello after resume tells the onMissed listeners.
+   */
+  pause(): void {
+    if (this.#paused) {
+      return;
+    }
+    this.#paused = true;
+    if (this.#status !== "off") {
+      this.#helloSeen = true;
+    }
+    this.#close();
+    this.#attempt = 0;
+    this.#setStatus("off");
+  }
+
+  /**
+   * Opens the stream again after a pause. The daemon may have changed
+   * meanwhile, so the session proves it again before the token travels.
+   */
+  resume(): void {
+    if (!this.#paused) {
+      return;
+    }
+    this.#paused = false;
+    if (this.#stopSession === null) {
+      return;
+    }
+    if (this.#session.getState().kind === "signedIn") {
+      this.#session.lost();
+      this.#session.retry();
+    }
+    this.#follow();
   }
 
   /** Returns the state of the stream. */
@@ -139,7 +183,7 @@ export class EventStream {
       this.#setStatus("off");
       return;
     }
-    if (state.proved && this.#status === "off") {
+    if (state.proved && this.#status === "off" && !this.#paused) {
       this.#setStatus("connecting");
       void this.#connect();
     }
@@ -220,7 +264,7 @@ export class EventStream {
     this.#attempt++;
     clearTimeout(this.#retryTimer);
     this.#retryTimer = setTimeout(() => {
-      if (this.#session.getState().kind === "signedIn" && this.#controller === null) {
+      if (this.#session.getState().kind === "signedIn" && this.#controller === null && !this.#paused) {
         void this.#connect();
       }
     }, pause);
