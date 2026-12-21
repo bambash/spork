@@ -69,11 +69,12 @@ func writeEngineInstallError(w http.ResponseWriter, err error, failure string) {
 	writeFailure(w, err, failure)
 }
 
-// fromNetwork reports whether the request comes with a session that was
-// made from another machine.
-func fromNetwork(r *http.Request) bool {
+// limitedCaller reports whether the request comes with a limited session: one
+// that was made from another machine, or whose request comes from another
+// machine over plain HTTP.
+func limitedCaller(r *http.Request) bool {
 	who := callerOf(r)
-	return who.how == bySession && who.network
+	return who.how == bySession && who.limited
 }
 
 // normalInstall makes every list of a job a list in JSON, never null.
@@ -104,7 +105,7 @@ func (s *Server) handleEngineReleases(w http.ResponseWriter, r *http.Request) {
 	}
 	// Only a session of this machine asks the publisher: a network session
 	// gets the cached answer, as for a request without refresh.
-	refresh := r.URL.Query().Get("refresh") == "true" && !fromNetwork(r)
+	refresh := r.URL.Query().Get("refresh") == "true" && !limitedCaller(r)
 	out, err := service.Releases(r.Context(), engineID, refresh)
 	if err != nil {
 		writeEngineInstallError(w, err, "Spork could not read the releases.")
@@ -113,7 +114,7 @@ func (s *Server) handleEngineReleases(w http.ResponseWriter, r *http.Request) {
 	if out.Releases == nil {
 		out.Releases = []apitypes.EngineRelease{}
 	}
-	out.CanInstall = !fromNetwork(r)
+	out.CanInstall = !limitedCaller(r)
 	WriteJSON(w, http.StatusOK, out)
 }
 

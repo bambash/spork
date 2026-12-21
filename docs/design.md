@@ -148,7 +148,7 @@ The table is in layer order: entry points first, leaf packages last.
 | `internal/config` | Home directory, file layout, the config file, defaults, validation. |
 | `internal/store` | Atomic files, JSON files and append-only logs. |
 | `internal/events` | In-process publish and subscribe. Services publish; the API streams it to the workbench. |
-| `internal/httpguard` | The request checks that both listeners share: the `Host` allow-list, the `Origin` and fetch-site checks, JSON-only bodies. It holds no state. |
+| `internal/httpguard` | The request checks that both listeners share: the `Host` allow-list, the `Origin` and fetch-site checks, JSON-only bodies, and whether a request came over TLS. It holds no state. |
 | `internal/api/proof` | The proof that the daemon knows a token: the keys, the message, the session digest and the public session ID. The API server and its Go client share it. It holds no state. |
 | `internal/webui` | The embedded workbench build and its file server. |
 | `internal/winsys` | Thin Win32 bindings with stubs for other systems. No policy. |

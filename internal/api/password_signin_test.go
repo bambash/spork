@@ -82,7 +82,7 @@ func TestPasswordSignInGivesASession(t *testing.T) {
 	wantSignedIn(t, h, withBearer(session.Token))
 
 	id := sessionID(proof.SessionID(proof.SessionDigest(session.Token)))
-	if h.srv.auth.sessions.network(id) {
+	if network, _ := h.srv.auth.sessions.madeBy(id); network {
 		t.Error("a sign-in from this machine made a session of the network")
 	}
 }

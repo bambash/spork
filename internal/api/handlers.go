@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/httpguard"
 )
 
 // writeNotAvailable answers for a route whose service this daemon does not
@@ -117,8 +118,9 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 			"This login code does not work. A code works once, and for 60 seconds. Run 'spork open' again.")
 		return
 	}
-	// A session records whether it was made from another machine.
-	token, limit, err := s.auth.sessions.createFor(!s.hosts.fromThisMachine(r.RemoteAddr), s.auth.passwords.storedStamp())
+	// A session records whether it was made from another machine, and
+	// whether the request came over TLS.
+	token, limit, err := s.auth.sessions.createFor(!s.hosts.fromThisMachine(r.RemoteAddr), httpguard.OverTLS(r), s.auth.passwords.storedStamp())
 	if err != nil {
 		writeFailure(w, err, "Spork could not start a session.")
 		return

@@ -25,7 +25,7 @@ func (s *Server) handleEngineRepository(w http.ResponseWriter, r *http.Request) 
 		writeEngineRepositoryError(w, err, "Spork could not read the repository of the engine.")
 		return
 	}
-	out.CanChange = !fromNetwork(r)
+	out.CanChange = !limitedCaller(r)
 	WriteJSON(w, http.StatusOK, out)
 }
 

@@ -732,3 +732,76 @@ func TestAnswersHoldNoSecret(t *testing.T) {
 		}
 	}
 }
+
+// wantNotRefusedForSession checks that a request was not refused because of
+// its session. Other answers, such as a bad body, are not this test's business.
+func wantNotRefusedForSession(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	if rec.Code == http.StatusForbidden && strings.Contains(rec.Body.String(), apitypes.CodeLocalSessionRequired) {
+		t.Errorf("the request was refused for its session: %s", rec.Body.String())
+	}
+}
+
+// TestASessionMadeOverTLSFromTheNetworkHasEveryRight: a session that signs in
+// over HTTPS may change what a session of this machine may change.
+func TestASessionMadeOverTLSFromTheNetworkHasEveryRight(t *testing.T) {
+	m := newNetworkMachine()
+	h := newHarness(t, onEveryAddress(m))
+	token := h.signInOverTLSFrom(testRemote)
+
+	put := h.serve(request(http.MethodPut, "/api/v1/settings/control", withBearer(token), withRemote(testRemote), withTLS(), withJSON("{}")))
+	wantNotRefusedForSession(t, put)
+	if got := controlSettingsOfServer(t, h, withBearer(token), withRemote(testRemote), withTLS()); !got.CanChange {
+		t.Error("can_change is false for a session made over HTTPS")
+	}
+}
+
+// TestASessionMadeOverPlainHTTPFromTheNetworkIsLimited: a session that signs
+// in over plain HTTP from the network stays limited, also when a later
+// request comes over TLS.
+func TestASessionMadeOverPlainHTTPFromTheNetworkIsLimited(t *testing.T) {
+	m := newNetworkMachine()
+	h := newHarness(t, onEveryAddress(m))
+	token := h.signInFrom(testRemote)
+
+	put := h.serve(request(http.MethodPut, "/api/v1/settings/control", withBearer(token), withRemote(testRemote), withJSON("{}")))
+	wantError(t, put, http.StatusForbidden, apitypes.CodeLocalSessionRequired)
+
+	overTLS := h.serve(request(http.MethodPut, "/api/v1/settings/control", withBearer(token), withRemote(testRemote), withTLS(), withJSON("{}")))
+	wantError(t, overTLS, http.StatusForbidden, apitypes.CodeLocalSessionRequired)
+}
+
+// TestALocalSessionUsedOverPlainHTTPFromTheNetworkIsLimited: a session of this
+// machine that another device sends over plain HTTP is limited.
+func TestALocalSessionUsedOverPlainHTTPFromTheNetworkIsLimited(t *testing.T) {
+	m := newNetworkMachine()
+	h := newHarness(t, onEveryAddress(m))
+	token := h.signInFrom("127.0.0.1:4000")
+
+	fromHere := h.serve(request(http.MethodPut, "/api/v1/settings/control", withBearer(token), withRemote("127.0.0.1:4000"), withJSON("{}")))
+	wantNotRefusedForSession(t, fromHere)
+
+	fromNetwork := h.serve(request(http.MethodPut, "/api/v1/settings/control", withBearer(token), withRemote(testRemote), withJSON("{}")))
+	wantError(t, fromNetwork, http.StatusForbidden, apitypes.CodeLocalSessionRequired)
+}
+
+// TestATLSSessionUsedOverPlainHTTPFromTheNetworkIsLimited: a session made over
+// TLS is limited for a request that comes over plain HTTP from the network.
+func TestATLSSessionUsedOverPlainHTTPFromTheNetworkIsLimited(t *testing.T) {
+	m := newNetworkMachine()
+	h := newHarness(t, onEveryAddress(m))
+	token := h.signInOverTLSFrom(testRemote)
+
+	put := h.serve(request(http.MethodPut, "/api/v1/settings/control", withBearer(token), withRemote(testRemote), withJSON("{}")))
+	wantError(t, put, http.StatusForbidden, apitypes.CodeLocalSessionRequired)
+}
+
+// TestTheAdminTokenIsNeverLimited: the admin token passes from the network
+// over plain HTTP, as it does on the machine.
+func TestTheAdminTokenIsNeverLimited(t *testing.T) {
+	m := newNetworkMachine()
+	h := newHarness(t, onEveryAddress(m))
+
+	put := h.serve(request(http.MethodPut, "/api/v1/settings/control", withBearer(h.token), withRemote(testRemote), withJSON("{}")))
+	wantNotRefusedForSession(t, put)
+}

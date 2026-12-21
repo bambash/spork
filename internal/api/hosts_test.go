@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -263,4 +264,23 @@ func TestTheProofsCoverTheHostOfEachName(t *testing.T) {
 			t.Errorf("a proof of the host %q also covers another port", host)
 		}
 	}
+}
+
+// withTLS marks the request as one that came over TLS.
+func withTLS() func(*http.Request) {
+	return func(r *http.Request) {
+		r.TLS = &tls.ConnectionState{HandshakeComplete: true, Version: tls.VersionTLS13}
+	}
+}
+
+// signInOverTLSFrom signs a workbench in over TLS, from the remote address.
+func (h *harness) signInOverTLSFrom(remote string) string {
+	h.t.Helper()
+	rec := h.serve(tradeRequest(h.nonce().Nonce, withRemote(remote), withTLS()))
+	wantStatus(h.t, rec, http.StatusOK)
+	var session apitypes.SessionResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &session); err != nil {
+		h.t.Fatal(err)
+	}
+	return session.Token
 }
