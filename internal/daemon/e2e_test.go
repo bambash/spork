@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -153,27 +152,7 @@ func processExists(pid int) bool {
 		// keeps the process object in the system.
 		return true
 	}
-	if p.Signal(syscall.Signal(0)) != nil {
-		return false
-	}
-	return !endedButNotCollected(pid)
-}
-
-// endedButNotCollected reports whether the process pid has ended and only its
-// entry is left, because its parent has not collected it. Such a process
-// still takes a signal on Linux. A test that restarts the daemon inside one
-// process stays the parent of an engine that the first daemon started, so no
-// daemon collects that engine after its end. A system without /proc reports
-// false.
-func endedButNotCollected(pid int) bool {
-	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-	if err != nil {
-		return false
-	}
-	// The state is the field after the command name. The name can hold any
-	// character, so the last closing parenthesis ends it.
-	i := bytes.LastIndexByte(stat, ')')
-	return i >= 0 && i+2 < len(stat) && stat[i+2] == 'Z'
+	return p.Signal(syscall.Signal(0)) == nil
 }
 
 // processIdentity returns the identity of the running process pid. Alive with
@@ -476,10 +455,15 @@ func TestDemoKeepsTheModelServingAcrossARestart(t *testing.T) {
 		t.Fatalf("chat through the second daemon: status = %d: %s", status, out)
 	}
 
-	// A stop in the second daemon ends the engine.
+	// A stop in the second daemon ends the engine. Both daemons run in the
+	// test process, so the test process stays the parent of the engine, and
+	// no daemon collects the engine after its end. Alive sees the end of a
+	// process that its parent has not collected.
+	engine := processIdentity(t, ready.PID)
+	procs := proc.New(nil)
 	b.json(http.MethodDelete, "/api/v1/fleet/instances/"+ready.ID, "", http.StatusAccepted, nil)
 	deadline := time.Now().Add(30 * time.Second)
-	for processExists(ready.PID) {
+	for procs.Alive(engine) {
 		if time.Now().After(deadline) {
 			t.Fatal("the engine still runs after the stop of the instance")
 		}
