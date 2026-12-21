@@ -4,6 +4,7 @@ import { ApiError } from "../api/errors";
 import { CodeEngineInstallRunning, EngineStepRunning, NotifyKindEngineUpdateFailed } from "../api/types.gen";
 import {
   currentInstall,
+  releaseInstallable,
   stepKey,
   useCancelInstall,
   useEngineInstalls,
@@ -11,6 +12,7 @@ import {
   useStartInstall,
 } from "../pages/engines/installData";
 import { InstallProgress } from "../pages/engines/InstallViews";
+import { unavailableKey } from "../pages/engines/repoData";
 import { isLocalRefusal, useControlSettings } from "../pages/settings/workbench";
 import { useT } from "../strings";
 import { Button } from "../ui/Button";
@@ -94,6 +96,10 @@ export function EngineInstallAction({ entry, onHold }: ActionProps) {
   const release = releases.data?.releases.find((candidate) => candidate.version === version);
   if (release === undefined) {
     return <p className={styles.note}>{t("notify.engineInstall.unknown")}</p>;
+  }
+  // A release with an empty checksum label never gets the button: the page says why it cannot install.
+  if (!releaseInstallable(release)) {
+    return <p className={styles.note}>{t(unavailableKey(release))}</p>;
   }
   if (!release.verified) {
     return <p className={styles.note}>{t("notify.engineInstall.unverified")}</p>;

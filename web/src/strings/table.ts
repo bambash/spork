@@ -1488,7 +1488,7 @@ export const table = {
   "engines.install.step.preflight": "Check the disk and the driver",
   "engines.install.step.download": "Download the archive",
   "engines.install.step.unpack": "Unpack and check the files",
-  "engines.install.step.libraries": "Get the cuBLAS libraries",
+  "engines.install.step.libraries": "Get the libraries beside the program",
   "engines.install.step.uv": "Get the Python tool",
   "engines.install.step.place": "Move the copy to its folder",
   "engines.install.step.environment": "Make the Python environment",
@@ -1684,6 +1684,21 @@ export const table = {
   "engines.release.librariesNotice":
     "If no copy of {engine} on this laptop has the cuBLAS libraries, Spork downloads them from NVIDIA. The NVIDIA CUDA licence applies to them.",
   "engines.release.librariesLicence": "Read the licence",
+  "engines.source.upstream": "Upstream",
+  "engines.source.unsloth": "Unsloth",
+  "engines.repo.source.title": "Build",
+  "engines.repo.source.upstream": "Upstream: {repository}",
+  "engines.repo.source.unsloth": "Unsloth: {repository}",
+  "engines.repo.source.hint": "Choose a build, then save. Copies of the other build stay installed.",
+  "engines.release.source": "Build: {source}",
+  "engines.release.checksum.forgeDigest":
+    "The checksum comes from GitHub, not from the publisher. It proves the download is complete. It does not prove who built the files.",
+  "engines.release.checksum.other": "Spork checks the download against a checksum.",
+  "engines.release.confirm.bodyChecksum":
+    "{engine} {version} comes from {repo}. Spork cannot check who published this release.",
+  "engines.repo.source.unsaved": "The list below shows the build you saved. Save to change it.",
+  "engines.release.checksum.publisher":
+    "The checksum comes from the publisher's manifest in the same release. It proves the download is complete. It does not prove who published it.",
   "notify.engineInstall.unverified":
     "Spork cannot verify this release, so it does not install it from here. View opens the Engines page, which asks before an install.",
   "notify.engineInstall.unknown":
