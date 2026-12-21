@@ -16,7 +16,7 @@ import { AttentionList } from "./doctor/Attention";
 import { attentionFindings, gradeOf, useDoctorReport } from "./doctor/report";
 import { commitCharge, gpuMemory, useVitals, windowsRam, type UsedOfTotal } from "./home/vitalsData";
 import { FirstSteps, useFirstStepsView } from "./home/FirstSteps";
-import { servable } from "./home/firstStepsData";
+import { checklistShows, servable } from "./home/firstStepsData";
 import { VitalsReadings } from "./home/VitalsReadings";
 import { InstanceTicket } from "./serve/InstanceTicket";
 import { currentInstance, useFleet } from "./serve/fleet";
@@ -79,7 +79,7 @@ function AboutSpork() {
  * What the fleet serves: the instance that Serve shows, with links to Serve
  * and to Chat. The empty state shows only when there is no such instance.
  */
-function NowServing({ serveReady }: { readonly serveReady: boolean }) {
+function NowServing({ serveReady, checklistShows }: { readonly serveReady: boolean; readonly checklistShows: boolean }) {
   const t = useT();
   const fleet = useFleet();
   const instance = currentInstance(fleet.data?.instances ?? []);
@@ -95,7 +95,11 @@ function NowServing({ serveReady }: { readonly serveReady: boolean }) {
         <EmptyState
           title={t("home.serving.empty")}
           action={
-            serveReady ? <Link href="/serve">{t("action.openServe")}</Link> : <Link href="/models">{t("action.openModels")}</Link>
+            checklistShows ? undefined : serveReady ? (
+              <Link href="/serve">{t("action.openServe")}</Link>
+            ) : (
+              <Link href="/models">{t("action.openModels")}</Link>
+            )
           }
         >
           {t("home.serving.hint")}
@@ -150,7 +154,7 @@ export function Home() {
       <div className={styles.column}>
         <FirstSteps view={view} />
 
-        <NowServing serveReady={servable(view)} />
+        <NowServing serveReady={servable(view)} checklistShows={checklistShows(view)} />
 
         <MemoryPlate sample={latest} />
 

@@ -63,7 +63,7 @@ describe("firstSteps", () => {
   test("with no engine, Install an engine is next and the rest wait", () => {
     const view = firstSteps(firstRun());
     expect(statesOf(view)).toEqual(["next", "later", "later", "later"]);
-    expect(stepOf(view, "engine").action).toEqual({ key: "action.openEngines", href: "/engines" });
+    expect(stepOf(view, "engine").action).toEqual({ key: "prep.engine.open", href: "/engines" });
     expect(stepOf(view, "model").action).toBeUndefined();
   });
 
@@ -133,7 +133,9 @@ describe("firstSteps", () => {
 
   test("a query that has failed says so, and gives no steps", () => {
     expect(firstSteps(firstRun({ folders: broken })).kind).toBe("failed");
-    expect(firstSteps(firstRun({ integrations: broken, engines: pending })).kind).toBe("failed");
+    expect(firstSteps(firstRun({ engines: broken })).kind).toBe("failed");
+    expect(firstSteps(firstRun({ models: broken })).kind).toBe("failed");
+    expect(firstSteps(firstRun({ meta: broken })).kind).toBe("failed");
   });
 
   test("demo mode gives no steps", () => {
@@ -181,5 +183,90 @@ describe("firstSteps", () => {
       }),
     );
     expect(stepOf(view, "load").detail).toEqual({ key: "home.start.load.done", vars: { model: "Demo Chat 1B" } });
+  });
+test("a read that has data uses its data, even when a refetch failed", () => {
+    const view = firstSteps(
+      firstRun({
+        engines: { data: { engines: [working] }, failed: true },
+        models: { data: { models: [fakeModel] }, failed: true },
+        folders: { data: { dir: "/models/main", extra_dirs: [] }, failed: true },
+        fleet: { data: { instances: [] }, failed: true },
+      }),
+    );
+    expect(view.kind).toBe("steps");
+    expect(statesOf(view)).toEqual(["done", "done", "next", "later"]);
+  });
+
+  test("only the meta, the engines, the models and the folders can give the failed view", () => {
+    expect(firstSteps(firstRun({ fleet: broken })).kind).toBe("steps");
+    expect(firstSteps(firstRun({ integrations: broken })).kind).toBe("steps");
+  });
+
+  test("a failed fleet read leaves Load a model as plain to do text, with no action and no done mark", () => {
+    const view = firstSteps(
+      firstRun({
+        engines: answered({ engines: [working] }),
+        folders: answered({ dir: "/models/main", extra_dirs: [] }),
+        models: answered({ models: [fakeModel] }),
+        fleet: broken,
+      }),
+    );
+    expect(statesOf(view)).toEqual(["done", "done", "later", "next"]);
+    expect(stepOf(view, "load").action).toBeUndefined();
+    expect(stepOf(view, "load").detail).toEqual({ key: "home.start.load.todo" });
+  });
+
+  test("a failed integrations read leaves Connect a client as plain to do text, and the first step stays next", () => {
+    const view = firstSteps(firstRun({ integrations: broken }));
+    expect(statesOf(view)).toEqual(["next", "later", "later", "later"]);
+    expect(stepOf(view, "connect").action).toBeUndefined();
+    expect(stepOf(view, "connect").detail).toEqual({ key: "home.start.connect.todo" });
+  });
+
+  test("a set-up machine shows no list, whatever the fleet and the integrations return", () => {
+    const setUp = {
+      engines: answered({ engines: [working] }),
+      models: answered({ models: [fakeModel] }),
+      folders: answered({ dir: "/models/main", extra_dirs: [] }),
+    };
+    for (const fleet of [broken, answered({ instances: [] })]) {
+      for (const integrations of [broken, answered({ integrations: [], gateway_url: "", read_only: false })]) {
+        const view = firstSteps(firstRun({ ...setUp, fleet, integrations }));
+        expect(view.kind === "steps" && showFirstSteps(view.steps)).toBe(false);
+      }
+    }
+  });
+
+  test("models that no working engine serves do not count, and the step names the engine", () => {
+    const view = firstSteps(
+      firstRun({
+        engines: answered({ engines: [working, { ...fakeEngine, id: "basalt", name: "Basalt", state: "working" }] }),
+        folders: answered({ dir: "/models/main", extra_dirs: [] }),
+        models: answered({ models: [{ ...fakeModel, engine: "llamacpp" }] }),
+      }),
+    );
+    expect(statesOf(view)).toEqual(["done", "next", "later", "later"]);
+    expect(stepOf(view, "model").detail).toEqual({ key: "home.start.model.noEngine", vars: { engine: "llamacpp" } });
+    expect(stepOf(view, "model").action).toEqual({ key: "prep.engine.open", href: "/engines" });
+  });
+
+  test("a model that a working engine serves counts, and the other models do not add to the count", () => {
+    const view = firstSteps(
+      firstRun({
+        engines: answered({ engines: [working] }),
+        folders: answered({ dir: "/models/main", extra_dirs: [] }),
+        models: answered({ models: [fakeModel, { ...fakeModel, id: "other", engine: "llamacpp" }] }),
+      }),
+    );
+    expect(stepOf(view, "model")).toMatchObject({ state: "done", detail: { key: "home.start.model.done", vars: { count: 1 } } });
+  });
+
+  test("an engine that is installed and does not run has its own line", () => {
+    const view = firstSteps(firstRun({ engines: answered({ engines: [{ ...fakeEngine, state: "failed" }] }) }));
+    expect(stepOf(view, "engine")).toMatchObject({
+      state: "next",
+      detail: { key: "home.start.engine.broken", vars: { engine: "Fake engine" } },
+      action: { key: "prep.engine.open", href: "/engines" },
+    });
   });
 });

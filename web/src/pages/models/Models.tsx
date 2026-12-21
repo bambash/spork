@@ -20,6 +20,7 @@ import { messageOf } from "../serve/Serve";
 import { LaunchSettings } from "../serve/SettingsPanel";
 import { fieldErrors, type StartOptions } from "../serve/settings";
 import { DeleteDialog, NoDeleteHint, RemainingPaths } from "./DeleteModel";
+import { useHashFocus } from "./hashFocus";
 import { Folders } from "./Folders";
 import { PrepSection } from "./prep/PrepSection";
 import { StorageView } from "./StorageView";
@@ -110,6 +111,7 @@ function DeleteAction({
 /** The Models page: every model that Spork found, its storage, and the folders that it scans. */
 export function Models() {
   const t = useT();
+  useHashFocus("folders");
   const models = useModels();
   const fleet = useFleet();
   const [filter, setFilter] = useState<ModelFilter>(NO_FILTER);
@@ -408,7 +410,7 @@ export function Models() {
       <Section title={t("prep.title")}>
         <PrepSection />
       </Section>
-      <Section title={t("models.folders.title")}>
+      <Section title={t("models.folders.title")} id="folders">
         <Folders />
       </Section>
     </div>

@@ -58,10 +58,11 @@ To open the workbench from another device, see [Use the workbench from another d
 The **Home** page shows **Get started** until an engine works and a model is on the machine. Each
 step shows its state as **Done**, **Next**, or **Later**. Only the next step has a link.
 
-1. **Install an engine.** Open **Engines**. Basalt is the recommended engine.
-2. **Get a model.** Choose a folder for models on **Models**, then download a model on **Discover**.
-3. **Load a model.** Select **Load** on **Serve**.
-4. **Connect a client.** Open **Integrations** and set up a tool.
+1. **Install an engine.** Open **Engines**, then install Basalt, the recommended engine.
+2. **Choose a folder for models.** Open **Models**, then set **Main folder**.
+3. **Download a model.** Open **Discover**, then select **Download** on a model.
+4. **Load a model.** Open **Serve**, then select **Load**.
+5. **Connect a client.** Open **Integrations**, then set up a tool.
 
 The list leaves **Home** when an engine works and a model is on the machine. After that, load a
 model on **Serve**, and set up a client on **Integrations**.

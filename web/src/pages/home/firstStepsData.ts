@@ -1,8 +1,10 @@
 // The first steps on Home, worked out from the data that the workbench
 // already reads. Nothing is stored: a step is done when the data says so,
-// and the list leaves by itself once the engine and a model are there.
+// and the list leaves by itself once an engine works and a model it serves
+// is there.
 
 import {
+  EngineStateFailed,
   EngineStateWorking,
   IntegrationApplied,
   type EnginesResponse,
@@ -60,8 +62,8 @@ export interface FirstStepsInput {
 }
 
 /**
- * What Home shows of the steps. `loading` shows nothing until every read
- * answers. `failed` says so plainly. `hidden` is demo mode, which has the
+ * What Home shows of the steps. `loading` shows nothing until the reads
+ * answer. `failed` says so plainly. `hidden` is demo mode, which has the
  * pretend engine and the pretend models.
  */
 export type FirstStepsView =
@@ -74,36 +76,59 @@ const loading: FirstStepsView = { kind: "loading" };
 const hidden: FirstStepsView = { kind: "hidden" };
 const failed: FirstStepsView = { kind: "failed" };
 
-/** Works out the steps from the reads. */
+/**
+ * Works out the steps from the reads. A read that has data uses its data,
+ * even when a later refetch failed. A read that failed with no data stops
+ * the list only for the engines, the models, the folders and the meta. The
+ * fleet and the integrations feed steps 3 and 4 alone: when one of them has
+ * failed, its step is plain text with no action and no done mark.
+ */
 export function firstSteps(input: FirstStepsInput): FirstStepsView {
-  if (input.meta.data?.demo === true) {
+  const { meta, engines, models, folders, fleet, integrations } = input;
+  if (meta.data?.demo === true) {
     return hidden;
   }
-  const { meta, engines, models, folders, fleet, integrations } = input;
-  if (meta.failed || engines.failed || models.failed || folders.failed || fleet.failed || integrations.failed) {
+  const required = [meta, engines, models, folders];
+  if (required.some((read) => read.data === undefined && read.failed)) {
     return failed;
   }
-  const metaData = meta.data;
   const engineData = engines.data;
   const modelData = models.data;
   const folderData = folders.data;
+  if (meta.data === undefined || !engineData || !modelData || !folderData) {
+    return loading;
+  }
   const fleetData = fleet.data;
   const integrationData = integrations.data;
-  if (!metaData || !engineData || !modelData || !folderData || !fleetData || !integrationData) {
+  // A read that has not answered yet, and has not failed, shows nothing.
+  if ((fleetData === undefined && !fleet.failed) || (integrationData === undefined && !integrations.failed)) {
     return loading;
   }
 
-  const working = engineData.engines.find((engine) => engine.state === EngineStateWorking) ?? null;
-  const hasModel = modelData.models.length > 0;
+  const working = engineData.engines.filter((engine) => engine.state === EngineStateWorking);
+  const workingIds = new Set(working.map((engine) => engine.id));
+  const workingEngine = working[0] ?? null;
+  const broken = engineData.engines.find((engine) => engine.state === EngineStateFailed) ?? null;
+  // A model counts only when a working engine serves it.
+  const served = modelData.models.filter((model) => workingIds.has(model.engine));
+  const unserved = modelData.models.filter((model) => !workingIds.has(model.engine));
+  const neededEngine = unserved[0];
+  const neededName = neededEngine
+    ? (engineData.engines.find((engine) => engine.id === neededEngine.engine)?.name ?? neededEngine.engine)
+    : "";
   const hasFolder = folderData.dir !== "";
-  const ready = readyInstance(fleetData.instances);
-  const applied = integrationData.integrations.find((integration) => integration.state === IntegrationApplied) ?? null;
+  const ready = fleetData === undefined ? null : readyInstance(fleetData.instances);
+  const applied =
+    integrationData === undefined
+      ? null
+      : (integrationData.integrations.find((integration) => integration.state === IntegrationApplied) ?? null);
 
-  // Each step: whether it is done, what it says when done, what it says while
-  // not done, and the action that the next step shows.
+  // Each step: whether it is done, whether its data is known, what it says
+  // when done and when not, and the action that the next step shows.
   const facts: readonly {
     readonly id: StepId;
     readonly title: StringKey;
+    readonly known: boolean;
     readonly done: boolean;
     readonly doneText: StepText;
     readonly todoText: StepText;
@@ -112,24 +137,35 @@ export function firstSteps(input: FirstStepsInput): FirstStepsView {
     {
       id: "engine",
       title: "home.start.engine",
-      done: working !== null,
-      doneText: { key: "home.start.engine.done", vars: { engine: working?.name ?? "" } },
-      todoText: { key: "home.start.engine.todo" },
-      action: { key: "action.openEngines", href: "/engines" },
+      known: true,
+      done: workingEngine !== null,
+      doneText: { key: "home.start.engine.done", vars: { engine: workingEngine?.name ?? "" } },
+      todoText: broken
+        ? { key: "home.start.engine.broken", vars: { engine: broken.name } }
+        : { key: "home.start.engine.todo" },
+      action: { key: "prep.engine.open", href: "/engines" },
     },
     {
       id: "model",
       title: "home.start.model",
-      done: hasModel,
-      doneText: { key: "home.start.model.done", vars: { count: modelData.models.length } },
-      todoText: { key: hasFolder ? "home.start.model.todo" : "home.start.model.noFolder" },
-      action: hasFolder
-        ? { key: "action.findModel", href: "/discover" }
-        : { key: "action.chooseModelsFolder", href: "/models#folders" },
+      known: true,
+      done: served.length > 0,
+      doneText: { key: "home.start.model.done", vars: { count: served.length } },
+      todoText:
+        unserved.length > 0
+          ? { key: "home.start.model.noEngine", vars: { engine: neededName } }
+          : { key: hasFolder ? "home.start.model.todo" : "home.start.model.noFolder" },
+      action:
+        unserved.length > 0
+          ? { key: "prep.engine.open", href: "/engines" }
+          : hasFolder
+            ? { key: "action.findModel", href: "/discover" }
+            : { key: "action.chooseModelsFolder", href: "/models#folders" },
     },
     {
       id: "load",
       title: "home.start.load",
+      known: fleetData !== undefined,
       done: ready !== null,
       doneText: { key: "home.start.load.done", vars: { model: ready?.model_name ?? "" } },
       todoText: { key: "home.start.load.todo" },
@@ -138,6 +174,7 @@ export function firstSteps(input: FirstStepsInput): FirstStepsView {
     {
       id: "connect",
       title: "home.start.connect",
+      known: integrationData !== undefined,
       done: applied !== null,
       doneText: { key: "home.start.connect.done", vars: { tool: applied?.title ?? "" } },
       todoText: { key: "home.start.connect.todo" },
@@ -150,7 +187,7 @@ export function firstSteps(input: FirstStepsInput): FirstStepsView {
     if (fact.done) {
       return { id: fact.id, state: "done", title: fact.title, detail: fact.doneText };
     }
-    if (!nextFound) {
+    if (fact.known && !nextFound) {
       nextFound = true;
       return { id: fact.id, state: "next", title: fact.title, detail: fact.todoText, action: fact.action };
     }
@@ -164,7 +201,15 @@ export function showFirstSteps(steps: readonly FirstStep[]): boolean {
   return steps.some((step) => (step.id === "engine" || step.id === "model") && step.state !== "done");
 }
 
-/** Reports whether an engine and a model are there, so Serve can load a model. */
+/** Reports whether the checklist shows at all, with its list or its failure notice. */
+export function checklistShows(view: FirstStepsView): boolean {
+  if (view.kind === "failed") {
+    return true;
+  }
+  return view.kind === "steps" && showFirstSteps(view.steps);
+}
+
+/** Reports whether an engine and a model it serves are there, so Serve can load a model. */
 export function servable(view: FirstStepsView): boolean {
   if (view.kind !== "steps") {
     return false;
