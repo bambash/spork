@@ -51,7 +51,7 @@ func grid(shareMiB int64) []gridCase {
 		{"basalt big, cap 8", Input{Engine: EngineBasalt, Model: bigPack(), Settings: basaltCap(8), Machine: m}},
 		{"basalt big, cap 16, resident kv", Input{Engine: EngineBasalt, Model: bigPack(), Settings: basaltResident, Machine: m}},
 		{"llama big gguf, layers unset", Input{Engine: EngineLlamaCpp, Model: bigGGUF(), Settings: Settings{ContextTokens: 8192}, Machine: m}},
-		{"llama big gguf, expert cache 80 GiB", Input{Engine: EngineLlamaCpp, Model: bigGGUF(),
+		{"llama big gguf, expert cache 80 GiB", Input{Engine: EngineLlamaCpp, Model: withContext(bigGGUF(), 8192),
 			Settings: Settings{CPUMoE: true, ExpertCacheBytes: ptr(int64(80 * 1024 * mib)), MMap: ptr(true)}, Machine: m}},
 		{"llama big gguf, gpu layers 20", Input{Engine: EngineLlamaCpp, Model: bigGGUF(), Settings: Settings{ContextTokens: 8192, GPULayers: intPtr(20)}, Machine: m}},
 		{"llama big gguf, mmap off", Input{Engine: EngineLlamaCpp, Model: bigGGUF(), Settings: Settings{ContextTokens: 8192, MMap: ptr(false)}, Machine: m}},

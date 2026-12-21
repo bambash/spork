@@ -109,8 +109,18 @@ func TestVLLMFixedKVUnknownGeometry(t *testing.T) {
 	in := Input{Engine: EngineVLLM, Model: m, Machine: split96(),
 		Settings: Settings{ContextTokens: 65536, KType: "fp8", VType: "fp8", KVCacheBytes: ptr(int64(64 * mib))}}
 	v := evalChecked(t, in, testCoefficients())
-	if kv := termOf(t, limitOf(t, v, LimitGPUMemory), TermKVCache); !kv.Known || kv.Bytes != 64*mib {
+	gpu := limitOf(t, v, LimitGPUMemory)
+	if kv := termOf(t, gpu, TermKVCache); !kv.Known || kv.Bytes != 64*mib {
 		t.Errorf("kv_cache %+v, want the fixed 64 MiB as the known term", kv)
+	}
+	if sf := termOf(t, gpu, TermKVCacheShortfall); sf.Known {
+		t.Errorf("kv_cache_shortfall %+v, want unknown: the need is not known", sf)
+	}
+	if got := gpu.Status; got != StatusUnknown {
+		t.Errorf("gpu_memory %q, want unknown", got)
+	}
+	if v.Label == LabelFits {
+		t.Errorf("label fits with an unknown need")
 	}
 }
 
