@@ -106,6 +106,15 @@ export function useCancelInstall(engineId: string): UseMutationResult<EngineInst
   });
 }
 
+/**
+ * Reports whether the page offers an install button for a release. A release
+ * with an empty checksum label cannot be installed, whatever the daemon says
+ * about the rest.
+ */
+export function releaseInstallable(release: EngineRelease): boolean {
+  return release.installable && release.checksum !== "";
+}
+
 /** Reports whether the page offers a release first: Spork can install it now, or once the repository is accepted. */
 function isOffered(release: EngineRelease): boolean {
   return release.installable || release.blocked === EngineReleaseBlockedNotAccepted;

@@ -9,14 +9,18 @@ import { useApiClient, useSessionState } from "../../api/provider";
 import { queryKeys } from "../../api/queries";
 import {
   CodeEngineChannelNotFound,
+  EngineChecksumForge,
+  EngineChecksumPublisher,
   EngineReleaseBlockedNoArchive,
   EngineReleaseBlockedNoChecksum,
   EngineReleaseBlockedNotAccepted,
   EngineRepoAccepted,
   EngineRepositoryFieldRepo,
   EngineRepoVerified,
+  type EngineChannelChoice,
   type EngineRepository,
   type EngineRepositoryRequest,
+  type EngineRelease,
 } from "../../api/types.gen";
 import type { StringKey, Translate } from "../../strings";
 import type { StatusTone } from "../../ui/Badge";
@@ -24,6 +28,73 @@ import { isLocalRefusal } from "../settings/workbench";
 
 /** The code of the config file for an address that is not HTTPS. The wire types do not carry the codes of the config file. */
 const CODE_REPO_NOT_HTTPS = "repo_not_https";
+
+/** The IDs of the two builds of llama.cpp. Spork sets them; the wire types carry no constants for them. */
+const SOURCE_UPSTREAM = "upstream";
+const SOURCE_UNSLOTH = "unsloth";
+
+/** Returns the key of the choice of a build, which names the build and its repository. An ID that Spork does not know has no key. */
+export function sourceChoiceKey(id: string): StringKey | undefined {
+  switch (id) {
+    case SOURCE_UPSTREAM:
+      return "engines.repo.source.upstream";
+    case SOURCE_UNSLOTH:
+      return "engines.repo.source.unsloth";
+    default:
+      return undefined;
+  }
+}
+
+/** Returns the key of the name of a build, such as "Upstream". An ID that Spork does not know has no key. */
+export function sourceNameKey(id: string): StringKey | undefined {
+  switch (id) {
+    case SOURCE_UPSTREAM:
+      return "engines.source.upstream";
+    case SOURCE_UNSLOTH:
+      return "engines.source.unsloth";
+    default:
+      return undefined;
+  }
+}
+
+/** Returns the label of a choice of build. A choice that Spork does not know shows its repository only. */
+export function sourceChoiceLabel(t: Translate, choice: EngineChannelChoice): string {
+  const key = sourceChoiceKey(choice.id);
+  return key === undefined ? choice.repository : t(key, { repository: choice.repository });
+}
+
+/**
+ * Returns the ID of the build that the form names, or "" when no listed
+ * build has that repository. Empty text names the default repository. With a
+ * saved problem no build is marked, because the form holds no saved text.
+ */
+export function chosenSource(repo: EngineRepository, typed: string): string {
+  if (repo.problem !== "") {
+    return "";
+  }
+  const name = (typed.trim() === "" ? repo.default : typed.trim()).toLowerCase();
+  return repo.channels.find((choice) => choice.repository.toLowerCase() === name)?.id ?? "";
+}
+
+/** Returns the key of the sentence that says where the checksum of a release comes from, or undefined for a label that has none on this page. */
+export function checksumKey(checksum: string): StringKey | undefined {
+  switch (checksum) {
+    case EngineChecksumForge:
+      return "engines.release.checksum.forgeDigest";
+    case EngineChecksumPublisher:
+      return "engines.release.checksum.publisher";
+    default:
+      return undefined;
+  }
+}
+
+/** Returns the key of the reason why Spork cannot install a release that the page shows. An empty checksum label is a reason of its own. */
+export function unavailableKey(release: EngineRelease): StringKey {
+  if (release.blocked !== "") {
+    return blockedKey(release.blocked);
+  }
+  return release.checksum === "" ? "engines.release.blocked.noChecksum" : "engines.release.blocked.other";
+}
 
 /** Returns the path of the repository route of one engine, under /api/v1. */
 function repositoryPath(engineId: string): string {

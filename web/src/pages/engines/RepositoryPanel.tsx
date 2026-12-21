@@ -13,6 +13,7 @@ import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { LeaderList, type LeaderItem } from "../../ui/LeaderList";
 import { Notice } from "../../ui/Notice";
+import { Segmented } from "../../ui/Segmented";
 import { Spinner } from "../../ui/Spinner";
 import { TextField } from "../../ui/TextField";
 import { isNotAvailable } from "../serve/fleet";
@@ -21,9 +22,11 @@ import { isLocalRefusal } from "../settings/workbench";
 import styles from "./Engines.module.css";
 import { ReleasePanel } from "./ReleasePanel";
 import {
+  chosenSource,
   fieldErrorOf,
   hasNoRepository,
   isDefaultRepository,
+  sourceChoiceLabel,
   trustLabel,
   trustTextKey,
   useEngineRepository,
@@ -133,6 +136,22 @@ function RepositoryView({ engine, repo }: { readonly engine: Engine; readonly re
             </div>
           ) : null}
           <form className={styles.form} onSubmit={onSubmit} noValidate>
+            {repo.channels.length > 0 ? (
+              <>
+                <Segmented
+                  label={t("engines.repo.source.title")}
+                  options={repo.channels.map((choice) => ({ value: choice.id, label: sourceChoiceLabel(t, choice) }))}
+                  value={chosenSource(repo, text)}
+                  onChange={(id) => {
+                    const choice = repo.channels.find((entry) => entry.id === id);
+                    if (choice !== undefined) {
+                      setText(choice.repository);
+                    }
+                  }}
+                />
+                <p className={styles.quiet}>{t("engines.repo.source.hint")}</p>
+              </>
+            ) : null}
             <TextField
               label={t("engines.repo.field")}
               hint={t("engines.repo.field.hint", { default: repo.default })}
