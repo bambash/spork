@@ -34,6 +34,14 @@ func (in *instance) setRetrying(on bool) {
 // unconfirmedText returns the message for a stop that failed with cause. It
 // reads the process table, so the caller must not hold the mutex.
 func (m *Manager) unconfirmedText(in *instance, cause error) string {
+	return maskText(in.Key, unconfirmedMessage(runtime.GOOS, cause, m.runningLeft(in)))
+}
+
+// runningLeft returns the processes that run now of an instance: the engine
+// and the processes of its tree. An empty result means that no process that
+// Spork recorded for the instance runs. It reads the process table, so the
+// caller must not hold the mutex.
+func (m *Manager) runningLeft(in *instance) []leftProcess {
 	m.mu.Lock()
 	ids := append([]proc.Identity{in.identity}, in.tree...)
 	m.mu.Unlock()
@@ -43,7 +51,7 @@ func (m *Manager) unconfirmedText(in *instance, cause error) string {
 			alive = append(alive, id)
 		}
 	}
-	return maskText(in.Key, unconfirmedMessage(runtime.GOOS, cause, m.named(alive)))
+	return m.named(alive)
 }
 
 // stuck reports whether the end of the engine of the instance is not confirmed.

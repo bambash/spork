@@ -553,10 +553,10 @@ func (m *Manager) endFailedStart(ctx context.Context, in *instance) error {
 // a new start until a stop confirms the end.
 func (m *Manager) keepFailedStart(in *instance, stopErr error) {
 	now := m.clock.Now()
-	failure := m.failure(in, apitypes.FailureStopFailed, nil, maskText(in.Key, stopFailedMessage(in.identity.PID, stopErr)))
+	// The texts read the process table, so they are built with no lock held.
+	note, text := m.stopFailure(in, in.identity.PID, stopErr)
+	failure := m.failure(in, apitypes.FailureStopFailed, nil, note)
 	stoppedAt := now.UTC()
-	// The text reads the process table, so it is built with no lock held.
-	text := m.unconfirmedText(in, stopErr)
 
 	m.mu.Lock()
 	m.pending = nil

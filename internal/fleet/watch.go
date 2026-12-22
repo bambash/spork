@@ -398,9 +398,8 @@ func (m *Manager) finish(in *instance, why cause, ended *exit, stopErr error) {
 	note := ""
 	text := ""
 	if stopErr != nil {
-		note = maskText(in.Key, stopFailedMessage(in.identity.PID, stopErr))
-		// The text reads the process table, so it is built with no lock held.
-		text = m.unconfirmedText(in, stopErr)
+		// The texts read the process table, so they are built with no lock held.
+		note, text = m.stopFailure(in, in.identity.PID, stopErr)
 		stopFailure = m.failure(in, apitypes.FailureStopFailed, nil, note)
 		m.log.Warn("the fleet could not stop an engine; the process may still run",
 			"instance", in.id, "pid", in.identity.PID, "error", maskText(in.Key, stopErr.Error()))

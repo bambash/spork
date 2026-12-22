@@ -657,9 +657,9 @@ func TestApplyTemplateNeedsTheKeyAndPost(t *testing.T) {
 	}
 }
 
-// TestAStopFailureLeavesTheEngineHealthy: the failures of the demo that are
-// about the stop run the engine as the failure that they name does, so the
-// engine behaves as before the failure existed.
+// TestAStopFailureLeavesTheEngineHealthy: FailStop runs the engine as FailNone
+// does, and FailLoadStop as FailLoad does. The failed stop is the work of the
+// demo, not of the engine.
 func TestAStopFailureLeavesTheEngineHealthy(t *testing.T) {
 	srv, clock := newServer(t, func(c *Config) { c.Fail = FailStop })
 	if srv.cfg.Fail != FailNone {

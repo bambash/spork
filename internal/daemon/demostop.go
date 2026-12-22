@@ -72,14 +72,15 @@ func (d *demoProcs) Start(ctx context.Context, spec proc.Spec) (proc.Identity, e
 // whatever the demo reports. Then it reports the stop as failed while failures
 // are left for the engine.
 func (d *demoProcs) Stop(ctx context.Context, id proc.Identity, opts proc.StopOptions) error {
-	if err := d.Manager.Stop(ctx, id, opts); err != nil && !errors.Is(err, proc.ErrIdentityMismatch) {
+	err := d.Manager.Stop(ctx, id, opts)
+	if err != nil && !errors.Is(err, proc.ErrIdentityMismatch) {
 		return err
 	}
 	d.mu.Lock()
 	key, ok := d.entryLocked(id)
 	if !ok {
 		d.mu.Unlock()
-		return nil
+		return err
 	}
 	n := d.left[key]
 	if n == 0 {

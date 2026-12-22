@@ -13,14 +13,21 @@ import (
 	"github.com/bambash/spork/internal/proc"
 )
 
-// unload sends the unload of an instance. The answer is 200 with the
-// snapshot when the stop has ended, and 202 when it runs.
-func unload(t *testing.T, a *control, id string) {
+// unload sends the unload of an instance and checks its status. The status is
+// 202 for a stop that starts, when the instance is ready, and 200 for an
+// instance that has ended, when its stop runs again. It returns the instance
+// that the answer holds.
+func unload(t *testing.T, a *control, id string, want int) apitypes.Instance {
 	t.Helper()
 	status, data := a.do(http.MethodDelete, "/api/v1/fleet/instances/"+id, "", a.token)
-	if status != http.StatusOK && status != http.StatusAccepted {
-		t.Fatalf("DELETE of %s: status = %d, want 200 or 202: %s", id, status, data)
+	if status != want {
+		t.Fatalf("DELETE of %s: status = %d, want %d: %s", id, status, want, data)
 	}
+	var in apitypes.Instance
+	if err := json.Unmarshal([]byte(data), &in); err != nil {
+		t.Fatalf("DELETE of %s: the answer: %v: %s", id, err, data)
+	}
+	return in
 }
 
 // processRuns reports whether a process with the process ID runs. The
@@ -38,6 +45,21 @@ func processRuns(t *testing.T, pid int) bool {
 		}
 	}
 	return false
+}
+
+// wantNoProcessMessage checks a message of the demo about an engine that has
+// ended: it holds no process number of the engine, and it tells no person to
+// end a process.
+func wantNoProcessMessage(t *testing.T, what, msg string, pid int) {
+	t.Helper()
+	if strings.Contains(msg, strconv.Itoa(pid)) {
+		t.Errorf("%s = %q, names the process number %d", what, msg, pid)
+	}
+	for _, words := range []string{"End the process", "yourself", "kill "} {
+		if strings.Contains(msg, words) {
+			t.Errorf("%s = %q, tells a person to end a process (%q)", what, msg, words)
+		}
+	}
 }
 
 // TestOnlyTheDemoReportsAFailedStop: a daemon that is not the demo uses its
@@ -73,16 +95,18 @@ func TestDemoAnUnloadThatIsNotConfirmed(t *testing.T) {
 	})
 
 	// The first unload: the process ends, and the stop is not confirmed.
-	unload(t, a, first.ID)
+	unload(t, a, first.ID, http.StatusAccepted)
 	stuck := waitFleet(t, a, "the first unload is not confirmed", func(in apitypes.Instance) bool {
 		return in.ID == first.ID && in.StopUnconfirmed != nil && !in.StopUnconfirmed.Retrying
 	})
 	if processRuns(t, ready.PID) {
 		t.Errorf("the engine process %d runs after the failed stop", ready.PID)
 	}
-	if strings.Contains(stuck.StopUnconfirmed.Message, strconv.Itoa(ready.PID)) {
-		t.Errorf("the message names the process number %d: %q", ready.PID, stuck.StopUnconfirmed.Message)
+	wantNoProcessMessage(t, "the message of the field", stuck.StopUnconfirmed.Message, ready.PID)
+	if stuck.Failure == nil {
+		t.Fatal("the stuck instance has no failure")
 	}
+	wantNoProcessMessage(t, "the failure message", stuck.Failure.Message, ready.PID)
 
 	// A load of another model is refused, and the refusal gives the reason.
 	status, data := a.do(http.MethodPost, "/api/v1/fleet/instances", `{"model":"demo-brioche-27b","options":{"load-time":0.1}}`, a.token)
@@ -95,20 +119,23 @@ func TestDemoAnUnloadThatIsNotConfirmed(t *testing.T) {
 		t.Errorf("a load of another model = %d %+v, want 409 busy with the reason %q", status, body.Error, apitypes.BusyReasonStopUnconfirmed)
 	}
 
-	// The second unload is not confirmed either. The retry shows that it runs.
-	unload(t, a, first.ID)
-	waitFleet(t, a, "the second try runs", func(in apitypes.Instance) bool {
-		return in.ID == first.ID && in.StopUnconfirmed != nil && in.StopUnconfirmed.Retrying
-	})
+	// The second unload runs again at once: the answer already says so. The
+	// try then ends, and it is not confirmed.
+	if got := unload(t, a, first.ID, http.StatusOK); got.StopUnconfirmed == nil || !got.StopUnconfirmed.Retrying {
+		t.Errorf("the answer to the second unload = %+v, want a try that runs", got.StopUnconfirmed)
+	}
 	waitFleet(t, a, "the second try is not confirmed", func(in apitypes.Instance) bool {
 		return in.ID == first.ID && in.StopUnconfirmed != nil && !in.StopUnconfirmed.Retrying
 	})
 
 	// The third unload works, and the field goes.
-	unload(t, a, first.ID)
-	waitFleet(t, a, "the third unload clears the field", func(in apitypes.Instance) bool {
+	unload(t, a, first.ID, http.StatusOK)
+	cleared := waitFleet(t, a, "the third unload clears the field", func(in apitypes.Instance) bool {
 		return in.ID == first.ID && in.StopUnconfirmed == nil && in.State == apitypes.InstanceStopped
 	})
+	if cleared.Failure != nil {
+		wantNoProcessMessage(t, "the failure message after the third unload", cleared.Failure.Message, ready.PID)
+	}
 
 	// A load works again.
 	var again apitypes.Instance
@@ -120,7 +147,8 @@ func TestDemoAnUnloadThatIsNotConfirmed(t *testing.T) {
 
 // TestDemoAFailedLoadWithAnUnconfirmedStop: a load that fails, and whose stop
 // is not confirmed. The process ends, and the instance says both. The second
-// retry works.
+// retry works, and the failure of the load keeps its message with no process
+// number.
 func TestDemoAFailedLoadWithAnUnconfirmedStop(t *testing.T) {
 	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
 		t.Skip("proc starts processes on Windows and Linux only")
@@ -132,30 +160,40 @@ func TestDemoAFailedLoadWithAnUnconfirmedStop(t *testing.T) {
 	a := newControl(t, r)
 
 	var first apitypes.Instance
-	a.json(http.MethodPost, "/api/v1/fleet/instances", `{"model":"demo-mirepoix-9b","options":{"fail":"load-stop","load-time":0.1}}`, http.StatusAccepted, &first)
+	a.json(http.MethodPost, "/api/v1/fleet/instances", `{"model":"demo-mirepoix-9b","options":{"fail":"load-stop","load-time":6}}`, http.StatusAccepted, &first)
 	failed := waitFleet(t, a, "the load fails and its stop is not confirmed", func(in apitypes.Instance) bool {
 		return in.ID == first.ID && in.State == apitypes.InstanceFailed && in.StopUnconfirmed != nil
 	})
-	// The code is the failure of the load. It is load_failed when the log
-	// line of the engine is read before the process ends, and engine_exited
-	// when the process ends first. The stop note does not change it.
-	if failed.Failure == nil || (failed.Failure.Code != "load_failed" && failed.Failure.Code != "engine_exited") {
-		t.Errorf("the failure = %+v, want the code load_failed or engine_exited", failed.Failure)
+	// The engine logs the failure of the load half way through the load time,
+	// and the code is then load_failed. The failed phase lasts longer than the
+	// longest pause between the questions of the fleet, so the log is read in
+	// time.
+	if failed.Failure == nil || failed.Failure.Code != "load_failed" {
+		t.Errorf("the failure = %+v, want the code load_failed", failed.Failure)
+	}
+	if failed.Failure != nil {
+		wantNoProcessMessage(t, "the failure message of the load", failed.Failure.Message, failed.PID)
 	}
 	if processRuns(t, failed.PID) {
 		t.Errorf("the engine process %d runs after the failed stop", failed.PID)
 	}
 
-	// The first retry is not confirmed, and the second works.
-	unload(t, a, first.ID)
-	waitFleet(t, a, "the first retry runs", func(in apitypes.Instance) bool {
-		return in.ID == first.ID && in.StopUnconfirmed != nil && in.StopUnconfirmed.Retrying
-	})
+	// The first retry runs at once, and it is not confirmed.
+	if got := unload(t, a, first.ID, http.StatusOK); got.StopUnconfirmed == nil || !got.StopUnconfirmed.Retrying {
+		t.Errorf("the answer to the first retry = %+v, want a try that runs", got.StopUnconfirmed)
+	}
 	waitFleet(t, a, "the first retry is not confirmed", func(in apitypes.Instance) bool {
 		return in.ID == first.ID && in.StopUnconfirmed != nil && !in.StopUnconfirmed.Retrying
 	})
-	unload(t, a, first.ID)
-	waitFleet(t, a, "the second retry clears the field", func(in apitypes.Instance) bool {
+
+	// The second retry works, and the field goes. The failure of the load
+	// stays, and its message holds no process number after the stop works.
+	unload(t, a, first.ID, http.StatusOK)
+	cleared := waitFleet(t, a, "the second retry clears the field", func(in apitypes.Instance) bool {
 		return in.ID == first.ID && in.StopUnconfirmed == nil
 	})
+	if cleared.Failure == nil {
+		t.Fatal("the failed load has no failure after the stop works")
+	}
+	wantNoProcessMessage(t, "the failure message after the stop works", cleared.Failure.Message, failed.PID)
 }
