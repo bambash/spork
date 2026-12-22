@@ -1,6 +1,6 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
@@ -19,7 +19,9 @@ import {
   type Model,
 } from "../../api/types.gen";
 import { PrefsProvider } from "../../app/prefs";
-import { signedInApi, type TestApi } from "../../test/api";
+import { signedInApi, testApi, type TestApi } from "../../test/api";
+import { settleUntil } from "../../test/sessionEnv";
+import { SESSION_KEY } from "../../api/session";
 import { FakeDaemon, fakeMeta, fakeModel } from "../../test/fakeDaemon";
 import { openParts } from "../../test/openParts";
 import { Engines } from "./Engines";
@@ -107,6 +109,107 @@ function llamaReleases(releases: EngineRelease[]): EngineReleases {
     releases,
   };
 }
+
+/** A fetch that holds the release reads of one engine until release is called. Invented values. */
+function holdReleases(daemon: FakeDaemon, engine: string): { fetch: (input: string, init: RequestInit) => Promise<Response>; release: () => void } {
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const fetch = async (input: string, init: RequestInit): Promise<Response> => {
+    if (new URL(input, "http://localhost").pathname === `/api/v1/engines/${engine}/releases`) {
+      await gate;
+    }
+    return daemon.fetch(input, init);
+  };
+  return { fetch, release: () => release() };
+}
+
+/** Renders the page signed in through the given fetch, at the given address. */
+async function renderHeld(daemon: FakeDaemon, fetch: (input: string, init: RequestInit) => Promise<Response>, path: string) {
+  window.localStorage.setItem(SESSION_KEY, daemon.newSession());
+  current = testApi(daemon, { fetch });
+  current.api.start();
+  await settleUntil(() => current?.api.session.getState().kind === "signedIn" && current.api.stream.status() === "open");
+  const location = memoryLocation({ path, record: true });
+  render(
+    <Router hook={location.hook}>
+      <PrefsProvider>
+        <ApiProvider api={current.api}>
+          <Engines />
+        </ApiProvider>
+      </PrefsProvider>
+    </Router>,
+  );
+  return { history: location.history ?? [] };
+}
+
+/** Waits until the recommended card has read its releases: it then says that the repository has none to install. */
+async function settledCard(): Promise<void> {
+  await within(await screen.findByRole("region", { name: "Recommended engine" })).findByText(
+    "The repository has no release that Spork can install.",
+  );
+}
+
+/** An address that opens llama.cpp, with the release reads of the recommended engine held. Invented values. */
+async function renderHeldAddress(path = "/models/engines?engine=llamacpp") {
+  const daemon = machineDaemon();
+  daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
+  // A checked list with no release: the card then says so once its read has come.
+  daemon.engineReleases.basalt = { ...llamaReleases([]), engine: "basalt", repository: "example/basalt", checked_at: "2026-01-01T00:00:00Z" };
+  const held = holdReleases(daemon, "basalt");
+  await renderHeld(daemon, held.fetch, path);
+  return held;
+}
+
+describe("the address moves the view once more when the card above settles", () => {
+  // jsdom has no layout, so the rule is tested with a spy on the scroll of an element.
+  const scroll = vi.fn();
+  const element = Element.prototype as { scrollIntoView?: unknown };
+
+  afterEach(() => {
+    delete element.scrollIntoView;
+    scroll.mockClear();
+  });
+
+  test("the row is brought into view again when the releases above it settle", async () => {
+    element.scrollIntoView = scroll;
+    const held = await renderHeldAddress();
+    const row = await screen.findByRole("button", { name: /^llama\.cpp/ });
+    await waitFor(() => expect(row).toHaveFocus());
+    expect(scroll).toHaveBeenCalledTimes(1);
+
+    held.release();
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(2));
+  });
+
+  test("it does not scroll again after the person pressed a wheel between the two moves", async () => {
+    element.scrollIntoView = scroll;
+    const held = await renderHeldAddress();
+    const row = await screen.findByRole("button", { name: /^llama\.cpp/ });
+    await waitFor(() => expect(row).toHaveFocus());
+    expect(scroll).toHaveBeenCalledTimes(1);
+
+    fireEvent.wheel(document.body);
+    held.release();
+    await settledCard();
+    expect(scroll).toHaveBeenCalledTimes(1);
+  });
+
+  test("it does not scroll again after the row is closed between the two moves", async () => {
+    element.scrollIntoView = scroll;
+    const held = await renderHeldAddress();
+    const row = await screen.findByRole("button", { name: /^llama\.cpp/ });
+    await waitFor(() => expect(row).toHaveFocus());
+    expect(scroll).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(row);
+    await waitFor(() => expect(row).toHaveAttribute("aria-expanded", "false"));
+    held.release();
+    await settledCard();
+    expect(scroll).toHaveBeenCalledTimes(1);
+  });
+});
 
 function machineDaemon(): FakeDaemon {
   const daemon = new FakeDaemon();

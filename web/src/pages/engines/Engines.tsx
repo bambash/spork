@@ -446,7 +446,10 @@ function goToEngine(id: string): void {
   if (typeof target.scrollIntoView === "function") {
     target.scrollIntoView({ block: button === null ? "nearest" : "start", behavior: reduce ? "auto" : "smooth" });
   }
-  target.focus({ preventScroll: true });
+  // A second move finds the focus on the row already: the focus does not move again.
+  if (document.activeElement !== target) {
+    target.focus({ preventScroll: true });
+  }
 }
 
 /**
@@ -472,6 +475,17 @@ export function Engines() {
   const askedEngine = asked === null ? undefined : engines.data?.engines.find((engine) => engine.id === asked.engine);
   const askedId = askedEngine?.id ?? null;
   const unknownAsked = loaded && asked !== null && askedId === null;
+  // The recommended card sits above the row. Its release lines come with its read, and they push the row down: the page scrolls to the row once more when they have settled.
+  const listed = engines.data?.engines;
+  const card = listed?.find((engine) => engine.id === DEMO_ENGINE) ?? listed?.find((engine) => engine.id === RECOMMENDED_ENGINE);
+  const cardReleases = useEngineReleases(card?.id ?? "", installs && askedId !== null && card !== undefined);
+  // A failed read counts as settled: it adds no lines to the card.
+  const cardSettled = !installs || card === undefined || cardReleases.isSuccess || cardReleases.isError;
+  const settledRef = useRef(cardSettled);
+  // A press, a key, a wheel or a touch after the first move means the person is in control: the page does not scroll again.
+  const interacted = useRef(false);
+  const waitingSettle = useRef(false);
+  const stopWatching = useRef<() => void>(() => undefined);
 
   // The folders open for a link to #folders, and for a link on a card of an engine that is not found.
   const hashOpens = (): boolean => window.location.hash === "#folders";
@@ -490,21 +504,67 @@ export function Engines() {
     navigate(tabAddress("engines", search, { engine: null, version: null }), { replace: true });
   };
 
+  useEffect(() => {
+    settledRef.current = cardSettled;
+  });
+
+  // The page listens for the person's own input after the first move of an address. The listeners go when the address changes, or after the second move.
+  useEffect(() => {
+    if (askedId === null) {
+      return;
+    }
+    interacted.current = false;
+    const stop = (): void => {
+      interacted.current = true;
+      remove();
+    };
+    const inputs = ["wheel", "touchmove", "keydown", "pointerdown"] as const;
+    const remove = (): void => {
+      for (const name of inputs) {
+        window.removeEventListener(name, stop, true);
+      }
+    };
+    for (const name of inputs) {
+      window.addEventListener(name, stop, { capture: true, passive: true });
+    }
+    stopWatching.current = remove;
+    return remove;
+  }, [askedId]);
+
   // The app moves the focus to the title in an effect that runs after this one. The microtask runs after both.
   useEffect(() => {
     if (askedId === null || window.location.hash === "#folders") {
       return;
     }
+    waitingSettle.current = false;
     let live = true;
     queueMicrotask(() => {
       if (live) {
+        interacted.current = false;
         goToEngine(askedId);
+        // A move made while the card still reads its releases is repeated once they have settled. Otherwise nothing waits, and the listeners go.
+        waitingSettle.current = !settledRef.current;
+        if (!waitingSettle.current) {
+          stopWatching.current();
+        }
       }
     });
     return () => {
       live = false;
     };
   }, [askedId, loaded]);
+
+  // The second move: the releases above the row have settled, and the person has not taken over the page.
+  useEffect(() => {
+    if (askedId === null || !cardSettled || !waitingSettle.current) {
+      return;
+    }
+    waitingSettle.current = false;
+    if (!interacted.current) {
+      goToEngine(askedId);
+    }
+    stopWatching.current();
+  }, [askedId, cardSettled]);
 
   // The hash can change while the page is mounted: a link to #folders opens the folders again.
   useEffect(() => {
