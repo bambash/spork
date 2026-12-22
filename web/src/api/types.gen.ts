@@ -6790,7 +6790,7 @@ export const MachineFolderExtraModels: MachineFolderRole = "extra_models";
  * MachineVerdict says what kind of machine this is, and why.
  * The verdict is information for the workbench and for Doctor. It switches
  * nothing off: Spork runs on a machine that is not an RTX Spark, and makes
- * no promise about it, except Basalt on `rtx_linux`.
+ * no promise about it. Basalt on `rtx_linux` needs a Blackwell GPU.
  */
 export interface MachineVerdict {
   /**
@@ -6822,7 +6822,7 @@ export const MachineVerdictSpark: MachineVerdictKind = "spark";
 export const MachineVerdictSparkUntested: MachineVerdictKind = "spark_untested";
 /**
  * MachineVerdictRTXLinux: Linux on x86-64 with an NVIDIA RTX GPU. It is
- * not an RTX Spark. Spork runs Basalt there.
+ * not an RTX Spark. Basalt there needs a Blackwell GPU.
  */
 export const MachineVerdictRTXLinux: MachineVerdictKind = "rtx_linux";
 /**
