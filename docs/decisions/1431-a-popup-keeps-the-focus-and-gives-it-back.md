@@ -30,7 +30,8 @@ notification, and the live regions still read it.
 
 - **The focus moves to the next popup.** It takes the person out of what they were
   doing, and the focus enters a popup by itself.
-- **The popups sit before the main area on every page.** On the Chat page the popup would
-  sit behind the whole log for a person in the message box. Other pages would change too.
+- **The region before the main area in the document.** It is about the Tab order. On the Chat
+  page, Tab from the message box would reach the popup only after the whole log. The order
+  changes on every other page too.
 - **The timer of a hidden popup pauses.** The bell and the list keep the notification.
   A paused timer would show old news later.

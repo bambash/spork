@@ -148,6 +148,10 @@ describe("PopupStack", () => {
     if (!second) {
       throw new Error("two cards need two Close buttons");
     }
+    act(() => second.focus());
+    // The tooltip of Close takes the first Escape, as it does everywhere. The second closes the card that has the focus.
+    fireEvent.keyDown(second, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
     fireEvent.keyDown(second, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledWith("n-1a2b3c4d");
@@ -213,6 +217,39 @@ describe("PopupStack", () => {
     expect(screen.getByText("Mirepoix 9B did not load")).toBeInTheDocument();
     await user.keyboard("{Escape}");
     expect(outside).toHaveFocus();
+  });
+
+  test("a focused control that React removes does not keep its card shown", () => {
+    // An unknown kind has an Open the list button. The known kind has none, so the re-render removes the focused button.
+    const unknown = fakeNotification({ id: "n-first", kind: "from_the_future", params: {} });
+    const known = fakeNotification({ id: "n-first" });
+    const newer = fakeNotification({ id: "n-second", params: { model_name: "Heron 4B", class: "crash" } });
+    const { rerender } = render(regionWith([unknown]));
+    act(() => screen.getByRole("button", { name: "Open the list" }).focus());
+
+    rerender(regionWith([known]));
+    expect(screen.queryByRole("button", { name: "Open the list" })).not.toBeInTheDocument();
+
+    rerender(regionWith([newer, known]));
+    expect(itemOf("Heron 4B did not load").hasAttribute("data-shown")).toBe(true);
+    expect(itemOf("Mirepoix 9B did not load").hasAttribute("data-shown")).toBe(false);
+    expect(document.querySelector("[data-popups]")?.contains(document.activeElement)).toBe(false);
+  });
+
+  test("a focus that came from the body gives back to nothing that was before the region", async () => {
+    // user-event waits on a real timer, which a fake one does not fire. The card has no timer of its own.
+    vi.useRealTimers();
+    const user = userEvent.setup({ delay: null });
+    render(<Host start={[fakeNotification()]} />);
+    const outside = screen.getByRole("button", { name: "Outside" });
+    act(() => outside.focus());
+    act(() => screen.getByRole("button", { name: "Close" }).focus());
+    // The focus goes to the body, which names no element as the related one. Then it comes back into the card.
+    act(() => (document.activeElement as HTMLElement).blur());
+    act(() => screen.getByRole("button", { name: "Close" }).focus());
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(outside).not.toHaveFocus();
+    expect(document.activeElement).toBe(document.body);
   });
 
   test("a card that leaves while the focus is elsewhere moves nothing", () => {

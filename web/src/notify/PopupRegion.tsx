@@ -120,6 +120,8 @@ export function PopupStack({ popups, latest, onClose, onExpire, onOpenList }: Po
   const focusIn = useRef<string | null>(null);
   // The element that had the focus before it came into the region.
   const before = useRef<HTMLElement | null>(null);
+  // The item of the card that has the focus, to tell whether the focus is still inside it.
+  const focusItem = useRef<HTMLElement | null>(null);
   const newest = popups[0];
   const shownId = popups.some((entry) => entry.id === focusedId) ? focusedId : (newest?.id ?? null);
   // The live regions read the newest notification only while its popup is shown. Once it leaves, the text is gone.
@@ -148,8 +150,25 @@ export function PopupStack({ popups, latest, onClose, onExpire, onOpenList }: Po
     }
   }, [popups]);
 
+  // A focused control that React removes sends no blur, so the card keeps the choice. This effect runs after the
+  // give-back effect above. A card that left while it had the focus gets the focus back first, and only then is its choice cleared.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the set is guarded by focusedId, so the effect cannot repeat it.
+  useLayoutEffect(() => {
+    if (focusedId === null) {
+      return;
+    }
+    const item = focusItem.current;
+    if (item?.isConnected && item.contains(document.activeElement)) {
+      return;
+    }
+    focusIn.current = null;
+    focusItem.current = null;
+    setFocusedId(null);
+  });
+
   const onFocusCard = (id: string, event: FocusEvent<HTMLElement>): void => {
     focusIn.current = id;
+    focusItem.current = event.currentTarget;
     setFocusedId(id);
     const from = event.relatedTarget;
     const region = event.currentTarget.closest("[data-popups]");
@@ -167,7 +186,10 @@ export function PopupStack({ popups, latest, onClose, onExpire, onOpenList }: Po
     if (event.currentTarget.contains(document.activeElement)) {
       return;
     }
+    // The focus came from the body, or it left the region. The element of an earlier visit is no longer the one before it.
+    before.current = null;
     focusIn.current = null;
+    focusItem.current = null;
     setFocusedId(null);
   };
 
