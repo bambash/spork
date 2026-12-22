@@ -248,7 +248,8 @@ func (e *Error) Error() string { return e.Message }
 // file, the network adapters, the Visual C++ and WebView2 runtimes, the
 // memory limit of WSL, and the table of ports of other programs. Spork reads
 // those facts only on Windows, and on Linux a check of them could only say
-// that the system is not Windows. The checks that stay work on both systems.
+// that the system is not Windows. Linux has runtime.basalt in their place.
+// The checks that stay work on both systems.
 func Registry(deps Deps) []Check {
 	goos := deps.GOOS
 	if goos == "" {
@@ -268,7 +269,9 @@ func Registry(deps Deps) []Check {
 		checks = append(checks, memoryPagefile(profile))
 	}
 	checks = append(checks, memoryHeadroom(deps.Memory, linux))
-	if !linux {
+	if linux {
+		checks = append(checks, basaltNeeds(profile, deps.Env))
+	} else {
 		checks = append(checks, runtimeVCRedist(profile, deps.VCRuntime), runtimeWebView2(deps.WebView2))
 	}
 	checks = append(checks, engineChecks(deps.Engines, profile)...)
@@ -278,6 +281,9 @@ func Registry(deps Deps) []Check {
 	checks = append(checks, storageSpace(profile))
 	if !linux {
 		checks = append(checks, envWSL(deps.Env, deps.Memory), envPorts(deps.Env, deps.Config, deps.DaemonPorts, deps.EnginePorts))
+	}
+	if linux && needsForward(deps.Config) {
+		checks = append(checks, networkWSL2(profile))
 	}
 	return append(checks,
 		envHF(deps.Env, deps.Now),
