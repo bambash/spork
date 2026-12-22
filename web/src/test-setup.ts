@@ -3,6 +3,7 @@ import { cleanup } from "@testing-library/react";
 import { afterEach, beforeAll } from "vitest";
 
 import { finishTest, recordConsole, recordingFetch } from "./test/fetchLog";
+import { resetKeyStore } from "./test/keyStore";
 
 // Every fetch call of the run goes through the record, and so does every
 // console call. No test reaches the network.
@@ -33,6 +34,7 @@ beforeAll(() => {
 afterEach(() => {
   cleanup();
   window.localStorage.clear();
+  resetKeyStore();
   document.documentElement.removeAttribute("data-theme");
   document.documentElement.removeAttribute("style");
   window.history.replaceState(null, "", "/");

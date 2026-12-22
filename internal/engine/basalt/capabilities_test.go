@@ -201,3 +201,31 @@ func TestInspectLogsTheCountOfClosedOptions(t *testing.T) {
 		t.Error("the log holds a text of the environment")
 	}
 }
+
+func TestPromptProgressComesFromHealthLoading(t *testing.T) {
+	// The recorded build prints the option that the feature follows.
+	caps, err := New(Options{Runner: buildRunner(t, "v0.8.0", mainHelp(t), serveHelp(t)), Environ: func() []string { return nil }}).
+		Capabilities(context.Background(), installationOf(testRoot(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !caps.HasFeature(engine.FeaturePromptProgress) {
+		t.Error("the recorded build has no prompt-progress feature")
+	}
+	// A build between the field and the option does not print it: it shows
+	// the page as it did before.
+	var kept []string
+	for _, line := range strings.Split(serveHelp(t), "\n") {
+		if !strings.Contains(line, "--health-loading") {
+			kept = append(kept, line)
+		}
+	}
+	old, err := New(Options{Runner: buildRunner(t, "v0.7.0", mainHelp(t), strings.Join(kept, "\n")), Environ: func() []string { return nil }}).
+		Capabilities(context.Background(), installationOf(testRoot(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if old.HasFeature(engine.FeaturePromptProgress) {
+		t.Error("a build without --health-loading has the prompt-progress feature")
+	}
+}

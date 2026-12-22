@@ -37,7 +37,7 @@ func testAdapter(t *testing.T) (*Adapter, string) {
 func wantCapabilities() engine.Capabilities {
 	return engine.Capabilities{
 		Options:  []string{"context", "crash-after", "fail", "host", "key-file", "load-time", "max-lifetime", "model", "port", "speed", "vision"},
-		Features: []string{"failure-injection"},
+		Features: []string{"failure-injection", "prompt-progress"},
 		APIs: []engine.API{
 			engine.APIAnthropicCountTokens, engine.APIAnthropicMessages,
 			engine.APIOpenAIChat, engine.APIOpenAICompletions,

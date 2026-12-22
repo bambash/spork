@@ -130,8 +130,8 @@ In **Details**:
 
 Other facts for the rows above:
 
-- The page file finding is `memory.pagefile` in Doctor. The steps to set the page file are under [Doctor reports a problem](#doctor-reports-a-problem).
-- For `out_of_memory` and `gpu_memory`, you can also close programs that use much RAM, check `memory.pagefile` in Doctor, or choose a smaller variant of the model.
+- On Windows, the page file finding is `memory.pagefile` in Doctor. The steps to set the page file are under [Doctor reports a problem](#doctor-reports-a-problem).
+- For `out_of_memory` and `gpu_memory`, you can also close programs that use much RAM, check `memory.pagefile` in Doctor on Windows, or choose a smaller variant of the model.
 - The driver check in Doctor is `driver.version`.
 - For llama.cpp, the CUDA runtime libraries must sit beside `llama-server.exe` ([FN-50](field-notes.md)).
 - On Windows on Arm, the two Basalt libraries are `cublas64_13.dll` and `cublasLt64_13.dll`. For a copy that Spork did not install, copy the two files beside its program yourself.
@@ -176,7 +176,7 @@ folder, says why. Every warning gives `path`, the file that Spork read.
 
 **Cause.** `spork start`, `spork serve`, or a change of the gateway address in the workbench fails
 with `[port_in_use]`. Another program holds the control port (8765) or the gateway port (7775).
-`spork doctor` names the setting in the check `ports-free`, and the program in the check `env.ports`.
+`spork doctor` names the setting in the check `ports-free`, and, on Windows, the program in the check `env.ports`.
 
 **What the message says.** The message names the program that holds the port:
 
@@ -424,6 +424,8 @@ the error **the certificate of the workbench could not be made or read**.
 
 The workbench shows **This browser is not signed in**, **Your session ended**, or **This sign-in link
 did not work**. Run `spork open` on the machine that runs Spork. It opens the workbench signed in.
+
+The workbench asks to sign in again once, for a tab that was open during the update to this version.
 
 A session ends:
 

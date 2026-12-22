@@ -100,6 +100,7 @@ Repository: [devjeonghwan/vllm-for-rtx-spark](https://github.com/devjeonghwan/vl
 | FN-66 | The port's install script fails on Windows PowerShell 5.1. | Measured | Managed install performs the steps itself. |
 | FN-67 | Without a fixed KV cache size the engine takes the whole GPU. With one, two small models can share. | Measured | Admission: exclusive or budgeted. |
 | FN-82 | A chat request with `reasoning_effort` set to `none` sets `enable_thinking` to false for the chat template (0.32.0). No route renders a chat request with that field. | Upstream | Chat shows no **Thinking** switch for a vLLM model. |
+| FN-83 | A streamed chat request with `return_progress: true` makes the engine send `prompt_progress` (`total`, `cache`, `processed`, `time_ms`) in the chunks before the first token. Basalt sends it from v0.5.0 and llama.cpp from 2025-09-06. No such field was found in the source of the vLLM port. | Upstream | Each adapter takes the feature from an option that is newer than the field: `health-loading` for Basalt, which is absent in v0.7.0, and `cache-ram` for llama.cpp. The page asks for the reports only for an instance that has the feature, and shows them only as the engine reports them. |
 
 ## Serving in general
 
@@ -107,7 +108,7 @@ Repository: [devjeonghwan/vllm-for-rtx-spark](https://github.com/devjeonghwan/vl
 |---|---|---|---|
 | FN-70 | Two loads at once, or one load too many, crash a model that is already serving. | Measured | One load at a time, a queue, a generous overhead per instance. |
 | FN-71 | Closing the connection to the engine stops the generation. | Measured | The gateway passes a client disconnect through. |
-| FN-72 | A conversion reads the whole model from disk and can take hours. It slows a model that is serving and needs free RAM. | Measured | Prep runs one job at a time, holds the sleep guard, and refuses to start when RAM is short. |
+| FN-72 | A conversion reads the whole model from disk and can take hours. It slows a model that is serving and needs free RAM. | Measured | Prep runs one job at a time, holds the sleep guard, and refuses to start when RAM is short. On Linux the need is not measured, so prep shows a notice and starts. |
 | FN-73 | An interrupted Hub update leaves the cache pointing at a snapshot with missing files. | Measured | The library picks the newest complete snapshot. |
 | FN-74 | A unit test once stopped a real server. | Measured | Tests cannot reach real engines, the real home directory or real power settings. |
 | FN-75 | Dividing per-request counters by wall time gives false spikes. | Measured | Speed is tokens over the engine's own decode time, and shows the last finished request. |

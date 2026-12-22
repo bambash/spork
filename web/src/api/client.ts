@@ -1,10 +1,12 @@
 // The client of the control API: one typed function for every request under
 // /api/v1. It is the only code of the workbench that calls fetch.
 //
-// A request with the session token passes one gate (the Gate below, which
-// the session implements). The gate lets the token out only while the
-// session is proved, and the client calls fetch in the same turn as the
-// gate, so no state can change between the check and the request.
+// A request with the session credential passes one gate (the Gate below,
+// which the session implements). The gate lets the credential out only while
+// the session is proved, and the client calls fetch in the same turn as the
+// gate, so no state can change between the check and the request. The client
+// remembers the header that each answer was sent with, so the gate can tell
+// a refusal of its own credential from a late refusal of an older one.
 
 import { CodeUnauthorized, type ErrorBody } from "./types.gen";
 import { abortError, ApiError, isAbort, NoAnswerError, NotSignedInError, UnexpectedAnswerError } from "./errors";
@@ -29,8 +31,12 @@ export interface Gate {
   mentions(text: string): boolean;
   /** A request with the token got no answer, or an answer that Spork does not send. */
   lost(): void;
-  /** A route refused the token: the daemon no longer knows the session. */
-  refused(): void;
+  /**
+   * A route refused the credential that the request sent, with the header
+   * value `sent`. The session decides whether that credential is still its
+   * own, and what the refusal means.
+   */
+  refused(sent: string): void;
 }
 
 /** The fetch function. Tests give their own. */
@@ -90,6 +96,8 @@ function detailOf(body: ErrorBody): Readonly<Record<string, unknown>> {
 export class ApiClient {
   readonly #gate: Gate;
   readonly #fetch: Fetch;
+  /** The Authorization header that each answer was sent with, for the answers that carried one. */
+  readonly #sent = new WeakMap<Response, string>();
 
   constructor(gate: Gate, fetchFn: Fetch) {
     this.#gate = gate;
@@ -195,7 +203,7 @@ export class ApiClient {
             controller.abort();
           }, options.timeoutMs);
     try {
-      return await this.#fetch(address, {
+      const response = await this.#fetch(address, {
         method,
         headers,
         body,
@@ -206,6 +214,11 @@ export class ApiClient {
         redirect: "error",
         referrerPolicy: "no-referrer",
       });
+      const sent = headers.get("Authorization");
+      if (sent !== null) {
+        this.#sent.set(response, sent);
+      }
+      return response;
     } catch {
       // The text of the browser's error is not kept: it can name the address.
       if (signal?.aborted && !timedOut) {
@@ -250,7 +263,7 @@ export class ApiClient {
       throw this.#unexpected(response.status, auth);
     }
     if (response.status === 401 && auth) {
-      this.#gate.refused();
+      this.#gate.refused(this.#sent.get(response) ?? "");
     }
     throw new ApiError(response.status, value.error.code, value.error.message, detailOf(value));
   }
@@ -278,7 +291,7 @@ export class ApiClient {
     }
     if (isErrorBody(value)) {
       if (response.status === 401 && value.error.code === CodeUnauthorized) {
-        this.#gate.refused();
+        this.#gate.refused(this.#sent.get(response) ?? "");
       }
       return new ApiError(response.status, value.error.code, value.error.message, detailOf(value));
     }

@@ -20,6 +20,7 @@ import {
 } from "../test/fakeDaemon";
 import { settle, settleUntil } from "../test/sessionEnv";
 import { formatDate } from "../ui/format";
+import { LinuxWords } from "../vitals/LinuxWords";
 import { dayStarts } from "./usage/usageDays";
 import { Home } from "./Home";
 
@@ -80,7 +81,9 @@ async function renderSignedIn(daemon = new FakeDaemon()) {
     <Router hook={hook}>
       <PrefsProvider>
         <ApiProvider api={current.api}>
-          <Home />
+          <LinuxWords>
+            <Home />
+          </LinuxWords>
         </ApiProvider>
       </PrefsProvider>
     </Router>,
@@ -260,6 +263,44 @@ describe("Home", () => {
     expect(within(plate).getByRole("group", { name: "Windows RAM" })).toHaveTextContent("12 GB of 32 GB used");
     const commit = within(plate).getByRole("meter", { name: "Commit charge" });
     expect(commit.getAttribute("aria-valuetext")?.replaceAll("\u00a0", " ")).toBe("18 GB of 40 GB");
+  });
+
+  test("on Linux, the bars say GPU memory and RAM, and no commit bar shows without a limit", async () => {
+    const daemon = new FakeDaemon();
+    const linux = { ...fakeVitals().memory, system: "linux", commit_charge_bytes: null, commit_limit_bytes: null };
+    daemon.vitals = [fakeVitals({ memory: linux })];
+    await renderSignedIn(daemon);
+    await openMachine();
+    const plate = screen.getByRole("region", { name: "The plate" });
+    await waitFor(() =>
+      expect(within(plate).getByRole("group", { name: "RAM" })).toHaveTextContent("12 GB of 32 GB used"),
+    );
+    expect(within(plate).getByRole("group", { name: "GPU memory" })).toHaveTextContent("12 GB of 64 GB used");
+    expect(within(plate).queryByText("Commit charge")).not.toBeInTheDocument();
+    expect(within(plate).getByText("One bar for each limit: the GPU memory and the RAM.")).toBeInTheDocument();
+  });
+
+  test("on Linux with a commit limit, the commit bar shows its values", async () => {
+    const daemon = new FakeDaemon();
+    daemon.vitals = [fakeVitals({ memory: { ...fakeVitals().memory, system: "linux" } })];
+    await renderSignedIn(daemon);
+    await openMachine();
+    const plate = screen.getByRole("region", { name: "The plate" });
+    const commit = await within(plate).findByRole("meter", { name: "Commit charge" });
+    expect(commit.getAttribute("aria-valuetext")?.replaceAll("\u00a0", " ")).toBe("18 GB of 40 GB");
+  });
+
+  test("on Windows, the commit bar shows without a value when the limit is missing", async () => {
+    const daemon = new FakeDaemon();
+    daemon.vitals = [fakeVitals({ memory: { ...fakeVitals().memory, commit_charge_bytes: null, commit_limit_bytes: null } })];
+    await renderSignedIn(daemon);
+    await openMachine();
+    const plate = screen.getByRole("region", { name: "The plate" });
+    await waitFor(() =>
+      expect(within(plate).getByRole("group", { name: "Windows RAM" })).toHaveTextContent("12 GB of 32 GB used"),
+    );
+    expect(within(plate).getByText("Commit charge")).toBeInTheDocument();
+    expect(within(plate).getByText("No reading yet", { selector: "span" })).toBeInTheDocument();
   });
 
   test("says that a bar without GPU data has no reading, and never shows zero", async () => {

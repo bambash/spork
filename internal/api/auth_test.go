@@ -77,7 +77,7 @@ func TestTokenFileIsCreated(t *testing.T) {
 }
 
 func TestTokenComesFromTheRandomSource(t *testing.T) {
-	source := make([]byte, 64)
+	source := make([]byte, 96)
 	for i := range source {
 		source[i] = byte(i)
 	}
@@ -85,8 +85,9 @@ func TestTokenComesFromTheRandomSource(t *testing.T) {
 	if want := base64.RawURLEncoding.EncodeToString(source[:32]); h.token != want {
 		t.Error("the token is not the first 32 bytes of the random source")
 	}
-	// The login code takes the next 32 bytes.
-	if got, want := h.nonce().Nonce, base64.RawURLEncoding.EncodeToString(source[32:]); got != want {
+	// The run challenge takes the next 32 bytes, and the login code the
+	// ones after it.
+	if got, want := h.nonce().Nonce, base64.RawURLEncoding.EncodeToString(source[64:]); got != want {
 		t.Error("the login code is not the next 32 bytes of the random source")
 	}
 }
@@ -94,14 +95,14 @@ func TestTokenComesFromTheRandomSource(t *testing.T) {
 // A session token comes from the random source as well, and a source that
 // fails gives no session.
 func TestSessionTokenComesFromTheRandomSource(t *testing.T) {
-	source := make([]byte, 96)
+	source := make([]byte, 128)
 	for i := range source {
 		source[i] = byte(i)
 	}
 	h := newHarness(t, func(o *Options) { o.Rand = bytes.NewReader(source) })
 	session := h.trade(h.nonce().Nonce)
-	if want := base64.RawURLEncoding.EncodeToString(source[64:]); session.Token != want {
-		t.Error("the session token is not the third 32 bytes of the random source")
+	if want := base64.RawURLEncoding.EncodeToString(source[96:]); session.Token != want {
+		t.Error("the session token is not the fourth 32 bytes of the random source")
 	}
 
 	// The source is empty now. A request for a login code fails in the
@@ -441,7 +442,7 @@ func TestNonceWorksOnce(t *testing.T) {
 	nonce := h.nonce()
 
 	first := h.trade(nonce.Nonce)
-	wantSignedIn(t, h, withBearer(first.Token))
+	wantSignedIn(t, h, withBearer(h.credential(first.Token, h.host)))
 
 	// The second use comes from somebody who read the address in the
 	// history of the browser.

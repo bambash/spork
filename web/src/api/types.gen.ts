@@ -47,9 +47,10 @@ export interface SessionRequest {
  */
 export interface SessionResponse {
   /**
-   * Token is the session token. The workbench sends it with every request
-   * as a bearer token, and keeps it in the storage of its own origin. The
-   * daemon shows it this one time and keeps only a digest.
+   * Token is the session token. The workbench turns it into two keys at
+   * once and keeps no token: a credential is made from the keys for each
+   * run of the daemon. The daemon shows the token this one time and keeps
+   * only a digest.
    */
   token: string;
   /**
@@ -867,6 +868,34 @@ export interface ChatRequest {
    * out when the model decides, and for an instance without ThinkingSwitch.
    */
   reasoning_effort?: string;
+  /**
+   * ReturnProgress asks for ChatChunk.PromptProgress while the engine reads
+   * the prompt. The workbench sets it only for an instance whose
+   * ReportsPromptProgress is true, and leaves it out otherwise.
+   */
+  return_progress?: boolean;
+}
+/**
+ * ChatPromptProgress is how much of the prompt the engine has read.
+ */
+export interface ChatPromptProgress {
+  /**
+   * Total is the number of tokens of the prompt.
+   */
+  total: number /* int */;
+  /**
+   * Cache is the number of tokens that came from the cache of the engine.
+   */
+  cache: number /* int */;
+  /**
+   * Processed is the number of tokens read so far, Cache included.
+   */
+  processed: number /* int */;
+  /**
+   * TimeMS is the time that the engine has spent on the prompt, in
+   * milliseconds.
+   */
+  time_ms: number /* int */;
 }
 /**
  * ChatDelta is the new part of the reply in one ChatChunk.
@@ -972,6 +1001,11 @@ export interface ChatChunk {
    * Error is set by an engine that fails in the middle of a stream.
    */
   error?: ChatFault;
+  /**
+   * PromptProgress is set in the chunks before the first token, when
+   * ChatRequest.ReturnProgress asked for it.
+   */
+  prompt_progress?: ChatPromptProgress;
 }
 /**
  * ChatStreamDone is the data of the last event of a streamed chat answer.
@@ -3455,11 +3489,13 @@ export interface FitRequest {
 }
 /**
  * FitAnswer is the answer of POST /api/v1/models/{id}/fit: the verdict of one
- * load with the settings of the request.
+ * load with the settings of the request. It is also the answer of
+ * GET /api/v1/catalog/fit/{id}, with the settings of a start that has none.
  */
 export interface FitAnswer {
   /**
-   * Model is the ID of the model.
+   * Model is the ID of the model. On the catalog route it is the ID of the
+   * catalog variant.
    */
   model: string;
   /**
@@ -3538,7 +3574,8 @@ export type FitUnavailable = string;
 export const FitUnavailablePrepRunning: FitUnavailable = "prep_running";
 /**
  * FitUnavailableEngineNotChecked: no copy of the engine is kept in this run
- * of the daemon. The fit route never searches for one.
+ * of the daemon. The library routes never search for one. The catalog
+ * routes can search for one.
  */
 export const FitUnavailableEngineNotChecked: FitUnavailable = "engine_not_checked";
 /**
@@ -3772,6 +3809,12 @@ export interface Instance {
    * instance is ready, and when Spork does not know.
    */
   thinking_switch: boolean;
+  /**
+   * ReportsPromptProgress says whether the engine takes
+   * ChatRequest.ReturnProgress. It is false for an instance that an earlier
+   * version of Spork started.
+   */
+  reports_prompt_progress: boolean;
   /**
    * Failure says why the instance ended, when it did not end by a stop
    * that somebody asked for. It is always set in the state failed. In the
@@ -6569,7 +6612,7 @@ export const PingChallengeParameter = "challenge";
 /**
  * PingSessionParameter is the name of the query parameter of the ping route
  * that names a session by its public ID. The workbench computes the ID from
- * its session token.
+ * the session token that it gets at a sign-in, and keeps only the ID.
  */
 export const PingSessionParameter = "session";
 /**
@@ -6600,9 +6643,14 @@ export interface Ping {
    * named. It is there only when the caller sent a challenge and the
    * public ID of a session that has not ended. It is the same HMAC under
    * a key that is derived from the session. The workbench checks it
-   * before it sends its session token.
+   * before it sends its credential.
    */
   session_proof?: string;
+  /**
+   * Run is the challenge of this run of the daemon. It is there only with
+   * SessionProof. The workbench signs it with the access key of its session.
+   */
+  run?: string;
   /**
    * PasswordSignIn says that a workbench password is set, so a workbench
    * can sign in with POST /api/v1/auth/password. The sign-in page shows the
@@ -7085,6 +7133,11 @@ export const PrepNoticeRAMUnknown = "ram_unknown";
  */
 export const PrepNoticeSpaceUnknown = "space_unknown";
 /**
+ * PrepNoticeRAMFloorUnmeasured says that little RAM is free, on a system where the need of a
+ * conversion is not measured. The start is not stopped.
+ */
+export const PrepNoticeRAMFloorUnmeasured = "ram_floor_unmeasured";
+/**
  * PrepFailureCancelled means that the user cancelled the job.
  */
 export const PrepFailureCancelled = "cancelled";
@@ -7288,7 +7341,7 @@ export interface PrepPlan {
    */
   free_bytes: number | null;
   /**
-   * NeedRAMBytes is the free RAM that a start needs.
+   * NeedRAMBytes is the free RAM that a start needs, or 0 when the need is not known.
    */
   need_ram_bytes: number /* int64 */;
   /**

@@ -9,7 +9,8 @@ import (
 // names its own reason. Change a value here, not in the table.
 const (
 	// minFreeRAM is the free RAM that a start needs. It is not measured: the
-	// hardware run of the owner sets the real value.
+	// hardware run of the owner sets the real value. On Linux it gives a
+	// notice and stops no start.
 	minFreeRAM int64 = 8 << 30
 	// checkpointWorkers is the number of converter processes for a
 	// checkpoint. It is not measured. The converter's own default is 16, and

@@ -2,6 +2,7 @@ package integrations
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -77,4 +78,71 @@ func TestAccessListOfASettingsFile(t *testing.T) {
 			t.Errorf("undo gave the settings file another access list: %d entries, want %d", len(again.Entries), len(first.Entries))
 		}
 	})
+}
+
+// TestOpenWrittenHoldsTheName checks that an open settings file cannot be
+// renamed over or removed while openWritten holds it. The name then still
+// leads to the file that was checked when the rights are set.
+func TestOpenWrittenHoldsTheName(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	const content = "{}"
+	writeFile(t, path, content)
+	f, err := openWritten(path, []byte(content))
+	mustDo(t, err, "open the settings file")
+	defer f.Close()
+	other := filepath.Join(dir, "other.json")
+	writeFile(t, other, "another file")
+	if err := os.Rename(other, path); err == nil {
+		t.Error("a rename over the open settings file succeeded")
+	}
+	if err := os.Rename(path, filepath.Join(dir, "moved.json")); err == nil {
+		t.Error("the open settings file was renamed")
+	}
+	if err := os.Remove(path); err == nil {
+		t.Error("the open settings file was removed")
+	}
+}
+
+// skipWithoutAccessLists skips the test on a volume that keeps no access lists,
+// where the rights of a restore cannot be compared.
+func skipWithoutAccessLists(t *testing.T) {
+	t.Helper()
+	ok, err := winsys.KeepsAccessLists(t.TempDir())
+	mustDo(t, err, "check the volume")
+	if !ok {
+		t.Skip("this volume keeps no access lists")
+	}
+}
+
+// makeOtherRights gives the file at path an owner-only list. Its inherited list
+// of the record differs, so a restore that reached the file would show.
+func makeOtherRights(t *testing.T, path string) {
+	t.Helper()
+	mustDo(t, winsys.ProtectOwnerOnly(path), "make the list of the other file owner only")
+}
+
+// TestFailedRestoreLeavesOwnerOnly checks a record whose text is not a valid
+// access list. The restore fails, the file is owner only, and the answer does
+// not say that the rights are not known: Spork could prove the owner-only list.
+func TestFailedRestoreLeavesOwnerOnly(t *testing.T) {
+	skipWithoutAccessLists(t)
+	path := filepath.Join(t.TempDir(), "settings.json")
+	const content = "{}"
+	writeFile(t, path, content)
+	if list, err := winsys.Access(path); err != nil || list.OwnerOnly() {
+		t.Fatal("the new file is owner only already, so the fallback cannot run")
+	}
+	err := systemRights().restore(path, sddlPrefix+"this is not SDDL", []byte(content))
+	if err == nil {
+		t.Fatal("a restore with an invalid list succeeded")
+	}
+	if errors.Is(err, errRightsNotKnown) {
+		t.Error("the error says the rights are not known, but the owner-only list is proven")
+	}
+	list, err := winsys.Access(path)
+	mustDo(t, err, "read the access list after the failed restore")
+	if !list.OwnerOnly() {
+		t.Error("the file is not owner only after the failed restore")
+	}
 }

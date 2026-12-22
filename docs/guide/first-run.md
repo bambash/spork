@@ -44,8 +44,8 @@ to stop it.
 2. If no browser opens, the command prints an address instead. Open it in your browser within
    60 seconds. The address works once.
 
-The workbench keeps its session in the storage of your browser for the address
-`http://127.0.0.1:8765`. A session ends 30 days after its last use, and at the latest 90 days
+Your browser keeps the keys of the workbench session for the address
+`http://127.0.0.1:8765`, not a token. A session ends 30 days after its last use, and at the latest 90 days
 after you signed in. To sign in again, run `spork open` again.
 
 The workbench has no password while you use it on the machine that runs Spork. A password is for
@@ -138,7 +138,7 @@ Doctor inspects the machine and Spork, and gives a grade. It changes nothing.
    findings name a field note, such as FN-07, which you can look up in
    [the field notes](../field-notes.md).
 
-To run one check, pass its ID: `spork doctor --check memory.pagefile`. `spork doctor --json` prints
+To run one check, pass its ID, for example `spork doctor --check memory.pagefile` on Windows. `spork doctor --json` prints
 the report for a script.
 
 [Troubleshooting](../troubleshooting.md#doctor-reports-a-problem) explains the common findings.

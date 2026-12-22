@@ -4,12 +4,13 @@ import { useT } from "../../strings";
 import { Button } from "../../ui/Button";
 import { IconArrowDown } from "../../ui/icons";
 import type { ClipboardWriter } from "../../ui/useCopy";
-import type { ConversationSettings } from "../../api/types.gen";
+import type { ChatPromptProgress, ConversationSettings } from "../../api/types.gen";
 import type { Exchange } from "./exchange";
 import { ExchangeView } from "./ExchangeView";
 import { useFollowEnd, type LogScroller } from "./followEnd";
 import type { ModelRow } from "./ModelChoice";
 import { MessageBox } from "./MessageBox";
+import { ReadingStatus } from "./ReadingStatus";
 import styles from "./ConversationView.module.css";
 
 /**
@@ -21,6 +22,8 @@ export interface ConversationViewProps {
   readonly canSend: boolean;
   readonly exchanges: readonly Exchange[];
   readonly streaming: boolean;
+  /** How much of the prompt the engine has read, for the last reply. Null when it says nothing. */
+  readonly reading: ChatPromptProgress | null;
   /** The text of the box: the draft, or the message that is edited. */
   readonly draft: string;
   readonly onDraftChange: (draft: string) => void;
@@ -55,6 +58,7 @@ export function ConversationView({
   canSend,
   exchanges,
   streaming,
+  reading,
   draft,
   onDraftChange,
   onSend,
@@ -187,6 +191,7 @@ export function ConversationView({
               exchange={exchange}
               last={index === exchanges.length - 1}
               streaming={streaming || !canSend || editing}
+              reading={index === exchanges.length - 1 ? reading : null}
               onEdit={onEdit}
               onSendAgain={sendAgain}
               onTryAgain={tryAgain}
@@ -195,6 +200,8 @@ export function ConversationView({
           ))}
         </ol>
       )}
+      {/* Beside the log, not in it: the log is busy during a reply. */}
+      <ReadingStatus reading={reading} />
 
       <div className={styles.dock}>
         {!empty && !following ? (

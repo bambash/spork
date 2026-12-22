@@ -91,18 +91,23 @@ type Engine struct {
 	reqs []Request
 }
 
-// NewEngine starts a ready fake engine that serves model and takes key. It
-// stops when the test ends.
-func NewEngine(t testing.TB, model, key string) *Engine {
+// NewEngine starts a ready fake engine that serves model and takes key. The
+// change functions set more of its configuration before it starts. It stops
+// when the test ends.
+func NewEngine(t testing.TB, model, key string, change ...func(*fake.Config)) *Engine {
 	t.Helper()
 	clock := NewClock()
-	srv, err := fake.NewServer(fake.Config{
+	cfg := fake.Config{
 		Model:         model,
 		ContextLength: 4096,
 		Key:           engine.NewSecret(key),
 		Speed:         50,
 		Clock:         clock,
-	})
+	}
+	for _, c := range change {
+		c(&cfg)
+	}
+	srv, err := fake.NewServer(cfg)
 	if err != nil {
 		t.Fatalf("start the fake engine: %v", err)
 	}

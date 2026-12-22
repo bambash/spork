@@ -36,9 +36,11 @@ type FitRequest struct {
 }
 
 // FitAnswer is the answer of POST /api/v1/models/{id}/fit: the verdict of one
-// load with the settings of the request.
+// load with the settings of the request. It is also the answer of
+// GET /api/v1/catalog/fit/{id}, with the settings of a start that has none.
 type FitAnswer struct {
-	// Model is the ID of the model.
+	// Model is the ID of the model. On the catalog route it is the ID of the
+	// catalog variant.
 	Model string `json:"model"`
 	// Engine is the ID of the engine that the model would run on.
 	Engine string `json:"engine"`
@@ -93,7 +95,8 @@ const (
 	// FitUnavailablePrepRunning: a prep job is reserved or runs.
 	FitUnavailablePrepRunning FitUnavailable = "prep_running"
 	// FitUnavailableEngineNotChecked: no copy of the engine is kept in this run
-	// of the daemon. The fit route never searches for one.
+	// of the daemon. The library routes never search for one. The catalog
+	// routes can search for one.
 	FitUnavailableEngineNotChecked FitUnavailable = "engine_not_checked"
 	// FitUnavailableEngineNotModeled: the engine is not basalt, llamacpp or vllm.
 	FitUnavailableEngineNotModeled FitUnavailable = "engine_not_modeled"
