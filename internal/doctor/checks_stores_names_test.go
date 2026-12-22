@@ -19,13 +19,26 @@ import (
 // name. The key is the file and the function, as the scan names them. A use
 // that is not in this map is a problem, so a new use needs a reason here.
 var stateDirUseReasons = map[string]string{
-	"internal/daemon/daemon.go removeStaleTemp":   "removes the temporary files that a crash left, so it names no store",
-	"internal/fleet/state.go Manager.hasSetAside": "lists the folder to see whether a file was set aside, so it names no store",
+	"internal/daemon/daemon.go removeStaleTemp":              "removes the temporary files that a crash left, so it names no store",
+	"internal/fleet/state.go Manager.hasSetAside":            "lists the folder to see whether a file was set aside, so it names no store",
+	"internal/config/layout.go Layout.ensureState":           "makes the state folder, so it names no store",
+	"internal/config/layout.go Layout.ensure":                "makes every folder of the home, so it names no store",
+	"internal/config/home_private.go HomePrivacy.knownNames": "lists the folders that the privacy check protects, so it names no store",
 }
 
-// skippedStateDirs are the folders that the scan does not read. internal/config
-// defines the folder, and internal/doctor holds the copy that the test checks.
-var skippedStateDirs = []string{"internal/config", "internal/doctor"}
+// pathFieldUseReasons names each use of a path field that is not a join with a
+// file name. The key is the file and the function, as the scan names them. No
+// place needs one today.
+var pathFieldUseReasons = map[string]string{}
+
+// configPkg is the package that defines the state folder. A function of it that
+// joins the folder with a name is a problem, because the scan must see every
+// name of the folder.
+const configPkg = "internal/config"
+
+// skippedStateDirs are the folders that the scan does not read. internal/doctor
+// holds the copy of the list that the test checks.
+var skippedStateDirs = []string{"internal/doctor"}
 
 // scanFile is one file of a product package, with its imports of Spork
 // packages. The import names are the alias, or the last part of the path.
@@ -33,7 +46,11 @@ type scanFile struct {
 	rel     string
 	ast     *ast.File
 	imports map[string]string
+	fset    *token.FileSet
 }
+
+// line returns the line of a node in the file.
+func (f *scanFile) line(n ast.Node) int { return f.fset.Position(n.Pos()).Line }
 
 // scanPkg is one product package: its constants with a string value, and its
 // files.
@@ -191,7 +208,7 @@ func (s *scanner) load(rel string) (*scanPkg, error) {
 		if err != nil {
 			return nil, fmt.Errorf("parse %s/%s: %w", rel, e.Name(), err)
 		}
-		p.files = append(p.files, &scanFile{rel: rel + "/" + e.Name(), ast: f, imports: s.imports(f)})
+		p.files = append(p.files, &scanFile{rel: rel + "/" + e.Name(), ast: f, imports: s.imports(f), fset: fset})
 		collectConsts(f, p.consts)
 	}
 	s.pkgs[rel] = p
@@ -243,8 +260,10 @@ func collectConsts(f *ast.File, consts map[string]string) {
 }
 
 // resolve returns the value of a file name: a string literal, a constant of the
-// package, or a constant of a Spork package that the file imports.
-func (s *scanner) resolve(p *scanPkg, f *scanFile, e ast.Expr) (string, bool) {
+// package, or a constant of a Spork package that the file imports. A name that
+// the enclosing function declares is not a constant, even when a constant of
+// the package has the same name.
+func (s *scanner) resolve(p *scanPkg, f *scanFile, locals map[string]bool, e ast.Expr) (string, bool) {
 	switch x := e.(type) {
 	case *ast.BasicLit:
 		if x.Kind != token.STRING {
@@ -253,6 +272,9 @@ func (s *scanner) resolve(p *scanPkg, f *scanFile, e ast.Expr) (string, bool) {
 		v, err := strconv.Unquote(x.Value)
 		return v, err == nil
 	case *ast.Ident:
+		if locals[x.Name] {
+			return "", false
+		}
 		v, ok := p.consts[x.Name]
 		return v, ok
 	case *ast.SelectorExpr:
@@ -276,15 +298,70 @@ func (s *scanner) resolve(p *scanPkg, f *scanFile, e ast.Expr) (string, bool) {
 
 // walk calls visit for each node of the file, with the location of its
 // declaration: the file and the function, such as "internal/x/y.go Type.Method".
-func (f *scanFile) walk(visit func(loc string, n ast.Node) bool) {
+// It also gives the names that the function declares.
+func (f *scanFile) walk(visit func(loc string, locals map[string]bool, n ast.Node) bool) {
 	for _, decl := range f.ast.Decls {
 		fn := "package level"
+		var locals map[string]bool
 		if fd, ok := decl.(*ast.FuncDecl); ok {
 			fn = funcName(fd)
+			locals = localNames(fd)
 		}
 		loc := f.rel + " " + fn
-		ast.Inspect(decl, func(n ast.Node) bool { return visit(loc, n) })
+		ast.Inspect(decl, func(n ast.Node) bool { return visit(loc, locals, n) })
 	}
+}
+
+// localNames returns the names that a function declares: its receiver,
+// parameters and results, and the names that its body and its literals declare
+// with :=, var, const or range.
+func localNames(fd *ast.FuncDecl) map[string]bool {
+	names := map[string]bool{}
+	addFields := func(fl *ast.FieldList) {
+		if fl == nil {
+			return
+		}
+		for _, field := range fl.List {
+			for _, id := range field.Names {
+				names[id.Name] = true
+			}
+		}
+	}
+	addFields(fd.Recv)
+	addFields(fd.Type.Params)
+	addFields(fd.Type.Results)
+	if fd.Body == nil {
+		return names
+	}
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.AssignStmt:
+			if x.Tok == token.DEFINE {
+				for _, e := range x.Lhs {
+					if id, ok := e.(*ast.Ident); ok {
+						names[id.Name] = true
+					}
+				}
+			}
+		case *ast.ValueSpec:
+			for _, id := range x.Names {
+				names[id.Name] = true
+			}
+		case *ast.RangeStmt:
+			if x.Tok == token.DEFINE {
+				for _, e := range []ast.Expr{x.Key, x.Value} {
+					if id, ok := e.(*ast.Ident); ok {
+						names[id.Name] = true
+					}
+				}
+			}
+		case *ast.FuncLit:
+			addFields(x.Type.Params)
+			addFields(x.Type.Results)
+		}
+		return true
+	})
+	return names
 }
 
 // funcName returns the name of a function, with its receiver type for a method.
@@ -339,7 +416,7 @@ func (s *scanner) scanPackage(p *scanPkg) {
 		all := map[*ast.CallExpr]string{}
 		handled := map[*ast.CallExpr]bool{}
 		var fields []fieldUse
-		f.walk(func(loc string, n ast.Node) bool {
+		f.walk(func(loc string, locals map[string]bool, n ast.Node) bool {
 			switch x := n.(type) {
 			case *ast.CallExpr:
 				if call, ok := stateDirCall(x); ok {
@@ -353,8 +430,11 @@ func (s *scanner) scanPackage(p *scanPkg) {
 					return true
 				}
 				handled[call] = true
-				if name, ok := s.resolve(p, f, x.Args[1]); ok && name != "" {
+				if name, ok := s.resolve(p, f, locals, x.Args[1]); ok && name != "" {
 					s.names[name] = append(s.names[name], loc)
+					if p.rel == configPkg {
+						s.problem = append(s.problem, fmt.Sprintf("%s line %d: a function of %s joins the state folder with %s; add the file to the check, or list the place with its reason", loc, f.line(x), configPkg, name))
+					}
 				} else {
 					s.problem = append(s.problem, loc+": the name of the state file is not a literal or a constant")
 				}
@@ -413,8 +493,9 @@ func (s *scanner) fieldNames(fu fieldUse) {
 		return
 	}
 	found := false
+	joined := map[*ast.SelectorExpr]bool{}
 	for _, f := range q.files {
-		f.walk(func(loc string, n ast.Node) bool {
+		f.walk(func(loc string, locals map[string]bool, n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok || !filepathJoin(call) {
 				return true
@@ -423,11 +504,26 @@ func (s *scanner) fieldNames(fu fieldUse) {
 			if !ok || sel.Sel.Name != fu.field {
 				return true
 			}
+			joined[sel] = true
 			found = true
-			if name, ok := s.resolve(q, f, call.Args[1]); ok && name != "" {
+			if name, ok := s.resolve(q, f, locals, call.Args[1]); ok && name != "" {
 				s.names[name] = append(s.names[name], loc)
 			} else {
 				s.problem = append(s.problem, loc+": the name of the state file is not a literal or a constant")
+			}
+			return true
+		})
+	}
+	// A copy of the field, or any other use of it, hides a name from the join
+	// scan. Such a use is a problem unless a reason names its place.
+	for _, f := range q.files {
+		f.walk(func(loc string, _ map[string]bool, n ast.Node) bool {
+			sel, ok := n.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != fu.field || joined[sel] {
+				return true
+			}
+			if _, listed := pathFieldUseReasons[loc]; !listed {
+				s.problem = append(s.problem, fmt.Sprintf("%s line %d: the field %s of %s is used other than as the first argument of filepath.Join; add the file to the check, or list the place with its reason", loc, f.line(sel), fu.field, fu.typeRel))
 			}
 			return true
 		})
@@ -499,8 +595,7 @@ func TestTheDoctorKnowsTheNamesOfTheUsageDays(t *testing.T) {
 // TestTheScanSeesARenamedStateFile plants a small repository and checks each
 // kind of join that the scan follows, and the two uses that it refuses.
 func TestTheScanSeesARenamedStateFile(t *testing.T) {
-	root := t.TempDir()
-	files := map[string]string{
+	root := plantRepo(t, map[string]string{
 		"go.mod": "module example.test/repo\n\ngo 1.26\n",
 		"internal/alpha/alpha.go": `package alpha
 
@@ -546,16 +641,7 @@ type Store struct{ Dir string }
 
 func (s Store) open() string { return filepath.Join(s.Dir, "store-file.json") }
 `,
-	}
-	for rel, text := range files {
-		path := filepath.Join(root, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	})
 
 	names, problems, err := stateFileNames(root)
 	if err != nil {
@@ -578,4 +664,138 @@ func (s Store) open() string { return filepath.Join(s.Dir, "store-file.json") }
 			t.Errorf("unexpected problem %q", p)
 		}
 	}
+}
+
+// plantRepo writes the files of a small repository into a new temporary folder,
+// and returns the folder. A key is a path in the repository, and its value is the
+// text of the file.
+func plantRepo(t *testing.T, files map[string]string) string {
+	t.Helper()
+	root := t.TempDir()
+	for rel, text := range files {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+// onlyProblem fails the test unless problems holds exactly one problem and it
+// holds each part.
+func onlyProblem(t *testing.T, problems []string, parts ...string) {
+	t.Helper()
+	if len(problems) != 1 {
+		t.Fatalf("problems = %q, want one problem", problems)
+	}
+	for _, part := range parts {
+		if !strings.Contains(problems[0], part) {
+			t.Errorf("problem %q does not hold %q", problems[0], part)
+		}
+	}
+}
+
+// TestTheScanSeesACopiedFolder plants a copy of a path field. The copy hides a
+// name from the join scan, so the scan reports the use of the field.
+func TestTheScanSeesACopiedFolder(t *testing.T) {
+	root := plantRepo(t, map[string]string{
+		"go.mod": "module example.test/repo\n\ngo 1.26\n",
+		"internal/alpha/alpha.go": `package alpha
+
+import (
+	"path/filepath"
+
+	gm "example.test/repo/internal/gamma"
+)
+
+type stateDirer interface{ StateDir() string }
+
+func open(l stateDirer) gm.Store { return gm.Store{Dir: l.StateDir()} }
+
+var _ = filepath.Join
+`,
+		"internal/gamma/gamma.go": `package gamma
+
+import "path/filepath"
+
+type Store struct{ Dir string }
+
+func (s Store) Join() string { return filepath.Join(s.Dir, "joined.json") }
+
+func (s Store) Copy() string {
+	folder := s.Dir
+	return filepath.Join(folder, "copied.json")
+}
+`,
+	})
+	names, problems, err := stateFileNames(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := names["joined.json"]; !ok {
+		t.Errorf("names = %v, want joined.json", names)
+	}
+	onlyProblem(t, problems, "gamma.go Store.Copy line", "the field Dir")
+}
+
+// TestTheScanSeesAConfigPath plants a join of the state folder in the package
+// that defines the folder. The scan reads every join there, so it reports one
+// outside Layout.StateDir.
+func TestTheScanSeesAConfigPath(t *testing.T) {
+	root := plantRepo(t, map[string]string{
+		"go.mod": "module example.test/repo\n\ngo 1.26\n",
+		"internal/config/layout.go": `package config
+
+import "path/filepath"
+
+type Layout struct{ Home string }
+
+func (l Layout) StateDir() string { return filepath.Join(l.Home, "state") }
+
+func (l Layout) Notes() string { return filepath.Join(l.StateDir(), "notes.json") }
+`,
+	})
+	_, problems, err := stateFileNames(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	onlyProblem(t, problems, "layout.go Layout.Notes line", "notes.json")
+}
+
+// TestTheScanSeesAShadowedName plants a local name that has the name of a
+// constant. The local name is not the constant, so the scan refuses it, and a
+// name without a local is still read.
+func TestTheScanSeesAShadowedName(t *testing.T) {
+	root := plantRepo(t, map[string]string{
+		"go.mod": "module example.test/repo\n\ngo 1.26\n",
+		"internal/alpha/alpha.go": `package alpha
+
+import "path/filepath"
+
+const kept = "kept.json"
+
+type stateDirer interface{ StateDir() string }
+
+func shadowed(l stateDirer) {
+	kept := "other.json"
+	_ = filepath.Join(l.StateDir(), kept)
+}
+
+func constant(l stateDirer) { _ = filepath.Join(l.StateDir(), kept) }
+`,
+	})
+	names, problems, err := stateFileNames(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := names["kept.json"]; !ok {
+		t.Errorf("names = %v, want kept.json from the constant", names)
+	}
+	if _, ok := names["other.json"]; ok {
+		t.Errorf("names = %v, want no other.json", names)
+	}
+	onlyProblem(t, problems, "alpha.go shadowed", "not a literal or a constant")
 }

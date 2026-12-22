@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -122,6 +123,49 @@ func TestUsageClearAnswersNoContent(t *testing.T) {
 
 	fake.err = errors.New("the disk is gone")
 	wantError(t, h.serve(request(http.MethodPost, "/api/v1/usage/clear", withBearer(session))), http.StatusInternalServerError, "internal_error")
+}
+
+// keptError is the error of a clear that leaves files of the history. It has
+// the method that the API reads.
+type keptError struct{ files []string }
+
+func (e keptError) Error() string       { return "clear the usage history: files stay" }
+func (e keptError) KeptFiles() []string { return e.files }
+
+// TestUsageClearNamesTheFileThatStays proves that a clear which leaves files
+// answers 503 with the code usage_not_cleared, the names in detail.files, and a
+// message that says what stays.
+func TestUsageClearNamesTheFileThatStays(t *testing.T) {
+	one := []string{`history\usage-2031-03-04.jsonl`}
+	three := []string{`history\usage-2031-03-02.jsonl`, `history\usage-2031-03-03.jsonl`, `history\usage-2031-03-04.jsonl`}
+	tests := []struct {
+		name    string
+		files   []string
+		message string
+	}{
+		{"one file", one, `It could not delete the file history\usage-2031-03-04.jsonl in its home folder.`},
+		{"three files", three, `It could not delete 3 files in its home folder, such as history\usage-2031-03-02.jsonl.`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake := &fakeUsage{err: keptError{tt.files}}
+			h, session := usageHarness(t, fake)
+			info := wantError(t, h.serve(request(http.MethodPost, "/api/v1/usage/clear", withBearer(session))),
+				http.StatusServiceUnavailable, apitypes.CodeUsageNotCleared)
+			files, _ := info.Detail["files"].([]any)
+			if len(files) != len(tt.files) {
+				t.Fatalf("detail.files = %v, want %q", info.Detail["files"], tt.files)
+			}
+			for i, want := range tt.files {
+				if files[i] != want {
+					t.Errorf("detail.files[%d] = %v, want %q", i, files[i], want)
+				}
+			}
+			if !strings.Contains(info.Message, tt.message) {
+				t.Errorf("message = %q, want it to hold %q", info.Message, tt.message)
+			}
+		})
+	}
 }
 
 func TestUsageWithoutTheServiceIsNotAvailable(t *testing.T) {

@@ -1271,7 +1271,7 @@ export const table = {
   "usage.clear.title": "Clear the usage history?",
   "usage.clear.body": "This removes the request log and every hourly total from this machine. It cannot be undone.",
   "usage.cleared": "Cleared. The request log and the usage history are empty.",
-  "usage.clear.failed": "The usage history was not cleared.",
+  "usage.clear.failed": "Spork did not clear all of the usage history.",
   "usage.notAvailable.title": "Usage is not available",
   "usage.notAvailable.body":
     "Usage recording is unavailable. Start Spork again. Check the daemon log for a start failure.",

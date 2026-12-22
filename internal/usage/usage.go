@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
 	"sync"
 	"time"
 
@@ -177,6 +178,9 @@ type Recorder struct {
 	log       *slog.Logger
 	// readFile reads a history file. Nil means the system.
 	readFile func(path string) ([]byte, error)
+	// remove deletes a history file in a clear. It is os.Remove, and a test
+	// replaces it.
+	remove func(path string) error
 
 	mu sync.Mutex
 	// ring holds the last requests. next is the place of the next one, and
@@ -203,6 +207,7 @@ func New(opts Options) (*Recorder, error) {
 		now:       opts.Now,
 		log:       opts.Logger,
 		readFile:  opts.ReadFile,
+		remove:    os.Remove,
 		days:      map[string]*day{},
 	}
 	if r.retention <= 0 {

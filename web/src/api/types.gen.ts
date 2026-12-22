@@ -2753,6 +2753,12 @@ export const CodeNotAvailable = "not_available";
  * in the home folder, such as state\prep.json. The status is 503.
  */
 export const CodeStateUnreadable = "state_unreadable";
+/**
+ * CodeUsageNotCleared: a clear of the usage history left at least one
+ * file. The request log is empty, and the other days are gone. Detail
+ * holds "files", the names in the home folder. The status is 503.
+ */
+export const CodeUsageNotCleared = "usage_not_cleared";
 
 //////////
 // source: events.go

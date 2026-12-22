@@ -346,7 +346,9 @@ While `state\prep.json` cannot be read, **Prep** on the **Models** page shows th
 3. Check that your account can read the file.
 4. Run `spork doctor --check stores-readable`. The finding names up to 20 files that cannot be read, and it counts the rest. The check also reads `run\admin.token` and `run\password.json`, and it shows no content of either.
 
-While Spork cannot read a day of the usage history, a view that includes the day shows this error. **Clear usage** deletes that day too. If another program holds the file, the day can stay, and the page says that the history was not cleared.
+While Spork cannot read a day of the usage history, a view that includes the day shows this error. **Clear usage** deletes that day too.
+
+If another program holds the file, the day stays. The page then names the file, and the other days are deleted.
 
 While `run\password.json` cannot be read, a workbench on another device, a sign-in with the
 password, and a login code from another device get this code. No session ends. The workbench on

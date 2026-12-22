@@ -241,9 +241,9 @@ its counts in memory until the file can be read. The Doctor check `stores-readab
 and the usage days too. It names up to 20 files that cannot be read, and it counts the rest.
 An error of a failed write names the file in the home folder and never its full path.
 
-A stop writes the last uses of the API keys that still wait in memory, after the gateway has stopped. It tries a held file for about one second. When the file still cannot be read, it stays as it is, and those uses are lost. A clear of the usage history also deletes a day that was not read, because the person asked for it. A day that another program holds can stay, and the clear then answers an error. See decision D1409.
+A stop writes the last uses of the API keys that still wait in memory, after the gateway has stopped. It tries a held file for about one second. When the file still cannot be read, it stays as it is, and those uses are lost. A clear of the usage history also deletes a day that was not read, because the person asked for it. A day that another program holds can stay. The clear then deletes the other days and answers 503 `usage_not_cleared` with the names of the files that stay. See decision D1409.
 
-The download list is read again every 2 seconds while it cannot be read. Until then each download route and the delete of a model answer `state_unreadable`.
+The download list is read again every 2 seconds while it cannot be read. Until then each download route and the delete of a model answer `state_unreadable`. A save of the list that fails is tried again every 2 seconds.
 
 A download whose side file cannot be read stops and keeps its part file. A damaged side file starts the download from zero.
 
