@@ -867,6 +867,34 @@ export interface ChatRequest {
    * out when the model decides, and for an instance without ThinkingSwitch.
    */
   reasoning_effort?: string;
+  /**
+   * ReturnProgress asks for ChatChunk.PromptProgress while the engine reads
+   * the prompt. The workbench sets it only for an instance whose
+   * ReportsPromptProgress is true, and leaves it out otherwise.
+   */
+  return_progress?: boolean;
+}
+/**
+ * ChatPromptProgress is how much of the prompt the engine has read.
+ */
+export interface ChatPromptProgress {
+  /**
+   * Total is the number of tokens of the prompt.
+   */
+  total: number /* int */;
+  /**
+   * Cache is the number of tokens that came from the cache of the engine.
+   */
+  cache: number /* int */;
+  /**
+   * Processed is the number of tokens read so far, Cache included.
+   */
+  processed: number /* int */;
+  /**
+   * TimeMS is the time that the engine has spent on the prompt, in
+   * milliseconds.
+   */
+  time_ms: number /* int */;
 }
 /**
  * ChatDelta is the new part of the reply in one ChatChunk.
@@ -972,6 +1000,11 @@ export interface ChatChunk {
    * Error is set by an engine that fails in the middle of a stream.
    */
   error?: ChatFault;
+  /**
+   * PromptProgress is set in the chunks before the first token, when
+   * ChatRequest.ReturnProgress asked for it.
+   */
+  prompt_progress?: ChatPromptProgress;
 }
 /**
  * ChatStreamDone is the data of the last event of a streamed chat answer.
@@ -3772,6 +3805,12 @@ export interface Instance {
    * instance is ready, and when Spork does not know.
    */
   thinking_switch: boolean;
+  /**
+   * ReportsPromptProgress says whether the engine takes
+   * ChatRequest.ReturnProgress. It is false for an instance that an earlier
+   * version of Spork started.
+   */
+  reports_prompt_progress: boolean;
   /**
    * Failure says why the instance ended, when it did not end by a stop
    * that somebody asked for. It is always set in the state failed. In the

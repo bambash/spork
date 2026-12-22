@@ -2,9 +2,9 @@ import { afterEach, describe, expect, test } from "vitest";
 
 import { ApiError } from "../../api/errors";
 import { signedInApi, type TestApi } from "../../test/api";
-import { chatEnd, chatEvent, ChatStream, FakeDaemon, textChunk } from "../../test/fakeDaemon";
+import { chatEnd, chatEvent, ChatStream, FakeDaemon, progressChunk, textChunk } from "../../test/fakeDaemon";
 import { settleUntil } from "../../test/sessionEnv";
-import { chatRequest, readChunk, speedOf, splitThinking, streamChat, type ChatOutcome } from "./chatStream";
+import { chatRequest, progressOf, readChunk, speedOf, splitThinking, streamChat, type ChatOutcome } from "./chatStream";
 import { NO_SETTINGS } from "./chatSettings";
 
 let current: TestApi | null = null;
@@ -27,6 +27,7 @@ describe("readChunk", () => {
       finishReason: null,
       completionTokens: null,
       fault: null,
+      progress: null,
     });
     expect(readChunk({ choices: [{ index: 0, delta: {}, finish_reason: "length" }] })).toEqual({
       content: null,
@@ -34,6 +35,7 @@ describe("readChunk", () => {
       finishReason: "length",
       completionTokens: null,
       fault: null,
+      progress: null,
     });
     expect(readChunk({ choices: [], usage: { prompt_tokens: 5, completion_tokens: 9, total_tokens: 14 } })).toEqual({
       content: null,
@@ -41,6 +43,7 @@ describe("readChunk", () => {
       finishReason: null,
       completionTokens: 9,
       fault: null,
+      progress: null,
     });
   });
 
@@ -66,9 +69,36 @@ describe("readChunk", () => {
         finishReason: null,
         completionTokens: null,
         fault: null,
+        progress: null,
       });
     },
   );
+});
+
+describe("progressOf", () => {
+  test("reads a report of the prompt", () => {
+    expect(readChunk(progressChunk(3, 10, 1)).progress).toEqual({ total: 10, cache: 1, processed: 3, time_ms: 0 });
+    expect(progressOf({ total: 4, cache: 0, processed: 4, time_ms: 25 })).toEqual({
+      total: 4,
+      cache: 0,
+      processed: 4,
+      time_ms: 25,
+    });
+  });
+
+  test.each([
+    ["a total of 0", { total: 0, cache: 0, processed: 0, time_ms: 0 }],
+    ["a count above the total", { total: 10, cache: 0, processed: 11, time_ms: 0 }],
+    ["a cache above the total", { total: 10, cache: 11, processed: 11, time_ms: 0 }],
+    ["a negative count", { total: 10, cache: 0, processed: -1, time_ms: 0 }],
+    ["an infinite count", { total: Infinity, cache: 0, processed: 0, time_ms: 0 }],
+    ["a missing field", { total: 10, cache: 0, processed: 3 }],
+    ["a text in place of a count", { total: 10, cache: 0, processed: "3", time_ms: 0 }],
+    ["no object", 7],
+  ])("ignores a report with %s", (_, value) => {
+    expect(progressOf(value)).toBeNull();
+    expect(readChunk({ choices: [], prompt_progress: value }).progress).toBeNull();
+  });
 });
 
 describe("speedOf", () => {
@@ -91,6 +121,12 @@ describe("chatRequest", () => {
       temperature: 0,
       max_tokens: 64,
     });
+  });
+
+  test("asks for the reports of the prompt only when the instance takes them", () => {
+    expect(chatRequest("demo-chat", [], NO_SETTINGS, true)).toMatchObject({ return_progress: true });
+    expect(chatRequest("demo-chat", [], NO_SETTINGS)).not.toHaveProperty("return_progress");
+    expect(chatRequest("demo-chat", [], NO_SETTINGS, false)).not.toHaveProperty("return_progress");
   });
 
   test("asks for a stream with the usage", () => {
@@ -182,6 +218,37 @@ describe("streamChat", () => {
     await expect(pending).resolves.toEqual({ kind: "done", finishReason: "stop", speed: 25 });
     expect(thinking).toEqual(["A", "B"]);
     expect(texts).toEqual(["C"]);
+  });
+
+  test("passes the reports of the prompt in order, and none after the first word", async () => {
+    const daemon = new FakeDaemon();
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const { client } = await setup(daemon);
+    const reports: number[] = [];
+    const texts: string[] = [];
+    const pending = streamChat({
+      client,
+      request: chatRequest("demo-chat", [{ role: "user", content: "Hi" }], NO_SETTINGS, true),
+      signal: new AbortController().signal,
+      onText: (text) => texts.push(text),
+      onProgress: (progress) => reports.push(progress.processed),
+      now: () => 0,
+    });
+
+    await settleUntil(() => daemon.chats.length === 1);
+    stream.send(chatEvent(progressChunk(0, 100)));
+    await settleUntil(() => reports.length === 1);
+    stream.send(chatEvent(progressChunk(40, 100)));
+    await settleUntil(() => reports.length === 2);
+    stream.send(chatEvent(textChunk("A")));
+    await settleUntil(() => texts.length === 1);
+    stream.send(chatEvent(progressChunk(100, 100)));
+    stream.send(chatEnd(3));
+
+    await expect(pending).resolves.toMatchObject({ kind: "done" });
+    expect(reports).toEqual([0, 40]);
+    expect(texts).toEqual(["A"]);
   });
 
   test("takes a stream that ends without [DONE] as cut", async () => {

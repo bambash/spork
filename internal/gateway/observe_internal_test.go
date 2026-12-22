@@ -2,9 +2,11 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 func TestUsageOfEachAPIShape(t *testing.T) {
@@ -115,4 +117,89 @@ func TestTapUnwrapsToTheRealWriter(t *testing.T) {
 	if got := tapOf(rec); got != nil {
 		t.Error("tapOf found a tap where there is none")
 	}
+}
+
+// countingClock returns a time one second later on each read, so a test can
+// see which write took the clock.
+type countingClock struct {
+	base  time.Time
+	reads int
+}
+
+func (c *countingClock) Now() time.Time {
+	c.reads++
+	return c.base.Add(time.Duration(c.reads) * time.Second)
+}
+
+func (c *countingClock) Sleep(context.Context, time.Duration) error { return nil }
+
+func TestTapDoesNotCountAPromptReport(t *testing.T) {
+	const (
+		report = `data: {"choices":[{"delta":{"role":"assistant"}}],"prompt_progress":{"total":9,"cache":0,"processed":3,"time_ms":5}}` + "\n\n"
+		text   = `data: {"choices":[{"delta":{"content":"hi"}}]}` + "\n\n"
+		quoted = `data: {"choices":[{"delta":{"content":"a \"prompt_progress\" word"}}]}` + "\n\n"
+		broke  = `data: {"error":{"message":"the engine stopped","type":"server_error"}}` + "\n\n"
+	)
+	// write sends the writes in order to a tap of an event stream and
+	// returns the tap and the clock.
+	write := func(t *testing.T, writes ...string) (*tap, *countingClock) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		rec.Header().Set("Content-Type", "text/event-stream")
+		clock := &countingClock{base: time.Unix(1000, 0)}
+		tp := &tap{ResponseWriter: rec, clock: clock}
+		for _, w := range writes {
+			if _, err := tp.Write([]byte(w)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return tp, clock
+	}
+
+	t.Run("a report alone is not the first byte", func(t *testing.T) {
+		tp, _ := write(t, report, report, report)
+		if !tp.first.IsZero() || !tp.stream {
+			t.Errorf("first = %v, stream = %v; want no first byte in an event stream", tp.first, tp.stream)
+		}
+	})
+	t.Run("the next text is the first byte", func(t *testing.T) {
+		tp, clock := write(t, report, report, report, text)
+		if want := clock.base.Add(time.Second); !tp.first.Equal(want) {
+			t.Errorf("first = %v, want the time of the text %v", tp.first, want)
+		}
+	})
+	t.Run("a write with a report and a text is the first byte", func(t *testing.T) {
+		tp, _ := write(t, report+text)
+		if tp.first.IsZero() {
+			t.Error("the text in the same write does not count")
+		}
+	})
+	t.Run("a reply text that holds the word does not count as a report", func(t *testing.T) {
+		tp, _ := write(t, quoted)
+		if tp.first.IsZero() {
+			t.Error("a quoted word in a text is not the first byte")
+		}
+	})
+	t.Run("an error after a report is not a first token", func(t *testing.T) {
+		tp, _ := write(t, report, broke)
+		if !tp.first.IsZero() {
+			t.Errorf("first = %v, want none for a stream that failed after its report", tp.first)
+		}
+	})
+	t.Run("an error with no report is still the first byte", func(t *testing.T) {
+		tp, _ := write(t, broke)
+		if tp.first.IsZero() {
+			t.Error("an error without a report is not counted, as before")
+		}
+	})
+	t.Run("a report in a whole reply is not a stream", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		tp := &tap{ResponseWriter: rec, clock: &countingClock{base: time.Unix(1000, 0)}}
+		if _, err := tp.Write([]byte(`{"prompt_progress":{"total":1}}`)); err != nil {
+			t.Fatal(err)
+		}
+		if tp.first.IsZero() {
+			t.Error("a whole reply with the word counts no first byte")
+		}
+	})
 }

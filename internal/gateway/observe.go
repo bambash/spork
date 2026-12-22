@@ -40,8 +40,9 @@ type Finished struct {
 	// Stream says whether the reply was an event stream.
 	Stream bool
 	// FirstByte is the time from Start to the first byte of the reply of
-	// the engine. A keep-alive comment of a load does not count. It is 0
-	// when no byte came.
+	// the engine. A keep-alive comment of a load does not count, and a chunk
+	// that only reports the prompt does not count. It is 0 when no byte
+	// came.
 	FirstByte time.Duration
 	// Total is the time from Start to the end of the reply.
 	Total time.Duration
@@ -76,10 +77,13 @@ type TokenCounts struct {
 type tap struct {
 	http.ResponseWriter
 	clock Clock
-	// first is when the first byte of the engine's reply passed.
+	// first is when the first byte of the engine's reply passed. A chunk
+	// that only reports the prompt does not count.
 	first time.Time
 	// stream says whether the reply is an event stream.
 	stream bool
+	// reported says that the stream has sent a report of the prompt.
+	reported bool
 	// head and tail are the first and the last bytes of the reply.
 	head, tail []byte
 	// loadFrom and loadDone are when the wait for a load began and ended.
@@ -116,9 +120,11 @@ func (t *tap) Write(b []byte) (int, error) {
 
 // see keeps the time of the first byte, the head and the tail.
 func (t *tap) see(b []byte) {
-	if t.first.IsZero() {
-		t.first = t.clock.Now()
+	if len(t.head) == 0 {
 		t.stream = strings.HasPrefix(t.Header().Get("Content-Type"), "text/event-stream")
+	}
+	if t.first.IsZero() && !t.reportOnly(b) {
+		t.first = t.clock.Now()
 	}
 	if room := tapHead - len(t.head); room > 0 {
 		t.head = append(t.head, b[:min(room, len(b))]...)
@@ -131,6 +137,21 @@ func (t *tap) see(b []byte) {
 		t.tail = append(t.tail[:0], t.tail[over:]...)
 	}
 	t.tail = append(t.tail, b...)
+}
+
+// reportOnly says whether a write holds only the report of the prompt, or an
+// error that follows a report. Neither is a token, so neither is the first
+// byte of the reply.
+func (t *tap) reportOnly(b []byte) bool {
+	if !t.stream {
+		return false
+	}
+	last := lastEventOf(b)
+	if bytes.Contains(last, promptProgressKey) {
+		t.reported = true
+		return true
+	}
+	return t.reported && bytes.Contains(last, errorKey)
 }
 
 // Unwrap gives the real writer to http.ResponseController, which flushes a
@@ -285,6 +306,15 @@ func (b *usageBlock) fill(other usageBlock) {
 // JSON text a quote is escaped, so a text of a reply that holds the word
 // with quotes reads \"usage\" and does not match.
 var usageKey = []byte(`"usage"`)
+
+// promptProgressKey is the key of a report of the prompt. A text of a reply
+// cannot match it, for the same reason as usageKey.
+var promptProgressKey = []byte(`"prompt_progress"`)
+
+// errorKey is the key of an error object in a stream. It is used only after
+// a report of the prompt, so that a stream that fails while it reads is not
+// counted as a first token.
+var errorKey = []byte(`"error"`)
 
 // findUsage returns the first usage object in data that decodes and holds a
 // count, searched from the end when last is true. An object that is cut off
