@@ -212,6 +212,31 @@ func (m *Manager) checkKeptSupport(ctx context.Context, modelID string) error {
 	return unsupportedLoadError(modelID, m.clock.Now())
 }
 
+// PrepareLoad finds the engine copy that a load on demand of the model takes,
+// and checks that the copy knows the architecture of the model. The gateway
+// calls it before it waits for the replies of the model that runs, so a load
+// that cannot start disturbs no reply. It can search for a copy, which runs a
+// program of the copy, and the search result is kept for the start. It starts
+// and stops no engine.
+//
+// It returns the unsupported *LoadError, marked, when the copy does not know
+// the architecture, and the error of the start when no copy or no model is
+// found. It returns nil when the fleet cannot tell. The start checks again,
+// because the copy can change after this call.
+func (m *Manager) PrepareLoad(ctx context.Context, modelID string) error {
+	found, err := m.resolve(ctx, modelID)
+	if err != nil {
+		return err
+	}
+	if found.model.Kind.IsDraft() {
+		return errModelIsDraft(modelID)
+	}
+	if m.checkSupport(ctx, found) != nil {
+		return unsupportedLoadError(modelID, m.clock.Now())
+	}
+	return nil
+}
+
 // keptTarget returns the model, its adapter and the kept copy of its engine.
 // It reports false when any of them is missing. The errors are not returned:
 // a start of the model reports them with their codes.
