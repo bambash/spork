@@ -3,6 +3,7 @@ package advisor
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -37,12 +38,17 @@ var allCodes = []Code{
 	"setting_refused", "port_in_use", "crash", "unknown",
 }
 
-func TestAdviseEveryRule(t *testing.T) {
-	tests := []struct {
-		code    Code
-		in      Input
-		certain bool
-	}{
+// ruleCase is an input that must get the code, and whether its advice is certain.
+type ruleCase struct {
+	code    Code
+	in      Input
+	certain bool
+}
+
+// ruleCases returns one input for each rule. The inputs name no system, so the
+// Windows texts apply to them. TestAdviseEveryRule runs them on every system.
+func ruleCases() []ruleCase {
+	return []ruleCase{
 		{"library_wrong_processor", Input{Engine: engine.LlamaCpp, Class: engine.ExitMissingLibrary, ExitCode: exitWrongProcessor, ExitKnown: true}, true},
 		{"model_not_supported", Input{Engine: engine.Basalt, Class: engine.ExitRefusedSetting, ExitCode: 2, ExitKnown: true}, false},
 		{"ready_timeout", Input{Engine: engine.Basalt, Failure: apitypes.FailureReadyTimeout, Class: engine.ExitUnknown}, true},
@@ -66,21 +72,33 @@ func TestAdviseEveryRule(t *testing.T) {
 		{"crash", Input{Engine: engine.LlamaCpp, Class: engine.ExitCrash, ExitCode: -1, ExitKnown: true}, true},
 		{"unknown", Input{Engine: engine.Basalt, Class: engine.ExitUnknown, ExitCode: 1, ExitKnown: true}, false},
 	}
-	for _, tc := range tests {
-		t.Run(string(tc.code), func(t *testing.T) {
-			in := tc.in
-			in.LogTail = excerpt(t, tc.code)
-			got := Advise(in)
-			if got.Code != tc.code {
-				t.Fatalf("code = %q, want %q", got.Code, tc.code)
-			}
-			if got.Certain != tc.certain {
-				t.Errorf("certain = %v, want %v", got.Certain, tc.certain)
-			}
-			if got.Cause == "" || got.NextStep == "" || got.Action == ActionNone {
-				t.Errorf("advice is incomplete: %+v", got)
-			}
-		})
+}
+
+// TestAdviseEveryRule holds the code and the certainty of each rule on every
+// system. The system changes the texts, never the cause.
+func TestAdviseEveryRule(t *testing.T) {
+	for _, goos := range []string{"", "windows", "linux"} {
+		label := goos
+		if label == "" {
+			label = "unset"
+		}
+		for _, tc := range ruleCases() {
+			t.Run(label+"/"+string(tc.code), func(t *testing.T) {
+				in := tc.in
+				in.GOOS = goos
+				in.LogTail = excerpt(t, tc.code)
+				got := Advise(in)
+				if got.Code != tc.code {
+					t.Fatalf("code = %q, want %q", got.Code, tc.code)
+				}
+				if got.Certain != tc.certain {
+					t.Errorf("certain = %v, want %v", got.Certain, tc.certain)
+				}
+				if got.Cause == "" || got.NextStep == "" || got.Action == ActionNone {
+					t.Errorf("advice is incomplete: %+v", got)
+				}
+			})
+		}
 	}
 }
 
@@ -514,19 +532,216 @@ func TestDriverBranch(t *testing.T) {
 		}
 	}
 	tooOld := []struct {
+		goos    string
 		version string
 		want    bool
 	}{
-		{"616.02", false},
-		{"621.12", false},
-		{"612.40", true},
-		{"", false},
-		{"abc", false},
+		{"windows", "616.02", false},
+		{"windows", "621.12", false},
+		{"windows", "612.40", true},
+		{"windows", "", false},
+		{"windows", "abc", false},
+		{"linux", "579.99", true},
+		{"linux", "580.65.06", false},
+		{"linux", "612.40", false},
+		{"linux", "", false},
 	}
 	for _, tc := range tooOld {
-		if got := driverTooOld(Facts{DriverVersion: tc.version}); got != tc.want {
-			t.Errorf("driverTooOld(%q) = %v, want %v", tc.version, got, tc.want)
+		if got := driverTooOld(tc.goos, Facts{DriverVersion: tc.version}); got != tc.want {
+			t.Errorf("driverTooOld(%q, %q) = %v, want %v", tc.goos, tc.version, got, tc.want)
 		}
+	}
+}
+
+// textCase holds the texts and the action of one rule on one system.
+type textCase struct {
+	code             Code
+	cause            string
+	causeProbably    string
+	nextStep         string
+	nextStepProbably string
+	action           Action
+	fieldNote        string
+}
+
+// textOf returns the texts of the rule.
+func textOf(r Rule) textCase {
+	return textCase{
+		code:             r.Code,
+		cause:            r.Cause,
+		causeProbably:    r.CauseProbably,
+		nextStep:         r.NextStep,
+		nextStepProbably: r.NextStepProbably,
+		action:           r.Action,
+		fieldNote:        r.FieldNote,
+	}
+}
+
+// windowsTexts holds the texts of the rules that have a Linux text, as they are
+// on Windows. A change here is a change for people on Windows.
+var windowsTexts = []textCase{
+	{code: "library_wrong_processor", cause: "A library of the engine is built for another processor.", nextStep: "Install the engine again, from a build for Windows on Arm.", action: ActionEngines},
+	{code: "gpu_memory", cause: "The model and its context probably did not fit in the GPU memory. Or Windows could not promise the GPU memory, because the page file is too small.", nextStep: "Load it again with a shorter context.", action: ActionLaunchSettings, fieldNote: "FN-07"},
+	{code: "locked_ram", cause: "The driver refused to lock the RAM that the engine asked for. It locks only part of the RAM that Windows sees.", nextStep: "Lower the RAM tier (resident-budget-gib) in the launch settings, and load again.", action: ActionLaunchSettings, fieldNote: "FN-08"},
+	{code: "commit_limit", cause: "Windows reached its commit limit. The RAM and the page file together are too small for this load.", nextStep: "Read the page file finding. Spork does not change the page file for you.", action: ActionDoctor, fieldNote: "FN-07"},
+	{code: "windows_ram", cause: "Windows probably ran out of free RAM while the engine loaded the model.", nextStep: "Close programs that use much RAM, and load the model again.", action: ActionLoadAgain},
+	{code: "cublas_missing", cause: "Basalt cannot load its cuBLAS libraries.", nextStep: "Install Basalt again. The install puts the two libraries beside the program.", action: ActionEngines, fieldNote: "FN-32"},
+	{code: "driver_too_old", cause: "The NVIDIA driver is too old for this engine. Windows on Arm needs driver branch R616 or newer.", causeProbably: "The NVIDIA driver is probably too old for this engine. Windows on Arm needs driver branch R616 or newer.", nextStep: "Update the NVIDIA driver, then load again.", nextStepProbably: "If Doctor also marks the driver, update the NVIDIA driver, then load again.", action: ActionDoctor, fieldNote: "FN-32"},
+	{code: "library_missing", cause: "The engine probably could not load a library that it needs.", nextStep: "Install the engine again.", action: ActionEngines},
+}
+
+// linuxTexts holds the texts of the same rules on Linux.
+var linuxTexts = []textCase{
+	{code: "library_wrong_processor", cause: "A library of the engine is built for another processor.", nextStep: "Install the engine again, from a build for the processor of this machine.", action: ActionEngines},
+	{code: "gpu_memory", cause: "The model and its context probably did not fit in the GPU memory.", nextStep: "Load it again with a shorter context.", action: ActionLaunchSettings},
+	{code: "locked_ram", cause: "The driver refused to lock the RAM that the engine asked for. Under WSL2, the driver limits the RAM that it locks.", nextStep: "Lower the RAM tier (resident-budget-gib) in the launch settings, and load again.", action: ActionLaunchSettings, fieldNote: "FN-78"},
+	{code: "commit_limit", cause: "The system reached its commit limit, so the engine did not get the memory that it asked for.", nextStep: "Close programs that use much memory, and read the memory finding in Doctor. Then load the model again.", action: ActionDoctor, fieldNote: "FN-78"},
+	{code: "windows_ram", cause: "Linux probably ran out of free RAM while the engine loaded the model.", nextStep: "Close programs that use much RAM, and load the model again.", action: ActionLoadAgain},
+	{code: "cublas_missing", cause: "Basalt cannot load its cuBLAS libraries.", nextStep: "Install the CUDA 13 cuBLAS package of your system, then load the model again. The command ldconfig -p must list libcublas.so.13 and libcublasLt.so.13.", action: ActionLoadAgain, fieldNote: "FN-49"},
+	{code: "driver_too_old", cause: "The NVIDIA driver is too old for this engine. Linux needs driver branch R580 or newer.", causeProbably: "The NVIDIA driver is probably too old for this engine. Linux needs driver branch R580 or newer.", nextStep: "Update the NVIDIA driver, then load again. Under WSL2, update it on the host system.", nextStepProbably: "If nvidia-smi shows a driver older than R580, update the NVIDIA driver, then load again. Under WSL2, update it on the host system.", action: ActionLoadAgain, fieldNote: "FN-49"},
+	{code: "library_missing", cause: "The engine probably could not load a library that it needs.", nextStep: "Install the engine again. If the load fails again, install the library that the engine log names on your system.", action: ActionEngines},
+}
+
+// TestWindowsTextsStay pins the texts of Windows. A rule with a Linux text gives
+// the same words on Windows and when no system is named.
+func TestWindowsTextsStay(t *testing.T) {
+	for _, want := range windowsTexts {
+		base := ruleOf(Rules(), want.code)
+		for _, r := range []Rule{base, base.on("windows"), base.on("")} {
+			if got := textOf(r); got != want {
+				t.Errorf("%s:\n got  %+v\n want %+v", want.code, got, want)
+			}
+		}
+	}
+}
+
+// TestLinuxTexts pins the texts of Linux, and the codes that have one.
+func TestLinuxTexts(t *testing.T) {
+	var want, got []Code
+	for _, w := range linuxTexts {
+		want = append(want, w.code)
+		if text := textOf(ruleOf(Rules(), w.code).on("linux")); text != w {
+			t.Errorf("%s on Linux:\n got  %+v\n want %+v", w.code, text, w)
+		}
+	}
+	for _, r := range Rules() {
+		if r.Linux != nil {
+			got = append(got, r.Code)
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("codes with a Linux text = %v, want %v", got, want)
+	}
+}
+
+// TestLinuxTextsAreComplete holds for each Linux text: the cause, the next step
+// and the action are set, an uncertain cause says probably, and a probable
+// variant is set on Linux when it is set on Windows.
+func TestLinuxTextsAreComplete(t *testing.T) {
+	for _, r := range Rules() {
+		if r.Linux == nil {
+			continue
+		}
+		l := r.on("linux")
+		if l.Cause == "" || l.NextStep == "" || l.Action == ActionNone {
+			t.Errorf("rule %s: the Linux text is incomplete: %+v", r.Code, *r.Linux)
+		}
+		if !r.Certain && !strings.Contains(l.Cause, "probably") && !strings.Contains(l.Cause, "does not know") {
+			t.Errorf("rule %s is not certain, so its Linux cause must say probably: %q", r.Code, l.Cause)
+		}
+		if r.CauseProbably != "" && l.CauseProbably == "" {
+			t.Errorf("rule %s has a probable cause on Windows and none on Linux", r.Code)
+		}
+		if r.NextStepProbably != "" && l.NextStepProbably == "" {
+			t.Errorf("rule %s has a probable next step on Windows and none on Linux", r.Code)
+		}
+	}
+}
+
+// TestNoAdviceNamesWindowsOnLinux holds on Linux: no rule text, no advice of a
+// rule case and no refusal names Windows, a page file, a DLL, an EXE, a laptop
+// or R616.
+func TestNoAdviceNamesWindowsOnLinux(t *testing.T) {
+	check := func(name string, texts ...string) {
+		t.Helper()
+		for _, s := range texts {
+			if windowsWords.MatchString(s) {
+				t.Errorf("%s names Windows on Linux: %q", name, s)
+			}
+		}
+	}
+	for _, r := range Rules() {
+		l := r.on("linux")
+		check(string(r.Code), l.Cause, l.CauseProbably, l.CauseNamed, l.NextStep, l.NextStepProbably, l.NextStepNamed)
+	}
+	for _, tc := range ruleCases() {
+		in := tc.in
+		in.GOOS = "linux"
+		in.LogTail = excerpt(t, tc.code)
+		got := Advise(in)
+		check("advice of "+string(tc.code), got.Cause, got.NextStep)
+	}
+	for _, code := range []string{apitypes.CodeNoFreePort, apitypes.CodeLaunchRefused} {
+		a, ok := AdviseRefusal(code, "ctx-size-limit")
+		if !ok {
+			t.Fatalf("no refusal advice for %s", code)
+		}
+		check("refusal "+code, a.Cause, a.NextStep)
+	}
+}
+
+// windowsWords names Windows or a part of it. A text for Linux holds none.
+var windowsWords = regexp.MustCompile(`(?i)windows|page ?file|paging file|\.dll|\.exe|laptop|r616`)
+
+// TestLinuxCublasLine holds for a cuBLAS line on Linux. A log line names the
+// cause, so a driver version does not change it.
+func TestLinuxCublasLine(t *testing.T) {
+	line := "error while loading shared libraries: libcublas.so.13: cannot open shared object file: No such file or directory"
+	for _, version := range []string{"", "570.10"} {
+		in := Input{GOOS: "linux", Engine: engine.Basalt, Class: engine.ExitMissingLibrary, ExitCode: 1, ExitKnown: true,
+			Facts: Facts{DriverVersion: version}, LogTail: []string{line}}
+		got := Advise(in)
+		if got.Code != "cublas_missing" || !got.Certain || got.Action != ActionLoadAgain {
+			t.Errorf("driver %q: advice = %+v, want certain cublas_missing with load again", version, got)
+		}
+	}
+}
+
+// TestDriverFloorFollowsTheSystem: the floor is R580 on Linux and R616 on
+// Windows, so a driver of R590 is not too old on Linux.
+func TestDriverFloorFollowsTheSystem(t *testing.T) {
+	tests := []struct {
+		goos    string
+		version string
+		want    Code
+	}{
+		{"linux", "570.10", "driver_too_old"},
+		{"linux", "580.00", "library_missing"},
+		{"linux", "590.10", "library_missing"},
+		{"linux", "610.88", "library_missing"},
+		{"linux", "", "library_missing"},
+		{"windows", "610.88", "driver_too_old"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.goos+"-"+tc.version, func(t *testing.T) {
+			in := Input{GOOS: tc.goos, Engine: engine.Basalt, Class: engine.ExitMissingLibrary, ExitCode: 1, ExitKnown: true,
+				Facts: Facts{DriverVersion: tc.version}, LogTail: []string{"basalt: starting"}}
+			got := Advise(in)
+			if got.Code != tc.want {
+				t.Fatalf("code = %q, want %q", got.Code, tc.want)
+			}
+			if tc.want != "driver_too_old" {
+				return
+			}
+			if got.Certain {
+				t.Errorf("driver_too_old is certain from a version alone, want not certain")
+			}
+			if tc.goos == systemLinux {
+				if !strings.Contains(got.NextStep, "nvidia-smi") || strings.Contains(got.NextStep, "Doctor") {
+					t.Errorf("next step = %q, want nvidia-smi and not Doctor", got.NextStep)
+				}
+			}
+		})
 	}
 }
 
