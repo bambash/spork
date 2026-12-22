@@ -853,6 +853,15 @@ export interface ChatRequest {
    * StreamOptions can be left out.
    */
   stream_options?: ChatStreamOptions;
+  /**
+   * Temperature is left out when the model chooses it.
+   */
+  temperature?: number /* float64 */;
+  /**
+   * MaxTokens is the longest reply in tokens. It is left out when the
+   * model chooses it.
+   */
+  max_tokens?: number /* int */;
 }
 /**
  * ChatDelta is the new part of the reply in one ChatChunk.
@@ -1025,6 +1034,32 @@ export interface ConversationMessage {
   ended: string;
 }
 /**
+ * ConversationInstructionsMax is the longest instructions, in Unicode code points.
+ */
+export const ConversationInstructionsMax = 20000;
+/**
+ * ConversationTemperatureMax is the highest temperature. The lowest is 0.
+ */
+export const ConversationTemperatureMax = 2;
+/**
+ * ConversationSettings are the values that a client sends with each request
+ * of a conversation. A value that is not set leaves the choice to the model.
+ */
+export interface ConversationSettings {
+  /**
+   * Instructions go to the model as the first message, or empty.
+   */
+  instructions: string;
+  /**
+   * Temperature is from 0 to ConversationTemperatureMax, or null.
+   */
+  temperature: number | null;
+  /**
+   * MaxTokens is the longest reply in tokens, from 1 to MaxOutputMost, or null.
+   */
+  max_tokens: number | null;
+}
+/**
  * ConversationSummary is a conversation without its messages. The list
  * holds these.
  */
@@ -1084,6 +1119,10 @@ export interface Conversation {
    */
   revision: number /* int */;
   /**
+   * Settings are the settings of the conversation.
+   */
+  settings: ConversationSettings;
+  /**
    * Messages are the messages, oldest first.
    */
   messages: ConversationMessage[];
@@ -1116,6 +1155,11 @@ export interface ConversationCreateRequest {
    */
   model: string;
   /**
+   * Settings are the settings of the new conversation. Null or missing
+   * sets none.
+   */
+  settings?: ConversationSettings;
+  /**
    * Messages are the messages of the new conversation.
    */
   messages: ConversationMessage[];
@@ -1138,6 +1182,11 @@ export interface ConversationSaveRequest {
    * Model is the name of the model of the last reply, or empty.
    */
   model: string;
+  /**
+   * Settings replace the settings of the conversation. Null or missing
+   * keeps the stored ones.
+   */
+  settings?: ConversationSettings;
   /**
    * Messages replace the messages of the conversation. An empty list
    * empties it. Null is refused.

@@ -700,12 +700,131 @@ func TestAFileThatIsGoneIsNotFound(t *testing.T) {
 	}
 }
 
+// TestSettingsRoundTrip checks that the settings are read back after a create
+// and a save, also by a second store on the same folder.
+func TestSettingsRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	sum, err := f.store.Create(ctx, apitypes.ConversationCreateRequest{
+		Title:    "settings",
+		Settings: &apitypes.ConversationSettings{Instructions: "Answer in two sentences.", Temperature: ptrFloat(0.7), MaxTokens: ptrInt(64)},
+		Messages: []apitypes.ConversationMessage{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := apitypes.ConversationSettings{Instructions: "Answer in two sentences.", Temperature: ptrFloat(0.7), MaxTokens: ptrInt(64)}
+	check := func(store *Store, when string, wantSettings apitypes.ConversationSettings) {
+		t.Helper()
+		conv, err := store.Get(ctx, sum.ID)
+		if err != nil {
+			t.Fatalf("Get %s: %v", when, err)
+		}
+		if !sameSettings(conv.Settings, wantSettings) {
+			t.Errorf("settings %s = %+v, want %+v", when, conv.Settings, wantSettings)
+		}
+	}
+	check(f.store, "after the create", want)
+
+	next := apitypes.ConversationSettings{Instructions: "Two words.", Temperature: ptrFloat(0), MaxTokens: nil}
+	if _, err := f.store.Replace(ctx, sum.ID, apitypes.ConversationSaveRequest{Revision: 1, Title: "settings", Settings: &next, Messages: []apitypes.ConversationMessage{}}); err != nil {
+		t.Fatal(err)
+	}
+	check(f.store, "after the save", next)
+	check(f.open(f.dir), "in a second store", next)
+}
+
+// TestASaveWithoutSettingsKeepsThem checks that a save with no settings keeps
+// the stored ones, and that a save with empty settings clears them.
+func TestASaveWithoutSettingsKeepsThem(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	stored := apitypes.ConversationSettings{Instructions: "Be brief.", Temperature: ptrFloat(1.5), MaxTokens: ptrInt(8)}
+	sum, err := f.store.Create(ctx, apitypes.ConversationCreateRequest{Title: "kept", Settings: &stored, Messages: []apitypes.ConversationMessage{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.Replace(ctx, sum.ID, apitypes.ConversationSaveRequest{Revision: 1, Title: "renamed", Messages: []apitypes.ConversationMessage{}}); err != nil {
+		t.Fatal(err)
+	}
+	conv, err := f.store.Get(ctx, sum.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameSettings(conv.Settings, stored) {
+		t.Fatalf("settings after a save without them = %+v, want %+v", conv.Settings, stored)
+	}
+
+	if _, err := f.store.Replace(ctx, sum.ID, apitypes.ConversationSaveRequest{Revision: 2, Title: "renamed", Settings: &apitypes.ConversationSettings{}, Messages: []apitypes.ConversationMessage{}}); err != nil {
+		t.Fatal(err)
+	}
+	conv, err = f.store.Get(ctx, sum.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameSettings(conv.Settings, apitypes.ConversationSettings{}) {
+		t.Errorf("settings after a save with empty settings = %+v, want none", conv.Settings)
+	}
+}
+
+// TestAFileWithoutSettingsLoadsAndSaves writes a version 1 file with no
+// settings key, and checks that it loads with empty settings and saves.
+func TestAFileWithoutSettingsLoadsAndSaves(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	const id = "c-0011223344556677"
+	if err := os.MkdirAll(f.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := `{"version":1,"id":"` + id + `","title":"old","model":"m","created_at":"2026-12-20T09:00:00Z",` +
+		`"updated_at":"2026-12-20T09:00:00Z","revision":1,"messages":[{"role":"user","content":"hi","thinking":"","ended":""}]}`
+	if err := os.WriteFile(f.path(id), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := f.open(f.dir)
+	conv, err := store.Get(ctx, id)
+	if err != nil {
+		t.Fatalf("Get of an old file: %v", err)
+	}
+	if !sameSettings(conv.Settings, apitypes.ConversationSettings{}) {
+		t.Errorf("settings of an old file = %+v, want none", conv.Settings)
+	}
+	if _, err := store.Replace(ctx, id, apitypes.ConversationSaveRequest{Revision: 1, Title: "new", Messages: []apitypes.ConversationMessage{}}); err != nil {
+		t.Fatalf("save of an old file: %v", err)
+	}
+	conv, err = store.Get(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if conv.Title != "new" || conv.Revision != 2 {
+		t.Errorf("after the save = %q revision %d, want new revision 2", conv.Title, conv.Revision)
+	}
+}
+
+func ptrFloat(v float64) *float64 { return &v }
+
+func ptrInt(v int) *int { return &v }
+
+// sameSettings reports whether two settings hold the same values.
+func sameSettings(a, b apitypes.ConversationSettings) bool {
+	return a.Instructions == b.Instructions && samePtr(a.Temperature, b.Temperature) && samePtr(a.MaxTokens, b.MaxTokens)
+}
+
+// samePtr reports whether two pointers are both nil, or both hold one value.
+func samePtr[T comparable](a, b *T) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
 func TestNoEventAndNoLogHoldsAText(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	markers := []string{"marker-title-7731", "marker-prompt-7732", "marker-reply-7733", "marker-think-7734"}
+	markers := []string{"marker-title-7731", "marker-prompt-7732", "marker-reply-7733", "marker-think-7734", "marker-instructions-7735"}
 	sum, err := f.store.Create(ctx, apitypes.ConversationCreateRequest{
-		Title: markers[0],
+		Title:    markers[0],
+		Settings: &apitypes.ConversationSettings{Instructions: markers[4]},
 		Messages: []apitypes.ConversationMessage{
 			{Role: apitypes.ConversationRoleUser, Content: markers[1]},
 			{Role: apitypes.ConversationRoleAssistant, Content: markers[2], Thinking: markers[3], Ended: apitypes.ConversationEndedDone},
@@ -724,6 +843,15 @@ func TestNoEventAndNoLogHoldsAText(t *testing.T) {
 	_, err = f.store.Create(ctx, apitypes.ConversationCreateRequest{Title: markers[0] + "\n", Messages: []apitypes.ConversationMessage{}})
 	if err == nil || strings.Contains(err.Error(), "marker") {
 		t.Errorf("refusal = %v, want a refusal that holds no marker", err)
+	}
+	// A refused setting holds its field, and never the instructions.
+	_, err = f.store.Create(ctx, apitypes.ConversationCreateRequest{
+		Title:    "refused",
+		Settings: &apitypes.ConversationSettings{Instructions: markers[4], Temperature: ptrFloat(3)},
+		Messages: []apitypes.ConversationMessage{},
+	})
+	if err == nil || strings.Contains(err.Error(), "marker") {
+		t.Errorf("refusal of a setting = %v, want a refusal that holds no marker", err)
 	}
 
 	for _, ev := range f.evs.events {
@@ -775,8 +903,8 @@ func TestNoEventAndNoLogHoldsAText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	damaged := fmt.Sprintf(`{"version":1,"id":%q,"title":%q,"model":"","created_at":%q,"updated_at":"2026-12-21T09:00:00Z","revision":1,"messages":[{"role":"user","content":%q}]}`,
-		d.ID, markers[0], markers[1], markers[2])
+	damaged := fmt.Sprintf(`{"version":1,"id":%q,"title":%q,"model":"","created_at":%q,"updated_at":"2026-12-21T09:00:00Z","revision":1,"settings":{"instructions":%q},"messages":[{"role":"user","content":%q}]}`,
+		d.ID, markers[0], markers[1], markers[4], markers[2])
 	if err := os.WriteFile(f.path(d.ID), []byte(damaged), 0o600); err != nil {
 		t.Fatal(err)
 	}
