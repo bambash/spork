@@ -41,6 +41,13 @@ func chatRequestBody(stream bool) string {
 // set more options of the gateway.
 func chatServer(t *testing.T, e *gatewaytest.Engine, writeTimeout time.Duration, change ...func(*gateway.Options)) (*harness, string) {
 	t.Helper()
+	return chatServerWithBodyTime(t, e, writeTimeout, bodyTime, change...)
+}
+
+// chatServerWithBodyTime is chatServer with the body time of the control
+// listener set to limit.
+func chatServerWithBodyTime(t *testing.T, e *gatewaytest.Engine, writeTimeout, limit time.Duration, change ...func(*gateway.Options)) (*harness, string) {
+	t.Helper()
 	opts := gateway.Options{Logger: slog.New(slog.DiscardHandler), Targets: oneTarget{gateway.Target{
 		InstanceID: "inst-1", ModelID: chatModel, Names: []string{chatModel},
 		Endpoint: engine.Endpoint{BaseURL: e.Server.URL, Key: engine.NewSecret(gatewaytest.Key)},
@@ -61,6 +68,7 @@ func chatServer(t *testing.T, e *gatewaytest.Engine, writeTimeout time.Duration,
 		o.ControlPort = port
 		o.Services.Chat = gw.Internal()
 	})
+	h.srv.bodyTime = limit
 	ts := httptest.NewUnstartedServer(h.srv.Handler())
 	ts.Listener.Close()
 	ts.Listener = ln
@@ -68,6 +76,28 @@ func chatServer(t *testing.T, e *gatewaytest.Engine, writeTimeout time.Duration,
 	ts.Start()
 	t.Cleanup(ts.Close)
 	return h, "http://127.0.0.1:" + strconv.Itoa(port)
+}
+
+// bodyWrapped reports whether the checks wrap the body of a POST to the path
+// with timedBody. The probe runs the checks alone, with a JSON body.
+func bodyWrapped(h *harness, path string) bool {
+	wrapped := false
+	probe := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, wrapped = r.Body.(timedBody)
+	})
+	req := request(http.MethodPost, path, withJSON(chatRequestBody(false)))
+	h.srv.checkBody(probe).ServeHTTP(httptest.NewRecorder(), req)
+	return wrapped
+}
+
+// requestLine returns the request record of the path in the log, or "".
+func requestLine(log, path string) string {
+	for _, line := range strings.Split(log, "\n") {
+		if strings.Contains(line, "msg=request") && strings.Contains(line, "path="+path+" ") {
+			return line
+		}
+	}
+	return ""
 }
 
 func postChat(ctx context.Context, t *testing.T, base, token, body string) *http.Response {
@@ -164,6 +194,87 @@ func TestChatDisconnectReachesTheEngine(t *testing.T) {
 	_, _ = bufio.NewReader(resp.Body).ReadString('\n')
 	cancel()
 	gatewaytest.Eventually(t, "the engine sees its request end", func() bool { return e.Fake.Stats().Cancelled == 1 })
+	// A client that left gets no broken-reply record: nothing failed.
+	gatewaytest.Eventually(t, "the request log has the request", func() bool {
+		return requestLine(h.logs.String(), "/api/v1/chat/completions") != ""
+	})
+	if strings.Contains(h.logs.String(), "reply_aborted") {
+		t.Errorf("a client that left is logged as a broken reply: %s", h.logs.String())
+	}
+}
+
+// A reply that breaks off after its head is logged as 502 with the code
+// reply_aborted, at WARN. The client saw the head only.
+func TestABrokenChatReplyIsLoggedAsBroken(t *testing.T) {
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "data: {\"id\":\"x\"}\n\n")
+		w.(http.Flusher).Flush()
+		panic(http.ErrAbortHandler)
+	}))
+	t.Cleanup(broken.Close)
+	h, base := chatServer(t, &gatewaytest.Engine{Server: broken}, 0)
+
+	resp := postChat(context.Background(), t, base, h.token, chatRequestBody(true))
+	// The reply breaks off, so reading it fails. The failure is expected.
+	_, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+
+	gatewaytest.Eventually(t, "the request log has the broken reply", func() bool {
+		return requestLine(h.logs.String(), "/api/v1/chat/completions") != ""
+	})
+	line := requestLine(h.logs.String(), "/api/v1/chat/completions")
+	for _, want := range []string{"level=WARN", "status=502", "code=reply_aborted"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("the record lacks %q: %s", want, line)
+		}
+	}
+}
+
+// The chat route keeps the limit of the gateway. A body that pauses for
+// longer than the limit of the control listener still gets its reply.
+func TestChatBodyKeepsTheGatewayLimit(t *testing.T) {
+	e := gatewaytest.NewEngine(t, chatModel, gatewaytest.Key)
+	e.Clock.Free()
+	h, base := chatServerWithBodyTime(t, e, 0, 200*time.Millisecond)
+	body := chatRequestBody(false)
+
+	// The chat body must not get the control listener's wrapper, which would
+	// add the control limit's clearing to the gateway's own. A route that is
+	// not chat must get it, so the probe itself is checked.
+	if bodyWrapped(h, chatRoutePath) {
+		t.Errorf("the chat body is wrapped in timedBody, want the gateway's limit alone")
+	}
+	if !bodyWrapped(h, "/api/v1/test/echo") {
+		t.Errorf("a route that is not chat is not wrapped; the probe is wrong")
+	}
+
+	pr, pw := io.Pipe()
+	t.Cleanup(func() { _ = pr.Close() })
+	go func() {
+		_, _ = io.WriteString(pw, body[:20])
+		// The pause is longer than the limit of the control listener. Only
+		// the limit of the gateway may let the rest of the body through.
+		time.Sleep(time.Second)
+		_, _ = io.WriteString(pw, body[20:])
+		_ = pw.Close()
+	}()
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, base+"/api/v1/chat/completions", pr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+h.token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("the chat request failed: %v", err)
+	}
+	defer resp.Body.Close()
+	answer, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(answer), `"chat.completion"`) {
+		t.Fatalf("status = %d: %s", resp.StatusCode, answer)
+	}
 }
 
 // The route has the checks of the control API: a token, and JSON.
