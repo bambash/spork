@@ -2,9 +2,8 @@ import { describe, expect, test } from "vitest";
 
 import type { Instance, Model } from "../../api/types.gen";
 import { ModelKindDraft, ModelKindOther } from "../../api/types.gen";
-import { translate, type Translate } from "../../strings";
 import { fakeInstance, fakeModel } from "../../test/fakeDaemon";
-import { activeInstanceOf, factParts, matchesModel, orderModels } from "./list";
+import { activeInstanceOf, orderModels } from "./list";
 
 // Invented models. Each one shares the fields of the demo model.
 function modelOf(overrides: Partial<Model>): Model {
@@ -59,29 +58,5 @@ describe("list helpers", () => {
       "plover-12b",
     ]);
     expect(activeInstanceOf(instances, "heron-4b")).toBeNull();
-  });
-
-  test.each([
-    ["tern", true],
-    ["BASALT", true],
-    ["gguf", true],
-    ["  ", true],
-    ["zzz", false],
-  ])("matchesModel matches the name, the engine and the format in any case: %j", (text, matches) => {
-    expect(matchesModel(tern, text)).toBe(matches);
-  });
-
-  test("factParts leaves out an unknown size and a context of 0", () => {
-    const t: Translate = (key, vars) => translate(key, false, vars);
-    expect(factParts(t, tern)).toEqual(["basalt", "GGUF", "700\u00a0MB", "8,192 tokens"]);
-    // A size the daemon does not know reaches the list as null.
-    const bare = modelOf({ size_bytes: null as unknown as number, context_length: 0 });
-    expect(factParts(t, bare)).toEqual(["fake", "GGUF"]);
-  });
-
-  test("factParts of a file of an unknown type starts with its format, as it has no engine", () => {
-    const t: Translate = (key, vars) => translate(key, false, vars);
-    const file = modelOf({ engine: "", kind: ModelKindOther, size_bytes: 0, context_length: 0 });
-    expect(factParts(t, file)[0]).toBe("GGUF");
   });
 });

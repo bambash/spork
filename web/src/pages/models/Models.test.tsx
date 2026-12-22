@@ -6,14 +6,23 @@ import { memoryLocation } from "wouter/memory-location";
 
 import { SESSION_KEY } from "../../api/session";
 import { ApiProvider } from "../../api/provider";
-import { ModelKindDraft, ModelKindOther, TopicPrepJob, type Model, type PrepJob } from "../../api/types.gen";
-import { PrefsProvider } from "../../app/prefs";
+import {
+  FailureStopFailed,
+  type FailureAdvice,
+  ModelKindDraft,
+  ModelKindOther,
+  TopicPrepJob,
+  type Model,
+  type PrepJob,
+} from "../../api/types.gen";
+import { PLAIN_SPEECH_KEY, PrefsProvider } from "../../app/prefs";
 import { signedInApi, testApi, type TestApi } from "../../test/api";
 import { FakeDaemon, fakeDownload, fakeEngine, fakeInstance, fakeModel, fakeVitals } from "../../test/fakeDaemon";
 import type { HubDownload } from "../../api/types.gen";
-import { FIT_DEBOUNCE_MS } from "../serve/fit";
+import { FIT_DEBOUNCE_MS, FIT_SETTLING_MS } from "../serve/fit";
 import { settleUntil } from "../../test/sessionEnv";
 import { Page } from "../../shell/Page";
+import logStyles from "./EngineLog.module.css";
 import { Models } from "./Models";
 
 let current: TestApi | null = null;
@@ -1489,5 +1498,649 @@ describe("the cancel question, the empty library with a download, the count and 
     expect(screen.getByText("Reading the list of models")).toBeInTheDocument();
     release();
     expect(await screen.findByRole("button", { name: "Load Tern 9B" })).toBeInTheDocument();
+  });
+});
+
+/** Makes the page read the models again, as a refetch does. */
+async function refetchModels() {
+  await current?.api.queries.invalidateQueries();
+}
+
+/** The demo model's other sibling, listed beside it. Invented values. */
+const otherDemo = { ...fakeModel, id: "demo-other", name: "Other Demo 3B", demo: false };
+
+/** The advice of a failed load whose model is not in the list: no action, only the cause and the next step. */
+const notListedAdvice = {
+  code: "port_in_use", certain: true, cause: "Another program took the port.", next_step: "Load the model again.",
+  action: "load_again", field_note: "", setting: "", harmless_lines: [],
+};
+
+describe("the running model, the unload rules and the notices of an instance", () => {
+  test("the running model is a closed section, reads the engine log only while it is open, and shows Open Chat", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [
+      fakeInstance({
+        state: "ready", progress: 1, ready_at: "2026-01-01T00:00:03Z", load_seconds: 3,
+        settings: { context: 4096 }, command_line: "fake-engine --context 4096",
+      }),
+    ];
+    let logReads = 0;
+    const fetch: FetchOf = (input, init) => {
+      if (/\/log$/.test(new URL(input, "http://localhost").pathname)) {
+        logReads += 1;
+      }
+      return daemon.fetch(input, init);
+    };
+    const user = userEvent.setup();
+    await renderModels(daemon, fetch);
+    const section = await screen.findByRole("button", { name: "Running model" });
+    expect(section).toHaveAttribute("aria-expanded", "false");
+    expect(logReads).toBe(0);
+
+    await user.click(section);
+    const region = screen.getByRole("group", { name: "Running model" });
+    expect(await within(region).findByText("Launch settings")).toBeInTheDocument();
+    expect(within(region).getByText("context")).toBeInTheDocument();
+    expect(within(region).getByRole("link", { name: "Open Chat" })).toHaveAttribute("href", "/chat");
+    expect(await within(region).findByRole("heading", { name: "Engine log" })).toBeInTheDocument();
+    expect(logReads).toBeGreaterThan(0);
+  });
+
+  test("an empty running model says nothing is loaded", async () => {
+    const user = userEvent.setup();
+    await renderModels(libraryDaemon());
+    await user.click(await screen.findByRole("button", { name: "Running model" }));
+    expect(await screen.findByText("Nothing is loaded.")).toBeInTheDocument();
+  });
+
+  test("a load of this page shows the ready notice above the table", async () => {
+    const daemon = libraryDaemon();
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" }));
+    await waitFor(() => expect(daemon.starts).toHaveLength(1));
+    const id = daemon.instances[0]?.id ?? "";
+    act(() => {
+      daemon.updateInstance(id, { state: "ready", progress: 1, ready_at: "2026-01-01T00:00:03Z", load_seconds: 3 });
+    });
+    expect(await screen.findByRole("status")).toHaveTextContent("Order up");
+  });
+
+  test("the ready notice has its literal twin with plain speech", async () => {
+    window.localStorage.setItem(PLAIN_SPEECH_KEY, "1");
+    const daemon = libraryDaemon();
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" }));
+    await waitFor(() => expect(daemon.starts).toHaveLength(1));
+    const id = daemon.instances[0]?.id ?? "";
+    act(() => {
+      daemon.updateInstance(id, { state: "ready", progress: 1, ready_at: "2026-01-01T00:00:03Z", load_seconds: 3 });
+    });
+    expect(await screen.findByRole("status")).toHaveTextContent("Model is ready");
+  });
+
+  test("an unload keeps the focus on the button of its row", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [fakeInstance({ id: "i-tern", model: tern.id, model_name: tern.name, state: "ready", in_flight: 0 })];
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    const row = await rowOf("Tern 9B");
+    const unload = within(row).getByRole("button", { name: "Unload Tern 9B" });
+    unload.focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(daemon.stops).toEqual(["i-tern"]));
+    daemon.updateInstance("i-tern", { state: "stopped" });
+    await waitFor(() => expect(within(row).getByRole("button", { name: "Load Tern 9B" })).toHaveFocus());
+  });
+
+  test("the unload rules sit in a closed section, also with nothing loaded", async () => {
+    const user = userEvent.setup();
+    await renderModels(libraryDaemon());
+    const rules = await screen.findByRole("button", { name: "When Spork unloads a model" });
+    expect(rules).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("combobox", { name: "Unload when idle" })).not.toBeInTheDocument();
+    await user.click(rules);
+    expect(await screen.findByRole("combobox", { name: "Unload when idle" })).toBeVisible();
+    const occurrences = (document.body.textContent ?? "").split("When Spork unloads a model").length - 1;
+    expect(occurrences).toBe(1);
+  });
+
+  test("unload rules that cannot be read count one problem and open their section", async () => {
+    const daemon = libraryDaemon();
+    await renderModels(daemon, async (input, init) => {
+      if (input.endsWith("/fleet/policy") && (init.method ?? "GET") === "GET") {
+        return new Response(JSON.stringify({ code: "internal", message: "The rules could not be read." }), {
+          status: 500,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return daemon.fetch(input, init);
+    });
+    const rules = await screen.findByRole("button", { name: /^When Spork unloads a model/ }, { timeout: 10_000 });
+    await waitFor(() => expect(rules).toHaveTextContent("1 to fix"), { timeout: 10_000 });
+    expect(rules).toHaveAttribute("aria-expanded", "true");
+    expect(await screen.findByText("The unload rules could not be read.")).toBeVisible();
+  }, 20_000);
+
+  test("says what Spork unloaded by itself and why, above the rules", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [
+      fakeInstance({
+        state: "stopped", stop_reason: "idle", ready_at: "2026-01-01T00:00:03Z", stopped_at: "2026-01-01T01:00:00Z",
+      }),
+    ];
+    await renderModels(daemon);
+    expect(
+      await screen.findByText(/Spork unloaded Demo Chat 1B at .+ because no request reached it for the idle time\./),
+    ).toBeInTheDocument();
+  });
+
+  test("says which model Spork loaded again after a failed load on demand", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [
+      fakeInstance({
+        id: "i-test0003", state: "ready", start_reason: "swap_failed",
+        started_at: "2026-01-01T01:00:01Z", ready_at: "2026-01-01T01:00:03Z",
+      }),
+      fakeInstance({
+        id: "i-test0002", model: "demo-other", model_name: "Other Demo 3B", state: "failed",
+        start_reason: "on_demand", stopped_at: "2026-01-01T01:00:00Z",
+        failure: { class: "refused_setting", code: "engine_exited", message: "The engine process ended before the model was ready, with the exit code 78.", log_tail: [], advice: null },
+      }),
+    ];
+    await renderModels(daemon);
+    expect(
+      await screen.findByText(/Spork loaded Demo Chat 1B again at .+, because the load of Other Demo 3B on demand failed\./),
+    ).toBeInTheDocument();
+  });
+
+  test("an unload that is not confirmed shows its notice above the table, and the row keeps Unload", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [
+      fakeInstance({
+        state: "stopped",
+        failure: { class: "", code: FailureStopFailed, message: "The engine did not stop.", log_tail: [], advice: null },
+      }),
+    ];
+    await renderModels(daemon);
+    expect(await screen.findByText("The unload is not confirmed.")).toBeInTheDocument();
+    expect(screen.getByText("The engine did not stop.")).toBeInTheDocument();
+    expect(within(await rowOf("Demo Chat 1B")).getByRole("button", { name: "Unload Demo Chat 1B" })).toBeInTheDocument();
+  });
+
+  test("with no engine, the empty library points to Engines first", async () => {
+    const daemon = new FakeDaemon();
+    daemon.models = [];
+    daemon.engines = [];
+    await renderModels(daemon);
+    expect(await screen.findByText("No model is on this machine yet.")).toBeInTheDocument();
+    expect(screen.getByText("Spork needs an engine first. Basalt is the recommended engine.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open Engines" })).toHaveAttribute("href", "/engines");
+  });
+
+  test("with an engine and no model, the empty library points to Discover", async () => {
+    const daemon = libraryDaemon();
+    daemon.models = [];
+    await renderModels(daemon);
+    expect(await screen.findByText("No model is on this machine yet.")).toBeInTheDocument();
+    expect(screen.getByText("Download a model from the catalog, or add a folder that already holds models.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Find a model" })).toHaveAttribute("href", "/discover");
+  });
+
+  test("a failed load whose model is not listed shows the cause and no action, above the table", async () => {
+    const daemon = libraryDaemon();
+    daemon.models = [otherDemo];
+    daemon.instances = [
+      fakeInstance({
+        id: "i-test0009", state: "failed",
+        failure: { class: "port_in_use", code: "load_failed", message: "The port was in use.", log_tail: [], advice: notListedAdvice },
+      }),
+    ];
+    await renderModels(daemon);
+    expect(await screen.findByText("Another program took the port.")).toBeInTheDocument();
+    expect(screen.getByText("Load the model again.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Load again/ })).not.toBeInTheDocument();
+
+    daemon.models = [fakeModel, otherDemo];
+    await refetchModels();
+    expect(await screen.findByRole("button", { name: "See why Demo Chat 1B did not load" })).toBeInTheDocument();
+    expect(screen.queryByText("Another program took the port.")).not.toBeInTheDocument();
+  });
+
+  test("saves the settings in the panel of a row, and the panel shows them when it opens again", async () => {
+    const daemon = libraryDaemon();
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    const panel = await openPanel(user, "Demo Chat 1B");
+    await openAdvanced(user, panel);
+    const context = within(panel).getByRole("textbox", { name: "Context length" });
+    await user.clear(context);
+    await user.type(context, "4096");
+    await user.click(within(panel).getByRole("button", { name: "Save for this model" }));
+    await waitFor(() => expect(daemon.settingsSaves).toEqual([{ model: "demo-chat", options: { context: 4096 } }]));
+    expect(daemon.starts).toEqual([]);
+
+    await user.click(within(await rowOf("Demo Chat 1B")).getByRole("button", { name: "Load settings of Demo Chat 1B" }));
+    const again = await openPanel(user, "Demo Chat 1B");
+    await openAdvanced(user, again);
+    expect(within(again).getByRole("textbox", { name: "Context length" })).toHaveValue("4096");
+  });
+
+  test("Advanced settings starts closed each time a panel opens", async () => {
+    const user = userEvent.setup();
+    await renderModels(libraryDaemon());
+    const panel = await openPanel(user, "Demo Chat 1B");
+    await openAdvanced(user, panel);
+    await user.click(within(await rowOf("Demo Chat 1B")).getByRole("button", { name: "Load settings of Demo Chat 1B" }));
+    const again = await openPanel(user, "Demo Chat 1B");
+    expect(await within(again).findByRole("button", { name: /^Advanced settings/ })).toHaveAttribute("aria-expanded", "false");
+  });
+});
+
+describe("the fit and the panel of a row, ported from the Serve page", () => {
+  /** The advice of a refused setting, as the daemon sends it. Invented values. */
+  const settingAdvice = {
+    code: "setting_refused", certain: true, cause: "The engine refused the launch setting context.",
+    next_step: "Open the launch settings and load again.", action: "launch_settings", field_note: "FN-37",
+    setting: "context", harmless_lines: [],
+  } as FailureAdvice;
+
+  /** A failed instance of the demo model, with the advice given. */
+  function failedDemoWith(advice: FailureAdvice) {
+    return fakeInstance({
+      id: "i-test0009", state: "failed",
+      failure: { class: "port_in_use", code: "load_failed", message: "The port was in use.", log_tail: [], advice },
+    });
+  }
+
+  test("a late answer for older settings never replaces the answer for the newer settings", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const daemon = libraryDaemon();
+      const sent: string[] = [];
+      let releaseOld: () => void = () => undefined;
+      const oldGate = new Promise<void>((resolve) => {
+        releaseOld = resolve;
+      });
+      const fetch = withFit(daemon, async (input, init) => {
+        if (isListRequest(input, init)) {
+          return json(listOf("will_not_fit"));
+        }
+        if (isVerdictRequest(input, init)) {
+          const options = sentOptions(init);
+          sent.push(JSON.stringify(options));
+          if (options.context === 2048) {
+            // The older settings: the answer arrives only after the newer one has been shown.
+            await oldGate;
+            return json(verdictOf("will_not_fit", "smaller_model", "gpu_memory"));
+          }
+          if (options.context === 4096) {
+            return json(verdictOf("tight", "shorter_context"));
+          }
+          return json(verdictOf("fits", null));
+        }
+        return null;
+      });
+      await renderModels(daemon, fetch);
+      const panel = await openPanel(user, "Demo Chat 1B");
+      await openAdvanced(user, panel);
+      const box = within(panel).getByRole("textbox", { name: "Context length" });
+      await within(panel).findByText("Fits this machine with these settings.");
+
+      await user.clear(box);
+      await user.type(box, "2048");
+      await vi.advanceTimersByTimeAsync(FIT_DEBOUNCE_MS);
+      await waitFor(() => expect(sent).toContain(JSON.stringify({ context: 2048 })));
+      // The request for these settings is on its way: the page shows that it checks, not the old verdict.
+      expect(within(panel).getByText("Checking…")).toBeInTheDocument();
+      expect(await rowOf("Demo Chat 1B")).not.toHaveTextContent("Will not fit");
+
+      await user.clear(box);
+      await user.type(box, "4096");
+      await vi.advanceTimersByTimeAsync(FIT_DEBOUNCE_MS);
+      await within(panel).findByText("This load may fail.");
+
+      releaseOld();
+      await vi.advanceTimersByTimeAsync(FIT_DEBOUNCE_MS);
+      expect(within(panel).getByText("This load may fail.")).toBeInTheDocument();
+      expect(within(panel).queryByText("This load needs more memory than the machine has.")).not.toBeInTheDocument();
+      expect(within(panel).queryByText("Checking…")).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("saving or clearing the settings asks for the verdict and the list again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const daemon = libraryDaemon();
+      // The answer for the form's unchanged settings follows nextLabel, so a new request shows a new answer.
+      let nextLabel = "fits";
+      let listReads = 0;
+      const sent: string[] = [];
+      const fetch = withFit(daemon, (input, init) => {
+        if (isListRequest(input, init)) {
+          listReads += 1;
+          return json(listOf("fits"));
+        }
+        if (isVerdictRequest(input, init)) {
+          const options = sentOptions(init);
+          sent.push(JSON.stringify(options));
+          if (options.context === 4096) {
+            return json(verdictOf("will_not_fit", "smaller_model", "gpu_memory"));
+          }
+          return json(nextLabel === "fits" ? verdictOf("fits", null) : verdictOf("tight", "shorter_context"));
+        }
+        return null;
+      });
+      await renderModels(daemon, fetch);
+      const panel = await openPanel(user, "Demo Chat 1B");
+      await openAdvanced(user, panel);
+      const box = within(panel).getByRole("textbox", { name: "Context length" });
+      await within(panel).findByText("Fits this machine with these settings.");
+
+      await user.clear(box);
+      await user.type(box, "4096");
+      await vi.advanceTimersByTimeAsync(FIT_DEBOUNCE_MS);
+      await within(panel).findByText("This load needs more memory than the machine has.");
+
+      // Save: the form now holds the saved settings, so it sends {} again. Its verdict must be asked again.
+      nextLabel = "tight";
+      const readsBeforeSave = listReads;
+      await user.click(within(panel).getByRole("button", { name: "Save for this model" }));
+      await waitFor(() => expect(sent.filter((options) => options === "{}")).toHaveLength(2));
+      await within(panel).findByText("This load may fail.");
+      expect(listReads).toBeGreaterThan(readsBeforeSave);
+
+      // Clear: the form is back at the defaults, so it sends {} again, and the new verdict is asked again.
+      nextLabel = "fits";
+      const readsBeforeClear = listReads;
+      await user.click(await within(panel).findByRole("button", { name: "Clear saved settings" }));
+      await waitFor(() => expect(sent.filter((options) => options === "{}")).toHaveLength(3));
+      await within(panel).findByText("Fits this machine with these settings.");
+      expect(listReads).toBeGreaterThan(readsBeforeClear);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("a verdict that keeps settling is asked for at most six times", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const daemon = libraryDaemon();
+      let verdictReads = 0;
+      const fetch = withFit(daemon, (input, init) => {
+        if (isListRequest(input, init)) {
+          return json(listOf("fits"));
+        }
+        if (isVerdictRequest(input, init)) {
+          verdictReads += 1;
+          return json({ model: "demo-chat", engine: "fake", basis: null, verdict: null, unavailable: "machine_settling", shown: null });
+        }
+        return null;
+      });
+      await renderModels(daemon, fetch);
+      const panel = await openPanel(user, "Demo Chat 1B");
+      await vi.advanceTimersByTimeAsync(FIT_DEBOUNCE_MS);
+      await waitFor(() => expect(verdictReads).toBe(1));
+      // Each settling answer schedules the next ask, FIT_SETTLING_MS later, until the sixth answer.
+      for (let step = 0; step < 10; step += 1) {
+        await vi.advanceTimersByTimeAsync(FIT_SETTLING_MS);
+      }
+      expect(verdictReads).toBe(6);
+      expect(within(panel).getByText("Spork has no fresh memory reading yet. Open this row again in a moment.")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("a list that is unavailable for the model shows no label and no error", async () => {
+    const daemon = libraryDaemon();
+    const fetch = withFit(daemon, (input, init) =>
+      isListRequest(input, init)
+        ? json({ models: [{ model: "demo-chat", label: null, unavailable: "machine_settling" }], truncated: false, basis: null })
+        : null,
+    );
+    await renderModels(daemon, fetch);
+    const row = await rowOf("Demo Chat 1B");
+    expect(row).not.toHaveTextContent(/Fits|Tight|Will not fit|Streams from disk/);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("one panel is open at a time, and a panel that closes drops its edits", async () => {
+    const user = userEvent.setup();
+    await renderModels(libraryDaemon());
+    const panel = await openPanel(user, "Demo Chat 1B");
+    await openAdvanced(user, panel);
+    await user.type(within(panel).getByRole("textbox", { name: "Context length" }), "2048");
+    await openPanel(user, "Tern 9B");
+    expect(screen.queryByRole("region", { name: "Demo Chat 1B" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Tern 9B" })).toBeVisible();
+
+    const again = await openPanel(user, "Demo Chat 1B");
+    await openAdvanced(user, again);
+    expect(within(again).getByRole("textbox", { name: "Context length" })).toHaveValue("");
+  });
+
+  test("a Load with Advanced settings closed opens them when the daemon refuses a field", async () => {
+    const daemon = libraryDaemon();
+    daemon.refuseStart = {
+      status: 400,
+      code: "option_value_invalid",
+      message: "The engine cannot start with these launch settings.",
+      detail: { key: "context", problems: [{ code: "option_value_invalid", key: "context", message: "Too small for this engine." }] },
+    };
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    const panel = await openPanel(user, "Demo Chat 1B");
+    const advanced = within(panel).getByRole("button", { name: /^Advanced settings/ });
+    expect(advanced).toHaveAttribute("aria-expanded", "false");
+    await user.click(within(panel).getByRole("button", { name: "Load" }));
+    await waitFor(() => expect(advanced).toHaveAttribute("aria-expanded", "true"));
+    expect(advanced).toHaveTextContent("1 to fix");
+    expect(within(panel).getByRole("textbox", { name: "Context length" })).toHaveAttribute("aria-invalid", "true");
+  });
+
+  test("a refusal with advice shows its next step in the panel", async () => {
+    const daemon = libraryDaemon();
+    daemon.refuseStart = {
+      status: 422, code: "launch_refused", message: "The engine refused a launch setting.",
+      detail: { advice: settingAdvice },
+    };
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    const panel = await openPanel(user, "Demo Chat 1B");
+    await user.click(within(panel).getByRole("button", { name: "Load" }));
+    const alert = await within(panel).findByRole("alert");
+    expect(
+      within(alert).getByText("The engine refused the launch setting context. Next step: Open the launch settings and load again."),
+    ).toBeInTheDocument();
+    expect(within(alert).queryByText("The engine refused a launch setting.")).not.toBeInTheDocument();
+  });
+
+  test("a malformed detail.advice gives today's refusal message", async () => {
+    const daemon = libraryDaemon();
+    daemon.refuseStart = {
+      status: 422, code: "launch_refused", message: "The engine refused a launch setting.",
+      detail: { advice: { code: 7 } },
+    };
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    const panel = await openPanel(user, "Demo Chat 1B");
+    await user.click(within(panel).getByRole("button", { name: "Load" }));
+    const alert = await within(panel).findByRole("alert");
+    expect(within(alert).getByText("The engine refused a launch setting.")).toBeInTheDocument();
+  });
+
+  test("Open launch settings of a failed load opens the settings of its row", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [failedDemoWith(settingAdvice)];
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    await user.click(within(await rowOf("Demo Chat 1B")).getByRole("button", { name: "See why Demo Chat 1B did not load" }));
+    const failure = await screen.findByRole("region", { name: "Why Demo Chat 1B did not load" });
+    await user.click(within(failure).getByRole("button", { name: "Open launch settings" }));
+    const settings = await screen.findByRole("region", { name: "Demo Chat 1B" });
+    expect(await within(settings).findByRole("button", { name: /^Advanced settings/ })).toBeInTheDocument();
+    // The focus goes to the heading of the panel, which stays: the control that was pressed has left the panel.
+    await waitFor(() => expect(within(settings).getByRole("heading", { level: 2, name: "Demo Chat 1B" })).toHaveFocus());
+  });
+});
+
+describe("the focus of a panel while its settings are read", () => {
+  test("the Load of a panel keeps the focus when its settings arrive", async () => {
+    const daemon = libraryDaemon();
+    const hold = holding(daemon, (input, init) => (init.method ?? "GET") === "GET" && /\/models\/[^/]+\/settings$/.test(input));
+    const user = userEvent.setup();
+    await renderModels(daemon, hold.fetch);
+    await user.click(within(await rowOf("Demo Chat 1B")).getByRole("button", { name: "Load settings of Demo Chat 1B" }));
+    const panel = await screen.findByRole("region", { name: "Demo Chat 1B" });
+    const bare = await within(panel).findByRole("button", { name: "Load" });
+    bare.focus();
+    expect(bare).toHaveFocus();
+
+    hold.release();
+    expect(await within(panel).findByRole("button", { name: /^Advanced settings/ })).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "Load" })).toHaveFocus();
+  });
+});
+
+describe("the notices of the library and of an instance", () => {
+  test("a library of only draft models says so above the table, and lists the drafts", async () => {
+    const daemon = libraryDaemon();
+    daemon.models = [kestrel];
+    await renderModels(daemon);
+    expect(
+      await screen.findByText("Spork found only draft models. A draft model runs only beside another model, so it does not load alone."),
+    ).toBeInTheDocument();
+    expect(await rowOf("Kestrel Draft 0.5B")).toBeInTheDocument();
+  });
+
+  test("a stop that was not ordered and that did not fail says the model is not running", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [
+      fakeInstance({
+        state: "stopped",
+        failure: { class: "engine", code: "engine_exited", message: "The engine stopped by itself.", log_tail: [], advice: null },
+      }),
+    ];
+    await renderModels(daemon);
+    expect(await screen.findByText("The model is not running.")).toBeInTheDocument();
+    expect(screen.getByText("The engine stopped by itself.")).toBeInTheDocument();
+  });
+});
+
+describe("the fit of a row without a verdict route, and the verdict of the open panel", () => {
+  test("a daemon without the fit route shows no label and no error", async () => {
+    await renderModels(libraryDaemon());
+    const row = await rowOf("Demo Chat 1B");
+    expect(row).not.toHaveTextContent(/Fits|Tight|Will not fit|Streams from disk/);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("the open panel asks for its verdict with the form's settings, and Load stays enabled", async () => {
+    const user = userEvent.setup();
+    const daemon = libraryDaemon();
+    const sent: Record<string, unknown>[] = [];
+    const fetch = withFit(daemon, (input, init) => {
+      if (isListRequest(input, init)) {
+        return json(listOf("will_not_fit"));
+      }
+      if (isVerdictRequest(input, init)) {
+        sent.push(sentOptions(init));
+        return json(verdictOf("will_not_fit", "smaller_model", "gpu_memory"));
+      }
+      return null;
+    });
+    await renderModels(daemon, fetch);
+    const panel = await openPanel(user, "Demo Chat 1B");
+    await openAdvanced(user, panel);
+    await within(panel).findByText(/Spork expects this load to fail/);
+    expect(within(panel).getByRole("button", { name: "Load" })).toBeEnabled();
+    expect(sent[0]).toEqual({});
+
+    const box = within(panel).getByRole("textbox", { name: "Context length" });
+    await user.clear(box);
+    await user.type(box, "4096");
+    await waitFor(() => expect(sent.at(-1)).toEqual({ context: 4096 }));
+    expect(within(panel).getByRole("button", { name: "Load" })).toBeEnabled();
+  });
+});
+
+describe("an unload that the daemon refuses", () => {
+  test("shows its notice above the table, and the row keeps its Unload", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [fakeInstance({ id: "i-tern", model: tern.id, model_name: tern.name, state: "ready", in_flight: 0 })];
+    const fetch: FetchOf = async (input, init) => {
+      if ((init.method ?? "GET") === "DELETE" && /\/fleet\/instances\//.test(input)) {
+        const body = { error: { code: "internal", message: "The engine did not answer the stop.", detail: {} } };
+        return new Response(JSON.stringify(body), { status: 500, headers: { "Content-Type": "application/json" } });
+      }
+      return daemon.fetch(input, init);
+    };
+    const user = userEvent.setup();
+    await renderModels(daemon, fetch);
+    await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Unload Tern 9B" }));
+    expect(await screen.findByText("The model did not unload.")).toBeInTheDocument();
+    expect(screen.getByText("The engine did not answer the stop.")).toBeInTheDocument();
+    expect(within(await rowOf("Tern 9B")).getByRole("button", { name: "Unload Tern 9B" })).toBeInTheDocument();
+  });
+});
+
+describe("the unload and the reads of the running model", () => {
+  test("a running model with no row keeps its Unload in view, and it still asks about a running request", async () => {
+    const daemon = libraryDaemon();
+    daemon.models = [tern, plover];
+    daemon.instances = [fakeInstance({ state: "ready", in_flight: 0 })];
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    await user.click(await screen.findByRole("button", { name: "Unload" }));
+    await waitFor(() => expect(daemon.stops).toEqual([daemon.instances[0]?.id]));
+  });
+
+  test("a failed read of the fleet shows its notice above the table, with Try again", async () => {
+    const daemon = libraryDaemon();
+    const fetch: FetchOf = async (input, init) => {
+      if ((init.method ?? "GET") === "GET" && new URL(input, "http://localhost").pathname === "/api/v1/fleet") {
+        const body = { error: { code: "internal", message: "The fleet could not be read.", detail: {} } };
+        return new Response(JSON.stringify(body), { status: 500, headers: { "Content-Type": "application/json" } });
+      }
+      return daemon.fetch(input, init);
+    };
+    await renderModels(daemon, fetch);
+    expect(await screen.findByText("The running model could not be read.")).toBeInTheDocument();
+    expect(screen.getByText("The fleet could not be read.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+  });
+
+  test("the engine log of a failed load dims its harmless lines, and the note names them", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [
+      fakeInstance({
+        id: "i-test0009",
+        state: "failed",
+        failure: {
+          class: "out_of_memory", code: "load_failed", message: "The engine ran out of memory.",
+          log_tail: ["expected start line", "cudamalloc failed"],
+          advice: {
+            code: "gpu_memory", certain: true, cause: "The model did not fit.", next_step: "Load a smaller variant.",
+            action: "launch_settings", field_note: "", setting: "", harmless_lines: [0],
+          },
+        },
+      }),
+    ];
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    await user.click(within(await rowOf("Demo Chat 1B")).getByRole("button", { name: "See why Demo Chat 1B did not load" }));
+    await screen.findByRole("region", { name: "Why Demo Chat 1B did not load" });
+    const dimmed = String(logStyles.dimmed);
+    expect(screen.getByText("expected start line").className).toContain(dimmed);
+    expect(screen.getByText("cudamalloc failed").className).not.toContain(dimmed);
+    const note = screen.getByText("The dimmed lines are expected at the start of the engine. They are not the cause.");
+    expect(screen.getByLabelText("Engine log")).toHaveAttribute("aria-describedby", note.id);
   });
 });

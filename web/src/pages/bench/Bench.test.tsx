@@ -47,10 +47,10 @@ async function renderBench(daemon = new FakeDaemon()): Promise<FakeDaemon> {
 }
 
 describe("the Bench page", () => {
-  test("says that nothing is loaded and links to Serve", async () => {
+  test("says that nothing is loaded and links to Models", async () => {
     await renderBench();
     expect(await screen.findByText("Nothing is loaded")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Load a model on the Serve page" })).toHaveAttribute("href", "/serve");
+    expect(screen.getByRole("link", { name: "Load a model on the Models page" })).toHaveAttribute("href", "/models");
     expect(screen.queryByRole("button", { name: "Start benchmark" })).not.toBeInTheDocument();
   });
 

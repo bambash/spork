@@ -242,7 +242,7 @@ function Notices() {
         <Notice
           kind="caution"
           title="Memory is tight."
-          actions={<Button size="small">Open Serve</Button>}
+          actions={<Button size="small">Open Models</Button>}
         >
           1.2 GB spare. A longer context uses more memory.
         </Notice>

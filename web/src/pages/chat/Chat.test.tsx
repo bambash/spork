@@ -308,11 +308,11 @@ describe("Chat", () => {
     expect(within(alert).getByText("No model is running. Load one first.")).toBeInTheDocument();
   });
 
-  test("offers Serve when no model is ready, and says when one is loading", async () => {
+  test("offers Models when no model is ready, and says when one is loading", async () => {
     const empty = new FakeDaemon();
     const first = await renderChat(empty);
     expect(await screen.findByText("No model is ready.")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open Serve" })).toHaveAttribute("href", "/serve");
+    expect(screen.getByRole("link", { name: "Open Models" })).toHaveAttribute("href", "/models");
     first.unmount();
     current?.api.stop();
 

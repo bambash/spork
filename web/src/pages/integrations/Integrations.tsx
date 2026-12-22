@@ -78,7 +78,7 @@ export function Integrations() {
       {data.gateway_url ? <p className={styles.quiet}>{t("integrations.gateway", { url: data.gateway_url })}</p> : null}
       {noReady ? (
         <p className={styles.quiet}>
-          {t("integrations.noModel")} <Link href="/serve">{t("action.openServe")}</Link>
+          {t("integrations.noModel")} <Link href="/models">{t("action.openModels")}</Link>
         </p>
       ) : null}
       {data.integrations.length === 0 ? <EmptyState title={t("integrations.empty")} /> : null}

@@ -47,14 +47,13 @@ describe("the route registry", () => {
 });
 
 describe("the navigation registry", () => {
-  test("lists the eleven pages in order, with literal labels", () => {
+  test("lists the ten pages in order, with literal labels", () => {
     const labels = nav.map((entry) => {
       const route = routeById(entry.route);
       return route ? translate(route.title, false) : `no route for ${entry.route}`;
     });
     expect(labels).toEqual([
       "Home",
-      "Serve",
       "Chat",
       "Models",
       "Discover",

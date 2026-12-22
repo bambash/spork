@@ -486,11 +486,13 @@ type harness struct {
 	guard   *fakeGuard
 	fleet   *fakeFleet
 	mem     *fakeMemory
-	space   *fakeSpace
-	clock   *fakeClock
-	opts    Options
-	ended   chan apitypes.PrepJob
-	svc     *Service
+	// system is the system of the memory counters. Empty means Windows.
+	system apitypes.MemorySystem
+	space  *fakeSpace
+	clock  *fakeClock
+	opts   Options
+	ended  chan apitypes.PrepJob
+	svc    *Service
 }
 
 // newHarness builds a service with fakes. The edit function may change the
@@ -551,6 +553,7 @@ func newHarness(t *testing.T, run func(context.Context, proc.Spec) int, edit fun
 		Procs:      h.procs,
 		Fleet:      h.fleet,
 		Memory:     h.mem,
+		System:     func() apitypes.MemorySystem { return h.system },
 		FreeSpace:  h.space.Free,
 		Guard:      h.guard,
 		Verify:     fakeVerify,

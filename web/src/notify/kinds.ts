@@ -18,6 +18,7 @@ import {
   NotifyKindWorkbenchHTTPS,
   NotifyKindWorkbenchHTTPSReplaced,
   NotifyTargetEngines,
+  NotifyTargetServe,
   type NotificationEntry,
 } from "../api/types.gen";
 import { routeById } from "../app/routes";
@@ -106,7 +107,8 @@ export function targetPath(entry: NotificationEntry): string | null {
   if (!Object.hasOwn(kindWords, entry.kind)) {
     return null;
   }
-  const path = routeById(entry.target)?.path;
+  // The Serve page is now the Models page: its target leads to the page that replaced it, with no redirect.
+  const path = entry.target === NotifyTargetServe ? "/models" : routeById(entry.target)?.path;
   if (path === undefined) {
     return null;
   }

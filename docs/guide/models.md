@@ -38,6 +38,8 @@ The **Models** page lists the models first. These sections are closed until you 
 
 | Section | Shows |
 |---|---|
+| **Running model** | The loaded model: its state, its launch settings, its command line and its engine log. |
+| **When Spork unloads a model** | The rule for an idle unload, and the pin of a model. It opens when the rules cannot be read. |
 | **Disk space** | The size of each format and each folder, and the models that were downloaded more than once. |
 | **Prep** | The conversion of a model into a Basalt pack. It opens when a conversion runs. |
 | **Model folders** | The main folder and the other folders. It opens when no main folder is set. |

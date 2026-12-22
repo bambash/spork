@@ -59,7 +59,7 @@ A finding about the WebView2 runtime does not matter while you use the workbench
 
 **What to do.** Do not let the laptop sleep while a model is loaded.
 
-- Unload every model before you close the lid or leave the laptop: select **Unload** on the Serve
+- Unload every model before you close the lid or leave the laptop: select **Unload** on the Models
   page, or run `spork stop --engines`. `spork stop` alone keeps the models loaded.
 - While you serve, set the sleep timeouts in **Settings > System > Power & battery** so that Windows
   does not sleep on idle.
@@ -87,7 +87,7 @@ terminal. Spork does not set this for you.
 
 ## The model does not load
 
-The **Serve** page shows why a load failed, and one next step. Open **Details** to see the failure code, the class and the engine log.
+The **Models** page shows why a load failed, and one next step. Select **See why** on the row of the model. In the panel, open **Details** to see the failure code, the class and the engine log.
 
 | The page says | What to do | Field note | Code |
 |---|---|---|---|
@@ -130,8 +130,8 @@ In **Details**:
 
 Other facts for the rows above:
 
-- The page file finding is `memory.pagefile` in Doctor. The steps to set the page file are under [Doctor reports a problem](#doctor-reports-a-problem).
-- For `out_of_memory` and `gpu_memory`, you can also close programs that use much RAM, check `memory.pagefile` in Doctor, or choose a smaller variant of the model.
+- On Windows, the page file finding is `memory.pagefile` in Doctor. The steps to set the page file are under [Doctor reports a problem](#doctor-reports-a-problem).
+- For `out_of_memory` and `gpu_memory`, you can also close programs that use much RAM, check `memory.pagefile` in Doctor on Windows, or choose a smaller variant of the model.
 - The driver check in Doctor is `driver.version`.
 - For llama.cpp, the CUDA runtime libraries must sit beside `llama-server.exe` ([FN-50](field-notes.md)).
 - On Windows on Arm, the two Basalt libraries are `cublas64_13.dll` and `cublasLt64_13.dll`. For a copy that Spork did not install, copy the two files beside its program yourself.
@@ -143,9 +143,9 @@ Other answers:
 
 - **`model_load_failed`** from the gateway: a load on demand failed. The workbench shows why.
   - While nothing changes, Spork answers this at once for 15 minutes and does not try again.
-  - Load the model on the **Serve** page: a load that a person starts always tries.
+  - Load the model on the **Models** page: a load that a person starts always tries.
 - **`model_not_on_demand`** from the gateway: the model belongs to an engine that does not load on
-  demand. Load it on the **Serve** page, or add its engine under **Load on demand**. That control is in **Gateway and network settings** on the **Settings** page, so open that section first.
+  demand. Load it on the **Models** page, or add its engine under **Load on demand**. That control is in **Gateway and network settings** on the **Settings** page, so open that section first.
 - **`key_scope`** from the gateway: the key has the scope `inference` and cannot start a load. Load
   the model first, or use a key with the scope `inference+models`.
 
@@ -176,7 +176,7 @@ folder, says why. Every warning gives `path`, the file that Spork read.
 
 **Cause.** `spork start`, `spork serve`, or a change of the gateway address in the workbench fails
 with `[port_in_use]`. Another program holds the control port (8765) or the gateway port (7775).
-`spork doctor` names the setting in the check `ports-free`, and the program in the check `env.ports`.
+`spork doctor` names the setting in the check `ports-free`, and, on Windows, the program in the check `env.ports`.
 
 **What the message says.** The message names the program that holds the port:
 

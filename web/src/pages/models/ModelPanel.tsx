@@ -97,8 +97,9 @@ export function ModelPanel({
   const loadText = failure?.body ?? null;
   const loadTitle = failure?.title;
 
-  // The heading takes the focus when the panel opens. The panel scrolls to its top, so the heading and as
-  // much of the panel as fits show. The scroll is instant: a smooth scroll is not needed for it.
+  // The heading takes the focus when the panel opens and when its view changes, because the control that
+  // changed the view may leave the panel: Open launch settings in a failure view. The panel scrolls to its
+  // top, so the heading and as much of the panel as fits show. The scroll is instant.
   useEffect(() => {
     const element = heading.current;
     if (element === null) {
@@ -109,7 +110,7 @@ export function ModelPanel({
     if (panel !== null && typeof panel.scrollIntoView === "function") {
       panel.scrollIntoView({ block: "start", behavior: "auto" });
     }
-  }, []);
+  }, [view]);
 
   const close = (): void => {
     onClose();
@@ -159,6 +160,7 @@ export function ModelPanel({
           loadPending={load.pending !== null}
           onLoadAgain={() => onLoad(undefined)}
           onOpenSettings={() => onView("settings")}
+          onModelsPage
           log={
             <EngineLog
               lines={failed.failure?.log_tail ?? []}

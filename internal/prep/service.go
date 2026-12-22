@@ -76,6 +76,8 @@ type Options struct {
 	Fleet Fleet
 	// Memory reports the free RAM.
 	Memory Memory
+	// System names the system of the memory counters, as a vitals sample does. Nil means Windows.
+	System func() apitypes.MemorySystem
 	// FreeSpace returns the free bytes of the folder.
 	FreeSpace func(dir string) (uint64, error)
 	// Guard keeps the system awake during a job. Nil means NoGuard.
@@ -931,11 +933,20 @@ func (s *Service) preflight(ctx context.Context, req apitypes.PrepRequest, v sta
 	if busy > 0 {
 		block(p, apitypes.CodePrepModelLoaded, map[string]any{"instances": busy})
 	}
-	// Free RAM.
+	// Free RAM. The floor is not measured on Linux, so a low reading gives a
+	// notice, not a blocker, and the need is not known.
+	linux := s.opts.System != nil && s.opts.System() == apitypes.MemorySystemLinux
+	if linux {
+		p.NeedRAMBytes = 0
+	}
 	if avail, known := s.opts.Memory.AvailableRAM(); known {
 		p.AvailableRAMBytes = &avail
 		if avail < r.MinFreeRAM {
-			block(p, apitypes.CodePrepRAMLow, map[string]any{"available_bytes": avail, "need_bytes": r.MinFreeRAM})
+			if linux {
+				p.Notices = append(p.Notices, apitypes.PrepNoticeRAMFloorUnmeasured)
+			} else {
+				block(p, apitypes.CodePrepRAMLow, map[string]any{"available_bytes": avail, "need_bytes": r.MinFreeRAM})
+			}
 		}
 	} else {
 		p.Notices = append(p.Notices, apitypes.PrepNoticeRAMUnknown)
