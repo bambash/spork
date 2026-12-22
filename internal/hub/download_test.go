@@ -13,10 +13,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -74,6 +76,8 @@ type downloadServer struct {
 	redirect map[string]string
 	// release ends every answer that waits, when the test ends.
 	release chan struct{}
+	// repoAsks counts the requests for the repo route. Change it under mu.
+	repoAsks int
 }
 
 func newDownloadServer(t *testing.T, files []repoFile) *downloadServer {
@@ -107,6 +111,9 @@ func newDownloadServer(t *testing.T, files []repoFile) *downloadServer {
 	prefix := "/" + dlRepo + "/resolve/" + dlCommit + "/"
 	s.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/models/"+dlRepo+"/revision/main" {
+			s.mu.Lock()
+			s.repoAsks++
+			s.mu.Unlock()
 			_, _ = w.Write(answer)
 			return
 		}
@@ -147,6 +154,13 @@ func newDownloadServer(t *testing.T, files []repoFile) *downloadServer {
 	return s
 }
 
+// repoRequests returns how many requests of the repo route the server got.
+func (s *downloadServer) repoRequests() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.repoAsks
+}
+
 // rangesOf returns the Range headers of the requests of a file.
 func (s *downloadServer) rangesOf(path string) []string {
 	s.mu.Lock()
@@ -165,6 +179,13 @@ func fixedDir(dir string) func() string { return func() string { return dir } }
 // testToken. fetch does not sleep between tries.
 func newTestDownloads(t *testing.T, srv *downloadServer, modelsDir func() string, stateFile string, pub events.Publisher) *Downloads {
 	t.Helper()
+	return newTestDownloadsWith(t, srv, modelsDir, stateFile, pub, nil)
+}
+
+// newTestDownloadsWith is newTestDownloads with change applied to the options
+// before the manager is made. A nil change keeps them.
+func newTestDownloadsWith(t *testing.T, srv *downloadServer, modelsDir func() string, stateFile string, pub events.Publisher, change func(*DownloadOptions)) *Downloads {
+	t.Helper()
 	f := fetch.New(fetch.Options{
 		HTTPClient: srv.Client(),
 		UserAgent:  testUserAgent,
@@ -175,9 +196,13 @@ func newTestDownloads(t *testing.T, srv *downloadServer, modelsDir func() string
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := NewDownloads(DownloadOptions{
+	opts := DownloadOptions{
 		Client: c, StateFile: stateFile, ModelsDir: modelsDir, Events: pub, FreeSpace: plenty,
-	})
+	}
+	if change != nil {
+		change(&opts)
+	}
+	d, err := NewDownloads(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -828,8 +853,20 @@ func TestAStateFileThatDoesNotParseIsMovedAside(t *testing.T) {
 	}
 	var moved []string
 	for _, e := range entries {
-		if name := e.Name(); strings.HasPrefix(name, "downloads.json.bad-") && len(name) == len("downloads.json.bad-")+len("20060102T150405Z") {
-			moved = append(moved, name)
+		name := e.Name()
+		if !strings.HasPrefix(name, "downloads.unreadable-") || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		if len(name) != len("downloads.unreadable-")+len("20060102T150405Z")+len(".json") {
+			continue
+		}
+		moved = append(moved, name)
+		info, err := e.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+			t.Errorf("the moved file has mode %v, want 0600", info.Mode().Perm())
 		}
 	}
 	if len(moved) != 1 {
@@ -838,6 +875,455 @@ func TestAStateFileThatDoesNotParseIsMovedAside(t *testing.T) {
 	job := mustAdd(t, d, "gguf:heron-7b-Q4_K_M.gguf")
 	if job.State != apitypes.HubDownloadQueued {
 		t.Errorf("the new download is %s, want queued", job.State)
+	}
+}
+
+// testStart is the time of the clock of the tests that move the list.
+var testStart = time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+
+// stepClock is a clock that a test moves by hand.
+type stepClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+// Now returns the time of the clock.
+func (c *stepClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+// Advance moves the clock on by d.
+func (c *stepClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+}
+
+// errListHeld is the read failure that the tests give the list. It names no
+// path.
+var errListHeld = errors.New("the file is held by another program")
+
+// listReader returns a reader of the list that fails while fail is set.
+func listReader(fail *atomic.Bool) func(string) ([]byte, error) {
+	return func(path string) ([]byte, error) {
+		if fail.Load() {
+			return nil, errListHeld
+		}
+		return os.ReadFile(path)
+	}
+}
+
+// stateFileIn returns the path of a download list in a folder named state,
+// as Spork keeps it in its home folder.
+func stateFileIn(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "state")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(dir, "downloads.json")
+}
+
+// writeList writes a download list with the jobs to path, as Spork writes it.
+func writeList(t *testing.T, path string, jobs ...apitypes.HubDownload) {
+	t.Helper()
+	if err := store.WriteJSON(path, downloadState{Jobs: jobs}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// listJob returns a download of the test repo in the state, in a folder of
+// root. Its choice is not one that the tests add, so Add does not refuse it as
+// a duplicate.
+func listJob(root, id string, state apitypes.HubDownloadState) apitypes.HubDownload {
+	return apitypes.HubDownload{
+		ID: id, Repo: dlRepo, Revision: "main", Commit: dlCommit,
+		Choice: "gguf:heron-7b-Q8_0.gguf", Folder: filepath.Join(root, "heron-"+id),
+		State: state, TotalBytes: 5, CreatedAt: testStart,
+		Files: []apitypes.HubDownloadFile{{
+			Path: "heron-7b-Q8_0.gguf", SizeBytes: 5, Check: apitypes.HubCheckSize,
+			State: apitypes.HubDownloadFileWaiting,
+		}},
+	}
+}
+
+// isUnread reports whether err is the error of a list that cannot be read.
+func isUnread(err error) bool {
+	var unread *store.NotReadError
+	return errors.As(err, &unread)
+}
+
+// listEvents records the events of the download topic. Publish never waits.
+type listEvents struct{ seen chan apitypes.HubDownload }
+
+func newListEvents() *listEvents {
+	return &listEvents{seen: make(chan apitypes.HubDownload, 64)}
+}
+
+// Publish records a download event of the topic. A full record drops it.
+func (e *listEvents) Publish(topic string, data any) {
+	job, ok := data.(apitypes.HubDownload)
+	if !ok || topic != apitypes.TopicHubDownload {
+		return
+	}
+	select {
+	case e.seen <- job:
+	default:
+	}
+}
+
+// An unread download list is kept. Every route answers with the read error, no
+// request reaches the Hub, and the file keeps its bytes.
+func TestAnUnreadDownloadListIsKept(t *testing.T) {
+	ctx := context.Background()
+	srv := newDownloadServer(t, []repoFile{lfsFile("heron-7b-Q4_K_M.gguf", []byte("heron"))})
+	root := t.TempDir()
+	stateFile := stateFileIn(t)
+	const id = "d-00000001"
+	job := listJob(root, id, apitypes.HubDownloadPaused)
+	writeList(t, stateFile, job)
+	before, err := os.ReadFile(stateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fail atomic.Bool
+	fail.Store(true)
+	d := newTestDownloadsWith(t, srv, fixedDir(root), stateFile, nil, func(o *DownloadOptions) {
+		o.ReadFile = listReader(&fail)
+	})
+	calls := map[string]func() error{
+		"List": func() error { _, err := d.List(ctx); return err },
+		"Add": func() error {
+			_, err := d.Add(ctx, apitypes.HubDownloadRequest{Repo: dlRepo, Choice: "gguf:heron-7b-Q4_K_M.gguf"})
+			return err
+		},
+		"Pause":  func() error { _, err := d.Pause(ctx, id); return err },
+		"Resume": func() error { _, err := d.Resume(ctx, id); return err },
+		"Retry":  func() error { _, err := d.Retry(ctx, id); return err },
+		"Cancel": func() error { _, err := d.Cancel(ctx, id, true); return err },
+		"Forget": func() error { return d.Forget(ctx, job.Folder) },
+	}
+	wantFile := filepath.Join("state", "downloads.json")
+	for name, call := range calls {
+		err := call()
+		if !isUnread(err) {
+			t.Errorf("%s = %v, want a *store.NotReadError", name, err)
+			continue
+		}
+		var unread *store.NotReadError
+		errors.As(err, &unread)
+		if unread.File != wantFile {
+			t.Errorf("%s names %q, want %q", name, unread.File, wantFile)
+		}
+		if msg := err.Error(); strings.Contains(msg, root) || strings.Contains(msg, filepath.Dir(stateFile)) {
+			t.Errorf("%s holds a path: %v", name, err)
+		}
+	}
+	if n := srv.repoRequests(); n != 0 {
+		t.Errorf("the Hub got %d repo requests, want none", n)
+	}
+	after, err := os.ReadFile(stateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Error("the download list changed while it cannot be read")
+	}
+}
+
+// The list joins when it reads again. Each download is there once, a running
+// one waits again, one event is sent for a download that has not failed, and
+// a new download is saved with the others.
+func TestTheDownloadListJoinsWhenItReads(t *testing.T) {
+	ctx := context.Background()
+	srv := newDownloadServer(t, []repoFile{lfsFile("heron-7b-Q4_K_M.gguf", []byte("heron"))})
+	root := t.TempDir()
+	stateFile := stateFileIn(t)
+	paused := listJob(root, "d-00000001", apitypes.HubDownloadPaused)
+	running := listJob(root, "d-00000002", apitypes.HubDownloadRunning)
+	failed := listJob(root, "d-00000003", apitypes.HubDownloadFailed)
+	writeList(t, stateFile, paused, running, failed)
+	var fail atomic.Bool
+	fail.Store(true)
+	clock := &stepClock{now: testStart}
+	pub := newListEvents()
+	d := newTestDownloadsWith(t, srv, fixedDir(root), stateFile, pub, func(o *DownloadOptions) {
+		o.ReadFile = listReader(&fail)
+		o.Now = clock.Now
+	})
+	if _, err := d.List(ctx); !isUnread(err) {
+		t.Fatalf("List before the read = %v, want an unread list", err)
+	}
+	fail.Store(false)
+	clock.Advance(2 * time.Second)
+	list, err := d.List(ctx)
+	if err != nil {
+		t.Fatalf("List after the read: %v", err)
+	}
+	if len(list.Downloads) != 3 {
+		t.Fatalf("the list holds %d downloads, want 3", len(list.Downloads))
+	}
+	got := map[string]apitypes.HubDownload{}
+	for _, job := range list.Downloads {
+		if _, dup := got[job.ID]; dup {
+			t.Errorf("%s is in the list twice", job.ID)
+		}
+		got[job.ID] = job
+	}
+	if s := got[paused.ID].State; s != apitypes.HubDownloadPaused {
+		t.Errorf("the paused download is %s, want paused", s)
+	}
+	if s := got[running.ID].State; s != apitypes.HubDownloadQueued {
+		t.Errorf("the running download is %s, want queued", s)
+	}
+	if s := got[failed.ID].State; s != apitypes.HubDownloadFailed {
+		t.Errorf("the failed download is %s, want failed", s)
+	}
+	if n := len(pub.seen); n != 1 {
+		t.Fatalf("the join sent %d events, want one", n)
+	}
+	if ev := <-pub.seen; ev.ID != paused.ID {
+		t.Errorf("the event is for %s, want %s: the first download that has not failed", ev.ID, paused.ID)
+	}
+
+	added := mustAdd(t, d, "gguf:heron-7b-Q4_K_M.gguf")
+	raw, err := os.ReadFile(stateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved downloadState
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]bool{}
+	for _, job := range saved.Jobs {
+		ids[job.ID] = true
+	}
+	for _, want := range []string{paused.ID, running.ID, failed.ID, added.ID} {
+		if !ids[want] {
+			t.Errorf("the saved list lacks %s", want)
+		}
+	}
+}
+
+// The list joins inside the read: the jobs are set and the list is not ready
+// yet, so no request can see a half-joined list.
+func TestTheListJoinsInsideTheRead(t *testing.T) {
+	ctx := context.Background()
+	srv := newDownloadServer(t, nil)
+	root := t.TempDir()
+	stateFile := stateFileIn(t)
+	writeList(t, stateFile, listJob(root, "d-00000001", apitypes.HubDownloadPaused),
+		listJob(root, "d-00000002", apitypes.HubDownloadQueued))
+	var fail atomic.Bool
+	fail.Store(true)
+	clock := &stepClock{now: testStart}
+	d := newTestDownloadsWith(t, srv, fixedDir(root), stateFile, nil, func(o *DownloadOptions) {
+		o.ReadFile = listReader(&fail)
+		o.Now = clock.Now
+	})
+	var jobsInRead int
+	var readyInRead bool
+	d.joinedHook = func() {
+		jobsInRead = len(d.jobs)
+		readyInRead = d.ready.Load()
+	}
+	fail.Store(false)
+	clock.Advance(2 * time.Second)
+	if _, err := d.List(ctx); err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if jobsInRead != 2 {
+		t.Errorf("the jobs inside the read = %d, want 2", jobsInRead)
+	}
+	if readyInRead {
+		t.Error("the list is ready before the read has ended")
+	}
+	if !d.ready.Load() {
+		t.Error("the list is not ready after the read")
+	}
+}
+
+// queuedFixture is a manager whose list cannot be read at first, with one
+// queued download of the test repo. Its Run waits on the channels of the
+// fixture, not on real time.
+type queuedFixture struct {
+	srv    *downloadServer
+	d      *Downloads
+	job    apitypes.HubDownload
+	fail   atomic.Bool
+	clock  *stepClock
+	called chan struct{}
+	tick   chan time.Time
+}
+
+// newQueuedFixture adds a download with a manager that reads the list, then
+// makes the manager of the fixture, whose first read fails.
+func newQueuedFixture(t *testing.T) *queuedFixture {
+	t.Helper()
+	f := &queuedFixture{
+		srv:    newDownloadServer(t, []repoFile{lfsFile("heron-7b-Q4_K_M.gguf", []byte("heron"))}),
+		clock:  &stepClock{now: testStart},
+		called: make(chan struct{}, 1),
+		tick:   make(chan time.Time),
+	}
+	root := t.TempDir()
+	stateFile := stateFileIn(t)
+	writer := newTestDownloadsWith(t, f.srv, fixedDir(root), stateFile, nil, func(o *DownloadOptions) {
+		o.Now = f.clock.Now
+	})
+	f.job = mustAdd(t, writer, "gguf:heron-7b-Q4_K_M.gguf")
+	f.fail.Store(true)
+	f.d = newTestDownloadsWith(t, f.srv, fixedDir(root), stateFile, nil, func(o *DownloadOptions) {
+		o.ReadFile = listReader(&f.fail)
+		o.Now = f.clock.Now
+	})
+	f.d.after = func(time.Duration) <-chan time.Time {
+		select {
+		case f.called <- struct{}{}:
+		default:
+		}
+		return f.tick
+	}
+	return f
+}
+
+// Run goes on when the list reads again, without a request of a person.
+func TestRunGoesOnWhenTheListReads(t *testing.T) {
+	f := newQueuedFixture(t)
+	startRun(t, f.d)
+	<-f.called
+	f.fail.Store(false)
+	f.clock.Advance(2 * time.Second)
+	f.tick <- time.Time{}
+	waitJob(t, f.d, f.job.ID, apitypes.HubDownloadDone)
+}
+
+// A request that reads the list again wakes Run, even when the timer does not
+// fire.
+func TestARequestThatReadsTheListWakesRun(t *testing.T) {
+	f := newQueuedFixture(t)
+	startRun(t, f.d)
+	<-f.called
+	f.fail.Store(false)
+	f.clock.Advance(2 * time.Second)
+	if _, err := f.d.List(context.Background()); err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	waitJob(t, f.d, f.job.ID, apitypes.HubDownloadDone)
+}
+
+// Run returns when its context ends while the list cannot be read. The bound
+// of the wait is a failure limit only.
+func TestRunReturnsWhenItsContextEndsWhileTheListIsUnread(t *testing.T) {
+	f := newQueuedFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		f.d.Run(ctx)
+		close(done)
+	}()
+	<-f.called
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return after its context ended")
+	}
+}
+
+// A damaged list that cannot be moved aside is kept. No name of a file moved
+// aside is written over, and the list stays unread.
+func TestADamagedListThatCannotBeMovedIsKept(t *testing.T) {
+	ctx := context.Background()
+	srv := newDownloadServer(t, nil)
+	root := t.TempDir()
+	stateFile := stateFileIn(t)
+	dir := filepath.Dir(stateFile)
+	if err := os.WriteFile(stateFile, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Every name that a file moved aside in the second of the clock can take.
+	stamp := testStart.Format("20060102T150405Z")
+	for i := 1; i <= 99; i++ {
+		name := "downloads.unreadable-" + stamp + ".json"
+		if i > 1 {
+			name = fmt.Sprintf("downloads.unreadable-%s-%d.json", stamp, i)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries := func() int {
+		list, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(list)
+	}
+	before := entries()
+	clock := &stepClock{now: testStart}
+	d := newTestDownloadsWith(t, srv, fixedDir(root), stateFile, nil, func(o *DownloadOptions) {
+		o.Now = clock.Now
+	})
+	// The clock stays in the second of the names. A later second would have
+	// a free name, and the list would move.
+	if _, err := d.List(ctx); !isUnread(err) {
+		t.Fatalf("List = %v, want an unread list", err)
+	}
+	if got, err := os.ReadFile(stateFile); err != nil || string(got) != "{not json" {
+		t.Errorf("the list changed: %q, %v", got, err)
+	}
+	if n := entries(); n != before {
+		t.Errorf("the folder has %d entries, want %d: a file was moved or made", n, before)
+	}
+}
+
+// A write of the list does not hold the lock of the list: a request goes on
+// while the write waits for its turn.
+func TestASaveDoesNotHoldTheList(t *testing.T) {
+	ctx := context.Background()
+	srv := newDownloadServer(t, nil)
+	root := t.TempDir()
+	stateFile := stateFileIn(t)
+	job := listJob(root, "d-00000001", apitypes.HubDownloadQueued)
+	writeList(t, stateFile, job)
+	pub := newListEvents()
+	d := newTestDownloads(t, srv, fixedDir(root), stateFile, pub)
+
+	d.saveMu.Lock()
+	paused := make(chan error, 1)
+	go func() {
+		_, err := d.Pause(ctx, job.ID)
+		paused <- err
+	}()
+	select {
+	case <-pub.seen:
+		// Pause has changed the list and sent its event. Its write waits.
+	case <-time.After(10 * time.Second):
+		d.saveMu.Unlock()
+		t.Fatal("Pause sent no event")
+	}
+	listed := make(chan error, 1)
+	go func() {
+		_, err := d.List(ctx)
+		listed <- err
+	}()
+	select {
+	case err := <-listed:
+		if err != nil {
+			t.Errorf("List: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		d.saveMu.Unlock()
+		t.Fatal("List waits for the write of the list")
+	}
+	d.saveMu.Unlock()
+	if err := <-paused; err != nil {
+		t.Fatalf("Pause: %v", err)
 	}
 }
 
