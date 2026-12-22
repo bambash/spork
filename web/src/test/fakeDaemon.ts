@@ -300,7 +300,7 @@ export function fakeInstance(overrides: Partial<Instance> = {}): Instance {
     model_name: "Demo Chat 1B", served_name: "demo-chat", state: "starting", progress: null,
     detail: "", port: 41001, pid: 4242, started_at: "2026-01-01T00:00:00Z", ready_at: null,
     stopped_at: null, load_seconds: null, ready_timeout_seconds: 300, context_length: 8192,
-    thinking_switch: false,
+    thinking_switch: false, reports_prompt_progress: false,
     failure: null, settings: {}, setting_sources: {}, left_out: [], command_line: "", last_used_at: null,
     stop_reason: "", start_reason: "", in_flight: 0, ...overrides,
   };
@@ -479,6 +479,17 @@ export const fakeCatalog: Catalog = {
 /** Returns one event of a chat stream, as an engine sends it. */
 export function chatEvent(chunk: unknown): string {
   return `data: ${JSON.stringify(chunk)}\n\n`;
+}
+
+/** Returns a report of the prompt: no text, and the counts of the engine. */
+export function progressChunk(processed: number, total: number, cache = 0): ChatChunk {
+  return {
+    id: "chat-1",
+    model: "demo-chat",
+    choices: [{ index: 0, delta: { role: "assistant", content: null }, finish_reason: null }],
+    usage: null,
+    prompt_progress: { total, cache, processed, time_ms: 0 },
+  };
 }
 
 /** Returns a chunk with new text. */

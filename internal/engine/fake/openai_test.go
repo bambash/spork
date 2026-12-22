@@ -443,3 +443,107 @@ func TestChatThinkingStream(t *testing.T) {
 		})
 	}
 }
+
+// TestChatStreamReportsThePrompt checks the reports of a long prompt: the
+// role chunk comes first, the counts rise to the total before the text, and
+// the reply takes the same time as without the reports.
+func TestChatStreamReportsThePrompt(t *testing.T) {
+	srv, clock := readyServer(t, func(c *Config) { c.PromptProgress = true })
+	ts := listen(t, srv)
+	prompt := strings.Repeat("alpha beta gamma ", 430)
+	wantPrompt := messageOverhead + CountTokens(prompt)
+	if wantPrompt <= promptStep {
+		t.Fatalf("the prompt has %d tokens, want more than %d", wantPrompt, promptStep)
+	}
+	before := clock.Now()
+
+	events := stream(t, ts, "/v1/chat/completions", chat(prompt, map[string]any{
+		"stream": true, "return_progress": true,
+	}))
+	chunks := make([]wireOpenAI, 0, len(events))
+	for _, ev := range events[:len(events)-1] {
+		chunks = append(chunks, into[wireOpenAI](t, []byte(ev.data)))
+	}
+	if events[len(events)-1].data != "[DONE]" {
+		t.Fatalf("the stream does not end with [DONE]")
+	}
+	if len(chunks) == 0 || len(chunks[0].Choices) != 1 || chunks[0].Choices[0].Delta == nil || chunks[0].Choices[0].Delta.Role != "assistant" {
+		t.Fatalf("the first chunk does not open the message: %s", events[0].data)
+	}
+
+	var reports []wireProgress
+	firstText := -1
+	for i, chunk := range chunks {
+		if chunk.PromptProgress != nil {
+			if firstText >= 0 {
+				t.Errorf("chunk %d reports the prompt after the first text", i)
+			}
+			reports = append(reports, *chunk.PromptProgress)
+			continue
+		}
+		if firstText < 0 && len(chunk.Choices) == 1 && chunk.Choices[0].Delta != nil && chunk.Choices[0].Delta.Content != nil && *chunk.Choices[0].Delta.Content != "" {
+			firstText = i
+		}
+	}
+	if len(reports) < 3 {
+		t.Fatalf("the stream has %d reports, want at least 3", len(reports))
+	}
+	if reports[0].Processed != 0 || reports[0].Cache != 0 {
+		t.Errorf("the first report = %+v, want no tokens read and no cache", reports[0])
+	}
+	for i, r := range reports {
+		if r.Total != wantPrompt {
+			t.Errorf("report %d has the total %d, want %d", i, r.Total, wantPrompt)
+		}
+		if i > 0 && r.Processed < reports[i-1].Processed {
+			t.Errorf("report %d counts %d tokens after %d", i, r.Processed, reports[i-1].Processed)
+		}
+	}
+	if last := reports[len(reports)-1]; last.Processed != wantPrompt {
+		t.Errorf("the last report counts %d tokens, want the total %d", last.Processed, wantPrompt)
+	}
+	if firstText < 0 {
+		t.Fatal("the stream has no text")
+	}
+
+	want := NewReply(prompt, 0)
+	wantTime := seconds(float64(wantPrompt)/DefaultPromptSpeed) + seconds(float64(len(want.Tokens)-1)/50)
+	if got := clock.Now().Sub(before); absDuration(got-wantTime) > time.Microsecond {
+		t.Errorf("the reply took %v on the clock, want %v", got, wantTime)
+	}
+}
+
+// TestChatStreamWithoutReturnProgressHasNone checks that no report comes
+// without the request field, without the engine's setting, or outside a
+// stream.
+func TestChatStreamWithoutReturnProgressHasNone(t *testing.T) {
+	prompt := strings.Repeat("alpha beta gamma ", 430)
+	cases := []struct {
+		name    string
+		setting bool
+		body    map[string]any
+		stream  bool
+	}{
+		{"stream without the field", true, chat(prompt, map[string]any{"stream": true}), true},
+		{"stream without the setting", false, chat(prompt, map[string]any{"stream": true, "return_progress": true}), true},
+		{"whole reply with the field", true, chat(prompt, map[string]any{"return_progress": true}), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _ := readyServer(t, func(c *Config) { c.PromptProgress = tc.setting })
+			ts := listen(t, srv)
+			if tc.stream {
+				for _, ev := range stream(t, ts, "/v1/chat/completions", tc.body) {
+					if strings.Contains(ev.data, "prompt_progress") {
+						t.Fatalf("an event has a report: %s", ev.data)
+					}
+				}
+				return
+			}
+			rec := ask(t, srv, http.MethodPost, "/v1/chat/completions", tc.body)
+			if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "prompt_progress") {
+				t.Errorf("status %d, body %s: want no report", rec.Code, rec.Body)
+			}
+		})
+	}
+}

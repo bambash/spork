@@ -124,7 +124,7 @@ func (a *Adapter) Capabilities(_ context.Context, inst engine.Installation) (eng
 	new(ProcessConfig).Bind(flags)
 	var options []string
 	flags.VisitAll(func(f *flag.Flag) { options = append(options, f.Name) })
-	return engine.NewCapabilities(options, []string{FeatureFailureInjection}, []engine.API{
+	return engine.NewCapabilities(options, []string{FeatureFailureInjection, engine.FeaturePromptProgress}, []engine.API{
 		engine.APIOpenAIChat, engine.APIOpenAICompletions,
 		engine.APIAnthropicMessages, engine.APIAnthropicCountTokens,
 	}), nil

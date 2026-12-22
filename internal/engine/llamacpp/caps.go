@@ -166,6 +166,11 @@ func (a *Adapter) survey(t Table) Survey {
 	if has["mmproj"] {
 		features = append(features, FeatureVision)
 	}
+	// No option names the request field. cache-ram is newer than the field,
+	// so a build that prints it takes the field.
+	if has["cache-ram"] {
+		features = append(features, engine.FeaturePromptProgress)
+	}
 	for _, sw := range []struct{ name, feature string }{
 		{"no-ui", FeatureSwitchNoUI}, {"no-webui", FeatureSwitchNoWebUI}, {"offline", FeatureSwitchOffline},
 	} {

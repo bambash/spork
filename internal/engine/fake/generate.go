@@ -88,16 +88,20 @@ func (s *Server) generate(w http.ResponseWriter, r *http.Request, route string, 
 	defer s.release()
 
 	u := usage{prompt: tokens, cached: s.cachedPrefix(p.tokens)}
-	promptSeconds := float64(u.prompt-u.cached) / s.cfg.PromptSpeed
-	if err := s.cfg.Clock.Sleep(ctx, seconds(promptSeconds)); err != nil {
+	promptSeconds := s.promptTime(u)
+	started, err := s.readPrompt(ctx, u, out)
+	if err != nil {
 		s.count(func(st *Stats) { st.Cancelled++ })
-		s.abandon(w, r)
+		// A stream that has begun cannot take a refusal: it just ends.
+		if !started {
+			s.abandon(w, r)
+		}
 		return
 	}
 	s.rememberPrompt(p.tokens)
 
 	steps, truncated := replySteps(p, limit)
-	err := out.begin(u)
+	err = out.begin(u)
 	decodeStart := s.cfg.Clock.Now()
 	for i, st := range steps {
 		if err != nil {
@@ -154,6 +158,50 @@ func (s *Server) generate(w http.ResponseWriter, r *http.Request, route string, 
 		slog.Int("generated_tokens", u.generated),
 		slog.Bool("complete", err == nil),
 	)
+}
+
+// promptStep is how many prompt tokens the fake engine reads between two reports.
+const promptStep = 512
+
+// promptReporter is a replyWriter that can report the read of the prompt.
+type promptReporter interface {
+	reportsPrompt() bool
+	reading(u usage, read int, spent time.Duration) error
+}
+
+// promptTime is the time that the engine takes to read the prompt. The
+// cached tokens take no time.
+func (s *Server) promptTime(u usage) float64 {
+	return float64(u.prompt-u.cached) / s.cfg.PromptSpeed
+}
+
+// readPrompt takes the time of the prompt, and reports it when the client
+// asked for that. The reports come at the due time of each step, counted from
+// the start, so the total time is the same with and without them. started
+// says that a part of the reply was written.
+func (s *Server) readPrompt(ctx context.Context, u usage, out replyWriter) (started bool, err error) {
+	rep, ok := out.(promptReporter)
+	if !ok || !rep.reportsPrompt() {
+		return false, s.cfg.Clock.Sleep(ctx, seconds(s.promptTime(u)))
+	}
+	start := s.cfg.Clock.Now()
+	read := u.cached
+	for {
+		// The stream opens with the first report, so a failure after this
+		// point cannot take a refusal.
+		started = true
+		if err := rep.reading(u, read, s.cfg.Clock.Now().Sub(start)); err != nil {
+			return started, err
+		}
+		if read == u.prompt {
+			return started, nil
+		}
+		read = min(read+promptStep, u.prompt)
+		due := start.Add(seconds(float64(read-u.cached) / s.cfg.PromptSpeed))
+		if err := s.cfg.Clock.Sleep(ctx, due.Sub(s.cfg.Clock.Now())); err != nil {
+			return started, err
+		}
+	}
 }
 
 func seconds(s float64) time.Duration {

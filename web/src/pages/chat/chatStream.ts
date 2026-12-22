@@ -5,7 +5,13 @@
 import type { ApiClient } from "../../api/client";
 import { ApiError, isAbort, UnexpectedAnswerError } from "../../api/errors";
 import { SseParser } from "../../api/sse";
-import { ChatStreamDone, type ChatMessage, type ChatRequest, type ConversationSettings } from "../../api/types.gen";
+import {
+  ChatStreamDone,
+  type ChatMessage,
+  type ChatPromptProgress,
+  type ChatRequest,
+  type ConversationSettings,
+} from "../../api/types.gen";
 
 /** How a reply ended. */
 export type ChatOutcome =
@@ -30,6 +36,32 @@ export interface ChunkReading {
   readonly finishReason: string | null;
   readonly completionTokens: number | null;
   readonly fault: { readonly message: string; readonly code: string } | null;
+  /** How much of the prompt the engine has read, or null when the chunk does not say. */
+  readonly progress: ChatPromptProgress | null;
+}
+
+// Reads one count of a report: a finite number that is not negative.
+function countOf(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+/**
+ * Reads the report of the prompt. It returns null when a field is missing or
+ * is not a count, when the total is 0, or when a count is above the total.
+ * Such a report cannot be right, so the page keeps the waiting line.
+ */
+export function progressOf(value: unknown): ChatPromptProgress | null {
+  const total = countOf(fieldOf(value, "total"));
+  const cache = countOf(fieldOf(value, "cache"));
+  const processed = countOf(fieldOf(value, "processed"));
+  const timeMS = countOf(fieldOf(value, "time_ms"));
+  if (total === null || total === 0 || cache === null || processed === null || timeMS === null) {
+    return null;
+  }
+  if (cache > total || processed > total) {
+    return null;
+  }
+  return { total, cache, processed, time_ms: timeMS };
 }
 
 // Reads one key of a value that is not yet known to be an object.
@@ -42,7 +74,14 @@ function fieldOf(value: unknown, key: string): unknown {
 
 /** Reads one parsed chunk. Any field of the wrong type counts as missing. */
 export function readChunk(value: unknown): ChunkReading {
-  const empty: ChunkReading = { content: null, reasoning: null, finishReason: null, completionTokens: null, fault: null };
+  const empty: ChunkReading = {
+    content: null,
+    reasoning: null,
+    finishReason: null,
+    completionTokens: null,
+    fault: null,
+    progress: null,
+  };
   if (typeof value !== "object" || value === null) {
     return empty;
   }
@@ -72,6 +111,7 @@ export function readChunk(value: unknown): ChunkReading {
     finishReason: typeof finish === "string" ? finish : null,
     completionTokens: typeof tokens === "number" && Number.isFinite(tokens) && tokens >= 0 ? tokens : null,
     fault: null,
+    progress: progressOf(fieldOf(value, "prompt_progress")),
   };
 }
 
@@ -92,7 +132,12 @@ export function speedOf(tokens: number | null, first: number | null, last: numbe
  * Builds the request for the instance with this served name. A setting that
  * has no value is left out, so the model chooses it. A temperature of 0 is sent.
  */
-export function chatRequest(model: string, messages: readonly ChatMessage[], settings: ConversationSettings): ChatRequest {
+export function chatRequest(
+  model: string,
+  messages: readonly ChatMessage[],
+  settings: ConversationSettings,
+  progress = false,
+): ChatRequest {
   return {
     model,
     messages: [...messages],
@@ -100,6 +145,8 @@ export function chatRequest(model: string, messages: readonly ChatMessage[], set
     stream_options: { include_usage: true },
     ...(settings.temperature === null ? {} : { temperature: settings.temperature }),
     ...(settings.max_tokens === null ? {} : { max_tokens: settings.max_tokens }),
+    // Sent only when the instance takes the field, so no other engine gets it.
+    ...(progress ? { return_progress: true } : {}),
   };
 }
 
@@ -143,13 +190,15 @@ export interface StreamChatOptions {
   readonly onText: (text: string) => void;
   /** Called with each new piece of the thinking, when the engine sends it in its own field. */
   readonly onThinking?: (text: string) => void;
+  /** Called with each report of the prompt, until the first text or thinking. */
+  readonly onProgress?: (progress: ChatPromptProgress) => void;
   /** The clock in milliseconds. Tests give their own. */
   readonly now: () => number;
 }
 
 /** Sends the request and reads the streamed reply. It never throws. */
 export async function streamChat(options: StreamChatOptions): Promise<ChatOutcome> {
-  const { client, request, signal, onText, onThinking, now } = options;
+  const { client, request, signal, onText, onThinking, onProgress, now } = options;
   let response: Response;
   try {
     response = await client.postStream("/chat/completions", request, signal);
@@ -193,6 +242,9 @@ export async function streamChat(options: StreamChatOptions): Promise<ChatOutcom
     if (reading.fault) {
       fault = new ApiError(200, reading.fault.code, reading.fault.message, {});
       return;
+    }
+    if (reading.progress !== null && first === null) {
+      onProgress?.(reading.progress);
     }
     // The clock starts at the first token of either kind: the engine's count
     // of completion tokens holds the thinking too.

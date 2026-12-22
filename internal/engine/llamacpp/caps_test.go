@@ -44,9 +44,9 @@ func TestCapabilitiesOfRecordedBuilds(t *testing.T) {
 		features []string
 		options  map[Class]int
 	}{
-		upstreamDir: {161, []string{"expert-cache", "expert-cache-relative", "switch-no-ui", "switch-no-webui", "switch-offline", "vision"},
+		upstreamDir: {161, []string{"expert-cache", "expert-cache-relative", "prompt-progress", "switch-no-ui", "switch-no-webui", "switch-offline", "vision"},
 			map[Class]int{ClassSchema: 26, ClassFree: 115, ClassManaged: 12, ClassRefused: 69, ClassClosed: 53}},
-		unslothDir: {159, []string{"expert-cache", "expert-cache-relative", "switch-no-ui", "switch-no-webui", "switch-offline", "vision"},
+		unslothDir: {159, []string{"expert-cache", "expert-cache-relative", "prompt-progress", "switch-no-ui", "switch-no-webui", "switch-offline", "vision"},
 			map[Class]int{ClassSchema: 26, ClassFree: 114, ClassManaged: 12, ClassRefused: 65, ClassClosed: 54}},
 	}
 	for _, dir := range recordedBuilds() {
@@ -265,5 +265,25 @@ func TestQuestionsGetASystemEnvironment(t *testing.T) {
 		if c.Limit <= 0 {
 			t.Errorf("the question has no time limit")
 		}
+	}
+}
+
+func TestPromptProgressComesFromCacheRam(t *testing.T) {
+	// cache-ram is newer than the request field, so the build that prints it
+	// takes return_progress. A build that does not print it does not.
+	help := recordedHelp(t, upstreamDir)
+	runner := &fakeRunner{answer: func(Command) (Output, error) { return Output{Stdout: []byte(help)}, nil }}
+	if caps := capsOf(t, New(Deps{Runner: runner}), "x").Capabilities; !caps.HasFeature(engine.FeaturePromptProgress) {
+		t.Errorf("features = %v, want %q", caps.Features, engine.FeaturePromptProgress)
+	}
+	var kept []string
+	for _, line := range strings.Split(help, "\n") {
+		if !strings.Contains(line, "--cache-ram") {
+			kept = append(kept, line)
+		}
+	}
+	runner = &fakeRunner{answer: func(Command) (Output, error) { return Output{Stdout: []byte(strings.Join(kept, "\n"))}, nil }}
+	if caps := capsOf(t, New(Deps{Runner: runner}), "x").Capabilities; caps.HasFeature(engine.FeaturePromptProgress) {
+		t.Errorf("features = %v, want no %q without --cache-ram", caps.Features, engine.FeaturePromptProgress)
 	}
 }
