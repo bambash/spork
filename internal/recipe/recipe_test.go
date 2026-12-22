@@ -136,6 +136,8 @@ func TestPropose(t *testing.T) {
 			engine.Basalt, samplePack(), small, basaltSchema(1 << 20), apitypes.ProposalNoRule, nil},
 		{"a machine that is not an RTX Spark", profile(machine.VerdictNotSpark, ram96, share96),
 			engine.Basalt, samplePack(), small, basaltSchema(1 << 20), apitypes.ProposalNotSpark, nil},
+		{"a Linux machine with an RTX GPU", profile(machine.VerdictRTXLinux, ram96, share96),
+			engine.Basalt, samplePack(), small, basaltSchema(1 << 20), apitypes.ProposalNotSpark, nil},
 		{"a machine whose verdict is unknown", profile(machine.VerdictUnknown, ram96, share96),
 			engine.Basalt, samplePack(), small, basaltSchema(1 << 20), apitypes.ProposalMachineUnknown, nil},
 		{"a machine that Spork could not read", nil,

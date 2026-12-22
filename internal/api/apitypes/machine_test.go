@@ -52,6 +52,7 @@ func TestMachineNames(t *testing.T) {
 		string(MachineFolderExtraModels):    "extra_models",
 		string(MachineVerdictSpark):         "spark",
 		string(MachineVerdictSparkUntested): "spark_untested",
+		string(MachineVerdictRTXLinux):      "rtx_linux",
 		string(MachineVerdictNotSpark):      "not_spark",
 		string(MachineVerdictUnknown):       "unknown",
 		MachineArchARM64:                    "arm64",

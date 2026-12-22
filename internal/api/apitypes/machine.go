@@ -375,11 +375,11 @@ const (
 	MachineFolderExtraModels MachineFolderRole = "extra_models"
 )
 
-// MachineVerdict says whether the machine is an RTX Spark, and why.
+// MachineVerdict says what kind of machine this is, and why.
 //
 // The verdict is information for the workbench and for Doctor. It switches
 // nothing off: Spork runs on a machine that is not an RTX Spark, and makes
-// no promise about it.
+// no promise about it, except Basalt on `rtx_linux`.
 type MachineVerdict struct {
 	// Kind is the verdict.
 	Kind MachineVerdictKind `json:"kind"`
@@ -393,7 +393,7 @@ type MachineVerdict struct {
 // MachineVerdictKind is the verdict about the machine.
 type MachineVerdictKind string
 
-// The four verdicts.
+// The five verdicts.
 const (
 	// MachineVerdictSpark: Windows on Arm with an NVIDIA GPU that reports a memory
 	// share, on a device on which the field notes were confirmed. No other
@@ -402,6 +402,9 @@ const (
 	// MachineVerdictSparkUntested: the same pair, on a device that is not in the
 	// list of confirmed devices. A check or a rule of Spork may not fit it.
 	MachineVerdictSparkUntested MachineVerdictKind = "spark_untested"
+	// MachineVerdictRTXLinux: Linux on x86-64 with an NVIDIA RTX GPU. It is
+	// not an RTX Spark. Spork runs Basalt there.
+	MachineVerdictRTXLinux MachineVerdictKind = "rtx_linux"
 	// MachineVerdictNotSpark: Spork read the facts, and they say that this is
 	// not an RTX Spark.
 	MachineVerdictNotSpark MachineVerdictKind = "not_spark"

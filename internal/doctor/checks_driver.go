@@ -19,13 +19,18 @@ const newestKnownDriver = "621.12"
 
 // driverVersion checks the NVIDIA driver against the oldest branch with
 // which CUDA works on Windows on Arm, and against the newest driver that the
-// field notes were measured with. It reads the version from the machine
-// profile and runs no program of its own.
+// field notes were measured with. On Linux with an RTX GPU it applies the
+// rules of Linux instead. It reads the version from the machine profile and
+// runs no program of its own.
 func driverVersion(profile *profileSource) Check {
 	return Check{
 		ID: "driver.version", Title: "The NVIDIA driver supports CUDA", Group: GroupMachine,
 		Run: func(ctx context.Context) Result {
 			p, err := profile.get(ctx)
+			if err == nil && onRTXLinux(p) {
+				wsl2, known := underWSL2(p)
+				return linuxDriverResult(p.GPU.DriverVersion, wsl2, known)
+			}
 			if skip, skipped := onlyOnSpark(p, err); skipped {
 				return skip
 			}

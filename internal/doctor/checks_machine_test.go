@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/enginemgr"
 	"github.com/bambash/spork/internal/machine"
 	"github.com/bambash/spork/internal/winsys"
 )
@@ -109,32 +111,39 @@ func TestNoCheckNamesWindowsOnLinux(t *testing.T) {
 		"nil":                 nil,
 		"mode 2 at the limit": atLimit,
 	}
-	words := regexp.MustCompile(`(?i)windows|page file|\bdrive\b`)
-	for name, read := range readers {
-		t.Run(name, func(t *testing.T) {
-			deps := testDeps(t)
-			deps.GOOS = "linux"
-			deps.Profile = func(context.Context) (machine.Profile, error) { return linuxProfile(), nil }
-			deps.Memory = read
-			deps.Env = fakeEnv{}
-			checks := machineChecks(deps)
-			if len(checks) == 0 {
-				t.Fatal("no checks outside the Spork group")
-			}
-			for _, c := range checks {
-				r := c.Run(context.Background())
-				for _, text := range []string{c.Title, r.Summary, r.Explanation} {
-					if words.MatchString(text) {
-						t.Errorf("the check %s names Windows on Linux: %q", c.ID, text)
+	words := regexp.MustCompile(`(?i)windows|page file|\bdrive\b|laptop`)
+	// A healthy copy of Basalt makes the engine check run, and it names no Windows either.
+	rec := engRecord(t, engine.Basalt, "basalt", engine.HealthOK, "0.10.0")
+	rec.Managed = &enginemgr.Managed{Check: "passed", CheckAt: exampleTime}
+	profiles := map[string]machine.Profile{"no RTX GPU": linuxProfile(), "RTX GPU": rtxLinuxProfile()}
+	for profileName, profile := range profiles {
+		for name, read := range readers {
+			t.Run(profileName+", memory "+name, func(t *testing.T) {
+				deps := testDeps(t)
+				deps.GOOS = "linux"
+				deps.Profile = func(context.Context) (machine.Profile, error) { return profile, nil }
+				deps.Memory = read
+				deps.Env = fakeEnv{}
+				deps.Engines = engSource(map[engine.ID][]enginemgr.Record{engine.Basalt: {rec}}, nil)
+				checks := machineChecks(deps)
+				if len(checks) == 0 {
+					t.Fatal("no checks outside the Spork group")
+				}
+				for _, c := range checks {
+					r := c.Run(context.Background())
+					for _, text := range []string{c.Title, r.Summary, r.Explanation} {
+						if words.MatchString(text) {
+							t.Errorf("the check %s names Windows on Linux: %q", c.ID, text)
+						}
+					}
+					for _, e := range r.Evidence {
+						if words.MatchString(e.Label) || words.MatchString(e.Value) {
+							t.Errorf("the check %s names Windows on Linux in the evidence %q: %q", c.ID, e.Label, e.Value)
+						}
 					}
 				}
-				for _, e := range r.Evidence {
-					if words.MatchString(e.Label) || words.MatchString(e.Value) {
-						t.Errorf("the check %s names Windows on Linux in the evidence %q: %q", c.ID, e.Label, e.Value)
-					}
-				}
-			}
-		})
+			})
+		}
 	}
 }
 
@@ -236,6 +245,7 @@ func TestOnlyOnSpark(t *testing.T) {
 		{"spark", sparkProfile(), nil, false},
 		{"untested spark", untested, nil, false},
 		{"not spark", notSparkProfile(), nil, true},
+		{"Linux with an RTX GPU", rtxLinuxProfile(), nil, true},
 		{"unknown", unknown, nil, true},
 		{"spark without a GPU", noGPU, nil, true},
 		{"read error", machine.Profile{}, errors.New("example"), true},
@@ -313,5 +323,71 @@ func TestSparkWithGoodFactsGetsGradeA(t *testing.T) {
 	}
 	if !slices.Equal(ids, []string{GroupMachine, GroupMemory, GroupRuntimes, GroupStorage, GroupEnv}) {
 		t.Errorf("groups = %v, want machine, memory, runtimes, storage, environment", ids)
+	}
+}
+
+// rtxLinuxProfile returns the profile of an invented Linux system with an RTX
+// GPU, as Spork reads it there: no Windows facts, and the verdict that the
+// machine is Linux on x86-64 with an RTX GPU.
+func rtxLinuxProfile() machine.Profile {
+	p := linuxProfile()
+	p.GPUAbsent = nil
+	p.GPU = &machine.GPU{Name: "NVIDIA GeForce RTX 5080", DriverVersion: "590.10", MemoryShareBytes: 16 << 30}
+	p.Linux = &machine.Linux{Distribution: "Example", Version: "1", Kernel: "6.6.0"}
+	p.Verdict = machine.Verdict{Kind: machine.VerdictRTXLinux,
+		Reason: "This system is Linux x86-64 with an NVIDIA RTX GPU: NVIDIA GeForce RTX 5080, the device number 0."}
+	return p
+}
+
+// TestMachineIdentityOnRTXLinux checks the finding for Linux with an RTX GPU:
+// information, the title of Linux, and no row about Windows.
+func TestMachineIdentityOnRTXLinux(t *testing.T) {
+	r := machineIdentity(fixedProfile(rtxLinuxProfile()), true).Run(context.Background())
+	if r.Status != apitypes.DoctorInfo || r.Summary != "This is a Linux machine with an NVIDIA RTX GPU. Spork runs Basalt on it." {
+		t.Errorf("result = %s %q, want info about a Linux machine with an RTX GPU", r.Status, r.Summary)
+	}
+	if len(r.Evidence) != 2 || r.Evidence[0].Label != "device" || r.Evidence[1].Label != "gpu" {
+		t.Errorf("evidence = %+v, want device and gpu only", r.Evidence)
+	}
+	if got := machineIdentity(fixedProfile(rtxLinuxProfile()), true).Title; got != "The kind of machine" {
+		t.Errorf("title = %q, want %q", got, "The kind of machine")
+	}
+	if got := machineIdentity(fixedProfile(notSparkProfile()), true).Title; got != "The kind of machine" {
+		t.Errorf("title on Linux = %q, want %q", got, "The kind of machine")
+	}
+}
+
+// TestRTXLinuxGetsGradeA checks that a Linux machine with an RTX GPU and a
+// healthy Basalt copy gets grade A, with and without WSL2. The finding of the
+// kind of machine is information, and no deduction follows from it.
+func TestRTXLinuxGetsGradeA(t *testing.T) {
+	for _, wsl2 := range []bool{false, true} {
+		t.Run("WSL2 "+yesNo(wsl2), func(t *testing.T) {
+			deps := testDeps(t)
+			deps.GOOS = "linux"
+			deps.Env = fakeEnv{}
+			profile := rtxLinuxProfile()
+			profile.Linux.WSL2 = wsl2
+			deps.Profile = func(context.Context) (machine.Profile, error) { return profile, nil }
+			deps.Memory = func() (winsys.MemoryStatus, error) {
+				return winsys.MemoryStatus{PhysicalTotalBytes: 32 << 30, PhysicalAvailableBytes: 20 << 30,
+					CommitChargeBytes: 5 << 30, CommitLimitBytes: 40 << 30,
+					Linux: &winsys.LinuxMemory{SwapTotalBytes: 8 << 30, SwapFreeBytes: 8 << 30}}, nil
+			}
+			rec := engRecord(t, engine.Basalt, "basalt", engine.HealthOK, "0.10.0")
+			rec.Managed = &enginemgr.Managed{Check: "passed", CheckAt: exampleTime}
+			deps.Engines = engSource(map[engine.ID][]enginemgr.Record{engine.Basalt: {rec}}, nil)
+			d, err := NewWith(deps, Registry(deps)...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			report, err := d.Run(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if report.Grade != apitypes.DoctorGradeA || len(report.Deductions) != 0 {
+				t.Errorf("grade %s with deductions %v, want A with none", report.Grade, report.Deductions)
+			}
+		})
 	}
 }

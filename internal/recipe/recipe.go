@@ -173,7 +173,7 @@ func (r Rules) Propose(in Input) Result {
 	}
 	switch verdict := in.Machine.Verdict; verdict.Kind {
 	case machine.VerdictSpark, machine.VerdictSparkUntested:
-	case machine.VerdictNotSpark:
+	case machine.VerdictNotSpark, machine.VerdictRTXLinux:
 		return nothing(apitypes.ProposalNotSpark,
 			withCause("Spork proposes launch settings only on an RTX Spark.", verdict.Reason))
 	default:

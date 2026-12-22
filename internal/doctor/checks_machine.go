@@ -83,7 +83,7 @@ func onlyOnSpark(p machine.Profile, err error) (Result, bool) {
 		if p.GPU != nil {
 			return Result{}, false
 		}
-	case machine.VerdictNotSpark:
+	case machine.VerdictNotSpark, machine.VerdictRTXLinux:
 		return Result{Status: apitypes.DoctorInfo, Summary: "This check is for an RTX Spark, and this machine is not one.",
 			Explanation: seeIdentity}, true
 	}
@@ -97,8 +97,12 @@ func onlyOnSpark(p machine.Profile, err error) (Result, bool) {
 // checks that need one skip with information. linux says that the system is
 // Linux, which has no Windows row in the evidence.
 func machineIdentity(profile *profileSource, linux bool) Check {
+	title := "The machine is an RTX Spark"
+	if linux {
+		title = "The kind of machine"
+	}
 	return Check{
-		ID: "machine.identity", Title: "The machine is an RTX Spark", Group: GroupMachine,
+		ID: "machine.identity", Title: title, Group: GroupMachine,
 		Run: func(ctx context.Context) Result {
 			p, err := profile.get(ctx)
 			if err != nil {
@@ -113,6 +117,9 @@ func machineIdentity(profile *profileSource, linux bool) Check {
 			case machine.VerdictSparkUntested:
 				r.Status, r.Summary = apitypes.DoctorInfo, "This is an RTX Spark, on a device that Spork is not tested on yet."
 				r.Explanation += " Spork runs the same. The field notes were measured on another device, so a number in a finding may not fit this one."
+			case machine.VerdictRTXLinux:
+				r.Status, r.Summary = apitypes.DoctorInfo, "This is a Linux machine with an NVIDIA RTX GPU. Spork runs Basalt on it."
+				r.Explanation += " It is not an RTX Spark, so the checks for an RTX Spark are skipped. Basalt is the only engine that Spork installs on Linux."
 			case machine.VerdictNotSpark:
 				r.Status, r.Summary = apitypes.DoctorWarn, "This machine is not an RTX Spark."
 				r.Explanation += " Spork is made for the RTX Spark. It runs here, but the memory, driver and runtime checks do not apply, and Spork makes no promise about this machine."

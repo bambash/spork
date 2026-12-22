@@ -218,7 +218,7 @@ func applyOldDriver(r *Result, name string, drv driverFact) {
 		r.Explanation = explanation
 	}
 	if r.FieldNote == "" {
-		r.FieldNote = "FN-32"
+		r.FieldNote = drv.note
 	}
 }
 
@@ -232,6 +232,8 @@ type driverFact struct {
 	floor int
 	// old is true when the driver is older than floor.
 	old bool
+	// note is the field note of an old driver.
+	note string
 }
 
 // engineDriverFloor returns the oldest driver branch that the engine needs on
@@ -245,10 +247,13 @@ func engineDriverFloor(id engine.ID) int {
 }
 
 // readDriver reads the NVIDIA driver from the shared machine profile. The
-// driver is checked only on an RTX Spark; the finding of machine.identity
-// says why the machine is not one.
+// driver is checked on an RTX Spark and on Linux with an RTX GPU; the finding
+// of machine.identity says why another machine is not checked.
 func readDriver(ctx context.Context, profile *profileSource, id engine.ID) driverFact {
 	p, err := profile.get(ctx)
+	if err == nil && onRTXLinux(p) {
+		return linuxDriverFact(p.GPU.DriverVersion, id)
+	}
 	if _, skipped := onlyOnSpark(p, err); skipped {
 		return driverFact{value: "not checked on this machine"}
 	}
@@ -263,6 +268,29 @@ func readDriver(ctx context.Context, profile *profileSource, id engine.ID) drive
 		version: version,
 		floor:   floor,
 		old:     floor > 0 && branch < floor,
+		note:    "FN-32",
+	}
+}
+
+// linuxDriverFact reads the NVIDIA driver of Linux for an engine. Basalt is
+// the engine that needs the branch R580 on Linux (FN-49). No source names a
+// floor for another engine on Linux, so that engine gets the version alone.
+func linuxDriverFact(version string, id engine.ID) driverFact {
+	version = strings.TrimSpace(version)
+	d, ok := parseLinuxDriver(version)
+	if !ok {
+		return driverFact{value: "not read"}
+	}
+	if id != engine.Basalt {
+		return driverFact{value: version, version: version}
+	}
+	const floor = 580
+	return driverFact{
+		value:   fmt.Sprintf("%s, R%d or newer needed", version, floor),
+		version: version,
+		floor:   floor,
+		old:     d[0] < floor,
+		note:    "FN-49",
 	}
 }
 
