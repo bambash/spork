@@ -1,0 +1,60 @@
+/* The panel of one model, under the table. It has the rule and the air of a
+   section of the page, so it reads as a part of the list. */
+
+.panel {
+  /* The room above the panel when it scrolls into view, so the rule above it stays visible. */
+  scroll-margin-top: var(--space-4);
+  display: grid;
+  gap: var(--space-4);
+  align-content: start;
+  min-width: 0;
+  padding-top: var(--space-4);
+  border-top: var(--line) solid var(--rule-heavy);
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+/* The heading takes the focus when the panel opens. It has no ring of its
+   own, so the focus ring of the browser shows on it. */
+.title {
+  font: var(--type-heading);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.where {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+  margin: 0;
+  color: var(--ink-2);
+  font: var(--type-small);
+}
+
+.where .path {
+  min-width: 0;
+  color: var(--ink);
+}
+
+.path {
+  font-family: var(--font-mono);
+  font-size: var(--text-small);
+  overflow-wrap: anywhere;
+}
+
+.quiet {
+  margin: 0;
+  color: var(--ink-2);
+}
+
+.factsPart {
+  padding-top: var(--space-5);
+  border-top: var(--line) solid var(--rule);
+}

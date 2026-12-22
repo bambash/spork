@@ -66,6 +66,11 @@ export interface DeleteDialogProps {
   /** Clears the result of the last delete, before a new preview. */
   readonly onReset: () => void;
   readonly onClose: () => void;
+  /**
+   * The reason why this model cannot be deleted now. When set, the dialog
+   * shows it, sends no preview and offers no Delete.
+   */
+  readonly blocked?: string | null | undefined;
 }
 
 /**
@@ -74,7 +79,7 @@ export interface DeleteDialogProps {
  * the delete: a dialog that closes does not stop it, and the page shows its
  * result.
  */
-export function DeleteDialog({ model, busy, failed, error, known, onDelete, onReset, onClose }: DeleteDialogProps) {
+export function DeleteDialog({ model, busy, failed, error, known, onDelete, onReset, onClose, blocked = null }: DeleteDialogProps) {
   const t = useT();
   const preview = useDeletePreview();
   const keep = useRef<HTMLButtonElement>(null);
@@ -83,8 +88,10 @@ export function DeleteDialog({ model, busy, failed, error, known, onDelete, onRe
   const { mutate: runPreview } = preview;
 
   useEffect(() => {
-    runPreview(model.id);
-  }, [model.id, runPreview]);
+    if (blocked === null) {
+      runPreview(model.id);
+    }
+  }, [model.id, runPreview, blocked]);
 
   const plan = preview.data;
   // After a delete that stopped part way, a new preview lists what is left.
@@ -104,7 +111,9 @@ export function DeleteDialog({ model, busy, failed, error, known, onDelete, onRe
   };
 
   let body: ReactNode;
-  if (preview.isError) {
+  if (blocked !== null) {
+    body = <p>{blocked}</p>;
+  } else if (preview.isError) {
     body = (
       <Notice kind="failure" title={t(deleteRefusalKey(preview.error))}>
         {messageOf(t, preview.error)}
@@ -210,7 +219,7 @@ export function DeleteDialog({ model, busy, failed, error, known, onDelete, onRe
           <Button ref={keep} onClick={onClose}>
             {t("models.delete.keep")}
           </Button>
-          {plan !== undefined && !failed ? (
+          {blocked === null && plan !== undefined && !failed ? (
             <Button variant="destructive" busy={busy} onClick={onConfirm}>
               {t("models.delete")}
             </Button>

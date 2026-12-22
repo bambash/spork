@@ -53,40 +53,36 @@ function libraryDaemon(): FakeDaemon {
 
 const LIST = "Models that Spork found on this machine";
 
-/** The row button of a model. The name is matched whole, so "Tern 9B" never matches "Tern 9B Q8_0". */
-async function rowButton(name: string): Promise<HTMLButtonElement> {
-  const span = await screen.findByText(name, { selector: "button span" });
-  const button = span.closest("button");
-  if (button === null) {
+/** The row of a model: the row whose name cell holds the name. The name is matched whole, so "Tern 9B" never matches "Tern 9B Q8_0". */
+async function rowOf(name: string): Promise<HTMLElement> {
+  const span = await screen.findByText(name, { selector: "th span" });
+  const row = span.closest("tr");
+  if (row === null) {
     throw new Error(`no row for ${name}`);
   }
-  return button;
+  return row;
 }
 
-/** The region of the open row of a model, once its settings are read. */
-async function openedRow(user: ReturnType<typeof userEvent.setup>, name: string): Promise<HTMLElement> {
-  await user.click(await rowButton(name));
-  const region = document.getElementById((await rowButton(name)).getAttribute("aria-controls") ?? "");
-  if (region === null) {
-    throw new Error(`no region for ${name}`);
-  }
-  await within(region).findByRole("button", { name: /^Advanced settings/ });
-  return region;
+/** Opens the actions menu of a row and chooses Delete. Returns the dialog of the delete. */
+async function chooseDelete(user: ReturnType<typeof userEvent.setup>, name: string): Promise<HTMLElement> {
+  await user.click(within(await rowOf(name)).getByRole("button", { name: `Actions for ${name}` }));
+  await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+  return screen.findByRole("alertdialog", { name: `Delete ${name}?` });
 }
 
 async function openDelete(user: ReturnType<typeof userEvent.setup>): Promise<HTMLElement> {
-  const region = await openedRow(user, "Tern 9B");
-  await user.click(within(region).getByRole("button", { name: "Delete Tern 9B" }));
-  return screen.findByRole("alertdialog", { name: "Delete Tern 9B?" });
+  return chooseDelete(user, "Tern 9B");
 }
 
 describe("Delete a model", () => {
   test("is offered only for a model of the main folder", async () => {
     const user = userEvent.setup();
     await renderModels(libraryDaemon());
-    expect(within(await openedRow(user, "Tern 9B")).getByRole("button", { name: "Delete Tern 9B" })).toBeEnabled();
-    expect(within(await openedRow(user, "Plover 3B")).queryByRole("button", { name: /^Delete/ })).not.toBeInTheDocument();
-    expect(within(await openedRow(user, "Demo Chat 1B")).queryByRole("button", { name: /^Delete/ })).not.toBeInTheDocument();
+    expect(within(await rowOf("Tern 9B")).getByRole("button", { name: "Actions for Tern 9B" })).toBeInTheDocument();
+    expect(within(await rowOf("Demo Chat 1B")).queryByRole("button", { name: /^Actions for/ })).not.toBeInTheDocument();
+    const dialog = await chooseDelete(user, "Plover 3B");
+    expect(dialog).toHaveTextContent("Spork deletes only in the main models folder.");
+    expect(within(dialog).queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
   });
 
   test("is turned off for a loaded model, with the reason", async () => {
@@ -94,39 +90,31 @@ describe("Delete a model", () => {
     const daemon = libraryDaemon();
     daemon.instances = [fakeInstance({ model: tern.id, model_name: tern.name, state: "ready" })];
     await renderModels(daemon);
-    const region = await openedRow(user, "Tern 9B");
-    const button = within(region).getByRole("button", { name: "Delete Tern 9B" });
-    await waitFor(() => expect(button).toBeDisabled());
-    expect(within(region).getByText("Unload this model before you delete it.")).toBeInTheDocument();
-    expect(button).toHaveAccessibleDescription("Unload this model before you delete it.");
+    const dialog = await chooseDelete(user, "Tern 9B");
+    expect(within(dialog).getByText("Unload this model before you delete it.")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
   });
 
   test("is not offered when the daemon has no model library", async () => {
-    const user = userEvent.setup();
     const daemon = libraryDaemon();
     daemon.folderService = "off";
     await renderModels(daemon);
-    await screen.findByRole("list", { name: LIST });
-    expect(within(await openedRow(user, "Tern 9B")).queryByRole("button", { name: "Delete Tern 9B" })).not.toBeInTheDocument();
+    await screen.findByRole("table", { name: LIST });
+    expect(within(await rowOf("Tern 9B")).queryByRole("button", { name: /^Actions for/ })).not.toBeInTheDocument();
   });
 
-  test("Escape on the Delete button closes the row, and Escape in the dialog closes only the dialog", async () => {
+  test("Escape closes the menu and gives the focus back, and Escape in the dialog closes only the dialog", async () => {
     const user = userEvent.setup();
     await renderModels(libraryDaemon());
-    const row = await rowButton("Tern 9B");
-    const region = await openedRow(user, "Tern 9B");
-    const remove = within(region).getByRole("button", { name: "Delete Tern 9B" });
-    remove.focus();
+    const menu = within(await rowOf("Tern 9B")).getByRole("button", { name: "Actions for Tern 9B" });
+    await user.click(menu);
     await user.keyboard("{Escape}");
-    expect(row).toHaveAttribute("aria-expanded", "false");
-    expect(row).toHaveFocus();
+    expect(menu).toHaveFocus();
 
-    const reopened = await openedRow(user, "Tern 9B");
-    await user.click(within(reopened).getByRole("button", { name: "Delete Tern 9B" }));
-    await screen.findByRole("alertdialog", { name: "Delete Tern 9B?" });
+    await chooseDelete(user, "Tern 9B");
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    expect(row).toHaveAttribute("aria-expanded", "true");
+    expect(await rowOf("Tern 9B")).toBeInTheDocument();
   });
 
   test("previews every path and the size, and deletes the model", async () => {
@@ -142,8 +130,8 @@ describe("Delete a model", () => {
     expect(screen.getByText("5 GB of disk space is free again.")).toBeInTheDocument();
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(daemon.deletes).toEqual([{ token: expect.any(String) }]);
-    const list = screen.getByRole("list", { name: LIST });
-    await waitFor(() => expect(within(list).queryByText("Tern 9B", { selector: "button span" })).not.toBeInTheDocument());
+    const list = screen.getByRole("table", { name: LIST });
+    await waitFor(() => expect(within(list).queryByText("Tern 9B", { selector: "th span" })).not.toBeInTheDocument());
   });
 
   test("after a delete, the focus moves to its result", async () => {
@@ -154,8 +142,8 @@ describe("Delete a model", () => {
     await user.click(within(dialog).getByRole("button", { name: "Delete" }));
     const notice = await screen.findByText("Tern 9B was deleted.");
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
-    const list = screen.getByRole("list", { name: LIST });
-    await waitFor(() => expect(within(list).queryByText("Tern 9B", { selector: "button span" })).not.toBeInTheDocument());
+    const list = screen.getByRole("table", { name: LIST });
+    await waitFor(() => expect(within(list).queryByText("Tern 9B", { selector: "th span" })).not.toBeInTheDocument());
     // The focus rests on the container of the result, the element with tabIndex -1.
     const container = notice.closest<HTMLElement>('[tabindex="-1"]');
     if (container === null) {
@@ -391,10 +379,10 @@ describe("Delete a model", () => {
   test("says why a model of a read-only folder has no Delete", async () => {
     const user = userEvent.setup();
     await renderModels(libraryDaemon());
-    await screen.findByRole("list", { name: LIST });
-    const region = await openedRow(user, "Plover 3B");
-    expect(region).toHaveTextContent("Spork deletes only in the main models folder.");
-    expect(within(region).queryByRole("button", { name: /^Delete/ })).not.toBeInTheDocument();
+    await screen.findByRole("table", { name: LIST });
+    const dialog = await chooseDelete(user, "Plover 3B");
+    expect(dialog).toHaveTextContent("Spork deletes only in the main models folder.");
+    expect(within(dialog).queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
   });
 
   test("says that no main models folder is set, and where to set it", async () => {
@@ -402,11 +390,11 @@ describe("Delete a model", () => {
     const daemon = libraryDaemon();
     daemon.modelFolders = { dir: "", extra_dirs: ["/models/main", "/models/more"] };
     await renderModels(daemon);
-    const region = await openedRow(user, "Tern 9B");
-    expect(region).toHaveTextContent(
+    const dialog = await chooseDelete(user, "Tern 9B");
+    expect(dialog).toHaveTextContent(
       "Spork deletes only in the main models folder, and none is set. Set it in Main folder, under Model folders.",
     );
-    expect(within(region).queryByRole("button", { name: "Delete Tern 9B" })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
   });
 
   test("previews again after a delete that stopped part way", async () => {
@@ -445,8 +433,8 @@ describe("Delete a model", () => {
     await within(dialog).findByText("/models/main/tern-9b.gguf");
     await user.click(within(dialog).getByRole("button", { name: "Delete" }));
     expect(await within(dialog).findByText("The delete stopped part way")).toBeInTheDocument();
-    const list = screen.getByRole("list", { name: LIST });
-    await waitFor(() => expect(within(list).queryByText("Tern 9B", { selector: "button span" })).not.toBeInTheDocument());
+    const list = screen.getByRole("table", { name: LIST });
+    await waitFor(() => expect(within(list).queryByText("Tern 9B", { selector: "th span" })).not.toBeInTheDocument());
     expect(within(dialog).queryByRole("button", { name: "Preview again" })).not.toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Keep" }));
     const title = await screen.findByText("Tern 9B was deleted only in part.");
@@ -483,9 +471,7 @@ describe("Delete a model", () => {
     await user.click(within(dialog).getByRole("button", { name: "Keep" }));
     expect(await screen.findByText("Tern 9B was not deleted.")).toBeInTheDocument();
 
-    await user.click(await rowButton("Heron 7B"));
-    await user.click(await screen.findByRole("button", { name: "Delete Heron 7B" }));
-    const other = await screen.findByRole("alertdialog", { name: "Delete Heron 7B?" });
+    const other = await chooseDelete(user, "Heron 7B");
     expect(await within(other).findByText("/models/main/heron-7b.gguf")).toBeInTheDocument();
     expect(within(other).queryByText("The files of this model changed since the preview")).not.toBeInTheDocument();
     expect(screen.getByText("Tern 9B was not deleted.")).toBeInTheDocument();

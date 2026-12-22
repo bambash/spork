@@ -42,7 +42,29 @@ The **Models** page lists the models first. These sections are closed until you 
 | **Prep** | The conversion of a model into a Basalt pack. It opens when a conversion runs. |
 | **Model folders** | The main folder and the other folders. It opens when no main folder is set. |
 
-To load a model from the **Library**, select the model, then select **Load**. Its row also shows where its files are. Select **Advanced settings** in the row to change its launch settings.
+To load a model, select **Load** in its row.
+
+To change its launch settings, select the settings button of the row, the icon with sliders. A panel
+opens under the table. It shows the files of the model and its settings.
+
+## The model table
+
+The **Models** page lists each model in a table. Each row has these columns:
+
+| Column | Shows |
+|---|---|
+| **Model** | The name, the format, the context length, and whether the model reads images. |
+| **State** | Whether the model is loaded, loading, unloading, or on the disk. |
+| **Fit** | The memory fit of the model. See [Check the memory fit](serving.md#check-the-memory-fit). |
+| **Size** | The size of the files on the disk. |
+| **Engine** | The engine that runs the model. |
+| **Action** | **Load** or **Unload**, the settings button, and the menu of the row. |
+
+To find a model, type in the **Search models** field. The search matches the name, the engine, the
+format, and the location of the model.
+
+To load a model, select **Load** in its row. To unload it, select **Unload**. Serving and loading are
+described in [Load a model](serving.md#load-a-model).
 
 ## The catalog
 
@@ -137,9 +159,9 @@ Keep these limits in mind:
 
 You can delete a model of the main models folder. Spork never deletes a model in another folder.
 
-1. Unload the model first, on the **Serve** page.
-2. On the **Models** page, under **Library**, select the model. Its row opens.
-3. Select **Delete**.
+1. On the **Models** page, find the model in the table.
+2. If the model is loaded, select **Unload** in its row.
+3. Select the menu button of its row, then select **Delete**.
 4. Read the list of paths and the size in the dialog.
 5. Select **Delete** in the dialog.
 
