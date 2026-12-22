@@ -282,6 +282,9 @@ func Registry(deps Deps) []Check {
 	if !linux {
 		checks = append(checks, envWSL(deps.Env, deps.Memory), envPorts(deps.Env, deps.Config, deps.DaemonPorts, deps.EnginePorts))
 	}
+	if linux && needsForward(deps.Config) {
+		checks = append(checks, networkWSL2(profile))
+	}
 	return append(checks,
 		envHF(deps.Env, deps.Now),
 		homeWritable(deps.Layout),
