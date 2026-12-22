@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -337,6 +338,10 @@ const (
 	maxLeftNamed = 8
 )
 
+// leftReasons are the reasons that leftMessage gives. leftWhy returns one of
+// them, and any other text gives leftUnproven.
+var leftReasons = []string{leftUnproven, leftUnchecked, leftOtherProgram, leftNoKey}
+
 // leftProcess is a process that the fleet left running. Its identity has no
 // group: a wait on a group would keep the name of the group in use.
 type leftProcess struct {
@@ -350,11 +355,16 @@ func (m *Manager) leftOf(in *instance) []leftProcess {
 	var ids []proc.Identity
 	for _, id := range append([]proc.Identity{in.identity}, in.tree...) {
 		if m.procs.Alive(id) {
-			// The process table lists no group, so the group is cleared here.
-			id.Group = ""
 			ids = append(ids, id)
 		}
 	}
+	return m.named(ids)
+}
+
+// named returns the processes of ids with their names, from one read of the
+// process table. The table lists no group, so the groups are cleared. It calls
+// the table, so the caller must not hold the mutex.
+func (m *Manager) named(ids []proc.Identity) []leftProcess {
 	if len(ids) == 0 {
 		return nil
 	}
@@ -366,6 +376,7 @@ func (m *Manager) leftOf(in *instance) []leftProcess {
 	}
 	left := make([]leftProcess, 0, len(ids))
 	for _, id := range ids {
+		id.Group = ""
 		p := leftProcess{id: id}
 		for _, info := range infos {
 			if info.ID.Same(id) {
@@ -376,6 +387,77 @@ func (m *Manager) leftOf(in *instance) []leftProcess {
 		left = append(left, p)
 	}
 	return left
+}
+
+// leftWhy returns the reason of a message that leftMessage built. The reason
+// follows the last " running, because ", so a name with that text cannot
+// move it. A text that is not one of leftReasons gives leftUnproven.
+func leftWhy(message string) string {
+	const marker = " running, because "
+	i := strings.LastIndex(message, marker)
+	if i < 0 {
+		return leftUnproven
+	}
+	why, _, found := strings.Cut(message[i+len(marker):], ". ")
+	if !found || !slices.Contains(leftReasons, why) {
+		return leftUnproven
+	}
+	return why
+}
+
+// leftTree returns the processes of left that are not the first process. The
+// record keeps them as its tree.
+func leftTree(first proc.Identity, left []leftProcess) []proc.Identity {
+	var tree []proc.Identity
+	for _, p := range left {
+		if !p.id.Same(first) {
+			tree = append(tree, p.id)
+		}
+	}
+	return tree
+}
+
+// treeOfLeft returns the processes that the record of a left engine names: the
+// recorded ones, and the processes that the first process started and that run
+// now. The fleet reads the tree, and it signals none of these processes. The
+// entries only name processes. A left record has no stop error, so no retry of
+// a stop reads its tree, and restore takes a left record before any stop. The
+// caller does not call this for leftOtherProgram: the children of another
+// program are not those of the engine.
+//
+// It returns the recorded processes when the first process has ended, and when
+// the process table cannot list the tree.
+func (m *Manager) treeOfLeft(in *instance) []proc.Identity {
+	reader, ok := m.procs.(treeReader)
+	if !ok || !m.procs.Alive(in.identity) {
+		return in.tree
+	}
+	tree, err := reader.Tree(in.identity)
+	if err != nil {
+		m.log.Warn("the fleet cannot read the processes that an engine left running started; it names the recorded ones",
+			"instance", in.id, "pid", in.identity.PID, "error", err.Error())
+		return in.tree
+	}
+	next := make([]proc.Identity, 0, min(len(tree)+len(in.tree), maxTree))
+	add := func(id proc.Identity) {
+		if id.Same(in.identity) || !properIdentity(id) || slices.ContainsFunc(next, id.Same) {
+			return
+		}
+		id.Group = ""
+		next = append(next, id)
+	}
+	for _, id := range tree {
+		add(id)
+	}
+	for _, id := range in.tree {
+		add(id)
+	}
+	if len(next) > maxTree {
+		m.log.Warn("an engine that was left running has more processes than the state file keeps",
+			"instance", in.id, "processes", len(next), "limit", maxTree)
+		next = next[:maxTree]
+	}
+	return next
 }
 
 // printable replaces every rune that is not printable with "?", so that a
@@ -392,7 +474,7 @@ func printable(name string) string {
 // leftMessage returns the message of a stopped instance whose engine processes
 // the fleet left running. goos is the system of the daemon, and why says why
 // the fleet does not take them over. It names at most maxLeftNamed processes,
-// and the command ends the process IDs of those only.
+// and the check line and the command name the process IDs of those only.
 func leftMessage(goos, why string, left []leftProcess) string {
 	shown := left
 	if len(shown) > maxLeftNamed {
@@ -418,6 +500,8 @@ func leftMessage(goos, why string, left []leftProcess) string {
 	} else {
 		fmt.Fprintf(&b, "Spork left the processes %s running, because %s. They can still hold GPU memory.", list, why)
 	}
+	b.WriteString(" ")
+	b.WriteString(leftCheck(goos, len(left), pids))
 	switch {
 	case goos == "windows" && len(left) == 1:
 		fmt.Fprintf(&b, " If it is the engine, end the process %s in Task Manager.", pids[0])
@@ -429,6 +513,23 @@ func leftMessage(goos, why string, left []leftProcess) string {
 		fmt.Fprintf(&b, " If they belong to the engine, end them with this command: kill %s", strings.Join(pids, " "))
 	}
 	return b.String()
+}
+
+// leftCheck returns the line that says how to see what the processes run. It
+// names no command line of a process: a command line can hold a secret. count
+// is the number of left processes, and pids are the IDs of the shown ones.
+func leftCheck(goos string, count int, pids []string) string {
+	several := count != 1
+	switch {
+	case goos == "windows" && several:
+		return "The column Command line in the Details tab of Task Manager shows what they run."
+	case goos == "windows":
+		return "The column Command line in the Details tab of Task Manager shows what it runs."
+	case several:
+		return fmt.Sprintf(`Check what they run with "ps -o pid= -o args= -p %s".`, strings.Join(pids, ","))
+	default:
+		return fmt.Sprintf(`Check what it runs with "ps -o args= -p %s".`, strings.Join(pids, ","))
+	}
 }
 
 // isLeft reports whether the fleet left a process of the instance running. The
@@ -455,6 +556,9 @@ func isLeft(in *instance) bool {
 // process for a stop: in.boot stays as it is, so that an equal boot ID does
 // not read as a proof later.
 func (m *Manager) leaveRestored(in *instance, why string) {
+	if why != leftOtherProgram {
+		in.tree = m.treeOfLeft(in)
+	}
 	left := m.leftOf(in)
 	var logTail []string
 	earlier := ""
@@ -517,36 +621,113 @@ func leftEnded(in *instance) {
 }
 
 // recheckLeft looks again at the processes of a record that an earlier daemon
-// left running. It signals nothing, also when the record proves them.
-func (m *Manager) recheckLeft(in *instance) {
+// left running. It signals nothing, also when the record proves them. It reports
+// whether the record changed, and the caller saves it then.
+func (m *Manager) recheckLeft(in *instance) bool {
 	in.stopErr = nil
-	if m.fromEarlierBoot(in) || len(m.leftOf(in)) == 0 {
+	if m.fromEarlierBoot(in) {
 		leftEnded(in)
+		return true
+	}
+	old := in.snap.Failure.Message
+	oldTree := in.tree
+	why := leftWhy(old)
+	if why != leftOtherProgram {
+		in.tree = m.treeOfLeft(in)
+	}
+	left := m.leftOf(in)
+	if len(left) == 0 {
+		leftEnded(in)
+		return true
+	}
+	message := leftMessage(runtime.GOOS, why, left)
+	tree := leftTree(in.identity, left)
+	in.snap.Failure.Message = message
+	in.tree = tree
+	return message != old || !slices.Equal(tree, oldTree)
+}
+
+// watchLeft waits for the processes in ids. Each end drops its process from the
+// message, and the message names the processes that still run. The warning goes
+// when the last one has ended. It signals nothing. The caller counts it in
+// m.work, and it counts the goroutines that it starts in m.work too.
+func (m *Manager) watchLeft(in *instance, ids []proc.Identity) {
+	defer m.work.Done()
+	// The names and the ends come from the process table. This goroutine calls
+	// it without the mutex, so the mutex never waits for the table.
+	left := m.named(ids)
+	ended := make(chan proc.Identity, len(ids))
+	for _, id := range ids {
+		m.work.Add(1)
+		go func(id proc.Identity) {
+			defer m.work.Done()
+			if m.awaitGone(id) {
+				ended <- id
+			}
+		}(id)
+	}
+	for len(left) > 0 {
+		select {
+		case <-m.ctx.Done():
+			return // The Manager closes.
+		case id := <-ended:
+			left = m.withoutEnded(left, id)
+			m.leftChanged(in, left)
+		}
 	}
 }
 
-// watchLeft waits until every process in ids has ended, and then removes the
-// warning of the instance. It signals nothing. The caller counts it in m.work.
-func (m *Manager) watchLeft(in *instance, ids []proc.Identity) {
-	defer m.work.Done()
-	for _, id := range ids {
-		if !m.awaitGone(id) {
-			return // The Manager closes.
+// withoutEnded returns left without the process that has ended, and without
+// every other process that the table no longer lists as running.
+func (m *Manager) withoutEnded(left []leftProcess, ended proc.Identity) []leftProcess {
+	var out []leftProcess
+	for _, p := range left {
+		if p.id.Same(ended) || !m.procs.Alive(p.id) {
+			continue
 		}
+		out = append(out, p)
 	}
+	return out
+}
+
+// leftChanged stores the state of the processes that the fleet left running,
+// after one of them has ended. left holds the processes that still run, and
+// it has no process that ended. The message and the tree of the record follow
+// it, and the change is saved and published when the instance is still in the
+// list. It calls no part of the process table, so the mutex never waits for it.
+func (m *Manager) leftChanged(in *instance, left []leftProcess) {
 	now := m.clock.Now()
 	m.mu.Lock()
-	leftEnded(in)
+	if !isLeft(in) {
+		m.mu.Unlock()
+		return
+	}
 	// A newer instance can have pushed this one out of the list.
 	listed := m.findLocked(in.id) == in
-	if listed {
+	changed := false
+	if len(left) == 0 {
+		leftEnded(in)
+		changed = true
+	} else {
+		message := leftMessage(runtime.GOOS, leftWhy(in.snap.Failure.Message), left)
+		tree := leftTree(in.identity, left)
+		if message != in.snap.Failure.Message || !slices.Equal(tree, in.tree) {
+			in.snap.Failure.Message = message
+			in.tree = tree
+			changed = true
+		}
+	}
+	if changed && listed {
 		m.queueLocked(in, now, true)
 	}
 	m.mu.Unlock()
-	if listed {
-		m.log.Info("a process that the fleet left running has ended", "instance", in.id)
-		m.commit()
+	if !changed || !listed {
+		return
 	}
+	if len(left) == 0 {
+		m.log.Info("a process that the fleet left running has ended", "instance", in.id)
+	}
+	m.commit()
 }
 
 // awaitGone waits until the process has ended. It returns false when the

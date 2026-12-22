@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -795,39 +796,70 @@ func TestAnUnprovenRecordWhoseProcessEndedEndsAsBefore(t *testing.T) {
 	}
 }
 
-// A left process that ends clears the warning: after the last one, the code is
-// ended_while_away, with one event and no stop. After the first of two, the
-// warning stays.
+// A left process that ends drops out of the message. The message then names the
+// processes that run, in the snapshot, in the state file and in one event. After
+// the last end, the code is ended_while_away, with one more event and no stop.
 func TestALeftProcessThatEndsClearsTheWarning(t *testing.T) {
-	layout := newLayout(t)
 	child := childID(31001)
-	record := leftLoading(t, layout)
-	record.Tree = []proc.Identity{child}
-	writeState(t, layout, record)
-	h := newHarnessIn(t, layout, onBoot("boot-a"), runsAs(firstEngine, "fake-engine"), adoptIDs(child))
-	id := record.Instance.ID
-	if got := h.get(id); got.Failure == nil || got.Failure.Code != apitypes.FailureLeftRunning {
-		t.Fatalf("the instance = %+v, want the code left_running", got)
+	cases := []struct {
+		name  string
+		first bool // the first process ends before the child
+	}{
+		{"the child ends first", false},
+		{"the first process ends first", true},
 	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			layout := newLayout(t)
+			record := leftLoading(t, layout)
+			record.Tree = []proc.Identity{child}
+			writeState(t, layout, record)
+			h := newHarnessIn(t, layout, onBoot("boot-a"), runsAs(firstEngine, "fake-engine"), adoptIDs(child))
+			id := record.Instance.ID
+			if got := h.get(id); got.Failure == nil || got.Failure.Code != apitypes.FailureLeftRunning {
+				t.Fatalf("the instance = %+v, want the code left_running", got)
+			}
+			ended, kept := child, firstEngine
+			if tc.first {
+				ended, kept = firstEngine, child
+			}
 
-	h.procs.exit(child, 0)
-	if got := h.get(id); got.Failure.Code != apitypes.FailureLeftRunning {
-		t.Errorf("after the first of two ends, the code = %s, want left_running", got.Failure.Code)
+			// The message names the process that runs, and only that one.
+			h.procs.exit(ended, 0)
+			h.until("the message names only the process that runs", func() bool {
+				msg := h.get(id).Failure.Message
+				return strings.Contains(msg, pidText(kept)) && !strings.Contains(msg, pidText(ended))
+			})
+			if got := h.get(id); got.Failure.Code != apitypes.FailureLeftRunning {
+				t.Errorf("after the first of two ends, the code = %s, want left_running", got.Failure.Code)
+			}
+			h.until("one event for the first end", func() bool { return h.events.count() == 1 })
+			if saved := h.savedState().Instances[0].Instance.Failure.Message; saved != h.get(id).Failure.Message {
+				t.Errorf("the state file says %q, want the message of the snapshot", saved)
+			}
+
+			h.procs.exit(kept, 0)
+			h.until("the end of the left processes", func() bool { return h.get(id).Failure.Code == apitypes.FailureEndedWhileAway })
+			if got := h.get(id); got.Failure.Message != leftEndedMessage {
+				t.Errorf("message = %q, want %q", got.Failure.Message, leftEndedMessage)
+			}
+			if code := h.savedState().Instances[0].Instance.Failure.Code; code != apitypes.FailureEndedWhileAway {
+				t.Errorf("the state file has the code %q, want %q", code, apitypes.FailureEndedWhileAway)
+			}
+			if n := len(h.procs.stops()); n != 0 {
+				t.Errorf("%d stops, want none", n)
+			}
+			h.until("two events, one for each end", func() bool { return h.events.count() == 2 })
+		})
 	}
-	h.procs.exit(firstEngine, 0)
-	h.until("the end of the left processes", func() bool { return h.get(id).Failure.Code == apitypes.FailureEndedWhileAway })
-	if got := h.get(id); got.Failure.Message != leftEndedMessage {
-		t.Errorf("message = %q, want %q", got.Failure.Message, leftEndedMessage)
-	}
-	if code := h.savedState().Instances[0].Instance.Failure.Code; code != apitypes.FailureEndedWhileAway {
-		t.Errorf("the state file has the code %q, want %q", code, apitypes.FailureEndedWhileAway)
-	}
-	if n := len(h.procs.stops()); n != 0 {
-		t.Errorf("%d stops, want none", n)
-	}
-	if n := h.events.count(); n != 1 {
-		t.Errorf("%d events, want one for the end", n)
-	}
+}
+
+// pidText returns the process ID of id as text, as a message shows it.
+func pidText(id proc.Identity) string { return strconv.Itoa(id.PID) }
+
+// withChild adds a pretend child to the first process, before the fleet starts.
+func withChild(parent, child proc.Identity) func(*Deps) {
+	return func(d *Deps) { d.Procs.(*fakeProcs).addChild(parent, child) }
 }
 
 // A left process that the system cannot wait for is looked at every few
@@ -1077,27 +1109,27 @@ func TestLeftMessage(t *testing.T) {
 	}{
 		{
 			name: "one, Linux", goos: "linux", left: named(4242), why: leftUnproven,
-			want: "Spork left the process 4242 (python) running, because it has no proof that this is the engine that it started. It can still hold GPU memory. If it is the engine, end it with this command: kill 4242",
+			want: `Spork left the process 4242 (python) running, because it has no proof that this is the engine that it started. It can still hold GPU memory. Check what it runs with "ps -o args= -p 4242". If it is the engine, end it with this command: kill 4242`,
 		},
 		{
 			name: "one, Windows", goos: "windows", left: named(4242), why: leftUnproven,
-			want: "Spork left the process 4242 (python) running, because it has no proof that this is the engine that it started. It can still hold GPU memory. If it is the engine, end the process 4242 in Task Manager.",
+			want: "Spork left the process 4242 (python) running, because it has no proof that this is the engine that it started. It can still hold GPU memory. The column Command line in the Details tab of Task Manager shows what it runs. If it is the engine, end the process 4242 in Task Manager.",
 		},
 		{
 			name: "several, Linux", goos: "linux", left: named(4242, 4243), why: leftUnchecked,
-			want: "Spork left the processes 4242 (python), 4243 (python) running, because it could not check which program runs there. They can still hold GPU memory. If they belong to the engine, end them with this command: kill 4242 4243",
+			want: `Spork left the processes 4242 (python), 4243 (python) running, because it could not check which program runs there. They can still hold GPU memory. Check what they run with "ps -o pid= -o args= -p 4242,4243". If they belong to the engine, end them with this command: kill 4242 4243`,
 		},
 		{
 			name: "several, Windows", goos: "windows", left: named(4242, 4243), why: leftUnchecked,
-			want: "Spork left the processes 4242 (python), 4243 (python) running, because it could not check which program runs there. They can still hold GPU memory. If they belong to the engine, end them in Task Manager.",
+			want: "Spork left the processes 4242 (python), 4243 (python) running, because it could not check which program runs there. They can still hold GPU memory. The column Command line in the Details tab of Task Manager shows what they run. If they belong to the engine, end them in Task Manager.",
 		},
 		{
 			name: "nine, Linux, the first eight named", goos: "linux", left: nine, why: leftOtherProgram,
-			want: "Spork left the processes 4241 (python), 4242 (python), 4243 (python), 4244 (python), 4245 (python), 4246 (python), 4247 (python), 4248 (python), and 1 more running, because another program than the engine that it started runs there. They can still hold GPU memory. If they belong to the engine, end them with this command: kill 4241 4242 4243 4244 4245 4246 4247 4248",
+			want: `Spork left the processes 4241 (python), 4242 (python), 4243 (python), 4244 (python), 4245 (python), 4246 (python), 4247 (python), 4248 (python), and 1 more running, because another program than the engine that it started runs there. They can still hold GPU memory. Check what they run with "ps -o pid= -o args= -p 4241,4242,4243,4244,4245,4246,4247,4248". If they belong to the engine, end them with this command: kill 4241 4242 4243 4244 4245 4246 4247 4248`,
 		},
 		{
 			name: "no name, Linux", goos: "linux", left: []leftProcess{{id: id(4242)}}, why: leftUnproven,
-			want: "Spork left the process 4242 running, because it has no proof that this is the engine that it started. It can still hold GPU memory. If it is the engine, end it with this command: kill 4242",
+			want: `Spork left the process 4242 running, because it has no proof that this is the engine that it started. It can still hold GPU memory. Check what it runs with "ps -o args= -p 4242". If it is the engine, end it with this command: kill 4242`,
 		},
 	}
 	for _, tc := range cases {
@@ -1106,6 +1138,192 @@ func TestLeftMessage(t *testing.T) {
 				t.Errorf("leftMessage =\n%q\nwant\n%q", got, tc.want)
 			}
 		})
+	}
+}
+
+// leftWhy gives back the reason of every message that leftMessage builds, for one
+// process, for several, and for a name that holds the text of the marker. Any
+// other text gives leftUnproven.
+func TestLeftWhy(t *testing.T) {
+	id := func(pid int) proc.Identity { return proc.Identity{PID: pid, Created: int64(pid) + 5000} }
+	one := []leftProcess{{id: id(4242), name: "python"}}
+	several := []leftProcess{{id: id(4242), name: "python"}, {id: id(4243)}}
+	marked := []leftProcess{{id: id(4242), name: "a running, because b. c"}}
+	for _, reason := range leftReasons {
+		for _, goos := range []string{"linux", "windows"} {
+			for _, left := range [][]leftProcess{one, several, marked} {
+				if got := leftWhy(leftMessage(goos, reason, left)); got != reason {
+					t.Errorf("%s, %d processes: leftWhy = %q, want %q", goos, len(left), got, reason)
+				}
+			}
+		}
+	}
+	unknown := []string{
+		"Spork left the process 4242 running, because something else. It can still hold GPU memory.",
+		"an earlier message",
+		"",
+	}
+	for _, msg := range unknown {
+		if got := leftWhy(msg); got != leftUnproven {
+			t.Errorf("leftWhy(%q) = %q, want %q", msg, got, leftUnproven)
+		}
+	}
+}
+
+// A record that an earlier daemon left, with a process that no longer runs in
+// its tree, names the processes that run. It keeps the reason of its message.
+func TestALeftRecordKeepsItsReasonAndNamesOnlyTheRunning(t *testing.T) {
+	layout := newLayout(t)
+	child := childID(31001)
+	record := leftRecord(t, layout, "boot-a")
+	record.Tree = []proc.Identity{child}
+	record.Instance.Failure.Message = leftMessage("linux", leftUnchecked, []leftProcess{{id: firstEngine}, {id: child}})
+	writeState(t, layout, record)
+	h := newHarnessIn(t, layout, onBoot("boot-a"), adoptIDs(firstEngine))
+	got := wantFailure(t, h.get(record.Instance.ID), apitypes.FailureLeftRunning, engine.ExitUnknown)
+	if !strings.Contains(got.Message, pidText(firstEngine)) || strings.Contains(got.Message, pidText(child)) {
+		t.Errorf("message = %q, want the first process and not the child", got.Message)
+	}
+	if want := leftUnchecked; leftWhy(got.Message) != want {
+		t.Errorf("the reason of the message = %q, want %q", leftWhy(got.Message), want)
+	}
+	if saved := h.savedState().Instances[0].Instance.Failure.Message; saved != got.Message {
+		t.Errorf("the state file says %q, want the message of the snapshot", saved)
+	}
+	if n := len(h.savedState().Instances[0].Tree); n != 0 {
+		t.Errorf("the state file keeps %d processes besides the first, want none", n)
+	}
+}
+
+// A record with no tree names the processes that its first process started, while
+// the first process runs. After its end the record keeps them, and a restart still
+// names them. A table that cannot list the tree names only the first process.
+func TestALeftRecordWithNoTreeNamesTheChildren(t *testing.T) {
+	child := childID(31001)
+	t.Run("both are named, then the first ends", func(t *testing.T) {
+		layout := newLayout(t)
+		record := leftLoading(t, layout)
+		writeState(t, layout, record)
+		h := newHarnessIn(t, layout, onBoot("boot-a"), runsAs(firstEngine, "fake-engine"), withChild(firstEngine, child))
+		id := record.Instance.ID
+		if msg := h.get(id).Failure.Message; !strings.Contains(msg, pidText(firstEngine)) || !strings.Contains(msg, pidText(child)) {
+			t.Fatalf("message = %q, want both processes named", msg)
+		}
+
+		h.procs.exit(firstEngine, 0)
+		h.until("the message names the child only", func() bool {
+			msg := h.get(id).Failure.Message
+			return strings.Contains(msg, pidText(child)) && !strings.Contains(msg, pidText(firstEngine))
+		})
+		if got := h.get(id); got.Failure.Code != apitypes.FailureLeftRunning {
+			t.Errorf("the code = %s, want left_running while the child runs", got.Failure.Code)
+		}
+		h.until("one event for the first end", func() bool { return h.events.count() == 1 })
+
+		restarted := h.restart(onBoot("boot-a"))
+		msg := restarted.get(id).Failure.Message
+		if !strings.Contains(msg, pidText(child)) || strings.Contains(msg, pidText(firstEngine)) {
+			t.Errorf("after a restart, message = %q, want the child only", msg)
+		}
+	})
+	t.Run("a table that cannot list the tree names the first process only", func(t *testing.T) {
+		layout := newLayout(t)
+		record := leftLoading(t, layout)
+		writeState(t, layout, record)
+		h := newHarnessIn(t, layout, onBoot("boot-a"), runsAs(firstEngine, "fake-engine"), withChild(firstEngine, child), func(d *Deps) {
+			d.Procs.(*fakeProcs).treeErr = errors.New("the table cannot list the tree")
+		})
+		msg := h.get(record.Instance.ID).Failure.Message
+		if !strings.Contains(msg, pidText(firstEngine)) || strings.Contains(msg, pidText(child)) {
+			t.Errorf("message = %q, want the first process and not the child", msg)
+		}
+	})
+}
+
+// The children of a process of another program are not those of the engine: a
+// ready record with another name names its first process only.
+func TestTheChildrenOfAnotherProgramAreNotNamed(t *testing.T) {
+	child := childID(31001)
+	layout := newLayout(t)
+	record := savedRecord(t, layout, "i-aaaaaaaa", apitypes.InstanceReady, firstEngine.PID)
+	record.Process = firstEngine
+	record.Program = "fake-engine"
+	writeState(t, layout, record)
+	h := newHarnessIn(t, layout, onBoot("boot-a"), runsAs(firstEngine, "other-program"), withChild(firstEngine, child))
+	got := wantFailure(t, h.get(record.Instance.ID), apitypes.FailureLeftRunning, engine.ExitUnknown)
+	if !strings.Contains(got.Message, pidText(firstEngine)) || strings.Contains(got.Message, pidText(child)) {
+		t.Errorf("message = %q, want the first process and not the child", got.Message)
+	}
+	if leftWhy(got.Message) != leftOtherProgram {
+		t.Errorf("the reason = %q, want %q", leftWhy(got.Message), leftOtherProgram)
+	}
+}
+
+// A left instance that the list trims while the fleet watches it: its end changes
+// neither its events nor the state file. Close waits for the watch, so the end is
+// known when the test reads the instance.
+func TestALeftInstanceThatIsTrimmedWhileItIsWatched(t *testing.T) {
+	layout := newLayout(t)
+	child := childID(31001)
+	record := leftLoading(t, layout)
+	record.Tree = []proc.Identity{child}
+	writeState(t, layout, record)
+	// The table gives the first start the identity of firstEngine, so the starts
+	// of this test begin later in the table.
+	h := newHarnessIn(t, layout, onBoot("boot-a"), runsAs(firstEngine, "fake-engine"), adoptIDs(child), func(d *Deps) {
+		d.Procs.(*fakeProcs).serial = 100
+	})
+	id := record.Instance.ID
+	h.m.mu.Lock()
+	in := h.m.findLocked(id)
+	h.m.mu.Unlock()
+	if in == nil {
+		t.Fatal("the left instance is not in the list")
+	}
+	// Each refused start must end before the next one: the fleet runs one model
+	// at a time.
+	for range keptEnded {
+		started := h.start(map[string]any{"fail": "refuse"})
+		h.untilState(started.ID, apitypes.InstanceFailed)
+	}
+	h.until("the left instance leaves the list", func() bool {
+		h.m.mu.Lock()
+		defer h.m.mu.Unlock()
+		return h.m.findLocked(id) == nil
+	})
+
+	h.procs.exit(child, 0)
+	h.procs.exit(firstEngine, 0)
+	h.until("the end reaches the instance", func() bool {
+		h.m.mu.Lock()
+		defer h.m.mu.Unlock()
+		return in.snap.Failure.Code == apitypes.FailureEndedWhileAway
+	})
+	h.close()
+	if n := len(h.events.all(id)); n != 0 {
+		t.Errorf("%d events of the trimmed instance, want none", n)
+	}
+	for _, saved := range h.savedState().Instances {
+		if saved.Instance.ID == id {
+			t.Errorf("the state file holds the trimmed instance")
+		}
+	}
+}
+
+// Close returns while a left process runs. It waits for no process, and it stops
+// none.
+func TestCloseDoesNotWaitForALeftProcess(t *testing.T) {
+	layout := newLayout(t)
+	record := leftRecord(t, layout, "boot-a")
+	writeState(t, layout, record)
+	h := newHarnessIn(t, layout, onBoot("boot-a"), adoptIDs(firstEngine))
+	wantFailure(t, h.get(record.Instance.ID), apitypes.FailureLeftRunning, engine.ExitUnknown)
+	h.close()
+	if !h.procs.Alive(firstEngine) {
+		t.Error("Close ended the left process")
+	}
+	if n := len(h.procs.stops()); n != 0 {
+		t.Errorf("%d stops, want none", n)
 	}
 }
 

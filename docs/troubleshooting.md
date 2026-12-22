@@ -188,8 +188,14 @@ so it did not stop it. The process can still hold GPU memory.
    - On Windows, select the process ID in the **Details** tab, and select **End task**.
    - On Linux, run `kill PID`, where `PID` is the process ID.
 
-The message goes away when the process ends. You can load another model before that, when
-enough memory is free.
+When one of several processes ends, the message names the ones that still run. The message goes
+away when the last one ends. Until then:
+
+- You can load another model before that, when enough memory is free.
+- You can delete the model or the engine copy that the process uses. On Linux, the disk space
+  comes back when the process ends.
+- On Windows, a file that the process holds stays on the disk, and Spork names the file or the
+  folder. End the process, then delete again.
 
 ## A loaded model stays in the state starting
 

@@ -248,8 +248,7 @@ func (m *Manager) restore() error {
 			// A flag of an unconfirmed stop is cleared here, and the file must
 			// lose it too.
 			flagged := in.stopErr != nil
-			m.recheckLeft(in)
-			changed = changed || !isLeft(in) || flagged
+			changed = m.recheckLeft(in) || changed || flagged
 		case (isActive(in.snap.State) || in.stopErr != nil) && m.fromEarlierBoot(in):
 			m.endedBeforeBoot(in)
 			changed = true
