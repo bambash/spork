@@ -2,6 +2,7 @@ package fleet
 
 import (
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -481,5 +482,281 @@ func TestTheOldEngineDyingReleasesTheHold(t *testing.T) {
 	wantHoldsReleased(h, rig)
 	if got := h.get(queued.ID); got.Replaces == nil || got.Replaces.Unload != apitypes.ReplaceUnloadNotStarted {
 		t.Fatalf("unload = %+v, want not started", got.Replaces)
+	}
+}
+
+// holdTheCountRead returns a rig whose first read of the count of a held
+// instance waits at a gate. reading closes when the read is reached. open ends
+// the wait; it is safe to call more than once, and the test calls it at its end.
+func holdTheCountRead(t *testing.T) (h *harness, rig *replaceRig, reading <-chan struct{}, open func()) {
+	t.Helper()
+	readingCh, gate := make(chan struct{}), make(chan struct{})
+	var once, openOnce sync.Once
+	open = func() { openOnce.Do(func() { close(gate) }) }
+	h, rig = newReplaceRig(t, func(d *Deps) {
+		count := d.InFlight
+		d.InFlight = func(id string) int {
+			n := count(id)
+			if rig.heldOf(id) > 0 {
+				once.Do(func() { close(readingCh); <-gate })
+			}
+			return n
+		}
+	})
+	t.Cleanup(open)
+	return h, rig, readingCh, open
+}
+
+// waitOpen waits until the channel closes, and fails the test when it does not
+// close in time.
+func waitOpen(t *testing.T, ch <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(testWait):
+		t.Fatalf("timed out while waiting for %s", what)
+	}
+}
+
+// TestCancelLoadAtEachStepOfTheUnload: a cancel of a queued load answers by the
+// step of the unload that has been reached. Before the unload the load is
+// canceled, and the old model stays. From the stop of the old model on, the
+// cancel changes nothing, and the new model loads.
+func TestCancelLoadAtEachStepOfTheUnload(t *testing.T) {
+	t.Run("the replies run", func(t *testing.T) {
+		h, rig := newReplaceRig(t)
+		old := h.readyDemo()
+		rig.inFlight.Store(1)
+		queued, err := h.replaceWith(otherModel, old.ID)
+		if err != nil {
+			t.Fatalf("replace: %v", err)
+		}
+		answer, err := h.m.CancelLoad(queued.ID)
+		if err != nil {
+			t.Fatalf("CancelLoad: %v", err)
+		}
+		if answer.State != apitypes.InstanceStopping {
+			t.Fatalf("answer = %s, want stopping", answer.State)
+		}
+		h.untilState(queued.ID, apitypes.InstanceStopped)
+		if got := h.get(old.ID); got.State != apitypes.InstanceReady {
+			t.Fatalf("old instance is %s, want ready", got.State)
+		}
+		h.wantNoStops()
+		wantHoldsReleased(h, rig)
+	})
+
+	t.Run("the replies ended, the unload has not started", func(t *testing.T) {
+		h, rig, reading, open := holdTheCountRead(t)
+		old := h.readyDemo()
+		queued, err := h.replaceWith(otherModel, old.ID)
+		if err != nil {
+			t.Fatalf("replace: %v", err)
+		}
+		waitOpen(t, reading, "the read of the count")
+		answer, err := h.m.CancelLoad(queued.ID)
+		if err != nil {
+			t.Fatalf("CancelLoad: %v", err)
+		}
+		if answer.State != apitypes.InstanceStopping {
+			t.Fatalf("answer = %s, want stopping: the unload has not started", answer.State)
+		}
+		open()
+		h.untilState(queued.ID, apitypes.InstanceStopped)
+		if got := h.get(old.ID); got.State != apitypes.InstanceReady {
+			t.Fatalf("old instance is %s, want ready", got.State)
+		}
+		h.wantNoStops()
+		wantHoldsReleased(h, rig)
+	})
+
+	t.Run("the stop of the old model is sent", func(t *testing.T) {
+		h, rig := newReplaceRig(t)
+		old := h.readyDemo()
+		gate := make(chan struct{})
+		h.procs.set(func(p *fakeProcs) { p.stopGate = gate })
+		t.Cleanup(func() { releaseStopGate(h) })
+		queued, err := h.replaceWith(otherModel, old.ID)
+		if err != nil {
+			t.Fatalf("replace: %v", err)
+		}
+		h.eventually("the stop of the old model", func() bool { return len(h.procs.stops()) == 1 })
+		answer, err := h.m.CancelLoad(queued.ID)
+		if err != nil {
+			t.Fatalf("CancelLoad: %v", err)
+		}
+		if answer.State != apitypes.InstanceQueued || answer.Replaces == nil || answer.Replaces.Unload != apitypes.ReplaceUnloadStarted {
+			t.Fatalf("answer = %s with %+v, want queued with the unload started", answer.State, answer.Replaces)
+		}
+		releaseStopGate(h)
+		h.untilState(queued.ID, apitypes.InstanceReady)
+		if got := h.get(old.ID); got.State != apitypes.InstanceStopped {
+			t.Fatalf("old instance is %s, want stopped", got.State)
+		}
+		if n := len(h.procs.stops()); n != 1 {
+			t.Fatalf("%d stops, want 1: the unload only", n)
+		}
+		if n := len(h.procs.specs()); n != 2 {
+			t.Fatalf("%d engine processes started, want 2", n)
+		}
+		wantHoldsReleased(h, rig)
+	})
+
+	t.Run("the unload is done, the new process starts", func(t *testing.T) {
+		h, rig := newReplaceRig(t)
+		old := h.readyDemo()
+		gate := make(chan struct{})
+		h.procs.set(func(p *fakeProcs) { p.startGate = gate })
+		t.Cleanup(func() { releaseStartGate(h) })
+		queued, err := h.replaceWith(otherModel, old.ID)
+		if err != nil {
+			t.Fatalf("replace: %v", err)
+		}
+		h.until("the new process is starting", func() bool { return len(h.procs.specs()) == 2 })
+		answer, err := h.m.CancelLoad(queued.ID)
+		if err != nil {
+			t.Fatalf("CancelLoad: %v", err)
+		}
+		if answer.State != apitypes.InstanceQueued || answer.Replaces == nil || answer.Replaces.Unload != apitypes.ReplaceUnloadDone {
+			t.Fatalf("answer = %s with %+v, want queued with the unload done", answer.State, answer.Replaces)
+		}
+		releaseStartGate(h)
+		h.untilState(queued.ID, apitypes.InstanceReady)
+		if n := h.procs.running(); n != 1 {
+			t.Fatalf("%d engine processes run, want 1: the new model", n)
+		}
+		wantHoldsReleased(h, rig)
+	})
+
+	t.Run("a person stopped the old model", func(t *testing.T) {
+		h, rig := newReplaceRig(t)
+		old := h.readyDemo()
+		rig.inFlight.Store(1)
+		gate := make(chan struct{})
+		h.procs.set(func(p *fakeProcs) { p.stopGate = gate })
+		t.Cleanup(func() { releaseStopGate(h) })
+		queued, err := h.replaceWith(otherModel, old.ID)
+		if err != nil {
+			t.Fatalf("replace: %v", err)
+		}
+		if _, err := h.m.RequestStop(old.ID); err != nil {
+			t.Fatalf("unload of the old model: %v", err)
+		}
+		h.eventually("the stop of the old model", func() bool { return len(h.procs.stops()) == 1 })
+		answer, err := h.m.CancelLoad(queued.ID)
+		if err != nil {
+			t.Fatalf("CancelLoad: %v", err)
+		}
+		if answer.State != apitypes.InstanceStopping {
+			t.Fatalf("answer = %s, want stopping: this load unloaded nothing", answer.State)
+		}
+		if answer.Replaces == nil || answer.Replaces.Unload != apitypes.ReplaceUnloadNotStarted {
+			t.Fatalf("unload = %+v, want not started", answer.Replaces)
+		}
+		releaseStopGate(h)
+		h.untilState(queued.ID, apitypes.InstanceStopped)
+		h.untilState(old.ID, apitypes.InstanceStopped)
+		wantHoldsReleased(h, rig)
+	})
+}
+
+// TestCancelLoadDuringAnUnloadThatIsNotConfirmed: the old engine does not end
+// after its stop. The cancel comes during the stop. The unload has started, so
+// the cancel changes nothing, and the load fails with the code of the
+// unconfirmed stop. The failure is not hidden.
+func TestCancelLoadDuringAnUnloadThatIsNotConfirmed(t *testing.T) {
+	h, rig := newReplaceRig(t)
+	old := h.readyDemo()
+	oldProc := h.procs.last()
+	gate := make(chan struct{})
+	h.procs.set(func(p *fakeProcs) {
+		p.stopGate = gate
+		p.stopErrOf = map[proc.Identity]error{oldProc.id: errors.New("the process would not end")}
+	})
+	t.Cleanup(func() { releaseStopGate(h) })
+
+	queued, err := h.replaceWith(otherModel, old.ID)
+	if err != nil {
+		t.Fatalf("replace: %v", err)
+	}
+	h.eventually("the stop of the old model", func() bool { return len(h.procs.stops()) == 1 })
+	answer, err := h.m.CancelLoad(queued.ID)
+	if err != nil {
+		t.Fatalf("CancelLoad: %v", err)
+	}
+	if answer.State != apitypes.InstanceQueued || answer.Replaces == nil || answer.Replaces.Unload != apitypes.ReplaceUnloadStarted {
+		t.Fatalf("answer = %s with %+v, want queued with the unload started", answer.State, answer.Replaces)
+	}
+	releaseStopGate(h)
+
+	failed := h.untilState(queued.ID, apitypes.InstanceFailed)
+	if failed.Failure == nil || failed.Failure.Code != apitypes.CodeBusy {
+		t.Fatalf("failure = %+v, want the code %s of the unconfirmed stop", failed.Failure, apitypes.CodeBusy)
+	}
+	if failed.Replaces == nil || failed.Replaces.Unload != apitypes.ReplaceUnloadStarted {
+		t.Fatalf("unload = %+v, want started", failed.Replaces)
+	}
+	if n := len(h.procs.specs()); n != 1 {
+		t.Fatalf("%d engine processes started, want 1: the new model did not start", n)
+	}
+	wantHoldsReleased(h, rig)
+}
+
+// TestCancelLoadAgainstTheUnloadLeavesAModelLoaded: the cancel and the release
+// of the count run at the same time, in either order. The answer decides what
+// must hold. A stopping answer keeps the old model ready. Any other answer
+// loads the new model. Neither order leaves no model loaded.
+func TestCancelLoadAgainstTheUnloadLeavesAModelLoaded(t *testing.T) {
+	for i := range 10 {
+		t.Run(fmt.Sprint("run ", i), func(t *testing.T) {
+			h, rig, reading, open := holdTheCountRead(t)
+			old := h.readyDemo()
+			queued, err := h.replaceWith(otherModel, old.ID)
+			if err != nil {
+				t.Fatalf("replace: %v", err)
+			}
+			waitOpen(t, reading, "the read of the count")
+
+			start := make(chan struct{})
+			var answer apitypes.Instance
+			var cancelErr error
+			var wg sync.WaitGroup
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				<-start
+				answer, cancelErr = h.m.CancelLoad(queued.ID)
+			}()
+			go func() {
+				defer wg.Done()
+				<-start
+				open()
+			}()
+			close(start)
+			wg.Wait()
+			if cancelErr != nil {
+				t.Fatalf("CancelLoad: %v", cancelErr)
+			}
+
+			if answer.State == apitypes.InstanceStopping {
+				h.untilState(queued.ID, apitypes.InstanceStopped)
+				if got := h.get(old.ID); got.State != apitypes.InstanceReady {
+					t.Fatalf("old instance is %s, want ready: the cancel came first", got.State)
+				}
+				h.wantNoStops()
+			} else {
+				if answer.State != apitypes.InstanceQueued || answer.Replaces == nil || answer.Replaces.Unload == apitypes.ReplaceUnloadNotStarted {
+					t.Fatalf("answer = %s with %+v, want queued with the unload begun", answer.State, answer.Replaces)
+				}
+				h.untilState(queued.ID, apitypes.InstanceReady)
+				if got := h.get(old.ID); got.State != apitypes.InstanceStopped {
+					t.Fatalf("old instance is %s, want stopped: the unload began", got.State)
+				}
+				if n := len(h.procs.stops()); n != 1 {
+					t.Fatalf("%d stops, want 1", n)
+				}
+			}
+			wantHoldsReleased(h, rig)
+		})
 	}
 }

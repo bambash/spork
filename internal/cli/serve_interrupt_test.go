@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -51,9 +52,11 @@ func TestLoadReplaceInterruptWhenTheOldModelWasNotUnloaded(t *testing.T) {
 	}
 }
 
-// TestLoadReplaceInterruptWhenTheUnloadStarted: the unload began before the
-// cancel and may still run, so the text does not claim that it ended. The exit
-// is a failure.
+// TestLoadReplaceInterruptWhenTheUnloadStarted: a stop of the load answers
+// stopping with the unload begun. Another request can cause that answer, so the
+// text does not claim that the unload ended. The exit is a failure. A cancel
+// after the unload has begun never causes it: see
+// TestLoadReplaceInterruptAfterTheUnloadStarted.
 func TestLoadReplaceInterruptWhenTheUnloadStarted(t *testing.T) {
 	f, _ := replaceInterruptFleet(apitypes.ReplaceUnloadStarted)
 	got := runCmd(t, newLoadCmd(interruptNow(f, false)), "demo-mirepoix-9b", "--replace")
@@ -68,7 +71,8 @@ func TestLoadReplaceInterruptWhenTheUnloadStarted(t *testing.T) {
 }
 
 // TestLoadReplaceInterruptWhenTheUnloadIsDone: the same as started, for an
-// unload that had ended.
+// unload that had ended. The answer is stopping, as for started: see
+// TestLoadReplaceInterruptAfterTheUnloadStarted for the answer queued.
 func TestLoadReplaceInterruptWhenTheUnloadIsDone(t *testing.T) {
 	f, _ := replaceInterruptFleet(apitypes.ReplaceUnloadDone)
 	got := runCmd(t, newLoadCmd(interruptNow(f, false)), "demo-mirepoix-9b", "--replace")
@@ -104,6 +108,72 @@ func TestLoadReplaceInterruptJSONCarriesTheUnload(t *testing.T) {
 	var obj map[string]any
 	if err := json.Unmarshal([]byte(got.stdout), &obj); err != nil {
 		t.Fatalf("stdout is not JSON: %v; stdout %q", err, got.stdout)
+	}
+	if obj["replaced_unload"] != "started" {
+		t.Errorf("json replaced_unload = %v, want started", obj["replaced_unload"])
+	}
+}
+
+// TestLoadReplaceInterruptAfterTheUnloadStarted: a Ctrl+C after the unload of
+// the replaced model began does not cancel the load. The load goes on, so the
+// command says so and exits 130. The read after Ctrl+C can find the unload
+// begun, and then no cancel is sent. The answer of a cancel can show it too.
+func TestLoadReplaceInterruptAfterTheUnloadStarted(t *testing.T) {
+	brioche := readyInst("i-1", "demo-brioche-27b")
+	for _, unload := range []apitypes.ReplaceUnload{apitypes.ReplaceUnloadStarted, apitypes.ReplaceUnloadDone} {
+		t.Run(string(unload)+" found by the read", func(t *testing.T) {
+			queued := replacing("i-2", "demo-mirepoix-9b", apitypes.InstanceQueued, brioche, unload)
+			f, _ := interruptedReplaceFleet([]apitypes.Instance{brioche, queued})
+			got := runCmd(t, newLoadCmd(interruptNow(f, false)), "demo-mirepoix-9b", "--replace")
+			got.wantCode(t, exitInterrupted)
+			wantGoesOnText(t, got.stderr)
+			if _, stopped, _ := f.calls(); len(stopped) != 0 || len(f.canceled) != 0 {
+				t.Errorf("stops = %v, cancels = %v, want none", stopped, f.canceled)
+			}
+		})
+		t.Run(string(unload)+" found by the answer", func(t *testing.T) {
+			f, _ := replaceInterruptFleet(unload)
+			stop := f.stopAnswers["i-2"]
+			stop.State = apitypes.InstanceQueued
+			f.stopAnswers["i-2"] = stop
+			got := runCmd(t, newLoadCmd(interruptNow(f, false)), "demo-mirepoix-9b", "--replace")
+			got.wantCode(t, exitInterrupted)
+			wantGoesOnText(t, got.stderr)
+			if !reflect.DeepEqual(f.canceled, []string{"i-2"}) {
+				t.Errorf("cancels = %v, want one cancel of i-2", f.canceled)
+			}
+		})
+	}
+}
+
+// wantGoesOnText checks the text of a Ctrl+C after the unload of the replaced
+// model began. The text says that the load goes on, and it claims no cancel.
+func wantGoesOnText(t *testing.T, stderr string) {
+	t.Helper()
+	want := "Stopped waiting. Spork had begun to unload Brioche 27B, so it goes on loading Mirepoix 9B. Stop it with spork unload demo-mirepoix-9b."
+	if !strings.Contains(stderr, want) {
+		t.Errorf("stderr = %q, want %q", stderr, want)
+	}
+	if strings.Contains(stderr, "Canceled the load") {
+		t.Errorf("stderr = %q: the command claims a cancel for a load that goes on", stderr)
+	}
+}
+
+// TestLoadReplaceInterruptAfterTheUnloadStartedJSON: the scripted form says that
+// the load is queued and that its unload began. The exit is 130.
+func TestLoadReplaceInterruptAfterTheUnloadStartedJSON(t *testing.T) {
+	f, _ := replaceInterruptFleet(apitypes.ReplaceUnloadStarted)
+	stop := f.stopAnswers["i-2"]
+	stop.State = apitypes.InstanceQueued
+	f.stopAnswers["i-2"] = stop
+	got := runCmd(t, newLoadCmd(interruptNow(f, true)), "demo-mirepoix-9b", "--replace", "--json")
+	got.wantCode(t, exitInterrupted)
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(got.stdout), &obj); err != nil {
+		t.Fatalf("stdout is not JSON: %v; stdout %q", err, got.stdout)
+	}
+	if obj["state"] != "queued" {
+		t.Errorf("json state = %v, want queued", obj["state"])
 	}
 	if obj["replaced_unload"] != "started" {
 		t.Errorf("json replaced_unload = %v, want started", obj["replaced_unload"])

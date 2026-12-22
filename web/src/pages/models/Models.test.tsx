@@ -1352,6 +1352,30 @@ describe("a Cancel and an Unload that find the state of the load", () => {
     expect(daemon.cancels).toEqual([id]);
   });
 
+  test("a Cancel that finds the unload started keeps the load, and says so", async () => {
+    const daemon = libraryDaemon();
+    const { fetch, deletes } = recordingDeletes(daemon, (id) => {
+      daemon.updateInstance("i-other", { state: "stopping" });
+      daemon.updateInstance(id, {
+        replaces: { instance: "i-other", model: plover.id, model_name: plover.name, unload: "started" },
+      });
+    });
+    const user = await queuedTern(daemon, fetch);
+    await user.click(await screen.findByRole("button", { name: "Cancel the load of Tern 9B" }));
+    expect(
+      await screen.findByText("Spork unloads Plover 3B, then loads Tern 9B. The load was not canceled."),
+    ).toBeInTheDocument();
+    // The query limits the stop to a queued load whose unload has not started. The daemon answers it and keeps the load.
+    expect(deletes).toEqual(["?while=queued"]);
+    const queued = daemon.instances.find((instance) => instance.model === tern.id);
+    if (queued === undefined) {
+      throw new Error("the fake daemon has no queued load of Tern 9B");
+    }
+    turnReady(daemon, queued.id);
+    expect(await screen.findByText("Tern 9B is loaded. The load was not canceled.")).toBeInTheDocument();
+    expect(screen.queryByText("The load did not cancel.")).not.toBeInTheDocument();
+  });
+
   test("a Cancel that finds the load gone shows no failure, and the row offers Load again", async () => {
     const daemon = libraryDaemon();
     const { fetch } = recordingDeletes(daemon, (id) => {

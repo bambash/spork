@@ -1651,6 +1651,7 @@ export const table = {
   "models.load.cancelFailed": "The load did not cancel.",
   "models.load.notCanceled.loaded": "{model} is loaded. The load was not canceled.",
   "models.load.notCanceled.loading": "{model} is loading. The load was not canceled. To stop it, select Unload.",
+  "models.load.notCanceled.unloading": "Spork unloads {replaced}, then loads {model}. The load was not canceled.",
   "models.delete.loading": "This model is loading. Wait until the load ends.",
   "models.load.unloadedFirst": "{model} was unloaded for this load, so no model is loaded.",
   "models.unload.title": "Unload {model}?",

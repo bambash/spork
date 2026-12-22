@@ -595,6 +595,20 @@ func TestInstanceStopWhileQueued(t *testing.T) {
 			t.Errorf("instance = %+v, want %+v", got, stub.stopOut)
 		}
 	})
+	t.Run("a queued load whose unload has started is left alone", func(t *testing.T) {
+		h, stub := newFleetHarness(t)
+		queued := stubInstance(apitypes.InstanceQueued)
+		queued.Replaces = &apitypes.InstanceReplaces{Instance: "i-old", Model: "demo-old", ModelName: "Old", Unload: apitypes.ReplaceUnloadStarted}
+		stub.stopOut = queued
+		rec := h.serve(request(http.MethodDelete, path+"?while=queued", withBearer(h.token)))
+		wantStatus(t, rec, http.StatusOK)
+		if got := decode[apitypes.Instance](t, rec); !reflect.DeepEqual(got, queued) {
+			t.Errorf("instance = %+v, want %+v", got, queued)
+		}
+		if !reflect.DeepEqual(stub.canceled, []string{"i-abcd2345"}) || len(stub.stopped) != 0 {
+			t.Errorf("canceled = %q, stopped = %q, want the cancel of i-abcd2345 only", stub.canceled, stub.stopped)
+		}
+	})
 	t.Run("an unknown instance", func(t *testing.T) {
 		h, stub := newFleetHarness(t)
 		stub.stopErr = &fleet.Error{Code: apitypes.CodeInstanceNotFound, Message: "Spork knows no instance with this ID.",
