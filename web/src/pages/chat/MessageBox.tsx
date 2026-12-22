@@ -1,11 +1,24 @@
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type RefObject,
+} from "react";
 
 import { useT } from "../../strings";
 import { Button, IconButton } from "../../ui/Button";
-import { IconChevronDown, IconModel, IconSend, IconStop } from "../../ui/icons";
+import { IconChevronDown, IconFailure, IconModel, IconSend, IconSettings, IconStop } from "../../ui/icons";
 import { TextArea } from "../../ui/TextArea";
+import type { ConversationSettings } from "../../api/types.gen";
 import { BoxPanel } from "./BoxPanel";
+import { draftOf, readDraft, type SettingsDraft } from "./chatSettings";
 import { ModelList, type ModelRow } from "./ModelChoice";
+import { SettingsPanel } from "./SettingsPanel";
 import styles from "./MessageBox.module.css";
 
 /** Props of the message box. */
@@ -23,15 +36,19 @@ export interface MessageBoxProps {
   /** The rows of the model list. The one that is chosen names the model on the button. */
   readonly models: readonly ModelRow[];
   readonly onChooseModel: (id: string) => void;
+  /** The settings of the conversation, as the daemon holds them. */
+  readonly settings: ConversationSettings;
+  /** Gets the settings when the panel closes with values that read. */
+  readonly onSettings: (settings: ConversationSettings) => void;
 }
 
-// The panel that is open above the box. PR 2 adds the settings panel here.
-type OpenPanel = "model" | null;
+// The panel that is open above the box. One at a time.
+type OpenPanel = "model" | "settings" | null;
 
 /**
- * The message box: the text, and a row under it with the model and the send
- * button. The model list opens as a panel above the box, so the box keeps its
- * place at the bottom of the window.
+ * The message box: the text, and a row under it with the settings, the model
+ * and the send button. A panel opens above the box, so the box keeps its place
+ * at the bottom of the window.
  */
 export function MessageBox({
   inputRef,
@@ -43,26 +60,69 @@ export function MessageBox({
   onStop,
   models,
   onChooseModel,
+  settings,
+  onSettings,
 }: MessageBoxProps) {
   const t = useT();
   const hintId = useId();
   const panelId = useId();
+  const settingsId = useId();
   const modelButton = useRef<HTMLButtonElement>(null);
+  const settingsButton = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState<OpenPanel>(null);
+  // The text of the settings fields, while the panel holds a text that does not read as a value, or
+  // while it is open. Null shows the settings of the conversation.
+  const [edit, setEdit] = useState<SettingsDraft | null>(null);
   const current = models.find((row) => row.chosen);
+  const shown = edit ?? draftOf(settings);
+  const { problems } = readDraft(shown, settings);
+  const problem = Object.keys(problems).length > 0;
 
   // The list closes when a reply starts, or when no model can be chosen: the button is then off or gone.
   if (open === "model" && (streaming || current === undefined)) {
     setOpen(null);
   }
 
-  // Closes the open panel. The button gets the focus when the person asked for it, such as with Escape.
-  const closePanel = useCallback((returnFocus: boolean): void => {
+  // Closes the list. The button gets the focus when the person asked for it, such as with Escape.
+  const closeModels = useCallback((returnFocus: boolean): void => {
     setOpen(null);
     if (returnFocus) {
       modelButton.current?.focus();
     }
   }, []);
+
+  // Closes the settings. The button gets the focus when the person asked for it.
+  const closeSettings = useCallback((returnFocus: boolean): void => {
+    setOpen(null);
+    if (returnFocus) {
+      settingsButton.current?.focus();
+    }
+  }, []);
+
+  // The latest values for the apply below. The panel leaves from a listener that is set once, so it reads them here.
+  const latest = useRef({ shown, settings, onSettings });
+  useLayoutEffect(() => {
+    latest.current = { shown, settings, onSettings };
+  });
+
+  // Every close of the settings panel comes here. The values that read apply. A field that does not read
+  // keeps the value in force, and its text stays in the panel for the next opening.
+  const apply = useCallback((): void => {
+    const { shown: text, settings: inForce, onSettings: send } = latest.current;
+    const result = readDraft(text, inForce);
+    send(result.settings);
+    setEdit(Object.keys(result.problems).length > 0 ? text : null);
+  }, []);
+
+  const settingsOpen = open === "settings";
+  // The values apply when the panel leaves, whatever closes it: Escape, a press outside, the focus, the button,
+  // or the list that opens in its place.
+  useEffect(() => {
+    if (!settingsOpen) {
+      return;
+    }
+    return apply;
+  }, [settingsOpen, apply]);
 
   // A row that had the focus can go while the list is open, such as when its model unloads. The focus
   // then falls to the page, so it goes to the checked row, else to the first row.
@@ -82,15 +142,23 @@ export function MessageBox({
 
   const toggleModels = (): void => {
     if (open === "model") {
-      closePanel(true);
+      closeModels(true);
     } else {
       setOpen("model");
     }
   };
 
+  const toggleSettings = (): void => {
+    if (open === "settings") {
+      closeSettings(true);
+    } else {
+      setOpen("settings");
+    }
+  };
+
   // A choice closes the list and gives the focus back to the button. The page then changes the model.
   const chooseModel = (id: string): void => {
-    closePanel(true);
+    closeModels(true);
     onChooseModel(id);
   };
 
@@ -119,10 +187,15 @@ export function MessageBox({
 
   return (
     <div className={styles.composer}>
-      {/* The panel comes before the form, so Tab from its last control goes to the box. Enter in it sends nothing. */}
+      {/* The panels come before the form, so Tab from their last control goes to the box. Enter in them sends nothing. */}
       {open === "model" ? (
-        <BoxPanel id={panelId} label={t("chat.model.label")} role="menu" side="end" trigger={modelButton} onClose={closePanel}>
+        <BoxPanel id={panelId} label={t("chat.model.label")} role="menu" side="end" trigger={modelButton} onClose={closeModels}>
           <ModelList rows={models} onChoose={chooseModel} />
+        </BoxPanel>
+      ) : null}
+      {settingsOpen ? (
+        <BoxPanel id={settingsId} label={t("chat.settings.label")} role="dialog" side="start" trigger={settingsButton} onClose={closeSettings}>
+          <SettingsPanel draft={shown} problems={problems} onChange={setEdit} />
         </BoxPanel>
       ) : null}
       <form onSubmit={onFormSubmit} onKeyDown={onFormKeyDown}>
@@ -139,6 +212,20 @@ export function MessageBox({
           onKeyDown={onKeyDown}
           bar={
             <>
+              <Button
+                ref={settingsButton}
+                size="small"
+                variant="quiet"
+                className={styles.settings}
+                icon={problem ? <IconFailure size={16} /> : <IconSettings size={16} />}
+                aria-label={problem ? t("chat.settings.problem") : undefined}
+                aria-haspopup="dialog"
+                aria-expanded={settingsOpen}
+                aria-controls={settingsOpen ? settingsId : undefined}
+                onClick={toggleSettings}
+              >
+                <span className={styles.settingsName}>{t("chat.settings")}</span>
+              </Button>
               {current === undefined ? null : (
                 <Button
                   ref={modelButton}

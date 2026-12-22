@@ -1,0 +1,17 @@
+/* The fields of the settings panel. Two numbers sit side by side, and each
+   one may shrink to the width of the panel. */
+.panel {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.hint {
+  color: var(--ink-2);
+  font: var(--type-small);
+}

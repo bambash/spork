@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { createRef } from "react";
 import { describe, expect, test, vi } from "vitest";
 
+import { NO_SETTINGS } from "./chatSettings";
 import { MessageBox, type MessageBoxProps } from "./MessageBox";
 import type { ModelRow } from "./ModelChoice";
 
@@ -21,6 +22,8 @@ function props(models: readonly ModelRow[]): MessageBoxProps {
     onStop: vi.fn(),
     models,
     onChooseModel: vi.fn(),
+    settings: NO_SETTINGS,
+    onSettings: vi.fn(),
   };
 }
 
@@ -37,6 +40,90 @@ describe("MessageBox", () => {
 
     expect(screen.queryByRole("menuitemradio", { name: "Bravo 3B" })).not.toBeInTheDocument();
     expect(screen.getByRole("menuitemradio", { name: "Alpha 1B" })).toHaveFocus();
+    expect(screen.getByRole("menu", { name: "Model" })).toBeInTheDocument();
+  });
+});
+
+describe("MessageBox settings", () => {
+  // The settings button, by its name when no value is refused.
+  const settingsButton = () => screen.getByRole("button", { name: "Settings" });
+  const temperature = () => screen.getByRole("textbox", { name: "Temperature" });
+
+  test("the settings panel is closed until its button is pressed, and every field starts empty", async () => {
+    const user = userEvent.setup();
+    render(<MessageBox {...props([alpha])} />);
+    expect(screen.queryByRole("dialog", { name: "Settings of this conversation" })).not.toBeInTheDocument();
+
+    await user.click(settingsButton());
+    expect(screen.getByRole("dialog", { name: "Settings of this conversation" })).toHaveFocus();
+    expect(temperature()).toHaveValue("");
+    expect(temperature()).toHaveAttribute("placeholder", "Model default");
+    expect(screen.getByRole("textbox", { name: "Longest reply" })).toHaveValue("");
+  });
+
+  test("a bad temperature shows its error, is not sent, and is marked on the button", async () => {
+    const user = userEvent.setup();
+    const p = props([alpha]);
+    render(<MessageBox {...p} />);
+    await user.click(settingsButton());
+    await user.type(temperature(), "9");
+    expect(screen.getByText("Use a number from 0 to 2.")).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    expect(p.onSettings).toHaveBeenCalledWith({ instructions: "", temperature: null, max_tokens: null });
+    expect(screen.getByRole("button", { name: "Settings: a value is not used" })).toBeInTheDocument();
+
+    // The text stays for the next opening, and the mark stays until a good value applies.
+    await user.click(screen.getByRole("button", { name: "Settings: a value is not used" }));
+    expect(temperature()).toHaveValue("9");
+  });
+
+  test("values apply when the panel closes: a comma counts, and a temperature of 0 is sent", async () => {
+    const user = userEvent.setup();
+    const p = props([alpha]);
+    render(<MessageBox {...p} />);
+    await user.click(settingsButton());
+    await user.type(temperature(), "0");
+    await user.type(screen.getByRole("textbox", { name: "Longest reply" }), "12");
+    expect(p.onSettings).not.toHaveBeenCalled();
+
+    await user.click(settingsButton());
+    expect(p.onSettings).toHaveBeenCalledWith({ instructions: "", temperature: 0, max_tokens: 12 });
+    expect(screen.queryByRole("dialog", { name: "Settings of this conversation" })).not.toBeInTheDocument();
+  });
+
+  test("Enter in a settings field sends no message", async () => {
+    const user = userEvent.setup();
+    const p = props([alpha]);
+    render(<MessageBox {...p} />);
+    await user.click(settingsButton());
+    await user.type(screen.getByRole("textbox", { name: "Longest reply" }), "5{Enter}");
+    expect(p.onSubmit).not.toHaveBeenCalled();
+  });
+
+  test("Escape in the settings during a reply closes the panel and does not stop the reply; a second Escape stops it", async () => {
+    const user = userEvent.setup();
+    const p = { ...props([alpha]), streaming: true };
+    render(<MessageBox {...p} />);
+    await user.click(settingsButton());
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Settings of this conversation" })).not.toBeInTheDocument();
+    expect(p.onStop).not.toHaveBeenCalled();
+
+    await user.keyboard("{Escape}");
+    expect(p.onStop).toHaveBeenCalledTimes(1);
+  });
+
+  test("opening the model list closes the settings and applies them", async () => {
+    const user = userEvent.setup();
+    const p = props([alpha, bravo]);
+    render(<MessageBox {...p} />);
+    await user.click(settingsButton());
+    await user.type(temperature(), "0,4");
+
+    await user.click(screen.getByRole("button", { name: "Model: Alpha 1B" }));
+    expect(p.onSettings).toHaveBeenCalledWith({ instructions: "", temperature: 0.4, max_tokens: null });
+    expect(screen.queryByRole("dialog", { name: "Settings of this conversation" })).not.toBeInTheDocument();
     expect(screen.getByRole("menu", { name: "Model" })).toBeInTheDocument();
   });
 });

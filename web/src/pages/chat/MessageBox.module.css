@@ -8,12 +8,30 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
-/* The model button takes the free space at its left, so it sits beside Send.
-   It shrinks before the send button does, and its name ends in an ellipsis. */
+/* The settings button keeps the left edge. Its auto margin takes the free
+   space, so the model button and Send sit together at the right. */
+.settings {
+  position: relative;
+  flex: none;
+  margin-right: auto;
+}
+
+/* Under 40rem the button shows its icon only. The name stays for a screen reader. */
+@media (max-width: 40rem) {
+  .settingsName {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* The model button shrinks before the send button does, and its name ends in an ellipsis. */
 .model {
   min-width: 0;
   max-width: 100%;
-  margin-left: auto;
 }
 
 .name {

@@ -14,9 +14,11 @@ import {
   type Conversation,
   type ConversationCreateRequest,
   type ConversationSaveRequest,
+  type ConversationSettings,
   type ConversationSummary,
   type Instance,
 } from "../../api/types.gen";
+import { NO_SETTINGS, sameSettings } from "./chatSettings";
 import { chatRequest, streamChat, type ChatOutcome } from "./chatStream";
 import { historyOf, type Exchange } from "./exchange";
 import type { FrameScheduler } from "./replyReader";
@@ -46,6 +48,8 @@ export interface ChatSessionState {
   /** The ID that the daemon gave, or null before the first save. */
   readonly id: string | null;
   readonly title: string;
+  /** The settings of the conversation. A message counts them from the time it is sent. */
+  readonly settings: ConversationSettings;
   readonly exchanges: readonly Exchange[];
   readonly streaming: boolean;
   readonly load: LoadState;
@@ -136,7 +140,17 @@ export class ChatSession {
     if (id !== null) {
       load = isConversationId(id) ? { kind: "loading" } : { kind: "notFound" };
     }
-    this.#state = { id, title: "", exchanges: [], streaming: false, load, reloading: false, writing: false, trouble: null };
+    this.#state = {
+      id,
+      title: "",
+      settings: NO_SETTINGS,
+      exchanges: [],
+      streaming: false,
+      load,
+      reloading: false,
+      writing: false,
+      trouble: null,
+    };
   }
 
   /** The state, for useSyncExternalStore. */
@@ -160,6 +174,22 @@ export class ChatSession {
     this.#pump();
   }
 
+  /**
+   * Sets the settings of the conversation. A stored conversation saves them at
+   * once. Before its first message there is no stored conversation, so the
+   * first save holds them. Nothing changes while the conversation loads, or
+   * while it reloads, and the same values save nothing.
+   */
+  setSettings(settings: ConversationSettings): void {
+    if (this.#state.load.kind !== "ready" || this.#state.reloading || sameSettings(this.#state.settings, settings)) {
+      return;
+    }
+    this.#set({ settings });
+    if (this.#state.id !== null) {
+      this.#save();
+    }
+  }
+
   /** Sends a message and streams its reply. A message that replaces an exchange takes its place. */
   send(prompt: string, target: ChatTarget, replaces?: number): Promise<void> {
     const text = prompt.trim();
@@ -172,7 +202,9 @@ export class ChatSession {
 
   async #reply(text: string, target: ChatTarget, replaces: number | undefined): Promise<void> {
     const kept = this.#state.exchanges.filter((exchange) => exchange.id !== replaces);
-    const messages = historyOf(kept, text);
+    // The settings of the message are the ones in force when it is sent.
+    const { settings } = this.#state;
+    const messages = historyOf(kept, text, settings.instructions);
     const id = this.#nextId;
     this.#nextId += 1;
     const controller = new AbortController();
@@ -192,7 +224,7 @@ export class ChatSession {
     }
     const outcome: ChatOutcome = await streamChat({
       client: this.#client,
-      request: chatRequest(target.served_name, messages),
+      request: chatRequest(target.served_name, messages, settings),
       signal: controller.signal,
       now: this.#now,
       onText: (piece) => this.#receive(id, "text", piece),
@@ -305,6 +337,7 @@ export class ChatSession {
       revision: this.#revision,
       title,
       model: modelOf(exchanges),
+      settings: this.#state.settings,
       messages: messagesOf(exchanges),
     } satisfies ConversationSaveRequest;
     const saved = await this.#client.request<ConversationSummary>("PUT", `/chats/${encodeURIComponent(id)}`, {
@@ -361,7 +394,7 @@ export class ChatSession {
       const exchanges = exchangesOf(answer, this.#nextId);
       this.#nextId += exchanges.length;
       this.#written = this.#wanted;
-      this.#set({ title: answer.title, exchanges, load: { kind: "ready" }, trouble: null });
+      this.#set({ title: answer.title, settings: answer.settings, exchanges, load: { kind: "ready" }, trouble: null });
     } catch (error) {
       if (again) {
         this.#set({ trouble: isNotFound(error) ? { kind: "deleted" } : { kind: "changed", error } });
@@ -415,11 +448,11 @@ export class ChatSession {
 
   // Sends the state of the exchanges: a POST for a new conversation, a PUT with the revision otherwise.
   async #write(): Promise<void> {
-    const { id, title, exchanges } = this.#state;
+    const { id, title, settings, exchanges } = this.#state;
     const model = modelOf(exchanges);
     const messages = messagesOf(exchanges);
     if (id === null) {
-      const request = { title, model, messages } satisfies ConversationCreateRequest;
+      const request = { title, model, settings, messages } satisfies ConversationCreateRequest;
       const made = await this.#client.request<ConversationSummary>("POST", "/chats", {
         body: request,
         timeoutMs: WRITE_WAIT_MS,
@@ -428,7 +461,7 @@ export class ChatSession {
       this.#set({ id: made.id });
       return;
     }
-    const request = { revision: this.#revision, title, model, messages } satisfies ConversationSaveRequest;
+    const request = { revision: this.#revision, title, model, settings, messages } satisfies ConversationSaveRequest;
     const saved = await this.#client.request<ConversationSummary>("PUT", `/chats/${encodeURIComponent(id)}`, {
       body: request,
       timeoutMs: WRITE_WAIT_MS,

@@ -975,6 +975,107 @@ describe("the chat page with the store", () => {
     const fresh = screen.getByRole("button", { name: "New conversation" });
     expect(fresh.parentElement).toBe(conversations.parentElement);
   });
+
+  test("instructions, temperature and the longest reply go with each request, and a reload keeps them", async () => {
+    const user = userEvent.setup();
+    const { daemon, chats } = readyStore();
+    daemon.chatHandler = () =>
+      new Response(chatEvent(textChunk("Short.")) + chatEnd(1), {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    const first = await renderAt(daemon, chats, "/chat");
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    await user.type(screen.getByRole("textbox", { name: "Instructions for this conversation" }), "Answer in two sentences.");
+    await user.type(screen.getByRole("textbox", { name: "Temperature" }), "0,7");
+    await user.type(screen.getByRole("textbox", { name: "Longest reply" }), "64");
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+
+    await say("Hi");
+    await screen.findByText("Short.");
+    await settleUntil(() => chats.writes().length === 2);
+    expect(daemon.chats.at(-1)).toMatchObject({
+      temperature: 0.7,
+      max_tokens: 64,
+      messages: [
+        { role: "system", content: "Answer in two sentences." },
+        { role: "user", content: "Hi" },
+      ],
+    });
+    first.unmount();
+
+    const id = idOf(chats, "Hi");
+    await renderAt(daemon, chats, `/chat/${id}`);
+    await screen.findByText("Hi");
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    expect(screen.getByRole("textbox", { name: "Instructions for this conversation" })).toHaveValue("Answer in two sentences.");
+    expect(screen.getByRole("textbox", { name: "Temperature" })).toHaveValue("0.7");
+    expect(screen.getByRole("textbox", { name: "Longest reply" })).toHaveValue("64");
+  });
+
+  test("a bad temperature shows its error, is not sent, and is marked on the button", async () => {
+    const user = userEvent.setup();
+    const { daemon, chats } = readyStore();
+    await renderAt(daemon, chats, "/chat");
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    await user.type(screen.getByRole("textbox", { name: "Temperature" }), "3");
+    expect(screen.getByText("Use a number from 0 to 2.")).toBeInTheDocument();
+    // The mark shows while the panel is open, so the button is found by the start of its name.
+    await user.click(screen.getByRole("button", { name: /^Settings/ }));
+    expect(screen.getByRole("button", { name: "Settings: a value is not used" })).toBeInTheDocument();
+
+    await say("Hi");
+    await settleUntil(() => chats.writes().length === 2);
+    expect(daemon.chats.at(-1)).not.toHaveProperty("temperature");
+    expect(idOf(chats, "Hi")).toMatch(/^c-/);
+  });
+
+  test("Enter in a settings field sends no message", async () => {
+    const user = userEvent.setup();
+    const { daemon, chats } = readyStore();
+    await renderAt(daemon, chats, "/chat");
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    await user.type(screen.getByRole("textbox", { name: "Longest reply" }), "5{Enter}");
+    expect(daemon.chats).toHaveLength(0);
+    expect(chats.writes()).toHaveLength(0);
+  });
+
+  test("the instructions are not in browser storage", async () => {
+    const user = userEvent.setup();
+    const { daemon, chats } = readyStore();
+    await renderAt(daemon, chats, "/chat");
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    await user.type(screen.getByRole("textbox", { name: "Instructions for this conversation" }), "Keep this text private.");
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    await say("Hi");
+    await settleUntil(() => chats.writes().length === 2);
+    expect(storedText()).not.toContain("Keep this text private.");
+  });
+
+  test("Escape in the settings during a reply closes the panel and does not stop the reply; a second Escape stops it", async () => {
+    const user = userEvent.setup();
+    const { daemon, chats } = readyStore();
+    const encoder = new TextEncoder();
+    daemon.chatHandler = () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(encoder.encode(chatEvent(textChunk("Part"))));
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "text/event-stream" } },
+      );
+    await renderAt(daemon, chats, "/chat");
+    await say("Count");
+    await screen.findByText("Part");
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Settings of this conversation" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    await screen.findByRole("button", { name: "Send" });
+  });
 });
 
 // The path of a request address, without its query.

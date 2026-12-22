@@ -347,6 +347,8 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
         onTryAgain={tryAgain}
         models={models}
         onChooseModel={(servedName) => setOpen({ ...open, chosen: servedName })}
+        settings={state.settings}
+        onSettings={(next) => session.setSettings(next)}
         note={note}
         takeFocus={open.key === focusKey}
         focusIfFree={open.stored}
