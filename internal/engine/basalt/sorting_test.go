@@ -14,37 +14,74 @@ import (
 // Add the option to the schema, the managed options, the refused options or
 // the left-out options.
 func TestEveryPrintedOptionIsSorted(t *testing.T) {
-	index := sortingIndex()
-	for _, text := range []struct{ name, text string }{{"engine help", mainHelp(t)}, {"server help", serveHelp(t)}} {
-		for _, name := range ParseHelp(text.text).Options {
-			if _, ok := index[name]; !ok {
-				t.Errorf("the option %q of the %s is in no class: sort it in sorting.go or schema.go", name, text.name)
+	for _, goos := range systems {
+		t.Run(goos, func(t *testing.T) {
+			index := sortingIndex(goos)
+			for _, text := range []struct{ name, text string }{{"engine help", mainHelp(t)}, {"server help", serveHelp(t)}} {
+				for _, name := range ParseHelp(text.text).Options {
+					if _, ok := index[name]; !ok {
+						t.Errorf("the option %q of the %s is in no class: sort it in sorting.go or schema.go", name, text.name)
+					}
+				}
 			}
+		})
+	}
+}
+
+// systems are the values of runtime.GOOS that the sorting tells apart.
+var systems = []string{"windows", "linux"}
+
+func TestSortingsAreConsistent(t *testing.T) {
+	for _, goos := range systems {
+		t.Run(goos, func(t *testing.T) {
+			seen := map[string]Class{}
+			for _, s := range Sortings(goos) {
+				if err := engine.CheckKey(s.Name); err != nil {
+					t.Errorf("%q is not a plain option name", s.Name)
+				}
+				if other, dup := seen[s.Name]; dup {
+					t.Errorf("%q is sorted twice: %s and %s", s.Name, other, s.Class)
+				}
+				seen[s.Name] = s.Class
+				switch s.Class {
+				case ClassRefused, ClassLeftOut:
+					if strings.TrimSpace(s.Why) == "" {
+						t.Errorf("%q is %s and has no reason", s.Name, s.Class)
+					}
+				case ClassSchema, ClassOff, ClassManaged:
+					if s.Why != "" {
+						t.Errorf("%q is %s and has a reason", s.Name, s.Class)
+					}
+				default:
+					t.Errorf("%q has the class %q", s.Name, s.Class)
+				}
+			}
+		})
+	}
+}
+
+// TestIdleSleepIsForLinuxOnly checks that idle-sleep is a setting of the
+// schema on Linux, and closed with its reason on every other system.
+func TestIdleSleepIsForLinuxOnly(t *testing.T) {
+	if got := sortingIndex("linux")["idle-sleep"]; got.Class != ClassSchema || got.Why != "" {
+		t.Errorf("idle-sleep on linux = %+v, want a setting of the schema", got)
+	}
+	for _, goos := range []string{"windows", "darwin", ""} {
+		got := sortingIndex(goos)["idle-sleep"]
+		if got.Class != ClassLeftOut || strings.TrimSpace(got.Why) == "" {
+			t.Errorf("idle-sleep on %q = %+v, want left out with a reason", goos, got)
 		}
 	}
 }
 
-func TestSortingsAreConsistent(t *testing.T) {
-	seen := map[string]Class{}
-	for _, s := range Sortings() {
-		if err := engine.CheckKey(s.Name); err != nil {
-			t.Errorf("%q is not a plain option name", s.Name)
-		}
-		if other, dup := seen[s.Name]; dup {
-			t.Errorf("%q is sorted twice: %s and %s", s.Name, other, s.Class)
-		}
-		seen[s.Name] = s.Class
-		switch s.Class {
-		case ClassRefused, ClassLeftOut:
-			if strings.TrimSpace(s.Why) == "" {
-				t.Errorf("%q is %s and has no reason", s.Name, s.Class)
+// TestNoReasonNamesALaptop checks that no reason calls the system a laptop.
+// Spork runs on a desktop too, so a reason that names a laptop is false there.
+func TestNoReasonNamesALaptop(t *testing.T) {
+	for _, goos := range systems {
+		for _, s := range Sortings(goos) {
+			if strings.Contains(strings.ToLower(s.Why), "laptop") {
+				t.Errorf("%s on %s: the reason %q names a laptop", s.Name, goos, s.Why)
 			}
-		case ClassSchema, ClassOff, ClassManaged:
-			if s.Why != "" {
-				t.Errorf("%q is %s and has a reason", s.Name, s.Class)
-			}
-		default:
-			t.Errorf("%q has the class %q", s.Name, s.Class)
 		}
 	}
 }
@@ -69,7 +106,6 @@ func TestDangerousOptionsAreNeverOpen(t *testing.T) {
 			t.Errorf("ManagedKeys lacks %q", name)
 		}
 	}
-	index := sortingIndex()
 	for _, st := range allSettings() {
 		if slices.Contains(refused, st.Key) || slices.Contains(managed, st.Key) {
 			t.Errorf("the schema offers %q", st.Key)
@@ -80,15 +116,19 @@ func TestDangerousOptionsAreNeverOpen(t *testing.T) {
 			t.Errorf("the schema offers %q", st.Key)
 		}
 	}
-	for name, s := range index {
-		if s.Class.open() && slices.Contains(refused, name) {
-			t.Errorf("%q is open", name)
+	for _, goos := range systems {
+		index := sortingIndex(goos)
+		for name, s := range index {
+			if s.Class.open() && slices.Contains(refused, name) {
+				t.Errorf("%s: %q is open", goos, name)
+			}
 		}
-	}
-	// Options of FN-35 and the on-demand options are left out.
-	for _, name := range []string{"idle-sleep", "model-cache-mib", "lazy", "idle-unload"} {
-		if index[name].Class != ClassLeftOut {
-			t.Errorf("%q is %q, want left out", name, index[name].Class)
+		// The settings that park a model or take a path, and the on-demand
+		// options, are left out on every system.
+		for _, name := range []string{"model-cache-mib", "shared-expert-arena", "lazy", "idle-unload"} {
+			if index[name].Class != ClassLeftOut {
+				t.Errorf("%s: %q is %q, want left out", goos, name, index[name].Class)
+			}
 		}
 	}
 }

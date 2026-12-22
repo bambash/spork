@@ -1,0 +1,4 @@
+basalt museglimmer: loading 17408 MiB of weights on device 0
+basalt museglimmer: 16384 MiB of GPU memory in total
+basalt museglimmer: --max-context 1048576 needs 9216 MiB, 0 MiB available; lower --max-context
+basalt: the engine stopped at its start

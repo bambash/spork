@@ -55,6 +55,22 @@ test("the Linux link goes to the Linux and WSL2 section of the install guide", (
   assert.equal(LINKS.install_linux, "https://github.com/bambash/spork/blob/main/docs/guide/install.md#linux-and-wsl2");
 });
 
+test("the hero and the share picture hold the line of docs/brand.md", () => {
+  const read = (path) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8").replaceAll("&nbsp;", " ");
+  const line = /^\*\*Line\*\*: (.+)$/m.exec(read("../../docs/brand.md"))[1].trim();
+  const page = read("../src/index.html");
+  assert.ok(page.includes(`id="hero-title">${line}</h1>`), "the hero");
+  assert.ok(page.includes(`beside the line: ${line}"`), "the text of the share picture");
+  assert.ok(read("../src/share.html").includes(`<p class="line">${line}</p>`), "the share picture");
+});
+
+test("the title and the share title are the same", () => {
+  const page = readFileSync(fileURLToPath(new URL("../src/index.html", import.meta.url)), "utf8");
+  const title = "Spork: run Basalt on RTX Spark and RTX Blackwell GPUs";
+  assert.ok(page.includes(`<title>${title}</title>`));
+  assert.ok(page.includes(`<meta property="og:title" content="${title}">`));
+});
+
 test("the mark comes from Mark.tsx", () => {
   const svg = markSvg();
   assert.match(svg, /transform="translate\(17\.48 26\.03\) rotate\(20\) scale\(0\.9\)"/);

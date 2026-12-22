@@ -32,7 +32,7 @@ func excerpt(t *testing.T, code Code) []string {
 // allCodes lists the rules in the order of Rules. A test checks it.
 var allCodes = []Code{
 	"library_wrong_processor", "model_not_supported", "ready_timeout", "model_file",
-	"architecture_unknown", "expert_cache_memory", "gpu_memory", "vllm_host_memory", "locked_ram", "commit_limit",
+	"architecture_unknown", "expert_cache_memory", "gpu_memory", "weights_over_gpu_memory", "vllm_host_memory", "locked_ram", "commit_limit",
 	"windows_ram", "python_module_missing", "cublas_missing", "driver_too_old",
 	"basalt_ram_tier", "out_of_memory", "cuda_runtime_missing", "library_missing",
 	"setting_refused", "port_in_use", "crash", "unknown",
@@ -56,6 +56,7 @@ func ruleCases() []ruleCase {
 		{"architecture_unknown", Input{Engine: engine.LlamaCpp, Class: engine.ExitRefusedSetting, ExitCode: 1, ExitKnown: true}, true},
 		{"expert_cache_memory", Input{Engine: engine.LlamaCpp, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true, Settings: []string{"moe-cache-mib"}}, false},
 		{"gpu_memory", Input{Engine: engine.LlamaCpp, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true}, false},
+		{"weights_over_gpu_memory", Input{Engine: engine.Basalt, Class: engine.ExitRefusedSetting, ExitCode: 78, ExitKnown: true}, true},
 		{"vllm_host_memory", Input{Engine: engine.VLLM, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true}, false},
 		{"locked_ram", Input{Engine: engine.Basalt, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true}, true},
 		{"commit_limit", Input{Engine: engine.Basalt, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true}, true},
@@ -141,6 +142,12 @@ func TestNearMissDoesNotMatch(t *testing.T) {
 		{"unknown is not a crash", Input{Engine: engine.Basalt, Class: engine.ExitCrash, ExitCode: 1, ExitKnown: true}, excerpt(t, "unknown"), "crash"},
 		{"an old driver with a new branch is not too old", Input{Engine: engine.Basalt, Class: engine.ExitMissingLibrary, ExitCode: 1, ExitKnown: true, Facts: driverNew}, []string{"basalt: starting"}, "library_missing"},
 		{"an old driver below R616 is probably too old", Input{Engine: engine.Basalt, Class: engine.ExitMissingLibrary, ExitCode: 1, ExitKnown: true, Facts: driverOld}, []string{"basalt: starting"}, "driver_too_old"},
+		{"10 MiB free is not zero free", Input{Engine: engine.Basalt, ExitCode: 1, ExitKnown: true}, []string{"basalt museglimmer: --max-context 1048576 needs 9216 MiB, 10 MiB available; lower --max-context"}, "unknown"},
+		{"100 MiB free is not zero free", Input{Engine: engine.Basalt, ExitCode: 1, ExitKnown: true}, []string{"basalt museglimmer: --max-context 1048576 needs 9216 MiB, 100 MiB available; lower --max-context"}, "unknown"},
+		{"1000 MiB free is not zero free", Input{Engine: engine.Basalt, ExitCode: 1, ExitKnown: true}, []string{"basalt museglimmer: --max-context 1048576 needs 9216 MiB, 1000 MiB available; lower --max-context"}, "unknown"},
+		{"512 MiB free is not zero free", Input{Engine: engine.Basalt, ExitCode: 1, ExitKnown: true}, []string{"basalt museglimmer: --max-context 1048576 needs 9216 MiB, 512 MiB available; lower --max-context"}, "unknown"},
+		{"a KV line is a shorter context, not no room", Input{Engine: engine.Basalt, ExitCode: 1, ExitKnown: true}, []string{"basalt museglimmer: needs 9216 MiB of KV, 0 MiB available; lower --max-context or --max-running"}, "unknown"},
+		{"the right line from llama.cpp is not the Basalt rule", Input{Engine: engine.LlamaCpp, ExitCode: 1, ExitKnown: true}, excerpt(t, "weights_over_gpu_memory"), "unknown"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -430,6 +437,60 @@ func TestRuleOrder(t *testing.T) {
 			in:   Input{Engine: engine.LlamaCpp, Failure: apitypes.FailureReadyTimeout, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true},
 			log:  []string{"cudaMalloc failed: out of memory"},
 			want: "ready_timeout",
+		},
+		{
+			name: "no room for the context, exit 78",
+			in:   Input{Engine: engine.Basalt, Class: engine.ExitRefusedSetting, ExitCode: 78, ExitKnown: true},
+			log:  excerpt(t, "weights_over_gpu_memory"),
+			want: "weights_over_gpu_memory",
+		},
+		{
+			name: "no room for the context, exit 2",
+			in:   Input{Engine: engine.Basalt, Class: engine.ExitRefusedSetting, ExitCode: 2, ExitKnown: true},
+			log:  excerpt(t, "weights_over_gpu_memory"),
+			want: "weights_over_gpu_memory",
+		},
+		{
+			name: "no room, the KV line of another model with fp8",
+			in:   Input{Engine: engine.Basalt, Class: engine.ExitRefusedSetting, ExitCode: 78, ExitKnown: true},
+			log:  []string{"basalt gemma4: --max-context 262144 needs 9216 MiB, 0 MiB available; lower --max-context or use --kv fp8"},
+			want: "weights_over_gpu_memory",
+		},
+		{
+			name: "no room, the KV line of another model with int8",
+			in:   Input{Engine: engine.Basalt, Class: engine.ExitRefusedSetting, ExitCode: 78, ExitKnown: true},
+			log:  []string{"basalt mistral5: --max-context 262144 needs 9216 MiB, 0 MiB available; lower --max-context or use --kv int8"},
+			want: "weights_over_gpu_memory",
+		},
+		{
+			name: "no room, no exit code",
+			in:   Input{Engine: engine.Basalt, Class: engine.ExitUnknown},
+			log:  excerpt(t, "weights_over_gpu_memory"),
+			want: "weights_over_gpu_memory",
+		},
+		{
+			name: "no room, a line with 10 MiB free first",
+			in:   Input{Engine: engine.Basalt, Class: engine.ExitRefusedSetting, ExitCode: 78, ExitKnown: true},
+			log:  []string{"basalt museglimmer: --max-context 1048576 needs 9216 MiB, 10 MiB available; lower --max-context", excerpt(t, "weights_over_gpu_memory")[2]},
+			want: "weights_over_gpu_memory",
+		},
+		{
+			name: "no room, a line with 10 MiB free last",
+			in:   Input{Engine: engine.Basalt, Class: engine.ExitRefusedSetting, ExitCode: 78, ExitKnown: true},
+			log:  []string{excerpt(t, "weights_over_gpu_memory")[2], "basalt museglimmer: --max-context 1048576 needs 9216 MiB, 10 MiB available; lower --max-context"},
+			want: "weights_over_gpu_memory",
+		},
+		{
+			name: "an image encoder line alone is not a memory failure",
+			in:   Input{Engine: engine.Basalt, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true},
+			log:  []string{"basalt museglimmer: image encoder: 1.2 GiB staged in page-locked RAM"},
+			want: "unknown",
+		},
+		{
+			name: "no room after an image encoder line in page-locked RAM",
+			in:   Input{Engine: engine.Basalt, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true},
+			log:  []string{"basalt museglimmer: image encoder: 1.2 GiB staged in page-locked RAM", excerpt(t, "weights_over_gpu_memory")[2]},
+			want: "weights_over_gpu_memory",
 		},
 	}
 	for _, tc := range tests {
