@@ -123,7 +123,7 @@ func TestNoCheckNamesWindowsOnLinux(t *testing.T) {
 				deps.GOOS = "linux"
 				deps.Profile = func(context.Context) (machine.Profile, error) { return profile, nil }
 				deps.Memory = read
-				deps.Env = fakeEnv{}
+				deps.Env = healthyEnv()
 				deps.Engines = engSource(map[engine.ID][]enginemgr.Record{engine.Basalt: {rec}}, nil)
 				checks := machineChecks(deps)
 				if len(checks) == 0 {
@@ -363,36 +363,59 @@ func TestMachineIdentityOnRTXLinux(t *testing.T) {
 func TestRTXLinuxGetsGradeA(t *testing.T) {
 	for _, wsl2 := range []bool{false, true} {
 		t.Run("WSL2 "+yesNo(wsl2), func(t *testing.T) {
-			deps := testDeps(t)
-			deps.GOOS = "linux"
-			deps.Env = fakeEnv{}
-			profile := rtxLinuxProfile()
-			profile.Linux.WSL2 = wsl2
-			deps.Profile = func(context.Context) (machine.Profile, error) { return profile, nil }
-			deps.Memory = func() (winsys.MemoryStatus, error) {
-				return winsys.MemoryStatus{PhysicalTotalBytes: 32 << 30, PhysicalAvailableBytes: 20 << 30,
-					CommitChargeBytes: 5 << 30, CommitLimitBytes: 40 << 30,
-					Linux: &winsys.LinuxMemory{SwapTotalBytes: 8 << 30, SwapFreeBytes: 8 << 30}}, nil
-			}
-			rec := engRecord(t, engine.Basalt, "basalt", engine.HealthOK, "0.10.0")
-			rec.Managed = &enginemgr.Managed{Check: "passed", CheckAt: exampleTime}
-			deps.Engines = engSource(map[engine.ID][]enginemgr.Record{engine.Basalt: {rec}}, nil)
-			// The Spork group reads the real folders of the home, which the runner
-			// sets (their modes and owners). This test checks the machine and the
-			// engine checks, which read only the fakes.
-			d, err := NewWith(deps, machineChecks(deps)...)
-			if err != nil {
-				t.Fatal(err)
-			}
-			report, err := d.Run(context.Background())
-			if err != nil {
-				t.Fatal(err)
-			}
+			report := runRTXLinuxGrade(t, rtxLinuxWSL2(wsl2), healthyEnv())
 			if report.Grade != apitypes.DoctorGradeA || len(report.Deductions) != 0 {
 				t.Errorf("grade %s with deductions %v, want A with none", report.Grade, report.Deductions)
 			}
 		})
 	}
+}
+
+// TestRTXLinuxMissingNeedGetsItsDeduction checks that a missing need of Basalt
+// lowers the grade, and that the deduction names runtime.basalt.
+func TestRTXLinuxMissingNeedGetsItsDeduction(t *testing.T) {
+	env := healthyEnv()
+	env.cache = loaderCache()
+	report := runRTXLinuxGrade(t, rtxLinuxWSL2(false), env)
+	if report.Grade != apitypes.DoctorGradeC || !slices.Equal(report.Deductions, []string{"runtime.basalt"}) {
+		t.Errorf("grade %s with deductions %v, want C with runtime.basalt only", report.Grade, report.Deductions)
+	}
+}
+
+// rtxLinuxWSL2 returns the profile of an RTX Linux system with the WSL2 mark.
+func rtxLinuxWSL2(wsl2 bool) machine.Profile {
+	profile := rtxLinuxProfile()
+	profile.Linux.WSL2 = wsl2
+	return profile
+}
+
+// runRTXLinuxGrade runs the checks outside the Spork group for an RTX Linux
+// system, with a healthy Basalt copy and the environment. The Spork group reads
+// the real folders of the home, which the runner sets (their modes and owners),
+// so this helper leaves it out. It reads only the fakes.
+func runRTXLinuxGrade(t *testing.T, profile machine.Profile, env EnvFacts) apitypes.DoctorReport {
+	t.Helper()
+	deps := testDeps(t)
+	deps.GOOS = "linux"
+	deps.Env = env
+	deps.Profile = func(context.Context) (machine.Profile, error) { return profile, nil }
+	deps.Memory = func() (winsys.MemoryStatus, error) {
+		return winsys.MemoryStatus{PhysicalTotalBytes: 32 << 30, PhysicalAvailableBytes: 20 << 30,
+			CommitChargeBytes: 5 << 30, CommitLimitBytes: 40 << 30,
+			Linux: &winsys.LinuxMemory{SwapTotalBytes: 8 << 30, SwapFreeBytes: 8 << 30}}, nil
+	}
+	rec := engRecord(t, engine.Basalt, "basalt", engine.HealthOK, "0.10.0")
+	rec.Managed = &enginemgr.Managed{Check: "passed", CheckAt: exampleTime}
+	deps.Engines = engSource(map[engine.ID][]enginemgr.Record{engine.Basalt: {rec}}, nil)
+	d, err := NewWith(deps, machineChecks(deps)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := d.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return report
 }
 
 // TestOnlyOnSparkSkipsRTXLinuxAsNotAnSpark checks the text of the skip on Linux

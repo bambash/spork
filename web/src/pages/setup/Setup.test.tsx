@@ -23,6 +23,7 @@ import {
   type FitListResponse,
 } from "../../api/types.gen";
 import { PrefsProvider } from "../../app/prefs";
+import { LinuxWordsContext } from "../../strings";
 import { signedInApi, type TestApi } from "../../test/api";
 import {
   ChatStream,
@@ -37,6 +38,7 @@ import {
   fakeHubRepo,
   fakeIntegration,
   fakeInstance,
+  fakeMachine,
   fakeMeta,
   fakeModel,
   fakeWarnFinding,
@@ -51,15 +53,17 @@ afterEach(() => {
   current = null;
 });
 
-/** Renders the setup page at /setup, signed in to the fake daemon, once its reads have answered. */
-async function renderSetup(daemon: FakeDaemon) {
+/** Renders the setup page at /setup, signed in to the fake daemon, once its reads have answered. `linux` gives the words of Linux. */
+async function renderSetup(daemon: FakeDaemon, linux = false) {
   current = await signedInApi(daemon);
   const { hook, history } = memoryLocation({ path: "/setup", record: true });
   const result = render(
     <Router hook={hook}>
       <PrefsProvider>
         <ApiProvider api={current.api}>
-          <Setup />
+          <LinuxWordsContext.Provider value={linux}>
+            <Setup />
+          </LinuxWordsContext.Provider>
         </ApiProvider>
       </PrefsProvider>
     </Router>,
@@ -785,6 +789,23 @@ describe("the setup page: the engine install", () => {
     expect(within(step).getByRole("link", { name: "Install llama.cpp or vLLM." })).toHaveAttribute("href", "/models/engines");
   });
 
+  test("on Linux the folder link names the machine, not the laptop", async () => {
+    const user = userEvent.setup();
+    await renderSetup(installDaemon(), true);
+    const step = stepOf("1. Install an engine");
+    await user.click(await within(step).findByRole("button", { name: "Other engines and copies" }));
+    expect(within(step).getByRole("link", { name: "Basalt is already on this machine? Add its folder." })).toBeInTheDocument();
+    expect(within(step).queryByText(/laptop/)).not.toBeInTheDocument();
+  });
+
+  test("on Windows the folder link names the laptop", async () => {
+    const user = userEvent.setup();
+    await renderSetup(installDaemon(), false);
+    const step = stepOf("1. Install an engine");
+    await user.click(await within(step).findByRole("button", { name: "Other engines and copies" }));
+    expect(within(step).getByRole("link", { name: "Basalt is already on this laptop? Add its folder." })).toBeInTheDocument();
+  });
+
   test("the accept button of a release from a repository that is not accepted leads to the Engines tab", async () => {
     const user = userEvent.setup();
     const daemon = installDaemon();
@@ -975,6 +996,27 @@ function readyToDownload(list: FitListResponse | null): FakeDaemon {
   return daemon;
 }
 
+/** The words of a tight pick larger than the GPU memory, for a 16 GB GPU as the profile reports it. */
+const largerText =
+  "This download is larger than the 15.9 GB of GPU memory. If the model loads, a part of it stays outside the GPU memory. Spork cannot tell before the load whether it fits.";
+
+/** A tight primary pick of 32 GB, and a machine whose GPU has 16 GB with the given kind of memory. Invented values. */
+function largerThanGpuDaemon(kind: string): FakeDaemon {
+  const daemon = readyToDownload(catalogFitOf({ model: "heron-7b-q4-k-m", label: FitLabelTight, unavailable: null }));
+  const download = daemon.catalog.families[0]?.variants[0]?.download;
+  if (download === undefined || download === null) {
+    throw new Error("the catalog has no download");
+  }
+  download.size_bytes = 34_359_738_368;
+  daemon.meta = { ...daemon.meta, features: [...daemon.meta.features, "machine"] };
+  daemon.machine = {
+    ...fakeMachine,
+    memory_kind: kind,
+    gpu: { index: 0, name: "Example GPU", driver_version: "600.01", memory_share_bytes: 17_094_934_528 },
+  };
+  return daemon;
+}
+
 describe("the setup page: the fit of a pick", () => {
   const primary = /^Download Heron 7B/;
 
@@ -1003,6 +1045,22 @@ describe("the setup page: the fit of a pick", () => {
     const model = stepOf("3. Download a model");
     expect(await within(model).findByText("Tight")).toBeInTheDocument();
     expect(within(model).getByText("Memory is close to the limit for this model on this machine.")).toBeInTheDocument();
+  });
+
+  test("a tight pick larger than the GPU memory says so, and not that it is close to the limit", async () => {
+    const daemon = largerThanGpuDaemon("discrete");
+    await renderSetup(daemon);
+    const model = stepOf("3. Download a model");
+    expect(await within(model).findByText(largerText)).toBeInTheDocument();
+    expect(within(model).queryByText("Memory is close to the limit for this model on this machine.")).not.toBeInTheDocument();
+    expect(within(model).getByText("Tight")).toBeInTheDocument();
+  });
+
+  test.each(["unified", "unknown"])("a machine with %s memory keeps the words of a tight pick", async (kind) => {
+    await renderSetup(largerThanGpuDaemon(kind));
+    const model = stepOf("3. Download a model");
+    expect(await within(model).findByText("Memory is close to the limit for this model on this machine.")).toBeInTheDocument();
+    expect(within(model).queryByText(largerText)).not.toBeInTheDocument();
   });
 
   test("a pick that will not fit yields the primary place to a pick that fits", async () => {
