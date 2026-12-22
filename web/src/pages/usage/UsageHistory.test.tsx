@@ -1,0 +1,165 @@
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { Router } from "wouter";
+import { memoryLocation } from "wouter/memory-location";
+
+import { ApiProvider } from "../../api/provider";
+import { PrefsProvider } from "../../app/prefs";
+import { signedInApi, type TestApi } from "../../test/api";
+import { FakeDaemon, fakeUsageHour } from "../../test/fakeDaemon";
+import { settle } from "../../test/sessionEnv";
+import { useUsageToday } from "./usageDays";
+import { dayStarts } from "./usageDays";
+import { UsageHistory } from "./UsageHistory";
+
+const HOUR_MS = 3_600_000;
+
+let current: TestApi | null = null;
+
+afterEach(() => {
+  current?.api.stop();
+  current = null;
+  vi.useRealTimers();
+  Reflect.deleteProperty(document, "visibilityState");
+});
+
+// Plays the browser hiding or showing the tab.
+function setHidden(hidden: boolean): void {
+  if (hidden) {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+  } else {
+    Reflect.deleteProperty(document, "visibilityState");
+  }
+  document.dispatchEvent(new Event("visibilitychange"));
+}
+
+/** The start of today, as the page computes it: local midnight, cut to its hour. */
+function todayStartMs(): number {
+  return dayStarts(new Date(), 1)[0] ?? 0;
+}
+
+/**
+ * The reads of the history route, split by their end. The end of a past read
+ * is the start of today, a whole UTC hour. The end of a read of today is now.
+ */
+function reads(daemon: FakeDaemon): { past: number; today: number } {
+  let past = 0;
+  let today = 0;
+  for (const query of daemon.usageHistoryQueries) {
+    const to = Date.parse(query.get("to") ?? "");
+    if (to % HOUR_MS === 0) {
+      past += 1;
+    } else {
+      today += 1;
+    }
+  }
+  return { past, today };
+}
+
+/**
+ * Signs in to a fake daemon, then renders the usage of Home, as Home reads it.
+ * The sign-in runs on real timers: the event stream takes fake time as a gap
+ * in its events, and a gap reads every query again.
+ */
+async function renderUsage(daemon: FakeDaemon, timers: "real" | "fake" = "real") {
+  current = await signedInApi(daemon);
+  if (timers === "fake") {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  }
+  function Harness() {
+    const today = useUsageToday();
+    return <UsageHistory today={today} />;
+  }
+  const { hook } = memoryLocation({ path: "/" });
+  return render(
+    <Router hook={hook}>
+      <PrefsProvider>
+        <ApiProvider api={current.api}>
+          <Harness />
+        </ApiProvider>
+      </PrefsProvider>
+    </Router>,
+  );
+}
+
+describe("UsageHistory", () => {
+  test("reads the past once and today on the timer", async () => {
+    const daemon = new FakeDaemon();
+    daemon.usageHoursInSpan = true;
+    daemon.usageHours = [fakeUsageHour({ hour: new Date(todayStartMs() - HOUR_MS).toISOString() })];
+    await renderUsage(daemon, "fake");
+    await waitFor(() => expect(reads(daemon)).toEqual({ past: 1, today: 1 }));
+
+    // Each tick is a read of today. The reads of the past do not come back.
+    for (const step of [30_000, 30_000, 5_000]) {
+      await act(async () => {
+        vi.advanceTimersByTime(step);
+        await settle();
+      });
+    }
+    expect(reads(daemon)).toEqual({ past: 1, today: 3 });
+  });
+
+  test("reads nothing while the tab is hidden, and reads today again when it shows", async () => {
+    const daemon = new FakeDaemon();
+    daemon.usageHoursInSpan = true;
+    await renderUsage(daemon, "fake");
+    await waitFor(() => expect(reads(daemon).today).toBe(1));
+
+    act(() => setHidden(true));
+    await act(async () => {
+      vi.advanceTimersByTime(120_000);
+      await settle();
+    });
+    expect(reads(daemon).today).toBe(1);
+
+    act(() => setHidden(false));
+    await waitFor(() => expect(reads(daemon).today).toBeGreaterThan(1));
+  });
+
+  test("counts no hour twice", async () => {
+    const daemon = new FakeDaemon();
+    daemon.usageHoursInSpan = true;
+    daemon.usageHours = [
+      fakeUsageHour({ hour: new Date(todayStartMs() - HOUR_MS).toISOString(), requests: 4, output_tokens: 100 }),
+      fakeUsageHour({ hour: new Date(todayStartMs()).toISOString(), requests: 6, output_tokens: 50 }),
+    ];
+    await renderUsage(daemon);
+    expect(await screen.findByRole("cell", { name: "150" })).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "10" })).toBeInTheDocument();
+    expect(screen.queryByRole("cell", { name: "200" })).not.toBeInTheDocument();
+  });
+
+  test("changes the range: 90 days sends a span of 89 days up to today", async () => {
+    const daemon = new FakeDaemon();
+    daemon.usageHoursInSpan = true;
+    daemon.usageHours = [fakeUsageHour({ hour: new Date(todayStartMs()).toISOString() })];
+    await renderUsage(daemon);
+    await waitFor(() => expect(screen.getAllByRole("cell", { name: "120" }).length).toBeGreaterThan(0));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("radio", { name: "90 days" }));
+    const span = dayStarts(new Date(todayStartMs() + 12 * HOUR_MS), 90)[0] ?? 0;
+    await waitFor(() => {
+      const last = daemon.usageHistoryQueries[daemon.usageHistoryQueries.length - 1];
+      expect(last?.get("from")).toBe(new Date(span).toISOString());
+      expect(last?.get("to")).toBe(new Date(todayStartMs()).toISOString());
+    });
+  });
+
+  test("links to the request log", async () => {
+    const daemon = new FakeDaemon();
+    await renderUsage(daemon);
+    const link = await screen.findByRole("link", { name: "Open the request log" });
+    expect(link).toHaveAttribute("href", "/usage");
+  });
+
+  test("keeps the control when the range is empty", async () => {
+    const daemon = new FakeDaemon();
+    daemon.usageHours = [];
+    await renderUsage(daemon);
+    const group = await screen.findByRole("group", { name: "Range" });
+    expect(within(group).getByRole("radio", { name: "7 days" })).toBeChecked();
+    expect(await screen.findByText("No requests yet")).toBeInTheDocument();
+  });
+});

@@ -1,27 +1,27 @@
 import { useMeta, useStreamStatus } from "../api/provider";
 import type { StreamStatus } from "../api/events";
-import { InstanceReady, type Vitals } from "../api/types.gen";
+import type { DoctorReport } from "../api/types.gen";
 import { SporkUpdateLink } from "../notify/SporkUpdateLink";
 import { useT, type StringKey } from "../strings";
 import { Status, type StatusTone } from "../ui/Badge";
-import { EmptyState } from "../ui/EmptyState";
+import { formatAmount } from "../ui/format";
 import { GradeCard } from "../ui/GradeCard";
 import { LeaderList } from "../ui/LeaderList";
 import { Link } from "../ui/Link";
-import { Meter } from "../ui/Meter";
 import { Notice } from "../ui/Notice";
-import { Plate, PlateBar } from "../ui/Plate";
 import { Disclosure } from "../ui/Disclosure";
-import { Section } from "../ui/Section";
-import { AttentionList } from "./doctor/Attention";
 import { attentionFindings, gradeOf, useDoctorReport } from "./doctor/report";
-import { commitCharge, gpuMemory, useVitals, windowsRam, type UsedOfTotal } from "../vitals/vitalsData";
+import { gpuMemory, useCurrentSample, useVitalsHistory } from "../vitals/vitalsData";
 import { FirstSteps, useFirstStepsView } from "./home/FirstSteps";
+import { ConnectTool } from "./home/ConnectTool";
+import { LoadedModelCard } from "./home/LoadedModelCard";
+import { MachineReadings } from "./home/MachineReadings";
 import { SetupInvite } from "./setup/SetupInvite";
-import { checklistShows, servable } from "./home/firstStepsData";
-import { VitalsReadings } from "./home/VitalsReadings";
-import { InstanceTicket } from "./serve/InstanceTicket";
-import { currentInstance, useFleet } from "./serve/fleet";
+import { checklistShows, showFirstSteps } from "./home/firstStepsData";
+import { inviteShows, useSetupState } from "./setup/setupState";
+import { TodayNumbers } from "./usage/TodayNumbers";
+import { UsageHistory } from "./usage/UsageHistory";
+import { useUsageToday } from "./usage/usageDays";
 import styles from "./Home.module.css";
 
 const liveText: Readonly<Record<Exclude<StreamStatus, "off">, { tone: StatusTone; text: StringKey }>> = {
@@ -78,119 +78,67 @@ function AboutSpork() {
 }
 
 /**
- * What the fleet serves: the instance that Serve shows, with links to Serve
- * and to Chat. The empty state shows only when there is no such instance.
+ * The grade of the last doctor run, with the number of findings that need a
+ * look and a link to Doctor. With no report yet, the card has no count.
  */
-function NowServing({ serveReady, checklistShows }: { readonly serveReady: boolean; readonly checklistShows: boolean }) {
+function DoctorGrade({ report }: { readonly report: DoctorReport | undefined }) {
   const t = useT();
-  const fleet = useFleet();
-  const instance = currentInstance(fleet.data?.instances ?? []);
+  const count = attentionFindings(report).length;
+  const countText =
+    count === 0
+      ? t("home.doctor.none")
+      : count === 1
+        ? t("home.doctor.one")
+        : t("home.doctor.other", { count: formatAmount(count) });
   return (
-    <Section title={t("home.serving.title")}>
-      {instance ? (
-        <InstanceTicket instance={instance}>
-          <Link href="/serve">{t("action.openServe")}</Link>
-          <Link href="/chat">{t("action.openChat")}</Link>
-          {instance.state === InstanceReady ? <Link href="/integrations">{t("action.connectClient")}</Link> : null}
-        </InstanceTicket>
-      ) : (
-        <EmptyState
-          title={t("home.serving.empty")}
-          action={
-            checklistShows ? undefined : serveReady ? (
-              <Link href="/serve">{t("action.openServe")}</Link>
-            ) : (
-              <Link href="/models">{t("action.openModels")}</Link>
-            )
-          }
-        >
-          {t("home.serving.hint")}
-        </EmptyState>
-      )}
-    </Section>
+    <div className={styles.grade}>
+      {/* The grade card names itself, so it needs no section heading. Its own heading takes the level of two. */}
+      <GradeCard
+        grade={report ? gradeOf(report.grade) : null}
+        {...(report ? { date: new Date(report.ran_at) } : {})}
+        level={2}
+      >
+        {report ? <p className={styles.hint}>{countText}</p> : null}
+        <Link href="/doctor">{t("action.openDoctor")}</Link>
+      </GradeCard>
+    </div>
   );
 }
 
 /**
- * The memory, from the last vitals sample: one bar for the GPU memory and one
- * for Windows RAM, each with what is in use, and the commit charge against
- * the commit limit. A bar without a reading says so and never shows zero.
- */
-function MemoryPlate({ sample }: { readonly sample: Vitals | null }) {
-  const t = useT();
-  const inUse = t("home.plate.inUse");
-  const bar = (reading: UsedOfTotal | null) =>
-    reading === null
-      ? { limit: null }
-      : { limit: reading.total, segments: [{ id: "used", label: inUse, bytes: reading.used }] };
-  const commit = commitCharge(sample);
-  return (
-    <Section title={t("home.plate.title")}>
-      <Plate label={t("home.plate.title")}>
-        <PlateBar label={t("home.plate.gpu")} {...bar(gpuMemory(sample))} />
-        <PlateBar label={t("home.plate.ram")} {...bar(windowsRam(sample))} />
-      </Plate>
-      <Meter label={t("home.plate.commit")} value={commit?.used ?? null} max={commit?.total ?? 0} />
-      <p className={styles.hint}>{t("home.plate.hint")}</p>
-    </Section>
-  );
-}
-
-/**
- * Home: the invite to setup on a first run, what is served, the memory,
- * what needs attention, the grade, the vitals, and what this Spork is. The
- * vitals and the plate follow the
- * sampler while the page is shown. The grade and the findings that need
- * attention come from the last report of the doctor; the daemon runs the
- * checks once when it has no report yet. A section whose service does not
- * exist yet keeps its empty state and invents no number.
+ * Home: the invite to setup on a first run, the checklist, the loaded model,
+ * the numbers of today, the usage by day and by model, the address for a tool,
+ * the grade, the machine readings (closed) and what this Spork is. A new
+ * machine shows the invite, the checklist and the empty card, and no number.
+ * Each part reads its own service, and a part whose service does not exist
+ * keeps its empty state and invents no number.
  */
 export function Home() {
-  const t = useT();
-  const samples = useVitals();
-  const latest = samples[samples.length - 1] ?? null;
+  const vitals = useVitalsHistory();
+  const latest = vitals.samples[vitals.samples.length - 1] ?? null;
+  const current = useCurrentSample(latest, vitals.updatedAt);
   const report = useDoctorReport().data;
-  const findings = attentionFindings(report);
   const view = useFirstStepsView();
+  const invite = inviteShows(view, useSetupState().data);
+  const today = useUsageToday();
+  // A new machine has no number to show, and its checklist is the one path.
+  const newMachine = view.kind === "steps" && showFirstSteps(view.steps);
+
   return (
     <div className={styles.home}>
-      <div className={styles.column}>
-        <SetupInvite view={view} />
-        <FirstSteps view={view} />
-
-        <NowServing serveReady={servable(view)} checklistShows={checklistShows(view)} />
-
-        <MemoryPlate sample={latest} />
-
-        <Section title={t("home.attention.title")}>
-          {findings.length > 0 ? (
-            <AttentionList findings={findings} />
-          ) : (
-            <EmptyState title={t("home.attention.empty")}>{t("home.attention.hint")}</EmptyState>
-          )}
-        </Section>
-      </div>
-
-      <div className={styles.column}>
-        {/* The grade card names itself, so it needs no section heading. Its
-            own heading takes the level of one. */}
-        <div className={styles.grade}>
-          <GradeCard
-            grade={report ? gradeOf(report.grade) : null}
-            {...(report ? { date: new Date(report.ran_at) } : {})}
-            level={2}
-          >
-            <Link href="/doctor">{t("action.openDoctor")}</Link>
-          </GradeCard>
-          <p className={styles.hint}>{t("home.grade.hint")}</p>
+      <SetupInvite view={view} />
+      <FirstSteps view={view} />
+      <LoadedModelCard memory={gpuMemory(current)} checklist={checklistShows(view)} primary={!invite} />
+      {newMachine ? null : <TodayNumbers today={today} />}
+      <div className={styles.columns}>
+        <div className={styles.column}>{newMachine ? null : <UsageHistory today={today} />}</div>
+        <div className={styles.column}>
+          {newMachine ? null : <ConnectTool />}
+          <DoctorGrade report={report} />
         </div>
-
-        <Section title={t("home.vitals.title")}>
-          <VitalsReadings samples={samples} />
-        </Section>
-
-        <AboutSpork />
       </div>
+      <MachineReadings samples={vitals.samples} />
+      <AboutSpork />
     </div>
   );
 }

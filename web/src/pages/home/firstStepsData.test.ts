@@ -101,7 +101,7 @@ describe("firstSteps", () => {
       }),
     );
     expect(statesOf(view)).toEqual(["done", "done", "next", "later"]);
-    expect(stepOf(view, "load").action).toEqual({ key: "action.openServe", href: "/serve" });
+    expect(stepOf(view, "load").action).toEqual({ key: "action.openModels", href: "/models" });
   });
 
   test("a ready model makes Connect a client next, and an applied integration marks it done", () => {

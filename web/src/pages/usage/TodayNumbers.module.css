@@ -1,0 +1,49 @@
+/* The three numbers of today: each tile is a figure with a note under it.
+   Two tiles share a row at 360 pixels, and the grid wraps by itself. */
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
+  gap: var(--space-4) var(--space-5);
+  margin: 0;
+}
+
+.tile {
+  display: grid;
+  align-content: start;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.tile dt {
+  font: var(--type-small);
+  font-weight: var(--weight-strong);
+  overflow-wrap: anywhere;
+}
+
+.figure {
+  margin: 0;
+  font: var(--type-number);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.note {
+  margin: 0;
+  font: var(--type-micro);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.hint {
+  max-width: var(--measure);
+  margin: 0;
+  color: var(--ink-2);
+  font: var(--type-small);
+}
+
+.quiet {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--ink-2);
+}

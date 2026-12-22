@@ -1,0 +1,13 @@
+/* A table that is wider than a phone scrolls in its own box. The page does not
+   scroll sideways. */
+.scroll {
+  overflow-x: auto;
+  min-width: 0;
+}
+
+.quiet {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--ink-2);
+}

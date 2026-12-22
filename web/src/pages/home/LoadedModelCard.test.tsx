@@ -1,0 +1,198 @@
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, test } from "vitest";
+import { Router } from "wouter";
+import { memoryLocation } from "wouter/memory-location";
+
+import { ApiProvider } from "../../api/provider";
+import { PrefsProvider } from "../../app/prefs";
+import { signedInApi, type TestApi } from "../../test/api";
+import { FakeDaemon, fakeEngine, fakeInstance } from "../../test/fakeDaemon";
+import { settle } from "../../test/sessionEnv";
+import { LoadedModelCard, type LoadedModelCardProps } from "./LoadedModelCard";
+
+const GIB = 2 ** 30;
+
+let current: TestApi | null = null;
+
+afterEach(() => {
+  current?.api.stop();
+  current = null;
+});
+
+/** A time that is the given number of minutes before now, in RFC 3339. */
+function minutesAgo(minutes: number): string {
+  return new Date(Date.now() - minutes * 60_000).toISOString();
+}
+
+/** The engine of the fake daemon, with one copy that its instances run. Invented values. */
+function engineWithCopy() {
+  return [
+    {
+      ...fakeEngine,
+      installations: [
+        {
+          id: "copy-1", folder: "/opt/sample", program: "/opt/sample/spork", version: "0.9.0",
+          adopted: false, health: "working", problems: [], default: true,
+        },
+      ],
+    },
+  ];
+}
+
+/** Renders the card signed in to a fake daemon. */
+async function renderCard(daemon: FakeDaemon, props: Partial<LoadedModelCardProps> = {}) {
+  current = await signedInApi(daemon);
+  const location = memoryLocation({ path: "/", record: true });
+  const view = render(
+    <Router hook={location.hook}>
+      <PrefsProvider>
+        <ApiProvider api={current.api}>
+          <LoadedModelCard memory={props.memory ?? null} checklist={props.checklist ?? false} primary={props.primary ?? true} />
+        </ApiProvider>
+      </PrefsProvider>
+    </Router>,
+  );
+  return { ...view, location };
+}
+
+describe("LoadedModelCard", () => {
+  test("shows a loaded model with its facts", async () => {
+    const daemon = new FakeDaemon();
+    daemon.engines = engineWithCopy();
+    daemon.instances = [
+      fakeInstance({ state: "ready", command_line: "/opt/sample/spork --port 41001", ready_at: minutesAgo(2) }),
+    ];
+    await renderCard(daemon);
+    expect(await screen.findByRole("heading", { level: 3, name: "Demo Chat 1B" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "Now serving" })).toBeInTheDocument();
+    expect(screen.getByText("Ready")).toBeInTheDocument();
+    expect(screen.getByText("Fake engine 0.9.0")).toBeInTheDocument();
+    expect(screen.getByText("Context 8,192 tokens")).toBeInTheDocument();
+    expect(screen.getByText("Loaded 2 min ago")).toBeInTheDocument();
+  });
+
+  test("unloads with one press and no dialog", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [fakeInstance({ state: "ready" })];
+    daemon.unloadTo = "stopped";
+    await renderCard(daemon);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Unload" }));
+    const empty = await screen.findByText("Nothing is loaded.");
+    await waitFor(() => expect(empty).toHaveFocus());
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  test("says when the unload failed", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [fakeInstance({ state: "ready" })];
+    daemon.refuseUnload = { status: 500, code: "internal_error", message: "The engine did not stop." };
+    await renderCard(daemon);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Unload" }));
+    expect(await screen.findByText("The model did not unload.")).toBeInTheDocument();
+    expect(screen.getByText("The engine did not stop.")).toBeInTheDocument();
+  });
+
+  test("stays quiet for an instance that is gone", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [fakeInstance({ state: "ready" })];
+    daemon.refuseUnload = { status: 404, code: "instance_not_found", message: "There is no such instance." };
+    await renderCard(daemon);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Unload" }));
+    await act(() => settle());
+    expect(screen.queryByText("The model did not unload.")).not.toBeInTheDocument();
+  });
+
+  test("shows the progress of a load, and no Open Chat", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [fakeInstance({ state: "loading", progress: 0.42, detail: "Reading the weights" })];
+    await renderCard(daemon);
+    expect(await screen.findByText("42% loaded")).toBeInTheDocument();
+    expect(screen.getByText("Reading the weights")).toBeInTheDocument();
+    expect(screen.getByText("Loading")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open Chat" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Load another model" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Unload" })).toBeInTheDocument();
+  });
+
+  test("shows no percentage of a load without a progress", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [fakeInstance({ state: "loading", progress: null })];
+    await renderCard(daemon);
+    expect(await screen.findByText("Loading")).toBeInTheDocument();
+    expect(screen.queryByText(/loaded$/)).not.toBeInTheDocument();
+  });
+
+  test("shows the cause of a failed load and leads to Models", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [
+      fakeInstance({
+        state: "failed",
+        failure: { class: "engine", code: "engine_exited", message: "The engine exited.", log_tail: [], advice: null },
+      }),
+    ];
+    const { location } = await renderCard(daemon);
+    expect(await screen.findByText("The engine exited.")).toBeInTheDocument();
+    expect(screen.getByText("Failed")).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Open Models" }));
+    expect(location.history.at(-1)).toBe("/models");
+  });
+
+  test("with no model has one action, Open Models; with the checklist, none", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [];
+    const first = await renderCard(daemon);
+    expect(await screen.findByRole("button", { name: "Open Models" })).toBeInTheDocument();
+    expect(screen.getByText("Nothing is loaded.")).toBeInTheDocument();
+    first.unmount();
+    current?.api.stop();
+
+    await renderCard(daemon, { checklist: true });
+    expect(await screen.findByText("Nothing is loaded.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open Models" })).not.toBeInTheDocument();
+  });
+
+  test("says that the memory has no reading, and never shows zero", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [fakeInstance({ state: "ready" })];
+    await renderCard(daemon, { memory: null });
+    const meter = await screen.findByText("GPU memory");
+    const group = meter.closest("div")?.parentElement as HTMLElement;
+    expect(within(group).getByText("No reading yet")).toBeInTheDocument();
+    expect(within(group).queryByText(/^0 /)).not.toBeInTheDocument();
+    expect(screen.getByText("In use on this machine by all programs, this model included.")).toBeInTheDocument();
+  });
+
+  test("shows the memory of the machine as a meter for a ready model", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [fakeInstance({ state: "ready" })];
+    await renderCard(daemon, { memory: { used: 12 * GIB, total: 64 * GIB } });
+    const meter = await screen.findByRole("meter", { name: "GPU memory" });
+    expect(meter.getAttribute("aria-valuetext")?.replaceAll("\u00a0", " ")).toBe("12 GB of 64 GB");
+  });
+
+  test("has a plain button while the invite holds the primary one", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [];
+    await renderCard(daemon, { primary: false });
+    expect(await screen.findByRole("button", { name: "Open Models" })).toHaveAttribute("data-variant", "plain");
+  });
+
+  test("offers to read the fleet again after an error", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [fakeInstance({ state: "ready" })];
+    daemon.refuseFleetRead = { status: 500, code: "internal_error", message: "The fleet did not answer." };
+    await renderCard(daemon);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Try again" }));
+    await act(() => settle());
+    expect(screen.getByText("The running model could not be read.")).toBeInTheDocument();
+    daemon.refuseFleetRead = null;
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("heading", { level: 3, name: "Demo Chat 1B" })).toBeInTheDocument();
+  });
+});

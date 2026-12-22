@@ -1,0 +1,242 @@
+import { useEffect, useRef, type ReactNode } from "react";
+import { useLocation } from "wouter";
+
+import { ApiError } from "../../api/errors";
+import { CodeInstanceNotFound, type Instance } from "../../api/types.gen";
+import { useT, type StringKey, type Translate } from "../../strings";
+import { Status, type StatusTone } from "../../ui/Badge";
+import { Button } from "../../ui/Button";
+import { formatAmount, formatPercent } from "../../ui/format";
+import { IconUnload } from "../../ui/icons";
+import { Link } from "../../ui/Link";
+import { Meter } from "../../ui/Meter";
+import { Notice } from "../../ui/Notice";
+import { Section } from "../../ui/Section";
+import { Spinner } from "../../ui/Spinner";
+import type { UsedOfTotal } from "../../vitals/vitalsData";
+import { useEngines } from "../engines/engineData";
+import { adviceOf } from "../serve/advice";
+import { canUnload, isNotAvailable, useFleet, useUnloadInstance } from "../serve/fleet";
+import { messageOf } from "../serve/messages";
+import { stateView } from "../serve/InstanceTicket";
+import { engineVersionOf, shownInstance, sinceLoadText, useMinute } from "./loadedModel";
+import styles from "./LoadedModelCard.module.css";
+
+/** Props of the card. */
+export interface LoadedModelCardProps {
+  /** The GPU memory in use on the machine, from the last sample. Null when it has no reading. */
+  readonly memory: UsedOfTotal | null;
+  /** True while the checklist shows: the empty card then has no action. */
+  readonly checklist: boolean;
+  /** False while the invite holds the one primary button of Home. */
+  readonly primary: boolean;
+}
+
+const unknownView: { readonly tone: StatusTone; readonly text: StringKey; readonly loads: boolean } = {
+  tone: "neutral",
+  text: "instance.state.unknown",
+  loads: false,
+};
+
+/** Reports whether an unload failed because the daemon no longer knows the instance: no notice then. */
+function isGone(error: unknown): boolean {
+  return error instanceof ApiError && error.code === CodeInstanceNotFound;
+}
+
+/** The facts of a loaded model, in the words of the page, each one only when it is known. */
+function factsOf(t: Translate, instance: Instance, version: string, now: number): string[] {
+  const facts: string[] = [];
+  const engine = version === "" ? instance.engine_name : t("home.card.engine", { engine: instance.engine_name, version });
+  facts.push(engine);
+  if (instance.context_length > 0) {
+    facts.push(t("home.card.context", { count: formatAmount(instance.context_length) }));
+  }
+  const since = instance.state === "ready" ? sinceLoadText(t, instance.ready_at, now) : null;
+  if (since !== null) {
+    facts.push(since);
+  }
+  return facts;
+}
+
+/** The loaded model: the name, the state, the facts, the progress or the cause, the memory and the actions. */
+function LoadedInstance({
+  instance,
+  version,
+  memory,
+  primary,
+  now,
+  unloading,
+  onUnload,
+}: {
+  readonly instance: Instance;
+  readonly version: string;
+  readonly memory: UsedOfTotal | null;
+  readonly primary: boolean;
+  readonly now: number;
+  readonly unloading: boolean;
+  readonly onUnload: (instance: Instance) => void;
+}) {
+  const t = useT();
+  const [, navigate] = useLocation();
+  const view = stateView[instance.state] ?? unknownView;
+  const ready = instance.state === "ready";
+  const failed = instance.state === "failed";
+  const busyUnload = instance.state === "stopping" || unloading;
+  const progress = view.loads && instance.progress !== null ? t("home.card.progress", { percent: formatPercent(instance.progress) }) : null;
+  const cause = failed ? (adviceOf(instance)?.cause ?? instance.failure?.message ?? null) : null;
+  const primaryVariant = primary ? "primary" : "plain";
+
+  let actions: ReactNode;
+  if (failed) {
+    actions = (
+      <Button variant={primaryVariant} onClick={() => navigate("/models")}>
+        {t("action.openModels")}
+      </Button>
+    );
+  } else {
+    actions = (
+      <>
+        {ready ? (
+          <Button variant={primaryVariant} onClick={() => navigate("/chat")}>
+            {t("action.openChat")}
+          </Button>
+        ) : null}
+        {canUnload(instance) ? (
+          <Button icon={<IconUnload />} busy={busyUnload} onClick={() => onUnload(instance)}>
+            {t("action.unload")}
+          </Button>
+        ) : null}
+        {ready ? <Link href="/models">{t("home.card.another")}</Link> : null}
+      </>
+    );
+  }
+
+  return (
+    <div className={styles.card}>
+      <div className={styles.head}>
+        <h3 className={styles.name}>{instance.model_name}</h3>
+        <Status tone={view.tone}>{t(view.text)}</Status>
+      </div>
+      <ul className={styles.facts}>
+        {factsOf(t, instance, version, now).map((fact) => (
+          <li key={fact}>{fact}</li>
+        ))}
+      </ul>
+      {progress !== null ? <p className={styles.note}>{progress}</p> : null}
+      {view.loads && instance.detail !== "" ? <p className={styles.note}>{instance.detail}</p> : null}
+      {cause !== null ? <p className={styles.note}>{cause}</p> : null}
+      {ready ? (
+        <Meter
+          label={t("machine.gpuMemory")}
+          value={memory?.used ?? null}
+          max={memory?.total ?? 0}
+          note={t("home.card.memoryNote")}
+        />
+      ) : null}
+      <div className={styles.actions}>{actions}</div>
+    </div>
+  );
+}
+
+/**
+ * The model that Home serves: its name, its state, its engine and version,
+ * its context, and how long ago it loaded. A ready model shows the GPU memory
+ * of the machine, which includes every program, and says so. Unload takes one
+ * press, as Serve does. After it, the focus goes to the empty card's text.
+ */
+export function LoadedModelCard({ memory, checklist, primary }: LoadedModelCardProps) {
+  const t = useT();
+  const [, navigate] = useLocation();
+  const fleet = useFleet();
+  const engines = useEngines();
+  const unload = useUnloadInstance();
+  const now = useMinute();
+  const emptyRef = useRef<HTMLParagraphElement>(null);
+  const focusEmpty = useRef(false);
+  const instance = fleet.data ? shownInstance(fleet.data.instances) : null;
+
+  // After an unload the button goes away: the focus moves to the empty card's text.
+  useEffect(() => {
+    if (focusEmpty.current && instance === null) {
+      focusEmpty.current = false;
+      emptyRef.current?.focus();
+    }
+  }, [instance]);
+
+  const onUnload = (current: Instance): void => {
+    if (unload.isPending) {
+      return;
+    }
+    unload.reset();
+    focusEmpty.current = true;
+    unload.mutate(current.id);
+  };
+
+  let body: ReactNode;
+  if (fleet.isPending) {
+    body = (
+      <p className={styles.quiet}>
+        <Spinner size={16} /> {t("serve.fleet.reading")}
+      </p>
+    );
+  } else if (fleet.isError && isNotAvailable(fleet.error)) {
+    body = (
+      <Notice kind="info" title={t("serve.notAvailable.title")}>
+        {t("serve.notAvailable.body")}
+      </Notice>
+    );
+  } else if (fleet.isError) {
+    body = (
+      <Notice
+        kind="failure"
+        title={t("serve.fleet.failed")}
+        actions={
+          <Button size="small" onClick={() => void fleet.refetch()}>
+            {t("action.tryAgain")}
+          </Button>
+        }
+      >
+        {messageOf(t, fleet.error)}
+      </Notice>
+    );
+  } else if (instance === null) {
+    body = (
+      <div className={styles.empty}>
+        <p ref={emptyRef} tabIndex={-1} className={styles.nothing}>
+          {t("home.serving.empty")}
+        </p>
+        <p className={styles.quiet}>{t("home.card.hint")}</p>
+        {checklist ? null : (
+          <Button variant={primary ? "primary" : "plain"} onClick={() => navigate("/models")}>
+            {t("action.openModels")}
+          </Button>
+        )}
+      </div>
+    );
+  } else {
+    const version = engineVersionOf(instance, engines.data?.engines ?? []);
+    body = (
+      <LoadedInstance
+        instance={instance}
+        version={version}
+        memory={memory}
+        primary={primary}
+        now={now}
+        unloading={unload.isPending && unload.variables === instance.id}
+        onUnload={onUnload}
+      />
+    );
+  }
+
+  const unloadFailed = unload.isError && !isGone(unload.error);
+  return (
+    <Section title={t("home.serving.title")}>
+      {body}
+      {unloadFailed ? (
+        <Notice kind="failure" live title={t("serve.unloadFailed.title")} onDismiss={() => unload.reset()}>
+          {messageOf(t, unload.error)}
+        </Notice>
+      ) : null}
+    </Section>
+  );
+}

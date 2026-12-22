@@ -1,0 +1,13 @@
+.body {
+  display: grid;
+  gap: var(--space-3);
+  justify-items: start;
+  min-width: 0;
+}
+
+.hint {
+  max-width: var(--measure);
+  margin: 0;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}

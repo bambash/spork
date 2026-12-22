@@ -1,0 +1,129 @@
+import type { UseQueryResult } from "@tanstack/react-query";
+import type { ReactNode } from "react";
+
+import { useT, type Translate } from "../../strings";
+import { Command } from "../../ui/Command";
+import { formatAmount, formatPercent } from "../../ui/format";
+import { Notice } from "../../ui/Notice";
+import { Section } from "../../ui/Section";
+import { Spinner } from "../../ui/Spinner";
+import { formatClockTime } from "../serve/fleet";
+import { messageOf } from "../serve/messages";
+import { cacheShare, HISTORY_ON_COMMAND, totalsOf } from "./usageData";
+import { formatCompact, historyOff, type TodayUsage } from "./usageDays";
+import styles from "./TodayNumbers.module.css";
+
+/** A count with its words: "No errors", "1 error", "3 errors". */
+function errorsText(t: Translate, count: number): string {
+  if (count === 0) {
+    return t("home.today.errors.none");
+  }
+  return count === 1 ? t("home.today.errors.one") : t("home.today.errors.other", { count: formatAmount(count) });
+}
+
+/**
+ * A figure of a million or more: the short form for the eye, and the whole
+ * number for a screen reader. A smaller figure is the whole number.
+ */
+function Figure({ value }: { readonly value: number }) {
+  if (value < 1_000_000) {
+    return <>{formatAmount(value)}</>;
+  }
+  return (
+    <>
+      <span aria-hidden="true">{formatCompact(value)}</span>
+      <span className="visually-hidden">{formatAmount(value)}</span>
+    </>
+  );
+}
+
+/**
+ * The three numbers of today: the requests, the output tokens and the cache
+ * hits, each with a note. The day starts at local midnight. A share of cache
+ * hits with no cached token is None, never 0%. A measured zero is a number.
+ */
+function Tiles({ today }: { readonly today: TodayUsage }) {
+  const t = useT();
+  const totals = totalsOf(today.answer.hours);
+  // No prompt token, or no cached token, is no share: the engines gave no hit to count.
+  const share = totals.cached > 0 ? cacheShare(totals.cached, totals.prompt) : null;
+  return (
+    <>
+      <dl className={styles.tiles}>
+        <div className={styles.tile}>
+          <dt>{t("home.today.requests")}</dt>
+          <dd className={styles.figure}>
+            <Figure value={totals.requests} />
+          </dd>
+          <dd className={styles.note}>{errorsText(t, totals.errors)}</dd>
+        </div>
+        <div className={styles.tile}>
+          <dt>{t("home.today.output")}</dt>
+          <dd className={styles.figure}>
+            <Figure value={totals.output} />
+          </dd>
+          <dd className={styles.note}>{t("home.today.prompt", { count: formatAmount(totals.prompt) })}</dd>
+        </div>
+        <div className={styles.tile}>
+          <dt>{t("home.today.cache")}</dt>
+          <dd className={styles.figure}>{share === null ? t("usage.cell.none") : formatPercent(share)}</dd>
+          <dd className={styles.note}>{share === null ? t("home.today.cacheNone") : t("home.today.cacheNote")}</dd>
+        </div>
+      </dl>
+      <p className={styles.hint}>{t("home.today.uncounted")}</p>
+    </>
+  );
+}
+
+/**
+ * The numbers of today on Home. The history can be off, or the daemon can
+ * lack the service. Then the part shows a notice and no number. While the
+ * first read is on its way, it shows a spinner.
+ */
+export function TodayNumbers({ today }: { readonly today: UseQueryResult<TodayUsage> }) {
+  const t = useT();
+  const off = historyOff(today);
+  const notAvailable = off && today.data === undefined;
+  let body: ReactNode;
+  if (notAvailable) {
+    body = (
+      <Notice kind="info" title={t("usage.notAvailable.title")}>
+        {t("usage.notAvailable.body")}
+      </Notice>
+    );
+  } else if (today.data === undefined && today.isError) {
+    body = (
+      <Notice kind="failure" title={t("usage.failed")}>
+        {messageOf(t, today.error)}
+      </Notice>
+    );
+  } else if (today.data === undefined) {
+    body = (
+      <p className={styles.quiet}>
+        <Spinner size={16} /> {t("usage.reading")}
+      </p>
+    );
+  } else if (off) {
+    body = (
+      <Notice kind="info" title={t("usage.history.off.title")}>
+        <p>{t("home.today.off")}</p>
+        <Command command={HISTORY_ON_COMMAND} label={t("usage.history.off.command")} />
+      </Notice>
+    );
+  } else {
+    body = <Tiles today={today.data} />;
+  }
+  const since = today.data && !off ? t("home.today.since", { time: formatClockTime(startOfDay()) ?? "" }) : undefined;
+  return (
+    <Section title={t("home.today.title")} aside={since}>
+      {body}
+    </Section>
+  );
+}
+
+/** The local midnight of today, as an RFC 3339 time, for the heading row. */
+function startOfDay(): string {
+  const midnight = new Date();
+  midnight.setHours(0, 0, 0, 0);
+  return midnight.toISOString();
+}
