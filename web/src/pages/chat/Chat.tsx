@@ -82,6 +82,8 @@ interface OpenChat {
   readonly session: ChatSession;
   /** The served name of the model that the person chose, or null for the page's choice. Another conversation starts without it. */
   readonly chosen: string | null;
+  /** True when the address named the conversation, so the page loads it. It does not change when a new conversation gets its ID. */
+  readonly stored: boolean;
 }
 
 // The page of a conversation. The session outlives the component, so a reply
@@ -100,13 +102,19 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
 
   const make = (id: string | null): ChatSession =>
     new ChatSession({ client, now, frame, id, untitled: t("chat.untitled") });
-  const [open, setOpen] = useState<OpenChat>(() => ({ key: 0, address, session: make(address), chosen: null }));
+  const [open, setOpen] = useState<OpenChat>(() => ({
+    key: 0,
+    address,
+    session: make(address),
+    chosen: null,
+    stored: address !== null,
+  }));
   if (open.address !== address) {
     // The page changed the address itself when the daemon gave the ID. The session then stays.
     setOpen(
       address !== null && open.session.getState().id === address
         ? { ...open, address }
-        : { key: open.key + 1, address, session: make(address), chosen: null },
+        : { key: open.key + 1, address, session: make(address), chosen: null, stored: address !== null },
     );
   }
   const [focusKey, setFocusKey] = useState(-1);
@@ -264,7 +272,7 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
     if (address !== null) {
       navigate("/chat");
     } else {
-      setOpen({ key: open.key + 1, address: null, session: make(null), chosen: null });
+      setOpen({ key: open.key + 1, address: null, session: make(null), chosen: null, stored: false });
     }
   };
 
@@ -351,6 +359,7 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
         onNewConversation={listed && wide ? null : startNew}
         note={note}
         takeFocus={open.key === focusKey}
+        focusIfFree={open.stored}
         scroller={scroller}
         clipboard={clipboard}
       />

@@ -47,6 +47,8 @@ export interface ConversationViewProps {
   readonly note?: ReactNode;
   /** True when the box takes the focus, such as after a new conversation. */
   readonly takeFocus: boolean;
+  /** True when the box takes the focus as the view opens, but only if nothing else has it. */
+  readonly focusIfFree: boolean;
   readonly scroller: LogScroller;
   readonly clipboard: ClipboardWriter | undefined;
 }
@@ -67,6 +69,7 @@ export function ConversationView({
   onNewConversation,
   note,
   takeFocus,
+  focusIfFree,
   scroller,
   clipboard,
 }: ConversationViewProps) {
@@ -74,8 +77,15 @@ export function ConversationView({
   const hintId = useId();
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const logRef = useRef<HTMLOListElement>(null);
-  const { following, keepAtEnd, goToEnd } = useFollowEnd(scroller);
+  const latestRef = useRef<HTMLButtonElement>(null);
   const empty = exchanges.length === 0;
+  // The button goes away when the log follows again. The focus moves first, or it falls to the page.
+  const keepFocus = useCallback((): void => {
+    if (latestRef.current !== null && latestRef.current === document.activeElement) {
+      logRef.current?.focus({ preventScroll: true });
+    }
+  }, []);
+  const { following, keepAtEnd, goToEnd } = useFollowEnd(scroller, !empty, keepFocus);
 
   // The draft counts too: a taller message box must not cover the end of the log.
   useLayoutEffect(() => {
@@ -91,6 +101,14 @@ export function ConversationView({
       inputRef.current?.focus();
     }
   }, [takeFocus]);
+
+  // After a load by address the focus is on the page itself. A person who already moved it keeps it.
+  useEffect(() => {
+    const active = document.activeElement;
+    if (focusIfFree && (active === null || active === document.body)) {
+      inputRef.current?.focus({ preventScroll: true });
+    }
+  }, [focusIfFree]);
 
   const submit = (): void => {
     if (!canSend || streaming || draft.trim() === "") {
@@ -196,7 +214,7 @@ export function ConversationView({
       <div className={styles.dock}>
         {!empty && !following ? (
           <div className={styles.latest}>
-            <Button size="small" icon={<IconArrowDown size={16} />} onClick={latest}>
+            <Button ref={latestRef} size="small" icon={<IconArrowDown size={16} />} onClick={latest}>
               {t("action.latestMessage")}
             </Button>
           </div>
