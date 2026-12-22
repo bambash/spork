@@ -245,6 +245,24 @@ func demandRig(t *testing.T, f *fakeFleet, change ...func(*gateway.DemandOptions
 	return newRig(t, nil, func(o *gateway.Options) { o.Targets = d }), d
 }
 
+// postWithKey is postJSON with the key of a scope as the bearer token. It
+// does not fail the test, so a goroutine that is not the test can call it.
+func postWithKey(ctx context.Context, url, key, body string) (int, http.Header, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader(body))
+	if err != nil {
+		return 0, nil, "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+key)
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, nil, "", err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	return resp.StatusCode, resp.Header, string(data), err
+}
+
 // postJSON sends a POST from any goroutine and reads the whole answer. It
 // does not fail the test, so a goroutine that is not the test can call it.
 func postJSON(ctx context.Context, url, body string) (int, http.Header, string, error) {
@@ -978,6 +996,211 @@ func receive[T any](t *testing.T, ch chan T, what string) T {
 	case <-time.After(10 * time.Second):
 		t.Fatalf("%s: nothing arrived within 10 s", what)
 		panic("unreachable")
+	}
+}
+
+// errPinRefused is the error of a fleet that refuses a load for the pin of the
+// running model. The gateway sees no *LoadFailure for it.
+var errPinRefused = errors.New("the running model is pinned")
+
+// drainPoll is the poll of the tests that watch a drain. No other time of
+// demandRig has this value, so a sleep of drainPoll is a wait of a swap.
+const drainPoll = time.Millisecond
+
+// drainClock tells a test that a swap drains, and holds the drain until the
+// test releases it. The first sleep of drainPoll comes after the instance is
+// marked as retiring.
+type drainClock struct {
+	once     sync.Once
+	entered  chan struct{}
+	released chan struct{}
+}
+
+// newDrainClock returns a drain clock and the function that releases its
+// drain. The release is also a cleanup of the test.
+func newDrainClock(t *testing.T) (*drainClock, func()) {
+	t.Helper()
+	c := &drainClock{entered: make(chan struct{}), released: make(chan struct{})}
+	return c, closeOnce(t, c.released)
+}
+
+func (c *drainClock) Now() time.Time { return time.Now() }
+
+// Sleep closes entered at the first drain poll and holds that poll until the
+// drain is released. Other sleeps are real waits.
+func (c *drainClock) Sleep(ctx context.Context, d time.Duration) error {
+	if d == drainPoll {
+		c.once.Do(func() { close(c.entered) })
+		select {
+		case <-c.released:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// gotAnswer is the answer of a request that a goroutine sent.
+type gotAnswer struct {
+	status int
+	header http.Header
+	body   string
+}
+
+// postAsync sends a POST with the key in a goroutine and returns the channel
+// of the answer. An empty key sends no key.
+func postAsync(t *testing.T, url, key, body string) chan gotAnswer {
+	t.Helper()
+	done := make(chan gotAnswer, 1)
+	go func() {
+		var status int
+		var header http.Header
+		var text string
+		var err error
+		if key == "" {
+			status, header, text, err = postJSON(context.Background(), url, body)
+		} else {
+			status, header, text, err = postWithKey(context.Background(), url, key, body)
+		}
+		if err != nil {
+			status = -1
+		}
+		done <- gotAnswer{status, header, text}
+	}()
+	return done
+}
+
+// TestAPinnedModelTakesRequestsWhileALoadIsRefused: the pin refuses a load
+// before the wait, so the running model keeps taking requests and does not
+// drain.
+func TestAPinnedModelTakesRequestsWhileALoadIsRefused(t *testing.T) {
+	prepEntered := make(chan struct{})
+	prepRelease := make(chan struct{})
+	enterPrep := closeOnce(t, prepEntered)
+	unblockPrep := closeOnce(t, prepRelease)
+	f := newFakeFleet(t, modelAlpha, modelBeta)
+	f.engines[modelBeta.ID].Clock.Free()
+	f.run(modelAlpha.ID, "inst-alpha")
+	f.change(func(f *fakeFleet) {
+		f.prepareErr = errPinRefused
+		f.onPrepare = func() {
+			enterPrep()
+			<-prepRelease
+		}
+	})
+	clk, releaseDrain := newDrainClock(t)
+	r, d := demandRig(t, f, func(o *gateway.DemandOptions) {
+		o.Clock = clk
+		o.Poll = drainPoll
+		o.DrainWait = time.Hour
+	})
+	t.Cleanup(releaseDrain)
+	alphaURL := r.base + "/v1/chat/completions"
+
+	alphaStream := postAsync(t, alphaURL, "", chatBody("alpha-7b", true, 4))
+	gatewaytest.Eventually(t, "the alpha stream is in flight", func() bool { return d.InFlight("inst-alpha") == 1 })
+
+	betaDone := postAsync(t, alphaURL, "", chatBody("beta-3b", false, 4))
+	receive(t, prepEntered, "the load is being prepared")
+
+	alphaPlain := postAsync(t, alphaURL, "", chatBody("alpha-7b", false, 4))
+	gatewaytest.Eventually(t, "the alpha request is admitted during the preparation", func() bool {
+		return d.InFlight("inst-alpha") == 2
+	})
+
+	unblockPrep()
+	beta := receive(t, betaDone, "the answer of the refused load")
+	if beta.status != http.StatusServiceUnavailable {
+		t.Errorf("beta: status %d, want 503: %s", beta.status, beta.body)
+	}
+	if _, _, code := openAIError(t, beta.body); code != "model_load_failed" {
+		t.Errorf("beta: code = %q, want model_load_failed", code)
+	}
+	if ra := beta.header.Get("Retry-After"); ra != "10" {
+		t.Errorf("beta: Retry-After = %q, want %s", ra, "10")
+	}
+
+	alphaLast := postAsync(t, alphaURL, "", chatBody("alpha-7b", false, 4))
+	gatewaytest.Eventually(t, "the alpha request is admitted after the refusal", func() bool {
+		return d.InFlight("inst-alpha") == 3
+	})
+	select {
+	case <-clk.entered:
+		t.Fatal("a swap drained the running model for a load that the pin refused")
+	default:
+	}
+
+	f.engines[modelAlpha.ID].Clock.Free()
+	for name, done := range map[string]chan gotAnswer{"alpha stream": alphaStream, "alpha plain": alphaPlain, "alpha last": alphaLast} {
+		if got := receive(t, done, name); got.status != http.StatusOK {
+			t.Errorf("%s: status %d, want 200: %s", name, got.status, got.body)
+		}
+	}
+	if swaps, stopped := f.counts(); swaps != 0 || len(stopped) != 0 {
+		t.Errorf("%d swaps, stopped %v; want none", swaps, stopped)
+	}
+	if n := f.prepared(); n != 1 {
+		t.Errorf("%d prepares, want 1: only the beta load", n)
+	}
+}
+
+// TestThePinRefusalIsTheSameBeforeAndAfterTheDrain: the pin refusal answers
+// the same whether the fleet refuses it in the preparation or in the swap.
+func TestThePinRefusalIsTheSameBeforeAndAfterTheDrain(t *testing.T) {
+	const message = "Spork could not load the model in the model field. The Spork workbench shows why."
+	cases := []struct {
+		name string
+		set  func(f *fakeFleet)
+	}{
+		{"the preparation", func(f *fakeFleet) { f.prepareErr = errPinRefused }},
+		{"the swap", func(f *fakeFleet) { f.swapErr = errPinRefused }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeFleet(t, modelAlpha, modelBeta)
+			f.engines[modelAlpha.ID].Clock.Free()
+			f.engines[modelBeta.ID].Clock.Free()
+			f.run(modelAlpha.ID, "inst-alpha")
+			f.change(tc.set)
+			r, _ := demandRig(t, f)
+
+			resp, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody("beta-3b", false, 4))
+			if resp.StatusCode != http.StatusServiceUnavailable {
+				t.Fatalf("plain: status %d, want 503: %s", resp.StatusCode, body)
+			}
+			if _, _, code := openAIError(t, body); code != "model_load_failed" {
+				t.Errorf("plain: code = %q, want model_load_failed", code)
+			}
+			if ra := resp.Header.Get("Retry-After"); ra != "10" {
+				t.Errorf("plain: Retry-After = %q, want %s", ra, "10")
+			}
+			if class, _, _ := failureFieldsOf(t, body); class != "" {
+				t.Errorf("plain: failure class = %q, want none", class)
+			}
+			if !strings.Contains(body, message) {
+				t.Errorf("plain: the message is not %q: %s", message, body)
+			}
+
+			resp, body = r.send(http.MethodPost, "/v1/chat/completions", chatBody("beta-3b", true, 4))
+			if resp.StatusCode != http.StatusOK {
+				t.Errorf("stream: status %d, want 200 with the error as an event: %s", resp.StatusCode, body)
+			}
+			if !strings.Contains(body, `"model_load_failed"`) || !strings.Contains(body, message) {
+				t.Errorf("stream: the body does not hold the refusal: %s", body)
+			}
+
+			if resp, _ := r.send(http.MethodPost, "/v1/chat/completions", chatBody("alpha-7b", false, 4)); resp.StatusCode != http.StatusOK {
+				t.Errorf("the running model: status %d, want 200", resp.StatusCode)
+			}
+		})
 	}
 }
 

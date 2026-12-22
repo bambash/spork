@@ -1,6 +1,8 @@
 package fleet
 
 import (
+	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/bambash/spork/internal/api/apitypes"
@@ -115,6 +117,133 @@ func TestSwapNeverEvictsAPinnedModel(t *testing.T) {
 	if got := h.get(ready.ID); got.State != apitypes.InstanceReady {
 		t.Errorf("the pinned instance is %s, want ready", got.State)
 	}
+	if n := len(h.procs.stops()); n != 0 {
+		t.Errorf("%d stops, want none", n)
+	}
+}
+
+func TestPrepareLoadRefusesALoadThatThePinRefuses(t *testing.T) {
+	calls := 0
+	h := newHarness(t, withInstalls(false, false, &calls))
+	h.setPolicy(0, demoModel)
+	ready := h.readyDemo()
+	searched := calls
+	seq, reserved := h.reservation()
+
+	err := h.m.PrepareLoad(t.Context(), otherModel)
+	pinned := wantCode(t, err, apitypes.CodeModelPinned)
+	if pinned.Detail["instance"] != ready.ID || pinned.Detail["model"] != demoModel {
+		t.Errorf("detail = %v, want the instance %s and the model %s", pinned.Detail, ready.ID, demoModel)
+	}
+	if calls != searched {
+		t.Errorf("the fleet read the copy %d more times, want none: the pin comes first", calls-searched)
+	}
+	if after, now := h.reservation(); after != seq || now != reserved {
+		t.Errorf("start number %d to %d, reserved %v to %v; want no change", seq, after, reserved, now)
+	}
+	if n := len(h.procs.stops()); n != 0 {
+		t.Errorf("%d stops, want none", n)
+	}
+	if n := len(h.procs.specs()); n != 1 {
+		t.Errorf("%d engine processes started, want 1: the running model only", n)
+	}
+	if got := h.get(ready.ID); got.State != apitypes.InstanceReady {
+		t.Errorf("the pinned instance is %s, want ready", got.State)
+	}
+
+	_, swapErr := h.m.Swap(t.Context(), otherModel, ready.ID)
+	var swapped *Error
+	if !errors.As(swapErr, &swapped) {
+		t.Fatalf("Swap error = %v, want a *Error", swapErr)
+	}
+	if !reflect.DeepEqual(pinned, swapped) {
+		t.Errorf("Swap error = %+v, want the same error as PrepareLoad: %+v", swapped, pinned)
+	}
+
+	h.setPolicy(0)
+	if err := h.m.PrepareLoad(t.Context(), otherModel); err != nil {
+		t.Errorf("PrepareLoad with the pin removed = %v, want nil", err)
+	}
+}
+
+func TestPrepareLoadLetsALoadPassThatThePinDoesNotRefuse(t *testing.T) {
+	t.Run("nothing runs", func(t *testing.T) {
+		h := newHarness(t)
+		h.setPolicy(0, demoModel)
+		if err := h.m.PrepareLoad(t.Context(), otherModel); err != nil {
+			t.Errorf("PrepareLoad = %v, want nil", err)
+		}
+	})
+	t.Run("the wanted model is pinned", func(t *testing.T) {
+		h := newHarness(t)
+		h.setPolicy(0, otherModel)
+		h.readyDemo()
+		if err := h.m.PrepareLoad(t.Context(), otherModel); err != nil {
+			t.Errorf("PrepareLoad = %v, want nil", err)
+		}
+	})
+	t.Run("the pinned model is the wanted one", func(t *testing.T) {
+		h := newHarness(t)
+		h.setPolicy(0, demoModel)
+		h.readyDemo()
+		if err := h.m.PrepareLoad(t.Context(), demoModel); err != nil {
+			t.Errorf("PrepareLoad = %v, want nil", err)
+		}
+	})
+	t.Run("the pinned model still starts", func(t *testing.T) {
+		h := newHarness(t)
+		h.setPolicy(0, demoModel)
+		h.start(nil)
+		if err := h.m.PrepareLoad(t.Context(), otherModel); err != nil {
+			t.Errorf("PrepareLoad = %v, want nil: the pin is read for a ready instance only", err)
+		}
+	})
+	t.Run("a queued load has the place", func(t *testing.T) {
+		h, rig := newReplaceRig(t)
+		h.setPolicy(0, demoModel)
+		old := h.readyDemo()
+		rig.inFlight.Store(1)
+		queued, err := h.m.Start(t.Context(), StartRequest{Model: otherModel, Replace: old.ID, ReplacePinned: true})
+		if err != nil {
+			t.Fatalf("replace: %v", err)
+		}
+		if err := h.m.PrepareLoad(t.Context(), thirdModel); err != nil {
+			t.Errorf("PrepareLoad during a queued load = %v, want nil: Swap answers busy", err)
+		}
+		if _, err := h.m.RequestStop(queued.ID); err != nil {
+			t.Fatalf("cancel: %v", err)
+		}
+		h.untilState(queued.ID, apitypes.InstanceStopped)
+	})
+}
+
+func TestThePinRefusesBeforeTheArchitecture(t *testing.T) {
+	h, _ := unsupportedHarness(t)
+	started, err := h.m.Start(t.Context(), StartRequest{Model: otherModel})
+	if err != nil {
+		t.Fatalf("Start of the supported model: %v", err)
+	}
+	h.untilState(started.ID, apitypes.InstanceReady)
+	h.setPolicy(0, otherModel)
+
+	err = h.m.PrepareLoad(t.Context(), demoModel)
+	wantCode(t, err, apitypes.CodeModelPinned)
+	var loadErr *LoadError
+	if errors.As(err, &loadErr) {
+		t.Errorf("PrepareLoad error = %+v, want the pin error, not a *LoadError", loadErr)
+	}
+}
+
+func TestSwapRefusesAPinSetAfterThePreparation(t *testing.T) {
+	h := newHarness(t)
+	ready := h.readyDemo()
+	if err := h.m.PrepareLoad(t.Context(), otherModel); err != nil {
+		t.Fatalf("PrepareLoad before the pin = %v, want nil", err)
+	}
+	h.setPolicy(0, demoModel)
+
+	_, err := h.m.Swap(t.Context(), otherModel, ready.ID)
+	wantCode(t, err, apitypes.CodeModelPinned)
 	if n := len(h.procs.stops()); n != 0 {
 		t.Errorf("%d stops, want none", n)
 	}
