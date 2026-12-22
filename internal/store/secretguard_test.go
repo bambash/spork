@@ -518,7 +518,6 @@ func inSpans(pos token.Pos, spans [][2]token.Pos) bool {
 // store that moves to File removes its entries. An entry whose write is
 // guarded, or gone, fails the guard.
 var unguardedWriters = map[string]string{
-	"internal/api/auth.go createToken":                     "a key file that is made once",
 	"internal/api/client/runinfo.go WriteRunInfo":          "written new for one run",
 	"internal/api/client/stoprecord.go WriteStopRecord":    "written new for one run",
 	"internal/api/password/password.go Write":              "a person sets the password, and the new record replaces the old one on purpose",

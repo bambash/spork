@@ -799,6 +799,38 @@ func TestAFailedServiceLeavesNoRunFileAndFreesTheLock(t *testing.T) {
 	}
 }
 
+// An admin token file that cannot be read stops the start with its code. The
+// folder in the place of the file makes the read fail on every system, and no
+// test waits for it. Nothing is removed, and the next start after the folder
+// is gone works.
+func TestAnUnreadableAdminTokenStopsTheStart(t *testing.T) {
+	opts := testOptions(t)
+	if err := opts.Layout.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(opts.Layout.AdminTokenFile(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	err := Run(callContext(t), opts)
+	de := wantCode(t, err, CodeStateUnreadable)
+	if de.Detail["file"] != filepath.Join("run", "admin.token") {
+		t.Errorf("detail = %v, want the token file in the home folder", de.Detail)
+	}
+	if strings.Contains(de.Message, opts.Layout.Home) {
+		t.Errorf("message %q names the home folder", de.Message)
+	}
+	wantNoRunFile(t, opts.Layout)
+
+	if err := os.Remove(opts.Layout.AdminTokenFile()); err != nil {
+		t.Fatal(err)
+	}
+	d := start(t, opts)
+	if err := d.stop(t); err != nil {
+		t.Errorf("Run after the folder is gone: %v", err)
+	}
+}
+
 // A state file of the fleet that cannot be read stops the start with its
 // code. The folder in the place of the file makes the read fail on every
 // system, and no test waits for it. Nothing is removed, and the next start

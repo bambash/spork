@@ -244,6 +244,8 @@ This machine and the admin token work. A damaged password file counts as no pass
 
 The key file of a ready engine follows the same rule. While it exists and cannot be read, the engine keeps running, its instance has the state `starting`, and the fleet tries the file again every 2 seconds. The key check of a gateway request reads the API key file once and does not wait.
 
+The admin token file is read before the daemon serves. A token file that cannot be read stops the start with `state_unreadable`, and Spork writes no new token. A damaged token file is replaced, and every session ends.
+
 A state file of the fleet that was read and is damaged is moved aside
 as `state\fleet.unreadable-<UTC time>.json`, and the instance folders stay until a start
 reads a good state file. When the file cannot be moved, the daemon does not start (`state_unreadable`), and the file stays. See decision D110.
