@@ -1,6 +1,16 @@
-import { useDeferredValue, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { PrepJobFailed, PrepJobRunning, type Model, type ModelDeleteResult } from "../../api/types.gen";
+import {
+  CodeInstanceNotFound,
+  EngineStateWorking,
+  InstanceFailed,
+  PrepJobFailed,
+  PrepJobRunning,
+  type Instance,
+  type Model,
+  type ModelDeleteResult,
+} from "../../api/types.gen";
+import { ApiError } from "../../api/errors";
 import { useT } from "../../strings";
 import { Button } from "../../ui/Button";
 import { Disclosure } from "../../ui/Disclosure";
@@ -9,39 +19,37 @@ import { formatAmount, sizeText } from "../../ui/format";
 import { Link } from "../../ui/Link";
 import { Notice } from "../../ui/Notice";
 import { Section } from "../../ui/Section";
-import { Select } from "../../ui/Select";
 import { Spinner } from "../../ui/Spinner";
 import { Table, TBody, TD, TH, THead, TR } from "../../ui/Table";
 import { TextField } from "../../ui/TextField";
-import { canLoad, isActive, isNotAvailable, useFleet, useModels } from "../serve/fleet";
-import { ModelFactsPanel } from "../serve/ModelFacts";
-import { ModelList } from "../serve/ModelList";
-import { FILTER_ABOVE } from "../serve/list";
-import { useModelRows } from "../serve/openRows";
+import { useEngines } from "../engines/engineData";
+import { FIT_DEBOUNCE_MS, labelsOf, optionsKeyOf, useDebounced, useEngineChecks, useFitList, useModelFit } from "../serve/fit";
+import { canLoad, isActive, isNotAvailable, useFleet, useModelSettings, useModels, useUnloadInstance, withoutDrafts } from "../serve/fleet";
 import { messageOf } from "../serve/Serve";
-import { LaunchSettings } from "../serve/SettingsPanel";
-import { fieldErrors, type StartOptions } from "../serve/settings";
-import { DeleteDialog, NoDeleteHint, RemainingPaths } from "./DeleteModel";
+import { refusalText, isBusy } from "../serve/refusal";
+import type { StartOptions } from "../serve/settings";
+import { replacedBy, useModelLoad } from "../serve/swap";
+import { DeleteDialog, RemainingPaths } from "./DeleteModel";
 import { Folders } from "./Folders";
+import { ModelPanel } from "./ModelPanel";
+import { ModelTable, type PanelView } from "./ModelTable";
+import { UnloadDialog } from "./UnloadDialog";
 import { usePrep, usePrepTopics } from "./prep/prepData";
 import { PrepSection } from "./prep/PrepSection";
 import { StorageView } from "./StorageView";
 import {
-  ALL,
-  NO_FILTER,
   deleteRefusalKey,
-  distinct,
   filterModels,
   formatLabel,
-  inManagedFolder,
   isIncompleteDelete,
   isLoaded,
   noDeleteReason,
   storageByFormat,
   useDeleteModel,
   useModelFolders,
-  type ModelFilter,
+
 } from "./library";
+import { orderRows, rowStateOf } from "./rows";
 import styles from "./Models.module.css";
 
 /** The number of models and their size on the disk, for each format. */
@@ -75,41 +83,6 @@ function StorageTable({ models }: { readonly models: readonly Model[] }) {
   );
 }
 
-/**
- * The action of a model that Spork can delete: the Delete button. A loaded
- * model keeps its button, disabled, and says why beside it.
- */
-function DeleteAction({
-  model,
-  loaded,
-  onOpen,
-}: {
-  readonly model: Model;
-  readonly loaded: boolean;
-  readonly onOpen: (model: Model) => void;
-}) {
-  const t = useT();
-  const reasonId = useId();
-  return (
-    <>
-      {loaded ? (
-        <span id={reasonId} className={styles.noDelete}>
-          {t("models.delete.unloadFirst")}
-        </span>
-      ) : null}
-      <Button
-        variant="destructive"
-        disabled={loaded}
-        aria-describedby={loaded ? reasonId : undefined}
-        aria-label={t("models.deleteNamed", { model: model.name })}
-        onClick={() => onOpen(model)}
-      >
-        {t("models.delete")}
-      </Button>
-    </>
-  );
-}
-
 /** Scrolls the folders into view. The motion stops when the person asks for less motion. jsdom has no scrollIntoView. */
 function scrollToFolders(): void {
   const section = document.getElementById("folders");
@@ -120,11 +93,31 @@ function scrollToFolders(): void {
   section.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
 }
 
+/** The button of the actions of a row: its main button, else its settings button. Focus goes there. */
+function focusRow(id: string): void {
+  const rows = Array.from(document.querySelectorAll<HTMLTableRowElement>("tr[data-model]"));
+  const row = rows.find((element) => element.dataset["model"] === id);
+  row?.querySelector<HTMLButtonElement>(":scope > td:last-child button")?.focus();
+}
+
+/** The settings whose fit the page asks for: the model, and the options as text (see optionsKeyOf). */
+interface FitDraft {
+  readonly id: string;
+  readonly key: string;
+}
+
+/** The open panel: its model and its view. */
+interface Panel {
+  readonly id: string;
+  readonly view: PanelView;
+}
+
 /** The Models page: the library first, then the disk space, Prep and the folders, each one step away. */
 export function Models() {
   const t = useT();
   const models = useModels();
   const fleet = useFleet();
+  const engines = useEngines();
   // The folders open for a link to #folders, and for a folder setting that
   // needs the person. The Main folder field takes the focus once it is there.
   const [foldersOpen, setFoldersOpen] = useState(() => window.location.hash === "#folders");
@@ -140,13 +133,19 @@ export function Models() {
   // The newest job lists first. A failed newest job counts on the button of Prep.
   const prepFailed = prep.data?.jobs[0]?.state === PrepJobFailed;
 
-  const [filter, setFilter] = useState<ModelFilter>(NO_FILTER);
-  const search = useDeferredValue(filter.search);
+  const [searchText, setSearchText] = useState("");
+  const search = useDeferredValue(searchText);
   const list = models.data?.models;
-  const rows = useModelRows(list);
-  const { load, openId, loadingModel, failedModel, loadText, loadTitle, modelSettings } = rows;
-  /** The model that a Load of this page started: its notice points to Serve. */
-  const [started, setStarted] = useState<Model | null>(null);
+  const load = useModelLoad();
+  const unload = useUnloadInstance();
+  /** The panel that is open, or null. */
+  const [panel, setPanel] = useState<Panel | null>(null);
+  /** The instance whose unload waits for the answer of the question. */
+  const [asking, setAsking] = useState<Instance | null>(null);
+  /** The model that a load of this page started: its notice says that it loads. */
+  const [started, setStarted] = useState<string | null>(null);
+  /** The model whose load stopped because its engine does not work while another model is loaded, or null. */
+  const [engineDown, setEngineDown] = useState<string | null>(null);
   /** The model whose delete dialog is open. */
   const [deleting, setDeleting] = useState<Model | null>(null);
   // The page runs the delete, not the dialog: a dialog that closes while the
@@ -157,12 +156,14 @@ export function Models() {
   const folders = useModelFolders();
   const managedDir = folders.data?.dir ?? "";
   const instances = fleet.data?.instances ?? [];
+  const engineNames = useMemo(() => new Map((engines.data?.engines ?? []).map((entry) => [entry.id, entry.name])), [engines.data]);
+  const engineName = (id: string): string => engineNames.get(id) ?? id;
 
   const all = useMemo(() => list ?? [], [list]);
-  const { format, engine } = filter;
-  const shown = useMemo(() => filterModels(all, { search, format, engine }), [all, search, format, engine]);
-  const formats = useMemo(() => distinct(all, "format"), [all]);
-  const engines = useMemo(() => distinct(all, "engine"), [all]);
+  const servable = useMemo(() => (list === undefined ? undefined : withoutDrafts(list)), [list]);
+  const shown = useMemo(() => filterModels(all, search), [all, search]);
+  // A panel of a model that leaves the list closes with it: it shows only while its model is listed.
+  const shownPanel = panel !== null && all.some((model) => model.id === panel.id) ? panel : null;
   const anyActive = fleet.data?.instances.some(isActive) ?? false;
   const off = models.isError && isNotAvailable(models.error);
   const noMainFolder = folders.data !== undefined && folders.data.dir.trim() === "";
@@ -226,12 +227,96 @@ export function Models() {
     setPendingFocus(true);
   };
 
-  const onLoad = (model: Model, options: StartOptions | undefined): void => {
-    if (load.isPending) {
+  // The fit of the models: the labels of the list, and the verdict of the open panel. The panel
+  // reports its settings; the verdict asks for them after the pause that FIT_DEBOUNCE_MS sets.
+  const openId = shownPanel?.id ?? null;
+  const openModel = openId === null ? undefined : all.find((model) => model.id === openId);
+  const openSettings = useModelSettings(openModel !== undefined && !canLoad(openModel) ? null : openId);
+  const [fitDraft, setFitDraft] = useState<FitDraft | null>(null);
+  const fitRequest = useMemo(() => (fitDraft !== null && fitDraft.id === openId ? fitDraft : null), [fitDraft, openId]);
+  const shownRequest = useDebounced(fitRequest, FIT_DEBOUNCE_MS);
+  const fitList = useFitList(
+    servable?.map((model) => model.id),
+    anyActive,
+  );
+  useEngineChecks(servable, fitList.data);
+  const fitModel = useModelFit(shownRequest?.id ?? null, shownRequest?.key ?? null, openSettings.data !== undefined);
+  const fitLabels = useMemo(() => labelsOf(fitList.data), [fitList.data]);
+  // The row of the open panel shows the verdict of its settings once they have loaded. While an answer for
+  // other settings is on show (placeholder data), the row shows no label: that answer is not for the form.
+  const openLabel =
+    fitModel.data !== undefined && fitModel.data.model === openId ? (fitModel.data.verdict?.label ?? null) : null;
+  const fitOf = (model: Model): string | null => {
+    if (model.id !== openId) {
+      return fitLabels.get(model.id) ?? null;
+    }
+    if (fitModel.isPlaceholderData) {
+      return null;
+    }
+    return openLabel ?? fitLabels.get(model.id) ?? null;
+  };
+  const reportFit = (id: string, options: StartOptions | null, changed: boolean): void => {
+    const key = optionsKeyOf(options, changed);
+    setFitDraft(key === null ? null : { id, key });
+  };
+
+  const startLoad = (model: Model, options: StartOptions | undefined): void => {
+    if (load.pending !== null) {
       return;
     }
+    // A swap needs an engine that works for the new model. Otherwise nothing is unloaded: the panel shows why.
+    const workingEngine = (engines.data?.engines ?? []).some(
+      (entry) => entry.id === model.engine && entry.state === EngineStateWorking,
+    );
+    if (engines.data !== undefined && !workingEngine && replacedBy(instances, model.id) !== null) {
+      setEngineDown(model.name);
+      setPanel({ id: model.id, view: "settings" });
+      return;
+    }
+    unload.reset();
     setStarted(null);
-    rows.onLoad(model, options, () => setStarted(model));
+    setEngineDown(null);
+    // A load that starts from the panel closes it. The focus goes to the row of the model first.
+    if (openId === model.id) {
+      focusRow(model.id);
+      setPanel(null);
+    }
+    load.start(model, options, instances, () => setStarted(model.name));
+  };
+
+  const doUnload = (instance: Instance): void => {
+    if (unload.isPending) {
+      return;
+    }
+    unload.reset();
+    unload.mutate(instance.id);
+  };
+
+  const onUnload = (instance: Instance): void => {
+    // A reply in flight would be cut: the question comes first. Otherwise the unload runs at once.
+    if (instance.in_flight > 0) {
+      setAsking(instance);
+      return;
+    }
+    doUnload(instance);
+  };
+
+  const onPanel = (model: Model, view: PanelView): void => {
+    if (openId === model.id && shownPanel?.view === view) {
+      setPanel(null);
+      return;
+    }
+    setPanel({ id: model.id, view });
+  };
+
+  /** The model is locked: another model is queued, starting, loading or stopping, or a load is pending. */
+  const lockedOf = (model: Model): boolean => rowStateOf(model, instances, load.pending).locked;
+  const lockedAny = all.some(lockedOf);
+
+  /** The instance that failed last for the model, or null. */
+  const failedOf = (model: Model): Instance | null => {
+    const newest = instances.find((instance) => instance.model === model.id) ?? null;
+    return newest !== null && newest.state === InstanceFailed ? newest : null;
   };
 
   const onOpenDelete = (model: Model): void => {
@@ -252,14 +337,24 @@ export function Models() {
     remove.mutate(
       { id: model.id, token },
       {
-        // A delete that removed every path closes the dialog of its model, and
-        // the row of the model. The dialog of another model stays open.
+        // A delete that removed every path closes the dialog of its model.
         onSuccess: () => {
           setDeleting((open) => (open !== null && open.id === model.id ? null : open));
-          rows.closeIf(model.id);
         },
       },
     );
+  };
+
+  /** Why a model cannot be deleted now, for its dialog: loaded, or outside the main folder. Null when it can. */
+  const blockedOf = (model: Model): string | null => {
+    if (isLoaded(instances, model.id)) {
+      return t("models.delete.unloadFirst");
+    }
+    const reason = noDeleteReason(model, managedDir);
+    if (reason === null) {
+      return null;
+    }
+    return t(reason === "noMainFolder" ? "models.delete.noMainFolder" : "models.delete.onlyMain");
   };
 
   // The page shows the result of the last delete, except while the dialog of
@@ -283,20 +378,17 @@ export function Models() {
     }
   }, [remove.data, deleting, resultModel, all]);
 
-  // The open row stays in the list while the filters do not match it, so
-  // typing in a filter never drops the edits of the row.
-  const shownIds = useMemo(() => new Set(shown.map((model) => model.id)), [shown]);
+  // The open row stays in the list while the search does not match it, so
+  // typing in the search never drops the open panel.
   const listed = useMemo(
-    () => all.filter((model) => model.id === openId || shownIds.has(model.id)),
-    [all, openId, shownIds],
+    () => all.filter((model) => model.id === openId || shown.includes(model)),
+    [all, openId, shown],
   );
-  const deleteActions = (model: Model): ReactNode => {
-    const reason = folders.data === undefined ? null : noDeleteReason(model, managedDir);
-    if (!inManagedFolder(model, managedDir)) {
-      return reason === null ? null : <NoDeleteHint reason={reason} />;
-    }
-    return <DeleteAction model={model} loaded={isLoaded(instances, model.id)} onOpen={onOpenDelete} />;
-  };
+  const rows = useMemo(() => orderRows(listed, new Set()), [listed]);
+  const deletable = (model: Model): boolean => folders.data !== undefined && !model.demo && model.path !== "";
+
+  // The failure of the last load, when the panel of its model does not show it.
+  const failureHere = load.failed !== null && openId === load.failed.model;
 
   let body: ReactNode;
   if (off) {
@@ -351,90 +443,74 @@ export function Models() {
       </EmptyState>
     );
   } else {
-    // A filter shows when a short list would not need it: Search above 8
-    // models, Format and Engine when the list has more than one value.
-    const showSearch = all.length > FILTER_ABOVE || filter.search !== "";
-    const showFormat = formats.length > 1 || filter.format !== ALL;
-    const showEngine = engines.length > 1 || filter.engine !== ALL;
+    const failedNotice =
+      load.failed !== null && !failureHere ? (
+        <Notice
+          kind="failure"
+          live
+          onDismiss={() => load.dismiss()}
+          title={t(
+            isBusy(load.failed.error)
+              ? "serve.busy.title"
+              : load.failed.sentOptions
+                ? "serve.settings.loadFailed"
+                : "serve.failed.load",
+          )}
+        >
+          {isBusy(load.failed.error) ? t("serve.oneAtATime") : refusalText(t, load.failed.error)}
+          {load.failed.unloaded !== null ? (
+            <>
+              {" "}
+              {t("models.load.unloadedFirst", { model: load.failed.unloaded })}
+            </>
+          ) : null}
+        </Notice>
+      ) : null;
     body = (
       <>
-        {showSearch || showFormat || showEngine ? (
-          <div className={styles.filters}>
-            {showSearch ? (
-              <TextField
-                type="search"
-                label={t("models.search")}
-                hint={t("models.search.hint")}
-                className={styles.search}
-                value={filter.search}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  setFilter((old) => ({ ...old, search: value }));
-                }}
-                autoComplete="off"
-                spellCheck={false}
-              />
-            ) : null}
-            {showFormat ? (
-              <Select
-                label={t("models.filter.format")}
-                value={filter.format}
-                options={[
-                  { value: ALL, label: t("models.filter.allFormats") },
-                  ...formats.map((value) => ({ value, label: formatLabel(value) })),
-                ]}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  setFilter((old) => ({ ...old, format: value }));
-                }}
-              />
-            ) : null}
-            {showEngine ? (
-              <Select
-                label={t("models.filter.engine")}
-                value={filter.engine}
-                options={[
-                  { value: ALL, label: t("models.filter.allEngines") },
-                  ...engines.map((value) => ({ value, label: value })),
-                ]}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  setFilter((old) => ({ ...old, engine: value }));
-                }}
-              />
-            ) : null}
-          </div>
+        <div className={styles.filters}>
+          <TextField
+            type="search"
+            label={t("models.search")}
+            hint={t("models.search.hint")}
+            className={styles.search}
+            value={searchText}
+            onChange={(event) => setSearchText(event.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </div>
+        {search.trim() !== "" ? (
+          <p className={styles.quiet} aria-live="polite">
+            {t("models.count", { shown: formatAmount(listed.length), total: formatAmount(all.length) })}
+          </p>
         ) : null}
-        <p className={styles.quiet} aria-live="polite">
-          {t("models.count", { shown: formatAmount(listed.length), total: formatAmount(all.length) })}
-        </p>
-        {anyActive ? <p className={styles.quiet}>{t("serve.oneAtATime")}</p> : null}
+        {anyActive ? <p className={styles.quiet}>{t("models.load.one")}</p> : null}
+        {lockedAny ? <p className={styles.quiet}>{t("models.load.locked")}</p> : null}
+        {load.pending !== null ? <p className={styles.quiet}>{t("models.load.keepOpen")}</p> : null}
         {started !== null ? (
-          <Notice
-            kind="success"
-            live
-            title={t("models.loadStarted", { model: started.name })}
-            actions={<Link href="/serve">{t("action.openServe")}</Link>}
-            onDismiss={() => setStarted(null)}
-          >
-            {t("models.loadStarted.body")}
-          </Notice>
+          <Notice kind="success" live title={t("models.loadStarted", { model: started })} onDismiss={() => setStarted(null)} />
         ) : null}
-        {load.isError && failedModel !== openId ? (
+        {engineDown !== null ? (
           <Notice
-            kind="failure"
+            kind="caution"
             live
-            onDismiss={() => load.reset()}
-            title={loadTitle}
-          >
-            {loadText}
+            title={t("models.load.engineDown", { model: engineDown })}
+            actions={<Link href="/engines">{t("action.openEngines")}</Link>}
+            onDismiss={() => setEngineDown(null)}
+          />
+        ) : null}
+        {failedNotice}
+        {unload.isError && !isGone(unload.error) ? (
+          <Notice kind="failure" live title={t("serve.unloadFailed.title")} onDismiss={() => unload.reset()}>
+            {messageOf(t, unload.error)}
           </Notice>
         ) : null}
         {listed.length === 0 ? (
           <EmptyState
             title={t("models.noMatch")}
             action={
-              <Button size="small" onClick={() => setFilter(NO_FILTER)}>
+              <Button size="small" onClick={() => setSearchText("")}>
                 {t("action.clearFilters")}
               </Button>
             }
@@ -442,64 +518,37 @@ export function Models() {
             {t("models.noMatchHint")}
           </EmptyState>
         ) : (
-          <ModelList
-            label={t("models.list.caption")}
-            filter={false}
-            models={listed}
+          <ModelTable
+            models={rows}
             instances={instances}
+            load={load}
+            fitOf={fitOf}
+            engineName={engineName}
             openId={openId}
-            onToggle={rows.onToggle}
-            onClose={rows.close}
-            renderBody={(model) => {
-              if (!canLoad(model)) {
-                // A draft and a file of an unknown type do not load alone: their row has its files and Delete, and no settings, Load or facts.
-                const actions = deleteActions(model);
-                return (
-                  <>
-                    <p className={styles.where}>
-                      <span>{t("models.path.label")}</span>
-                      <span className={styles.path}>{model.path !== "" ? model.path : t("models.path.none")}</span>
-                    </p>
-                    {model.general_type !== undefined && model.general_type !== "" ? (
-                      <p className={styles.where}>
-                        <span>{t("models.other.type")}</span>
-                        <span className={styles.path}>{model.general_type}</span>
-                      </p>
-                    ) : null}
-                    {actions === null ? null : (
-                      <div className={styles.actions} data-row-actions="true">
-                        {actions}
-                      </div>
-                    )}
-                  </>
-                );
-              }
-              return (
-                <>
-                  <p className={styles.where}>
-                    <span>{t("models.path.label")}</span>
-                    <span className={styles.path}>{model.path !== "" ? model.path : t("models.path.none")}</span>
-                  </p>
-                  <LaunchSettings
-                    settings={modelSettings.data}
-                    readError={modelSettings.isError ? messageOf(t, modelSettings.error) : null}
-                    busy={loadingModel === model.id}
-                    locked={load.isPending && loadingModel !== model.id}
-                    problems={failedModel === model.id ? fieldErrors(load.error) : {}}
-                    loadMessage={failedModel === model.id ? loadText : null}
-                    loadTitle={loadTitle}
-                    describeError={(error) => messageOf(t, error)}
-                    onLoad={(options, changed) => (changed ? onLoad(model, options) : onLoad(model, undefined))}
-                    endActions={deleteActions(model)}
-                  />
-                  <div className={styles.factsPart}>
-                    <ModelFactsPanel model={model.id} describeError={(error) => messageOf(t, error)} />
-                  </div>
-                </>
-              );
-            }}
+            deletable={deletable}
+            onLoad={(model) => startLoad(model, undefined)}
+            onUnload={onUnload}
+            onPanel={onPanel}
+            onDelete={onOpenDelete}
           />
         )}
+        {openModel !== undefined && shownPanel !== null ? (
+          <ModelPanel
+            key={openModel.id}
+            model={openModel}
+            view={shownPanel.view}
+            onView={(view) => setPanel({ id: openModel.id, view })}
+            onClose={() => setPanel(null)}
+            failed={failedOf(openModel)}
+            load={load}
+            locked={lockedOf(openModel)}
+            onLoad={(options) => startLoad(openModel, options)}
+            fit={fitModel.data}
+            fitBusy={fitModel.isFetching || fitModel.isPlaceholderData}
+            fitChecking={fitModel.isPlaceholderData}
+            onDraftChange={(options, changed) => reportFit(openModel.id, options, changed)}
+          />
+        ) : null}
       </>
     );
   }
@@ -539,9 +588,21 @@ export function Models() {
           failed={remove.isError && target?.id === deleting.id}
           error={remove.error}
           known={all.some((entry) => entry.id === deleting.id)}
+          blocked={blockedOf(deleting)}
           onDelete={(token) => onDelete(deleting, token)}
           onReset={() => remove.reset()}
           onClose={() => setDeleting(null)}
+        />
+      ) : null}
+      {asking !== null ? (
+        <UnloadDialog
+          instance={asking}
+          onUnload={() => {
+            const instance = asking;
+            setAsking(null);
+            doUnload(instance);
+          }}
+          onClose={() => setAsking(null)}
         />
       ) : null}
       {list !== undefined && list.length > 0 ? (
@@ -579,4 +640,9 @@ export function Models() {
       </div>
     </div>
   );
+}
+
+/** Reports whether an unload failed because the instance was already gone. Its state is read again anyway. */
+function isGone(error: unknown): boolean {
+  return error instanceof ApiError && error.code === CodeInstanceNotFound;
 }

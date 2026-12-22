@@ -32,45 +32,21 @@ import {
 import type { StringKey } from "../../strings";
 import { isActive } from "../serve/fleet";
 
-/** The value of a filter that lets every model through. */
-export const ALL = "";
-
-/** What the list shows: a search text and a choice of format and engine. */
-export interface ModelFilter {
-  readonly search: string;
-  readonly format: string;
-  readonly engine: string;
-}
-
-/** The filter that shows every model. */
-export const NO_FILTER: ModelFilter = { search: "", format: ALL, engine: ALL };
-
 /**
- * Returns the models that pass the filter, in their order. Every word of the
- * search must be in the name, the ID or the path, without regard to case.
+ * Returns the models that match the search. Every word of the search must be
+ * in the name, the ID, the path, the engine or the format, without regard to
+ * case. An empty search matches every model.
  */
-export function filterModels(models: readonly Model[], filter: ModelFilter): Model[] {
-  const words = filter.search
+export function filterModels(models: readonly Model[], search: string): Model[] {
+  const words = search
     .trim()
     .toLowerCase()
     .split(/\s+/)
     .filter((word) => word !== "");
   return models.filter((model) => {
-    if (filter.format !== ALL && model.format !== filter.format) {
-      return false;
-    }
-    if (filter.engine !== ALL && model.engine !== filter.engine) {
-      return false;
-    }
-    const text = `${model.name} ${model.id} ${model.path}`.toLowerCase();
+    const text = `${model.name} ${model.id} ${model.path} ${model.engine} ${model.format}`.toLowerCase();
     return words.every((word) => text.includes(word));
   });
-}
-
-/** Returns the values of a field of the models, once each, sorted. */
-export function distinct(models: readonly Model[], field: "format" | "engine"): string[] {
-  // A file of an unknown type has no engine. An empty value is no filter choice: ALL covers it.
-  return [...new Set(models.map((model) => model[field]))].filter((value) => value !== "").sort();
 }
 
 /** The label of a format, as Serve shows it. */

@@ -69,9 +69,21 @@ describe("runLoad", () => {
       fleet(instance("old", "prev", "ready", 1)),
       fleet(instance("old", "prev", "ready", 0)),
       fleet(instance("old", "prev", "stopping", 0)),
+      fleet(instance("old", "prev", "stopped", 0)),
     ]);
     await runLoad(input({ id: "old", name: "Prev" }), steps);
-    expect(calls).toEqual(["read", "wait", "read", "wait", "read", "stop old", "start next"]);
+    expect(calls).toEqual([
+      "read",
+      "wait",
+      "read",
+      "wait",
+      "read",
+      "stop old",
+      "read",
+      "wait",
+      "read",
+      "start next",
+    ]);
   });
 
   it("sends nothing when cancelled while it waits", async () => {
@@ -86,11 +98,11 @@ describe("runLoad", () => {
 
   it("still starts the model when cancelled after the stop", async () => {
     const cancel = new AbortController();
-    const { steps, calls } = fakeSteps([fleet(instance("old", "prev", "ready", 0))], {
+    const { steps, calls } = fakeSteps([fleet(instance("old", "prev", "ready", 0)), fleet(instance("old", "prev", "stopped"))], {
       stop: async () => cancel.abort(),
     });
     await runLoad(input({ id: "old", name: "Prev" }, cancel), steps);
-    expect(calls).toEqual(["read", "stop old", "start next"]);
+    expect(calls).toEqual(["read", "stop old", "read", "start next"]);
   });
 
   it("does not stop a model that ends by itself", async () => {
@@ -102,7 +114,7 @@ describe("runLoad", () => {
 
   it("names the unloaded model when the start is refused after the stop", async () => {
     const cause = new ApiError(409, "busy", "busy", {});
-    const { steps } = fakeSteps([fleet(instance("old", "prev", "ready", 0))], {
+    const { steps } = fakeSteps([fleet(instance("old", "prev", "ready", 0)), fleet(instance("old", "prev", "stopped"))], {
       start: async () => {
         throw cause;
       },
@@ -114,13 +126,13 @@ describe("runLoad", () => {
   });
 
   it("starts the model when the stop finds the instance gone", async () => {
-    const { steps, calls } = fakeSteps([fleet(instance("old", "prev", "ready", 0))], {
+    const { steps, calls } = fakeSteps([fleet(instance("old", "prev", "ready", 0)), fleet()], {
       stop: async () => {
         throw new ApiError(404, "instance_not_found", "gone", {});
       },
     });
     await runLoad(input({ id: "old", name: "Prev" }), steps);
-    expect(calls).toEqual(["read", "stop old", "start next"]);
+    expect(calls).toEqual(["read", "stop old", "read", "start next"]);
   });
 });
 

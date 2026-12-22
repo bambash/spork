@@ -83,6 +83,8 @@ export async function runLoad(input: LoadInput, steps: LoadSteps): Promise<Insta
     return steps.start(body);
   }
   const replaced = input.replaces;
+  // After the stop the cancel no longer counts: the load goes on once the unload has ended.
+  const afterStop = new AbortController().signal;
   let stopped = false;
   for (;;) {
     const fleet = await steps.readFleet();
@@ -90,7 +92,7 @@ export async function runLoad(input: LoadInput, steps: LoadSteps): Promise<Insta
     if (current === undefined || !HOLDS.includes(current.state)) {
       break;
     }
-    if (current.state === InstanceReady && current.in_flight === 0 && !stopped) {
+    if (!stopped && current.state === InstanceReady && current.in_flight === 0) {
       if (input.cancel.signal.aborted) {
         throw new LoadCancelled();
       }
@@ -98,17 +100,17 @@ export async function runLoad(input: LoadInput, steps: LoadSteps): Promise<Insta
       try {
         await steps.stop(current.id);
       } catch (error) {
-        // The instance is gone already: the unload is done.
+        // The instance is gone already: the read below sees it, and the loop ends.
         if (!(error instanceof ApiError && error.code === CodeInstanceNotFound)) {
           throw error;
         }
       }
-      break;
+      continue;
     }
     try {
-      await steps.wait(SWAP_POLL_MS, input.cancel.signal);
+      await steps.wait(SWAP_POLL_MS, stopped ? afterStop : input.cancel.signal);
     } catch (error) {
-      if (input.cancel.signal.aborted && !stopped) {
+      if (!stopped && input.cancel.signal.aborted) {
         throw new LoadCancelled();
       }
       throw error;

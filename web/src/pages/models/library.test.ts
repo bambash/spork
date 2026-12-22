@@ -4,10 +4,7 @@ import { ApiError } from "../../api/errors";
 import type { Model } from "../../api/types.gen";
 import { fakeInstance } from "../../test/fakeDaemon";
 import {
-  ALL,
-  NO_FILTER,
   deleteRefusalKey,
-  distinct,
   filterModels,
   folderFieldOf,
   inManagedFolder,
@@ -40,28 +37,20 @@ const gull = model({ id: "gguf-gull-1b-2b3c4d5e", name: "Gull 1B", size_bytes: -
 describe("the Models page helpers", () => {
   test("filterModels matches every word in the name, the ID or the path, without regard to case", () => {
     const all = [tern, plover, gull];
-    expect(filterModels(all, NO_FILTER)).toEqual(all);
-    expect(filterModels(all, { ...NO_FILTER, search: "  TERN " })).toEqual([tern]);
-    expect(filterModels(all, { ...NO_FILTER, search: "more gull" })).toEqual([gull]);
-    expect(filterModels(all, { ...NO_FILTER, search: "basalt-plover" })).toEqual([plover]);
-    expect(filterModels(all, { ...NO_FILTER, search: "nothing" })).toEqual([]);
+    expect(filterModels(all, "")).toEqual(all);
+    expect(filterModels(all, "  TERN ")).toEqual([tern]);
+    expect(filterModels(all, "more gull")).toEqual([gull]);
+    expect(filterModels(all, "basalt-plover")).toEqual([plover]);
+    expect(filterModels(all, "nothing")).toEqual([]);
   });
 
-  test("filterModels filters by format and by engine", () => {
+  test("filterModels also matches the engine and the format", () => {
     const all = [tern, plover, gull];
-    expect(filterModels(all, { search: "", format: "gguf", engine: ALL })).toEqual([tern, gull]);
-    expect(filterModels(all, { search: "", format: ALL, engine: "basalt" })).toEqual([plover]);
-    expect(filterModels(all, { search: "gull", format: "gguf", engine: "basalt" })).toEqual([]);
-  });
-
-  test("distinct lists each value once, sorted", () => {
-    expect(distinct([tern, plover, gull], "format")).toEqual(["basalt_pack", "gguf"]);
-    expect(distinct([tern, plover, gull], "engine")).toEqual(["basalt", "llamacpp"]);
-  });
-
-  test("distinct leaves out an empty engine, as a file of an unknown type has none", () => {
-    const file = { ...gull, id: "gguf-invented-stats-9e8d7c6b", name: "invented-stats.gguf", engine: "" };
-    expect(distinct([tern, plover, gull, file], "engine")).toEqual(["basalt", "llamacpp"]);
+    expect(filterModels(all, "basalt")).toEqual([plover]);
+    expect(filterModels(all, "llamacpp")).toEqual([tern, gull]);
+    expect(filterModels(all, "basalt_pack")).toEqual([plover]);
+    expect(filterModels(all, "gull gguf")).toEqual([gull]);
+    expect(filterModels(all, "gull basalt")).toEqual([]);
   });
 
   test("storageByFormat counts the models and adds up the sizes that can be right", () => {
