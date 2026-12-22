@@ -116,8 +116,9 @@ type Service struct {
 	// busy holds the ID of the job that a Start has reserved or that runs, or "".
 	// It is written under mu and read without it.
 	busy atomic.Pointer[string]
-	// lingering holds the converters of the pending entries: jobs that ended while
-	// their converter may still run. It is written under mu and read without it.
+	// lingering holds the converters, and the known group members, of the pending
+	// entries: jobs that ended while a process of theirs may still run. It is written
+	// under mu and read without it.
 	lingering atomic.Pointer[[]pendingProc]
 
 	mu       sync.Mutex
@@ -200,11 +201,11 @@ func randomID() string {
 var errClosed = errors.New("prep: the service is closed")
 
 // Running reports whether a job is reserved or runs, and the ID of that job. A job
-// whose converter did not stop counts as running for as long as the system reports
-// that process alive. Running takes no lock of the service, so the fleet may call
-// it while it holds its own. Procs.Alive asks the system and calls neither the
-// fleet nor prep. A start that checks and is then refused holds the slot while it
-// checks, so Running is true for that time too.
+// whose converter, or a known process of its group, did not stop counts as running
+// for as long as the system reports that process alive. Running takes no lock of
+// the service, so the fleet may call it while it holds its own. Procs.Alive asks
+// the system and calls neither the fleet nor prep. A start that checks and is then
+// refused holds the slot while it checks, so Running is true for that time too.
 func (s *Service) Running() (busy bool, job string) {
 	if p := s.busy.Load(); p != nil && *p != "" {
 		return true, *p
@@ -223,14 +224,12 @@ func (s *Service) Running() (busy bool, job string) {
 // caller holds s.mu.
 func (s *Service) setBusyLocked(id string) { s.busy.Store(&id) }
 
-// setLingeringLocked records the converters of the pending entries that name a
-// process. The caller holds s.mu.
+// setLingeringLocked records the converters and the known members of the pending
+// entries. The caller holds s.mu.
 func (s *Service) setLingeringLocked() {
 	var out []pendingProc
 	for _, r := range s.st.Pending {
-		if r.Process != (proc.Identity{}) {
-			out = append(out, pendingProc{jobID: r.JobID, process: r.Process})
-		}
+		out = append(out, pendingProcs(r)...)
 	}
 	s.lingering.Store(&out)
 }
@@ -265,9 +264,7 @@ type stateView struct {
 func (s *Service) viewLocked() stateView {
 	v := stateView{busyJob: s.busyJobLocked(), history: append([]Record(nil), s.st.History...)}
 	for _, r := range s.st.Pending {
-		if r.Process != (proc.Identity{}) {
-			v.pending = append(v.pending, pendingProc{jobID: r.JobID, process: r.Process})
-		}
+		v.pending = append(v.pending, pendingProcs(r)...)
 	}
 	return v
 }
@@ -333,9 +330,14 @@ func (s *Service) Recover(ctx context.Context) error {
 // and only when the proofs hold for the models folder that is set now.
 func (s *Service) settle(ctx context.Context, dir string, r *running, st *stateFile) (keep bool) {
 	log := s.opts.Logger
-	if r.Process != (proc.Identity{}) && s.opts.Procs.Alive(r.Process) {
+	// The group can hold processes also when the first process has ended.
+	if r.Process != (proc.Identity{}) && (r.Process.Group != "" || s.opts.Procs.Alive(r.Process)) {
 		stopped := true
-		if err := s.opts.Procs.Stop(ctx, r.Process, proc.StopOptions{}); err != nil {
+		err := s.opts.Procs.Stop(ctx, r.Process, proc.StopOptions{})
+		if s.groupNotChecked(r.JobID, err) {
+			err = nil
+		}
+		if err != nil {
 			log.Warn("stop the converter of an unfinished prep job", "job", r.JobID, "error", err)
 			stopped = false
 		} else if s.opts.Procs.Alive(r.Process) {

@@ -81,6 +81,11 @@ type realProcs struct {
 	// execVia, when set, makes each start run the engine through the program
 	// execVia, which replaces itself with the engine (see replaceProgram).
 	execVia string
+	// earlyWorker makes each start ask the engine for a worker before it is
+	// ready (fake.EarlyWorkerArg).
+	earlyWorker bool
+	// noGroup makes each start ask for no group.
+	noGroup bool
 }
 
 func newRealProcs(t *testing.T, logs *logBuffer) *realProcs {
@@ -118,6 +123,15 @@ func (p *realProcs) Start(ctx context.Context, spec proc.Spec) (proc.Identity, e
 			spec.Args = slices.Insert(spec.Args, 1, fake.CrashFileArg, p.crashFile)
 		}
 		break
+	}
+	if p.earlyWorker {
+		// The worker argument comes before the crash file, which the loop
+		// above inserted at the same place.
+		spec.Args = slices.Clone(spec.Args)
+		spec.Args = slices.Insert(spec.Args, 1, fake.EarlyWorkerArg)
+	}
+	if p.noGroup {
+		spec.Group = false
 	}
 	if p.execVia != "" {
 		spec.Args = append([]string{replaceCommand, p.execVia}, spec.Args...)
@@ -162,6 +176,14 @@ func (p *realProcs) setOrphan(on bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.orphan = on
+}
+
+// setStartMode sets the options that the later starts get (see earlyWorker
+// and noGroup).
+func (p *realProcs) setStartMode(earlyWorker, noGroup bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.earlyWorker, p.noGroup = earlyWorker, noGroup
 }
 
 // crashOnSignal makes each later engine with the failure "crash" run until
@@ -587,6 +609,79 @@ func TestANewFleetEndsTheWorkerOfAnEngineThatEnded(t *testing.T) {
 			got.Failure, apitypes.FailureEngineExited, apitypes.FailureEndedWhileAway, second.logs.String())
 	}
 	second.wantNoWorker(workerOf(t, logFile))
+}
+
+// recordedWorker waits until the state file names, under the instance id, the
+// worker that the engine log names, and returns the identity of the worker.
+func recordedWorker(t *testing.T, layout config.Layout, id, logFile string) proc.Identity {
+	t.Helper()
+	pid := workerOf(t, logFile)
+	limit := time.Now().Add(realWait)
+	for {
+		data, err := os.ReadFile(filepath.Join(layout.StateDir(), stateFileName))
+		var state stateFile
+		if err == nil && json.Unmarshal(data, &state) == nil {
+			for _, in := range state.Instances {
+				if in.Instance.ID != id {
+					continue
+				}
+				for _, worker := range in.Tree {
+					if worker.PID == pid {
+						return worker
+					}
+				}
+			}
+		}
+		if time.Now().After(limit) {
+			t.Fatalf("the state file names no worker %d of the instance %s; the state file: %s", pid, id, data)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// A new daemon ends the worker of an engine whose first process ended while
+// no daemon ran. The worker starts before the engine is ready, so only the
+// state file of the first daemon names it.
+func TestANewFleetEndsARecordedWorkerOfAnEngineThatEnded(t *testing.T) {
+	cases := []struct {
+		name    string
+		grouped bool
+	}{
+		{name: "in a group", grouped: true},
+		{name: "without a group"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			layout := newLayout(t)
+			first := newRealHarness(t, layout, false)
+			first.procs.setStartMode(true, !tc.grouped)
+			first.procs.crashOnSignal(t)
+			ready := first.start(map[string]any{"load-time": 0.3, "fail": "crash", "crash-after": 0}, apitypes.InstanceReady)
+			engineID := first.procs.lastID(t)
+			worker := recordedWorker(t, layout, ready.ID, first.procs.lastLog(t))
+			first.close()
+			first.procs.crash(t)
+			first.wantGone(engineID)
+			if !first.procs.Alive(worker) {
+				t.Fatalf("the worker %d ended with its engine, before the new daemon started", worker.PID)
+			}
+
+			second := newRealHarnessOnPort(t, layout, false, ready.Port)
+			got := second.waitFor(ready.ID, func(in apitypes.Instance) bool { return !isActive(in.State) })
+			if got.Failure == nil || got.Failure.Code != apitypes.FailureEndedWhileAway {
+				t.Fatalf("failure = %+v, want the code %s; the log:\n%s", got.Failure, apitypes.FailureEndedWhileAway, second.logs.String())
+			}
+			second.wantNoWorker(worker.PID)
+			if tc.grouped && runtime.GOOS == "windows" {
+				// The first manager still holds the job of the group, so the
+				// group stop ends the worker, and no recorded stop runs.
+				return
+			}
+			if !strings.Contains(second.logs.String(), "ended a recorded process") {
+				t.Errorf("the log lacks the line of the recorded worker; the log:\n%s", second.logs.String())
+			}
+		})
+	}
 }
 
 // Close leaves a ready engine running, and a second fleet on the same home,

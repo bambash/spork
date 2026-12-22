@@ -287,6 +287,14 @@ type fakeProcs struct {
 	// It gets the key of the engine, as an engine that prints its settings
 	// has it.
 	chatter func(key string) []string
+	// children lists the processes that a process started, by its identity.
+	// Tree reads it.
+	children map[proc.Identity][]proc.Identity
+	// treeErr is the error of Tree.
+	treeErr error
+	// stopErrOf is the error of a stop of one process. A stop of another
+	// process is not affected.
+	stopErrOf map[proc.Identity]error
 }
 
 type stopCall struct {
@@ -316,11 +324,13 @@ type fakeProc struct {
 
 func newFakeProcs(t *testing.T, clock *stepClock) *fakeProcs {
 	p := &fakeProcs{
-		t:      t,
-		clock:  clock,
-		client: engine.NewClient(10 * time.Second),
-		procs:  make(map[proc.Identity]*fakeProc),
-		byPort: make(map[int]*fakeProc),
+		t:         t,
+		clock:     clock,
+		client:    engine.NewClient(10 * time.Second),
+		procs:     make(map[proc.Identity]*fakeProc),
+		byPort:    make(map[int]*fakeProc),
+		children:  make(map[proc.Identity][]proc.Identity),
+		stopErrOf: make(map[proc.Identity]error),
 	}
 	t.Cleanup(p.closeAll)
 	return p
@@ -427,11 +437,61 @@ func (p *fakeProcs) Stop(ctx context.Context, id proc.Identity, opts proc.StopOp
 	if p.stopErr != nil {
 		return p.stopErr
 	}
+	if err := p.stopErrOf[id]; err != nil {
+		return err
+	}
 	if fp := p.procs[id]; fp != nil && !fp.ended {
 		fp.log(p.t, stoppedLine)
 		fp.end(fake.ExitOK)
+	} else if p.runningWithPID(id.PID) {
+		// The ID belongs to another process now, as the real manager says.
+		return proc.ErrIdentityMismatch
 	}
 	return nil
+}
+
+// runningWithPID reports whether a process with the process ID runs. The
+// caller holds the mutex.
+func (p *fakeProcs) runningWithPID(pid int) bool {
+	for id, fp := range p.procs {
+		if id.PID == pid && !fp.ended {
+			return true
+		}
+	}
+	return false
+}
+
+// Tree returns the process and the processes that it started, and the ones
+// that those started, as far as they run. It is empty when the process does
+// not run.
+func (p *fakeProcs) Tree(id proc.Identity) ([]proc.Identity, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.treeErr != nil {
+		return nil, p.treeErr
+	}
+	if fp := p.procs[id]; fp == nil || fp.ended {
+		return nil, nil
+	}
+	out := []proc.Identity{id}
+	for queue := []proc.Identity{id}; len(queue) > 0; queue = queue[1:] {
+		for _, child := range p.children[queue[0]] {
+			if fp := p.procs[child]; fp != nil && !fp.ended {
+				out = append(out, child)
+				queue = append(queue, child)
+			}
+		}
+	}
+	return out, nil
+}
+
+// addChild adds a process that a pretend process started. The child runs,
+// and no engine answers for it, as adopt does.
+func (p *fakeProcs) addChild(parent, child proc.Identity) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.procs[child] = &fakeProc{id: child, done: make(chan struct{})}
+	p.children[parent] = append(p.children[parent], child)
 }
 
 func (p *fakeProcs) Wait(ctx context.Context, id proc.Identity) (int, bool, error) {
@@ -837,6 +897,12 @@ func buildHarness(t *testing.T, layout config.Layout, clock *stepClock, procs *f
 	h.m = m
 	t.Cleanup(h.close)
 	return h
+}
+
+// noBootID makes the fleet unable to read the boot ID: an error, not an
+// empty text.
+func noBootID(d *Deps) {
+	d.BootID = func() (string, error) { return "", errors.New("no boot ID in this test") }
 }
 
 // onBoot makes the fleet see the given run of the system.

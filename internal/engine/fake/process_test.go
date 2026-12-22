@@ -623,6 +623,34 @@ func TestOrphanWorkerEndsWhenItsBoundPasses(t *testing.T) {
 	eventually(t, "the worker to end", func() bool { return !pidAlive(pid) })
 }
 
+// TestAnEarlyWorkerRunsBeforeTheEngineIsReady starts the worker when the
+// engine listens, long before the load ends. The fleet tests need a worker
+// that a read of the process tree can find before the engine is ready.
+func TestAnEarlyWorkerRunsBeforeTheEngineIsReady(t *testing.T) {
+	c := startTestProgram(t, EarlyWorkerArg,
+		"--"+optHost, "127.0.0.1", "--"+optPort, "0", "--"+optModel, testModel,
+		"--"+optKeyFile, writeKeyFile(t, testKey+"\n"),
+		"--"+optLoadTime, "30", "--"+optContext, "4096",
+		"--"+optMaxLifetime, strconv.FormatFloat(testLifetime.Seconds(), 'f', -1, 64),
+	)
+	var pid int
+	eventually(t, "the worker to be named", func() bool {
+		pid = workerPID(c.log)
+		return pid > 0
+	})
+	if pid == c.cmd.Process.Pid {
+		t.Fatalf("the worker has the PID of the engine: %d", pid)
+	}
+	if !pidAlive(pid) {
+		t.Fatalf("the worker %d ended before the test looked:\n%s", pid, c.log.String())
+	}
+	select {
+	case code := <-c.exit:
+		t.Fatalf("the engine ended with code %d before it was ready:\n%s", code, c.log.String())
+	default:
+	}
+}
+
 func TestWorkerEndsByItselfWhenItsBoundPasses(t *testing.T) {
 	c := startTestProgram(t, workerArg, "--"+optMaxLifetime, "0.2")
 	start := time.Now()

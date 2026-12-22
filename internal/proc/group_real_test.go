@@ -139,3 +139,37 @@ func TestStopOfAGroupEndsTheFirstProcessAndItsChild(t *testing.T) {
 		t.Error("the first process or its child runs after Stop")
 	}
 }
+
+// A new Manager ends a process of a tree whose first process has ended. The
+// identity of the process goes through JSON, as a saved identity does, and a
+// wrong creation stamp ends nothing.
+func TestANewManagerEndsAProcessOfAnEarlierTree(t *testing.T) {
+	m := testManager(t)
+	root, leaf, _ := startTree(t, m, modeIgnore)
+	if err := m.sys.kill(root); err != nil {
+		t.Fatalf("kill the first process: %v", err)
+	}
+	waitUntil(t, "the first process has ended", func() bool { return !m.Alive(root) })
+
+	saved, err := json.Marshal(leaf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back Identity
+	if err := json.Unmarshal(saved, &back); err != nil {
+		t.Fatal(err)
+	}
+	fresh := testManager(t)
+	wrong := back
+	wrong.Created++
+	if err := fresh.Stop(testContext(t), wrong, StopOptions{}); !errors.Is(err, ErrIdentityMismatch) {
+		t.Fatalf("Stop with a wrong creation stamp = %v; want ErrIdentityMismatch", err)
+	}
+	if !m.Alive(leaf) {
+		t.Fatal("the leaf ended with a wrong identity")
+	}
+	if err := fresh.Stop(testContext(t), back, StopOptions{}); err != nil {
+		t.Fatalf("Stop with the saved identity = %v; want nil", err)
+	}
+	waitUntil(t, "the leaf has ended", func() bool { return !fresh.Alive(leaf) })
+}

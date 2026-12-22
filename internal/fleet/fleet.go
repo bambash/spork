@@ -202,7 +202,10 @@ type Manager struct {
 	environ  func() []string
 	// boot names this run of the system. It is empty when it is not known.
 	// New sets it, and it never changes.
-	boot        string
+	boot string
+	// bootless says that the system needs no boot ID: its creation stamps are
+	// dates. It is false when the boot ID could not be read. New sets it.
+	bootless    bool
 	log         *slog.Logger
 	stopOnClose bool
 	inFlight    func(instanceID string) int
@@ -312,7 +315,7 @@ type queued struct {
 // instance is one engine start.
 //
 // The mutex of the Manager guards snap, stopAsked, stopErr, retrying,
-// changed, lastEvent and inFlightDue. The other fields are set before any other goroutine can reach
+// changed, lastEvent, inFlightDue and tree. The other fields are set before any other goroutine can reach
 // the instance, and they never change.
 type instance struct {
 	// id is the ID of the instance, and started is when its process
@@ -357,6 +360,9 @@ type instance struct {
 	// boot names the run of the system in which the process started, or is
 	// empty.
 	boot string
+	// tree holds the processes that descend from the first process, as
+	// recordTree read them last. The slice is replaced and never changed.
+	tree []proc.Identity
 	// fromStart says that identity is a root that Procs.Start made.
 	fromStart    bool
 	stopRule     engine.StopRule
@@ -471,6 +477,7 @@ func New(deps Deps) (*Manager, error) {
 		boot = ""
 	}
 	m.boot = boot
+	m.bootless = err == nil && boot == ""
 	if m.inFlight == nil {
 		m.inFlight = func(string) int { return 0 }
 	}
@@ -719,8 +726,8 @@ func (m *Manager) Close(ctx context.Context) error {
 	if ctx.Err() != nil {
 		m.closeBy = now
 	}
-	var stopping []*instance
-	marked := false
+	var stopping, kept []*instance
+	dirty := false
 	for _, in := range m.list {
 		if !isActive(in.snap.State) {
 			continue
@@ -731,7 +738,10 @@ func (m *Manager) Close(ctx context.Context) error {
 		keep := in.snap.State == apitypes.InstanceReady && !m.stopOnClose
 		if !keep && !in.stopAsked {
 			m.markStopLocked(in, now)
-			marked = true
+			dirty = true
+		}
+		if keep && !in.stopAsked {
+			kept = append(kept, in)
 		}
 		if in.stopAsked {
 			stopping = append(stopping, in)
@@ -739,7 +749,15 @@ func (m *Manager) Close(ctx context.Context) error {
 	}
 	m.mu.Unlock()
 
-	if marked {
+	// The next daemon needs the processes of now: a child can start after ready.
+	if ctx.Err() == nil {
+		for _, in := range kept {
+			if m.recordTree(in) {
+				dirty = true
+			}
+		}
+	}
+	if dirty {
 		m.commit()
 	}
 	var err error
