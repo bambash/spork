@@ -494,7 +494,7 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
     const name = current.model.name;
     const decide = (cancel: LoadWait["cancel"]): void => {
       const now = waits.get();
-      if (now !== null && now.instance?.id === instance.id) {
+      if (now !== null && now.key === key && now.stopped && now.instance?.id === instance.id) {
         waits.set({ ...now, cancel });
       }
     };

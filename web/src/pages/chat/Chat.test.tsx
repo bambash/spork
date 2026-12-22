@@ -2918,6 +2918,7 @@ describe("the smaller points of a message to any model", () => {
       await settle();
       expect(button).toHaveAccessibleName("Stop");
       expect(lineText("Stopping the load")).toBeDefined();
+      expect(within(screen.getByRole("log")).getByText("Stopping the load")).toBeInTheDocument();
       expect(await message()).toHaveAttribute("readonly");
       fireEvent.keyDown(await message(), { key: "Enter" });
       expect(daemon.starts).toHaveLength(1);
