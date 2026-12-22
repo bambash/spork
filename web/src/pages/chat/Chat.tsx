@@ -30,7 +30,6 @@ import { RenameConversation } from "./RenameConversation";
 import { ReplaceReply } from "./ReplaceReply";
 import { animationFrame, type FrameScheduler } from "./replyReader";
 import { SaveNotice } from "./SaveNotice";
-import { modelOf } from "./stored";
 import { useWide } from "./useWide";
 import styles from "./Chat.module.css";
 
@@ -215,7 +214,7 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
 
   // A failed read keeps the last data, so the page must not keep the old model.
   const instances = fleet.isError ? [] : (fleet.data?.instances ?? []);
-  const ready = chooseTarget(instances, open.chosen, modelOf(state.exchanges));
+  const ready = chooseTarget(instances, open.chosen, state.model);
   const target: ChatTarget | null = ready;
   // The rows of the model list. The button of the box names the chosen one.
   const models = modelRows(instances, ready);

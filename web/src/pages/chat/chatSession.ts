@@ -22,7 +22,7 @@ import { NO_SETTINGS, sameSettings } from "./chatSettings";
 import { chatRequest, streamChat, type ChatOutcome } from "./chatStream";
 import { historyOf, type Exchange } from "./exchange";
 import type { FrameScheduler } from "./replyReader";
-import { exchangesOf, isConversationId, messagesOf, modelOf, titleOf } from "./stored";
+import { exchangesOf, isConversationId, messagesOf, titleOf } from "./stored";
 
 // A write that gets no answer must end, or the next one never starts.
 const WRITE_WAIT_MS = 30_000;
@@ -48,6 +48,8 @@ export interface ChatSessionState {
   /** The ID that the daemon gave, or null before the first save. */
   readonly id: string | null;
   readonly title: string;
+  /** The name of the model that the last message went to, or an empty string. Every save stores it. */
+  readonly model: string;
   /** The settings of the conversation. A message counts them from the time it is sent. */
   readonly settings: ConversationSettings;
   readonly exchanges: readonly Exchange[];
@@ -143,6 +145,7 @@ export class ChatSession {
     this.#state = {
       id,
       title: "",
+      model: "",
       settings: NO_SETTINGS,
       exchanges: [],
       streaming: false,
@@ -220,6 +223,7 @@ export class ChatSession {
     const title = automatic ? titleOf(text, this.#untitled) : this.#state.title;
     this.#set({
       title,
+      model: target.model_name,
       exchanges: [
         ...kept,
         { id, prompt: text, modelName: target.model_name, thinking: "", text: "", outcome: "streaming" },
@@ -344,7 +348,7 @@ export class ChatSession {
     const request = {
       revision: this.#revision,
       title,
-      model: modelOf(exchanges),
+      model: this.#state.model,
       settings: this.#state.settings,
       messages: messagesOf(exchanges),
     } satisfies ConversationSaveRequest;
@@ -402,7 +406,14 @@ export class ChatSession {
       const exchanges = exchangesOf(answer, this.#nextId);
       this.#nextId += exchanges.length;
       this.#written = this.#wanted;
-      this.#set({ title: answer.title, settings: answer.settings, exchanges, load: { kind: "ready" }, trouble: null });
+      this.#set({
+        title: answer.title,
+        model: answer.model,
+        settings: answer.settings,
+        exchanges,
+        load: { kind: "ready" },
+        trouble: null,
+      });
     } catch (error) {
       if (again) {
         this.#set({ trouble: isNotFound(error) ? { kind: "deleted" } : { kind: "changed", error } });
@@ -456,8 +467,7 @@ export class ChatSession {
 
   // Sends the state of the exchanges: a POST for a new conversation, a PUT with the revision otherwise.
   async #write(): Promise<void> {
-    const { id, title, settings, exchanges } = this.#state;
-    const model = modelOf(exchanges);
+    const { id, title, model, settings, exchanges } = this.#state;
     const messages = messagesOf(exchanges);
     if (id === null) {
       const request = { title, model, settings, messages } satisfies ConversationCreateRequest;
