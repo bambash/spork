@@ -1,9 +1,7 @@
 package gateway
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -750,7 +748,7 @@ func (d *Demand) anyHeld() bool {
 // and one more every KeepAlive until the model is ready. Any other request
 // waits up to LoadWait, then gets the retry answer. wait returns when the
 // model is ready, when its load failed, or when its context ends.
-func (g *Gateway) serveLoad(w http.ResponseWriter, r *http.Request, c *call, route string, body []byte, name string, wait func(ctx context.Context) error) {
+func (g *Gateway) serveLoad(w http.ResponseWriter, r *http.Request, c *call, route string, body *heldBody, name string, stream bool, wait func(ctx context.Context) error) {
 	d := g.demand
 	g.loadBegins(w)
 	ctx, cancel := context.WithCancel(r.Context())
@@ -760,7 +758,6 @@ func (g *Gateway) serveLoad(w http.ResponseWriter, r *http.Request, c *call, rou
 	result := make(chan error, 1)
 	go func() { result <- wait(ctx) }()
 
-	stream := wantsStream(body)
 	var limit, tick <-chan struct{}
 	if stream {
 		startStream(w)
@@ -825,7 +822,7 @@ func (g *Gateway) serveLoad(w http.ResponseWriter, r *http.Request, c *call, rou
 
 // forwardLoaded sends the request to the instance that the load made
 // ready.
-func (g *Gateway) forwardLoaded(w http.ResponseWriter, r *http.Request, c *call, route string, body []byte, name string, stream bool) {
+func (g *Gateway) forwardLoaded(w http.ResponseWriter, r *http.Request, c *call, route string, body *heldBody, name string, stream bool) {
 	g.loadEnds(w)
 	t, p := g.pick(name, true)
 	if p != nil || !g.demand.acquire(t.InstanceID) {
@@ -903,17 +900,6 @@ func failedLoadProblem(f *LoadFailure) problem {
 	return problem{http.StatusServiceUnavailable, codeLoadFailed,
 		"Spork could not load the model in the model field: the failure class is " + class + "." + reason +
 			" The Spork workbench shows the log."}
-}
-
-// wantsStream reports whether the body asks for a stream: its top-level
-// field "stream" is true. The key must match exactly, as in findModel, and
-// the last of two equal keys counts.
-func wantsStream(body []byte) bool {
-	var top map[string]json.RawMessage
-	if err := json.Unmarshal(body, &top); err != nil {
-		return false
-	}
-	return bytes.Equal(bytes.TrimSpace(top["stream"]), []byte("true"))
 }
 
 // startStream sends the head of a stream before the engine answers.
