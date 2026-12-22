@@ -118,6 +118,8 @@ class PrepFake {
   overviewError: { status: number; code: string; message: string } | null = null;
   /** The blockers that the plan route answers. */
   blockers: PrepBlocker[] = [];
+  /** Fields that the plan route changes in the plan it answers. */
+  planPatch: Partial<PrepPlan> = {};
   /** Set to refuse the start with this error. */
   refuseStart: { status: number; code: string; detail?: Record<string, unknown> } | null = null;
   /** Set to hold every start and cancel until the promise resolves. */
@@ -145,7 +147,7 @@ class PrepFake {
       }
       if (route === "POST /api/v1/prep/plan" && body !== null) {
         this.plans.push(body);
-        return json(200, plan(body, this.blockers));
+        return json(200, { ...plan(body, this.blockers), ...this.planPatch });
       }
       if (route === "POST /api/v1/prep/jobs" && body !== null) {
         if (this.gate !== null) {
@@ -243,6 +245,21 @@ describe("PrepSection", () => {
     expect(screen.getByText(LONG)).toBeInTheDocument();
     expect(screen.getByText("This recipe has not been tested on an RTX Spark yet.")).toBeInTheDocument();
     expect(screen.getByText("The source model files do not change.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Start prep" })).toBeEnabled();
+  });
+
+  test("on Linux the need of the RAM is not known, and the start stays enabled", async () => {
+    const user = userEvent.setup();
+    const prep = new PrepFake();
+    prep.planPatch = { need_ram_bytes: 0, notices: ["ram_floor_unmeasured"] };
+    await renderPrep(prep);
+    await user.click(await screen.findByRole("button", { name: "Check" }));
+    expect(
+      await screen.findByText(
+        "Little memory is free. Spork has not measured how much a conversion needs on Linux, so it can run out of memory.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Free memory needed").closest("div")).toHaveTextContent("Not known");
     expect(screen.getByRole("button", { name: "Start prep" })).toBeEnabled();
   });
 

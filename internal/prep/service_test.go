@@ -739,3 +739,58 @@ func TestPlanReportsAnUnreadableConfig(t *testing.T) {
 		t.Errorf("file = %v, want config.json", detail["file"])
 	}
 }
+
+// TestPlanOnLinuxWarnsAboutLowRAM checks that the RAM floor is a notice on Linux and
+// a blocker on Windows, and that the need of a conversion is not known on Linux.
+func TestPlanOnLinuxWarnsAboutLowRAM(t *testing.T) {
+	tests := []struct {
+		name   string
+		system apitypes.MemorySystem
+		avail  int64
+		code   string
+		notice bool
+		need   int64
+	}{
+		{"linux, low RAM", apitypes.MemorySystemLinux, 1 << 30, "", true, 0},
+		{"linux, enough RAM", apitypes.MemorySystemLinux, 64 << 30, "", false, 0},
+		{"windows, low RAM", "", 1 << 30, apitypes.CodePrepRAMLow, false, 8 << 30},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t, nil, func(_ *Options, h *harness) { h.system = tt.system })
+			h.mem.avail = tt.avail
+			plan, err := h.svc.Plan(context.Background(), h.request())
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch {
+			case tt.code == "" && len(plan.Blockers) != 0:
+				t.Fatalf("blockers = %+v, want none", plan.Blockers)
+			case tt.code != "" && (len(plan.Blockers) != 1 || plan.Blockers[0].Code != tt.code):
+				t.Fatalf("blockers = %+v, want exactly %s", plan.Blockers, tt.code)
+			}
+			if got := slices.Contains(plan.Notices, apitypes.PrepNoticeRAMFloorUnmeasured); got != tt.notice {
+				t.Errorf("notices %v: the RAM floor notice = %v, want %v", plan.Notices, got, tt.notice)
+			}
+			if plan.NeedRAMBytes != tt.need {
+				t.Errorf("NeedRAMBytes = %d, want %d", plan.NeedRAMBytes, tt.need)
+			}
+		})
+	}
+}
+
+// TestStartOnLinuxWithLowRAMIsNotRefused checks that a start on Linux runs with the
+// RAM floor below the reading, because the floor only gives a notice there.
+func TestStartOnLinuxWithLowRAMIsNotRefused(t *testing.T) {
+	release := make(chan struct{})
+	h := newHarness(t, releasedConverter(0, release), func(_ *Options, h *harness) {
+		h.system = apitypes.MemorySystemLinux
+		h.mem.avail = 1 << 30
+	})
+	if _, err := h.svc.Start(context.Background(), h.request()); err != nil {
+		t.Fatalf("Start on Linux with low RAM: %v", err)
+	}
+	<-h.procs.started
+	close(release)
+	<-h.ended
+}

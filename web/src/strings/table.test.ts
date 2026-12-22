@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { table, translate, type Entry, type StringKey } from "./index";
+import { linuxTable, table, translate, type Entry, type StringKey } from "./index";
 
 const entries = Object.entries(table) as [StringKey, Entry][];
 const flavoured = entries.filter(
@@ -214,5 +214,67 @@ describe("translate", () => {
       expect(translate(key, true), key).toBe(text);
       expect(translate(key, false), key).toBe(text);
     }
+  });
+});
+
+// The words that name a fact of Windows. A Linux word must not hold them.
+const windowsFact = /\bWindows\b|page file|\bdrive\b/i;
+
+// The keys whose Windows words name a fact that the daemon never sends on Linux, so no
+// Linux word is needed. Each one has its reason.
+const windowsOnly: Readonly<Record<string, string>> = {
+  "serve.fit.reason.page_file_below_share": "the fit of Linux has no page file limit, so the reason is never sent",
+  "serve.fit.step.larger_page_file": "the step for a page file is never sent on Linux; Linux sends the step for free RAM",
+};
+
+describe("the Linux words", () => {
+  test("name no Windows fact", () => {
+    for (const [key, text] of Object.entries(linuxTable)) {
+      expect(text, key).not.toMatch(windowsFact);
+    }
+  });
+
+  test("replace every entry of the table that names a Windows fact, or have an exception", () => {
+    for (const [key, entry] of entries) {
+      if (!forms(entry).some((text) => windowsFact.test(text))) {
+        continue;
+      }
+      if (key in windowsOnly) {
+        expect(linuxTable[key], key).toBeUndefined();
+        continue;
+      }
+      expect(linuxTable[key], key).toBeDefined();
+    }
+  });
+
+  test("the exceptions are keys of the table, each with its reason", () => {
+    for (const [key, reason] of Object.entries(windowsOnly)) {
+      expect(table, key).toHaveProperty([key]);
+      expect(reason.trim(), key).not.toBe("");
+    }
+  });
+
+  test.each(Object.entries(linuxTable))("%s has a Linux word with the same marks, in clean text", (key, text) => {
+    const entry = table[key as StringKey];
+    expect(typeof entry, key).toBe("string");
+    const marks = (value: string): string[] => [...value.matchAll(/\{(\w+)\}/g)].map((m) => m[1] ?? "").sort();
+    expect(marks(text), key).toEqual(marks(entry as string));
+    expect(text, key).toBe(text.trim());
+    expect(text, key).not.toContain("!");
+    expect(text, key).not.toMatch(/ {2}/);
+  });
+
+  test("translate picks the Linux word only on Linux", () => {
+    expect(translate("machine.ram", false)).toBe("Windows RAM");
+    expect(translate("machine.ram", false, undefined, false)).toBe("Windows RAM");
+    expect(translate("machine.ram", false, undefined, true)).toBe("RAM");
+    expect(translate("nav.home", false, undefined, true)).toBe("Home");
+  });
+
+  test("a Linux word still fills its marks, and plain speech gives the twin of a key without one", () => {
+    expect(translate("prep.blocker.prep_ram_low", false, { available: "1 GB", need: "8 GB" }, true)).toBe(
+      "The system has 1 GB of free memory. Prep needs 8 GB.",
+    );
+    expect(translate("pass.empty", true, undefined, true)).toBe("Nothing is loaded");
   });
 });
