@@ -2,6 +2,7 @@ package basalt
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"path/filepath"
@@ -227,5 +228,124 @@ func TestPromptProgressComesFromHealthLoading(t *testing.T) {
 	}
 	if old.HasFeature(engine.FeaturePromptProgress) {
 		t.Error("a build without --health-loading has the prompt-progress feature")
+	}
+}
+
+// linuxCaps returns the capabilities of the recorded build on Linux.
+func linuxCaps(t testing.TB) engine.Capabilities {
+	t.Helper()
+	a := New(Options{GOOS: "linux", Runner: buildRunner(t, "v0.8.0", mainHelp(t), serveHelp(t)), Environ: func() []string { return nil }})
+	caps, err := a.Capabilities(context.Background(), installationOf(testRoot(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return caps
+}
+
+// TestLinuxOffersIdleSleep checks the setting that Linux adds, and that the
+// build of Linux holds no other option than the build of Windows.
+func TestLinuxOffersIdleSleep(t *testing.T) {
+	a := New(Options{GOOS: "linux", Runner: buildRunner(t, "v0.8.0", mainHelp(t), serveHelp(t)), Environ: func() []string { return nil }})
+	caps := linuxCaps(t)
+	if !caps.HasOption("idle-sleep") {
+		t.Fatal("the Linux capabilities lack idle-sleep")
+	}
+	st, ok := a.Schema(caps).Lookup("idle-sleep")
+	if !ok {
+		t.Fatal("the schema of Linux lacks idle-sleep")
+	}
+	if st.Type != engine.TypeInt || st.Group != engine.GroupAdvanced || st.Unit != "s" {
+		t.Errorf("idle-sleep = type %v, group %v, unit %q; want an advanced whole number in seconds", st.Type, st.Group, st.Unit)
+	}
+	if lo, ok := st.Min.Get(); !ok || lo != 0 {
+		t.Errorf("idle-sleep minimum = %v, %v; want 0", lo, ok)
+	}
+	if def, ok := st.Default.AsInt(); !ok || def != 0 {
+		t.Errorf("idle-sleep default = %v, %v; want 0", def, ok)
+	}
+	for _, name := range []string{"model-cache-mib", "shared-expert-arena"} {
+		if caps.HasOption(name) {
+			t.Errorf("the Linux capabilities hold %q", name)
+		}
+		if _, ok := a.Schema(caps).Lookup(name); ok {
+			t.Errorf("the Linux schema offers %q", name)
+		}
+	}
+	// The Linux build holds the options of the Windows build and idle-sleep.
+	var without []string
+	for _, name := range caps.Options {
+		if name != "idle-sleep" {
+			without = append(without, name)
+		}
+	}
+	if want := capsOf(t).Options; !slices.Equal(without, want) {
+		t.Errorf("the Linux options without idle-sleep differ from the Windows options:\n%v\n%v", without, want)
+	}
+}
+
+// TestIdleSleepArgumentsOnLinux checks the launch plan of Linux. With no saved
+// value the plan is the plan of Windows: no argument for idle-sleep. With a
+// value it carries the value as an option before the managed tail, and the
+// model entry of the settings file holds it, never the server block.
+func TestIdleSleepArgumentsOnLinux(t *testing.T) {
+	ctx := context.Background()
+	linux := New(Options{GOOS: "linux", Runner: buildRunner(t, "v0.8.0", mainHelp(t), serveHelp(t)), Environ: func() []string { return nil }})
+	base := validRequest(t)
+	winPlan, err := New(Options{}).Plan(ctx, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := base
+	req.Capabilities = linuxCaps(t)
+	plan, err := linux.Plan(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(plan.Args, winPlan.Args) {
+		t.Errorf("Linux args without idle-sleep:\n%q\nwant\n%q", plan.Args, winPlan.Args)
+	}
+	if slices.Contains(plan.Args, "--idle-sleep") {
+		t.Error("the plan of Linux has an argument for idle-sleep without a saved value")
+	}
+
+	req.Options = engine.Options{
+		"max-context": engine.Int(32768), "kv": engine.String("int8"), "idle-sleep": engine.Int(300),
+	}
+	plan, err = linux.Plan(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.Index(plan.Args, "--idle-sleep")
+	if i < 0 || i+1 >= len(plan.Args) || plan.Args[i+1] != "300" {
+		t.Fatalf("args = %q, want --idle-sleep 300", plan.Args)
+	}
+	if i >= len(plan.Args)-plan.ManagedArgs {
+		t.Error("--idle-sleep sits in the managed tail")
+	}
+
+	// The settings file of a check writes the setting in the model entry.
+	text, err := renderConfig(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Server map[string]any   `json:"server"`
+		Models []map[string]any `json:"models"`
+	}
+	if err := json.Unmarshal([]byte(text), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Models) != 1 || doc.Models[0]["idle-sleep"] != float64(300) {
+		t.Errorf("the model entry = %v, want idle-sleep 300", doc.Models)
+	}
+	if _, ok := doc.Server["idle-sleep"]; ok {
+		t.Error("the server block holds idle-sleep")
+	}
+
+	// On Windows the option is unknown, so a plan with it is refused.
+	req.Capabilities = capsOf(t)
+	if _, err := New(Options{}).Plan(ctx, req); !engine.HasCode(err, engine.CodeOptionUnknown) {
+		t.Errorf("Plan on Windows with idle-sleep: %v, want %q", err, engine.CodeOptionUnknown)
 	}
 }
