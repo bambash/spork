@@ -32,7 +32,6 @@ import { Section } from "../../ui/Section";
 import { Spinner } from "../../ui/Spinner";
 import { Table, TBody, TD, TH, THead, TR } from "../../ui/Table";
 import { TextField } from "../../ui/TextField";
-import { PageActions } from "../../shell/Page";
 import { useVitals } from "../../vitals/vitalsData";
 import { CancelDownload } from "../discover/CancelDownload";
 import { DOWNLOADS_FEATURE, useDownloadAction, useHubDownloads } from "../discover/downloadData";
@@ -841,10 +840,11 @@ export function Models() {
   return (
     <div className={styles.models}>
       {/* Plain, not primary: a Load or an Unload of a row is the action of the page. The header does not compete with it. */}
+      {/* The first line of the tab, not the page head: the head keeps the same height on every tab. */}
       {all.length > 0 || jobs.length > 0 ? (
-        <PageActions>
+        <div className={styles.addRow}>
           <Button onClick={() => navigate("/models/discover")}>{t("action.addModel")}</Button>
-        </PageActions>
+        </div>
       ) : null}
       <Section title={t("models.list.title")}>
         <div ref={resultRef} tabIndex={-1} className={styles.result}>

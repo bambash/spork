@@ -76,13 +76,16 @@ function RoutePage({ route }: { readonly route: RouteEntry }) {
 /**
  * After the user picks another page, the view starts at the top and the page
  * title takes the focus. A screen reader then reads the new title, and the
- * next Tab goes into the page. The first page load keeps the browser's own
+ * next Tab goes into the page. A first load keeps the browser's own focus,
+ * except an old address: its redirect is a navigation, so the title takes the
  * focus. A step through the history keeps the scroll position that the
  * browser restores.
  *
- * A tab that opened the address keeps the focus, and the page does not move:
- * the arrow keys go on from it. Back and Forward leave the focus on the
- * title, because the tab that has the focus is then no longer open.
+ * A tab that opened the address keeps the focus: the arrow keys go on from
+ * it. A scrolled page can still return to the top on a change of tab, because
+ * the panel of the new tab is empty while its view reads its data. Back and
+ * Forward leave the focus on the title, because the tab that has the focus is
+ * then no longer open.
  */
 function useFocusOnNavigation(): void {
   const [location] = useLocation();
@@ -117,7 +120,7 @@ function useFocusOnNavigation(): void {
       throughHistory.current = false;
       return;
     }
-    // A tab that opened the address keeps the focus: the arrow keys go on from it, and the page does not move.
+    // A tab that opened the address keeps the focus: the arrow keys go on from it. The page may still return to the top, see above.
     const focused = document.activeElement;
     if (focused?.getAttribute("role") === "tab" && focused.getAttribute("aria-selected") === "true") {
       throughHistory.current = false;

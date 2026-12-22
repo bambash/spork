@@ -125,6 +125,15 @@ describe("the Models page", () => {
     }
   });
 
+  test("a click on a tab keeps the focus on that tab, without a scroll", async () => {
+    const user = userEvent.setup();
+    renderBrowserAt("/models");
+    await user.click(tabNamed("Discover"));
+    await waitFor(() => expect(window.location.pathname).toBe("/models/discover"));
+    expect(document.activeElement).toBe(tabNamed("Discover"));
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
   test("a press on the open tab adds no history entry", async () => {
     const user = userEvent.setup();
     const history = renderMemoryAt("/models");
@@ -152,7 +161,10 @@ describe("the Models page", () => {
   test("Add a model opens the Discover tab, and the title takes the focus", async () => {
     const user = userEvent.setup();
     renderBrowserAt("/models");
-    await user.click(await screen.findByRole("button", { name: "Add a model" }));
+    const add = await screen.findByRole("button", { name: "Add a model" });
+    // The action is the first line of the tab, not part of the page head.
+    expect(within(panelOf("On this machine")).getByRole("button", { name: "Add a model" })).toBe(add);
+    await user.click(add);
     expect(window.location.pathname).toBe("/models/discover");
     expect(tabNamed("Discover")).toHaveAttribute("aria-selected", "true");
     expect(pageHeading()).toHaveFocus();

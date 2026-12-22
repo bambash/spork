@@ -2,6 +2,14 @@
   max-width: var(--content-max);
 }
 
+/* The first section of a tab draws a rule 16 px under the tab list, and the
+   tab list already has its own rule. The tabs keep the one rule of the list.
+   A section inside another section keeps its rule. */
+.tabs [role="tabpanel"] section:not(section section):first-of-type {
+  border-top: 0;
+  padding-top: 0;
+}
+
 /* A narrow window: a smaller gap keeps the three tabs in one row. */
 @media (max-width: 40rem) {
   .tabs > [role="tablist"] {
