@@ -8,6 +8,7 @@ import { QueryClient, type QueryKey } from "@tanstack/react-query";
 
 import type { EventStream } from "./events";
 import {
+  TopicChats,
   TopicEngineInstall,
   TopicEngineInstallFinished,
   TopicFleetInstance,
@@ -82,6 +83,10 @@ export const queryKeys = {
   catalog: ["catalog"],
   /** GET /api/v1/notifications: the list, newest first, with the unread count. */
   notifications: ["notifications"],
+  /** GET /api/v1/chats: the conversations without their messages, and whether they are kept. */
+  chats: ["chats"],
+  /** GET /api/v1/settings/chat. */
+  chatSettings: ["settings.chat"],
 } as const satisfies Record<string, QueryKey>;
 
 /**
@@ -108,6 +113,8 @@ export const topicQueries: Readonly<Record<string, readonly QueryKey[]>> = {
   [TopicEngineInstall]: [queryKeys.engineInstalls],
   // An install that ended: the copies and the releases change too.
   [TopicEngineInstallFinished]: [queryKeys.engineInstalls, queryKeys.engines, queryKeys.engineReleases],
+  // A conversation was made, saved or deleted, or the setting changed.
+  [TopicChats]: [queryKeys.chats, queryKeys.chatSettings],
 };
 
 /**

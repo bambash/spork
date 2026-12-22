@@ -15,7 +15,8 @@ import { Markdown } from "./Markdown";
 import styles from "./ExchangeView.module.css";
 
 // The line under a reply: the wait, the speed, the reason it stopped, or the failure.
-function replyNote(t: Translate, outcome: ChatOutcome | "streaming", waiting: boolean): ReactNode {
+// A restored reply has no live announcement, and a stored failure has no text.
+function replyNote(t: Translate, outcome: ChatOutcome | "streaming", waiting: boolean, restored: boolean): ReactNode {
   if (outcome === "streaming") {
     return waiting ? (
       <p className={styles.quiet}>
@@ -41,14 +42,14 @@ function replyNote(t: Translate, outcome: ChatOutcome | "streaming", waiting: bo
       return <p className={styles.quiet}>{t("chat.stopped")}</p>;
     case "cut":
       return (
-        <Notice kind="caution" live title={t("chat.cut.title")}>
+        <Notice kind="caution" live={!restored} title={t("chat.cut.title")}>
           {t("chat.cut.body")}
         </Notice>
       );
     case "failed":
       return (
-        <Notice kind="failure" live title={t("chat.failed.title")}>
-          {messageOf(t, outcome.error)}
+        <Notice kind="failure" live={!restored} title={t("chat.failed.title")}>
+          {restored ? t("chat.failed.restored") : messageOf(t, outcome.error)}
         </Notice>
       );
   }
@@ -108,40 +109,51 @@ export const ExchangeView = memo(function ExchangeView({
   // A reply stopped before its first word is not shown. Its message shows as not answered instead.
   const dropped = exchange.outcome !== "streaming" && exchange.outcome.kind === "stopped" && !hasReply;
   const unanswered = !live && !hasReply;
+  const restored = exchange.restored === true;
   return (
     <>
-      <li className={styles.user}>
-        <p className="visually-hidden">{t("chat.you")}</p>
-        <p ref={promptRef} className={styles.bubble}>
-          {exchange.prompt}
-        </p>
-        {unanswered ? (
-          <div className={styles.unanswered}>
-            <p className={styles.quiet}>{t("chat.unanswered")}</p>
-            <Button size="small" variant="quiet" disabled={streaming} onClick={() => onSendAgain(exchange)}>
-              {t("action.sendAgain")}
-            </Button>
+      {/* A reply stored without its prompt has no user message to draw. */}
+      {exchange.prompt === "" ? null : (
+        <li className={styles.user}>
+          <p className="visually-hidden">{t("chat.you")}</p>
+          <p ref={promptRef} className={styles.bubble}>
+            {exchange.prompt}
+          </p>
+          {unanswered ? (
+            <div className={styles.unanswered}>
+              <p className={styles.quiet}>{t("chat.unanswered")}</p>
+              <Button size="small" variant="quiet" disabled={streaming} onClick={() => onSendAgain(exchange)}>
+                {t("action.sendAgain")}
+              </Button>
+            </div>
+          ) : null}
+          <div className={styles.actions} data-shown={(last && unanswered) || undefined}>
+            <CopyButton text={exchange.prompt} target={promptRef} clipboard={clipboard} />
           </div>
-        ) : null}
-        <div className={styles.actions} data-shown={(last && unanswered) || undefined}>
-          <CopyButton text={exchange.prompt} target={promptRef} clipboard={clipboard} />
-        </div>
-      </li>
+        </li>
+      )}
       {dropped ? null : (
         <li className={styles.reply}>
-          <p className={styles.who}>{exchange.modelName}</p>
+          {/* A reply read back does not know its model, unless it is the last one. The name is never a guess. */}
+          <p className={styles.who}>{exchange.modelName !== "" ? exchange.modelName : t("chat.reply.label")}</p>
           {thinking !== "" ? <Thinking text={thinking} live={live && !hasReply} /> : null}
           {hasReply ? (
             <div ref={replyRef} className={styles.text}>
               <Markdown text={parts.reply} />
             </div>
           ) : null}
-          {replyNote(t, exchange.outcome, live && !hasReply && thinking === "")}
+          {replyNote(t, exchange.outcome, live && !hasReply && thinking === "", restored)}
           {!live && hasReply ? (
             <div className={styles.actions} data-shown={last || undefined}>
               <CopyButton text={parts.reply} target={replyRef} clipboard={clipboard} />
               {last ? (
-                <IconButton label={t("action.tryAgain")} variant="quiet" size="small" onClick={() => onTryAgain(exchange)}>
+                <IconButton
+                  label={t("action.tryAgain")}
+                  variant="quiet"
+                  size="small"
+                  disabled={streaming}
+                  onClick={() => onTryAgain(exchange)}
+                >
                   <IconRetry size={16} />
                 </IconButton>
               ) : null}
