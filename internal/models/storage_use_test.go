@@ -1,10 +1,15 @@
 package models
 
 import (
+	"bytes"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/bambash/spork/internal/store"
 )
 
 // useClock is a clock that a test moves.
@@ -101,5 +106,53 @@ func TestUseLogStartsEmptyAfterABrokenFile(t *testing.T) {
 	}
 	if got := OpenUseLog(path, clock.now, nil).Last(); len(got) != 1 {
 		t.Errorf("record after a write = %v, want one use", got)
+	}
+}
+
+// TestUseLogKeepsAFileItCannotRead proves that a record which cannot be read is
+// not written, that the uses of the run wait in memory, and that they join the
+// file when a read succeeds.
+func TestUseLogKeepsAFileItCannotRead(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "model-use.json")
+	clock := &useClock{at: useBase}
+	const first, second = "gguf-tern-9b-0a1b2c3d", "gguf-other-4e5f6a7b"
+	// The file holds a later use of the first model than the run will note.
+	if err := OpenUseLog(path, clock.now, nil).Note(first, useBase.Add(time.Hour), true); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	held := true
+	read := func(p string) ([]byte, error) {
+		if held {
+			return nil, &fs.PathError{Op: "open", Path: p, Err: errors.New("held by another program")}
+		}
+		return os.ReadFile(p)
+	}
+	u := openUseLogWith(store.NewFile(path, store.FileOptions{Damaged: store.ReplaceDamaged, Now: clock.now, ReadFile: read}), clock.now, nil)
+	if err := u.Note(second, useBase.Add(time.Hour), true); err != nil {
+		t.Fatalf("Note while the record is not read: %v", err)
+	}
+	// An older use of the first model than the file's: the file's later time wins.
+	if err := u.Note(first, useBase, false); err != nil {
+		t.Fatalf("Note of an older use while the record is not read: %v", err)
+	}
+	if got, _ := os.ReadFile(path); !bytes.Equal(got, before) {
+		t.Error("the record changed while it could not be read")
+	}
+
+	held = false
+	clock.at = useBase.Add(2 * time.Second)
+	if err := u.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if got := u.Last(); len(got) != 2 || !got[first].Equal(useBase.Add(time.Hour)) || !got[second].Equal(useBase.Add(time.Hour)) {
+		t.Fatalf("after the read, the uses = %v, want both models", got)
+	}
+	if got := OpenUseLog(path, clock.now, nil).Last(); len(got) != 2 {
+		t.Errorf("the file holds %d models after the read, want 2", len(got))
 	}
 }

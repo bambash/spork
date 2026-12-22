@@ -157,12 +157,12 @@ var plainStoreWriters = []plainWriter{
 	{allowedWriter{"internal/fleet/factsfile.go", "savedFacts.set", []string{"store.WriteFileAtomic(path, data, 0o600)"}, "the facts of a model hold no secret"}, "internal/fleet.factsFileBody", nil},
 	{allowedWriter{"internal/fleet/saved.go", "savedSettings.change", []string{"store.WriteFileAtomic(path, data, 0o600)"}, "the saved launch settings hold option values, and an adapter manages its key option itself"}, "internal/fleet.savedFile", nil},
 	{allowedWriter{"internal/fleet/state.go", "Manager.save", []string{"store.WriteJSON(m.statePath(), state, 0o600)"}, "the state of the fleet holds paths of key files and masked command lines, and no key"}, "internal/fleet.stateFile", nil},
-	{allowedWriter{"internal/gateway/keys.go", "Keys.touch", []string{"store.WriteJSON(k.usedPath, kept, 0o600)"}, "the last uses hold key IDs and times"}, dataLocal, nil},
+	{allowedWriter{"internal/gateway/keys.go", "Keys.touch", []string{"store.WriteJSON(path, kept, 0o600)"}, "the last uses hold key IDs and times"}, dataLocal, nil},
 	{allowedWriter{"internal/hub/download.go", "Downloads.downloadFile", []string{"store.WriteFileAtomic(dest, nil, 0o644)"}, "an empty file of a model has no content"}, dataLocal, nil},
 	{allowedWriter{"internal/hub/download.go", "Downloads.saveLocked", []string{"store.WriteJSON(d.stateFile, state, 0o600)"}, "the download jobs hold repositories and progress, and no token"}, "internal/hub.downloadState", nil},
 	{allowedWriter{"internal/hub/download_folder.go", "writeRecord", []string{"store.WriteJSON(filepath.Join(job.Folder, recordName), rec, 0o644)"}, "the record of a download holds file names and checksums"}, "internal/hub.sourceRecord", nil},
-	{allowedWriter{"internal/models/storage_use.go", "UseLog.writeLocked", []string{"store.WriteJSON(u.path, useFile{Uses: u.uses}, 0o600)"}, "the use log holds model IDs and times"}, "internal/models.useFile", nil},
-	{allowedWriter{"internal/notify/notify.go", "Center.saveLocked", []string{"store.WriteFileAtomic(c.path, data, 0o600)"}, "a notification holds no path, secret or prompt"}, "internal/notify.fileForm", nil},
+	{allowedWriter{"internal/models/storage_use.go", "UseLog.writeLocked", []string{"store.WriteJSON(path, useFile{Uses: u.uses}, 0o600)"}, "the use log holds model IDs and times"}, "internal/models.useFile", nil},
+	{allowedWriter{"internal/notify/notify.go", "Center.saveLocked", []string{"store.WriteFileAtomic(path, data, 0o600)"}, "a notification holds no path, secret or prompt"}, "internal/notify.fileForm", nil},
 	{allowedWriter{"internal/prep/state.go", "saveState", []string{"store.WriteJSON(path, st, 0o600)"}, "the state of prep holds jobs and file names"}, "internal/prep.stateFile", nil},
 	{allowedWriter{"internal/tlscert/manager.go", "writeCert", []string{"store.WriteFileAtomic(path, data, fileMode)"}, "a certificate is public"}, "", []string{
 		"internal/tlscert/manager.go Manager.loadOrMakeAuthority: writeCert(m.files.CA, certPEM(a.der))",
@@ -535,7 +535,6 @@ var unguardedWriters = map[string]string{
 	"internal/fleet/reattach.go writeFleetKey":             "a key file that is made once",
 	"internal/fleet/state.go Manager.save":                 "the start is refused",
 	"internal/gateway/keys.go Keys.save":                   "reads before each write and refuses when the read fails",
-	"internal/gateway/keys.go Keys.touch":                  "to be moved to store.File",
 	"internal/hub/download.go Downloads.downloadFile":      "one file per item",
 	"internal/hub/download.go Downloads.saveLocked":        "the start is refused: the service is off until the next start",
 	"internal/hub/download_folder.go writeRecord":          "one file per item",
@@ -544,12 +543,9 @@ var unguardedWriters = map[string]string{
 	"internal/integrations/service.go Service.Undo":        "the settings of another program, with a backup",
 	"internal/integrations/service.go Service.putBack":     "the settings of another program, with a backup",
 	"internal/integrations/service.go Service.writeBackup": "the settings of another program, with a backup",
-	"internal/models/storage_use.go UseLog.writeLocked":    "to be moved to store.File",
-	"internal/notify/notify.go Center.saveLocked":          "to be moved to store.File",
 	"internal/tlscert/manager.go writeCert":                "reads before each write and refuses when the read fails",
 	"internal/tlscert/tlscert.go Authority.issueLeaf":      "a key file that is made once",
 	"internal/tlscert/tlscert.go authorityOf":              "a key file that is made once",
-	"internal/usage/history.go writeDay":                   "to be moved to store.File",
 }
 
 // TestEveryStoreFileIsGuarded fails when a store write of the product code is

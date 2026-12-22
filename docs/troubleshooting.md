@@ -29,6 +29,8 @@ ones.
 | `home-access` | Another account can change files in the home folder, `engines`, or `tools`. | Spork does not start. Run `spork doctor --fix home-private` to make the home folder private. If the fix refuses, set `SPORK_HOME` to a folder that does not exist yet, and install the engines again in the new home. |
 | `home-access` | Another account can read files in the home folder, `engines`, or `tools`. | Spork starts, and the secrets stay in the private `run` folder. To make the home private, run `spork doctor --fix home-private`. |
 | `fleet-state` | Spork cannot read `state\fleet.json`, or the file is damaged or has another version, or an earlier damaged file is in `state`. | If Spork cannot read the file, see [`state_unreadable`](#spork-does-not-start). If the file is damaged or has another version, the next start moves it aside, and a loaded model keeps running. Restart the computer to free the model's memory, then delete a file that was moved aside. |
+| `stores-readable` | Spork cannot read one or more of its files, such as `state\notifications.json`. | See [Spork cannot read one of its files](#spork-cannot-read-one-of-its-files). Spork does not change these files until it can read them. |
+| `stores-readable` | Spork moved a damaged file aside, such as `state\notifications.unreadable-<UTC time>.json`. | Spork started that list again from empty. Delete the file that is named when you do not need it. |
 | `engine-dirs-access` | Another account can change files in a folder of `engines.dirs`. | Change the access rights of the folder, or remove it from `engines.dirs`. Spork does not change it. |
 | `device.wifi` | A network adapter reports a problem. | Restart Windows. On the reference machine the Wi-Fi adapter can stop after many standby cycles. |
 | `machine.identity` | Information: the machine is not an RTX Spark. | Nothing. The checks for an RTX Spark are skipped. |
@@ -312,6 +314,7 @@ A model does not load while Spork cannot read the saved launch settings of the m
 2. If the error comes back, close the program that holds the file, such as a backup or antivirus
    program.
 3. Check that your account can read the file.
+4. Run `spork doctor --check stores-readable`. The finding names the files that cannot be read. When there are more than 20, it names 20 and counts the rest.
 
 Do not delete the file.
 
