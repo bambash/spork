@@ -7,6 +7,7 @@ import { ApiError, isAbort, UnexpectedAnswerError } from "../../api/errors";
 import { SseParser } from "../../api/sse";
 import {
   ChatStreamDone,
+  ReasoningLevelNone,
   type ChatMessage,
   type ChatPromptProgress,
   type ChatRequest,
@@ -131,12 +132,15 @@ export function speedOf(tokens: number | null, first: number | null, last: numbe
 /**
  * Builds the request for the instance with this served name. A setting that
  * has no value is left out, so the model chooses it. A temperature of 0 is sent.
+ * The effort "none" is sent only when thinking is off and the instance takes
+ * it. With thinking on, the request has no thinking field, as before.
  */
 export function chatRequest(
   model: string,
   messages: readonly ChatMessage[],
   settings: ConversationSettings,
   progress = false,
+  thinkingSwitch = false,
 ): ChatRequest {
   return {
     model,
@@ -147,6 +151,7 @@ export function chatRequest(
     ...(settings.max_tokens === null ? {} : { max_tokens: settings.max_tokens }),
     // Sent only when the instance takes the field, so no other engine gets it.
     ...(progress ? { return_progress: true } : {}),
+    ...(settings.thinking_off && thinkingSwitch ? { reasoning_effort: ReasoningLevelNone } : {}),
   };
 }
 
