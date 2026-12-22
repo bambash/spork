@@ -33,6 +33,7 @@ type Identity struct {
 	// FILETIME on Windows, and the start time from /proc/<pid>/stat on
 	// Linux. Compare it for equality only. The Linux stamp counts from the
 	// start of the system, so it does not tell two runs of the system
+	// apart. Keep the result of BootID beside a saved identity to tell them
 	// apart.
 	//
 	// It is saved as a JSON string. A FILETIME is larger than 2^53, so a

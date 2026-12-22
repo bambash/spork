@@ -78,6 +78,9 @@ type realProcs struct {
 	// crashFile, when set, makes each start with the failure "crash" wait
 	// for this file (see crashOnSignal).
 	crashFile string
+	// execVia, when set, makes each start run the engine through the program
+	// execVia, which replaces itself with the engine (see replaceProgram).
+	execVia string
 }
 
 func newRealProcs(t *testing.T, logs *logBuffer) *realProcs {
@@ -115,6 +118,9 @@ func (p *realProcs) Start(ctx context.Context, spec proc.Spec) (proc.Identity, e
 			spec.Args = slices.Insert(spec.Args, 1, fake.CrashFileArg, p.crashFile)
 		}
 		break
+	}
+	if p.execVia != "" {
+		spec.Args = append([]string{replaceCommand, p.execVia}, spec.Args...)
 	}
 	p.mu.Unlock()
 	id, err := p.Manager.Start(ctx, spec)
@@ -267,13 +273,25 @@ func newRealHarness(t *testing.T, layout config.Layout, stopOnClose bool) *realH
 // started it, because a record outside the range is not taken over.
 func newRealHarnessOnPort(t *testing.T, layout config.Layout, stopOnClose bool, port int) *realHarness {
 	t.Helper()
+	program, err := os.Executable()
+	if err != nil {
+		t.Fatalf("find the test program: %v", err)
+	}
+	return newRealHarnessRunning(t, layout, stopOnClose, port, program)
+}
+
+// newRealHarnessRunning is newRealHarnessOnPort with the engine program set to
+// program: the test program or a link to it. Spork itself stays the test
+// program, so the stop helper is the same in every fleet.
+func newRealHarnessRunning(t *testing.T, layout config.Layout, stopOnClose bool, port int, program string) *realHarness {
+	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatalf("find the test program: %v", err)
 	}
 	logs := &logBuffer{}
 	h := &realHarness{t: t, layout: layout, procs: newRealProcs(t, logs), events: &recorder{}, logs: logs}
-	adapter := fake.New(fake.AdapterOptions{Executable: self, MaxLifetime: realLifetime})
+	adapter := fake.New(fake.AdapterOptions{Executable: program, MaxLifetime: realLifetime})
 	m, err := New(Deps{
 		Engines:     mustRegistry(t, adapter),
 		Models:      demoModels(t),
@@ -609,6 +627,80 @@ func TestANewFleetTakesOverTheRealEngineOfTheFleetBefore(t *testing.T) {
 	}
 	if strings.Contains(first.logs.String()+second.logs.String(), key) {
 		t.Error("the log of a fleet holds the engine key")
+	}
+}
+
+// A launcher can replace itself with another program, as basalt does on Linux.
+// The process keeps its ID and its start time, and the program name changes.
+// The first case starts the engine through a link. The second starts it
+// through a launcher that replaces itself with a program of another name, so
+// the process runs under that name. A new fleet takes over both.
+func TestANewFleetTakesOverAnEngineStartedThroughALink(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the name of a process that replaces itself with exec is a Linux case")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatalf("find the test program: %v", err)
+	}
+	dir := t.TempDir()
+	engineLink := filepath.Join(dir, "engine-link")
+	otherLink := filepath.Join(dir, "other-name")
+	for _, link := range []string{engineLink, otherLink} {
+		if err := os.Symlink(self, link); err != nil {
+			t.Fatalf("link the test program: %v", err)
+		}
+	}
+	cases := map[string]string{
+		"a link to the program":                     "",
+		"a link to a launcher that replaces itself": otherLink,
+	}
+	for name, execVia := range cases {
+		t.Run(name, func(t *testing.T) {
+			layout := newLayout(t)
+			first := newRealHarnessRunning(t, layout, false, freePort(t), engineLink)
+			first.procs.execVia = execVia
+			ready := first.start(map[string]any{"load-time": 0.3}, apitypes.InstanceReady)
+			id := first.procs.lastID(t)
+			key := readKey(t, layout, ready.ID)
+			if execVia != "" {
+				infos, err := first.procs.Processes()
+				if err != nil {
+					t.Fatalf("list the processes: %v", err)
+				}
+				var got string
+				for _, info := range infos {
+					if info.ID.Same(id) {
+						got = info.Name
+					}
+				}
+				if got != "other-name" {
+					t.Fatalf("the name of the engine process = %q, want %q: the launcher did not replace its program", got, "other-name")
+				}
+			}
+
+			first.close()
+			if !first.procs.Alive(id) {
+				t.Fatal("Close ended a ready engine, and StopOnClose is not set")
+			}
+
+			second := newRealHarnessRunning(t, layout, false, first.m.ports.PortMin, engineLink)
+			got, ok := second.m.Get(ready.ID)
+			if !ok || got.State != apitypes.InstanceReady || got.PID != id.PID || got.Failure != nil {
+				t.Fatalf("the instance in the new fleet = %+v, want it ready with the process %d\nthe log:\n%s", got, id.PID, second.logs.String())
+			}
+			serving := second.m.Serving()
+			if len(serving) != 1 || serving[0].InstanceID != ready.ID || serving[0].Endpoint.Key.Reveal() != key {
+				t.Fatalf("Serving = %d entries, want the instance of the fleet before with its key", len(serving))
+			}
+			if err := second.m.Stop(t.Context(), ready.ID); err != nil {
+				t.Fatalf("Stop: %v", err)
+			}
+			second.wantGone(id)
+			if got := second.ended(ready.ID); got.State != apitypes.InstanceStopped || got.Failure != nil {
+				t.Errorf("the instance after the stop = %s with the failure %+v, want stopped with none", got.State, got.Failure)
+			}
+		})
 	}
 }
 
