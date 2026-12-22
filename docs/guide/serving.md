@@ -37,6 +37,8 @@ Spork keeps one model loaded. To load another model, select **Load** on its row:
 
 To stop the wait, select **Cancel** on the new model's row. Before the unload starts, the first model stays loaded. If the new model does not load, Spork does not load the first model again.
 
+**Cancel** stops only a load that still waits. If the new model has already started to load, select **Unload** on its row.
+
 ## Check the memory fit
 
 The **Models** page shows a fit label for each model. The label says whether the model fits this

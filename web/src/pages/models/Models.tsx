@@ -62,7 +62,7 @@ import { FailureAdvice } from "../serve/FailureAdvice";
 import { failureText } from "../serve/refusal";
 import type { StartOptions } from "../serve/settings";
 import { UnloadRules } from "../serve/UnloadRules";
-import { replacedNoteOf, useModelLoad } from "../serve/swap";
+import { cancelNoteOf, useModelLoad } from "../serve/swap";
 import { DeleteDialog, RemainingPaths } from "./DeleteModel";
 import { EngineLog } from "./EngineLog";
 import { Folders } from "./Folders";
@@ -558,10 +558,7 @@ export function Models() {
     }
   }
   // The note of the last cancel is read from the list as it is now: it goes when the list no longer supports it.
-  const cancelled = load.cancelled;
-  const cancelledNow = cancelled === null ? undefined : instances.find((instance) => instance.id === cancelled.id);
-  const liveReplaces = cancelledNow?.replaces ?? cancelled?.replaces;
-  const cancelNote = liveReplaces === undefined ? null : replacedNoteOf(t, liveReplaces, instances);
+  const cancelNote = load.cancelled === null ? null : cancelNoteOf(t, load.cancelled, instances);
   // One place shows the reason of a failed load: the settings of its model in the panel, else this notice.
   const failureInPanel =
     load.failed !== null &&
@@ -778,7 +775,7 @@ export function Models() {
         {cancelNote !== null ? (
           <Notice kind="caution" live title={cancelNote} onDismiss={() => load.dismissCancel()} />
         ) : null}
-        {load.cancelFailed !== null ? (
+        {load.cancelFailed !== null && !isGone(load.cancelFailed) ? (
           <Notice kind="failure" live title={t("models.load.cancelFailed")} onDismiss={() => load.dismissCancel()}>
             {messageOf(t, load.cancelFailed)}
           </Notice>
