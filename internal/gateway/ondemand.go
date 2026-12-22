@@ -46,12 +46,12 @@ const (
 	// can run for an hour. A retry each minute costs one answer from memory, and
 	// the client gets the model within a minute of the end.
 	prepRetryAfterSeconds = "60"
-	// prepRunningText is the message of a load that a model conversion refuses.
-	// It names no path, no log and no prompt.
 	// unsupportedClass is the class of a load that the engine copy cannot run,
 	// because it does not know the architecture of the model.
 	unsupportedClass = "model_not_supported"
-	prepRunningText  = "A model conversion is running, and Spork loads no model while it runs. Send the request again after the conversion ends. The Spork workbench shows the conversion."
+	// prepRunningText is the message of a load that a model conversion refuses.
+	// It names no path, no log and no prompt.
+	prepRunningText = "A model conversion is running, and Spork loads no model while it runs. Send the request again after the conversion ends. The Spork workbench shows the conversion."
 	// The values of the field state in the model list.
 	stateLoaded    = "loaded"
 	stateNotLoaded = "not_loaded"

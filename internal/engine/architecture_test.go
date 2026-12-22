@@ -3,10 +3,13 @@ package engine
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -82,7 +85,7 @@ func TestScanNames(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			want := map[string]bool{tt.want: false}
-			if err := scanNames(context.Background(), bytes.NewReader(tt.data), want); err != nil {
+			if _, err := scanNames(context.Background(), bytes.NewReader(tt.data), want); err != nil {
 				t.Fatalf("scanNames: %v", err)
 			}
 			if want[tt.want] != tt.found {
@@ -96,7 +99,7 @@ func TestScanNamesOneByteAtATime(t *testing.T) {
 	// A name that is split over many reads is still found.
 	data := []byte("\x00ternary\x00heron\x00")
 	want := map[string]bool{"heron": false, "tern": false}
-	if err := scanNames(context.Background(), iotest.OneByteReader(bytes.NewReader(data)), want); err != nil {
+	if _, err := scanNames(context.Background(), iotest.OneByteReader(bytes.NewReader(data)), want); err != nil {
 		t.Fatalf("scanNames: %v", err)
 	}
 	if !want["heron"] || want["tern"] {
@@ -107,7 +110,7 @@ func TestScanNamesOneByteAtATime(t *testing.T) {
 func TestScanNamesStopsAtACanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	err := scanNames(ctx, bytes.NewReader([]byte("tern\x00")), map[string]bool{"tern": false})
+	_, err := scanNames(ctx, bytes.NewReader([]byte("tern\x00")), map[string]bool{"tern": false})
 	if err == nil {
 		t.Fatal("scanNames with a canceled context returned no error")
 	}
@@ -244,6 +247,178 @@ func TestMissingWithACanceledContext(t *testing.T) {
 	miss, known := r.Missing(context.Background(), e, inst, []string{"owl"})
 	if !known || !equalStrings(miss, []string{"owl"}) {
 		t.Fatalf("the next call = %v, %v; want owl missing and known", miss, known)
+	}
+}
+
+// scriptedReader serves cut bytes of data, then err, or an early end when err
+// is nil. first runs before the first read.
+type scriptedReader struct {
+	data  []byte
+	cut   int
+	err   error
+	first func()
+	off   int
+}
+
+func (s *scriptedReader) Read(p []byte) (int, error) {
+	if s.first != nil {
+		s.first()
+		s.first = nil
+	}
+	if s.off >= s.cut {
+		if s.err != nil {
+			return 0, s.err
+		}
+		return 0, io.EOF
+	}
+	n := copy(p, s.data[s.off:s.cut])
+	s.off += n
+	return n, nil
+}
+
+func (s *scriptedReader) Close() error { return nil }
+
+// TestMissingIsUnknownWhenAScanFails checks each failure during a scan: the
+// answer is unknown, nothing is stored, and the next call reads the file again.
+func TestMissingIsUnknownWhenAScanFails(t *testing.T) {
+	tableData := tableBytes("tern", "heron")
+	tests := []struct {
+		name string
+		// open gives the reader of the failing scan. cancel ends the context
+		// of the call.
+		open func(t *testing.T, file string, cancel context.CancelFunc) (io.ReadCloser, error)
+	}{
+		{"read fails halfway", func(_ *testing.T, _ string, _ context.CancelFunc) (io.ReadCloser, error) {
+			return &scriptedReader{data: tableData, cut: len(tableData) / 2, err: errors.New("the disk read failed")}, nil
+		}},
+		{"file ends early without an error", func(_ *testing.T, _ string, _ context.CancelFunc) (io.ReadCloser, error) {
+			return &scriptedReader{data: tableData, cut: len(tableData) / 2}, nil
+		}},
+		{"context ends during the scan", func(_ *testing.T, _ string, cancel context.CancelFunc) (io.ReadCloser, error) {
+			return &scriptedReader{data: tableData, cut: len(tableData), first: cancel}, nil
+		}},
+		{"file changes during the read", func(t *testing.T, file string, _ context.CancelFunc) (io.ReadCloser, error) {
+			return &scriptedReader{data: tableData, cut: len(tableData), first: func() {
+				// Another size and another time: the stamp after the scan differs.
+				if err := os.WriteFile(file, tableBytes("tern", "heron", "osprey"), 0o600); err != nil {
+					t.Error(err)
+				}
+				later := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+				if err := os.Chtimes(file, later, later); err != nil {
+					t.Error(err)
+				}
+			}}, nil
+		}},
+		{"open fails", func(_ *testing.T, _ string, _ context.CancelFunc) (io.ReadCloser, error) {
+			return nil, errors.New("access denied")
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			file := writeTable(t, dir, "table.dll", tableData)
+			e := tabler{id: "test", table: ArchitectureTable{Files: []string{file}, Anchors: []string{"tern"}}}
+			inst := Installation{Executable: filepath.Join(dir, "engine.exe")}
+			r := NewArchitectureReader()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			r.open = func(string) (io.ReadCloser, error) { return tt.open(t, file, cancel) }
+			if _, known := r.Missing(ctx, e, inst, []string{"heron"}); known {
+				t.Fatal("a failed scan gave a known answer")
+			}
+
+			// Nothing was stored, so a healthy call reads the file again.
+			opens := 0
+			r.open = func(path string) (io.ReadCloser, error) {
+				opens++
+				return os.Open(path)
+			}
+			miss, known := r.Missing(context.Background(), e, inst, []string{"heron"})
+			if !known || len(miss) != 0 {
+				t.Fatalf("the next call = %v, %v; want nothing missing and known", miss, known)
+			}
+			if opens != 1 {
+				t.Errorf("the next call opened the file %d times, want 1", opens)
+			}
+		})
+	}
+}
+
+// TestCopiesHaveTheirOwnScan checks that a scan of one copy blocks no answer of
+// another copy, that a second caller for the same copy waits and then uses the
+// stored answer, and that a waiter whose context ends gets an unknown answer.
+func TestCopiesHaveTheirOwnScan(t *testing.T) {
+	dir := t.TempDir()
+	fileA := writeTable(t, dir, "a.dll", tableBytes("tern", "heron"))
+	fileB := writeTable(t, dir, "b.dll", tableBytes("tern", "heron"))
+	a := tabler{id: "a", table: ArchitectureTable{Files: []string{fileA}, Anchors: []string{"tern"}}}
+	b := tabler{id: "b", table: ArchitectureTable{Files: []string{fileB}, Anchors: []string{"tern"}}}
+	instA := Installation{Executable: filepath.Join(dir, "a.exe")}
+	instB := Installation{Executable: filepath.Join(dir, "b.exe")}
+
+	release := make(chan struct{})
+	entered := make(chan struct{})
+	var enteredOnce sync.Once
+	var scansA atomic.Int32
+	r := NewArchitectureReader()
+	r.open = func(path string) (io.ReadCloser, error) {
+		if path == fileA {
+			scansA.Add(1)
+			enteredOnce.Do(func() { close(entered) })
+			<-release
+		}
+		return os.Open(path)
+	}
+
+	type answer struct {
+		missing []string
+		known   bool
+	}
+	first := make(chan answer, 1)
+	go func() {
+		m, k := r.Missing(context.Background(), a, instA, []string{"heron"})
+		first <- answer{m, k}
+	}()
+	<-entered // copy A is inside its scan and holds its own lock
+
+	// Copy B answers while copy A is held.
+	other := make(chan answer, 1)
+	go func() {
+		m, k := r.Missing(context.Background(), b, instB, []string{"heron"})
+		other <- answer{m, k}
+	}()
+	select {
+	case got := <-other:
+		if !got.known {
+			t.Errorf("copy B gave an unknown answer")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("copy B waited for the scan of copy A")
+	}
+
+	// A second caller for copy A waits for the first one.
+	second := make(chan answer, 1)
+	go func() {
+		m, k := r.Missing(context.Background(), a, instA, []string{"heron"})
+		second <- answer{m, k}
+	}()
+	// A waiter whose context ends while copy A is held gets an unknown answer.
+	timed, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, known := r.Missing(timed, a, instA, []string{"heron"}); known {
+		t.Error("a waiter whose context ended got a known answer")
+	}
+
+	close(release)
+	if got := <-first; !got.known || len(got.missing) != 0 {
+		t.Errorf("the first caller = %+v", got)
+	}
+	if got := <-second; !got.known || len(got.missing) != 0 {
+		t.Errorf("the second caller = %+v, want the stored answer", got)
+	}
+	if n := scansA.Load(); n != 1 {
+		t.Errorf("copy A was scanned %d times, want 1", n)
 	}
 }
 

@@ -23,6 +23,10 @@ const (
 	architectureBlock = 1 << 20
 )
 
+// errShortRead is the error of a file that ends before its stated size. The
+// file changed during the read, or the read stopped early.
+var errShortRead = errors.New("a program file ended before its size")
+
 // ValidArchitecture reports whether name is 2 to MaxArchitectureBytes bytes
 // of ASCII letters, digits, '.', '_' and '-'.
 func ValidArchitecture(name string) bool {
@@ -64,16 +68,19 @@ type ArchitectureTabler interface {
 
 // ArchitectureReader reads the tables, and keeps what it found in memory.
 type ArchitectureReader struct {
-	// mu is held for the whole of a call, so two callers never read a large
-	// program at once.
+	// mu guards copies. It is held for a map lookup only, never for a scan.
 	mu     sync.Mutex
 	copies map[string]*architectureCopy
 	// open opens a file to read. A test replaces it to count the reads.
 	open func(path string) (io.ReadCloser, error)
 }
 
-// architectureCopy is what the reader holds for one copy.
+// architectureCopy is what the reader holds for one copy. Its fields are
+// read and written only while its busy slot is held.
 type architectureCopy struct {
+	// busy is a lock of one slot. A caller holds it for the whole check and
+	// scan of this copy. A channel lets a waiter give up when its context ends.
+	busy   chan struct{}
 	stamps []fileStamp
 	// found has every name that a scan has read. The value is true when the
 	// name was found.
@@ -95,8 +102,29 @@ func NewArchitectureReader() *ArchitectureReader {
 
 func openArchitectureFile(path string) (io.ReadCloser, error) { return os.Open(path) }
 
+// entry returns the cache entry of a copy, and makes it when there is none.
+// At the limit of copies the cache starts again.
+func (r *ArchitectureReader) entry(key string) *architectureCopy {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if c, ok := r.copies[key]; ok {
+		return c
+	}
+	if len(r.copies) >= maxArchitectureCopies {
+		r.copies = make(map[string]*architectureCopy)
+	}
+	c := &architectureCopy{busy: make(chan struct{}, 1)}
+	r.copies[key] = c
+	return c
+}
+
 // Missing returns the names that the copy does not hold. known is false when
 // the reader cannot tell, and then the list is empty. It runs no program.
+//
+// Each copy has its own lock for its check and its scan, so a scan of one
+// copy blocks no answer of another. A second caller for the same copy waits
+// for the first and reads its answer. A caller whose context ends while it
+// waits gets an unknown answer.
 func (r *ArchitectureReader) Missing(ctx context.Context, e Engine, inst Installation, names []string) (missing []string, known bool) {
 	wanted := validArchitectureNames(names)
 	if len(wanted) == 0 || len(wanted) > maxArchitectureNames {
@@ -120,22 +148,24 @@ func (r *ArchitectureReader) Missing(ctx context.Context, e Engine, inst Install
 		return nil, false
 	}
 
-	key := string(e.ID()) + "\x00" + inst.Executable
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	c, kept := r.copies[key]
-	if !kept || !sameStamps(c.stamps, stamps) {
-		c, kept = &architectureCopy{stamps: stamps, found: make(map[string]bool)}, false
-	}
-	if c.unreadable {
+	c := r.entry(string(e.ID()) + "\x00" + inst.Executable)
+	select {
+	case c.busy <- struct{}{}:
+	case <-ctx.Done():
 		return nil, false
 	}
+	defer func() { <-c.busy }()
 
-	// order holds the names that no scan has read yet: the anchors first, then
-	// the wanted names. A full entry starts again, so it never grows past the
-	// limit.
+	same := sameStamps(c.stamps, stamps)
+	if same && c.unreadable {
+		return nil, false
+	}
+	// base is what the cache holds for these files. Nothing else is read
+	// from the cache, and nothing is stored before the scan is complete.
 	base := c.found
+	if !same {
+		base = make(map[string]bool)
+	}
 	var order []string
 	seen := make(map[string]bool)
 	need := func(names []string) {
@@ -151,12 +181,8 @@ func (r *ArchitectureReader) Missing(ctx context.Context, e Engine, inst Install
 	if len(base)+len(order) > maxArchitectureNames {
 		base = make(map[string]bool)
 		seen, order = make(map[string]bool), nil
-		for _, n := range append(append([]string(nil), table.Anchors...), wanted...) {
-			if !seen[n] {
-				seen[n] = true
-				order = append(order, n)
-			}
-		}
+		need(table.Anchors)
+		need(wanted)
 	}
 
 	if len(order) > 0 {
@@ -172,25 +198,21 @@ func (r *ArchitectureReader) Missing(ctx context.Context, e Engine, inst Install
 			return nil, false
 		}
 		// The files did not change during the read, so the answer is stored now.
-		// Nothing is stored before this point.
-		updated := &architectureCopy{stamps: stamps, found: make(map[string]bool, len(base)+len(want))}
-		for name, found := range base {
-			updated.found[name] = found
+		found := make(map[string]bool, len(base)+len(want))
+		for name, v := range base {
+			found[name] = v
 		}
-		for name, found := range want {
-			updated.found[name] = found
+		for name, v := range want {
+			found[name] = v
 		}
+		unreadable := false
 		for _, a := range table.Anchors {
-			if !updated.found[a] {
-				updated.unreadable = true
+			if !found[a] {
+				unreadable = true
 			}
 		}
-		if !kept && len(r.copies) >= maxArchitectureCopies {
-			r.copies = make(map[string]*architectureCopy)
-		}
-		r.copies[key] = updated
-		c = updated
-		if c.unreadable {
+		c.stamps, c.found, c.unreadable = stamps, found, unreadable
+		if unreadable {
 			return nil, false
 		}
 	}
@@ -204,8 +226,8 @@ func (r *ArchitectureReader) Missing(ctx context.Context, e Engine, inst Install
 }
 
 // scanFiles reads every file of the copy into want. It returns an error when
-// a file cannot be read to its end, when ctx ends, or when a file cannot be
-// opened.
+// a file cannot be opened, when it cannot be read to its end, when it does
+// not have the size of its stamp, and when ctx ends.
 func (r *ArchitectureReader) scanFiles(ctx context.Context, stamps []fileStamp, want map[string]bool) error {
 	open := r.open
 	if open == nil {
@@ -216,9 +238,12 @@ func (r *ArchitectureReader) scanFiles(ctx context.Context, stamps []fileStamp, 
 		if err != nil {
 			return err
 		}
-		err = scanNames(ctx, f, want)
+		n, err := scanNames(ctx, f, want)
 		if cerr := f.Close(); err == nil {
 			err = cerr
+		}
+		if err == nil && n != s.size {
+			err = errShortRead
 		}
 		if err != nil {
 			return err
@@ -277,23 +302,25 @@ func sameStamps(a, b []fileStamp) bool {
 }
 
 // scanNames reads r to its end and sets each wanted name that it holds to
-// true. It reads blocks of architectureBlock bytes into one buffer, and it
-// checks ctx at each block.
+// true. It returns the number of bytes that it read. It reads blocks of
+// architectureBlock bytes into one buffer, and it checks ctx at each block.
 //
 // A name counts when a NUL byte ends a run of name bytes that is 2 bytes or
 // longer and that ends in the name. A longer run that ends in the name counts,
 // because a linker can store a short text as the end of a longer one. That
 // can only cause silence. A name that is followed by another byte than NUL
 // does not count.
-func scanNames(ctx context.Context, r io.Reader, want map[string]bool) error {
+func scanNames(ctx context.Context, r io.Reader, want map[string]bool) (int64, error) {
 	buf := make([]byte, architectureBlock)
 	var tail [MaxArchitectureBytes]byte
+	var total int64
 	n := 0
 	for {
 		if err := ctx.Err(); err != nil {
-			return err
+			return total, err
 		}
 		k, err := r.Read(buf)
+		total += int64(k)
 		for _, b := range buf[:k] {
 			switch {
 			case isArchitectureByte(b):
@@ -316,10 +343,10 @@ func scanNames(ctx context.Context, r io.Reader, want map[string]bool) error {
 			}
 		}
 		if errors.Is(err, io.EOF) {
-			return nil
+			return total, nil
 		}
 		if err != nil {
-			return err
+			return total, err
 		}
 	}
 }

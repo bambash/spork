@@ -184,8 +184,12 @@ func (m *Manager) markLocked(modelID string, mark loadMark) {
 // remembers no failed load of the model. While a prep job runs it returns the
 // *LoadError of class prep_running, unmarked. It starts and stops nothing.
 //
-// Only a model with a mark costs a look at the model source and at the
-// engine copy, as a start does.
+// Every call that finds no running instance resolves the model in the model
+// source, and reads the program file of the kept engine copy once through the
+// architecture reader. It returns the unsupported *LoadError, marked, when that
+// copy does not know the model's architecture. It reads no copy that is not
+// kept, so it never waits for a search. A model with a mark costs a look at
+// the model source and at the engine copy, as a start does.
 func (m *Manager) CheckLoad(ctx context.Context, modelID string) error {
 	m.mu.Lock()
 	in := m.activeLocked()

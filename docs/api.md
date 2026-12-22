@@ -66,7 +66,7 @@ dots, with single dashes, at most 64 characters.
 `GET /v1/models` lists the loaded models and every model that loads on demand. Each entry has the
 `id` to send, `object`, `created`, and `owned_by`.
 
-A model that the engine does not know is left out while it is not loaded. It is listed again when it is loaded.
+A model whose architecture the engine does not know is left out while it is not loaded. It is listed again when it is loaded.
 
 - An entry of a model in the model library also has `state` (`loaded` or `not_loaded`), `engine`,
   and `format`.
