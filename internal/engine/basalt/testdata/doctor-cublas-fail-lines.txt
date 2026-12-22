@@ -5,4 +5,3 @@ basalt doctor: RAM: 50 GiB total, 16 GiB available
 basalt doctor: Python 3.14.11 (/opt/basalt/.venv/bin/python) with the packages uv.lock pins
 basalt doctor: port 8080 on 127.0.0.1 is free
 basalt doctor: error: a problem above stops `basalt serve`
-exit 1
