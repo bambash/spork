@@ -709,6 +709,8 @@ from the SSD, with the measured speed), **will not fit**. Each label shows its a
 Where the engine can plan a load itself (Basalt `--gpu-plan`), Spork uses the engine's
 answer when the GPU is free.
 
+`GET /api/v1/catalog/fit` rates the catalog variants before a download. It uses the machine reading, the proposed settings, and the rules of the library labels, and it treats the files as on the disk. The setup page compares the download size with the free space of the models disk by itself. The setup page shows the label, and a pick that will not fit is not the first pick while another one can be downloaded.
+
 ### 5.3 Catalog and rules
 
 Model knowledge is **data, not code**: a versioned catalog with a schema.
@@ -716,6 +718,7 @@ Model knowledge is **data, not code**: a versioned catalog with a schema.
 - An entry names a family, its variants, where to download them, the engine and recipe
   defaults, the memory facts, measured speeds, and the provenance of each claim
   (device, memory share, driver, engine version, date).
+- The memory facts of a variant are its context length and cache shape, as the metadata of its files states them. A variant without them gets no label before a download.
 - A rule matches on architecture, quantisation, engine and engine capabilities. It sets
   recipe values and gives the reason. Each rule says whether it was verified on hardware.
 - The catalog ships inside the binary. A newer signed copy can be fetched. A broken
@@ -1112,3 +1115,4 @@ edit old rows; supersede them.
 | D88 | 2026-12-21 | Basalt supports Linux x86-64/WSL2 from source builds. The RTX Spark product target and the API schema stay unchanged. | Upstream publishes Linux x86-64 archives and WSL2 guidance (FN-49). Spork's adapter and installer were Windows-only. No release of Spork is built for Linux, and nothing is measured there yet. |
 | D89 | 2026-12-21 | The daemon keeps the conversations of the workbench Chat, one JSON file each, and a full store refuses. The browser keeps none. | Several browsers share one daemon. A browser store shows another list in each. Deleting an old conversation without a question loses text that the owner wrote. |
 | D90 | 2026-12-21 | Adds to D75 and D85. The window of samples starts 6 seconds after the last instance ended, or 60 seconds back when that is later. A start that finds no usable sample within 16 seconds of that end keeps the reading from before the load of the ended instance. Without such a reading, as after a daemon restart, it keeps none, and the labels say `no_idle_reading`. With no instance, the kept reading is dropped 16 seconds after the last end. The commit charge of a Basalt load stays a soft term. | The memory of a pack of 55 GiB was free within 3 s of the stop (FN-21). The 6 s assume that the time grows with the size, up to a share of 96 GiB. A start does not wait for a sample, because a label must not hold up a load. A hard commit charge would refuse a pack larger than the share that loaded with a cap of 8 GiB (FN-46): with the 35.2 GiB charge of the idle machine, its sum passes the commit limit of 126.5 GiB. |
+| D93 | 2026-12-21 | The fleet rates catalog variants before a download, on a route of its own. The call finds the copy of the engine when none is kept. | One set of rules gives the same label before and after a download. A new machine has no library model whose settings read would find the copy. |
