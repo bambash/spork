@@ -1027,13 +1027,13 @@ func newDrainClock(t *testing.T) (*drainClock, func()) {
 func (c *drainClock) Now() time.Time { return time.Now() }
 
 // Sleep closes entered at the first drain poll and holds that poll until the
-// drain is released. Other sleeps are real waits.
+// drain is released. After the release, every sleep is a real wait of d, so
+// a drain loop that still polls does not spin.
 func (c *drainClock) Sleep(ctx context.Context, d time.Duration) error {
 	if d == drainPoll {
 		c.once.Do(func() { close(c.entered) })
 		select {
 		case <-c.released:
-			return nil
 		case <-ctx.Done():
 			return ctx.Err()
 		}
