@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"reflect"
 	"strconv"
 	"strings"
@@ -86,6 +87,14 @@ func writeTooLarge(w http.ResponseWriter) {
 		map[string]any{"limit_bytes": maxBodyBytes})
 }
 
+// writeTooSlow answers a body that did not arrive before the read deadline.
+// The connection closes, because the rest of the body never came.
+func writeTooSlow(w http.ResponseWriter) {
+	w.Header().Set("Connection", "close")
+	WriteError(w, http.StatusRequestTimeout, apitypes.CodeRequestTimeout,
+		"The body of the request arrived too slowly, so Spork stopped reading it. Send the request again.")
+}
+
 // DecodeJSON reads the body of the request into v, which is a pointer as for
 // json.Unmarshal. It returns true when v holds the body.
 //
@@ -98,7 +107,9 @@ func writeTooLarge(w http.ResponseWriter) {
 //	}
 //
 // The limits: the body is one JSON value of one mebibyte at most (413 with
-// the code body_too_large). A field that v does not have is refused, and so
+// the code body_too_large). A body that does not arrive before the read
+// deadline gets 408 with the code request_timeout, also when a whole JSON
+// value came before the stop. A field that v does not have is refused, and so
 // are a value of the wrong type, an empty body and text after the value
 // (400 with the code invalid_json; the detail names the field when one field
 // is at fault).
@@ -127,7 +138,7 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, v any, optional bool) bo
 		if _, err = dec.Token(); errors.Is(err, io.EOF) {
 			return true
 		}
-		if !isTooLarge(err) {
+		if !isTooLarge(err) && !isTooSlow(err) {
 			writeInvalidJSON(w, "The body has text after its JSON value. Send one JSON value and nothing else.", nil)
 			return false
 		}
@@ -138,6 +149,8 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, v any, optional bool) bo
 	switch {
 	case isTooLarge(err):
 		writeTooLarge(w)
+	case isTooSlow(err):
+		writeTooSlow(w)
 	case errors.Is(err, io.EOF):
 		writeInvalidJSON(w, "The body is empty. Send a JSON value.", nil)
 	case errors.As(err, &wrongType) && wrongType.Field != "":
@@ -172,6 +185,11 @@ func writeInvalidJSON(w http.ResponseWriter, message string, detail map[string]a
 func isTooLarge(err error) bool {
 	var tooLarge *http.MaxBytesError
 	return errors.As(err, &tooLarge)
+}
+
+// isTooSlow reports whether a read stopped at the read deadline of the body.
+func isTooSlow(err error) bool {
+	return errors.Is(err, os.ErrDeadlineExceeded)
 }
 
 // unknownField returns the name of the field that the decoder refused
