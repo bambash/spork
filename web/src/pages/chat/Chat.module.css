@@ -11,7 +11,7 @@ main:has(.page) > div:has(.page) {
   grid-template-rows: auto 1fr;
 }
 
-/* The newest popup sits under the masthead on this page: at the bottom of the
+/* The shown popup sits under the masthead on this page: at the bottom of the
    window it covers the message box. The others stay in the list of the bell,
    as in a narrow window. */
 main:has(.page) ~ [data-popups] {
@@ -19,8 +19,16 @@ main:has(.page) ~ [data-popups] {
   bottom: auto;
 }
 
-main:has(.page) ~ [data-popups] li:not(:first-child) {
+main:has(.page) ~ [data-popups] li:not([data-shown]) {
   display: none;
+}
+
+/* A very short window, such as one at high zoom, has no room between the masthead and the message box.
+   The bell counts the notification, and the live regions read it. */
+@media (max-height: 24rem) {
+  main:has(.page) ~ [data-popups] {
+    display: none;
+  }
 }
 
 /* The page column. The page sets the width of the masthead; the column keeps
