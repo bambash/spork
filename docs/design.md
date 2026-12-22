@@ -154,7 +154,7 @@ The table is in layer order: entry points first, leaf packages last.
 | `internal/httpguard` | The request checks that both listeners share: the `Host` allow-list, the `Origin` and fetch-site checks, JSON-only bodies, and whether a request came over TLS. It holds no state. |
 | `internal/api/proof` | The proof that the daemon knows a token: the keys, the message, the session digest and the public session ID. The API server and its Go client share it. It holds no state. |
 | `internal/webui` | The embedded workbench build and its file server. |
-| `internal/winsys` | Thin Win32 bindings with stubs for other systems. No policy. |
+| `internal/winsys` | Thin Win32 bindings with stubs for other systems, and the memory and disk reads of Linux. No policy. |
 | `internal/api/apitypes` | The wire types. TypeScript types are generated from them. |
 | `internal/units` | The text of a size, as the command line and the messages that Go writes show it. The workbench has the same rule in its own code, and one file of cases, which both test suites read, proves that the two agree. |
 | `internal/version` | The build identity. |
@@ -462,6 +462,7 @@ Spork reads, and never guesses:
 - Windows-visible RAM, available RAM, the commit charge and limit, and the page file.
 - The power source, the power mode, and the sleep and display timeouts.
 - Disks: free space and which disk holds the models.
+- On Linux: total and available RAM and swap from `/proc/meminfo`, and the free space of a disk from `statfs`. The commit numbers are null unless the system enforces its commit limit.
 
 The memory share is set in firmware (through the OEM tool or the NVIDIA app). Spork cannot
 change it. Spork explains the trade and links to the right tool.

@@ -50,7 +50,7 @@ type VitalsGPU struct {
 }
 
 // VitalsMemory holds the memory counters of Windows. They do not hold the
-// share of the GPU.
+// share of the GPU. On Linux they hold the counters of the system.
 type VitalsMemory struct {
 	// AvailableBytes is the memory that Windows can give out at once.
 	AvailableBytes *int64 `json:"available_bytes" tstype:"number | null,required"`
@@ -62,7 +62,21 @@ type VitalsMemory struct {
 	// CommitLimitBytes is the most that can be committed: physical memory
 	// plus the page files at their current size.
 	CommitLimitBytes *int64 `json:"commit_limit_bytes" tstype:"number | null,required"`
+	// System names the system whose memory rules the counters follow. It is
+	// "linux" when the counters come from Linux. It is absent on Windows and
+	// when the memory was not read. On Linux the two commit numbers are null
+	// when the system does not enforce its commit limit.
+	System MemorySystem `json:"system,omitempty"`
 }
+
+// MemorySystem names the system whose memory rules the counters follow.
+type MemorySystem string
+
+// The systems that the memory counters can come from.
+const (
+	// MemorySystemLinux: the counters come from Linux.
+	MemorySystemLinux MemorySystem = "linux"
+)
 
 // VitalsDisk is the space of the disk that holds one folder of Spork.
 type VitalsDisk struct {
