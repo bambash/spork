@@ -4,7 +4,7 @@ Date: 2026-12-22
 
 ## Decision
 
-Adds to D116. For a tool with a key in its settings file, every failure to make the folder, the copy or the empty stand-in counts as a missing proof. Apply answers `integration_cannot_apply`, creates no key and does not write the journal. The log holds the system error and no path.
+Adds to D116. For a tool with a key in its settings file, every failure to make the folder, the copy or the empty stand-in counts as a missing proof. Apply answers `integration_cannot_apply`, creates no key and does not write the journal. The log lines of the proof hold the system error and no path.
 
 ## Why
 

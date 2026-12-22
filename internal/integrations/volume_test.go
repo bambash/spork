@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -298,6 +299,19 @@ func TestApplyMakesNoKeyWithoutAProof(t *testing.T) {
 			before.check(t, e)
 			if e.stateOf(t) == apitypes.IntegrationApplied {
 				t.Error("the integration is applied after a refusal")
+			}
+			// The log lines of the proof hold the system error and no path. The
+			// text handler quotes a path, so the check also looks for the quoted form.
+			quoted := strings.Trim(strconv.Quote(e.home), `"`)
+			for _, line := range strings.Split(e.logs.String(), "\n") {
+				if !strings.Contains(line, "an integration cannot prove that a new file") &&
+					!strings.Contains(line, "an integration could not remove its empty proof file") &&
+					!strings.Contains(line, "an integration cannot make the file that proves") {
+					continue
+				}
+				if strings.Contains(line, e.home) || strings.Contains(line, quoted) {
+					t.Error("a log line of the proof holds the path of the settings folder")
+				}
 			}
 		})
 	}

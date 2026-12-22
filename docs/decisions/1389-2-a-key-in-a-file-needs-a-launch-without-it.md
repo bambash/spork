@@ -8,7 +8,7 @@ Adds to D116. A tool can have its gateway key in its settings file only when `sp
 
 ## Why
 
-A refusal must name a remedy that works on that system. Spork follows no link, so a settings folder cannot move to another drive.
+A refusal must name a remedy that works on that system. Spork follows no link, so a moved settings folder cannot be linked back to its place.
 
 ## Rejected
 
