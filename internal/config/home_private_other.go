@@ -90,7 +90,7 @@ func folderMode(path string) (uint32, error) {
 	if err := statFolder(path, &st); err != nil {
 		return 0, err
 	}
-	return uint32(st.Mode), nil
+	return modeBits(st.Mode), nil
 }
 
 // restoreMode sets the mode of the folder to the mode of the record, and reads
@@ -115,9 +115,15 @@ func restoreMode(path, record string) error {
 		if err := syscall.Fstat(fd, &st); err != nil {
 			return fmt.Errorf("stat: %w", err)
 		}
-		if uint32(st.Mode)&07777 != uint32(mode) {
+		if modeBits(st.Mode)&07777 != uint32(mode) {
 			return errors.New("the mode after the restore is not the mode of the record")
 		}
 		return nil
 	})
+}
+
+// modeBits returns the mode of a status as a 32-bit number. The width of the
+// field of the status differs between systems.
+func modeBits[M uint16 | uint32](mode M) uint32 {
+	return uint32(mode)
 }

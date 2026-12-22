@@ -30,7 +30,7 @@ func TestHomePrivateFixOnARealFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	layout := config.Layout{Home: home}
-	_, err = config.NewHomePrivacy(layout).Record(home)
+	_, err := config.NewHomePrivacy(layout).Record(home)
 	if err != nil {
 		t.Skipf("the volume of the temporary folder keeps no mode bits: %v", err)
 	}

@@ -71,7 +71,7 @@ func TestHomePrivateFixOffer(t *testing.T) {
 		}
 	})
 	t.Run("refused", func(t *testing.T) {
-		r := runHomeAccess(t, openHomeAccess(changes), &fakeHomePrivacy{refusal: errors.New("The home directory is a link.")})
+		r := runHomeAccess(t, openHomeAccess(changes), &fakeHomePrivacy{refusal: errors.New("the home directory is a link")})
 		if r.OfferFix {
 			t.Error("the fix is offered for a refused home")
 		}
