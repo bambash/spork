@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createRef } from "react";
+import { createRef, useState } from "react";
 import { describe, expect, test, vi } from "vitest";
 
 import { NO_SETTINGS } from "./chatSettings";
@@ -24,6 +24,7 @@ function props(models: readonly ModelRow[]): MessageBoxProps {
     onChooseModel: vi.fn(),
     settings: NO_SETTINGS,
     onSettings: vi.fn(),
+    thinkingSwitch: false,
     editing: false,
     onCancelEdit: vi.fn(),
   };
@@ -211,5 +212,72 @@ describe("MessageBox edit", () => {
     await user.click(screen.getByRole("textbox", { name: "Message" }));
     await user.keyboard("{Escape}");
     expect(p.onStop).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("MessageBox thinking", () => {
+  const thinking = () => screen.queryByRole("switch", { name: "Thinking" });
+
+  test("the switch is not drawn for a model that cannot turn thinking off", () => {
+    render(<MessageBox {...props([alpha])} thinkingSwitch={false} />);
+    expect(thinking()).not.toBeInTheDocument();
+  });
+
+  test("the switch is on at first, with its description", () => {
+    render(<MessageBox {...props([alpha])} thinkingSwitch />);
+    expect(thinking()).toBeChecked();
+    expect(thinking()).toHaveAccessibleDescription("Off asks the model to answer without thinking first.");
+  });
+
+  test("a press turns thinking off and keeps the other settings", async () => {
+    const user = userEvent.setup();
+    const p = props([alpha]);
+    const settings = { instructions: "Be brief.", temperature: 0.5, max_tokens: 20, thinking_off: false };
+    render(<MessageBox {...p} settings={settings} thinkingSwitch />);
+
+    await user.click(thinking() as HTMLElement);
+    expect(p.onSettings).toHaveBeenCalledWith({ ...settings, thinking_off: true });
+  });
+
+  test("Enter on the switch sends nothing", async () => {
+    const user = userEvent.setup();
+    const p = props([alpha]);
+    render(<MessageBox {...p} thinkingSwitch />);
+
+    thinking()?.focus();
+    await user.keyboard("{Enter}");
+    expect(p.onSubmit).not.toHaveBeenCalled();
+  });
+
+  test("the switch is disabled during a reply", () => {
+    render(<MessageBox {...props([alpha])} thinkingSwitch streaming />);
+    expect(thinking()).toBeDisabled();
+  });
+
+  test("a press while the settings panel is open keeps the typed temperature", async () => {
+    const user = userEvent.setup();
+    const p = props([alpha]);
+    // The page keeps what the box sends, as the session does, so the next render has the new values.
+    function Page() {
+      const [settings, setSettings] = useState(NO_SETTINGS);
+      return (
+        <MessageBox
+          {...p}
+          settings={settings}
+          onSettings={(next) => {
+            setSettings(next);
+            p.onSettings(next);
+          }}
+          thinkingSwitch
+        />
+      );
+    }
+    render(<Page />);
+
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.type(screen.getByRole("textbox", { name: "Temperature" }), "0.4");
+    await user.click(thinking() as HTMLElement);
+
+    expect(p.onSettings).toHaveBeenLastCalledWith({ instructions: "", temperature: 0.4, max_tokens: null, thinking_off: true });
   });
 });

@@ -27,11 +27,15 @@
   gap: 0;
 }
 
-/* The settings button keeps the left edge. Its auto margin takes the free
-   space, so the model button and Send sit together at the right. */
+/* The settings button and the thinking switch sit at the left edge. The model
+   button takes the free space in front of it, so the model button and Send sit
+   together at the right. With no model button, the settings button takes it. */
 .settings {
   position: relative;
   flex: none;
+}
+
+.settings:not(:has(~ .model)) {
   margin-right: auto;
 }
 
@@ -53,10 +57,27 @@
   }
 }
 
-/* The model button shrinks before the send button does, and its name ends in an ellipsis. */
+/* The thinking switch keeps its width. Its word stays on one line, and the model button shrinks first. */
+.thinking.thinking {
+  flex: none;
+  align-items: center;
+  gap: 0.375rem;
+  font: var(--type-small);
+}
+
+/* The model button takes the free space in front of it. It shrinks before the send button does,
+   and its name ends in an ellipsis. */
 .model {
   min-width: 0;
   max-width: 100%;
+  margin-left: auto;
+}
+
+/* Under 40rem the model button drops its icon when the switch is beside it, so the name gets the room. */
+@media (max-width: 40rem) {
+  .thinking ~ .model .modelIcon {
+    display: none;
+  }
 }
 
 .name {

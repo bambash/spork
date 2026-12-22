@@ -685,6 +685,8 @@ export const table = {
   "chat.settings.maxTokens.error": "Use a whole number from 1 to {most}.",
   "chat.settings.default": "Model default",
   "chat.settings.hint": "An empty field uses the setting of the model. The longest reply is in tokens and counts the thinking.",
+  "chat.thinking.switch": "Thinking",
+  "chat.thinking.switch.hint": "Off asks the model to answer without thinking first.",
 
   // The Settings page: the gateway.
   "settings.gateway.title": "Gateway",

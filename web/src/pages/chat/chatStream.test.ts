@@ -123,6 +123,19 @@ describe("chatRequest", () => {
     });
   });
 
+  test("sends the effort none only when thinking is off and the model takes it", () => {
+    const off = { ...NO_SETTINGS, thinking_off: true };
+    expect(chatRequest("demo-chat", [], off, false, true)).toMatchObject({ reasoning_effort: "none" });
+    // With thinking on, or with a model that cannot turn it off, the body has no thinking field at all.
+    for (const [settings, takes] of [
+      [NO_SETTINGS, true],
+      [NO_SETTINGS, false],
+      [off, false],
+    ] as const) {
+      expect(chatRequest("demo-chat", [], settings, false, takes)).not.toHaveProperty("reasoning_effort");
+    }
+  });
+
   test("asks for the reports of the prompt only when the instance takes them", () => {
     expect(chatRequest("demo-chat", [], NO_SETTINGS, true)).toMatchObject({ return_progress: true });
     expect(chatRequest("demo-chat", [], NO_SETTINGS)).not.toHaveProperty("return_progress");

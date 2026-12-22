@@ -30,6 +30,17 @@ The **Settings** button shows a mark until you fix the value.
 Spork saves the settings with the conversation. A reply that reaches the longest reply shows the
 note "The reply reached its length limit."
 
+## Turn thinking off
+
+Some models think before they answer. The **Thinking** switch in the message box turns this off for a conversation.
+
+- The switch is on at first, so the model decides.
+- A change counts from the next message.
+- Spork saves the switch with the conversation.
+- The switch shows only for a loaded model that can turn thinking off in a request. Spork does not show it for a vLLM model.
+
+Some models still write a short thinking block when the switch is off. Spork shows that block as it shows any thinking.
+
 ## Edit your last message
 
 1. Point to your last message, and select **Edit**. On a touch screen, the button always shows.

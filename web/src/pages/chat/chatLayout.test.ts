@@ -30,6 +30,12 @@ function ruleOf(css: string, selector: string): string {
 }
 
 describe("chat layout style sheets", () => {
+  test("the thinking switch keeps its width, and the model name gives way", () => {
+    expect(ruleOf(messageBoxCss, ".thinking.thinking")).toMatch(/flex:\s*none;/);
+    expect(ruleOf(messageBoxCss, ".model")).toMatch(/min-width:\s*0;/);
+    expect(ruleOf(messageBoxCss, ".name")).toMatch(/text-overflow:\s*ellipsis;/);
+  });
+
   test("the message box sticks to the bottom of the window", () => {
     const dock = ruleOf(conversationCss, ".dock");
     expect(dock).toMatch(/position:\s*sticky;/);
