@@ -4,10 +4,12 @@ This page lists the devices on which Spork was tried, and tells you how to add y
 
 ## Devices that were tried
 
-| Device | Memory | Driver | What was verified | Source | Date |
-|---|---|---|---|---|---|
-| ASUS ProArt P16 (H7607BA), NVIDIA RTX Spark N1X | 128 GB, 96 GB of it given to the GPU | NVIDIA 621.12, Windows 11 Pro on Arm build 28000 | The reference machine. Every note marked "Measured" in the field notes, and the reference speeds with Basalt 0.8.0. | [Field notes](field-notes.md) | 2026-12-18 |
-| NVIDIA GeForce RTX 5080 in an x86-64 machine, under WSL2 | 16 GB of GPU memory | NVIDIA 610.88, WSL2 | A source build. An install of Basalt 0.10.0, a start of the engine, a load of a model, and a restart of Spork that takes a running engine back. | [Field notes, FN-49](field-notes.md) | 2026-12-21 |
+| Device | GPU | Memory | System | Driver | What was verified | Source | Date |
+|---|---|---|---|---|---|---|---|
+| ASUS ProArt P16 (H7607BA) | NVIDIA RTX Spark N1X | 128 GB visible to Windows, 96 GB given to the GPU | Windows 11 Pro, build 28000, arm64 | NVIDIA 621.12 | The reference machine. Every note marked "Measured" in the field notes, and the reference speeds with Basalt 0.8.0. | [Field notes](field-notes.md) | 2026-12-18 |
+| An x86-64 machine | NVIDIA GeForce RTX 5080 | 16 GB GPU memory | Linux under WSL2, Ubuntu 24.04, x86-64 | NVIDIA 610.88 | A source build. An install of Basalt 0.10.0, a start of the engine, a load of a model, and a restart of Spork that takes a running engine back. | [Field notes, FN-49](field-notes.md) | 2026-12-21 |
+
+A result that the report marks as measured on another machine does not count for the row.
 
 Every other device is untested.
 
@@ -23,8 +25,11 @@ works helps as much as a report of a problem.
      results, add `--run ID` once for each result, up to 10.
 3. Read the report. It holds no user name, host name, serial number, or path. Spork sends the
    report nowhere.
-   - Spork finds the user name and the host name only as whole words. A name inside a longer
-     word stays in the report, so read the model names and the settings before you post it.
+   - Spork withholds the user name, the host name, the short form of the host name, and network
+     addresses, when they stand as whole words. A name inside a longer word stays in the report,
+     so read the model names and the settings before you post it.
+   - A result from another machine, or from another system or memory, is marked in the **Machine**
+     column of the report.
 4. Open the form:
    - On the **Bench** page, click **Open the device report form**. The link opens GitHub in your
      browser with the fields filled in. The report text goes to GitHub when the link opens.
@@ -41,9 +46,12 @@ A maintainer reads each report and adds one row to the table of tried devices.
 
 | Column | Comes from the report |
 |---|---|
-| Device | **Laptop model**, and the GPU in the report text |
+| Device | **Device or GPU** |
+| GPU | The GPU in the report text, or **Device or GPU** |
 | Memory | **Memory** |
-| Driver | **NVIDIA driver version** and **Windows version** |
+| System | **System version** |
+| Driver | **NVIDIA driver version** |
 | What was verified | **What worked**, **Benchmark results**, and **What did not work** |
 | Source | A link to the issue of the report |
 | Date | The date of the report |
+</content>
