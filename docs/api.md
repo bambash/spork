@@ -178,7 +178,7 @@ same address and port.
 | `local_session_required` | 403 | A second line behind `https_required`. A normal request does not get it. |
 | `file_busy` | 503 | Another writer holds the config file. Send the request again. Only `PUT /api/v1/settings/control`, `PUT /api/v1/settings/updates`, and `PUT /api/v1/settings/chat` answer it. |
 
-Every route needs `Authorization: Bearer` with the admin token or a workbench session token, except
+Every route needs `Authorization: Bearer` with the admin token or the credential of a workbench session, except
 where the table says otherwise. The wire types are in
 [`internal/api/apitypes`](../internal/api/apitypes) and in the generated
 [`web/src/api/types.gen.ts`](../web/src/api/types.gen.ts). The routes are in

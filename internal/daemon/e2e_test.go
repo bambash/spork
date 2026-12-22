@@ -290,8 +290,12 @@ func TestDemoServesAChatEndToEnd(t *testing.T) {
 	var session apitypes.SessionResponse
 	a.json(http.MethodPost, "/api/v1/auth/session", fmt.Sprintf(`{"code":%q}`, nonce.Nonce), http.StatusOK, &session)
 	workbench := a.base + "/api/v1/chat/completions"
+	credential, ok := credentialOf(t, a.host, session.Token)
+	if !ok {
+		t.Fatal("the ping gives no run for the session")
+	}
 	for _, stream := range []bool{false, true} {
-		status, out = chat(t, workbench, session.Token, body(stream))
+		status, out = chat(t, workbench, credential, body(stream))
 		if status != http.StatusOK || len(out) < 40 {
 			t.Fatalf("workbench route, stream %v: status = %d, body = %s", stream, status, out)
 		}

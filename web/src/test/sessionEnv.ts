@@ -5,6 +5,7 @@ import { browserEnv } from "../api/provider";
 import { Session, type SessionEnv } from "../api/session";
 import { FAKE_HOST, type FakeDaemon } from "./fakeDaemon";
 import { recordingFetch, setFetchHandler } from "./fetchLog";
+import { memoryKeyStore } from "./keyStore";
 
 // Node's own setImmediate, taken before any test fakes the timers. The
 // project has no types of Node, so the type is written here.
@@ -38,6 +39,11 @@ export function testEnv(daemon: FakeDaemon, overrides: Partial<SessionEnv> = {})
     },
     proofHost: FAKE_HOST,
     random: () => 0,
+    // The tests run on loopback, which is a secure context, and keep their
+    // keys in memory: jsdom has no IndexedDB.
+    subtle: (globalThis.crypto as Crypto | undefined)?.subtle,
+    keys: memoryKeyStore(),
+    secure: true,
     ...rest,
   };
   const fireStorage = (key: string | null, newValue: string | null): void => {

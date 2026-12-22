@@ -47,9 +47,10 @@ export interface SessionRequest {
  */
 export interface SessionResponse {
   /**
-   * Token is the session token. The workbench sends it with every request
-   * as a bearer token, and keeps it in the storage of its own origin. The
-   * daemon shows it this one time and keeps only a digest.
+   * Token is the session token. The workbench turns it into two keys at
+   * once and keeps no token: a credential is made from the keys for each
+   * run of the daemon. The daemon shows the token this one time and keeps
+   * only a digest.
    */
   token: string;
   /**
@@ -6611,7 +6612,7 @@ export const PingChallengeParameter = "challenge";
 /**
  * PingSessionParameter is the name of the query parameter of the ping route
  * that names a session by its public ID. The workbench computes the ID from
- * its session token.
+ * the session token that it gets at a sign-in, and keeps only the ID.
  */
 export const PingSessionParameter = "session";
 /**
@@ -6642,9 +6643,14 @@ export interface Ping {
    * named. It is there only when the caller sent a challenge and the
    * public ID of a session that has not ended. It is the same HMAC under
    * a key that is derived from the session. The workbench checks it
-   * before it sends its session token.
+   * before it sends its credential.
    */
   session_proof?: string;
+  /**
+   * Run is the challenge of this run of the daemon. It is there only with
+   * SessionProof. The workbench signs it with the access key of its session.
+   */
+  run?: string;
   /**
    * PasswordSignIn says that a workbench password is set, so a workbench
    * can sign in with POST /api/v1/auth/password. The sign-in page shows the
