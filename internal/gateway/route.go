@@ -468,6 +468,12 @@ func (g *Gateway) readBody(w http.ResponseWriter, r *http.Request) (*heldBody, *
 		if r.ContentLength >= 0 {
 			size = max(1, min(size, r.ContentLength-b.size+1))
 		}
+		// A body with no length counts as small only up to smallBody. The chunk
+		// that starts before the border ends one byte past it at most, so the
+		// small bytes stay within smallBody plus one byte.
+		if r.ContentLength < 0 && b.size <= smallBody {
+			size = min(size, smallBody+1-b.size)
+		}
 		// A body that declares more than smallBody is large from its first
 		// chunk. A body with no length counts as small until it passes smallBody.
 		small := b.size <= smallBody && r.ContentLength <= smallBody

@@ -22,8 +22,8 @@ const DefaultBodyLimit = 64 << 20
 const DefaultBodyGrace = 30 * time.Second
 
 // DefaultBodyIdle is how long a request body may wait for its next byte: 30
-// seconds. It equals DefaultBodyGrace, so no body that passes the grace fails
-// on it.
+// seconds. It equals DefaultBodyGrace, so the idle limit refuses nothing in
+// the first 30 seconds of a body.
 const DefaultBodyIdle = 30 * time.Second
 
 // DefaultBufferLimit is the most bytes of request bodies that the gateway holds

@@ -173,6 +173,8 @@ func TestABodyThatStopsAfterManyBytesIsEnded(t *testing.T) {
 				if _, _, code := openAIError(t, string(body)); code != "request_timeout" {
 					t.Errorf("error code = %q, want request_timeout", code)
 				}
+			} else if _, typ := anthropicError(t, string(body)); typ != "invalid_request_error" {
+				t.Errorf("error type = %q, want invalid_request_error", typ)
 			}
 			if _, err := br.ReadByte(); !errors.Is(err, io.EOF) {
 				t.Errorf("after the answer the connection gave %v, want EOF", err)

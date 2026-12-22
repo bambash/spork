@@ -147,7 +147,7 @@ Anthropic paths:
 | `model_busy` | 503 | A swap of the model is about to happen, another load has the place, or the loaded model still answers another request. |
 | `model_load_failed` | 503 | The load on demand failed, a model conversion runs, or the loaded model is pinned. The error adds `failure_class`, `failure_code`, and `failed_at` when Spork can name the failure. A refusal for a pin adds none of them. The class `prep_running` means that a model conversion runs. The class `model_not_supported` means that the engine does not know the architecture of the model. |
 | `gateway_stopping` | 503 | Spork is stopping. |
-| `gateway_busy` | 503 | The request bodies in flight leave no room within 256 MiB. A body larger than 1 MiB can use 224 MiB of it, so a small request still gets a place. Send the request again after the time in `Retry-After`. |
+| `gateway_busy` | 503 | The request bodies in flight leave no room within 256 MiB. A body larger than 1 MiB can use only 224 MiB of it. Send the request again after the time in `Retry-After`. |
 
 `model_loading`, `model_busy`, `model_load_failed`, `gateway_stopping`, and `gateway_busy` carry `Retry-After: 10`.
 `model_load_failed` has no `Retry-After` while Spork remembers the failure: it answers the same at

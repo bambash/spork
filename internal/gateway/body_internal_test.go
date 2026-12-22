@@ -169,11 +169,21 @@ func TestReadBodyCountsASmallBody(t *testing.T) {
 		length  int64 // the declared length; -1 for none
 		size    int   // the bytes that the body sends
 		refused bool
+		// before is the bytes that the budget holds before the body.
+		before int64
+		// charged is the bytes that a body that passes holds until it is
+		// closed. A refused body holds none.
+		charged int64
 	}{
-		{"declared 1 MiB passes", mib, mib, false},
-		{"declared 1 MiB plus one is refused", mib + 1, mib + 1, true},
-		{"no length and 1 MiB passes", -1, mib, false},
-		{"no length and 2 MiB is refused", -1, 2 * mib, true},
+		{"declared 1 MiB passes", mib, mib, false, 14 * mib, mib},
+		{"declared 1 MiB plus one is refused", mib + 1, mib + 1, true, 14 * mib, 0},
+		{"no length and 1 MiB passes", -1, mib, false, 14 * mib, mib},
+		// The byte past 1 MiB is large. With 14 MiB held there is no room for it.
+		{"no length and 1 MiB plus one byte is refused", -1, mib + 1, true, 14 * mib, 0},
+		// With room for a large body, the same body is charged 1 MiB plus one
+		// byte as small, not 1.25 MiB: this row fails without the border clip.
+		{"no length and 1 MiB plus one byte passes with room", -1, mib + 1, false, 12 * mib, mib + 1},
+		{"no length and 2 MiB is refused", -1, 2 * mib, true, 14 * mib, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -184,7 +194,7 @@ func TestReadBodyCountsASmallBody(t *testing.T) {
 			}
 			// The budget holds 14 MiB: the ceiling for a large body is 14 MiB
 			// (16 less the 2 MiB reserve), so a large body has no room.
-			g.buffers.used = 14 * mib
+			g.buffers.used = tt.before
 			r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(make([]byte, tt.size)))
 			r.ContentLength = tt.length
 			body, p := g.readBody(httptest.NewRecorder(), r)
@@ -192,17 +202,20 @@ func TestReadBodyCountsASmallBody(t *testing.T) {
 				if p == nil || p.code != codeGatewayBusy {
 					t.Fatalf("readBody = %v, want gateway_busy", p)
 				}
-				if held := HeldBytes(g); held != 14*mib {
-					t.Errorf("after the refusal the budget holds %d, want 14 MiB", held)
+				if held := HeldBytes(g); held != tt.before {
+					t.Errorf("after the refusal the budget holds %d, want %d", held, tt.before)
 				}
 				return
 			}
 			if p != nil {
 				t.Fatalf("readBody refused a body that fits: %s", p.message)
 			}
+			if held := HeldBytes(g); held != tt.before+tt.charged {
+				t.Errorf("the budget holds %d, want %d before and %d charged", held, tt.before, tt.charged)
+			}
 			_ = body.Close()
-			if held := HeldBytes(g); held != 14*mib {
-				t.Errorf("after the close the budget holds %d, want 14 MiB", held)
+			if held := HeldBytes(g); held != tt.before {
+				t.Errorf("after the close the budget holds %d, want %d", held, tt.before)
 			}
 		})
 	}
