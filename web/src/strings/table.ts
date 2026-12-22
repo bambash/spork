@@ -290,7 +290,7 @@ export const table = {
   "setup.engine.noInstall": "This Spork cannot install an engine. Add one on the Engines tab.",
   "setup.engine.other": "Other engines and copies",
   "setup.engine.addFolder": "Basalt is already on this laptop? Add its folder.",
-  "setup.engine.installOther": "Install llama.cpp or vLLM.",
+  "setup.engine.installOther": "Install {engines}.",
   "setup.folder.label": "Folder",
   "setup.folder.hint": "A full path to an existing folder. Spork downloads models into it.",
   "setup.folder.empty": "Type the full path of a folder.",
