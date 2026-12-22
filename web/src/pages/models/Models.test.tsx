@@ -18,7 +18,7 @@ import {
 import { PLAIN_SPEECH_KEY, PrefsProvider } from "../../app/prefs";
 import { signedInApi, testApi, type TestApi } from "../../test/api";
 import { FakeDaemon, fakeDownload, fakeEngine, fakeInstance, fakeModel, fakeVitals } from "../../test/fakeDaemon";
-import type { HubDownload } from "../../api/types.gen";
+import { TopicFleetInstance, type HubDownload, type Instance } from "../../api/types.gen";
 import { FIT_DEBOUNCE_MS, FIT_SETTLING_MS } from "../serve/fit";
 import { settleUntil } from "../../test/sessionEnv";
 import { Page } from "../../shell/Page";
@@ -2429,5 +2429,82 @@ describe("the unload and the reads of the running model", () => {
     expect(screen.getByText("cudamalloc failed").className).not.toContain(dimmed);
     const note = screen.getByText("The dimmed lines are expected at the start of the engine. They are not the cause.");
     expect(screen.getByLabelText("Engine log")).toHaveAttribute("aria-describedby", note.id);
+  });
+});
+
+describe("an engine process that Spork left running", () => {
+  const title = "An engine process may still run.";
+  const left = (overrides: Partial<Instance> = {}) =>
+    fakeInstance({
+      id: "i-left0001", state: "stopped", pid: 9001, port: 41999,
+      failure: { class: "unknown", code: "left_running", message: "Spork left the process 9001 (python) running.", log_tail: [], advice: null },
+      ...overrides,
+    });
+
+  test("no left process shows no notice", async () => {
+    await renderModels(libraryDaemon());
+    expect(await rowOf("Demo Chat 1B")).toBeInTheDocument();
+    expect(screen.queryByText(title)).not.toBeInTheDocument();
+  });
+
+  test("one left process names its model, engine, process ID and port, and drops the old title", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [left()];
+    await renderModels(daemon);
+    const group = await screen.findByRole("group", { name: title });
+    expect(within(group).getByText("Demo Chat 1B · Fake engine · process ID 9001 · port 41999")).toBeInTheDocument();
+    expect(within(group).getByText(/can still hold GPU memory/)).toBeInTheDocument();
+    expect(screen.queryByText("The model is not running.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Unload" })).not.toBeInTheDocument();
+    const row = await rowOf("Demo Chat 1B");
+    expect(within(row).getByText("Load")).toBeInTheDocument();
+    expect(within(row).queryByText("Unload")).not.toBeInTheDocument();
+  });
+
+  test("a left process shows while another model is ready", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [
+      fakeInstance({ id: "i-plover", model: plover.id, model_name: plover.name, state: "ready" }),
+      left(),
+    ];
+    await renderModels(daemon);
+    expect(await screen.findByRole("group", { name: title })).toBeInTheDocument();
+    expect(screen.getByText("Demo Chat 1B · Fake engine · process ID 9001 · port 41999")).toBeInTheDocument();
+  });
+
+  test("two left processes are both named", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [
+      left(),
+      left({ id: "i-left0002", pid: 9002, port: 42000 }),
+    ];
+    await renderModels(daemon);
+    const groups = await screen.findAllByRole("group", { name: title });
+    expect(groups).toHaveLength(2);
+    expect(screen.getByText(/process ID 9001 · port 41999/)).toBeInTheDocument();
+    expect(screen.getByText(/process ID 9002 · port 42000/)).toBeInTheDocument();
+  });
+
+  test("the notice goes when the record is gone", async () => {
+    const daemon = libraryDaemon();
+    const instance = left();
+    daemon.instances = [instance];
+    await renderModels(daemon);
+    expect(await screen.findByRole("group", { name: title })).toBeInTheDocument();
+    daemon.instances = [];
+    act(() => {
+      daemon.publish(TopicFleetInstance, instance);
+    });
+    await waitFor(() => expect(screen.queryByText(title)).not.toBeInTheDocument());
+  });
+
+  test("the notice is not a live region, so a refresh does not announce it again", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [left()];
+    await renderModels(daemon);
+    const group = await screen.findByRole("group", { name: title });
+    expect(within(group).queryByRole("alert")).not.toBeInTheDocument();
+    expect(within(group).queryByRole("status")).not.toBeInTheDocument();
+    expect(group.closest("[aria-live]")).toBeNull();
   });
 });

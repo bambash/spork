@@ -4,6 +4,7 @@ import { useLocation } from "wouter";
 import {
   CodeInstanceNotFound,
   EngineStateWorking,
+  FailureLeftRunning,
   FailureStopFailed,
   InstanceFailed,
   InstanceLoading,
@@ -44,6 +45,7 @@ import {
   isActive,
   isDraft,
   isNotAvailable,
+  leftRunning,
   readyInstance,
   lastAutoUnload,
   lastComeback,
@@ -660,7 +662,24 @@ export function Models() {
           }
         />
       ) : null}
-      {current !== null && current.state === "stopped" && current.failure !== null ? (
+      {/* One notice for each process that Spork left running. It is not live: the list is read again on every change. */}
+      {leftRunning(fleet.data?.instances ?? []).map((instance) => (
+        <div key={instance.id} role="group" aria-label={t("serve.leftRunning.title")}>
+          <Notice kind="caution" title={t("serve.leftRunning.title")}>
+            <p className={styles.wrapText}>
+              {t("serve.leftRunning.facts", {
+                model: instance.model_name,
+                engine: instance.engine_name,
+                pid: instance.pid,
+                port: instance.port,
+              })}
+            </p>
+            <p>{t("serve.leftRunning.body")}</p>
+            <p>{t("serve.leftRunning.step")}</p>
+          </Notice>
+        </div>
+      ))}
+      {current !== null && current.state === "stopped" && current.failure !== null && current.failure.code !== FailureLeftRunning ? (
         <Notice
           kind="caution"
           live

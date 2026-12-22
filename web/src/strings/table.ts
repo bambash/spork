@@ -424,6 +424,12 @@ export const table = {
   "serve.failed.codeOnly": "Failure code {code}",
   "serve.stopFailed.title": "The unload is not confirmed.",
   "serve.endedAway.title": "The model is not running.",
+  "serve.leftRunning.title": "An engine process may still run.",
+  "serve.leftRunning.body":
+    "Spork found an engine process from an earlier run. It did not stop the process, because it could not prove that the process is its own. The process can still hold GPU memory.",
+  "serve.leftRunning.facts": "{model} · {engine} · process ID {pid} · port {port}",
+  "serve.leftRunning.step":
+    "If the process is the engine, end it. The steps are in the troubleshooting page, under A process was left running.",
   "serve.unloadFailed.title": "The model did not unload.",
   "serve.log.title": "Engine log",
   "serve.log.reading": "Reading the engine log",
