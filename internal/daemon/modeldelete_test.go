@@ -75,10 +75,11 @@ func (f *deleteFixture) gguf(t *testing.T, path string) (string, int64) {
 	return f.idOf(t, path), size
 }
 
-// idOf returns the ID of the model that the library lists at path.
+// idOf returns the ID of the model that the library lists at path, a file of
+// an unknown type included.
 func (f *deleteFixture) idOf(t *testing.T, path string) string {
 	t.Helper()
-	list, err := f.lib.List(t.Context())
+	list, err := f.lib.ListAll(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -710,5 +711,76 @@ func TestHoldsAnotherRefusesAModelThatSharesAFile(t *testing.T) {
 	wantDeleteCode(t, err, apitypes.CodeModelHoldsAnother)
 	if !fileExists(first) || !fileExists(shared) {
 		t.Error("the check removed a file")
+	}
+}
+
+func TestModelDeleteRemovesAFileOfAnUnknownType(t *testing.T) {
+	f := newDeleteFixture(t, nil)
+	path := filepath.Join(f.main, "tern", "tern-stats.gguf")
+	size := writeGGUF(t, path, ggufOther("seasoning")...)
+	id := f.idOf(t, path)
+	ctx := t.Context()
+
+	pv, err := f.d.PreviewDelete(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pv.Paths) != 1 || pv.Paths[0] != (apitypes.ModelDeletePath{Path: path, SizeBytes: size}) || pv.Token == "" {
+		t.Fatalf("preview = %+v, want the one file, its size and a token", pv)
+	}
+	if _, err := f.d.DeleteModel(ctx, id, pv.Token); err != nil {
+		t.Fatal(err)
+	}
+	if fileExists(path) {
+		t.Error("the delete left the file of the unknown type")
+	}
+}
+
+func TestModelDeleteKeepsItsGuardsForAnUnknownType(t *testing.T) {
+	var folders []string
+	f := newDeleteFixture(t, func(context.Context) ([]string, error) { return folders, nil })
+
+	extra := filepath.Join(f.more, "tern-stats.gguf")
+	writeGGUF(t, extra, ggufOther("seasoning")...)
+	_, err := f.d.PreviewDelete(t.Context(), f.idOf(t, extra))
+	wantDeleteCode(t, err, apitypes.CodeModelNotManaged)
+
+	path := filepath.Join(f.main, "tern-stats.gguf")
+	writeGGUF(t, path, ggufOther("seasoning")...)
+	id := f.idOf(t, path)
+	if _, err := f.d.PreviewDelete(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.d.DeleteModel(t.Context(), id, "any-token")
+	wantDeleteCode(t, err, apitypes.CodeModelDeleteStale)
+	if !fileExists(path) {
+		t.Error("a delete with a wrong token removed the file")
+	}
+
+	folders = []string{filepath.Join(f.main, "tern")}
+	moved := filepath.Join(f.main, "tern", "tern-stats.gguf")
+	if err := os.MkdirAll(filepath.Join(f.main, "tern"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path, moved); err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.d.PreviewDelete(t.Context(), f.idOf(t, moved))
+	wantDeleteCode(t, err, apitypes.CodeModelDownloading)
+}
+
+func TestModelDeleteNamesAFileOfAnUnknownTypeInADownload(t *testing.T) {
+	f := newDeleteFixture(t, nil)
+	dir, id := f.downloadedModel(t)
+	other := filepath.Join(dir, "tern-stats.gguf")
+	writeGGUF(t, other, ggufOther("seasoning")...)
+	writeDownloadRecord(t, dir, "gguf", testDownloadChoice, "tern-9b-Q4_K_M.gguf", "mmproj-tern-9b-F16.gguf", "tern-stats.gguf")
+
+	pv, err := f.d.PreviewDelete(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pv.OtherModels) != 1 || pv.OtherModels[0].ID != f.idOf(t, other) {
+		t.Errorf("other models = %+v, want the file of the unknown type", pv.OtherModels)
 	}
 }

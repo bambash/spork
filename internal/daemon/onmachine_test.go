@@ -568,3 +568,86 @@ func TestMachineSourcesOfTheSettings(t *testing.T) {
 		t.Errorf("engine folders = %q, want %q", src.installs.dirs, want)
 	}
 }
+
+func TestMachineSourcesNeverServeAFileOfAnUnknownType(t *testing.T) {
+	log := testLogger(&syncBuffer{})
+	root := writeLlamaCopy(t)
+	models := t.TempDir()
+	modelPath := filepath.Join(models, "plover-3b.gguf")
+	writeGGUF(t, modelPath, ggufModel("Plover 3B", "plover", 4096)...)
+	otherPath := filepath.Join(models, "invented-stats.gguf")
+	writeGGUF(t, otherPath, ggufOther("seasoning")...)
+
+	src := newMachineSourcesWith(machineDeps{
+		engines:    []engine.Engine{basaltFor(log), llamaFor(log)},
+		engineDirs: []string{root},
+		modelDirs:  []string{models},
+		getenv:     noEnv,
+		log:        log,
+	})
+	procs := newRecordingProcs()
+	mgr := machineFleet(t, src, procs, log)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	list, err := mgr.Models(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var otherID, modelID string
+	for _, m := range list {
+		switch m.Kind {
+		case apitypes.ModelKindOther:
+			otherID = m.ID
+		case apitypes.ModelKindModel:
+			modelID = m.ID
+		}
+	}
+	if len(list) != 2 || otherID == "" || modelID == "" {
+		t.Fatalf("Models = %+v, want the model and the file of the unknown type", list)
+	}
+
+	servable, err := mgr.Servable(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(servable) != 1 || servable[0].Ref.ID != modelID {
+		t.Errorf("Servable = %+v, want only the model", servable)
+	}
+	gateway, err := demandFleet{servingTargets{mgr}}.Models(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gateway) != 1 || gateway[0].ID != modelID {
+		t.Errorf("gateway models = %+v, want only the model", gateway)
+	}
+
+	if _, err := mgr.Start(ctx, fleet.StartRequest{Model: otherID}); fleet.CodeOf(err) != apitypes.CodeModelNotFound {
+		t.Errorf("Start of the file = %v, want %s", err, apitypes.CodeModelNotFound)
+	}
+	if _, err := mgr.Settings(ctx, otherID); fleet.CodeOf(err) != apitypes.CodeModelNotFound {
+		t.Errorf("Settings of the file = %v, want %s", err, apitypes.CodeModelNotFound)
+	}
+	if _, err := mgr.Facts(ctx, otherID); fleet.CodeOf(err) != apitypes.CodeModelNotFound {
+		t.Errorf("Facts of the file = %v, want %s", err, apitypes.CodeModelNotFound)
+	}
+
+	inst, err := mgr.Start(ctx, fleet.StartRequest{Model: modelID})
+	if err != nil {
+		t.Fatalf("Start of the model: %v", err)
+	}
+	before, ok := mgr.Get(inst.ID)
+	if !ok {
+		t.Fatal("the started instance is gone")
+	}
+	if _, err := mgr.Swap(ctx, otherID, inst.ID); fleet.CodeOf(err) != apitypes.CodeModelNotFound {
+		t.Errorf("Swap to the file = %v, want %s", err, apitypes.CodeModelNotFound)
+	}
+	if n := len(procs.started()); n != 1 {
+		t.Errorf("started %d processes, want the one model", n)
+	}
+	after, ok := mgr.Get(inst.ID)
+	if !ok || after.State != before.State {
+		t.Errorf("instance after the refused swap = %+v, want it as it was: %+v", after, before)
+	}
+}

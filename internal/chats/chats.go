@@ -79,6 +79,9 @@ type Store struct {
 	now    func() time.Time
 	rand   io.Reader
 	log    *slog.Logger
+	// open opens a conversation file for reading. Tests replace it to hold
+	// a file.
+	open openFunc
 
 	mu sync.Mutex
 	// loaded is true once the index holds the folder. A failed load is
@@ -86,6 +89,9 @@ type Store struct {
 	loaded bool
 	// entries is the index, by ID. Every key is an ID that validID accepts.
 	entries map[string]entry
+	// unread holds the IDs whose file could not be opened or read. Each call
+	// that needs the index tries them again. No ID is in entries too.
+	unread map[string]struct{}
 }
 
 // Open returns a store for the folder in opts. It reads nothing: the index
@@ -98,6 +104,7 @@ func Open(opts Options) *Store {
 		now:    opts.Now,
 		rand:   opts.Rand,
 		log:    opts.Logger,
+		open:   openDisk,
 	}
 	if s.now == nil {
 		s.now = time.Now
@@ -151,7 +158,7 @@ func (s *Store) Get(ctx context.Context, id string) (apitypes.Conversation, erro
 	if _, ok := s.lookupLocked(id); !ok {
 		return apitypes.Conversation{}, notFound()
 	}
-	f, err := readFile(s.pathOf(id), id, true)
+	f, err := readFile(s.open, s.pathOf(id), id, true)
 	if errors.Is(err, fs.ErrNotExist) {
 		delete(s.entries, id)
 		return apitypes.Conversation{}, notFound()
@@ -224,12 +231,13 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 // DeleteAll removes every conversation file in the folder, also the ones
 // that cannot be read, and the temporary files of the store. It works with
 // chat.keep_history off. It goes on after a failure and returns the errors
-// joined. It sends one event with an empty ID when a file was removed.
+// joined. It sends one event with an empty ID when a file was removed or an
+// entry was dropped.
 func (s *Store) DeleteAll(ctx context.Context) error {
 	s.mu.Lock()
-	removed, err := s.deleteAllLocked()
+	changed, err := s.deleteAllLocked()
 	s.mu.Unlock()
-	if removed {
+	if changed {
 		s.publish("")
 	}
 	return err
@@ -297,7 +305,8 @@ func (s *Store) createLocked(ctx context.Context, req apitypes.ConversationCreat
 	if err := s.loadLocked(ctx); err != nil {
 		return apitypes.ConversationSummary{}, err
 	}
-	if len(s.entries) >= MaxConversations {
+	// A file that cannot be read now is still a conversation, so it counts.
+	if len(s.entries)+len(s.unread) >= MaxConversations {
 		return apitypes.ConversationSummary{}, &Error{
 			Code:    apitypes.CodeChatStoreFull,
 			Message: msgStoreFull,
@@ -391,12 +400,16 @@ func (s *Store) deleteLocked(ctx context.Context, id string) error {
 	return nil
 }
 
-// deleteAllLocked removes every conversation file. It reports whether one
-// was removed. The caller holds s.mu.
+// deleteAllLocked removes every conversation file. After a pass with no
+// error it also drops the entries that have no file. It reports whether a
+// file was removed or an entry was dropped. The caller holds s.mu.
 func (s *Store) deleteAllLocked() (bool, error) {
+	known := len(s.entries)
 	dirEntries, err := os.ReadDir(s.dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
+		clear(s.entries)
+		clear(s.unread)
+		return known > 0, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("read the conversations folder: %w", err)
@@ -408,55 +421,91 @@ func (s *Store) deleteAllLocked() (bool, error) {
 		if !ok || !validID(id) || !de.Type().IsRegular() {
 			continue
 		}
-		if err := os.Remove(s.pathOf(id)); err != nil {
+		err := os.Remove(s.pathOf(id))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, fmt.Errorf("delete conversation %s: %w", id, err))
 			continue
 		}
-		removed = true
+		removed = removed || err == nil
 		delete(s.entries, id)
+		delete(s.unread, id)
 	}
 	if _, err := store.RemoveStaleTemp(s.dir, 0); err != nil {
 		errs = append(errs, fmt.Errorf("remove temporary files of conversations: %w", err))
 	}
-	return removed, errors.Join(errs...)
+	if len(errs) == 0 {
+		clear(s.entries)
+		clear(s.unread)
+	}
+	return removed || len(s.entries) < known, errors.Join(errs...)
 }
 
-// loadLocked fills the index from the folder, once. A missing folder is an
-// empty store. A file that does not pass is left on the disk, is logged with
-// its reason, and is not listed. The caller holds s.mu.
+// loadLocked fills the index from the folder at the first call. A later call
+// tries only the files that could not be opened or read. The caller holds
+// s.mu.
 func (s *Store) loadLocked(ctx context.Context) error {
-	if s.loaded {
-		return nil
+	if !s.loaded {
+		return s.scanLocked(ctx)
 	}
-	entries := map[string]entry{}
+	for id := range s.unread {
+		s.indexLocked(ctx, id)
+	}
+	return nil
+}
+
+// scanLocked reads the folder into a new index. A missing folder is an empty
+// store. The caller holds s.mu.
+func (s *Store) scanLocked(ctx context.Context) error {
 	dirEntries, err := os.ReadDir(s.dir)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
+	missing := errors.Is(err, fs.ErrNotExist)
+	if err != nil && !missing {
 		return fmt.Errorf("read the conversations folder: %w", err)
-	default:
+	}
+	s.entries = map[string]entry{}
+	s.unread = map[string]struct{}{}
+	s.loaded = true
+	if !missing {
 		// A temporary file of an interrupted save holds text. An hour is
 		// long enough for a save that runs.
 		if _, err := store.RemoveStaleTemp(s.dir, time.Hour); err != nil {
 			s.log.WarnContext(ctx, "a temporary file of a conversation was not removed", "error", err.Error())
 		}
-		for _, de := range dirEntries {
-			id, ok := strings.CutSuffix(de.Name(), ".json")
-			if !ok || !validID(id) || !de.Type().IsRegular() {
-				continue
-			}
-			f, err := readFile(s.pathOf(id), id, false)
-			if err != nil {
-				s.log.WarnContext(ctx, "a conversation file is not listed and stays on the disk",
-					"file", de.Name(), "reason", err.Error())
-				continue
-			}
-			entries[id] = entryOf(f)
-		}
 	}
-	s.entries = entries
-	s.loaded = true
+	// A missing folder gives no entries.
+	for _, de := range dirEntries {
+		id, ok := strings.CutSuffix(de.Name(), ".json")
+		if !ok || !validID(id) || !de.Type().IsRegular() {
+			continue
+		}
+		s.indexLocked(ctx, id)
+	}
 	return nil
+}
+
+// indexLocked reads the header of one file into the index. A file that
+// cannot be opened or read goes to s.unread and is logged once. A file with
+// bad content stays on the disk, is logged with its reason, and is not
+// listed. A file that is gone is no conversation. The caller holds s.mu.
+func (s *Store) indexLocked(ctx context.Context, id string) {
+	f, err := readFile(s.open, s.pathOf(id), id, false)
+	if isHeld(err) {
+		if _, known := s.unread[id]; !known {
+			s.unread[id] = struct{}{}
+			s.log.WarnContext(ctx, "a conversation file is not listed until it can be read",
+				"file", id+".json", "reason", err.Error())
+		}
+		return
+	}
+	delete(s.unread, id)
+	if errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	if err != nil {
+		s.log.WarnContext(ctx, "a conversation file is not listed and stays on the disk",
+			"file", id+".json", "reason", err.Error())
+		return
+	}
+	s.entries[id] = entryOf(f)
 }
 
 // lookupLocked returns the index entry of an ID that validID accepts. The

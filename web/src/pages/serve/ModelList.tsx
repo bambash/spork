@@ -8,7 +8,7 @@ import { formatAmount } from "../../ui/format";
 import { IconChevronRight } from "../../ui/icons";
 import { TextField } from "../../ui/TextField";
 import { labelWord } from "./fit";
-import { isDraft } from "./fleet";
+import { isDraft, isOther } from "./fleet";
 import { activeInstanceOf, factParts, FILTER_ABOVE, matchesModel, orderModels } from "./list";
 import { stateView } from "./InstanceTicket";
 import styles from "./ModelList.module.css";
@@ -61,6 +61,7 @@ function ModelRow({ model, instance, open, buttonRef, onToggle, onEscape, fit, c
   // A label that is not quiet is a status: tight is a caution, will_not_fit a failure, any other label is neutral.
   const fitTone = fit === null || quiet ? null : fit === "tight" ? "caution" : fit === "will_not_fit" ? "failure" : "neutral";
   const draft = isDraft(model);
+  const other = isOther(model);
   return (
     <li
       className={cx(styles.row, open && styles.open)}
@@ -89,7 +90,7 @@ function ModelRow({ model, instance, open, buttonRef, onToggle, onEscape, fit, c
       >
         <span className={styles.head}>
           <span className={styles.name}>{model.name}</span>
-          {view !== undefined || model.demo || draft || fitTone !== null ? (
+          {view !== undefined || model.demo || draft || other || fitTone !== null ? (
             <span className={styles.badges}>
               {view !== undefined ? <Status tone={view.tone}>{t(view.text)}</Status> : null}
               {fit !== null && fitTone !== null ? (
@@ -99,6 +100,7 @@ function ModelRow({ model, instance, open, buttonRef, onToggle, onEscape, fit, c
               ) : null}
               {model.demo ? <Badge>{t("serve.demo")}</Badge> : null}
               {draft ? <Badge>{t("models.draft.badge")}</Badge> : null}
+              {other ? <Badge>{t("models.other.badge")}</Badge> : null}
             </span>
           ) : null}
         </span>
@@ -114,6 +116,7 @@ function ModelRow({ model, instance, open, buttonRef, onToggle, onEscape, fit, c
             </Fragment>
           ))}
           {draft ? <span className={styles.note}>{t("models.draft.note")}</span> : null}
+          {other ? <span className={styles.note}>{t("models.other.note")}</span> : null}
         </span>
         <IconChevronRight size={20} className={styles.chevron} />
       </button>

@@ -261,7 +261,7 @@ func (c *Client) ExtractZip(ctx context.Context, zipPath, destDir string, limits
 // A failure leaves nothing at destDir and removes the work folder.
 func (c *Client) writeArchive(ctx context.Context, destDir string, plans []entryPlan, total uint64) error {
 	return c.writeArchiveStream(destDir, total, func(root *os.Root) error {
-		return writeEntries(ctx, root, plans)
+		return writeEntries(ctx, root, plans, make([]byte, copyBuffer))
 	})
 }
 
@@ -581,9 +581,9 @@ func planEntries(files []*zip.File, archiveSize int64, limits Limits) (plans []e
 	return plans, total, nil
 }
 
-// writeEntries writes the entries into the folder dir.
-func writeEntries(ctx context.Context, root *os.Root, plans []entryPlan) error {
-	buf := make([]byte, copyBuffer)
+// writeEntries writes the entries into the folder dir. buf is the copy buffer
+// that the entries share, so one archive allocates it once.
+func writeEntries(ctx context.Context, root *os.Root, plans []entryPlan, buf []byte) error {
 	for _, plan := range plans {
 		if err := ctx.Err(); err != nil {
 			return err

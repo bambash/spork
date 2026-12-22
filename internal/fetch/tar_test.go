@@ -49,6 +49,10 @@ func writeTar(t *testing.T, dir string, entries ...tarEntry) string {
 		header := &tar.Header{
 			Name: entry.name, Mode: mode, Typeflag: kind, Linkname: entry.linkname,
 		}
+		if kind == tar.TypeXGlobalHeader {
+			// A global header holds records only, as the writer of git writes it.
+			header = &tar.Header{Name: entry.name, Typeflag: kind, PAXRecords: map[string]string{"comment": "invented"}}
+		}
 		if kind == tar.TypeReg {
 			header.Size = int64(len(entry.data))
 		}
@@ -180,6 +184,7 @@ func TestExtractTarGzRefusesUnsafeEntries(t *testing.T) {
 		{name: "fifo", entry: tarEntry{name: "fifo", kind: tar.TypeFifo}, reason: ReasonNotFileOrFolder},
 		{name: "character device", entry: tarEntry{name: "char", kind: tar.TypeChar}, reason: ReasonNotFileOrFolder},
 		{name: "block device", entry: tarEntry{name: "block", kind: tar.TypeBlock}, reason: ReasonNotFileOrFolder},
+		{name: "global PAX header", entry: tarEntry{name: "pax_global_header", kind: tar.TypeXGlobalHeader}, reason: ReasonNotFileOrFolder},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -69,7 +69,8 @@ export function filterModels(models: readonly Model[], filter: ModelFilter): Mod
 
 /** Returns the values of a field of the models, once each, sorted. */
 export function distinct(models: readonly Model[], field: "format" | "engine"): string[] {
-  return [...new Set(models.map((model) => model[field]))].sort();
+  // A file of an unknown type has no engine. An empty value is no filter choice: ALL covers it.
+  return [...new Set(models.map((model) => model[field]))].filter((value) => value !== "").sort();
 }
 
 /** The label of a format, as Serve shows it. */

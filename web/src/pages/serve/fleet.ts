@@ -26,6 +26,8 @@ import {
   InstanceStopped,
   InstanceStopping,
   ModelKindDraft,
+  ModelKindModel,
+  ModelKindOther,
   StartReasonOnDemand,
   StartReasonSwapFailed,
   type FleetPolicy,
@@ -80,9 +82,28 @@ export function isDraft(model: Pick<Model, "kind">): boolean {
   return model.kind === ModelKindDraft;
 }
 
-/** Returns the models that can load alone: every model that is not a draft, in their order. */
+/**
+ * Reports whether the model is a GGUF file of a type that Spork does not know.
+ * No page offers it for a load.
+ */
+export function isOther(model: Pick<Model, "kind">): boolean {
+  return model.kind === ModelKindOther;
+}
+
+/**
+ * Reports whether the model can load alone. A model without a kind, from an
+ * older daemon or a fixture, can.
+ */
+export function canLoad(model: Pick<Model, "kind">): boolean {
+  return model.kind === undefined || model.kind === "" || model.kind === ModelKindModel;
+}
+
+/**
+ * Returns the models that can load alone, in their order. It leaves out the
+ * drafts and the files of an unknown type.
+ */
 export function withoutDrafts(models: readonly Model[]): Model[] {
-  return models.filter((model) => !isDraft(model));
+  return models.filter(canLoad);
 }
 
 /** The instance that Serve shows: the newest, unless it ended cleanly. */

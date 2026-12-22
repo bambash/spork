@@ -29,6 +29,10 @@ func libraryRefs(ctx context.Context, api fleetAPI) ([]modelRef, error) {
 	}
 	refs := make([]modelRef, 0, len(models))
 	for _, m := range models {
+		// A file of an unknown type is left out: no command can load it.
+		if m.Kind == apitypes.ModelKindOther {
+			continue
+		}
 		refs = append(refs, modelRef{ID: m.ID, Name: m.Name, Draft: m.Kind == apitypes.ModelKindDraft})
 	}
 	return refs, nil

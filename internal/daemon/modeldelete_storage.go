@@ -113,7 +113,7 @@ func (s *modelStorage) Storage(ctx context.Context) (apitypes.LibraryStorage, er
 	if err != nil {
 		return apitypes.LibraryStorage{}, fmt.Errorf("read the config file: %w", err)
 	}
-	list, err := s.deps.Library.List(ctx)
+	list, err := s.deps.Library.ListAll(ctx)
 	if err != nil {
 		return apitypes.LibraryStorage{}, fmt.Errorf("list the models: %w", err)
 	}
