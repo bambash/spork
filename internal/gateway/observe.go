@@ -151,7 +151,7 @@ func (t *tap) reportOnly(b []byte) bool {
 		t.reported = true
 		return true
 	}
-	return t.reported && bytes.Contains(last, errorKey)
+	return t.reported && (bytes.Contains(last, errorKey) || bytes.Contains(last, doneMark))
 }
 
 // Unwrap gives the real writer to http.ResponseController, which flushes a
@@ -311,10 +311,13 @@ var usageKey = []byte(`"usage"`)
 // cannot match it, for the same reason as usageKey.
 var promptProgressKey = []byte(`"prompt_progress"`)
 
-// errorKey is the key of an error object in a stream. It is used only after
-// a report of the prompt, so that a stream that fails while it reads is not
-// counted as a first token.
-var errorKey = []byte(`"error"`)
+// errorKey is the key of an error object in a stream. doneMark is the end
+// marker of a stream. Both count as no first token only after a report of
+// the prompt, so that a stream that fails while it reads is not counted.
+var (
+	errorKey = []byte(`"error"`)
+	doneMark = []byte("[DONE]")
+)
 
 // findUsage returns the first usage object in data that decodes and holds a
 // count, searched from the end when last is true. An object that is cut off

@@ -186,6 +186,12 @@ func TestTapDoesNotCountAPromptReport(t *testing.T) {
 			t.Errorf("first = %v, want none for a stream that failed after its report", tp.first)
 		}
 	})
+	t.Run("an end marker after an error that followed a report is not a first token", func(t *testing.T) {
+		tp, _ := write(t, report, broke, "data: [DONE]\n\n")
+		if !tp.first.IsZero() {
+			t.Errorf("first = %v, want none for a stream that ended after its error", tp.first)
+		}
+	})
 	t.Run("an error with no report is still the first byte", func(t *testing.T) {
 		tp, _ := write(t, broke)
 		if tp.first.IsZero() {
