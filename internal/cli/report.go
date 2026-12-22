@@ -62,11 +62,11 @@ func newReportCmd(deps *reportDeps) *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "report",
-		Short: "Print a device report of this laptop and its benchmark results",
-		Long: "Print a device report in Markdown: the laptop, the memory, the driver, Windows,\n" +
-			"Spork, the engines, the benchmark results, and the Doctor findings. Spork must\n" +
-			"be running. Spork sends the report nowhere: read it, then paste it into the\n" +
-			"Device report form on GitHub.\n\n" +
+		Short: "Print a device report of this machine and its benchmark results",
+		Long: "Print a device report in Markdown: the device, the GPU, the memory, the driver,\n" +
+			"the system, Spork, the engines, the benchmark results, and the Doctor findings.\n" +
+			"Spork must be running. Spork sends the report nowhere: read it, then paste it\n" +
+			"into the Device report form on GitHub.\n\n" +
 			"Without --run, the report holds the newest finished benchmark." + exitCodesHelp,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
