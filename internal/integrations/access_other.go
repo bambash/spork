@@ -54,11 +54,16 @@ func systemRights() accessRights {
 				return false, err
 			}
 			defer f.Close()
-			mode, _, err := fdMode{f: f}.stat()
+			info, err := f.Stat()
 			if err != nil {
 				return false, err
 			}
-			return mode == 0o600, nil
+			st, ok := info.Sys().(*syscall.Stat_t)
+			if !ok {
+				// Without the owner the rights cannot be proven.
+				return false, nil
+			}
+			return info.Mode().Perm() == 0o600 && int(st.Uid) == os.Geteuid(), nil
 		},
 		common: func(a, b string) (string, bool) {
 			ra, err := parseModeRecord(a)

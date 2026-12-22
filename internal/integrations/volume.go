@@ -31,8 +31,8 @@ const noRightsText = "The drive of the settings file keeps no access rights, so 
 // noProofText is the error of an Apply that cannot prove owner only rights.
 const noProofText = "Spork could not make a file in the settings folder that only your account can open. It created no API key and did not change the settings file."
 
-// onlyYouNote is the sentence of the preview and the answer of Apply for a
-// file that Spork has proven to be owner only.
+// onlyYouNote is the sentence of the preview for a settings file that exists on
+// a volume that keeps access rights. Apply proves it before the key exists.
 const onlyYouNote = "Only your account can open the file while it holds the key. Undo puts the old access rights back when that is safe."
 
 // checkFirstNote is the sentence of the preview when Spork cannot tell the

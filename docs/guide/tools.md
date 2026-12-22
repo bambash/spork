@@ -49,8 +49,8 @@ API keys:
 - The OpenClaw Gateway service reads the same file. Give the service the variable `SPORK_API_KEY`
   when the gateway has an API key.
 
-Spork does not change the file when the agent reads its settings from another place. The page then
-shows the settings for you to copy by hand. The other places are:
+Spork does not change the file in these cases. The page then shows the settings for you to copy by
+hand:
 
 - Claude Code: `CLAUDE_CONFIG_DIR` is set.
 - Codex: `CODEX_HOME` is set.

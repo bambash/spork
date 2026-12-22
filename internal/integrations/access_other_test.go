@@ -352,6 +352,37 @@ func TestApplyInAFolderThatRefusesTheCopy(t *testing.T) {
 	if len(e.keys.values) != 0 {
 		t.Errorf("%d keys were created, want none", len(e.keys.values))
 	}
+	if e.stateOf(t) == apitypes.IntegrationApplied {
+		t.Error("the integration is applied after a refusal")
+	}
+}
+
+// TestOwnerOnlyNeedsTheModeAndTheOwner checks the proof on Linux and macOS: a
+// file of mode 0600 that the test made is owner only, and a file of mode 0644
+// is not. A file of another owner needs root to make, so the test cannot make
+// one. The owner check is in the code all the same: it compares the owner of
+// the file with the user that runs the test.
+func TestOwnerOnlyNeedsTheModeAndTheOwner(t *testing.T) {
+	rights := systemRights()
+	path := filepath.Join(t.TempDir(), "owned.json")
+	writeFile(t, path, "{}")
+	owner, err := rights.ownerOnly(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !owner {
+		t.Error("a file of mode 0600 that the user owns is not owner only")
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	owner, err = rights.ownerOnly(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owner {
+		t.Error("a file of mode 0644 is owner only")
+	}
 }
 
 // makeOtherRights gives the file at path rights that differ from the rights of

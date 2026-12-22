@@ -240,6 +240,10 @@ func (s *Service) look(t Tool) (view, error) {
 		} else {
 			v.state, v.reason = apitypes.IntegrationChanged,
 				"The settings file changed after Spork wrote it, so Undo does not put the old file back. Preview shows a new change."
+			if v.volume == rightsAbsent {
+				// Preview refuses this volume, so the reason says why.
+				v.reason = noRightsText + keyRemedy(t)
+			}
 		}
 		return v, nil
 	}

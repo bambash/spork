@@ -104,6 +104,9 @@ func TestApplyRefusesWhenTheVolumeKeepsNoRights(t *testing.T) {
 	if !equalSnapshots(before, snapshot(t, e.home)) {
 		t.Error("the home changed after a refusal")
 	}
+	if e.stateOf(t) == apitypes.IntegrationApplied {
+		t.Error("the integration is applied after a refusal")
+	}
 }
 
 // TestPreviewSaysWhatIsKnownOfTheVolume checks the sentence about the rights
@@ -194,6 +197,9 @@ func TestApplyMakesNoKeyWithoutAProof(t *testing.T) {
 			}
 			if !equalSnapshots(before, snapshot(t, e.home)) {
 				t.Error("the home changed after a refusal: a copy or a folder stayed")
+			}
+			if e.stateOf(t) == apitypes.IntegrationApplied {
+				t.Error("the integration is applied after a refusal")
 			}
 		})
 	}
@@ -300,8 +306,12 @@ func TestAnEarlierSetupCanStillBeUndone(t *testing.T) {
 		e.previewAndApply(t)
 		writeFile(t, e.settingsPath(), sampleApplied+"\n")
 		f.noRights = true
-		if state, _ := stateAndReason(t, e, "claude-code"); state != apitypes.IntegrationChanged {
+		state, reason := stateAndReason(t, e, "claude-code")
+		if state != apitypes.IntegrationChanged {
 			t.Errorf("state %q, want changed", state)
+		}
+		if reason != noRightsText+keyRemedy(toolByID(t, "claude-code")) {
+			t.Error("the reason of a changed setup on a volume without rights is not the reason of the volume")
 		}
 		_, err := e.svc.Preview(ctx, "claude-code")
 		if codeOf(err) != apitypes.CodeIntegrationCannotApply {

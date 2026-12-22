@@ -24,7 +24,8 @@ type accessRights struct {
 	// errRightsNotKnown.
 	restore func(path, record string, content []byte) error
 	// ownerOnly reports whether the file at path admits only its owner: the
-	// rights that Spork gives a file with a key.
+	// rights that Spork gives a file with a key. On Linux and macOS the file
+	// must have mode 0600 and be owned by the user that runs Spork.
 	ownerOnly func(path string) (bool, error)
 	// common returns the rights that both records give. false says that this
 	// cannot be told.
