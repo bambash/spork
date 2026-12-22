@@ -124,9 +124,11 @@ func pagefileSteps(needMB int64) string {
 }
 
 // linuxHeadroom reports the free RAM and the swap of a Linux system. It gives
-// information only: Linux does not refuse a load at its commit limit unless the
-// overcommit mode says so, and no note gives a floor for the free RAM there.
-// The commit rows appear only when the system enforces its limit.
+// information only, except in one case: with the overcommit mode 2 the kernel
+// refuses memory above the commit limit, so a charge at the limit makes a
+// load fail, and the check warns. The mode must be read as 2 for that. No note
+// gives a floor for the free RAM there. The commit rows appear only when the
+// system enforces its limit.
 func linuxHeadroom(status winsys.MemoryStatus) Result {
 	available := clampBytes(status.PhysicalAvailableBytes)
 	swapFree := clampBytes(status.Linux.SwapFreeBytes)
@@ -142,42 +144,62 @@ func linuxHeadroom(status winsys.MemoryStatus) Result {
 			apitypes.DoctorEvidence{Label: "commit limit", Value: sizeText(clampBytes(status.CommitLimitBytes))},
 		)
 	}
-	return Result{
+	r := Result{
 		Status:  apitypes.DoctorInfo,
 		Summary: fmt.Sprintf("Linux has %s of RAM available and %s of swap free.", sizeText(available), sizeText(swapFree)),
 		Explanation: "An engine needs free RAM even when every weight is on the GPU. " +
 			"Close programs that hold much RAM before a load. " +
-			"Under WSL2 these numbers are those of the virtual machine, and Windows can have less.",
+			"Under WSL2 these numbers are those of the virtual machine, and the host can have less.",
 		Evidence:  evidence,
 		FieldNote: "FN-78",
 	}
+	if status.Linux.CommitStrict && status.CommitChargeBytes >= status.CommitLimitBytes {
+		r.Status = apitypes.DoctorWarn
+		r.Summary = "Linux cannot commit more memory now, so a load fails."
+		r.Explanation = "The system refuses memory above its commit limit, because vm.overcommit_memory is 2. " +
+			"Close programs that hold much memory, then run the doctor again. " + r.Explanation
+	}
+	return r
 }
 
-// memoryHeadroom reports the free RAM and the free commit of Windows now.
+// memoryHeadroom reports the free RAM and the free commit of the system now.
 // On Linux it reports the free RAM and the swap instead: see linuxHeadroom.
 // An engine needs free Windows RAM even when every weight is on the GPU
 // (FN-09). The field notes give no number for that floor, so the check
 // gives the values as information. It warns only when Windows cannot commit
-// more memory at all, because then every load fails.
-func memoryHeadroom(read func() (winsys.MemoryStatus, error)) Check {
+// more memory at all, because then every load fails. linux says that the
+// system is Linux, so the words name Linux.
+func memoryHeadroom(read func() (winsys.MemoryStatus, error), linux bool) Check {
+	system := "Windows"
+	if linux {
+		system = "Linux"
+	}
 	return Check{
 		ID: "memory.headroom", Title: "The system has free memory for an engine", Group: GroupMemory,
 		Run: func(context.Context) Result {
 			if read == nil {
-				return Result{Status: apitypes.DoctorWarn, Summary: "Spork has no reader of the memory of Windows, so it cannot tell.",
+				return Result{Status: apitypes.DoctorWarn, Summary: "Spork has no reader of the memory of " + system + ", so it cannot tell.",
 					Explanation: "This is a fault in Spork."}
 			}
 			status, err := read()
 			switch {
+			case errors.Is(err, winsys.ErrUnsupported) && linux:
+				return Result{Status: apitypes.DoctorInfo, Summary: "Spork cannot read the memory counters of this system."}
 			case errors.Is(err, winsys.ErrUnsupported):
 				return Result{Status: apitypes.DoctorInfo, Summary: "This check reads the memory of Windows, and this system is not Windows."}
 			case err != nil:
-				return Result{Status: apitypes.DoctorWarn, Summary: "Spork could not read the memory of Windows.",
+				return Result{Status: apitypes.DoctorWarn, Summary: "Spork could not read the memory of " + system + ".",
 					Explanation: "Run the doctor again in a moment.",
 					Evidence:    []apitypes.DoctorEvidence{{Label: "error", Value: err.Error()}}}
 			}
 			if status.Linux != nil {
 				return linuxHeadroom(status)
+			}
+			if linux {
+				// Linux memory always has the Linux facts. A status without them
+				// cannot tell the free commit of the system, so it is not read.
+				return Result{Status: apitypes.DoctorWarn, Summary: "Spork could not read the memory of Linux.",
+					Explanation: "Run the doctor again in a moment."}
 			}
 			var commitFree uint64
 			if status.CommitLimitBytes > status.CommitChargeBytes {

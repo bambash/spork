@@ -492,6 +492,7 @@ func TestReadDoesNotCache(t *testing.T) {
 		Tool:    tool,
 		Folders: func() Folders { return folders },
 		Now:     func() time.Time { return now },
+		GOOS:    "windows",
 	})
 	first := mustRead(t, reader)
 
@@ -564,7 +565,7 @@ func TestNewNeedsTheFactsAndTheTool(t *testing.T) {
 }
 
 func TestNewFillsInTheFoldersAndTheClock(t *testing.T) {
-	reader := New(Deps{Facts: sparkFacts(), Tool: &fakeTool{output: referenceListing}})
+	reader := New(Deps{Facts: sparkFacts(), Tool: &fakeTool{output: referenceListing}, GOOS: "windows"})
 	before := time.Now()
 	got := mustRead(t, reader)
 	after := time.Now()
@@ -755,5 +756,69 @@ func checkNoNilList(t *testing.T, path string, value reflect.Value) {
 		for i := range value.Len() {
 			checkNoNilList(t, fmt.Sprintf("%s[%d]", path, i), value.Index(i))
 		}
+	}
+}
+
+// TestReadOnLinuxNamesNoWindows reads a Linux system whose memory and disk
+// reads fail or give values that cannot be right. Every reason of the
+// profile names Linux, and none names Windows.
+func TestReadOnLinuxNamesNoWindows(t *testing.T) {
+	const home = "/example/home/spork"
+	tests := []struct {
+		name string
+		set  func(*fakeFacts)
+		code AbsentCode
+	}{
+		{"a memory read error", func(f *fakeFacts) {
+			f.memoryErr = errors.New("read the memory counters: example failure")
+		}, AbsentReadFailed},
+		{"a memory size of 0", func(f *fakeFacts) {
+			f.memoryErr = nil
+			f.memory = winsys.MemoryStatus{}
+		}, AbsentReadFailed},
+		{"a disk with more free than total", func(f *fakeFacts) {
+			f.diskErrs = nil
+			f.disks = map[string]winsys.DiskSpace{home: {FreeBytes: 900 << 30, TotalBytes: 100 << 30}}
+		}, AbsentReadFailed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			facts := otherSystemFacts()
+			tt.set(facts)
+			reader := New(Deps{
+				Facts:   facts,
+				Tool:    &fakeTool{err: ErrToolMissing},
+				Folders: func() Folders { return Folders{Home: home} },
+				Now:     func() time.Time { return readTime },
+				GOOS:    "linux",
+			})
+			got := mustRead(t, reader)
+
+			var absents []*Absent
+			for _, a := range []*Absent{got.DeviceAbsent, got.ProcessorAbsent, got.WindowsAbsent, got.MemoryAbsent, got.PageFilesAbsent, got.GPUAbsent, got.NPUAbsent} {
+				if a != nil {
+					absents = append(absents, a)
+				}
+			}
+			for _, f := range got.FoldersWithoutDisk {
+				absents = append(absents, &f.Absent)
+			}
+			found := false
+			for _, a := range absents {
+				if strings.Contains(a.Message, "Windows") {
+					t.Errorf("a reason of a Linux system names Windows: %q", a.Message)
+				}
+				found = found || a.Code == tt.code
+			}
+			if strings.Contains(got.Verdict.Reason, "Windows") {
+				t.Errorf("the verdict of a Linux system names Windows: %q", got.Verdict.Reason)
+			}
+			if got.Verdict.Kind != VerdictNotSpark {
+				t.Errorf("Verdict = %q, want %q", got.Verdict.Kind, VerdictNotSpark)
+			}
+			if !found {
+				t.Errorf("no reason has the code %q: %+v", tt.code, absents)
+			}
+		})
 	}
 }

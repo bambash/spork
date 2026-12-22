@@ -54,6 +54,36 @@ func TestAPIOfEachRoute(t *testing.T) {
 	}
 }
 
+// TestDecodeAndSpeedAgree checks that the hour totals of the decode fields
+// give the speed of Speed for one reply, and that a reply without a speed
+// adds to no decode field.
+func TestDecodeAndSpeedAgree(t *testing.T) {
+	stream := usage.Record{Time: base, Model: "m", Route: "/v1/chat/completions", Status: 200,
+		Stream: true, TokensKnown: true, OutputTokens: 11, FirstByte: time.Second, Total: 3 * time.Second}
+	noSpeed := stream
+	noSpeed.OutputTokens = 1
+
+	rec := newRecorder(t, t.TempDir(), true, 400, &clock{now: base})
+	rec.Add(stream)
+	speed, ok := stream.Speed()
+	if !ok {
+		t.Fatal("Speed() of the stream is not known")
+	}
+	rec.Add(noSpeed)
+
+	h, err := rec.History(base.Add(-time.Hour), base.Add(time.Hour))
+	if err != nil {
+		t.Fatalf("History: %v", err)
+	}
+	row := h.Hours[0]
+	if row.DecodeRequests != 1 {
+		t.Fatalf("decode requests = %d, want 1: the reply without a speed adds none", row.DecodeRequests)
+	}
+	if got := float64(row.DecodeTokens) / row.DecodeSeconds; got != speed {
+		t.Errorf("hour speed = %v, Speed() = %v", got, speed)
+	}
+}
+
 func TestSpeedFollowsTheFieldNoteFormula(t *testing.T) {
 	stream := usage.Record{Stream: true, TokensKnown: true, OutputTokens: 11, FirstByte: time.Second, Total: 3 * time.Second}
 	tests := []struct {

@@ -139,15 +139,18 @@ func (r *Reader) diskOf(folder DiskFolder, answer *diskAnswer) (Disk, *Absent) {
 		return Disk{}, &Absent{Code: AbsentNotFound, Message: "This folder does not exist."}
 	}
 	if answer.err != nil {
-		return Disk{}, absentFor(what, answer.err)
+		return Disk{}, r.absentFor(what, answer.err)
 	}
 	free, freeFits := toBytes(answer.space.FreeBytes)
 	total, totalFits := toBytes(answer.space.TotalBytes)
 	if !freeFits || !totalFits || total == 0 || free > total {
-		return Disk{}, wrongValue(what, fmt.Sprintf("Windows gave %d free bytes of %d bytes", answer.space.FreeBytes, answer.space.TotalBytes))
+		return Disk{}, wrongValue(what, fmt.Sprintf("%s gave %d free bytes of %d bytes", r.systemName(), answer.space.FreeBytes, answer.space.TotalBytes))
 	}
-	name := volumeName(folder.Path)
+	name := volumeName(r.deps.GOOS, folder.Path)
 	if name == "" {
+		if r.deps.GOOS == "linux" {
+			return Disk{}, wrongValue(what, "the path of the folder is not a full path")
+		}
 		return Disk{}, wrongValue(what, "the path of the folder names no drive and no share")
 	}
 	return Disk{Name: name, FreeBytes: free, TotalBytes: total, Folders: []DiskFolder{folder}}, nil
@@ -158,17 +161,21 @@ func (r *Reader) diskOf(folder DiskFolder, answer *diskAnswer) (Disk, *Absent) {
 const linuxRoot = "/"
 
 // volumeName returns the part of a path that names its volume: the drive with
-// a capital letter, such as "K:", or the share, such as `\\server\share`. A
-// path that starts with one slash is a Linux path, and its volume is "/". The
-// result is empty for a path that names neither, such as a relative path.
+// a capital letter, such as "K:", or the share, such as `\\server\share`. On
+// Linux a path that starts with one slash is on the root volume, "/". The
+// result is empty for a path that names no volume, such as a relative path.
 //
-// The function reads the path by the rules of Windows on every system, so a
-// test of the profile gives the same result everywhere. It asks Windows
-// nothing. So it does not know of a volume that is mounted in a folder: such
-// a folder gets the name of its drive.
-func volumeName(path string) string {
-	if strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//") {
-		return linuxRoot
+// goos is the name of the system. The rules of Windows apply to every other
+// system, so a test of the profile gives the same result everywhere. The
+// rules ask no system call, so they do not know of a volume that is mounted
+// in a folder: such a folder gets the name of its drive. A path with one
+// leading slash is not a full path on Windows, so it has no volume there.
+func volumeName(goos, path string) string {
+	if goos == "linux" {
+		if strings.HasPrefix(path, "/") {
+			return linuxRoot
+		}
+		return ""
 	}
 	path = strings.ReplaceAll(path, "/", `\`)
 	// `\\?\` starts the long form of a path, and `\\.\` a device path. The

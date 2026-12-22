@@ -8095,6 +8095,29 @@ export interface UsageHour {
    * Seconds is the sum of the total times of the requests.
    */
   seconds: number /* float64 */;
+  /**
+   * UncountedRequests counts the requests whose status was below 400 and
+   * whose reply had no usage object. A token count request is not one of
+   * them: its answer is the count itself. The tokens of a counted request
+   * are in the totals. It is 0 in an hour that an earlier version of Spork
+   * wrote.
+   */
+  uncounted_requests: number /* int64 */;
+  /**
+   * DecodeRequests counts the streamed replies that DecodeTokens and
+   * DecodeSeconds cover.
+   */
+  decode_requests: number /* int64 */;
+  /**
+   * DecodeTokens is the sum of the output tokens after the first of each
+   * of these replies.
+   */
+  decode_tokens: number /* int64 */;
+  /**
+   * DecodeSeconds is the sum of the times from the first byte to the end
+   * of each of these replies, as the gateway measured them.
+   */
+  decode_seconds: number /* float64 */;
 }
 /**
  * UsageHistoryResponse is the answer of GET /api/v1/usage/history.

@@ -81,6 +81,56 @@ export function outputByDay(hours: readonly UsageHour[], starts: readonly number
   return days;
 }
 
+/** The reply speed of some hours, and how many streamed replies it covers. */
+export interface ReplySpeed {
+  /** Output tokens per second, after the first token of each reply. */
+  readonly speed: number;
+  /** The streamed replies with a time that the speed is made of. */
+  readonly replies: number;
+}
+
+/**
+ * A field of an hour as a number, or null when the hour does not hold it. An
+ * hour that an older build wrote has no decode fields, and a missing or
+ * non-finite value is not a measure. Neither adds to a total.
+ */
+function measured(value: number | null | undefined): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+/**
+ * The reply speed of some hours: the sum of the decode tokens over the sum of
+ * the decode seconds. A mean of the hour speeds would weigh a short hour as
+ * much as a long one, so the sums are divided once. An hour with a missing or
+ * non-finite decode field adds nothing. Null when no streamed reply has a
+ * time, so the page shows None and never a zero, NaN or Infinity.
+ */
+export function replySpeed(hours: readonly UsageHour[]): ReplySpeed | null {
+  let tokens = 0;
+  let seconds = 0;
+  let replies = 0;
+  for (const hour of hours) {
+    const count = measured(hour.decode_requests);
+    const decodeTokens = measured(hour.decode_tokens);
+    const decodeSeconds = measured(hour.decode_seconds);
+    if (count === null || decodeTokens === null || decodeSeconds === null) {
+      continue;
+    }
+    tokens += decodeTokens;
+    seconds += decodeSeconds;
+    replies += count;
+  }
+  if (replies <= 0 || seconds <= 0) {
+    return null;
+  }
+  return { speed: tokens / seconds, replies };
+}
+
+/** The replies of some hours that had no token counts. An hour without the field adds nothing. */
+export function uncountedOf(hours: readonly UsageHour[]): number {
+  return hours.reduce((sum, hour) => sum + (measured(hour.uncounted_requests) ?? 0), 0);
+}
+
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumSignificantDigits: 3 });
 
 /** "213K", "1.42M": three significant digits at most. */
@@ -123,6 +173,9 @@ export function useUsageToday(): UseQueryResult<TodayUsage> {
     enabled: state.kind === "signedIn",
     refetchInterval: visible ? HISTORY_EVERY_MS : false,
     staleTime: HISTORY_EVERY_MS,
+    // A page that opens again reads today at once. The timer alone would show the
+    // numbers of up to 30 seconds ago, as the fleet and the vitals do.
+    refetchOnMount: "always",
   });
 }
 

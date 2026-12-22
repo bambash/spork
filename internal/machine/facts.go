@@ -78,11 +78,18 @@ func (winsysFacts) DiskFreeSpace(path string) (winsys.DiskSpace, error) {
 	return winsys.DiskFreeSpace(path)
 }
 
-// absentFor turns the error of a read of Windows into the reason why a part
-// is missing. what names the thing that was read, as the object of a
-// sentence: "the version of Windows".
-func absentFor(what string, err error) *Absent {
+// absentFor turns the error of a read of the system into the reason why a
+// part is missing. what names the thing that was read, as the object of a
+// sentence: "the version of Windows". On Linux, a part that Spork does not
+// read there gets a message of its own, which names no other system.
+func (r *Reader) absentFor(what string, err error) *Absent {
 	if errors.Is(err, winsys.ErrUnsupported) {
+		if r.deps.GOOS == "linux" {
+			return &Absent{
+				Code:    AbsentNotSupported,
+				Message: "Spork does not read this part of the profile on Linux.",
+			}
+		}
 		return &Absent{
 			Code:    AbsentNotSupported,
 			Message: fmt.Sprintf("Spork reads %s from Windows, and this system is not Windows.", what),
@@ -124,7 +131,7 @@ func (r *Reader) device() (*Device, *Absent) {
 	const what = "the maker and the model of the device"
 	info, err := r.deps.Facts.Device()
 	if err != nil {
-		return nil, absentFor(what, err)
+		return nil, r.absentFor(what, err)
 	}
 	device := Device{
 		Maker:           strings.TrimSpace(info.Maker),
@@ -144,12 +151,12 @@ func (r *Reader) device() (*Device, *Absent) {
 func (r *Reader) processor() (*Processor, *Absent) {
 	name, err := r.deps.Facts.ProcessorName()
 	if err != nil {
-		return nil, absentFor("the name of the processor", err)
+		return nil, r.absentFor("the name of the processor", err)
 	}
 	const whatCores = "the processor cores"
 	counts, err := r.deps.Facts.ProcessorCores()
 	if err != nil {
-		return nil, absentFor(whatCores, err)
+		return nil, r.absentFor(whatCores, err)
 	}
 	// A machine that runs Spork has a core, and each core has a logical
 	// processor. Counts that say otherwise were not read right.
@@ -191,11 +198,11 @@ func (r *Reader) processor() (*Processor, *Absent) {
 func (r *Reader) windows() (*Windows, *Absent) {
 	version, err := r.deps.Facts.OSVersion()
 	if err != nil {
-		return nil, absentFor("the version of Windows", err)
+		return nil, r.absentFor("the version of Windows", err)
 	}
 	architecture, err := r.deps.Facts.ProcessorArchitecture()
 	if err != nil {
-		return nil, absentFor("the processor architecture of Windows", err)
+		return nil, r.absentFor("the processor architecture of Windows", err)
 	}
 	return &Windows{
 		Version:      fmt.Sprintf("%d.%d", version.Major, version.Minor),
@@ -221,14 +228,14 @@ func architectureName(architecture winsys.Architecture) string {
 
 // memory reads the memory that Windows sees.
 func (r *Reader) memory() (*Memory, *Absent) {
-	const what = "the memory that Windows sees"
+	what := "the memory that " + r.systemName() + " sees"
 	status, err := r.deps.Facts.Memory()
 	if err != nil {
-		return nil, absentFor(what, err)
+		return nil, r.absentFor(what, err)
 	}
 	visible, ok := toBytes(status.PhysicalTotalBytes)
 	if !ok || visible == 0 {
-		return nil, wrongValue(what, fmt.Sprintf("Windows gave a size of %d bytes", status.PhysicalTotalBytes))
+		return nil, wrongValue(what, fmt.Sprintf("%s gave a size of %d bytes", r.systemName(), status.PhysicalTotalBytes))
 	}
 	return &Memory{VisibleBytes: visible}, nil
 }
@@ -238,11 +245,11 @@ func (r *Reader) pageFiles() (*PageFiles, *Absent) {
 	const whatSettings = "the page file settings"
 	settings, err := r.deps.Facts.PageFileSettings()
 	if err != nil {
-		return nil, absentFor(whatSettings, err)
+		return nil, r.absentFor(whatSettings, err)
 	}
 	existing, err := r.deps.Facts.ExistingPageFiles()
 	if err != nil {
-		return nil, absentFor("the list of the page files", err)
+		return nil, r.absentFor("the list of the page files", err)
 	}
 	files := PageFiles{
 		Settings: make([]PageFileSetting, 0, len(settings)),
