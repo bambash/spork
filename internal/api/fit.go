@@ -12,8 +12,8 @@ const fitFeature = "fit"
 
 // Fit is what the API asks of the fit model. *fleet.Manager has these
 // methods. FitList and Fit answer without starting, stopping or reading
-// anything that a start would read. FitCatalog may search for the copy of an
-// engine that is not kept, and it loads nothing.
+// anything that a start would read. FitCatalog and FitCatalogModel may search
+// for the copy of an engine that is not kept, and they load nothing.
 type Fit interface {
 	// FitList returns one label for each model of the library.
 	FitList(ctx context.Context) (apitypes.FitListResponse, error)
@@ -25,6 +25,9 @@ type Fit interface {
 	// download source and memory facts. It can search for the copy of an
 	// engine that is not kept, and it loads nothing.
 	FitCatalog(ctx context.Context, variants []apitypes.CatalogVariant) (apitypes.FitListResponse, error)
+	// FitCatalogModel returns the verdict of one catalog variant with its
+	// numbers. The variant must have a download source and memory facts.
+	FitCatalogModel(ctx context.Context, variant apitypes.CatalogVariant) (apitypes.FitAnswer, error)
 }
 
 // handleCatalogFit answers GET /api/v1/catalog/fit: one label for each catalog
@@ -51,6 +54,52 @@ func (s *Server) handleCatalogFit(w http.ResponseWriter, r *http.Request) {
 		out.Models = []apitypes.FitListEntry{}
 	}
 	WriteJSON(w, http.StatusOK, out)
+}
+
+// handleCatalogModelFit answers GET /api/v1/catalog/fit/{id}: the verdict of one
+// catalog variant with its numbers. The ID is the variant ID. It has the same
+// checks, in the same order, as handleCatalogFit.
+func (s *Server) handleCatalogModelFit(w http.ResponseWriter, r *http.Request) {
+	if s.services.Catalog == nil {
+		writeNotAvailable(w, catalogFeature)
+		return
+	}
+	if s.services.Fit == nil {
+		writeNotAvailable(w, fitFeature)
+		return
+	}
+	id, ok := PathValue(w, r, "id")
+	if !ok {
+		return
+	}
+	variant, found := catalogVariantOf(s.services.Catalog.Read(r.Context()), id)
+	if !found {
+		WriteError(w, http.StatusNotFound, apitypes.CodeNotFound, "The catalog has no such model.")
+		return
+	}
+	if variant.Download == nil || variant.Memory == nil {
+		WriteError(w, http.StatusNotFound, apitypes.CodeNotFound, "The catalog does not have the memory facts of this model.")
+		return
+	}
+	out, err := s.services.Fit.FitCatalogModel(r.Context(), variant)
+	if err != nil {
+		writeFleetError(w, err, "Spork could not check the fit of the catalog model.")
+		return
+	}
+	WriteJSON(w, http.StatusOK, out)
+}
+
+// catalogVariantOf returns the variant with the ID, and false when the catalog
+// has none.
+func catalogVariantOf(catalog apitypes.Catalog, id string) (apitypes.CatalogVariant, bool) {
+	for _, family := range catalog.Families {
+		for _, variant := range family.Variants {
+			if variant.ID == id {
+				return variant, true
+			}
+		}
+	}
+	return apitypes.CatalogVariant{}, false
 }
 
 // handleModelsFit answers GET /api/v1/models/fit. It starts nothing and reads

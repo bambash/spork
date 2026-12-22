@@ -3455,11 +3455,13 @@ export interface FitRequest {
 }
 /**
  * FitAnswer is the answer of POST /api/v1/models/{id}/fit: the verdict of one
- * load with the settings of the request.
+ * load with the settings of the request. It is also the answer of
+ * GET /api/v1/catalog/fit/{id}, with the settings of a start that has none.
  */
 export interface FitAnswer {
   /**
-   * Model is the ID of the model.
+   * Model is the ID of the model. On the catalog route it is the ID of the
+   * catalog variant.
    */
   model: string;
   /**
@@ -3538,7 +3540,8 @@ export type FitUnavailable = string;
 export const FitUnavailablePrepRunning: FitUnavailable = "prep_running";
 /**
  * FitUnavailableEngineNotChecked: no copy of the engine is kept in this run
- * of the daemon. The fit route never searches for one.
+ * of the daemon. The library routes never search for one. The catalog
+ * routes can search for one.
  */
 export const FitUnavailableEngineNotChecked: FitUnavailable = "engine_not_checked";
 /**

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -104,9 +106,21 @@ func checkOfficialLabels(t *testing.T, change func(*Deps), sample func(at time.T
 	}
 }
 
-// TestFitCatalogAgreesWithTheLibrary checks that a variant gets the label that
-// the same model gets in the library, once its files are on the disk.
-func TestFitCatalogAgreesWithTheLibrary(t *testing.T) {
+// catalogFitCase is one case of the catalog tests: a variant and the library
+// model with the same facts, the sample of the machine and the expected label.
+type catalogFitCase struct {
+	name    string
+	engine  engine.ID
+	variant apitypes.CatalogVariant
+	// library is the same model as the library lists it: the same facts.
+	library ModelEntry
+	sample  func(at time.Time) apitypes.Vitals
+	change  func(*Deps)
+	want    string
+}
+
+// catalogFitCases returns the cases that the catalog tests share.
+func catalogFitCases() []catalogFitCase {
 	// The 96 GB split and the sample of the official packs. Its Windows RAM
 	// gives the proposed RAM cap of every Basalt pack.
 	split96 := func(d *Deps) {
@@ -138,16 +152,7 @@ func TestFitCatalogAgreesWithTheLibrary(t *testing.T) {
 	gguf40L.Ref.Format = engine.FormatGGUF
 	gguf40L.SizeBytes = 40 * fitGiBTest
 	gguf40L.Fit.SizeBytes = 40 * fitGiBTest
-	tests := []struct {
-		name    string
-		engine  engine.ID
-		variant apitypes.CatalogVariant
-		// library is the same model as the library lists it: the same facts.
-		library ModelEntry
-		sample  func(at time.Time) apitypes.Vitals
-		change  func(*Deps)
-		want    string
-	}{
+	return []catalogFitCase{
 		{
 			name:   "a Qwen4 pack on the 96 GB split, with the proposed RAM cap",
 			engine: engine.Basalt,
@@ -249,14 +254,27 @@ func TestFitCatalogAgreesWithTheLibrary(t *testing.T) {
 			want:    "will_not_fit",
 		},
 	}
-	for _, tt := range tests {
+}
+
+// catalogCaseHarness builds the fleet of one case of catalogFitCases. It holds
+// the library model of the case and the sample of the case.
+func catalogCaseHarness(t *testing.T, tt catalogFitCase) *harness {
+	t.Helper()
+	var changes []func(*Deps)
+	if tt.change != nil {
+		changes = append(changes, tt.change)
+	}
+	h, samples := fitHarness(t, []engine.ID{tt.engine}, []ModelEntry{tt.library}, keptCopy(t, tt.engine), changes...)
+	*samples = append(*samples, tt.sample(h.clock.Now()))
+	return h
+}
+
+// TestFitCatalogAgreesWithTheLibrary checks that a variant gets the label that
+// the same model gets in the library, once its files are on the disk.
+func TestFitCatalogAgreesWithTheLibrary(t *testing.T) {
+	for _, tt := range catalogFitCases() {
 		t.Run(tt.name, func(t *testing.T) {
-			var changes []func(*Deps)
-			if tt.change != nil {
-				changes = append(changes, tt.change)
-			}
-			h, samples := fitHarness(t, []engine.ID{tt.engine}, []ModelEntry{tt.library}, keptCopy(t, tt.engine), changes...)
-			*samples = append(*samples, tt.sample(h.clock.Now()))
+			h := catalogCaseHarness(t, tt)
 			fromCatalog, err := h.m.FitCatalog(t.Context(), []apitypes.CatalogVariant{tt.variant})
 			if err != nil {
 				t.Fatalf("FitCatalog: %v", err)
@@ -270,6 +288,259 @@ func TestFitCatalogAgreesWithTheLibrary(t *testing.T) {
 				t.Errorf("catalog label = %q (%q), library label = %q (%q), want the same", got, reason, want, libraryReason)
 			}
 		})
+	}
+}
+
+// TestFitCatalogModelAgreesWithTheList checks that the verdict of one variant
+// has the label of the list and the numbers of the library model, with the
+// variant ID in Model.
+func TestFitCatalogModelAgreesWithTheList(t *testing.T) {
+	for _, tt := range catalogFitCases() {
+		t.Run(tt.name, func(t *testing.T) {
+			h := catalogCaseHarness(t, tt)
+			list, err := h.m.FitCatalog(t.Context(), []apitypes.CatalogVariant{tt.variant})
+			if err != nil {
+				t.Fatalf("FitCatalog: %v", err)
+			}
+			listLabel, _ := labelOf(t, list, tt.variant.ID)
+			answer, err := h.m.FitCatalogModel(t.Context(), tt.variant)
+			if err != nil {
+				t.Fatalf("FitCatalogModel: %v", err)
+			}
+			if answer.Model != tt.variant.ID {
+				t.Errorf("model = %q, want the variant ID %q", answer.Model, tt.variant.ID)
+			}
+			gotLabel := ""
+			if answer.Verdict != nil {
+				gotLabel = string(answer.Verdict.Label)
+			}
+			if gotLabel != listLabel || gotLabel != tt.want {
+				t.Errorf("label = %q, the list gives %q, want %s", gotLabel, listLabel, tt.want)
+			}
+			fromLibrary, err := h.m.Fit(t.Context(), tt.library.Ref.ID, nil)
+			if err != nil {
+				t.Fatalf("Fit: %v", err)
+			}
+			fromLibrary.Model = tt.variant.ID
+			if !reflect.DeepEqual(answer, fromLibrary) {
+				t.Errorf("answer = %+v, the library model gives %+v, want the same apart from Model", answer, fromLibrary)
+			}
+		})
+	}
+}
+
+// TestFitCatalogModelSaysWhyThereIsNoVerdict checks the reasons that give an
+// answer with no verdict, and that the answer then has a reason.
+func TestFitCatalogModelSaysWhyThereIsNoVerdict(t *testing.T) {
+	variant := testVariant("demo-tarragon-7b-q4", engine.Basalt, "basalt_pack", 4*fitGiBTest)
+	tests := []struct {
+		name   string
+		setup  func(h *harness, samples *[]apitypes.Vitals)
+		reason apitypes.FitUnavailable
+	}{
+		{"no sample", func(h *harness, samples *[]apitypes.Vitals) {}, apitypes.FitUnavailableMachineSettling},
+		{"a ready instance with no kept reading", func(h *harness, samples *[]apitypes.Vitals) {
+			*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
+			h.addInstance("i-adopted", apitypes.InstanceReady, nil)
+		}, apitypes.FitUnavailableNoIdleReading},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h, samples := fitHarness(t, []engine.ID{engine.Basalt}, nil, keptCopy(t, engine.Basalt))
+			tt.setup(h, samples)
+			answer, err := h.m.FitCatalogModel(t.Context(), variant)
+			if err != nil {
+				t.Fatalf("FitCatalogModel: %v", err)
+			}
+			if answer.Verdict != nil || answer.Unavailable == nil || *answer.Unavailable != tt.reason {
+				t.Errorf("verdict = %v, unavailable = %v, want no verdict and %s", answer.Verdict, answer.Unavailable, tt.reason)
+			}
+		})
+	}
+	// An engine whose search finds no copy gives engine_not_checked.
+	h, _ := fitHarness(t, []engine.ID{engine.Basalt}, nil, noCopyInstalls{err: fmt.Errorf("search: %w", ErrNotInstalled)})
+	answer, err := h.m.FitCatalogModel(t.Context(), variant)
+	if err != nil {
+		t.Fatalf("FitCatalogModel: %v", err)
+	}
+	if answer.Unavailable == nil || *answer.Unavailable != apitypes.FitUnavailableEngineNotChecked {
+		t.Errorf("unavailable = %v, want engine_not_checked", answer.Unavailable)
+	}
+}
+
+// TestFitCatalogModelNeedsFacts checks that a variant with no download source
+// or no memory facts is an error, and that no search runs for it.
+func TestFitCatalogModelNeedsFacts(t *testing.T) {
+	noSource := testVariant("demo-no-source", engine.Basalt, "basalt_pack", 4*fitGiBTest)
+	noSource.Download = nil
+	noFacts := testVariant("demo-no-facts", engine.Basalt, "basalt_pack", 4*fitGiBTest)
+	noFacts.Memory = nil
+	installs := &countingInstalls{}
+	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, nil, installs)
+	*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
+	for _, v := range []apitypes.CatalogVariant{noSource, noFacts} {
+		if _, err := h.m.FitCatalogModel(t.Context(), v); err == nil {
+			t.Errorf("%s: FitCatalogModel gave no error", v.ID)
+		}
+	}
+	if n := installs.searches.Load(); n != 0 {
+		t.Errorf("searches = %d, want none for a variant with no facts", n)
+	}
+}
+
+// countingInstalls answers every search with ErrNotInstalled and counts them.
+// It keeps no copy.
+type countingInstalls struct {
+	searches atomic.Int64
+}
+
+func (s *countingInstalls) Installation(context.Context, engine.ID) (engine.Installation, engine.Capabilities, error) {
+	s.searches.Add(1)
+	return engine.Installation{}, engine.Capabilities{}, fmt.Errorf("search: %w", ErrNotInstalled)
+}
+
+func (s *countingInstalls) Kept(engine.ID) (Install, bool) { return Install{}, false }
+
+// TestFitCatalogKeepsASearchThatFoundNothing checks that a search that finds no
+// copy stands for copyMissHold, and that a later search runs after it.
+func TestFitCatalogKeepsASearchThatFoundNothing(t *testing.T) {
+	variant := testVariant("demo-tarragon-7b-q4", engine.Basalt, "basalt_pack", 4*fitGiBTest)
+	installs := &countingInstalls{}
+	h, _ := fitHarness(t, []engine.ID{engine.Basalt}, nil, installs)
+	list := func() {
+		t.Helper()
+		if _, err := h.m.FitCatalog(t.Context(), []apitypes.CatalogVariant{variant}); err != nil {
+			t.Fatalf("FitCatalog: %v", err)
+		}
+	}
+	list()
+	list()
+	if n := installs.searches.Load(); n != 1 {
+		t.Fatalf("searches after two calls = %d, want 1", n)
+	}
+	h.clock.moveTo(h.clock.Now().Add(copyMissHold), false)
+	list()
+	if n := installs.searches.Load(); n != 2 {
+		t.Errorf("searches after %s = %d, want 2", copyMissHold, n)
+	}
+
+	// A miss that lies in the future is a clock that stepped back. It does not
+	// stand, so the search runs again.
+	h.m.copySearch.mu.Lock()
+	h.m.copySearch.missed[engine.Basalt] = h.clock.Now().Add(time.Hour)
+	h.m.copySearch.mu.Unlock()
+	list()
+	if n := installs.searches.Load(); n != 3 {
+		t.Errorf("searches with a miss in the future = %d, want 3", n)
+	}
+
+	// FitCatalog then FitCatalogModel share the miss: one search.
+	h, _ = fitHarness(t, []engine.ID{engine.Basalt}, nil, installs)
+	before := installs.searches.Load()
+	if _, err := h.m.FitCatalog(t.Context(), []apitypes.CatalogVariant{variant}); err != nil {
+		t.Fatalf("FitCatalog: %v", err)
+	}
+	if _, err := h.m.FitCatalogModel(t.Context(), variant); err != nil {
+		t.Fatalf("FitCatalogModel: %v", err)
+	}
+	if n := installs.searches.Load() - before; n != 1 {
+		t.Errorf("searches for FitCatalog then FitCatalogModel = %d, want 1", n)
+	}
+}
+
+// TestFitCatalogDoesNotKeepAnotherError checks that a search that fails with an
+// error other than ErrNotInstalled is not kept, so the next call searches again.
+func TestFitCatalogDoesNotKeepAnotherError(t *testing.T) {
+	variant := testVariant("demo-tarragon-7b-q4", engine.Basalt, "basalt_pack", 4*fitGiBTest)
+	installs := &failingSearch{err: errors.New("search failed")}
+	h, _ := fitHarness(t, []engine.ID{engine.Basalt}, nil, installs)
+	for range 2 {
+		if _, err := h.m.FitCatalog(t.Context(), []apitypes.CatalogVariant{variant}); err != nil {
+			t.Fatalf("FitCatalog: %v", err)
+		}
+	}
+	if n := installs.searches.Load(); n != 2 {
+		t.Errorf("searches = %d, want 2", n)
+	}
+}
+
+// failingSearch answers every search with err and keeps no copy.
+type failingSearch struct {
+	err      error
+	searches atomic.Int64
+}
+
+func (s *failingSearch) Installation(context.Context, engine.ID) (engine.Installation, engine.Capabilities, error) {
+	s.searches.Add(1)
+	return engine.Installation{}, engine.Capabilities{}, s.err
+}
+
+func (s *failingSearch) Kept(engine.ID) (Install, bool) { return Install{}, false }
+
+// blockingSearch holds every search until release is closed. Its search ignores
+// its context, as an installs that waits for a lock may do.
+type blockingSearch struct {
+	entered  chan struct{}
+	release  chan struct{}
+	searches atomic.Int64
+}
+
+func (s *blockingSearch) Installation(context.Context, engine.ID) (engine.Installation, engine.Capabilities, error) {
+	s.searches.Add(1)
+	s.entered <- struct{}{}
+	<-s.release
+	return engine.Installation{}, engine.Capabilities{}, fmt.Errorf("search: %w", ErrNotInstalled)
+}
+
+func (s *blockingSearch) Kept(engine.ID) (Install, bool) { return Install{}, false }
+
+// TestFitCatalogWaitStopsWithItsContext checks that a request that waits for a
+// running search stops with its own context, and that the search runs once.
+func TestFitCatalogWaitStopsWithItsContext(t *testing.T) {
+	variant := testVariant("demo-tarragon-7b-q4", engine.Basalt, "basalt_pack", 4*fitGiBTest)
+	installs := &blockingSearch{entered: make(chan struct{}, 4), release: make(chan struct{})}
+	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, nil, installs)
+	*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
+	variants := []apitypes.CatalogVariant{variant}
+
+	ctx1, cancel1 := context.WithCancel(t.Context())
+	defer cancel1()
+	first := make(chan error, 1)
+	go func() {
+		_, err := h.m.FitCatalog(ctx1, variants)
+		first <- err
+	}()
+	<-installs.entered
+
+	ctx2, cancel2 := context.WithCancel(t.Context())
+	second := make(chan error, 1)
+	go func() {
+		_, err := h.m.FitCatalog(ctx2, variants)
+		second <- err
+	}()
+	cancel2()
+	if err := <-second; !errors.Is(err, context.Canceled) {
+		t.Fatalf("waiting request: err = %v, want context.Canceled", err)
+	}
+	select {
+	case err := <-first:
+		t.Fatalf("the running request returned while its search runs: %v", err)
+	default:
+	}
+
+	cancel1()
+	if err := <-first; !errors.Is(err, context.Canceled) {
+		t.Errorf("running request: err = %v, want context.Canceled", err)
+	}
+	close(installs.release)
+
+	// The cancelled search kept no miss, so a new request searches again. It
+	// waits for the running search first, and only one runs at a time.
+	if _, err := h.m.FitCatalog(t.Context(), variants); err != nil {
+		t.Fatalf("FitCatalog after the release: %v", err)
+	}
+	if n := installs.searches.Load(); n != 2 {
+		t.Errorf("searches = %d, want 2: the cancelled one and the new one", n)
 	}
 }
 

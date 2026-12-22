@@ -197,7 +197,7 @@ where the table says otherwise. The wire types are in
 | Usage | `GET /api/v1/usage/requests`, `GET /api/v1/usage/history`, `POST /api/v1/usage/clear` |
 | Bench | `GET` and `POST /api/v1/bench`, `GET /api/v1/bench/{id}`, `POST /api/v1/bench/{id}/cancel`, `POST /api/v1/bench/report` |
 | Hugging Face | `GET /api/v1/hub/search`, `GET /api/v1/hub/repo`, `GET /api/v1/hub/card`, `GET` and `POST /api/v1/hub/downloads`, `POST /api/v1/hub/downloads/{id}/pause`, `.../resume`, `.../retry`, and `.../cancel` |
-| Catalog | `GET /api/v1/catalog`, `GET /api/v1/catalog/fit` |
+| Catalog | `GET /api/v1/catalog`, `GET /api/v1/catalog/fit`, `GET /api/v1/catalog/fit/{id}` |
 | Integrations | `GET /api/v1/integrations`, `POST /api/v1/integrations/{id}/preview`, `.../apply`, `.../undo`, and `.../test` |
 | Notifications | `GET /api/v1/notifications`, `POST /api/v1/notifications/read`, `POST /api/v1/notifications/{id}/read`, `DELETE /api/v1/notifications`, `DELETE /api/v1/notifications/{id}` |
 | Setup | `GET` and `PUT /api/v1/setup`, the choices of the first-run setup only |

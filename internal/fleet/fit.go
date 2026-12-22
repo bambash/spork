@@ -135,13 +135,19 @@ func (m *Manager) Fit(ctx context.Context, modelID string, options map[string]an
 	if err != nil {
 		return apitypes.FitAnswer{}, errSettingsInvalid(err)
 	}
+	return m.fitAnswerOf(entry, requested, newCopyCache(m.installs))
+}
+
+// fitAnswerOf returns the verdict of one load of the entry. Requested settings
+// that are empty mean the settings of a start with no settings.
+func (m *Manager) fitAnswerOf(entry ModelEntry, requested engine.Options, copies *copyCache) (apitypes.FitAnswer, error) {
 	out := apitypes.FitAnswer{Model: entry.Ref.ID, Engine: string(entry.Engine)}
 	fe, ok := fitEngineOf(entry.Engine)
 	if !ok {
 		out.Unavailable = unavailable(apitypes.FitUnavailableEngineNotModeled)
 		return out, nil
 	}
-	copyOf, ok := newCopyCache(m.installs).kept(entry.Engine)
+	copyOf, ok := copies.kept(entry.Engine)
 	if !ok {
 		out.Unavailable = unavailable(apitypes.FitUnavailableEngineNotChecked)
 		return out, nil
