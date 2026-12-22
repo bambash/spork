@@ -1,0 +1,465 @@
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, test } from "vitest";
+import { Router } from "wouter";
+import { memoryLocation } from "wouter/memory-location";
+
+import { ApiProvider } from "../../api/provider";
+import {
+  FitBasisCurrent,
+  FitLabelFits,
+  FitLabelStreams,
+  FitLabelTight,
+  FitLabelWillNotFit,
+  FitUnavailableEngineNotChecked,
+  FitUnavailableMachineSettling,
+  FitUnavailableNoIdleReading,
+  TopicFleetInstance,
+  type FitAnswer,
+  type FitLimit,
+  type FitListResponse,
+  type FitVerdict,
+} from "../../api/types.gen";
+import { PrefsProvider } from "../../app/prefs";
+import { translate, type StringKey } from "../../strings";
+import { signedInApi, type TestApi } from "../../test/api";
+import { FakeDaemon, fakeCatalog, fakeInstance, fakeMeta } from "../../test/fakeDaemon";
+import { Discover } from "./Discover";
+
+let current: TestApi | null = null;
+
+afterEach(() => {
+  current?.api.stop();
+  current = null;
+});
+
+const t = (key: StringKey): string => translate(key, false);
+
+/** A daemon whose meta lists these features after those of fakeMeta. */
+function daemonWith(...features: string[]): FakeDaemon {
+  const daemon = new FakeDaemon();
+  daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, ...features] };
+  return daemon;
+}
+
+/** The features of the catalog cards with the memory fit. */
+const FIT_FEATURES = ["hub", "catalog", "downloads", "fit"];
+
+/**
+ * Wraps the fake daemon's answers, so a test can hold the answers of the routes that
+ * start with a prefix until it releases them, and count the answers of each path.
+ * It must run before the test API is made. Test-only: the fake daemon is unchanged.
+ */
+function routeGate(daemon: FakeDaemon) {
+  const answered = new Map<string, number>();
+  let hold: Promise<void> | null = null;
+  let prefix = "";
+  let open: () => void = () => undefined;
+  const original = daemon.fetch;
+  (daemon as { fetch: FakeDaemon["fetch"] }).fetch = async (input, init) => {
+    const path = new URL(input, "http://daemon.test").pathname;
+    const gate = hold;
+    if (gate !== null && path.startsWith(prefix)) {
+      await gate;
+    }
+    const response = await original(input, init);
+    answered.set(path, (answered.get(path) ?? 0) + 1);
+    return response;
+  };
+  return {
+    hold(startsWith: string): void {
+      prefix = startsWith;
+      hold = new Promise<void>((resolve) => {
+        open = resolve;
+      });
+    },
+    release(): void {
+      open();
+      hold = null;
+    },
+    answered(path: string): number {
+      return answered.get(path) ?? 0;
+    },
+  };
+}
+
+/** Renders the Discover page signed in to a fake daemon. */
+async function renderDiscover(daemon: FakeDaemon) {
+  current = await signedInApi(daemon);
+  const { hook } = memoryLocation({ path: "/discover" });
+  return render(
+    <Router hook={hook}>
+      <PrefsProvider>
+        <ApiProvider api={current.api}>
+          <Discover />
+        </ApiProvider>
+      </PrefsProvider>
+    </Router>,
+  );
+}
+
+/** Waits for the catalog to show its family, and returns the catalog section. */
+async function findCatalog(): Promise<HTMLElement> {
+  const catalog = await screen.findByRole("region", { name: "Verified models" });
+  await within(catalog).findByRole("heading", { name: "Heron 7B", level: 3 });
+  return catalog;
+}
+
+/** The article of the first variant of the fake catalog, which has a download source. */
+function firstCard(catalog: HTMLElement): HTMLElement {
+  return within(catalog).getByRole("article", { name: "Q4_K_M, GGUF" });
+}
+
+/** The fit button of a card: its name, then its label. */
+function fitButton(card: HTMLElement): HTMLElement {
+  return within(card).getByRole("button", { name: /^Memory fit/ });
+}
+
+/** A catalog with a second variant that also has a download source. */
+function catalogWithTwoDownloads() {
+  const family = fakeCatalog.families[0];
+  const first = family?.variants[0];
+  if (!family || !first || !first.download) {
+    throw new Error("the fake catalog has no variant with a download source");
+  }
+  const second = {
+    ...first,
+    id: "heron-7b-q8-0",
+    quant: "Q8_0",
+    download: { ...first.download, choice: "gguf:heron-7b-Q8_0.gguf", size_bytes: 8_000_000_000 },
+  };
+  return { ...fakeCatalog, families: [{ ...family, variants: [first, second] }] };
+}
+
+/** The fit list with one entry for the model. Invented values. */
+function listWith(model: string, label: string | null, unavailable: string | null = null): FitListResponse {
+  return { models: [{ model, label, unavailable }], truncated: false, basis: FitBasisCurrent };
+}
+
+const FIRST = "heron-7b-q4-k-m";
+
+/** One limit of the arithmetic. Invented values. */
+function limitOf(code: FitLimit["code"], overrides: Partial<FitLimit> = {}): FitLimit {
+  return {
+    code,
+    status: "pass",
+    capacity_bytes: 8_000_000_000,
+    capacity_source: "measured",
+    tight_above_bytes: 6_000_000_000,
+    sum_bytes: 2_000_000_000,
+    margin_bytes: 6_000_000_000,
+    page_file_below_share: false,
+    terms: [],
+    ...overrides,
+  };
+}
+
+/** A verdict with the five limits of a load, all passing unless overridden. */
+function verdictOf(label: string, overrides: Partial<FitVerdict> = {}): FitVerdict {
+  const codes: FitLimit["code"][] = ["gpu_memory", "windows_ram", "locked_ram", "commit_limit", "disk"];
+  return {
+    label,
+    binding: null,
+    limits: codes.map((code) => limitOf(code)),
+    streamed_bytes: 0,
+    engine_plan: "none",
+    reasons: [],
+    largest_context: [],
+    ...overrides,
+  };
+}
+
+/** The numbers of one catalog variant. Invented values. */
+function answerOf(model: string, verdict: FitVerdict | null, unavailable: string | null = null): FitAnswer {
+  return {
+    model,
+    engine: "basalt",
+    basis: "current",
+    verdict,
+    unavailable,
+    shown: verdict === null ? null : { limit: null, reason: null, next_step: null, tokens: null, context_tokens: 8192 },
+  };
+}
+
+/** Numbers with one passing GPU limit: its row is the text that a test looks for. */
+const GPU_PASSES = "GPU memory: Passes";
+
+describe("the memory fit on the catalog cards", () => {
+  test.each<[string, string, string]>([
+    ["fits", FitLabelFits, "Fits"],
+    ["streams from disk", FitLabelStreams, "Streams from disk"],
+    ["tight", FitLabelTight, "Tight"],
+    ["will not fit", FitLabelWillNotFit, "Will not fit"],
+  ])("shows the label of the %s state on a closed section, with no read of the numbers", async (_name, label, word) => {
+    const daemon = daemonWith(...FIT_FEATURES);
+    daemon.catalogFit = listWith(FIRST, label);
+    await renderDiscover(daemon);
+    const card = firstCard(await findCatalog());
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent(word));
+    expect(fitButton(card)).toHaveAttribute("aria-expanded", "false");
+    expect(daemon.catalogFitAnswerReads).toEqual([]);
+  });
+
+  test.each<[string, string | null, string]>([
+    ["a settling reading", FitUnavailableMachineSettling, t("setup.model.fit.settling")],
+    ["no idle reading", FitUnavailableNoIdleReading, t("serve.fit.unavailable.noIdleReading")],
+    ["no copy of the engine", FitUnavailableEngineNotChecked, t("catalog.fit.noEngineCopy")],
+    ["a prep that runs", "prep_running", t("serve.fit.unavailable.prepRunning")],
+    ["an engine that does not model the pack", "engine_not_modeled", t("serve.fit.unavailable.engineNotModeled")],
+    ["a check that failed", "check_failed", t("serve.fit.unavailable.checkFailed")],
+    ["no entry for the variant", null, t("catalog.fit.noFacts")],
+  ])("shows Not known with the reason for %s, and sends no request on open", async (_name, code, sentence) => {
+    const daemon = daemonWith(...FIT_FEATURES);
+    daemon.catalogFit = code === null ? { models: [], truncated: false, basis: null } : listWith(FIRST, null, code);
+    await renderDiscover(daemon);
+    const card = firstCard(await findCatalog());
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Not known"));
+    await userEvent.setup().click(fitButton(card));
+    expect(within(card).getByText(sentence)).toBeInTheDocument();
+    expect(daemon.catalogFitAnswerReads).toEqual([]);
+  });
+
+  test("opens the numbers with one press, and shows the arithmetic, the basis and no passing disk limit", async () => {
+    const daemon = daemonWith(...FIT_FEATURES);
+    daemon.catalogFit = listWith(FIRST, FitLabelTight);
+    daemon.catalogFitAnswers[FIRST] = answerOf(
+      FIRST,
+      verdictOf(FitLabelTight, { limits: [limitOf("gpu_memory"), limitOf("disk", { status: "pass" })] }),
+    );
+    await renderDiscover(daemon);
+    const card = firstCard(await findCatalog());
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Tight"));
+    await userEvent.setup().click(fitButton(card));
+    expect(daemon.catalogFitAnswerReads).toEqual([FIRST]);
+    expect(await within(card).findByText(t("catalog.fit.basis"))).toBeInTheDocument();
+    expect(within(card).getByText(GPU_PASSES)).toBeInTheDocument();
+    expect(within(card).queryByText("Free disk space: Passes")).not.toBeInTheDocument();
+  });
+
+  test("shows a disk limit that is not a pass", async () => {
+    const daemon = daemonWith(...FIT_FEATURES);
+    daemon.catalogFit = listWith(FIRST, FitLabelWillNotFit);
+    daemon.catalogFitAnswers[FIRST] = answerOf(
+      FIRST,
+      verdictOf(FitLabelWillNotFit, { limits: [limitOf("disk", { status: "over" })] }),
+    );
+    await renderDiscover(daemon);
+    const card = firstCard(await findCatalog());
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Will not fit"));
+    await userEvent.setup().click(fitButton(card));
+    expect(await within(card).findByText("Free disk space: Over")).toBeInTheDocument();
+  });
+
+  test("the label comes from the list, not from the numbers", async () => {
+    const daemon = daemonWith(...FIT_FEATURES);
+    daemon.catalogFit = listWith(FIRST, FitLabelFits);
+    daemon.catalogFitAnswers[FIRST] = answerOf(FIRST, verdictOf(FitLabelTight, { limits: [limitOf("gpu_memory")] }));
+    await renderDiscover(daemon);
+    const card = firstCard(await findCatalog());
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Fits"));
+    await userEvent.setup().click(fitButton(card));
+    expect(await within(card).findByText(GPU_PASSES)).toBeInTheDocument();
+    expect(fitButton(card)).toHaveTextContent("Fits");
+  });
+
+  test("a failed read of the numbers shows a notice, and the label stays", async () => {
+    const daemon = daemonWith(...FIT_FEATURES);
+    daemon.catalogFit = listWith(FIRST, FitLabelFits);
+    await renderDiscover(daemon);
+    const card = firstCard(await findCatalog());
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Fits"));
+    await userEvent.setup().click(fitButton(card));
+    expect(await within(card).findByText(t("catalog.fit.failed"))).toBeInTheDocument();
+    expect(fitButton(card)).toHaveTextContent("Fits");
+  });
+
+  test("a failed read after a good one shows no numbers of the earlier read", async () => {
+    const daemon = daemonWith(...FIT_FEATURES);
+    daemon.catalogFit = listWith(FIRST, FitLabelFits);
+    daemon.catalogFitAnswers[FIRST] = answerOf(FIRST, verdictOf(FitLabelFits, { limits: [limitOf("gpu_memory")] }));
+    await renderDiscover(daemon);
+    const card = firstCard(await findCatalog());
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Fits"));
+    await userEvent.setup().click(fitButton(card));
+    expect(await within(card).findByText(GPU_PASSES)).toBeInTheDocument();
+
+    // The numbers of the next load fail: the old numbers go, and the failure shows.
+    delete daemon.catalogFitAnswers[FIRST];
+    act(() => {
+      daemon.instances = [fakeInstance({ id: "i-a", state: "ready" })];
+      daemon.publish(TopicFleetInstance, daemon.instances[0]);
+    });
+    expect(await within(card).findByText(t("catalog.fit.failed"))).toBeInTheDocument();
+    expect(within(card).queryByText(GPU_PASSES)).not.toBeInTheDocument();
+  });
+
+  test("a second open of a section reads the numbers again", async () => {
+    const daemon = daemonWith(...FIT_FEATURES);
+    daemon.catalogFit = listWith(FIRST, FitLabelFits);
+    daemon.catalogFitAnswers[FIRST] = answerOf(FIRST, verdictOf(FitLabelFits, { limits: [limitOf("gpu_memory")] }));
+    await renderDiscover(daemon);
+    const card = firstCard(await findCatalog());
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Fits"));
+    const user = userEvent.setup();
+    await user.click(fitButton(card));
+    expect(await within(card).findByText(GPU_PASSES)).toBeInTheDocument();
+    await user.click(fitButton(card));
+    await user.click(fitButton(card));
+    await waitFor(() => expect(daemon.catalogFitAnswerReads).toEqual([FIRST, FIRST]));
+  });
+
+  test.each<[string, (daemon: FakeDaemon) => void, number]>([
+    [
+      "without the fit feature",
+      (daemon) => (daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "hub", "catalog", "downloads"] }),
+      0,
+    ],
+    ["with no working engine", (daemon) => (daemon.engines = []), 0],
+    // The route answers 404 once, and the page shows nothing.
+    ["when the route is missing", (daemon) => (daemon.catalogFit = null), 1],
+    // A truncated list with no entry for the variant: nothing to show.
+    ["when the list is truncated without the variant", (daemon) => (daemon.catalogFit = { models: [], truncated: true, basis: null }), 1],
+  ])("shows no section %s, once the engines and the fleet are read", async (_name, setup, reads) => {
+    const daemon = daemonWith(...FIT_FEATURES);
+    daemon.catalogFit = listWith(FIRST, FitLabelFits);
+    setup(daemon);
+    const gate = routeGate(daemon);
+    await renderDiscover(daemon);
+    const catalog = await findCatalog();
+    await waitFor(() => expect(gate.answered("/api/v1/engines")).toBeGreaterThan(0));
+    await waitFor(() => expect(gate.answered("/api/v1/fleet")).toBeGreaterThan(0));
+    await waitFor(() => expect(within(catalog).queryByRole("button", { name: /^Memory fit/ })).not.toBeInTheDocument());
+    expect(daemon.catalogFitReads).toBe(reads);
+  });
+
+  test("shows no section for a variant with no download source", async () => {
+    const daemon = daemonWith(...FIT_FEATURES);
+    daemon.catalogFit = listWith(FIRST, FitLabelFits);
+    await renderDiscover(daemon);
+    const catalog = await findCatalog();
+    // The first variant has a download source, the second has none: one section for the two.
+    await waitFor(() => expect(within(catalog).getAllByRole("button", { name: /^Memory fit/ })).toHaveLength(1));
+    expect(fitButton(firstCard(catalog))).toBeInTheDocument();
+  });
+
+  test("reads one list for all cards", async () => {
+    const daemon = daemonWith(...FIT_FEATURES);
+    daemon.catalog = catalogWithTwoDownloads();
+    daemon.catalogFit = {
+      models: [
+        { model: FIRST, label: FitLabelFits, unavailable: null },
+        { model: "heron-7b-q8-0", label: FitLabelTight, unavailable: null },
+      ],
+      truncated: false,
+      basis: FitBasisCurrent,
+    };
+    await renderDiscover(daemon);
+    const catalog = await findCatalog();
+    await waitFor(() => expect(within(catalog).getAllByRole("button", { name: /^Memory fit Tight$/ })).toHaveLength(1));
+    expect(within(catalog).getAllByRole("button", { name: /^Memory fit Fits$/ })).toHaveLength(1);
+    expect(daemon.catalogFitReads).toBe(1);
+  });
+
+  test("reads the labels again after a load and an unload", async () => {
+    const daemon = daemonWith(...FIT_FEATURES);
+    daemon.catalogFit = listWith(FIRST, FitLabelFits);
+    await renderDiscover(daemon);
+    const card = firstCard(await findCatalog());
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Fits"));
+
+    // A load starts: the labels read again, with the new list.
+    daemon.catalogFit = listWith(FIRST, FitLabelTight);
+    daemon.instances = [fakeInstance({ id: "i-a", state: "ready" })];
+    act(() => daemon.publish(TopicFleetInstance, daemon.instances[0]));
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Tight"));
+
+    // The load ends: the machine has no active instance, the labels read again.
+    daemon.catalogFit = listWith(FIRST, FitLabelWillNotFit);
+    daemon.instances = [fakeInstance({ id: "i-a", state: "stopped" })];
+    act(() => daemon.publish(TopicFleetInstance, daemon.instances[0]));
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Will not fit"));
+
+    // A second load starts: a new set of active instances, read again.
+    daemon.catalogFit = listWith(FIRST, FitLabelStreams);
+    daemon.instances = [fakeInstance({ id: "i-b", state: "ready" })];
+    act(() => daemon.publish(TopicFleetInstance, daemon.instances[0]));
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Streams from disk"));
+    expect(daemon.catalogFitReads).toBe(4);
+  });
+
+  test("the section shows Checking before the fleet answer arrives, and the labels come after it", async () => {
+    const daemon = daemonWith(...FIT_FEATURES);
+    daemon.catalogFit = listWith(FIRST, FitLabelFits);
+    const gate = routeGate(daemon);
+    gate.hold("/api/v1/fleet");
+    await renderDiscover(daemon);
+    const card = firstCard(await findCatalog());
+    expect(fitButton(card)).toHaveTextContent("Checking…");
+    expect(daemon.catalogFitReads).toBe(0);
+    gate.release();
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Fits"));
+    expect(daemon.catalogFitReads).toBe(1);
+  });
+
+  test("an open section keeps its numbers while the labels are read again, then shows the new ones", async () => {
+    const daemon = daemonWith(...FIT_FEATURES);
+    daemon.catalogFit = listWith(FIRST, FitLabelFits);
+    daemon.catalogFitAnswers[FIRST] = answerOf(FIRST, verdictOf(FitLabelFits, { limits: [limitOf("gpu_memory")] }));
+    const gate = routeGate(daemon);
+    await renderDiscover(daemon);
+    const card = firstCard(await findCatalog());
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Fits"));
+    await userEvent.setup().click(fitButton(card));
+    expect(await within(card).findByText(GPU_PASSES)).toBeInTheDocument();
+
+    // A load starts. Both reads wait. The numbers stay, and the label reads Checking.
+    daemon.catalogFit = listWith(FIRST, FitLabelTight);
+    daemon.catalogFitAnswers[FIRST] = answerOf(FIRST, verdictOf(FitLabelTight, { limits: [limitOf("disk", { status: "over" })] }));
+    gate.hold("/api/v1/catalog/fit");
+    act(() => {
+      daemon.instances = [fakeInstance({ id: "i-a", state: "ready" })];
+      daemon.publish(TopicFleetInstance, daemon.instances[0]);
+    });
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Checking…"));
+    expect(within(card).getByText(GPU_PASSES)).toBeInTheDocument();
+
+    // The reads come back. The new label and the new numbers show; the old numbers go.
+    gate.release();
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Tight"));
+    expect(await within(card).findByText("Free disk space: Over")).toBeInTheDocument();
+    expect(within(card).queryByText(GPU_PASSES)).not.toBeInTheDocument();
+  });
+
+  test("with a new list that has no label, Not known shows and the numbers are gone", async () => {
+    const daemon = daemonWith(...FIT_FEATURES);
+    daemon.catalogFit = listWith(FIRST, FitLabelFits);
+    daemon.catalogFitAnswers[FIRST] = answerOf(FIRST, verdictOf(FitLabelFits, { limits: [limitOf("gpu_memory")] }));
+    const gate = routeGate(daemon);
+    await renderDiscover(daemon);
+    const card = firstCard(await findCatalog());
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Fits"));
+    await userEvent.setup().click(fitButton(card));
+    expect(await within(card).findByText(GPU_PASSES)).toBeInTheDocument();
+
+    daemon.catalogFit = listWith(FIRST, null, "no_idle_reading");
+    gate.hold("/api/v1/catalog/fit");
+    act(() => {
+      daemon.instances = [fakeInstance({ id: "i-a", state: "ready" })];
+      daemon.publish(TopicFleetInstance, daemon.instances[0]);
+    });
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Checking…"));
+    gate.release();
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Not known"));
+    expect(within(card).getByText(t("serve.fit.unavailable.noIdleReading"))).toBeInTheDocument();
+    expect(within(card).queryByText(GPU_PASSES)).not.toBeInTheDocument();
+  });
+
+  test("Download does not depend on the fit", async () => {
+    const daemon = daemonWith(...FIT_FEATURES);
+    daemon.catalogFit = listWith(FIRST, FitLabelWillNotFit);
+    await renderDiscover(daemon);
+    const card = firstCard(await findCatalog());
+    await waitFor(() => expect(fitButton(card)).toHaveTextContent("Will not fit"));
+    expect(within(card).getByRole("button", { name: "Download Heron 7B, Q4_K_M, GGUF" })).toBeEnabled();
+  });
+});

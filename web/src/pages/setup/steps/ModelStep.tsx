@@ -30,10 +30,11 @@ import {
   useDownloadAction,
   useHubDownloads,
 } from "../../discover/downloadData";
+import { FitWord } from "../../discover/CardFit";
+import { FIT_FEATURE, useCatalogFit } from "../../discover/catalogFit";
 import { isNotAvailable } from "../../serve/fleet";
-import { labelsOf } from "../../serve/fit";
+import { labelWords, labelsOf } from "../../serve/fit";
 import { messageOf } from "../../serve/messages";
-import { FIT_FEATURE, useCatalogFit } from "../catalogFit";
 import {
   catalogPicks,
   isActiveJob,
@@ -43,7 +44,7 @@ import {
   type CatalogPick,
 } from "../setupData";
 import styles from "../Setup.module.css";
-import { PickFit, PickLabel } from "./PickFit";
+import { PickFit } from "./PickFit";
 
 /**
  * The model step: the first catalog pick that has disk room, with one
@@ -56,13 +57,13 @@ export function ModelStep({
   engines,
   freeBytes,
   features,
-  modelActive,
+  loaded,
 }: {
   readonly engines: readonly Engine[];
   readonly freeBytes: number | null;
   readonly features: readonly string[];
-  /** A model of this machine has an instance that has not ended. */
-  readonly modelActive: boolean;
+  /** The key of the instances that hold an engine. A change reads the labels again. */
+  readonly loaded: string;
 }) {
   const t = useT();
   const [, navigate] = useLocation();
@@ -76,7 +77,8 @@ export function ModelStep({
   const action = useDownloadAction();
   const fit = useCatalogFit(
     catalogOn && features.includes(FIT_FEATURE) && engines.some((engine) => engine.state === EngineStateWorking),
-    modelActive,
+    loaded,
+    false,
   );
   const toDiscover = (
     <Button variant="primary" onClick={() => navigate("/discover")}>
@@ -313,6 +315,8 @@ function OtherPicks({
         const size = sizeText(t, pick.download.size_bytes) ?? t("reading.none");
         const title = pickTitle(t, pick);
         const job = jobs.get(pick.variant.id) ?? null;
+        // Only a label of the known words shows beside a pick. Any other label, and a pick with none, shows nothing.
+        const label = pick.fits ? (fitOf(pick)?.label ?? null) : null;
         const row: ReactNode =
           job === null ? (
             <Button
@@ -333,7 +337,7 @@ function OtherPicks({
               <span className={styles.quiet}>
                 {pick.fits || free === null ? size : t("setup.model.needs", { size, free })}
               </span>
-              <PickLabel entry={pick.fits ? fitOf(pick) : undefined} />
+              {label !== null && Object.prototype.hasOwnProperty.call(labelWords, label) ? <FitWord label={label} /> : null}
             </div>
             <div className={styles.pickAct}>{row}</div>
           </li>

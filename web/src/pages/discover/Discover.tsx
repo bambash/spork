@@ -124,7 +124,7 @@ export function Discover() {
           {t("discover.noEngine")} <Link href="/engines">{t("action.openEngines")}</Link>
         </p>
       ) : null}
-      <CatalogView noMainFolder={noMainFolder} folderPending={folderPending} />
+      <CatalogView noMainFolder={noMainFolder} folderPending={folderPending} engineWorking={engines.isPending ? undefined : working} />
       {hubMissing ? (
         <Notice kind="info" title={t("discover.notAvailable.title")}>
           {t("discover.notAvailable.body")}
