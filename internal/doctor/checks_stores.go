@@ -44,6 +44,16 @@ const readsAtOnce = 8
 // maxNamedFiles is how many files the evidence names. The rest are counted.
 const maxNamedFiles = 20
 
+// readBudget is how long the reads of one run wait, all together, for files
+// that another program holds. One held file is tried again for about one
+// second. Many held files would each take that long, and the run would end at
+// its time limit with no file named. After the budget, each file gets one try.
+const readBudget = 2 * time.Second
+
+// readFunc reads a file as store.ReadFileContext does: at least one try, and
+// further tries for a held file until ctx ends.
+type readFunc func(ctx context.Context, path string) ([]byte, error)
+
 // The usage history has one file for each day: usage-YYYY-MM-DD.jsonl in the
 // history folder, as internal/usage names it.
 const (
@@ -58,16 +68,17 @@ const storesAsidePrefix = ".unreadable-"
 
 // storesReadable reports whether the files of the stores can be read. It does
 // not change any file, and it never fails the run: a file that cannot be read
-// is a warning, because a held file is a passing state. The reads run side by
-// side, so a held file costs about one wait in all. The content of each file is
-// dropped at once: no check decodes, logs or shows it.
+// is a warning, because a held file is a passing state. The waits for held
+// files share one budget, so many held files cost about as much as one. The
+// content of each file is dropped at once: no check decodes, logs or shows it.
 func storesReadable(layout config.Layout) Check {
-	return storesReadableWith(layout, os.ReadDir)
+	return storesReadableWith(layout, os.ReadDir, store.ReadFileContext, readBudget)
 }
 
-// storesReadableWith is storesReadable with the listing of a folder as a
-// function. A test gives a function that fails.
-func storesReadableWith(layout config.Layout, list func(dir string) ([]os.DirEntry, error)) Check {
+// storesReadableWith is storesReadable with the listing of a folder, the read
+// of a file and the budget of the waits as arguments. A test gives a listing
+// that fails, or a read that reports a held file.
+func storesReadableWith(layout config.Layout, list func(dir string) ([]os.DirEntry, error), read readFunc, budget time.Duration) Check {
 	return Check{
 		ID: "stores-readable", Title: "The files of Spork are readable", Group: GroupSpork,
 		Run: func(ctx context.Context) Result {
@@ -85,7 +96,13 @@ func storesReadableWith(layout config.Layout, list func(dir string) ([]os.DirEnt
 					paths = append(paths, filepath.Join(layout.HistoryDir(), e.Name()))
 				}
 			}
-			unread := readAll(ctx, paths)
+			unread := readAll(ctx, paths, read, budget)
+			if ctx.Err() != nil {
+				// The run was told to stop, so some files had one try or none.
+				// The result would name files that are only slow.
+				return Result{Status: apitypes.DoctorWarn,
+					Summary: "The check stopped before it had read every file, so Spork cannot tell."}
+			}
 			aside := asideNames(stateEntries)
 
 			if len(unread) > 0 {
@@ -127,10 +144,17 @@ type unreadFile struct {
 	err  error
 }
 
-// readAll reads each path at the same time, drops the content, and returns the
-// files that exist and were not read. A missing file counts as readable. When
-// ctx ends first, a read that has not finished counts as not read.
-func readAll(ctx context.Context, paths []string) []unreadFile {
+// readAll reads each path with a fixed number of readers, drops the content,
+// and returns the files that exist and were not read. A missing file counts as
+// readable.
+//
+// The waits for held files end when the budget ends, or when ctx ends. From
+// then on a file gets one try, so every file is tried and a file that is still
+// held is named. When ctx ends, the files that no reader has taken are left
+// out, and the caller must not use the result.
+func readAll(ctx context.Context, paths []string, read readFunc, budget time.Duration) []unreadFile {
+	waits, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
 	jobs := make(chan string)
 	var (
 		wg  sync.WaitGroup
@@ -142,7 +166,7 @@ func readAll(ctx context.Context, paths []string) []unreadFile {
 		go func() {
 			defer wg.Done()
 			for p := range jobs {
-				_, err := store.ReadFileContext(ctx, p)
+				_, err := read(waits, p)
 				if err == nil || errors.Is(err, fs.ErrNotExist) {
 					continue
 				}

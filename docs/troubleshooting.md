@@ -314,7 +314,7 @@ A model does not load while Spork cannot read the saved launch settings of the m
 2. If the error comes back, close the program that holds the file, such as a backup or antivirus
    program.
 3. Check that your account can read the file.
-4. Run `spork doctor --check stores-readable`. The finding names each file that cannot be read.
+4. Run `spork doctor --check stores-readable`. The finding names the files that cannot be read. When there are more than 20, it names 20 and counts the rest.
 
 Do not delete the file.
 

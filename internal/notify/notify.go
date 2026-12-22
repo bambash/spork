@@ -261,8 +261,10 @@ type Center struct {
 	// The join drops the file's notices and dismissals that they name. A notice
 	// raised after the resolve is in memory, and it stays. Each set holds a
 	// name once, so a repeated resolve adds nothing. Past the bounds, a new name
-	// is not kept and heldFull is set: the file's content stays, so a notice
-	// that a later resolve withdrew may show again after the read.
+	// is not kept and heldFull is set: the file's content stays. A notice that
+	// such a resolve withdrew may then show again after the read. A dismissal
+	// in the file that such a resolve should have dropped also stays, so it
+	// still hides a notice of that key for the rest of its period.
 	heldKeys     map[string]struct{}
 	heldPrefixes map[string]struct{}
 	heldPreds    []func(key string) bool
