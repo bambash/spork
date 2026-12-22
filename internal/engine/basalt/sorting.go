@@ -82,16 +82,16 @@ func leftOutList() []Sorting {
 			out = append(out, Sorting{Name: n, Class: ClassLeftOut, Why: why})
 		}
 	}
-	add("it works on Linux only", "idle-sleep", "model-cache-mib", "shared-expert-arena")
+	add("it parks a model that the engine switches away from, and one instance serves one model", "model-cache-mib")
 	add("a start with it never reports ready, and the fleet has no on-demand rule yet", "lazy", "idle-unload")
 	add("one instance serves one model", "max-loaded-models")
-	add("the laptop has one GPU, and a list of cards needs rules that the schema cannot say", "gpu", "gpu-mode", "gpu-share", "peer-exclusive", "peer-reserve-mib", "peer-adapt-swaps")
+	add("Spork starts Basalt on one GPU, and a list of cards needs rules that the schema cannot say", "gpu", "gpu-mode", "gpu-share", "peer-exclusive", "peer-reserve-mib", "peer-adapt-swaps")
 	add("it prints a plan and ends instead of serving", "gpu-plan", "plan-reclaim-mib")
 	add("it writes the raw text of prompts and replies to the output that Spork keeps", "debug")
 	add("it adds log volume that the gateway log already covers", "request-lines")
 	add("it names a path on the disk, and Spork has no path rule yet",
 		"expert-profile", "expert-profile-save", "draft-vocab", "control-vector-scaled", "conversation-cache-dir",
-		"trace-dir", "draft-log", "image")
+		"trace-dir", "draft-log", "image", "shared-expert-arena")
 	add("it works only with --more-samplers on, which the schema cannot say",
 		"tfs", "typical", "top-a", "xtc-threshold", "xtc-probability", "dynatemp-min", "dynatemp-max",
 		"dynatemp-exponent", "smoothing-factor", "smoothing-curve")
@@ -114,13 +114,26 @@ func leftOutList() []Sorting {
 	return out
 }
 
+// linuxOnly returns the settings that Basalt offers on Linux only, with the
+// reason that closes them on another system.
+func linuxOnly() map[string]string {
+	return map[string]string{"idle-sleep": "it works on Linux only"}
+}
+
 // Sortings returns the place of every option that this adapter knows, in
 // name order: the settings of the schema and the switches that turn them
 // off, the managed options, the refused options and the options that are
 // left out. The list is the allow-list of Capabilities.
-func Sortings() []Sorting {
+//
+// goos is a value of runtime.GOOS. Only "linux" counts as Linux: an empty
+// value, or any other system, closes the settings of linuxOnly.
+func Sortings(goos string) []Sorting {
 	var out []Sorting
 	for _, st := range allSettings() {
+		if why, ok := linuxOnly()[st.Key]; ok && goos != "linux" {
+			out = append(out, Sorting{Name: st.Key, Class: ClassLeftOut, Why: why})
+			continue
+		}
 		out = append(out, Sorting{Name: st.Key, Class: ClassSchema})
 		if st.Off != "" {
 			out = append(out, Sorting{Name: st.Off, Class: ClassOff})
@@ -135,9 +148,9 @@ func Sortings() []Sorting {
 	return out
 }
 
-// sortingIndex returns Sortings by name.
-func sortingIndex() map[string]Sorting {
-	all := Sortings()
+// sortingIndex returns Sortings by name, for a system of goos.
+func sortingIndex(goos string) map[string]Sorting {
+	all := Sortings(goos)
 	index := make(map[string]Sorting, len(all))
 	for _, s := range all {
 		index[s.Name] = s

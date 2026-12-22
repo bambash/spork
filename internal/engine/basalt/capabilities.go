@@ -100,7 +100,7 @@ func (a *Adapter) Inspect(ctx context.Context, inst engine.Installation) (Build,
 	printed := slices.Concat(engineTable.Options, serverTable.Options)
 	slices.Sort(printed)
 	printed = slices.Compact(printed)
-	index := sortingIndex()
+	index := sortingIndex(a.goos)
 	var open, unsorted []string
 	for _, name := range printed {
 		class := index[name].Class
