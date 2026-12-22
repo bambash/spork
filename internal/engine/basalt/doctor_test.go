@@ -39,6 +39,8 @@ func TestExplainDoctor(t *testing.T) {
 		{name: "invented: no cuBLAS check, and the log names the library", answer: `{"checks":[{"id":"gpu","status":"fail","message":"GPU missing"}]}`,
 			tail: "error: libcublas.so.13 not found\n", want: CauseCublasMissing},
 		{name: "invented: cuBLAS without a status", answer: `{"checks":[{"id":"cublas","message":"invented problem"}]}`, want: ""},
+		{name: "invented: cuBLAS failed with a number as the message", answer: `{"checks":[{"id":"cublas","status":"fail","message":42}]}`,
+			want: CauseCublasMissing, mustSay: []string{"libcublas.so.13"}},
 		{name: "invented: the answer is not JSON, and the log names the library", answer: "cuBLAS 13 did not load\n",
 			tail: "error: libcublas.so.13 not found\n", want: CauseCublasMissing},
 		{name: "invented: an empty answer and an empty log", answer: "", want: ""},
@@ -62,6 +64,59 @@ func TestExplainDoctor(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestFailedChecks reads the lines of the failed checks of an answer.
+func TestFailedChecks(t *testing.T) {
+	cases := []struct {
+		name   string
+		answer string
+		want   []string
+	}{
+		{name: "invented: one failed check, and its message holds two spaces",
+			answer: `{"checks":[{"id":"driver","status":"fail","message":"the path  C:\\x is wrong"}]}`,
+			want:   []string{`Failed check driver: the path  C:\x is wrong`}},
+		{name: "invented: no message, a null message, and a number as the message",
+			answer: `{"checks":[{"id":"gpu","status":"fail"},{"id":"gpu","status":"fail","message":null},{"id":"gpu","status":"fail","message":7}]}`,
+			want:   []string{"Failed check gpu", "Failed check gpu", "Failed check gpu"}},
+		{name: "invented: no ID", answer: `{"checks":[{"status":"fail","message":"an invented problem"}]}`,
+			want: []string{"Failed check: an invented problem"}},
+		{name: "invented: line breaks in a message become one line",
+			answer: `{"checks":[{"id":"ram","status":"fail","message":"first\r\nsecond\nthird\rfourth"}]}`,
+			want:   []string{"Failed check ram: first second third fourth"}},
+		{name: "invented: two failed checks with a warning and an ok between them, in order",
+			answer: `{"checks":[{"id":"driver","status":"fail","message":"one"},{"id":"ram","status":"warn","message":"two"},{"id":"gpu","status":"ok","message":"three"},{"id":"port","status":"fail","message":"four"}]}`,
+			want:   []string{"Failed check driver: one", "Failed check port: four"}},
+		{name: "invented: a passing answer", answer: `{"checks":[{"id":"gpu","status":"ok","message":"fine"}]}`},
+		{name: "empty answer", answer: ""},
+		{name: "answer that is not JSON", answer: "an invented answer line"},
+		{name: "answer cut in the middle", answer: `{"checks":[{"id":"driver","status":"fail","mes`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := FailedChecks([]byte(tc.answer))
+			if len(got) != len(tc.want) {
+				t.Fatalf("FailedChecks = %q, want %q", got, tc.want)
+			}
+			for i := range got {
+				if got[i] != tc.want[i] {
+					t.Errorf("line %d = %q, want %q", i, got[i], tc.want[i])
+				}
+			}
+		})
+	}
+}
+
+// The real answer keeps its long message in one line that starts with the
+// name of the check.
+func TestFailedChecksOnTheRealAnswer(t *testing.T) {
+	got := FailedChecks([]byte(readTestdata(t, "doctor-cublas-fail.json")))
+	if len(got) != 1 || !strings.HasPrefix(got[0], "Failed check cublas: cuBLAS 13 did not load") {
+		t.Errorf("FailedChecks = %q, want one line that starts with the cuBLAS check", got)
+	}
+	if got := FailedChecks([]byte(readTestdata(t, "doctor-ok.json"))); len(got) != 0 {
+		t.Errorf("FailedChecks of the passing answer = %q, want none", got)
 	}
 }
 

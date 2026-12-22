@@ -263,8 +263,11 @@ type fakeRunner struct {
 	python string
 	// doctorStdout is the standard output of the doctor.
 	doctorStdout []byte
-	holds        map[string]chan struct{}
-	started      chan string
+	// doctorErr is the error of the doctor's run, such as ErrRunTimeout. Its
+	// zero value is no error.
+	doctorErr error
+	holds     map[string]chan struct{}
+	started   chan string
 }
 
 func (r *fakeRunner) Run(ctx context.Context, c Command) (RunResult, error) {
@@ -294,7 +297,7 @@ func (r *fakeRunner) Run(ctx context.Context, c Command) (RunResult, error) {
 		return RunResult{ExitCode: r.syncExit, Tail: []string{"Resolved 12 packages", "Installed 12 packages"}}, nil
 	case "doctor":
 		tail := append(slices.Clone(r.extraTail), "driver: ok", "cuBLAS: an invented problem line")
-		return RunResult{ExitCode: r.doctorExit, Tail: tail, Stdout: r.doctorStdout}, nil
+		return RunResult{ExitCode: r.doctorExit, Tail: tail, Stdout: r.doctorStdout}, r.doctorErr
 	}
 	return RunResult{}, fmt.Errorf("the test runner does not run %q", c.Args)
 }

@@ -72,8 +72,15 @@ export const pageScroller: LogScroller = {
 /**
  * Keeps the log at its end while the reply grows. The state tells the page
  * whether the log follows; the refs are read at once, ahead of the state.
+ * It does nothing until the conversation has a message.
  */
-export function useFollowEnd(scroller: LogScroller): {
+export function useFollowEnd(
+  scroller: LogScroller,
+  /** False while the conversation has no message. The page then scrolls as any other page. */
+  active: boolean,
+  /** Called on a scroll that leaves the log following, before the state changes. It must be stable. */
+  onFollow: () => void,
+): {
   readonly following: boolean;
   /** Goes to the end if the log follows. Call it after the content changes. */
   readonly keepAtEnd: () => void;
@@ -116,13 +123,17 @@ export function useFollowEnd(scroller: LogScroller): {
     [toEnd],
   );
 
-  useEffect(
-    () =>
-      scroller.listen(() => {
-        read();
-        setFollowing(wanted.current);
-      }, keepAtEnd),
-    [scroller, read, keepAtEnd],
-  );
+  useEffect(() => {
+    if (!active) {
+      return;
+    }
+    return scroller.listen(() => {
+      read();
+      if (wanted.current) {
+        onFollow();
+      }
+      setFollowing(wanted.current);
+    }, keepAtEnd);
+  }, [scroller, active, read, keepAtEnd, onFollow]);
   return { following, keepAtEnd, goToEnd };
 }

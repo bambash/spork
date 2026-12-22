@@ -24,6 +24,25 @@ export interface MenuProps {
 const GAP = 4;
 const EDGE = 8;
 
+// The edges of a box in the window.
+type Edges = Pick<DOMRect, "top" | "bottom" | "left" | "right">;
+
+// Reports whether no part of the button is inside the box.
+function isOutside(button: Edges, box: Edges): boolean {
+  return button.bottom < box.top || button.top > box.bottom || button.right < box.left || button.left > box.right;
+}
+
+// The nearest box around the button that scrolls on its own, or null when only the page scrolls.
+function scrollBoxOf(button: HTMLElement | null): HTMLElement | null {
+  for (let box = button?.parentElement ?? null; box !== null && box !== document.body; box = box.parentElement) {
+    const { overflowY } = window.getComputedStyle(box);
+    if (overflowY === "auto" || overflowY === "scroll") {
+      return box;
+    }
+  }
+  return null;
+}
+
 // The choices of a list, in order.
 function itemsOf(menu: HTMLElement | null): HTMLButtonElement[] {
   return menu === null ? [] : Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
@@ -66,12 +85,13 @@ export function Menu({ label, items, className }: MenuProps) {
   }, [open, place]);
 
   // A press outside and a resize close the list. A scroll moves the list with its button, so a
-  // reply that streams does not close it. The scroll closes it when the button leaves the window.
-  // None of them moves the focus.
+  // reply that streams does not close it. The scroll closes it when the button leaves the window
+  // or the box that scrolls around it. None of them moves the focus.
   useEffect(() => {
     if (!open) {
       return;
     }
+    const scrollBox = scrollBoxOf(button.current);
     const close = (): void => setOpen(false);
     const outside = (event: PointerEvent): void => {
       const target = event.target as Node | null;
@@ -82,12 +102,11 @@ export function Menu({ label, items, className }: MenuProps) {
     };
     const follow = (): void => {
       const rect = button.current?.getBoundingClientRect();
+      const page: Edges = { top: 0, left: 0, bottom: window.innerHeight, right: window.innerWidth };
       const gone =
         rect === undefined ||
-        rect.bottom < 0 ||
-        rect.top > window.innerHeight ||
-        rect.right < 0 ||
-        rect.left > window.innerWidth;
+        isOutside(rect, page) ||
+        (scrollBox !== null && isOutside(rect, scrollBox.getBoundingClientRect()));
       if (gone) {
         close();
         return;

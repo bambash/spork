@@ -1,15 +1,12 @@
-/* The document scrolls, as on every page. The conversation is at least as high
-   as the room under the page title, and the message box sticks to the bottom
-   of the window. The bottom margin takes back the padding of the main area. */
+/* The document scrolls, as on every page. The conversation takes the free
+   height under the page title and grows with the log, and the message box
+   sticks to the bottom of the window. The bottom margin takes back the padding
+   of the main area. */
 .conversation {
-  --page-top: calc(
-    var(--pass-height) + var(--line-strong) + var(--line) + var(--space-6) + var(--text-title) * 1.1 + var(--space-6)
-  );
-
   display: flex;
+  flex: 1 0 auto;
   flex-direction: column;
   isolation: isolate;
-  min-height: calc(100dvh - var(--page-top));
   margin-bottom: calc(-1 * var(--space-8));
 }
 
