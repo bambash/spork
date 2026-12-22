@@ -92,8 +92,6 @@ func TestReady(t *testing.T) {
 	}
 }
 
-// The context length needs the key: a server that wants it gives nothing to a
-// request without it.
 // TestChecksKey asks the route of the key question. An engine that refuses a
 // request without the key answers true. One that takes every request does not.
 func TestChecksKey(t *testing.T) {
@@ -131,6 +129,8 @@ func TestChecksKey(t *testing.T) {
 	}
 }
 
+// The context length needs the key: a server that wants it gives nothing to a
+// request without it.
 func TestReadySendsTheKey(t *testing.T) {
 	var sawKey int
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

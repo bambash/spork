@@ -67,16 +67,25 @@ func keyless(t *testing.T) func(*Deps) {
 // TestATakeOverWithoutAProofNeedsAnAnswerForTheKey: a record that does not
 // prove its process is taken over only when the server on its port refuses a
 // request without the key and takes the same request with it (D1381). Any other
-// answer leaves the process running, with no stop, and no Ready question. A
-// record with another saved boot ID ends before this question (D91).
+// answer leaves the process running, with no stop, and no Ready question.
+//
+// A record with no proof and a process table that cannot name the program is
+// left running with no key question (decision 4 of the issue). A record with
+// another saved boot ID ends before this question (D91).
 func TestATakeOverWithoutAProofNeedsAnAnswerForTheKey(t *testing.T) {
 	starts := map[string]struct {
 		saved, now string
+		// noBoot makes the boot ID of now unreadable.
+		noBoot     bool
 		unreadable bool
+		// asked says whether the key question is asked.
+		asked bool
 	}{
-		"no saved boot ID":                   {saved: "", now: "boot-a"},
+		"no saved boot ID":                   {saved: "", now: "boot-a", asked: true},
 		"no saved boot ID, unreadable table": {saved: "", now: "boot-a", unreadable: true},
-		"same boot ID, unreadable table":     {saved: "boot-a", now: "boot-a", unreadable: true},
+		"same boot ID, unreadable table":     {saved: "boot-a", now: "boot-a", unreadable: true, asked: true},
+		"saved boot ID, no boot ID now":      {saved: "boot-a", noBoot: true, asked: true},
+		"no saved boot ID, no boot ID now":   {saved: "", noBoot: true, asked: true},
 	}
 	answers := map[string]struct {
 		checks  func(engine.Endpoint) (bool, error)
@@ -101,9 +110,20 @@ func TestATakeOverWithoutAProofNeedsAnAnswerForTheKey(t *testing.T) {
 				if ans.keyless {
 					change = keyless(t)
 				}
-				second := first.restart(onBoot(st.now), change)
+				now := onBoot(st.now)
+				if st.noBoot {
+					now = noBootID
+				}
+				second := first.restart(now, change)
 				got := second.get(ready.ID)
-				if ans.ready {
+				if !st.asked {
+					// Without the question, no answer can take the engine over.
+					wantFailure(t, got, apitypes.FailureLeftRunning, engine.ExitUnknown)
+					if n := probe.asks.Load(); n != 0 {
+						t.Errorf("the key question was asked %d times, want none", n)
+					}
+				}
+				if ans.ready && st.asked {
 					if got.State != apitypes.InstanceReady || got.Failure != nil {
 						t.Fatalf("the instance = state %s, failure %+v, want it ready: %s", got.State, got.Failure, second.logs.String())
 					}
