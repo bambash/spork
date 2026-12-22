@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/api/client"
@@ -324,5 +325,233 @@ func TestLoadFailedWithAnUnconfirmedUnloadSaysTheOldModelMayRun(t *testing.T) {
 	want := "Brioche 27B may still run: Spork could not confirm that it ended. Check it with spork ps."
 	if !strings.Contains(got.stderr, want) {
 		t.Errorf("stderr = %q, want %q", got.stderr, want)
+	}
+}
+
+// loaded sets the first time of readiness of an instance, as the daemon does
+// for a model that was ready. Its state decides what the command says.
+func loaded(in apitypes.Instance) apitypes.Instance {
+	ready := testNow.Add(-time.Minute)
+	in.ReadyAt = &ready
+	return in
+}
+
+// TestLoadReplaceInterruptWhenTheModelLoadedAndIsUnloaded: the model had loaded,
+// and Spork had begun to unload it. The text says that it loaded, and names no
+// author of the unload. The exit is 7 when this load unloaded the old model,
+// and 130 otherwise. A read that already shows the stop sends no cancel.
+func TestLoadReplaceInterruptWhenTheModelLoadedAndIsUnloaded(t *testing.T) {
+	brioche := readyInst("i-1", "demo-brioche-27b")
+	const model = "demo-mirepoix-9b"
+	const want = "Mirepoix 9B loaded, and Spork then began to unload it."
+	cases := []struct {
+		name   string
+		unload apitypes.ReplaceUnload
+		exit   int
+		code   string
+	}{
+		{name: "unload done", unload: apitypes.ReplaceUnloadDone, exit: exitFailed, code: codeLoadStopped},
+		{name: "unload not started", unload: apitypes.ReplaceUnloadNotStarted, exit: exitInterrupted, code: codeInterrupted},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name+", found by the read", func(t *testing.T) {
+			stop := loaded(replacing("i-2", model, apitypes.InstanceStopping, brioche, tc.unload))
+			f, _ := interruptedReplaceFleet([]apitypes.Instance{brioche, stop})
+			got := runCmd(t, newLoadCmd(interruptNow(f, false)), "demo-mirepoix-9b", "--replace")
+			got.wantCode(t, tc.exit)
+			if !strings.Contains(got.stderr, want) || !strings.Contains(got.stderr, "["+tc.code+"]") {
+				t.Errorf("stderr = %q, want %q with [%s]", got.stderr, want, tc.code)
+			}
+			if strings.Contains(got.stderr, "Canceled the load") || strings.Contains(got.stderr, "did not load") {
+				t.Errorf("stderr = %q: the text says the load was canceled or did not load", got.stderr)
+			}
+			if len(f.canceled) != 0 {
+				t.Errorf("cancels = %v, want none: the read already shows the stop", f.canceled)
+			}
+		})
+		t.Run(tc.name+", found by the answer", func(t *testing.T) {
+			brioche := readyInst("i-1", "demo-brioche-27b")
+			queued := replacing("i-2", model, apitypes.InstanceQueued, brioche, apitypes.ReplaceUnloadNotStarted)
+			stop := loaded(replacing("i-2", model, apitypes.InstanceStopping, brioche, tc.unload))
+			f := &fakeFleet{
+				models:      demoModels(),
+				startAnswer: queued,
+				steps: []fleetStep{
+					{insts: []apitypes.Instance{brioche}},
+					{err: client.ErrNoAnswer},
+					{insts: []apitypes.Instance{brioche, queued}},
+				},
+				stopAnswers: map[string]apitypes.Instance{"i-2": stop},
+			}
+			got := runCmd(t, newLoadCmd(interruptNow(f, false)), "demo-mirepoix-9b", "--replace")
+			got.wantCode(t, tc.exit)
+			if !strings.Contains(got.stderr, want) || !strings.Contains(got.stderr, "["+tc.code+"]") {
+				t.Errorf("stderr = %q, want %q with [%s]", got.stderr, want, tc.code)
+			}
+			if strings.Contains(got.stderr, "Canceled the load") || strings.Contains(got.stderr, "did not load") {
+				t.Errorf("stderr = %q: the text says the load was canceled or did not load", got.stderr)
+			}
+			if len(f.canceled) != 1 || f.canceled[0] != "i-2" {
+				t.Errorf("cancels = %v, want one cancel of i-2", f.canceled)
+			}
+		})
+	}
+}
+
+// TestLoadReplaceInterruptWhenTheModelLoadedAndWasUnloaded: the model had loaded
+// and the unload had ended. The command says that it loaded and was unloaded,
+// and it exits with 7, both by the read and by the answer of the cancel.
+func TestLoadReplaceInterruptWhenTheModelLoadedAndWasUnloaded(t *testing.T) {
+	brioche := readyInst("i-1", "demo-brioche-27b")
+	const model = "demo-mirepoix-9b"
+	const want = "Mirepoix 9B loaded, and it was then unloaded. [load_stopped]"
+	stopped := loaded(replacing("i-2", model, apitypes.InstanceStopped, brioche, apitypes.ReplaceUnloadNotStarted))
+	t.Run("found by the read", func(t *testing.T) {
+		f, _ := interruptedReplaceFleet([]apitypes.Instance{brioche, stopped})
+		got := runCmd(t, newLoadCmd(interruptNow(f, false)), "demo-mirepoix-9b", "--replace")
+		got.wantCode(t, exitFailed)
+		if !strings.Contains(got.stderr, want) {
+			t.Errorf("stderr = %q, want %q", got.stderr, want)
+		}
+		if len(f.canceled) != 0 {
+			t.Errorf("cancels = %v, want none", f.canceled)
+		}
+	})
+	t.Run("found by the answer", func(t *testing.T) {
+		queued := replacing("i-2", model, apitypes.InstanceQueued, brioche, apitypes.ReplaceUnloadNotStarted)
+		f := &fakeFleet{
+			models:      demoModels(),
+			startAnswer: queued,
+			steps: []fleetStep{
+				{insts: []apitypes.Instance{brioche}},
+				{err: client.ErrNoAnswer},
+				{insts: []apitypes.Instance{brioche, queued}},
+			},
+			stopAnswers: map[string]apitypes.Instance{"i-2": stopped},
+		}
+		got := runCmd(t, newLoadCmd(interruptNow(f, false)), "demo-mirepoix-9b", "--replace")
+		got.wantCode(t, exitFailed)
+		if !strings.Contains(got.stderr, want) {
+			t.Errorf("stderr = %q, want %q", got.stderr, want)
+		}
+		if strings.Contains(got.stderr, "Canceled the load") {
+			t.Errorf("stderr = %q: the text says the load was canceled", got.stderr)
+		}
+	})
+}
+
+// TestInterruptedWaitForALoadThatIsStopping calls the end of the wait with a
+// last poll that says stopping. The text says what Spork had begun, and it
+// sends no cancel. A ready model keeps its text and its exit code.
+func TestInterruptedWaitForALoadThatIsStopping(t *testing.T) {
+	brioche := readyInst("i-1", "demo-brioche-27b")
+	const model = "demo-mirepoix-9b"
+	cases := []struct {
+		name        string
+		last        apitypes.Instance
+		sentReplace bool
+		exit        int
+		want        string
+	}{
+		{
+			name: "never ready",
+			last: replacing("i-2", model, apitypes.InstanceStopping, brioche, apitypes.ReplaceUnloadNotStarted),
+			exit: exitInterrupted,
+			want: "Stopped waiting. Spork had begun to stop the load of Mirepoix 9B. Check it with spork ps.",
+		},
+		{
+			name: "ready, attached wait",
+			last: loaded(replacing("i-2", model, apitypes.InstanceStopping, brioche, apitypes.ReplaceUnloadDone)),
+			exit: exitInterrupted,
+			want: "Stopped waiting. Mirepoix 9B loaded, and Spork then began to unload it.",
+		},
+		{
+			name:        "ready, this command sent the load, unload done",
+			last:        loaded(replacing("i-2", model, apitypes.InstanceStopping, brioche, apitypes.ReplaceUnloadDone)),
+			sentReplace: true,
+			exit:        exitFailed,
+			want:        "Stopped waiting. Mirepoix 9B loaded, and Spork then began to unload it.",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeFleet{models: demoModels()}
+			_, err := interruptedWait(f, tc.last, tc.sentReplace)
+			var se serveError
+			if !errors.As(err, &se) {
+				t.Fatalf("err = %v, want a serveError", err)
+			}
+			if se.exit != tc.exit {
+				t.Errorf("exit = %d, want %d", se.exit, tc.exit)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %q, want %q", err.Error(), tc.want)
+			}
+			if strings.Contains(err.Error(), "goes on loading") {
+				t.Errorf("err = %q: the text says that the load goes on", err.Error())
+			}
+			if len(f.canceled) != 0 {
+				t.Errorf("cancels = %v, want none", f.canceled)
+			}
+		})
+	}
+}
+
+// TestLoadSaysThatTheModelLoadedAndThenEnded: the wait sees loading, and then
+// the load ends. The text tells a model that had loaded from one that never did.
+func TestLoadSaysThatTheModelLoadedAndThenEnded(t *testing.T) {
+	const model = "demo-mirepoix-9b"
+	stopped := fleetInst("i-1", model, apitypes.InstanceStopped)
+	stoppedFailed := fleetInst("i-1", model, apitypes.InstanceStopped)
+	stoppedFailed.Failure = &apitypes.InstanceFailure{Code: "stop_failed", Message: "the engine did not stop"}
+	cases := []struct {
+		name string
+		end  apitypes.Instance
+		exit int
+		want string
+	}{
+		{
+			name: "stopped without a failure",
+			end:  loaded(stopped),
+			exit: exitFailed,
+			want: "Mirepoix 9B loaded, and it was then unloaded. [load_stopped]",
+		},
+		{
+			name: "failed after it loaded",
+			end: loaded(failedInst("i-1", model,
+				&apitypes.InstanceFailure{Code: "engine_exited", Message: "the engine exited"})),
+			exit: exitFailed,
+			want: "Mirepoix 9B loaded, but it is no longer ready. [engine_exited]",
+		},
+		{
+			name: "stopped with a stop failure after it loaded",
+			end:  loaded(stoppedFailed),
+			exit: exitFailed,
+			want: "Mirepoix 9B loaded, but it is no longer ready. [stop_failed]",
+		},
+		{
+			name: "failed before it was ready",
+			end: failedInst("i-1", model,
+				&apitypes.InstanceFailure{Code: "replies_running", Message: "the engine did not answer"}),
+			exit: exitFailed,
+			want: "Mirepoix 9B did not load. [replies_running]",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeFleet{
+				models:      demoModels(),
+				startAnswer: fleetInst("i-1", model, apitypes.InstanceStarting),
+				steps: []fleetStep{
+					{insts: []apitypes.Instance{fleetInst("i-1", model, apitypes.InstanceLoading)}},
+					{insts: []apitypes.Instance{tc.end}},
+				},
+			}
+			got := runCmd(t, newLoadCmd(fakeServeDeps(f)), "demo-mirepoix-9b")
+			got.wantCode(t, tc.exit)
+			if !strings.Contains(got.stderr, tc.want) {
+				t.Errorf("stderr = %q, want %q", got.stderr, tc.want)
+			}
+		})
 	}
 }
