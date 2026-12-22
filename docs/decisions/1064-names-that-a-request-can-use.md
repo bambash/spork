@@ -11,7 +11,10 @@ matches wins:
 
 1. The model ID or the served name of a loaded instance. Unless another listed model has
    the text as its short name. Then the request gets `model_ambiguous`. While a swap drains
-   that instance, the request gets 503 `model_busy` with `Retry-After`, as before.
+   that instance, the request is answered as before. It waits and loads the model again. It
+   gets 503 `model_busy` with `Retry-After` instead when the key has the scope `inference`,
+   when Spork does not load the model on demand, or when the text is a served name that two
+   models share.
 2. The model ID of a model in the library.
 3. The served name or the short name of exactly one ordinary model.
 4. The served name or the short name of two or more ordinary models. The gateway refuses
@@ -28,20 +31,21 @@ and dashes. It starts and ends with a letter or a digit. Spork refuses to save a
 another listed model has as its ID, served name or short name. A draft takes no short name.
 
 `GET /v1/models` lists each model once. The `id` of a model is its short name when the
-owner set one and no other model has that name. Otherwise it is its served name when no
-other model has that name, and its model ID in the other cases.
+owner set one, no other ordinary model has that name as its served name or short name, and
+no other model has that name as its ID. Otherwise it is its served name under the same
+test, and its model ID in the other cases. A draft gets its model ID.
 
 ## Why
 
-- A short name lets an owner name a model in a request without knowing the served name
-  that the engine uses. The served name can be shared by two models, and the short name
-  does not have to be.
+- A short name lets an owner name a model in a request. The served name can be shared by
+  two models.
 - The order keeps every request that gets a reply today on the same model. A served name
   of a loaded model still goes to that model, because Chat and the bench send it.
 - A name that fits two models, and no loaded model that it belongs to, is refused, not
   picked. A silent pick sends a prompt to a model that the client did not choose.
-- The short name is the `id` of the model in the list, because the owner sets it to be
-  seen. The served name and the model ID still resolve, so no client breaks.
+- The short name is the `id` of the model in the list, so a client can send the name that
+  the list shows. The served name and the model ID still resolve, and a request that sends
+  either one gets the same model as before.
 - The rule lives in one package, so the list, the request path and the workbench cannot
   disagree (design 2.2).
 

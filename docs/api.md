@@ -61,14 +61,17 @@ The gateway removes your key before it passes a request on, and adds the key of 
 
 The `model` field at the top level of the body picks the model:
 
-- A loaded model answers to its served name and to its model ID, except while a swap stops it.
+- A loaded model answers to its served name and to its model ID.
 - The served name comes from the name of the model file or folder: lower case letters, digits, and
 dots, with single dashes, at most 64 characters.
 - You can give a model a short name. The gateway accepts it beside the served name and the model ID.
 - A name that fits more than one model gets `model_ambiguous`. Send the model ID. A loaded model still
   answers to its served name, unless another listed model has that name as its short name.
-- While a swap stops the loaded model, its served name gets 503 `model_busy` with `Retry-After`. Send
-  the request again.
+- While a swap stops the loaded model, a request for it waits, and Spork loads the model again. You get
+  503 `model_busy` with `Retry-After` instead in these cases:
+  - Your key has the scope `inference`.
+  - Load on demand does not load the model: it is off, or the engine of the model does not load on demand.
+  - The name is a served name that two models share.
 - The `model` field of a reply comes from the engine. It is normally the served name, also when you send
   a short name.
 - A request without a `model` field goes to the one loaded model. With more than one loaded model,

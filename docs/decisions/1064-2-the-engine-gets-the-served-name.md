@@ -12,19 +12,16 @@ engine wrote it, so its `model` field is normally the served name.
 
 ## Why
 
-- The engine knows only the served name. It takes that name from its own settings
-  (`--served-model-name`, `--alias`). An engine that checks the name refuses a short name
-  that it does not know.
-- A request that names the served name or the ID goes on unchanged. So the requests that
-  work today reach the engine with the same bytes.
-- A reply that passes through unchanged is never rewritten in a stream. The gateway
-  passes each byte of a reply on unchanged.
+- The engine takes its name from its own settings, and those settings hold the served name.
+- A request that names the served name or the ID goes on unchanged, so it reaches the
+  engine with the same bytes as before.
+- The gateway passes each byte of a reply on unchanged.
 
 ## Rejected
 
-- **More than one name for the engine.** Only some engines take a second served name. Each
-  new short name would need a reload of the engine. The name of a model is one fact, and
-  one name for the engine keeps it that way.
+- **More than one name for the engine.** A second name would have to be set when the engine
+  starts, so a new short name would need a reload of the engine. The name of a model stays
+  one fact.
 - **A rewrite of the `model` field in replies.** The gateway would have to read and change
   every reply, including each stream. A client that reads the reply sees the name that the
   engine uses, and the documentation says so (`docs/api.md`).

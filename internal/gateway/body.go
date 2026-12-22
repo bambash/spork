@@ -126,7 +126,10 @@ func (b *heldBody) replace(from, to int64, text []byte) {
 	before := capOf(b.chunks)
 	out := appendRange(nil, b.chunks, 0, from)
 	if len(text) > 0 {
-		out = append(out, append([]byte(nil), text...))
+		// A made slice has the capacity of its length. An append would round it up.
+		t := make([]byte, len(text))
+		copy(t, text)
+		out = append(out, t)
 	}
 	out = appendRange(out, b.chunks, to, b.size)
 	b.chunks = out
