@@ -98,8 +98,10 @@ export function useEngineInstalls(engineId: string, enabled = true): UseQueryRes
  * for nothing: the rows and the card make the reads. A read that is absent,
  * pending or disabled holds the report, so nothing settles before it was asked
  * and answered. An engine whose repository says that Spork cannot install it
- * here holds the report by its repository alone: the page shows it as one
- * line, and it reads no releases or installs for it.
+ * here holds the report by its repository alone. For an engine without a
+ * channel, nothing that the releases and installs reads answer changes the
+ * height of the page, so the repository settles it. An engine with a copy
+ * that was found keeps its row and its reads.
  */
 export function useEngineReadsAnswered(engineIds: readonly string[]): boolean {
   const queryClient = useQueryClient();

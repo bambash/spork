@@ -96,6 +96,7 @@ describe("the repository of an engine", () => {
   test("llama.cpp shows its repository and says that Spork cannot install it yet", async () => {
     // A found copy keeps its row: an engine that is not found and has no channel shows one line instead.
     const daemon = repoDaemon([{ ...llama, state: "failed" }]);
+    daemon.engineRepositories.llamacpp = { ...(daemon.engineRepositories.llamacpp as EngineRepository), has_channel: false };
     await renderEngines(daemon);
     const region = await repoRegion("llama.cpp");
     expect(await within(region).findByText("example/llama.cpp")).toBeInTheDocument();
