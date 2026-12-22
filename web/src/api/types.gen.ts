@@ -6934,6 +6934,12 @@ export const NotifyChangeDismissed = "dismissed";
  */
 export const NotifyChangeResolved = "resolved";
 /**
+ * NotifyChangeReloaded: the file of the notifications was read after a time
+ * when it could not be read, so the list can differ in any entry. ID is
+ * empty and Entry is null. Read the list again.
+ */
+export const NotifyChangeReloaded = "reloaded";
+/**
  * CodeNotificationNotFound is the code of the error for an ID that names no
  * notification. The list holds no such notification: it may have been
  * dismissed. The status is 404.
