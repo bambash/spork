@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/engine"
@@ -166,20 +167,34 @@ func (in *instance) saved() savedInstance {
 // of an earlier daemon and starts their watchers. It runs in New, before any
 // other goroutine uses the Manager. An instance that the file names as
 // running and that the fleet does not take over ends: see takeOver.
-func (m *Manager) restore() {
+//
+// It has three cases. A file that does not exist is a first start: the
+// folders of the instances that no record names are removed, unless a file
+// that was moved aside is there. A file that cannot be read is an error: the
+// fleet moves, removes and saves nothing, because the file can name an engine
+// that runs. A file that was read and is damaged, or has another version, is
+// moved aside, and the folders stay until a start reads a good file.
+func (m *Manager) restore() error {
 	var state stateFile
-	err := store.ReadJSON(m.statePath(), &state)
+	err := m.readState(m.statePath(), &state)
+	var damaged *store.DecodeError
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
+		if m.hasSetAside() {
+			m.log.Warn("the fleet has no state file, and an earlier one was moved aside; the folders of the instances stay")
+			return nil
+		}
 		m.sweep(nil)
-		return
+		return nil
+	case err != nil && !errors.As(err, &damaged):
+		return fmt.Errorf("%w: %w", ErrStateNotRead, causeOf(err))
 	case err == nil && state.Version != stateVersion:
 		err = fmt.Errorf("the file has the version %d, and this Spork reads the version %d", state.Version, stateVersion)
 	}
 	if err != nil {
+		// The file can name an engine that still runs, so its folder stays.
 		m.setAside(err)
-		m.sweep(nil)
-		return
+		return nil
 	}
 	if state.Policy != nil {
 		m.restorePolicy(*state.Policy)
@@ -191,6 +206,11 @@ func (m *Manager) restore() {
 	for _, saved := range state.Instances {
 		if saved.Instance.ID == "" || seen[saved.Instance.ID] {
 			changed = true
+			reason := "the ID repeats another record"
+			if saved.Instance.ID == "" {
+				reason = "the ID is empty"
+			}
+			m.log.Warn("the fleet drops a record of the state file", "reason", reason, "id", saved.Instance.ID)
 			continue
 		}
 		seen[saved.Instance.ID] = true
@@ -225,26 +245,66 @@ func (m *Manager) restore() {
 		go m.watch(in)
 	}
 	if !changed {
-		return
+		return nil
 	}
 	if err := m.save(); err != nil {
 		m.log.Warn("the fleet could not save its state file after it read it", "error", err.Error())
 	}
+	return nil
 }
 
-// setAside moves a state file that cannot be read out of the way, so the
-// fleet starts empty and a person can still look at the file.
+// asidePrefix starts the name of a state file that was moved aside. The name
+// goes on with the time of the move.
+const asidePrefix = "fleet.unreadable-"
+
+// ErrStateNotRead is the error of New when the state file exists and cannot be
+// read. The file can name an engine that runs, so the fleet does not start: it
+// moves, removes and saves nothing.
+var ErrStateNotRead = errors.New("the state file of the fleet cannot be read")
+
+// setAside moves a state file that was read and is damaged, or has another
+// version, out of the way. The fleet starts with no instance, and a person can
+// still look at the file. The folders of the instances stay: see restore.
 func (m *Manager) setAside(cause error) {
 	path := m.statePath()
-	aside := filepath.Join(m.layout.StateDir(),
-		"fleet.unreadable-"+m.clock.Now().UTC().Format(unreadableStamp)+".json")
+	aside := filepath.Join(m.layout.StateDir(), asidePrefix+m.clock.Now().UTC().Format(unreadableStamp)+".json")
 	if err := os.Rename(path, aside); err != nil {
-		m.log.Warn("the fleet cannot read its state file and cannot move it aside; it starts with no instance, and the next change replaces the file",
-			"file", path, "error", cause.Error(), "move_error", err.Error())
+		m.log.Warn("the fleet cannot read its state file and cannot move it aside; it starts with no instance, and the next change replaces the file; a model of an earlier run can still use memory",
+			"file", stateFileName, "error", causeOf(cause).Error(), "move_error", causeOf(err).Error())
 		return
 	}
-	m.log.Warn("the fleet cannot read its state file; it starts with no instance, and the file was moved aside",
-		"file", path, "moved_to", aside, "error", cause.Error())
+	m.log.Warn("the fleet cannot read its state file; it starts with no instance, and the file was moved aside; a model of an earlier run can still use memory",
+		"file", stateFileName, "moved_to", filepath.Base(aside), "error", causeOf(cause).Error())
+}
+
+// hasSetAside reports whether the state folder holds a state file that was
+// moved aside. It says yes when it cannot tell, because a no lets the fleet
+// remove folders.
+func (m *Manager) hasSetAside() bool {
+	entries, err := os.ReadDir(m.layout.StateDir())
+	if err != nil {
+		return !errors.Is(err, fs.ErrNotExist)
+	}
+	return slices.ContainsFunc(entries, func(e os.DirEntry) bool {
+		return strings.HasPrefix(e.Name(), asidePrefix) && strings.HasSuffix(e.Name(), ".json")
+	})
+}
+
+// causeOf returns the cause of a failed read or rename without the path,
+// which can hold the name of the user.
+func causeOf(err error) error {
+	var decode *store.DecodeError
+	var path *fs.PathError
+	var link *os.LinkError
+	switch {
+	case errors.As(err, &decode):
+		return decode.Err
+	case errors.As(err, &path):
+		return path.Err
+	case errors.As(err, &link):
+		return link.Err
+	}
+	return err
 }
 
 // restored builds the instance of a record of the state file. It has no key

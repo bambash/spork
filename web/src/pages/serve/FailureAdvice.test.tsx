@@ -96,6 +96,58 @@ describe("FailureAdvice", () => {
     expect(within(alert).getByRole("button", { name: "Load again" })).toBeInTheDocument();
   });
 
+  test("a wait that ended with the replies running says why the model did not load, and no engine log is named", () => {
+    const instance = fakeInstance({
+      id: "i-test0010",
+      state: "failed",
+      failure: {
+        class: "",
+        code: "replies_running",
+        message: "The loaded model still answered 2 requests after 30 minutes. Spork unloaded nothing.",
+        log_tail: [],
+        advice: null,
+      },
+    });
+    renderAdvice(instance, { onLoadAgain: () => undefined });
+    const alert = alertOf();
+    expect(within(alert).getByText("The loaded model still answered when the wait ended, so Spork did not load the new model.")).toBeInTheDocument();
+    expect(within(alert).getByText("Load the model again when its replies have ended. Or unload the running model first, then load this one.")).toBeInTheDocument();
+    expect(within(alert).queryByText(/Spork cannot tell why/)).not.toBeInTheDocument();
+    expect(within(alert).queryByText(/engine log/)).not.toBeInTheDocument();
+  });
+
+  test("a failure with advice keeps the advice when its code is replies_running", () => {
+    const instance = fakeInstance({
+      id: "i-test0011",
+      state: "failed",
+      failure: { class: "", code: "replies_running", message: "The loaded model still answered.", log_tail: [], advice: advice() },
+    });
+    renderAdvice(instance);
+    expect(within(alertOf()).getByText("Windows reached its commit limit.")).toBeInTheDocument();
+  });
+
+  test("a failure with an unknown code and no advice still shows the fallback", () => {
+    const instance = fakeInstance({
+      id: "i-test0012",
+      state: "failed",
+      failure: { class: "", code: "something_new", message: "Something new happened.", log_tail: [], advice: null },
+    });
+    renderAdvice(instance, { onLoadAgain: () => undefined });
+    expect(within(alertOf()).getByText(/Spork cannot tell why the load failed/)).toBeInTheDocument();
+  });
+
+  test("the line of codes shows no class when the class is empty", () => {
+    const instance = fakeInstance({
+      id: "i-test0013",
+      state: "failed",
+      failure: { class: "", code: "replies_running", message: "Still answering.", log_tail: [], advice: null },
+    });
+    renderAdvice(instance, { onLoadAgain: () => undefined });
+    const line = screen.getByText((_, element) => element?.tagName === "P" && element.textContent === "Failure code replies_running");
+    expect(line).toBeInTheDocument();
+    expect(line.textContent).not.toContain("class");
+  });
+
   test("FailureAdvice treats an unknown action as no action", () => {
     expect(() => renderAdvice(failedWith(advice({ action: "reboot_machine" })))).not.toThrow();
     expect(within(alertOf()).queryByRole("button")).not.toBeInTheDocument();

@@ -25,6 +25,7 @@ import (
 	"github.com/bambash/spork/internal/machine"
 	"github.com/bambash/spork/internal/proc"
 	"github.com/bambash/spork/internal/recipe"
+	"github.com/bambash/spork/internal/store"
 )
 
 const (
@@ -104,6 +105,11 @@ type Deps struct {
 	// BootID returns the text that names this run of the system, or an empty
 	// text when the system needs none. Nil means proc.BootID.
 	BootID func() (string, error)
+	// ReadState reads the state file at path into v. It returns an error that
+	// satisfies errors.Is(err, fs.ErrNotExist) for a file that does not exist,
+	// and a *store.DecodeError for a file whose content does not decode. Nil
+	// means store.ReadJSON.
+	ReadState func(path string, v any) error
 	// Logger takes the messages of the fleet. Nil means slog.Default.
 	Logger *slog.Logger
 	// InFlight returns the number of gateway requests that an instance
@@ -215,6 +221,9 @@ type Manager struct {
 	random   io.Reader
 	portFree func(port int) bool
 	environ  func() []string
+	// readState reads the state file. It is store.ReadJSON unless a test or
+	// the daemon replaces it.
+	readState func(path string, v any) error
 	// boot names this run of the system. It is empty when it is not known.
 	// New sets it, and it never changes.
 	boot string
@@ -445,6 +454,9 @@ type instance struct {
 // its own and serves, and ends the other ones: see takeOver. That can take
 // as long as an engine takes to stop, and probeLimit for the question to a
 // ready engine.
+//
+// When the state file exists and cannot be read, New fails with ErrStateNotRead
+// and changes nothing.
 func New(deps Deps) (*Manager, error) {
 	switch {
 	case deps.Engines == nil:
@@ -513,6 +525,10 @@ func New(deps Deps) (*Manager, error) {
 	}
 	m.boot = boot
 	m.bootless = err == nil && boot == ""
+	m.readState = deps.ReadState
+	if m.readState == nil {
+		m.readState = store.ReadJSON
+	}
 	if m.inFlight == nil {
 		m.inFlight = func(string) int { return 0 }
 	}
@@ -536,7 +552,10 @@ func New(deps Deps) (*Manager, error) {
 	m.policy = apitypes.FleetPolicy{Pinned: []string{}}
 	m.policyCtx, m.endPolicyCtx = context.WithCancel(m.ctx)
 	if !deps.NoRestore {
-		m.restore()
+		if err := m.restore(); err != nil {
+			m.cancel()
+			return nil, fmt.Errorf("build the fleet: %w", err)
+		}
 	}
 	return m, nil
 }

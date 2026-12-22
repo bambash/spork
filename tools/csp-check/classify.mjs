@@ -6,11 +6,13 @@
 // log entry, such as "security" or "network".
 
 // The modes of the check. "fake" is the default run with the fake daemon of
-// the tests. "demo" is the --daemon run against a running daemon. A null
-// status means that the mode accepts no note: every error of the API counts.
+// the tests. "demo" is the --daemon run against a running demo. "daemon" is the
+// --daemon-bin run against a daemon that is not a demo. A null status means
+// that the mode accepts no note: every error of the API counts.
 export const MODES = {
   fake: { label: "the fake daemon", status: null },
   demo: { label: "the demo daemon", status: 503 },
+  daemon: { label: "the daemon", status: null },
 };
 
 const POLICY_TEXT = /Content Security Policy|violates the following/i;
@@ -65,11 +67,23 @@ export function reportOrder(failures) {
 /**
  * The verdict of the discover page's search form. A demo has no Hub client,
  * so it shows a notice and no form: that is a note there, and a failure in
- * the default run, where the fake daemon reports the Hub.
+ * the default run, where the fake daemon reports the Hub. A daemon that is
+ * not a demo has the form, and the check does not submit it: a search goes to
+ * an outside service. So the form is "skip" there.
  */
 export function formVerdict(mode, hasForm) {
+  if (mode === "daemon") return hasForm ? "skip" : "fail";
   if (hasForm) return "ok";
   return mode === "demo" ? "note" : "fail";
+}
+
+/**
+ * True when the policy header of the daemon is the policy of the Go source.
+ * The comparison is exact: a header that differs in one directive, or that is
+ * missing, does not match.
+ */
+export function policyMatches(served, expected) {
+  return typeof served === "string" && served.length > 0 && served === expected;
 }
 
 /** True when the daemon refused the login code: some answer of the API was 401. */

@@ -214,6 +214,13 @@ and only after the user applies a previewed change on the Integrations page.
 State files are JSON written atomically. Histories are append-only JSON lines with
 retention. There is no database (decision D7).
 
+The daemon tries a read of the state file of the fleet again for about one second while
+another program holds the file. If it still cannot read the file, it does not treat the
+fleet as empty, and it does not start (`state_unreadable`). Other stores do not follow this
+rule yet. A state file of the fleet that was read and is damaged is moved aside
+as `state\fleet.unreadable-<UTC time>.json`, and the instance folders stay until a start
+reads a good state file. See decision D110.
+
 ### 2.4 The control plane
 
 - REST under `/api/v1`, JSON only, plus one server-sent event stream at
@@ -464,6 +471,9 @@ retention. There is no database (decision D7).
   same port, as `0.0.0.0` overlaps `127.0.0.1`. Then the daemon closes the old listener
   first, and binds the old address again when the new bind fails. The config file is
   written only after a bind that worked. A loaded model stays loaded.
+- A request body has at most 64 MiB, also on the chat route of the workbench. It gets 30
+  seconds, plus the time that its received bytes take at 64 KiB per second. Then the
+  gateway answers 408 with the code `request_timeout`.
 
 ## 3. Machine layer
 
@@ -998,7 +1008,7 @@ A write to the settings file of another program goes through an owner-only tempo
 | The pinned `uv` from `github.com/astral-sh`, and the Python and packages that `uv sync` fetches for the lock file of a Basalt release | During a Basalt install | Not used unless the user acts |
 | NVIDIA CUDA redistributables (`developer.download.nvidia.com`): the cuBLAS archive of Basalt | During an install of Basalt that the user starts, only when no known copy has the libraries | Not used unless the user acts |
 | Spork release feed: `api.github.com`, the releases of `bambash/spork` | 2 minutes after the daemon starts and then daily, in a release build only | Yes: `updates.check` turns off the daily check |
-| Catalog refresh | Planned, not built (issue 38) | |
+| Catalog refresh | Planned, not built (issue 63) | |
 
 Every request of Spork sends the user agent `spork/<version>` and nothing about the machine or the
 user. The Hugging Face token goes only to the host of the Hub, never after a redirect to another
@@ -1201,3 +1211,4 @@ edit old rows; supersede them.
 | D107 | 2026-12-21 | Adds to D88 and D102. On Linux, Doctor leaves out the checks of Windows facts. It warns about the commit limit only when the overcommit mode was read and is 2. | A check that can only say that the system is not Windows helps no one. With the default mode, a charge above the limit is normal. |
 | D108 | 2026-12-22 | Adds to D98. The record of the rights on Linux holds the group. A file whose group or access list cannot be kept stays owner only, unless the group makes no difference. Spork sets the rights only on the file that it wrote: a link, or a file with other content, is not changed. | The rename gives the file the group of the writer. A change by path can reach another file. |
 | D109 | 2026-12-22 | Adds to D98. Undo gives only the rights that the file had before the setup and still has. A file that is owner only as Spork left it gets the first rights back. Undo gives owner-only rights to a file whose restored content has a value in the key field of the tool, or a gateway key anywhere, whatever the record says. A value that the person had in that field before the setup also keeps the file owner only. | A user or a tool can change the rights after the setup. Too closed is safe, too open is not. |
+| D110 | 2026-12-22 | The daemon refuses to start with `state_unreadable` when the state file of the fleet exists and cannot be read. It moves, removes and saves nothing. A damaged file is moved aside, and that start removes no instance folder. | A held file can name an engine that runs. An empty fleet would forget that engine, start a second one beside it, and overwrite the record. A closed fleet would need an unknown state in every service that asks what is loaded. |

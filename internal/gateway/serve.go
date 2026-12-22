@@ -97,7 +97,8 @@ func (g *Gateway) machineAddrs(listeners []net.Listener) []netip.Addr {
 // The server has no read or write timeout for a request: a long prompt can
 // take minutes before the first token, and a stream has no end that is known
 // in advance. The head of a request is at most 64 KiB, and the server answers
-// a larger one with 431.
+// a larger one with 431. A request body has a time limit of its own, which
+// grows with the bytes that arrive (see readBody).
 func (g *Gateway) Serve(listeners []net.Listener) error {
 	if len(listeners) == 0 {
 		return errors.New("serve the gateway: there is no listener")

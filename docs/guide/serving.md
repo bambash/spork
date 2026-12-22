@@ -33,15 +33,9 @@ If Spork refuses a setting that you changed, the panel stays open with your chan
 
 To close the panel, select **Close**. You can also press Escape when the focus is on the heading of the panel or on **Close**. Changes that you did not save are dropped.
 
-Spork keeps one model loaded. When you select **Load** on another model:
+Spork keeps one model loaded. To load another model, select **Load** on its row: Spork waits for the replies of the loaded model, unloads it, and loads the new one. You can close the page.
 
-1. Spork waits until the loaded model has no running reply.
-2. Spork unloads it.
-3. Spork loads the other model.
-
-To stop the wait, select **Cancel**. Keep the browser window open until the load starts.
-
-If the other model does not load, Spork does not load the first model again. The page says that it was unloaded.
+To stop the wait, select **Cancel** on the new model's row. Before the unload starts, the first model stays loaded. If the new model does not load, Spork does not load the first model again.
 
 ## Check the memory fit
 
