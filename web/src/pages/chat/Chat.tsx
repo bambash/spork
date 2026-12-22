@@ -116,6 +116,8 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
   // The text of the filter and the conversation that is being renamed. The page keeps them; they are not stored.
   const [filter, setFilter] = useState("");
   const [renaming, setRenaming] = useState<ConversationSummary | null>(null);
+  // The row that was renamed last, and a count that makes each rename a new request for focus.
+  const [renamedRow, setRenamedRow] = useState({ id: "", count: 0 });
   const renameStored = useRenameConversation();
 
   // The list stands beside the conversation when the window is wide. Otherwise it is a drawer.
@@ -143,7 +145,8 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
   // The close starts at once, so the frame of the reply is dropped now. A later load waits for every close before it.
   useEffect(
     () => () => {
-      const closing = session.close();
+      // A close that fails must not leave the chain rejected: the next load would never run.
+      const closing = session.close().catch(() => undefined);
       leaving.current = Promise.all([leaving.current, closing]).then(() => undefined);
     },
     [session],
@@ -211,6 +214,7 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
         trouble={trouble}
         streaming={state.streaming}
         reloading={state.reloading}
+        writing={state.writing}
         onLoadAgain={() => void session.load()}
         onSaveAgain={() => session.saveAgain()}
         onKeepAsNew={() => session.keepAsNew()}
@@ -355,8 +359,11 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
 
   // The open conversation is renamed through its session, so that its next save has the new revision.
   // Another one is renamed in the store.
-  const renameChat = (chat: ConversationSummary, title: string): Promise<void> =>
-    chat.id === state.id ? session.rename(title) : renameStored(chat.id, title);
+  const renameChat = (chat: ConversationSummary, title: string): Promise<void> => {
+    const done = chat.id === state.id ? session.rename(title) : renameStored(chat.id, title);
+    // The row may move to another day, so its menu button is found again after the list renders.
+    return done.then(() => setRenamedRow((previous) => ({ id: chat.id, count: previous.count + 1 })));
+  };
 
   const panel = (
     <ConversationPanel
@@ -366,6 +373,7 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
       focusNew={focusNew}
       filter={filter}
       onFilter={setFilter}
+      renamedRow={renamedRow}
       onNew={() => {
         setDrawerOpen(false);
         startNew();

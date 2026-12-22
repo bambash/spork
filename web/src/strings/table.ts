@@ -605,6 +605,8 @@ export const table = {
   "chat.rename.empty": "Write a title.",
   "chat.rename.tooLong": "Use 200 characters or fewer.",
   "chat.rename.failed": "The conversation was not renamed.",
+  "chat.rename.full": "Spork holds the most conversations that it keeps. Delete some, then rename again.",
+  "chat.rename.tooLarge": "This conversation is too large to save with a new title.",
   "chat.filter.label": "Filter by title",
   "chat.filter.clear": "Clear the filter",
   "chat.list.noMatch": "No title matches.",

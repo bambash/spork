@@ -1,7 +1,7 @@
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
 import type { ConversationSummary } from "../../api/types.gen";
-import { useT } from "../../strings";
+import { useT, type StringKey } from "../../strings";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { Notice } from "../../ui/Notice";
@@ -18,11 +18,22 @@ export interface RenameConversationProps {
   readonly onRename: (chat: ConversationSummary, title: string) => Promise<void>;
 }
 
+// The plain reason of each refusal that the daemon names. Any other failure gets the general sentence only.
+const reasons: Partial<Record<SaveTrouble["kind"], StringKey>> = {
+  changed: "chat.save.changed.title",
+  deleted: "chat.save.deleted.title",
+  full: "chat.rename.full",
+  tooLarge: "chat.rename.tooLarge",
+  off: "chat.save.off.body",
+};
+
 /** The dialog that renames a conversation. Enter saves, and Escape cancels. A refused title stays in the field. */
 export function RenameConversation({ asking, onClose, onRename }: RenameConversationProps) {
   const t = useT();
   const formId = useId();
   const field = useRef<HTMLInputElement>(null);
+  // Counts each opening. A save that answers after its dialog closed, or after another opened, is not news for the dialog now open.
+  const opening = useRef(0);
   const [seen, setSeen] = useState<ConversationSummary | null>(null);
   const [draft, setDraft] = useState("");
   const [problem, setProblem] = useState<"empty" | "tooLong" | null>(null);
@@ -35,7 +46,11 @@ export function RenameConversation({ asking, onClose, onRename }: RenameConversa
     setDraft(asking?.title ?? "");
     setProblem(null);
     setFailure(null);
+    setBusy(false);
   }
+  useEffect(() => {
+    opening.current += 1;
+  }, [asking]);
 
   const submit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
@@ -51,21 +66,24 @@ export function RenameConversation({ asking, onClose, onRename }: RenameConversa
     setProblem(null);
     setFailure(null);
     setBusy(true);
+    const mine = opening.current;
     onRename(asking, title).then(
       () => {
-        setBusy(false);
-        onClose();
+        if (mine === opening.current) {
+          setBusy(false);
+          onClose();
+        }
       },
       (error: unknown) => {
-        setBusy(false);
-        setFailure(troubleOf(error));
+        if (mine === opening.current) {
+          setBusy(false);
+          setFailure(troubleOf(error));
+        }
       },
     );
   };
 
-  // The conversation that another window changed or deleted is named, so the person knows why.
-  const reason =
-    failure?.kind === "changed" ? t("chat.save.changed.title") : failure?.kind === "deleted" ? t("chat.save.deleted.title") : null;
+  const reasonKey = failure === null ? undefined : reasons[failure.kind];
 
   return (
     <Dialog
@@ -96,7 +114,7 @@ export function RenameConversation({ asking, onClose, onRename }: RenameConversa
       </form>
       {failure === null ? null : (
         <Notice kind="failure" live title={t("chat.rename.failed")}>
-          {reason}
+          {reasonKey === undefined ? null : t(reasonKey)}
         </Notice>
       )}
     </Dialog>

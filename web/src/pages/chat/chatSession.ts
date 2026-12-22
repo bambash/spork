@@ -51,6 +51,8 @@ export interface ChatSessionState {
   readonly load: LoadState;
   /** True while the page loads the stored conversation again. A message sent now would be lost, so none is taken. */
   readonly reloading: boolean;
+  /** True while a write runs: a save, a rename, or the first save of a new conversation. */
+  readonly writing: boolean;
   readonly trouble: SaveTrouble | null;
 }
 
@@ -134,7 +136,7 @@ export class ChatSession {
     if (id !== null) {
       load = isConversationId(id) ? { kind: "loading" } : { kind: "notFound" };
     }
-    this.#state = { id, title: "", exchanges: [], streaming: false, load, reloading: false, trouble: null };
+    this.#state = { id, title: "", exchanges: [], streaming: false, load, reloading: false, writing: false, trouble: null };
   }
 
   /** The state, for useSyncExternalStore. */
@@ -282,11 +284,17 @@ export class ChatSession {
       await this.#writing;
     }
     const write = this.#putTitle(id, title);
-    this.#writing = write;
+    // The slot never rejects. close() awaits it, and a refused rename must not stop the page from loading.
+    this.#writing = write.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.#set({ writing: true });
     try {
       await write;
     } finally {
       this.#writing = null;
+      this.#set({ writing: false });
       this.#pump();
     }
   }
@@ -310,7 +318,8 @@ export class ChatSession {
   /** Saves what the page shows as a new conversation, after a delete or a change in another window. */
   keepAsNew(): void {
     const kind = this.#state.trouble?.kind;
-    if (kind !== "deleted" && kind !== "changed") {
+    // A reload in flight would answer after the new conversation and mix the two copies.
+    if ((kind !== "deleted" && kind !== "changed") || this.#state.reloading) {
       return;
     }
     this.#revision = 0;
@@ -378,6 +387,7 @@ export class ChatSession {
   #pump(): void {
     if (this.#writing === null && this.#wanted !== this.#written && this.#maySave()) {
       this.#writing = this.#drain();
+      this.#set({ writing: true });
     }
   }
 
@@ -400,6 +410,7 @@ export class ChatSession {
       }
     }
     this.#writing = null;
+    this.#set({ writing: false });
   }
 
   // Sends the state of the exchanges: a POST for a new conversation, a PUT with the revision otherwise.

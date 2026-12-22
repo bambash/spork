@@ -513,4 +513,83 @@ describe("ChatSession renames", () => {
     expect(session.getState().trouble).toBeNull();
     expect(chats.conversations.size).toBe(2);
   });
+
+  test("a refused rename rejects, and a close that waits for it still resolves", async () => {
+    const daemon = new FakeDaemon();
+    const chats = new FakeChats(daemon);
+    const made = await signedIn(daemon, chats);
+    reply(daemon, "One");
+    const session = sessionOf(made);
+    await session.send("First", target);
+    await session.close();
+    let release = (): void => undefined;
+    chats.writeHold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    chats.refuseWrite = { status: 409, code: "chat_revision_stale", message: "The conversation changed. Load it again." };
+
+    const renaming = session.rename("Mine");
+    const closing = session.close();
+    release();
+
+    await expect(closing).resolves.toBeUndefined();
+    await expect(renaming).rejects.toMatchObject({ code: "chat_revision_stale" });
+    expect(session.getState().title).toBe("First");
+  });
+
+  test("a rename waits for the save in flight, then sends the revision that the save left", async () => {
+    const daemon = new FakeDaemon();
+    const chats = new FakeChats(daemon);
+    const made = await signedIn(daemon, chats);
+    reply(daemon, "One");
+    const session = sessionOf(made);
+    await session.send("First", target);
+    await session.close();
+    let release = (): void => undefined;
+    chats.writeHold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    reply(daemon, "Two");
+    await session.send("Second", target);
+    // The end-of-reply save is held, so the rename must wait for it.
+    const renaming = session.rename("Mine");
+    release();
+    await renaming;
+    await session.close();
+
+    const puts = chats.writes().filter((request) => request.method === "PUT");
+    expect(puts.map((request) => (request.body as { revision: number }).revision)).toEqual([1, 2, 3]);
+    expect(puts.at(-1)?.body).toMatchObject({ title: "Mine" });
+    expect([...chats.conversations.values()][0]).toMatchObject({ title: "Mine", revision: 4 });
+  });
+
+  test("keeping as a new conversation does nothing while the conversation loads again", async () => {
+    const daemon = new FakeDaemon();
+    const chats = new FakeChats(daemon);
+    const made = await signedIn(daemon, chats);
+    reply(daemon, "One");
+    const session = sessionOf(made);
+    await session.send("First", target);
+    await session.close();
+    chats.changeElsewhere(session.getState().id ?? "", {});
+    reply(daemon, "Two");
+    await session.send("Second", target);
+    await session.close();
+    expect(session.getState().trouble?.kind).toBe("changed");
+    const id = session.getState().id;
+
+    let release = (): void => undefined;
+    chats.readHold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const loading = session.load();
+    expect(session.getState().reloading).toBe(true);
+    session.keepAsNew();
+    release();
+    await loading;
+    await session.close();
+
+    expect(session.getState()).toMatchObject({ id, trouble: null, reloading: false });
+    expect(chats.writes().filter((request) => request.method === "POST")).toHaveLength(1);
+  });
 });

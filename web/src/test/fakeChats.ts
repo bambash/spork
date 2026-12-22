@@ -251,7 +251,8 @@ export class FakeChats {
       title: save.title,
       model: save.model ?? "",
       messages: save.messages ?? [],
-      updated_at: STAMP,
+      // A save is a change now, so the list files it under the day of the change.
+      updated_at: new Date().toISOString(),
       revision: current.revision + 1,
     };
     this.conversations.set(id, next);

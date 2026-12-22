@@ -28,6 +28,8 @@ export interface ConversationPanelProps {
   /** The text of the filter. The page keeps it, so the drawer keeps it too. */
   readonly filter: string;
   readonly onFilter: (text: string) => void;
+  /** The row that was renamed last. Its menu button takes the focus, wherever the row is now. count changes on each rename. */
+  readonly renamedRow: { readonly id: string; readonly count: number };
   readonly onNew: () => void;
   /** A row was chosen: the page can close what covers it. */
   readonly onOpen: () => void;
@@ -64,7 +66,7 @@ function Group({ group, openId, onOpen, onRename, onDelete }: GroupProps) {
         {group.chats.map((chat) => {
           const open = chat.id === openId;
           return (
-            <li key={chat.id} className={styles.row}>
+            <li key={chat.id} className={styles.row} data-chat={chat.id}>
               <Link
                 href={`/chat/${encodeURIComponent(chat.id)}`}
                 className={styles.entry}
@@ -97,6 +99,7 @@ export function ConversationPanel({
   focusNew,
   filter,
   onFilter,
+  renamedRow,
   onNew,
   onOpen,
   onRename,
@@ -104,12 +107,36 @@ export function ConversationPanel({
 }: ConversationPanelProps) {
   const t = useT();
   const fieldRef = useRef<HTMLInputElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
   // The row that had the focus is gone after a delete, so the focus moves to the new button.
   useEffect(() => {
     if (focusNew > 0) {
       newButton.current?.focus();
     }
   }, [focusNew, newButton]);
+
+  // A rename can move the row to another day, which mounts it again. Its menu button takes the focus,
+  // once now and once more when the list has read again, since the row moves only then.
+  const rename = useRef({ count: 0, readAt: 0, moved: true });
+  useEffect(() => {
+    if (renamedRow.count === 0) {
+      return;
+    }
+    const focusRow = (): void => {
+      const row = Array.from(panelRef.current?.querySelectorAll<HTMLLIElement>("li[data-chat]") ?? []).find(
+        (item) => item.dataset["chat"] === renamedRow.id,
+      );
+      row?.querySelector<HTMLButtonElement>("button")?.focus();
+    };
+    const state = rename.current;
+    if (state.count !== renamedRow.count) {
+      rename.current = { count: renamedRow.count, readAt: history.readAt, moved: false };
+      focusRow();
+    } else if (!state.moved && history.readAt !== state.readAt) {
+      rename.current = { ...state, moved: true };
+      focusRow();
+    }
+  }, [renamedRow, history.readAt]);
 
   // The filter is for a long list only. A short list keeps its rows in view, and the text does not apply to it.
   const filtering = history.chats.length >= FILTER_MIN_ROWS;
@@ -143,15 +170,17 @@ export function ConversationPanel({
   }
 
   return (
-    <nav aria-label={t("chat.list.label")} className={styles.panel}>
+    <nav ref={panelRef} aria-label={t("chat.list.label")} className={styles.panel}>
       <Button ref={newButton} variant="plain" size="small" icon={<IconPlus size={16} />} onClick={onNew}>
         {t("action.newConversation")}
       </Button>
+      {/* A plain text field with the search role: a search field would show its own clear control beside the page's one. */}
       {filtering && history.mode !== "failed" ? (
         <div className={styles.filter}>
           <TextField
             ref={fieldRef}
-            type="search"
+            type="text"
+            role="searchbox"
             label={t("chat.filter.label")}
             hideLabel
             placeholder={t("chat.filter.label")}

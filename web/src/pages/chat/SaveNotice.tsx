@@ -13,6 +13,8 @@ export interface SaveNoticeProps {
   readonly streaming: boolean;
   /** True while the conversation loads again: the load button shows it is busy. */
   readonly reloading: boolean;
+  /** True while a write runs. Loading again waits for it. */
+  readonly writing: boolean;
   readonly onLoadAgain: () => void;
   readonly onSaveAgain: () => void;
   readonly onKeepAsNew: () => void;
@@ -33,6 +35,7 @@ export function SaveNotice({
   trouble,
   streaming,
   reloading,
+  writing,
   onLoadAgain,
   onSaveAgain,
   onKeepAsNew,
@@ -45,10 +48,10 @@ export function SaveNotice({
       // Keeping the page as a new conversation saves the newest reply, which loading again would drop.
       actions = (
         <>
-          <Button size="small" disabled={streaming} busy={reloading} onClick={onLoadAgain}>
+          <Button size="small" disabled={streaming || writing} busy={reloading} onClick={onLoadAgain}>
             {t("action.loadConversationAgain")}
           </Button>
-          <Button size="small" disabled={streaming} onClick={onKeepAsNew}>
+          <Button size="small" disabled={streaming || reloading} onClick={onKeepAsNew}>
             {t("action.keepAsNew")}
           </Button>
         </>

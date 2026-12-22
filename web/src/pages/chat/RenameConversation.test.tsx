@@ -108,4 +108,41 @@ describe("RenameConversation", () => {
     expect(await screen.findByText("The conversation was not renamed.")).toBeInTheDocument();
     expect(screen.getByText("This conversation changed in another window.")).toBeInTheDocument();
   });
+
+  test("a store that is full gives its plain reason", async () => {
+    const user = userEvent.setup();
+    const { field } = setup(() => Promise.reject(new ApiError(409, "chat_store_full", "Full.", {})));
+    await user.type(field, " two{Enter}");
+
+    expect(await screen.findByText("The conversation was not renamed.")).toBeInTheDocument();
+    expect(screen.getByText(/holds the most conversations/)).toBeInTheDocument();
+  });
+
+  test("a save that ends after its dialog closed, or after another opened, changes nothing in the dialog now open", async () => {
+    const user = userEvent.setup();
+    const other: ConversationSummary = { ...chat, id: "c-0000000000000002", title: "Other soup" };
+    let finish: () => void = () => undefined;
+    const onRename = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const onClose = vi.fn();
+    const { rerender } = render(<RenameConversation asking={chat} onClose={onClose} onRename={onRename} />);
+    await user.type(screen.getByRole("textbox", { name: "Title" }), " two{Enter}");
+    expect(onRename).toHaveBeenCalledTimes(1);
+
+    rerender(<RenameConversation asking={null} onClose={onClose} onRename={onRename} />);
+    rerender(<RenameConversation asking={other} onClose={onClose} onRename={onRename} />);
+    const field = screen.getByRole("textbox", { name: "Title" });
+    await user.clear(field);
+    await user.type(field, "Typed for the other one");
+    finish();
+    await Promise.resolve();
+
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue("Typed for the other one");
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
 });
