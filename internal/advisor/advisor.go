@@ -234,6 +234,11 @@ func hasOOMEvidence(rules []Rule, text string) bool {
 	if anyIn(text, genericOOM) {
 		return true
 	}
+	// The zero-room line of Basalt is not a rule of the out of memory class, so
+	// the guard names it here. A log can hold a page-locked line before it.
+	if anyIn(text, noRoomForContextPatterns()) {
+		return true
+	}
 	for _, r := range rules {
 		if !slices.Contains(r.Classes, engine.ExitOutOfMemory) {
 			continue

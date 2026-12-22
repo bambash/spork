@@ -114,7 +114,9 @@ func gpuMemoryPatterns() []string {
 
 // noRoomForContextPatterns are the Basalt lines that say the weights took all
 // the GPU memory that was free. The phrase starts with "mib, 0", so it does not
-// match another count of memory, such as 10 MiB or 100 MiB.
+// match another count of memory, such as 10 MiB or 100 MiB. Other Basalt models
+// print the same phrase, and their lines end with a KV note: the pattern holds
+// for them too.
 func noRoomForContextPatterns() []string {
 	return []string{"mib, 0 mib available; lower --max-context"}
 }

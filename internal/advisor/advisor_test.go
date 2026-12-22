@@ -450,6 +450,48 @@ func TestRuleOrder(t *testing.T) {
 			log:  excerpt(t, "weights_over_gpu_memory"),
 			want: "weights_over_gpu_memory",
 		},
+		{
+			name: "no room, the KV line of another model with fp8",
+			in:   Input{Engine: engine.Basalt, Class: engine.ExitRefusedSetting, ExitCode: 78, ExitKnown: true},
+			log:  []string{"basalt gemma4: --max-context 262144 needs 9216 MiB, 0 MiB available; lower --max-context or use --kv fp8"},
+			want: "weights_over_gpu_memory",
+		},
+		{
+			name: "no room, the KV line of another model with int8",
+			in:   Input{Engine: engine.Basalt, Class: engine.ExitRefusedSetting, ExitCode: 78, ExitKnown: true},
+			log:  []string{"basalt mistral5: --max-context 262144 needs 9216 MiB, 0 MiB available; lower --max-context or use --kv int8"},
+			want: "weights_over_gpu_memory",
+		},
+		{
+			name: "no room, no exit code",
+			in:   Input{Engine: engine.Basalt, Class: engine.ExitUnknown},
+			log:  excerpt(t, "weights_over_gpu_memory"),
+			want: "weights_over_gpu_memory",
+		},
+		{
+			name: "no room, a line with 10 MiB free first",
+			in:   Input{Engine: engine.Basalt, Class: engine.ExitRefusedSetting, ExitCode: 78, ExitKnown: true},
+			log:  []string{"basalt museglimmer: --max-context 1048576 needs 9216 MiB, 10 MiB available; lower --max-context", excerpt(t, "weights_over_gpu_memory")[2]},
+			want: "weights_over_gpu_memory",
+		},
+		{
+			name: "no room, a line with 10 MiB free last",
+			in:   Input{Engine: engine.Basalt, Class: engine.ExitRefusedSetting, ExitCode: 78, ExitKnown: true},
+			log:  []string{excerpt(t, "weights_over_gpu_memory")[2], "basalt museglimmer: --max-context 1048576 needs 9216 MiB, 10 MiB available; lower --max-context"},
+			want: "weights_over_gpu_memory",
+		},
+		{
+			name: "an image encoder line alone is not a memory failure",
+			in:   Input{Engine: engine.Basalt, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true},
+			log:  []string{"basalt museglimmer: image encoder: 1.2 GiB staged in page-locked RAM"},
+			want: "unknown",
+		},
+		{
+			name: "no room after an image encoder line in page-locked RAM",
+			in:   Input{Engine: engine.Basalt, Class: engine.ExitOutOfMemory, ExitCode: 1, ExitKnown: true},
+			log:  []string{"basalt museglimmer: image encoder: 1.2 GiB staged in page-locked RAM", excerpt(t, "weights_over_gpu_memory")[2]},
+			want: "weights_over_gpu_memory",
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
