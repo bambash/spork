@@ -157,7 +157,7 @@ var plainStoreWriters = []plainWriter{
 	{allowedWriter{"internal/fleet/factsfile.go", "savedFacts.set", []string{"store.WriteFileAtomic(path, data, 0o600)"}, "the facts of a model hold no secret"}, "internal/fleet.factsFileBody", nil},
 	{allowedWriter{"internal/fleet/saved.go", "savedSettings.change", []string{"store.WriteFileAtomic(path, data, 0o600)"}, "the saved launch settings hold option values, and an adapter manages its key option itself"}, "internal/fleet.savedFile", nil},
 	{allowedWriter{"internal/fleet/state.go", "Manager.save", []string{"store.WriteJSON(path, state, 0o600)"}, "the state of the fleet holds paths of key files and masked command lines, and no key"}, "internal/fleet.stateFile", nil},
-	{allowedWriter{"internal/gateway/keys.go", "Keys.touch", []string{"store.WriteJSON(path, kept, 0o600)"}, "the last uses hold key IDs and times"}, dataLocal, nil},
+	{allowedWriter{"internal/gateway/keys.go", "Keys.saveUsed", []string{"store.WriteJSON(path, kept, 0o600)"}, "the last uses hold key IDs and times"}, dataLocal, nil},
 	{allowedWriter{"internal/hub/download.go", "Downloads.downloadFile", []string{"store.WriteFileAtomic(dest, nil, 0o644)"}, "an empty file of a model has no content"}, dataLocal, nil},
 	{allowedWriter{"internal/hub/download.go", "Downloads.save", []string{"store.WriteJSON(path, state, 0o600)"}, "the download jobs hold repositories and progress, and no token"}, "internal/hub.downloadState", nil},
 	{allowedWriter{"internal/hub/download_folder.go", "writeRecord", []string{"store.WriteJSON(filepath.Join(job.Folder, recordName), rec, 0o644)"}, "the record of a download holds file names and checksums"}, "internal/hub.sourceRecord", nil},

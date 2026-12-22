@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -110,7 +111,8 @@ type KeysOptions struct {
 // modification time and the size of keys.json first and reads the file
 // again when either changed, so a key that the command line creates or
 // revokes counts at the next request of the daemon. Only the daemon writes
-// keys-used.json. Keys is safe for concurrent use.
+// keys-used.json: the command line reads it and never writes it, so a use
+// that waits in its memory is not saved there. Keys is safe for concurrent use.
 type Keys struct {
 	path string
 	now  func() time.Time
@@ -122,6 +124,9 @@ type Keys struct {
 	// store. The other methods use it.
 	readOnce func(path string, v any) error
 	readWait func(path string, v any) error
+	// waitUsed reads keys-used.json with the waits of the store, and drops the
+	// content. List calls it without mu.
+	waitUsed func(path string) error
 
 	mu sync.Mutex
 	// loaded says that keys holds the content of the file with the stamp.
@@ -138,6 +143,10 @@ type Keys struct {
 	// usedWarned says that the log has the warning of a file that cannot be
 	// read, so the warning comes once for each time that the file is not read.
 	usedWarned bool
+	// usedDirty says that used holds a use that the file does not.
+	usedDirty bool
+	// usedWaited says that List has waited once for the file of the last uses.
+	usedWaited bool
 }
 
 // NewKeys opens the key store in a folder. It reads nothing yet.
@@ -149,6 +158,7 @@ func NewKeys(opts KeysOptions) *Keys {
 		log:      opts.Logger,
 		readOnce: store.ReadJSONOnce,
 		readWait: store.ReadJSON,
+		waitUsed: func(path string) error { _, err := store.ReadFile(path); return err },
 		used:     map[string]time.Time{},
 	}
 	if k.now == nil {
@@ -185,6 +195,7 @@ func (k *Keys) Count() (int, error) {
 
 // List returns the keys in the order of their creation.
 func (k *Keys) List() ([]KeyInfo, error) {
+	k.waitForUsed()
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if err := k.refresh(k.readWait); err != nil {
@@ -343,19 +354,46 @@ func (k *Keys) save(keys []storedKey) error {
 	return nil
 }
 
+// waitForUsed waits once, for about one second, for a file of the last uses
+// that another program holds. It holds no lock during the wait, so a request
+// does not wait. The read that counts is the one of loadUsed.
+func (k *Keys) waitForUsed() {
+	k.mu.Lock()
+	wait := !k.usedWaited && k.usedFile.Unread() != nil
+	k.usedWaited = true
+	k.mu.Unlock()
+	if wait {
+		_ = k.waitUsed(k.usedFile.Path())
+	}
+}
+
 // loadUsed joins keys-used.json into the last uses in memory, once the file can
 // be read. It makes one try, and it does not wait for a file that another
 // program holds: the key check holds mu, so a wait here would hold every
 // request. Each key keeps the later of its two times. A file that cannot be
-// read leaves the memory as it is, and the next call tries again. mu is held.
+// read leaves the memory as it is, and the next call tries again. A use that
+// waited is saved at the first read that settles the file. mu is held.
 func (k *Keys) loadUsed() {
 	if k.usedFile.Unread() == nil {
 		return
 	}
 	settled, err := k.usedFile.Retry(k.joinUsed)
-	if !settled {
-		var unread *store.NotReadError
-		if errors.As(err, &unread) && !k.usedWarned {
+	k.logUsedRead(err)
+	if settled && k.usedDirty {
+		if err := k.saveUsed(); usedSaveFailed(err) {
+			k.log.Warn("the last use of the API keys could not be saved",
+				"file", k.usedFile.Name(), "error", pathless(err).Error())
+		}
+	}
+}
+
+// logUsedRead logs the state of the file of the last uses after a read. A file
+// that cannot be read warns once for each time that it is not read. A damaged
+// file warns. mu is held.
+func (k *Keys) logUsedRead(err error) {
+	var unread *store.NotReadError
+	if errors.As(err, &unread) {
+		if !k.usedWarned {
 			k.usedWarned = true
 			k.log.Warn("the last use of the API keys cannot be read, so Spork changes nothing in the file until it can",
 				"file", k.usedFile.Name(), "error", unread.Err.Error())
@@ -367,6 +405,43 @@ func (k *Keys) loadUsed() {
 	if errors.As(err, &damaged) {
 		k.log.Warn("the last use of the API keys is damaged, so the next save replaces it",
 			"file", k.usedFile.Name(), "error", damaged.Err.Error())
+	}
+}
+
+// saveUsed writes the last uses of the keys that exist. A file that is not
+// read is not written, and the uses keep waiting. mu is held.
+func (k *Keys) saveUsed() error {
+	kept := make(map[string]time.Time, len(k.keys))
+	for _, s := range k.keys {
+		if t, ok := k.used[s.ID]; ok {
+			kept[s.ID] = t
+		}
+	}
+	k.used = kept
+	if err := k.usedFile.Save(func(path string) error { return store.WriteJSON(path, kept, 0o600) }); err != nil {
+		return err
+	}
+	k.usedDirty = false
+	return nil
+}
+
+// usedSaveFailed reports whether a save of the last uses failed for a reason
+// other than a file that cannot be read. That case waits for the next read.
+func usedSaveFailed(err error) bool {
+	var unread *store.NotReadError
+	return err != nil && !errors.As(err, &unread)
+}
+
+// pathless returns the innermost cause of a failed write. The wrapping errors of
+// the store name the path of the file, so a log line or an error that keeps
+// them would hold the folder of the home.
+func pathless(err error) error {
+	for {
+		next := errors.Unwrap(err)
+		if next == nil {
+			return err
+		}
+		err = next
 	}
 }
 
@@ -388,8 +463,8 @@ func (k *Keys) joinUsed(data []byte) error {
 
 // touch notes the use of a key, and writes it at most once a minute for
 // each key. It keeps only the IDs of keys that exist. A file that cannot be
-// read is not written: the use stays in memory and joins the file later. mu is
-// held.
+// read is not written: the use stays in memory, is marked dirty, and is saved
+// at the first read that settles the file. mu is held.
 func (k *Keys) touch(id string) {
 	k.loadUsed()
 	now := k.now().UTC()
@@ -397,18 +472,44 @@ func (k *Keys) touch(id string) {
 		return
 	}
 	k.used[id] = now
-	kept := make(map[string]time.Time, len(k.keys))
-	for _, s := range k.keys {
-		if t, ok := k.used[s.ID]; ok {
-			kept[s.ID] = t
+	k.usedDirty = true
+	if err := k.saveUsed(); usedSaveFailed(err) {
+		k.log.Warn("the last use of an API key could not be saved", "key", id, "error", pathless(err).Error())
+	}
+}
+
+// Flush writes the last uses that wait in memory. The daemon calls it at its
+// stop, after the gateway takes no more requests. It waits about one second
+// for a file that another program holds, or makes one try when ctx has ended.
+// It holds the lock of the key check for that time. A file that cannot be read
+// stays as it is: Flush logs that the waiting uses are lost and returns nil. A
+// write that fails is an error without a path.
+func (k *Keys) Flush(ctx context.Context) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if !k.usedDirty {
+		return nil
+	}
+	if k.usedFile.Unread() != nil {
+		var err error
+		if ctx.Err() == nil {
+			err = k.usedFile.Read(k.joinUsed)
+		} else {
+			_, err = k.usedFile.Retry(k.joinUsed)
 		}
+		k.logUsedRead(err)
 	}
-	k.used = kept
-	err := k.usedFile.Save(func(path string) error { return store.WriteJSON(path, kept, 0o600) })
+	err := k.saveUsed()
 	var unread *store.NotReadError
-	if err != nil && !errors.As(err, &unread) {
-		k.log.Warn("the last use of an API key could not be saved", "key", id, "error", err)
+	if errors.As(err, &unread) {
+		k.log.Warn("the daemon stops and cannot read the last use of the API keys, so the uses that waited are lost",
+			"file", k.usedFile.Name(), "error", unread.Err.Error())
+		return nil
 	}
+	if err != nil {
+		return fmt.Errorf("save the last use of the API keys: %w", pathless(err))
+	}
+	return nil
 }
 
 func (k *Keys) infoOf(s storedKey) KeyInfo {
