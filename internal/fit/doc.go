@@ -69,4 +69,14 @@
 // A larger GPU share can give a worse label. The commit charge grows with the
 // GPU allocations, and the page-file rule applies when the page file falls
 // below the share, so a larger share can make the commit limit tight.
+//
+// # Linux
+//
+// A machine with System set to SystemLinux follows Linux rules. The GPU memory,
+// the Windows RAM, and the disk limits apply as they are. The locked-RAM limit
+// is unknown when a term is locked, and left out otherwise, because the driver
+// limit is measured only on Windows. The commit limit is left out when the
+// system does not enforce it, which is a nil commit limit. When it applies, its
+// sum has no GPU terms and an unknown term, so it can never pass. The page-file
+// rule never runs.
 package fit

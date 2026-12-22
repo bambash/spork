@@ -108,6 +108,15 @@ type Settings struct {
 	Unmodeled []string
 }
 
+// System names the system whose memory rules a machine follows.
+type System string
+
+// The systems. The zero value is Windows.
+const (
+	SystemWindows System = ""
+	SystemLinux   System = "linux"
+)
+
 // Machine holds one sample of the machine. A value that is 0 or nil was not
 // read.
 type Machine struct {
@@ -123,6 +132,9 @@ type Machine struct {
 	CommitLimitBytes *int64
 	// DiskFreeBytes is the free space of the disk that holds the models.
 	DiskFreeBytes *int64
+	// System says which memory rules apply. On Linux a nil commit limit means
+	// that the system enforces none.
+	System System
 }
 
 // EnginePlan is the memory plan that an engine gives for a load. It is used
@@ -283,8 +295,9 @@ type Verdict struct {
 	// Binding is the limit with the worst status. It is "" when no limit
 	// was evaluated, because the engine has no coefficients.
 	Binding LimitCode
-	// Limits holds the five limits, in the order gpu_memory, windows_ram,
-	// locked_ram, commit_limit and disk.
+	// Limits holds the limits that apply, in the order gpu_memory, windows_ram,
+	// locked_ram, commit_limit and disk. Windows has all five. Linux leaves out
+	// locked_ram when nothing is locked, and commit_limit when it is not enforced.
 	Limits []Limit
 	// StreamedBytes is the part of the weights that is read from the SSD while
 	// the model runs. It is 0 when no part streams.

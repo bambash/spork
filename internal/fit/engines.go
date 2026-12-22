@@ -140,6 +140,8 @@ const (
 func (st *evalState) uncappedTier(w Term) (Term, bool) {
 	wr := st.m.WindowsRAMBytes
 	switch {
+	case st.m.System == SystemLinux:
+		return Term{}, false
 	case st.plan != nil:
 		return Term{}, false
 	case st.s.KVResidentTokens > 0:
