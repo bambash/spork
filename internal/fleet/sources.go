@@ -10,9 +10,11 @@ import (
 	"github.com/bambash/spork/internal/fit"
 )
 
-// ModelEntry is one model that the fleet can serve.
+// ModelEntry is one model that the fleet can serve, or a file of the kind
+// KindOther that no engine serves.
 type ModelEntry struct {
-	// Engine is the engine that serves the model.
+	// Engine is the engine that serves the model. It is empty only for the
+	// kind KindOther.
 	Engine engine.ID
 	// Ref is the model as a launch request takes it. Ref.ID names the model
 	// in a StartRequest, and Ref.Name is the name that the engine serves.
@@ -37,6 +39,9 @@ type ModelEntry struct {
 	// Kind says what the model is for. The zero value is an ordinary model.
 	// Test a draft with Kind.IsDraft, never with Kind == KindModel.
 	Kind ModelKind
+	// GeneralType is the general.type that a GGUF file of the kind KindOther
+	// states, cleaned for people. It is empty for every other kind.
+	GeneralType string
 }
 
 // ModelKind says what a library model is for.
@@ -49,12 +54,20 @@ const (
 	// KindDraft is a draft model for speculative decoding. It runs only
 	// beside another model, so a draft is never loaded alone.
 	KindDraft ModelKind = "draft"
+	// KindOther is a GGUF file whose general.type Spork does not know. The
+	// library shows it so that it can be deleted. No engine is given it.
+	KindOther ModelKind = "other"
 )
 
-// IsDraft reports whether the kind is KindDraft. Every other value, the zero
-// value included, is an ordinary model.
+// IsDraft reports whether the kind is KindDraft. Every other value except
+// KindOther, the zero value included, is an ordinary model.
 func (k ModelKind) IsDraft() bool {
 	return k == KindDraft
+}
+
+// IsOther reports whether the kind is KindOther.
+func (k ModelKind) IsOther() bool {
+	return k == KindOther
 }
 
 // ModelSource is where the fleet finds the models that it can serve.
@@ -66,6 +79,16 @@ type ModelSource interface {
 	Resolve(ctx context.Context, id string) (ModelEntry, error)
 }
 
+// FullSource is a ModelSource that also holds files that no engine can
+// serve. List and Resolve leave those files out, so a caller that wants a
+// model to serve never gets one. ListAll is for the list that people see.
+type FullSource interface {
+	ModelSource
+	// ListAll returns the models and the files of the kind KindOther, in the
+	// order to show them.
+	ListAll(ctx context.Context) ([]ModelEntry, error)
+}
+
 // StaticModels is a ModelSource that holds a fixed list in memory. The
 // daemon fills it with the pretend models of the fake engine in demo mode.
 type StaticModels struct {
@@ -73,15 +96,16 @@ type StaticModels struct {
 }
 
 // NewStaticModels returns a source that holds the entries, in the order
-// given. It fails when an entry has no ID or no engine, and when two entries
-// have the same ID. No entries give an empty source.
+// given. It fails when an entry has no ID, when an entry of a kind other than
+// KindOther has no engine, and when two entries have the same ID. An entry of
+// the kind KindOther names no engine. No entries give an empty source.
 func NewStaticModels(entries []ModelEntry) (*StaticModels, error) {
 	seen := make(map[string]bool, len(entries))
 	for _, e := range entries {
 		switch {
 		case e.Ref.ID == "":
 			return nil, errors.New("build the list of models: a model has no ID")
-		case e.Engine == "":
+		case e.Engine == "" && !e.Kind.IsOther():
 			return nil, fmt.Errorf("build the list of models: the model %q names no engine", e.Ref.ID)
 		case seen[e.Ref.ID]:
 			return nil, fmt.Errorf("build the list of models: the ID %q is used twice", e.Ref.ID)

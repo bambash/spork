@@ -1,7 +1,7 @@
 import type { Instance, Model } from "../../api/types.gen";
 import type { Translate } from "../../strings";
 import { formatAmount, sizeText } from "../../ui/format";
-import { isActive, isDraft } from "./fleet";
+import { canLoad, isActive } from "./fleet";
 
 /** The list shows its filter when it holds more models than this. */
 export const FILTER_ABOVE = 8;
@@ -13,13 +13,14 @@ export function activeInstanceOf(instances: readonly Instance[], model: string):
 
 /**
  * Returns the models with an active instance first, then the other models,
- * then the drafts. Each part keeps the order of the daemon.
+ * then the drafts and the files of an unknown type. Each part keeps the order
+ * of the daemon.
  */
 export function orderModels(models: readonly Model[], instances: readonly Instance[]): Model[] {
-  const loadable = models.filter((model) => !isDraft(model));
+  const loadable = models.filter(canLoad);
   const active = loadable.filter((model) => activeInstanceOf(instances, model.id) !== null);
   const rest = loadable.filter((model) => activeInstanceOf(instances, model.id) === null);
-  return [...active, ...rest, ...models.filter((model) => isDraft(model))];
+  return [...active, ...rest, ...models.filter((model) => !canLoad(model))];
 }
 
 /** Reports whether the name, the engine or the format holds the text, in any case. An empty text matches every model. */
@@ -33,7 +34,8 @@ export function matchesModel(model: Model, text: string): boolean {
 
 /** Returns the short facts of a closed row: engine, format, size and context. It leaves out a fact that is not known. */
 export function factParts(t: Translate, model: Model): string[] {
-  const parts = [model.engine, model.format.toUpperCase()];
+  // A file of an unknown type has no engine, so its engine is left out.
+  const parts = [model.engine, model.format.toUpperCase()].filter((part) => part !== "");
   const size = sizeText(t, model.size_bytes);
   if (size !== null) {
     parts.push(size);

@@ -5,12 +5,15 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/bambash/spork/internal/engine"
 	"github.com/bambash/spork/internal/fit"
@@ -182,6 +185,9 @@ func TestModelLibraryLeavesOutGGUFFilesThatAreNoModel(t *testing.T) {
 	if len(got) != 1 || got[0].Ref.Name != "good" {
 		t.Fatalf("List = %+v, want only good", got)
 	}
+	if all, err := newModelLibrary([]string{root}, testLogger(&syncBuffer{})).ListAll(context.Background()); err != nil || len(all) != 1 {
+		t.Errorf("ListAll = %+v, %v; want only good, as a projector and an adapter are no entry", all, err)
+	}
 	warns := warnLines(buf)
 	for _, name := range []string{"gull-00001-of-00003.gguf", "junk.gguf"} {
 		if !anyContains(warns, name) {
@@ -306,6 +312,9 @@ func TestModelLibraryLeavesOutProjectors(t *testing.T) {
 	}
 	if len(got) != 1 || got[0].Ref.Path != model {
 		t.Fatalf("List = %+v, want only %s", got, model)
+	}
+	if all, err := newModelLibrary([]string{root}, testLogger(&syncBuffer{})).ListAll(context.Background()); err != nil || len(all) != 1 {
+		t.Errorf("ListAll = %+v, %v; want only the model, as projectors are no entry", all, err)
 	}
 	warns := warnLines(buf)
 	for name := range projectors {
@@ -995,5 +1004,193 @@ func TestModelLibraryPackWithDraftersIsNeverADraft(t *testing.T) {
 	}
 	if got[0].SizeBytes != size {
 		t.Errorf("size = %d, want %d", got[0].SizeBytes, size)
+	}
+}
+
+// ggufOther returns the pairs of a model file whose general.type is typ.
+func ggufOther(typ string) []ggufKV {
+	return []ggufKV{
+		{"general.architecture", "tern"},
+		{"general.type", typ},
+		{"general.name", "Tern 9B"},
+	}
+}
+
+// infoLines returns the log lines at the info level that hold text.
+func infoLines(buf *syncBuffer, text string) []string {
+	var out []string
+	for _, line := range strings.Split(buf.String(), "\n") {
+		if strings.Contains(line, "level=INFO") && strings.Contains(line, text) {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+func TestModelLibraryListsAGGUFFileOfAnUnknownType(t *testing.T) {
+	buf := &syncBuffer{}
+	root := t.TempDir()
+	model := filepath.Join(root, "tern-9b-Q4_K_M.gguf")
+	writeGGUF(t, model, ggufModel("Tern 9B", "tern", 8192)...)
+	path := filepath.Join(root, "tern-stats.gguf")
+	size := writeGGUF(t, path, ggufOther("seasoning")...)
+	ctx := context.Background()
+
+	l := newModelLibrary([]string{root}, testLogger(buf))
+	all, err := l.ListAll(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 2 {
+		t.Fatalf("ListAll gave %d entries, want 2: %+v", len(all), all)
+	}
+	var other fleet.ModelEntry
+	for _, e := range all {
+		if e.Kind.IsOther() {
+			other = e
+		}
+	}
+	if other.Ref.Path != path {
+		t.Fatalf("ListAll holds no file of the kind other at %s: %+v", path, all)
+	}
+	if other.GeneralType != "seasoning" || other.Title != "tern-stats.gguf" {
+		t.Errorf("general type, title = %q, %q; want seasoning, tern-stats.gguf", other.GeneralType, other.Title)
+	}
+	if other.SizeBytes != size || other.Engine != "" {
+		t.Errorf("size, engine = %d, %q; want %d, empty", other.SizeBytes, other.Engine, size)
+	}
+	if !reflect.ValueOf(other.Fit).IsZero() {
+		t.Errorf("fit = %+v, want no fit facts", other.Fit)
+	}
+	if !strings.HasPrefix(other.Ref.ID, "gguf-tern-stats-") {
+		t.Errorf("ID = %q, want the prefix gguf-tern-stats-", other.Ref.ID)
+	}
+
+	got, err := l.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Ref.Path != model {
+		t.Errorf("List = %+v, want only the model", got)
+	}
+	if _, err := l.ResolveAny(ctx, other.Ref.ID); err != nil {
+		t.Errorf("ResolveAny of the file: %v", err)
+	}
+	if _, err := l.Resolve(ctx, other.Ref.ID); !errors.Is(err, fleet.ErrModelNotFound) {
+		t.Errorf("Resolve of the file = %v, want fleet.ErrModelNotFound", err)
+	}
+}
+
+func TestModelLibraryLogsAnUnknownTypeOnceForEachRead(t *testing.T) {
+	buf := &syncBuffer{}
+	root := t.TempDir()
+	path := filepath.Join(root, "tern-stats.gguf")
+	writeGGUF(t, path, ggufOther("seasoning")...)
+	ctx := context.Background()
+
+	l := newModelLibrary([]string{root}, testLogger(buf))
+	all, err := l.ListAll(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.ListAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Resolve(ctx, all[0].Ref.ID); !errors.Is(err, fleet.ErrModelNotFound) {
+		t.Fatalf("Resolve = %v, want fleet.ErrModelNotFound", err)
+	}
+	lines := infoLines(buf, "general_type=seasoning")
+	if len(lines) != 1 {
+		t.Fatalf("info lines after two scans = %d, want 1; log:\n%s", len(lines), buf.String())
+	}
+	if w := warnLines(buf); len(w) != 0 {
+		t.Errorf("WARN lines for a file of an unknown type: %q", w)
+	}
+
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeGGUF(t, path, ggufOther("seasoning")...)
+	later := st.ModTime().Add(time.Minute)
+	if err := os.Chtimes(path, later, later); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.ListAll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if lines := infoLines(buf, "general_type=seasoning"); len(lines) != 2 {
+		t.Errorf("info lines after a change = %d, want 2", len(lines))
+	}
+}
+
+func TestModelLibraryListsASplitSetOfAnUnknownType(t *testing.T) {
+	buf := &syncBuffer{}
+	root := t.TempDir()
+	first := filepath.Join(root, "tern-stats-00001-of-00002.gguf")
+	second := filepath.Join(root, "tern-stats-00002-of-00002.gguf")
+	size := writeGGUF(t, first, append(ggufOther("seasoning"), ggufSplit(0, 2)...)...)
+	size += writeGGUF(t, second, ggufSplit(1, 2)...)
+
+	got, err := newModelLibrary([]string{root}, testLogger(buf)).ListAll(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("ListAll gave %d entries, want 1: %+v", len(got), got)
+	}
+	e := got[0]
+	if !e.Kind.IsOther() || e.Ref.Path != first || e.Ref.Name != "tern-stats" {
+		t.Errorf("kind, path, name = %q, %q, %q", e.Kind, e.Ref.Path, e.Ref.Name)
+	}
+	if len(e.Ref.Extra) != 1 || e.Ref.Extra[0] != (engine.ModelFile{Role: engine.RoleSplit, Path: second}) {
+		t.Errorf("extra = %+v, want the second file as a split file", e.Ref.Extra)
+	}
+	if e.SizeBytes != size {
+		t.Errorf("size = %d, want %d", e.SizeBytes, size)
+	}
+
+	// Without the second file, the set is incomplete: it is left out with a warning.
+	partial := t.TempDir()
+	writeGGUF(t, filepath.Join(partial, "tern-stats-00001-of-00002.gguf"), append(ggufOther("seasoning"), ggufSplit(0, 2)...)...)
+	buf = &syncBuffer{}
+	got, err = newModelLibrary([]string{partial}, testLogger(buf)).ListAll(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Errorf("ListAll of an incomplete set = %+v, want none", got)
+	}
+	if w := warnLines(buf); len(w) != 1 {
+		t.Errorf("WARN lines = %q, want exactly 1", w)
+	}
+}
+
+func TestModelLibraryCleansTheUnknownType(t *testing.T) {
+	root := t.TempDir()
+	writeGGUF(t, filepath.Join(root, "tern-stats.gguf"), ggufOther("seasoning\n"+strings.Repeat("x", 300))...)
+	got, err := newModelLibrary([]string{root}, testLogger(&syncBuffer{})).ListAll(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("ListAll = %+v, want 1 entry", got)
+	}
+	g := got[0].GeneralType
+	if n := len([]rune(g)); n == 0 || n > 120 {
+		t.Errorf("general type has %d characters, want 1 to 120", n)
+	}
+	if strings.IndexFunc(g, unicode.IsControl) >= 0 {
+		t.Errorf("general type %q holds a control character", g)
+	}
+
+	empty := t.TempDir()
+	writeGGUF(t, filepath.Join(empty, "tern-stats.gguf"), ggufOther("")...)
+	got, err = newModelLibrary([]string{empty}, testLogger(&syncBuffer{})).ListAll(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || !got[0].Kind.IsOther() || got[0].GeneralType != "" {
+		t.Errorf("empty type: ListAll = %+v, want one file of the kind other with no type", got)
 	}
 }

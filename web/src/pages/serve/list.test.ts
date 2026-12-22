@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import type { Instance, Model } from "../../api/types.gen";
-import { ModelKindDraft } from "../../api/types.gen";
+import { ModelKindDraft, ModelKindOther } from "../../api/types.gen";
 import { translate, type Translate } from "../../strings";
 import { fakeInstance, fakeModel } from "../../test/fakeDaemon";
 import { activeInstanceOf, factParts, matchesModel, orderModels } from "./list";
@@ -30,6 +30,22 @@ describe("list helpers", () => {
     const draft = modelOf({ id: "kestrel-draft", name: "Kestrel Draft 0.5B", kind: ModelKindDraft, demo: false });
     const instances: Instance[] = [fakeInstance({ id: "i-1", model: "kestrel-draft", state: "ready" })];
     expect(orderModels([draft, tern, heron], instances).map((m) => m.id)).toEqual(["tern-9b", "heron-4b", "kestrel-draft"]);
+  });
+
+  test("orderModels puts a file of an unknown type last, after the drafts", () => {
+    const file = modelOf({
+      id: "gguf-invented-stats-9e8d7c6b",
+      name: "invented-stats.gguf",
+      engine: "",
+      kind: ModelKindOther,
+      demo: false,
+    });
+    const draft = modelOf({ id: "kestrel-draft", name: "Kestrel Draft 0.5B", kind: ModelKindDraft, demo: false });
+    expect(orderModels([draft, file, tern], []).map((m) => m.id)).toEqual([
+      "tern-9b",
+      "kestrel-draft",
+      "gguf-invented-stats-9e8d7c6b",
+    ]);
   });
 
   test("orderModels ignores a stopped or failed instance", () => {
@@ -61,5 +77,11 @@ describe("list helpers", () => {
     // A size the daemon does not know reaches the list as null.
     const bare = modelOf({ size_bytes: null as unknown as number, context_length: 0 });
     expect(factParts(t, bare)).toEqual(["fake", "GGUF"]);
+  });
+
+  test("factParts of a file of an unknown type starts with its format, as it has no engine", () => {
+    const t: Translate = (key, vars) => translate(key, false, vars);
+    const file = modelOf({ engine: "", kind: ModelKindOther, size_bytes: 0, context_length: 0 });
+    expect(factParts(t, file)[0]).toBe("GGUF");
   });
 });

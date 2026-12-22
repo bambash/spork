@@ -5,7 +5,7 @@ import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
 import type { FailureAdvice } from "../../api/types.gen";
-import { ModelKindDraft } from "../../api/types.gen";
+import { ModelKindDraft, ModelKindOther } from "../../api/types.gen";
 import { SESSION_KEY } from "../../api/session";
 import { ApiProvider } from "../../api/provider";
 import { PLAIN_SPEECH_KEY, PrefsProvider } from "../../app/prefs";
@@ -89,6 +89,12 @@ async function startLoad(user: User) {
 
 const otherModel = { ...fakeModel, id: "demo-other", name: "Other Demo 3B", demo: false };
 
+/** A GGUF file of a type that Spork does not know. Invented values. */
+const unknownFile = {
+  ...fakeModel, id: "gguf-invented-stats-9e8d7c6b", name: "invented-stats.gguf", engine: "", demo: false,
+  path: "/models/main/invented-stats.gguf", kind: ModelKindOther, general_type: "seasoning",
+};
+
 /** A draft model for speculative decoding. Invented values. */
 const draftModel = {
   ...fakeModel, id: "gguf-kestrel-draft-0b5-2b3c4d5e", name: "Kestrel Draft 0.5B", demo: false,
@@ -128,6 +134,27 @@ describe("Serve", () => {
       within(models).getByText(/Draft models not listed here, because they do not load alone: 1/),
     ).toBeInTheDocument();
     expect(within(models).getByRole("link", { name: "Open Models" })).toHaveAttribute("href", "/models");
+  });
+
+  test("leaves a file of an unknown type out of the list and does not count it as a draft", async () => {
+    const daemon = new FakeDaemon();
+    daemon.models = [unknownFile, fakeModel];
+    await renderServe(daemon);
+    const row = await screen.findByRole("button", { name: /^Demo Chat 1B/ });
+    const models = screen.getByRole("region", { name: "Models to serve" });
+    expect(within(models).queryByRole("button", { name: /invented-stats/ })).not.toBeInTheDocument();
+    expect(within(models).getAllByRole("button")).toEqual([row]);
+    expect(within(models).queryByText(/Draft models not listed here/)).not.toBeInTheDocument();
+  });
+
+  test("a library of only files of an unknown type shows the empty state, not the draft text", async () => {
+    const daemon = new FakeDaemon();
+    daemon.models = [unknownFile];
+    await renderServe(daemon);
+    const models = await screen.findByRole("region", { name: "Models to serve" });
+    expect(await within(models).findByText("No model to load yet.")).toBeInTheDocument();
+    expect(within(models).queryByText(/Spork found only draft models/)).not.toBeInTheDocument();
+    expect(within(models).queryByRole("button")).not.toBeInTheDocument();
   });
 
   test("a library of only draft models says so and links to Models", async () => {

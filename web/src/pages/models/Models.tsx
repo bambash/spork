@@ -13,7 +13,7 @@ import { Select } from "../../ui/Select";
 import { Spinner } from "../../ui/Spinner";
 import { Table, TBody, TD, TH, THead, TR } from "../../ui/Table";
 import { TextField } from "../../ui/TextField";
-import { isActive, isDraft, isNotAvailable, useFleet, useModels } from "../serve/fleet";
+import { canLoad, isActive, isNotAvailable, useFleet, useModels } from "../serve/fleet";
 import { ModelFactsPanel } from "../serve/ModelFacts";
 import { ModelList } from "../serve/ModelList";
 import { FILTER_ABOVE } from "../serve/list";
@@ -451,8 +451,8 @@ export function Models() {
             onToggle={rows.onToggle}
             onClose={rows.close}
             renderBody={(model) => {
-              if (isDraft(model)) {
-                // A draft does not load alone: its row has its files and Delete, and no settings, Load or facts.
+              if (!canLoad(model)) {
+                // A draft and a file of an unknown type do not load alone: their row has its files and Delete, and no settings, Load or facts.
                 const actions = deleteActions(model);
                 return (
                   <>
@@ -460,6 +460,12 @@ export function Models() {
                       <span>{t("models.path.label")}</span>
                       <span className={styles.path}>{model.path !== "" ? model.path : t("models.path.none")}</span>
                     </p>
+                    {model.general_type !== undefined && model.general_type !== "" ? (
+                      <p className={styles.where}>
+                        <span>{t("models.other.type")}</span>
+                        <span className={styles.path}>{model.general_type}</span>
+                      </p>
+                    ) : null}
                     {actions === null ? null : (
                       <div className={styles.actions} data-row-actions="true">
                         {actions}

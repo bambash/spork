@@ -1519,3 +1519,52 @@ func TestPathTextInsideAFolderIsResolved(t *testing.T) {
 		t.Errorf("the path = %v, want the resolved folder %v", got, want)
 	}
 }
+
+// listAllModels is a model source that also holds one file of the kind
+// KindOther, as the library does.
+type listAllModels struct {
+	*StaticModels
+	other ModelEntry
+}
+
+func (s listAllModels) ListAll(ctx context.Context) ([]ModelEntry, error) {
+	list, err := s.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return append(list, s.other), nil
+}
+
+func TestModelsListTheFilesThatNoEngineServes(t *testing.T) {
+	model, err := NewStaticModels([]ModelEntry{{
+		Engine: engine.Fake,
+		Ref:    engine.ModelRef{ID: "gguf-tern-9b-0a1b2c3d", Name: "tern-9b", Format: engine.FormatGGUF, Path: filepath.Join(t.TempDir(), "tern-9b.gguf")},
+		Title:  "Tern 9B",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := ModelEntry{
+		Ref:         engine.ModelRef{ID: "gguf-invented-stats-0a1b2c3d", Name: "invented-stats", Format: engine.FormatGGUF, Path: filepath.Join(t.TempDir(), "invented-stats.gguf")},
+		Title:       "invented-stats.gguf",
+		Kind:        KindOther,
+		GeneralType: "seasoning",
+	}
+	h := newHarness(t, func(d *Deps) { d.Models = listAllModels{StaticModels: model, other: other} })
+
+	got, err := h.m.Models(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[1].ID != other.Ref.ID || got[1].Kind != apitypes.ModelKindOther || got[1].GeneralType != "seasoning" {
+		t.Errorf("Models = %+v, want the model and the file with its kind and type", got)
+	}
+	servable, err := h.m.Servable(t.Context())
+	if err != nil || len(servable) != 1 || servable[0].Ref.ID != "gguf-tern-9b-0a1b2c3d" {
+		t.Errorf("Servable = %+v, %v; want only the model", servable, err)
+	}
+	advertised, err := h.m.Advertised(t.Context())
+	if err != nil || len(advertised) != 1 {
+		t.Errorf("Advertised = %+v, %v; want only the model", advertised, err)
+	}
+}

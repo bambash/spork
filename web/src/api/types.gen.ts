@@ -3915,7 +3915,8 @@ export const PinnedMax = 64;
  */
 export const PinnedIDMaxBytes = 512;
 /**
- * Model is one model that this daemon can serve.
+ * Model is one model that this daemon can serve, or a file of the kind
+ * ModelKindOther that no engine serves.
  */
 export interface Model {
   /**
@@ -3927,7 +3928,8 @@ export interface Model {
    */
   name: string;
   /**
-   * Engine is the ID of the engine that serves the model.
+   * Engine is the ID of the engine that serves the model. It is empty for
+   * the kind ModelKindOther.
    */
   engine: string;
   /**
@@ -3958,11 +3960,18 @@ export interface Model {
    */
   path: string;
   /**
-   * Kind says what the model is for: ModelKindModel or ModelKindDraft.
-   * The daemon always fills it. The tag allows an empty value only so that
-   * a value built by hand in the workbench tests stays valid.
+   * Kind says what the model is for: ModelKindModel, ModelKindDraft or
+   * ModelKindOther. The daemon always fills it. The tag allows an empty
+   * value only so that a value built by hand in the workbench tests stays
+   * valid.
    */
   kind?: ModelKind;
+  /**
+   * GeneralType is the general.type that a file of the kind ModelKindOther
+   * states. It is absent for every other kind, and when the file states an
+   * empty type.
+   */
+  general_type?: string;
 }
 /**
  * ModelKind says what a model of the library is for.
@@ -3979,12 +3988,19 @@ export const ModelKindModel: ModelKind = "model";
  */
 export const ModelKindDraft: ModelKind = "draft";
 /**
+ * ModelKindOther is a GGUF file whose general.type Spork does not know.
+ * Spork never loads it and leaves it out of the model list of the
+ * gateway. It is in the library so that it can be deleted. A start of it
+ * gets CodeModelNotFound.
+ */
+export const ModelKindOther: ModelKind = "other";
+/**
  * ModelsResponse is the answer of GET /api/v1/models.
  */
 export interface ModelsResponse {
   /**
-   * Models are the models of the library, drafts included. A draft has
-   * the kind ModelKindDraft.
+   * Models are the models of the library, drafts and files of the kind
+   * ModelKindOther included. A draft has the kind ModelKindDraft.
    */
   models: Model[];
 }
