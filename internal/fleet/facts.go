@@ -117,6 +117,11 @@ func reasoningLevels() []string {
 // once, and keeps the answer. It runs no program and probes no copy, so the
 // gateway can call it for every request of its model list.
 func (m *Manager) Advertised(ctx context.Context) ([]Advertised, error) {
+	// A file that was not read is tried again, so the owner's facts and the
+	// saved context come back by themselves. The list does not wait for it:
+	// known tries once, and the answer is memory either way.
+	_ = m.saved.known()
+	_ = m.facts.known()
 	entries, err := m.models.List(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list the models: %w", err)

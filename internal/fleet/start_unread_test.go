@@ -28,6 +28,9 @@ func TestAStartIsRefusedBeforeAnythingStopsWhileTheSavedSettingsCannotBeRead(t *
 	})
 	h.m.saved = openSavedSettingsWith(file, tickingNow(), slog.New(slog.DiscardHandler))
 
+	if err := h.m.CheckLoad(t.Context(), otherModel); !refusedUnread(err) {
+		t.Errorf("CheckLoad = %v, want the refusal of a file that cannot be read", err)
+	}
 	if err := h.m.PrepareLoad(t.Context(), otherModel); !refusedUnread(err) {
 		t.Errorf("PrepareLoad = %v, want the refusal of a file that cannot be read", err)
 	}

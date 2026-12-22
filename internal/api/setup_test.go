@@ -3,6 +3,8 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -61,7 +63,7 @@ func TestSetupSaveKeepsAFileThatCannotBeRead(t *testing.T) {
 
 	var held atomic.Bool
 	held.Store(true)
-	h := newHarnessIn(t, first.layout, func(o *Options) { o.readStoreFile = heldStoreReads(&held) })
+	h := newHarnessIn(t, first.layout, func(o *Options) { o.seams = storeSeams{read: heldStoreReads(&held)} })
 	if got := getSetup(t, h); got.Finished {
 		t.Error("setup shows a choice from a file that cannot be read")
 	}
@@ -260,6 +262,14 @@ func TestSetupPutWriteFails(t *testing.T) {
 	}
 	writeSetupTestFile(t, h.layout.StateDir(), "not a folder")
 	rec := putSetup(t, h, `{"replied":true}`)
+	// The answer follows what the read of the path returns. A path that is
+	// missing is written, and the write fails. A path that cannot be read for
+	// another cause, such as a path under a plain file, is not read: the save
+	// answers 503 and changes nothing.
+	if _, statErr := os.Lstat(setupFileOf(h)); statErr != nil && !errors.Is(statErr, fs.ErrNotExist) {
+		wantError(t, rec, http.StatusServiceUnavailable, apitypes.CodeStateUnreadable)
+		return
+	}
 	info := wantError(t, rec, http.StatusInternalServerError, apitypes.CodeInternalError)
 	if !strings.HasPrefix(info.Message, "Spork could not save the setup state.") {
 		t.Errorf("message = %q, want the save failure", info.Message)

@@ -48,12 +48,29 @@ func TestSavedSettingsSurviveAStartThatCannotReadThem(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// The facts file is held the same way: a folder in its place.
+	factsPath := filepath.Join(opts.Layout.StateDir(), "model-facts.json")
+	if err := os.Mkdir(factsPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
 	second := start(t, opts)
 	b := newControl(t, second)
 	var refused apitypes.ErrorBody
 	b.json(http.MethodPut, two, `{"options":{"load-time":0.25}}`, http.StatusServiceUnavailable, &refused)
 	if refused.Error.Code != apitypes.CodeStateUnreadable {
 		t.Errorf("code = %q, want %q", refused.Error.Code, apitypes.CodeStateUnreadable)
+	}
+	// The settings read and the facts read answer the same code.
+	var readRefused apitypes.ErrorBody
+	b.json(http.MethodGet, one, "", http.StatusServiceUnavailable, &readRefused)
+	if readRefused.Error.Code != apitypes.CodeStateUnreadable {
+		t.Errorf("settings read: code = %q, want %q", readRefused.Error.Code, apitypes.CodeStateUnreadable)
+	}
+	var factsRefused apitypes.ErrorBody
+	b.json(http.MethodGet, "/api/v1/models/"+models.Models[0].ID+"/facts", "", http.StatusServiceUnavailable, &factsRefused)
+	if factsRefused.Error.Code != apitypes.CodeStateUnreadable {
+		t.Errorf("facts read: code = %q, want %q", factsRefused.Error.Code, apitypes.CodeStateUnreadable)
 	}
 	if got, err := os.ReadFile(kept); err != nil || !bytes.Equal(got, saved) {
 		t.Errorf("the saved settings file changed while it cannot be read: %v", err)
@@ -80,6 +97,9 @@ func TestSavedSettingsSurviveAStartThatCannotReadThem(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 
+	if err := os.Remove(factsPath); err != nil {
+		t.Fatal(err)
+	}
 	data, err := os.ReadFile(statePath)
 	if err != nil {
 		t.Fatal(err)

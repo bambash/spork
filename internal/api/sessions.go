@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bambash/spork/internal/api/proof"
@@ -182,10 +183,27 @@ type sessionList struct {
 	saveMu sync.Mutex
 	mu     sync.Mutex
 	list   []sessionEntry
-	// dropFile says that an endAll could not replace the file while it was
-	// not read. The sessions of the file then do not join the list when the
-	// file can be read: the request asked to end them. It is guarded by mu.
+	// dropFile says that the sessions of the file must not join the list: an
+	// endAll could not replace the file while it was not read, or the file is
+	// not trusted. It is guarded by mu.
 	dropFile bool
+	// settled is set once the file counts as read, and the list holds its
+	// sessions. A request that sees it does not take the lock of the file.
+	settled atomic.Bool
+	// beforeWrite is called before each write of the file, under the lock of
+	// the file. A test holds a write or fails it here. Nil in use.
+	beforeWrite func() error
+	// settledHook is called under the lock of the file, after the sessions of
+	// the file have joined the list. A test holds a request here. Nil in use.
+	settledHook func()
+}
+
+// storeSeams are the seams of the session file and of the setup file that a
+// test uses: a read that fails, and a write that is held or fails. The zero
+// value is the system.
+type storeSeams struct {
+	read        func(path string) ([]byte, error)
+	beforeWrite func() error
 }
 
 // loadSessions reads the session file, or starts an empty list.
@@ -199,9 +217,9 @@ type sessionList struct {
 // workbench has to sign in again. That is the case for a file that is not
 // readable JSON of the known version, and for a file that other users of
 // the machine can read or write.
-func loadSessions(path, endAll string, now func() time.Time, random io.Reader, log *slog.Logger, read func(string) ([]byte, error)) (*sessionList, error) {
-	l := &sessionList{path: path, now: now, rand: random, log: log}
-	l.file = store.NewFile(path, store.FileOptions{Damaged: store.ReplaceDamaged, MaxBytes: maxSessionsFile, Now: now, ReadFile: read})
+func loadSessions(path, endAll string, now func() time.Time, random io.Reader, log *slog.Logger, seams storeSeams) (*sessionList, error) {
+	l := &sessionList{path: path, now: now, rand: random, log: log, beforeWrite: seams.beforeWrite}
+	l.file = store.NewFile(path, store.FileOptions{Damaged: store.ReplaceDamaged, MaxBytes: maxSessionsFile, Now: now, ReadFile: seams.read})
 	if endAll != "" {
 		// A home without a session file has no session to end.
 		if _, err := os.Lstat(path); err == nil {
@@ -218,11 +236,14 @@ func loadSessions(path, endAll string, now func() time.Time, random io.Reader, l
 	if reason := untrustedSessionFile(path); reason != nil {
 		log.Warn("the session file is not usable, so Spork starts an empty list of sessions; every workbench has to sign in again",
 			slog.String("reason", reason.Error()))
-		// The file stays as it is when the save fails. It is not usable
-		// then either.
+		// The sessions of the file never join the list. The replace is tried
+		// again at each request until it works.
+		l.dropFile = true
 		if err := l.save(true); err != nil {
 			log.Warn("the empty list of sessions could not be saved", slog.String("error", err.Error()))
+			return l, nil
 		}
+		l.dropFile = false
 		return l, nil
 	}
 
@@ -257,6 +278,7 @@ func loadSessions(path, endAll string, now func() time.Time, random io.Reader, l
 			log.Warn("the empty list of sessions could not be saved", slog.String("error", err.Error()))
 		}
 	}
+	l.settled.Store(l.file.Unread() == nil)
 	return l, nil
 }
 
@@ -365,33 +387,56 @@ func decodeSessions(data []byte, now time.Time) (list []sessionEntry, ended int,
 // the sessions of the file join the list, unless an endAll is pending. Then
 // the list is saved. A request calls it before it uses the list.
 func (l *sessionList) readAgain() {
-	if l.file.Unread() == nil {
+	if l.settled.Load() {
+		return
+	}
+	// The file is read only when it passes the checks of the start. A file
+	// that does not pass them is replaced instead, and its sessions never
+	// join.
+	if untrustedSessionFile(l.path) != nil {
+		l.replaceUntrusted()
 		return
 	}
 	l.saveMu.Lock()
-	var list []sessionEntry
+	if l.file.Unread() == nil {
+		l.settled.Store(true)
+		l.saveMu.Unlock()
+		return
+	}
+	// The stamp is read before the read of the file, so the join and the stamp
+	// check below use one stamp.
+	now := l.now()
+	stamp := l.currentStamp()
+	// The sessions of the file join inside the read: the file counts as read
+	// only after they are in the list. The lock order is saveMu, then the
+	// lock of the file, then mu.
 	settled, err := l.file.Retry(func(data []byte) error {
-		var err error
-		list, _, err = decodeSessions(data, l.now())
-		return err
+		list, _, err := decodeSessions(data, now)
+		if err != nil {
+			return err
+		}
+		l.mu.Lock()
+		if !l.dropFile {
+			l.joinLocked(list)
+		}
+		// The stamp check ends the sessions of the network that an old
+		// password made, as it does for every session.
+		l.dropEndedLocked(now, stamp)
+		l.trimLocked()
+		l.mu.Unlock()
+		if l.settledHook != nil {
+			l.settledHook()
+		}
+		return nil
 	})
 	if !settled {
 		l.saveMu.Unlock()
 		return
 	}
-	now := l.now()
-	stamp := l.currentStamp()
 	l.mu.Lock()
-	if l.dropFile {
-		l.dropFile = false
-	} else {
-		l.joinLocked(list)
-	}
-	// The stamp check ends the sessions of the network that an old password
-	// made, as it does for every session.
-	l.dropEndedLocked(now, stamp)
-	l.trimLocked()
+	l.dropFile = false
 	l.mu.Unlock()
+	l.settled.Store(true)
 	l.saveMu.Unlock()
 
 	switch {
@@ -405,6 +450,21 @@ func (l *sessionList) readAgain() {
 	if err := l.save(false); err != nil {
 		l.log.Warn("the session file could not be saved", slog.String("error", err.Error()))
 	}
+}
+
+// replaceUntrusted replaces a session file that the checks of the start do not
+// trust. Until the replace works, its sessions never join the list, and the
+// replace is tried again at each request that needs the list.
+func (l *sessionList) replaceUntrusted() {
+	l.mu.Lock()
+	l.dropFile = true
+	l.mu.Unlock()
+	if err := l.save(true); err != nil {
+		return
+	}
+	l.mu.Lock()
+	l.dropFile = false
+	l.mu.Unlock()
 }
 
 // joinLocked adds the sessions that the list does not hold. The caller holds
@@ -725,9 +785,10 @@ func (l *sessionList) endNetwork() error {
 // save writes the list to the session file, through a temporary file, so a
 // reader never finds a part of it.
 //
-// Two saves write in the order in which they read the list. So the file
-// never goes back to an older list, and no request waits for the disk while
-// it only checks a token.
+// Two saves write in the order in which they read the list, so the file never
+// goes back to an older list. A save holds the lock of the file while it
+// writes. A request that only uses the list does not take that lock once the
+// file is settled (see readAgain), so it does not wait for a write.
 //
 // A file that was not read is written only when replace is true: the caller
 // then asks to end the sessions of the file. Otherwise the save is refused,
@@ -764,12 +825,35 @@ func (l *sessionList) save(replace bool) error {
 	// Whoever can write the file can add a session.
 	var err error
 	if replace {
-		err = l.file.Replace(func(path string) error { return store.WriteSecretJSON(path, file) })
+		err = l.file.Replace(func(path string) error {
+			if err := l.holdWrite(); err != nil {
+				return err
+			}
+			return store.WriteSecretJSON(path, file)
+		})
 	} else {
-		err = l.file.Save(func(path string) error { return store.WriteSecretJSON(path, file) })
+		err = l.file.Save(func(path string) error {
+			if err := l.holdWrite(); err != nil {
+				return err
+			}
+			return store.WriteSecretJSON(path, file)
+		})
 	}
 	if err != nil {
 		return fmt.Errorf("save the session file: %w", err)
 	}
+	if replace {
+		// The replace settles the file: the list is its content now.
+		l.settled.Store(true)
+	}
 	return nil
+}
+
+// holdWrite is the seam of a write of the session file: nil in use, and a
+// test holds or fails the write here. It runs under the lock of the file.
+func (l *sessionList) holdWrite() error {
+	if l.beforeWrite == nil {
+		return nil
+	}
+	return l.beforeWrite()
 }

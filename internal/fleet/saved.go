@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
@@ -72,9 +73,22 @@ type savedSettings struct {
 	writeMu sync.Mutex
 	// mu guards models. It is held only for a copy or a swap of the map, and
 	// never while the file is written: a start and the model list read the
-	// saved settings, so a slow disk must not make them wait.
+	// saved settings, so a slow disk must not make them wait. Its order is
+	// the lock of the file, then mu.
 	mu     sync.RWMutex
 	models map[string]savedEntry
+	// ready is set once the file counts as read. A reader that sees it does
+	// not take the lock of the file, so it never waits for a write.
+	ready atomic.Bool
+	// settledHook is called under the lock of the file, after the models are
+	// in place. A test uses it to hold a request at that point. Nil in use.
+	settledHook func()
+}
+
+// unreadErr reports whether err says that a file exists and was not read.
+func unreadErr(err error) bool {
+	var unread *store.NotReadError
+	return errors.As(err, &unread)
 }
 
 // savedSubject names the saved settings in the log.
@@ -96,19 +110,39 @@ func openSavedSettings(path string, now func() time.Time, log *slog.Logger) *sav
 // engine does not take is kept: a start leaves that value out, and the
 // settings route reports it.
 func openSavedSettingsWith(file *store.File, now func() time.Time, log *slog.Logger) *savedSettings {
-	s := &savedSettings{file: file, now: now, log: log}
-	var f savedFile
-	err := file.Read(func(data []byte) error {
-		var err error
-		f, err = decodeSaved(data)
-		return err
-	})
-	// A file that was not read gives an empty f, so the models are empty.
-	models, dropped := loadSaved(f)
-	s.models = models
-	s.logDropped(dropped)
+	s := &savedSettings{file: file, now: now, log: log, models: make(map[string]savedEntry)}
+	err := file.Read(s.adopt)
+	s.markRead(err)
 	logRead(log, savedSubject, file, err, false)
 	return s
+}
+
+// adopt makes the saved settings of the file the models of the store. It runs
+// under the lock of the file, so the models are in place before the file
+// counts as read. A file that does not decode returns its error, and the
+// models stay empty.
+func (s *savedSettings) adopt(data []byte) error {
+	f, err := decodeSaved(data)
+	if err != nil {
+		return err
+	}
+	models, dropped := loadSaved(f)
+	s.mu.Lock()
+	s.models = models
+	s.mu.Unlock()
+	s.logDropped(dropped)
+	if s.settledHook != nil {
+		s.settledHook()
+	}
+	return nil
+}
+
+// markRead sets the ready flag once the file counts as read. It is set after
+// adopt has run, so a reader that sees the flag sees the models.
+func (s *savedSettings) markRead(err error) {
+	if !unreadErr(err) {
+		s.ready.Store(true)
+	}
 }
 
 // decodeSaved decodes the file. A file that is not JSON, or has another
@@ -155,7 +189,7 @@ func (s *savedSettings) logDropped(dropped int) {
 // read the file again, once, and returns the error of the last try. It does
 // not wait: see store.File.Retry.
 func (s *savedSettings) known() error {
-	if s.file.Unread() == nil {
+	if s.ready.Load() {
 		return nil
 	}
 	if !s.writeMu.TryLock() {
@@ -166,23 +200,15 @@ func (s *savedSettings) known() error {
 }
 
 // settleLocked tries to read the file again when it was not read. It returns
-// nil when the saved settings are settled. The caller holds writeMu.
+// nil when the saved settings are settled. The caller holds writeMu. A file
+// that is not read has no save in flight, so the lock of the file is free.
 func (s *savedSettings) settleLocked() error {
-	if s.file.Unread() == nil {
+	if s.ready.Load() {
 		return nil
 	}
-	var f savedFile
-	settled, err := s.file.Retry(func(data []byte) error {
-		var err error
-		f, err = decodeSaved(data)
-		return err
-	})
+	settled, err := s.file.Retry(s.adopt)
 	if settled {
-		models, dropped := loadSaved(f)
-		s.mu.Lock()
-		s.models = models
-		s.mu.Unlock()
-		s.logDropped(dropped)
+		s.markRead(err)
 		logRead(s.log, savedSubject, s.file, err, true)
 	}
 	return s.file.Unread()

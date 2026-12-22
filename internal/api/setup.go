@@ -93,6 +93,10 @@ func (st *setupStore) get() apitypes.SetupState {
 		st.log.Warn("the setup state file cannot be read, so setup starts with no choice made; the next save does not change the file until it can be read",
 			slog.String("error", err.Error()))
 		return emptySetupState()
+	case errors.Is(err, errSetupNotFile):
+		st.log.Warn("the setup state path is not a regular file, so setup starts with no choice made; a save answers an error until the path is a file",
+			slog.String("error", err.Error()))
+		return emptySetupState()
 	}
 	st.log.Warn("the setup state file is not usable, so setup starts with no choice made; the next save replaces it",
 		slog.String("error", err.Error()))
@@ -136,12 +140,9 @@ func (st *setupStore) save(in apitypes.SetupRequest, skipped []apitypes.SetupSte
 // does not decode, or that is too large, gives a *store.DamagedError, and a
 // file that cannot be read gives a *store.NotReadError.
 func (st *setupStore) read(file *store.File) (apitypes.SetupState, error) {
-	// A path that cannot be stat'ed, such as one under a regular file, is not
-	// a file that a retry can read. Only a missing file goes on to the read.
+	// A link or another path that is not a regular file is not read. Any other
+	// Lstat error goes on to the read, which says whether the file can be read.
 	info, err := os.Lstat(st.path)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return apitypes.SetupState{}, errSetupNotFile
-	}
 	if err == nil && !info.Mode().IsRegular() {
 		return apitypes.SetupState{}, errSetupNotFile
 	}

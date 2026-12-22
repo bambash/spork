@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bambash/spork/internal/store"
@@ -62,9 +63,15 @@ type savedFacts struct {
 	writeMu sync.Mutex
 	// mu guards models. It is held only for a copy or a swap of the map, and
 	// never while the file is written: the gateway reads the facts at every
-	// request of its model list, so a slow disk must not make it wait.
+	// request of its model list, so a slow disk must not make it wait. Its
+	// order is the lock of the file, then mu.
 	mu     sync.RWMutex
 	models map[string]factsEntry
+	// ready is set once the file counts as read, as in savedSettings.
+	ready atomic.Bool
+	// settledHook is called under the lock of the file, after the models are
+	// in place. A test uses it to hold a request at that point. Nil in use.
+	settledHook func()
 }
 
 // factsSubject names the facts in the log.
@@ -83,19 +90,39 @@ func openSavedFacts(path string, now func() time.Time, log *slog.Logger) *savedF
 // a fact that checkOwnerFacts refuses is dropped, and so is every entry
 // beyond factsMax, the oldest first.
 func openSavedFactsWith(file *store.File, now func() time.Time, log *slog.Logger) *savedFacts {
-	s := &savedFacts{file: file, now: now, log: log}
-	var f factsFileBody
-	err := file.Read(func(data []byte) error {
-		var err error
-		f, err = decodeFacts(data)
-		return err
-	})
-	// A file that was not read gives an empty f, so the models are empty.
-	models, dropped := loadFacts(f)
-	s.models = models
-	s.logDropped(dropped)
+	s := &savedFacts{file: file, now: now, log: log, models: make(map[string]factsEntry)}
+	err := file.Read(s.adopt)
+	s.markRead(err)
 	logRead(log, factsSubject, file, err, false)
 	return s
+}
+
+// adopt makes the facts of the file the models of the store. It runs under the
+// lock of the file, so the models are in place before the file counts as
+// read. A file that does not decode returns its error, and the models stay
+// empty.
+func (s *savedFacts) adopt(data []byte) error {
+	f, err := decodeFacts(data)
+	if err != nil {
+		return err
+	}
+	models, dropped := loadFacts(f)
+	s.mu.Lock()
+	s.models = models
+	s.mu.Unlock()
+	s.logDropped(dropped)
+	if s.settledHook != nil {
+		s.settledHook()
+	}
+	return nil
+}
+
+// markRead sets the ready flag once the file counts as read. It is set after
+// adopt has run, so a reader that sees the flag sees the models.
+func (s *savedFacts) markRead(err error) {
+	if !unreadErr(err) {
+		s.ready.Store(true)
+	}
 }
 
 // decodeFacts decodes the file. A file that is not JSON, or has another
@@ -144,7 +171,7 @@ func (s *savedFacts) logDropped(dropped int) {
 // file again, once, and returns the error of the last try. It does not wait:
 // see store.File.Retry.
 func (s *savedFacts) known() error {
-	if s.file.Unread() == nil {
+	if s.ready.Load() {
 		return nil
 	}
 	if !s.writeMu.TryLock() {
@@ -157,21 +184,12 @@ func (s *savedFacts) known() error {
 // settleLocked tries to read the file again when it was not read. It returns
 // nil when the facts are settled. The caller holds writeMu.
 func (s *savedFacts) settleLocked() error {
-	if s.file.Unread() == nil {
+	if s.ready.Load() {
 		return nil
 	}
-	var f factsFileBody
-	settled, err := s.file.Retry(func(data []byte) error {
-		var err error
-		f, err = decodeFacts(data)
-		return err
-	})
+	settled, err := s.file.Retry(s.adopt)
 	if settled {
-		models, dropped := loadFacts(f)
-		s.mu.Lock()
-		s.models = models
-		s.mu.Unlock()
-		s.logDropped(dropped)
+		s.markRead(err)
 		logRead(s.log, factsSubject, s.file, err, true)
 	}
 	return s.file.Unread()

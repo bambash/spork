@@ -1562,7 +1562,7 @@ func TestASessionFileThatCannotBeReadIsKept(t *testing.T) {
 
 	var held atomic.Bool
 	held.Store(true)
-	h := newHarnessIn(t, first.layout, func(o *Options) { o.readStoreFile = heldStoreReads(&held) })
+	h := newHarnessIn(t, first.layout, func(o *Options) { o.seams = storeSeams{read: heldStoreReads(&held)} })
 	old := h.credential(oldToken, h.host)
 	if h.use(old) {
 		t.Error("a session of the file works while the file cannot be read")
@@ -1597,7 +1597,7 @@ func TestEndAllWhileTheFileIsUnknownEndsTheOldSessions(t *testing.T) {
 		oldToken := first.signInToken()
 		var held atomic.Bool
 		held.Store(true)
-		h := newHarnessIn(t, first.layout, func(o *Options) { o.readStoreFile = heldStoreReads(&held) })
+		h := newHarnessIn(t, first.layout, func(o *Options) { o.seams = storeSeams{read: heldStoreReads(&held)} })
 		rec := h.serve(logout(h.token, `{"all":true}`))
 		wantStatus(t, rec, http.StatusNoContent)
 		if got := len(readSessionFile(t, first.layout).Sessions); got != 0 {
@@ -1619,7 +1619,7 @@ func TestEndAllWhileTheFileIsUnknownEndsTheOldSessions(t *testing.T) {
 		}
 		var held atomic.Bool
 		held.Store(true)
-		h := newHarnessIn(t, first.layout, func(o *Options) { o.readStoreFile = heldStoreReads(&held) })
+		h := newHarnessIn(t, first.layout, func(o *Options) { o.seams = storeSeams{read: heldStoreReads(&held)} })
 		// A folder in the place of the file: the replacement cannot write it.
 		blockSessionFile(t, first.layout)
 		rec := h.serve(logout(h.token, `{"all":true}`))
