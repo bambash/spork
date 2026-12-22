@@ -56,9 +56,13 @@ type Options struct {
 	// Addrs returns the addresses of the machine. The daemon passes the same
 	// function as the Host allow-list.
 	Addrs func() ([]netip.Addr, error)
-	Now   func() time.Time
-	Rand  io.Reader
-	Log   *slog.Logger
+	// Further are the addresses that the leaf names beside those of the
+	// machine: the further addresses of network.addresses. Only a private
+	// IPv4 address that Permitted accepts is named.
+	Further []netip.Addr
+	Now     func() time.Time
+	Rand    io.Reader
+	Log     *slog.Logger
 }
 
 // Info describes the certificates for the workbench, the API and the command
@@ -78,6 +82,7 @@ type Info struct {
 type Manager struct {
 	files     Files
 	addrs     func() ([]netip.Addr, error)
+	further   []netip.Addr
 	now       func() time.Time
 	rand      io.Reader
 	log       *slog.Logger
@@ -135,11 +140,12 @@ func Open(opts Options) (*Manager, error) {
 
 func newManager(opts Options) *Manager {
 	m := &Manager{
-		files: opts.Files,
-		addrs: opts.Addrs,
-		now:   opts.Now,
-		rand:  opts.Rand,
-		log:   opts.Log,
+		files:   opts.Files,
+		addrs:   opts.Addrs,
+		further: opts.Further,
+		now:     opts.Now,
+		rand:    opts.Rand,
+		log:     opts.Log,
 	}
 	if m.now == nil {
 		m.now = time.Now
@@ -426,6 +432,13 @@ func (m *Manager) wanted(now time.Time) []netip.Addr {
 	}
 	want := []netip.Addr{netip.AddrFrom4([4]byte{127, 0, 0, 1})}
 	want = append(want, m.machine...)
+	// A further address is named once, and never as loopback: 127.0.0.1 is
+	// in the permitted ranges, so the loopback check is needed here.
+	for _, a := range m.further {
+		if Permitted(a) && !a.IsLoopback() && !slices.Contains(want, a) {
+			want = append(want, a)
+		}
+	}
 	slices.SortFunc(want, netip.Addr.Compare)
 	return want
 }

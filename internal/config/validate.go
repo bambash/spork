@@ -140,6 +140,26 @@ func (c Config) validate(goos string) []Problem {
 			}
 			listener(d.Key, c.Gateway.Port)
 
+		case "network.addresses":
+			// The list is checked as a whole first: a list that is too long
+			// gets one problem, and its entries are not read.
+			if len(c.Network.Addresses) > MaxNetworkAddresses {
+				add(CodeTooManyEntries, d.Key, "network.addresses has %d entries. Use at most %d.", len(c.Network.Addresses), MaxNetworkAddresses)
+				break
+			}
+			seen := map[netip.Addr]bool{}
+			for n, entry := range c.Network.Addresses {
+				addr, ok := networkAddress(entry)
+				switch {
+				case !ok:
+					add(CodeInvalidAddress, d.Key, "Entry %d of network.addresses is %s. Use a private IPv4 address without a port, such as 192.168.1.20. The ranges are 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, and 169.254.0.0/16.", n+1, quote(entry))
+				case seen[addr]:
+					add(CodeRepeatedEntry, d.Key, "Entry %d of network.addresses is %s, which is in the list already. Name each value once.", n+1, quote(entry))
+				default:
+					seen[addr] = true
+				}
+			}
+
 		case "models.dir":
 			if c.Models.Dir != "" {
 				folder(d.Key, d.Key, c.Models.Dir)

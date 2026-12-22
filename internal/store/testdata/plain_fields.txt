@@ -170,6 +170,7 @@ internal/config.Config.Gateway Gateway
 internal/config.Config.History History
 internal/config.Config.Logs Logs
 internal/config.Config.Models Models
+internal/config.Config.Network Network
 internal/config.Config.Power Power
 internal/config.Config.UI UI
 internal/config.Config.Updates Updates
@@ -196,6 +197,7 @@ internal/config.Logs.MaxFiles int
 internal/config.Logs.MaxSizeMB int
 internal/config.Models.Dir string
 internal/config.Models.ExtraDirs []string
+internal/config.Network.Addresses []string
 internal/config.Power.LidPolicy string
 internal/config.Power.SleepGuard bool
 internal/config.Power.ThrottleGuard bool

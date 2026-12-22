@@ -286,7 +286,7 @@ reads a good state file. When the file cannot be moved, the daemon does not star
   names in both cases. A change of the address takes effect at the next start of the daemon. The `Host`
   allow-list names only addresses that the daemon itself holds: `127.0.0.1` with the port, and on every address
   also each private IPv4 address of the machine that the certificate of the authority can name (`tlscert.Permitted`),
-  each with the port. A public address and the host name of the machine are no hosts: no certificate names them. The daemon reads
+  each with the port. A public address and the host name of the machine are no hosts: no certificate names them. The further addresses of `network.addresses` join these hosts, each with the port, and the certificate (D1483). A request under one of them never counts as a request of this machine, also from loopback (D1483). The daemon reads
   the addresses at request time and keeps them for 5 seconds. Another program can hold `[::1]` with the same
   port, and the name `localhost` can lead a browser there. So Spork gives no answer under `localhost`: a page
   load is sent on to `127.0.0.1`, and every other request is refused.
@@ -529,7 +529,7 @@ reads a good state file. When the file cannot be moved, the daemon does not star
   IP address of the machine, or every address (`0.0.0.0`). On every address it also
   holds `[::1]`, so the rule for `localhost` above still holds. Its `Host` check then
   admits `127.0.0.1`, `[::1]`, `localhost` and each unicast address of the machine's
-  interfaces at the time of the bind, each with the port. It admits no link-local
+  interfaces at the time of the bind, each with the port. On the network it also admits each further address of `network.addresses` (D1483). It admits no link-local
   address and no host name: clients use an IP address. The `Origin` check admits the
   same hosts. Keys come later (section 6.3).
 - The workbench can move the gateway to another address or port while the daemon runs.
@@ -1028,7 +1028,7 @@ classified reason and the log tail.
 | Another user on the same machine | The admin API needs a token. The token file, the session list and the key files are readable by the owner only. The control listener and the gateway hold their addresses with exclusive use, so no other program shares an address with Spork while Spork runs. The workbench keeps its session in browser storage, which is scoped to the port, and not in a cookie, which is not |
 | Another program that takes Spork's port after Spork has stopped | The command line and the tray prove every connection before they send the admin token. The workbench asks for a proof after a page load, after a failed request and when the event stream breaks. A credential works for one run of the daemon, so it ends with the run. Every session ends when the daemon did not stop cleanly, and each one 30 days after its last use |
 | A script injected into the workbench | The workbench shows model cards, logs, file names and model output as text: no raw HTML, and no HTML from Markdown. As a second line, the content security policy allows scripts, styles, fonts, images and connections from the workbench's own origin only. It allows no inline script, no inline style, no worker and no form target. The API server sets it on every answer that it writes, and a browser check runs every page and the sign-in pages that it can reach under it. The Go HTTP library answers a malformed request or too large headers before the API server runs. Those answers carry no policy. They are fixed plain text and hold no document |
-| A machine on the network | The control listener binds the network only with `control.host` = `0.0.0.0`, `control.lan` true and a workbench password (D40). It then answers only under the addresses of the machine, over HTTPS only (D61). A device signs in with the password, with at most 5 wrong tries a minute. A session made over plain HTTP from the network is limited and ends at the first start after the change. A session made over HTTPS has every right of a session of this machine. The gateway binds the LAN only with `gateway.lan` and at least one API key, and then every request but the health check needs a key (D37) |
+| A machine on the network | The control listener binds the network only with `control.host` = `0.0.0.0`, `control.lan` true and a workbench password (D40). It then answers only under the addresses of the machine, over HTTPS only (D61). A device signs in with the password, with at most 5 wrong tries a minute. A session made over plain HTTP from the network is limited and ends at the first start after the change. A session made over HTTPS has every right of a session of this machine. The gateway binds the LAN only with `gateway.lan` and at least one API key, and then every request but the health check needs a key (D37). The addresses of `network.addresses` join the hosts and the certificate, and a request under one of them never counts as local (D1483) |
 | A secret in a process list or a log | Keys travel by environment or by file. Logs and errors are scrubbed |
 | A tampered download | Signature or SHA-256 before anything is unpacked or run |
 | A request that makes an engine read local files | Engines are told to treat gateway traffic as remote |

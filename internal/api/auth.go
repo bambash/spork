@@ -432,7 +432,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request, need access) 
 	}
 	// A session is limited for this request when the request comes over
 	// plain HTTP from another machine, whatever the session was made as.
-	if who.how == bySession && !httpguard.OverTLS(r) && !s.hosts.fromThisMachine(r.RemoteAddr) {
+	if who.how == bySession && !httpguard.OverTLS(r) && !s.hosts.local(r) {
 		who.limited = true
 	}
 	return who, true

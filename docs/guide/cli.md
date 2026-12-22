@@ -261,6 +261,7 @@ effect. A change on a page of the workbench takes effect as the page says.
 | `gateway.lan` | `false` | Allows a `gateway.host` that other machines reach. |
 | `gateway.load_on_demand` | `true` | Lets a request for a model that is not loaded load it. |
 | `gateway.on_demand_engines` | `basalt` | The engines whose models load on demand: `basalt`, `llamacpp`, and `vllm`, each once. An empty list turns load on demand off. |
+| `network.addresses` | empty | Further addresses at which other devices reach this machine, such as the address of Windows in front of WSL2. At most 8 private IPv4 addresses. A listener on this machine only ignores them. |
 | `models.dir` | empty | The main models folder: Spork downloads into it and can delete models in it. |
 | `models.extra_dirs` | empty | Other folders that Spork reads models from. |
 | `engines.port_min` | `7781` | The first port of the range for engine processes. |

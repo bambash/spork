@@ -820,3 +820,40 @@ func TestApplyGatewaySavesTheOnDemandEngines(t *testing.T) {
 		t.Errorf("answer = %q, want %q", got.OnDemandEngines, list)
 	}
 }
+
+// The client URLs of a listener on the network end with the further
+// addresses, in their order, once each. The first URL is the same as without
+// them. A listener on loopback names none.
+func TestClientURLsHoldTheFurtherAddresses(t *testing.T) {
+	further := []netip.Addr{netip.MustParseAddr("192.168.1.20"), netip.MustParseAddr("10.0.0.5")}
+	h := &gatewayHost{
+		log:     slog.New(slog.DiscardHandler),
+		addrs:   func() ([]netip.Addr, error) { return []netip.Addr{netip.MustParseAddr("192.0.2.10")}, nil },
+		further: further,
+	}
+	bare := &gatewayHost{log: h.log, addrs: h.addrs}
+
+	every := &servedGateway{host: "0.0.0.0", port: 7775, addr: "0.0.0.0:7775", lan: true}
+	want := []string{"http://127.0.0.1:7775/v1", "http://192.0.2.10:7775/v1", "http://192.168.1.20:7775/v1", "http://10.0.0.5:7775/v1"}
+	if got := h.clientURLs(every); !reflect.DeepEqual(got, want) {
+		t.Errorf("every address: client URLs = %q, want %q", got, want)
+	}
+	if got := bare.clientURLs(every); got[0] != want[0] || !reflect.DeepEqual(got, want[:2]) {
+		t.Errorf("without further addresses: client URLs = %q, want the first two", got)
+	}
+
+	// The address that the host names comes first, and the further address
+	// that is the same address is not repeated.
+	one := &servedGateway{host: "192.168.1.20", port: 7775, addr: "192.168.1.20:7775", lan: true}
+	wantOne := []string{"http://192.168.1.20:7775/v1", "http://10.0.0.5:7775/v1"}
+	if got := h.clientURLs(one); !reflect.DeepEqual(got, wantOne) {
+		t.Errorf("one address: client URLs = %q, want %q", got, wantOne)
+	}
+
+	// A listener on loopback names no further address, also when a fallback
+	// holds it.
+	loopback := &servedGateway{host: "127.0.0.1", port: 7775, addr: "127.0.0.1:7775"}
+	if got := h.clientURLs(loopback); !reflect.DeepEqual(got, []string{"http://127.0.0.1:7775/v1"}) {
+		t.Errorf("loopback: client URLs = %q, want the loopback URL alone", got)
+	}
+}

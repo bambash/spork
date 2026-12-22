@@ -241,6 +241,8 @@ spork config set gateway.lan true
 spork config set gateway.host 0.0.0.0
 ```
 
+Under WSL2, see [Reach Spork under WSL2 from another device](install.md#reach-spork-under-wsl2-from-another-device).
+
 If Spork starts with a network address and no key, it listens on `127.0.0.1` only, and the **Settings**
 page says why. While the gateway listens on a network address, Spork refuses to revoke the last key.
 

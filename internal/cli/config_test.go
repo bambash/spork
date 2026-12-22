@@ -73,6 +73,7 @@ gateway.port = 7775
 gateway.lan = false
 gateway.load_on_demand = true
 gateway.on_demand_engines = basalt
+network.addresses =
 models.dir =
 models.extra_dirs =
 engines.port_min = 7781
@@ -1046,5 +1047,28 @@ func TestConfigSetAndAnotherWriterKeepBothChanges(t *testing.T) {
 	}
 	if got.Updates.Check {
 		t.Error("updates.check is true, want false: the last change of the other writer")
+	}
+}
+
+// network.addresses takes two values in one command and saves both. A public
+// address and a host name are refused, and the file does not change.
+func TestConfigSetNetworkAddresses(t *testing.T) {
+	home := configHome(t)
+	code, _, errOut := run(t, "config", "set", "network.addresses", "192.168.1.20", "10.0.0.5")
+	if code != ExitOK {
+		t.Fatalf("set two addresses: exit code = %d\n%s", code, errOut)
+	}
+	if got := loadConfigFile(t, home).Network.Addresses; !reflect.DeepEqual(got, []string{"192.168.1.20", "10.0.0.5"}) {
+		t.Errorf("addresses in the file = %q, want both", got)
+	}
+	before := readConfigFile(t, home)
+
+	for _, bad := range []string{"8.8.8.8", "pc.example"} {
+		if code, _, _ := run(t, "config", "set", "network.addresses", "192.168.1.20", bad); code == ExitOK {
+			t.Errorf("set %s: exit code = %d, want a failure", bad, code)
+		}
+		if after := readConfigFile(t, home); after != before {
+			t.Errorf("set %s changed the file:\n%s", bad, after)
+		}
 	}
 }

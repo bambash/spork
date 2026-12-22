@@ -310,8 +310,9 @@ func (b timedBody) Read(p []byte) (int, error) {
 //
 // On loopback the server has one host: 127.0.0.1 with the control port,
 // which is the one address that the control listener binds. On every
-// address it also has each IPv4 address of the machine and the host name of
-// the machine, each with the port (hostRules). The names localhost and
+// address it also has each IPv4 address of the machine and each further
+// address of network.addresses, each with the port (hostRules). The host name
+// of the machine is no host. The names localhost and
 // [::1] are never hosts of the server. They can lead a browser to another
 // program: one that listens on the IPv6 loopback address with the same
 // port. Such a program could serve its own page under the name, and pass
@@ -329,7 +330,7 @@ func (s *Server) checkHost(next http.Handler) http.Handler {
 		// A page of this machine under an alias is sent on to the one origin. A
 		// request from another machine gets no redirect to an address of this
 		// machine: it is refused.
-		if location, ok := s.sendOn(r); ok && s.hosts.fromThisMachine(r.RemoteAddr) {
+		if location, ok := s.sendOn(r); ok && s.hosts.local(r) {
 			h := w.Header()
 			h.Set("Location", location)
 			// A browser must ask again each time, so the answer never
@@ -338,8 +339,13 @@ func (s *Server) checkHost(next http.Handler) http.Handler {
 			w.WriteHeader(http.StatusTemporaryRedirect)
 			return
 		}
-		WriteError(w, http.StatusForbidden, apitypes.CodeForbiddenHost,
-			"Spork does not answer under this address. Open "+s.origin+" on the machine that runs Spork.")
+		message := "Spork does not answer under this address. Open " + s.origin + " on the machine that runs Spork."
+		if s.hosts.network {
+			// The message names the setting and no address: a page under DNS
+			// rebinding can read it.
+			message += " From another device, use a Network address that spork status lists. An address that forwards to that machine must be in network.addresses."
+		}
+		WriteError(w, http.StatusForbidden, apitypes.CodeForbiddenHost, message)
 	})
 }
 
@@ -354,7 +360,7 @@ func (s *Server) checkHost(next http.Handler) http.Handler {
 // redirect must end when network mode ends.
 func (s *Server) checkTransport(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !s.hosts.network || httpguard.OverTLS(r) || s.hosts.fromThisMachine(r.RemoteAddr) {
+		if !s.hosts.network || httpguard.OverTLS(r) || s.hosts.local(r) {
 			next.ServeHTTP(w, r)
 			return
 		}

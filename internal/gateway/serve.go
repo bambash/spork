@@ -20,16 +20,22 @@ import (
 type held struct {
 	hosts   []string
 	origins []string
+	// network says that a listener holds an address that other machines
+	// reach: a listener on every address or on an address that is not
+	// loopback.
+	network bool
 }
 
 // holdOf builds the set from the listeners that are bound. The hosts are
 // the addresses that the gateway itself holds, each with its port. A
 // listener on every address holds 127.0.0.1 and each address in machine.
-// The name localhost is added when the gateway holds a loopback address: a
-// client that is set up with localhost reaches one of the held addresses,
-// and the gateway holds both loopback addresses, so no other program can
-// answer for the name.
-func holdOf(listeners []net.Listener, machine []netip.Addr) *held {
+// When a listener is on the network, each address in further joins too: an
+// address that forwards to this machine, which no interface holds. A
+// listener on loopback takes no further address. The name localhost is added
+// when the gateway holds a loopback address: a client that is set up with
+// localhost reaches one of the held addresses, and the gateway holds both
+// loopback addresses, so no other program can answer for the name.
+func holdOf(listeners []net.Listener, machine, further []netip.Addr) *held {
 	var h held
 	add := func(host string) {
 		if !slices.Contains(h.hosts, host) {
@@ -53,6 +59,7 @@ func holdOf(listeners []net.Listener, machine []netip.Addr) *held {
 		if !ip.IsUnspecified() {
 			add(net.JoinHostPort(ip.String(), port))
 			loopback = loopback || ip.IsLoopback()
+			h.network = h.network || !ip.IsLoopback()
 			continue
 		}
 		add(net.JoinHostPort(loopback4, port))
@@ -60,7 +67,13 @@ func holdOf(listeners []net.Listener, machine []netip.Addr) *held {
 			add(net.JoinHostPort(loopback6, port))
 		}
 		loopback = true
+		h.network = true
 		for _, a := range machine {
+			add(net.JoinHostPort(a.String(), port))
+		}
+	}
+	if h.network && port != "" {
+		for _, a := range further {
 			add(net.JoinHostPort(a.String(), port))
 		}
 	}
@@ -126,7 +139,7 @@ func (g *Gateway) Serve(listeners []net.Listener) error {
 	}
 	g.srv = srv
 	g.mu.Unlock()
-	g.held.Store(holdOf(listeners, g.machineAddrs(listeners)))
+	g.held.Store(holdOf(listeners, g.machineAddrs(listeners), g.further))
 
 	errs := make(chan error, len(listeners))
 	var wg sync.WaitGroup
@@ -172,7 +185,17 @@ func (h *held) firstHost() string {
 	return h.hosts[0]
 }
 
+// networkHostMessage is the refusal of a Host on the network. It names the
+// setting and where the accepted addresses are listed, and no address: a page
+// under DNS rebinding can read the answer.
+const networkHostMessage = "Spork does not answer under this address. Use an IP address of the machine that runs Spork, " +
+	"with the port of the gateway, not a host name. The Settings page lists the addresses under Base URL for clients. " +
+	"An address that forwards to that machine must be in network.addresses."
+
 func hostMessage(h *held) string {
+	if h != nil && h.network {
+		return networkHostMessage
+	}
 	host := h.firstHost()
 	if host == "" {
 		return "Spork does not answer under this address. Use 127.0.0.1 or localhost."

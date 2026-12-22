@@ -363,3 +363,107 @@ func TestHostNameIsNoHostOnTheNetwork(t *testing.T) {
 	wantError(t, h.serve(request(http.MethodGet, "/api/v1/ping", withHost("workbench-host:7776"), withRemote(testLocal))),
 		http.StatusForbidden, apitypes.CodeForbiddenHost)
 }
+
+// testFurtherAddr is a further address of the network harness. It is not an
+// address of the machine, so the machine never holds it as its own.
+const testFurtherAddr = "192.168.1.30"
+
+// withFurther makes a harness on every address with the further addresses.
+func withFurther(m *networkMachine, further ...string) func(*Options) {
+	return func(o *Options) {
+		onEveryAddress(m)(o)
+		for _, a := range further {
+			o.FurtherAddrs = append(o.FurtherAddrs, netip.MustParseAddr(a))
+		}
+	}
+}
+
+// A further address is a host and an origin of the network listener, with the
+// port. It is served as a host also when the interfaces cannot be read, and it
+// is refused on loopback.
+func TestAFurtherAddressIsAHostAndAnOrigin(t *testing.T) {
+	m := newNetworkMachine()
+	h := newHarness(t, withFurther(m, testFurtherAddr))
+	wantStatus(t, h.serve(request(http.MethodGet, "/api/v1/ping", withHost(testFurtherAddr+":7776"), withRemote(testLocal), withTLS())), http.StatusOK)
+	wantError(t, h.serve(request(http.MethodGet, "/api/v1/ping", withHost(testFurtherAddr+":7777"), withRemote(testLocal))), http.StatusForbidden, apitypes.CodeForbiddenHost)
+	wantError(t, h.serve(request(http.MethodGet, "/api/v1/ping", withHost("192.168.1.31:7776"), withRemote(testLocal))), http.StatusForbidden, apitypes.CodeForbiddenHost)
+
+	wantError(t, h.serve(tradeRequest("not-a-code", withHeader("Origin", "https://"+testFurtherAddr+":7776"), withRemote(testLocal), withTLS())),
+		http.StatusUnauthorized, apitypes.CodeInvalidLoginCode)
+	wantError(t, h.serve(tradeRequest("not-a-code", withHeader("Origin", "https://192.168.1.31:7776"), withRemote(testLocal), withTLS())),
+		http.StatusForbidden, apitypes.CodeForbiddenOrigin)
+
+	// The further address comes last, after the addresses of the machine.
+	urls := h.srv.hosts.workbenchURLs()
+	if urls[0] != "http://127.0.0.1:7776/" {
+		t.Errorf("the first workbench URL = %q, want the loopback URL", urls[0])
+	}
+	if last := urls[len(urls)-1]; last != "https://"+testFurtherAddr+":7776/" {
+		t.Errorf("the last workbench URL = %q, want the further address", last)
+	}
+	nets := h.srv.hosts.networkURLs()
+	if last := nets[len(nets)-1]; last != "https://"+testFurtherAddr+":7776/" {
+		t.Errorf("the last network URL = %q, want the further address", last)
+	}
+
+	// The interfaces that cannot be read leave the further address a host.
+	broken := &networkMachine{err: errors.New("no interfaces")}
+	hb := newHarness(t, withFurther(broken, testFurtherAddr))
+	wantStatus(t, hb.serve(request(http.MethodGet, "/api/v1/ping", withHost(testFurtherAddr+":7776"), withRemote(testLocal), withTLS())), http.StatusOK)
+
+	// On loopback the further address is no host.
+	loopback := newHarness(t, func(o *Options) {
+		o.Addrs = m.Addrs
+		o.FurtherAddrs = []netip.Addr{netip.MustParseAddr(testFurtherAddr)}
+	})
+	wantError(t, loopback.serve(request(http.MethodGet, "/api/v1/ping", withHost(testFurtherAddr+":7776"), withRemote(testLocal))),
+		http.StatusForbidden, apitypes.CodeForbiddenHost)
+}
+
+// A request under a further address never counts as a request of this
+// machine, also from loopback. The interface addresses still do, and the
+// further address is not an address of the machine for fromThisMachine.
+func TestAFurtherAddressIsNeverLocal(t *testing.T) {
+	m := newNetworkMachine()
+	rules := newHostRules(7776, true, m.Addrs, time.Now, slog.Default())
+	rules.further = []netip.Addr{netip.MustParseAddr(testFurtherAddr)}
+	further := testFurtherAddr + ":7776"
+	tests := []struct {
+		name   string
+		host   string
+		remote string
+		want   bool
+	}{
+		{"further address, remote on loopback", further, "127.0.0.1:4000", false},
+		{"further address, remote is an address of the machine", further, testMachineAddr + ":4000", false},
+		{"further address, remote on the network", further, "192.0.2.50:4000", false},
+		{"loopback address, remote on loopback", "127.0.0.1:7776", "127.0.0.1:4000", true},
+		{"address of the machine, remote on the machine", testMachineAddr + ":7776", testMachineAddr + ":4000", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r.Host, r.RemoteAddr = tt.host, tt.remote
+			if got := rules.local(r); got != tt.want {
+				t.Errorf("local(host %s, remote %s) = %v, want %v", tt.host, tt.remote, got, tt.want)
+			}
+		})
+	}
+
+	// The further address is never an address of the machine.
+	if rules.fromThisMachine(testFurtherAddr + ":4000") {
+		t.Errorf("fromThisMachine of the further address = true, want false")
+	}
+
+	// When an interface holds the further address too, the request under it
+	// still does not count as local.
+	mirrored := &networkMachine{}
+	mirrored.set(testMachineAddr, testFurtherAddr)
+	mirror := newHostRules(7776, true, mirrored.Addrs, time.Now, slog.Default())
+	mirror.further = rules.further
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.Host, r.RemoteAddr = further, testFurtherAddr+":4000"
+	if mirror.local(r) {
+		t.Errorf("a request under a further address that an interface holds counts as local")
+	}
+}

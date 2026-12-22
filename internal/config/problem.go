@@ -119,6 +119,13 @@ const (
 	// CodeRepoNotHTTPS: the address of the repository of an engine does not
 	// use HTTPS.
 	CodeRepoNotHTTPS = "repo_not_https"
+	// CodeInvalidAddress: an entry of network.addresses is not a private IPv4
+	// address without a port, a zone, a host name or a wildcard, or it is a
+	// loopback address.
+	CodeInvalidAddress = "invalid_address"
+	// CodeTooManyEntries: network.addresses has more than MaxNetworkAddresses
+	// entries.
+	CodeTooManyEntries = "too_many_entries"
 )
 
 // The codes of the errors from Load, Save, Update, Get, Set, ResolveHome and

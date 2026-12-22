@@ -403,3 +403,88 @@ func TestABindOnEveryAddressAdmitsTheAddressesOfTheMachine(t *testing.T) {
 		t.Errorf("the origin of the machine: status = %d, want 200: %s", status, body)
 	}
 }
+
+// A further address is a host and an origin of a listener on every address,
+// with the port of the gateway. Another private address and a host name are
+// refused, and so is a foreign origin.
+func TestAFurtherAddressIsAHost(t *testing.T) {
+	real, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := real.Addr().(*net.TCPAddr).Port
+	port := strconv.Itoa(p)
+	gw, err := gateway.New(gateway.Options{
+		Targets: &staticTargets{},
+		Logger:  slog.New(slog.DiscardHandler),
+		Addrs: func() ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr("192.0.2.10")}, nil
+		},
+		Further: []netip.Addr{netip.MustParseAddr("192.168.1.20")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener := allAddrs{Listener: real, addr: &net.TCPAddr{IP: net.IPv4zero, Port: p}}
+	done := make(chan error, 1)
+	go func() { done <- gw.Serve([]net.Listener{listener}) }()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = gw.Shutdown(ctx)
+		if err := <-done; err != nil {
+			t.Errorf("Serve returned %v", err)
+		}
+	})
+	base := "http://127.0.0.1:" + port
+	gatewaytest.Eventually(t, "the gateway serves", func() bool {
+		resp, err := client.Get(base + "/health")
+		if err != nil {
+			return false
+		}
+		resp.Body.Close()
+		return resp.StatusCode == http.StatusOK
+	})
+
+	send := func(host, origin string) (int, string) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, base+"/v1/models", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = host
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(body)
+	}
+
+	if status, body := send("192.168.1.20:"+port, ""); status != http.StatusOK {
+		t.Errorf("the further address as Host: status = %d, want 200: %s", status, body)
+	}
+	if status, body := send("192.168.1.20:"+port, "http://192.168.1.20:"+port); status != http.StatusOK {
+		t.Errorf("the origin of the further address: status = %d, want 200: %s", status, body)
+	}
+	for _, host := range []string{
+		"192.168.1.21:" + port, "192.168.1.20:" + strconv.Itoa(p+1), "rebind.example:" + port, "192.168.1.20",
+	} {
+		status, body := send(host, "")
+		if status != http.StatusForbidden {
+			t.Errorf("host %s: status = %d, want 403: %s", host, status, body)
+		}
+		if _, _, code := openAIError(t, body); code != "forbidden_host" {
+			t.Errorf("host %s: code = %q, want forbidden_host", host, code)
+		}
+	}
+	if status, body := send("192.168.1.20:"+port, "https://evil.example"); status != http.StatusForbidden {
+		t.Errorf("a foreign origin: status = %d, want 403: %s", status, body)
+	} else if _, _, code := openAIError(t, body); code != "forbidden_origin" {
+		t.Errorf("a foreign origin: code = %q, want forbidden_origin", code)
+	}
+}

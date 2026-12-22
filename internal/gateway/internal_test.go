@@ -458,7 +458,7 @@ func TestListenFailsWhenAnotherProgramHoldsTheIPv4Address(t *testing.T) {
 func TestHoldOf(t *testing.T) {
 	a, _ := net.Listen("tcp", "127.0.0.1:0")
 	defer a.Close()
-	h := holdOf([]net.Listener{a}, nil)
+	h := holdOf([]net.Listener{a}, nil, nil)
 	port := strconv.Itoa(a.Addr().(*net.TCPAddr).Port)
 	if got, want := strings.Join(h.hosts, ","), "127.0.0.1:"+port+",localhost:"+port; got != want {
 		t.Errorf("hosts = %s, want %s", got, want)
@@ -553,7 +553,7 @@ func TestHoldOfOnEveryAddress(t *testing.T) {
 	p := real.Addr().(*net.TCPAddr).Port
 	every := reported{Listener: real, addr: &net.TCPAddr{IP: net.IPv4zero, Port: p}}
 	machine := []netip.Addr{netip.MustParseAddr("192.0.2.10"), netip.MustParseAddr("2001:db8::10")}
-	h := holdOf([]net.Listener{every}, machine)
+	h := holdOf([]net.Listener{every}, machine, nil)
 	port := strconv.Itoa(p)
 	// The listener reports IPv4 0.0.0.0, so it holds no [::1]: the second
 	// listener of a bind on every address does that.
@@ -569,7 +569,7 @@ func TestHoldOfOnEveryAddress(t *testing.T) {
 		}
 	}
 	only := reported{Listener: real, addr: &net.TCPAddr{IP: netip.MustParseAddr("192.0.2.10").AsSlice(), Port: p}}
-	if got, want := strings.Join(holdOf([]net.Listener{only}, nil).hosts, ","), "192.0.2.10:"+port; got != want {
+	if got, want := strings.Join(holdOf([]net.Listener{only}, nil, nil).hosts, ","), "192.0.2.10:"+port; got != want {
 		t.Errorf("hosts of one address = %s, want %s", got, want)
 	}
 }
@@ -715,5 +715,81 @@ func TestAChangedKeyFileThatCannotBeReadRefusesTheOldKeys(t *testing.T) {
 	k.readOnce = good
 	if _, verdict, err := k.Check(value); err != nil || verdict != KeyMatched {
 		t.Errorf("Check after the file reads again = %v, %v; want KeyMatched", verdict, err)
+	}
+}
+
+// The further addresses join the names of a listener that is not on loopback,
+// after the addresses of the machine and before localhost, once each.
+func TestHoldOfFurtherAddresses(t *testing.T) {
+	real, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer real.Close()
+	p := real.Addr().(*net.TCPAddr).Port
+	port := strconv.Itoa(p)
+	further := []netip.Addr{netip.MustParseAddr("192.168.1.30"), netip.MustParseAddr("10.0.0.5")}
+
+	every := reported{Listener: real, addr: &net.TCPAddr{IP: net.IPv4zero, Port: p}}
+	machine := []netip.Addr{netip.MustParseAddr("192.0.2.10")}
+	t.Run("every address", func(t *testing.T) {
+		h := holdOf([]net.Listener{every}, machine, further)
+		want := strings.Join([]string{
+			"127.0.0.1:" + port, "192.0.2.10:" + port, "192.168.1.30:" + port, "10.0.0.5:" + port, "localhost:" + port,
+		}, ",")
+		if got := strings.Join(h.hosts, ","); got != want {
+			t.Errorf("hosts = %s, want %s", got, want)
+		}
+		for i, host := range h.hosts {
+			if h.origins[i] != "http://"+host {
+				t.Errorf("origin of %s = %s", host, h.origins[i])
+			}
+		}
+	})
+	t.Run("one address", func(t *testing.T) {
+		one := reported{Listener: real, addr: &net.TCPAddr{IP: net.ParseIP("192.168.1.20"), Port: p}}
+		h := holdOf([]net.Listener{one}, nil, further)
+		want := "192.168.1.20:" + port + ",192.168.1.30:" + port + ",10.0.0.5:" + port
+		if got := strings.Join(h.hosts, ","); got != want {
+			t.Errorf("hosts = %s, want %s", got, want)
+		}
+	})
+	t.Run("loopback only does not join", func(t *testing.T) {
+		h := holdOf([]net.Listener{real}, machine, further)
+		want := "127.0.0.1:" + port + ",localhost:" + port
+		if got := strings.Join(h.hosts, ","); got != want {
+			t.Errorf("hosts = %s, want %s", got, want)
+		}
+	})
+	t.Run("an address that is also an interface address comes once", func(t *testing.T) {
+		h := holdOf([]net.Listener{every}, []netip.Addr{netip.MustParseAddr("192.168.1.30")}, further)
+		if n := strings.Count(strings.Join(h.hosts, ","), "192.168.1.30:"+port); n != 1 {
+			t.Errorf("192.168.1.30 is held %d times, want once: %v", n, h.hosts)
+		}
+	})
+}
+
+// On the network, a refused Host gets the text that names the setting and no
+// address. The loopback text stays as it was.
+func TestHostMessageOnTheNetwork(t *testing.T) {
+	network := &held{
+		hosts:   []string{"192.168.1.20:7775", "10.0.0.5:7775", "127.0.0.1:7775", "localhost:7775"},
+		network: true,
+	}
+	got := hostMessage(network)
+	want := "Spork does not answer under this address. Use an IP address of the machine that runs Spork, " +
+		"with the port of the gateway, not a host name. The Settings page lists the addresses under Base URL for clients. " +
+		"An address that forwards to that machine must be in network.addresses."
+	if got != want {
+		t.Errorf("hostMessage = %q, want %q", got, want)
+	}
+	for _, part := range []string{"192.168.1.20", "10.0.0.5", "127.0.0.1", "localhost", "7775"} {
+		if strings.Contains(got, part) {
+			t.Errorf("the message holds %q, which names an address", part)
+		}
+	}
+	loopback := &held{hosts: []string{"127.0.0.1:7775", "localhost:7775"}}
+	if got, want := hostMessage(loopback), "Spork does not answer under this address. Use http://127.0.0.1:7775 or http://localhost:7775."; got != want {
+		t.Errorf("loopback hostMessage = %q, want %q", got, want)
 	}
 }

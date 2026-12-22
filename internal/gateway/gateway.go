@@ -113,6 +113,11 @@ type Options struct {
 	// listener on every address (0.0.0.0) admits each of them with the
 	// port, as Serve finds them. Nil means SystemAddrs.
 	Addrs func() ([]netip.Addr, error)
+	// Further are further addresses at which other machines reach a listener
+	// that is not on loopback. The Host and Origin checks admit each of them
+	// with the port of the listener. An address that no interface holds, such
+	// as the address of Windows in front of WSL2, belongs here.
+	Further []netip.Addr
 	// Keys holds the API keys. Nil turns the key check off: every request
 	// passes it. The daemon always sets it.
 	Keys *Keys
@@ -141,6 +146,7 @@ type Gateway struct {
 	buffers    bodyBudget
 	clock      Clock
 	addrs      func() ([]netip.Addr, error)
+	further    []netip.Addr
 	keys       *Keys
 	requireKey bool
 	proxy      *httputil.ReverseProxy
@@ -186,6 +192,7 @@ func New(opts Options) (*Gateway, error) {
 		bodyIdle:   opts.BodyIdle,
 		clock:      opts.Clock,
 		addrs:      opts.Addrs,
+		further:    opts.Further,
 		keys:       opts.Keys,
 		requireKey: opts.RequireKey,
 		observer:   opts.Observer,

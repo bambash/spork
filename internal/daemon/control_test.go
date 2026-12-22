@@ -439,3 +439,58 @@ func TestAClientThatOffersOnlyTLS12IsRefused(t *testing.T) {
 		t.Error("a client that offers only TLS 1.2 was served")
 	}
 }
+
+// A sign-in over TLS under a further address works: the certificate names the
+// address, and the Host check admits it.
+func TestASignInUnderAFurtherAddress(t *testing.T) {
+	sys, _ := recordingSystem()
+	listen := sys.listen
+	sys.listen = func(ctx context.Context, clk clock, host string, port int, setting string) (net.Listener, error) {
+		ln, err := listen(ctx, clk, host, port, setting)
+		if err != nil {
+			return nil, err
+		}
+		return &remoteFakeListener{Listener: ln, remote: "192.168.1.50:4000"}, nil
+	}
+	opts := networkOptions(t)
+	opts.Config.Network.Addresses = []string{"192.168.1.20"}
+	d := startWith(t, opts, sys)
+
+	authority, err := os.ReadFile(opts.Layout.CAFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(authority) {
+		t.Fatal("the authority file holds no certificate")
+	}
+	_, port, err := net.SplitHostPort(d.info.ControlAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Every dial goes to the listener of the daemon. The URL names the
+	// further address, so the certificate and the Host are checked for it.
+	dialer := &net.Dialer{Timeout: 10 * time.Second}
+	secure := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{RootCAs: pool},
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return dialer.DialContext(ctx, network, d.info.ControlAddr)
+		},
+	}}
+	body := strings.NewReader(`{"password":"an invented test password"}`)
+	req, err := http.NewRequest(http.MethodPost, "https://"+net.JoinHostPort("192.168.1.20", port)+"/api/v1/auth/password", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := secure.Do(req)
+	if err != nil {
+		t.Fatalf("sign-in over TLS under the further address: %v", err)
+	}
+	var session apitypes.SessionResponse
+	err = json.NewDecoder(resp.Body).Decode(&session)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || err != nil || session.Token == "" {
+		t.Fatalf("sign-in under the further address: status %d, decode %v", resp.StatusCode, err)
+	}
+}

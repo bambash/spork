@@ -3,6 +3,7 @@ package api
 import (
 	"log/slog"
 	"net"
+	"net/http"
 	"net/netip"
 	"slices"
 	"strconv"
@@ -40,6 +41,10 @@ type hostRules struct {
 	// https says that the listener serves TLS, with the certificate of the
 	// workbench. Without it, no device of the network can reach the workbench.
 	https bool
+	// further are the further addresses of network.addresses. They are hosts
+	// of the network listener, and they never make a request local. They are
+	// not read from the machine, so fromThisMachine does not take them.
+	further []netip.Addr
 	// addrs returns the addresses of the machine.
 	addrs func() ([]netip.Addr, error)
 	now   func() time.Time
@@ -162,7 +167,36 @@ func (h *hostRules) namedAddrs() []netip.Addr {
 			out = append(out, a)
 		}
 	}
+	// The further addresses come last, so the first URL does not change. A
+	// loopback address is no further address: the loopback host is always
+	// held.
+	for _, a := range h.further {
+		if tlscert.Permitted(a) && !a.IsLoopback() && !slices.Contains(out, a) {
+			out = append(out, a)
+		}
+	}
 	return out
+}
+
+// local reports whether a request counts as one of this machine. A request
+// under a further address never does: a forwarded port can deliver a request
+// of another device from a loopback address.
+func (h *hostRules) local(r *http.Request) bool {
+	if !h.fromThisMachine(r.RemoteAddr) {
+		return false
+	}
+	return !h.network || !h.furtherHost(r.Host)
+}
+
+// furtherHost reports whether the Host value of a request names one of the
+// further addresses, with the port of the listener.
+func (h *hostRules) furtherHost(host string) bool {
+	for _, a := range h.further {
+		if httpguard.AllowedHost(host, []string{net.JoinHostPort(a.String(), h.port)}) {
+			return true
+		}
+	}
+	return false
 }
 
 // scheme is the scheme of the addresses for the machine: https when the

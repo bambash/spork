@@ -297,7 +297,7 @@ func (s *Server) handlePasswordSignIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	gate.refund()
-	network := !s.hosts.fromThisMachine(r.RemoteAddr)
+	network := !s.hosts.local(r)
 	overTLS := httpguard.OverTLS(r)
 	token, limit, err := s.auth.sessions.createFor(network, overTLS, checked)
 	if err != nil {

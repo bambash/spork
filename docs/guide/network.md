@@ -13,6 +13,8 @@ You need:
 - A network that connects the device to the laptop.
 - The address of the laptop on your network.
 
+Under WSL2: see [Reach Spork under WSL2 from another device](install.md#reach-spork-under-wsl2-from-another-device).
+
 ## Turn on network mode
 
 1. On the laptop, run `spork password set`. Type the password twice.
