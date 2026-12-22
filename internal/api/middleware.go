@@ -3,10 +3,12 @@ package api
 import (
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"runtime/debug"
 	"strings"
+	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/httpguard"
@@ -14,6 +16,16 @@ import (
 
 // maxBodyBytes is the largest request body that the API reads: one mebibyte.
 const maxBodyBytes = 1 << 20
+
+// bodyTime is how long a request of the control listener may take to send
+// its body. The body has at most one mebibyte, so the time is for the sender
+// and not for the size.
+const bodyTime = 30 * time.Second
+
+// codeReplyAborted is the code of a chat reply that broke off after its head
+// was sent. It is written to the request log only. The answer on the wire
+// stays as it was sent. The gateway logs the same request under this code.
+const codeReplyAborted = "reply_aborted"
 
 // maxLoggedPath is the longest path that the request log holds. A path can
 // be as long as the request line allows, and anybody on the machine can send
@@ -174,6 +186,7 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 		finished := false
 		defer func() {
 			status := t.status
+			code := t.code
 			if status == 0 {
 				// A handler that writes nothing answers 200. A handler
 				// that panics gets its 500 from recoverPanics, after this
@@ -182,6 +195,14 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 				if !finished {
 					status = http.StatusInternalServerError
 				}
+			} else if !finished && code == "" && r.Context().Err() == nil {
+				// The handler stopped after its head went out, and the
+				// client is still there. The log says that the reply broke
+				// off. The client saw the head only, so the wire is not
+				// changed. A client that left keeps the record of its
+				// status.
+				status = http.StatusBadGateway
+				code = codeReplyAborted
 			}
 			attrs := []slog.Attr{
 				slog.String("method", r.Method),
@@ -189,13 +210,13 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 				slog.Int("status", status),
 				slog.Duration("duration", s.now().Sub(start)),
 			}
-			if t.code != "" {
-				attrs = append(attrs, slog.String("code", t.code))
+			if code != "" {
+				attrs = append(attrs, slog.String("code", code))
 			}
 			if t.err != nil {
 				attrs = append(attrs, slog.String("error", t.err.Error()))
 			}
-			s.log.LogAttrs(r.Context(), requestLevel(r, status, t.code), "request", attrs...)
+			s.log.LogAttrs(r.Context(), requestLevel(r, status, code), "request", attrs...)
 		}()
 		next.ServeHTTP(w, r)
 		finished = true
@@ -212,6 +233,8 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 // of the daemon.
 func requestLevel(r *http.Request, status int, code string) slog.Level {
 	switch {
+	case code == codeReplyAborted:
+		return slog.LevelWarn
 	case status >= http.StatusInternalServerError && status != http.StatusServiceUnavailable:
 		return slog.LevelError
 	case code == apitypes.CodeForbiddenHost, code == apitypes.CodeForbiddenOrigin, code == apitypes.CodeHTTPSRequired:
@@ -231,6 +254,52 @@ func loggedPath(r *http.Request) string {
 		path = path[:maxLoggedPath] + "..."
 	}
 	return path
+}
+
+// limitBodyTime gives the body of a request a time limit. A request without a
+// body gets none, so the event stream and the long answers keep no limit.
+//
+// The limit is a read deadline of the connection, set before every check, so
+// a request that a check refuses is limited too. Two parts of net/http rely
+// on the deadline ending with the body, and the code relies on both:
+//
+//   - While a handler runs, net/http reads the connection to notice that the
+//     client left. A deadline that fires then cancels the request context. So
+//     timedBody clears the deadline when the body has ended.
+//   - After the handler returns, net/http still reads the body that the
+//     handler left unread: to answer, and to reuse the connection. That read
+//     must keep the limit. Without it, the answer of a refused request waits
+//     for ever. So this function does not clear the deadline on return.
+//     net/http sets the read deadline again before it reads the head of the
+//     next request on a kept-alive connection (conn.serve). So a deadline that
+//     is left behind cannot cut a later request.
+func (s *Server) limitBodyTime(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength == 0 {
+			next.ServeHTTP(w, r)
+			return
+		}
+		// The system enforces the deadline, so it runs on the real clock.
+		_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(s.bodyTime))
+		next.ServeHTTP(w, r)
+	})
+}
+
+// timedBody clears the read deadline of the connection when the body has
+// ended. Until then the deadline limits the body. After it, a handler that
+// still works must not be cut.
+type timedBody struct {
+	io.ReadCloser
+	rc *http.ResponseController
+}
+
+// Read passes the bytes on. At the end of the body it clears the deadline.
+func (b timedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if errors.Is(err, io.EOF) {
+		_ = b.rc.SetReadDeadline(time.Time{})
+	}
+	return n, err
 }
 
 // checkHost refuses a request whose Host header does not name this server.
@@ -413,6 +482,8 @@ func (s *Server) checkBody(next http.Handler) http.Handler {
 			// A handler that reads the body without DecodeJSON gets the
 			// same limit.
 			r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+			// The time limit of the body ends with the body.
+			r.Body = timedBody{ReadCloser: r.Body, rc: http.NewResponseController(w)}
 		}
 		next.ServeHTTP(w, r)
 	})

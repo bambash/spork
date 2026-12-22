@@ -52,6 +52,8 @@ const (
 	// CodeBodyTooLarge: the body is larger than the API reads. The status is
 	// 413.
 	CodeBodyTooLarge = "body_too_large"
+	// CodeRequestTimeout: the body did not arrive in time. The status is 408.
+	CodeRequestTimeout = "request_timeout"
 	// CodeUnsupportedMediaType: the content type is not application/json.
 	// The status is 415.
 	CodeUnsupportedMediaType = "unsupported_media_type"

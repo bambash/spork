@@ -246,6 +246,9 @@ reads a good state file. See decision D110.
   the workbench to the gateway and gives the answer of the gateway, so its errors have
   the shape of the OpenAI API, which a chat client reads. A daemon without a gateway
   answers that route with `not_available` in the shape above.
+- A request of the control API has 30 seconds to send its body. The chat route has the
+  rule of the gateway. The request log shows a reply that broke off after its head as
+  502 with the code `reply_aborted`, as the log of the gateway does.
 - The control listener binds `127.0.0.1` with the control port. With `control.host` set to `0.0.0.0`,
   `control.lan` true and a workbench password set, it binds every IPv4 address of the machine instead. Without
   a password it binds `127.0.0.1`, logs why, and the settings answer reports `lan_fallback`. `control.host` takes a loopback

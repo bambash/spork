@@ -2,6 +2,8 @@ package api
 
 import (
 	"bufio"
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +17,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/chats"
@@ -1366,7 +1369,166 @@ func TestPanicAfterTheAnswerStartedOnlyLogs(t *testing.T) {
 	if !strings.Contains(h.logs.String(), "too late") {
 		t.Errorf("the log lacks the panic: %s", h.logs.String())
 	}
+	// The head went out, so the request log tells that the reply broke off.
+	// The answer on the wire is the one that the route wrote.
+	if !strings.Contains(h.logs.String(), "code=reply_aborted") {
+		t.Errorf("the request log lacks the broken reply: %s", h.logs.String())
+	}
 }
+
+// readDeadlineWriter keeps the read deadlines that a handler sets on its
+// connection, as net/http does. The recorder itself keeps none.
+type readDeadlineWriter struct {
+	*httptest.ResponseRecorder
+	deadlines []time.Time
+}
+
+// SetReadDeadline keeps the deadline that the handler sets.
+func (w *readDeadlineWriter) SetReadDeadline(deadline time.Time) error {
+	w.deadlines = append(w.deadlines, deadline)
+	return nil
+}
+
+// wantLimit checks the first deadline of a body: it is the body time after
+// the start of the call.
+func wantLimit(t *testing.T, deadlines []time.Time, before, after time.Time) {
+	t.Helper()
+	if len(deadlines) == 0 {
+		t.Fatal("no read deadline was set for a body")
+	}
+	first := deadlines[0]
+	if first.Before(before.Add(bodyTime)) || first.After(after.Add(bodyTime)) {
+		t.Errorf("the first deadline is %v, want %s after the call", first, bodyTime)
+	}
+}
+
+// A request with a body gets a read deadline before any check runs. The
+// deadline is cleared when the body ends. A request that a check refuses
+// keeps its deadline, which net/http uses for the rest of the body. A request
+// without a body keeps none, and so does the event stream.
+func TestABodyHasATimeLimit(t *testing.T) {
+	h := newHarness(t)
+	echoRoute(h)
+	serve := func(req *http.Request) (*readDeadlineWriter, time.Time, time.Time) {
+		w := &readDeadlineWriter{ResponseRecorder: httptest.NewRecorder()}
+		before := time.Now()
+		h.srv.Handler().ServeHTTP(w, req)
+		return w, before, time.Now()
+	}
+
+	t.Run("a body", func(t *testing.T) {
+		w, before, after := serve(request(http.MethodPost, "/api/v1/test/echo", withBearer(h.token), withJSON(`{"name":"spatula"}`)))
+		wantStatus(t, w.ResponseRecorder, http.StatusOK)
+		wantLimit(t, w.deadlines, before, after)
+		if last := w.deadlines[len(w.deadlines)-1]; !last.IsZero() {
+			t.Errorf("the last deadline is %v, want it cleared at the end of the body", last)
+		}
+	})
+	t.Run("a refused host with a body", func(t *testing.T) {
+		w, before, after := serve(request(http.MethodPost, "/api/v1/test/echo", withHost("evil.example"), withJSON(`{"name":"spatula"}`)))
+		wantError(t, w.ResponseRecorder, http.StatusForbidden, apitypes.CodeForbiddenHost)
+		wantLimit(t, w.deadlines, before, after)
+		if len(w.deadlines) != 1 {
+			t.Errorf("deadlines = %v, want one: the body is not read", w.deadlines)
+		}
+	})
+	t.Run("no body", func(t *testing.T) {
+		w, _, _ := serve(request(http.MethodPost, "/api/v1/test/echo", withBearer(h.token)))
+		if len(w.deadlines) != 0 {
+			t.Errorf("a request without a body got deadlines %v", w.deadlines)
+		}
+	})
+	t.Run("the event stream", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		w, _, _ := serve(request(http.MethodGet, "/api/v1/events", withBearer(h.token)).WithContext(ctx))
+		for _, deadline := range w.deadlines {
+			if !deadline.IsZero() {
+				t.Errorf("the event stream got the deadline %v, want none", deadline)
+			}
+		}
+	})
+}
+
+// listenControl serves the handler of the control listener on a real
+// loopback port, as the daemon does. The body time of the server is set
+// before it serves. The echo route is registered on it.
+func listenControl(t *testing.T, limit time.Duration) (*harness, int) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	h := newHarness(t, func(o *Options) { o.ControlPort = port })
+	echoRoute(h)
+	h.srv.bodyTime = limit
+	ts := httptest.NewUnstartedServer(h.srv.Handler())
+	ts.Listener.Close()
+	ts.Listener = ln
+	ts.Start()
+	t.Cleanup(ts.Close)
+	return h, port
+}
+
+// partialBody sends the head of a request to the echo route, with a body of
+// 100 bytes of which 10 arrive, and returns the answer and its body. The
+// outer bound of the connection is generous: the answer comes when the body
+// time ends.
+func partialBody(t *testing.T, port int, auth string) (*http.Response, []byte) {
+	t.Helper()
+	conn, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	head := fmt.Sprintf("POST /api/v1/test/echo HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n%sContent-Type: application/json\r\nContent-Length: 100\r\n\r\n", port, auth)
+	if _, err := io.WriteString(conn, head+`{"name":"sp`); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("no answer to the request: %v", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read the answer: %v", err)
+	}
+	return resp, body
+}
+
+// A body that stops on the control listener ends with 408 after the body
+// time. A request that a check refuses is limited too: it gets 401 when its
+// body stops, and the connection closes.
+func TestABodyThatStopsEndsOnTheControlListener(t *testing.T) {
+	h, port := listenControl(t, 200*time.Millisecond)
+
+	resp, body := partialBody(t, port, "Authorization: Bearer "+h.token+"\r\n")
+	if resp.StatusCode != http.StatusRequestTimeout {
+		t.Fatalf("status = %d, want 408; body: %s", resp.StatusCode, body)
+	}
+	var got apitypes.ErrorBody
+	if err := json.Unmarshal(body, &got); err != nil || got.Error.Code != apitypes.CodeRequestTimeout {
+		t.Errorf("the answer = %s, want the code %s", body, apitypes.CodeRequestTimeout)
+	}
+	if !resp.Close {
+		t.Errorf("the connection stays open after a 408")
+	}
+
+	resp, body = partialBody(t, port, "")
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401; body: %s", resp.StatusCode, body)
+	}
+	if !resp.Close {
+		t.Errorf("the connection stays open after a refused request with a stopped body")
+	}
+}
+
+// wantRedirectToHTTPS checks the answer that the transport check gives a page
 
 // The net/http server drops a connection without a log entry for this
 // panic value. The recovery must pass it on.
