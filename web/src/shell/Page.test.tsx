@@ -45,6 +45,36 @@ describe("Page", () => {
   });
 });
 
+describe("Page, bare", () => {
+  test("a bare page keeps its title for a screen reader and shows no strapline", () => {
+    render(
+      <Page bare title="Chat" strapline="Talk">
+        <p>Content</p>
+      </Page>,
+    );
+    const title = screen.getByRole("heading", { level: 1, name: "Chat" });
+    expect(title).toHaveAttribute("id", PAGE_TITLE_ID);
+    expect(title).toHaveAttribute("tabindex", "-1");
+    expect(title).toHaveClass("visually-hidden");
+    expect(screen.queryByText("Talk")).not.toBeInTheDocument();
+  });
+
+  test("a bare page shows the controls of its page", async () => {
+    const user = userEvent.setup();
+    render(
+      <Page bare title="Chat" strapline="Talk">
+        <PageActions>
+          <button type="button">Conversations</button>
+        </PageActions>
+        <p>Content</p>
+      </Page>,
+    );
+    const button = screen.getByRole("button", { name: "Conversations" });
+    await user.click(button);
+    expect(comesBefore(button, screen.getByText("Content"))).toBe(true);
+  });
+});
+
 describe("PageActions", () => {
   test("puts the controls of a page into its header, not into its content", () => {
     render(
