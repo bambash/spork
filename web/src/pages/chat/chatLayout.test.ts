@@ -17,6 +17,45 @@ function withoutComments(css: string): string {
   return css.replace(/\/\*[\s\S]*?\*\//g, "");
 }
 
+/** The text of a style sheet with the blocks of media queries taken out, so a rule inside one is not found. */
+function topLevel(css: string): string {
+  let text = withoutComments(css);
+  let start = text.indexOf("@media");
+  while (start !== -1) {
+    const end = blockEnd(text, text.indexOf("{", start));
+    text = text.slice(0, start) + text.slice(end + 1);
+    start = text.indexOf("@media");
+  }
+  return text;
+}
+
+/** The text inside the block of the media query with this condition. */
+function mediaOf(css: string, condition: string): string {
+  const text = withoutComments(css);
+  const start = text.indexOf(`@media ${condition} {`);
+  if (start === -1) {
+    throw new Error(`no media query ${condition}`);
+  }
+  const open = text.indexOf("{", start);
+  return text.slice(open + 1, blockEnd(text, open));
+}
+
+/** The index of the brace that closes the block opened at `open`. */
+function blockEnd(text: string, open: number): number {
+  let depth = 0;
+  for (let index = open; index < text.length; index += 1) {
+    if (text[index] === "{") {
+      depth += 1;
+    } else if (text[index] === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        return index;
+      }
+    }
+  }
+  throw new Error("a block is not closed");
+}
+
 /** The declarations of the first rule whose selector is exactly `selector`. */
 function ruleOf(css: string, selector: string): string {
   const text = withoutComments(css);
@@ -98,11 +137,21 @@ describe("chat layout style sheets", () => {
     expect(panel).not.toMatch(/box-shadow/);
   });
 
-  test("on this page the newest popup sits under the masthead, so none covers the message box", () => {
-    const region = ruleOf(chatCss, "main:has(.page) ~ [data-popups]");
-    expect(region).toMatch(/top:\s*calc\(var\(--pass-height\)/);
+  test("on this page the shown popup sits under the masthead, so none covers the message box", () => {
+    const region = ruleOf(topLevel(chatCss), "main:has(.page) ~ [data-popups]");
+    expect(region).toContain("top: calc(var(--pass-height) + var(--line-strong) + var(--line) + var(--space-2));");
     expect(region).toMatch(/bottom:\s*auto;/);
-    expect(ruleOf(chatCss, "main:has(.page) ~ [data-popups] li:not(:first-child)")).toMatch(/display:\s*none;/);
+  });
+
+  test("on this page the popups that are not shown are hidden, outside any media query", () => {
+    expect(ruleOf(topLevel(chatCss), "main:has(.page) ~ [data-popups] li:not([data-shown])")).toMatch(
+      /display:\s*none;/,
+    );
+  });
+
+  test("in a very short window the popup is hidden on this page", () => {
+    const short = mediaOf(chatCss, "(max-height: 24rem)");
+    expect(ruleOf(short, "main:has(.page) ~ [data-popups]")).toMatch(/display:\s*none;/);
   });
 
   test("the actions show on focus, and always on a touch screen", () => {
