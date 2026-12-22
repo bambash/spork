@@ -475,17 +475,18 @@ export function Engines() {
   const askedEngine = asked === null ? undefined : engines.data?.engines.find((engine) => engine.id === asked.engine);
   const askedId = askedEngine?.id ?? null;
   const unknownAsked = loaded && asked !== null && askedId === null;
-  // The recommended card sits above the row. Its release lines need two reads, its repository and its releases, and they push the row down: the page scrolls to the row once more when both have settled.
+  // The recommended card sits above the row, and it grows as its reads come: the repository and the releases for the release lines, the installs for a running install, the models for the count. They push the row down, so the page scrolls to the row once more when all of them have settled.
   const listed = engines.data?.engines;
   const card = listed?.find((engine) => engine.id === DEMO_ENGINE) ?? listed?.find((engine) => engine.id === RECOMMENDED_ENGINE);
   // The reads are asked only for an address. Without one, the observers hold no card's key, so they share no state with the card.
   const cardId = installs && askedId !== null && card !== undefined ? card.id : "";
   const cardRepo = useEngineRepository(cardId, cardId !== "");
   const cardReleases = useEngineReleases(cardId, cardId !== "");
+  const cardInstalls = useEngineInstalls(cardId, cardId !== "");
   // The features say whether a card reads at all, so nothing is settled before they are known. A failed read counts as settled: it adds no lines to the card.
-  const featuresKnown = meta.isSuccess || meta.isError;
-  const readsSettled = (cardRepo.isSuccess || cardRepo.isError) && (cardReleases.isSuccess || cardReleases.isError);
-  const cardSettled = featuresKnown && (!installs || card === undefined || readsSettled);
+  const answered = (read: { readonly isSuccess: boolean; readonly isError: boolean }): boolean => read.isSuccess || read.isError;
+  const cardReads = !installs || card === undefined || (answered(cardRepo) && answered(cardReleases) && answered(cardInstalls));
+  const cardSettled = answered(meta) && answered(models) && cardReads;
   const settledRef = useRef(cardSettled);
   // A press, a key, a wheel or a touch after the first move means the person is in control: the page does not scroll again.
   const interacted = useRef(false);

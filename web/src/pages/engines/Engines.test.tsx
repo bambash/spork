@@ -110,11 +110,11 @@ function llamaReleases(releases: EngineRelease[]): EngineReleases {
   };
 }
 
-/** A fetch that holds one read of one engine, its releases or its repository, until release is called. Invented values. */
+/** A fetch that holds one read of one engine until release is called. Invented values. */
 function holdRead(
   daemon: FakeDaemon,
   engine: string,
-  part: "releases" | "repository",
+  part: "releases" | "repository" | "installs",
 ): { fetch: (input: string, init: RequestInit) => Promise<Response>; release: () => void } {
   let release: () => void = () => undefined;
   const gate = new Promise<void>((resolve) => {
@@ -191,11 +191,11 @@ describe("the address moves the view once more when the card above settles", () 
     await waitFor(() => expect(scroll).toHaveBeenCalledTimes(2));
   });
 
-  test("the second move waits for the repository of the card, which the release lines need, and it leaves the focus alone", async () => {
+  test.each(["repository", "installs"] as const)("the second move waits for the %s of the card too, and it leaves the focus alone", async (part) => {
     element.scrollIntoView = scroll;
     const daemon = machineDaemon();
     daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
-    // The badge of the card shows as soon as the releases are read, with the repository still out.
+    // The badge of the card shows as soon as the releases are read, with the other read still out.
     const releases = llamaReleases([]);
     daemon.engineReleases.basalt = {
       ...releases,
@@ -204,7 +204,7 @@ describe("the address moves the view once more when the card above settles", () 
       checked_at: "2026-01-01T00:00:00Z",
       install: { ...releases.install, advanced: true },
     };
-    const held = holdRead(daemon, "basalt", "repository");
+    const held = holdRead(daemon, "basalt", part);
     await renderHeld(daemon, held.fetch, "/models/engines?engine=llamacpp");
     const row = await screen.findByRole("button", { name: /^llama\.cpp/ });
     await waitFor(() => expect(row).toHaveFocus());
