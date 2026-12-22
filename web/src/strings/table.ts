@@ -599,6 +599,18 @@ export const table = {
   "chat.save.off.title": "This conversation is not saved.",
   "chat.save.off.body": "Keep conversations is off in Settings.",
   "chat.save.failed.title": "Spork did not save this conversation.",
+  "chat.rename": "Rename",
+  "chat.rename.title": "Rename the conversation",
+  "chat.rename.label": "Title",
+  "chat.rename.empty": "Write a title.",
+  "chat.rename.tooLong": "Use 200 characters or fewer.",
+  "chat.rename.failed": "The conversation was not renamed.",
+  "chat.rename.full": "Spork holds the most conversations that it keeps. Delete some, then rename again.",
+  "chat.rename.tooLarge": "This conversation is too large to save with a new title.",
+  "chat.filter.label": "Filter by title",
+  "chat.filter.clear": "Clear the filter",
+  "chat.list.noMatch": "No title matches.",
+  "chat.model.label": "Model",
 
   // The Settings page: the gateway.
   "settings.gateway.title": "Gateway",

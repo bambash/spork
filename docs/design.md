@@ -982,7 +982,7 @@ a notification whose fact is no longer true. A parameter is a name of at most 20
 never a path, a secret or a prompt. Spork shows no notification of the operating system and
 plays no sound.
 
-**Conversations.** The Chat page keeps a conversation through `/api/v1/chats` (section 7.5). It makes the conversation when the first message is sent and saves it when a reply ends, in any way. The address holds the ID, and never a title or a text. The title is the first message, cut to 60 characters. The page sends one write at a time with the revision that it read. After a stale one it saves nothing until the person loads the conversation again. A refused save shows a notice, and the messages stay on the page. The browser stores no part of a conversation. With `chat.keep_history` off the page has no list and sends no write.
+**Conversations.** The Chat page keeps a conversation through `/api/v1/chats` (section 7.5). It makes the conversation when the first message is sent and saves it when a reply ends, in any way. The address holds the ID, and never a title or a text. The title is the first message, cut to 60 characters, until the person renames the conversation. A rename keeps the messages. The page sends one write at a time with the revision that it read. After a stale one it saves nothing until the person loads the conversation again. A refused save shows a notice, and the messages stay on the page. The browser stores no part of a conversation. With `chat.keep_history` off the page has no list and sends no write.
 
 **Device report.** `POST /api/v1/bench/report` writes a device report in Markdown: the laptop, the
 GPU, the memory and the share of the GPU, the driver, Windows, Spork, the engines that work, the

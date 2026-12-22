@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 
 import { IconButton } from "./Button";
@@ -43,10 +43,10 @@ export function Menu({ label, items, className }: MenuProps) {
   const listId = useId();
 
   // Places the list under the button, right edges level, and above it when there is no room below.
-  useLayoutEffect(() => {
+  const place = useCallback((): void => {
     const anchor = button.current;
     const menu = list.current;
-    if (!open || anchor === null || menu === null) {
+    if (anchor === null || menu === null) {
       return;
     }
     const rect = anchor.getBoundingClientRect();
@@ -56,10 +56,18 @@ export function Menu({ label, items, className }: MenuProps) {
     const left = Math.max(EDGE, Math.min(rect.right - menu.offsetWidth, window.innerWidth - menu.offsetWidth - EDGE));
     menu.style.top = `${top}px`;
     menu.style.left = `${left}px`;
-    itemsOf(menu)[0]?.focus({ preventScroll: true });
-  }, [open]);
+  }, []);
 
-  // A press outside, a scroll and a resize close the list. They do not move the focus.
+  useLayoutEffect(() => {
+    if (open) {
+      place();
+      itemsOf(list.current)[0]?.focus({ preventScroll: true });
+    }
+  }, [open, place]);
+
+  // A press outside and a resize close the list. A scroll moves the list with its button, so a
+  // reply that streams does not close it. The scroll closes it when the button leaves the window.
+  // None of them moves the focus.
   useEffect(() => {
     if (!open) {
       return;
@@ -72,15 +80,29 @@ export function Menu({ label, items, className }: MenuProps) {
       }
       close();
     };
+    const follow = (): void => {
+      const rect = button.current?.getBoundingClientRect();
+      const gone =
+        rect === undefined ||
+        rect.bottom < 0 ||
+        rect.top > window.innerHeight ||
+        rect.right < 0 ||
+        rect.left > window.innerWidth;
+      if (gone) {
+        close();
+        return;
+      }
+      place();
+    };
     document.addEventListener("pointerdown", outside);
-    window.addEventListener("scroll", close, true);
+    window.addEventListener("scroll", follow, true);
     window.addEventListener("resize", close);
     return () => {
       document.removeEventListener("pointerdown", outside);
-      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("scroll", follow, true);
       window.removeEventListener("resize", close);
     };
-  }, [open]);
+  }, [open, place]);
 
   const toggle = (): void => {
     if (open) {

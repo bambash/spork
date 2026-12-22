@@ -51,6 +51,8 @@ export interface ChatSessionState {
   readonly load: LoadState;
   /** True while the page loads the stored conversation again. A message sent now would be lost, so none is taken. */
   readonly reloading: boolean;
+  /** True while a write runs: a save, a rename, or the first save of a new conversation. */
+  readonly writing: boolean;
   readonly trouble: SaveTrouble | null;
 }
 
@@ -134,7 +136,7 @@ export class ChatSession {
     if (id !== null) {
       load = isConversationId(id) ? { kind: "loading" } : { kind: "notFound" };
     }
-    this.#state = { id, title: "", exchanges: [], streaming: false, load, reloading: false, trouble: null };
+    this.#state = { id, title: "", exchanges: [], streaming: false, load, reloading: false, writing: false, trouble: null };
   }
 
   /** The state, for useSyncExternalStore. */
@@ -267,9 +269,57 @@ export class ChatSession {
     this.#save();
   }
 
-  /** Makes a new conversation from what the page shows, after a delete in another window. */
+  /**
+   * Renames the open conversation. It waits for the write that runs, so the
+   * revision it sends is the last one. It rejects, and keeps the old title,
+   * when the daemon refuses the write.
+   */
+  async rename(title: string): Promise<void> {
+    const { id, load, reloading } = this.#state;
+    // The messages on the page are the conversation only when it is loaded. Otherwise a rename would empty it.
+    if (id === null || load.kind !== "ready" || reloading || !this.#keep || this.#discarded) {
+      throw new Error("the conversation is not ready to rename");
+    }
+    while (this.#writing !== null) {
+      await this.#writing;
+    }
+    const write = this.#putTitle(id, title);
+    // The slot never rejects. close() awaits it, and a refused rename must not stop the page from loading.
+    this.#writing = write.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.#set({ writing: true });
+    try {
+      await write;
+    } finally {
+      this.#writing = null;
+      this.#set({ writing: false });
+      this.#pump();
+    }
+  }
+
+  async #putTitle(id: string, title: string): Promise<void> {
+    const { exchanges } = this.#state;
+    const request = {
+      revision: this.#revision,
+      title,
+      model: modelOf(exchanges),
+      messages: messagesOf(exchanges),
+    } satisfies ConversationSaveRequest;
+    const saved = await this.#client.request<ConversationSummary>("PUT", `/chats/${encodeURIComponent(id)}`, {
+      body: request,
+      timeoutMs: WRITE_WAIT_MS,
+    });
+    this.#revision = saved.revision;
+    this.#set({ title: saved.title });
+  }
+
+  /** Saves what the page shows as a new conversation, after a delete or a change in another window. */
   keepAsNew(): void {
-    if (this.#state.trouble?.kind !== "deleted") {
+    const kind = this.#state.trouble?.kind;
+    // A reload in flight would answer after the new conversation and mix the two copies.
+    if ((kind !== "deleted" && kind !== "changed") || this.#state.reloading) {
       return;
     }
     this.#revision = 0;
@@ -337,6 +387,7 @@ export class ChatSession {
   #pump(): void {
     if (this.#writing === null && this.#wanted !== this.#written && this.#maySave()) {
       this.#writing = this.#drain();
+      this.#set({ writing: true });
     }
   }
 
@@ -359,6 +410,7 @@ export class ChatSession {
       }
     }
     this.#writing = null;
+    this.#set({ writing: false });
   }
 
   // Sends the state of the exchanges: a POST for a new conversation, a PUT with the revision otherwise.

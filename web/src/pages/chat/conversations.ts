@@ -3,19 +3,25 @@
 // topic marks it stale (queries.ts).
 
 import { useMutation, useQuery, useQueryClient, type UseMutationResult } from "@tanstack/react-query";
+import { useCallback } from "react";
 
 import { ApiError } from "../../api/errors";
 import { queryKeys } from "../../api/queries";
 import { useApiClient, useMeta, useSessionState } from "../../api/provider";
 import {
   CodeChatNotFound,
+  type Conversation,
   type ConversationList,
+  type ConversationSaveRequest,
   type ConversationSummary,
 } from "../../api/types.gen";
 import { isNotAvailable } from "../serve/fleet";
 
 /** The name of the conversations in the features of the daemon. */
 export const CHATS_FEATURE = "chats";
+
+// A write or a read of one conversation that gets no answer must end.
+const WAIT_MS = 30_000;
 
 /**
  * What the page knows of the store.
@@ -92,6 +98,46 @@ export function useDeleteConversation(): UseMutationResult<void, unknown, string
       void queryClient.invalidateQueries({ queryKey: queryKeys.chats });
     },
   });
+}
+
+/**
+ * The conversations whose title holds the text, in the order of the list. The
+ * case does not count, and the message text is never searched. Nothing is sent.
+ */
+export function filterChats(chats: readonly ConversationSummary[], text: string): readonly ConversationSummary[] {
+  const needle = text.trim().toLowerCase();
+  if (needle === "") {
+    return chats;
+  }
+  return chats.filter((chat) => chat.title.toLowerCase().includes(needle));
+}
+
+/**
+ * Renames a conversation that the page does not hold open. It reads the
+ * conversation, then saves its title with the revision it read, and keeps its messages.
+ * A refusal rejects the promise and changes nothing.
+ */
+export function useRenameConversation(): (id: string, title: string) => Promise<void> {
+  const client = useApiClient();
+  const queryClient = useQueryClient();
+  return useCallback(
+    async (id: string, title: string): Promise<void> => {
+      const path = `/chats/${encodeURIComponent(id)}`;
+      try {
+        const current = await client.request<Conversation>("GET", path, { timeoutMs: WAIT_MS });
+        const request = {
+          revision: current.revision,
+          title,
+          model: current.model,
+          messages: current.messages,
+        } satisfies ConversationSaveRequest;
+        await client.request<ConversationSummary>("PUT", path, { body: request, timeoutMs: WAIT_MS });
+      } finally {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.chats });
+      }
+    },
+    [client, queryClient],
+  );
 }
 
 /** A day of the list: the conversations changed on it, in the order of the list. */
