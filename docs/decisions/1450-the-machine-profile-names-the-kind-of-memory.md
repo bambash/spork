@@ -5,7 +5,8 @@ Date: 2026-12-22
 ## Decision
 
 `memory_kind` of the machine profile is the one place that says `unified`, `discrete` or
-`unknown`. Doctor, the fit rule, the benchmark and the report read it. None of them derives it.
+`unknown`. A part that needs the kind of memory, such as Doctor, the fit rule, the benchmark or the
+report, reads this field and does not derive it.
 
 The rule is `memoryKindOf`. It uses the system, the architecture, the Linux part and the list of
 GPUs. It never uses the verdict or a device name. The first row that matches wins:
@@ -24,8 +25,10 @@ machine with an NVIDIA GPU, and no such machine with unified memory is known. Ro
 for WSL2 on Windows on Arm. It follows row 4, because WSL2 there runs on the same machine. No
 WSL2 system on Windows on Arm has been measured yet.
 
-A Linux Arm64 machine with unified memory reads `unknown` for now. The owner decides whether such
-a machine is a target.
+Row 3: the selected GPU can be an external one. The profile cannot tell the two.
+
+A Linux Arm64 machine that does not run under WSL2 reads `unknown`, also when its memory is
+unified. The owner decides whether such a machine is a target.
 
 ## Why
 

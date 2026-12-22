@@ -4,11 +4,12 @@ Date: 2026-12-22
 
 ## Decision
 
-Spork reads a closed list of five files of Linux, each with a size limit, and no other file. It
-reads one key of each file. It keeps only the numbers at the start of the kernel version. It
+For the facts of the system, the device and the processor, Spork reads a closed list of five files
+of Linux, each with a size limit. It takes only the values it needs: `NAME` and `VERSION_ID`; the
+processor name and the core counts; the product name; the maker; and the numbers of the kernel
+release. It never takes a serial number, a UUID, an asset tag, a host name or a user name. It
 leaves out a device name that is a placeholder or the name of a virtual machine. It leaves out a
-text that holds a path, an address or a hardware address. It never reads the serial number, the
-UUID, the board serial, the asset tag, the host name or the user name.
+text that holds a path, an address or a hardware address.
 
 Under WSL2, Spork reads no device, because the firmware files there name the virtual machine.
 

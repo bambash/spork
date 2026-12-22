@@ -3,8 +3,8 @@ package machine
 import "testing"
 
 // TestMemoryKindOf checks each row of the rule of memoryKindOf, in the order
-// of the rows. The verdict is not an input: each profile here has a verdict
-// that the rule would not use.
+// of the rows. The verdict is not an input: the profiles here set no verdict,
+// and TestMemoryKindDoesNotDependOnTheVerdict sets one.
 func TestMemoryKindOf(t *testing.T) {
 	gpu := func() *GPU {
 		return ptr(GPU{Index: 0, Name: "Example GPU", DriverVersion: "550.10", MemoryShareBytes: 16 * gib})

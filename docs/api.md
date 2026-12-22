@@ -290,11 +290,11 @@ The reply speed is `decode_tokens` divided by `decode_seconds`, over any set of 
 
 ### Fields of the machine profile
 
-`GET /api/v1/machine` names the system and the kind of memory with these fields.
+`GET /api/v1/machine` names the system and the kind of memory with these fields. `os` and `memory_kind` are always present. A reader treats any `memory_kind` other than `unified` and `discrete` as `unknown`.
 
 | Field | Meaning |
 |---|---|
-| `os` | The system: `windows` or `linux`. |
+| `os` | The system: `windows` or `linux`, or another name of the system. |
 | `architecture` | The processor architecture of the system, such as `arm64` or `amd64`. It is missing when Spork cannot read it. |
 | `memory_kind` | `unified`: the CPU and the GPU share one memory. `discrete`: the GPU has its own memory. `unknown`: Spork cannot tell. |
 | `linux` | On Linux only: `distribution`, `version`, `kernel`, and `wsl2`. A text is empty when Spork cannot read it. `kernel` holds the version numbers only. |

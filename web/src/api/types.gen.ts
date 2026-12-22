@@ -6214,10 +6214,10 @@ export interface StorageDuplicate {
 export interface MachineProfile {
   /**
    * OS is the system that the profile describes: MachineOSWindows,
-   * MachineOSLinux, or another name that runtime.GOOS gives. It is left out
-   * when it is not set.
+   * MachineOSLinux, or another name that runtime.GOOS gives. Read always
+   * sets it.
    */
-  os?: string;
+  os: string;
   /**
    * Architecture is the processor architecture of the system, such as
    * "arm64" or "amd64". On Windows it is the architecture that Windows runs
@@ -6228,7 +6228,7 @@ export interface MachineProfile {
    * MemoryKind says whether the GPU has memory of its own, or shares the
    * memory of the CPU. Read always sets it.
    */
-  memory_kind?: MachineMemoryKind;
+  memory_kind: MachineMemoryKind;
   /**
    * Linux holds the facts of Linux. It is set on Linux and left out on every
    * other system.
@@ -6495,7 +6495,8 @@ export const MachineMemoryUnified: MachineMemoryKind = "unified";
 export const MachineMemoryDiscrete: MachineMemoryKind = "discrete";
 /**
  * MachineMemoryUnknown: Spork cannot tell. A machine with no GPU that
- * reports a memory size, and an Arm64 machine on Linux, have this kind.
+ * reports a memory size, an Arm64 machine with a second such GPU, and an
+ * Arm64 machine on Linux without WSL2 have this kind.
  */
 export const MachineMemoryUnknown: MachineMemoryKind = "unknown";
 /**
