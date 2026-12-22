@@ -54,6 +54,9 @@ type fakeFleet struct {
 	// kept holds the short names of the models that the list no longer has,
 	// by model ID: their facts stay in the file.
 	kept map[string]string
+	// failModel limits readyErr to the load of this model ID. Empty limits it
+	// to no model: every load that becomes ready gets readyErr.
+	failModel string
 	// prepareErr is the answer of PrepareLoad. onPrepare, when set, runs in
 	// each PrepareLoad call with the mutex released, so it can block.
 	prepareErr error
@@ -208,7 +211,7 @@ func (f *fakeFleet) Ready(id string) (bool, error) {
 	if f.loading == nil || f.loading.InstanceID != id {
 		return false, errors.New("the instance has ended")
 	}
-	if f.readyErr != nil {
+	if f.readyErr != nil && (f.failModel == "" || f.loading.ModelID == f.failModel) {
 		f.loading = nil
 		return false, f.readyErr
 	}

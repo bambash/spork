@@ -253,6 +253,16 @@ var (
 	errSwapping = errors.New("the loaded model is about to be replaced")
 )
 
+// endedInstance is the error of a load whose instance ended before it was
+// ready. It names the instance, so the record of the request can name it.
+type endedInstance struct {
+	id  string
+	err error
+}
+
+func (e *endedInstance) Error() string { return e.err.Error() }
+func (e *endedInstance) Unwrap() error { return e.err }
+
 // LoadFailure is the error of a load on demand whose failure the fleet can
 // name: the engine failed before the model was ready, the fleet did not
 // try the load because the same load failed a short time before, or the pin
@@ -543,7 +553,7 @@ func (d *Demand) awaitReady(ctx context.Context, modelID, instanceID string) err
 		case err != nil:
 			next := d.fleet.Loading(modelID)
 			if next == "" || next == instanceID || instances >= maxFollowedInstances {
-				return fmt.Errorf("wait for the load: %w", err)
+				return fmt.Errorf("wait for the load: %w", &endedInstance{instanceID, err})
 			}
 			instanceID = next
 			instances++
@@ -677,7 +687,7 @@ func (d *Demand) swap(modelID string) error {
 		ready, err := d.fleet.Ready(id)
 		switch {
 		case err != nil:
-			return fmt.Errorf("load the model: %w", err)
+			return fmt.Errorf("load the model: %w", &endedInstance{id, err})
 		case ready:
 			return nil
 		case d.clock.Now().Sub(start) > loadLimit:
@@ -794,6 +804,10 @@ func (g *Gateway) serveLoad(w http.ResponseWriter, r *http.Request, c *call, rou
 				return
 			}
 			if err != nil {
+				var ended *endedInstance
+				if errors.As(err, &ended) {
+					c.instance = ended.id
+				}
 				var failed *LoadFailure
 				switch {
 				case errors.As(err, &failed):
@@ -864,9 +878,10 @@ func (g *Gateway) forwardLoaded(w http.ResponseWriter, r *http.Request, c *call,
 	g.forward(w, r, c, route, body, t)
 }
 
-// endLoad answers a request whose load did not lead to a ready model. A
-// stream has its status already, so it gets the error as its last event.
+// endLoad answers a request with a problem in place of a reply. A stream whose
+// head is sent gets it as its last event.
 func endLoad(w http.ResponseWriter, r *http.Request, c *call, stream bool, p problem) {
+	c.failed = p.status
 	if !stream {
 		refuse(w, r, c, p)
 		return
@@ -879,6 +894,7 @@ func endLoad(w http.ResponseWriter, r *http.Request, c *call, stream bool, p pro
 // fleet did not try, with the failure that the fleet names.
 func endFailedLoad(w http.ResponseWriter, r *http.Request, c *call, stream bool, f *LoadFailure) {
 	p := failedLoadProblem(f)
+	c.failed = p.status
 	c.code = p.code
 	if !stream {
 		writeProblemWith(w, r, p, f)

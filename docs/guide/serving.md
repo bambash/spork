@@ -127,6 +127,8 @@ a pinned model. While the model loads:
 - A streaming request gets keep-alive comments every 5 seconds, and then the reply.
 - Another request waits up to 2 minutes. It then gets the error `model_loading` with
   `Retry-After: 10`, and the load goes on.
+- If the load fails, a streaming request gets the error `model_load_failed` as its last event.
+  Another request gets it with the status 503.
 
 A request for a model of another engine gets the error `model_not_on_demand`. Load that model on the
 **Models** page first. A key with the scope `inference` cannot start a load.

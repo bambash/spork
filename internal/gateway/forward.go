@@ -142,12 +142,13 @@ func refuseUpgrade(res *http.Response) error {
 // that the client sent. CutAll of the Demand cuts the request: the reply
 // then ends as endCut says.
 func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, c *call, route string, body *heldBody, t Target) {
+	_, started := w.(startedWriter)
 	up, err := upstreamOf(t)
 	if err != nil {
 		if _, seen := g.warned.LoadOrStore(t.InstanceID, true); !seen {
 			g.log.Warn("the gateway cannot use an instance", "instance", t.InstanceID, "reason", err.Error())
 		}
-		refuse(w, r, c, unreachable)
+		endLoad(w, r, c, started, unreachable)
 		return
 	}
 
@@ -161,7 +162,7 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, c *call, route
 		})
 		defer stop()
 	}
-	f := &flow{}
+	f := &flow{call: c, started: started}
 	out := r.Clone(context.WithValue(context.WithValue(ctx, upstreamKey{}, up), flowKey{}, f))
 	out.URL.Path, out.URL.RawPath = route, ""
 	// Only the names of queryNames reach the engine. ForceQuery stays false, so
@@ -179,7 +180,6 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, c *call, route
 	out.ContentLength = body.size
 	out.TransferEncoding = nil
 
-	_, started := w.(startedWriter)
 	ew := &eventWriter{ResponseWriter: w, isEnd: endMarkerOf(route)}
 	// A server timeout must not cut a stream that is still running.
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
@@ -222,5 +222,10 @@ func (g *Gateway) upstreamFailed(w http.ResponseWriter, r *http.Request, err err
 		err = ue.Err
 	}
 	g.log.Warn("the request to an engine failed", "error", fmt.Sprint(err))
-	writeProblem(w, r, unreachable)
+	f, ok := r.Context().Value(flowKey{}).(*flow)
+	if !ok {
+		writeProblem(w, r, unreachable)
+		return
+	}
+	endLoad(w, r, f.call, f.started, unreachable)
 }
