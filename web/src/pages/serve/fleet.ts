@@ -162,14 +162,14 @@ export function canUnload(instance: Instance): boolean {
   }
 }
 
-/** Reads GET /api/v1/models while signed in. */
-export function useModels(): UseQueryResult<ModelsResponse> {
+/** Reads GET /api/v1/models while signed in and while enabled. A page that needs the list only in some states passes false in the others. */
+export function useModels(enabled = true): UseQueryResult<ModelsResponse> {
   const client = useApiClient();
   const state = useSessionState();
   return useQuery({
     queryKey: queryKeys.models,
     queryFn: ({ signal }) => client.request<ModelsResponse>("GET", "/models", { signal }),
-    enabled: state.kind === "signedIn",
+    enabled: state.kind === "signedIn" && enabled,
   });
 }
 
