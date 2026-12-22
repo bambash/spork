@@ -123,7 +123,8 @@ func TestCapabilitiesOfAFork(t *testing.T) {
 
 func TestCapabilitiesDependOnTheBuildNotTheVersion(t *testing.T) {
 	// The same help texts under another version give the same options.
-	other := New(Options{Runner: buildRunner(t, "v9.9.9", mainHelp(t), serveHelp(t)), Environ: func() []string { return nil }})
+	// The system is fixed: the options that Linux adds do not follow the version either.
+	other := New(Options{GOOS: "windows", Runner: buildRunner(t, "v9.9.9", mainHelp(t), serveHelp(t)), Environ: func() []string { return nil }})
 	got, err := other.Capabilities(context.Background(), installationOf(testRoot(t)))
 	if err != nil {
 		t.Fatal(err)
