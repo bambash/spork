@@ -1,12 +1,14 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/httpguard"
+	"github.com/bambash/spork/internal/store"
 )
 
 // writeNotAvailable answers for a route whose service this daemon does not
@@ -20,9 +22,28 @@ func writeNotAvailable(w http.ResponseWriter, feature string) {
 // writeFailure answers 500 for an error that the caller cannot correct, and
 // keeps the error for the request log. The message tells the caller what
 // failed, without the cause.
+//
+// A change that a file which cannot be read refused answers 503 with the code
+// state_unreadable. The detail names the file, and nothing was changed.
 func writeFailure(w http.ResponseWriter, err error, message string) {
 	noteError(w, err)
+	var unread *store.NotReadError
+	if errors.As(err, &unread) {
+		WriteErrorDetail(w, http.StatusServiceUnavailable, apitypes.CodeStateUnreadable, unreadMessage(unread.File),
+			map[string]any{"file": unread.File})
+		return
+	}
 	WriteError(w, http.StatusInternalServerError, apitypes.CodeInternalError, message+" The daemon log has the details.")
+}
+
+// unreadMessage is the message of a change that a file which cannot be read
+// refused. The file is the name of the file in the home folder.
+func unreadMessage(file string) string {
+	return fmt.Sprintf("Spork cannot read the file %s in its home folder, so it did not do this. "+
+		"Another program may hold the file, or your account may not have the right to read it. "+
+		"Spork did not change the file. Wait a minute and try again. "+
+		"If this error comes back, close the program that holds the file, or check its access rights. "+
+		"Do not delete the file.", file)
 }
 
 // handlePing says that this is Spork and nothing about the daemon, because

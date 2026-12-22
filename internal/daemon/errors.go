@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 
+	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/gateway"
 )
 
@@ -24,7 +25,8 @@ const (
 	CodeInvalidConfig = "invalid_config"
 	// CodeStateUnreadable: the state file of the fleet exists and cannot be
 	// read. Nothing was removed. Detail holds "file", its name in the home.
-	CodeStateUnreadable = "state_unreadable"
+	// The code is the one that the API uses for every file that cannot be read.
+	CodeStateUnreadable = apitypes.CodeStateUnreadable
 )
 
 // Error is an error of Run that reaches the user. It has a stable code.

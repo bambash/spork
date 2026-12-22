@@ -275,6 +275,21 @@ machine is busy, most often with the load of a model, which can make Windows pag
 - When `spork start` fails, it prints what the daemon wrote, and the path of the start log,
   `logs\daemon-start.log`. The daemon log is `logs\daemon.log` in the home folder.
 
+## Spork cannot read one of its files
+
+**Symptom.** The workbench or a command answers `state_unreadable` and names a file, such as
+`state\engines.json`.
+
+**Cause.** Another program holds the file, or your account cannot read it. Spork does not change
+the file until it can read it.
+
+1. Wait a minute, then do the action again. Spork reads the file again by itself.
+2. If the error comes back, close the program that holds the file, such as a backup or antivirus
+   program.
+3. Check that your account can read the file.
+
+Do not delete the file.
+
 ## An antivirus program removes `spork.exe`
 
 **Symptoms.**

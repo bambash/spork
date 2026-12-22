@@ -20,7 +20,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -178,21 +177,33 @@ type recordFile struct {
 
 // Store holds the record in memory and writes each change to its file. It
 // is safe for use by several goroutines.
+//
+// A file that exists and cannot be read is unknown. Then the store writes
+// nothing over it. Its changes that need the file are refused, and a probe
+// stays in memory until the file can be read: see readAgainLocked.
 type Store struct {
-	path string
+	// file is the record file. It is nil for a record in memory only.
+	file *store.File
 	now  func() time.Time
 	log  *slog.Logger
+	// known accepts an engine. It is nil for every engine.
+	known func(engine.ID) bool
 
 	mu       sync.Mutex
 	records  []Record
 	defaults map[engine.ID]string
+	// keep and keepSet hold the folders of the last Keep while the records
+	// were unknown. The next read that settles them applies Keep.
+	keep    []string
+	keepSet bool
 }
 
 // Open reads the record file at path. An empty path keeps the record in
-// memory only. A missing file gives an empty record. A file that cannot be
-// read, is larger than 1 MiB or is not JSON is logged, the record starts
-// empty, and the next change replaces the file. Open drops, and logs the
-// number of, every record with a folder that is not a full path, an engine
+// memory only. A missing file gives an empty record. A file that was read
+// and is damaged, is larger than 1 MiB or is not JSON is moved aside, and the
+// record starts empty. A file that cannot be read is kept as it is, and the
+// store writes nothing over it until a read settles it. Open drops, and logs
+// the number of, every record with a folder that is not a full path, an engine
 // that known does not accept, a health that Spork does not know, more than
 // 32 problems, an ID that is not RecordID of its engine and folder, an ID
 // that came before, or a place beyond MaxRecords; and every default that
@@ -202,23 +213,45 @@ func Open(path string, known func(engine.ID) bool, now func() time.Time, log *sl
 	if now == nil {
 		now = time.Now
 	}
+	var file *store.File
+	if path != "" {
+		file = store.NewFile(path, store.FileOptions{Damaged: store.MoveDamagedAside, MaxBytes: maxFileBytes, Now: now})
+	}
+	return openWith(file, known, now, log)
+}
+
+// openWith is Open with the file made by the caller. A nil file keeps the
+// record in memory only.
+func openWith(file *store.File, known func(engine.ID) bool, now func() time.Time, log *slog.Logger) *Store {
 	if log == nil {
 		log = slog.Default()
 	}
-	s := &Store{path: path, now: now, log: log, defaults: make(map[engine.ID]string)}
-	if path == "" {
+	s := &Store{file: file, now: now, log: log, known: known, defaults: make(map[engine.ID]string)}
+	if file == nil {
 		return s
 	}
 	var f recordFile
-	if err := readFile(path, &f); err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
-			log.Warn("the record of the engine copies cannot be read, so it starts empty", "error", err)
-		}
-		return s
+	err := file.Read(decodeRecords(&f))
+	var damaged *store.DamagedError
+	switch {
+	case err == nil:
+		s.take(f)
+	case errors.Is(err, fs.ErrNotExist):
+	case errors.As(err, &damaged):
+		log.Warn("the record of the engine copies is damaged, so it was moved aside and starts empty", "file", file.Name(), "moved_to", damaged.MovedTo, "error", errors.Unwrap(err))
+	default:
+		log.Warn("the record of the engine copies cannot be read, so Spork changes nothing in the file until it can", "file", file.Name(), "error", errors.Unwrap(err))
 	}
+	return s
+}
+
+// take adds the records and the defaults of f that the store can use, and
+// logs the number of the others. The caller holds the mutex, or owns the
+// store alone.
+func (s *Store) take(f recordFile) {
 	dropped := 0
 	for _, r := range f.Records {
-		if len(s.records) >= MaxRecords || !valid(r, known) || s.index(r.ID) >= 0 {
+		if len(s.records) >= MaxRecords || !valid(r, s.known) || s.index(r.ID) >= 0 {
 			dropped++
 			continue
 		}
@@ -233,15 +266,83 @@ func Open(path string, known func(engine.ID) bool, now func() time.Time, log *sl
 		dropped++
 	}
 	if dropped > 0 {
-		log.Warn("the record of the engine copies holds entries that Spork does not use", "dropped", dropped)
+		s.log.Warn("the record of the engine copies holds entries that Spork does not use", "dropped", dropped)
 	}
-	return s
+}
+
+// readAgainLocked tries the record file again when it was not read. A try
+// that settles the file joins the probes that Note kept in memory with the
+// file: the file keeps its Managed facts, its added time and its defaults, and
+// the probe takes the rest. A Keep that came meanwhile is applied, and the file
+// is written once. It does nothing for a settled file and for a store with no
+// file. The caller holds s.mu.
+func (s *Store) readAgainLocked() {
+	if s.file == nil || s.file.Unread() == nil {
+		return
+	}
+	var f recordFile
+	settled, err := s.file.Retry(decodeRecords(&f))
+	if !settled {
+		return
+	}
+	var damaged *store.DamagedError
+	switch {
+	case err == nil:
+		s.log.Info("the record of the engine copies can be read again", "file", s.file.Name())
+	case errors.Is(err, fs.ErrNotExist):
+	case errors.As(err, &damaged):
+		s.log.Warn("the record of the engine copies is damaged, so it was moved aside and starts empty", "file", s.file.Name(), "moved_to", damaged.MovedTo, "error", causeText(err))
+	}
+	probed := s.records
+	s.records = nil
+	s.defaults = make(map[engine.ID]string)
+	s.take(f)
+	for _, p := range probed {
+		i := s.index(p.ID)
+		if i < 0 {
+			if len(s.records) < MaxRecords {
+				s.records = append(s.records, p)
+			}
+			continue
+		}
+		r := s.records[i]
+		r.Root, r.Executable, r.Version = p.Root, p.Executable, p.Version
+		r.Health, r.Problems, r.Checked = p.Health, p.Problems, p.Checked
+		s.records[i] = r
+	}
+	if s.keepSet {
+		s.keepLocked(s.keep)
+		s.keep, s.keepSet = nil, false
+	}
+	if err := s.writeLocked(); err != nil {
+		s.log.Warn("save the record of the engine copies after it was read again", "file", s.file.Name(), "error", causeText(err))
+	}
+}
+
+// unreadLocked returns the *store.NotReadError of the file, or nil when the
+// records are known. The caller holds s.mu.
+func (s *Store) unreadLocked() error {
+	if s.file == nil {
+		return nil
+	}
+	return s.file.Unread()
+}
+
+// Known tries the record file again when it was not read. It returns nil when
+// the records are known, and the *store.NotReadError of the file when they are
+// not. A caller that is about to change a copy asks it first.
+func (s *Store) Known() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.readAgainLocked()
+	return s.unreadLocked()
 }
 
 // Get returns the record with the ID.
 func (s *Store) Get(copyID string) (Record, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.readAgainLocked()
 	if i := s.index(copyID); i >= 0 {
 		return s.records[i], true
 	}
@@ -252,6 +353,7 @@ func (s *Store) Get(copyID string) (Record, bool) {
 func (s *Store) Records() []Record {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.readAgainLocked()
 	return slices.Clone(s.records)
 }
 
@@ -259,6 +361,7 @@ func (s *Store) Records() []Record {
 func (s *Store) InFolder(dir string) []Record {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.readAgainLocked()
 	dir = filepath.Clean(dir)
 	var out []Record
 	for _, r := range s.records {
@@ -274,6 +377,7 @@ func (s *Store) InFolder(dir string) []Record {
 func (s *Store) Default(id engine.ID) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.readAgainLocked()
 	return s.defaults[id]
 }
 
@@ -283,17 +387,26 @@ func (s *Store) Default(id engine.ID) string {
 // know is recorded as broken. The record keeps the first 32 problems. A new
 // copy beyond MaxRecords gives ErrFull and is not recorded. When the write
 // fails, the record in memory holds the change and the error comes back.
+//
+// While the record file is unknown, the probe stays in memory and Note returns
+// no error. The file takes the probe when it can be read.
 func (s *Store) Note(id engine.ID, dir string, inst engine.Installation) (Record, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.readAgainLocked()
 	return s.noteLocked(id, dir, inst, nil)
 }
 
 // NoteManaged is Note for a copy that Spork installed: the record keeps m
-// and is not adopted.
+// and is not adopted. While the record file is unknown, it returns the
+// *store.NotReadError and changes nothing.
 func (s *Store) NoteManaged(id engine.ID, dir string, inst engine.Installation, m Managed) (Record, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.readAgainLocked()
+	if err := s.unreadLocked(); err != nil {
+		return Record{}, err
+	}
 	return s.noteLocked(id, dir, inst, &m)
 }
 
@@ -331,14 +444,24 @@ func (s *Store) noteLocked(id engine.ID, dir string, inst engine.Installation, m
 		}
 		s.records = append(s.records, r)
 	}
-	return r, s.writeLocked()
+	if s.unreadLocked() == nil {
+		return r, s.writeLocked()
+	}
+	// The probe waits in memory: the next read that settles the file writes
+	// it with the file.
+	return r, nil
 }
 
 // SetDefault makes the copy with the ID the default copy of the engine, and
-// writes the file. The copy must be a record of that engine.
+// writes the file. The copy must be a record of that engine. While the record
+// file is unknown, it returns the *store.NotReadError and changes nothing.
 func (s *Store) SetDefault(id engine.ID, copyID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.readAgainLocked()
+	if err := s.unreadLocked(); err != nil {
+		return err
+	}
 	i := s.index(copyID)
 	if i < 0 || s.records[i].Engine != id {
 		return fmt.Errorf("set the default copy of the engine %q: the record has no copy %q of it", id, copyID)
@@ -350,9 +473,28 @@ func (s *Store) SetDefault(id engine.ID, copyID string) error {
 // Keep drops the records whose folder is not one of dirs, and every default
 // that then names no record. It writes the file only when something was
 // dropped.
+//
+// While the record file is unknown, Keep writes nothing. It keeps the folders,
+// and the read that settles the file applies them.
 func (s *Store) Keep(dirs []string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.readAgainLocked()
+	changed := s.keepLocked(dirs)
+	if s.unreadLocked() != nil {
+		s.keep, s.keepSet = slices.Clone(dirs), true
+		return nil
+	}
+	if !changed {
+		return nil
+	}
+	return s.writeLocked()
+}
+
+// keepLocked drops the records whose folder is not one of dirs, and each
+// default that then names no record. It reports whether it dropped something.
+// The caller holds the mutex.
+func (s *Store) keepLocked(dirs []string) bool {
 	kept := make([]Record, 0, len(s.records))
 	for _, r := range s.records {
 		if slices.ContainsFunc(dirs, func(d string) bool { return sameFolder(filepath.Clean(d), r.Dir) }) {
@@ -367,10 +509,7 @@ func (s *Store) Keep(dirs []string) error {
 			changed = true
 		}
 	}
-	if !changed {
-		return nil
-	}
-	return s.writeLocked()
+	return changed
 }
 
 // index returns the place of the record with the ID, or -1. The caller
@@ -381,14 +520,17 @@ func (s *Store) index(copyID string) int {
 
 // writeLocked writes the file, owner only. The caller holds the mutex.
 func (s *Store) writeLocked() error {
-	if s.path == "" {
+	if s.file == nil {
 		return nil
 	}
 	records := s.records
 	if records == nil {
 		records = []Record{}
 	}
-	if err := store.WriteJSON(s.path, recordFile{Records: records, Defaults: s.defaults}, 0o600); err != nil {
+	err := s.file.Save(func(path string) error {
+		return store.WriteJSON(path, recordFile{Records: records, Defaults: s.defaults}, 0o600)
+	})
+	if err != nil {
 		return fmt.Errorf("write the record of the engine copies: %w", err)
 	}
 	return nil
@@ -410,26 +552,17 @@ func valid(r Record, known func(engine.ID) bool) bool {
 	return r.ID == RecordID(r.Engine, r.Dir)
 }
 
-// readFile reads the record file into f. A file larger than maxFileBytes
-// is an error. A missing file gives an error that satisfies
-// errors.Is(err, fs.ErrNotExist).
-func readFile(path string, f *recordFile) error {
-	file, err := os.Open(path)
-	if err != nil {
-		return err
+// decodeRecords returns the decode function of the record file. It decodes
+// into a new value and sets f only when the content is valid.
+func decodeRecords(f *recordFile) func([]byte) error {
+	return func(data []byte) error {
+		var v recordFile
+		if err := json.Unmarshal(data, &v); err != nil {
+			return fmt.Errorf("decode the record of the engine copies: %w", err)
+		}
+		*f = v
+		return nil
 	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, maxFileBytes+1))
-	if err != nil {
-		return fmt.Errorf("read the record of the engine copies: %w", err)
-	}
-	if len(data) > maxFileBytes {
-		return fmt.Errorf("read the record of the engine copies: the file is larger than %d bytes", maxFileBytes)
-	}
-	if err := json.Unmarshal(data, f); err != nil {
-		return fmt.Errorf("read the record of the engine copies: %w", err)
-	}
-	return nil
 }
 
 // sameFolder reports whether two cleaned paths name the same folder.
@@ -439,4 +572,22 @@ func sameFolder(a, b string) bool {
 		return strings.EqualFold(a, b)
 	}
 	return a == b
+}
+
+// causeText returns the cause of a failed write or read without a path, which
+// a log must not hold. A file error keeps its operation and its cause. Any other
+// error gives the text of its innermost cause.
+func causeText(err error) string {
+	var path *fs.PathError
+	var link *os.LinkError
+	switch {
+	case errors.As(err, &path):
+		return path.Op + ": " + path.Err.Error()
+	case errors.As(err, &link):
+		return link.Op + ": " + link.Err.Error()
+	}
+	for next := errors.Unwrap(err); next != nil; next = errors.Unwrap(err) {
+		err = next
+	}
+	return err.Error()
 }

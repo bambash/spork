@@ -53,6 +53,12 @@ func (h *installHost) Copies(id engine.ID) ([]enginemgr.Record, string) {
 	return h.installs.copiesOf(id)
 }
 
+// RecordsKnown returns the error of the record file when the file cannot be
+// read, and nil when the records are known.
+func (h *installHost) RecordsKnown() error {
+	return h.installs.records.Known()
+}
+
 // Register adds the folder of a new managed copy to engines.dirs and
 // records the copy.
 func (h *installHost) Register(ctx context.Context, id engine.ID, dir string, inst engine.Installation, m enginemgr.Managed) (enginemgr.Record, error) {
@@ -185,6 +191,11 @@ func (f *foundInstalls) holdsRecord(dir string) bool {
 func (f *engineFolderSettings) addManaged(ctx context.Context, id engine.ID, dir string, inst engine.Installation, m enginemgr.Managed) (enginemgr.Record, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	// The folder is added to engines.dirs before the record is written. The
+	// add waits for a record that can be read, so nothing changes first.
+	if err := f.installs.records.Known(); err != nil {
+		return enginemgr.Record{}, err
+	}
 	clean := filepath.Clean(dir)
 	saved, err := config.Update(ctx, f.layout.ConfigFile(), func(c *config.Config) error {
 		if slices.ContainsFunc(cleanFolders(c.Engines.Dirs), func(d string) bool { return sameFolder(d, clean) }) {

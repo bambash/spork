@@ -190,6 +190,11 @@ type fakeHost struct {
 	panicDriver bool
 	// busy is the answer of Busy.
 	busy bool
+	// recordsUnknown is the answer of RecordsKnown when it is not nil: the
+	// record file is not read.
+	recordsUnknown error
+	// recordsChecks counts the calls of RecordsKnown.
+	recordsChecks int
 }
 
 var _ Host = (*fakeHost)(nil)
@@ -198,6 +203,13 @@ func (h *fakeHost) Copies(engine.ID) ([]Record, string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return slices.Clone(h.records), h.defaultID
+}
+
+func (h *fakeHost) RecordsKnown() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.recordsChecks++
+	return h.recordsUnknown
 }
 
 func (h *fakeHost) Register(_ context.Context, id engine.ID, dir string, inst engine.Installation, m Managed) (Record, error) {

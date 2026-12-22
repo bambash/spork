@@ -211,6 +211,8 @@ where the table says otherwise. The wire types are in
 
 A route of a service that this daemon does not have answers 503 with the code `not_available`.
 
+A change that needs the prep state or the engine records while Spork cannot read that file answers 503 with the code `state_unreadable`. `detail.file` names the file. Nothing changes.
+
 `POST /api/v1/fleet/instances` takes `replace`, the ID of the loaded instance. Spork answers 202 with the state `queued`, waits until the replies end, unloads that model, and loads the new one. `DELETE` on the new ID cancels it.
 
 | Code | Status | Meaning |
