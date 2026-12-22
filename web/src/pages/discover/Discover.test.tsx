@@ -242,6 +242,17 @@ describe("Discover tab", () => {
     expect(history).toEqual(["/models/discover"]);
   });
 
+  test("a name that the daemon refuses is not the heading: the heading is Repo, and the message and Back to the results are there", async () => {
+    const daemon = hubDaemon();
+    daemon.refuseHub = { status: 400, code: "invalid_request", message: "A repo name is an owner and a name, with no spaces." };
+    await renderDiscover(daemon, undefined, "/discover?repo=a%20sentence%20with%20spaces");
+
+    expect(await screen.findByText("A repo name is an owner and a name, with no spaces.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Repo", level: 2 })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Back to the results" })).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("a sentence with spaces");
+  });
+
   test("an address with a repo and no Hub client shows the notice of the search", async () => {
     const daemon = new FakeDaemon();
     await renderDiscover(daemon, undefined, "/discover?repo=owner/model");

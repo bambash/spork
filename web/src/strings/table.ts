@@ -1439,7 +1439,7 @@ export const table = {
   "discover.results.title": "Results",
   "discover.results.caption": "Repos on the Hugging Face Hub",
   "discover.results.idle.title": "No search yet",
-  "discover.results.idle.hint": "Type a search, pick a format, and press Search. Spork asks the Hub only then.",
+  "discover.results.idle.hint": "Type a search, pick a format, and press Search. Spork asks the Hub when you search or open a repo.",
   "discover.results.searching": "Searching the Hub",
   "discover.results.empty.title": "No repo matches",
   "discover.results.empty.hint": "Try fewer words, or another format.",

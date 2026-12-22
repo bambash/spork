@@ -2,7 +2,8 @@ import { useEffect, useId, useRef, type ReactNode } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
 
 import { useMeta } from "../../api/provider";
-import { HubChoiceCheckpoint, HubFileProjector, type HubCard, type HubChoice, type HubRepo } from "../../api/types.gen";
+import { CodeInvalidRequest, HubChoiceCheckpoint, HubFileProjector, type HubCard, type HubChoice, type HubRepo } from "../../api/types.gen";
+import { ApiError } from "../../api/errors";
 import { useT, type StringKey } from "../../strings";
 import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
@@ -66,14 +67,20 @@ export function RepoView({ repo, onBack, after, noMainFolder = false, folderPend
     facts = <RepoFacts repo={detail.data} />;
   }
 
+  // The daemon refuses a name that is not a repo ID. The name then stays out of the page: the heading is the fixed word Repo.
+  const refused = detail.isError && detail.error instanceof ApiError && detail.error.code === CodeInvalidRequest;
+  const heading = <Section title={refused ? t("discover.col.repo") : repo}>{facts}</Section>;
+  const backButton = (
+    <div>
+      <Button ref={back} onClick={onBack}>
+        {t("action.backToResults")}
+      </Button>
+    </div>
+  );
   return (
     <div className={styles.discover}>
-      <div>
-        <Button ref={back} onClick={onBack}>
-          {t("action.backToResults")}
-        </Button>
-      </div>
-      <Section title={repo}>{facts}</Section>
+      {refused ? heading : backButton}
+      {refused ? backButton : heading}
       {detail.isSuccess ? (
         <>
           <Section title={t("discover.choices.title")}>

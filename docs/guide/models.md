@@ -139,8 +139,8 @@ To see the numbers, open **Memory fit**. The check does not cover the disk space
 ## Search Hugging Face
 
 1. Open the **Discover** tab of the **Models** page.
-2. Under **Search the Hugging Face Hub**, type a search and select **Search**. Spork asks the Hub only
-   when you search. To filter by format, task, or order, open **Search options** first.
+2. Under **Search the Hugging Face Hub**, type a search and select **Search**. Spork asks the Hub when
+   you search. To filter by format, task, or order, open **Search options** first.
 3. Open a result to see its model card and its **Choices**: the files or sets of files that you can
    download.
 

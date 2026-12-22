@@ -8,6 +8,7 @@ import { ApiProvider } from "../../api/provider";
 import {
   EngineChecksumSigned,
   EngineRepoNotAccepted,
+  EngineRepoVerified,
   EngineReleaseBlockedNotAccepted,
   type Engine,
   type EngineInstall,
@@ -187,13 +188,20 @@ describe("Engines", () => {
     expect(screen.getByRole("button", { name: /^llama\.cpp/ })).toHaveAttribute("aria-expanded", "true");
   });
 
-  test("an address of the newest release, or of an installed one, names no other version", async () => {
+  test.each([
+    ["0.12.0", "the newest release"],
+    ["0.10.0", "an installed release"],
+  ])("an address of %s (%s) names no other version", async (version) => {
     const daemon = machineDaemon();
     daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
     daemon.engineReleases.llamacpp = llamaReleases([llamaRelease("0.12.0"), llamaRelease("0.10.0", true)]);
-    await renderEngines(daemon, false, "/models/engines?engine=llamacpp&version=0.12.0");
-    await waitFor(() => expect(screen.getByRole("button", { name: /^llama\.cpp/ })).toHaveAttribute("aria-expanded", "true"));
-    await waitFor(() => expect(screen.queryByText(/This address names another version/)).not.toBeInTheDocument());
+    // The releases are offered only for a repository with a channel.
+    daemon.engineRepositories.llamacpp = { ...(daemon.engineRepositories.llamacpp as EngineRepository), has_channel: true, trust: EngineRepoVerified };
+    await renderEngines(daemon, false, `/models/engines?engine=llamacpp&version=${version}`);
+    // The line can come only with the releases. The newest release is drawn only once they are read.
+    expect(await screen.findByText(/^Latest release of example\/llama\.cpp: 0\.12\.0\./)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^llama\.cpp/ })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.queryByText(/This address names another version/)).not.toBeInTheDocument();
   });
 
   test("closing the row removes the engine from the address, keeps the theme, and adds no history entry", async () => {

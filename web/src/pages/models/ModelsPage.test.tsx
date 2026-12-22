@@ -242,7 +242,11 @@ describe("the Models page", () => {
     expect(await screen.findByRole("table", { name: "Repos on the Hugging Face Hub" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "mapleworks/heron-7b-gguf" }));
+    // The button takes one step back in the history. A replace would leave the results entry behind.
+    const back = vi.spyOn(window.history, "back");
     await user.click(await screen.findByRole("button", { name: "Back to the results" }));
+    expect(back).toHaveBeenCalledTimes(1);
+    back.mockRestore();
     await waitFor(() => expect(window.location.search).toBe(""));
     expect(await screen.findByRole("table", { name: "Repos on the Hugging Face Hub" })).toBeInTheDocument();
     expect(current.daemon.hubRequests.filter((request) => request.path === "/api/v1/hub/search")).toHaveLength(1);

@@ -7,13 +7,14 @@ import { memoryLocation } from "wouter/memory-location";
 import { App } from "../App";
 import {
   EngineChecksumSigned,
+  type Engine,
   type EngineInstall,
   type EngineRelease,
   type EngineReleases,
   type NotificationEntry,
 } from "../api/types.gen";
 import { signedInApi, type TestApi } from "../test/api";
-import { FakeDaemon, fakeMeta, fakeNotification } from "../test/fakeDaemon";
+import { FakeDaemon, fakeEngine, fakeMeta, fakeNotification } from "../test/fakeDaemon";
 
 let current: TestApi;
 
@@ -569,4 +570,35 @@ describe("the update notice of an engine that needs a confirmation", () => {
     expect(within(region).getByRole("link", { name: "View" })).toBeInTheDocument();
     expect(daemon.installRequests).toEqual([]);
   });
+
+  test("View opens the row of the engine that the notice names, on the Engines tab", async () => {
+    const daemon = withNotifications();
+    daemon.engines = [fakeEngine, llamaEngine];
+    daemon.engineReleases.llamacpp = {
+      channel: "", engine: "llamacpp", platform: "windows-arm64", checked_at: null, check_error: "",
+      default_version: "", repository: "example/llama.cpp", trust: "verified", default_comparable: false,
+      latest: "", can_install: false,
+      install: { advanced: false, needs_confirm: false, download_bytes: 0, disk_bytes: 0, minutes: 0, hosts: [], unpinned_packages: false },
+      releases: [],
+    };
+    daemon.notifications = [
+      updateNote({
+        id: "n-llama",
+        params: { engine: "llamacpp", engine_name: "llama.cpp", version: "0.10.0", current_version: "0.9.0" },
+      }),
+    ];
+    await renderApp(daemon);
+    const region = await popupRegion();
+    const user = userEvent.setup();
+    await user.click(await within(region).findByRole("link", { name: "View" }));
+
+    const row = await screen.findByRole("button", { name: /^llama\.cpp/ });
+    await waitFor(() => expect(row).toHaveAttribute("aria-expanded", "true"));
+  });
 });
+
+/** An engine that the notice names. Invented values. */
+const llamaEngine: Engine = {
+  id: "llamacpp", name: "llama.cpp", formats: ["gguf"], state: "working", folder: "/engines/llama",
+  program: "/engines/llama/llama-server", version: "0.9.0", problem: "", installations: [],
+};

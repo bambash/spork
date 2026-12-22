@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 
 import { translate, type StringVars, type Translate } from "../strings";
 import { fakeNotification } from "../test/fakeDaemon";
+import { engineAddressOf } from "../pages/engines/engineAddress";
 import { actionViewOf, targetPath, textOf } from "./kinds";
 
 const t: Translate = (key, vars?: StringVars) => translate(key, false, vars);
@@ -119,6 +120,8 @@ describe("the engine update notice", () => {
       params: { engine: "basalt", engine_name: "Basalt", version: "0.10.0", current_version: "0.9.0" },
     });
     expect(targetPath(entry)).toBe("/models/engines?engine=basalt&version=0.10.0");
+    // The Engines tab reads the query of the link: the link and the tab must name the same engine and version.
+    expect(engineAddressOf(targetPath(entry)!.split("?")[1]!)).toEqual({ engine: "basalt", version: "0.10.0" });
   });
 
   test("knows the engine install action", () => {
