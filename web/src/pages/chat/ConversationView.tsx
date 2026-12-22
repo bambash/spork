@@ -43,6 +43,8 @@ export interface ConversationViewProps {
   /** The settings of the conversation, and the function that sets them. */
   readonly settings: ConversationSettings;
   readonly onSettings: (settings: ConversationSettings) => void;
+  /** True when the chosen model can answer without thinking. The box then shows the switch. */
+  readonly thinkingSwitch: boolean;
   /** Drawn above the box: a notice of a save, or the reason that nothing can be sent. */
   readonly note?: ReactNode;
   /** True when the box takes the focus, such as after a new conversation. */
@@ -72,6 +74,7 @@ export function ConversationView({
   onChooseModel,
   settings,
   onSettings,
+  thinkingSwitch,
   note,
   takeFocus,
   focusIfFree,
@@ -224,6 +227,7 @@ export function ConversationView({
           onChooseModel={onChooseModel}
           settings={settings}
           onSettings={onSettings}
+          thinkingSwitch={thinkingSwitch}
           editing={editing}
           onCancelEdit={onCancelEdit}
         />

@@ -149,6 +149,33 @@ describe("the chat page with the store", () => {
     expect(screen.getByText("Stopped. The text above is what the model wrote before the stop.")).toBeInTheDocument();
   });
 
+  test("the switch survives a reload of the conversation, and a model without it gets no field", async () => {
+    const { daemon, chats } = readyStore();
+    daemon.instances = [fakeInstance({ state: "ready", progress: 1, ready_at: "2026-01-01T00:00:03Z", load_seconds: 3, thinking_switch: true })];
+    const stored = chats.add({
+      title: "Quiet",
+      model: "Demo Chat 1B",
+      settings: { instructions: "", temperature: null, max_tokens: null, thinking_off: true },
+    });
+    daemon.chatHandler = () => new Response(chatEvent(textChunk("Ok")) + chatEnd(1), { status: 200, headers: { "Content-Type": "text/event-stream" } });
+    await renderAt(daemon, chats, `/chat/${stored.id}`);
+
+    expect(await screen.findByRole("switch", { name: "Thinking" })).not.toBeChecked();
+    await say("Hello");
+    await waitFor(() => expect(daemon.chats.at(-1)).toMatchObject({ reasoning_effort: "none" }));
+
+    // The model loses the switch: no field is sent, and the stored choice stays.
+    act(() => {
+      daemon.instances = [fakeInstance({ state: "ready", progress: 1, ready_at: "2026-01-01T00:00:03Z", load_seconds: 3, thinking_switch: false })];
+      daemon.publish("fleet.instance", daemon.instances[0]);
+    });
+    await waitFor(() => expect(screen.queryByRole("switch", { name: "Thinking" })).not.toBeInTheDocument());
+    await say("Again");
+    await waitFor(() => expect(daemon.chats).toHaveLength(2));
+    expect(daemon.chats.at(-1)).not.toHaveProperty("reasoning_effort");
+    expect(chats.conversations.get(stored.id)?.settings).toMatchObject({ thinking_off: true });
+  });
+
   test("a reload of a conversation puts the focus in the message box", async () => {
     const { daemon, chats } = readyStore();
     const stored = chats.add({
