@@ -1006,6 +1006,7 @@ export const table = {
   "engines.unknown": "Not known",
   "engines.notFound.hint": "Install it here, or use a copy that is already on this machine.",
   "engines.notFound.copyOnly": "Spork uses a copy that is already on this machine.",
+  "engines.notHere": "Spork does not install {engine} on this system yet.",
   "engines.release.openAccept": "Open Details and sources to accept the repository",
   "engines.models": "Models on this machine for this engine: {count}",
   "engines.openModelsTab": "Open the On this machine tab",

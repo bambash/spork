@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 
@@ -261,6 +261,9 @@ describe("the address moves the view once more when the page settles", () => {
     const daemon = machineDaemon();
     daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
     daemon.engineReleases.basalt = { ...llamaReleases([]), engine: "basalt", repository: "example/basalt", checked_at: "2026-01-01T00:00:00Z" };
+    // Both engines have a channel, so both rows read their releases.
+    daemon.engineRepositories.llamacpp = { ...(daemon.engineRepositories.llamacpp as EngineRepository), has_channel: true };
+    daemon.engineRepositories.vllm = { ...(daemon.engineRepositories.vllm as EngineRepository), has_channel: true };
     // Two gates. The first holds the repository and the installs of both rows; the second holds the releases of vLLM alone, so only that read is out after the first gate opens.
     const first = holdPaths(daemon, ["/engines/llamacpp/repository", "/engines/llamacpp/installs", "/engines/vllm/installs"]);
     const second = holdPaths(daemon, ["/engines/vllm/releases"]);
@@ -291,6 +294,7 @@ describe("the address moves the view once more when the page settles", () => {
       ...(daemon.engineRepositories.llamacpp as EngineRepository),
       problem: "The config file names a repository for llamacpp that Spork cannot follow.",
     };
+    daemon.engineRepositories.vllm = { ...(daemon.engineRepositories.vllm as EngineRepository), has_channel: true };
     const held = holdPaths(daemon, ["/engines/llamacpp/repository"]);
     // The record of the row above, read at each scroll of the page.
     const llamaAtScroll: (string | null)[] = [];
@@ -355,8 +359,6 @@ function machineDaemon(): FakeDaemon {
 describe("Engines", () => {
   test("shows one card per engine with what Spork found, Basalt first", async () => {
     const daemon = machineDaemon();
-    daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
-    daemon.engineReleases.vllm = vllmAdvanced;
     await renderEngines(daemon);
     const recommended = await screen.findByRole("region", { name: "Recommended engine" });
     expect(within(recommended).getByRole("group", { name: "Basalt" })).toBeInTheDocument();
@@ -384,7 +386,6 @@ describe("Engines", () => {
 
     const vllmCard = screen.getByRole("group", { name: /^vLLM/ });
     expect(screen.getByRole("button", { name: /^vLLM Not found/ })).toBeInTheDocument();
-    expect(await within(vllmCard).findByText("Advanced")).toBeInTheDocument();
     expect(within(vllmCard).getByText(/Spork uses a copy that is already on this machine/)).toBeInTheDocument();
     expect(within(vllmCard).queryByText("Folder")).not.toBeInTheDocument();
 
@@ -761,6 +762,8 @@ describe("the Advanced badge", () => {
   test("shows the Advanced badge for an engine whose facts say advanced", async () => {
     const daemon = machineDaemon();
     daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
+    // vLLM has a channel here, so its row stays with its badge.
+    daemon.engineRepositories.vllm = { ...(daemon.engineRepositories.vllm as EngineRepository), has_channel: true };
     daemon.engineReleases.vllm = vllmAdvanced;
     await renderEngines(daemon);
     const vllmCard = await screen.findByRole("group", { name: /^vLLM/ });
@@ -802,7 +805,10 @@ describe("the default view", () => {
     daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
     // llama.cpp is accepted, so its row starts closed and counts nothing. Its releases are read too: a read that fails would open the row.
     daemon.engineRepositories.llamacpp = { ...(daemon.engineRepositories.llamacpp as EngineRepository), has_channel: true, trust: "accepted" };
+    daemon.engineRepositories.vllm = { ...(daemon.engineRepositories.vllm as EngineRepository), has_channel: true };
     daemon.engineReleases.llamacpp = llamaReleases([]);
+    // vLLM reads its releases too, and a read with no answer would open its row.
+    daemon.engineReleases.vllm = { ...llamaReleases([]), engine: "vllm", repository: "example/vllm" };
     const user = userEvent.setup();
     await renderEngines(daemon, false);
     const others = await screen.findByRole("region", { name: "Other engines" });
@@ -823,7 +829,6 @@ describe("the default view", () => {
 
   test("Engine folders is closed, and the link in a card that is Not found opens it", async () => {
     const daemon = machineDaemon();
-    daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
     const user = userEvent.setup();
     await renderEngines(daemon, false);
     expect(await screen.findByRole("button", { name: "Engine folders", expanded: false })).toBeInTheDocument();
@@ -1223,5 +1228,114 @@ describe("the licence of Basalt in its details", () => {
     // The closed details stay in the page, hidden: the line is there but not visible.
     expect(screen.queryByRole("link", { name: "Sources and licences" })).not.toBeInTheDocument();
     expect(screen.getByText("Licence: MIT.")).not.toBeVisible();
+  });
+});
+
+describe("an engine that Spork does not install on this system", () => {
+  // jsdom has no layout, so the scroll is a spy on the element, as in the address tests above.
+  const scroll = vi.fn();
+  const element = Element.prototype as { scrollIntoView?: unknown };
+  /** The line of vLLM, with the words of the page. */
+  const LINE = "Spork does not install vLLM on this system yet.";
+
+  beforeEach(() => {
+    element.scrollIntoView = scroll;
+  });
+
+  afterEach(() => {
+    delete element.scrollIntoView;
+    scroll.mockClear();
+  });
+
+  test("shows one line and no row", async () => {
+    const daemon = machineDaemon();
+    installFeature(daemon);
+    await renderEngines(daemon, false);
+    const others = await screen.findByRole("region", { name: "Other engines" });
+    const line = await within(others).findByText(LINE);
+    expect(line.tagName).toBe("P");
+    expect(line).toHaveAttribute("id", "engine-vllm");
+    expect(line).toHaveAttribute("tabindex", "-1");
+    // The line holds no button, link or badge.
+    expect(line.querySelector("button, a, [role='button']")).toBeNull();
+    expect(within(others).queryByRole("button", { name: /^vLLM/ })).not.toBeInTheDocument();
+    expect(within(others).queryByRole("link", { name: "Use a copy that is already on this machine" })).not.toBeInTheDocument();
+    expect(within(others).queryByText("Not found")).not.toBeInTheDocument();
+    expect(document.querySelectorAll('[id="engine-vllm"]')).toHaveLength(1);
+    // llama.cpp has a copy that was found, so it keeps its row.
+    expect(within(others).getByRole("button", { name: /^llama\.cpp/ })).toBeInTheDocument();
+  });
+
+  test("a copy that was found keeps its row", async () => {
+    const daemon = machineDaemon();
+    installFeature(daemon);
+    await renderEngines(daemon, false);
+    const others = await screen.findByRole("region", { name: "Other engines" });
+    // The repository of llama.cpp has no channel here, and its read has answered.
+    await waitFor(() => expect(current?.api.queries.getQueryState(["engines.repository", "llamacpp"])?.status).toBe("success"));
+    expect(within(others).getByRole("button", { name: /^llama\.cpp/ })).toBeInTheDocument();
+    expect(within(others).queryByText("Spork does not install llama.cpp on this system yet.")).not.toBeInTheDocument();
+  });
+
+  test("with a channel, the row and its badge stay", async () => {
+    const daemon = machineDaemon();
+    installFeature(daemon);
+    daemon.engineRepositories.vllm = { ...(daemon.engineRepositories.vllm as EngineRepository), has_channel: true, trust: "accepted" };
+    daemon.engineReleases.vllm = vllmAdvanced;
+    await renderEngines(daemon);
+    const vllmCard = screen.getByRole("group", { name: /^vLLM/ });
+    expect(screen.getByRole("button", { name: /^vLLM Not found/ })).toBeInTheDocument();
+    expect(await within(vllmCard).findByText("Advanced")).toBeInTheDocument();
+    expect(within(vllmCard).getByRole("link", { name: "Use a copy that is already on this machine" })).toBeInTheDocument();
+    expect(screen.queryByText(LINE)).not.toBeInTheDocument();
+  });
+
+  test("without the install feature the row stays", async () => {
+    await renderEngines(machineDaemon(), false);
+    const others = await screen.findByRole("region", { name: "Other engines" });
+    expect(within(others).getByRole("button", { name: /^vLLM/ })).toBeInTheDocument();
+    expect(screen.queryByText(LINE)).not.toBeInTheDocument();
+  });
+
+  test("the line is not shown while the repository read is pending", async () => {
+    const daemon = machineDaemon();
+    installFeature(daemon);
+    const held = holdPaths(daemon, ["/engines/vllm/repository"]);
+    await renderHeld(daemon, held.fetch, "/models/engines");
+    const others = await screen.findByRole("region", { name: "Other engines" });
+    expect(within(others).getByRole("button", { name: /^vLLM/ })).toBeInTheDocument();
+    expect(screen.queryByText(LINE)).not.toBeInTheDocument();
+
+    held.release();
+    await within(others).findByText(LINE);
+    expect(within(others).queryByRole("button", { name: /^vLLM/ })).not.toBeInTheDocument();
+  });
+
+  test("the line is not shown when the repository read failed, and the row shows its notice", async () => {
+    const daemon = machineDaemon();
+    installFeature(daemon);
+    daemon.failRepositoryRead = true;
+    await renderEngines(daemon, false);
+    const others = await screen.findByRole("region", { name: "Other engines" });
+    await waitFor(() => expect(within(others).getAllByRole("button", { name: "Try again" })).toHaveLength(2));
+    expect(screen.queryByText(LINE)).not.toBeInTheDocument();
+    expect(within(others).getByRole("button", { name: /^vLLM/ })).toBeInTheDocument();
+  });
+
+  test("an address of the engine moves to the line and gives it the focus", async () => {
+    const daemon = machineDaemon();
+    installFeature(daemon);
+    const held = holdPaths(daemon, ["/engines/vllm/repository"]);
+    await renderHeld(daemon, held.fetch, "/models/engines?engine=vllm");
+    // While the read is out, the row holds the focus of the first move.
+    const row = await screen.findByRole("button", { name: /^vLLM/ });
+    await waitFor(() => expect(row).toHaveFocus());
+    expect(scroll).toHaveBeenCalledTimes(1);
+
+    held.release();
+    const line = await screen.findByText(LINE);
+    await waitFor(() => expect(line).toHaveFocus());
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(2));
+    expect(line).toHaveAttribute("id", "engine-vllm");
   });
 });

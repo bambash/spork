@@ -36,8 +36,10 @@ import {
   type EngineInstallRequest,
   type EngineRelease,
   type EngineReleases,
+  type EngineRepository,
 } from "../../api/types.gen";
 import type { StringKey } from "../../strings";
+import { notInstalledHere } from "./repoData";
 
 /** The name of the install routes in the features of the meta. */
 export const ENGINE_INSTALL_FEATURE = "engine_install";
@@ -95,7 +97,9 @@ export function useEngineInstalls(engineId: string, enabled = true): UseQueryRes
  * given engine have answered or failed. It only looks at the cache and asks
  * for nothing: the rows and the card make the reads. A read that is absent,
  * pending or disabled holds the report, so nothing settles before it was asked
- * and answered.
+ * and answered. An engine whose repository says that Spork cannot install it
+ * here holds the report by its repository alone: the page shows it as one
+ * line, and it reads no releases or installs for it.
  */
 export function useEngineReadsAnswered(engineIds: readonly string[]): boolean {
   const queryClient = useQueryClient();
@@ -103,12 +107,19 @@ export function useEngineReadsAnswered(engineIds: readonly string[]): boolean {
   // The batch puts this change in the same render as the rows that show the read.
   const subscribe = useCallback((onChange: () => void) => cache.subscribe(notifyManager.batchCalls(onChange)), [cache]);
   return useSyncExternalStore(subscribe, () =>
-    engineIds.every((id) =>
-      [queryKeys.engineRepository, queryKeys.engineReleases, queryKeys.engineInstalls].every((key) => {
+    engineIds.every((id) => {
+      const answered = (key: readonly string[]): boolean => {
         const status = queryClient.getQueryState([...key, id])?.status;
         return status === "success" || status === "error";
-      }),
-    ),
+      };
+      if (!answered(queryKeys.engineRepository)) {
+        return false;
+      }
+      return (
+        notInstalledHere(queryClient.getQueryData<EngineRepository>([...queryKeys.engineRepository, id])) ||
+        (answered(queryKeys.engineReleases) && answered(queryKeys.engineInstalls))
+      );
+    }),
   );
 }
 
