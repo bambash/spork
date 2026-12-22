@@ -2,8 +2,7 @@ import { useEffect, useId, useRef, type ReactNode } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
 
 import { useMeta } from "../../api/provider";
-import { CodeInvalidRequest, HubChoiceCheckpoint, HubFileProjector, type HubCard, type HubChoice, type HubRepo } from "../../api/types.gen";
-import { ApiError } from "../../api/errors";
+import { HubChoiceCheckpoint, HubFileProjector, type HubCard, type HubChoice, type HubRepo } from "../../api/types.gen";
 import { useT, type StringKey } from "../../strings";
 import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
@@ -18,6 +17,7 @@ import { messageOf } from "../serve/Serve";
 import { kindKey, useHubCard, useHubRepo } from "./discoverData";
 import { DOWNLOADS_FEATURE, downloadRequest, inList, useAddDownload, useHubDownloads } from "./downloadData";
 import { ModelCard } from "./ModelCard";
+import { isRepoID } from "./repoAddress";
 import styles from "./Discover.module.css";
 
 /** Props of the view of one repo. */
@@ -67,8 +67,6 @@ export function RepoView({ repo, onBack, after, noMainFolder = false, folderPend
     facts = <RepoFacts repo={detail.data} />;
   }
 
-  // The daemon refuses a name that is not a repo ID. The name then stays out of the page: the heading is the fixed word Repo.
-  const refused = detail.isError && detail.error instanceof ApiError && detail.error.code === CodeInvalidRequest;
   return (
     <div className={styles.discover}>
       <div>
@@ -76,7 +74,8 @@ export function RepoView({ repo, onBack, after, noMainFolder = false, folderPend
           {t("action.backToResults")}
         </Button>
       </div>
-      <Section title={refused ? t("discover.col.repo") : repo} className={styles.repoHeading}>
+      {/* An address can hold any text. Only a text with the shape of a repo ID is drawn as the name. */}
+      <Section title={isRepoID(repo) ? repo : t("discover.col.repo")} className={styles.repoHeading}>
         {facts}
       </Section>
       {detail.isSuccess ? (

@@ -143,7 +143,8 @@ function OpenDialog({
         element.close();
       }
       if (previous?.isConnected) {
-        previous.focus();
+        // The page did not scroll behind the dialog, so the control is where it was. A control in the masthead would else pull the page up.
+        previous.focus({ preventScroll: true });
       }
     };
   }, [initialFocus]);

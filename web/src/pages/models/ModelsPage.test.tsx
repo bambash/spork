@@ -279,6 +279,66 @@ describe("the Models page", () => {
     expect(document.getElementById("engine-llamacpp-button")).toHaveAttribute("aria-expanded", "true");
   });
 
+  describe("a step through the history", () => {
+    // jsdom has no layout. The spy records each move that the page makes to an engine.
+    const scrollIntoView = vi.fn();
+    const element = Element.prototype as { scrollIntoView?: unknown };
+
+    beforeEach(() => {
+      scrollIntoView.mockClear();
+      element.scrollIntoView = scrollIntoView;
+    });
+
+    afterEach(() => {
+      delete element.scrollIntoView;
+    });
+
+    test("Back to an engine address opens the row, and the title takes the focus", async () => {
+      current.daemon.engines = [fakeEngine, llama];
+      renderBrowserAt("/models/engines?engine=llamacpp");
+      await waitFor(() => expect(document.getElementById("engine-llamacpp-button")).toHaveFocus());
+
+      fireEvent.click(screen.getByRole("link", { name: "Doctor" }));
+      await waitFor(() => expect(window.location.pathname).not.toBe("/models/engines"));
+      scrollIntoView.mockClear();
+
+      act(() => {
+        window.history.back();
+      });
+      await waitFor(() =>
+        expect(document.getElementById("engine-llamacpp-button")).toHaveAttribute("aria-expanded", "true"),
+      );
+      await act(async () => {});
+      expect(pageHeading()).toHaveFocus();
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    });
+
+    test("Back between two engine addresses leaves the focus", async () => {
+      current.daemon.engines = [fakeEngine, llama];
+      renderBrowserAt("/models/engines");
+      await screen.findByRole("button", { name: /^llama\.cpp/ });
+
+      act(() => {
+        window.history.pushState(null, "", "/models/engines?engine=llamacpp");
+      });
+      await waitFor(() => expect(document.getElementById("engine-llamacpp-button")).toHaveFocus());
+      act(() => {
+        window.history.pushState(null, "", "/models/engines?engine=fake");
+      });
+      const card = document.getElementById("engine-fake");
+      await waitFor(() => expect(card).toHaveFocus());
+
+      act(() => {
+        window.history.back();
+      });
+      await waitFor(() =>
+        expect(document.getElementById("engine-llamacpp-button")).toHaveAttribute("aria-expanded", "true"),
+      );
+      await act(async () => {});
+      expect(card).toHaveFocus();
+    });
+  });
+
   test("an address below the Models page that no tab has says that no page has this address", () => {
     renderBrowserAt("/models/no-such-tab");
     expect(pageHeading()).toHaveTextContent("Page not found");

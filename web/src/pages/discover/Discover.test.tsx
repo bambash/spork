@@ -236,10 +236,59 @@ describe("Discover tab", () => {
 
     expect(await screen.findByText("The repo could not be read.")).toBeInTheDocument();
     expect(screen.getByText("The Hub has no repo with this name.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "owner/missing", level: 2 })).toBeInTheDocument();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Back to the results" }));
     expect(screen.getByRole("search", { name: "Search the Hub" })).toBeInTheDocument();
     expect(history).toEqual(["/models/discover"]);
+  });
+
+  test.each([
+    [503, "hub_offline", "The Hub is not reachable."],
+    [429, "hub_rate_limited", "The Hub asks Spork to wait a while."],
+  ])("a name that is not a repo ID is never the heading, after %s %s", async (status, code, message) => {
+    const daemon = hubDaemon();
+    daemon.refuseHub = { status, code, message };
+    await renderDiscover(daemon, undefined, "/discover?repo=a%20sentence%20with%20spaces");
+
+    expect(await screen.findByText("The repo could not be read.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Repo", level: 2 })).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("a sentence with spaces");
+  });
+
+  test("the heading is Repo while a name that is not a repo ID is read", async () => {
+    const daemon = hubDaemon();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const fetch: FetchOf = async (input, init) => {
+      if (new URL(input, "http://localhost").pathname === "/api/v1/hub/repo") {
+        await gate;
+      }
+      return daemon.fetch(input, init);
+    };
+    await renderDiscover(daemon, fetch, "/discover?repo=a%20sentence%20with%20spaces");
+
+    expect(await screen.findByText("Reading the repo")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Repo", level: 2 })).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("a sentence with spaces");
+
+    release();
+    await waitFor(() => expect(screen.queryByText("Reading the repo")).not.toBeInTheDocument());
+    expect(screen.getByRole("heading", { name: "Repo", level: 2 })).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("a sentence with spaces");
+  });
+
+  test("one line says when Spork asks the Hub", async () => {
+    await renderDiscover(hubDaemon());
+
+    expect(
+      screen.getByText(
+        "Spork sends the search text and the filters to the Hugging Face Hub when you press Search, and the name of a repo when you open it.",
+      ),
+    ).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("Spork asks the Hub when");
   });
 
   test("a name that the daemon refuses is not the heading: the heading is Repo, and the message and Back to the results are there", async () => {

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { FROM_RESULTS, isFromResults, repoOf } from "./repoAddress";
+import { FROM_RESULTS, isFromResults, isRepoID, repoOf } from "./repoAddress";
 
 describe("repoOf", () => {
   test.each([
@@ -24,5 +24,36 @@ describe("isFromResults", () => {
     expect(isFromResults("results")).toBe(false);
     expect(isFromResults({ from: "bookmark" })).toBe(false);
     expect(isFromResults({ other: 1 })).toBe(false);
+  });
+});
+
+describe("isRepoID", () => {
+  test.each([
+    "mapleworks/heron-7b.gguf",
+    "a/b",
+    "A_1/b_2",
+    `a/${"b".repeat(94)}`,
+  ])("reads %j as a repo ID", (text) => {
+    expect(isRepoID(text)).toBe(true);
+  });
+
+  test.each([
+    "",
+    "heron",
+    "a/b/c",
+    "/b",
+    "a/",
+    "a sentence",
+    "../x",
+    "a/..",
+    "-a/b",
+    "a/b.",
+    "a--b/c",
+    "a/b..c",
+    "a/b?c",
+    "a/b%20c",
+    `a/${"b".repeat(95)}`,
+  ])("reads %j as not a repo ID", (text) => {
+    expect(isRepoID(text)).toBe(false);
   });
 });

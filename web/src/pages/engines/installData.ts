@@ -1,7 +1,8 @@
 // The releases of an engine and its install jobs, as the Engines tab reads
 // and starts them.
 
-import { useMutation, useQuery, useQueryClient, type UseMutationResult, type UseQueryResult } from "@tanstack/react-query";
+import { notifyManager, useMutation, useQuery, useQueryClient, type UseMutationResult, type UseQueryResult } from "@tanstack/react-query";
+import { useCallback, useSyncExternalStore } from "react";
 
 import { ApiError } from "../../api/errors";
 import { useApiClient, useSessionState } from "../../api/provider";
@@ -9,6 +10,7 @@ import { queryKeys } from "../../api/queries";
 import {
   CodeEngineInstallUnconfirmed,
   CodeEngineRepositoryChanged,
+  type EngineRepository,
   EngineInstallCancelled,
   EngineInstallDone,
   EngineInstallRunning,
@@ -37,6 +39,7 @@ import {
   type EngineReleases,
 } from "../../api/types.gen";
 import type { StringKey } from "../../strings";
+import { offersReleases } from "./repoData";
 
 /** The name of the install routes in the features of the meta. */
 export const ENGINE_INSTALL_FEATURE = "engine_install";
@@ -87,6 +90,34 @@ export function useEngineInstalls(engineId: string, enabled = true): UseQueryRes
     queryFn: ({ signal }) => client.request<EngineInstallList>("GET", `${enginePath(engineId)}/installs`, { signal }),
     enabled: enabled && state.kind === "signedIn",
   });
+}
+
+/**
+ * Reports whether no read of the repository, the releases or the installs of
+ * the given engines is on its way. It only looks at the cache and asks for
+ * nothing: the rows and the card make the reads. A read that is still
+ * fetching holds the report. A read that nothing asks for holds nothing: a
+ * closed row asks for the releases only when its repository offers them.
+ */
+export function useEngineReadsAnswered(engineIds: readonly string[]): boolean {
+  const queryClient = useQueryClient();
+  const cache = queryClient.getQueryCache();
+  // The batch puts this change in the same render as the rows that show the read.
+  const subscribe = useCallback((onChange: () => void) => cache.subscribe(notifyManager.batchCalls(onChange)), [cache]);
+  return useSyncExternalStore(subscribe, () =>
+    engineIds.every((id) => {
+      const holds = (key: readonly string[]): boolean => {
+        const state = queryClient.getQueryState([...key, id]);
+        return state === undefined || (state.status === "pending" && state.fetchStatus === "fetching");
+      };
+      const repository = queryClient.getQueryData<EngineRepository>([...queryKeys.engineRepository, id]);
+      const releases = queryClient.getQueryState([...queryKeys.engineReleases, id]);
+      const releasesHold = offersReleases(repository)
+        ? holds(queryKeys.engineReleases)
+        : releases?.status === "pending" && releases.fetchStatus === "fetching";
+      return !holds(queryKeys.engineRepository) && !holds(queryKeys.engineInstalls) && !releasesHold;
+    }),
+  );
 }
 
 /**
