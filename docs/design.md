@@ -431,6 +431,7 @@ reads a good state file. See decision D110.
   log line. While the fleet remembers the failed load of a model (section 6.2), a request
   for that model gets this answer at once, without `Retry-After`, also when it asks for
   a stream, and nothing is loaded or unloaded.
+  A refusal for a pin has the class `model_pinned`, no `failed_at` and no `Retry-After` (D126).
 - `/v1/models` lists the loaded model, of any engine, and every model that the gateway
   loads on demand, each with its real context length. A key of the scope `inference`
   cannot list the models.
@@ -1270,3 +1271,4 @@ edit old rows; supersede them.
 | D121 | 2026-12-22 | Changes D111. One eighth of the budget, 32 MiB, is only for bodies of at most 1 MiB. A body from which no byte arrives for 30 seconds ends with 408. Rejected: a share for each key, and a second budget. | A few large bodies could fill the whole budget, so the reserve keeps a part that they cannot use. While no key exists, there is no key to count. A second budget raises the memory that the gateway can hold. |
 | D123 | 2026-12-22 | The gateway passes a query name to an engine only when it is on a list. The list holds `beta`. Other names are dropped and not refused. | A client can put a key in the address, and an engine can log it. A refusal would break a client that adds a name of its own. |
 | D124 | 2026-12-22 | Adds to D104. A stop with `while=queued` cancels a queued load only while `replaces.unload` is `not_started`. After that it answers 200 with the instance, and the load goes on. A plain stop ends the load at any time. Rejected: a cancel that keeps the old model, and a cancel that is only reported. | The stop of an engine cannot be taken back, so a cancel after it left no model loaded. The fleet decides under the lock that marks the unload, so no request falls between the check and the mark. |
+| D126 | 2026-12-22 | Adds to D119. A load on demand that the pin of the loaded model refuses answers 503 `model_load_failed` with the class and the code `model_pinned`, and with no `Retry-After`. Rejected: 409 with a code of its own, and a longer `Retry-After`. | A retry fails until a person removes the pin or unloads the model. The code stays, because clients read it, and the class says what to do. |

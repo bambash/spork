@@ -49,6 +49,13 @@ const (
 	// unsupportedClass is the class of a load that the engine copy cannot run,
 	// because it does not know the architecture of the model.
 	unsupportedClass = "model_not_supported"
+	// pinnedClass is the class of a load that the pin of the loaded model
+	// refuses. No load failed, and nothing was unloaded.
+	pinnedClass = "model_pinned"
+	// pinnedText is the message of that refusal. It names no model: the model
+	// list shows which one is loaded.
+	pinnedText = "The loaded model is pinned, so Spork does not unload it to load the model in the model field. " +
+		"Unpin or unload the loaded model on the Models page, then send the request again."
 	// prepRunningText is the message of a load that a model conversion refuses.
 	// It names no path, no log and no prompt.
 	prepRunningText = "A model conversion is running, and Spork loads no model while it runs. Send the request again after the conversion ends. The Spork workbench shows the conversion."
@@ -236,12 +243,14 @@ var (
 )
 
 // LoadFailure is the error of a load on demand whose failure the fleet can
-// name: the engine failed before the model was ready, or the fleet did not
-// try the load because the same load failed a short time before. The daemon
-// builds it from the error of the fleet. Every field is safe to show to a
-// client: none holds a path, a host name or a line of the engine log.
+// name: the engine failed before the model was ready, the fleet did not
+// try the load because the same load failed a short time before, or the pin
+// of the loaded model refused the load. The daemon builds it from the error of
+// the fleet. Every field is safe to show to a client: none holds a path, a
+// host name or a line of the engine log.
 type LoadFailure struct {
-	// Class is why the engine ended, such as "refused_setting".
+	// Class is why the engine ended, such as "refused_setting". A refusal for
+	// a pin has the class model_pinned.
 	Class string
 	// Code is the failure code of the fleet, such as "engine_exited".
 	Code string
@@ -249,8 +258,9 @@ type LoadFailure struct {
 	Reason string
 	// At is when the load failed. It is zero when it is not known.
 	At time.Time
-	// Marked says that nothing was loaded or unloaded: the answer comes from
-	// the record of the failed load.
+	// Marked says that nothing was loaded or unloaded, and that the same
+	// request gets the same answer until something changes. The answer then
+	// has no Retry-After.
 	Marked bool
 }
 
@@ -633,7 +643,13 @@ func (d *Demand) run(l *load) {
 	d.log.Info("the gateway loads a model on demand", "model", l.model)
 	err := d.swap(l.model)
 	if err != nil {
-		d.log.Warn("a load on demand failed", "model", l.model, "error", err.Error())
+		var failed *LoadFailure
+		if errors.As(err, &failed) && failed.Class == pinnedClass {
+			// No load ran and nothing was unloaded, so this is no failure.
+			d.log.Info("a load on demand was refused: the loaded model is pinned", "model", l.model, "error", err.Error())
+		} else {
+			d.log.Warn("a load on demand failed", "model", l.model, "error", err.Error())
+		}
 	}
 	d.mu.Lock()
 	l.err = err
@@ -936,6 +952,9 @@ func failedLoadProblem(f *LoadFailure) problem {
 	}
 	if f.Class == prepRunningClass {
 		return problem{http.StatusServiceUnavailable, codeLoadFailed, prepRunningText}
+	}
+	if f.Class == pinnedClass {
+		return problem{http.StatusServiceUnavailable, codeLoadFailed, pinnedText}
 	}
 	if f.Class == unsupportedClass {
 		return problem{http.StatusServiceUnavailable, codeLoadFailed,

@@ -837,10 +837,18 @@ func (d demandFleet) PrepareLoad(ctx context.Context, modelID string) error {
 }
 
 // loadFailureOf turns the error of the fleet for a failed load into the
-// error that the gateway shows, and passes any other error on as it is.
+// error that the gateway shows, and passes any other error on as it is. A
+// refusal for a pin becomes a failure of the class model_pinned.
 func loadFailureOf(err error) error {
 	var failed *fleet.LoadError
 	if !errors.As(err, &failed) {
+		if fleet.CodeOf(err) == apitypes.CodeModelPinned {
+			// The refusal is a rule and not a failed load, so it has no time.
+			// It stands until a person removes the pin or unloads the model.
+			return &gateway.LoadFailure{
+				Class: apitypes.CodeModelPinned, Code: apitypes.CodeModelPinned, Marked: true,
+			}
+		}
 		return err
 	}
 	return &gateway.LoadFailure{
