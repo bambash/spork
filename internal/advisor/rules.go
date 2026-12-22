@@ -112,6 +112,15 @@ func gpuMemoryPatterns() []string {
 	}
 }
 
+// noRoomForContextPatterns are the Basalt lines that say the weights took all
+// the GPU memory that was free. The phrase starts with "mib, 0", so it does not
+// match another count of memory, such as 10 MiB or 100 MiB. Other Basalt models
+// print the same phrase, and their lines end with a KV note: the pattern holds
+// for them too.
+func noRoomForContextPatterns() []string {
+	return []string{"mib, 0 mib available; lower --max-context"}
+}
+
 func basaltPackPatterns() []string {
 	return []string{
 		"not a basalt model", "bad magic", "basaltmf", "cannot read the pack", "cannot read the model file",
@@ -165,7 +174,7 @@ func Rules() []Rule {
 			Code:      "model_not_supported",
 			Engines:   []engine.ID{engine.Basalt},
 			ExitCodes: []int{2},
-			Unless:    slices.Concat(basaltPackPatterns(), commandLinePatterns()),
+			Unless:    slices.Concat(basaltPackPatterns(), commandLinePatterns(), noRoomForContextPatterns()),
 			NoBlame:   true,
 			Certain:   false,
 			Cause:     "No model passed the checks of Basalt. Basalt probably does not run the architecture of this model.",
@@ -237,6 +246,16 @@ func Rules() []Rule {
 				Action:   ActionLaunchSettings,
 			},
 			Source: "internal/engine/llamacpp/exit.go:39; internal/engine/vllm/exit.go:46",
+		},
+		{
+			Code:     "weights_over_gpu_memory",
+			Engines:  []engine.ID{engine.Basalt},
+			Patterns: noRoomForContextPatterns(),
+			Certain:  true,
+			Cause:    "The weights of the model took all of the GPU memory that was free, so no memory was left for the context. A shorter context does not help.",
+			NextStep: "Choose another model. If another program uses the GPU, close it and load the model again.",
+			Action:   ActionModels,
+			Source:   "Basalt v0.10.0 src/models/museglimmer/model.cpp:384",
 		},
 		{
 			Code:      "vllm_host_memory",

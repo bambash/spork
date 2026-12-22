@@ -25,6 +25,12 @@ func NewLlamaCppChannel(adapter *llamacpp.Adapter) Channel {
 // Engine returns engine.LlamaCpp.
 func (c llamaCppChannel) Engine() engine.ID { return engine.LlamaCpp }
 
+// CoversPlatform reports true for Windows on Arm only: the install rules cover
+// no other archive.
+func (c llamaCppChannel) CoversPlatform(platform string) bool { return platform == llamacpp.Platform }
+
+var _ PlatformChannel = llamaCppChannel{}
+
 // Feed returns the feed of the repository. The source has no feed of its own.
 func (c llamaCppChannel) Feed(repo Repo) fetch.Feed { return repo.Feed }
 

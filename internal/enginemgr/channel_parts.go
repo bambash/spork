@@ -132,6 +132,20 @@ func readFacts(ch Channel) (InstallFacts, bool) {
 	return fc.InstallFacts(), true
 }
 
+// PlatformChannel is the optional part of Channel for an engine whose
+// releases cover some systems only. A channel without it covers every system.
+type PlatformChannel interface {
+	// CoversPlatform reports whether the engine has releases for the platform,
+	// in the form that Platform returns.
+	CoversPlatform(platform string) bool
+}
+
+// covers reports whether the channel has releases for the platform.
+func covers(ch Channel, platform string) bool {
+	pc, ok := ch.(PlatformChannel)
+	return !ok || pc.CoversPlatform(platform)
+}
+
 // engineFacts returns the facts of the channel when they pass the check. A
 // channel without the part has no facts: nothing needs a confirmation and no
 // host is named. A channel whose facts fail the check gives the zero facts.
