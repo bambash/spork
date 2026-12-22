@@ -75,6 +75,9 @@ type realProcs struct {
 	// in the place of "crash". The engine offers no such setting, so the
 	// fleet cannot ask for it.
 	orphan bool
+	// crashFile, when set, makes each start with the failure "crash" wait
+	// for this file (see crashOnSignal).
+	crashFile string
 }
 
 func newRealProcs(t *testing.T, logs *logBuffer) *realProcs {
@@ -99,13 +102,19 @@ func newRealProcs(t *testing.T, logs *logBuffer) *realProcs {
 
 func (p *realProcs) Start(ctx context.Context, spec proc.Spec) (proc.Identity, error) {
 	p.mu.Lock()
-	if p.orphan {
-		spec.Args = slices.Clone(spec.Args)
-		for i := range len(spec.Args) - 1 {
-			if spec.Args[i] == "--fail" && spec.Args[i+1] == "crash" {
-				spec.Args[i+1] = "orphan"
-			}
+	for i := range len(spec.Args) - 1 {
+		if spec.Args[i] != "--fail" || spec.Args[i+1] != "crash" {
+			continue
 		}
+		spec.Args = slices.Clone(spec.Args)
+		if p.orphan {
+			spec.Args[i+1] = "orphan"
+		}
+		if p.crashFile != "" {
+			// The first argument is the command of the fake engine.
+			spec.Args = slices.Insert(spec.Args, 1, fake.CrashFileArg, p.crashFile)
+		}
+		break
 	}
 	p.mu.Unlock()
 	id, err := p.Manager.Start(ctx, spec)
@@ -147,6 +156,31 @@ func (p *realProcs) setOrphan(on bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.orphan = on
+}
+
+// crashOnSignal makes each later engine with the failure "crash" run until
+// the test calls crash. The test then sees the engine ready before it ends,
+// however slow the machine is.
+func (p *realProcs) crashOnSignal(t *testing.T) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "crash")
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.crashFile = path
+}
+
+// crash gives the signal of crashOnSignal.
+func (p *realProcs) crash(t *testing.T) {
+	t.Helper()
+	p.mu.Lock()
+	path := p.crashFile
+	p.mu.Unlock()
+	if path == "" {
+		t.Fatal("crash needs crashOnSignal before the start")
+	}
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatalf("signal the crash: %v", err)
+	}
 }
 
 // lastLog returns the log file of the process that was started last.
@@ -470,7 +504,9 @@ func TestARealEngineWhoseLoadFails(t *testing.T) {
 // An engine that crashes after ready ends as failed with the class crash.
 func TestARealEngineThatCrashesAfterReady(t *testing.T) {
 	h := newRealHarness(t, newLayout(t), false)
-	ready := h.start(map[string]any{"load-time": 0.3, "fail": "crash", "crash-after": 0.5}, apitypes.InstanceReady)
+	h.procs.crashOnSignal(t)
+	ready := h.start(map[string]any{"load-time": 0.3, "fail": "crash", "crash-after": 0}, apitypes.InstanceReady)
+	h.procs.crash(t)
 	h.wantGone(h.procs.lastID(t))
 	failed := h.ended(ready.ID)
 	if failed.State != apitypes.InstanceFailed {
@@ -489,10 +525,12 @@ func TestARealEngineThatCrashesAfterReady(t *testing.T) {
 func TestARealEngineThatLeavesAWorkerHasTheWorkerEnded(t *testing.T) {
 	h := newRealHarness(t, newLayout(t), false)
 	h.procs.setOrphan(true)
-	ready := h.start(map[string]any{"load-time": 0.3, "fail": "crash", "crash-after": 0.5}, apitypes.InstanceReady)
+	h.procs.crashOnSignal(t)
+	ready := h.start(map[string]any{"load-time": 0.3, "fail": "crash", "crash-after": 0}, apitypes.InstanceReady)
 	if h.procs.lastID(t).Group == "" {
 		t.Fatalf("the engine has no group; the log:\n%s", h.logs.String())
 	}
+	h.procs.crash(t)
 	failed := h.ended(ready.ID)
 	if failed.State != apitypes.InstanceFailed {
 		t.Fatalf("the instance is %s, want failed", failed.State)

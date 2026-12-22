@@ -135,6 +135,9 @@ func TestRunRefusesBadSettings(t *testing.T) {
 		"a context of one token": func(c *ProcessConfig) { c.Context = 1 },
 		"an unknown failure":     func(c *ProcessConfig) { c.Fail = "explode" },
 		"the failure refuse":     func(c *ProcessConfig) { c.Fail = string(FailRefuse) },
+		"a crash file with no crash": func(c *ProcessConfig) {
+			c.CrashFile = filepath.Join(t.TempDir(), "crash")
+		},
 	}
 	for name, change := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -199,6 +202,8 @@ func TestMainReadsTheCommandLine(t *testing.T) {
 		{"help", []string{"-h"}, ExitOK, "-key-file"},
 		{"a setting that the engine refuses", []string{"--key-file", keyFile, "--fail", "refuse"}, ExitRefused, "refused setting"},
 		{"no key file", nil, ExitRefused, "--key-file is required"},
+		{"a crash file with no path", []string{CrashFileArg}, ExitUsage, "needs a path"},
+		{"a crash file with no crash", []string{CrashFileArg, "crash", "--key-file", keyFile}, ExitRefused, "needs the failure crash"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -412,6 +417,42 @@ func TestRunEndsWithTheInjectedFailure(t *testing.T) {
 				t.Errorf("the adapter reads the exit as %q, want %q", got, tc.wantClass)
 			}
 		})
+	}
+}
+
+// The crash waits for the file, and not for a time. The engine is ready
+// before the file exists, however long the test takes to create it.
+func TestRunCrashesWhenTheCrashFileExists(t *testing.T) {
+	adapter := New(AdapterOptions{Executable: t.TempDir()})
+	cfg := processConfig(t)
+	cfg.Fail = string(FailCrash)
+	cfg.CrashAfter = 0
+	cfg.CrashFile = filepath.Join(t.TempDir(), "crash")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var log logSink
+	exit := make(chan int, 1)
+	go func() { exit <- Run(ctx, cfg, &log) }()
+
+	ep := engine.Endpoint{BaseURL: "http://" + listeningAddr(t, &log, exit), Key: engine.NewSecret(testKey)}
+	eventually(t, "the engine to become ready", func() bool {
+		r, err := adapter.Ready(ctx, ep)
+		if err != nil {
+			t.Fatalf("Ready: %v", err)
+		}
+		return r.State == engine.StateReady
+	})
+	if err := os.WriteFile(cfg.CrashFile, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	code := waitExit(t, exit)
+	text := log.String()
+	if code != ExitCrashed || !strings.Contains(text, "crashed") {
+		t.Errorf("exit code = %d, want %d and a log with %q:\n%s", code, ExitCrashed, "crashed", text)
+	}
+	if got := adapter.ClassifyExit(code, text); got != engine.ExitCrash {
+		t.Errorf("the adapter reads the exit as %q, want %q", got, engine.ExitCrash)
 	}
 }
 
