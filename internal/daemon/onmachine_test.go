@@ -651,3 +651,46 @@ func TestMachineSourcesNeverServeAFileOfAnUnknownType(t *testing.T) {
 		t.Errorf("instance after the refused swap = %+v, want it as it was: %+v", after, before)
 	}
 }
+
+// TestDemandFleetPreparesALoadWithASearch checks that PrepareLoad finds the
+// engine copy of a model and keeps it for the start. The copy holds no
+// architecture table, so the answer is nil. No process starts.
+func TestDemandFleetPreparesALoadWithASearch(t *testing.T) {
+	log := testLogger(&syncBuffer{})
+	root := writeLlamaCopy(t)
+	models := t.TempDir()
+	writeGGUF(t, filepath.Join(models, "plover-3b.gguf"), ggufModel("Plover 3B", "plover", 4096)...)
+
+	src := newMachineSourcesWith(machineDeps{
+		engines:    []engine.Engine{basaltFor(log), llamaFor(log)},
+		engineDirs: []string{root},
+		modelDirs:  []string{models},
+		getenv:     noEnv,
+		log:        log,
+	})
+	procs := newRecordingProcs()
+	mgr := machineFleet(t, src, procs, log)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	servable, err := mgr.Servable(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(servable) != 1 {
+		t.Fatalf("Servable = %+v, want the one model", servable)
+	}
+	if _, kept := src.installs.Kept(engine.LlamaCpp); kept {
+		t.Fatal("a copy is kept before the preparation")
+	}
+
+	if err := (demandFleet{servingTargets{mgr}}).PrepareLoad(ctx, servable[0].Ref.ID); err != nil {
+		t.Fatalf("PrepareLoad = %v, want nil: the copy holds no table, so the fleet cannot tell", err)
+	}
+	if _, kept := src.installs.Kept(engine.LlamaCpp); !kept {
+		t.Error("no copy is kept after the preparation, so the start would search again")
+	}
+	if n := len(procs.started()); n != 0 {
+		t.Errorf("started %d processes, want none", n)
+	}
+}

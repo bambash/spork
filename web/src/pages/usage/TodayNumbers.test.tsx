@@ -118,6 +118,7 @@ describe("TodayNumbers", () => {
     render(<TodayNumbers today={read([], false)} />);
     expect(screen.getByText("The usage history is off")).toBeInTheDocument();
     expect(screen.getByText("spork config set history.enabled true")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open the request log" })).toHaveAttribute("href", "/usage");
     expect(screen.queryByText("Requests", { selector: "dt" })).not.toBeInTheDocument();
   });
 

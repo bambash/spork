@@ -192,3 +192,26 @@ describe("PageActions", () => {
     expect(container).toBeEmptyDOMElement();
   });
 });
+
+describe("Page with an open part", () => {
+  test("reads the open part after the title, for a screen reader only", () => {
+    render(
+      <Page title="Models" strapline="The menu" titlePart=": Discover">
+        <p>Content</p>
+      </Page>,
+    );
+    const title = screen.getByRole("heading", { level: 1, name: "Models: Discover" });
+    expect(title).toHaveTextContent("Models");
+    expect(title.querySelector(".visually-hidden")).toHaveTextContent(": Discover");
+    expect(screen.getByText("The menu")).toBeInTheDocument();
+  });
+
+  test("shows only the title when there is no open part", () => {
+    render(
+      <Page title="Models" strapline="The pantry">
+        <p>Content</p>
+      </Page>,
+    );
+    expect(screen.getByRole("heading", { level: 1, name: "Models" }).querySelector(".visually-hidden")).toBeNull();
+  });
+});

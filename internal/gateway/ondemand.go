@@ -121,6 +121,12 @@ type Fleet interface {
 	// the load is tried, and another error when the fleet cannot tell. It
 	// starts and stops nothing.
 	CheckLoad(ctx context.Context, modelID string) error
+	// PrepareLoad finds the engine copy that a load of the model takes and
+	// checks that the copy can load the model. It can take seconds, and it
+	// starts and stops no engine. It returns a *LoadFailure when the copy
+	// cannot load the model, another error when the load cannot start, and nil
+	// when the fleet cannot tell. Swap checks again.
+	PrepareLoad(ctx context.Context, modelID string) error
 }
 
 // DemandOptions is what NewDemand needs.
@@ -621,9 +627,10 @@ func (d *Demand) run(l *load) {
 	close(l.done)
 }
 
-// swap asks the fleet whether it tries the load, waits until the requests in
-// flight of the model that runs have ended, has the fleet swap the models,
-// and waits until the new instance is ready.
+// swap asks the fleet whether it tries the load and whether the engine copy
+// can load the model, waits until the requests in flight of the model that
+// runs have ended, has the fleet swap the models, and waits until the new
+// instance is ready.
 func (d *Demand) swap(modelID string) error {
 	ctx := context.Background()
 	if d.isStopping() {
@@ -642,12 +649,32 @@ func (d *Demand) swap(modelID string) error {
 	if err := d.fleet.CheckLoad(ctx, modelID); err != nil {
 		return err
 	}
-	replace := ""
-	for _, t := range d.fleet.Targets() {
-		if t.ModelID != modelID {
-			replace = t.InstanceID
-			break
+	// Only a load beside a ready model drains. The engine copy and the
+	// architecture are checked before the drain, so a load that they refuse
+	// drains nothing. The pin is not checked yet.
+	replace := d.otherReady(modelID)
+	if replace != "" {
+		if err := d.fleet.PrepareLoad(ctx, modelID); err != nil {
+			return fmt.Errorf("prepare the load: %w", err)
 		}
+		// The search for a copy can take seconds, so the place is read again.
+		if d.isStopping() {
+			return errStopping
+		}
+		if id := d.fleet.Loading(modelID); id != "" {
+			return d.awaitReady(ctx, modelID, id)
+		}
+		if d.anyHeld() {
+			return errSwapping
+		}
+		// The running model can be gone, or be replaced by another one, during
+		// the search. A new instance was not checked, so the swap does not drain
+		// it: the client tries again.
+		again := d.otherReady(modelID)
+		if again != "" && again != replace {
+			return errSwapping
+		}
+		replace = again
 	}
 	if replace != "" {
 		defer d.unretire(replace)
@@ -679,6 +706,17 @@ func (d *Demand) swap(modelID string) error {
 			return err
 		}
 	}
+}
+
+// otherReady returns the ID of a ready instance of another model, or an empty
+// text when there is none.
+func (d *Demand) otherReady(modelID string) string {
+	for _, t := range d.fleet.Targets() {
+		if t.ModelID != modelID {
+			return t.InstanceID
+		}
+	}
+	return ""
 }
 
 // drain marks the instance as retiring and waits until it answers no

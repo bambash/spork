@@ -10,12 +10,10 @@ import { Redirect } from "wouter";
 
 import { Bench } from "../pages/bench/Bench";
 import { Chat } from "../pages/chat/Chat";
-import { Discover } from "../pages/discover/Discover";
 import { Doctor } from "../pages/doctor/Doctor";
-import { Engines } from "../pages/engines/Engines";
 import { Home } from "../pages/Home";
 import { Integrations } from "../pages/integrations/Integrations";
-import { Models } from "../pages/models/Models";
+import { ModelsPage } from "../pages/models/ModelsPage";
 import { Setup } from "../pages/setup/Setup";
 import { Settings } from "../pages/settings/Settings";
 import { Usage } from "../pages/usage/Usage";
@@ -25,6 +23,14 @@ import type { StringKey } from "../strings";
 const Gallery = lazy(() => import("../pages/gallery/Gallery"));
 // The About page carries every licence text. It loads only when it is opened.
 const About = lazy(() => import("../pages/about/About"));
+
+/**
+ * An old address: it leads to the page that replaced it, with the query and
+ * the fragment of the address. Back does not return to it.
+ */
+function Moved({ to }: { readonly to: string }) {
+  return <Redirect to={`${to}${window.location.search}${window.location.hash}`} replace />;
+}
 
 /** One page of the workbench. */
 export interface RouteEntry {
@@ -62,14 +68,14 @@ export const routes: readonly RouteEntry[] = [
     summary: "page.home.summary",
     element: <Home />,
   },
-  // The old address of the Models page. Back does not return to it, so the redirect replaces it.
+  // The old address of the Models page. Back does not return to it.
   {
     id: "serve",
     path: "/serve",
     title: "nav.models",
     strapline: "page.models.strapline",
     summary: "page.models.summary",
-    element: <Redirect to="/models" replace />,
+    element: <Moved to="/models" />,
   },
   {
     id: "chat",
@@ -81,29 +87,47 @@ export const routes: readonly RouteEntry[] = [
     summary: "page.chat.summary",
     element: <Chat />,
   },
+  // The Models page has three tabs. Each tab has its own address.
   {
     id: "models",
     path: "/models",
     title: "nav.models",
     strapline: "page.models.strapline",
     summary: "page.models.summary",
-    element: <Models />,
+    element: <ModelsPage tab="models" />,
   },
   {
     id: "discover",
-    path: "/discover",
-    title: "nav.discover",
+    path: "/models/discover",
+    title: "nav.models",
     strapline: "page.discover.strapline",
     summary: "page.discover.summary",
-    element: <Discover />,
+    element: <ModelsPage tab="discover" />,
   },
   {
     id: "engines",
-    path: "/engines",
-    title: "nav.engines",
+    path: "/models/engines",
+    title: "nav.models",
     strapline: "page.engines.strapline",
     summary: "page.engines.summary",
-    element: <Engines />,
+    element: <ModelsPage tab="engines" />,
+  },
+  // The old addresses of the Discover and Engines pages. They redirect to their tabs.
+  {
+    id: "discover-old",
+    path: "/discover",
+    title: "nav.models",
+    strapline: "page.discover.strapline",
+    summary: "page.discover.summary",
+    element: <Moved to="/models/discover" />,
+  },
+  {
+    id: "engines-old",
+    path: "/engines",
+    title: "nav.models",
+    strapline: "page.engines.strapline",
+    summary: "page.engines.summary",
+    element: <Moved to="/models/engines" />,
   },
   {
     id: "doctor",
@@ -121,6 +145,7 @@ export const routes: readonly RouteEntry[] = [
     summary: "page.bench.summary",
     element: <Bench />,
   },
+  // Not in the navigation: Home links to it. The request log and Clear usage are here.
   {
     id: "usage",
     path: "/usage",

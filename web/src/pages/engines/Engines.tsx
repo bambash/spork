@@ -201,7 +201,7 @@ function EngineBody({
         <>
           <p className={styles.quiet}>{t(offered ? "engines.notFound.hint" : "engines.notFound.copyOnly")}</p>
           <Link
-            href="/engines#folders"
+            href="/models/engines#folders"
             onClick={(event) => {
               event.preventDefault();
               onUseCopy();

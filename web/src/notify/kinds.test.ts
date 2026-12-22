@@ -57,7 +57,7 @@ describe("targetPath", () => {
   test.each([
     { kind: "load_failed", target: "serve", path: "/models" },
     { kind: "download_finished", target: "models", path: "/models" },
-    { kind: "download_failed", target: "discover", path: "/discover" },
+    { kind: "download_failed", target: "discover", path: "/models/discover" },
   ])("leads $kind to its page", ({ kind, target, path }) => {
     expect(targetPath(fakeNotification({ kind, target }))).toBe(path);
   });
@@ -118,7 +118,7 @@ describe("the engine update notice", () => {
       action: "engine_install",
       params: { engine: "basalt", engine_name: "Basalt", version: "0.10.0", current_version: "0.9.0" },
     });
-    expect(targetPath(entry)).toBe("/engines?engine=basalt&version=0.10.0");
+    expect(targetPath(entry)).toBe("/models/engines?engine=basalt&version=0.10.0");
   });
 
   test("knows the engine install action", () => {
