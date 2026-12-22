@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/api/client"
+	"github.com/bambash/spork/internal/config"
 )
 
 // replaceInterruptFleet is a fleet in which a load of Mirepoix 9B replaces
@@ -546,7 +548,7 @@ func TestInterruptedWaitForALoadThatIsStopping(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &fakeFleet{models: demoModels()}
-			_, err := interruptedWait(f, tc.last, tc.sentReplace)
+			_, err := interruptedWait(fakeServeDeps(f), f, tc.last, tc.sentReplace)
 			var se serveError
 			if !errors.As(err, &se) {
 				t.Fatalf("err = %v, want a serveError", err)
@@ -563,7 +565,208 @@ func TestInterruptedWaitForALoadThatIsStopping(t *testing.T) {
 			if len(f.canceled) != 0 {
 				t.Errorf("cancels = %v, want none", f.canceled)
 			}
+			if f.fleetCalls != 0 {
+				t.Errorf("reads = %d, want none: a stopping load is not read again", f.fleetCalls)
+			}
 		})
+	}
+}
+
+// lookThenInterrupt is a daemon whose second look is the Ctrl+C. That look
+// waits until the interrupt is delivered and the command has canceled its
+// context, so the wait ends at the second look, and the call after it is the
+// read.
+type lookThenInterrupt struct {
+	*fakeFleet
+	intr chan struct{}
+	// at is the call of Fleet that the Ctrl+C ends. The calls before it answer.
+	at int
+}
+
+func (l lookThenInterrupt) Fleet(ctx context.Context) ([]apitypes.Instance, error) {
+	l.mu.Lock()
+	i := l.fleetCalls
+	l.mu.Unlock()
+	if i != l.at {
+		return l.fakeFleet.Fleet(ctx)
+	}
+	l.intr <- struct{}{}
+	<-ctx.Done()
+	l.mu.Lock()
+	l.fleetCalls++
+	l.mu.Unlock()
+	return nil, ctx.Err()
+}
+
+// runInterruptedLoad runs a load of Mirepoix 9B. The first look answers before,
+// the Ctrl+C comes at the second look, and the read after it answers read.
+// A stopping load is not attached to: the first look shows nothing, and the
+// start answers the stopping instance.
+func runInterruptedLoad(t *testing.T, before apitypes.Instance, read fleetStep, asJSON bool) (*fakeFleet, result) {
+	t.Helper()
+	start := fleetInst("i-1", "demo-mirepoix-9b", apitypes.InstanceStarting)
+	first := fleetStep{insts: []apitypes.Instance{before}}
+	if before.State == apitypes.InstanceStopping {
+		start, first = before, fleetStep{}
+	}
+	f := &fakeFleet{models: demoModels(),
+		startAnswer: start,
+		steps:       []fleetStep{first, {}, read}}
+	intr := make(chan struct{}, 1)
+	deps := fakeServeDeps(f)
+	deps.interrupts = func() (<-chan struct{}, func()) { return intr, func() {} }
+	deps.api = func(config.Layout) (fleetAPI, error) { return lookThenInterrupt{f, intr, 1}, nil }
+	args := []string{"demo-mirepoix-9b"}
+	if asJSON {
+		args = append(args, "--json")
+	}
+	return f, runCmd(t, newLoadCmd(deps), args...)
+}
+
+// TestLoadInterruptReadsTheLoadOnce: a Ctrl+C in a plain load reads the load
+// once, and the text says how the load is. The command stops and cancels
+// nothing. A stopping load is not read.
+func TestLoadInterruptReadsTheLoadOnce(t *testing.T) {
+	const model = "demo-mirepoix-9b"
+	loading := fleetInst("i-1", model, apitypes.InstanceLoading)
+	stopping := fleetInst("i-1", model, apitypes.InstanceStopping)
+	failed := failedInst("i-1", model, &apitypes.InstanceFailure{Code: "engine_exited", Message: "the engine exited"})
+	stopped := fleetInst("i-1", model, apitypes.InstanceStopped)
+	cases := []struct {
+		name   string
+		before apitypes.Instance
+		read   fleetStep
+		exit   int
+		looks  int // the calls of Fleet: the polls, and the read
+		want   string
+	}{
+		{
+			name:   "queued",
+			before: loading,
+			read:   fleetStep{insts: []apitypes.Instance{fleetInst("i-1", model, apitypes.InstanceQueued)}},
+			exit:   exitInterrupted, looks: 3,
+			want: "Stopped waiting. Spork goes on loading Mirepoix 9B. Stop it with spork unload demo-mirepoix-9b. [interrupted]",
+		},
+		{
+			name:   "held",
+			before: loading,
+			read:   fleetStep{insts: []apitypes.Instance{heldInst("i-1", model)}},
+			exit:   exitInterrupted, looks: 3,
+			want: "Stopped waiting. Mirepoix 9B is not ready yet. [interrupted]\n  " + heldText +
+				"\n  Check it with spork ps, or unload it with spork unload demo-mirepoix-9b.",
+		},
+		{
+			name:   "ready",
+			before: loading,
+			read:   fleetStep{insts: []apitypes.Instance{readyInst("i-1", model)}},
+			exit:   exitInterrupted, looks: 3,
+			want: "Stopped waiting. Mirepoix 9B is ready, and it stays loaded. Unload it with spork unload demo-mirepoix-9b. [interrupted]",
+		},
+		{
+			name:   "failed",
+			before: loading,
+			read:   fleetStep{insts: []apitypes.Instance{failed}},
+			exit:   exitFailed, looks: 3,
+			want: "Mirepoix 9B did not load. [engine_exited]",
+		},
+		{
+			name:   "stopped",
+			before: loading,
+			read:   fleetStep{insts: []apitypes.Instance{stopped}},
+			exit:   exitFailed, looks: 3,
+			want: "Mirepoix 9B did not load. [load_stopped]",
+		},
+		{
+			name:   "stopping, not read again",
+			before: stopping,
+			exit:   exitInterrupted, looks: 2,
+			want: "Stopped waiting. Spork had begun to stop the load of Mirepoix 9B. Check it with spork ps. [interrupted]",
+		},
+		{
+			name:   "no answer",
+			before: loading,
+			read:   fleetStep{err: client.ErrNoAnswer},
+			exit:   exitInterrupted, looks: 3,
+			want: "Stopped waiting. Spork did not say how far the load of Mirepoix 9B is. Check it with spork ps. [interrupted]",
+		},
+		{
+			name:   "not listed",
+			before: loading,
+			read:   fleetStep{},
+			exit:   exitInterrupted, looks: 3,
+			want: "Stopped waiting. Spork did not say how far the load of Mirepoix 9B is. Check it with spork ps. [interrupted]",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, got := runInterruptedLoad(t, tc.before, tc.read, false)
+			got.wantCode(t, tc.exit)
+			if !strings.Contains(got.stderr, tc.want) {
+				t.Errorf("stderr = %q, want %q", got.stderr, tc.want)
+			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if f.fleetCalls != tc.looks {
+				t.Errorf("calls of Fleet = %d, want %d", f.fleetCalls, tc.looks)
+			}
+			if len(f.stopped) != 0 || len(f.canceled) != 0 {
+				t.Errorf("stops = %v, cancels = %v, want none", f.stopped, f.canceled)
+			}
+		})
+	}
+}
+
+// TestLoadInterruptJSONIsTheReadInstance: with --json, the instance that the
+// command prints is the one that the read found.
+func TestLoadInterruptJSONIsTheReadInstance(t *testing.T) {
+	loading := fleetInst("i-1", "demo-mirepoix-9b", apitypes.InstanceLoading)
+	f, got := runInterruptedLoad(t, loading, fleetStep{insts: []apitypes.Instance{readyInst("i-1", "demo-mirepoix-9b")}}, true)
+	got.wantCode(t, exitInterrupted)
+	var entry map[string]any
+	if err := json.Unmarshal([]byte(got.stdout), &entry); err != nil || entry["state"] != "ready" {
+		t.Errorf("stdout = %q, want the ready instance: %v", got.stdout, err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fleetCalls != 3 {
+		t.Errorf("calls of Fleet = %d, want 3", f.fleetCalls)
+	}
+}
+
+// TestLoadReplaceReadFindsStoppingEndsWithSeven: a load that this command sent
+// with --replace has a last poll of loading. The read finds the load stopping,
+// with the loaded model unloaded. The text is the one for a stopping load, and
+// the exit is 7, as the guide says for this read.
+func TestLoadReplaceReadFindsStoppingEndsWithSeven(t *testing.T) {
+	const model = "demo-mirepoix-9b"
+	brioche := readyInst("i-0", "demo-brioche-27b")
+	loadingNow := fleetInst("i-1", model, apitypes.InstanceLoading)
+	stopping := loaded(replacing("i-1", model, apitypes.InstanceStopping, brioche, apitypes.ReplaceUnloadDone))
+	f := &fakeFleet{models: demoModels(),
+		startAnswer: fleetInst("i-1", model, apitypes.InstanceStarting),
+		steps: []fleetStep{
+			{insts: []apitypes.Instance{brioche}},
+			{insts: []apitypes.Instance{loadingNow}},
+			{},
+			{insts: []apitypes.Instance{stopping}},
+		}}
+	intr := make(chan struct{}, 1)
+	deps := fakeServeDeps(f)
+	deps.interrupts = func() (<-chan struct{}, func()) { return intr, func() {} }
+	deps.api = func(config.Layout) (fleetAPI, error) { return lookThenInterrupt{f, intr, 2}, nil }
+	got := runCmd(t, newLoadCmd(deps), model, "--replace")
+	got.wantCode(t, exitFailed)
+	want := "Stopped waiting. Mirepoix 9B loaded, and Spork then began to unload it. Check it with spork ps. [load_stopped]"
+	if !strings.Contains(got.stderr, want) {
+		t.Errorf("stderr = %q, want %q", got.stderr, want)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fleetCalls != 4 {
+		t.Errorf("calls of Fleet = %d, want 4: the look, the poll, the Ctrl+C look and the read", f.fleetCalls)
+	}
+	if len(f.canceled) != 0 {
+		t.Errorf("cancels = %v, want none: the read does not cancel", f.canceled)
 	}
 }
 

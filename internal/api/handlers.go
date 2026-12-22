@@ -146,6 +146,19 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 	if !DecodeJSON(w, r, &in) {
 		return
 	}
+	// A session of another machine keeps the stamp of the password. A wrong
+	// code reads no file, so the password file is read only for a live code.
+	// While the file cannot be read, that code is not used: it works again
+	// when the file can be read.
+	network := !s.hosts.fromThisMachine(r.RemoteAddr)
+	var stamp passwordStamp
+	if network && s.auth.holdsNonce(in.Code) {
+		stamp = s.auth.passwords.storedStamp()
+		if stamp.unread != nil {
+			writeFailure(w, stamp.unread, "Spork could not check the password file, so it did not start a session.")
+			return
+		}
+	}
 	if !s.auth.useNonce(in.Code) {
 		refuseCredentials(w, apitypes.CodeInvalidLoginCode,
 			"This login code does not work. A code works once, and for 60 seconds. Run 'spork open' again.")
@@ -153,7 +166,7 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 	}
 	// A session records whether it was made from another machine, and
 	// whether the request came over TLS.
-	token, limit, err := s.auth.sessions.createFor(!s.hosts.fromThisMachine(r.RemoteAddr), httpguard.OverTLS(r), s.auth.passwords.storedStamp())
+	token, limit, err := s.auth.sessions.createFor(network, httpguard.OverTLS(r), stamp.value)
 	if err != nil {
 		writeFailure(w, err, "Spork could not start a session.")
 		return

@@ -318,7 +318,11 @@ A model does not load while Spork cannot read the saved launch settings of the m
 2. If the error comes back, close the program that holds the file, such as a backup or antivirus
    program.
 3. Check that your account can read the file.
-4. Run `spork doctor --check stores-readable`. The finding names the files that cannot be read. When there are more than 20, it names 20 and counts the rest.
+4. Run `spork doctor --check stores-readable`. The finding names up to 20 files that cannot be read, and it counts the rest. This check does not read `run\password.json`.
+
+While `run\password.json` cannot be read, a workbench on another device, a sign-in with the
+password, and a login code from another device get this code. No session ends. The workbench on
+the machine that runs Spork still works.
 
 Do not delete the file.
 

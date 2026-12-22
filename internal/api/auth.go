@@ -60,6 +60,9 @@ type caller struct {
 	// session made over plain HTTP from another machine, or any session
 	// whose request comes over plain HTTP from another machine.
 	limited bool
+	// unread is set when the signature of a session of another machine
+	// matched, and the password file cannot be read. The session then waits.
+	unread error
 }
 
 // callerKey is the key of the caller in the context of a request.
@@ -262,7 +265,12 @@ func (a *authenticator) identify(r *http.Request) caller {
 	if a.tokenMatches(token) {
 		return caller{how: byToken}
 	}
-	if id, ok := a.sessions.use(token, r.Host); ok {
+	id, found, err := a.sessions.use(token, r.Host)
+	if err != nil {
+		// The signature matched, so the answer may say why the session waits.
+		return caller{unread: err}
+	}
+	if found {
 		network, overTLS := a.sessions.madeBy(id)
 		return caller{how: bySession, session: id, network: network, limited: network && !overTLS}
 	}
@@ -330,6 +338,22 @@ func (a *authenticator) useNonce(code string) bool {
 	return false
 }
 
+// holdsNonce reports whether code is a login code that waits and has not
+// expired. Unlike useNonce it uses no code.
+func (a *authenticator) holdsNonce(code string) bool {
+	digest := sha256.Sum256([]byte(code))
+	now := a.now()
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, n := range a.nonces {
+		if subtle.ConstantTimeCompare(digest[:], n.digest[:]) == 1 {
+			return now.Before(n.expires)
+		}
+	}
+	return false
+}
+
 // authorize checks that the request may call a route with the given access,
 // and returns who sends it. When the request may not call the route,
 // authorize writes the answer and returns false.
@@ -338,6 +362,13 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request, need access) 
 		return caller{}, true
 	}
 	who := s.auth.identify(r)
+	// A session of another machine waits while the password file cannot be
+	// read. The answer is 503, not 401: a 401 makes the workbench drop a
+	// session that is still good, and the caller then signs in again.
+	if who.unread != nil {
+		writeFailure(w, who.unread, "Spork could not check this session.")
+		return caller{}, false
+	}
 	if who.how == noCredential {
 		refuseCredentials(w, apitypes.CodeUnauthorized,
 			"This request has no valid sign-in. Run 'spork open' to open the workbench signed in. "+

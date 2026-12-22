@@ -113,7 +113,14 @@ type serveDeps struct {
 	// completeWait is the longest wait for the daemon while a shell completes
 	// a model name. Zero means completeLimit.
 	completeWait time.Duration
+	// interruptRead is the longest wait for the read of a load after a Ctrl+C.
+	// Zero means interruptReadLimit.
+	interruptRead time.Duration
 }
+
+// interruptReadLimit is the longest wait for the read of a load after a Ctrl+C.
+// It is short, because the person asked the command to end.
+const interruptReadLimit = 2 * time.Second
 
 // defaultServeDeps returns the real dependencies.
 func defaultServeDeps() *serveDeps {
@@ -187,6 +194,9 @@ type psEntry struct {
 	// replaces is: not_started, started, or done. It is left out for a load
 	// that replaces none.
 	ReplacedUnload string `json:"replaced_unload,omitempty"`
+	// Detail is why a model that had loaded is starting again. It is left out
+	// for any other instance.
+	Detail string `json:"detail,omitempty"`
 }
 
 // psFailure is why an instance failed, with the advice of the daemon.
@@ -216,6 +226,9 @@ func entryOf(in apitypes.Instance, pinned bool) psEntry {
 	}
 	if in.Replaces != nil {
 		e.ReplacedUnload = string(in.Replaces.Unload)
+	}
+	if heldReason(in) != "" {
+		e.Detail = in.Detail
 	}
 	if f := in.Failure; f != nil {
 		e.Failure = &psFailure{Code: f.Code, Message: f.Message}
@@ -423,6 +436,9 @@ func (p *progressWriter) clear() {
 // the list that the look at the daemon gave, so the line can count the
 // replies of a model that a queued load waits for.
 func progressLine(in apitypes.Instance, fleet []apitypes.Instance) string {
+	if reason := heldReason(in); reason != "" {
+		return "Waiting for " + displayName(in) + ": " + reason
+	}
 	if in.Replaces != nil {
 		switch {
 		case in.State == apitypes.InstanceQueued:
@@ -443,6 +459,48 @@ func progressLine(in apitypes.Instance, fleet []apitypes.Instance) string {
 		line += ": " + strings.Join(parts, " ")
 	}
 	return line
+}
+
+// heldReason is why a model that had loaded is starting again: the text of
+// the daemon for an engine whose key file it cannot read. It is empty for any
+// other instance. The detail of a normal load comes from the engine, and the
+// detail of a failed one from the engine log, so neither is printed here.
+func heldReason(in apitypes.Instance) string {
+	if in.State != apitypes.InstanceStarting || in.ReadyAt == nil {
+		return ""
+	}
+	return plain(in.Detail)
+}
+
+// notReadyYet is the error of a wait that ended for such a model. lead is its
+// first sentence.
+func notReadyYet(in apitypes.Instance, lead string, exit int, code string) error {
+	return serveError{exit: exit, code: code, message: lead,
+		detail: fmt.Sprintf("\n  %s\n  Check it with spork ps, or unload it with spork unload %s.", heldReason(in), plain(in.Model))}
+}
+
+// writeHeld prints the reason of each model that had loaded and waits for its
+// key file: one line for each, with the name of the model.
+func writeHeld(w io.Writer, rows []apitypes.Instance) error {
+	for _, in := range rows {
+		reason := heldReason(in)
+		if reason == "" {
+			continue
+		}
+		if _, err := fmt.Fprintf(w, "%s: %s\n", displayName(in), reason); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// loadTimeout is the error of a wait that ran out of time.
+func loadTimeout(last apitypes.Instance) error {
+	if heldReason(last) != "" {
+		return notReadyYet(last, "The wait ended, and "+displayName(last)+" is not ready yet.", exitFailed, codeLoadTimeout)
+	}
+	return serveError{exit: exitFailed, code: codeLoadTimeout,
+		message: fmt.Sprintf("%s did not finish loading in time. See spork ps.", displayName(last))}
 }
 
 // queuedLine is the line of progress for a queued load. It counts the requests
@@ -492,7 +550,8 @@ func newLoadCmd(deps *serveDeps) *cobra.Command {
 			"Ctrl+C ends the wait only, and Spork goes on loading the model. The one exception: " +
 			"Ctrl+C during the wait of a load that this command sent with --replace cancels that " +
 			"load, before Spork unloads the loaded model. After Spork has begun to unload the " +
-			"loaded model, Ctrl+C cancels nothing, and Spork goes on loading the new model.",
+			"loaded model, Ctrl+C cancels nothing, and Spork goes on loading the new model. " +
+			"When the load had already failed or stopped, the command says how it ended, and it exits with 7.",
 		Args:              usageArgs(1, 1),
 		ValidArgsFunction: completeModels(deps, libraryRefs),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -783,7 +842,7 @@ func waitReady(ctx context.Context, deps *serveDeps, api fleetAPI, seed apitypes
 		fleet, err := api.Fleet(callCtx)
 		cancel()
 		if ictx.Err() != nil {
-			return interruptedWait(api, last, sentReplace)
+			return interruptedWait(deps, api, last, sentReplace)
 		}
 		switch {
 		case err == nil:
@@ -825,14 +884,13 @@ func waitReady(ctx context.Context, deps *serveDeps, api fleetAPI, seed apitypes
 		// the wait ends only with the load or with Ctrl+C.
 		if last.ReadyTimeoutSeconds > 0 &&
 			deps.now().Sub(changed) > time.Duration(last.ReadyTimeoutSeconds*float64(time.Second))+quietLimit {
-			return last, serveError{exit: exitFailed, code: codeLoadTimeout,
-				message: fmt.Sprintf("%s did not finish loading in time. See spork ps.", displayName(last))}
+			return last, loadTimeout(last)
 		}
 		timer := time.NewTimer(deps.poll)
 		select {
 		case <-ictx.Done():
 			timer.Stop()
-			return interruptedWait(api, last, sentReplace)
+			return interruptedWait(deps, api, last, sentReplace)
 		case <-timer.C:
 		}
 	}
@@ -840,6 +898,9 @@ func waitReady(ctx context.Context, deps *serveDeps, api fleetAPI, seed apitypes
 
 // interruptedLoad is the error of a wait that a Ctrl+C ended.
 func interruptedLoad(last apitypes.Instance) error {
+	if heldReason(last) != "" {
+		return notReadyYet(last, "Stopped waiting. "+displayName(last)+" is not ready yet.", exitInterrupted, codeInterrupted)
+	}
 	if last.State == apitypes.InstanceStopping {
 		if last.ReadyAt != nil {
 			return loadedThenUnloading(last, exitInterrupted, codeInterrupted)
@@ -909,9 +970,51 @@ func cancelFailed(last apitypes.Instance, err error) (apitypes.Instance, error) 
 		message: fmt.Sprintf("Could not cancel the load of %s. Spork may go on loading it. Check what is loaded with spork ps.", displayName(last))}
 }
 
+// interruptedRead ends an interrupted wait for a load that is not canceled. The
+// last poll may be old, so it reads the fleet once and says what it found. A
+// load that is stopping never goes on, so it is not read again. The read has
+// its own short limit, and it does not come from the canceled context.
+func interruptedRead(read func(context.Context) ([]apitypes.Instance, error), limit time.Duration, last apitypes.Instance, sentReplace bool) (apitypes.Instance, error) {
+	now := last
+	if last.State != apitypes.InstanceStopping {
+		if limit <= 0 {
+			limit = interruptReadLimit
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), limit)
+		defer cancel()
+		fleet, err := read(ctx)
+		found := false
+		if err == nil {
+			now, found = instanceByID(fleet, last.ID)
+		}
+		if !found {
+			stale := last
+			stale.Replaces = nil // The unload mark may be old.
+			return stale, serveError{exit: exitInterrupted, code: codeInterrupted, message: fmt.Sprintf(
+				"Stopped waiting. Spork did not say how far the load of %s is. Check it with spork ps.", displayName(last))}
+		}
+	}
+	switch now.State {
+	case apitypes.InstanceReady, apitypes.InstanceFailed, apitypes.InstanceStopped:
+		return now, pastCancel(now)
+	case apitypes.InstanceStopping:
+		// A load of this command keeps the exit code of its unload mark.
+		if sentReplace && now.ReadyAt != nil {
+			return now, pastCancel(now)
+		}
+	default:
+		// A queued load whose unload has started goes on, and says so.
+		if err := pastCancel(now); err != nil {
+			return now, err
+		}
+	}
+	return now, interruptedLoad(now)
+}
+
 // interruptedWait ends a wait that a Ctrl+C ended. Only a load that this command
 // sent with --replace is canceled, and only while it is still queued and its
-// unload has not started. Any other load goes on in the daemon. A queued load
+// unload has not started. Any other load goes on in the daemon, and its wait
+// ends with the read of interruptedRead. A queued load
 // whose unload has started goes on too, and the wait ends with exit 130.
 //
 // The last poll may be old, so the command reads the fleet once more before it
@@ -921,14 +1024,9 @@ func cancelFailed(last apitypes.Instance, err error) (apitypes.Instance, error) 
 // answer of the cancel says how far the unload of the replaced model is, and the
 // message and the JSON field take that answer. The instance it returns is the
 // one that the command prints.
-func interruptedWait(api fleetAPI, last apitypes.Instance, sentReplace bool) (apitypes.Instance, error) {
+func interruptedWait(deps *serveDeps, api fleetAPI, last apitypes.Instance, sentReplace bool) (apitypes.Instance, error) {
 	if !sentReplace || last.State != apitypes.InstanceQueued || last.Replaces == nil {
-		// A load of this command that was ready and is stopping keeps the exit
-		// code of its unload mark, as the fresh read does.
-		if sentReplace && last.State == apitypes.InstanceStopping && last.ReadyAt != nil {
-			return last, pastCancel(last)
-		}
-		return last, interruptedLoad(last)
+		return interruptedRead(api.Fleet, deps.interruptRead, last, sentReplace)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), pollCallTimeout)
 	defer cancel()
@@ -1126,7 +1224,11 @@ func loadModel(ctx context.Context, deps *serveDeps, api fleetAPI, model modelRe
 	switch {
 	case final.State == apitypes.InstanceReady:
 	case o.noWait:
-		fmt.Fprintf(result, "Spork is loading %s. See it with spork ps.\n", displayName(final))
+		if heldReason(final) != "" {
+			fmt.Fprintf(result, "%s is not ready yet. %s\n", displayName(final), heldReason(final))
+		} else {
+			fmt.Fprintf(result, "Spork is loading %s. See it with spork ps.\n", displayName(final))
+		}
 		if o.json {
 			return writeJSON(stdout, entryOf(final, o.pin))
 		}
@@ -1505,6 +1607,9 @@ func runPs(ctx context.Context, deps *serveDeps, all, asJSON bool, stdout io.Wri
 	if err := tw.Flush(); err != nil {
 		return err
 	}
+	if err := writeHeld(stdout, rows); err != nil {
+		return err
+	}
 	return writeLeftRunning(stdout, fleet)
 }
 
@@ -1535,6 +1640,9 @@ func writeLeftRunning(w io.Writer, fleet []apitypes.Instance) error {
 func stateText(in apitypes.Instance) string {
 	switch in.State {
 	case apitypes.InstanceStarting, apitypes.InstanceLoading:
+		if heldReason(in) != "" {
+			return string(in.State)
+		}
 		if in.Progress != nil {
 			return fmt.Sprintf("%s %d%%", in.State, int(math.Round(*in.Progress*100)))
 		}

@@ -116,12 +116,22 @@ func (e *sessionEntry) expires() time.Time {
 	return limit
 }
 
-// ended reports whether the session has ended at the time now: its time
-// ran out, or it was made from another machine under another password than
-// the one that is set now. A change of the password by the command line
+// over reports whether the session has ended for good at the time now: its
+// time ran out, or it was made from another machine under another password
+// than the one that is set now. A change of the password by the command line
 // ends the sessions of the network this way too.
-func (e *sessionEntry) ended(now time.Time, stamp string) bool {
-	return !now.Before(e.expires()) || (e.network && e.stamp != stamp)
+//
+// A password file that cannot be read ends no session: its stamp is unknown,
+// so a session of the network is kept until the file can be read again.
+func (e *sessionEntry) over(now time.Time, stamp passwordStamp) bool {
+	return !now.Before(e.expires()) || (e.network && stamp.unread == nil && e.stamp != stamp.value)
+}
+
+// waits reports whether the session of another machine opens nothing for now,
+// because the password file cannot be read. Such a session is kept, and it
+// comes back when the file can be read.
+func (e *sessionEntry) waits(stamp passwordStamp) bool {
+	return e.network && stamp.unread != nil
 }
 
 // sessionFile is the content of the session file.
@@ -173,9 +183,10 @@ type sessionList struct {
 	// run is the run challenge of this daemon. It is made once at start,
 	// kept in memory only, and given to a caller only with a session proof.
 	run string
-	// stamp returns the stamp of the workbench password that is set now, or
-	// an empty text. Nil means that no password is set.
-	stamp func() string
+	// stamp returns the stamp of the workbench password that is set now. Its
+	// value is empty when no password is set, and its unread error is set when
+	// the password file cannot be read. Nil means that no password is set.
+	stamp func() passwordStamp
 
 	// saveMu puts the writes of the session file in one order, and the read
 	// of it that readAgain makes. A goroutine takes it before mu, and never
@@ -550,9 +561,9 @@ func dropLeastRecentlyUsed(list []sessionEntry) []sessionEntry {
 
 // currentStamp returns the stamp of the password now. The caller holds
 // neither mu nor any lock of the password.
-func (l *sessionList) currentStamp() string {
+func (l *sessionList) currentStamp() passwordStamp {
 	if l.stamp == nil {
-		return ""
+		return passwordStamp{}
 	}
 	return l.stamp()
 }
@@ -587,9 +598,9 @@ func countWhere(list []sessionEntry, match func(*sessionEntry) bool) int {
 // reports whether there was one. A session that has ended is gone: it does
 // not come back when the clock of the machine is set back. The caller holds
 // mu, and saves the list when the answer is true.
-func (l *sessionList) dropEndedLocked(now time.Time, stamp string) bool {
+func (l *sessionList) dropEndedLocked(now time.Time, stamp passwordStamp) bool {
 	before := len(l.list)
-	l.list = slices.DeleteFunc(l.list, func(entry sessionEntry) bool { return entry.ended(now, stamp) })
+	l.list = slices.DeleteFunc(l.list, func(entry sessionEntry) bool { return entry.over(now, stamp) })
 	return len(l.list) != before
 }
 
@@ -665,11 +676,15 @@ func (l *sessionList) createFor(network, overTLS bool, stamp string) (token stri
 // needs no constant time. The signature is checked in constant time by the
 // access key. A credential that names no session, or that does not split,
 // is refused.
-func (l *sessionList) use(credential, host string) (sessionID, bool) {
+//
+// found is true when the signature of a session matched. Then err is the
+// *store.NotReadError of the password file when a session of another machine
+// waits for that file. Such a use moves no last use: the session is only kept.
+func (l *sessionList) use(credential, host string) (id sessionID, found bool, err error) {
 	l.readAgain()
 	idText, signature, ok := proof.SplitCredential(credential)
 	if !ok {
-		return "", false
+		return "", false, nil
 	}
 	now := l.now()
 	stamp := l.currentStamp()
@@ -677,14 +692,16 @@ func (l *sessionList) use(credential, host string) (sessionID, bool) {
 	l.mu.Lock()
 	// A session that has ended leaves the session file as well.
 	saveIsDue := l.dropEndedLocked(now, stamp)
-	var id sessionID
-	found := false
 	for i := range l.list {
 		entry := &l.list[i]
 		if entry.id != sessionID(idText) || !entry.admits(l.run, host, signature) {
 			continue
 		}
 		id, found = entry.id, true
+		if entry.waits(stamp) {
+			err = stamp.unread
+			break
+		}
 		// The last use never moves back, also when the clock of the
 		// machine does.
 		if now.After(entry.lastUsed) {
@@ -697,16 +714,18 @@ func (l *sessionList) use(credential, host string) (sessionID, bool) {
 	l.mu.Unlock()
 
 	if saveIsDue {
-		if err := ignoreUnread(l.save(false)); err != nil {
+		if saveErr := ignoreUnread(l.save(false)); saveErr != nil {
 			l.log.Warn("the session file could not be saved, so a restart of the daemon can end a session early",
-				slog.String("error", err.Error()))
+				slog.String("error", saveErr.Error()))
 		}
 	}
-	return id, found
+	return id, found, err
 }
 
-// alive reports whether the session exists and has not ended. It does not
-// count as a use.
+// alive reports whether the session exists, has not ended, and may open its
+// routes now. It does not count as a use. A session of another machine is not
+// alive while the password file cannot be read: an event stream of that
+// session then ends.
 func (l *sessionList) alive(id sessionID) bool {
 	now := l.now()
 	stamp := l.currentStamp()
@@ -714,16 +733,17 @@ func (l *sessionList) alive(id sessionID) bool {
 	defer l.mu.Unlock()
 	for i := range l.list {
 		if l.list[i].id == id {
-			return !l.list[i].ended(now, stamp)
+			return !l.list[i].over(now, stamp) && !l.list[i].waits(stamp)
 		}
 	}
 	return false
 }
 
 // prove answers a challenge of the ping route for the session with the
-// given public ID. It returns false when no session that is alive has the
+// given public ID. It returns false when no session that has not ended has the
 // ID, and when the challenge is not a challenge. It does not count as a use:
-// the caller has shown no token.
+// the caller has shown no token. A session that waits for an unread password
+// file keeps its proof: the proof opens no route.
 func (l *sessionList) prove(id sessionID, challenge, host string) (string, bool) {
 	l.readAgain()
 	now := l.now()
@@ -731,7 +751,7 @@ func (l *sessionList) prove(id sessionID, challenge, host string) (string, bool)
 	l.mu.Lock()
 	var prove func(challenge, host string) (string, bool)
 	for i := range l.list {
-		if l.list[i].id == id && !l.list[i].ended(now, stamp) {
+		if l.list[i].id == id && !l.list[i].over(now, stamp) {
 			prove = l.list[i].prove
 			break
 		}
@@ -833,7 +853,7 @@ func (l *sessionList) save(replace bool) error {
 	}
 	for i := range l.list {
 		entry := &l.list[i]
-		if entry.ended(now, stamp) {
+		if entry.over(now, stamp) {
 			continue
 		}
 		entry.saved = entry.lastUsed

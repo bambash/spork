@@ -38,6 +38,9 @@ type fakeLaunch struct {
 	// pending is the ID of an instance that loads. It is ready after the
 	// second look at the fleet.
 	pending string
+	// ends, when set, is what the pending instance becomes at the second read
+	// in place of ready.
+	ends    *apitypes.Instance
 	reads   int
 	calls   []string
 	started []apitypes.StartInstanceRequest
@@ -57,7 +60,11 @@ func (f *fakeLaunch) Do(_ context.Context, method, path string, in, out any) err
 			f.reads++
 			for i := range f.instances {
 				if f.instances[i].ID == f.pending && f.reads >= 2 {
-					f.instances[i].State = apitypes.InstanceReady
+					if f.ends != nil {
+						f.instances[i] = *f.ends
+					} else {
+						f.instances[i].State = apitypes.InstanceReady
+					}
 				}
 			}
 		}
@@ -264,6 +271,145 @@ func TestLaunchStartsTheModelThroughTheDaemon(t *testing.T) {
 	}
 	if len(r.cmds) != 1 {
 		t.Fatalf("the tool ran %d times, want once", len(r.cmds))
+	}
+}
+
+// TestLaunchSaysHowTheLoadEnded: a load that does not end ready gets the text
+// of spork load, and the engine log stays out of it. The tool does not run, and
+// the exit code is 1.
+func TestLaunchSaysHowTheLoadEnded(t *testing.T) {
+	const model = "other-model-3b"
+	const logLine = "example engine log line that stays out of the text"
+	readyAt := time.Date(2026, 12, 21, 11, 59, 0, 0, time.UTC)
+	failure := &apitypes.InstanceFailure{Code: "engine_exited", Message: "the engine exited"}
+	end := func(state apitypes.InstanceState, ready *time.Time, f *apitypes.InstanceFailure) *apitypes.Instance {
+		return &apitypes.Instance{ID: "i-example1", Model: model, ServedName: model,
+			State: state, ReadyAt: ready, Failure: f, Detail: logLine}
+	}
+	cases := []struct {
+		name string
+		end  *apitypes.Instance
+		want string
+	}{
+		{"loaded, then stopped", end(apitypes.InstanceStopped, &readyAt, nil),
+			model + " loaded, and it was then unloaded. [load_stopped]"},
+		{"loaded, then failed", end(apitypes.InstanceFailed, &readyAt, failure),
+			model + " loaded, but it is no longer ready. [engine_exited]"},
+		{"failed before ready", end(apitypes.InstanceFailed, nil, failure),
+			model + " did not load. [engine_exited]"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newLaunchRig(t)
+			r.fake.instances = nil
+			r.fake.ends = tc.end
+			err := r.launch("claude-code", model)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("launch error = %v, want %q", err, tc.want)
+			}
+			if strings.Contains(err.Error(), logLine) {
+				t.Errorf("launch error = %q: holds the engine log", err)
+			}
+			if len(r.cmds) != 0 {
+				t.Error("the tool ran although the model did not load")
+			}
+			if code := exitCodeOf(err, &r.stderr); code != ExitError {
+				t.Errorf("exit code = %d, want %d", code, ExitError)
+			}
+		})
+	}
+}
+
+// cancelAfterStart cancels the context of a launch at the first look at the
+// fleet after the start. The look itself answers as the daemon does.
+type cancelAfterStart struct {
+	launchAPI
+	cancel  context.CancelFunc
+	started bool
+	done    bool
+}
+
+func (c *cancelAfterStart) Do(ctx context.Context, method, path string, in, out any) error {
+	err := c.launchAPI.Do(ctx, method, path, in, out)
+	if method == http.MethodPost && path == "/api/v1/fleet/instances" {
+		c.started = true
+	}
+	if c.started && !c.done && method == http.MethodGet && path == "/api/v1/fleet" {
+		c.done = true
+		c.cancel()
+	}
+	return err
+}
+
+// TestLaunchInterruptSaysThatTheLoadGoesOn: a Ctrl+C while the model loads
+// says that the load goes on, as spork load does. The tool does not run.
+// The read after the Ctrl+C answers the state in the table, and the command
+// makes exactly one read: the look before the cancel is the last poll, and the
+// fleet is read once more for the text.
+func TestLaunchInterruptSaysThatTheLoadGoesOn(t *testing.T) {
+	const model = "other-model-3b"
+	id := "i-example1"
+	cases := []struct {
+		name string
+		read apitypes.Instance
+		want string
+	}{
+		{
+			name: "the read finds the load still loading",
+			read: apitypes.Instance{ID: id, Model: model, ServedName: model, State: apitypes.InstanceStarting},
+			want: "Stopped waiting. Spork goes on loading " + model + ". Stop it with spork unload " + model + ". [interrupted]",
+		},
+		{
+			name: "the read finds the model ready",
+			read: apitypes.Instance{ID: id, Model: model, ServedName: model, State: apitypes.InstanceReady},
+			want: "Stopped waiting. " + model + " is ready, and it stays loaded. Unload it with spork unload " + model + ". [interrupted]",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newLaunchRig(t)
+			r.fake.instances = nil
+			read := tc.read
+			r.fake.ends = &read
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			r.deps.api = func(config.Layout) (launchAPI, error) {
+				return &cancelAfterStart{launchAPI: r.fake, cancel: cancel}, nil
+			}
+			err := runLaunch(ctx, r.deps, "claude-code", model, nil, &r.stdout, &r.stderr)
+			if err == nil || err.Error() != tc.want {
+				t.Fatalf("launch error = %v, want %q", err, tc.want)
+			}
+			if code := exitCodeOf(err, &r.stderr); code != ExitError {
+				t.Errorf("exit code = %d, want %d", code, ExitError)
+			}
+			// The three reads are the look before the start, the look that the
+			// cancel follows, and the read after the Ctrl+C.
+			if n := countCalls(r.fake.calls, "GET /api/v1/fleet"); n != 3 {
+				t.Errorf("the fleet was read %d times, want 3", n)
+			}
+			if len(r.cmds) != 0 {
+				t.Error("the tool ran although the model did not load")
+			}
+		})
+	}
+}
+
+// TestLaunchTimeoutUsesTheTextOfLoad: a load that runs out of time gets the
+// text of spork load.
+func TestLaunchTimeoutUsesTheTextOfLoad(t *testing.T) {
+	const model = "other-model-3b"
+	r := newLaunchRig(t)
+	r.fake.instances = nil
+	r.deps.wait = time.Nanosecond
+	r.deps.poll = time.Hour
+	err := r.launch("claude-code", model)
+	want := model + " did not finish loading in time. See spork ps. [load_timeout]"
+	if err == nil || err.Error() != want {
+		t.Fatalf("launch error = %v, want %q", err, want)
+	}
+	if len(r.cmds) != 0 {
+		t.Error("the tool ran although the model did not load")
 	}
 }
 
