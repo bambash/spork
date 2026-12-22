@@ -444,10 +444,12 @@ var bodyTooSlow = problem{http.StatusRequestTimeout, codeRequestTimeout,
 // A body of one byte more than the limit is too large, and the gateway
 // reads no further than that. A chunk is charged when it is made, and the
 // budget refuses it when the other bodies hold the rest: then the request
-// gets gatewayBusy and waits for nothing. The body has a time limit that
-// grows with its bytes (see pacedBody). Once the whole body is read, the
-// deadline is cleared, so that it cannot end the reply that runs after the
-// body. Every problem closes the chunks that were read.
+// gets gatewayBusy and waits for nothing. A body larger than smallBody can
+// use the budget less its reserve, so a few large bodies leave room for small
+// ones. The body has a total time limit that grows with its bytes, and an
+// idle limit between two bytes (see pacedBody). Once the whole body is read,
+// the deadline is cleared, so that it cannot end the reply that runs after
+// the body. Every problem closes the chunks that were read.
 func (g *Gateway) readBody(w http.ResponseWriter, r *http.Request) (*heldBody, *problem) {
 	tooLarge := &problem{http.StatusRequestEntityTooLarge, codeBodyTooLarge,
 		"The request body is larger than the limit of " + strconv.FormatInt(g.limit, 10) +
@@ -456,7 +458,7 @@ func (g *Gateway) readBody(w http.ResponseWriter, r *http.Request) (*heldBody, *
 		return nil, tooLarge
 	}
 	rc := http.NewResponseController(w)
-	paced := &pacedBody{r: r.Body, rc: rc, start: time.Now(), grace: g.bodyGrace}
+	paced := &pacedBody{r: r.Body, rc: rc, now: time.Now, start: time.Now(), grace: g.bodyGrace, idle: g.bodyIdle}
 	b := &heldBody{budget: &g.buffers}
 	for {
 		// The chunks grow with the body, so a short body needs no large
@@ -466,7 +468,16 @@ func (g *Gateway) readBody(w http.ResponseWriter, r *http.Request) (*heldBody, *
 		if r.ContentLength >= 0 {
 			size = max(1, min(size, r.ContentLength-b.size+1))
 		}
-		if !g.buffers.take(size) {
+		// A body with no length counts as small only up to smallBody. The chunk
+		// that starts before the border ends one byte past it at most, so the
+		// small bytes stay within smallBody plus one byte.
+		if r.ContentLength < 0 && b.size <= smallBody {
+			size = min(size, smallBody+1-b.size)
+		}
+		// A body that declares more than smallBody is large from its first
+		// chunk. A body with no length counts as small until it passes smallBody.
+		small := b.size <= smallBody && r.ContentLength <= smallBody
+		if !g.buffers.take(size, small) {
 			_ = b.Close()
 			return nil, &gatewayBusy
 		}

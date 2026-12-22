@@ -13,6 +13,15 @@ const (
 	largestChunk = 256 << 10
 )
 
+const (
+	// smallBody is the largest body that can use the reserve of the budget.
+	// A long prompt of text fits. A body with images is often larger.
+	smallBody = 1 << 20
+	// reserveShare is the part of the budget that only small bodies can use:
+	// one part in reserveShare.
+	reserveShare = 8
+)
+
 // errBodyClosed is what a read of a body returns after the body is closed.
 var errBodyClosed = errors.New("the request body is closed")
 
@@ -22,14 +31,21 @@ type bodyBudget struct {
 	mu    sync.Mutex
 	used  int64
 	limit int64
+	// reserve is the part of the limit that a large body cannot use.
+	reserve int64
 }
 
-// take charges n bytes. It returns false, and charges nothing, when the
-// bytes would pass the limit.
-func (b *bodyBudget) take(n int64) bool {
+// take charges n bytes. A large body can use the limit less the reserve. A
+// small body can use all of the limit. It returns false, and charges nothing,
+// when the bytes would pass its ceiling.
+func (b *bodyBudget) take(n int64, small bool) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.used+n > b.limit {
+	ceiling := b.limit
+	if !small {
+		ceiling -= b.reserve
+	}
+	if b.used+n > ceiling {
 		return false
 	}
 	b.used += n

@@ -493,11 +493,13 @@ reads a good state file. See decision D110.
   first, and binds the old address again when the new bind fails. The config file is
   written only after a bind that worked. A loaded model stays loaded.
 - A request body has at most 64 MiB, also on the chat route of the workbench. It gets 30
-  seconds, plus the time that its received bytes take at 64 KiB per second. Then the
-  gateway answers 408 with the code `request_timeout`.
-- The gateway holds a body once, in chunks, and frees each chunk when the engine has
-  sent it to the engine. All bodies together have at most 256 MiB. Over that, a request
-  gets 503 with the code `gateway_busy`. A request that waits for a load, or for a
+  seconds, plus the time that its received bytes take at 64 KiB per second. A body from
+  which no byte arrives for 30 seconds also ends. Then the gateway answers 408 with the
+  code `request_timeout`.
+- The gateway holds a body once, in chunks, and frees each chunk when it has sent it to
+  the engine. All bodies together have at most 256 MiB. A body larger than 1 MiB can use
+  224 MiB of that. The other 32 MiB is a part that such a body cannot use. Over the limit
+  for its size, a request gets 503 with the code `gateway_busy`. A request that waits for a load, or for a
   replacement of the model, holds its body for the whole wait, and the body counts against
   the 256 MiB. A replacement can wait up to 30 minutes.
 
@@ -1261,3 +1263,4 @@ edit old rows; supersede them.
 | D118 | 2026-12-22 | Changes D101. A copy counts as readable only when one program file holds every anchor, each as a text of its own. A name in any file still counts as known. The anchors of llama.cpp do not occur in the tokenizer or chat-template sources of b13595 that were read. | Anchors that are spread over files, or that are the ends of other texts, do not prove that the table is there. If a release moved the table, every real name would read as absent. |
 | D119 | 2026-12-22 | Adds to D115. The pin of the loaded model is checked first in the preparation of a load on demand, before the search for an engine copy and before the gateway waits for replies. The swap checks it again. A model that drains is loaded, so a key of the scope `inference` gets `model_busy` for it, not `key_scope`. | Each request for another model held new requests back from a pinned model for up to 30 seconds, and then failed. The pin needs no search, and no engine copy changes its answer. |
 | D120 | 2026-12-22 | Adds to D39, D110 and D113. A key file of a ready engine that exists and cannot be read stops nothing and removes nothing. The instance waits in the state `starting`, the state file keeps it as `ready`, and Spork tries the file every 2 seconds with no limit. When the file reads, the take-over runs again from its first check. A missing key file is still a lost engine. The key check of a gateway request makes one try and does not wait. Rejected: a refused start, and the code `left_running`. | A held file is a passing state, and a model load is expensive. The fleet knows this engine, so one file must not keep the workbench closed. A wait under the lock of the key check delays every request. |
+| D121 | 2026-12-22 | Changes D111. One eighth of the budget, 32 MiB, is only for bodies of at most 1 MiB. A body from which no byte arrives for 30 seconds ends with 408. Rejected: a share for each key, and a second budget. | A few large bodies could fill the whole budget, so the reserve keeps a part that they cannot use. While no key exists, there is no key to count. A second budget raises the memory that the gateway can hold. |
