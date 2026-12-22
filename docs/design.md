@@ -951,14 +951,14 @@ classified reason and the log tail.
   ready on its port. The process ID and the creation time must match the state file. On
   Linux the boot ID must match too, and the program may then differ, because a launcher
   can replace itself with another program (D91). Without a boot ID, as on Windows, the
-  program name must match. With another boot ID, the process of the record ended with the earlier run of the system, so Spork asks and stops nothing and shows the instance as stopped (D91). The question to the port comes after the identity check. A
+  program name must match. When the record does not prove the process, the server on the port must also refuse a request without the key of the instance and take the same request with it (D1381). This is the case of a Linux record without an equal boot ID, not of Windows: a Windows record has no boot ID, and its stamp proves the process. When the process table cannot name the program, a proven identity and this answer take the place of the program name. When the record does not prove the process and the table cannot name the program, the process is left running, and no key question is asked. With another boot ID, the process of the record ended with the earlier run of the system, so Spork asks and stops nothing and shows the instance as stopped (D91). The question to the port comes after the identity check. A
   process whose identity does not match is left alone. When a process of the record still
   runs and is not proven, the instance ends with the code `left_running`. Its message gives
   the process ID, the program name and the way to end it. On Linux, a stop of a recorded
   process needs a known and equal boot ID, and Spork signals no process on its ID and start
   time alone. The fleet waits for the end of a left process and then removes the warning. A
   left process does not keep the place. A take-over on Linux without a boot ID saves the one
-  of now. A key file that exists and cannot be read is not a failed check. The instance waits in the state `starting`, holds the place, and gets no request. When the file reads, every check runs again from the first one. A proven engine that fails a later check is stopped, and a missing key file is such a failure. Idle unload counts from
+  of now. A key file that exists and cannot be read is not a failed check. The instance waits in the state `starting`, holds the place, and gets no request. When the file reads, every check runs again from the first one. A proven engine that fails a later check is stopped, and a missing key file is such a failure. An engine whose program was not read is left running instead: a take-over never stops it. Idle unload counts from
   the take-over at the earliest.
 - **Engine groups** (D81): every engine starts in a group of its own, a job object on
   Windows and the process group of its first process on Linux. When the first process

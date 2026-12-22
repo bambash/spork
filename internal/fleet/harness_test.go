@@ -276,6 +276,8 @@ type fakeProcs struct {
 	startErr, stopErr, waitErr error
 	// listErr is the error of Processes.
 	listErr error
+	// unnamed makes Processes give every process an empty program name.
+	unnamed bool
 	// deaf makes every pretend engine give no answer to the adapter.
 	deaf bool
 	// startGate and stopGate make a start and a stop wait until the test
@@ -539,6 +541,9 @@ func (p *fakeProcs) Processes() ([]proc.Info, error) {
 		if name == "" && fp.spec.Program != "" {
 			name = filepath.Base(fp.spec.Program)
 		}
+		if p.unnamed {
+			name = ""
+		}
 		out = append(out, proc.Info{ID: fp.id, Name: name})
 	}
 	return out, nil
@@ -747,9 +752,24 @@ type scriptedEngine struct {
 	ready func(n int, ep engine.Endpoint) (engine.Readiness, error)
 	// plan changes the plan of the adapter. Nil means no change.
 	plan func(plan engine.LaunchPlan) engine.LaunchPlan
+	// checks answers the key question. Nil means the answer of the adapter.
+	checks func(ep engine.Endpoint) (bool, error)
 
 	mu sync.Mutex
 	n  int
+}
+
+// ChecksKey answers the key question with checks, or with the adapter when
+// checks is nil.
+func (s *scriptedEngine) ChecksKey(ctx context.Context, ep engine.Endpoint) (bool, error) {
+	if s.checks != nil {
+		return s.checks(ep)
+	}
+	checker, ok := s.Engine.(engine.KeyChecker)
+	if !ok {
+		return false, errors.New("the adapter has no key question")
+	}
+	return checker.ChecksKey(ctx, ep)
 }
 
 func (s *scriptedEngine) Ready(ctx context.Context, ep engine.Endpoint) (engine.Readiness, error) {
