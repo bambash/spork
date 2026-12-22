@@ -38,8 +38,8 @@ test("a 503 is a failure in the fake mode, where the fake answers 404", () => {
   assert.equal(noteRoute(logged(503, "/api/v1/prep"), "fake"), null);
 });
 
-test("a 404 under the API is a note in the fake mode only", () => {
-  assert.equal(noteRoute(logged(404, "/api/v1/models/fit"), "fake"), "/api/v1/models/fit");
+test("a 404 under the API is a failure in every mode, so the fake must model the route", () => {
+  assert.equal(noteRoute(logged(404, "/api/v1/models/fit"), "fake"), null);
   assert.equal(noteRoute(logged(404, "/api/v1/models/fit"), "demo"), null);
 });
 
