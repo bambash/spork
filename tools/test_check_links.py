@@ -135,5 +135,79 @@ class CheckTest(unittest.TestCase):
             self.assertEqual(check_links.main([good, bad]), 1)
 
 
+class DecisionTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.root = self.dir.name
+
+    def write(self, name: str, text: str) -> str:
+        path = os.path.join(self.root, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return path
+
+    def decision(self, name: str, number: str, tail: str = "") -> str:
+        text = f"# D{number}: A title\n\nDate: 2026-01-02\n\n## Decision\n\nA.\n\n## Why\n\nB.\n{tail}"
+        return self.write(f"docs/decisions/{name}", text)
+
+    def test_reads_the_numbers_of_the_files(self) -> None:
+        self.write("docs/decisions/README.md", "# Decisions\n")
+        self.decision("0007-a-title.md", "7")
+        self.decision("1386-a-title.md", "1386", "\n## Rejected\n\nC.\n")
+        self.decision("1386-2-another-title.md", "1386-2")
+        self.assertEqual(check_links.decisions(self.root), ({"7", "1386", "1386-2"}, []))
+
+    def test_no_folder_holds_no_decision(self) -> None:
+        self.assertEqual(check_links.decisions(self.root), (set(), []))
+
+    def test_names_a_number_with_two_files(self) -> None:
+        self.decision("1386-one.md", "1386")
+        self.decision("1386-two.md", "1386")
+        _, got = check_links.decisions(self.root)
+        self.assertEqual(len(got), 1, got)
+        self.assertIn("D1386 is also the number of 1386-one.md", got[0])
+
+    def test_names_a_bad_name_and_a_bad_shape(self) -> None:
+        cases = {
+            "7-short-number.md": ("# D7: A\n\nDate: 2026-01-02\n\n## Decision\n\n## Why\n", "the name must be"),
+            "0007-other-number.md": ("# D8: A\n\nDate: 2026-01-02\n\n## Decision\n\n## Why\n", "the first line"),
+            "0007-no-date.md": ("# D7: A\n\nToday\n\n## Decision\n\n## Why\n", "the third line"),
+            "0007-no-why.md": ("# D7: A\n\nDate: 2026-01-02\n\n## Decision\n", "the headings"),
+        }
+        for name, (text, want) in cases.items():
+            with self.subTest(name=name):
+                path = self.write(f"docs/decisions/{name}", text)
+                _, got = check_links.decisions(self.root)
+                os.remove(path)
+                self.assertEqual(len(got), 1, got)
+                self.assertIn(want, got[0])
+
+    def test_a_number_in_markdown_needs_a_file(self) -> None:
+        page = self.write("docs/design.md", "# D\n\nA (D7), D7-2, D70.\n\n`D9` D3D12\n\n```\nD9\n```\n")
+        got = check_links.check_references(page, {"7"})
+        self.assertEqual(len(got), 2, got)
+        self.assertIn(":3: D7-2: no such decision", got[0])
+        self.assertIn(":3: D70: no such decision", got[1])
+
+    def test_a_number_in_a_go_comment_needs_a_file(self) -> None:
+        page = self.write("internal/a.go", 'package a\n\n// Text (D7).\nvar D9 = "D9" // see D8\n')
+        got = check_links.check_references(page, {"7"})
+        self.assertEqual(len(got), 1, got)
+        self.assertIn(":4: D8: no such decision", got[0])
+
+    def test_main_fails_on_a_missing_decision(self) -> None:
+        cwd = os.getcwd()
+        os.chdir(self.root)
+        self.addCleanup(os.chdir, cwd)
+        self.decision("0007-a-title.md", "7")
+        good = self.write("good.go", "package a // D7\n")
+        bad = self.write("bad.go", "package a // D8\n")
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(check_links.main([good]), 0)
+            self.assertEqual(check_links.main([good, bad]), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

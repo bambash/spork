@@ -86,6 +86,12 @@ one machine:
 
 [AGENTS.md](AGENTS.md) section 5 has the rest.
 
+### Decisions
+
+When your change makes a design decision that a later contributor could question, add a file
+to `docs/decisions/`. [docs/decisions/README.md](docs/decisions/README.md) says how to number
+and write it.
+
 ### Prose
 
 Comments, docs, commit messages, issues and pull requests use the Google developer
