@@ -278,7 +278,7 @@ export function Bench() {
     startPart = (
       <EmptyState
         title={t("bench.nothingLoaded.title")}
-        action={<Link href="/serve">{t("bench.nothingLoaded.link")}</Link>}
+        action={<Link href="/models">{t("bench.nothingLoaded.link")}</Link>}
       >
         {t("bench.nothingLoaded.body")}
       </EmptyState>

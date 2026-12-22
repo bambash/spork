@@ -41,7 +41,6 @@ function renderShell(path = "/") {
 
 const pages = [
   ["Home", "/"],
-  ["Serve", "/serve"],
   ["Chat", "/chat"],
   ["Models", "/models"],
   ["Discover", "/discover"],
@@ -109,7 +108,7 @@ describe("Shell", () => {
         within(list).getAllByRole("link").length,
       ]);
     expect(groups).toEqual([
-      ["Service", 3],
+      ["Service", 2],
       ["Provisions", 3],
       ["Measures", 3],
       ["House", 2],

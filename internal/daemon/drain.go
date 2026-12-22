@@ -36,6 +36,9 @@ var _ drainer = (*gateway.Demand)(nil)
 // drain writes the outcome to the stop record before it returns, for every
 // stop, so the command line can say what the wait did.
 func (w *wiring) drain(ctx context.Context) {
+	// A queued load is canceled first. Otherwise the end of the last reply
+	// could start it while the daemon stops.
+	w.daemon.cancelQueuedLoad()
 	start := w.clock.Now()
 	rec := apitypes.DaemonStopRecord{PID: w.pid}
 	defer func() {

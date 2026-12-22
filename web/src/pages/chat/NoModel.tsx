@@ -51,13 +51,13 @@ export function NoModel({ fleet }: NoModelProps) {
   const instances = fleet.data?.instances ?? [];
   if (loadingInstance(instances)) {
     return (
-      <EmptyState title={t("chat.loading.title")} action={<Link href="/serve">{t("action.openServe")}</Link>}>
+      <EmptyState title={t("chat.loading.title")} action={<Link href="/models">{t("action.openModels")}</Link>}>
         {t("chat.loading.hint")}
       </EmptyState>
     );
   }
   return (
-    <EmptyState title={t("chat.none.title")} action={<Link href="/serve">{t("action.openServe")}</Link>}>
+    <EmptyState title={t("chat.none.title")} action={<Link href="/models">{t("action.openModels")}</Link>}>
       {t("chat.none.hint")}
     </EmptyState>
   );
@@ -79,7 +79,7 @@ export function NoModelLine({ fleet }: NoModelProps) {
   }
   return (
     <p className={styles.quiet}>
-      {text} <Link href="/serve">{t("action.openServe")}</Link>
+      {text} <Link href="/models">{t("action.openModels")}</Link>
     </p>
   );
 }

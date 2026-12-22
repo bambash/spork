@@ -98,7 +98,7 @@ export function LoadStep({ facts, onDo }: { readonly facts: SetupFacts; readonly
           <Button onClick={start} busy={load.isPending}>
             {t("action.tryAgain")}
           </Button>
-          <Link href="/serve">{t("action.openServe")}</Link>
+          <Link href="/models">{t("action.openModels")}</Link>
         </div>
       </>
     );
@@ -123,7 +123,7 @@ export function LoadStep({ facts, onDo }: { readonly facts: SetupFacts; readonly
         </Button>
       </div>
       <p className={styles.quiet}>
-        <Link href="/serve">{t("setup.load.choose")}</Link>
+        <Link href="/models">{t("setup.load.choose")}</Link>
       </p>
     </>
   );

@@ -342,6 +342,34 @@ func TestInstanceStartPassesIgnoreUnsupported(t *testing.T) {
 	}
 }
 
+func TestInstanceStartPassesTheReplacement(t *testing.T) {
+	h, stub := newFleetHarness(t)
+	stub.startOut = stubInstance(apitypes.InstanceQueued)
+	rec := h.serve(request(http.MethodPost, "/api/v1/fleet/instances", withBearer(h.token),
+		withJSON(`{"model":"demo-brioche-27b","replace":"i-k3v9x2ab","replace_pinned":true}`)))
+	wantStatus(t, rec, http.StatusAccepted)
+	if len(stub.started) != 1 {
+		t.Fatalf("the fleet got %d starts, want 1", len(stub.started))
+	}
+	got := stub.started[0]
+	if got.Replace != "i-k3v9x2ab" || !got.ReplacePinned {
+		t.Errorf("the fleet got replace %q, pinned %v; want the named instance and the confirmation", got.Replace, got.ReplacePinned)
+	}
+}
+
+func TestReplacePinnedNeedsReplace(t *testing.T) {
+	h, stub := newFleetHarness(t)
+	rec := h.serve(request(http.MethodPost, "/api/v1/fleet/instances", withBearer(h.token),
+		withJSON(`{"model":"demo-brioche-27b","replace_pinned":true}`)))
+	errBody := wantError(t, rec, http.StatusBadRequest, apitypes.CodeInvalidRequest)
+	if len(stub.started) != 0 {
+		t.Errorf("the fleet got %d starts, want none", len(stub.started))
+	}
+	if errBody.Detail["field"] != "replace_pinned" {
+		t.Errorf("detail = %v, want the field replace_pinned", errBody.Detail)
+	}
+}
+
 func TestModelWithoutAMarkHasNoUnsupportedKey(t *testing.T) {
 	body, err := json.Marshal(apitypes.Model{ID: "demo-mirepoix-9b", Name: "Mirepoix 9B", Kind: apitypes.ModelKindModel})
 	if err != nil {
@@ -435,6 +463,7 @@ func TestInstanceStartPassesTheErrorOfTheFleet(t *testing.T) {
 		{apitypes.CodeBusy, http.StatusConflict, nil, map[string]any{}},
 		{apitypes.CodeModelPinned, http.StatusConflict, map[string]any{"instance": "i-abcd2345", "model": "demo-mirepoix-9b"}, map[string]any{"instance": "i-abcd2345", "model": "demo-mirepoix-9b"}},
 		{apitypes.CodePrepJobRunning, http.StatusConflict, map[string]any{"job": "p-0123456789ab"}, map[string]any{"job": "p-0123456789ab"}},
+		{apitypes.CodeModelWontFit, http.StatusConflict, map[string]any{"model": "demo-mirepoix-9b", "limit": "gpu_memory"}, map[string]any{"model": "demo-mirepoix-9b", "limit": "gpu_memory"}},
 		{apitypes.CodeModelNotFound, http.StatusNotFound, map[string]any{"model": "nothing"}, map[string]any{"model": "nothing"}},
 		{apitypes.CodeModelIsDraft, http.StatusConflict, map[string]any{"model": "gguf-heron-draft-1a2b3c4d"}, map[string]any{"model": "gguf-heron-draft-1a2b3c4d"}},
 		{apitypes.CodeModelNotSupported, http.StatusConflict, map[string]any{"model": "gguf-osprey-1a2b3c4d", "architecture": "osprey"}, map[string]any{"model": "gguf-osprey-1a2b3c4d", "architecture": "osprey"}},

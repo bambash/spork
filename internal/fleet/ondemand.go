@@ -48,6 +48,16 @@ func (m *Manager) Servable(ctx context.Context) ([]ModelEntry, error) {
 // before a process starts marks the model too.
 func (m *Manager) Swap(ctx context.Context, modelID, replace string) (apitypes.Instance, error) {
 	m.mu.Lock()
+	// A queued load has the place: the same model gets its instance, and any
+	// other model gets busy with the queued ID.
+	if w := m.queuedLoadLocked(); w != nil {
+		snap := cloneSnapshot(w.snap)
+		m.mu.Unlock()
+		if snap.Model == modelID {
+			return snap, nil
+		}
+		return apitypes.Instance{}, errBusy(snap.ID)
+	}
 	var active apitypes.Instance
 	var sent engine.Options
 	found, pinned := false, false

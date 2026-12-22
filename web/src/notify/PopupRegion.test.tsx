@@ -131,7 +131,7 @@ describe("PopupStack", () => {
     expect(assertive).toHaveAttribute("aria-live", "assertive");
     expect(polite).toHaveAttribute("aria-live", "polite");
     expect(assertive).toHaveTextContent(
-      "Mirepoix 9B did not load. The Serve page has the cause and the next step.",
+      "Mirepoix 9B did not load. The Models page has the cause and the next step.",
     );
     expect(polite).toBeEmptyDOMElement();
   });

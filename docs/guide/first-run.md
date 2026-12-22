@@ -148,7 +148,7 @@ the report for a script.
 Demo mode shows invented data with a pretend engine and pretend models, in a temporary home folder. It does not read or change your settings, and it does not touch a Spork daemon that runs. Nothing runs on the GPU.
 
 1. Run `spork serve --demo`. Spork opens the workbench in your browser, signed in.
-2. Load a pretend model on the **Serve** page, and talk to it on the **Chat** page.
+2. Load a pretend model on the **Models** page, and talk to it on the **Chat** page.
 3. Press Ctrl+C in the terminal to end the demo. Spork removes the temporary folder. If a demo ends
    another way, such as when its terminal closes, the next demo removes its folder.
 

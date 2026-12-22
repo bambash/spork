@@ -123,10 +123,9 @@ describe("the string table", () => {
     }
   });
 
-  test("gives the navigation its eleven literal labels", () => {
+  test("gives the navigation its ten literal labels", () => {
     const labels = [
       "home",
-      "serve",
       "chat",
       "models",
       "discover",
@@ -139,7 +138,6 @@ describe("the string table", () => {
     ].map((id) => table[`nav.${id}` as StringKey]);
     expect(labels).toEqual([
       "Home",
-      "Serve",
       "Chat",
       "Models",
       "Discover",

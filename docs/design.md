@@ -422,7 +422,7 @@ retention. There is no database (decision D7).
     that the owner set. Spork does not know whether an engine serves tool calls, so the
     list never names `tools`.
 - The owner sets the longest reply, images, reasoning and the reasoning levels of each
-  model on the Serve page (`GET/PUT/DELETE /api/v1/models/{id}/facts`), kept in
+  model on the Models page (`GET/PUT/DELETE /api/v1/models/{id}/facts`), kept in
   `state\model-facts.json`: at most 512 models and 256 KiB, the oldest change leaves
   first. They change no launch setting. The list reads every fact at each request, so a
   saved fact, a saved launch setting, a load, an unload and a scan of the library show
@@ -834,7 +834,9 @@ removes the saved settings and the choice, as a clear does (decision D56).
 States: `queued → starting → loading → ready → stopping → stopped`, and `failed` with the
 classified reason and the log tail.
 
-- **One load at a time.** Other requests wait in a queue; they are not refused.
+- **One load at a time.** A second load gets 409 `busy`.
+- **Replacing the loaded model.** A start can name the loaded instance in `replace`. The fleet checks the model, the settings, the pin, and the fit first, and answers with an instance in the state `queued`. The gateway then sends the old model no new request and answers `model_busy`. When the replies in flight end, the fleet plans the new start, unloads the old model, and loads the new one.
+- A cancel before the unload unloads nothing. After 30 minutes of waiting the load fails with `replies_running`, and nothing is unloaded. A pinned model needs `replace_pinned`. A failed load brings nothing back, and `replaces.unload` says whether the old model was unloaded. A queued load is not in the state file (D104).
 - **Prep runs alone.** While a prep job is reserved or runs, or the converter of an ended job may still
   run, the fleet starts no engine. A start gets `prep_job_running` with the job as `job`. A load on
   demand gets a failed load of class `prep_running` at once, and nothing stops. A swap reserves its
@@ -854,7 +856,7 @@ classified reason and the log tail.
 - **Load on demand** of the gateway loads only models of the engines in
   `gateway.on_demand_engines`, Basalt by default. It unloads the model that runs, of any
   engine, by the eviction rule above, so a pin protects a model that must stay.
-- **Idle unload**: one idle time for every model, off until the user sets it on the Serve page. A request in flight counts as a use. A pinned model is never unloaded for idleness and never evicted; a person can still unload it. The fleet names the reason of a stop that it made by itself.
+- **Idle unload**: one idle time for every model, off until the user sets it on the Models page. A request in flight counts as a use. A pinned model is never unloaded for idleness and never evicted; a person can still unload it. The fleet names the reason of a stop that it made by itself.
 - **Re-attach** after a daemon restart: a ready engine is taken over when its identity is
   proven, its adapter exists, the fleet's own key file reads, and the engine answers as
   ready on its port. The process ID and the creation time must match the state file. On
@@ -975,9 +977,15 @@ conversation is written with them. A guard test reads the product code. It fails
 - A new field in the data of a plain file, or a new caller of a plain writer that takes any bytes.
 - An exported function of `store` that no list classifies.
 
-The guard reads the source and not the values. It does not see a secret that is put into a field that is already listed.
+A field type that the guard cannot resolve fails the test. The guard reads the source and not the values. It does not see:
 
-A write to the settings file of another program goes through an owner-only temporary file. The next Apply or Undo for that file removes a temporary file that a crash left. The file keeps its access rights, except while it holds a gateway key: then it is owner only, and Undo puts the old rights back. On Linux the rights are the mode and the group. When Spork cannot keep the group, and the group makes a difference, the file stays owner only and the answer says so. The same holds for a file with a Linux access list. Spork sets the rights only on the file that it wrote: a link, or a file with other content, in its place is not changed. The integrations journal holds the record of the rights, so it is a secret file.
+- a secret that is put into a field that is already listed
+- a value inside a field of an open type, such as `any`
+- what a type writes through its own JSON encoder
+- a function that encodes another type than the one its entry names, when the text of the call stays the same
+- a file that is renamed or linked onto a secret file
+
+A write to the settings file of another program goes through an owner-only temporary file. The next Apply or Undo for that file removes a temporary file that a crash left. The file keeps its access rights, except while it holds a gateway key: then it is owner only, and Undo puts the old rights back when that is safe. On Linux the rights are the mode and the group. When Spork cannot keep the group, and the group makes a difference, the file stays owner only and the answer says so. The same holds for a file with a Linux access list. Spork sets the rights only on the file that it wrote: a link, or a file with other content, in its place is not changed. Undo gives a right only when the file had it before the setup and still has it. A file that is owner only as Spork left it gets the first rights back. When Spork cannot compare the two, the file stays owner only. Undo gives owner-only rights to a file whose restored content has a value in the key field of the tool, or a gateway key anywhere, whatever the record says. A value that the person had in that field before the setup also keeps the file owner only at Undo. When Spork cannot read the rights, the answer says that Spork cannot say who can open the file. The integrations journal holds the record of the rights, so it is a secret file.
 
 ### 7.4 Network traffic
 
@@ -1014,9 +1022,8 @@ and scripts are in the binary. It is the same in the native window and in a brow
 | Area | Purpose |
 |---|---|
 | Home | The loaded model, the numbers of today, usage by day and by model, the gateway address, the inspection grade; the machine vitals and the memory plate one step away |
-| Models | The library: families, variants, details, launch |
+| Models | The library: families, variants, details, load and unload, launch settings, effective command line, engine log, idle unload rules |
 | Discover | The catalog with the memory fit of each model, Hugging Face search, downloads |
-| Serve | Loaded models, recipes, effective command line, logs, the gateway and keys |
 | Chat | Talk to a loaded model, with reasoning and images. A list opens the kept conversations |
 | Bench | Benchmarks, history, comparisons |
 | Engines | Installs, versions, updates, rollback |
@@ -1188,7 +1195,9 @@ edit old rows; supersede them.
 | D101 | 2026-12-21 | Adds to D80. A start or a swap to a model whose architecture the engine copy does not know is refused with 409 `model_not_supported`, before the place is reserved. Spork reads the program files of the copy and runs nothing. It says that the copy cannot load the model only when a name that every release holds is found in the files, and the model's name is absent from all of them. Every other result is silent. `ignore_unsupported` skips the check at a start. A load on demand never skips it. | A table by version is wrong for a fork and for each release after the release of Spork. A wrong "cannot run" hides a model that works, so every doubt is silent. |
 | D102 | 2026-12-21 | Adds to D9 and D88. A vitals sample names Linux as its system. On Linux the fit model leaves out the commit limit when the system does not enforce it, never runs the page-file rule, and leaves the locked-RAM limit unknown. A verdict lists only the limits that apply. The panel shows the free RAM step, not the page file step, for a binding commit limit on Linux. | Linux hands out memory past `CommitLimit` by default. A separate GPU has its own memory. The page-lock ratio and the page-file rule are measured with the Windows driver, so they can prove neither a pass nor a failure on Linux. |
 | D103 | 2026-12-21 | Chat turns thinking off with `reasoning_effort: "none"`. After a load, the adapter compares the prompts that the engine renders with and without the field. The instance carries the result as `thinking_switch`. | A list of model names goes stale. An engine's list of levels names `none` for models that still think, so a list cannot show the switch. |
+| D104 | 2026-12-21 | A person replaces the loaded model through a queued instance on the start route. The fleet checks the request first, and then waits for the replies of the old model while the gateway holds it. The unload comes after the wait, and a cancel before it unloads nothing. Rejected: a swap route with its own object, and a wait without a hold. | The queued instance needs no new route, and the existing lists and events show it. A wait without a hold can last for ever, because new requests extend it. |
 | D105 | 2026-12-21 | Adds to D30 and D31. A workbench session is a credential for one run of the daemon. The browser turns the session token into two HMAC keys that Web Crypto makes not extractable, keeps them in IndexedDB, and drops the token. The daemon makes a run challenge at each start, in memory only, and gives it with the session proof to a caller that names a session. A credential is the public session ID, a dot, and the access signature of the run and the host. The access key differs from the session proof key, because the ping route signs any challenge with the proof key. Ending every session at each start was not chosen. A tab that is open during the update signs out once. | A copied token opened the workbench after a stop. Ending every session at each start asks for a sign-in after each restart and update, which is a new step. An ECDSA key pair adds a public key to both sign-in routes, a renewal and a route, and it stops nothing more in this attack. |
 | D106 | 2026-12-21 | An adapter takes the prompt progress of a build from an option that is newer than the request field. The gateway does not count a progress chunk as the first byte. | No help text names a request field, and a version number alone does not describe a fork. A build between the two shows no progress, which is safe. A progress chunk is not a token, and the first-token time and the speed on the Usage page come from the first byte. |
 | D107 | 2026-12-21 | Adds to D88 and D102. On Linux, Doctor leaves out the checks of Windows facts. It warns about the commit limit only when the overcommit mode was read and is 2. | A check that can only say that the system is not Windows helps no one. With the default mode, a charge above the limit is normal. |
 | D108 | 2026-12-22 | Adds to D98. The record of the rights on Linux holds the group. A file whose group or access list cannot be kept stays owner only, unless the group makes no difference. Spork sets the rights only on the file that it wrote: a link, or a file with other content, is not changed. | The rename gives the file the group of the writer. A change by path can reach another file. |
+| D109 | 2026-12-22 | Adds to D98. Undo gives only the rights that the file had before the setup and still has. A file that is owner only as Spork left it gets the first rights back. Undo gives owner-only rights to a file whose restored content has a value in the key field of the tool, or a gateway key anywhere, whatever the record says. A value that the person had in that field before the setup also keeps the file owner only. | A user or a tool can change the rights after the setup. Too closed is safe, too open is not. |

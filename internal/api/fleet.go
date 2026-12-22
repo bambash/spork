@@ -58,7 +58,8 @@ func fleetStatus(code string) (int, bool) {
 		return http.StatusBadRequest, true
 	case apitypes.CodeModelNotFound, apitypes.CodeInstanceNotFound:
 		return http.StatusNotFound, true
-	case apitypes.CodeBusy, apitypes.CodeModelPinned, apitypes.CodePrepJobRunning, apitypes.CodeModelIsDraft, apitypes.CodeModelNotSupported:
+	case apitypes.CodeBusy, apitypes.CodeModelPinned, apitypes.CodePrepJobRunning, apitypes.CodeModelIsDraft, apitypes.CodeModelNotSupported,
+		apitypes.CodeModelWontFit:
 		return http.StatusConflict, true
 	case apitypes.CodeEngineUnknown, apitypes.CodeLaunchRefused:
 		return http.StatusUnprocessableEntity, true
@@ -132,6 +133,12 @@ func (s *Server) handleInstanceStart(w http.ResponseWriter, r *http.Request) {
 			map[string]any{"field": "model"})
 		return
 	}
+	if in.ReplacePinned && in.Replace == "" {
+		WriteErrorDetail(w, http.StatusBadRequest, apitypes.CodeInvalidRequest,
+			"The field \"replace_pinned\" needs the field \"replace\".",
+			map[string]any{"field": "replace_pinned"})
+		return
+	}
 	if !checkStartOptions(w, in.Options) {
 		return
 	}
@@ -143,11 +150,18 @@ func (s *Server) handleInstanceStart(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	instance, err := service.Start(r.Context(), fleet.StartRequest{Model: in.Model, Options: in.Options, IgnoreUnsupported: in.IgnoreUnsupported})
+	instance, err := service.Start(r.Context(), fleet.StartRequest{
+		Model:             in.Model,
+		Options:           in.Options,
+		IgnoreUnsupported: in.IgnoreUnsupported,
+		Replace:           in.Replace,
+		ReplacePinned:     in.ReplacePinned,
+	})
 	if err != nil {
 		writeFleetError(w, err, "Spork could not start the engine.")
 		return
 	}
+	// A replacement answers 202 with the queued instance: the load runs later.
 	WriteJSON(w, http.StatusAccepted, instance)
 }
 

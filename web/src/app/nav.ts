@@ -32,7 +32,6 @@ export const navGroups: readonly NavGroup[] = [
 /** The entries of the rail, in the order they show. A page adds one line. */
 export const nav: readonly NavEntry[] = [
   { route: "home", group: "service" },
-  { route: "serve", group: "service" },
   { route: "chat", group: "service" },
   { route: "models", group: "provisions" },
   { route: "discover", group: "provisions" },
