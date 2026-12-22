@@ -1,14 +1,17 @@
 import { describe, expect, test } from "vitest";
 
-import type { Catalog, CatalogFamily, CatalogVariant, Engine, Integration, Instance, Model } from "../../api/types.gen";
-import { ModelKindDraft } from "../../api/types.gen";
+import type { Catalog, CatalogFamily, CatalogVariant, Engine, Integration, Instance, MachineProfile, Model } from "../../api/types.gen";
+import { MachineMemoryDiscrete, ModelKindDraft } from "../../api/types.gen";
 import { fakeCatalog, fakeEngine, fakeIntegration, fakeInstance, fakeMachine, fakeMeta, fakeModel } from "../../test/fakeDaemon";
 import {
   catalogPicks,
+  dedicatedGpuBytesOf,
   freeBytesOf,
+  largerThanGpu,
   loadOrder,
   pickView,
   setupView,
+  type CatalogPick,
   type Read,
   type SetupInput,
   type SetupView,
@@ -408,5 +411,53 @@ describe("pickView with fit labels", () => {
   test("a held pick with no disk room gives its place up", () => {
     const view = pickView(picksOf(["a", 100], ["b", 900]), new Map(), new Set(), "b");
     expect(view.primary?.variant.id).toBe("a");
+  });
+});
+
+/** A machine whose GPU has memory of its own, with the given memory. Invented values. */
+function discreteMachine(memoryBytes: number): MachineProfile {
+  return {
+    ...fakeMachine,
+    memory_kind: MachineMemoryDiscrete,
+    gpu: { index: 0, name: "Example GPU", driver_version: "600.01", memory_share_bytes: memoryBytes },
+  };
+}
+
+/** The catalog pick of one download size, with the free space of the disk not known. Invented values. */
+function pickOf(size: number): CatalogPick {
+  const pick = catalogPicks({ ...fakeCatalog, families: [familyOf("a", variant("a", "basalt", size))] }, [working], null)[0];
+  if (pick === undefined) {
+    throw new Error("the catalog gives no pick");
+  }
+  return pick;
+}
+
+/** 16 GB of GPU memory, as the profile reports it: 16,303 MiB. */
+const GPU_16GB = 17_094_934_528;
+
+describe("dedicatedGpuBytesOf", () => {
+  test("gives the memory of a GPU with memory of its own", () => {
+    expect(dedicatedGpuBytesOf(discreteMachine(GPU_16GB))).toBe(GPU_16GB);
+  });
+
+  test("gives null for shared memory, unknown memory, a missing GPU, no machine and 0 bytes", () => {
+    expect(dedicatedGpuBytesOf({ ...discreteMachine(GPU_16GB), memory_kind: "unified" })).toBeNull();
+    expect(dedicatedGpuBytesOf({ ...discreteMachine(GPU_16GB), memory_kind: "unknown" })).toBeNull();
+    expect(dedicatedGpuBytesOf({ ...fakeMachine, memory_kind: MachineMemoryDiscrete })).toBeNull();
+    expect(dedicatedGpuBytesOf(undefined)).toBeNull();
+    expect(dedicatedGpuBytesOf(discreteMachine(0))).toBeNull();
+  });
+});
+
+describe("largerThanGpu", () => {
+  test("is true only when the download is larger than the GPU memory", () => {
+    const thirtyTwoGb = 34_359_738_368;
+    expect(largerThanGpu(pickOf(thirtyTwoGb), GPU_16GB)).toBe(true);
+    expect(largerThanGpu(pickOf(GPU_16GB), GPU_16GB)).toBe(false);
+    expect(largerThanGpu(pickOf(GPU_16GB - 1), GPU_16GB)).toBe(false);
+  });
+
+  test("is false when the GPU memory is not known", () => {
+    expect(largerThanGpu(pickOf(34_359_738_368), null)).toBe(false);
   });
 });
