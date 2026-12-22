@@ -5,6 +5,14 @@ delete a model.
 
 ## The library and its folders
 
+The **Models** page has three tabs:
+
+| Tab | What it holds |
+|---|---|
+| **On this machine** | The models on your disk, the disk space, the running model, Prep, and the model folders |
+| **Discover** | The catalog, the Hugging Face search, and the downloads |
+| **Engines** | The engines, their versions, and their folders. See [Engines](engines.md) |
+
 The **Models** page lists every model in your model folders: Basalt packs, GGUF files, and safetensors
 checkpoints. Spork reads each folder and its subfolders, two levels deep. It scans only the folders
 that you name, never the whole disk.
@@ -95,23 +103,15 @@ row. A cancelled download stays on the **Discover** tab of the **Models** page.
 
 ## Add a model and the disk space
 
-**Add a model** in the page header opens the **Discover** tab. Spork hides the button while the
+**Add a model** in the page header opens the **Discover** tab of the **Models** page. Spork hides the button while the
 library is empty. An empty library has the link **Find a model** instead.
 
 Above the table, the disk line shows the size of your models. When Spork has a reading, it also shows
 the free space of the disk of the models folder. Without a reading, the line shows the size only.
 
-The **Models** page has three tabs:
-
-| Tab | What it holds |
-|---|---|
-| **On this machine** | The models on your disk, the running model, Prep, and the model folders |
-| **Discover** | The catalog, the Hugging Face search, and the downloads |
-| **Engines** | The engines, their versions, and their folders. See [Engines](engines.md) |
-
 ## The catalog
 
-The **Discover** tab has a short list of models that Spork knows to run, under **Verified models**.
+The **Discover** tab of the **Models** page has a short list of models that Spork knows to run, under **Verified models**.
 Each entry names the engine that it was checked with, the speeds that were measured, the device that
 they were measured on, and the source of each claim. The catalog is part of the Spork program, and
 Spork fetches no newer copy.
@@ -201,7 +201,7 @@ Keep these limits in mind:
   reads `model.safetensors.index.json` instead, and needs `config.json`, `tokenizer.json` and
   `tokenizer_config.json` in the folder itself.
 - A pack that Prep makes has no tuned drafter. It decodes slower than a published pack. Use a
-  published pack from the **Discover** tab when one exists.
+  published pack from the **Discover** tab of the **Models** page when one exists.
 - A conversion can take hours. Keep the laptop plugged in and awake until it ends.
 - During the conversion, the job view shows the time since the start. The conversion can take
   several minutes at a time with no visible progress.
