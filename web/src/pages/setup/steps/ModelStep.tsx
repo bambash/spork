@@ -1,7 +1,15 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useLocation } from "wouter";
 
-import type { CatalogProvenance, Engine, HubDownload } from "../../../api/types.gen";
+import {
+  EngineStateWorking,
+  FitLabelWillNotFit,
+  type CatalogProvenance,
+  type Engine,
+  type FitListEntry,
+  type HubDownload,
+  type HubDownloadRequest,
+} from "../../../api/types.gen";
 import { useT, type Translate } from "../../../strings";
 import { Button } from "../../../ui/Button";
 import { Disclosure } from "../../../ui/Disclosure";
@@ -23,7 +31,9 @@ import {
   useHubDownloads,
 } from "../../discover/downloadData";
 import { isNotAvailable } from "../../serve/fleet";
+import { labelsOf } from "../../serve/fit";
 import { messageOf } from "../../serve/messages";
+import { FIT_FEATURE, useCatalogFit } from "../catalogFit";
 import {
   catalogPicks,
   isActiveJob,
@@ -33,31 +43,41 @@ import {
   type CatalogPick,
 } from "../setupData";
 import styles from "../Setup.module.css";
+import { PickFit, PickLabel } from "./PickFit";
 
 /**
- * The model step: the first catalog pick that fits the models disk, with one
+ * The model step: the first catalog pick that has disk room, with one
  * download button, and the other picks behind a closed disclosure. The pick
- * shows facts only: the size, the free space and the measured speed. No fit
- * label is given before a download. While one pick downloads, no pick starts
- * a second download from this page.
+ * shows the size, the free space, the measured speed and the fit label of
+ * the memory. A pick that will not fit never blocks its download. While one
+ * pick downloads, no pick starts a second download from this page.
  */
 export function ModelStep({
   engines,
   freeBytes,
   features,
+  modelActive,
 }: {
   readonly engines: readonly Engine[];
   readonly freeBytes: number | null;
   readonly features: readonly string[];
+  /** A model of this machine has an instance that has not ended. */
+  readonly modelActive: boolean;
 }) {
   const t = useT();
   const [, navigate] = useLocation();
+  // The primary pick when the person last pressed Download. It stays primary, so a press never moves a row.
+  const [held, setHeld] = useState<string | null>(null);
   const catalogOn = features.includes(CATALOG_FEATURE);
   const downloadsOn = features.includes(DOWNLOADS_FEATURE);
   const catalog = useCatalog(catalogOn);
   const list = useHubDownloads(downloadsOn);
   const add = useAddDownload();
   const action = useDownloadAction();
+  const fit = useCatalogFit(
+    catalogOn && features.includes(FIT_FEATURE) && engines.some((engine) => engine.state === EngineStateWorking),
+    modelActive,
+  );
   const toDiscover = (
     <Button variant="primary" onClick={() => navigate("/discover")}>
       {t("setup.model.openDiscover")}
@@ -97,8 +117,15 @@ export function ModelStep({
   }
 
   const picks = catalogPicks(catalog.data, engines, freeBytes);
-  const view = pickView(picks);
   const jobs = new Map(picks.map((pick) => [pick.variant.id, jobOf(list.data, catalogRequest(pick.download))] as const));
+  const started = new Set([...jobs].filter(([, job]) => job !== null).map(([id]) => id));
+  const view = pickView(picks, labelsOf(fit.data), started, held);
+  // A press on any Download keeps the current primary pick in its place.
+  const download = (request: HubDownloadRequest): void => {
+    setHeld(view.primary?.variant.id ?? null);
+    add.mutate(request);
+  };
+  const fitOf = (p: CatalogPick) => fit.data?.models.find((entry) => entry.model === p.variant.id);
   const busy = [...jobs.values()].some((job) => job !== null && isActiveJob(job));
   const addError = add.isError ? (
     <Notice kind="failure" live title={t("downloads.addFailed")}>
@@ -129,23 +156,28 @@ export function ModelStep({
   const size = sizeText(t, pick.download.size_bytes) ?? t("reading.none");
   const otherJobs = view.others.some((other) => jobs.get(other.variant.id) !== null);
 
+  // A pick that will not fit keeps its download, and Open Discover comes first.
+  const willNotFit = fitOf(pick)?.label === FitLabelWillNotFit;
+
   return (
     <>
       <p className={styles.text}>{title}</p>
       <p className={styles.quiet}>
         {free === null ? t("setup.model.size", { size }) : t("setup.model.sizeFree", { size, free })}
       </p>
+      <PickFit entry={fitOf(pick)} checking={fit.isLoading} />
       {speed === null ? null : <p className={styles.quiet}>{measuredText(t, speed)}</p>}
 
       {primaryJob === null ? (
         <>
           {downloadsOn ? null : <p className={styles.quiet}>{t("setup.model.noDownloads")}</p>}
           <div className={styles.actions}>
+            {willNotFit ? toDiscover : null}
             <Button
-              variant="primary"
+              variant={willNotFit ? "plain" : "primary"}
               disabled={!downloadsOn || busy}
               busy={add.isPending}
-              onClick={() => add.mutate(catalogRequest(pick.download))}
+              onClick={() => download(catalogRequest(pick.download))}
             >
               {t("setup.model.download", { model: title, size })}
             </Button>
@@ -162,11 +194,12 @@ export function ModelStep({
           <OtherPicks
             picks={view.others}
             free={free}
+            fitOf={fitOf}
             jobs={jobs}
             enabled={downloadsOn}
             busy={busy}
             pending={add.isPending}
-            onDownload={(p) => add.mutate(catalogRequest(p.download))}
+            onDownload={(p) => download(catalogRequest(p.download))}
             onAction={onAction}
             actionBusy={action.isPending}
           />
@@ -251,6 +284,7 @@ function DownloadJob({
 function OtherPicks({
   picks,
   free,
+  fitOf,
   jobs,
   enabled,
   busy,
@@ -262,6 +296,8 @@ function OtherPicks({
   readonly picks: readonly CatalogPick[];
   /** The free space of the disk as text, or null when it is not known. */
   readonly free: string | null;
+  /** The fit entry of a pick, or undefined when the page has none. */
+  readonly fitOf: (pick: CatalogPick) => FitListEntry | undefined;
   readonly jobs: ReadonlyMap<string, HubDownload | null>;
   readonly enabled: boolean;
   readonly busy: boolean;
@@ -293,10 +329,13 @@ function OtherPicks({
         return (
           <li key={pick.variant.id} className={styles.pick}>
             <span className={styles.text}>{title}</span>
-            <span className={styles.quiet}>
-              {pick.fits || free === null ? size : t("setup.model.needs", { size, free })}
-            </span>
-            {row}
+            <div className={styles.pickMeta}>
+              <span className={styles.quiet}>
+                {pick.fits || free === null ? size : t("setup.model.needs", { size, free })}
+              </span>
+              <PickLabel entry={pick.fits ? fitOf(pick) : undefined} />
+            </div>
+            <div className={styles.pickAct}>{row}</div>
           </li>
         );
       })}

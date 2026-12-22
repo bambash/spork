@@ -416,6 +416,7 @@ export const fakeCatalog: Catalog = {
             size_bytes: 4_402_341_478 + 629_145_600,
             provenance: { field_note: "", source: "Test bench notes" },
           },
+          memory: null,
           measurements: [
             {
               device: "Testbook 14",
@@ -440,6 +441,7 @@ export const fakeCatalog: Catalog = {
           engine: "basalt",
           engine_provenance: { field_note: "FN-91", source: "" },
           download: null,
+          memory: null,
           measurements: [
             {
               device: "Testbook 14",
@@ -654,6 +656,10 @@ export class FakeDaemon {
   fitList: FitListResponse | null = null;
   /** The number of reads of the fit list. */
   fitReads = 0;
+  /** The answer of GET /api/v1/catalog/fit. Null answers 404, as a daemon without the route. */
+  catalogFit: FitListResponse | null = null;
+  /** The number of reads of the catalog fit list. */
+  catalogFitReads = 0;
   /** The launch settings that the settings route sends for every model. */
   modelSettings: ModelSettingsResponse = fakeModelSettings;
   /** "off" answers the save and the clear of the launch settings of a model with 503 not_available. */
@@ -1131,6 +1137,11 @@ export class FakeDaemon {
         return this.fitList === null
           ? error(404, "not_found", "The admin API has no such route.")
           : json(200, this.fitList);
+      case "GET /api/v1/catalog/fit":
+        this.catalogFitReads += 1;
+        return this.catalogFit === null
+          ? error(404, "not_found", "The admin API has no such route.")
+          : json(200, this.catalogFit);
       case "GET /api/v1/settings/models":
         return this.#folders(() => json(200, this.modelFolders));
       case "PUT /api/v1/settings/models":

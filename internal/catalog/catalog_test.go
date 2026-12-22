@@ -43,6 +43,10 @@ func validCatalog() apitypes.Catalog {
 					Choice: "gguf:heron-7b-Q4_K_M.gguf", SizeBytes: 4_400_000_000,
 					Provenance: apitypes.CatalogProvenance{Source: "Example bench notes"},
 				},
+				Memory: &apitypes.CatalogMemory{
+					ContextTokens: 32768, Layers: 32, KVLayers: 8, KVHeads: 8, KeyDim: 128, ValueDim: 128,
+					Provenance: apitypes.CatalogProvenance{Source: "Example bench notes"},
+				},
 				Measurements: []apitypes.CatalogMeasurement{{
 					Device: "Example laptop", Engine: "llamacpp", EngineVersion: "b0001",
 					Provenance: apitypes.CatalogProvenance{FieldNote: "FN-52"},
@@ -88,6 +92,7 @@ func TestParseTakesAVariantWithoutSourceOrMeasurement(t *testing.T) {
 	c.Families[0].GoodAt = ""
 	c.Families[0].GoodAtProvenance = nil
 	variantOf(&c).Download = nil
+	variantOf(&c).Memory = nil
 	variantOf(&c).Measurements = nil
 	variantOf(&c).Note = ""
 	variantOf(&c).NoteProvenance = nil
@@ -99,7 +104,7 @@ func TestParseTakesAVariantWithoutSourceOrMeasurement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"measurements":[]`, `"download":null`, `"good_at_provenance":null`, `"note":"","note_provenance":null`} {
+	for _, want := range []string{`"measurements":[]`, `"download":null`, `"memory":null`, `"good_at_provenance":null`, `"note":"","note_provenance":null`} {
 		if !strings.Contains(string(body), want) {
 			t.Errorf("catalog %s holds no %s", body, want)
 		}
@@ -171,6 +176,22 @@ func TestParseRefuses(t *testing.T) {
 		{"a note without a source", func(c *apitypes.Catalog) { variantOf(c).NoteProvenance = nil }, "families[0].variants[0].note_provenance"},
 		{"a source without a note", func(c *apitypes.Catalog) { variantOf(c).Note = "" }, "families[0].variants[0].note_provenance"},
 		{"a note with a backslash path", func(c *apitypes.Catalog) { variantOf(c).Note = `models\heron` }, "families[0].variants[0].note"},
+		{"a context length of zero", func(c *apitypes.Catalog) { variantOf(c).Memory.ContextTokens = 0 }, "families[0].variants[0].memory.context_tokens"},
+		{"a context length over the limit", func(c *apitypes.Catalog) {
+			variantOf(c).Memory.ContextTokens = maxContextTokens + 1
+		}, "families[0].variants[0].memory.context_tokens"},
+		{"no KV layers", func(c *apitypes.Catalog) { variantOf(c).Memory.KVLayers = 0 }, "families[0].variants[0].memory.kv_layers"},
+		{"more KV layers than layers", func(c *apitypes.Catalog) {
+			variantOf(c).Memory.KVLayers = 40
+		}, "families[0].variants[0].memory.kv_layers"},
+		{"a value dimension of zero", func(c *apitypes.Catalog) { variantOf(c).Memory.ValueDim = 0 }, "families[0].variants[0].memory.value_dim"},
+		{"a negative latent dimension", func(c *apitypes.Catalog) { variantOf(c).Memory.LatentDim = -1 }, "families[0].variants[0].memory.latent_dim"},
+		{"a key dimension over the limit", func(c *apitypes.Catalog) {
+			variantOf(c).Memory.KeyDim = maxMemoryValue + 1
+		}, "families[0].variants[0].memory.key_dim"},
+		{"memory facts without a source", func(c *apitypes.Catalog) {
+			variantOf(c).Memory.Provenance = apitypes.CatalogProvenance{}
+		}, "families[0].variants[0].memory.provenance"},
 		{"a measurement without a device", func(c *apitypes.Catalog) { measurementOf(c).Device = "" }, "families[0].variants[0].measurements[0].device"},
 		{"a measurement with an engine that does not serve the format", func(c *apitypes.Catalog) {
 			measurementOf(c).Engine = "basalt"
