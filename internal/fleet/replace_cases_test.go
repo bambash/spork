@@ -363,7 +363,9 @@ func TestAThirdModelOnDemandDuringTheWaitIsBusy(t *testing.T) {
 }
 
 // TestCancelLoadStopsOnlyAQueuedLoad: CancelLoad stops a queued load and
-// changes nothing for a load in any other state.
+// changes nothing for a load in any other state. A queued load whose unload has
+// started is in the same position: TestCancelLoadAtEachStepOfTheUnload covers
+// it, with the steps of the unload.
 func TestCancelLoadStopsOnlyAQueuedLoad(t *testing.T) {
 	t.Run("queued", func(t *testing.T) {
 		h, rig := newReplaceRig(t)
