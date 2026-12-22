@@ -74,6 +74,15 @@ describe("the notifications in the workbench", () => {
     expect(within(await popupRegion()).getAllByRole("article")).toHaveLength(1);
   });
 
+  test("the region of the popups comes after the main area, so a page can move it", async () => {
+    const daemon = withNotifications();
+    await renderApp(daemon);
+    await bell();
+    act(() => daemon.raiseNotification(fakeNotification()));
+    const region = await popupRegion();
+    expect(document.querySelector("main ~ [data-popups]")).toBe(region);
+  });
+
   test("three popups at most, the newest first", async () => {
     const daemon = withNotifications();
     await renderApp(daemon);
