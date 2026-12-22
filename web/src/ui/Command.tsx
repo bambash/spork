@@ -1,13 +1,13 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef } from "react";
 
 import { useT } from "../strings";
 import { Button } from "./Button";
 import styles from "./Command.module.css";
 import { cx } from "./cx";
 import { IconCheck, IconCopy } from "./icons";
+import { useCopy } from "./useCopy";
 
-/** How long the button says "Copied", in milliseconds. */
-export const COPIED_MS = 2000;
+export { COPIED_MS } from "./useCopy";
 
 /** Props of the command. */
 export interface CommandProps {
@@ -18,8 +18,6 @@ export interface CommandProps {
   readonly className?: string | undefined;
 }
 
-type CopyState = "idle" | "copied" | "byHand";
-
 /**
  * One command for the terminal, set in the data face, with a button that
  * copies it. Where the browser does not let the page write to the
@@ -29,39 +27,7 @@ export function Command({ command, label, className }: CommandProps) {
   const t = useT();
   const labelId = useId();
   const textRef = useRef<HTMLElement>(null);
-  const [state, setState] = useState<CopyState>("idle");
-
-  useEffect(() => {
-    if (state !== "copied") {
-      return;
-    }
-    const timer = setTimeout(() => setState("idle"), COPIED_MS);
-    return () => clearTimeout(timer);
-  }, [state]);
-
-  const selectByHand = (): void => {
-    const node = textRef.current;
-    const selection = window.getSelection();
-    if (node && selection) {
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      selection.removeAllRanges();
-      selection.addRange(range);
-    }
-    setState("byHand");
-  };
-
-  const copy = (): void => {
-    const clipboard = navigator.clipboard as Clipboard | undefined;
-    if (!clipboard) {
-      selectByHand();
-      return;
-    }
-    clipboard.writeText(command).then(
-      () => setState("copied"),
-      () => selectByHand(),
-    );
-  };
+  const { state, copy } = useCopy(command, textRef);
 
   return (
     <figure className={cx(styles.command, className)} aria-labelledby={labelId}>

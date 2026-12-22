@@ -1,0 +1,125 @@
+/* The document scrolls, as on every page. The conversation is at least as high
+   as the room under the page title, and the message box sticks to the bottom
+   of the window. The bottom margin takes back the padding of the main area. */
+.conversation {
+  --page-top: calc(
+    var(--pass-height) + var(--line-strong) + var(--line) + var(--space-6) + var(--text-title) * 1.1 + var(--space-6)
+  );
+
+  display: flex;
+  flex-direction: column;
+  isolation: isolate;
+  min-height: calc(100dvh - var(--page-top));
+  margin-bottom: calc(-1 * var(--space-8));
+}
+
+.conversation[data-empty] {
+  justify-content: center;
+}
+
+.header {
+  position: sticky;
+  top: calc(var(--pass-height) + var(--line-strong) + var(--line));
+  z-index: 1;
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+  padding-block: var(--space-2);
+  border-bottom: var(--line) solid var(--rule);
+  background: var(--paper);
+}
+
+.model {
+  font: var(--type-subheading);
+}
+
+.fresh {
+  flex: none;
+}
+
+.log {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+  margin: 0;
+  padding-block: var(--space-5);
+  list-style: none;
+}
+
+/* The log takes the focus from the button that goes to its end. It is not a
+   control, so it shows no ring. */
+.log:focus-visible {
+  outline: none;
+}
+
+/* While the log follows the reply, the page sets the position. The browser
+   must not correct it when the thinking closes. */
+.log[data-following] {
+  overflow-anchor: none;
+}
+
+.hero {
+  display: grid;
+  gap: var(--space-1);
+  justify-items: center;
+  color: var(--ink-2);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.heroName {
+  margin: 0;
+  color: var(--ink);
+  font: var(--type-heading);
+}
+
+.dock {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin-top: auto;
+  padding-block: var(--space-3);
+  background: var(--paper);
+}
+
+.conversation[data-empty] .dock {
+  margin-top: 0;
+}
+
+.latest {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: center;
+  padding-bottom: var(--space-2);
+  pointer-events: none;
+}
+
+.latest > button {
+  pointer-events: auto;
+}
+
+.hint {
+  padding-top: var(--space-2);
+  color: var(--ink-2);
+  font: var(--type-small);
+  text-align: center;
+}
+
+/* No room for the line about the keys, or no keys. It still describes the box
+   for a screen reader. */
+@media (max-width: 40rem), (hover: none) {
+  .hint {
+    display: none;
+  }
+}
+
+/* A short window: the masthead scrolls away, and so does this line. */
+@media (max-height: 30rem) {
+  .header {
+    position: static;
+  }
+}

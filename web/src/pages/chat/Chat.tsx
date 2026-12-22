@@ -1,31 +1,22 @@
-import {
-  memo,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type ReactNode,
-} from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { useApiClient } from "../../api/provider";
-import type { ChatMessage, Instance } from "../../api/types.gen";
+import type { Instance } from "../../api/types.gen";
 import { useHoldGenerating } from "../../app/generating";
-import { useT, type Translate } from "../../strings";
+import { useT } from "../../strings";
 import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
-import { formatAmount } from "../../ui/format";
-import { IconStop } from "../../ui/icons";
 import { Link } from "../../ui/Link";
 import { Notice } from "../../ui/Notice";
 import { Spinner } from "../../ui/Spinner";
-import { TextArea } from "../../ui/TextArea";
+import type { ClipboardWriter } from "../../ui/useCopy";
 import { isNotAvailable, loadingInstance, readyInstance, useFleet } from "../serve/fleet";
 import { messageOf } from "../serve/Serve";
-import { chatRequest, splitThinking, streamChat, type ChatOutcome } from "./chatStream";
+import { chatRequest, streamChat, type ChatOutcome } from "./chatStream";
 import { useChatDraft } from "./chatDraft";
-import { Markdown } from "./Markdown";
+import { ConversationView } from "./ConversationView";
+import { historyOf, type Exchange } from "./exchange";
+import { pageScroller, type LogScroller } from "./followEnd";
 import { animationFrame, type FrameScheduler } from "./replyReader";
 import styles from "./Chat.module.css";
 
@@ -38,13 +29,17 @@ export interface ChatProps {
   readonly now?: () => number;
   /** Runs the update of a streamed reply on a frame. Tests give their own. */
   readonly frame?: FrameScheduler;
+  /** Scrolls the log to its end. The page gives the document. Tests give their own. */
+  readonly scroller?: LogScroller;
+  /** Writes the copied text. Undefined means the browser's clipboard. Tests give their own. */
+  readonly clipboard?: ClipboardWriter;
 }
 
 /**
  * The chat page. It talks to the first ready instance. Without one it says
  * why, and where to load a model.
  */
-export function Chat({ now = defaultNow, frame = animationFrame }: ChatProps) {
+export function Chat({ now = defaultNow, frame = animationFrame, scroller = pageScroller, clipboard }: ChatProps) {
   const t = useT();
   const fleet = useFleet();
   // The draft lives above the page, in memory, so a model swap, a load, a
@@ -83,7 +78,16 @@ export function Chat({ now = defaultNow, frame = animationFrame }: ChatProps) {
     const ready = readyInstance(instances);
     if (ready) {
       body = (
-        <Conversation key={ready.id} instance={ready} now={now} frame={frame} draft={draft} onDraftChange={setDraft} />
+        <Conversation
+          key={ready.id}
+          instance={ready}
+          now={now}
+          frame={frame}
+          draft={draft}
+          onDraftChange={setDraft}
+          scroller={scroller}
+          clipboard={clipboard}
+        />
       );
     } else if (loadingInstance(instances)) {
       body = (
@@ -102,148 +106,11 @@ export function Chat({ now = defaultNow, frame = animationFrame }: ChatProps) {
   return <div className={styles.chat}>{body}</div>;
 }
 
-/** One message of the user and the reply to it. */
-interface Exchange {
-  readonly id: number;
-  /** The message of the user. */
-  readonly prompt: string;
-  /** The thinking that came in its own field of the stream. */
-  readonly thinking: string;
-  /** The text of the reply as it came. It may start with a <think> block. */
-  readonly text: string;
-  readonly outcome: ChatOutcome | "streaming";
-}
-
-/**
- * The messages of the next request. An exchange goes in only when its reply
- * has text: a reply without text would leave an empty turn, or two user
- * messages in a row. Thinking never goes back to the model.
- */
-function historyOf(exchanges: readonly Exchange[], next: string): ChatMessage[] {
-  const messages: ChatMessage[] = [];
-  for (const exchange of exchanges) {
-    const { reply } = splitThinking(exchange.text);
-    if (exchange.outcome === "streaming" || reply.trim() === "") {
-      continue;
-    }
-    messages.push({ role: "user", content: exchange.prompt }, { role: "assistant", content: reply });
-  }
-  messages.push({ role: "user", content: next });
-  return messages;
-}
-
-// The line under a reply: the wait, the speed, the reason it stopped, or the failure.
-function replyNote(t: Translate, outcome: ChatOutcome | "streaming", waiting: boolean): ReactNode {
-  if (outcome === "streaming") {
-    return waiting ? (
-      <p className={styles.quiet}>
-        <Spinner size={14} /> {t("chat.waiting")}
-      </p>
-    ) : null;
-  }
-  switch (outcome.kind) {
-    case "done":
-      return (
-        <>
-          {outcome.speed !== null ? (
-            <p className={styles.quiet}>
-              {t("chat.speed", {
-                speed: t("amount.unit", { amount: formatAmount(outcome.speed), unit: t("unit.tokensPerSecond") }),
-              })}
-            </p>
-          ) : null}
-          {outcome.finishReason === "length" ? <p className={styles.quiet}>{t("chat.length")}</p> : null}
-        </>
-      );
-    case "stopped":
-      return <p className={styles.quiet}>{t("chat.stopped")}</p>;
-    case "cut":
-      return (
-        <Notice kind="caution" live title={t("chat.cut.title")}>
-          {t("chat.cut.body")}
-        </Notice>
-      );
-    case "failed":
-      return (
-        <Notice kind="failure" live title={t("chat.failed.title")}>
-          {messageOf(t, outcome.error)}
-        </Notice>
-      );
-  }
-}
-
-/** Props of one exchange: its message and its reply. */
-interface ExchangeViewProps {
-  readonly exchange: Exchange;
-  readonly modelName: string;
-  readonly streaming: boolean;
-  readonly onSendAgain: (prompt: string) => void;
-}
-
-/**
- * One exchange of the log. The page keeps an exchange object while it does not
- * change, so the memo skips the exchanges of earlier replies while a new one streams.
- */
-const ExchangeView = memo(function ExchangeView({ exchange, modelName, streaming, onSendAgain }: ExchangeViewProps) {
-  const t = useT();
-  const parts = splitThinking(exchange.text);
-  const thinking = [exchange.thinking.trim(), parts.thinking].filter((part) => part !== "").join("\n\n");
-  const hasReply = parts.reply.trim() !== "";
-  const live = exchange.outcome === "streaming";
-  // A reply stopped before its first word is not shown. Its message shows as not answered instead.
-  const dropped = exchange.outcome !== "streaming" && exchange.outcome.kind === "stopped" && !hasReply;
-  return (
-    <>
-      <li className={styles.user}>
-        <p className={styles.who}>{t("chat.you")}</p>
-        <p className={styles.text}>{exchange.prompt}</p>
-        {!live && !hasReply ? (
-          <div className={styles.unanswered}>
-            <p className={styles.quiet}>{t("chat.unanswered")}</p>
-            <Button size="small" variant="quiet" disabled={streaming} onClick={() => onSendAgain(exchange.prompt)}>
-              {t("action.sendAgain")}
-            </Button>
-          </div>
-        ) : null}
-      </li>
-      {dropped ? null : (
-        <li className={styles.reply}>
-          <p className={styles.who}>{modelName}</p>
-          {thinking !== "" ? <Thinking text={thinking} live={live && !hasReply} /> : null}
-          {hasReply ? <Markdown text={parts.reply} /> : null}
-          {replyNote(t, exchange.outcome, live && !hasReply && thinking === "")}
-        </li>
-      )}
-    </>
-  );
-});
-
 /** The text that a reply received and that has not yet reached the page. */
 interface Buffered {
   readonly id: number;
   text: string;
   thinking: string;
-}
-
-/** Props of the thinking of a reply. */
-interface ThinkingProps {
-  readonly text: string;
-  /** True while the model thinks: the part is open, and closes when the reply starts. */
-  readonly live: boolean;
-}
-
-// The thinking of the model, above its reply. The user can open and close it.
-function Thinking({ text, live }: ThinkingProps) {
-  const t = useT();
-  return (
-    <details className={styles.thinking} open={live}>
-      <summary>
-        {live ? <Spinner size={14} /> : null}
-        {t(live ? "chat.thinking.live" : "chat.thinking.done")}
-      </summary>
-      <p className={styles.thought}>{text}</p>
-    </details>
-  );
 }
 
 /** Props of a conversation with one ready instance. */
@@ -254,20 +121,28 @@ interface ConversationProps {
   /** The text of the box. It belongs to the page, not to the conversation. */
   readonly draft: string;
   readonly onDraftChange: (draft: string) => void;
+  readonly scroller: LogScroller;
+  readonly clipboard: ClipboardWriter | undefined;
+}
+
+/** Options of one send. */
+interface SendOptions {
+  /** The message comes from the box, which is then cleared. */
+  readonly fromBox?: boolean;
+  /** The id of the exchange that the new one replaces. */
+  readonly replaces?: number;
 }
 
 /**
  * The conversation with one instance. Prompts and replies live in this
  * component's state only: they are not stored, put in the URL or cached.
  */
-function Conversation({ instance, now, frame, draft, onDraftChange: setDraft }: ConversationProps) {
-  const t = useT();
+function Conversation({ instance, now, frame, draft, onDraftChange, scroller, clipboard }: ConversationProps) {
   const client = useApiClient();
   const [exchanges, setExchanges] = useState<readonly Exchange[]>([]);
   const [streaming, setStreaming] = useState(false);
   const controller = useRef<AbortController | null>(null);
   const nextId = useRef(0);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
 
   // The pass shows that a model generates while this page reads a reply.
   useHoldGenerating(streaming);
@@ -317,24 +192,29 @@ function Conversation({ instance, now, frame, draft, onDraftChange: setDraft }: 
   );
 
   // Sends a message. From the box, the box is cleared; a message sent again
-  // leaves the box as it is.
-  const send = async (message: string, fromBox: boolean): Promise<void> => {
+  // leaves the box as it is. A message that replaces an exchange takes its place
+  // in the list, so the reply it had is gone.
+  const send = async (message: string, { fromBox = false, replaces }: SendOptions = {}): Promise<void> => {
     const text = message.trim();
     if (text === "" || streaming) {
       return;
     }
-    const messages = historyOf(exchanges, text);
+    const kept = exchanges.filter((exchange) => exchange.id !== replaces);
+    const messages = historyOf(kept, text);
     const id = nextId.current;
     nextId.current += 1;
-    setExchanges((all) => [...all, { id, prompt: text, thinking: "", text: "", outcome: "streaming" }]);
+    setExchanges([
+      ...kept,
+      { id, prompt: text, modelName: instance.model_name, thinking: "", text: "", outcome: "streaming" },
+    ]);
     if (fromBox) {
-      setDraft("");
+      onDraftChange("");
     }
     setStreaming(true);
 
     const abort = new AbortController();
     controller.current = abort;
-    const outcome = await streamChat({
+    const outcome: ChatOutcome = await streamChat({
       client,
       request: chatRequest(instance.served_name, messages),
       signal: abort.signal,
@@ -356,15 +236,15 @@ function Conversation({ instance, now, frame, draft, onDraftChange: setDraft }: 
     controller.current?.abort();
   };
 
-  const clear = (): void => {
+  // The list is emptied. A reply that runs blocks it: the button is off while one streams.
+  const newConversation = (): void => {
     if (streaming) {
       return;
     }
     setExchanges([]);
-    inputRef.current?.focus();
   };
 
-  // The latest send, for the stable callback below. It is set after each render.
+  // The latest send, for the stable callbacks below. It is set after each render.
   const sendRef = useRef(send);
   useLayoutEffect(() => {
     sendRef.current = send;
@@ -372,77 +252,29 @@ function Conversation({ instance, now, frame, draft, onDraftChange: setDraft }: 
 
   // A message without an answer is sent again at once. The box keeps its text.
   // The callback is stable, so an exchange that did not change is not drawn again.
-  const sendAgain = useCallback((prompt: string): void => {
-    void sendRef.current(prompt, false);
-    inputRef.current?.focus();
+  const sendAgain = useCallback((exchange: Exchange): void => {
+    void sendRef.current(exchange.prompt);
   }, []);
 
-  // Enter sends, Shift+Enter makes a new line, Escape stops a reply that runs.
-  // An Enter that ends the composition of an input method sends nothing.
-  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
-    if (event.key === "Escape") {
-      if (streaming) {
-        event.preventDefault();
-        stop();
-      }
-      return;
-    }
-    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-      event.preventDefault();
-      void send(draft, true);
-    }
-  };
+  // Try again sends the message of the last reply and drops that reply. The box keeps its text.
+  const tryAgain = useCallback((exchange: Exchange): void => {
+    void sendRef.current(exchange.prompt, { replaces: exchange.id });
+  }, []);
 
   return (
-    <>
-      <div className={styles.partner}>
-        <span>{t("chat.partner", { model: instance.model_name })}</span>
-        <Button size="small" variant="quiet" disabled={streaming || exchanges.length === 0} onClick={clear}>
-          {t("action.newConversation")}
-        </Button>
-      </div>
-
-      {exchanges.length === 0 ? (
-        <EmptyState title={t("chat.empty.title")}>{t("chat.empty.hint")}</EmptyState>
-      ) : (
-        <ol className={styles.log} role="log" aria-label={t("chat.log.label")} aria-busy={streaming}>
-          {exchanges.map((exchange) => (
-            <ExchangeView
-              key={exchange.id}
-              exchange={exchange}
-              modelName={instance.model_name}
-              streaming={streaming}
-              onSendAgain={sendAgain}
-            />
-          ))}
-        </ol>
-      )}
-
-      <form
-        className={styles.form}
-        onSubmit={(event) => {
-          event.preventDefault();
-          void send(draft, true);
-        }}
-      >
-        <TextArea
-          ref={inputRef}
-          label={t("chat.input.label")}
-          hint={t("chat.input.hint")}
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={onKeyDown}
-          rows={1}
-        />
-        {/* One button for both: the focus stays on it from Send to Stop and back. */}
-        <Button
-          variant="primary"
-          type={streaming ? "button" : "submit"}
-          {...(streaming ? { icon: <IconStop />, onClick: stop } : {})}
-        >
-          {t(streaming ? "action.stop" : "action.send")}
-        </Button>
-      </form>
-    </>
+    <ConversationView
+      modelName={instance.model_name}
+      exchanges={exchanges}
+      streaming={streaming}
+      draft={draft}
+      onDraftChange={onDraftChange}
+      onSend={() => void send(draft, { fromBox: true })}
+      onStop={stop}
+      onSendAgain={sendAgain}
+      onTryAgain={tryAgain}
+      onNewConversation={newConversation}
+      scroller={scroller}
+      clipboard={clipboard}
+    />
   );
 }

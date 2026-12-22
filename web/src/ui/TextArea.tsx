@@ -3,6 +3,7 @@ import {
   useImperativeHandle,
   useLayoutEffect,
   useRef,
+  type ReactNode,
   type Ref,
   type TextareaHTMLAttributes,
 } from "react";
@@ -10,11 +11,14 @@ import {
 import { FieldShell, codeIdOf, describedBy, joinIds, type FieldProps } from "./Field";
 import fieldStyles from "./Field.module.css";
 import styles from "./TextArea.module.css";
+import { cx } from "./cx";
 
 /** Props of the text area. */
 export interface TextAreaProps extends FieldProps, TextareaHTMLAttributes<HTMLTextAreaElement> {
   /** Gives the caller the element, to move the focus to it. */
   readonly ref?: Ref<HTMLTextAreaElement> | undefined;
+  /** A control inside the box, after the text, such as a send button. */
+  readonly action?: ReactNode;
 }
 
 /**
@@ -33,6 +37,7 @@ export function TextArea({
   ref,
   value,
   rows = 1,
+  action,
   "aria-describedby": describedByOther,
   ...rest
 }: TextAreaProps) {
@@ -43,16 +48,23 @@ export function TextArea({
   const area = useRef<HTMLTextAreaElement>(null);
   useImperativeHandle(ref, () => area.current as HTMLTextAreaElement, []);
 
-  // The height follows the text. It goes to "auto" first, so the box can
-  // also shrink. The style sheet caps it.
+  // The height follows the text. The box keeps its height while the text is
+  // measured, so the page does not shorten and jump. The style sheet caps it.
   useLayoutEffect(() => {
     const node = area.current;
     if (!node) {
       return;
     }
+    const box = node.parentElement;
+    if (box) {
+      box.style.minHeight = `${box.offsetHeight}px`;
+    }
     node.style.height = "auto";
     if (node.scrollHeight > 0) {
       node.style.height = `${node.scrollHeight}px`;
+    }
+    if (box) {
+      box.style.minHeight = "";
     }
   }, [value]);
 
@@ -68,7 +80,7 @@ export function TextArea({
       errorId={errorId}
       className={className}
     >
-      <div className={fieldStyles.control}>
+      <div className={cx(fieldStyles.control, action ? styles.boxed : undefined)}>
         <textarea
           {...rest}
           ref={area}
@@ -79,6 +91,7 @@ export function TextArea({
           aria-invalid={error ? true : undefined}
           aria-describedby={describedBy({ hint, error }, hintId, errorId, joinIds(describedByOther, code ? codeIdOf(controlId) : undefined))}
         />
+        {action ? <div className={styles.action}>{action}</div> : null}
       </div>
     </FieldShell>
   );
