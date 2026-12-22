@@ -33,6 +33,8 @@ export interface FailureAdviceProps {
   readonly loadPending?: boolean | undefined;
   /** The engine log, for the closed Details. */
   readonly log: ReactNode;
+  /** True on the Models page. Its link to Models would lead to the page itself, so it is not shown. */
+  readonly onModelsPage?: boolean | undefined;
 }
 
 /**
@@ -64,6 +66,7 @@ export function FailureAdvice({
   onOpenSettings,
   onLoadAgain,
   log,
+  onModelsPage = false,
 }: FailureAdviceProps) {
   const t = useT();
   const advice = adviceOf(instance);
@@ -103,7 +106,7 @@ export function FailureAdvice({
       case AdviceActionDoctor:
         return <Link href="/doctor">{t("action.openDoctor")}</Link>;
       case AdviceActionModels:
-        return <Link href="/models">{t("action.openModels")}</Link>;
+        return onModelsPage ? null : <Link href="/models">{t("action.openModels")}</Link>;
       default:
         return null;
     }

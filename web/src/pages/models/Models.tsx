@@ -4,6 +4,7 @@ import { useLocation } from "wouter";
 import {
   CodeInstanceNotFound,
   EngineStateWorking,
+  FailureStopFailed,
   InstanceFailed,
   InstanceLoading,
   InstanceQueued,
@@ -36,14 +37,33 @@ import { CancelDownload } from "../discover/CancelDownload";
 import { DOWNLOADS_FEATURE, useDownloadAction, useHubDownloads } from "../discover/downloadData";
 import { useEngines } from "../engines/engineData";
 import { FIT_DEBOUNCE_MS, labelsOf, optionsKeyOf, useDebounced, useEngineChecks, useFitList, useModelFit } from "../serve/fit";
-import { canLoad, isActive, isNotAvailable, useFleet, useModelSettings, useModels, useUnloadInstance, withoutDrafts } from "../serve/fleet";
-import { messageOf } from "../serve/Serve";
+import {
+  canLoad,
+  currentInstance,
+  isActive,
+  isDraft,
+  isNotAvailable,
+  lastAutoUnload,
+  lastComeback,
+  useFleet,
+  useFleetPolicy,
+  useModelSettings,
+  useModels,
+  useUnloadInstance,
+  withoutDrafts,
+} from "../serve/fleet";
+import { adviceOf } from "../serve/advice";
+import { messageOf } from "../serve/messages";
+import { FailureAdvice } from "../serve/FailureAdvice";
 import type { StartOptions } from "../serve/settings";
+import { UnloadRules } from "../serve/UnloadRules";
 import { replacedBy, useModelLoad } from "../serve/swap";
 import { DeleteDialog, RemainingPaths } from "./DeleteModel";
+import { EngineLog } from "./EngineLog";
 import { Folders } from "./Folders";
 import { ModelPanel, failureText, shownView } from "./ModelPanel";
 import { ModelTable, type PanelView } from "./ModelTable";
+import { RunningSection, comebackText, unloadedText } from "./RunningModel";
 import { UnloadDialog } from "./UnloadDialog";
 import { usePrep, usePrepTopics } from "./prep/prepData";
 import { PrepSection } from "./prep/PrepSection";
@@ -249,6 +269,14 @@ export function Models() {
   // A panel of a model that leaves the list closes with it: it shows only while its model is listed.
   const shownPanel = panel !== null && all.some((model) => model.id === panel.id) ? panel : null;
   const anyActive = fleet.data?.instances.some(isActive) ?? false;
+  // The running instance, the automatic unloads and reloads, and the rules that Spork unloads by.
+  const current = fleet.data ? currentInstance(fleet.data.instances) : null;
+  const unloaded = fleet.data ? lastAutoUnload(fleet.data.instances) : null;
+  const comeback = fleet.data ? lastComeback(fleet.data.instances) : null;
+  const policy = useFleetPolicy();
+  const policyFailed = policy.isError && !isNotAvailable(policy.error);
+  // The closed section Running model reads the engine log only while it is open.
+  const [runningOpen, setRunningOpen] = useState(false);
   const off = models.isError && isNotAvailable(models.error);
   const noMainFolder = folders.data !== undefined && folders.data.dir.trim() === "";
   const foldersUnread = folders.isError && !isNotAvailable(folders.error);
@@ -545,6 +573,8 @@ export function Models() {
     openModel !== undefined &&
     shownView(shownPanel.view, failedOf(openModel)) === "settings";
 
+  // No engine works: the first step is an engine, so the empty library names it.
+  const noEngine = engines.data !== undefined && !engines.data.engines.some((entry) => entry.state === EngineStateWorking);
   // The empty library: no model and no download. Its actions are the way to a first model.
   const emptyLibrary = (
     <EmptyState
@@ -552,6 +582,7 @@ export function Models() {
       action={
         noMainFolder ? (
           <div className={styles.actions}>
+            {noEngine ? <Link href="/engines">{t("action.openEngines")}</Link> : null}
             <Button variant="primary" onClick={chooseFolder}>
               {t("action.chooseModelsFolder")}
             </Button>
@@ -559,6 +590,7 @@ export function Models() {
           </div>
         ) : (
           <div className={styles.actions}>
+            {noEngine ? <Link href="/engines">{t("action.openEngines")}</Link> : null}
             <Link href="/discover">{t("action.findModel")}</Link>
             <Button size="small" onClick={() => setFoldersOpen(true)}>
               {t("action.addFolder")}
@@ -567,8 +599,47 @@ export function Models() {
         )
       }
     >
-      {noMainFolder ? t("models.empty.noFolder") : t("models.emptyHint")}
+      {noEngine ? t("serve.models.noEngine") : noMainFolder ? t("models.empty.noFolder") : t("models.emptyHint")}
     </EmptyState>
+  );
+
+  // The notices of the running model: the ready notice of a load of this page, and the problems of the instance.
+  const listedCurrent = current !== null && all.some((model) => model.id === current.model && canLoad(model));
+  const readyHere = current !== null && started !== null && current.id === started.id && current.state === InstanceReady;
+  const instanceNotices = (
+    <>
+      {readyHere ? (
+        <Notice kind="success" live title={t("serve.ready.title")}>
+          {t("serve.ready.body")}
+        </Notice>
+      ) : null}
+      {current !== null && current.state === InstanceFailed && !listedCurrent ? (
+        <FailureAdvice
+          instance={current}
+          live={started?.id === current.id}
+          primary={false}
+          loadPending={load.pending !== null}
+          onModelsPage
+          log={
+            <EngineLog
+              lines={current.failure?.log_tail ?? []}
+              reading={false}
+              failed={false}
+              harmless={adviceOf(current)?.harmless_lines ?? []}
+            />
+          }
+        />
+      ) : null}
+      {current !== null && current.state === "stopped" && current.failure !== null ? (
+        <Notice
+          kind="caution"
+          live
+          title={t(current.failure.code === FailureStopFailed ? "serve.stopFailed.title" : "serve.endedAway.title")}
+        >
+          {current.failure.message}
+        </Notice>
+      ) : null}
+    </>
   );
 
   let body: ReactNode;
@@ -642,8 +713,10 @@ export function Models() {
             {t("models.count", { shown: formatAmount(listed.length + shownJobs.length), total: formatAmount(rowModels.length + jobs.length) })}
           </p>
         ) : null}
-        {anyActive ? <p className={styles.quiet}>{t("models.load.one")}</p> : null}
         {lockedAny ? <p className={styles.quiet}>{t("models.load.locked")}</p> : null}
+        {servable !== undefined && servable.length === 0 && all.some(isDraft) ? (
+          <p className={styles.quiet}>{t("serve.models.onlyDrafts")}</p>
+        ) : null}
         {load.pending !== null ? <p className={styles.quiet}>{t("models.load.keepOpen")}</p> : null}
         <p className="visually-hidden" aria-live="polite">
           {announcement}
@@ -767,7 +840,11 @@ export function Models() {
             </Notice>
           ) : null}
         </div>
+        {instanceNotices}
         {body}
+        {anyActive ? <p className={styles.quiet}>{t("models.load.one")}</p> : null}
+        {comeback !== null ? <p className={styles.quiet}>{comebackText(t, comeback)}</p> : null}
+        {unloaded !== null ? <p className={styles.quiet}>{unloadedText(t, unloaded)}</p> : null}
       </Section>
       {deleting !== null ? (
         <DeleteDialog
@@ -806,6 +883,19 @@ export function Models() {
           }}
           onClose={() => setAsking(null)}
         />
+      ) : null}
+      <Disclosure variant="section" label={t("serve.instance.title")} open={runningOpen} onOpenChange={setRunningOpen} lazy>
+        {runningOpen ? <RunningSection fleet={fleet} current={current} /> : null}
+      </Disclosure>
+      {fleet.isSuccess ? (
+        <Disclosure
+          variant="section"
+          label={t("serve.rules.title")}
+          problems={policyFailed ? 1 : 0}
+          lazy
+        >
+          <UnloadRules instance={current !== null && isActive(current) ? current : null} />
+        </Disclosure>
       ) : null}
       {list !== undefined && list.length > 0 ? (
         <Disclosure variant="section" label={t("models.storage.title")} description={t("models.storage.description")} lazy>

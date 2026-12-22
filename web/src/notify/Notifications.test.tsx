@@ -170,7 +170,7 @@ describe("the notifications in the workbench", () => {
     const dialog = await screen.findByRole("dialog", { name: "Notifications" });
     await user.click(within(dialog).getByRole("link", { name: "View" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Notifications" })).not.toBeInTheDocument());
-    expect(await screen.findByRole("heading", { level: 1, name: "Serve" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Models" })).toBeInTheDocument();
   });
 
   test("the bell and the list work by keyboard", async () => {

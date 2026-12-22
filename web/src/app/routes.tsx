@@ -6,6 +6,7 @@
 // page will hold.
 
 import { lazy, type ReactElement } from "react";
+import { Redirect } from "wouter";
 
 import { Bench } from "../pages/bench/Bench";
 import { Chat } from "../pages/chat/Chat";
@@ -15,7 +16,6 @@ import { Engines } from "../pages/engines/Engines";
 import { Home } from "../pages/Home";
 import { Integrations } from "../pages/integrations/Integrations";
 import { Models } from "../pages/models/Models";
-import { Serve } from "../pages/serve/Serve";
 import { Setup } from "../pages/setup/Setup";
 import { Settings } from "../pages/settings/Settings";
 import { Usage } from "../pages/usage/Usage";
@@ -62,13 +62,14 @@ export const routes: readonly RouteEntry[] = [
     summary: "page.home.summary",
     element: <Home />,
   },
+  // The old address of the Models page. Back does not return to it, so the redirect replaces it.
   {
     id: "serve",
     path: "/serve",
-    title: "nav.serve",
-    strapline: "page.serve.strapline",
-    summary: "page.serve.summary",
-    element: <Serve />,
+    title: "nav.models",
+    strapline: "page.models.strapline",
+    summary: "page.models.summary",
+    element: <Redirect to="/models" replace />,
   },
   {
     id: "chat",

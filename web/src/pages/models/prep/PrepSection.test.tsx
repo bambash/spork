@@ -252,7 +252,7 @@ describe("PrepSection", () => {
     prep.blockers = [{ code: "prep_model_loaded", detail: { instances: 1 } }];
     await renderPrep(prep);
     await user.click(await screen.findByRole("button", { name: "Check" }));
-    expect(await screen.findByText("A model is loaded. Unload it on the Serve page first.")).toBeInTheDocument();
+    expect(await screen.findByText("A model is loaded. Unload it on the Models page first.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Start prep" })).toBeDisabled();
   });
 

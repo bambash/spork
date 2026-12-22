@@ -186,7 +186,7 @@ describe("blockerText", () => {
     [CodePrepJobRunning, { job: "p-1" }, "Another prep job runs. One job runs at a time."],
     [CodePrepJobNotFound, {}, "Spork has no prep job with this ID."],
     [CodePrepJobEnded, {}, "This prep job has already ended."],
-    [CodePrepModelLoaded, { instances: 1 }, "A model is loaded. Unload it on the Serve page first."],
+    [CodePrepModelLoaded, { instances: 1 }, "A model is loaded. Unload it on the Models page first."],
     [CodePrepNoModelsFolder, {}, "Choose a models folder under Folders first."],
     [CodePrepOutputExists, { name: "tern-9b-basalt" }, "The models folder already holds a pack named tern-9b-basalt. Spork never replaces a pack."],
     [CodePrepSourceUnreadable, { file: "tern-9b.gguf" }, "Spork cannot read the file tern-9b.gguf of this model."],

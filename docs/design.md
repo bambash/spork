@@ -408,7 +408,7 @@ retention. There is no database (decision D7).
     that the owner set. Spork does not know whether an engine serves tool calls, so the
     list never names `tools`.
 - The owner sets the longest reply, images, reasoning and the reasoning levels of each
-  model on the Serve page (`GET/PUT/DELETE /api/v1/models/{id}/facts`), kept in
+  model on the Models page (`GET/PUT/DELETE /api/v1/models/{id}/facts`), kept in
   `state\model-facts.json`: at most 512 models and 256 KiB, the oldest change leaves
   first. They change no launch setting. The list reads every fact at each request, so a
   saved fact, a saved launch setting, a load, an unload and a scan of the library show
@@ -833,7 +833,7 @@ classified reason and the log tail.
 - **Load on demand** of the gateway loads only models of the engines in
   `gateway.on_demand_engines`, Basalt by default. It unloads the model that runs, of any
   engine, by the eviction rule above, so a pin protects a model that must stay.
-- **Idle unload**: one idle time for every model, off until the user sets it on the Serve page. A request in flight counts as a use. A pinned model is never unloaded for idleness and never evicted; a person can still unload it. The fleet names the reason of a stop that it made by itself.
+- **Idle unload**: one idle time for every model, off until the user sets it on the Models page. A request in flight counts as a use. A pinned model is never unloaded for idleness and never evicted; a person can still unload it. The fleet names the reason of a stop that it made by itself.
 - **Re-attach** after a daemon restart: a ready engine is taken over when its identity is
   proven, its adapter exists, the fleet's own key file reads, and the engine answers as
   ready on its port. The process ID and the creation time must match the state file. On
@@ -992,9 +992,8 @@ and scripts are in the binary. It is the same in the native window and in a brow
 | Area | Purpose |
 |---|---|
 | Home | The loaded model, the numbers of today, usage by day and by model, the gateway address, the inspection grade; the machine vitals and the memory plate one step away |
-| Models | The library: families, variants, details, launch |
+| Models | The library: families, variants, details, load and unload, launch settings, effective command line, engine log, idle unload rules |
 | Discover | The catalog, Hugging Face search, downloads |
-| Serve | Loaded models, recipes, effective command line, logs, the gateway and keys |
 | Chat | Talk to a loaded model, with reasoning and images. A list opens the kept conversations |
 | Bench | Benchmarks, history, comparisons |
 | Engines | Installs, versions, updates, rollback |

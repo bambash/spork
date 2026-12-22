@@ -159,6 +159,7 @@ export function ModelPanel({
           loadPending={load.pending !== null}
           onLoadAgain={() => onLoad(undefined)}
           onOpenSettings={() => onView("settings")}
+          onModelsPage
           log={
             <EngineLog
               lines={failed.failure?.log_tail ?? []}
