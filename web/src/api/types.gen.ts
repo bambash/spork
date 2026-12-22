@@ -2728,6 +2728,10 @@ export const CodeMethodNotAllowed = "method_not_allowed";
  */
 export const CodeBodyTooLarge = "body_too_large";
 /**
+ * CodeRequestTimeout: the body did not arrive in time. The status is 408.
+ */
+export const CodeRequestTimeout = "request_timeout";
+/**
  * CodeUnsupportedMediaType: the content type is not application/json.
  * The status is 415.
  */
