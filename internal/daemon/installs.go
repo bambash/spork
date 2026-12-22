@@ -150,6 +150,37 @@ func (f *foundInstalls) Installation(ctx context.Context, id engine.ID) (engine.
 	return in.Installation, in.Capabilities, nil
 }
 
+// Likely returns the copy that the next start of the engine takes when no
+// copy is kept. It searches nothing and runs nothing. It reports false when
+// it cannot be sure: a search or a list runs, no record can run, or a folder
+// that nobody has probed could hold the copy that a start takes.
+func (f *foundInstalls) Likely(id engine.ID) (engine.Installation, bool) {
+	// A page never waits for a search or a list.
+	if !f.mu.TryLock() {
+		return engine.Installation{}, false
+	}
+	defer f.mu.Unlock()
+	records := f.recordsLocked(id)
+	saved := f.records.Default(id)
+	chosen, ok := recordByIDOf(records, startCopyID(records, saved))
+	if !ok || !canRun(chosen.Installation()) {
+		return engine.Installation{}, false
+	}
+	if saved == chosen.ID {
+		return chosen.Installation(), true
+	}
+	for _, dir := range f.dirs {
+		if _, probed := f.records.Get(enginemgr.RecordID(id, dir)); probed {
+			continue
+		}
+		if f.empty[emptyKey{engine: id, dir: dir}] {
+			continue
+		}
+		return engine.Installation{}, false
+	}
+	return chosen.Installation(), true
+}
+
 // setDirs makes the next start and the next list look in the given
 // folders, and drops the records of the folders that leave the list. It
 // waits for a search or a list that runs. It forgets the copies that it

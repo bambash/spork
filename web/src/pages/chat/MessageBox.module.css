@@ -1,3 +1,20 @@
+/* The line above the text while a sent message is changed. It wraps in a narrow window. */
+.editing {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: var(--space-1);
+  color: var(--ink-2);
+  font: var(--type-small);
+}
+
+.editing > p {
+  min-width: 0;
+  margin: 0;
+}
+
 /* The box holds the panels above it. The panels are placed from here. */
 .composer {
   position: relative;

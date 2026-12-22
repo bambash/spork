@@ -91,6 +91,8 @@ The **Serve** page shows why a load failed, and one next step. Open **Details** 
 |---|---|---|---|
 | A library of the engine is built for another processor. | Install the engine again, from a build for Windows on Arm. | | `library_wrong_processor` |
 | No model passed the checks of Basalt. Basalt probably does not run the architecture of this model. | Update Basalt, or choose another model. | | `model_not_supported` |
+| This llama.cpp does not know the architecture of the model. | Update llama.cpp, or choose another model. | [FN-79](field-notes.md) | `architecture_unknown` |
+| The engine copy does not know the architecture of the model, so Spork refused the load before it stopped the running model. | Update the engine on the Engines page, or choose another model. To try the load anyway, run `spork load` with `--ignore-unsupported`. | [FN-79](field-notes.md) | `model_not_supported` |
 | The model was not ready in the time that this engine gets for a load, so Spork ended the engine. | Load the model again, because a large model can take a long time to load. | [FN-65](field-notes.md) | `ready_timeout` |
 | The engine cannot read the model file. The file is incomplete or damaged, or this engine does not read its format. | Download the model again, then load it. | [FN-73](field-notes.md) | `model_file` |
 | The expert cache probably did not fit in the GPU memory that was free. | Lower the expert cache size (`moe-cache-mib`) in the launch settings, and load again. | | `expert_cache_memory` |

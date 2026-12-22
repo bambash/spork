@@ -46,6 +46,9 @@ const (
 	// can run for an hour. A retry each minute costs one answer from memory, and
 	// the client gets the model within a minute of the end.
 	prepRetryAfterSeconds = "60"
+	// unsupportedClass is the class of a load that the engine copy cannot run,
+	// because it does not know the architecture of the model.
+	unsupportedClass = "model_not_supported"
 	// prepRunningText is the message of a load that a model conversion refuses.
 	// It names no path, no log and no prompt.
 	prepRunningText = "A model conversion is running, and Spork loads no model while it runs. Send the request again after the conversion ends. The Spork workbench shows the conversion."
@@ -86,6 +89,10 @@ type Model struct {
 	// only beside another model, so the gateway never loads it, and it leaves
 	// it out of the model list unless an instance of it is loaded.
 	Draft bool
+	// Unsupported says that the engine copy does not know the architecture
+	// of the model, so a load of it fails. The gateway leaves it out of the
+	// model list unless an instance of it is loaded.
+	Unsupported bool
 }
 
 // Fleet is what load on demand asks of the fleet. The daemon adapts the
@@ -484,6 +491,9 @@ func (d *Demand) list(ctx context.Context, targets []Target, created int64) []ma
 		if m.Draft && !loaded[m.ID] {
 			continue
 		}
+		if m.Unsupported && !loaded[m.ID] {
+			continue
+		}
 		if !loaded[m.ID] && !d.onDemand(m) {
 			continue
 		}
@@ -815,6 +825,11 @@ func failedLoadProblem(f *LoadFailure) problem {
 	}
 	if f.Class == prepRunningClass {
 		return problem{http.StatusServiceUnavailable, codeLoadFailed, prepRunningText}
+	}
+	if f.Class == unsupportedClass {
+		return problem{http.StatusServiceUnavailable, codeLoadFailed,
+			"Spork cannot load the model in the model field." + reason +
+				" Update the engine in the Spork workbench, or send the name of another model."}
 	}
 	if f.Marked {
 		when := "a short time ago"

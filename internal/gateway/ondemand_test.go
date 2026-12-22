@@ -855,6 +855,86 @@ func TestAMarkedModelIsAnsweredAtOnceWithoutASwap(t *testing.T) {
 	}
 }
 
+// modelOsprey is a model whose engine copy does not know its architecture.
+var modelOsprey = gateway.Model{ID: "lib/osprey-2b", Name: "osprey-2b", Engine: "fake", Format: "gguf", Unsupported: true}
+
+// unsupportedLoad is the failure of a load whose engine copy does not know the
+// architecture of the model. It is marked: nothing was started or stopped.
+func unsupportedLoad() *gateway.LoadFailure {
+	return &gateway.LoadFailure{
+		Class: "model_not_supported", Code: "model_not_supported",
+		Reason: "The installed engine does not know the architecture of this model.",
+		Marked: true,
+	}
+}
+
+func TestListLeavesOutAnUnsupportedModelUntilItLoads(t *testing.T) {
+	f := newFakeFleet(t, modelAlpha, modelBeta, modelOsprey)
+	f.freeAll()
+	r, _ := demandRig(t, f)
+
+	_, got, _ := listModels(t, r)
+	for _, e := range got {
+		if e.ID == modelOsprey.Name {
+			t.Fatalf("the model list holds the unsupported model: %+v", got)
+		}
+	}
+	if len(got) != 2 {
+		t.Errorf("the model list = %+v, want the two supported models", got)
+	}
+
+	f.run(modelOsprey.ID, "inst-osprey")
+	_, got, _ = listModels(t, r)
+	var loaded []modelEntry
+	for _, e := range got {
+		if e.ID == modelOsprey.Name {
+			loaded = append(loaded, e)
+		}
+	}
+	if len(loaded) != 1 || loaded[0].State != "loaded" {
+		t.Errorf("with the unsupported model loaded, the list = %+v, want it as loaded", got)
+	}
+}
+
+func TestUnsupportedModelAnswersAsAFailedLoadWithoutASwap(t *testing.T) {
+	f := newFakeFleet(t, modelAlpha, modelBeta, modelOsprey)
+	f.freeAll()
+	f.run(modelAlpha.ID, "inst-alpha")
+	f.change(func(f *fakeFleet) { f.checkErr = unsupportedLoad() })
+	r, d := demandRig(t, f)
+
+	for _, stream := range []bool{false, true} {
+		resp, body := r.send(http.MethodPost, "/v1/chat/completions", chatBody("osprey-2b", stream, 4))
+		if resp.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("stream %v: status %d, want 503: %s", stream, resp.StatusCode, body)
+		}
+		if ra := resp.Header.Get("Retry-After"); ra != "" {
+			t.Errorf("stream %v: Retry-After = %q, want none: a retry does not change the answer", stream, ra)
+		}
+		message, _, code := openAIError(t, body)
+		if code != "model_load_failed" {
+			t.Errorf("stream %v: code = %q, want model_load_failed", stream, code)
+		}
+		for _, part := range []string{"Spork cannot load the model in the model field.", "The installed engine does not know the architecture of this model.", "Update the engine in the Spork workbench"} {
+			if !strings.Contains(message, part) {
+				t.Errorf("stream %v: message = %q, want it to hold %q", stream, message, part)
+			}
+		}
+		if class, _, _ := failureFieldsOf(t, body); class != "model_not_supported" {
+			t.Errorf("stream %v: failure class = %q, want model_not_supported", stream, class)
+		}
+	}
+	if swaps, stopped := f.counts(); swaps != 0 || len(stopped) != 0 {
+		t.Errorf("%d swaps, stopped %v; want none", swaps, stopped)
+	}
+	if n := gateway.Waiting(d); n != 0 {
+		t.Errorf("%d requests wait for a load, want none", n)
+	}
+	if st, _ := r.send(http.MethodPost, "/v1/chat/completions", chatBody("alpha-7b", false, 4)); st.StatusCode != http.StatusOK {
+		t.Errorf("the loaded model: status %d, want 200", st.StatusCode)
+	}
+}
+
 // The draft of the tests of draft models. Its served name is shared with
 // no other model, and modelTern shares the served name of its draft.
 var (

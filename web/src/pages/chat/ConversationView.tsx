@@ -21,12 +21,17 @@ export interface ConversationViewProps {
   readonly canSend: boolean;
   readonly exchanges: readonly Exchange[];
   readonly streaming: boolean;
-  /** The text of the box. It belongs to the page, not to the conversation. */
+  /** The text of the box: the draft, or the message that is edited. */
   readonly draft: string;
   readonly onDraftChange: (draft: string) => void;
   /** Sends the draft. */
   readonly onSend: () => void;
   readonly onStop: () => void;
+  /** True while the box holds the last message for a change. */
+  readonly editing: boolean;
+  readonly onEdit: (exchange: Exchange) => void;
+  /** Ends the edit and leaves the message as it was. */
+  readonly onCancelEdit: () => void;
   readonly onSendAgain: (exchange: Exchange) => void;
   readonly onTryAgain: (exchange: Exchange) => void;
   /** The rows of the model list. The chosen one names the model on the box. */
@@ -54,6 +59,9 @@ export function ConversationView({
   onDraftChange,
   onSend,
   onStop,
+  editing,
+  onEdit,
+  onCancelEdit,
   onSendAgain,
   onTryAgain,
   models,
@@ -79,12 +87,12 @@ export function ConversationView({
   }, []);
   const { following, keepAtEnd, goToEnd } = useFollowEnd(scroller, !empty, keepFocus);
 
-  // The draft counts too: a taller message box must not cover the end of the log.
+  // The draft counts too: a taller message box must not cover the end of the log. So does the line of an edit.
   useLayoutEffect(() => {
     if (!empty) {
       keepAtEnd();
     }
-  }, [empty, exchanges, draft, keepAtEnd]);
+  }, [empty, exchanges, draft, editing, keepAtEnd]);
 
   // The box takes the focus when the page says so. It is an effect on the prop, because
   // a dialog can give the focus back in a later commit than the change of conversation.
@@ -101,6 +109,27 @@ export function ConversationView({
       inputRef.current?.focus({ preventScroll: true });
     }
   }, [focusIfFree]);
+
+  // An edit starts in the box, with the caret after the text. When it ends, the Cancel button can be gone
+  // with the focus on it. The box takes the focus then, and a control that still has it keeps it.
+  const wasEditing = useRef(false);
+  useEffect(() => {
+    const box = inputRef.current;
+    if (box === null || wasEditing.current === editing) {
+      return;
+    }
+    wasEditing.current = editing;
+    if (editing) {
+      box.focus({ preventScroll: true });
+      box.setSelectionRange(box.value.length, box.value.length);
+      box.scrollTop = box.scrollHeight;
+      return;
+    }
+    const active = document.activeElement;
+    if (active === null || active === document.body) {
+      box.focus({ preventScroll: true });
+    }
+  }, [editing]);
 
   const submit = (): void => {
     if (!canSend || streaming || draft.trim() === "") {
@@ -157,7 +186,8 @@ export function ConversationView({
               key={exchange.id}
               exchange={exchange}
               last={index === exchanges.length - 1}
-              streaming={streaming || !canSend}
+              streaming={streaming || !canSend || editing}
+              onEdit={onEdit}
               onSendAgain={sendAgain}
               onTryAgain={tryAgain}
               clipboard={clipboard}
@@ -187,6 +217,8 @@ export function ConversationView({
           onChooseModel={onChooseModel}
           settings={settings}
           onSettings={onSettings}
+          editing={editing}
+          onCancelEdit={onCancelEdit}
         />
       </div>
     </div>

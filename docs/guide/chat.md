@@ -1,7 +1,7 @@
 # Chat
 
 This page shows you how to chat with a loaded model. It also shows you how to set the instructions
-and the limits of a conversation.
+and the limits of a conversation, and how to edit your last message.
 
 ## Choose the model
 
@@ -30,6 +30,18 @@ The **Settings** button shows a mark until you fix the value.
 Spork saves the settings with the conversation. A reply that reaches the longest reply shows the
 note "The reply reached its length limit."
 
+## Edit your last message
+
+1. Point to your last message, and select **Edit**. On a touch screen, the button always shows.
+2. Change the text in the message box.
+3. Press Enter.
+4. If the reply has text, Spork asks before it replaces the reply. Select **Replace and send**.
+
+- The new message and its reply replace the earlier ones. Spork keeps no copy of them.
+- To leave the message as it was, press Escape or select **Cancel**.
+- **Edit** is off while a reply runs and while no model is ready.
+- If the conversation has one message and you did not rename it, its title changes with the message.
+
 ## Use the keys
 
 | Key | Action |
@@ -37,3 +49,4 @@ note "The reply reached its length limit."
 | Enter | Sends the message. |
 | Shift+Enter | Starts a new line. |
 | Escape | Closes an open panel. With no panel open, and the focus in the message box, stops a reply that runs. |
+| Escape, during an edit | Closes an open panel. With no panel open, and the focus in the message box, cancels the edit. |

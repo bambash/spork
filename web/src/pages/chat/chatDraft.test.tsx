@@ -228,6 +228,26 @@ function DraftProbe() {
   );
 }
 
+describe("the edit across a change of page", () => {
+  test("an edit ends when the page is left, and the earlier draft returns", async () => {
+    const daemon = readyDaemon();
+    daemon.chatHandler = () => quickReply("Hi.");
+    const user = userEvent.setup();
+    await renderPages(daemon);
+
+    await user.type(await message(), "Hello{Enter}");
+    await screen.findByText("Hi.");
+    await user.type(await message(), "Draft");
+    await user.click(screen.getByRole("button", { name: "Edit and send again" }));
+    expect(screen.getByRole("textbox", { name: "Edit your last message" })).toHaveValue("Hello");
+
+    await leaveAndReturn(user);
+    expect(await message()).toHaveValue("Draft");
+    expect(screen.queryByRole("textbox", { name: "Edit your last message" })).not.toBeInTheDocument();
+    expect(daemon.chats).toHaveLength(1);
+  });
+});
+
 describe("useChatDraft", () => {
   test("keeps its own draft when no provider is above it", async () => {
     const user = userEvent.setup();

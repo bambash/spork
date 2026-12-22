@@ -11,6 +11,24 @@ import (
 	"github.com/bambash/spork/internal/engine"
 )
 
+// TestArchitectureTable checks the files that hold the architecture names of
+// a copy: the library, the server library and the executable, all in the
+// folder of the executable.
+func TestArchitectureTable(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, ExecutableName)
+	table := New(Deps{}).ArchitectureTable(testInstallation(exe))
+	want := []string{filepath.Join(dir, "llama.dll"), filepath.Join(dir, serverLibrary), exe}
+	if !slices.Equal(table.Files, want) {
+		t.Errorf("files = %v, want %v", table.Files, want)
+	}
+	for _, a := range []string{"llama", "qwen2", "gemma2", "phi3"} {
+		if !slices.Contains(table.Anchors, a) {
+			t.Errorf("anchors %v lack %q", table.Anchors, a)
+		}
+	}
+}
+
 func capsOf(t *testing.T, a *Adapter, dir string) Survey {
 	t.Helper()
 	s, err := a.Survey(context.Background(), testInstallation(filepath.Join(root(t), ExecutableName)))

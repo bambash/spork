@@ -313,6 +313,25 @@ type Model struct {
 	// states. It is absent for every other kind, and when the file states an
 	// empty type.
 	GeneralType string `json:"general_type,omitempty"`
+	// Architecture is the architecture that the model file states, or empty
+	// when it states none or one that Spork refuses.
+	Architecture string `json:"architecture,omitempty"`
+	// Unsupported says that the engine copy cannot load the model. It is
+	// absent when the copy knows the architecture, and when Spork cannot
+	// tell.
+	Unsupported *ModelUnsupported `json:"unsupported,omitempty"`
+}
+
+// ModelUnsupported says that the engine copy does not know the architecture
+// of a model, so a load of the model fails before it starts.
+type ModelUnsupported struct {
+	// Code is CodeModelNotSupported.
+	Code string `json:"code"`
+	// Message is one sentence for people, with the next step.
+	Message string `json:"message"`
+	// EngineVersion is the version of the engine copy. It is empty when the
+	// version is not known.
+	EngineVersion string `json:"engine_version"`
 }
 
 // ModelKind says what a model of the library is for.
@@ -363,6 +382,10 @@ type StartInstanceRequest struct {
 	// conversation, a start whose settings hold no context length gets the
 	// full context length of the model.
 	Options map[string]any `json:"options"`
+	// IgnoreUnsupported starts the model even when the engine copy does not
+	// know its architecture. The check is skipped, so the load may fail
+	// after the running model has stopped. The field can be left out.
+	IgnoreUnsupported bool `json:"ignore_unsupported,omitempty"`
 }
 
 // The limits of the launch settings of StartInstanceRequest. A request
@@ -719,6 +742,13 @@ const (
 	// start before it reserves the place, so nothing stops. The detail
 	// names the model as "model". The status is 409.
 	CodeModelIsDraft = "model_is_draft"
+	// CodeModelNotSupported: the engine copy does not know the architecture
+	// of the model, so it cannot load the model. Spork refuses the start
+	// before it reserves the place, so nothing stops. The detail names the
+	// model, the engine, its version and the architecture, and it carries
+	// the advice. A start with ignore_unsupported skips the check. The
+	// status is 409.
+	CodeModelNotSupported = "model_not_supported"
 	// CodeInstanceNotFound: the daemon knows no instance with this ID. The
 	// status is 404.
 	CodeInstanceNotFound = "instance_not_found"
