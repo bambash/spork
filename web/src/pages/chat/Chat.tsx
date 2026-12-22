@@ -2,25 +2,32 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type Re
 import { useLocation, useRoute } from "wouter";
 
 import { useApiClient } from "../../api/provider";
+import type { ConversationSummary } from "../../api/types.gen";
 import { useHoldGenerating } from "../../app/generating";
 import { useT } from "../../strings";
 import { Button } from "../../ui/Button";
+import { Dialog } from "../../ui/Dialog";
 import { EmptyState } from "../../ui/EmptyState";
 import { Link } from "../../ui/Link";
 import { Notice } from "../../ui/Notice";
+import { IconNavigation } from "../../ui/icons";
 import { Spinner } from "../../ui/Spinner";
 import type { ClipboardWriter } from "../../ui/useCopy";
+import { PageActions } from "../../shell/Page";
 import { readyInstance, useFleet } from "../serve/fleet";
 import { messageOf } from "../serve/Serve";
 import { useChatDraft } from "./chatDraft";
 import { ChatSession, type ChatTarget } from "./chatSession";
+import { ConversationPanel } from "./ConversationPanel";
 import { ConversationView } from "./ConversationView";
 import { useChatHistory, type ChatHistory } from "./conversations";
+import { DeleteConversation } from "./DeleteConversation";
 import type { Exchange } from "./exchange";
 import { pageScroller, type LogScroller } from "./followEnd";
 import { NoModel, NoModelLine } from "./NoModel";
 import { animationFrame, type FrameScheduler } from "./replyReader";
 import { SaveNotice } from "./SaveNotice";
+import { useWide } from "./useWide";
 import styles from "./Chat.module.css";
 
 // The clock of the speed. performance.now() is the one that does not jump.
@@ -101,6 +108,22 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
   const { session } = open;
   const state = useSyncExternalStore(session.subscribe, session.getState);
   const leaving = useRef<Promise<void>>(Promise.resolve());
+
+  // The list stands beside the conversation when the window is wide. Otherwise it is a drawer.
+  // The drawer closes when the window becomes wide, so it does not come back later.
+  const wide = useWide();
+  const [seenWide, setSeenWide] = useState(wide);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  if (seenWide !== wide) {
+    setSeenWide(wide);
+    if (wide) {
+      setDrawerOpen(false);
+    }
+  }
+  const listed = mode === "on" || mode === "failed";
+  const newButton = useRef<HTMLButtonElement>(null);
+  const [focusNew, setFocusNew] = useState(0);
+  const [asking, setAsking] = useState<ConversationSummary | null>(null);
 
   // Keeps the session's saves in step with the setting. It writes nothing while the setting is not on.
   useEffect(() => {
@@ -189,6 +212,17 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
     }
   };
 
+  // The open conversation was deleted: a new one takes its place. Another one leaves the focus on the list's new button.
+  const onDeleted = (chat: ConversationSummary): void => {
+    setAsking(null);
+    if (chat.id === state.id) {
+      session.discard();
+      startNew();
+    } else {
+      setFocusNew((count) => count + 1);
+    }
+  };
+
   // Without the store, a kept conversation cannot open: the page says so, and offers the way on.
   const storeOff = mode === "off" || mode === "unavailable";
   let body: ReactNode;
@@ -259,7 +293,7 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
         onStop={() => session.stop()}
         onSendAgain={sendAgain}
         onTryAgain={tryAgain}
-        onNewConversation={startNew}
+        onNewConversation={listed && wide ? null : startNew}
         note={note}
         takeFocus={open.key === focusKey}
         scroller={scroller}
@@ -267,5 +301,44 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
       />
     );
   }
-  return <div className={styles.chat}>{body}</div>;
+
+  const panel = (
+    <ConversationPanel
+      history={history}
+      openId={state.id}
+      newButton={newButton}
+      focusNew={focusNew}
+      onNew={() => {
+        setDrawerOpen(false);
+        startNew();
+      }}
+      onOpen={() => setDrawerOpen(false)}
+      onDelete={setAsking}
+    />
+  );
+  return (
+    <div className={styles.page} data-list={(listed && wide) || undefined}>
+      {listed && wide ? <div className={styles.side}>{panel}</div> : null}
+      <div className={styles.chat}>{body}</div>
+      {listed && !wide ? (
+        <>
+          <PageActions>
+            <Button
+              size="small"
+              icon={<IconNavigation size={16} />}
+              aria-haspopup="dialog"
+              aria-expanded={drawerOpen}
+              onClick={() => setDrawerOpen(true)}
+            >
+              {t("chat.list.label")}
+            </Button>
+          </PageActions>
+          <Dialog open={drawerOpen} onClose={() => setDrawerOpen(false)} title={t("chat.list.label")} variant="drawer">
+            {panel}
+          </Dialog>
+        </>
+      ) : null}
+      <DeleteConversation asking={asking} onClose={() => setAsking(null)} onDeleted={onDeleted} />
+    </div>
+  );
 }

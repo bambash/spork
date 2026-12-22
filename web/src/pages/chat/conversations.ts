@@ -93,3 +93,67 @@ export function useDeleteConversation(): UseMutationResult<void, unknown, string
     },
   });
 }
+
+/** A day of the list: the conversations changed on it, in the order of the list. */
+export interface DayGroup {
+  /** The local day as "2026-01-01", or "undated" for a time that does not read. */
+  readonly key: string;
+  /** "today" also holds the days after today, which the clock of this machine can show. */
+  readonly day: "today" | "yesterday" | "date" | "undated";
+  readonly date: Date;
+  readonly chats: readonly ConversationSummary[];
+}
+
+// The local day of a time, as a key. It does not depend on the time zone of the text.
+function dayKey(date: Date): string {
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+/**
+ * Groups the conversations by the local day of their last change. The
+ * order of the list stays, so the newest change comes first. A time that
+ * does not read goes into an undated group.
+ */
+export function dayGroups(chats: readonly ConversationSummary[], now: number): DayGroup[] {
+  const today = new Date(now);
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  const todayKey = dayKey(today);
+  const groups = new Map<string, Pending>();
+  for (const chat of chats) {
+    const stamp = new Date(chat.updated_at);
+    const dated = Number.isNaN(stamp.getTime());
+    // A day after today counts as today, so the clock of the machine cannot split a group.
+    const key = dated ? "undated" : dayKey(stamp) >= todayKey ? todayKey : dayKey(stamp);
+    const group = groups.get(key);
+    if (group !== undefined) {
+      group.chats.push(chat);
+      continue;
+    }
+    groups.set(key, { key, ...headingOf(key, stamp, today, yesterday), chats: [chat] });
+  }
+  return [...groups.values()];
+}
+
+// A group under construction. Its chats are added while the list is read.
+interface Pending {
+  key: string;
+  day: DayGroup["day"];
+  date: Date;
+  chats: ConversationSummary[];
+}
+
+// The heading of a group, by its key.
+function headingOf(key: string, stamp: Date, today: Date, yesterday: Date): Pick<DayGroup, "day" | "date"> {
+  if (key === "undated") {
+    return { day: "undated", date: stamp };
+  }
+  if (key === dayKey(today)) {
+    return { day: "today", date: today };
+  }
+  if (key === dayKey(yesterday)) {
+    return { day: "yesterday", date: yesterday };
+  }
+  return { day: "date", date: new Date(stamp.getFullYear(), stamp.getMonth(), stamp.getDate()) };
+}
