@@ -212,18 +212,25 @@ func (m *Manager) checkKeptSupport(ctx context.Context, modelID string) error {
 	return unsupportedLoadError(modelID, m.clock.Now())
 }
 
-// PrepareLoad finds the engine copy that a load on demand of the model takes,
-// and checks that the copy knows the architecture of the model. The gateway
-// calls it before it waits for the replies of the model that runs, so a load
-// that cannot start disturbs no reply. It can search for a copy, which runs a
-// program of the copy, and the search result is kept for the start. It starts
-// and stops no engine.
+// PrepareLoad checks that the pin lets a load on demand of the model unload the
+// model that runs, finds the engine copy that the load takes, and checks that
+// the copy knows the architecture of the model. The gateway calls it before it
+// waits for the replies of the model that runs, so a load that cannot start
+// disturbs no reply. It can search for a copy, which runs a program of the
+// copy, and the search result is kept for the start. It starts and stops no
+// engine.
 //
-// It returns the unsupported *LoadError, marked, when the copy does not know
-// the architecture, and the error of the start when no copy or no model is
-// found. It returns nil when the fleet cannot tell. The start checks again,
-// because the copy can change after this call.
+// It returns the error with the code model_pinned when the model that runs is
+// pinned. It returns the unsupported *LoadError, marked, when the copy does not
+// know the architecture, and the error of the start when no copy or no model is
+// found. It returns nil when the fleet cannot tell. Swap and the start check
+// again, because the pin and the copy can change after this call.
 func (m *Manager) PrepareLoad(ctx context.Context, modelID string) error {
+	// The pin comes first: it needs no search, and no copy of the engine
+	// changes the answer.
+	if err := m.checkPin(modelID); err != nil {
+		return err
+	}
 	found, err := m.resolve(ctx, modelID)
 	if err != nil {
 		return err
