@@ -1346,6 +1346,8 @@ export const table = {
   "bench.system.linux": "Linux",
   "bench.system.wsl2": "Linux under WSL2",
   "bench.system.line": "{system}, {arch}",
+  "bench.machine.arch.amd64": "x86-64",
+  "bench.machine.arch.arm64": "Arm64",
   "bench.ram.wsl2": "{size} in WSL2",
   "bench.memoryKind.unified": "Unified: the CPU and the GPU share it",
   "bench.memoryKind.discrete": "Discrete: the GPU has its own",

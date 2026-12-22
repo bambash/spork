@@ -211,7 +211,6 @@ describe("the Bench page", () => {
   });
 });
 
-/** Two finished runs, newest first, with invented IDs. */
 /** Returns the region that a disclosure button controls, which holds the details of the result. */
 function detailsOf(button: HTMLElement): HTMLElement {
   const region = document.getElementById(button.getAttribute("aria-controls") ?? "");
@@ -246,7 +245,7 @@ describe("the machine of a result", () => {
 
     await user.click(button);
     expect(button).toHaveAttribute("aria-expanded", "true");
-    expect(within(group).getByText("System").closest("div")).toHaveTextContent("Windows, arm64");
+    expect(within(group).getByText("System").closest("div")).toHaveTextContent("Windows, Arm64");
     expect(within(group).getByText("Kind of memory").closest("div")).toHaveTextContent("Unified: the CPU and the GPU share it");
   });
 
@@ -285,6 +284,13 @@ describe("the machine of a result", () => {
     const title = await screen.findByText("Different machines");
     expect(title.closest("table")).toBeNull();
     expect(screen.getByText(/^GPU: Example GPU 16 \(first\), Example GPU \(second\)$/)).toBeInTheDocument();
+    expect(screen.getByText("System: Linux, x86-64 (first), Windows, Arm64 (second)")).toBeInTheDocument();
+    expect(document.body.textContent ?? "").not.toContain("amd64");
+
+    // The last result is the tower, a Linux run on x86-64.
+    const button = screen.getByRole("button", { name: "Machine of this result" });
+    await user.click(button);
+    expect(within(detailsOf(button)).getByText("System").closest("div")).toHaveTextContent("Linux, x86-64");
   });
 
   test("marks two memory splits of one laptop as a different system or memory", async () => {
@@ -321,7 +327,8 @@ describe("the machine of a result", () => {
   });
 });
 
-function finishedRuns():[newest: ReturnType<typeof fakeBenchRun>, older: ReturnType<typeof fakeBenchRun>] {
+/** Two finished runs, newest first, with invented IDs. */
+function finishedRuns(): [newest: ReturnType<typeof fakeBenchRun>, older: ReturnType<typeof fakeBenchRun>] {
   return [
     fakeBenchRun({ id: "b-20260102-000000-00000002", started_at: "2026-01-02T00:00:00Z" }),
     fakeBenchRun({ id: "b-20260101-000000-00000001", started_at: "2026-01-01T00:00:00Z" }),

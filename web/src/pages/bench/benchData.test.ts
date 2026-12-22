@@ -5,6 +5,7 @@ import { translate, type Translate } from "../../strings";
 import { benchSummaryOf, fakeBenchRun } from "../../test/fakeDaemon";
 import { formatAmount, sizeText } from "../../ui/format";
 import {
+  archText,
   BENCH_POLL_MS,
   caseLabel,
   compareRows,
@@ -182,17 +183,17 @@ describe("machineFacts", () => {
     ]);
     expect(factValue(facts, "Device")).toBe("Example Maker, Example Laptop 14");
     expect(factValue(facts, "GPU")).toBe("Example GPU");
-    expect(factValue(facts, "System")).toBe("Windows, arm64");
+    expect(factValue(facts, "System")).toBe("Windows, Arm64");
     expect(factValue(facts, "RAM")).toBe(sizeText(literal, 128 * GIB));
     expect(factValue(facts, "Kind of memory")).toBe("Unified: the CPU and the GPU share it");
   });
 
   test("names Linux, and Linux under WSL2 with its RAM", () => {
     const linux = machineFacts(literal, discreteTower);
-    expect(factValue(linux, "System")).toBe("Linux, amd64");
+    expect(factValue(linux, "System")).toBe("Linux, x86-64");
     expect(factValue(linux, "Kind of memory")).toBe("Discrete: the GPU has its own");
     const wsl2 = machineFacts(literal, { ...discreteTower, wsl2: true });
-    expect(factValue(wsl2, "System")).toBe("Linux under WSL2, amd64");
+    expect(factValue(wsl2, "System")).toBe("Linux under WSL2, x86-64");
     expect(factValue(wsl2, "RAM")).toBe(`${sizeText(literal, 64 * GIB)} in WSL2`);
   });
 
@@ -210,8 +211,18 @@ describe("machineFacts", () => {
 
   test("shows a value that this workbench does not know as it is", () => {
     const facts = machineFacts(literal, { ...sharedLaptop, os: "freebsd", memory_kind: "novel" });
-    expect(factValue(facts, "System")).toBe("freebsd, arm64");
+    expect(factValue(facts, "System")).toBe("freebsd, Arm64");
     expect(factValue(facts, "Kind of memory")).toBe("novel");
+  });
+
+  test("passes an architecture that this workbench does not know, and leaves out a missing one", () => {
+    expect(archText(literal, "riscv64")).toBe("riscv64");
+    expect(archText(literal, "")).toBeNull();
+    expect(archText(literal, undefined)).toBeNull();
+    expect(factValue(machineFacts(literal, { ...discreteTower, arch: "riscv64" }), "System")).toBe("Linux, riscv64");
+    const noArch: BenchMachine = { ...discreteTower };
+    delete noArch.arch;
+    expect(factValue(machineFacts(literal, noArch), "System")).toBe("Linux");
   });
 });
 
@@ -258,7 +269,7 @@ describe("machineDifferences", () => {
     const result = machineDifferences(literal, sharedLaptop, { ...sharedLaptop, os: "linux", wsl2: true });
     expect(result.kind).toBe("setup");
     expect(result.differences).toEqual([
-      { label: "System", first: "Windows, arm64", second: "Linux under WSL2, arm64" },
+      { label: "System", first: "Windows, Arm64", second: "Linux under WSL2, Arm64" },
     ]);
   });
 

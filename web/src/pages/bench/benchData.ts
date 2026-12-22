@@ -181,6 +181,21 @@ export function machineText(t: Translate, machine: BenchMachine): string {
   return parts.join(", ");
 }
 
+/** Returns the architecture in the product's words, or null when the run does not record it. An architecture that this workbench does not know shows as the API sends it. */
+export function archText(t: Translate, arch: string | undefined): string | null {
+  const value = textOf(arch);
+  if (value === "") {
+    return null;
+  }
+  if (value === "amd64") {
+    return t("bench.machine.arch.amd64");
+  }
+  if (value === "arm64") {
+    return t("bench.machine.arch.arm64");
+  }
+  return value;
+}
+
 /** Returns the system with its architecture, or null when the run does not record it. */
 export function systemText(t: Translate, machine: BenchMachine): string | null {
   if (!machine.os) {
@@ -194,7 +209,8 @@ export function systemText(t: Translate, machine: BenchMachine): string | null {
   } else {
     system = machine.os;
   }
-  return machine.arch ? t("bench.system.line", { system, arch: machine.arch }) : system;
+  const arch = archText(t, machine.arch);
+  return arch ? t("bench.system.line", { system, arch }) : system;
 }
 
 /** Returns the RAM that the system sees, or null when the run does not record a size above zero. */
