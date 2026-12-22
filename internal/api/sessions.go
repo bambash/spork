@@ -38,9 +38,6 @@ const (
 	// write the session file.
 	sessionSaveInterval = time.Hour
 
-	// sessionsFileMode lets only the owner read and write the session file.
-	// Whoever can write it can add a session.
-	sessionsFileMode = 0o600
 	// sessionsFileVersion is the version of the form of the session file.
 	sessionsFileVersion = 1
 	// maxSessionsFile is more than a session file ever holds.
@@ -585,7 +582,8 @@ func (l *sessionList) save() error {
 	}
 	l.mu.Unlock()
 
-	if err := store.WriteJSON(l.path, file, sessionsFileMode); err != nil {
+	// Whoever can write the file can add a session.
+	if err := store.WriteSecretJSON(l.path, file); err != nil {
 		return fmt.Errorf("save the session file: %w", err)
 	}
 	return nil

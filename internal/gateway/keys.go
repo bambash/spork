@@ -315,7 +315,7 @@ func (k *Keys) save(keys []storedKey) error {
 	if keys == nil {
 		keys = []storedKey{}
 	}
-	if err := store.WriteJSON(k.path, keysFile{Version: keysVersion, Keys: keys}, 0o600); err != nil {
+	if err := store.WriteSecretJSON(k.path, keysFile{Version: keysVersion, Keys: keys}); err != nil {
 		return fmt.Errorf("save the key file: %w", err)
 	}
 	k.keys, k.loaded = keys, false

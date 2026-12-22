@@ -553,7 +553,7 @@ func (s *Service) Apply(ctx context.Context, id, token string) (apitypes.Integra
 	if _, _, err := resolve(s.home, t.File); err != nil {
 		return apitypes.IntegrationResult{}, fail(&Error{Code: apitypes.CodeIntegrationCannotApply, Message: "Spork does not change this file, because " + refusal(err)})
 	}
-	if err := store.WriteFileAtomic(v.path, written, 0o600); err != nil {
+	if err := store.WriteSecretFile(v.path, written); err != nil {
 		return apitypes.IntegrationResult{}, fail(fmt.Errorf("write %s: %w", v.path, err))
 	}
 	undo = append(undo, func() { s.putBack(v) })
@@ -597,7 +597,8 @@ func (s *Service) writeBackup(path string, content []byte) (string, error) {
 		}
 		name = fmt.Sprintf("%s-%d", base, n)
 	}
-	if err := store.WriteFileAtomic(name, content, 0o600); err != nil {
+	// The settings of the user can hold a key of another service.
+	if err := store.WriteSecretFile(name, content); err != nil {
 		return "", fmt.Errorf("write the copy %s: %w", name, err)
 	}
 	return name, nil
@@ -608,7 +609,7 @@ func (s *Service) writeBackup(path string, content []byte) (string, error) {
 func (s *Service) putBack(v view) {
 	var err error
 	if v.exists {
-		err = store.WriteFileAtomic(v.path, v.content, 0o600)
+		err = store.WriteSecretFile(v.path, v.content)
 	} else {
 		err = os.Remove(v.path)
 	}
@@ -676,7 +677,7 @@ func (s *Service) Undo(ctx context.Context, id string) (apitypes.IntegrationResu
 		if err != nil {
 			return apitypes.IntegrationResult{}, fmt.Errorf("read the copy %s: %w", entry.Backup, err)
 		}
-		if err := store.WriteFileAtomic(path, old, 0o600); err != nil {
+		if err := store.WriteSecretFile(path, old); err != nil {
 			return apitypes.IntegrationResult{}, fmt.Errorf("put back %s: %w", path, err)
 		}
 		_ = os.Remove(entry.Backup)
