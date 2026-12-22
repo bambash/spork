@@ -120,9 +120,17 @@ func (m *Manager) retakeHeld(held *instance) (left bool) {
 // proof, nothing gets a signal, and the record ends as left running (D113).
 func (m *Manager) endHeld(held *instance) {
 	log := m.log.With("instance", held.id, "pid", held.identity.PID)
+	ran := m.procs.Alive(held.identity)
 	if m.stampProves(held) {
 		err := m.stopEngine(held)
-		if err != nil && !errors.Is(err, proc.ErrIdentityMismatch) && !m.groupNotChecked(held, err) {
+		switch {
+		case errors.Is(err, proc.ErrIdentityMismatch):
+			ran = false // The process ID belongs to another process now.
+		case err == nil || m.groupNotChecked(held, err):
+			if ran {
+				log.Info("stopped an engine that waited for its key file")
+			}
+		default:
 			log.Warn("the fleet could not stop an engine that waits for its key file; the process may still run",
 				"error", err.Error())
 		}
@@ -133,6 +141,9 @@ func (m *Manager) endHeld(held *instance) {
 	next := m.restored(*held.record)
 	next.stopRule.Grace = 0
 	m.endRestored(next, heldStopWhy)
+	if !ran && !isLeft(next) {
+		log.Info("an engine that waited for its key file had ended before its stop")
+	}
 	m.settleHeld(held, next)
 }
 

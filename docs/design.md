@@ -952,6 +952,7 @@ classified reason and the log tail.
   A start from the workbench or the command line always tries; a start that becomes ready
   clears the mark; a restart of the daemon clears all marks. The fleet keeps 256 marks at
   most, and the oldest leaves first.
+  A refusal for a pin has the class `model_pinned`, no `failed_at` and no `Retry-After` (D126).
 
 ### 6.3 Gateway
 
@@ -1269,3 +1270,4 @@ edit old rows; supersede them.
 | D120 | 2026-12-22 | Adds to D39, D110 and D113. A key file of a ready engine that exists and cannot be read stops nothing and removes nothing. The instance waits in the state `starting`, the state file keeps it as `ready`, and Spork tries the file every 2 seconds with no limit. When the file reads, the take-over runs again from its first check. A missing key file is still a lost engine. The key check of a gateway request makes one try and does not wait. Rejected: a refused start, and the code `left_running`. | A held file is a passing state, and a model load is expensive. The fleet knows this engine, so one file must not keep the workbench closed. A wait under the lock of the key check delays every request. |
 | D121 | 2026-12-22 | Changes D111. One eighth of the budget, 32 MiB, is only for bodies of at most 1 MiB. A body from which no byte arrives for 30 seconds ends with 408. Rejected: a share for each key, and a second budget. | A few large bodies could fill the whole budget, so the reserve keeps a part that they cannot use. While no key exists, there is no key to count. A second budget raises the memory that the gateway can hold. |
 | D123 | 2026-12-22 | The gateway passes a query name to an engine only when it is on a list. The list holds `beta`. Other names are dropped and not refused. | A client can put a key in the address, and an engine can log it. A refusal would break a client that adds a name of its own. |
+| D126 | 2026-12-22 | Adds to D119. A load on demand that the pin of the loaded model refuses answers 503 `model_load_failed` with the class and the code `model_pinned`, and with no `Retry-After`. Rejected: 409 with a code of its own, and a longer `Retry-After`. | A retry fails until a person removes the pin or unloads the model. The code stays, because clients read it, and the class says what to do. |

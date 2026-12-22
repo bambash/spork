@@ -146,6 +146,7 @@ Other answers:
 
 - **`model_load_failed`** from the gateway: a load on demand failed. The workbench shows why.
   - While nothing changes, Spork answers this at once for 15 minutes and does not try again.
+  - With the class `model_pinned`, no load ran: the loaded model is pinned. Unpin or unload it on the **Models** page.
   - Load the model on the **Models** page: a load that a person starts always tries.
 - **`model_not_on_demand`** from the gateway: the model belongs to an engine that does not load on
   demand. Load it on the **Models** page, or add its engine under **Load on demand**. That control is in **Gateway and network settings** on the **Settings** page, so open that section first.
