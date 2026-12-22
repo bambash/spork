@@ -218,7 +218,7 @@ describe("Storage view", () => {
     daemon.storageService = "off";
     await renderModels(daemon);
     await openDiskSpace();
-    await screen.findByRole("list", { name: "Models that Spork found on this machine" });
+    await screen.findByRole("table", { name: "Models that Spork found on this machine" });
     expect(screen.queryByText("Spork could not measure the model folders.")).not.toBeInTheDocument();
     expect(screen.queryByRole("table", { name: "Models in /models/main, largest first" })).not.toBeInTheDocument();
   });
