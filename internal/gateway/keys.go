@@ -117,6 +117,12 @@ type Keys struct {
 	rand     io.Reader
 	log      *slog.Logger
 
+	// readOnce reads keys.json with one try. Check uses it, because Check
+	// holds mu for each request. readWait reads it with the waits of the
+	// store. The other methods use it.
+	readOnce func(path string, v any) error
+	readWait func(path string, v any) error
+
 	mu sync.Mutex
 	// loaded says that keys holds the content of the file with the stamp.
 	loaded  bool
@@ -136,6 +142,8 @@ func NewKeys(opts KeysOptions) *Keys {
 		now:      opts.Now,
 		rand:     opts.Rand,
 		log:      opts.Logger,
+		readOnce: store.ReadJSONOnce,
+		readWait: store.ReadJSON,
 	}
 	if k.now == nil {
 		k.now = time.Now
@@ -161,7 +169,7 @@ func IsLANHost(host string) bool {
 func (k *Keys) Count() (int, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if err := k.refresh(); err != nil {
+	if err := k.refresh(k.readWait); err != nil {
 		return 0, err
 	}
 	return len(k.keys), nil
@@ -171,7 +179,7 @@ func (k *Keys) Count() (int, error) {
 func (k *Keys) List() ([]KeyInfo, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if err := k.refresh(); err != nil {
+	if err := k.refresh(k.readWait); err != nil {
 		return nil, err
 	}
 	k.loadUsed()
@@ -186,10 +194,14 @@ func (k *Keys) List() ([]KeyInfo, error) {
 // the value with the salt of every key and compares in constant time, and
 // it does not stop at the first match, so the time does not say which key
 // matched.
+// Check makes one try to read keys.json, and it does not wait: it runs for
+// each request and holds mu. While the file cannot be read, Check gives the
+// error and no verdict, so the old keys are not used. A revoked key then does
+// not work.
 func (k *Keys) Check(value string) (KeyInfo, KeyVerdict, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if err := k.refresh(); err != nil {
+	if err := k.refresh(k.readOnce); err != nil {
 		return KeyInfo{}, KeyRefused, err
 	}
 	if len(k.keys) == 0 {
@@ -228,7 +240,7 @@ func (k *Keys) Create(name string, scope Scope) (KeyInfo, string, error) {
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if err := k.refresh(); err != nil {
+	if err := k.refresh(k.readWait); err != nil {
 		return KeyInfo{}, "", err
 	}
 	id, err := k.newID()
@@ -263,7 +275,7 @@ func (k *Keys) Create(name string, scope Scope) (KeyInfo, string, error) {
 func (k *Keys) Revoke(id string, keepLast bool) (KeyInfo, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if err := k.refresh(); err != nil {
+	if err := k.refresh(k.readWait); err != nil {
 		return KeyInfo{}, err
 	}
 	i := slices.IndexFunc(k.keys, func(s storedKey) bool { return s.ID == id })
@@ -284,9 +296,10 @@ func (k *Keys) Revoke(id string, keepLast bool) (KeyInfo, error) {
 }
 
 // refresh reads keys.json again when its modification time or its size
-// changed since the last read. A file that does not exist holds no key. mu
-// is held.
-func (k *Keys) refresh() error {
+// changed since the last read. A file that does not exist holds no key. read
+// reads the file. When the read fails, the keys in memory stay as they are,
+// and the next call reads again. mu is held.
+func (k *Keys) refresh(read func(path string, v any) error) error {
 	info, err := os.Stat(k.path)
 	if errors.Is(err, fs.ErrNotExist) {
 		k.keys, k.loaded, k.modTime, k.size = nil, true, time.Time{}, -1
@@ -299,7 +312,7 @@ func (k *Keys) refresh() error {
 		return nil
 	}
 	var f keysFile
-	if err := store.ReadJSON(k.path, &f); err != nil {
+	if err := read(k.path, &f); err != nil {
 		return fmt.Errorf("read the key file: %w", err)
 	}
 	if f.Version != keysVersion {

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -594,5 +595,78 @@ func TestRetryAfterOf(t *testing.T) {
 		if got := retryAfterOf(tt.f); got != tt.want {
 			t.Errorf("%s: retryAfterOf = %q, want %q", tt.name, got, tt.want)
 		}
+	}
+}
+
+// TestTheKeyCheckOfARequestDoesNotWait: a check makes one try to read the key
+// file, and the other methods keep the wait.
+func TestTheKeyCheckOfARequestDoesNotWait(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, keysFileName), []byte(`{"version": 1, "keys": []}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	k := NewKeys(KeysOptions{Dir: dir, Logger: slog.New(slog.DiscardHandler)})
+	onces, waits := 0, 0
+	k.readOnce = func(string, any) error {
+		onces++
+		return errors.New("held")
+	}
+	k.readWait = func(string, any) error {
+		waits++
+		return errors.New("held")
+	}
+	for range 3 {
+		_, verdict, err := k.Check("spork_value")
+		if err == nil || verdict != KeyRefused {
+			t.Fatalf("Check = %v, %v; want an error and KeyRefused", verdict, err)
+		}
+	}
+	if onces != 3 || waits != 0 {
+		t.Errorf("reads with one try = %d and with the wait = %d, want 3 and 0", onces, waits)
+	}
+	if _, err := k.List(); err == nil {
+		t.Fatal("List on a file that cannot be read gave no error")
+	}
+	if waits != 1 {
+		t.Errorf("List made %d reads with the wait, want 1", waits)
+	}
+}
+
+// TestAChangedKeyFileThatCannotBeReadRefusesTheOldKeys: while a changed key
+// file cannot be read, the keys in memory are not used, so a revoked key does
+// not work. When the file reads again, the key matches.
+func TestAChangedKeyFileThatCannotBeReadRefusesTheOldKeys(t *testing.T) {
+	dir := t.TempDir()
+	k := NewKeys(KeysOptions{Dir: dir, Logger: slog.New(slog.DiscardHandler)})
+	_, value, err := k.Create("laptop", ScopeInference)
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if _, verdict, err := k.Check(value); err != nil || verdict != KeyMatched {
+		t.Fatalf("Check before the change = %v, %v; want KeyMatched", verdict, err)
+	}
+
+	// Changing the size makes the next check read the file again.
+	path := filepath.Join(dir, keysFileName)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(data, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	good := k.readOnce
+	k.readOnce = func(string, any) error { return errors.New("held") }
+	_, verdict, err := k.Check(value)
+	if err == nil {
+		t.Fatal("Check of a changed file that cannot be read gave no error")
+	}
+	if verdict == KeyMatched {
+		t.Fatal("the old key matched while the changed file cannot be read")
+	}
+
+	k.readOnce = good
+	if _, verdict, err := k.Check(value); err != nil || verdict != KeyMatched {
+		t.Errorf("Check after the file reads again = %v, %v; want KeyMatched", verdict, err)
 	}
 }

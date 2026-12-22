@@ -354,8 +354,8 @@ type queued struct {
 // instance is one engine start.
 //
 // The mutex of the Manager guards snap, stopAsked, stopErr, retrying,
-// changed, lastEvent, inFlightDue and tree. The other fields are set before any other goroutine can reach
-// the instance, and they never change.
+// changed, lastEvent, inFlightDue, tree and record. The other fields are set
+// before any other goroutine can reach the instance, and they never change.
 type instance struct {
 	// id is the ID of the instance, and started is when its process
 	// started. The snapshot holds both too. These two can be read with no
@@ -414,6 +414,10 @@ type instance struct {
 	// restored is true for an instance that was read from the state file
 	// and that the fleet did not take over. It has no key and no watcher.
 	restored bool
+	// record is the record of the state file while the key file of a ready
+	// engine cannot be read, and nil otherwise. The state file keeps it as it
+	// is, so that the next daemon finds a ready engine. See awaitKey.
+	record *savedInstance
 	// attached is true for an instance whose engine the fleet took over at
 	// its start, and attachedAt is when. Such an engine is ready already.
 	attached   bool
@@ -803,12 +807,15 @@ func (m *Manager) Close(ctx context.Context) error {
 		// A ready engine outlives the daemon, and the next daemon takes it
 		// over. An engine that has not finished its load cannot be taken
 		// over, so it stops here.
-		keep := in.snap.State == apitypes.InstanceReady && !m.stopOnClose
+		// An instance that waits for its key file is kept too: its record
+		// stays as it was read. See awaitKey.
+		keep := (in.snap.State == apitypes.InstanceReady || in.record != nil) && !m.stopOnClose
 		if !keep && !in.stopAsked {
 			m.markStopLocked(in, now)
 			dirty = true
 		}
-		if keep && !in.stopAsked {
+		// A held record is not read again: the next daemon reads its tree.
+		if keep && !in.stopAsked && in.record == nil {
 			kept = append(kept, in)
 		}
 		if in.stopAsked {

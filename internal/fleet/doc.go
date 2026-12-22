@@ -43,6 +43,8 @@
 // engine. Without a proof, the fleet leaves the process running and marks the
 // instance with the code left_running. A proven engine that fails a later
 // check is stopped, and so is a proven engine that had not finished its load.
+// A key file that exists and cannot be read keeps the engine: the instance
+// waits in the state starting and tries the file again every 2 seconds.
 // Close leaves a ready engine running and stops an engine that is still
 // loading.
 //
