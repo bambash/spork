@@ -189,6 +189,11 @@ type Demand struct {
 	// retiring holds the instances that a swap is about to stop. No new
 	// request reaches them.
 	retiring map[string]bool
+	// held counts the holds of each instance. No new request reaches a held
+	// instance, and no swap starts while one exists. A swap of the gateway
+	// uses retiring, and the two do not share their state, so the end of one
+	// never ends the other. Demand.mu guards it.
+	held map[string]int
 	// current is the load under way, or nil.
 	current *load
 	// onDemandEngines are the IDs of the engines whose models load on
@@ -216,6 +221,11 @@ var (
 	errInFlight = errors.New("the loaded model still answers a request")
 	// errLoadTooLong is the end of a load that ran past loadLimit.
 	errLoadTooLong = errors.New("the load did not end within the limit")
+	// ErrFleetBusy is the error of Fleet.Swap while another load has the place.
+	ErrFleetBusy = errors.New("another load has the place")
+	// errSwapping is the end of a swap that a replacement of the loaded model
+	// holds back.
+	errSwapping = errors.New("the loaded model is about to be replaced")
 )
 
 // LoadFailure is the error of a load on demand whose failure the fleet can
@@ -272,6 +282,7 @@ func NewDemand(opts DemandOptions) (*Demand, error) {
 		poll:            opts.Poll,
 		inFlight:        map[string]int{},
 		retiring:        map[string]bool{},
+		held:            map[string]int{},
 		changed:         opts.Changed,
 		stopping:        make(chan struct{}),
 	}
@@ -315,7 +326,7 @@ func (d *Demand) InFlight(instanceID string) int {
 // is about to stop the instance, or when the gateway stops.
 func (d *Demand) acquire(instanceID string) bool {
 	d.mu.Lock()
-	if d.retiring[instanceID] || d.stopped {
+	if d.retiring[instanceID] || d.held[instanceID] > 0 || d.stopped {
 		d.mu.Unlock()
 		return false
 	}
@@ -620,6 +631,15 @@ func (d *Demand) swap(modelID string) error {
 	if d.isStopping() {
 		return errStopping
 	}
+	// A load of the model that is queued or loading has the place: the
+	// request waits for it. Nothing is drained for it.
+	if id := d.fleet.Loading(modelID); id != "" {
+		return d.awaitReady(ctx, modelID, id)
+	}
+	// A replacement holds the loaded model. No other swap starts meanwhile.
+	if d.anyHeld() {
+		return errSwapping
+	}
 	// A load that the fleet does not try must not drain the model that runs.
 	if err := d.fleet.CheckLoad(ctx, modelID); err != nil {
 		return err
@@ -690,6 +710,41 @@ func (d *Demand) unretire(instanceID string) {
 	delete(d.retiring, instanceID)
 }
 
+// Hold keeps new requests away from the instance until release is called. The
+// requests in flight go on. A load that replaces the instance calls it, so the
+// replaced model takes no new request while it waits for its replies. The
+// result is safe to call more than once: only the first call ends the hold.
+func (d *Demand) Hold(instanceID string) (release func()) {
+	d.mu.Lock()
+	d.held[instanceID]++
+	d.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			if d.held[instanceID]--; d.held[instanceID] <= 0 {
+				delete(d.held, instanceID)
+			}
+		})
+	}
+}
+
+// isHeld reports whether the instance has a hold.
+func (d *Demand) isHeld(instanceID string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.held[instanceID] > 0
+}
+
+// anyHeld reports whether any instance has a hold. While one does, no swap
+// starts: the replacement that holds the instance has the place.
+func (d *Demand) anyHeld() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.held) > 0
+}
+
 // serveLoad waits for a load with wait, then forwards the request. A
 // streaming request gets the status 200 and a keep-alive comment at once,
 // and one more every KeepAlive until the model is ready. Any other request
@@ -729,6 +784,10 @@ func (g *Gateway) serveLoad(w http.ResponseWriter, r *http.Request, c *call, rou
 					endFailedLoad(w, r, c, stream, failed)
 				case errors.Is(err, errInFlight):
 					endLoad(w, r, c, stream, busyModel)
+				case errors.Is(err, errSwapping), errors.Is(err, ErrFleetBusy):
+					// Another load has the place, so the model is busy: no load
+					// failed.
+					endLoad(w, r, c, stream, swapping)
 				case errors.Is(err, errStopping):
 					g.logCut(c, route)
 					endLoad(w, r, c, stream, gatewayStopping)

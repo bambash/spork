@@ -190,6 +190,47 @@ func errPinned(instanceID, modelID string) *Error {
 	}
 }
 
+// errReplacePinned is the error of a replacement of a pinned model that the
+// request does not confirm. Nothing is unloaded.
+func errReplacePinned(instanceID, modelID string) *Error {
+	return &Error{
+		Code:    apitypes.CodeModelPinned,
+		Message: "The loaded model is pinned, so Spork does not replace it unless you confirm it. Nothing was unloaded.",
+		Detail:  map[string]any{"instance": instanceID, "model": modelID},
+	}
+}
+
+// errWontFit is the error of a replacement whose model does not fit with the
+// launch settings. limit names the binding limit, or it is nil. Nothing is
+// unloaded.
+func errWontFit(modelID string, limit *apitypes.FitLimitCode) *Error {
+	e := &Error{
+		Code: apitypes.CodeModelWontFit,
+		Message: "This model does not fit on this machine with these launch settings, so Spork did not unload the loaded model. " +
+			"Lower the context length, or choose a smaller model.",
+		Detail: map[string]any{"model": modelID},
+	}
+	if limit != nil {
+		e.Detail["limit"] = string(*limit)
+	}
+	return e
+}
+
+// errRepliesRunning is the failure of a queued load whose loaded model still
+// answered at the end of the wait. Its code is the failure code of the wire.
+// Nothing was unloaded.
+func errRepliesRunning(n int) *Error {
+	requests := "requests"
+	if n == 1 {
+		requests = "request"
+	}
+	return &Error{
+		Code: apitypes.FailureRepliesRunning,
+		Message: fmt.Sprintf("The loaded model still answered %d %s after 30 minutes. "+
+			"Spork unloaded nothing. Load the model again, or unload the loaded model first.", n, requests),
+	}
+}
+
 // errInvalidPolicy is the error of a policy with a value out of range.
 // field names the field of the policy at fault.
 func errInvalidPolicy(field, message string) *Error {

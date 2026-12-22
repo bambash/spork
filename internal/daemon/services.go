@@ -185,6 +185,7 @@ func buildServices(ctx context.Context, w *wiring) error {
 	}
 	w.onShutdown("fleet", fleetMgr.Close)
 	w.daemon.setUnloader(fleetMgr.StopAll)
+	w.daemon.setLoadCanceler(fleetMgr.CancelQueued)
 	w.services.Fleet = fleetMgr
 	if w.fitCoef != nil {
 		w.services.Fit = fleetMgr
@@ -666,6 +667,7 @@ func buildFleet(w *wiring) (*fleet.Manager, error) {
 		Self:        self,
 		Logger:      w.log,
 		InFlight:    w.demand.InFlight,
+		Hold:        w.demand.Hold,
 		StopOnClose: w.stopEngines,
 		NoRestore:   w.noRestore,
 		Machine:     w.keptMachine.Read,
@@ -803,6 +805,11 @@ func (d demandFleet) Models(ctx context.Context) ([]gateway.Model, error) {
 // Swap has the fleet swap the models, and returns the ID of the instance.
 func (d demandFleet) Swap(ctx context.Context, modelID, replace string) (string, error) {
 	in, err := d.fleet.Swap(ctx, modelID, replace)
+	// Another load has the place: the gateway answers that the model is busy,
+	// not that its load failed.
+	if fleet.CodeOf(err) == apitypes.CodeBusy {
+		err = fmt.Errorf("%w: %w", gateway.ErrFleetBusy, err)
+	}
 	return in.ID, loadFailureOf(err)
 }
 
@@ -856,6 +863,18 @@ func (r *demandRef) InFlight(instanceID string) int {
 		return d.InFlight(instanceID)
 	}
 	return 0
+}
+
+// Hold keeps new gateway requests away from the instance until the returned
+// function is called. Before the gateway is built no request can reach an
+// instance, so the function does nothing.
+func (r *demandRef) Hold(instanceID string) func() {
+	if r != nil {
+		if d := r.demand.Load(); d != nil {
+			return d.Hold(instanceID)
+		}
+	}
+	return func() {}
 }
 
 // observers passes each finished gateway request to every observer, in
@@ -1037,6 +1056,9 @@ type stopper struct {
 	gateway drainer
 	// unload stops every instance. It is nil while the fleet is not built.
 	unload func(ctx context.Context) error
+	// cancelLoad cancels the queued load of the fleet, if one waits. It is
+	// nil while the fleet is not built.
+	cancelLoad func()
 }
 
 func newStopper() *stopper {
@@ -1064,6 +1086,25 @@ func (s *stopper) setUnloader(unload func(ctx context.Context) error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.unload = unload
+}
+
+// setLoadCanceler gives the stop the function that cancels a queued load. The
+// fleet block calls it.
+func (s *stopper) setLoadCanceler(cancel func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cancelLoad = cancel
+}
+
+// cancelQueuedLoad cancels the queued load of the fleet, if the fleet is
+// built and one waits. It does not wait for the cancel.
+func (s *stopper) cancelQueuedLoad() {
+	s.mu.Lock()
+	cancel := s.cancelLoad
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 // unloaderIfAsked returns the function that unloads every instance when a

@@ -100,6 +100,11 @@ func (m *Manager) save() error {
 		state.Instances = append(state.Instances, m.pending.saved())
 	}
 	for _, in := range m.list {
+		// A queued load has no process. A daemon that starts again finds the
+		// old model, as it would without the load.
+		if in.queued {
+			continue
+		}
 		state.Instances = append(state.Instances, in.saved())
 	}
 	// An empty policy is left out, so the file of a fleet that never had a

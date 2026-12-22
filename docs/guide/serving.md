@@ -105,6 +105,18 @@ spork keys revoke <id>
 
 The `keys` commands work whether Spork runs or not.
 
+## Replace the loaded model
+
+Spork keeps one model loaded. To load another one in its place, run `spork load MODEL --replace`.
+
+- Replies that run end first. Spork cuts none.
+- New requests for the old model get the error `model_busy`. Requests for the new model wait for it.
+- To cancel, run `spork unload MODEL` with the new model, or press Ctrl+C in the `spork load --replace` that sent it. Before the unload starts, the old model stays loaded.
+- To skip the wait, unload the old model. That cuts its replies.
+- After 30 minutes, Spork gives up and unloads nothing.
+- If the new model does not load, Spork does not load the old one again.
+- A pinned model needs `--replace-pinned`.
+
 ## Load on demand
 
 A request can name a model that is not loaded. When the engine of that model is in the setting
