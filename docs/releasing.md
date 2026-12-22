@@ -452,7 +452,7 @@ makes `bug` in a new repository. Make `device-report` once.
 
 ```
 gh api -X PATCH repos/bambash/spork \
-  -f description='Run Basalt on RTX Spark and RTX Blackwell. Loads the model that a request names. Windows 11 on Arm and Linux x86-64.' \
+  -f description='Run Basalt on RTX Spark and RTX Blackwell. Load on demand, model swap, OpenAI and Anthropic APIs. Windows 11 on Arm and Linux x86-64.' \
   -f homepage='https://rtxspork.com' \
   -F has_issues=true -F has_wiki=false -F has_projects=false -F has_discussions=false \
   -F allow_squash_merge=true -F allow_merge_commit=false -F allow_rebase_merge=false \

@@ -396,8 +396,11 @@ func (m *Manager) finish(in *instance, why cause, ended *exit, stopErr error) {
 	// stop that Spork could not confirm. It is nil when the stop worked.
 	var stopFailure *apitypes.InstanceFailure
 	note := ""
+	text := ""
 	if stopErr != nil {
 		note = maskText(in.Key, stopFailedMessage(in.identity.PID, stopErr))
+		// The text reads the process table, so it is built with no lock held.
+		text = m.unconfirmedText(in, stopErr)
 		stopFailure = m.failure(in, apitypes.FailureStopFailed, nil, note)
 		m.log.Warn("the fleet could not stop an engine; the process may still run",
 			"instance", in.id, "pid", in.identity.PID, "error", maskText(in.Key, stopErr.Error()))
@@ -442,7 +445,7 @@ func (m *Manager) finish(in *instance, why cause, ended *exit, stopErr error) {
 		// The engine said nothing about its end. Its log often does.
 		in.snap.Detail = failureDetail(in.Key, failure.LogTail)
 	}
-	in.stopErr = stopErr
+	in.setUnconfirmed(stopErr, text)
 	// A load that failed before its model was ready: a load on demand marks
 	// the model, and the model that its swap stopped comes back, unless
 	// another start took the place since.

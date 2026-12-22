@@ -1028,6 +1028,7 @@ export class FakeDaemon {
     },
     password_set: false,
     can_change: true,
+    addresses: [],
   };
   /** The bodies of PUT /api/v1/settings/control. */
   readonly controlPuts: unknown[] = [];
@@ -2483,7 +2484,9 @@ export class FakeDaemon {
     }
     const host = typeof parsed["host"] === "string" ? parsed["host"] : "";
     const port = typeof parsed["port"] === "number" ? parsed["port"] : 0;
-    this.control = { ...this.control, host, port, lan: host !== "127.0.0.1" };
+    // As the daemon does, an absent list keeps the saved one.
+    const addresses = Array.isArray(parsed["addresses"]) ? parsed["addresses"].map(String) : this.control.addresses;
+    this.control = { ...this.control, host, port, lan: host !== "127.0.0.1", addresses };
     return json(200, this.#controlNow());
   }
 

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/fit"
 )
 
 // testCommit is an invented commit.
@@ -180,6 +181,10 @@ func TestParseRefuses(t *testing.T) {
 		{"a context length over the limit", func(c *apitypes.Catalog) {
 			variantOf(c).Memory.ContextTokens = maxContextTokens + 1
 		}, "families[0].variants[0].memory.context_tokens"},
+		{"a negative number of GPU-only weights", func(c *apitypes.Catalog) { variantOf(c).Memory.GPUOnlyBytes = -1 }, "families[0].variants[0].memory.gpu_only_bytes"},
+		{"GPU-only weights above the download", func(c *apitypes.Catalog) {
+			variantOf(c).Memory.GPUOnlyBytes = variantOf(c).Download.SizeBytes + 1
+		}, "families[0].variants[0].memory.gpu_only_bytes"},
 		{"no KV layers", func(c *apitypes.Catalog) { variantOf(c).Memory.KVLayers = 0 }, "families[0].variants[0].memory.kv_layers"},
 		{"more KV layers than layers", func(c *apitypes.Catalog) {
 			variantOf(c).Memory.KVLayers = 40
@@ -223,6 +228,47 @@ func TestParseRefuses(t *testing.T) {
 				t.Errorf("error = %q, want it to name %q", err, want)
 			}
 		})
+	}
+}
+
+// TestGPUOnlyBytesNeedsTheSameModel checks that the number of a variant is
+// given only to a model with the same facts. A change of one field gives 0.
+func TestGPUOnlyBytesNeedsTheSameModel(t *testing.T) {
+	c := validCatalog()
+	variantOf(&c).Memory.GPUOnlyBytes = 3_000_000_000
+	cat, err := Parse(encode(t, c), testNames())
+	if err != nil {
+		t.Fatal(err)
+	}
+	same := fit.Model{
+		Format: "gguf", SizeBytes: 4_400_000_000, Quant: "Q4_K_M", ContextTokens: 32768,
+		Geometry: fit.Geometry{Layers: 32, KVLayers: 8, KVHeads: 8, KeyDim: 128, ValueDim: 128},
+	}
+	if got := cat.GPUOnlyBytes(same); got != 3_000_000_000 {
+		t.Fatalf("the same model gives %d, want 3000000000", got)
+	}
+	var none *Catalog
+	if got := none.GPUOnlyBytes(same); got != 0 {
+		t.Errorf("a nil catalog gives %d, want 0", got)
+	}
+	changes := map[string]func(m *fit.Model){
+		"format":       func(m *fit.Model) { m.Format = "safetensors" },
+		"quantization": func(m *fit.Model) { m.Quant = "Q5_K_M" },
+		"size":         func(m *fit.Model) { m.SizeBytes++ },
+		"context":      func(m *fit.Model) { m.ContextTokens = 4096 },
+		"layers":       func(m *fit.Model) { m.Geometry.Layers = 33 },
+		"KV layers":    func(m *fit.Model) { m.Geometry.KVLayers = 9 },
+		"KV heads":     func(m *fit.Model) { m.Geometry.KVHeads = 4 },
+		"key size":     func(m *fit.Model) { m.Geometry.KeyDim = 64 },
+		"value size":   func(m *fit.Model) { m.Geometry.ValueDim = 64 },
+		"latent size":  func(m *fit.Model) { m.Geometry.LatentDim = 1 },
+	}
+	for name, change := range changes {
+		m := same
+		change(&m)
+		if got := cat.GPUOnlyBytes(m); got != 0 {
+			t.Errorf("a changed %s gives %d, want 0", name, got)
+		}
 	}
 }
 

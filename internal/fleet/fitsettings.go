@@ -168,6 +168,23 @@ func basaltSettings(r *settingReader, s *fit.Settings, schema engine.Schema) {
 			s.KVGrows = true
 		}
 	}
+	s.DrafterChanged = drafterChanged(r.opts)
+}
+
+// drafterChanged reports whether a setting turns Basalt's drafter off or picks
+// another one. A spec of 2 or more keeps the drafter of the pack. A spec that
+// does not parse counts as a change, because the drafter is then not known.
+// The value is read here and not through the reader, so a spec that does not
+// parse adds no invalid key.
+func drafterChanged(opts engine.Options) bool {
+	if hasKey(opts, "drafter") {
+		return true
+	}
+	if !hasKey(opts, "spec") {
+		return false
+	}
+	n, ok := opts["spec"].AsInt()
+	return !ok || n < 2
 }
 
 // llamaSettings maps the launch settings of llama.cpp. The expert cache follows

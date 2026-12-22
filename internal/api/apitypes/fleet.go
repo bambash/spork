@@ -147,6 +147,12 @@ type Instance struct {
 	// Replaces names the instance that this load replaces. It is left out
 	// for a load that replaces none.
 	Replaces *InstanceReplaces `json:"replaces,omitempty"`
+	// StopUnconfirmed is set while Spork cannot confirm that the engine of
+	// this instance has ended. The state is then stopped or failed, and Spork
+	// starts no model until a stop of this instance works. It is left out for
+	// every other instance. It does not depend on the code of Failure: an
+	// instance that failed on its own keeps its code.
+	StopUnconfirmed *InstanceStopUnconfirmed `json:"stop_unconfirmed,omitempty"`
 }
 
 // InstanceReplaces is the loaded model that a load replaces.
@@ -160,6 +166,22 @@ type InstanceReplaces struct {
 	// Unload is how far the unload of the replaced model is.
 	Unload ReplaceUnload `json:"unload"`
 }
+
+// InstanceStopUnconfirmed says what is known about an engine whose end Spork
+// could not confirm.
+type InstanceStopUnconfirmed struct {
+	// Retrying says that a stop of the instance runs again now.
+	Retrying bool `json:"retrying"`
+	// Message names the cause, the processes that may still run, how to check
+	// them, and the next step, for people to read.
+	Message string `json:"message"`
+}
+
+// BusyReasonStopUnconfirmed is the value of the detail "reason" of CodeBusy
+// when a load is refused because Spork could not confirm that the engine of
+// the named instance has ended. Every other refusal with CodeBusy has no
+// reason.
+const BusyReasonStopUnconfirmed = "stop_unconfirmed"
 
 // ReplaceUnload is how far the unload of the replaced model is: one of the
 // ReplaceUnload constants.
@@ -268,6 +290,7 @@ const (
 	// FailureStopFailed: Spork could not confirm that the engine process
 	// ended. The process may still run, and no other model starts until a
 	// stop of this instance confirms the end. The state is stopped.
+	// Instance.StopUnconfirmed says whether that is still so.
 	FailureStopFailed = "stop_failed"
 	// FailureLeftRunning: a new daemon found a process of the engine that it
 	// could not prove to be its own, or that runs another program, and left it
@@ -797,7 +820,8 @@ const (
 	// could not confirm the end of the engine of an instance: that engine
 	// may still use the memory, and a stop of that instance tries again.
 	// The detail names the instance as "instance", unless its start is so
-	// new that it has no ID yet. The status is 409.
+	// new that it has no ID yet. The detail "reason" is then
+	// BusyReasonStopUnconfirmed. The status is 409.
 	CodeBusy = "busy"
 	// CodeModelNotFound: the daemon knows no model with this ID. The status
 	// is 404.

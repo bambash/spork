@@ -144,7 +144,7 @@ func (st *evalState) cleanGeometry(g Geometry) Geometry {
 // positive is not read.
 func (st *evalState) cleanMachine() {
 	m := st.in.Machine
-	out := Machine{System: m.System}
+	out := Machine{System: m.System, DedicatedGPU: m.DedicatedGPU}
 	if m.GPUShareBytes > 0 {
 		out.GPUShareBytes = m.GPUShareBytes
 	}
@@ -178,6 +178,7 @@ func (st *evalState) cleanSettings() {
 		KVOffload: s.KVOffload,
 		KVGrows:   s.KVGrows,
 	}
+	out.DrafterChanged = s.DrafterChanged
 	if len(s.Unmodeled) > 0 {
 		out.Unmodeled = append([]string(nil), s.Unmodeled...)
 		st.reasons.add(ReasonSettingNotModeled)
