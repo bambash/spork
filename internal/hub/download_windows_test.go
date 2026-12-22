@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"testing"
 
@@ -53,7 +54,16 @@ func TestAnUnreadSideFileStopsTheDownloadAndRetryGoesOn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("hold the side file: %v", err)
 	}
-	t.Cleanup(func() { syscall.CloseHandle(holder) })
+	// The holder is closed once: by the test when the file must read, or by
+	// the cleanup when the test ends first. A second close could hit another
+	// handle that Windows reused.
+	var closeOnce sync.Once
+	var closeErr error
+	closeHolder := func() error {
+		closeOnce.Do(func() { closeErr = syscall.CloseHandle(holder) })
+		return closeErr
+	}
+	t.Cleanup(func() { _ = closeHolder() })
 
 	second := newTestDownloads(t, srv, fixedDir(root), stateFile, nil)
 	startRun(t, second)
@@ -69,7 +79,7 @@ func TestAnUnreadSideFileStopsTheDownloadAndRetryGoesOn(t *testing.T) {
 	}
 
 	// The holder lets go, and Retry goes on from the same byte.
-	if err := syscall.CloseHandle(holder); err != nil {
+	if err := closeHolder(); err != nil {
 		t.Fatalf("close the holder: %v", err)
 	}
 	if b, err := os.ReadFile(side); err != nil || !bytes.Equal(b, wantSide) {

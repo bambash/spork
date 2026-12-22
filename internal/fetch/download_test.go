@@ -2575,6 +2575,37 @@ func TestTheErrorOfAnUnreadSideFileHoldsNoPath(t *testing.T) {
 	}
 }
 
+// A folder in the place of the side file cannot be read by the real reader.
+// The call stops with ErrResumeUnknown, asks the server for nothing, and
+// leaves the part file as it was.
+func TestASideFolderKeepsThePartFile(t *testing.T) {
+	data := testData(120_000, 45)
+	srv := newFileServer(t, data, `"v1"`)
+	dest := filepath.Join(t.TempDir(), "pear.gguf")
+	req := DownloadRequest{URL: srv.URL + "/pear.gguf", Dest: dest, SHA256: sumOf(data), MaxSize: testMaxSize}
+	interrupt(t, req, 40_000)
+	side := dest + sideSuffix
+	if err := os.Remove(side); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(side, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	wantPart := readBytes(t, dest+partSuffix)
+	before := len(srv.seen())
+
+	_, err := newTestEnv(t).client.Download(context.Background(), req)
+	if !errors.Is(err, ErrResumeUnknown) {
+		t.Fatalf("Download = %v, want ErrResumeUnknown", err)
+	}
+	if n := len(srv.seen()) - before; n != 0 {
+		t.Errorf("the server got %d requests, want none", n)
+	}
+	if got := readBytes(t, dest+partSuffix); !bytes.Equal(got, wantPart) {
+		t.Errorf("the part file changed: %d bytes, want the %d bytes of before", len(got), len(wantPart))
+	}
+}
+
 func marshal(state partState) string {
 	data, err := json.Marshal(state)
 	if err != nil {
