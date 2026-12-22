@@ -1987,8 +1987,6 @@ export const table = {
   "serve.facts.title": "What clients are told",
   "serve.facts.alias": "Short name",
   "serve.facts.alias.hint": "Optional. Clients can send this name. The old names still work.",
-  "serve.facts.alias.refused":
-    "Use 1 to 64 lower case letters, digits, dots or dashes. Start and end with a letter or a digit. No other model can have the name.",
   "serve.facts.intro":
     "The model list of the gateway states these facts, so that a coding tool fits its prompts and replies to the model. They change no launch setting.",
   "serve.facts.reading": "Reading what clients are told",

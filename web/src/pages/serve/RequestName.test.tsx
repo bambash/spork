@@ -40,6 +40,17 @@ describe("RequestName", () => {
     expect(screen.queryByText("demo-served")).not.toBeInTheDocument();
   });
 
+  test("the name and its copy button share one parent, so the button stays beside a long name", async () => {
+    const daemon = new FakeDaemon();
+    daemon.modelFacts = { ...fakeModelFacts, request_name: "a-very-long-name-for-the-short-name-of-a-model-64-bytes-x" };
+    await renderName(daemon, null);
+    const name = await screen.findByText("a-very-long-name-for-the-short-name-of-a-model-64-bytes-x");
+    const button = screen.getByRole("button", { name: "Copy" });
+    expect(name.parentElement).toBeInstanceOf(HTMLDivElement);
+    expect(name.parentElement).toContainElement(button);
+    expect(name.parentElement?.contains(screen.getByText("Name to use in requests"))).toBe(false);
+  });
+
   test("shows the fallback while the model list has no name", async () => {
     const daemon = new FakeDaemon();
     daemon.modelFacts = fakeModelFacts;

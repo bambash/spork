@@ -96,8 +96,8 @@ function FactsForm({ facts, describeError }: FactsFormProps) {
 
   const field = save.isError ? factField(save.error) : null;
   const atField = field === FactFieldAlias || field === FactFieldMaxOutputTokens || field === FactFieldReasoningLevels;
-  // The refusal of a short name is the app's own sentence. The API decides it, and the text says the rule.
-  const aliasError = field === FactFieldAlias ? t("serve.facts.alias.refused") : undefined;
+  // The refusal of a short name is the sentence of the API, which names the model that has the name.
+  const aliasError = field === FactFieldAlias ? describeError(save.error) : undefined;
   let maxError: string | undefined;
   if (notNumber) {
     maxError = t("serve.facts.notANumber");
@@ -133,6 +133,9 @@ function FactsForm({ facts, describeError }: FactsFormProps) {
         hint={t("serve.facts.alias.hint")}
         error={aliasError}
         mono
+        autoCapitalize="none"
+        autoComplete="off"
+        spellCheck={false}
         value={draft.alias}
         onChange={(event) => change({ alias: event.currentTarget.value })}
       />

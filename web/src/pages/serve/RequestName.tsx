@@ -32,17 +32,19 @@ export function RequestName({ model, fallback }: RequestNameProps) {
   return (
     <div className={styles.line}>
       <span className={styles.label}>{t("serve.requestName.label")}</span>
-      <code ref={target} className={styles.name}>
-        {name}
-      </code>
-      <IconButton
-        label={t(state === "copied" ? "command.copied" : "action.copy")}
-        variant="quiet"
-        size="small"
-        onClick={copy}
-      >
-        {state === "copied" ? <IconCheck size={16} /> : <IconCopy size={16} />}
-      </IconButton>
+      <div className={styles.value}>
+        <code ref={target} className={styles.name}>
+          {name}
+        </code>
+        <IconButton
+          label={t(state === "copied" ? "command.copied" : "action.copy")}
+          variant="quiet"
+          size="small"
+          onClick={copy}
+        >
+          {state === "copied" ? <IconCheck size={16} /> : <IconCopy size={16} />}
+        </IconButton>
+      </div>
       <p className={state === "byHand" ? styles.byHand : "visually-hidden"} role="status">
         {state === "byHand" ? t("command.copyByHand") : state === "copied" ? t("command.copied") : null}
       </p>

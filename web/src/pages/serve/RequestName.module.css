@@ -1,5 +1,7 @@
-/* The line that shows the name to use in requests. It is one line; at a narrow
-   width the name wraps, and the copy button keeps its place beside it. */
+/* The line that shows the name to use in requests. The label and the status
+   text wrap on the line. The name and the copy button share one unit that
+   does not wrap: at a narrow width the name wraps inside it, and the button
+   stays beside the name. */
 
 .line {
   display: flex;
@@ -12,6 +14,19 @@
 
 .label {
   color: var(--ink-2);
+}
+
+.value {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* The copy button sits in a tooltip span, so the rule takes every child but the name. */
+.value > :not(.name) {
+  flex: none;
 }
 
 .name {

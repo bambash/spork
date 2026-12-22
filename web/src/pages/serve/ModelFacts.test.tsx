@@ -235,23 +235,39 @@ describe("ModelFactsPanel", () => {
     expect(daemon.factsSaves[0]?.facts).not.toHaveProperty("alias");
   });
 
-  test("shows a refused short name at its field, in the words of the app", async () => {
+  test("shows the refusal of a taken short name at its field, with the model that has it", async () => {
     const user = userEvent.setup();
     const daemon = new FakeDaemon();
-    daemon.refuseFactsSave = {
-      status: 400,
-      code: "fact_invalid",
-      message: "Another model has this name: demo-other. Choose another short name.",
-      detail: { field: "alias" },
-    };
+    const message = "Another model has this name: demo-other. Choose another short name.";
+    daemon.refuseFactsSave = { status: 400, code: "fact_invalid", message, detail: { field: "alias" } };
     await renderFacts(daemon);
     const field = await screen.findByRole("textbox", { name: "Short name" });
     await user.type(field, "demo-other");
     await user.click(screen.getByRole("button", { name: "Save what clients are told" }));
     await waitFor(() => expect(field).toHaveAttribute("aria-invalid", "true"));
-    expect(field).toHaveAccessibleDescription(expect.stringContaining("Use 1 to 64 lower case letters"));
-    expect(screen.queryByText("Another model has this name: demo-other. Choose another short name.")).not.toBeInTheDocument();
+    expect(field).toHaveAccessibleDescription(expect.stringContaining("Another model has this name: demo-other."));
     expect(screen.queryByText("What clients are told was not saved.")).not.toBeInTheDocument();
+  });
+
+  test("shows the refusal of a name in the wrong form at its field", async () => {
+    const user = userEvent.setup();
+    const daemon = new FakeDaemon();
+    const message = "The short name must be 1 to 64 lower case letters, digits, dots or dashes.";
+    daemon.refuseFactsSave = { status: 400, code: "fact_invalid", message, detail: { field: "alias" } };
+    await renderFacts(daemon);
+    const field = await screen.findByRole("textbox", { name: "Short name" });
+    await user.type(field, "Demo Other");
+    await user.click(screen.getByRole("button", { name: "Save what clients are told" }));
+    await waitFor(() => expect(field).toHaveAttribute("aria-invalid", "true"));
+    expect(field).toHaveAccessibleDescription(expect.stringContaining(message));
+  });
+
+  test("the short name field does not capitalize, complete or spell-check its text", async () => {
+    await renderFacts();
+    const field = await screen.findByRole("textbox", { name: "Short name" });
+    expect(field).toHaveAttribute("autocapitalize", "none");
+    expect(field).toHaveAttribute("autocomplete", "off");
+    expect(field).toHaveAttribute("spellcheck", "false");
   });
 
   test("Clear removes the short name with the other facts", async () => {
