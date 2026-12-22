@@ -70,6 +70,7 @@ spork unload --all
 - For a model that has no instance, `logs` prints one line on standard error and exits with 5. The line ends with `[no_instance]`, and standard output stays empty, also with `--json`.
 - `logs` prints the lines of the engine. It writes them nowhere else.
 - Ctrl+C during a wait ends the wait. The load or unload goes on, and `spork unload` stops a load.
+- Before `load` or `run` ends, it asks Spork once how far the load is, for up to 2 seconds, and prints the answer.
 - The one exception: Ctrl+C during the wait of a `load --replace` that this command sent cancels that load, if Spork has not begun to unload the loaded model. After that, Spork goes on loading the new model.
 - Ctrl+C during `logs -f` ends the command with 130. The model keeps running.
 - `run` keeps the model loaded when it leaves. It writes no chat to disk.
@@ -133,6 +134,17 @@ between two reads than Spork keeps.
 MODEL         SERVED AS     ENGINE  STATE  UP   PINNED  INSTANCE
 sourdough-7b  sourdough-7b  Basalt  ready  12m  yes     i-k3v9x2ab
 ```
+
+After a restart, Spork can fail to read the key file of a loaded model. The state is then `starting`, and a line under the table says why:
+
+```
+MODEL         SERVED AS     ENGINE  STATE     UP   PINNED  INSTANCE
+sourdough-7b  sourdough-7b  Basalt  starting  1m   -       i-k3v9x2ab
+Sourdough 7B: Spork cannot read the key file of this engine, so it sends the engine no requests. The engine keeps running. Spork tries again every 2 seconds.
+```
+
+- With `--json`, the entry of such a model holds the reason as `detail`. The key is left out for every other model.
+- `spork load` and `spork run` show the same reason when the wait ends for such a model.
 
 `spork unload` prints one line for each model that it unloads. A model with replies in flight gets one line on standard error before the stop.
 
@@ -208,11 +220,12 @@ To keep completion, add the same line to your profile: the file that `$PROFILE` 
 | 130 | Ctrl+C during the wait of `load`, `unload`, or `run`. The load or unload goes on. The one exception is a `load --replace` that this command sent, while its load still waits for the replies: the queued load is canceled, and the loaded model stays. The command also ends with 130 when Spork had begun to unload the loaded model, and when the new model has started to load or is ready, because Spork then does not cancel the load. |
 | 7 | Ctrl+C during the wait of a `load --replace` that this command sent, when another request had stopped that load after Spork had begun to unload the loaded model. `spork ps` shows what is loaded. |
 | 7 or 130 | Ctrl+C during the wait of `load`, when the new model had loaded and Spork had begun to unload it: 7 when Spork had unloaded another model for this load, and 130 otherwise. The command says that the model loaded. `run` has no `--replace`, so its wait exits with 130 in this case. |
+| 7 | Ctrl+C during the wait of `load` or `run`, when the load had already failed or the model was already unloaded. The command says how the load ended. |
 | 3 or 4 | Ctrl+C during the wait of a `load --replace` that this command sent, when the cancel does not reach Spork: 3 when Spork is stopped, and 4 when it gives no answer. The command makes no claim about the models. Check them with `spork ps`. |
 | 130 | Ctrl+C during a one-reply `run`. The reply stops. |
 | 130 | Ctrl+C during `logs -f`. The model keeps running. |
 
-`spork launch` ends with the exit code of the agent. `spork doctor` ends with 0 also when a finding
+`spork launch` ends with the exit code of the agent. It ends with 1 when the model does not load, and prints the same text as `spork load`. `spork doctor` ends with 0 also when a finding
 fails: read the grade.
 
 `spork report` ends with 1 when Spork refuses the report. The message ends with one of these codes:

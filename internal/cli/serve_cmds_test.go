@@ -404,8 +404,13 @@ func TestLoadWaitsUntilReady(t *testing.T) {
 	}
 	got := runCmd(t, newLoadCmd(fakeServeDeps(f)), "demo-mirepoix-9b")
 	got.wantCode(t, ExitOK)
-	if !strings.Contains(got.stderr, "Loading Mirepoix 9B: 42% loading tensors\n") {
+	// The detail of a load is the engine's own text, so the progress line shows
+	// the percentage only.
+	if !strings.Contains(got.stderr, "Loading Mirepoix 9B: 42%\n") {
 		t.Errorf("stderr = %q, want the progress line", got.stderr)
+	}
+	if strings.Contains(got.stderr, "loading tensors") {
+		t.Errorf("stderr = %q: the detail of a normal load is printed", got.stderr)
 	}
 	if want := "Mirepoix 9B is ready. Clients call it as mirepoix-9b. It loaded in 12.4 s.\n"; got.stdout != want {
 		t.Errorf("stdout = %q, want %q", got.stdout, want)
@@ -809,6 +814,185 @@ func TestUnloadJSON(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(got.stdout), &none); err != nil || none.Unloaded == nil || len(none.Unloaded) != 0 {
 		t.Errorf("stdout = %q, want an empty list: %v", got.stdout, err)
+	}
+}
+
+// heldText is the reason that the daemon gives for an engine whose key file
+// Spork cannot read.
+const heldText = "Spork cannot read the key file of this engine, so it sends the engine no requests. The engine keeps running. Spork tries again every 2 seconds."
+
+// heldInst is an instance that had loaded and waits for its key file: its
+// state is starting and its progress is 100%, and its detail is the reason.
+func heldInst(id, model string) apitypes.Instance {
+	in := readyInst(id, model)
+	in.State = apitypes.InstanceStarting
+	in.Progress = progressOf(1)
+	in.Detail = heldText
+	return in
+}
+
+// psRow is a row of the table of spork ps, with the widths of the tests below.
+const psRow = "%-18s%-13s%-8s%-10s%-4s%-8s%s\n"
+
+// TestPsSaysWhyALoadedModelWaits: a model that had loaded and waits for its key
+// file has a line with its reason, after the table. The detail of any other
+// instance is not printed.
+func TestPsSaysWhyALoadedModelWaits(t *testing.T) {
+	heldHeader := fmt.Sprintf(psRow, "MODEL", "SERVED AS", "ENGINE", "STATE", "UP", "PINNED", "INSTANCE")
+	heldLine := fmt.Sprintf(psRow, "demo-mirepoix-9b", "mirepoix-9b", "Basalt", "starting", "1m", "-", "i-1")
+	left := leftInst("i-4", "demo-brioche-27b", "Spork left the process 4242 (python) running.")
+	loading := fleetInst("i-2", "demo-garnish-2b", apitypes.InstanceLoading)
+	loading.Progress = progressOf(0.42)
+	loading.Detail = "loading tensors"
+	failed := failedInst("i-3", "demo-brioche-27b", &apitypes.InstanceFailure{Code: apitypes.FailureEngineExited, Message: "the engine exited"})
+	failed.Detail = "engine log line: example out of memory"
+	escaped := heldInst("i-1", "demo-mirepoix-9b")
+	escaped.Detail = heldText + " \x1b[2J"
+
+	cases := []struct {
+		name   string
+		fleet  []apitypes.Instance
+		args   []string
+		want   string   // the whole standard output, when set
+		absent []string // text that standard output must not hold
+	}{
+		{
+			name:  "held",
+			fleet: []apitypes.Instance{heldInst("i-1", "demo-mirepoix-9b")},
+			want:  heldHeader + heldLine + "Mirepoix 9B: " + heldText + "\n",
+		},
+		{
+			name:  "held beside a left process, the held line first",
+			fleet: []apitypes.Instance{heldInst("i-1", "demo-mirepoix-9b"), left},
+			want: heldHeader + heldLine + "Mirepoix 9B: " + heldText + "\n" +
+				"Brioche 27B: Spork left the process 4242 (python) running.\n",
+		},
+		{
+			name:  "an escape sequence in the reason",
+			fleet: []apitypes.Instance{escaped},
+			want:  heldHeader + heldLine + "Mirepoix 9B: " + heldText + ` \u001b[2J` + "\n",
+		},
+		{
+			name:   "a normal load with a detail",
+			fleet:  []apitypes.Instance{loading},
+			absent: []string{"loading tensors", "Mirepoix", "Garnish 2B: "},
+		},
+		{
+			name:   "a failed instance with a log line, under --all",
+			fleet:  []apitypes.Instance{failed},
+			args:   []string{"--all"},
+			absent: []string{"out of memory", "engine log line"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeFleet{models: demoModels(), steps: []fleetStep{{insts: tc.fleet}}}
+			deps := fakeServeDeps(f)
+			deps.now = func() time.Time { return testNow }
+			got := runCmd(t, newPsCmd(deps), tc.args...)
+			got.wantCode(t, ExitOK)
+			if tc.want != "" && got.stdout != tc.want {
+				t.Errorf("stdout =\n%s\nwant\n%s", got.stdout, tc.want)
+			}
+			for _, text := range tc.absent {
+				if strings.Contains(got.stdout, text) {
+					t.Errorf("stdout = %q: holds %q", got.stdout, text)
+				}
+			}
+		})
+	}
+}
+
+// TestPsJSONSaysWhyALoadedModelWaits: the entry of a held model has the key
+// detail. The entry of any other instance has no such key.
+func TestPsJSONSaysWhyALoadedModelWaits(t *testing.T) {
+	loading := fleetInst("i-2", "demo-garnish-2b", apitypes.InstanceLoading)
+	loading.Progress = progressOf(0.42)
+	loading.Detail = "loading tensors"
+	failed := failedInst("i-3", "demo-brioche-27b", &apitypes.InstanceFailure{Code: apitypes.FailureEngineExited})
+	failed.Detail = "engine log line: example out of memory"
+	f := &fakeFleet{models: demoModels(), steps: []fleetStep{{insts: []apitypes.Instance{
+		heldInst("i-1", "demo-mirepoix-9b"), loading, failed}}}}
+	deps := fakeServeDeps(f)
+	deps.now = func() time.Time { return testNow }
+	got := runCmd(t, newPsCmd(deps), "--all", "--json")
+	got.wantCode(t, ExitOK)
+	var out struct {
+		Instances []map[string]any `json:"instances"`
+	}
+	if err := json.Unmarshal([]byte(got.stdout), &out); err != nil || len(out.Instances) != 3 {
+		t.Fatalf("stdout = %q, want three instances: %v", got.stdout, err)
+	}
+	for _, e := range out.Instances {
+		detail, has := e["detail"]
+		if e["instance"] == "i-1" {
+			if !has || detail != heldText {
+				t.Errorf("held entry detail = %v (present %v), want the reason", detail, has)
+			}
+			continue
+		}
+		if has {
+			t.Errorf("entry %v has the key detail = %v, want none", e["instance"], detail)
+		}
+	}
+}
+
+// TestLoadOfAWaitingModelSaysWhy: a load that attaches to a held model ends at
+// its time limit with the reason. The text of a model that still loads is not
+// used for it.
+func TestLoadOfAWaitingModelSaysWhy(t *testing.T) {
+	held := heldInst("i-1", "demo-mirepoix-9b")
+	held.ReadyTimeoutSeconds = 1
+	clock := testNow
+	newDeps := func(f *fakeFleet) *serveDeps {
+		deps := fakeServeDeps(f)
+		deps.now = func() time.Time {
+			clock = clock.Add(time.Hour)
+			return clock
+		}
+		return deps
+	}
+
+	f := &fakeFleet{models: demoModels(), steps: []fleetStep{{insts: []apitypes.Instance{held}}}}
+	got := runCmd(t, newLoadCmd(newDeps(f)), "demo-mirepoix-9b")
+	got.wantCode(t, exitFailed)
+	wantEnd := "spork: The wait ended, and Mirepoix 9B is not ready yet. [load_timeout]\n  " + heldText +
+		"\n  Check it with spork ps, or unload it with spork unload demo-mirepoix-9b.\n"
+	if !strings.HasSuffix(got.stderr, wantEnd) {
+		t.Errorf("stderr = %q, want it to end with %q", got.stderr, wantEnd)
+	}
+	if !strings.Contains(got.stderr, "Waiting for Mirepoix 9B: "+heldText+"\n") {
+		t.Errorf("stderr = %q, want the line that waits for the model", got.stderr)
+	}
+	if strings.Contains(got.stderr, "did not finish loading") {
+		t.Errorf("stderr = %q: the text of a model that still loads", got.stderr)
+	}
+
+	f = &fakeFleet{models: demoModels(), steps: []fleetStep{{insts: []apitypes.Instance{held}}}}
+	got = runCmd(t, newLoadCmd(newDeps(f)), "demo-mirepoix-9b", "--no-wait")
+	got.wantCode(t, ExitOK)
+	if want := "Mirepoix 9B is not ready yet. " + heldText + "\n"; got.stdout != want {
+		t.Errorf("stdout = %q, want %q", got.stdout, want)
+	}
+}
+
+// TestLoadTimeoutOfAModelThatStillLoads: a model that is loading and runs out
+// of time keeps the text of spork load.
+func TestLoadTimeoutOfAModelThatStillLoads(t *testing.T) {
+	loading := fleetInst("i-1", "demo-mirepoix-9b", apitypes.InstanceLoading)
+	loading.Progress = progressOf(0.42)
+	loading.ReadyTimeoutSeconds = 1
+	clock := testNow
+	f := &fakeFleet{models: demoModels(), steps: []fleetStep{{insts: []apitypes.Instance{loading}}}}
+	deps := fakeServeDeps(f)
+	deps.now = func() time.Time {
+		clock = clock.Add(time.Hour)
+		return clock
+	}
+	got := runCmd(t, newLoadCmd(deps), "demo-mirepoix-9b")
+	got.wantCode(t, exitFailed)
+	if want := "spork: Mirepoix 9B did not finish loading in time. See spork ps. [load_timeout]\n"; got.stderr != "Loading Mirepoix 9B: 42%\n"+want {
+		t.Errorf("stderr = %q, want the text of a load that runs out of time: %q", got.stderr, want)
 	}
 }
 
@@ -1265,6 +1449,8 @@ func TestLoadInterruptCancelsAHangingPoll(t *testing.T) {
 		hung:        make(chan struct{}, 1)}
 	deps := fakeServeDeps(f)
 	deps.interrupts = func() (<-chan struct{}, func()) { return intr, func() {} }
+	// The read after the Ctrl+C hangs too, so it runs out of its short limit.
+	deps.interruptRead = time.Millisecond
 	done := make(chan result, 1)
 	go func() { done <- runCmd(t, newLoadCmd(deps), "demo-mirepoix-9b") }()
 	<-f.hung
@@ -1272,6 +1458,9 @@ func TestLoadInterruptCancelsAHangingPoll(t *testing.T) {
 	select {
 	case got := <-done:
 		got.wantCode(t, exitInterrupted)
+		if want := "Stopped waiting. Spork did not say how far the load of Mirepoix 9B is. Check it with spork ps."; !strings.Contains(got.stderr, want) {
+			t.Errorf("stderr = %q, want %q", got.stderr, want)
+		}
 		if _, stopped, _ := f.calls(); len(stopped) != 0 {
 			t.Errorf("stops = %v, want none", stopped)
 		}

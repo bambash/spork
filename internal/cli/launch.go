@@ -316,49 +316,61 @@ func ensureModel(ctx context.Context, deps *launchDeps, api launchAPI, model str
 	if err := api.Do(ctx, http.MethodPost, "/api/v1/fleet/instances", req, &started); err != nil {
 		return apitypes.Instance{}, fmt.Errorf("start the model %s: %w", model, err)
 	}
-	return waitForInstance(ctx, deps, api, started.ID)
+	return waitForInstance(ctx, deps, api, started)
 }
 
-// waitForInstance looks at the fleet until the instance is ready. It
-// returns an error when the load fails, stops or takes longer than
-// deps.wait.
-func waitForInstance(ctx context.Context, deps *launchDeps, api launchAPI, id string) (apitypes.Instance, error) {
-	ctx, cancel := context.WithTimeout(ctx, deps.wait)
+// waitForInstance looks at the fleet until the started instance is ready. It
+// returns an error when the load fails, stops or takes longer than deps.wait.
+// The texts are those of spork load. The seed is the instance that the start
+// answered, and it names the load when the first look fails.
+func waitForInstance(ctx context.Context, deps *launchDeps, api launchAPI, seed apitypes.Instance) (apitypes.Instance, error) {
+	wctx, cancel := context.WithTimeout(ctx, deps.wait)
 	defer cancel()
+	last := seed
 	missing := 0
 	for {
 		var fleet apitypes.FleetResponse
-		if err := api.Do(ctx, http.MethodGet, "/api/v1/fleet", nil, &fleet); err != nil {
+		if err := api.Do(wctx, http.MethodGet, "/api/v1/fleet", nil, &fleet); err != nil {
+			if wctx.Err() != nil {
+				return apitypes.Instance{}, launchWaitEnd(ctx, api, last)
+			}
 			return apitypes.Instance{}, fmt.Errorf("read the fleet: %w", err)
 		}
-		found := false
-		for _, in := range fleet.Instances {
-			if in.ID != id {
-				continue
-			}
-			found = true
-			switch in.State {
-			case apitypes.InstanceReady:
-				return in, nil
-			case apitypes.InstanceFailed, apitypes.InstanceStopped:
-				msg := "The model did not load."
-				if in.Detail != "" {
-					msg += " " + in.Detail
-				}
-				return apitypes.Instance{}, launchError(msg)
-			}
-		}
+		inst, found := instanceByID(fleet.Instances, seed.ID)
 		if found {
 			missing = 0
+			last = inst
+			switch inst.State {
+			case apitypes.InstanceReady:
+				return inst, nil
+			case apitypes.InstanceFailed, apitypes.InstanceStopped:
+				return apitypes.Instance{}, launchError(loadFailure(inst).Error())
+			}
 		} else if missing++; missing >= missingLimit {
-			return apitypes.Instance{}, launchError("The model is missing from the fleet, so it did not load. Check the Models page.")
+			return apitypes.Instance{}, launchError(loadMissing(last).Error())
 		}
 		select {
-		case <-ctx.Done():
-			return apitypes.Instance{}, launchError("The model did not load in time. Check the Models page.")
+		case <-wctx.Done():
+			return apitypes.Instance{}, launchWaitEnd(ctx, api, last)
 		case <-time.After(deps.poll):
 		}
 	}
+}
+
+// launchWaitEnd is the error of a wait that ended before the load did. A
+// Ctrl+C on ctx is told apart from the time limit: after a Ctrl+C the command
+// reads the load once, the way spork load does, and says how it ended.
+func launchWaitEnd(ctx context.Context, api launchAPI, last apitypes.Instance) error {
+	if ctx.Err() == nil {
+		return launchError(loadTimeout(last).Error())
+	}
+	read := func(c context.Context) ([]apitypes.Instance, error) {
+		var fleet apitypes.FleetResponse
+		err := api.Do(c, http.MethodGet, "/api/v1/fleet", nil, &fleet)
+		return fleet.Instances, err
+	}
+	_, err := interruptedRead(read, 0, last, false)
+	return launchError(err.Error())
 }
 
 // createLaunchKey makes the key of one start. Its value is returned once
