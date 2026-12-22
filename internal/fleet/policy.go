@@ -40,7 +40,11 @@ func (m *Manager) SetPolicy(p apitypes.FleetPolicy) (apitypes.FleetPolicy, error
 	// Every watcher that waits on the old context looks at the policy again.
 	m.endPolicyCtx()
 	m.policyCtx, m.endPolicyCtx = context.WithCancel(m.ctx)
+	// Close must not return before the save below. The count goes up under the
+	// mutex and before Close sets closed, so Close sees it.
+	m.work.Add(1)
 	m.mu.Unlock()
+	defer m.work.Done()
 
 	if err := m.save(); err != nil {
 		return apitypes.FleetPolicy{}, fmt.Errorf("save the policy of the fleet: %w", err)
