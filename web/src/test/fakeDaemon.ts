@@ -848,6 +848,10 @@ export class FakeDaemon {
   refuseStart: { status: number; code: string; message: string; detail?: Record<string, unknown> } | null = null;
   /** The bodies of the start requests, parsed. */
   readonly starts: unknown[] = [];
+  /** Set to end an unload at once: the instance answers stopped, as a daemon whose engine stopped does. */
+  endStops = false;
+  /** The unloads that the fake daemon received, by instance ID. */
+  readonly stops: string[] = [];
   /** The bodies of the chat requests, parsed. */
   readonly chats: unknown[] = [];
   /** Answers a chat request. A test replaces it. The default streams a short reply. */
@@ -2118,7 +2122,11 @@ export class FakeDaemon {
       return json(200, { lines: this.logLines });
     }
     if (method === "DELETE") {
+      this.stops.push(id);
       if (["starting", "loading", "ready"].includes(instance.state)) {
+        if (this.endStops) {
+          return json(202, this.updateInstance(id, { state: "stopped", stopped_at: "2026-01-01T00:10:00Z", stop_reason: "swap" }));
+        }
         return json(202, this.updateInstance(id, { state: "stopping" }));
       }
       return json(200, instance);

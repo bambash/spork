@@ -1,0 +1,135 @@
+import { describe, expect, it } from "vitest";
+
+import { ModelKindDraft, ModelKindOther, type Instance, type InstanceState, type Model } from "../../api/types.gen";
+import { translate, type Translate } from "../../strings";
+import { fakeInstance } from "../../test/fakeDaemon";
+import type { LoadInput } from "../serve/swap";
+import { orderRows, rowFacts, rowStateOf } from "./rows";
+
+const t: Translate = (key, vars) => translate(key, false, vars);
+
+/** A model with invented values. */
+function model(overrides: Partial<Model>): Model {
+  return {
+    id: "gguf-tern-9b-0a1b2c3d", name: "Tern 9B", engine: "llamacpp", format: "gguf",
+    size_bytes: 1_048_576, context_length: 4096, vision: false, demo: false,
+    path: "/models/main/tern-9b.gguf", ...overrides,
+  };
+}
+
+const tern = model({});
+const plover = model({ id: "basalt-plover-3b-1a2b3c4d", name: "Plover 3B", engine: "basalt", format: "basalt_pack" });
+
+/** An instance of the model with the given state and replies. Invented values. */
+function instance(model: Model, state: InstanceState, inFlight = 0, overrides: Partial<Instance> = {}): Instance {
+  return fakeInstance({ id: `i-${model.id}`, model: model.id, model_name: model.name, state, in_flight: inFlight, ...overrides });
+}
+
+/** A load of the model that replaces the given ready model. */
+function pendingFor(target: Model, replaced: Instance | null): LoadInput {
+  return {
+    model: target.id,
+    name: target.name,
+    replaces: replaced === null ? null : { id: replaced.id, name: replaced.model_name },
+    cancel: new AbortController(),
+  };
+}
+
+describe("rowStateOf", () => {
+  it("a closed model on the disk offers Load", () => {
+    expect(rowStateOf(tern, [], null)).toMatchObject({ kind: "onDisk", action: "load", locked: false, busy: false });
+  });
+
+  it("a draft or an unknown file has no button", () => {
+    const draft = model({ kind: ModelKindDraft });
+    expect(rowStateOf(draft, [], null)).toMatchObject({ kind: "onDisk", action: "none" });
+  });
+
+  it("a loaded model shows Loaded and Unload", () => {
+    const loaded = instance(tern, "ready");
+    expect(rowStateOf(tern, [loaded], null)).toMatchObject({ kind: "loaded", action: "unload", instance: loaded });
+  });
+
+  it("a model that loads shows its state and Unload", () => {
+    const loading = instance(tern, "loading");
+    expect(rowStateOf(tern, [loading], null)).toMatchObject({ kind: "progress", action: "unload" });
+  });
+
+  it("a model that is unloading shows Unload busy", () => {
+    const stopping = instance(tern, "stopping");
+    expect(rowStateOf(tern, [stopping], null)).toMatchObject({ kind: "progress", action: "unload", busy: true });
+  });
+
+  it("a model whose stop failed shows Unload not confirmed", () => {
+    const stuck = instance(tern, "stopped", 0, {
+      failure: { class: "stop", code: "stop_failed", message: "The engine did not stop.", log_tail: [], advice: null },
+    });
+    expect(rowStateOf(tern, [stuck], null)).toMatchObject({ kind: "notConfirmed", action: "unload" });
+  });
+
+  it("a failed newest instance shows Failed and Load", () => {
+    const failed = instance(tern, "failed");
+    expect(rowStateOf(tern, [failed], null)).toMatchObject({ kind: "failed", action: "load" });
+  });
+
+  it("a load that waits for the replies of the loaded model shows the count and Cancel", () => {
+    const old = instance(plover, "ready", 2);
+    const row = rowStateOf(tern, [old], pendingFor(tern, old));
+    expect(row).toMatchObject({ kind: "waiting", action: "cancel", replies: 2, replaces: "Plover 3B" });
+  });
+
+  it("a load that waits with no reply left unloads the model first, with no button", () => {
+    const old = instance(plover, "ready", 0);
+    expect(rowStateOf(tern, [old], pendingFor(tern, old))).toMatchObject({
+      kind: "unloadingFirst",
+      action: "wait",
+      replaces: "Plover 3B",
+    });
+  });
+
+  it("a load that is sent shows Starting, busy", () => {
+    expect(rowStateOf(tern, [], pendingFor(tern, null))).toMatchObject({ kind: "starting", action: "load", busy: true });
+  });
+
+  it("another model that loads locks Load of this row", () => {
+    const other = instance(plover, "loading");
+    expect(rowStateOf(tern, [other], null)).toMatchObject({ locked: true, action: "load" });
+    expect(rowStateOf(plover, [other], null)).toMatchObject({ locked: false, action: "unload" });
+  });
+
+  it("a load of another model locks Load of this row", () => {
+    expect(rowStateOf(tern, [], pendingFor(plover, null))).toMatchObject({ locked: true });
+  });
+
+  it("a ready model of another model does not lock Load: the load swaps it", () => {
+    expect(rowStateOf(tern, [instance(plover, "ready")], null)).toMatchObject({ locked: false, action: "load" });
+  });
+});
+
+describe("rowFacts", () => {
+  it("shows the format, the context and whether the model reads images", () => {
+    expect(rowFacts(t, model({ vision: true }), null)).toEqual(["GGUF", "4,096 tokens", "Reads images"]);
+  });
+
+  it("shows the context of the instance when it runs", () => {
+    expect(rowFacts(t, tern, instance(tern, "ready", 0, { context_length: 8192 }))).toEqual([
+      "GGUF",
+      "8,192 tokens",
+    ]);
+  });
+});
+
+describe("orderRows", () => {
+  it("lists the favorites first, then the other models, then the drafts and the unknown files", () => {
+    const draft = model({ id: "gguf-draft", name: "Draft", kind: ModelKindDraft });
+    const unknown = model({ id: "gguf-unknown", name: "Unknown", kind: ModelKindOther });
+    const rows = orderRows([draft, plover, tern, unknown], new Set([tern.id]));
+    expect(rows.map((row) => row.name)).toEqual(["Tern 9B", "Plover 3B", "Draft", "Unknown"]);
+  });
+
+  it("keeps the loaded model in its place", () => {
+    const rows = orderRows([tern, plover], new Set());
+    expect(rows.map((row) => row.name)).toEqual(["Tern 9B", "Plover 3B"]);
+    expect(rowStateOf(plover, [instance(plover, "ready")], null).kind).toBe("loaded");
+  });
+});
