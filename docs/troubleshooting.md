@@ -314,6 +314,8 @@ the file until it can read it.
 A model does not load while Spork cannot read the saved launch settings of the model, in
 `state\model-settings.json`. The model stays as it is, and nothing stops.
 
+While `state\downloads.json` cannot be read, the downloads wait and a model cannot be deleted. Spork reads the file again every 2 seconds.
+
 1. Wait a minute, then do the action again. Spork reads the file again by itself.
 2. If the error comes back, close the program that holds the file, such as a backup or antivirus
    program.

@@ -16,6 +16,7 @@ import (
 	"github.com/bambash/spork/internal/engine"
 	"github.com/bambash/spork/internal/fleet"
 	"github.com/bambash/spork/internal/models"
+	"github.com/bambash/spork/internal/store"
 )
 
 // fakeModelUsers is the fleet as the delete sees it.
@@ -302,6 +303,29 @@ func TestModelDeleteRefusesAModelThatIsDownloaded(t *testing.T) {
 	folders = []string{filepath.Join(f.main, "plover")}
 	if _, err := f.d.PreviewDelete(t.Context(), id); err != nil {
 		t.Errorf("a download into another folder: %v", err)
+	}
+}
+
+// While the download list cannot be read, the preview and the delete answer
+// its error, and no file of the model goes.
+func TestDeleteIsRefusedWhileTheDownloadListIsUnread(t *testing.T) {
+	unread := &store.NotReadError{File: filepath.Join("state", "downloads.json"), Err: errors.New("held")}
+	f := newDeleteFixture(t, func(context.Context) ([]string, error) { return nil, unread })
+	path := filepath.Join(f.main, "mapleworks", "tern-9b.gguf")
+	id, _ := f.gguf(t, path)
+	wantUnread := func(what string, err error) {
+		t.Helper()
+		var got *store.NotReadError
+		if !errors.As(err, &got) || got.File != unread.File {
+			t.Errorf("%s = %v, want the unread download list", what, err)
+		}
+	}
+	_, err := f.d.PreviewDelete(t.Context(), id)
+	wantUnread("the preview", err)
+	_, err = f.d.DeleteModel(t.Context(), id, "any-token")
+	wantUnread("the delete", err)
+	if !fileExists(path) {
+		t.Error("a refused delete removed the file")
 	}
 }
 
