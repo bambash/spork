@@ -245,7 +245,7 @@ func attachDownload(root string, unit *models.Unit) *hubclient.FolderRecord {
 // inUseError is the refusal for a model that is loaded or loading.
 func inUseError() error {
 	return &models.Error{Code: apitypes.CodeModelInUse,
-		Message: "This model is loaded, or its engine has not ended yet. Unload it on the Serve page, then delete it."}
+		Message: "This model is loaded, or its engine has not ended yet. Unload it on the Models page, then delete it."}
 }
 
 // downloadFolders returns the folders of the downloads that have not ended.

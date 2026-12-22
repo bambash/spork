@@ -26,7 +26,7 @@ The commands, in the order that `spork --help` lists them:
 | `spork keys list` | List the API keys: ID, name, scope, creation time, and last use. |
 | `spork keys revoke ID` | Revoke an API key. Requests with it are refused at once. |
 | `spork launch TOOL [--model MODEL] [-- ARGS...]` | Start a coding agent with the model that Spork serves. `TOOL` is `claude-code`, `codex`, `opencode`, `pi`, `openclaw`, or `hermes`. |
-| `spork load MODEL [--pin] [--no-wait] [--json]` | Load a model and wait until Spork serves it. `--pin` keeps the model loaded. `--no-wait` returns at once. |
+| `spork load MODEL [--pin] [--no-wait] [--json] [--replace] [--replace-pinned]` | Load a model and wait until Spork serves it. `--pin` keeps the model loaded. `--no-wait` returns at once. `--replace` unloads the loaded model first, after its replies end. `--replace-pinned` does the same for a pinned model. |
 | `spork logs MODEL [-n LINES] [-f] [--json]` | Print the last lines of the engine log of the newest instance of a model. `-f` keeps printing the new lines until the instance ends. |
 | `spork models rm MODEL [--yes]` | Delete a model of the main models folder, after a preview. Spork must be running. |
 | `spork open` | Open the workbench in the default browser, signed in. Starts Spork first when it is not running. |
@@ -63,12 +63,13 @@ spork unload --all
 - `MODEL` is a model ID, a served name, or a name. It can also be the start of an ID or a name when one model fits.
 - A draft model for speculative decoding fits `MODEL` only by its full ID, and shell completion leaves it out. `load` and `run` refuse a draft with `[model_is_draft]`, because a draft runs only beside another model.
 - `load` refuses a model whose architecture the engine does not know, with `[model_not_supported]`. Update the engine. To try the load, pass `--ignore-unsupported`.
-- `load` refuses while another model is loaded. Run `spork unload` first.
+- `load` refuses while another model is loaded. Run `spork unload` first, or pass `--replace`.
+- `--replace` and `--replace-pinned` apply to `spork load` only. `spork run` has no replace flag.
 - `unload` names only the model that you pass. A prefix of a loaded model stops nothing when the library holds the name exactly.
 - `logs` matches MODEL against the models that Spork knows, as `unload` does.
 - For a model that has no instance, `logs` prints one line on standard error and exits with 5. The line ends with `[no_instance]`, and standard output stays empty, also with `--json`.
 - `logs` prints the lines of the engine. It writes them nowhere else.
-- Ctrl+C during a wait ends the wait. The load or unload goes on, and `spork unload` stops a load.
+- Ctrl+C during a wait ends the wait. The load or unload goes on, and `spork unload` stops a load. The one exception: Ctrl+C during the wait of a `load --replace` that this command sent cancels that load, before Spork unloads the loaded model.
 - Ctrl+C during `logs -f` ends the command with 130. The model keeps running.
 - `run` keeps the model loaded when it leaves. It writes no chat to disk.
 - `run` prints the reply on standard output. It does not print the thinking of a model.
@@ -203,7 +204,9 @@ To keep completion, add the same line to your profile: the file that `$PROFILE` 
 | 6 | Spork refused the request, such as when another model is loaded. From `load`, `unload`, `logs`, and `run`. |
 | 7 | The load failed, the wait ran out of time, or a reply failed. From `load`, `unload`, and `run`. |
 | 130 | `spork serve` ended at once at a second Ctrl+C. |
-| 130 | Ctrl+C during the wait of `load`, `unload`, or `run`. The load or unload goes on. |
+| 130 | Ctrl+C during the wait of `load`, `unload`, or `run`. The load or unload goes on. The one exception is a `load --replace` that this command sent, while its load still waits for the replies: the queued load is canceled, and the loaded model stays. The command also ends with 130 when the new model has already started to load, because then the load goes on. |
+| 7 | Ctrl+C during the wait of a `load --replace` that this command sent, after Spork had begun to unload the loaded model. The command says so, and `spork ps` shows what is loaded. |
+| 3 or 4 | Ctrl+C during the wait of a `load --replace` that this command sent, when the cancel does not reach Spork: 3 when Spork is stopped, and 4 when it gives no answer. The command makes no claim about the models. Check them with `spork ps`. |
 | 130 | Ctrl+C during a one-reply `run`. The reply stops. |
 | 130 | Ctrl+C during `logs -f`. The model keeps running. |
 

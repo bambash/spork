@@ -522,11 +522,20 @@ func TestDemoKeepsTheSavedSettingsOfAModelAcrossARestart(t *testing.T) {
 // instance of the first demo model, which writes speed tokens a second.
 func demoServing(t *testing.T, speed float64) (*running, *control, apitypes.Instance) {
 	t.Helper()
+	return demoServingPorts(t, speed, 1)
+}
+
+// demoServingPorts is demoServing with a range of ports of the given size. A
+// replacement needs two free ports, because the old and the new model hold a
+// port for a moment. The gateway's connections take ports from the same pool,
+// so a test that replaces needs a range wider than two.
+func demoServingPorts(t *testing.T, speed float64, ports int) (*running, *control, apitypes.Instance) {
+	t.Helper()
 	opts := testOptions(t)
 	opts.Demo = true
 	opts.Config.Gateway.LoadOnDemand = false
-	port := freePort(t)
-	opts.Config.Engines.PortMin, opts.Config.Engines.PortMax = port, port
+	port := freePortRange(t, ports)
+	opts.Config.Engines.PortMin, opts.Config.Engines.PortMax = port, port+ports-1
 	r := start(t, opts)
 	a := &control{t: t, base: "http://" + r.info.ControlAddr, host: r.info.ControlAddr, http: &http.Client{Transport: &http.Transport{Proxy: nil}}}
 	tokenFile, err := os.ReadFile(opts.Layout.AdminTokenFile())

@@ -345,6 +345,12 @@ func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, ro
 			refuse(w, r, c, gatewayStopping)
 			return
 		}
+		// A replacement holds this instance: it takes no request while its
+		// replies end. The request is refused here, not sent to a load.
+		if g.demand.isHeld(t.InstanceID) {
+			refuse(w, r, c, swapping)
+			return
+		}
 		// A swap is about to stop this instance.
 		p, retiring = &swapping, true
 	}
