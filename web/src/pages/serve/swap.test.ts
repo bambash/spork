@@ -1,20 +1,35 @@
 import { describe, expect, it } from "vitest";
 
-import { ReplaceUnloadDone, ReplaceUnloadNotStarted, ReplaceUnloadStarted, type Instance, type InstanceState } from "../../api/types.gen";
+import {
+  InstanceReady,
+  InstanceStopped,
+  InstanceStopping,
+  ReplaceUnloadDone,
+  ReplaceUnloadNotStarted,
+  ReplaceUnloadStarted,
+  type Instance,
+  type InstanceReplaces,
+  type InstanceState,
+} from "../../api/types.gen";
 import { translate, type Translate } from "../../strings";
 import { fakeInstance } from "../../test/fakeDaemon";
-import { replacedBy, replacedNote, startBody, type LoadInput } from "./swap";
+import { replacedBy, replacedNoteOf, startBody, type LoadInput } from "./swap";
 
 const t: Translate = (key, vars) => translate(key, false, vars);
 
 /** An instance with invented values. */
-function instance(id: string, model: string, state: InstanceState, modelName = "Prev"): Instance {
+function instance(id: string, model: string, state: InstanceState, modelName = "Prev 3B"): Instance {
   return fakeInstance({ id, model, model_name: modelName, state });
 }
 
 /** A load with the given replacement. Invented values. */
 function load(overrides: Partial<LoadInput> = {}): LoadInput {
   return { model: "next-9b", name: "Next 9B", replaces: null, replacePinned: false, ...overrides };
+}
+
+/** The replaced model of a queued load, with the state of its unload. */
+function replaces(unload: string): InstanceReplaces {
+  return { instance: "i-old", model: "prev-3b", model_name: "Prev 3B", unload };
 }
 
 describe("startBody", () => {
@@ -53,16 +68,40 @@ describe("replacedBy", () => {
   });
 });
 
-describe("replacedNote", () => {
-  const replaces = (unload: string) => ({ instance: "i-old", model: "prev-3b", model_name: "Prev 3B", unload }) as const;
-
-  it("says that the model is still loaded when the load did not unload it", () => {
-    expect(replacedNote(t, replaces(ReplaceUnloadNotStarted))).toBe("Prev 3B is still loaded.");
+describe("replacedNoteOf: the note follows the instance list", () => {
+  it("says the old model is still loaded only while it is ready in the list", () => {
+    expect(replacedNoteOf(t, replaces(ReplaceUnloadNotStarted), [instance("i-old", "prev-3b", InstanceReady)])).toBe(
+      "Prev 3B is still loaded.",
+    );
   });
 
-  it("says that the model was unloaded, and that no model is loaded, when the unload started or ended", () => {
-    const text = "Prev 3B was unloaded for this load, so no model is loaded.";
-    expect(replacedNote(t, replaces(ReplaceUnloadStarted))).toBe(text);
-    expect(replacedNote(t, replaces(ReplaceUnloadDone))).toBe(text);
+  it("says nothing when a person unloaded the old model during the wait", () => {
+    expect(replacedNoteOf(t, replaces(ReplaceUnloadNotStarted), [instance("i-old", "prev-3b", InstanceStopped)])).toBeNull();
+    expect(replacedNoteOf(t, replaces(ReplaceUnloadNotStarted), [])).toBeNull();
+  });
+
+  it("says that the unload began, and nothing more, while the old model stops", () => {
+    expect(replacedNoteOf(t, replaces(ReplaceUnloadStarted), [instance("i-old", "prev-3b", InstanceStopping)])).toBe(
+      "Spork began to unload Prev 3B.",
+    );
+  });
+
+  it("says nothing about a started unload once the old model has ended, and never says it was unloaded", () => {
+    expect(replacedNoteOf(t, replaces(ReplaceUnloadStarted), [instance("i-old", "prev-3b", InstanceStopped)])).toBeNull();
+  });
+
+  it("says no model is loaded only after a done unload, while no instance is active", () => {
+    expect(replacedNoteOf(t, replaces(ReplaceUnloadDone), [instance("i-old", "prev-3b", InstanceStopped)])).toBe(
+      "Prev 3B was unloaded for this load, so no model is loaded.",
+    );
+  });
+
+  it("says nothing about no model once another model is loaded again", () => {
+    expect(
+      replacedNoteOf(t, replaces(ReplaceUnloadDone), [
+        instance("i-old", "prev-3b", InstanceStopped),
+        instance("i-again", "prev-3b", InstanceReady),
+      ]),
+    ).toBeNull();
   });
 });

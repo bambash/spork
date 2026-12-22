@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { ApiError } from "../../api/errors";
-import type { FitAnswer, Instance, Model } from "../../api/types.gen";
+import { InstanceLoading, InstanceQueued, InstanceStarting, type FitAnswer, type Instance, type Model } from "../../api/types.gen";
 import { useT, type Translate } from "../../strings";
 import { Button } from "../../ui/Button";
 import { FailureAdvice } from "../serve/FailureAdvice";
@@ -14,7 +14,7 @@ import { LaunchSettings } from "../serve/SettingsPanel";
 import { fieldErrors, type StartOptions } from "../serve/settings";
 import { adviceOf } from "../serve/advice";
 import { EngineLog } from "./EngineLog";
-import { replacedNote, type LoadFailure, type ModelLoad } from "../serve/swap";
+import { replacedNoteOf, type LoadFailure, type ModelLoad } from "../serve/swap";
 import type { PanelView } from "./ModelTable";
 import styles from "./ModelPanel.module.css";
 
@@ -27,13 +27,37 @@ export function shownView(view: PanelView, failed: Instance | null): PanelView {
   return view === "failure" && failed !== null ? "failure" : "settings";
 }
 
-/** The title and the text of a refused load: the reason of the daemon. A refusal leaves the loaded model as it was. */
-export function failureText(t: Translate, failed: LoadFailure): { readonly title: string; readonly body: string } {
-  // A daemon without the replacement answers a load of another model with an error that names no route.
-  // The page then says the same as for a busy fleet: nothing was unloaded, and the person unloads by hand.
+// The states of a load that another replacement or a model still holds. A second load waits for them.
+const HOLDING_STATES: readonly string[] = [InstanceQueued, InstanceStarting, InstanceLoading];
+
+/**
+ * The title and the text of a refused load: the reason of the daemon. A refusal leaves the loaded model as it was.
+ * The instances name the other load when the daemon refuses for it.
+ */
+export function failureText(
+  t: Translate,
+  failed: LoadFailure,
+  instances: readonly Instance[] = [],
+): { readonly title: string; readonly body: string } {
+  // An older daemon refuses the unknown field "replace" before it reads the rest of the request.
+  // It starts nothing, and the page unloads nothing: the person unloads by hand.
   const olderDaemon =
-    failed.replaced && failed.error instanceof ApiError && failed.error.status === 404 && failed.error.code !== "model_not_found";
-  const busy = isBusy(failed.error) || olderDaemon;
+    failed.replaced &&
+    failed.error instanceof ApiError &&
+    failed.error.status === 400 &&
+    failed.error.code === "invalid_json" &&
+    failed.error.detail["field"] === "replace";
+  if (olderDaemon) {
+    return { title: t("serve.failed.load"), body: t("models.load.olderDaemon") };
+  }
+  if (isBusy(failed.error)) {
+    const id = failed.error instanceof ApiError ? failed.error.detail["instance"] : undefined;
+    const other = instances.find((instance) => instance.id === id);
+    if (other !== undefined && HOLDING_STATES.includes(other.state)) {
+      return { title: t("serve.busy.title"), body: t("models.load.busyLoading", { model: other.model_name }) };
+    }
+  }
+  const busy = isBusy(failed.error);
   const reason = busy ? t("serve.oneAtATime") : refusalText(t, failed.error);
   const title = t(busy ? "serve.busy.title" : failed.sentOptions ? "serve.settings.loadFailed" : "serve.failed.load");
   return { title, body: reason };
@@ -53,6 +77,8 @@ export interface ModelPanelProps {
   readonly failed: Instance | null;
   /** The load of the rows: its pending and failed load. */
   readonly load: ModelLoad;
+  /** The instances of the fleet now. A note about the replaced model is read from them. */
+  readonly instances: readonly Instance[];
   /** True while a load of another model is queued, starting, loading or stopping. */
   readonly locked: boolean;
   /** Starts the load of this model. options is undefined for a load that names no settings. */
@@ -79,6 +105,7 @@ export function ModelPanel({
   onClose,
   failed,
   load,
+  instances,
   locked,
   onLoad,
   fit,
@@ -97,7 +124,7 @@ export function ModelPanel({
   const settings = useModelSettings(canLoad(model) ? model.id : null);
   const loading = load.pending?.model === model.id;
   const failedHere = load.failed !== null && load.failed.model === model.id;
-  const failure = failedHere && load.failed !== null ? failureText(t, load.failed) : null;
+  const failure = failedHere && load.failed !== null ? failureText(t, load.failed, instances) : null;
   const loadText = failure?.body ?? null;
   const loadTitle = failure?.title;
 
@@ -157,7 +184,9 @@ export function ModelPanel({
     body = (
       <>
         {files}
-        {failed.replaces ? <p>{replacedNote(t, failed.replaces)}</p> : null}
+        {failed.replaces && replacedNoteOf(t, failed.replaces, instances) !== null ? (
+          <p>{replacedNoteOf(t, failed.replaces, instances)}</p>
+        ) : null}
         <FailureAdvice
           instance={failed}
           live={false}

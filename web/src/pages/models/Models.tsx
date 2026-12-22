@@ -45,6 +45,7 @@ import {
   isActive,
   isDraft,
   isNotAvailable,
+  readyInstance,
   lastAutoUnload,
   lastComeback,
   useFleet,
@@ -59,7 +60,7 @@ import { messageOf } from "../serve/messages";
 import { FailureAdvice } from "../serve/FailureAdvice";
 import type { StartOptions } from "../serve/settings";
 import { UnloadRules } from "../serve/UnloadRules";
-import { replacedNote, useModelLoad } from "../serve/swap";
+import { replacedNoteOf, useModelLoad } from "../serve/swap";
 import { DeleteDialog, RemainingPaths } from "./DeleteModel";
 import { EngineLog } from "./EngineLog";
 import { Folders } from "./Folders";
@@ -271,7 +272,8 @@ export function Models() {
   const shownPanel = panel !== null && all.some((model) => model.id === panel.id) ? panel : null;
   const anyActive = fleet.data?.instances.some(isActive) ?? false;
   // The running instance, the automatic unloads and reloads, and the rules that Spork unloads by.
-  const current = fleet.data ? currentInstance(fleet.data.instances) : null;
+  // A queued load is the newest instance, so the model that runs is read first: it stays on show during a wait.
+  const current = fleet.data ? (readyInstance(fleet.data.instances) ?? currentInstance(fleet.data.instances)) : null;
   const unloaded = fleet.data ? lastAutoUnload(fleet.data.instances) : null;
   const comeback = fleet.data ? lastComeback(fleet.data.instances) : null;
   const policy = useFleetPolicy();
@@ -553,6 +555,11 @@ export function Models() {
       announcement = t("serve.failed.load");
     }
   }
+  // The note of the last cancel is read from the list as it is now: it goes when the list no longer supports it.
+  const cancelled = load.cancelled;
+  const cancelledNow = cancelled === null ? undefined : instances.find((instance) => instance.id === cancelled.id);
+  const liveReplaces = cancelledNow?.replaces ?? cancelled?.replaces;
+  const cancelNote = liveReplaces === undefined ? null : replacedNoteOf(t, liveReplaces, instances);
   // One place shows the reason of a failed load: the settings of its model in the panel, else this notice.
   const failureInPanel =
     load.failed !== null &&
@@ -710,9 +717,9 @@ export function Models() {
           kind="failure"
           live
           onDismiss={() => load.dismiss()}
-          title={failureText(t, load.failed).title}
+          title={failureText(t, load.failed, instances).title}
         >
-          {failureText(t, load.failed).body}
+          {failureText(t, load.failed, instances).body}
         </Notice>
       ) : null;
     body = (
@@ -744,8 +751,8 @@ export function Models() {
         <p className="visually-hidden" aria-live="polite">
           {announcement}
         </p>
-        {load.cancelled !== null && load.cancelled.replaces ? (
-          <Notice kind="caution" live title={replacedNote(t, load.cancelled.replaces)} onDismiss={() => load.dismissCancel()} />
+        {cancelNote !== null ? (
+          <Notice kind="caution" live title={cancelNote} onDismiss={() => load.dismissCancel()} />
         ) : null}
         {load.cancelFailed !== null ? (
           <Notice kind="failure" live title={t("models.load.cancelFailed")} onDismiss={() => load.dismissCancel()}>
@@ -804,6 +811,7 @@ export function Models() {
           <ModelPanel
             key={openModel.id}
             model={openModel}
+            instances={instances}
             view={shownPanel.view}
             onView={(view) => {
               setForm(null);
@@ -901,6 +909,7 @@ export function Models() {
       {asking !== null ? (
         <UnloadDialog
           instance={asking}
+          loadsNext={instances.find((instance) => instance.state === InstanceQueued && instance.replaces?.instance === asking.id)?.model_name ?? null}
           onUnload={() => {
             const instance = asking;
             setAsking(null);

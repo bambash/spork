@@ -4,7 +4,7 @@
 // and loads the new one. The page reads that state from the instance list, so a
 // reload, a closed tab or a second browser shows the same wait.
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
 
@@ -13,13 +13,21 @@ import { useApiClient } from "../../api/provider";
 import { queryKeys } from "../../api/queries";
 import {
   CodeModelPinned,
+  InstanceLoading,
+  InstanceQueued,
   InstanceReady,
+  InstanceStarting,
+  InstanceStopping,
+  ReplaceUnloadDone,
   ReplaceUnloadNotStarted,
+  ReplaceUnloadStarted,
+  type FleetResponse,
   type Instance,
   type InstanceReplaces,
   type Model,
 } from "../../api/types.gen";
 import type { Translate } from "../../strings";
+import { isActive } from "./fleet";
 import type { StartOptions } from "./settings";
 
 /** The key of the mutation of a load. The page reads the sent load by it. */
@@ -74,13 +82,23 @@ export function replacedBy(instances: readonly Instance[], model: string): Repla
 }
 
 /**
- * The note on the model that a load replaced. The daemon says whether it
- * unloaded that model. Only a load that did not unload it leaves it loaded.
+ * The note on the model that a load replaced, read from the instance list as
+ * it is now. The answer of the load says what that load did. The list says
+ * what is true now, so a note goes when the list no longer supports it.
+ * Returns null when no note is true.
  */
-export function replacedNote(t: Translate, replaces: InstanceReplaces): string {
-  return replaces.unload === ReplaceUnloadNotStarted
-    ? t("models.load.stillLoaded", { model: replaces.model_name })
-    : t("models.load.unloadedFirst", { model: replaces.model_name });
+export function replacedNoteOf(t: Translate, replaces: InstanceReplaces, instances: readonly Instance[]): string | null {
+  const old = instances.find((instance) => instance.id === replaces.instance);
+  if (replaces.unload === ReplaceUnloadNotStarted) {
+    return old?.state === InstanceReady ? t("models.load.stillLoaded", { model: replaces.model_name }) : null;
+  }
+  if (replaces.unload === ReplaceUnloadStarted) {
+    return old !== undefined && old.state === InstanceStopping ? t("models.load.unloadBegun", { model: replaces.model_name }) : null;
+  }
+  if (replaces.unload === ReplaceUnloadDone) {
+    return instances.some(isActive) ? null : t("models.load.unloadedFirst", { model: replaces.model_name });
+  }
+  return null;
 }
 
 /** The failure of the newest load that the person has not dismissed. */
@@ -105,21 +123,47 @@ export interface ModelLoad {
   /** The error of the newest cancel, or null. */
   readonly cancelFailed: unknown;
   start(model: Model, options: StartOptions | undefined, instances: readonly Instance[], onStarted?: (instance: Instance) => void): void;
-  /** Sends the load of the pinned model again, with the confirmation. */
+  /** Sends the load of the pinned model again, with the confirmation. It runs the same onStarted as the first press. */
   confirmPinned(): void;
   /** Cancels a queued load. The daemon unloads nothing that a cancel stops. */
   cancel(id: string): void;
+  /** Ends the note of the newest refusal. A refusal that is ended does not come back, also after a remount. */
   dismiss(): void;
   dismissCancel(): void;
 }
+
+// The states of a load that the daemon has accepted and that has no answer yet.
+const TAKEN: readonly string[] = [InstanceQueued, InstanceStarting, InstanceLoading];
 
 /** The load of a row: one mutation, shared by every row, that outlives the page that started it. */
 export function useModelLoad(): ModelLoad {
   const client = useApiClient();
   const queryClient = useQueryClient();
+  // The callback of the first press of the newest load: the confirmed request runs it too.
+  const started = useRef<((instance: Instance) => void) | undefined>(undefined);
   const mutation = useMutation<Instance, unknown, LoadInput>({
     mutationKey: LOAD_KEY,
-    mutationFn: (input) => client.request<Instance>("POST", "/fleet/instances", { body: startBody(input) }),
+    mutationFn: async (input) => {
+      try {
+        return await client.request<Instance>("POST", "/fleet/instances", { body: startBody(input) });
+      } catch (error) {
+        // A daemon answer is a refusal, and nothing was taken. No answer at all may still mean that the
+        // daemon took the request. The list decides before the page says anything.
+        if (error instanceof ApiError) {
+          throw error;
+        }
+        const fleet = await queryClient.fetchQuery({
+          queryKey: queryKeys.fleet,
+          staleTime: 0,
+          queryFn: ({ signal }) => client.request<FleetResponse>("GET", "/fleet", { signal }),
+        });
+        const taken = fleet.instances.find((instance) => instance.model === input.model && TAKEN.includes(instance.state));
+        if (taken === undefined) {
+          throw error;
+        }
+        return taken;
+      }
+    },
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.fleet }),
   });
   const cancelMutation = useMutation<Instance, unknown, string>({
@@ -173,20 +217,34 @@ export function useModelLoad(): ModelLoad {
         replaces: replacedBy(instances, model.id),
         replacePinned: false,
       };
+      started.current = onStarted;
       mutation.mutate(input, { onSuccess: (instance) => onStarted?.(instance) });
     },
     confirmPinned: () => {
       if (last === undefined || !pinnedRefusal || mutation.isPending) {
         return;
       }
-      mutation.mutate({ ...last.variables, replacePinned: true });
+      const onStarted = started.current;
+      mutation.mutate(
+        { ...last.variables, replacePinned: true },
+        { onSuccess: (instance) => onStarted?.(instance) },
+      );
     },
     cancel: (id) => {
       if (!cancelMutation.isPending) {
         cancelMutation.mutate(id);
       }
     },
-    dismiss: () => setDismissed(last?.submittedAt ?? null),
+    dismiss: () => {
+      // The refusal lives in the mutation cache, which outlives the page. Removing it ends its question for good.
+      const cache = queryClient.getMutationCache();
+      for (const entry of cache.findAll({ mutationKey: LOAD_KEY })) {
+        if (entry.state.status === "error") {
+          cache.remove(entry);
+        }
+      }
+      setDismissed(last?.submittedAt ?? null);
+    },
     dismissCancel: () => cancelMutation.reset(),
   };
 }

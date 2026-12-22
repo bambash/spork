@@ -713,27 +713,43 @@ describe("Models", () => {
     expect(daemon.stops).toEqual([]);
   });
 
-  test("a daemon without the replacement answers the load with the busy text, and unloads nothing", async () => {
+  test("an older daemon refuses the unknown field replace, says what to do, and unloads nothing", async () => {
     const daemon = libraryDaemon();
     daemon.instances = [fakeInstance({ id: "i-other", model: plover.id, model_name: plover.name, state: "ready" })];
-    daemon.refuseStart = { status: 404, code: "not_found", message: "There is no such route." };
+    // The answer of an older daemon: DecodeJSON refuses the unknown field before it reads the rest.
+    daemon.refuseStart = {
+      status: 400,
+      code: "invalid_json",
+      message: 'The body has the field "replace", which this route does not know.',
+      detail: { field: "replace" },
+    };
     const user = userEvent.setup();
     await renderModels(daemon);
     await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" }));
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Another model is running.");
-    expect(alert).toHaveTextContent("Spork serves one model at a time. Unload the running model to load another.");
+    expect(alert).toHaveTextContent(
+      "This Spork is older than its workbench and cannot replace a loaded model. Unload the loaded model, then load this one.",
+    );
     expect(daemon.stops).toEqual([]);
+    expect(await rowOf("Plover 3B")).toHaveTextContent("Loaded");
   });
 
   test("a load of a second model that another tab queued is busy, and the page shows the reason", async () => {
     const daemon = libraryDaemon();
     daemon.instances = [fakeInstance({ id: "i-other", model: plover.id, model_name: plover.name, state: "ready" })];
     // The page reads the list of before the other tab's load: its rows are not locked, so Load is on.
+    // The list is read again after the refused request, as the page does when a request settles.
     const before = JSON.stringify({ instances: daemon.instances });
+    let refreshed = false;
     const stale: FetchOf = async (input, init) => {
-      if (new URL(input, "http://localhost").pathname === "/api/v1/fleet" && (init.method ?? "GET") === "GET") {
+      const path = new URL(input, "http://localhost").pathname;
+      if (path === "/api/v1/fleet" && (init.method ?? "GET") === "GET" && !refreshed) {
         return new Response(before, { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (path === "/api/v1/fleet/instances" && init.method === "POST") {
+        const answer = await daemon.fetch(input, init);
+        refreshed = true;
+        return answer;
       }
       return daemon.fetch(input, init);
     };
@@ -748,8 +764,9 @@ describe("Models", () => {
     await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" }));
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Another model is running.");
-    expect(alert).toHaveTextContent("Spork serves one model at a time.");
-    // The daemon refused the second load: it started no unload of its own.
+    await waitFor(() => expect(alert).toHaveTextContent("Spork already loads Mirepoix 9B. Wait for it, or cancel it."));
+    // No instance ID is shown, and the daemon refused the second load: it started no unload of its own.
+    expect(alert).not.toHaveTextContent("i-queued-elsewhere");
     expect(daemon.stops).toEqual([]);
     expect(daemon.starts).toEqual([{ model: tern.id, replace: "i-other" }]);
   });
@@ -853,6 +870,195 @@ describe("Models", () => {
     );
     expect(await rowOf("Tern 9B")).toHaveTextContent("Unloads Plover 3B first");
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    // The confirmed load has the same success path as the first press: its announcement is read.
+    expect(await screen.findByText("Tern 9B is loading.")).toBeInTheDocument();
+  });
+
+  test("Escape closes the pin question with nothing sent, and the focus goes back to the row button", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [fakeInstance({ id: "i-other", model: plover.id, model_name: plover.name, state: "ready" })];
+    daemon.policy = { ...daemon.policy, pinned: [plover.id] };
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    const load = within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" });
+    await user.click(load);
+    await screen.findByRole("alertdialog", { name: "Replace Plover 3B?" });
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(daemon.starts).toEqual([{ model: tern.id, replace: "i-other" }]);
+    await waitFor(() => expect(load).toHaveFocus());
+  });
+
+  test("a dismissed pin question does not open again when the page is opened again", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [fakeInstance({ id: "i-other", model: plover.id, model_name: plover.name, state: "ready" })];
+    daemon.policy = { ...daemon.policy, pinned: [plover.id] };
+    const user = userEvent.setup();
+    const first = await renderModels(daemon);
+    await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" }));
+    await screen.findByRole("alertdialog", { name: "Replace Plover 3B?" });
+    await user.click(screen.getByRole("button", { name: "Keep it loaded" }));
+    first.unmount();
+
+    const { hook } = memoryLocation({ path: "/models" });
+    render(
+      <Router hook={hook}>
+        <PrefsProvider>
+          <ApiProvider api={current?.api ?? (() => { throw new Error("no api"); })()}>
+            <Models />
+          </ApiProvider>
+        </PrefsProvider>
+      </Router>,
+    );
+    expect(await rowOf("Tern 9B")).toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  test("a manual unload of the old model during the wait, then Cancel: no note says it is still loaded", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [fakeInstance({ id: "i-other", model: plover.id, model_name: plover.name, state: "ready", in_flight: 1 })];
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" }));
+    await screen.findByRole("button", { name: "Cancel the load of Tern 9B" });
+    act(() => {
+      daemon.updateInstance("i-other", { state: "stopped" });
+    });
+    await user.click(await screen.findByRole("button", { name: "Cancel the load of Tern 9B" }));
+    await waitFor(() => expect(daemon.stops).toHaveLength(1));
+    expect(screen.queryByText("Plover 3B is still loaded.")).not.toBeInTheDocument();
+  });
+
+  test("a cancel, then an unload of the old model: the note that it is still loaded goes", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [fakeInstance({ id: "i-other", model: plover.id, model_name: plover.name, state: "ready", in_flight: 1 })];
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" }));
+    await user.click(await screen.findByRole("button", { name: "Cancel the load of Tern 9B" }));
+    expect(await screen.findByText("Plover 3B is still loaded.")).toBeInTheDocument();
+    act(() => {
+      daemon.updateInstance("i-other", { state: "stopped" });
+    });
+    await waitFor(() => expect(screen.queryByText("Plover 3B is still loaded.")).not.toBeInTheDocument());
+  });
+
+  test("a cancel answer that says the unload started names the unload in progress, and never says it is still loaded", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [fakeInstance({ id: "i-other", model: plover.id, model_name: plover.name, state: "ready", in_flight: 1 })];
+    // The unload starts at the same moment as the cancel: the answer and the list both say so.
+    const racing: FetchOf = async (input, init) => {
+      const path = new URL(input, "http://localhost").pathname;
+      if (init.method === "DELETE" && path.startsWith("/api/v1/fleet/instances/")) {
+        const id = decodeURIComponent(path.split("/").pop() ?? "");
+        daemon.updateInstance("i-other", { state: "stopping" });
+        const answer = daemon.updateInstance(id, {
+          state: "stopped",
+          replaces: { instance: "i-other", model: plover.id, model_name: plover.name, unload: "started" },
+        });
+        return new Response(JSON.stringify(answer), { status: 202, headers: { "Content-Type": "application/json" } });
+      }
+      return daemon.fetch(input, init);
+    };
+    const user = userEvent.setup();
+    await renderModels(daemon, racing);
+    await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" }));
+    await user.click(await screen.findByRole("button", { name: "Cancel the load of Tern 9B" }));
+    expect(await screen.findByText("Spork began to unload Plover 3B.")).toBeInTheDocument();
+    expect(screen.queryByText(/still loaded/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/was unloaded for this load/)).not.toBeInTheDocument();
+  });
+
+  test("a failed load after an unload, with another model loaded again, does not say that no model is loaded", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [
+      fakeInstance({
+        id: "i-bad", model: tern.id, model_name: tern.name, state: "failed",
+        replaces: { instance: "i-other", model: plover.id, model_name: plover.name, unload: "done" },
+        failure: { class: "port_in_use", code: "load_failed", message: "The port was in use.", log_tail: [], advice: null },
+      }),
+      fakeInstance({ id: "i-again", model: plover.id, model_name: plover.name, state: "ready" }),
+    ];
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "See why Tern 9B did not load" }));
+    const panel = await screen.findByRole("region", { name: "Why Tern 9B did not load" });
+    expect(within(panel).getByText("The port was in use.")).toBeInTheDocument();
+    expect(screen.queryByText(/no model is loaded/)).not.toBeInTheDocument();
+  });
+
+  test("a failed load after an unload with no model loaded says that no model is loaded", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [
+      fakeInstance({
+        id: "i-bad", model: tern.id, model_name: tern.name, state: "failed",
+        replaces: { instance: "i-other", model: plover.id, model_name: plover.name, unload: "done" },
+        failure: { class: "port_in_use", code: "load_failed", message: "The port was in use.", log_tail: [], advice: null },
+      }),
+    ];
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "See why Tern 9B did not load" }));
+    const panel = await screen.findByRole("region", { name: "Why Tern 9B did not load" });
+    expect(within(panel).getByText("Plover 3B was unloaded for this load, so no model is loaded.")).toBeInTheDocument();
+  });
+
+  test("a request whose answer is lost shows the wait the daemon took, and no failure", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [fakeInstance({ id: "i-other", model: plover.id, model_name: plover.name, state: "ready", in_flight: 1 })];
+    // The daemon takes the request, and the answer never arrives.
+    const lost: FetchOf = async (input, init) => {
+      if (init.method === "POST" && new URL(input, "http://localhost").pathname === "/api/v1/fleet/instances") {
+        await daemon.fetch(input, init);
+        throw new TypeError("The answer was lost.");
+      }
+      return daemon.fetch(input, init);
+    };
+    const user = userEvent.setup();
+    await renderModels(daemon, lost);
+    await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" }));
+    await waitFor(async () => expect(await rowOf("Tern 9B")).toHaveTextContent("Waits for 1 reply of Plover 3B"));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText("The model did not load.")).not.toBeInTheDocument();
+    expect(daemon.starts).toHaveLength(1);
+  });
+
+  test("Running model shows the model that runs during a wait", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [fakeInstance({ id: "i-other", model: plover.id, model_name: plover.name, state: "ready", in_flight: 1 })];
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" }));
+    await openSection(user, "Running model");
+    expect(screen.getByRole("group", { name: "Running model" })).toHaveTextContent("Plover 3B");
+  });
+
+  test("Running model still shows the model that runs after a cancel", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [fakeInstance({ id: "i-other", model: plover.id, model_name: plover.name, state: "ready", in_flight: 1 })];
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" }));
+    await user.click(await screen.findByRole("button", { name: "Cancel the load of Tern 9B" }));
+    await screen.findByText("Plover 3B is still loaded.");
+    await openSection(user, "Running model");
+    expect(screen.getByRole("group", { name: "Running model" })).toHaveTextContent("Plover 3B");
+  });
+
+  test("Running model still shows the model that runs after a replies_running failure", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [
+      fakeInstance({
+        id: "i-bad", model: tern.id, model_name: tern.name, state: "failed",
+        replaces: { instance: "i-other", model: plover.id, model_name: plover.name, unload: "not_started" },
+        failure: { class: "replies_running", code: "replies_running", message: "The loaded model still answered 2 requests after 30 minutes.", log_tail: [], advice: null },
+      }),
+      fakeInstance({ id: "i-other", model: plover.id, model_name: plover.name, state: "ready", in_flight: 2 }),
+    ];
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    await openSection(user, "Running model");
+    expect(screen.getByRole("group", { name: "Running model" })).toHaveTextContent("Plover 3B");
   });
 
   test("a queued load that the daemon refuses to cancel shows the failure and keeps the wait", async () => {
