@@ -2,9 +2,11 @@ import { useT, type Translate } from "../../strings";
 import { Link } from "../../ui/Link";
 import { Notice } from "../../ui/Notice";
 import { Spinner } from "../../ui/Spinner";
-import { AdviceActionModels, type Instance } from "../../api/types.gen";
+import { AdviceActionModels, InstanceReady, type Instance } from "../../api/types.gen";
 import { FailureAdvice } from "../serve/FailureAdvice";
 import { adviceOf } from "../serve/advice";
+import { isActive } from "../serve/fleet";
+import { messageOf } from "../serve/Serve";
 import { failureText } from "../serve/refusal";
 import { replacedNoteOf } from "../serve/swap";
 import { EngineLog } from "../models/EngineLog";
@@ -23,6 +25,8 @@ export interface LoadReplyProps {
   readonly wait: LoadWait;
   readonly view: WaitView;
   readonly instances: readonly Instance[];
+  /** The error of the newest cancel, or null. It says that the load did not cancel. */
+  readonly cancelError: unknown;
 }
 
 /**
@@ -30,11 +34,18 @@ export interface LoadReplyProps {
  * state of the load, and why the load stopped or failed. It does not announce
  * the state: the hidden status of the page does that.
  */
-export function LoadReply({ wait, view, instances }: LoadReplyProps) {
+export function LoadReply({ wait, view, instances, cancelError }: LoadReplyProps) {
   const t = useT();
   // The text is still in the box after a stop or a failure, unless it came from the log.
   const kept = wait.message.from === "draft" || wait.message.from === "edit";
   const keptNote = kept ? <p className={styles.quiet}>{t("chat.load.kept")}</p> : null;
+  // A cancel that failed says so. The load goes on, and the message is not sent.
+  const cancelNotice =
+    wait.started && cancelError !== null && cancelError !== undefined ? (
+      <Notice kind="failure" live title={t("models.load.cancelFailed")}>
+        {messageOf(t, cancelError)}
+      </Notice>
+    ) : null;
 
   switch (view.kind) {
     case "waiting":
@@ -93,11 +104,27 @@ export function LoadReply({ wait, view, instances }: LoadReplyProps) {
       );
     }
     case "stopped": {
+      // A load that this page started goes on when Stop could not cancel it. Nothing sent. The answer may still come.
+      // A ready model is active too, so the state of the instance is checked as well.
+      const going = view.instance !== null && view.instance.state !== InstanceReady && isActive(view.instance);
+      if (wait.started && (view.instance === null || going)) {
+        const text = view.instance === null ? t("chat.load.stopping") : t("chat.load.goesOn", { model: wait.model.name });
+        return (
+          <li className={styles.reply}>
+            <p className={styles.quiet}>
+              <Spinner size={14} /> {text}
+            </p>
+            {cancelNotice}
+            {keptNote}
+          </li>
+        );
+      }
       const note = loadedNoteOf(t, view.instance, instances);
       return (
         <li className={styles.reply}>
           <p className={styles.quiet}>{t("chat.load.stopped")}</p>
           {note === null ? null : <p className={styles.quiet}>{note}</p>}
+          {cancelNotice}
           {keptNote}
         </li>
       );

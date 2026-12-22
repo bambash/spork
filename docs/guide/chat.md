@@ -1,17 +1,43 @@
 # Chat
 
-This page shows you how to chat with a loaded model. It also shows you how to set the instructions
+This page shows you how to chat with a model on this machine. It also shows you how to set the instructions
 and the limits of a conversation, and how to edit your last message.
 
 ## Choose the model
 
 1. Open the **Chat** page.
-2. Select the model button in the message box. It shows the name of the model that answers.
-3. Select a model in the list. The next message goes to that model.
+2. Select the model button in the message box. It shows the name of the model that gets the next message.
+3. Select a model in the list.
+4. Send a message. If the model is not loaded, Spork loads it first.
 
-The list holds the loaded models. The button is off while a reply runs.
+- The loaded model is first in the list, with the badge **Loaded**.
+- Every other model shows its size and, when Spork knows it, its memory fit.
+- A model that cannot load shows the reason, and you cannot select it.
+- The line above the message box says what a send does. It names the model that Spork unloads first.
+- The button is off while a reply runs and while a message waits for a model.
+- To add a model or an engine, select **Open Models**.
 
-- While a model loads, you can send a message. Spork sends it to the model when the model is ready.
+## Wait for a model to load
+
+Spork keeps one model loaded. When you send a message to another model, Spork does these steps:
+
+1. It waits until the loaded model has finished its replies, for up to 30 minutes.
+2. It unloads the loaded model.
+3. It loads the new model with its saved launch settings.
+4. It sends your message.
+
+The place of the reply shows the current step. Your message stays in the message box until the model is ready.
+
+| If you do this during the load | Result |
+|---|---|
+| Select **Stop** while the load waits behind the loaded model | Spork cancels the load and does not send your message. The page says which model is loaded. |
+| Select **Stop** after the load has started | The load goes on, and Spork does not send your message. To stop the load, select **Unload** on the **Models** page. |
+| Open another page or another conversation | The load goes on, and Spork does not send your message. |
+| Reload the page | The load goes on. The message box is empty. |
+
+- If the loaded model is pinned, Spork asks before it unloads the model.
+- If the load fails, the page shows the reason and the next step. Your message stays in the message box.
+- The choice stays on the new model. Select **Send** to load it again.
 
 ## Set the instructions and the limits
 
@@ -40,6 +66,7 @@ Some models think before they answer. The **Thinking** switch in the message box
 - A change counts from the next message.
 - Spork saves the switch with the conversation.
 - The switch shows only for a loaded model that can turn thinking off in a request. Spork does not show it for a vLLM model.
+- To see the switch for another model, load the model first.
 
 Some models still write a short thinking block when the switch is off. Spork shows that block as it shows any thinking.
 
@@ -52,7 +79,7 @@ Some models still write a short thinking block when the switch is off. Spork sho
 
 - The new message and its reply replace the earlier ones. Spork keeps no copy of them.
 - To leave the message as it was, press Escape or select **Cancel**.
-- **Edit** is off while a reply runs and while no model is ready.
+- **Edit** is off while a reply runs, while a message waits for a model, and while no model is selected.
 - If the conversation has one message and you did not rename it, its title changes with the message.
 
 ## Use the keys
@@ -61,5 +88,5 @@ Some models still write a short thinking block when the switch is off. Spork sho
 |---|---|
 | Enter | Sends the message. |
 | Shift+Enter | Starts a new line. |
-| Escape | Closes an open panel. With no panel open, and the focus in the message box, stops a reply that runs. |
+| Escape | Closes an open panel. With no panel open, and the focus in the message box, stops a reply that runs, or a message that waits for a model. |
 | Escape, during an edit | Closes an open panel. With no panel open, and the focus in the message box, cancels the edit. |

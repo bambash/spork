@@ -28,7 +28,7 @@ function renderReply(wait: LoadWait, view: WaitView, instances: ReturnType<typeo
     <Router hook={hook}>
       <PrefsProvider>
         <ol>
-          <LoadReply wait={wait} view={view} instances={instances} />
+          <LoadReply wait={wait} view={view} instances={instances} cancelError={null} />
         </ol>
       </PrefsProvider>
     </Router>,

@@ -26,7 +26,7 @@ export interface LoadWait {
   readonly message: Outgoing;
   /** The instance to follow, as the answer gave it. Null until the answer. */
   readonly instance: Instance | null;
-  /** True when this page asked for the load. Stop then cancels it. */
+  /** True when this page asked for the load. Stop cancels it only while it waits behind the running model. */
   readonly started: boolean;
   /** True once the instance list held the instance. */
   readonly seen: boolean;
@@ -52,6 +52,10 @@ export function waitView(
   load: Pick<ModelLoad, "pending" | "failed">,
 ): WaitView {
   if (wait.instance === null) {
+    // A stop before the answer ends the wait at once: the answer may still cancel the load when it comes.
+    if (wait.stopped) {
+      return { kind: "stopped", instance: null };
+    }
     if (load.pending === null && load.failed?.model === wait.model.id) {
       return wait.stopped ? { kind: "stopped", instance: null } : { kind: "refused", failure: load.failed };
     }

@@ -100,6 +100,11 @@ describe("waitView", () => {
   it("ends the wait at once when the person stopped it, while the load goes on", () => {
     expect(waitView(waitOf({ stopped: true }), [loading], nothingPending)).toEqual({ kind: "stopped", instance: loading });
   });
+
+  it("ends the wait at once when the person stopped it before the answer, while the answer is still out", () => {
+    const pending = { pending: { model: model.id, name: model.name, replaces: null, replacePinned: false }, failed: null };
+    expect(waitView(waitOf({ instance: null, seen: false, stopped: true }), [], pending)).toEqual({ kind: "stopped", instance: null });
+  });
 });
 
 describe("loadedNoteOf", () => {

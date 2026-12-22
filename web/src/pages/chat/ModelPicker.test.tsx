@@ -1,0 +1,183 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { Router } from "wouter";
+import { memoryLocation } from "wouter/memory-location";
+
+import { ApiProvider } from "../../api/provider";
+import { PrefsProvider } from "../../app/prefs";
+import { signedInApi, type TestApi } from "../../test/api";
+import { FakeDaemon, fakeInstance, fakeModel } from "../../test/fakeDaemon";
+import { translate, type Translate } from "../../strings";
+import { ModelPicker, pickerRows, type PickerInput } from "./ModelPicker";
+
+const t: Translate = (key, vars) => translate(key, true, vars);
+
+const modelA = { ...fakeModel, id: "alpha", name: "Alpha 1B", engine: "fake", size_bytes: 6_543_000_000 };
+const modelB = { ...fakeModel, id: "bravo", name: "Bravo 3B", engine: "fake", size_bytes: 2_000_000_000 };
+const alpha = fakeInstance({ id: "i-alpha", state: "ready", model: "alpha", served_name: "alpha", model_name: "Alpha 1B" });
+
+/** The input of the rows, with nothing loaded, nothing read and no label. A test changes what it needs. */
+function input(extra: Partial<PickerInput> = {}): PickerInput {
+  return { models: [modelA, modelB], instances: [], pending: null, chosenId: null, labels: new Map(), engines: undefined, ...extra };
+}
+
+describe("pickerRows", () => {
+  test("the loaded model leads with its badge, and the other models load when the message is sent", () => {
+    const view = pickerRows(t, input({ instances: [alpha], chosenId: "alpha" }));
+    expect(view.rows.map((row) => row.id)).toEqual(["alpha", "bravo"]);
+    expect(view.rows[0]).toMatchObject({ badge: "Loaded", chosen: true, load: null, blocked: null });
+    expect(view.rows[1]).toMatchObject({ badge: null, chosen: false, load: modelB, blocked: null });
+    expect(view.line).toBe("The other models load when you send. Alpha 1B is unloaded first.");
+  });
+
+  test("with nothing loaded, the line says that the models load when the message is sent, and no row has a badge", () => {
+    const view = pickerRows(t, input());
+    expect(view.rows.every((row) => row.badge === null)).toBe(true);
+    expect(view.rows.every((row) => row.load !== null)).toBe(true);
+    expect(view.line).toBe("The models load when you send.");
+  });
+
+  test("the size and the fit label are the facts of a row", () => {
+    const view = pickerRows(t, input({ labels: new Map([["alpha", "fits"]]) }));
+    expect(view.rows[0]?.facts).toHaveLength(2);
+    expect(view.rows[0]?.facts[0]).toMatch(/^6\.1\s*GB$/);
+    expect(view.rows[0]?.facts[1]).toBe("Fits");
+    expect(view.rows[1]?.facts).toHaveLength(1);
+    expect(view.rows[1]?.facts[0]).toMatch(/^1\.9\s*GB$/);
+  });
+
+  test("a model that does not fit cannot be chosen, and the row gives the reason", () => {
+    const view = pickerRows(t, input({ labels: new Map([["bravo", "will_not_fit"]]) }));
+    expect(view.rows[1]).toMatchObject({
+      blocked: "It does not fit in the free memory or disk space of this machine with its settings.",
+      load: modelB,
+    });
+    expect(view.rows[0]?.blocked).toBeNull();
+  });
+
+  test("a model that the daemon marks unsupported cannot be chosen, with the daemon's message", () => {
+    const unsupported = {
+      ...modelB,
+      unsupported: { code: "model_unsupported", message: "This model needs a newer engine.", engine_version: "0.9.0" },
+    };
+    const view = pickerRows(t, input({ models: [modelA, unsupported] }));
+    expect(view.rows[1]?.blocked).toBe("This model needs a newer engine.");
+  });
+
+  test("a model whose engine is not working cannot be chosen, and the row names the engine", () => {
+    const view = pickerRows(t, input({ engines: new Map([["fake", { state: "failed", name: "Fake engine" }]]) }));
+    expect(view.rows.map((row) => row.blocked)).toEqual([
+      "Fake engine is not ready on this machine. Set it up on the Engines tab of the Models page.",
+      "Fake engine is not ready on this machine. Set it up on the Engines tab of the Models page.",
+    ]);
+  });
+
+  test("an engine that is not read blocks no row", () => {
+    const view = pickerRows(t, input({ engines: undefined }));
+    expect(view.rows.every((row) => row.blocked === null)).toBe(true);
+  });
+
+  test("a load that runs leads the list, and locks every other row with the reason", () => {
+    const queued = fakeInstance({
+      id: "i-queued",
+      state: "queued",
+      model: "bravo",
+      served_name: "bravo",
+      model_name: "Bravo 3B",
+      replaces: { instance: "i-alpha", model: "alpha", model_name: "Alpha 1B", unload: "not_started" },
+    });
+    const view = pickerRows(t, input({ instances: [alpha, queued], chosenId: "bravo" }));
+    expect(view.rows.map((row) => row.id)).toEqual(["bravo", "alpha"]);
+    expect(view.rows[0]).toMatchObject({ blocked: null, locked: false, chosen: true, load: null });
+    expect(view.rows[1]).toMatchObject({ blocked: "Another model is loading or unloading. Wait until it ends.", locked: true });
+    expect(view.line).toBe("Another model is loading or unloading. Wait until it ends.");
+  });
+
+  test("an instance whose model the list lacks is still a row, with its own name", () => {
+    const view = pickerRows(t, input({ models: undefined, instances: [alpha] }));
+    expect(view.rows).toHaveLength(1);
+    expect(view.rows[0]).toMatchObject({ id: "alpha", name: "Alpha 1B", badge: "Loaded", load: null });
+  });
+});
+
+/** The page's test state, closed at the end of each test. */
+let current: TestApi | null = null;
+
+afterEach(() => {
+  current?.api.stop();
+  current = null;
+});
+
+/** Renders the picker signed in to the daemon, in a menu as the box has it. */
+async function renderPicker(daemon: FakeDaemon, onChoose = vi.fn()) {
+  current = await signedInApi(daemon);
+  const { hook } = memoryLocation({ path: "/chat" });
+  return render(
+    <Router hook={hook}>
+      <PrefsProvider>
+        <ApiProvider api={current.api}>
+          <div role="menu" aria-label="Model" tabIndex={-1}>
+            <ModelPicker instances={daemon.instances} pending={null} chosenId={null} onChoose={onChoose} />
+          </div>
+        </ApiProvider>
+      </PrefsProvider>
+    </Router>,
+  );
+}
+
+describe("ModelPicker", () => {
+  test("the first row takes the focus when the rows arrive while the menu has it", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [];
+    daemon.models = [modelA, modelB];
+    await renderPicker(daemon);
+
+    const first = await screen.findByRole("menuitemradio", { name: "Alpha 1B" });
+    await waitFor(() => expect(first).toHaveFocus());
+  });
+
+  test("the arrows reach the link to Models, which goes to Models", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [alpha];
+    daemon.models = [modelA, modelB];
+    await renderPicker(daemon);
+    const user = userEvent.setup();
+
+    const link = await screen.findByRole("menuitem", { name: "Open Models" });
+    expect(link).toHaveAttribute("href", "/models");
+    screen.getByRole("menuitemradio", { name: "Alpha 1B" }).focus();
+    await user.keyboard("{End}");
+    expect(link).toHaveFocus();
+  });
+
+  test("a failed read of the models says so, and the loaded model is still a row", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [alpha];
+    daemon.refuseModelRead = { status: 503, code: "not_available", message: "The models are not read." };
+    await renderPicker(daemon);
+
+    expect(await screen.findByText("Spork could not read the models. The loaded model is still shown.")).toBeInTheDocument();
+    expect(screen.getByRole("menuitemradio", { name: "Alpha 1B" })).toBeInTheDocument();
+  });
+
+  test("a row that cannot be chosen is off, and a press on it chooses nothing", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [];
+    daemon.models = [modelA, modelB];
+    daemon.fitList = {
+      models: [{ model: "bravo", label: "will_not_fit", unavailable: null }],
+      truncated: false,
+      basis: null,
+    };
+    const onChoose = vi.fn();
+    await renderPicker(daemon, onChoose);
+    const user = userEvent.setup();
+
+    const big = await screen.findByRole("menuitemradio", { name: "Bravo 3B" });
+    await waitFor(() => expect(big).toHaveAttribute("aria-disabled", "true"));
+    expect(big).toHaveAccessibleDescription(/It does not fit in the free memory or disk space/);
+    await user.click(big);
+    expect(onChoose).not.toHaveBeenCalled();
+  });
+});

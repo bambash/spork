@@ -728,6 +728,8 @@ export class FakeDaemon {
   refusePolicy: { status: number; code: string; message: string; field: string } | null = null;
   /** The number of reads of the model list. A scan of the folders is a read. */
   modelReads = 0;
+  /** Set to refuse every read of the model list with this error. The fleet and the other routes still answer. */
+  refuseModelRead: { status: number; code: string; message: string } | null = null;
   /** The answer of the storage route. Empty by default, so the storage view shows nothing. Invented values. */
   libraryStorage: LibraryStorage = { folders: [], duplicates: [], partial: false, measured_at: "2026-01-01T00:00:00Z" };
   /** "off" answers the storage route with 503 not_available, as a daemon in demo mode. */
@@ -756,6 +758,8 @@ export class FakeDaemon {
   refuseDeleteDropsModel = false;
   /** While set, a delete (not its preview) waits for this promise before it answers. */
   deleteHold: Promise<void> | null = null;
+  /** While set, a start waits for this promise before it answers. A test releases it to get the answer. */
+  startHold: Promise<void> | null = null;
   /** The number of delete previews. */
   deletePreviews = 0;
   /** The download that the next delete previews name, or null. */
@@ -1242,6 +1246,10 @@ export class FakeDaemon {
         return this.#events(init.signal ?? undefined);
       case "GET /api/v1/models":
         this.modelReads += 1;
+        if (this.refuseModelRead !== null) {
+          const { status, code, message } = this.refuseModelRead;
+          return error(status, code, message);
+        }
         return this.#fleet(() => json(200, { models: this.models }));
       case "GET /api/v1/models/fit":
         this.fitReads += 1;
@@ -1285,6 +1293,9 @@ export class FakeDaemon {
         this.historyReads += 1;
         return json(200, { samples: this.vitals });
       case "POST /api/v1/fleet/instances":
+        if (this.startHold !== null) {
+          await this.startHold;
+        }
         return this.#fleet(() => this.#start(init.body));
       case "POST /api/v1/chat/completions":
         return this.#chat(init.body);

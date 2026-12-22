@@ -7,6 +7,7 @@ import {
   useState,
   type FormEvent,
   type KeyboardEvent,
+  type ReactNode,
   type RefObject,
 } from "react";
 
@@ -18,7 +19,7 @@ import { TextArea } from "../../ui/TextArea";
 import type { ConversationSettings } from "../../api/types.gen";
 import { BoxPanel } from "./BoxPanel";
 import { draftOf, readDraft, type SettingsDraft, type SettingsProblems } from "./chatSettings";
-import { ModelList, type ModelRow } from "./ModelChoice";
+import type { ModelRow } from "./ModelChoice";
 import { SettingsPanel } from "./SettingsPanel";
 import styles from "./MessageBox.module.css";
 
@@ -36,16 +37,16 @@ export interface MessageBoxProps {
   /** Sends the draft. Enter and the send button call it. */
   readonly onSubmit: () => void;
   readonly onStop: () => void;
-  /** The rows of the model list. The one that is chosen is the model of the ready state. */
-  readonly models: readonly ModelRow[];
+  /** Draws the model list in the panel. The page mounts it only while the panel is open, and gives it the choice. */
+  readonly picker: (onChoose: (row: ModelRow) => void) => ReactNode;
   /**
-   * The model that gets the next message, named on the button, or null for no button. True in
-   * `loading` while a load is that model: the button then shows the name and is off.
+   * The model that gets the next message, named on the button. A null name shows the button that asks for a
+   * choice. True in `loading` while a load is that model: the button then shows the name and is off.
    */
-  readonly named: { readonly name: string; readonly loading: boolean } | null;
+  readonly named: { readonly name: string | null; readonly loading: boolean };
   /** The ID of the line above the box. A waiting box describes itself by it. */
   readonly lineId: string;
-  readonly onChooseModel: (id: string) => void;
+  readonly onChooseModel: (row: ModelRow) => void;
   /** The settings of the conversation, as the daemon holds them. */
   readonly settings: ConversationSettings;
   /** Gets the settings when the panel closes with values that read. */
@@ -79,6 +80,20 @@ function badText(draft: SettingsDraft, problems: SettingsProblems): Partial<Sett
 }
 
 /**
+ * The list of the panel. The page draws it with the choice it is given. A component, so the choice is a
+ * prop, and the box's render calls no function that reads its refs.
+ */
+function PanelList({
+  draw,
+  onChoose,
+}: {
+  readonly draw: (onChoose: (row: ModelRow) => void) => ReactNode;
+  readonly onChoose: (row: ModelRow) => void;
+}) {
+  return <>{draw(onChoose)}</>;
+}
+
+/**
  * The message box: the text, and a row under it with the settings, the model
  * and the send button. A panel opens above the box, so the box keeps its place
  * at the bottom of the window.
@@ -92,7 +107,7 @@ export function MessageBox({
   waiting,
   onSubmit,
   onStop,
-  models,
+  picker,
   named,
   lineId,
   onChooseModel,
@@ -126,8 +141,8 @@ export function MessageBox({
   const { problems } = readDraft(shown, settings);
   const problem = Object.keys(problems).length > 0;
 
-  // The list closes when a reply starts, or when no model can be chosen: the button is then off or gone.
-  if (open === "model" && (busy || named === null || named.loading)) {
+  // The list closes when a reply starts, or while a load runs: the button is then off.
+  if (open === "model" && (busy || named.loading)) {
     setOpen(null);
   }
 
@@ -172,22 +187,6 @@ export function MessageBox({
     return apply;
   }, [settingsOpen, apply]);
 
-  // A row that had the focus can go while the list is open, such as when its model unloads. The focus
-  // then falls to the page, so it goes to the checked row, else to the first row.
-  useEffect(() => {
-    if (open !== "model") {
-      return;
-    }
-    const list = document.getElementById(panelId);
-    const active = document.activeElement;
-    if (list === null || list.contains(active) || (active !== null && active !== document.body)) {
-      return;
-    }
-    (list.querySelector<HTMLElement>('[aria-checked="true"]') ?? list.querySelector<HTMLElement>('[role="menuitemradio"]'))?.focus({
-      preventScroll: true,
-    });
-  }, [models, open, panelId]);
-
   const toggleModels = (): void => {
     if (open === "model") {
       closeModels(true);
@@ -205,9 +204,9 @@ export function MessageBox({
   };
 
   // A choice closes the list and gives the focus back to the button. The page then changes the model.
-  const chooseModel = (id: string): void => {
+  const chooseModel = (row: ModelRow): void => {
     closeModels(true);
-    onChooseModel(id);
+    onChooseModel(row);
   };
 
   // Enter sends, and Shift+Enter makes a new line. An Enter that ends the
@@ -241,7 +240,7 @@ export function MessageBox({
       {/* The panels come before the form, so Tab from their last control goes to the box. Enter in them sends nothing. */}
       {open === "model" ? (
         <BoxPanel id={panelId} label={t("chat.model.label")} role="menu" side="end" trigger={modelButton} onClose={closeModels}>
-          <ModelList rows={models} onChoose={chooseModel} />
+          <PanelList draw={picker} onChoose={chooseModel} />
         </BoxPanel>
       ) : null}
       {settingsOpen ? (
@@ -307,25 +306,23 @@ export function MessageBox({
                   </span>
                 </>
               ) : null}
-              {named === null ? null : (
-                <Button
-                  ref={modelButton}
-                  size="small"
-                  variant="quiet"
-                  className={styles.model}
-                  disabled={busy || named.loading}
-                  icon={<IconModel size={16} className={styles.modelIcon} />}
-                  title={named.name}
-                  aria-label={t("chat.model.button", { name: named.name })}
-                  aria-haspopup="menu"
-                  aria-expanded={open === "model"}
-                  aria-controls={open === "model" ? panelId : undefined}
-                  onClick={toggleModels}
-                >
-                  <span className={styles.name}>{named.name}</span>
-                  <IconChevronDown size={16} />
-                </Button>
-              )}
+              <Button
+                ref={modelButton}
+                size="small"
+                variant="quiet"
+                className={styles.model}
+                disabled={busy || named.loading}
+                icon={<IconModel size={16} className={styles.modelIcon} />}
+                title={named.name ?? t("chat.model.none")}
+                aria-label={named.name === null ? t("chat.model.none") : t("chat.model.button", { name: named.name })}
+                aria-haspopup="menu"
+                aria-expanded={open === "model"}
+                aria-controls={open === "model" ? panelId : undefined}
+                onClick={toggleModels}
+              >
+                <span className={styles.name}>{named.name ?? t("chat.model.none")}</span>
+                <IconChevronDown size={16} />
+              </Button>
               <div className={styles.send}>
                 {/* One button for both: the focus stays on it from Send to Stop and back. */}
                 {busy ? (

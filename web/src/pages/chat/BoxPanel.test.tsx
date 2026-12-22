@@ -103,4 +103,23 @@ describe("BoxPanel", () => {
     );
     expect(screen.getByRole("menuitemradio", { name: "Second" })).toHaveFocus();
   });
+
+  test("a menu with no row yet takes the focus itself, and keeps it when the rows come", () => {
+    const { rerender } = render(
+      <BoxPanel id="list" label="List" role="menu" side="start" trigger={createRef<HTMLButtonElement>()} onClose={vi.fn()}>
+        <p>Reading the models.</p>
+      </BoxPanel>,
+    );
+    expect(screen.getByRole("menu", { name: "List" })).toHaveFocus();
+
+    rerender(
+      <BoxPanel id="list" label="List" role="menu" side="start" trigger={createRef<HTMLButtonElement>()} onClose={vi.fn()}>
+        <button type="button" role="menuitemradio" aria-checked="false">
+          First
+        </button>
+      </BoxPanel>,
+    );
+    // The rows arrive after the focus went in: the list itself moves the focus to them (ModelPicker does it).
+    expect(screen.getByRole("menu", { name: "List" })).toHaveFocus();
+  });
 });
