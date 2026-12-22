@@ -3,6 +3,8 @@ package gateway_test
 import (
 	"bufio"
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -32,7 +34,12 @@ func graceRig(t *testing.T, change ...func(*gateway.Options)) (*rig, *gatewaytes
 
 // requestHead is the head of a chat request with a body of length bytes.
 func requestHead(port, length int) string {
-	return "POST /v1/chat/completions HTTP/1.1\r\n" +
+	return requestHeadAt("/v1/chat/completions", port, length)
+}
+
+// requestHeadAt is the head of a request with a JSON body of length bytes to path.
+func requestHeadAt(path string, port, length int) string {
+	return "POST " + path + " HTTP/1.1\r\n" +
 		"Host: 127.0.0.1:" + strconv.Itoa(port) + "\r\n" +
 		"Content-Type: application/json\r\n" +
 		"Content-Length: " + strconv.Itoa(length) + "\r\n\r\n"
@@ -115,7 +122,8 @@ func TestASlowBodyOfARefusedRequestIsEnded(t *testing.T) {
 	if _, err := io.WriteString(conn, requestHead(r.port, 100)+"0123456789"); err != nil {
 		t.Fatal(err)
 	}
-	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	br := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(br, nil)
 	if err != nil {
 		t.Fatalf("the connection did not end within five seconds: %v", err)
 	}
@@ -123,31 +131,86 @@ func TestASlowBodyOfARefusedRequestIsEnded(t *testing.T) {
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", resp.StatusCode)
 	}
+	if _, err := io.ReadAll(resp.Body); err != nil {
+		t.Fatalf("read the answer: %v", err)
+	}
+	// After the answer the connection is closed: the next read gets EOF.
+	if _, err := br.ReadByte(); !errors.Is(err, io.EOF) {
+		t.Errorf("after the answer the connection gave %v, want EOF", err)
+	}
 	if n := len(e.Requests()); n != 0 {
 		t.Errorf("the engine saw %d requests", n)
 	}
 }
 
-// A reply can take longer than the body grace. The body arrives in time, and
-// the engine waits four graces before the last event. The reply arrives
-// whole, both for a body with a length and for a chunked body. A read deadline
-// that is not cleared after the body would end the reply.
-func TestAReplyMayTakeLongerThanTheBodyGrace(t *testing.T) {
-	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.ReadAll(r.Body)
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.WriteHeader(http.StatusOK)
-		_, _ = io.WriteString(w, "data: first\n\n")
-		w.(http.Flusher).Flush()
-		time.Sleep(4 * slowGrace)
-		_, _ = io.WriteString(w, "data: last\n\n")
-	}))
-	t.Cleanup(slow.Close)
-	r := newRig(t, []gateway.Target{{
-		InstanceID: "inst-1", ModelID: model, Names: []string{model},
-		Endpoint: engine.Endpoint{BaseURL: slow.URL, Key: engine.NewSecret(gatewaytest.Key)},
-	}}, func(o *gateway.Options) { o.BodyGrace = slowGrace })
+// A slow body that is refused by its route ends in the Anthropic shape too.
+func TestASlowBodyIsEndedInTheAnthropicShape(t *testing.T) {
+	r, e := graceRig(t)
+	conn := dial(t, r.port)
+	if _, err := io.WriteString(conn, requestHeadAt("/v1/messages", r.port, 100)+"0123456789"); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("read the answer: %v", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusRequestTimeout {
+		t.Fatalf("status = %d: %s", resp.StatusCode, body)
+	}
+	var shape struct {
+		Type  string `json:"type"`
+		Error struct {
+			Type string `json:"type"`
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(body, &shape); err != nil {
+		t.Fatalf("the answer is not JSON: %v: %s", err, body)
+	}
+	if shape.Type != "error" || shape.Error.Type == "" || shape.Error.Code != "request_timeout" {
+		t.Errorf("the answer = %s, want the Anthropic error shape with the code request_timeout", body)
+	}
+	if n := len(e.Requests()); n != 0 {
+		t.Errorf("the engine saw %d requests", n)
+	}
+}
 
+// A request with a body that is answered leaves its connection open for the
+// next request. The test dials once, so both requests use the same connection.
+func TestASecondRequestOnTheConnectionIsAnswered(t *testing.T) {
+	r, e := graceRig(t)
+	conn := dial(t, r.port)
+	br := bufio.NewReader(conn)
+	body := chatBody(model, false, 4)
+	for i := range 2 {
+		if _, err := io.WriteString(conn, requestHead(r.port, len(body))+body); err != nil {
+			t.Fatalf("request %d: %v", i+1, err)
+		}
+		resp, err := http.ReadResponse(br, nil)
+		if err != nil {
+			t.Fatalf("request %d: read the answer: %v", i+1, err)
+		}
+		data, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("request %d: status = %d: %s", i+1, resp.StatusCode, data)
+		}
+	}
+	if n := len(e.Requests()); n != 2 {
+		t.Errorf("the engine saw %d requests, want 2", n)
+	}
+}
+
+// A reply can take longer than the body grace. The body arrives in time, and
+// the engine holds its last event until the test releases it. The test waits
+// one whole grace after the first event, so the grace has passed when the
+// reply continues. The reply arrives whole, both for a body with a length and
+// for a chunked body. A read deadline that is not cleared after the body would
+// end the reply.
+func TestAReplyMayTakeLongerThanTheBodyGrace(t *testing.T) {
+	const grace = time.Second
 	body := chatBody(model, true, 4)
 	tests := []struct {
 		name    string
@@ -155,6 +218,30 @@ func TestAReplyMayTakeLongerThanTheBodyGrace(t *testing.T) {
 	}{{"a body with a length", false}, {"a chunked body", true}}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			release := make(chan struct{})
+			slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.ReadAll(r.Body)
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, "data: first\n\n")
+				w.(http.Flusher).Flush()
+				<-release
+				_, _ = io.WriteString(w, "data: last\n\n")
+			}))
+			t.Cleanup(slow.Close)
+			// Registered after slow.Close, so it runs first and frees the handler.
+			t.Cleanup(func() {
+				select {
+				case <-release:
+				default:
+					close(release)
+				}
+			})
+			r := newRig(t, []gateway.Target{{
+				InstanceID: "inst-1", ModelID: model, Names: []string{model},
+				Endpoint: engine.Endpoint{BaseURL: slow.URL, Key: engine.NewSecret(gatewaytest.Key)},
+			}}, func(o *gateway.Options) { o.BodyGrace = grace })
+
 			req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, r.base+"/v1/chat/completions", nil)
 			if err != nil {
 				t.Fatal(err)
@@ -169,12 +256,22 @@ func TestAReplyMayTakeLongerThanTheBodyGrace(t *testing.T) {
 				t.Fatalf("send: %v", err)
 			}
 			defer resp.Body.Close()
-			data, err := io.ReadAll(resp.Body)
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("status = %d", resp.StatusCode)
+			}
+			br := bufio.NewReader(resp.Body)
+			if first := readEvent(t, br); !strings.Contains(first, "data: first") {
+				t.Fatalf("first event = %q", first)
+			}
+			// The one real wait of this test: the grace passes while the reply is held.
+			time.Sleep(grace)
+			close(release)
+			data, err := io.ReadAll(br)
 			if err != nil {
 				t.Fatalf("read the reply: %v", err)
 			}
-			if resp.StatusCode != http.StatusOK || !strings.Contains(string(data), "data: last") {
-				t.Fatalf("status %d, reply %q: the reply was cut", resp.StatusCode, data)
+			if !strings.Contains(string(data), "data: last") {
+				t.Fatalf("the reply was cut before its last event: %q", data)
 			}
 		})
 	}

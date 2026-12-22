@@ -79,3 +79,42 @@ func TestNoReadDeadlineWithoutABody(t *testing.T) {
 		t.Error("a request with a body set no read deadline")
 	}
 }
+
+// TestReadBodyMovesTheDeadlineAndClearsIt reads a body of 128 KiB through
+// readBody. The deadlines that the writer records must move later as the bytes
+// arrive, and the last one must be the zero time, which clears the deadline.
+// Without pacedBody no deadline is recorded, and without the reset the last
+// one is not zero.
+func TestReadBodyMovesTheDeadlineAndClearsIt(t *testing.T) {
+	g, err := New(Options{Targets: noTargets{}, Logger: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+	const size = 128 << 10
+	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(make([]byte, size)))
+	body, p := g.readBody(w, r)
+	if p != nil {
+		t.Fatalf("readBody refused the body: %s", p.message)
+	}
+	if len(body) != size {
+		t.Fatalf("readBody returned %d bytes, want %d", len(body), size)
+	}
+	d := w.deadlines
+	if len(d) < 3 {
+		t.Fatalf("deadlines set = %d, want one for each read and the reset", len(d))
+	}
+	if !d[len(d)-1].IsZero() {
+		t.Errorf("the last deadline is %v, want the zero time that clears it", d[len(d)-1])
+	}
+	for i := 1; i < len(d)-1; i++ {
+		if d[i].Before(d[i-1]) {
+			t.Errorf("deadline %d is earlier than deadline %d", i, i-1)
+		}
+	}
+	// The read that ends the body sees all 128 KiB, so the deadline before
+	// the reset is two seconds after the first one.
+	if got := d[len(d)-2].Sub(d[0]); got != 2*time.Second {
+		t.Errorf("after 128 KiB the deadline moved %v, want 2s", got)
+	}
+}
