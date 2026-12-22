@@ -38,11 +38,17 @@ const (
 	// FailSlow makes the load take ten times as long and the engine write
 	// ten times as slowly.
 	FailSlow Failure = "slow"
+	// FailStop is a healthy engine whose stop the demo reports as failed. The
+	// engine itself behaves as with FailNone.
+	FailStop Failure = "stop"
+	// FailLoadStop makes the load fail as FailLoad does, and the demo reports
+	// the stop after it as failed.
+	FailLoadStop Failure = "load-stop"
 )
 
 // Failures returns every value of Failure, with FailNone first.
 func Failures() []Failure {
-	return []Failure{FailNone, FailLoad, FailCrash, FailRefuse, FailSlow}
+	return []Failure{FailNone, FailLoad, FailCrash, FailRefuse, FailSlow, FailStop, FailLoadStop}
 }
 
 // The exit codes of the fake engine process.
@@ -210,6 +216,10 @@ func NewServer(cfg Config) (*Server, error) {
 	switch cfg.Fail {
 	case "":
 		cfg.Fail = FailNone
+	case FailStop:
+		cfg.Fail = FailNone
+	case FailLoadStop:
+		cfg.Fail = FailLoad
 	case FailNone, FailLoad, FailCrash, FailSlow:
 	case FailRefuse:
 		return nil, ErrRefused
