@@ -52,7 +52,7 @@ func TestModeRecordText(t *testing.T) {
 // group that the file had at the time of each change.
 type fakeMode struct {
 	mode fs.FileMode
-	gid  int
+	gid  uint32
 
 	acl    bool
 	aclErr error
@@ -68,7 +68,7 @@ type fakeMode struct {
 	calls []string
 }
 
-func (m *fakeMode) stat() (fs.FileMode, int, error) {
+func (m *fakeMode) stat() (fs.FileMode, uint32, error) {
 	m.calls = append(m.calls, "stat")
 	return m.mode, m.gid, nil
 }
@@ -78,7 +78,7 @@ func (m *fakeMode) hasAccessList() (bool, error) {
 	return m.acl, m.aclErr
 }
 
-func (m *fakeMode) chown(gid int) error {
+func (m *fakeMode) chown(gid uint32) error {
 	m.calls = append(m.calls, fmt.Sprintf("chown %d", gid))
 	if !m.canChown {
 		return errors.New("the group cannot be set")
@@ -113,7 +113,7 @@ func TestApplyMode(t *testing.T) {
 		wantErr error
 		// wantChmodWithGid is the group that every chmod to a wider mode
 		// must have had. Zero means the case has no such check.
-		wantChmodWithGid int
+		wantChmodWithGid uint32
 	}{
 		{name: "same group", file: fakeMode{mode: 0o600, gid: 100},
 			want: modeRecord{mode: 0o640, gid: 100, hasGroup: true}, mode: 0o640, wantChmodWithGid: 100},
@@ -160,14 +160,13 @@ func TestApplyMode(t *testing.T) {
 
 // checkWideChmods checks that each chmod to a mode wider than 0600 happened
 // when the file had the group gid. The fake records that group in each call.
-func checkWideChmods(t *testing.T, calls []string, gid int) {
+func checkWideChmods(t *testing.T, calls []string, gid uint32) {
 	t.Helper()
 	for _, call := range calls {
 		if !strings.HasPrefix(call, "chmod") {
 			continue
 		}
-		var mode uint32
-		var got int
+		var mode, got uint32
 		if _, err := fmt.Sscanf(call, "chmod %o gid %d", &mode, &got); err != nil {
 			t.Fatalf("unreadable call %q", call)
 		}

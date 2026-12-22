@@ -68,7 +68,7 @@ type fdMode struct {
 	f *os.File
 }
 
-func (m fdMode) stat() (fs.FileMode, int, error) {
+func (m fdMode) stat() (fs.FileMode, uint32, error) {
 	info, err := m.f.Stat()
 	if err != nil {
 		return 0, 0, err
@@ -77,15 +77,15 @@ func (m fdMode) stat() (fs.FileMode, int, error) {
 	if !ok {
 		return 0, 0, errors.New("the file has no owner information")
 	}
-	return info.Mode().Perm(), int(st.Gid), nil
+	return info.Mode().Perm(), st.Gid, nil
 }
 
 func (m fdMode) hasAccessList() (bool, error) {
 	return hasAccessList(m.f)
 }
 
-func (m fdMode) chown(gid int) error {
-	return m.f.Chown(-1, gid)
+func (m fdMode) chown(gid uint32) error {
+	return m.f.Chown(-1, int(gid))
 }
 
 func (m fdMode) chmod(mode fs.FileMode) error {

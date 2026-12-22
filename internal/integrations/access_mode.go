@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -35,7 +36,7 @@ var errModeDiffers = errors.New("the mode or the group after the change is not t
 // group is the form of an older build: the group is not known.
 type modeRecord struct {
 	mode     fs.FileMode // the nine permission bits
-	gid      int
+	gid      uint32
 	hasGroup bool
 }
 
@@ -70,19 +71,19 @@ func parseModeRecord(text string) (modeRecord, error) {
 		return modeRecord{}, errUnknownRecord
 	}
 	gid, err := strconv.ParseUint(gidDigits, 10, 32)
-	if err != nil {
+	if err != nil || gid > math.MaxUint32 {
 		return modeRecord{}, errUnknownRecord
 	}
-	r.gid, r.hasGroup = int(gid), true
+	r.gid, r.hasGroup = uint32(gid), true
 	return r, nil
 }
 
 // modeFile is an open file, with its mode and its group. Every change goes
 // through the open file, so no path is followed.
 type modeFile interface {
-	stat() (mode fs.FileMode, gid int, err error)
+	stat() (mode fs.FileMode, gid uint32, err error)
 	hasAccessList() (bool, error)
-	chown(gid int) error
+	chown(gid uint32) error
 	chmod(mode fs.FileMode) error
 }
 
