@@ -7,22 +7,44 @@ import { IconRetry } from "../../ui/icons";
 import { Notice } from "../../ui/Notice";
 import { Spinner } from "../../ui/Spinner";
 import type { ClipboardWriter } from "../../ui/useCopy";
+import type { ChatPromptProgress } from "../../api/types.gen";
 import { messageOf } from "../serve/Serve";
 import { splitThinking, type ChatOutcome } from "./chatStream";
 import { CopyButton } from "./CopyButton";
 import type { Exchange } from "./exchange";
 import { Markdown } from "./Markdown";
+import { percentOf } from "./ReadingStatus";
 import styles from "./ExchangeView.module.css";
 
 // The line under a reply: the wait, the speed, the reason it stopped, or the failure.
 // A restored reply has no live announcement, and a stored failure has no text.
-function replyNote(t: Translate, outcome: ChatOutcome | "streaming", waiting: boolean, restored: boolean): ReactNode {
+// While the engine reads the prompt, the wait shows how much it has read. The
+// line is silent for a screen reader: ReadingStatus speaks it instead.
+function replyNote(
+  t: Translate,
+  outcome: ChatOutcome | "streaming",
+  waiting: boolean,
+  restored: boolean,
+  reading: ChatPromptProgress | null,
+): ReactNode {
   if (outcome === "streaming") {
-    return waiting ? (
+    if (!waiting) {
+      return null;
+    }
+    return reading === null ? (
       <p className={styles.quiet}>
         <Spinner size={14} /> {t("chat.waiting")}
       </p>
-    ) : null;
+    ) : (
+      <p className={styles.quiet} aria-live="off">
+        <Spinner size={14} />{" "}
+        {t("chat.reading", {
+          percent: percentOf(reading),
+          read: formatAmount(reading.processed),
+          total: formatAmount(reading.total),
+        })}
+      </p>
+    );
   }
   switch (outcome.kind) {
     case "done":
@@ -83,6 +105,8 @@ export interface ExchangeViewProps {
   readonly last: boolean;
   /** True while no action can send: a reply streams, an edit is open, or nothing can be sent. */
   readonly streaming: boolean;
+  /** How much of the prompt the engine has read, for the reply that streams. Null otherwise. */
+  readonly reading: ChatPromptProgress | null;
   readonly onEdit: (exchange: Exchange) => void;
   readonly onSendAgain: (exchange: Exchange) => void;
   readonly onTryAgain: (exchange: Exchange) => void;
@@ -97,6 +121,7 @@ export const ExchangeView = memo(function ExchangeView({
   exchange,
   last,
   streaming,
+  reading,
   onEdit,
   onSendAgain,
   onTryAgain,
@@ -156,7 +181,7 @@ export const ExchangeView = memo(function ExchangeView({
               <Markdown text={parts.reply} />
             </div>
           ) : null}
-          {replyNote(t, exchange.outcome, live && !hasReply && thinking === "", restored)}
+          {replyNote(t, exchange.outcome, live && !hasReply && thinking === "", restored, reading)}
           {!live && hasReply ? (
             <div className={styles.actions} data-shown={last || undefined}>
               <CopyButton text={parts.reply} target={replyRef} clipboard={clipboard} />

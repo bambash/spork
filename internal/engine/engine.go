@@ -196,6 +196,12 @@ func APIForPath(path string) (API, bool) {
 	return "", false
 }
 
+// FeaturePromptProgress means that a streamed chat request can carry
+// "return_progress": true, and that the engine then reports how much of the
+// prompt it has read. An adapter sets it only when the build is known to
+// take the field.
+const FeaturePromptProgress = "prompt-progress"
+
 // Capabilities is what one build of an engine can do.
 type Capabilities struct {
 	// Options are the option names that the build accepts, without the

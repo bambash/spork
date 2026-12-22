@@ -100,6 +100,7 @@ Repository: [devjeonghwan/vllm-for-rtx-spark](https://github.com/devjeonghwan/vl
 | FN-66 | The port's install script fails on Windows PowerShell 5.1. | Measured | Managed install performs the steps itself. |
 | FN-67 | Without a fixed KV cache size the engine takes the whole GPU. With one, two small models can share. | Measured | Admission: exclusive or budgeted. |
 | FN-82 | A chat request with `reasoning_effort` set to `none` sets `enable_thinking` to false for the chat template (0.32.0). No route renders a chat request with that field. | Upstream | Chat shows no **Thinking** switch for a vLLM model. |
+| FN-83 | A streamed chat request with `return_progress: true` makes the engine send `prompt_progress` (`total`, `cache`, `processed`, `time_ms`) in the chunks before the first token. Basalt sends it from v0.5.0 and llama.cpp from 2025-09-06. No such field was found in the source of the vLLM port. | Upstream | Each adapter takes the feature from an option that is newer than the field: `health-loading` for Basalt, which is absent in v0.7.0, and `cache-ram` for llama.cpp. The page asks for the reports only for an instance that has the feature, and shows them only as the engine reports them. |
 
 ## Serving in general
 

@@ -527,3 +527,17 @@ func TestAnEngineTakenOverGetsTheThinkingSwitch(t *testing.T) {
 		})
 	}
 }
+
+// The flag that says whether the engine reports the prompt is saved with the
+// instance, so a daemon restart keeps it.
+func TestThePromptProgressFlagSurvivesARestart(t *testing.T) {
+	first := newHarness(t)
+	ready, _ := readyThenClosed(first)
+	if !ready.ReportsPromptProgress {
+		t.Fatal("the instance does not report the prompt before the restart")
+	}
+	second := first.restart()
+	if got := second.get(ready.ID); got.State != apitypes.InstanceReady || !got.ReportsPromptProgress {
+		t.Errorf("after the restart: state %s, reports the prompt %v; want ready and true", got.State, got.ReportsPromptProgress)
+	}
+}
