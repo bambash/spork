@@ -215,6 +215,8 @@ A change that needs the prep state or the engine records while Spork cannot read
 
 `POST /api/v1/fleet/instances` takes `replace`, the ID of the loaded instance. Spork answers 202 with the state `queued`, waits until the replies end, unloads that model, and loads the new one. `DELETE` on the new ID cancels it.
 
+`DELETE /api/v1/fleet/instances/{id}?while=queued` cancels only a load that is still queued. In any other state it stops nothing and answers with the instance as it is. Any other value of `while`, a repeated parameter, and a query that cannot be read answer 400 `invalid_request` and stop nothing.
+
 | Code | Status | Meaning |
 |---|---|---|
 | `busy` | 409 | Another instance has the place. A replacement is refused with it when the named instance is not the loaded one. The detail `instance` is the ID of the instance. |

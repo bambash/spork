@@ -4339,6 +4339,13 @@ export interface InstanceLogResponse {
  */
 export const InstanceLogLinesParameter = "lines";
 /**
+ * InstanceStopWhileParameter is the name of the query parameter of the stop
+ * route that limits the stop to a load that is still queued. Its one value is
+ * the state queued. In any other state the route stops nothing and answers
+ * with the instance as it is.
+ */
+export const InstanceStopWhileParameter = "while";
+/**
  * InstanceLogDefaultLines is the number of lines that the log route
  * sends when the request names none.
  */

@@ -42,6 +42,10 @@ type stubFleet struct {
 	stopOut apitypes.Instance
 	stopErr error
 
+	// canceled lists the IDs of CancelLoad calls. CancelLoad answers with
+	// stopOut and stopErr, as RequestStop does.
+	canceled []string
+
 	logAsked []logCall
 	logOut   []string
 	logErr   error
@@ -98,6 +102,13 @@ func (s *stubFleet) RequestStop(id string) (apitypes.Instance, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.stopped = append(s.stopped, id)
+	return s.stopOut, s.stopErr
+}
+
+func (s *stubFleet) CancelLoad(id string) (apitypes.Instance, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.canceled = append(s.canceled, id)
 	return s.stopOut, s.stopErr
 }
 
@@ -559,6 +570,76 @@ func TestInstanceStopThatFails(t *testing.T) {
 	stub.stopErr = fleet.ErrClosed
 	rec := h.serve(request(http.MethodDelete, "/api/v1/fleet/instances/i-abcd2345", withBearer(h.token)))
 	wantError(t, rec, http.StatusInternalServerError, apitypes.CodeInternalError)
+}
+
+// TestInstanceStopWhileQueued: the parameter while=queued cancels only a load
+// that is queued. Any other value is refused, and stops nothing. The plain
+// route still stops an instance.
+func TestInstanceStopWhileQueued(t *testing.T) {
+	const path = "/api/v1/fleet/instances/i-abcd2345"
+	t.Run("a queued load is canceled", func(t *testing.T) {
+		h, stub := newFleetHarness(t)
+		stub.stopOut = stubInstance(apitypes.InstanceStopping)
+		rec := h.serve(request(http.MethodDelete, path+"?while=queued", withBearer(h.token)))
+		wantStatus(t, rec, http.StatusAccepted)
+		if !reflect.DeepEqual(stub.canceled, []string{"i-abcd2345"}) || len(stub.stopped) != 0 {
+			t.Errorf("canceled = %q, stopped = %q, want the cancel of i-abcd2345 only", stub.canceled, stub.stopped)
+		}
+	})
+	t.Run("another state is left alone", func(t *testing.T) {
+		h, stub := newFleetHarness(t)
+		stub.stopOut = stubInstance(apitypes.InstanceReady)
+		rec := h.serve(request(http.MethodDelete, path+"?while=queued", withBearer(h.token)))
+		wantStatus(t, rec, http.StatusOK)
+		if got := decode[apitypes.Instance](t, rec); !reflect.DeepEqual(got, stub.stopOut) {
+			t.Errorf("instance = %+v, want %+v", got, stub.stopOut)
+		}
+	})
+	t.Run("an unknown instance", func(t *testing.T) {
+		h, stub := newFleetHarness(t)
+		stub.stopErr = &fleet.Error{Code: apitypes.CodeInstanceNotFound, Message: "Spork knows no instance with this ID.",
+			Detail: map[string]any{"instance": "i-abcd2345"}}
+		rec := h.serve(request(http.MethodDelete, path+"?while=queued", withBearer(h.token)))
+		wantError(t, rec, http.StatusNotFound, apitypes.CodeInstanceNotFound)
+	})
+	t.Run("another value is refused", func(t *testing.T) {
+		for _, query := range []string{
+			"?while=ready", "?while=", "?while=Queued",
+			// A query that cannot be parsed: url.Query would drop the pair.
+			"?while=%zz", "?while=queued;", "?while=ready;x=1",
+			// A repeated parameter: the first value is not the only one.
+			"?while=queued&while=ready",
+			// A query that cannot be parsed, with no while in it.
+			"?lines=%zz",
+		} {
+			t.Run(query, func(t *testing.T) {
+				h, stub := newFleetHarness(t)
+				rec := h.serve(request(http.MethodDelete, path+query, withBearer(h.token)))
+				wantError(t, rec, http.StatusBadRequest, apitypes.CodeInvalidRequest)
+				if len(stub.canceled) != 0 || len(stub.stopped) != 0 {
+					t.Errorf("the fleet was called: %d cancels, %d stops", len(stub.canceled), len(stub.stopped))
+				}
+			})
+		}
+	})
+	t.Run("a well-formed other parameter is a plain stop", func(t *testing.T) {
+		h, stub := newFleetHarness(t)
+		stub.stopOut = stubInstance(apitypes.InstanceStopping)
+		rec := h.serve(request(http.MethodDelete, path+"?other=1", withBearer(h.token)))
+		wantStatus(t, rec, http.StatusAccepted)
+		if !reflect.DeepEqual(stub.stopped, []string{"i-abcd2345"}) || len(stub.canceled) != 0 {
+			t.Errorf("stopped = %q, canceled = %q, want the stop only", stub.stopped, stub.canceled)
+		}
+	})
+	t.Run("the plain route stops", func(t *testing.T) {
+		h, stub := newFleetHarness(t)
+		stub.stopOut = stubInstance(apitypes.InstanceStopping)
+		rec := h.serve(request(http.MethodDelete, path, withBearer(h.token)))
+		wantStatus(t, rec, http.StatusAccepted)
+		if !reflect.DeepEqual(stub.stopped, []string{"i-abcd2345"}) || len(stub.canceled) != 0 {
+			t.Errorf("stopped = %q, canceled = %q, want the stop of i-abcd2345 only", stub.stopped, stub.canceled)
+		}
+	})
 }
 
 func TestInstanceRoutesRefuseAnIDThatIsNoName(t *testing.T) {
