@@ -36,18 +36,23 @@ const (
 // and that the engine needs at its first matrix product (FN-32).
 func cublasLibraries() []string { return []string{"cublas64_13.dll", "cublasLt64_13.dll"} }
 
+// pythonExecutable returns the Python of the environment in root. Windows has
+// its own layout, and every other system has the Unix one, as in
+// executableNameForGOOS.
 func pythonExecutable(root, goos string) string {
-	if goos == "linux" {
-		return filepath.Join(root, ".venv", "bin", "python")
+	if goos == "windows" {
+		return filepath.Join(root, ".venv", "Scripts", "python.exe")
 	}
-	return filepath.Join(root, ".venv", "Scripts", "python.exe")
+	return filepath.Join(root, ".venv", "bin", "python")
 }
 
+// visionExecutable returns the file name of the vision sidecar, by the rule of
+// pythonExecutable.
 func visionExecutable(goos string) string {
-	if goos == "linux" {
-		return "basalt-vision"
+	if goos == "windows" {
+		return "basalt-vision.exe"
 	}
-	return "basalt-vision.exe"
+	return "basalt-vision"
 }
 
 // versionPattern is the text of a version: three numbers, an optional "v" in

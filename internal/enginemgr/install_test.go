@@ -60,11 +60,23 @@ func (fx *fixture) assertNothingWritten(defaultID string) {
 	}
 }
 
+// readBasaltTestdata returns a fixture of the Basalt adapter. The answers of
+// the doctor are real output, so the install tests read the same files.
+func readBasaltTestdata(t *testing.T, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "engine", "basalt", "testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
 func newLinuxFixture(t *testing.T) *fixture {
 	t.Helper()
 	fx := newFixture(t)
 	const platform = "linux-x64"
 	fx.opts.Platform = platform
+	fx.runner.python = ".venv/bin/python"
 	channel := fx.opts.Channels[0].(basaltChannel)
 	channel.adapter = basalt.New(basalt.Options{GOOS: "linux", Runner: versionRunner{version: testVersion}, Environ: func() []string { return nil }})
 	fx.opts.Channels[0] = channel
@@ -118,6 +130,9 @@ func TestInstallLinuxBasalt(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	if _, err := os.Stat(filepath.Join(final, ".venv", "Scripts")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("Linux install made the Windows Python folder: %v", err)
+	}
 	if _, err := os.Stat(filepath.Join(final, "bin", "libcublas.so.13")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("Linux install copied a cuBLAS library: %v", err)
 	}
@@ -154,6 +169,9 @@ func TestInstallLinuxReportsDoctorFailure(t *testing.T) {
 	}
 	fx := newLinuxFixture(t)
 	fx.runner.doctorExit = 1
+	// The cuBLAS check is fine here, so the failure is not the cuBLAS one.
+	fx.runner.doctorStdout = []byte(`{"checks":[{"id":"gpu","status":"fail","message":"invented: GPU not found"},` +
+		`{"id":"cublas","status":"ok","message":"invented: cuBLAS loaded"}]}` + "\n")
 	in := fx.installer()
 	_, err := in.Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion})
 	if err != nil {
@@ -172,7 +190,8 @@ func TestInstallLinuxReportsMissingCublas(t *testing.T) {
 	}
 	fx := newLinuxFixture(t)
 	fx.runner.doctorExit = 1
-	fx.runner.extraTail = []string{"error: libcublas.so.13 not found"}
+	// The answer is the real output of the doctor with cuBLAS missing.
+	fx.runner.doctorStdout = []byte(readBasaltTestdata(t, "doctor-cublas-fail.json"))
 	in := fx.installer()
 	_, err := in.Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion})
 	if err != nil {
@@ -184,6 +203,30 @@ func TestInstallLinuxReportsMissingCublas(t *testing.T) {
 	}
 	if !strings.Contains(end.Message, "libcublas.so.13") || !strings.Contains(end.Message, "ldconfig") {
 		t.Errorf("message = %q, want the Linux loader fix", end.Message)
+	}
+	fx.assertNothingWritten("c-old")
+}
+
+// TestInstallLinuxRefusesTheWindowsPython makes "sync" leave only the Windows
+// Python. The copy on Linux has no Python of its own, so the install refuses
+// it before the copy is kept.
+func TestInstallLinuxRefusesTheWindowsPython(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Linux executable bits are not available on Windows")
+	}
+	fx := newLinuxFixture(t)
+	fx.runner.python = ".venv/Scripts/python.exe"
+	in := fx.installer()
+	_, err := in.Install(t.Context(), "basalt", apitypes.EngineInstallRequest{Version: testVersion})
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := fx.wait()
+	if end.State != apitypes.EngineInstallFailed || end.FailedStep != apitypes.EngineInstallStepRegister || end.Code != apitypes.InstallFailureCopyBroken {
+		t.Fatalf("state %s, step %s, code %s (%s); want copy_broken at register", end.State, end.FailedStep, end.Code, end.Message)
+	}
+	if !strings.Contains(end.Message, "Python environment") {
+		t.Errorf("message = %q, want the Python environment", end.Message)
 	}
 	fx.assertNothingWritten("c-old")
 }
