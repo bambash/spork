@@ -326,6 +326,10 @@ type Server struct {
 	// streams is the number of event streams that run on this server.
 	streams atomic.Int64
 
+	// bodyTime is how long a request may take to send its body. Tests
+	// shorten it.
+	bodyTime time.Duration
+
 	// The settings of the event stream. Tests replace them.
 	heartbeat   time.Duration
 	eventBuffer int
@@ -418,6 +422,7 @@ func New(opts Options) (*Server, error) {
 		mux:                   http.NewServeMux(),
 		access:                make(map[string]access),
 		closed:                make(chan struct{}),
+		bodyTime:              bodyTime,
 		heartbeat:             heartbeatInterval,
 		eventBuffer:           eventQueueSize,
 		newTicker:             systemTicker,
@@ -432,7 +437,7 @@ func New(opts Options) (*Server, error) {
 		}
 		s.serveStatic(w, r)
 	})
-	s.handler = s.recoverPanics(secureAnswers(s.logRequests(s.checkHost(s.checkTransport(root)))))
+	s.handler = s.recoverPanics(secureAnswers(s.logRequests(s.limitBodyTime(s.checkHost(s.checkTransport(root))))))
 	return s, nil
 }
 

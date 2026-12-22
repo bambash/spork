@@ -47,6 +47,7 @@ The gateway removes your key before it passes a request on, and adds the key of 
 
 - The body is a JSON object, at most 64 MiB. Send `Content-Type: application/json`.
 - The request head has at most 100 header lines.
+- The gateway passes only the query name `beta` to an engine. It drops every other name.
 - A request from a web page is refused: the gateway answers no `OPTIONS` request and refuses a
   foreign `Origin`.
 - The `Host` header must name an address that the gateway holds. On a network address, use the IP
@@ -62,6 +63,8 @@ dots, with single dashes, at most 64 characters.
 - When two models share a served name, use the model ID.
 - A request without a `model` field goes to the one loaded model. With more than one loaded model,
   it gets `invalid_request`.
+- A `model` value longer than 4,096 bytes in the request, with its quotes and escapes, matches no
+  model.
 
 `GET /v1/models` lists the loaded models and every model that loads on demand. Each entry has the
 `id` to send, `object`, `created`, and `owned_by`.
@@ -135,7 +138,7 @@ Anthropic paths:
 | `not_found` | 404 | The gateway has no such route. |
 | `model_not_found` | 404 | No loaded model has the name in the `model` field. |
 | `method_not_allowed` | 405 | The route takes another method. The `Allow` header names it. |
-| `request_timeout` | 408 | The body arrived too slowly. A body gets 30 seconds, plus 1 second for each 64 KiB that arrived. |
+| `request_timeout` | 408 | The body arrived too slowly, or no byte arrived for 30 seconds. A body gets 30 seconds, plus 1 second for each 64 KiB that arrived. |
 | `model_not_on_demand` | 409 | The model is not loaded, and its engine does not load on demand. |
 | `body_too_large` | 413 | The body is larger than 64 MiB. |
 | `unsupported_media_type` | 415 | The body is not sent as `application/json`. |
@@ -147,7 +150,7 @@ Anthropic paths:
 | `model_busy` | 503 | A swap of the model is about to happen, another load has the place, or the loaded model still answers another request. |
 | `model_load_failed` | 503 | The load on demand failed, a model conversion runs, or the loaded model is pinned. The error adds `failure_class`, `failure_code`, and `failed_at` when Spork can name the failure. A refusal for a pin adds none of them. The class `prep_running` means that a model conversion runs. The class `model_not_supported` means that the engine does not know the architecture of the model. |
 | `gateway_stopping` | 503 | Spork is stopping. |
-| `gateway_busy` | 503 | The request bodies in flight leave no room within 256 MiB. Send the request again after the time in `Retry-After`. |
+| `gateway_busy` | 503 | The request bodies in flight leave no room within 256 MiB. A body larger than 1 MiB can use only 224 MiB of it. Send the request again after the time in `Retry-After`. |
 
 `model_loading`, `model_busy`, `model_load_failed`, `gateway_stopping`, and `gateway_busy` carry `Retry-After: 10`.
 `model_load_failed` has no `Retry-After` while Spork remembers the failure: it answers the same at
@@ -181,6 +184,7 @@ same address and port.
 | `forbidden_host` | 403 | The `Host` header is not `127.0.0.1`, or an IPv4 address of this machine that Spork names. A host name gets this error. |
 | `local_session_required` | 403 | A second line behind `https_required`. A normal request does not get it. |
 | `file_busy` | 503 | Another writer holds the config file. Send the request again. Only `PUT /api/v1/settings/control`, `PUT /api/v1/settings/updates`, and `PUT /api/v1/settings/chat` answer it. |
+| `request_timeout` | 408 | The body did not arrive within 30 seconds. The answer closes the connection. The chat route has the limits of the gateway. |
 
 Every route needs `Authorization: Bearer` with the admin token or the credential of a workbench session, except
 where the table says otherwise. The wire types are in

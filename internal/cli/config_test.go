@@ -300,6 +300,7 @@ func TestConfigSetBadValueChangesNothing(t *testing.T) {
 		{"a key that does not exist", []string{"gatway.port", "9001"}, []string{"Did you mean gateway.port?", "[unknown_key]"}},
 		{"a host without the LAN switch", []string{"gateway.host", "0.0.0.0"}, []string{"not changed", "gateway.lan", "[lan_required_for_host]"}},
 		{"a host that is not an address", []string{"gateway.host", "localhost"}, []string{"[invalid_host]"}},
+		{"a loopback address that the gateway does not hold", []string{"gateway.host", "127.0.0.2"}, []string{"not changed", "gateway.host is 127.0.0.2", "Use 127.0.0.1 to serve this machine only.", "[invalid_host]"}},
 		{"a control host without its switch", []string{"control.host", "0.0.0.0"}, []string{"not changed", "control.lan", "[lan_required_for_host]"}},
 		{"a control host of the network", []string{"control.host", "192.168.7.20"}, []string{"[invalid_host]"}},
 		{"a choice that does not exist", []string{"ui.theme", "dark"}, []string{"system, linen, cast-iron", "[invalid_choice]"}},
@@ -621,6 +622,33 @@ func TestConfigSetRepairsAProblemOfTwoSettings(t *testing.T) {
 	wantCfg.UI.Theme = "teal"
 	if got := loadConfigFile(t, home); !reflect.DeepEqual(got, wantCfg) {
 		t.Errorf("config in the file = %+v\nwant              %+v", got, wantCfg)
+	}
+}
+
+// A file that holds a loopback host the gateway does not hold: another setting
+// is refused until the host is set to 127.0.0.1, and that set repairs the file.
+func TestConfigSetRepairsAnUnheldLoopbackHost(t *testing.T) {
+	home := configHome(t)
+	const text = "[gateway]\nhost = \"127.0.0.2\"\n"
+	writeConfigFile(t, home, text)
+
+	code, _, errOut := run(t, "config", "set", "gateway.port", "7790")
+	if code == ExitOK || !strings.Contains(errOut, "not changed") || !strings.Contains(errOut, "[invalid_host]") {
+		t.Errorf("set of another setting: exit %d, stderr %q; want a refusal that names the stale host", code, errOut)
+	}
+	if got := loadConfigFile(t, home); got.Gateway.Host != "127.0.0.2" {
+		t.Errorf("refused set changed the host to %q", got.Gateway.Host)
+	}
+
+	code, _, errOut = run(t, "config", "set", "gateway.host", "127.0.0.1")
+	if code != ExitOK {
+		t.Fatalf("repair: exit code = %d\n%s", code, errOut)
+	}
+	if got := loadConfigFile(t, home); got.Gateway.Host != "127.0.0.1" {
+		t.Errorf("repaired host = %q, want 127.0.0.1", got.Gateway.Host)
+	}
+	if problems := loadConfigFile(t, home).Validate(); len(problems) != 0 {
+		t.Errorf("the repaired file still has problems: %+v", problems)
 	}
 }
 

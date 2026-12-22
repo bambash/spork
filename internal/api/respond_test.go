@@ -2,8 +2,10 @@ package api
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -140,6 +142,38 @@ func TestDecodeJSONHoldsTheLimitAlone(t *testing.T) {
 		t.Fatal("DecodeJSON read a body over the limit")
 	}
 	wantError(t, rec, http.StatusRequestEntityTooLarge, apitypes.CodeBodyTooLarge)
+}
+
+// deadlineReader is a body whose sender stopped. Its read fails at the read
+// deadline, as the connection does.
+type deadlineReader struct{}
+
+func (deadlineReader) Read([]byte) (int, error) { return 0, os.ErrDeadlineExceeded }
+
+// A body that stops after a part gets 408, and so does a body that stops
+// after a whole JSON value. The second case is the trailing check of
+// decodeJSON, which reads past the value.
+func TestASlowBodyOfTheControlAPIIs408(t *testing.T) {
+	parts := map[string]string{
+		"a part of a value":  `{"name":"spa`,
+		"a whole value":      `{"name":"spatula"}`,
+		"a value and spaces": "{\"name\":\"spatula\"}\n ",
+	}
+	for name, part := range parts {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			echoRoute(h)
+			req := request(http.MethodPost, "/api/v1/test/echo", withBearer(h.token), withHeader("Content-Type", "application/json"))
+			req.Body = io.NopCloser(io.MultiReader(strings.NewReader(part), deadlineReader{}))
+			req.ContentLength = 100
+
+			rec := h.serve(req)
+			wantError(t, rec, http.StatusRequestTimeout, apitypes.CodeRequestTimeout)
+			if got := rec.Header().Get("Connection"); got != "close" {
+				t.Errorf("Connection = %q, want close", got)
+			}
+		})
+	}
 }
 
 func TestWriteJSON(t *testing.T) {
