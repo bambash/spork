@@ -972,9 +972,10 @@ classified reason and the log tail.
   also be known and equal. Every other process is left alone, the instance ends with
   `left_running`, and the log says so.
 - **Left processes** (D113, D1381-2): the message names the processes that still run, and the
-  fleet builds it again after each end and at a restart. While the first process runs, the
-  fleet reads its children, also for a record that has none. A left process does not count as a
-  use of its model or engine copy, so both can be deleted.
+  fleet builds it again after each end and at a restart. When the fleet leaves an engine running,
+  and at each restart, it reads what the first process started, unless that process runs another
+  program. A left process does not count as a use of its model or engine copy, so Spork does not
+  refuse a delete. On Windows, a file that the process holds stays.
 - A failed start is classified (out of memory, missing library, bad setting, port in
   use, crash) and the user gets the next step, not only the log. The fleet stores an advice
   with the failure: the cause, the next step, one action, and the indexes of the log lines

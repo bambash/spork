@@ -8,7 +8,7 @@ Adds to D113. A process that Spork left running does not count as a use of its m
 
 ## Why
 
-Spork cannot prove that a left process is the engine of its record, so it sends the process no signal. A stop of the instance does nothing for it. Counting the process as a use would block the delete of a model or an engine copy because of a process that may belong to another program.
+Spork sends a left process no signal, and a stop of the instance does nothing for it. Counting the process as a use would block the delete of a model or an engine copy because of a process that Spork does not manage.
 
 ## Rejected
 

@@ -1109,7 +1109,7 @@ func TestLeftMessage(t *testing.T) {
 	}{
 		{
 			name: "one, Linux", goos: "linux", left: named(4242), why: leftUnproven,
-			want: `Spork left the process 4242 (python) running, because it has no proof that this is the engine that it started. It can still hold GPU memory. Check what it runs with "ps -o args= -p 4242". If it is the engine, end it with this command: kill 4242`,
+			want: `Spork left the process 4242 (python) running, because it has no proof that this is the engine that it started. It can still hold GPU memory. Check what it runs with "ps -ww -o args= -p 4242". If it is the engine, end it with this command: kill 4242`,
 		},
 		{
 			name: "one, Windows", goos: "windows", left: named(4242), why: leftUnproven,
@@ -1117,7 +1117,7 @@ func TestLeftMessage(t *testing.T) {
 		},
 		{
 			name: "several, Linux", goos: "linux", left: named(4242, 4243), why: leftUnchecked,
-			want: `Spork left the processes 4242 (python), 4243 (python) running, because it could not check which program runs there. They can still hold GPU memory. Check what they run with "ps -o pid= -o args= -p 4242,4243". If they belong to the engine, end them with this command: kill 4242 4243`,
+			want: `Spork left the processes 4242 (python), 4243 (python) running, because it could not check which program runs there. They can still hold GPU memory. Check what they run with "ps -ww -o pid= -o args= -p 4242,4243". If they belong to the engine, end them with this command: kill 4242 4243`,
 		},
 		{
 			name: "several, Windows", goos: "windows", left: named(4242, 4243), why: leftUnchecked,
@@ -1125,11 +1125,11 @@ func TestLeftMessage(t *testing.T) {
 		},
 		{
 			name: "nine, Linux, the first eight named", goos: "linux", left: nine, why: leftOtherProgram,
-			want: `Spork left the processes 4241 (python), 4242 (python), 4243 (python), 4244 (python), 4245 (python), 4246 (python), 4247 (python), 4248 (python), and 1 more running, because another program than the engine that it started runs there. They can still hold GPU memory. Check what they run with "ps -o pid= -o args= -p 4241,4242,4243,4244,4245,4246,4247,4248". If they belong to the engine, end them with this command: kill 4241 4242 4243 4244 4245 4246 4247 4248`,
+			want: `Spork left the processes 4241 (python), 4242 (python), 4243 (python), 4244 (python), 4245 (python), 4246 (python), 4247 (python), 4248 (python), and 1 more running, because another program than the engine that it started runs there. They can still hold GPU memory. Check what they run with "ps -ww -o pid= -o args= -p 4241,4242,4243,4244,4245,4246,4247,4248". If they belong to the engine, end them with this command: kill 4241 4242 4243 4244 4245 4246 4247 4248`,
 		},
 		{
 			name: "no name, Linux", goos: "linux", left: []leftProcess{{id: id(4242)}}, why: leftUnproven,
-			want: `Spork left the process 4242 running, because it has no proof that this is the engine that it started. It can still hold GPU memory. Check what it runs with "ps -o args= -p 4242". If it is the engine, end it with this command: kill 4242`,
+			want: `Spork left the process 4242 running, because it has no proof that this is the engine that it started. It can still hold GPU memory. Check what it runs with "ps -ww -o args= -p 4242". If it is the engine, end it with this command: kill 4242`,
 		},
 	}
 	for _, tc := range cases {
@@ -1256,6 +1256,14 @@ func TestTheChildrenOfAnotherProgramAreNotNamed(t *testing.T) {
 	}
 	if leftWhy(got.Message) != leftOtherProgram {
 		t.Errorf("the reason = %q, want %q", leftWhy(got.Message), leftOtherProgram)
+	}
+
+	// A restart reads the record again: the children of the other program
+	// stay unnamed then too.
+	restarted := h.restart(onBoot("boot-a"))
+	again := wantFailure(t, restarted.get(record.Instance.ID), apitypes.FailureLeftRunning, engine.ExitUnknown)
+	if !strings.Contains(again.Message, pidText(firstEngine)) || strings.Contains(again.Message, pidText(child)) {
+		t.Errorf("after a restart, message = %q, want the first process and not the child", again.Message)
 	}
 }
 

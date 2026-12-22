@@ -526,9 +526,9 @@ func leftCheck(goos string, count int, pids []string) string {
 	case goos == "windows":
 		return "The column Command line in the Details tab of Task Manager shows what it runs."
 	case several:
-		return fmt.Sprintf(`Check what they run with "ps -o pid= -o args= -p %s".`, strings.Join(pids, ","))
+		return fmt.Sprintf(`Check what they run with "ps -ww -o pid= -o args= -p %s".`, strings.Join(pids, ","))
 	default:
-		return fmt.Sprintf(`Check what it runs with "ps -o args= -p %s".`, strings.Join(pids, ","))
+		return fmt.Sprintf(`Check what it runs with "ps -ww -o args= -p %s".`, strings.Join(pids, ","))
 	}
 }
 
