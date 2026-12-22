@@ -346,7 +346,8 @@ export function fakeUsageRequest(overrides: Partial<UsageRequest> = {}): UsageRe
 export function fakeUsageHour(overrides: Partial<UsageHour> = {}): UsageHour {
   return {
     hour: "2026-01-01T00:00:00Z", model: "demo-chat", requests: 4, errors: 1, prompt_tokens: 480,
-    cached_tokens: 240, output_tokens: 120, seconds: 9.6, ...overrides,
+    cached_tokens: 240, output_tokens: 120, seconds: 9.6, uncounted_requests: 0, decode_requests: 2,
+    decode_tokens: 98, decode_seconds: 2.45, ...overrides,
   };
 }
 

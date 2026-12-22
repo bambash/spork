@@ -263,4 +263,18 @@ describe("UsageHistory while another range is read", () => {
     expect(box.parentElement?.className ?? "").not.toMatch(/scroll/);
   });
 
+  test("shows the reply speed of each model in the table, and a dash with no streamed reply", async () => {
+    const daemon = new FakeDaemon();
+    daemon.usageHoursInSpan = true;
+    daemon.usageHours = [
+      fakeUsageHour({ hour: new Date(todayStartMs()).toISOString(), model: "fast", decode_requests: 1, decode_tokens: 90, decode_seconds: 3 }),
+      fakeUsageHour({ hour: new Date(todayStartMs()).toISOString(), model: "plain", decode_requests: 0, decode_tokens: 0, decode_seconds: 0 }),
+    ];
+    await renderUsage(daemon);
+    const table = (await screen.findByText("Model", { selector: "th" })).closest("table") as HTMLElement;
+    const row = (name: string) => within(table).getByRole("row", { name: new RegExp(`^${name}\\b`) });
+    expect(within(row("fast")).getByRole("cell", { name: /^30\s+tok\/s$/ })).toBeInTheDocument();
+    expect(within(row("plain")).getByRole("cell", { name: "None" })).toBeInTheDocument();
+  });
+
 });

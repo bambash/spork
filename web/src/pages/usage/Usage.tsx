@@ -27,6 +27,7 @@ import {
   useUsageRequests,
   type Span,
 } from "./usageData";
+import { replySpeed, replySpeedText } from "./usageDays";
 import styles from "./Usage.module.css";
 
 /** A count of tokens, or "None" when the reply had no usage object. */
@@ -60,6 +61,7 @@ function Totals({ hours }: { readonly hours: readonly UsageHour[] }) {
     ["usage.totals.cached", formatAmount(totals.cached)],
     ["usage.totals.output", formatAmount(totals.output)],
     ["usage.totals.cache", share === null ? t("usage.cell.none") : formatPercent(share)],
+    ["usage.totals.speed", replySpeedText(t, replySpeed(hours)?.speed ?? null)],
   ];
   return (
     <>
@@ -95,12 +97,14 @@ function ByModel({ hours }: { readonly hours: readonly UsageHour[] }) {
             <TH numeric>{t("usage.col.prompt")}</TH>
             <TH numeric>{t("usage.col.output")}</TH>
             <TH numeric>{t("usage.col.cache")}</TH>
+            <TH numeric>{t("usage.col.replySpeed")}</TH>
             <TH>{t("usage.col.share")}</TH>
           </TR>
         </THead>
         <TBody>
           {rows.map((row) => {
             const cache = cacheShare(row.cached, row.prompt);
+            const speed = replySpeed(hours.filter((hour) => hour.model === row.model))?.speed ?? null;
             return (
               <TR key={row.model}>
                 <TH scope="row">{row.model}</TH>
@@ -108,6 +112,7 @@ function ByModel({ hours }: { readonly hours: readonly UsageHour[] }) {
                 <TD numeric>{formatAmount(row.prompt)}</TD>
                 <TD numeric>{formatAmount(row.output)}</TD>
                 <TD numeric>{cache === null ? t("usage.cell.none") : formatPercent(cache)}</TD>
+                <TD numeric>{replySpeedText(t, speed)}</TD>
                 <TD>
                   <div className={styles.share}>
                     <div className={styles.track} aria-hidden="true">

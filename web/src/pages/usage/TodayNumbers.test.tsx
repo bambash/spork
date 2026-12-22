@@ -26,7 +26,7 @@ function tile(label: string): HTMLElement {
 }
 
 describe("TodayNumbers", () => {
-  test("shows the three numbers with their notes and the start time", () => {
+  test("shows the four numbers with their notes and the start time", () => {
     const hours = [fakeUsageHour({ requests: 4, errors: 1, prompt_tokens: 480, cached_tokens: 240, output_tokens: 120 })];
     render(<TodayNumbers today={read(hours)} />);
     expect(within(tile("Requests")).getByText("4")).toBeInTheDocument();
@@ -35,8 +35,32 @@ describe("TodayNumbers", () => {
     expect(within(tile("Output tokens")).getByText("480 prompt tokens")).toBeInTheDocument();
     expect(within(tile("Cache hits")).getByText("50%")).toBeInTheDocument();
     expect(within(tile("Cache hits")).getByText("Of prompt tokens, as the engines report")).toBeInTheDocument();
+    // 98 tokens over 2.45 seconds, from the fixture.
+    expect(within(tile("Reply speed")).getByText("40 tok/s")).toBeInTheDocument();
+    expect(within(tile("Reply speed")).getByText("Average of 2 streamed replies")).toBeInTheDocument();
     expect(screen.getByText(/^Since \d\d:\d\d, every request through Spork$/)).toBeInTheDocument();
-    expect(screen.getByText("A streamed reply without token counts adds a request and no tokens.")).toBeInTheDocument();
+    // No reply had no token counts, so no line about them shows.
+    expect(screen.queryByText(/gave no token counts/)).not.toBeInTheDocument();
+  });
+
+  test("shows the reply speed as a dash with no streamed reply, never 0 or NaN", () => {
+    render(<TodayNumbers today={read([fakeUsageHour({ decode_requests: 0, decode_tokens: 0, decode_seconds: 0 })])} />);
+    expect(within(tile("Reply speed")).getByText("None")).toBeInTheDocument();
+    expect(within(tile("Reply speed")).getByText("No streamed reply yet")).toBeInTheDocument();
+    expect(screen.queryByText(/NaN|Infinity/)).not.toBeInTheDocument();
+  });
+
+  test("notes one streamed reply in the singular", () => {
+    render(<TodayNumbers today={read([fakeUsageHour({ decode_requests: 1, decode_tokens: 10, decode_seconds: 1 })])} />);
+    expect(within(tile("Reply speed")).getByText("One streamed reply")).toBeInTheDocument();
+  });
+
+  test("counts the replies that gave no token counts, one and more", () => {
+    const { unmount } = render(<TodayNumbers today={read([fakeUsageHour({ uncounted_requests: 1 })])} />);
+    expect(screen.getByText("One reply gave no token counts.")).toBeInTheDocument();
+    unmount();
+    render(<TodayNumbers today={read([fakeUsageHour({ uncounted_requests: 2 }), fakeUsageHour({ uncounted_requests: 1, model: "other" })])} />);
+    expect(screen.getByText("3 replies gave no token counts.")).toBeInTheDocument();
   });
 
   test("heads the day with the true start of the read, not with midnight", () => {
@@ -116,16 +140,23 @@ describe("TodayNumbers", () => {
     expect(tile).toMatch(/border-bottom:/);
     expect(tile).not.toMatch(/border-top:/);
     expect(tile).not.toMatch(/border-left:/);
+    // A tile has no background, so the card's rounded corner is not covered by a square.
+    expect(tile).not.toMatch(/background/);
+    // The grid has one column at 320 px, two from 19rem and four from 36rem, and never a row with an empty cell.
+    expect(numbersCss).toMatch(/@container today \(min-width: 19rem\)/);
+    expect(numbersCss).toMatch(/@container today \(min-width: 36rem\)/);
+    expect(rule("strip")).toMatch(/container:\s*today/);
     // No filled area of the line colour anywhere in the strip.
     expect(numbersCss).not.toMatch(/background:\s*var\(--rule\)/);
   });
 
-  test("holds the three numbers in one strip, inside a frame", () => {
+  test("holds the four numbers in one strip, inside a frame", () => {
     render(<TodayNumbers today={read([fakeUsageHour()])} />);
     const strip = screen.getByText("Requests", { selector: "dt" }).closest("dl") as HTMLElement;
-    expect(strip.children).toHaveLength(3);
+    expect(strip.children).toHaveLength(4);
     expect(within(strip).getByText("Output tokens", { selector: "dt" })).toBeInTheDocument();
     expect(within(strip).getByText("Cache hits", { selector: "dt" })).toBeInTheDocument();
+    expect(within(strip).getByText("Reply speed", { selector: "dt" })).toBeInTheDocument();
     // The grid sits in the clipping strip, and the strip sits in the card.
     expect(strip.parentElement?.className).toMatch(/strip/);
     expect(strip.parentElement?.parentElement?.className).toMatch(/card/);

@@ -13,6 +13,8 @@ import {
   type UsageHistoryResponse,
   type UsageHour,
 } from "../../api/types.gen";
+import type { Translate } from "../../strings";
+import { formatAmount } from "../../ui/format";
 import { usePageVisible } from "../../vitals/vitalsData";
 import { isNotAvailable } from "../serve/fleet";
 import { HISTORY_EVERY_MS, usageClearedKey } from "./usageData";
@@ -79,6 +81,51 @@ export function outputByDay(hours: readonly UsageHour[], starts: readonly number
     }
   }
   return days;
+}
+
+/** The reply speed of some hours, and how many streamed replies it covers. */
+export interface ReplySpeed {
+  /** Output tokens per second, after the first token of each reply. */
+  readonly speed: number;
+  /** The streamed replies with a time that the speed is made of. */
+  readonly replies: number;
+}
+
+/**
+ * The reply speed of some hours: the sum of the decode tokens over the sum of
+ * the decode seconds. A mean of the hour speeds would weigh a short hour as
+ * much as a long one, so the sums are divided once. An hour that an older
+ * Spork wrote has no decode fields, and it adds nothing. Null when no streamed
+ * reply has a time, so the page shows a dash and never a zero.
+ */
+export function replySpeed(hours: readonly UsageHour[]): ReplySpeed | null {
+  let tokens = 0;
+  let seconds = 0;
+  let replies = 0;
+  for (const hour of hours) {
+    tokens += hour.decode_tokens;
+    seconds += hour.decode_seconds;
+    replies += hour.decode_requests;
+  }
+  if (replies <= 0 || seconds <= 0) {
+    return null;
+  }
+  return { speed: tokens / seconds, replies };
+}
+
+/**
+ * A reply speed with its unit, or None when there is none. A speed above zero
+ * that rounds to zero shows as under 0.1, never as 0.
+ */
+export function replySpeedText(t: Translate, speed: number | null): string {
+  return speed === null
+    ? t("usage.cell.none")
+    : t("amount.unit", { amount: formatAmount(speed), unit: t("unit.tokensPerSecond") });
+}
+
+/** The replies of some hours that had no token counts. An older Spork wrote 0 for each hour. */
+export function uncountedOf(hours: readonly UsageHour[]): number {
+  return hours.reduce((sum, hour) => sum + hour.uncounted_requests, 0);
 }
 
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumSignificantDigits: 3 });

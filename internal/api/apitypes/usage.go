@@ -94,6 +94,19 @@ type UsageHour struct {
 	OutputTokens int64 `json:"output_tokens"`
 	// Seconds is the sum of the total times of the requests.
 	Seconds float64 `json:"seconds"`
+	// UncountedRequests counts the requests whose status was below 400 and
+	// whose reply had no usage object. Their tokens are in no total. It is 0
+	// in an hour that an earlier version of Spork wrote.
+	UncountedRequests int64 `json:"uncounted_requests"`
+	// DecodeRequests counts the streamed replies that DecodeTokens and
+	// DecodeSeconds cover.
+	DecodeRequests int64 `json:"decode_requests"`
+	// DecodeTokens is the sum of the output tokens after the first of each
+	// of these replies.
+	DecodeTokens int64 `json:"decode_tokens"`
+	// DecodeSeconds is the sum of the times from the first byte to the end
+	// of each of these replies, as the gateway measured them.
+	DecodeSeconds float64 `json:"decode_seconds"`
 }
 
 // UsageHistoryResponse is the answer of GET /api/v1/usage/history.

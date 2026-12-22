@@ -88,14 +88,25 @@ func APIOf(route string) apitypes.UsageAPI {
 // usage object, it had fewer than two output tokens, or it took no time
 // after its first byte.
 func (r Record) Speed() (float64, bool) {
+	tokens, seconds, ok := r.decode()
+	if !ok {
+		return 0, false
+	}
+	return float64(tokens) / seconds, true
+}
+
+// decode returns the output tokens after the first, and the time from the
+// first byte to the end, of a streamed reply that has a speed. The request
+// log and the history use this one rule, so their numbers agree.
+func (r Record) decode() (tokens int64, seconds float64, ok bool) {
 	if !r.Stream || !r.TokensKnown || r.OutputTokens < 2 || r.FirstByte <= 0 {
-		return 0, false
+		return 0, 0, false
 	}
-	decode := (r.Total - r.FirstByte).Seconds()
-	if decode <= 0 {
-		return 0, false
+	seconds = (r.Total - r.FirstByte).Seconds()
+	if seconds <= 0 {
+		return 0, 0, false
 	}
-	return float64(r.OutputTokens-1) / decode, true
+	return r.OutputTokens - 1, seconds, true
 }
 
 // wire returns the entry of the request log.
