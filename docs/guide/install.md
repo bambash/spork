@@ -78,8 +78,12 @@ go build -o bin/ ./cmd/...
 ## Linux and WSL2
 
 A source build can install and run Basalt on Linux x86-64, also under WSL2. No release of Spork
-is built for Linux, and Spork has not been measured on this path ([FN-49](../field-notes.md)).
-The rest of Spork still targets RTX Spark.
+is built for Linux. The rest of Spork still targets RTX Spark.
+
+What is measured ([FN-49](../field-notes.md)):
+
+- An install of Basalt 0.10.0 on WSL2 with an NVIDIA GeForce RTX 5080 and driver 610.88.
+- Not yet: a start of the engine, a load of a model, and Linux without WSL2.
 
 | Need | Requirement |
 |---|---|
