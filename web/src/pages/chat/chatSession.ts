@@ -267,9 +267,50 @@ export class ChatSession {
     this.#save();
   }
 
-  /** Makes a new conversation from what the page shows, after a delete in another window. */
+  /**
+   * Renames the open conversation. It waits for the write that runs, so the
+   * revision it sends is the last one. It rejects, and keeps the old title,
+   * when the daemon refuses the write.
+   */
+  async rename(title: string): Promise<void> {
+    const { id, load, reloading } = this.#state;
+    // The messages on the page are the conversation only when it is loaded. Otherwise a rename would empty it.
+    if (id === null || load.kind !== "ready" || reloading || !this.#keep || this.#discarded) {
+      throw new Error("the conversation is not ready to rename");
+    }
+    while (this.#writing !== null) {
+      await this.#writing;
+    }
+    const write = this.#putTitle(id, title);
+    this.#writing = write;
+    try {
+      await write;
+    } finally {
+      this.#writing = null;
+      this.#pump();
+    }
+  }
+
+  async #putTitle(id: string, title: string): Promise<void> {
+    const { exchanges } = this.#state;
+    const request = {
+      revision: this.#revision,
+      title,
+      model: modelOf(exchanges),
+      messages: messagesOf(exchanges),
+    } satisfies ConversationSaveRequest;
+    const saved = await this.#client.request<ConversationSummary>("PUT", `/chats/${encodeURIComponent(id)}`, {
+      body: request,
+      timeoutMs: WRITE_WAIT_MS,
+    });
+    this.#revision = saved.revision;
+    this.#set({ title: saved.title });
+  }
+
+  /** Saves what the page shows as a new conversation, after a delete or a change in another window. */
   keepAsNew(): void {
-    if (this.#state.trouble?.kind !== "deleted") {
+    const kind = this.#state.trouble?.kind;
+    if (kind !== "deleted" && kind !== "changed") {
       return;
     }
     this.#revision = 0;

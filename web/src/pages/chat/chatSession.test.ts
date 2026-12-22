@@ -429,3 +429,88 @@ describe("troubleOf", () => {
     expect(troubleOf(new ApiError(409, "chat_history_off", "Off.", {}))).toEqual({ kind: "off" });
   });
 });
+
+describe("ChatSession renames", () => {
+  test("renames the open conversation during a reply, and the reply's save takes the new revision", async () => {
+    const daemon = new FakeDaemon();
+    const chats = new FakeChats(daemon);
+    const made = await signedIn(daemon, chats);
+    let finish: () => void = () => undefined;
+    daemon.chatHandler = () => {
+      const encoder = new TextEncoder();
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode(chatEvent(textChunk("Part"))));
+          finish = () => {
+            controller.enqueue(encoder.encode(chatEvent(textChunk(" two")) + chatEnd(1)));
+            controller.close();
+          };
+        },
+      });
+      return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+    };
+    const session = sessionOf(made);
+    const pending = session.send("Hi", target);
+    await settleUntil(() => session.getState().exchanges.some((exchange) => exchange.text === "Part"));
+
+    await session.rename("Renamed");
+    expect(session.getState()).toMatchObject({ title: "Renamed", streaming: true, trouble: null });
+
+    finish();
+    await pending;
+    await session.close();
+    const puts = chats.writes().filter((request) => request.method === "PUT");
+    expect(puts.map((request) => request.body)).toMatchObject([
+      { revision: 1, title: "Renamed" },
+      { revision: 2, title: "Renamed", messages: [{ content: "Hi" }, { content: "Part two", ended: "done" }] },
+    ]);
+    expect(session.getState().trouble).toBeNull();
+    expect([...chats.conversations.values()][0]).toMatchObject({ title: "Renamed", revision: 3 });
+  });
+
+  test("a refused rename rejects and keeps the old title", async () => {
+    const daemon = new FakeDaemon();
+    const chats = new FakeChats(daemon);
+    const made = await signedIn(daemon, chats);
+    reply(daemon, "One");
+    const session = sessionOf(made);
+    await session.send("First", target);
+    await session.close();
+    chats.changeElsewhere(session.getState().id ?? "", {});
+
+    await expect(session.rename("Mine")).rejects.toMatchObject({ code: "chat_revision_stale" });
+    expect(session.getState().title).toBe("First");
+  });
+
+  test("a rename of a conversation that is not loaded sends nothing", async () => {
+    const daemon = new FakeDaemon();
+    const chats = new FakeChats(daemon);
+    const made = await signedIn(daemon, chats);
+    const session = sessionOf(made);
+
+    await expect(session.rename("Mine")).rejects.toThrow();
+    expect(chats.writes()).toEqual([]);
+  });
+
+  test("a changed conversation is kept as a new one with a POST, after a save that was refused", async () => {
+    const daemon = new FakeDaemon();
+    const chats = new FakeChats(daemon);
+    const made = await signedIn(daemon, chats);
+    reply(daemon, "One");
+    const session = sessionOf(made);
+    await session.send("First", target);
+    await session.close();
+    chats.changeElsewhere(session.getState().id ?? "", {});
+    reply(daemon, "Two");
+    await session.send("Second", target);
+    await session.close();
+    expect(session.getState().trouble?.kind).toBe("changed");
+
+    session.keepAsNew();
+    await session.close();
+
+    expect(chats.writes().at(-1)?.method).toBe("POST");
+    expect(session.getState().trouble).toBeNull();
+    expect(chats.conversations.size).toBe(2);
+  });
+});

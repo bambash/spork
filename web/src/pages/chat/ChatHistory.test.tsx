@@ -556,6 +556,175 @@ describe("the chat page with the store", () => {
     release();
     await waitFor(() => expect(screen.queryByText("This conversation changed in another window.")).not.toBeInTheDocument());
   });
+
+  test("Rename of another conversation changes its title in the list and the store, and keeps its messages", async () => {
+    const { daemon, chats } = readyStore();
+    const other = chats.add({ title: "Old name", messages: [{ role: "user", content: "Kept", thinking: "", ended: "" }] });
+    await renderAt(daemon, chats, "/chat");
+    const user = userEvent.setup();
+    const list = await screen.findByRole("navigation", { name: "Conversations" });
+
+    await user.click(within(list).getByRole("button", { name: "Actions for Old name" }));
+    await user.click(screen.getByRole("menuitem", { name: "Rename" }));
+    const field = await screen.findByRole("textbox", { name: "Title" });
+    await user.clear(field);
+    await user.type(field, "New name{Enter}");
+
+    await waitFor(() => expect(within(list).getByRole("link", { name: "New name" })).toBeInTheDocument());
+    expect(chats.conversations.get(other.id)).toMatchObject({
+      title: "New name",
+      revision: 2,
+      messages: [{ role: "user", content: "Kept" }],
+    });
+  });
+
+  test("Rename of the open conversation during a reply keeps the reply, and its save is not stale", async () => {
+    const { daemon, chats } = readyStore();
+    let finish: () => void = () => undefined;
+    daemon.chatHandler = () => {
+      const encoder = new TextEncoder();
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode(chatEvent(textChunk("Part"))));
+          finish = () => {
+            controller.enqueue(encoder.encode(chatEvent(textChunk(" two")) + chatEnd(1)));
+            controller.close();
+          };
+        },
+      });
+      return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+    };
+    await renderAt(daemon, chats, "/chat");
+    await say("Question");
+    await screen.findByText("Part");
+    const id = idOf(chats, "Question");
+    const user = userEvent.setup();
+    const list = await screen.findByRole("navigation", { name: "Conversations" });
+
+    await user.click(within(list).getByRole("button", { name: "Actions for Question" }));
+    await user.click(screen.getByRole("menuitem", { name: "Rename" }));
+    const field = await screen.findByRole("textbox", { name: "Title" });
+    await user.clear(field);
+    await user.type(field, "Renamed{Enter}");
+    await waitFor(() => expect(within(list).getByRole("link", { name: "Renamed" })).toBeInTheDocument());
+
+    finish();
+    await screen.findByText("Part two");
+    await waitFor(() => expect(chats.conversations.get(id)?.messages.at(-1)?.content).toBe("Part two"));
+    expect(chats.conversations.get(id)).toMatchObject({ title: "Renamed", revision: 3 });
+    expect(writesTo(chats, id, "PUT")).toHaveLength(2);
+    expect(screen.queryByText("This conversation changed in another window.")).not.toBeInTheDocument();
+  });
+
+  test("the filter keeps the titles that hold its text, shows a line when none does, and is cleared by its button", async () => {
+    const { daemon, chats } = readyStore();
+    for (let index = 1; index <= 7; index += 1) {
+      chats.add({ title: `Trip ${index}` });
+    }
+    chats.add({ title: "Soup stock", messages: [{ role: "user", content: "needle text", thinking: "", ended: "" }] });
+    await renderAt(daemon, chats, "/chat");
+    const user = userEvent.setup();
+    const list = await screen.findByRole("navigation", { name: "Conversations" });
+    const filter = within(list).getByRole("searchbox", { name: "Filter by title" });
+    expect(within(list).getAllByRole("link")).toHaveLength(8);
+
+    await user.type(filter, "TRIP 3");
+    expect(within(list).getAllByRole("link")).toHaveLength(1);
+    expect(within(list).getByRole("link", { name: "Trip 3" })).toBeInTheDocument();
+
+    await user.clear(filter);
+    await user.type(filter, "needle");
+    expect(within(list).queryAllByRole("link")).toHaveLength(0);
+    expect(within(list).getByText("No title matches.")).toBeInTheDocument();
+
+    await user.click(within(list).getByRole("button", { name: "Clear the filter" }));
+    expect(filter).toHaveValue("");
+    expect(filter).toHaveFocus();
+    expect(within(list).getAllByRole("link")).toHaveLength(8);
+    expect(storedText()).not.toContain("TRIP");
+    expect(chats.requests.some((request) => JSON.stringify(request).includes("TRIP"))).toBe(false);
+  });
+
+  test("a list of seven conversations has no filter", async () => {
+    const { daemon, chats } = readyStore();
+    for (let index = 1; index <= 7; index += 1) {
+      chats.add({ title: `Trip ${index}` });
+    }
+    await renderAt(daemon, chats, "/chat");
+    const list = await screen.findByRole("navigation", { name: "Conversations" });
+    expect(within(list).getAllByRole("link")).toHaveLength(7);
+    expect(within(list).queryByRole("searchbox")).not.toBeInTheDocument();
+  });
+
+  test("a conversation changed elsewhere can be kept as a new one, which holds the newest reply", async () => {
+    const { daemon, chats } = readyStore();
+    const replyWith = (text: string) => () =>
+      new Response(chatEvent(textChunk(text)) + chatEnd(1), { status: 200, headers: { "Content-Type": "text/event-stream" } });
+    daemon.chatHandler = replyWith("Fresh reply");
+    await renderAt(daemon, chats, "/chat");
+    await say("First");
+    await screen.findByText("Fresh reply");
+    await settleUntil(() => chats.writes().length === 2);
+    const id = idOf(chats, "First");
+    chats.changeElsewhere(id, { title: "Changed elsewhere" });
+
+    daemon.chatHandler = replyWith("Newest reply");
+    await say("Second");
+    await screen.findByText("Newest reply");
+    const user = userEvent.setup();
+    const keep = await screen.findByRole("button", { name: "Keep as a new conversation" });
+    await waitFor(() => expect(keep).toBeEnabled());
+    await user.click(keep);
+
+    await waitFor(() => expect(chats.conversations.size).toBe(2));
+    const made = [...chats.conversations.values()].find((conversation) => conversation.id !== id);
+    expect(made?.messages.at(-1)).toMatchObject({ role: "assistant", content: "Newest reply" });
+    expect(chats.conversations.get(id)?.title).toBe("Changed elsewhere");
+    expect(screen.queryByText("This conversation changed in another window.")).not.toBeInTheDocument();
+  });
+
+  test("with one ready model there is no model select, and the name is plain text", async () => {
+    const { daemon, chats } = readyStore();
+    await renderAt(daemon, chats, "/chat");
+    expect(await screen.findByText("Demo Chat 1B")).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Model" })).not.toBeInTheDocument();
+  });
+
+  test("with two ready models a select chooses the model of the next message, and the choice survives a change of the fleet", async () => {
+    const { daemon, chats } = readyStore();
+    const second = fakeInstance({ id: "i-two", state: "ready", progress: 1, served_name: "other-model", model_name: "Other Model" });
+    daemon.instances = [...daemon.instances, second];
+    await renderAt(daemon, chats, "/chat");
+    const user = userEvent.setup();
+    const select = await screen.findByRole("combobox", { name: "Model" });
+    expect(select).toHaveValue("demo-chat");
+
+    await user.selectOptions(select, "other-model");
+    act(() => {
+      daemon.instances = [...daemon.instances];
+      daemon.publish("fleet.instance", daemon.instances[0]);
+    });
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue("other-model"));
+    await say("Hello");
+    await waitFor(() => expect(daemon.chats.at(-1)).toMatchObject({ model: "other-model" }));
+  });
+
+  test("when the chosen model unloads, the select goes and the next message goes to the model that is left", async () => {
+    const { daemon, chats } = readyStore();
+    const second = fakeInstance({ id: "i-two", state: "ready", progress: 1, served_name: "other-model", model_name: "Other Model" });
+    daemon.instances = [...daemon.instances, second];
+    await renderAt(daemon, chats, "/chat");
+    const user = userEvent.setup();
+    await user.selectOptions(await screen.findByRole("combobox", { name: "Model" }), "other-model");
+
+    act(() => {
+      daemon.instances = daemon.instances.map((instance) => (instance.id === "i-two" ? { ...instance, state: "stopped" } : instance));
+      daemon.publish("fleet.instance", daemon.instances[1]);
+    });
+    await waitFor(() => expect(screen.queryByRole("combobox", { name: "Model" })).not.toBeInTheDocument());
+    await say("Hello");
+    await waitFor(() => expect(daemon.chats.at(-1)).toMatchObject({ model: "demo-chat" }));
+  });
 });
 
 // The path of a request address, without its query.

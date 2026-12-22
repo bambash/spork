@@ -42,10 +42,16 @@ export function SaveNotice({
   let actions: ReactNode = null;
   switch (trouble.kind) {
     case "changed":
+      // Keeping the page as a new conversation saves the newest reply, which loading again would drop.
       actions = (
-        <Button size="small" disabled={streaming} busy={reloading} onClick={onLoadAgain}>
-          {t("action.loadConversationAgain")}
-        </Button>
+        <>
+          <Button size="small" disabled={streaming} busy={reloading} onClick={onLoadAgain}>
+            {t("action.loadConversationAgain")}
+          </Button>
+          <Button size="small" disabled={streaming} onClick={onKeepAsNew}>
+            {t("action.keepAsNew")}
+          </Button>
+        </>
       );
       break;
     case "deleted":

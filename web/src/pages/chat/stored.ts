@@ -19,6 +19,22 @@ import type { Exchange } from "./exchange";
 /** The longest title that the page makes from a message, in characters. */
 export const TITLE_LENGTH = 60;
 
+/** The longest title that the daemon keeps, in code points. */
+export const TITLE_LIMIT = 200;
+
+/** Replaces each control character with a space, and trims both ends. A typed title becomes one that the daemon keeps. */
+export function cleanTitle(title: string): string {
+  return title.replace(/\p{Cc}/gu, " ").trim();
+}
+
+/** The reason a cleaned title cannot be saved, or null when it can. */
+export function titleProblem(title: string): "empty" | "tooLong" | null {
+  if (title === "") {
+    return "empty";
+  }
+  return Array.from(title).length > TITLE_LIMIT ? "tooLong" : null;
+}
+
 const CONVERSATION_ID = /^c-[0-9a-f]{16}$/;
 
 /** Reports whether an ID has the form that the daemon gives a conversation. Other IDs never reach a request. */

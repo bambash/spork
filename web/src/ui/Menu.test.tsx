@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 
@@ -87,6 +87,39 @@ describe("Menu", () => {
     expect(screen.getByRole("menu")).toBeInTheDocument();
 
     await user.click(screen.getByText("Elsewhere"));
+
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+
+  test("a scroll that keeps the button in the window keeps the list open", async () => {
+    const user = userEvent.setup();
+    render(<Menu label="Actions" items={choices()} />);
+    await user.click(screen.getByRole("button", { name: "Actions" }));
+
+    act(() => window.dispatchEvent(new Event("scroll")));
+
+    expect(screen.getByRole("menu", { name: "Actions" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Alpha" })).toHaveFocus();
+  });
+
+  test("a scroll that takes the button out of the window closes the list", async () => {
+    const user = userEvent.setup();
+    render(<Menu label="Actions" items={choices()} />);
+    const button = screen.getByRole("button", { name: "Actions" });
+    await user.click(button);
+    vi.spyOn(button, "getBoundingClientRect").mockReturnValue({
+      top: -60,
+      bottom: -30,
+      left: 0,
+      right: 30,
+      width: 30,
+      height: 30,
+      x: 0,
+      y: -60,
+      toJSON: () => ({}),
+    });
+
+    act(() => window.dispatchEvent(new Event("scroll")));
 
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   });

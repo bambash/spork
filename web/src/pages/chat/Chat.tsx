@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type Re
 import { useLocation, useRoute } from "wouter";
 
 import { useApiClient } from "../../api/provider";
-import type { ConversationSummary } from "../../api/types.gen";
+import { InstanceReady, type ConversationSummary } from "../../api/types.gen";
 import { useHoldGenerating } from "../../app/generating";
 import { useT } from "../../strings";
 import { Button } from "../../ui/Button";
@@ -14,19 +14,22 @@ import { IconNavigation } from "../../ui/icons";
 import { Spinner } from "../../ui/Spinner";
 import type { ClipboardWriter } from "../../ui/useCopy";
 import { PageActions } from "../../shell/Page";
-import { readyInstance, useFleet } from "../serve/fleet";
+import { useFleet } from "../serve/fleet";
 import { messageOf } from "../serve/Serve";
 import { useChatDraft } from "./chatDraft";
 import { ChatSession, type ChatTarget, type SaveTrouble } from "./chatSession";
 import { ConversationPanel } from "./ConversationPanel";
 import { ConversationView } from "./ConversationView";
-import { useChatHistory, type ChatHistory } from "./conversations";
+import { useChatHistory, useRenameConversation, type ChatHistory } from "./conversations";
 import { DeleteConversation } from "./DeleteConversation";
 import type { Exchange } from "./exchange";
 import { pageScroller, type LogScroller } from "./followEnd";
+import { ModelChoice, chooseTarget } from "./ModelChoice";
 import { NoModel, NoModelLine } from "./NoModel";
+import { RenameConversation } from "./RenameConversation";
 import { animationFrame, type FrameScheduler } from "./replyReader";
 import { SaveNotice } from "./SaveNotice";
+import { modelOf } from "./stored";
 import { useWide } from "./useWide";
 import styles from "./Chat.module.css";
 
@@ -77,6 +80,8 @@ interface OpenChat {
   /** The ID in the address that this session answers to, or null for a new conversation. */
   readonly address: string | null;
   readonly session: ChatSession;
+  /** The served name of the model that the person chose, or null for the page's choice. Another conversation starts without it. */
+  readonly chosen: string | null;
 }
 
 // The page of a conversation. The session outlives the component, so a reply
@@ -95,19 +100,23 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
 
   const make = (id: string | null): ChatSession =>
     new ChatSession({ client, now, frame, id, untitled: t("chat.untitled") });
-  const [open, setOpen] = useState<OpenChat>(() => ({ key: 0, address, session: make(address) }));
+  const [open, setOpen] = useState<OpenChat>(() => ({ key: 0, address, session: make(address), chosen: null }));
   if (open.address !== address) {
     // The page changed the address itself when the daemon gave the ID. The session then stays.
     setOpen(
       address !== null && open.session.getState().id === address
         ? { ...open, address }
-        : { key: open.key + 1, address, session: make(address) },
+        : { key: open.key + 1, address, session: make(address), chosen: null },
     );
   }
   const [focusKey, setFocusKey] = useState(-1);
   const { session } = open;
   const state = useSyncExternalStore(session.subscribe, session.getState);
   const leaving = useRef<Promise<void>>(Promise.resolve());
+  // The text of the filter and the conversation that is being renamed. The page keeps them; they are not stored.
+  const [filter, setFilter] = useState("");
+  const [renaming, setRenaming] = useState<ConversationSummary | null>(null);
+  const renameStored = useRenameConversation();
 
   // The list stands beside the conversation when the window is wide. Otherwise it is a drawer.
   // The drawer closes when the window becomes wide, so it does not come back later.
@@ -177,8 +186,20 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
   useHoldGenerating(state.streaming);
 
   // A failed read keeps the last data, so the page must not keep the old model.
-  const ready = fleet.isError ? null : readyInstance(fleet.data?.instances ?? []);
+  const instances = fleet.isError ? [] : (fleet.data?.instances ?? []);
+  const choices = instances.filter((instance) => instance.state === InstanceReady);
+  const ready = chooseTarget(instances, open.chosen, modelOf(state.exchanges));
   const target: ChatTarget | null = ready;
+  // The choice is drawn only when a choice exists. With one ready model the name is plain text.
+  const modelChoice =
+    ready !== null && choices.length >= 2 ? (
+      <ModelChoice
+        choices={choices}
+        value={ready.served_name}
+        disabled={state.streaming}
+        onChoose={(servedName) => setOpen({ ...open, chosen: servedName })}
+      />
+    ) : null;
 
   // The notice above the box: a refused save, or the setting turned off while this conversation is open.
   // A new conversation with the setting off shows nothing, as before.
@@ -239,7 +260,7 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
     if (address !== null) {
       navigate("/chat");
     } else {
-      setOpen({ key: open.key + 1, address: null, session: make(null) });
+      setOpen({ key: open.key + 1, address: null, session: make(null), chosen: null });
     }
   };
 
@@ -313,6 +334,7 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
       <ConversationView
         key={open.key}
         modelName={ready?.model_name ?? null}
+        modelChoice={modelChoice}
         canSend={ready !== null && !state.reloading}
         exchanges={state.exchanges}
         streaming={state.streaming}
@@ -331,17 +353,25 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
     );
   }
 
+  // The open conversation is renamed through its session, so that its next save has the new revision.
+  // Another one is renamed in the store.
+  const renameChat = (chat: ConversationSummary, title: string): Promise<void> =>
+    chat.id === state.id ? session.rename(title) : renameStored(chat.id, title);
+
   const panel = (
     <ConversationPanel
       history={history}
       openId={state.id}
       newButton={newButton}
       focusNew={focusNew}
+      filter={filter}
+      onFilter={setFilter}
       onNew={() => {
         setDrawerOpen(false);
         startNew();
       }}
       onOpen={() => setDrawerOpen(false)}
+      onRename={setRenaming}
       onDelete={setAsking}
     />
   );
@@ -371,6 +401,7 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
           </Dialog>
         </>
       ) : null}
+      <RenameConversation asking={renaming} onClose={() => setRenaming(null)} onRename={renameChat} />
       <DeleteConversation asking={asking} onClose={() => setAsking(null)} onDeleted={onDeleted} />
     </div>
   );

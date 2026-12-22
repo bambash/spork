@@ -27,6 +27,8 @@ import styles from "./ConversationView.module.css";
 export interface ConversationViewProps {
   /** The name of the model that gets the next message, or null when none is ready. */
   readonly modelName: string | null;
+  /** The choice of the model, when more than one is ready. It is drawn in the place of the name. */
+  readonly modelChoice?: ReactNode;
   /** False when no message can be sent: the model is off, or the page cannot write. */
   readonly canSend: boolean;
   readonly exchanges: readonly Exchange[];
@@ -52,6 +54,7 @@ export interface ConversationViewProps {
 /** The conversation: a header line, the log, and the message box at the bottom of the window. */
 export function ConversationView({
   modelName,
+  modelChoice,
   canSend,
   exchanges,
   streaming,
@@ -150,7 +153,7 @@ export function ConversationView({
     <div className={styles.conversation} data-empty={empty || undefined}>
       {empty ? null : (
         <div className={styles.header}>
-          {modelName === null ? <span /> : <CutText className={styles.model} text={modelName} />}
+          {modelChoice ?? (modelName === null ? <span /> : <CutText className={styles.model} text={modelName} />)}
           {onNewConversation === null ? null : (
             <Button size="small" variant="quiet" className={styles.fresh} disabled={streaming} onClick={onNewConversation}>
               {t("action.newConversation")}
@@ -162,7 +165,7 @@ export function ConversationView({
       {empty ? (
         modelName === null ? null : (
           <div className={styles.hero}>
-            <h2 className={styles.heroName}>{modelName}</h2>
+            {modelChoice ?? <h2 className={styles.heroName}>{modelName}</h2>}
             <p>{t("chat.empty.hint")}</p>
           </div>
         )
