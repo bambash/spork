@@ -13,8 +13,9 @@ type Code string
 
 // The codes of the errors that Listen returns.
 const (
-	// CodeHostRefused means that the gateway host is not a loopback IP
-	// address.
+	// CodeHostRefused means that the gateway host is not an IP address that
+	// the gateway holds: 127.0.0.1 or ::1 on loopback, or an address that
+	// gateway.lan allows.
 	CodeHostRefused Code = "gateway_host_refused"
 	// CodePortInvalid means that the port is not a number from 0 to 65535.
 	CodePortInvalid Code = "gateway_port_invalid"
@@ -78,6 +79,9 @@ const (
 	codeKeysUnreadable     = "keys_unreadable"
 	codeHeadersTooMany     = "headers_too_many"
 	codeGatewayStopping    = "gateway_stopping"
+	// codeReplyAborted is for the log and the observer only. The head of
+	// the reply had gone out, so the client never gets this code.
+	codeReplyAborted = "reply_aborted"
 )
 
 // problem is an answer that the gateway makes itself.

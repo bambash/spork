@@ -120,6 +120,53 @@ func TestSampleHasEveryPart(t *testing.T) {
 }
 
 // A part that is not read is null on the wire, never 0.
+func TestLinuxMemory(t *testing.T) {
+	linux := func(enforced bool) Readers {
+		readers := fullReaders()
+		readers.Memory = func() (winsys.MemoryStatus, error) {
+			return winsys.MemoryStatus{PhysicalTotalBytes: 32 << 30, PhysicalAvailableBytes: 12 << 30,
+				CommitChargeBytes: 40 << 30, CommitLimitBytes: 130 << 30,
+				Linux: &winsys.LinuxMemory{SwapTotalBytes: 8 << 30, SwapFreeBytes: 8 << 30, CommitEnforced: enforced}}, nil
+		}
+		return readers
+	}
+	t.Run("the commit limit is not enforced", func(t *testing.T) {
+		got := New(Options{Readers: linux(false), Clock: newFakeClock()}).take().Memory
+		if got.System != apitypes.MemorySystemLinux {
+			t.Errorf("System = %q, want linux", got.System)
+		}
+		if got.CommitChargeBytes != nil || got.CommitLimitBytes != nil {
+			t.Errorf("commit numbers = %v and %v, want null", got.CommitChargeBytes, got.CommitLimitBytes)
+		}
+		if got.AvailableBytes == nil || *got.AvailableBytes != 12<<30 {
+			t.Errorf("AvailableBytes = %v, want 12 GiB", got.AvailableBytes)
+		}
+	})
+	t.Run("the commit limit is enforced", func(t *testing.T) {
+		got := New(Options{Readers: linux(true), Clock: newFakeClock()}).take().Memory
+		if got.System != apitypes.MemorySystemLinux {
+			t.Errorf("System = %q, want linux", got.System)
+		}
+		if got.CommitChargeBytes == nil || *got.CommitChargeBytes != 40<<30 ||
+			got.CommitLimitBytes == nil || *got.CommitLimitBytes != 130<<30 {
+			t.Errorf("commit numbers = %v and %v, want 40 GiB and 130 GiB", got.CommitChargeBytes, got.CommitLimitBytes)
+		}
+	})
+	t.Run("Windows has no system in the form", func(t *testing.T) {
+		got := New(Options{Readers: fullReaders(), Clock: newFakeClock()}).take().Memory
+		if got.System != "" {
+			t.Errorf("System = %q, want empty", got.System)
+		}
+		data, err := json.Marshal(got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), `"system"`) {
+			t.Errorf("the memory JSON holds a system: %s", data)
+		}
+	})
+}
+
 func TestNoReadersGiveNullsAndNoZeros(t *testing.T) {
 	sample := New(Options{Clock: newFakeClock()}).take()
 	body, err := json.Marshal(sample)

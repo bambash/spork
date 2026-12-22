@@ -29,6 +29,8 @@ func TestVolumeName(t *testing.T) {
 		{`\rooted`, ""},
 		{`1:\folder`, ""},
 		{``, ""},
+		{`/srv/example-models`, "/"},
+		{`/`, "/"},
 	}
 	for _, tt := range tests {
 		if got := volumeName(tt.path); got != tt.want {
@@ -60,6 +62,39 @@ func diskReader(facts *fakeFacts, folders Folders) *Reader {
 	reader := newTestReader(facts, &fakeTool{output: referenceListing}, folders)
 	reader.diskTimeout = 100 * time.Millisecond
 	return reader
+}
+
+// TestDisksOfALinuxSystem gives the two Linux folders the sizes of one file
+// system, and then sizes of two file systems. The folders are invented.
+func TestDisksOfALinuxSystem(t *testing.T) {
+	const home, models = "/example/home/spork", "/example/models"
+	big := winsys.DiskSpace{FreeBytes: 100 << 30, TotalBytes: 900 << 30}
+	tests := []struct {
+		name   string
+		models winsys.DiskSpace
+		disks  int
+	}{
+		{"two folders on one file system", big, 1},
+		{"equal sizes and other free space", winsys.DiskSpace{FreeBytes: 40 << 30, TotalBytes: 900 << 30}, 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			facts := &fakeFacts{disks: map[string]winsys.DiskSpace{home: big, models: tt.models}}
+			folders := Folders{Home: home, Models: models}
+			disks, without := diskReader(facts, folders).disks(context.Background(), folders.list())
+			if len(without) != 0 {
+				t.Errorf("folders without a disk = %+v", without)
+			}
+			if len(disks) != tt.disks {
+				t.Fatalf("Disks = %+v, want %d disks", disks, tt.disks)
+			}
+			for _, disk := range disks {
+				if disk.Name != "/" {
+					t.Errorf("disk name = %q, want /", disk.Name)
+				}
+			}
+		})
+	}
 }
 
 func TestDisksOfOneDriveAreOneDisk(t *testing.T) {

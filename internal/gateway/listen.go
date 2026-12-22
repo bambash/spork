@@ -58,7 +58,9 @@ type ListenOptions struct {
 // On loopback the gateway holds both loopback addresses with the port,
 // whichever of the two the host names, because a client set up with
 // localhost can pick either, and no other program may answer for it. Each
-// bind asks for exclusive use of the address.
+// bind asks for exclusive use of the address. Another loopback address, such
+// as 127.0.0.2, gets the code gateway_host_refused, with or without LAN, and
+// nothing is bound.
 //
 // When another program holds one of the two addresses, Listen closes what it
 // holds and returns an error with the code port_in_use. A machine without an
@@ -143,6 +145,15 @@ func (b *binder) listen(ctx context.Context, host string, port int) ([]net.Liste
 			Code: CodeHostRefused,
 			Message: "The gateway host " + addr.String() + " is an address that other machines can reach, and gateway.lan is false. " +
 				"Set gateway.lan to true, or set gateway.host to 127.0.0.1.",
+		}
+	}
+	// The gateway holds 127.0.0.1 and [::1] only. Another loopback address
+	// would be bound as if it were 127.0.0.1, so the host is refused.
+	if addr.IsLoopback() && addr.String() != loopback4 && addr.String() != loopback6 {
+		return nil, &Error{
+			Code: CodeHostRefused,
+			Message: "The gateway host " + addr.String() + " is a loopback address that the gateway does not hold. " +
+				"Set gateway.host to 127.0.0.1.",
 		}
 	}
 	if port < 0 || port > 65535 {
