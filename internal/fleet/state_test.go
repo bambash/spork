@@ -1,8 +1,10 @@
 package fleet
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -526,6 +528,195 @@ func TestANewFleetKeepsTheInstancesThatHadEnded(t *testing.T) {
 	// The fleet does not touch the files of an instance that had ended.
 	if _, err := os.Stat(failed.Files[0]); err != nil {
 		t.Errorf("the fleet removed a file of an instance that had ended before: %v", err)
+	}
+}
+
+// unreadableFleet builds a fleet with one ready engine and closes it. It
+// returns the fleet, the dependencies that built it, the bytes of its state
+// file and the ID of the instance. The read of the state file of the
+// dependencies fails with an error that is neither a missing file nor a
+// damaged one.
+func unreadableFleet(t *testing.T) (*harness, Deps, []byte, string) {
+	t.Helper()
+	var deps Deps
+	h := newHarness(t, func(d *Deps) { deps = *d })
+	id := h.untilState(h.start(nil).ID, apitypes.InstanceReady).ID
+	h.close()
+	before, err := os.ReadFile(h.statePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps.ReadState = func(path string, _ any) error {
+		return &fs.PathError{Op: "open", Path: path, Err: errors.New("held by another program")}
+	}
+	return h, deps, before, id
+}
+
+// Letter (a) of the rule: a state file that cannot be read does not make the
+// fleet empty. The fleet does not start.
+func TestAnUnreadableStateIsNotTakenForAnEmptyFleet(t *testing.T) {
+	h, deps, _, _ := unreadableFleet(t)
+	m, err := New(deps)
+	if m != nil {
+		t.Error("New returned a fleet for a state file that cannot be read")
+	}
+	if !errors.Is(err, ErrStateNotRead) {
+		t.Fatalf("error = %v, want ErrStateNotRead", err)
+	}
+	if strings.Contains(err.Error(), h.layout.Home) {
+		t.Errorf("error %q names the home folder", err)
+	}
+}
+
+// Letter (b): the folders of the instances, their key files and the records
+// stay as they are.
+func TestAnUnreadableStateRemovesNoFolderOrKeyFile(t *testing.T) {
+	h, deps, _, _ := unreadableFleet(t)
+	folders := h.instanceFolders()
+	if len(folders) != 1 {
+		t.Fatalf("folders = %q, want the folder of the ready instance", folders)
+	}
+	keys := h.savedState().Instances[0].Files
+	if _, err := New(deps); !errors.Is(err, ErrStateNotRead) {
+		t.Errorf("New error = %v, want ErrStateNotRead", err)
+	}
+	if got := h.instanceFolders(); !slices.Equal(got, folders) {
+		t.Errorf("folders = %q after the refusal, want %q", got, folders)
+	}
+	for _, key := range keys {
+		if _, err := os.Stat(key); err != nil {
+			t.Errorf("the key file is gone after the refusal: %v", err)
+		}
+	}
+	if got := h.savedState().Instances; len(got) != 1 {
+		t.Errorf("the records after the refusal = %+v, want the one record", got)
+	}
+}
+
+// Letter (c): nothing is saved over the state file, and the file is not moved.
+func TestAnUnreadableStateIsNotSavedOverOrMoved(t *testing.T) {
+	h, deps, before, _ := unreadableFleet(t)
+	if _, err := New(deps); !errors.Is(err, ErrStateNotRead) {
+		t.Errorf("New error = %v, want ErrStateNotRead", err)
+	}
+	after, err := os.ReadFile(h.statePath())
+	if err != nil {
+		t.Fatalf("the state file is gone: %v", err)
+	}
+	if string(after) != string(before) {
+		t.Errorf("the state file changed after the refusal:\n%s\nwant\n%s", after, before)
+	}
+	entries, err := os.ReadDir(h.layout.StateDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), asidePrefix) {
+			t.Errorf("the state file was moved aside as %s", e.Name())
+		}
+	}
+}
+
+// Letter (d): the refusal stops no process.
+func TestAnUnreadableStateStopsNoProcess(t *testing.T) {
+	h, deps, _, _ := unreadableFleet(t)
+	stops := len(h.procs.stops())
+	if _, err := New(deps); !errors.Is(err, ErrStateNotRead) {
+		t.Errorf("New error = %v, want ErrStateNotRead", err)
+	}
+	if got := len(h.procs.stops()); got != stops {
+		t.Errorf("%d stops after the refusal, want none", got-stops)
+	}
+}
+
+// Letter (f): the model keeps running, and the next start that can read the
+// file takes it over.
+func TestAnUnreadableStateLeavesTheModelRunning(t *testing.T) {
+	h, deps, _, id := unreadableFleet(t)
+	running := h.procs.running()
+	if _, err := New(deps); !errors.Is(err, ErrStateNotRead) {
+		t.Errorf("New error = %v, want ErrStateNotRead", err)
+	}
+	if got := h.procs.running(); got != running || got == 0 {
+		t.Fatalf("%d processes run after the refusal, want the %d of before", got, running)
+	}
+	next := h.restart()
+	if got := next.get(id); got.State != apitypes.InstanceReady {
+		t.Errorf("the instance after the next start = %s, want ready: the fleet took the engine over", got.State)
+	}
+}
+
+// A state file that was read and is damaged is moved aside, and the folders of
+// its instances stay until a start reads a good file.
+func TestADamagedStateFileKeepsTheInstanceFolders(t *testing.T) {
+	tests := map[string]string{
+		"broken JSON":     "this is not a state file\n",
+		"another version": `{"version": 2, "instances": []}` + "\n",
+	}
+	for name, content := range tests {
+		t.Run(name, func(t *testing.T) {
+			layout := newLayout(t)
+			record := savedRecord(t, layout, "i-earlier22", apitypes.InstanceStopped, 51001)
+			if err := os.WriteFile(filepath.Join(layout.StateDir(), stateFileName), []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			h := newHarnessIn(t, layout)
+			if _, err := os.Stat(record.Files[0]); err != nil {
+				t.Errorf("the key file of the damaged file is gone: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(layout.StateDir(), "fleet.unreadable-20310304T050607Z.json")); err != nil {
+				t.Errorf("the damaged file was not moved aside: %v", err)
+			}
+
+			// No state file now, and an earlier one was moved aside: the folders stay.
+			h = h.restart()
+			if names := h.instanceFolders(); !slices.Equal(names, []string{"i-earlier22"}) {
+				t.Errorf("folders = %q after a start with no state file, want the record's folder", names)
+			}
+
+			// A start that reads a good state file sweeps the folders that no record names.
+			started := h.untilState(h.start(nil).ID, apitypes.InstanceReady)
+			h = h.restart()
+			if names := h.instanceFolders(); !slices.Equal(names, []string{started.ID}) {
+				t.Errorf("folders = %q after a start that reads the state file, want only %q", names, started.ID)
+			}
+		})
+	}
+}
+
+// A state file of this version that holds fields of a later version still
+// restores its records: the fields that are not known are ignored.
+func TestANewFleetReadsARecordWithFieldsOfALaterVersion(t *testing.T) {
+	layout := newLayout(t)
+	record := savedRecord(t, layout, "i-earlier22", apitypes.InstanceStopped, 51001)
+	stoppedAt := testStart()
+	record.Instance.StoppedAt = &stoppedAt
+	path := filepath.Join(layout.StateDir(), stateFileName)
+	var raw map[string]any
+	data, err := json.Marshal(stateFile{Version: stateVersion, Instances: []savedInstance{record}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatal(err)
+	}
+	raw["from_a_later_version"] = true
+	for _, r := range raw["instances"].([]any) {
+		r.(map[string]any)["from_a_later_version"] = "x"
+	}
+	data, err = json.Marshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := newHarnessIn(t, layout)
+	if got := h.get("i-earlier22"); got.State != apitypes.InstanceStopped {
+		t.Errorf("state = %s, want the record restored as stopped", got.State)
+	}
+	if names := h.instanceFolders(); !slices.Equal(names, []string{"i-earlier22"}) {
+		t.Errorf("folders = %q, want the folder of the record", names)
 	}
 }
 

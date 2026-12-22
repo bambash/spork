@@ -242,6 +242,13 @@ machine is busy, most often with the load of a model, which can make Windows pag
   Spork runs programs from them. Run `spork doctor --check home-access` to see which folder.
   Run `spork doctor --fix home-private` to make the home folder private, or set `SPORK_HOME` to
   a folder that does not exist yet, and Spork creates it private to your account.
+- **`[state_unreadable]`**: Spork cannot read `state\fleet.json` in the home folder, which names
+  the loaded model. Another program holds the file, or your account cannot read it.
+  - Wait a minute, then run `spork start` again. A loaded model keeps running, and Spork takes
+    it over.
+  - If the error comes back, close the program that holds the file, such as a backup or
+    antivirus program, or check the access rights of the file.
+  - Do not delete the file. Spork cannot find a running model without it.
 - When `spork start` fails, it prints what the daemon wrote, and the path of the start log,
   `logs\daemon-start.log`. The daemon log is `logs\daemon.log` in the home folder.
 

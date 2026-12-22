@@ -3,6 +3,7 @@ package daemon
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 
 	"github.com/bambash/spork/internal/gateway"
 )
@@ -21,6 +22,9 @@ const (
 	// CodeInvalidConfig: the settings, with the port overrides, have
 	// problems. Detail holds "problems", the list of their messages.
 	CodeInvalidConfig = "invalid_config"
+	// CodeStateUnreadable: the state file of the fleet exists and cannot be
+	// read. Nothing was removed. Detail holds "file", its name in the home.
+	CodeStateUnreadable = "state_unreadable"
 )
 
 // Error is an error of Run that reaches the user. It has a stable code.
@@ -54,6 +58,21 @@ func alreadyRunning(addr string) *Error {
 		Code:    CodeAlreadyRunning,
 		Message: fmt.Sprintf("Spork is already running for this home folder, at http://%s.", addr),
 		Detail:  map[string]any{"control_addr": addr},
+	}
+}
+
+// stateUnreadable is the error for a state file of the fleet that cannot be
+// read. The message names the file by its place in the home folder.
+func stateUnreadable(cause error) *Error {
+	file := filepath.Join("state", "fleet.json")
+	return &Error{
+		Code: CodeStateUnreadable,
+		Message: fmt.Sprintf("Spork did not start, because it cannot read the file %s in its home folder. "+
+			"The file names the loaded model. Another program may hold it, or your account may not have the right to read it. "+
+			"Spork removed nothing, and a loaded model keeps running. Wait a minute and run 'spork start' again. "+
+			"If this error comes back, close the program that holds the file, or check its access rights. Do not delete the file.", file),
+		Detail: map[string]any{"file": file},
+		Err:    cause,
 	}
 }
 

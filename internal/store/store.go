@@ -16,9 +16,9 @@ import (
 	"time"
 )
 
-// renameWait is how long a rename is tried again while another program holds
-// one of the files. The last wait can pass it by a little.
-const renameWait = time.Second
+// heldWait is how long a step on a file is tried again while another program
+// holds the file. The last wait can pass it by a little.
+const heldWait = time.Second
 
 // tempMark and tempSuffix frame the random number in the name of a temporary
 // file of WriteFileAtomic: <base>.spork-<number>.tmp. The mark keeps
@@ -97,6 +97,7 @@ type fileOps struct {
 	write      func(f *os.File, data []byte) error
 	sync       func(f *os.File) error
 	rename     func(oldpath, newpath string) error
+	readFile   func(path string) ([]byte, error)
 	held       func(err error) bool
 	sleep      func(d time.Duration)
 	now        func() time.Time
@@ -110,12 +111,13 @@ func systemOps() fileOps {
 			_, err := f.Write(data)
 			return err
 		},
-		sync:   func(f *os.File) error { return f.Sync() },
-		rename: os.Rename,
-		held:   heldByAnotherProgram,
-		sleep:  time.Sleep,
-		now:    time.Now,
-		remove: os.Remove,
+		sync:     func(f *os.File) error { return f.Sync() },
+		rename:   os.Rename,
+		readFile: os.ReadFile,
+		held:     heldByAnotherProgram,
+		sleep:    time.Sleep,
+		now:      time.Now,
+		remove:   os.Remove,
 	}
 }
 
@@ -190,16 +192,21 @@ func writeFileAtomic(ops fileOps, path string, data []byte, perm os.FileMode) (e
 	return nil
 }
 
-// renameOver renames oldpath over newpath. While the error says that another
-// program holds one of the files, it waits and tries again, with a longer
-// wait each time, until the waits add up to renameWait.
+// renameOver renames oldpath over newpath, with the waits of retryHeld.
 func renameOver(ops fileOps, oldpath, newpath string) error {
+	return retryHeld(ops, func() error { return ops.rename(oldpath, newpath) })
+}
+
+// retryHeld runs step. While the error says that another program holds the
+// file, it waits and tries again, with a longer wait each time, until the
+// waits add up to heldWait. It returns the last error.
+func retryHeld(ops fileOps, step func() error) error {
 	const firstWait, longestWait = 10 * time.Millisecond, 160 * time.Millisecond
 	wait := firstWait
 	var waited time.Duration
 	for {
-		err := ops.rename(oldpath, newpath)
-		if err == nil || !ops.held(err) || waited >= renameWait {
+		err := step()
+		if err == nil || !ops.held(err) || waited >= heldWait {
 			return err
 		}
 		ops.sleep(wait)
@@ -265,15 +272,53 @@ func removeStaleTemp(ops fileOps, dir string, olderThan time.Duration) (removed 
 	return removed, nil
 }
 
-// ReadJSON reads the JSON file at path into v. When the file does not exist,
-// the error satisfies errors.Is(err, fs.ErrNotExist).
-func ReadJSON(path string, v any) error {
-	data, err := os.ReadFile(path)
+// ReadFile reads the file at path. When another program holds the file, it
+// tries again for about one second. On Windows, a virus scanner or the rename
+// of a write can hold a file for a moment. A file that does not exist is
+// reported at once, with an error that satisfies
+// errors.Is(err, fs.ErrNotExist).
+func ReadFile(path string) ([]byte, error) { return readHeld(systemOps(), path) }
+
+func readHeld(ops fileOps, path string) ([]byte, error) {
+	var data []byte
+	err := retryHeld(ops, func() (err error) {
+		data, err = ops.readFile(path)
+		return err
+	})
+	return data, err
+}
+
+// DecodeError is the error of ReadJSON for a file that was read and whose
+// content does not decode. Every other error of ReadJSON means that the file
+// was not read, so its content is not known.
+type DecodeError struct {
+	// Path is the path of the file.
+	Path string
+	// Err is the error of the decoder.
+	Err error
+}
+
+// Error names the file and gives the error of the decoder.
+func (e *DecodeError) Error() string {
+	return fmt.Sprintf("read JSON file %s: %v", e.Path, e.Err)
+}
+
+// Unwrap returns the error of the decoder.
+func (e *DecodeError) Unwrap() error { return e.Err }
+
+// ReadJSON reads the JSON file at path into v, with the waits of ReadFile.
+// When the file does not exist, the error satisfies
+// errors.Is(err, fs.ErrNotExist). When the content does not decode, the error
+// is a *DecodeError. A caller must not treat any other error as an empty file.
+func ReadJSON(path string, v any) error { return readJSON(systemOps(), path, v) }
+
+func readJSON(ops fileOps, path string, v any) error {
+	data, err := readHeld(ops, path)
 	if err != nil {
 		return fmt.Errorf("read JSON file: %w", err)
 	}
 	if err := json.Unmarshal(data, v); err != nil {
-		return fmt.Errorf("read JSON file %s: %w", path, err)
+		return &DecodeError{Path: path, Err: err}
 	}
 	return nil
 }
