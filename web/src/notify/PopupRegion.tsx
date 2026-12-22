@@ -1,6 +1,7 @@
-import { useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
 
 import { NotifySeverityInfo, NotifySeverityProblem, type NotificationEntry } from "../api/types.gen";
+import { PAGE_TITLE_ID } from "../shell/Page";
 import { useT } from "../strings";
 import { IconButton } from "../ui/Button";
 import { cx } from "../ui/cx";
@@ -102,31 +103,140 @@ export interface PopupStackProps {
  * The popups at the bottom right of the window, and two live regions that
  * read the newest one: polite, or assertive for a problem. The live regions
  * stay in the page, so a screen reader hears a text that arrives in them.
- * The focus never moves to a popup. Escape closes the newest popup while the
- * focus is inside the region.
+ *
+ * One popup shows in a narrow window or on the Chat page. It is the newest,
+ * unless the focus is in another one: that one stays shown until the focus
+ * leaves it. Escape closes the popup that has the focus.
+ *
+ * The focus never moves into a popup. When the popup with the focus leaves,
+ * the focus goes back to the element that had it before the region, else to
+ * the page title. If the focus is elsewhere by then, it stays there (D1431).
  */
 export function PopupStack({ popups, latest, onClose, onExpire, onOpenList }: PopupStackProps) {
   const t = useT();
+  // The card that has the focus, for the choice of the shown card.
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+  // The same card, until its focus has been given back.
+  const focusIn = useRef<string | null>(null);
+  // The element that had the focus before it came into the region.
+  const before = useRef<HTMLElement | null>(null);
+  // The item of the card that has the focus, to tell whether the focus is still inside it.
+  const focusItem = useRef<HTMLElement | null>(null);
   const newest = popups[0];
+  const shownId = popups.some((entry) => entry.id === focusedId) ? focusedId : (newest?.id ?? null);
   // The live regions read the newest notification only while its popup is shown. Once it leaves, the text is gone.
   const shown = latest && popups.some((entry) => entry.id === latest.id) ? latest : null;
   const announced = shown ? textOf(t, shown) : null;
   const text = announced ? t("notify.announce", { title: announced.title, body: announced.body }) : "";
   const urgent = shown?.severity === NotifySeverityProblem;
-  const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
-    if (event.key === "Escape" && newest) {
-      event.preventDefault();
-      event.stopPropagation();
-      onClose(newest.id);
+
+  // A card that leaves takes the focus with it. The focus goes back to where it was before the region.
+  useLayoutEffect(() => {
+    if (focusIn.current === null || popups.some((entry) => entry.id === focusIn.current)) {
+      return;
+    }
+    focusIn.current = null;
+    const target = before.current;
+    before.current = null;
+    const free = (): boolean => document.activeElement === null || document.activeElement === document.body;
+    if (!free()) {
+      return;
+    }
+    if (target?.isConnected) {
+      target.focus({ preventScroll: true });
+    }
+    if (free()) {
+      document.getElementById(PAGE_TITLE_ID)?.focus({ preventScroll: true });
+    }
+  }, [popups]);
+
+  // A focused control that React removes sends no blur, so the card keeps the choice. This effect runs after the
+  // give-back effect above. A card that left while it had the focus gets the focus back first, and only then is its choice cleared.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the set is guarded by focusedId, so the effect cannot repeat it.
+  useLayoutEffect(() => {
+    if (focusedId === null) {
+      return;
+    }
+    const item = focusItem.current;
+    if (item?.isConnected && item.contains(document.activeElement)) {
+      return;
+    }
+    focusIn.current = null;
+    focusItem.current = null;
+    setFocusedId(null);
+  });
+
+  // A card's own content can remove its focused control with no render of this stack and no blur. The observer sees
+  // that removal and lets the card go. A card that left is not handled here: the give-back effect has run already,
+  // and the card is no longer connected, so this callback does nothing for it.
+  const list = useRef<HTMLOListElement | null>(null);
+  const hasPopups = popups.length > 0;
+  useEffect(() => {
+    const element = list.current;
+    if (element === null) {
+      return;
+    }
+    const observer = new MutationObserver(() => {
+      const item = focusItem.current;
+      if (focusIn.current === null || item === null || !item.isConnected || item.contains(document.activeElement)) {
+        return;
+      }
+      focusIn.current = null;
+      before.current = null;
+      focusItem.current = null;
+      setFocusedId(null);
+    });
+    observer.observe(element, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [hasPopups]);
+
+  const onFocusCard = (id: string, event: FocusEvent<HTMLElement>): void => {
+    focusIn.current = id;
+    focusItem.current = event.currentTarget;
+    setFocusedId(id);
+    const from = event.relatedTarget;
+    const region = event.currentTarget.closest("[data-popups]");
+    if (from instanceof HTMLElement && !region?.contains(from)) {
+      before.current = from;
     }
   };
+
+  // The focus left the region. A focus that moves between cards, or a window that loses the focus, keeps the choice.
+  const onBlurRegion = (event: FocusEvent<HTMLElement>): void => {
+    const next = event.relatedTarget;
+    if (next instanceof Node && event.currentTarget.contains(next)) {
+      return;
+    }
+    if (event.currentTarget.contains(document.activeElement)) {
+      return;
+    }
+    // The focus came from the body, or it left the region. The element of an earlier visit is no longer the one before it.
+    before.current = null;
+    focusIn.current = null;
+    focusItem.current = null;
+    setFocusedId(null);
+  };
+
+  const onKeyDownCard = (id: string, event: KeyboardEvent<HTMLElement>): void => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      onClose(id);
+    }
+  };
+
   return (
     <>
       {popups.length > 0 ? (
-        <section aria-label={t("notify.region")} className={styles.region} data-popups="" onKeyDown={onKeyDown}>
-          <ol role="list" className={styles.stack}>
+        <section aria-label={t("notify.region")} className={styles.region} data-popups="" onBlur={onBlurRegion}>
+          <ol ref={list} role="list" className={styles.stack}>
             {popups.map((entry) => (
-              <li key={entry.id}>
+              <li
+                key={entry.id}
+                data-shown={entry.id === shownId ? "" : undefined}
+                onFocus={(event) => onFocusCard(entry.id, event)}
+                onKeyDown={(event) => onKeyDownCard(entry.id, event)}
+              >
                 <PopupCard entry={entry} onClose={onClose} onExpire={onExpire} onOpenList={onOpenList} />
               </li>
             ))}
