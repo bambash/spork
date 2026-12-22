@@ -1,0 +1,35 @@
+/* The last lines of the engine log. The log is plain text in a box of its own,
+   and it scrolls inside the box, so a long line never widens the page. */
+
+.quiet {
+  color: var(--ink-2);
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.logTitle {
+  font: var(--type-subheading);
+  margin: var(--space-4) 0 var(--space-2);
+}
+
+.log {
+  margin: 0;
+  max-height: 16rem;
+  overflow: auto;
+  padding: var(--space-3);
+  border: var(--line) solid var(--rule);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: var(--text-small);
+  line-height: var(--leading-small);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* A line that the engine writes at every start. Its text keeps the secondary ink and is slanted, so it does not rely on colour alone. */
+.dimmed {
+  color: var(--ink-2);
+  font-style: italic;
+}

@@ -1,26 +1,10 @@
 import { useState } from "react";
 
-import { ApiError } from "../../api/errors";
-import { CodeBusy, type Instance, type Model } from "../../api/types.gen";
-import { type Translate, useT } from "../../strings";
+import { type Instance, type Model } from "../../api/types.gen";
+import { useT } from "../../strings";
 import { canLoad, useLoadModel, useModelSettings, type LoadRequest } from "./fleet";
-import { refusalAdvice } from "./advice";
-import { messageOf } from "./messages";
+import { isBusy, refusalText } from "./refusal";
 import type { StartOptions } from "./settings";
-
-/** A load that the daemon refused because another instance runs. */
-export function isBusy(error: unknown): boolean {
-  return error instanceof ApiError && error.code === CodeBusy;
-}
-
-/** The text of a failed load: the advice of a refusal when it holds one, else the message of the daemon. */
-function refusalText(t: Translate, error: unknown): string {
-  const advice = refusalAdvice(error);
-  if (advice === null) {
-    return messageOf(t, error);
-  }
-  return `${advice.cause} ${t("serve.failed.nextStep")} ${advice.next_step}`;
-}
 
 /** The rows of a model list that open in place: one row is open at a time, and each load runs from its row. */
 export interface ModelRows {

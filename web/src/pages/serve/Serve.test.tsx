@@ -13,7 +13,7 @@ import { signedInApi, testApi, type TestApi } from "../../test/api";
 import { FakeDaemon, fakeInstance, fakeModel } from "../../test/fakeDaemon";
 import { FIT_DEBOUNCE_MS, FIT_SETTLING_MS } from "./fit";
 import { settleUntil } from "../../test/sessionEnv";
-import serveStyles from "./Serve.module.css";
+import logStyles from "../models/EngineLog.module.css";
 import { Serve } from "./Serve";
 
 let current: TestApi | null = null;
@@ -740,7 +740,7 @@ describe("Serve", () => {
       },
     });
     await screen.findByRole("alert");
-    const dimmed = String(serveStyles.dimmed);
+    const dimmed = String(logStyles.dimmed);
     expect(screen.getByText("expected start line").className).toContain(dimmed);
     expect(screen.getByText("cudamalloc failed").className).not.toContain(dimmed);
     const note = screen.getByText("The dimmed lines are expected at the start of the engine. They are not the cause.");
