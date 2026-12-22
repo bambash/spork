@@ -147,7 +147,7 @@ func allSettings() []engine.Setting {
 			"End and restart the engine when a request makes no progress for this long. 0 never does. Raise it when prompts read experts from the disk."), engine.Int(60)),
 		// Linux only: see linuxOnly.
 		withDefault(whole("idle-sleep", advanced, "s", 0, maxSecond,
-			"After this many seconds without a request, move the GPU memory of the model to RAM. The next request wakes it. 0 turns it off. The model stays awake when the driver cannot do this, or when less than 8 GiB of RAM would stay free."), engine.Int(0)),
+			"After this many seconds without a request, Basalt frees the GPU memory of the model. Its copy in RAM and the conversations stay. The next request wakes the model and takes longer. 0 turns it off. The model stays awake when the driver cannot do this, or when less than 8 GiB of RAM would stay free."), engine.Int(0)),
 		choice("rope-scaling", advanced,
 			"How to extend the context past the trained length. The setting is fixed at the start.",
 			"none", "linear", "yarn"),

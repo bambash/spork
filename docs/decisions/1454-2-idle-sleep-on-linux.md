@@ -11,9 +11,10 @@ setting that is off by default. On any other system the setting stays closed.
 
 ## Why
 
-`idle-sleep` frees the GPU memory between requests and keeps the conversations. It changes no
-system setting and needs no administrator right. A driver that cannot do it leaves the engine
-awake, so the setting is safe to offer. Spork has no measurement of it, and none under WSL2.
+`idle-sleep` frees the GPU memory of a model between requests, and the conversations stay. Spork
+changes no system setting for it and asks for no administrator right. A driver that cannot do it
+leaves the engine awake, so the setting is safe to offer. At this date, Spork has no measurement
+of it, also not under WSL2.
 
 `model-cache-mib` parks a model when Basalt changes from one model to another. Spork starts one
 process for each model, so the setting does nothing. `shared-expert-arena` takes a path, and Spork
