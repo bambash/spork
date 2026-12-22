@@ -50,7 +50,8 @@ type job struct {
 	converterErr string
 
 	cancel context.CancelFunc
-	// keepWork is set when the converter did not stop. Its folder then stays.
+	// keepWork is set when the converter, or a process of its group, did not end. Its
+	// folder then stays.
 	keepWork    bool
 	targets     []string
 	info        *basaltpack.Info
@@ -66,6 +67,14 @@ type converterEnd struct {
 	// stopped is true when a stop was asked, it did not fail, the end arrived, and
 	// the process is no longer alive.
 	stopped bool
+	// firstEnded is true when the end of the first process arrived, and the process
+	// is no longer alive.
+	firstEnded bool
+	// groupLeft is true when the converter ended by itself, and its group is not
+	// proven empty.
+	groupLeft bool
+	// left holds the known members of the group that still run.
+	left []proc.Identity
 }
 
 // runJob runs the job in its own goroutine. It holds the sleep guard while the
@@ -175,6 +184,10 @@ func (s *Service) convert(ctx context.Context, j *job, conv Converter) *Error {
 		Env:     env,
 		Dir:     j.run.WorkDir,
 		LogFile: logPath,
+		// The group lets a stop end the processes that the converter starts, also after
+		// its first process has ended. A start that cannot make a group runs without one,
+		// and proc logs a warning.
+		Group: true,
 	}
 	// The converter download can take minutes after the start was accepted, and a
 	// model may have loaded since. A conversion beside a loaded model can use more
@@ -198,14 +211,30 @@ func (s *Service) convert(ctx context.Context, j *job, conv Converter) *Error {
 
 	end := s.watch(ctx, j, id, logPath)
 	j.convertSecs = s.opts.Clock.Now().Sub(started).Seconds()
+	if !end.stopped && (end.cancelled || end.groupLeft) {
+		j.keepWork = true
+		s.mu.Lock()
+		j.run.left = end.left
+		s.mu.Unlock()
+	}
 	if end.cancelled {
-		if !end.stopped {
-			j.keepWork = true
-			return internalError("The converter did not stop, and Spork loads no model while it runs. Restart Spork to stop it.")
+		switch {
+		case end.stopped:
+			return cancelledError()
+		case end.firstEnded && id.Group != "":
+			return internalError("The converter has stopped. " + membersMessage(end.left))
+		case len(end.left) > 0:
+			return internalError(notStoppedMessage + " " + membersMessage(end.left))
+		default:
+			return internalError(notStoppedMessage)
 		}
-		return cancelledError()
 	}
 	if end.known && end.exit == 0 {
+		if end.groupLeft {
+			// A member can still write in the pack, and a published name is a link
+			// to the same file.
+			return internalError("The converter has finished, but Spork did not publish the pack. " + membersMessage(end.left))
+		}
 		return nil
 	}
 	s.mu.Lock()
@@ -217,11 +246,16 @@ func (s *Service) convert(ctx context.Context, j *job, conv Converter) *Error {
 	} else if msg == "" {
 		msg = fmt.Sprintf("The converter stopped with exit code %d.", end.exit)
 	}
+	if end.groupLeft {
+		msg = joinSentences(msg, membersMessage(end.left))
+	}
 	return &Error{Code: apitypes.PrepFailureConverter, Message: msg}
 }
 
 // watch follows the converter log until the process ends, or until ctx ends. On the
-// end of ctx it asks the process tree to stop, and it waits for the end.
+// end of ctx it asks the process tree to stop, and it waits for the end. When the
+// process ends by itself, it ends the group of the process too, before the last read
+// of the log. The watch returns only after the group was stopped too.
 func (s *Service) watch(ctx context.Context, j *job, id proc.Identity, logPath string) converterEnd {
 	type result struct {
 		code  int
@@ -237,12 +271,18 @@ func (s *Service) watch(ctx context.Context, j *job, id proc.Identity, logPath s
 	emit := func(line string) { s.handleLine(j, line) }
 	ticks, stopTicks := s.opts.Clock.Every(logPoll)
 	defer stopTicks()
+	var members []proc.Identity
+	tick := 0
 	for {
 		select {
 		case <-ctx.Done():
+			members = s.readMembers(id, members)
 			stopCtx, cancel := context.WithTimeout(context.Background(), stopTimeout)
 			err := s.opts.Procs.Stop(stopCtx, id, proc.StopOptions{})
 			cancel()
+			if s.groupNotChecked(j.run.JobID, err) {
+				err = nil
+			}
 			if err != nil {
 				s.opts.Logger.Warn("stop the converter", "error", err)
 			}
@@ -253,16 +293,33 @@ func (s *Service) watch(ctx context.Context, j *job, id proc.Identity, logPath s
 			case <-s.opts.Clock.After(stopTimeout):
 			}
 			alive := s.opts.Procs.Alive(id)
-			return converterEnd{cancelled: true, stopped: err == nil && gone && !alive}
+			end := converterEnd{cancelled: true, firstEnded: gone && !alive}
+			end.stopped = err == nil && end.firstEnded
+			if !end.stopped {
+				end.left = s.stillAlive(members)
+			}
+			return end
 		case r := <-ended:
+			// The members are ended before the last read, because a member writes to
+			// the same log.
+			emptied := s.endGroup(j.run.JobID, id)
 			lr.read(emit)
 			lr.flush(emit)
 			if r.err != nil {
 				s.opts.Logger.Warn("wait for the converter", "error", r.err)
 			}
-			return converterEnd{exit: r.code, known: r.known && r.err == nil}
+			end := converterEnd{exit: r.code, known: r.known && r.err == nil, firstEnded: true}
+			if !emptied {
+				end.groupLeft = true
+				end.left = s.stillAlive(members)
+			}
+			return end
 		case <-ticks:
 			lr.read(emit)
+			if tick%membersEvery == 0 {
+				members = s.readMembers(id, members)
+			}
+			tick++
 		}
 	}
 }
