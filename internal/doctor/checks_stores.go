@@ -85,11 +85,13 @@ func storesReadableWith(layout config.Layout, list func(dir string) ([]os.DirEnt
 			stateEntries, stateErr := folderEntries(list, layout.StateDir())
 			historyEntries, historyErr := folderEntries(list, layout.HistoryDir())
 
-			paths := make([]string, 0, len(storeStateNames)+1+len(historyEntries))
+			paths := make([]string, 0, len(storeStateNames)+3+len(historyEntries))
 			for _, name := range storeStateNames {
 				paths = append(paths, filepath.Join(layout.StateDir(), name))
 			}
-			paths = append(paths, layout.SessionsFile())
+			// The files of the run folder hold secrets. The check reads them and
+			// keeps no content.
+			paths = append(paths, layout.SessionsFile(), layout.AdminTokenFile(), layout.WorkbenchPasswordFile())
 			for _, e := range historyEntries {
 				// A folder with the name of a day file cannot be read, so it counts.
 				if isUsageDay(e.Name()) {

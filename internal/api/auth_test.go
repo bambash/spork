@@ -11,12 +11,15 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/store"
 )
 
 // wantSignedIn checks that the request gets the answer of the meta route. The
@@ -850,4 +853,80 @@ func TestASessionSetsNoCookie(t *testing.T) {
 	onlyCookie := h.serve(request(http.MethodGet, "/api/v1/meta", withRemote(testLocal), withTLS(),
 		withCookie(&http.Cookie{Name: "spork_session", Value: token})))
 	wantError(t, onlyCookie, http.StatusUnauthorized, apitypes.CodeUnauthorized)
+}
+
+// An admin token file that cannot be read stops the start with a
+// *store.NotReadError. Neither file changes, and the error names neither the
+// path nor the token. The next start works with the same token.
+func TestAnUnreadAdminTokenIsKept(t *testing.T) {
+	first := newHarness(t)
+	first.signInToken()
+	tokenBefore := mustReadAuthFile(t, first.layout.AdminTokenFile())
+	sessionsBefore := mustReadAuthFile(t, first.sessionsPath())
+
+	var held atomic.Bool
+	held.Store(true)
+	_, err := New(Options{Layout: first.layout, ControlPort: testPort,
+		seams: storeSeams{readToken: heldStoreReads(&held)}})
+	if err == nil {
+		t.Fatal("New built a server while the admin token file cannot be read")
+	}
+	var unread *store.NotReadError
+	if !errors.As(err, &unread) {
+		t.Fatalf("error = %v, want a *store.NotReadError", err)
+	}
+	if want := filepath.Join("run", "admin.token"); unread.File != want {
+		t.Errorf("file = %q, want %q", unread.File, want)
+	}
+	if strings.Contains(err.Error(), first.layout.Home) {
+		t.Error("the error names the home folder")
+	}
+	if strings.Contains(err.Error(), first.token) {
+		t.Error("the error holds the admin token")
+	}
+	if got := mustReadAuthFile(t, first.layout.AdminTokenFile()); !bytes.Equal(got, tokenBefore) {
+		t.Error("the token file changed while it cannot be read")
+	}
+	if got := mustReadAuthFile(t, first.sessionsPath()); !bytes.Equal(got, sessionsBefore) {
+		t.Error("the session file changed while the token file cannot be read")
+	}
+
+	held.Store(false)
+	srv, err := New(Options{Layout: first.layout, ControlPort: testPort})
+	if err != nil {
+		t.Fatalf("the next start: %v", err)
+	}
+	srv.Close()
+}
+
+// mustReadAuthFile returns the bytes of a file of the test home.
+func mustReadAuthFile(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// Once the daemon has started, no request reads the admin token file. A file
+// that cannot be read from now on changes nothing: the right token gets 200 and
+// a wrong token gets 401, as before, and the file is not read.
+func TestARequestDoesNotReadTheAdminTokenFile(t *testing.T) {
+	var held atomic.Bool
+	var reads atomic.Int32
+	h := newHarness(t, func(o *Options) {
+		o.seams = storeSeams{readToken: func(path string) ([]byte, error) {
+			reads.Add(1)
+			return heldStoreReads(&held)(path)
+		}}
+	})
+	started := reads.Load()
+	held.Store(true)
+
+	wantSignedIn(t, h, withBearer(h.token))
+	wantSignedOut(t, h, withBearer("invented-wrong-token"))
+	if got := reads.Load(); got != started {
+		t.Errorf("the token file was read %d times by requests, want none", got-started)
+	}
 }

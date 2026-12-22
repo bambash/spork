@@ -290,7 +290,8 @@ machine is busy, most often with the load of a model, which can make Windows pag
   Run `spork doctor --fix home-private` to make the home folder private, or set `SPORK_HOME` to
   a folder that does not exist yet, and Spork creates it private to your account.
 - **`[state_unreadable]`**: Spork cannot read `state\fleet.json` in the home folder, which names
-  the loaded model. Another program holds the file, or your account cannot read it.
+  the loaded model, or `run\admin.token` in the home folder, which holds the admin token. Another
+  program holds the file, or your account cannot read it.
   - The code also appears when `state\fleet.json` is damaged and Spork cannot move it aside.
     Spork cannot take over a model from a damaged file. After the next start moves the file aside,
     restart the computer to free the model's memory.
@@ -298,8 +299,11 @@ machine is busy, most often with the load of a model, which can make Windows pag
     it over.
   - If the error comes back, close the program that holds the file, such as a backup or
     antivirus program, or check the access rights of the file.
-  - Do not delete the file. Spork cannot find a running model without it.
+  - Do not delete `state\fleet.json`. Spork cannot find a running model without it.
   - Run `spork doctor --check fleet-state` to see what the check finds for the file.
+  - For `run\admin.token`, run `spork doctor --check stores-readable` to see what the check finds
+    for the token file. Do not delete the token file. A new token ends every session, and a
+    program that uses the old token stops working.
 - When `spork start` fails, it prints what the daemon wrote, and the path of the start log,
   `logs\daemon-start.log`. The daemon log is `logs\daemon.log` in the home folder.
 
@@ -320,7 +324,7 @@ While `state\downloads.json` cannot be read, the downloads wait and a model cann
 2. If the error comes back, close the program that holds the file, such as a backup or antivirus
    program.
 3. Check that your account can read the file.
-4. Run `spork doctor --check stores-readable`. The finding names up to 20 files that cannot be read, and it counts the rest. This check does not read `run\password.json`.
+4. Run `spork doctor --check stores-readable`. The finding names up to 20 files that cannot be read, and it counts the rest. The check also reads `run\admin.token` and `run\password.json`, and it shows no content of either.
 
 While `run\password.json` cannot be read, a workbench on another device, a sign-in with the
 password, and a login code from another device get this code. No session ends. The workbench on

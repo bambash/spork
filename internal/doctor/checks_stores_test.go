@@ -61,6 +61,33 @@ func TestStoresReadableCheck(t *testing.T) {
 			evidence: []string{filepath.Join("run", "sessions.json")},
 		},
 		{
+			name: "the admin token file cannot be read",
+			setup: func(t *testing.T, layout config.Layout) {
+				makeStoreFolder(t, layout.AdminTokenFile())
+			},
+			want:     apitypes.DoctorWarn,
+			summary:  "Spork cannot read 1 of its files.",
+			evidence: []string{filepath.Join("run", "admin.token")},
+		},
+		{
+			name: "the password file cannot be read",
+			setup: func(t *testing.T, layout config.Layout) {
+				makeStoreFolder(t, layout.WorkbenchPasswordFile())
+			},
+			want:     apitypes.DoctorWarn,
+			summary:  "Spork cannot read 1 of its files.",
+			evidence: []string{filepath.Join("run", "password.json")},
+		},
+		{
+			// The check reads the token, and its evidence names no content.
+			name: "a good admin token file shows nothing",
+			setup: func(t *testing.T, layout config.Layout) {
+				writeStoreFile(t, layout.AdminTokenFile(), "invented-token-text\n")
+			},
+			want:    apitypes.DoctorOK,
+			summary: "Spork can read its files.",
+		},
+		{
 			name: "a file moved aside is named",
 			setup: func(t *testing.T, layout config.Layout) {
 				writeStoreFile(t, filepath.Join(layout.StateDir(), "prep.unreadable-20261222T080000Z.json"), `{`)

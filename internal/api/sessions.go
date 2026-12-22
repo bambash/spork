@@ -216,7 +216,10 @@ type sessionList struct {
 // test uses: a read that fails, and a write that is held or fails. The zero
 // value is the system.
 type storeSeams struct {
-	read        func(path string) ([]byte, error)
+	read func(path string) ([]byte, error)
+	// readToken reads the admin token file at the start. A test fails it.
+	// Nil in use.
+	readToken   func(path string) ([]byte, error)
 	beforeWrite func() error
 }
 

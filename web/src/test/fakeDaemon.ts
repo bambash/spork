@@ -730,6 +730,8 @@ export class FakeDaemon {
   refusePolicy: { status: number; code: string; message: string; field: string } | null = null;
   /** The number of reads of the model list. A scan of the folders is a read. */
   modelReads = 0;
+  /** Set to refuse every read of the model list with this error. The fleet and the other routes still answer. */
+  refuseModelRead: { status: number; code: string; message: string } | null = null;
   /** The answer of the storage route. Empty by default, so the storage view shows nothing. Invented values. */
   libraryStorage: LibraryStorage = { folders: [], duplicates: [], partial: false, measured_at: "2026-01-01T00:00:00Z" };
   /** "off" answers the storage route with 503 not_available, as a daemon in demo mode. */
@@ -758,6 +760,8 @@ export class FakeDaemon {
   refuseDeleteDropsModel = false;
   /** While set, a delete (not its preview) waits for this promise before it answers. */
   deleteHold: Promise<void> | null = null;
+  /** While set, a start waits for this promise before it answers. A test releases it to get the answer. */
+  startHold: Promise<void> | null = null;
   /** The number of delete previews. */
   deletePreviews = 0;
   /** The download that the next delete previews name, or null. */
@@ -851,6 +855,18 @@ export class FakeDaemon {
   refuseUnload: { status: number; code: string; message: string } | null = null;
   /** The state that an unload leaves the instance in: "stopping" while the engine ends, "stopped" when it has ended. */
   unloadTo: "stopping" | "stopped" = "stopping";
+  /** The state that a cancel of a queued load leaves the instance in: the real route answers "stopping" while the engine ends. */
+  cancelTo: "stopping" | "stopped" | "starting" | "queued-started" = "stopped";
+  /**
+   * While set, a request to end an instance waits for this promise before it answers. A test holds a cancel
+   * with it, to see the page while the cancel is out.
+   */
+  cancelHold: Promise<void> | null = null;
+  /**
+   * When set, a queued replacement answers "not started", and the unload starts at once after the answer: the
+   * list then says "started", as a daemon does when the unload has begun before the page reads the list.
+   */
+  unloadBeginsAtOnce = false;
   /** "off" answers the gateway settings route with 503 not_available. */
   gatewaySettingsService: "on" | "off" = "on";
   /** The answer of GET /api/v1/gateway/keys. Null answers 404, as a daemon without the route. */
@@ -1246,6 +1262,10 @@ export class FakeDaemon {
         return this.#events(init.signal ?? undefined);
       case "GET /api/v1/models":
         this.modelReads += 1;
+        if (this.refuseModelRead !== null) {
+          const { status, code, message } = this.refuseModelRead;
+          return error(status, code, message);
+        }
         return this.#fleet(() => json(200, { models: this.models }));
       case "GET /api/v1/models/fit":
         this.fitReads += 1;
@@ -1289,6 +1309,9 @@ export class FakeDaemon {
         this.historyReads += 1;
         return json(200, { samples: this.vitals });
       case "POST /api/v1/fleet/instances":
+        if (this.startHold !== null) {
+          await this.startHold;
+        }
         return this.#fleet(() => this.#start(init.body));
       case "POST /api/v1/chat/completions":
         return this.#chat(init.body);
@@ -1385,6 +1408,9 @@ export class FakeDaemon {
     const instance = /^(GET|DELETE) \/api\/v1\/fleet\/instances\/([^/]+)(\/log)?$/.exec(route);
     if (instance) {
       const [, method = "", id = "", log] = instance;
+      if (method === "DELETE" && this.cancelHold !== null) {
+        await this.cancelHold;
+      }
       const onlyQueued = url.searchParams.get(InstanceStopWhileParameter) === InstanceQueued;
       return this.#fleet(() => this.#instance(method, id, log !== undefined, onlyQueued));
     }
@@ -2291,6 +2317,15 @@ export class FakeDaemon {
       replaces: { instance: old.id, model: old.model, model_name: old.model_name, unload: "not_started" },
       settings: typeof parsed["options"] === "object" && parsed["options"] !== null ? (parsed["options"] as Instance["settings"]) : {},
     });
+    if (this.unloadBeginsAtOnce) {
+      // The unload has begun before the page reads the list: the answer says "not started", the list says "started".
+      this.instances.unshift({
+        ...instance,
+        replaces: { instance: old.id, model: old.model, model_name: old.model_name, unload: "started" },
+      });
+      this.updateInstance(old.id, { state: "stopping" });
+      return json(202, instance);
+    }
     this.instances.unshift(instance);
     this.publish(TopicFleetInstance, instance);
     return json(202, instance);
@@ -2322,7 +2357,12 @@ export class FakeDaemon {
       }
       // A cancel of a queued load: the load ends, and the replaced model is not unloaded.
       if (instance.state === "queued") {
-        return json(202, this.updateInstance(id, { state: "stopped", stopped_at: "2026-01-01T00:10:00Z" }));
+        // The answer of a daemon whose unload has begun: nothing is canceled, and the load stays queued.
+        if (this.cancelTo === "queued-started") {
+          const replaces = instance.replaces;
+          return json(200, replaces === undefined ? instance : { ...instance, replaces: { ...replaces, unload: "started" } });
+        }
+        return json(202, this.updateInstance(id, { state: this.cancelTo, stopped_at: "2026-01-01T00:10:00Z" }));
       }
       if (["starting", "loading", "ready"].includes(instance.state)) {
         if (this.endStops) {
