@@ -306,9 +306,10 @@ func (m *Manager) waitForReplies(w *instance) (string, error) {
 }
 
 // unloadReplaced unloads the replaced instance for a queued load, and it is
-// the point of no return of the load. A cancel before it unloads nothing. A
-// cancel after it leaves the new model unloaded: nothing is loaded then. The
-// caller holds no lock.
+// the point of no return of the load. A cancel before it unloads nothing. After
+// the mark, CancelLoad changes nothing, and the new model loads. A stop through
+// requestStop after the mark still ends the load, and then no model is loaded.
+// The caller holds no lock.
 //
 // One critical section holds the check of the cancel and the mark that the
 // unload starts. So a cancel either comes first, and nothing is unloaded, or
@@ -437,10 +438,12 @@ func queuedFailure(cause error) *apitypes.InstanceFailure {
 	return failure
 }
 
-// CancelLoad cancels a load that is still queued, and returns the instance in
-// the state stopping. It changes nothing for an instance in any other state,
-// and returns it as it is. The check and the mark are one critical section, so
-// a load that turns ready first is never stopped.
+// CancelLoad cancels a load that is still queued and whose unload of the
+// replaced model has not started. It returns the instance in the state
+// stopping. It changes nothing for any other instance, and returns it as it
+// is. The check and the mark are one critical section, and unloadReplaced marks
+// the unload under the same mutex. So a cancel either comes before the unload,
+// or stops nothing.
 func (m *Manager) CancelLoad(id string) (apitypes.Instance, error) {
 	now := m.clock.Now()
 	m.mu.Lock()
@@ -457,6 +460,13 @@ func (m *Manager) CancelLoad(id string) (apitypes.Instance, error) {
 	if m.closed {
 		m.mu.Unlock()
 		return apitypes.Instance{}, ErrClosed
+	}
+	if r := in.snap.Replaces; r != nil && r.Unload != apitypes.ReplaceUnloadNotStarted {
+		// The unload cannot be taken back. A cancel now would leave no model
+		// loaded, so the load goes on.
+		snap := cloneSnapshot(in.snap)
+		m.mu.Unlock()
+		return snap, nil
 	}
 	m.markStopLocked(in, now)
 	snap := cloneSnapshot(in.snap)
