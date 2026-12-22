@@ -934,9 +934,17 @@ arguments, logs, error messages, API responses or the UI after creation.
 
 A file that holds a secret is private from the moment it exists. `store.WriteSecretFile` and
 `store.WriteSecretJSON` take no mode and make the file owner only. Every secret file and every
-conversation is written with them. A guard test reads the product code. It fails on a raw `os`
-write outside `store` that is not on its allow list, on a listed secret file that is written
-another way, and on any other write through `store` that has no entry with a reason.
+conversation is written with them. A guard test reads the product code. It fails in these cases:
+
+- A raw `os` write outside `store` that is not on its allow list, or that differs from the call on the list.
+- A listed secret file that is written another way.
+- Any other write through `store` that has no entry with a reason, also when a struct field holds the write function.
+- A new field in the data of a plain file, or a new caller of a plain writer that takes any bytes.
+- An exported function of `store` that no list classifies.
+
+The guard reads the source and not the values. It does not see a secret that is put into a field that is already listed.
+
+A write to the settings file of another program goes through an owner-only temporary file. The next Apply or Undo for that file removes a temporary file that a crash left. The file keeps its access rights, except while it holds a gateway key: then it is owner only, and Undo puts the old rights back. The integrations journal holds the record of the rights, so it is a secret file.
 
 ### 7.4 Network traffic
 
@@ -1140,3 +1148,4 @@ edit old rows; supersede them.
 | D95 | 2026-12-21 | Adds to D81 and D91. The state file keeps the identities of the processes that an engine started, 64 at most. A new daemon ends them when the first process of the engine ended while no daemon ran. A recorded process needs a matching process ID and creation time, and on Linux a known and equal boot ID. The program name proves nothing. A proven process that cannot be ended keeps the place taken. | A new daemon cannot reach the group of an engine whose first process has ended, and a worker can keep its GPU memory. A process that goes on is a smaller fault than the end of a process of another program. |
 | D96 | 2026-12-21 | Adds to D74 and D81. The converter of a prep job runs in a group of its own. Prep ends the group before it verifies a pack. A group that is not proven empty fails the job and keeps its work folder. A known member that still runs counts as a running conversion. A group that no stop can reach counts as ended. Prep saves no member. | A process that goes on can write in a pack after its hash check, and it holds memory. After a daemon restart, a saved member would need a proof of its own. |
 | D97 | 2026-12-21 | Adds to D87. A Basalt load with no cap has a known RAM tier in one case: no plan, no resident cache, a pack of at most 61.9 GB whose weights fit on the GPU, Windows sees 45 to 48 GiB, and the GPU share is at least 78 GiB. The tier counts as the most RAM that a recorded load locked, and it is a soft term in every limit. The disk limit counts the disk with less free space of the models disk and the home disk. A disk with no reading is left out. | One pack of 61.9 GB loaded there with no cap (FN-46), and its label was tight. The rule extends that to smaller packs. The tier of that load was not recorded, so the count is high, and as a soft term it can make a label tight but never will not fit. The place of an engine's cache is not recorded, so either disk can hold it. At the 96 GB split the same pack failed with no cap, so the rule does not hold there. |
+| D98 | 2026-12-21 | Adds to D92. The guard compares the text of each allowed write, the fields of each plain file, and the callers of a plain writer that takes any bytes. A write function of `store` is called directly or through an unexported struct field. A write to the settings file of another program keeps the access rights of the file. A file that gets a gateway key is owner only until Undo, which puts the recorded rights back. Apply and Undo first remove the temporary files that Spork left in that folder, at any age. | A count does not show that one write replaced another. A key in a file that other accounts can read is no secret. The content is written owner only before the rights come back, so a crash leaves the file too closed and never too open. One lock covers these writes, so a temporary file there is a leftover. |
