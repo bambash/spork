@@ -1,6 +1,10 @@
 package integrations
 
 import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
 	"strings"
 
 	"github.com/bambash/spork/internal/winsys"
@@ -27,12 +31,62 @@ func systemRights() accessRights {
 			}
 			return sddlPrefix + text, nil
 		},
-		restore: func(path, record string) error {
-			text, ok := strings.CutPrefix(record, sddlPrefix)
-			if !ok {
-				return errUnknownRecord
-			}
-			return winsys.RestoreAccess(path, text)
-		},
+		restore: restoreAccessList,
 	}
+}
+
+// restoreAccessList sets the access list of the file at path. The file stays
+// open until the restore is over. Windows does not let another program rename
+// or remove an open file that was opened without delete sharing, so the path
+// still leads to this file. If the list cannot be set, the file is made owner
+// only and the answer says whether that was proven.
+func restoreAccessList(path, record string, content []byte) error {
+	text, ok := strings.CutPrefix(record, sddlPrefix)
+	if !ok {
+		return errUnknownRecord
+	}
+	f, err := openWritten(path, content)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errRightsNotKnown, err)
+	}
+	defer f.Close()
+	err = winsys.RestoreAccess(path, text)
+	if err == nil {
+		return nil
+	}
+	if owner, readErr := accessOwnerOnly(path); readErr == nil && owner {
+		return err
+	}
+	if protectErr := winsys.ProtectOwnerOnly(path); protectErr != nil {
+		return fmt.Errorf("%w: %w", errRightsNotKnown, err)
+	}
+	if owner, readErr := accessOwnerOnly(path); readErr != nil || !owner {
+		return fmt.Errorf("%w: %w", errRightsNotKnown, err)
+	}
+	return err
+}
+
+// accessOwnerOnly reports whether the access list of path admits only the
+// owner.
+func accessOwnerOnly(path string) (bool, error) {
+	list, err := winsys.Access(path)
+	if err != nil {
+		return false, err
+	}
+	return list.OwnerOnly(), nil
+}
+
+// openNoFollow opens path for reading. Windows follows a link here, so the
+// caller checks that the path is a regular file that is the open file. The
+// error holds no path.
+func openNoFollow(path string) (*os.File, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		var pe *fs.PathError
+		if errors.As(err, &pe) {
+			return nil, pe.Err
+		}
+		return nil, err
+	}
+	return f, nil
 }

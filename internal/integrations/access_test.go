@@ -3,6 +3,7 @@ package integrations
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -16,12 +17,13 @@ import (
 // fakeRights keeps the access rights of the files in memory. The state of a
 // file is one word, and its record is the word with the prefix fake:. A file
 // without a state is open. restores holds the record of each restore that
-// was asked for, in order.
+// was asked for, in order, and contents the content that came with it.
 type fakeRights struct {
 	state      map[string]string
 	recordErr  error
 	restoreErr error
 	restores   []string
+	contents   [][]byte
 }
 
 // fakePrefix marks the records of fakeRights.
@@ -44,8 +46,9 @@ func (f *fakeRights) rights() accessRights {
 			}
 			return fakePrefix + word, nil
 		},
-		restore: func(path, record string) error {
+		restore: func(path, record string, content []byte) error {
 			f.restores = append(f.restores, record)
+			f.contents = append(f.contents, content)
 			if f.restoreErr != nil {
 				return f.restoreErr
 			}
@@ -469,6 +472,128 @@ func TestLostAccessRightsGiveANote(t *testing.T) {
 			t.Error("the log holds a record of the access rights")
 		}
 	})
+
+	t.Run("the rights are not known", func(t *testing.T) {
+		e, f := rightsEnv(t, pinnedTool(tool))
+		path := filepath.Join(append([]string{e.home}, tool.File...)...)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, path, piSample)
+		p, err := e.svc.Preview(ctx, "pi")
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.restoreErr = fmt.Errorf("%w: the file was replaced", errRightsNotKnown)
+		res, err := e.svc.Apply(ctx, "pi", p.Token)
+		if err != nil {
+			t.Fatalf("apply failed: %v", err)
+		}
+		if n := countNotes(res.Notes, rightsNotKnown); n != 1 {
+			t.Errorf("rights-not-known notes = %d, want 1", n)
+		}
+		if n := countNotes(res.Notes, rightsLost); n != 0 {
+			t.Errorf("a rights-not-known answer gave the lost note %d times", n)
+		}
+	})
+}
+
+// TestRestoreGetsTheWrittenContent checks that the restore of a write gets
+// the content that the write made. After apply that is the file as it is
+// then, and after undo it is the file from before the apply.
+func TestRestoreGetsTheWrittenContent(t *testing.T) {
+	ctx := context.Background()
+	tool := toolByID(t, "pi")
+	e, f := rightsEnv(t, pinnedTool(tool))
+	path := filepath.Join(append([]string{e.home}, tool.File...)...)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, path, piSample)
+	p, err := e.svc.Preview(ctx, "pi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.Apply(ctx, "pi", p.Token); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.contents) != 1 || string(f.contents[0]) != readFile(t, path) {
+		t.Error("apply gave the restore other content than the file holds")
+	}
+	if _, err := e.svc.Undo(ctx, "pi"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.contents) != 2 || string(f.contents[1]) != readFile(t, path) {
+		t.Error("undo gave the restore other content than the file holds")
+	}
+}
+
+// TestRestoreRefusesAReplacedFile checks that the rights are set only on the
+// file that was written. A path that now leads to another file, through a
+// link or a hard link, or to nothing, changes no rights. The answer is
+// errRightsNotKnown, and the rights of the other file stay as they are.
+func TestRestoreRefusesAReplacedFile(t *testing.T) {
+	const written = "{\"written\": true}\n"
+	dir := t.TempDir()
+	other := filepath.Join(dir, "other.json")
+	path := filepath.Join(dir, "settings.json")
+	rights := systemRights()
+
+	// The record comes from a file that holds the written content, so a
+	// restore that reached the other file would change its rights.
+	source := filepath.Join(dir, "source.json")
+	writeFile(t, source, written)
+	if err := os.Chmod(source, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	record, err := rights.record(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name  string
+		plant func(t *testing.T)
+	}{
+		{"another plain file with other content", func(t *testing.T) {
+			writeFile(t, path, "a file that Spork did not write\n")
+		}},
+		{"a hard link to another file", func(t *testing.T) {
+			if err := os.Link(other, path); err != nil {
+				t.Skipf("the account cannot make a hard link here: %v", err)
+			}
+		}},
+		{"a symbolic link to another file", func(t *testing.T) {
+			if err := os.Symlink(other, path); err != nil {
+				t.Skipf("the account cannot make a symbolic link here: %v", err)
+			}
+		}},
+		{"nothing", func(t *testing.T) {}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_ = os.Remove(path)
+			writeFile(t, other, "another file\n")
+			if err := os.Chmod(other, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			before, err := rights.record(other)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.plant(t)
+			if err := rights.restore(path, record, []byte(written)); !errors.Is(err, errRightsNotKnown) {
+				t.Errorf("restore gave %v, want errRightsNotKnown", err)
+			}
+			after, err := rights.record(other)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if after != before {
+				t.Error("the rights of the other file changed")
+			}
+		})
+	}
 }
 
 // countNotes counts the notes that equal text.

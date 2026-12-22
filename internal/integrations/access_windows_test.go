@@ -78,3 +78,24 @@ func TestAccessListOfASettingsFile(t *testing.T) {
 		}
 	})
 }
+
+// TestOpenWrittenHoldsTheName checks that an open settings file cannot be
+// renamed over or removed while openWritten holds it. The name then still
+// leads to the file that was checked when the rights are set.
+func TestOpenWrittenHoldsTheName(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	const content = "{}"
+	writeFile(t, path, content)
+	f, err := openWritten(path, []byte(content))
+	mustDo(t, err, "open the settings file")
+	defer f.Close()
+	other := filepath.Join(dir, "other.json")
+	writeFile(t, other, "another file")
+	if err := os.Rename(other, path); err == nil {
+		t.Error("a rename over the open settings file succeeded")
+	}
+	if err := os.Remove(path); err == nil {
+		t.Error("the open settings file was removed")
+	}
+}
