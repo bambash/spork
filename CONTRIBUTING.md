@@ -124,12 +124,13 @@ run.
 
 ## Device reports
 
-Spork is tested on one machine: an ASUS ProArt P16 (H7607BA) with 128 GB of memory, 96 GB
-of it given to the GPU. [docs/field-notes.md](docs/field-notes.md) describes it. Every
-other RTX Spark laptop is untested.
+[docs/devices.md](docs/devices.md) lists the devices that Spork is tested on. Every other
+device is untested. [docs/field-notes.md](docs/field-notes.md) describes the reference
+machine, an ASUS ProArt P16 (H7607BA).
 
-If you have one, a device report helps. Open an issue with the device report form. Give
-the model of the laptop, the memory, the driver version, what worked and what did not. The
+If you have another device, a device report helps. Open an issue with the device report form.
+Give the model of the device or the GPU, the memory, the driver version, what worked and what
+did not. The
 output of `spork doctor` is the most useful part. A report where everything works helps as
 much as a report of a problem.
 
