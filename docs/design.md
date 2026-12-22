@@ -457,6 +457,9 @@ reads a good state file. When the file cannot be moved, the daemon does not star
   for that model gets this answer at once, without `Retry-After`, also when it asks for
   a stream, and nothing is loaded or unloaded.
   A refusal for a pin has the class `model_pinned`, no `failed_at` and no `Retry-After` (D126).
+  A stream that waits has the status 200 already, so it gets the error as its last event. The log
+  hold the status 503 (D1458). The usage record exists when the load had an instance. A load
+  that ends before it has one is in the log only.
 - `/v1/models` lists the loaded model, of any engine, and every model that the gateway
   loads on demand, each with its real context length. A key of the scope `inference`
   cannot list the models.

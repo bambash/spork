@@ -117,6 +117,10 @@ func TestAwaitReadyGivesTheFailureWhenNothingLoadsAgain(t *testing.T) {
 	if !errors.As(err, &failed) || failed != errFirstFailed {
 		t.Fatalf("awaitReady = %v, want the failure of the load", err)
 	}
+	var ended *endedInstance
+	if !errors.As(err, &ended) || ended.id != "inst-1" {
+		t.Fatalf("awaitReady = %v, want an error that names the instance inst-1", err)
+	}
 }
 
 func TestAwaitReadyFollowsAtMostThreeInstances(t *testing.T) {
