@@ -953,3 +953,116 @@ func TestAccessReadsCreatorOwner(t *testing.T) {
 		t.Error("a list with a creator entry reads as owner only")
 	}
 }
+
+// An open folder with its own entry for the users group, a file inside that
+// inherits, and a file with an entry of its own. After ProtectOwnerOnly and
+// RestoreAccess, each list is the one from before.
+func TestRestoreAccessPutsAnOpenFolderBack(t *testing.T) {
+	folder := accessListFolder(t)
+	open := openFolder(t, folder, "open-folder")
+	inherits := filepath.Join(open, "inherits")
+	writeTestFile(t, folder, inherits, "x")
+	own := filepath.Join(open, "own")
+	writeTestFile(t, folder, own, "x")
+	setUsersEntry(t, folder, own, windows.GRANT_ACCESS, fileAllAccess, windows.NO_INHERITANCE)
+
+	paths := []string{open, inherits, own}
+	before := make([]AccessList, len(paths))
+	for index, path := range paths {
+		before[index] = readAccess(t, folder, path)
+	}
+	text, err := AccessText(open)
+	if err != nil {
+		t.Fatalf("AccessText: %s", withoutFolder(err, folder))
+	}
+	if err := ProtectOwnerOnly(open); err != nil {
+		t.Fatalf("ProtectOwnerOnly: %s", withoutFolder(err, folder))
+	}
+	if err := RestoreAccess(open, text); err != nil {
+		t.Fatalf("RestoreAccess: %s", withoutFolder(err, folder))
+	}
+	for index, path := range paths {
+		after := readAccess(t, folder, path)
+		if listText(after) != listText(before[index]) {
+			t.Errorf("entry %d: list after the restore = %s, want %s", index, listText(after), listText(before[index]))
+		}
+	}
+}
+
+// A protected folder with a deny entry first keeps the flag and the order.
+func TestRestoreAccessOfAProtectedFolder(t *testing.T) {
+	folder := accessListFolder(t)
+	protected := filepath.Join(folder, "protected")
+	makeTestFolder(t, folder, protected)
+	if err := ProtectOwnerOnly(protected); err != nil {
+		t.Fatalf("ProtectOwnerOnly: %s", withoutFolder(err, folder))
+	}
+	before := readAccess(t, folder, protected)
+	text, err := AccessText(protected)
+	if err != nil {
+		t.Fatalf("AccessText: %s", withoutFolder(err, folder))
+	}
+	setUsersEntry(t, folder, protected, windows.SET_ACCESS, fileAllAccess, windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT)
+	if err := RestoreAccess(protected, text); err != nil {
+		t.Fatalf("RestoreAccess: %s", withoutFolder(err, folder))
+	}
+	after := readAccess(t, folder, protected)
+	if !after.Protected || listText(after) != listText(before) {
+		t.Errorf("list after the restore = %s, want %s", listText(after), listText(before))
+	}
+}
+
+// The entries that come from the folder above come back once, not twice.
+func TestRestoreAccessTakesTheInheritedEntriesFromAbove(t *testing.T) {
+	folder := accessListFolder(t)
+	open := openFolder(t, folder, "inherits-folder")
+	before := readAccess(t, folder, open)
+	text, err := AccessText(open)
+	if err != nil {
+		t.Fatalf("AccessText: %s", withoutFolder(err, folder))
+	}
+	if err := ProtectOwnerOnly(open); err != nil {
+		t.Fatalf("ProtectOwnerOnly: %s", withoutFolder(err, folder))
+	}
+	if err := RestoreAccess(open, text); err != nil {
+		t.Fatalf("RestoreAccess: %s", withoutFolder(err, folder))
+	}
+	after := readAccess(t, folder, open)
+	if len(after.Entries) != len(before.Entries) {
+		t.Errorf("entries after the restore = %d, want %d", len(after.Entries), len(before.Entries))
+	}
+}
+
+// A folder with no list of its own has no text to record.
+func TestAccessTextOfAFolderWithNoList(t *testing.T) {
+	folder := accessListFolder(t)
+	nullList := filepath.Join(folder, "null-list")
+	makeTestFolder(t, folder, nullList)
+	if err := windows.SetNamedSecurityInfo(nullList, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.UNPROTECTED_DACL_SECURITY_INFORMATION, nil, nil, nil, nil); err != nil {
+		t.Fatalf("SetNamedSecurityInfoW without a list: %s", withoutFolder(err, folder))
+	}
+	if _, err := AccessText(nullList); !errors.Is(err, ErrAccessNotRecorded) {
+		t.Errorf("AccessText of a folder with no list: error = %s, want ErrAccessNotRecorded", withoutFolder(err, folder))
+	}
+}
+
+// Text that is no list is refused, and the list is unchanged. The error does
+// not hold the text.
+func TestRestoreAccessRefusesTextThatIsNoList(t *testing.T) {
+	folder := accessListFolder(t)
+	target := openFolder(t, folder, "refuses-folder")
+	before := readAccess(t, folder, target)
+	for _, text := range []string{"", "x", "D:NO_ACCESS_CONTROL"} {
+		err := RestoreAccess(target, text)
+		if err == nil {
+			t.Errorf("RestoreAccess(%q): no error", text)
+			continue
+		}
+		if text != "" && strings.Contains(err.Error(), text) {
+			t.Errorf("RestoreAccess(%q): the error holds the text: %s", text, withoutFolder(err, folder))
+		}
+	}
+	if after := readAccess(t, folder, target); listText(after) != listText(before) {
+		t.Errorf("list after the refusals = %s, want %s", listText(after), listText(before))
+	}
+}

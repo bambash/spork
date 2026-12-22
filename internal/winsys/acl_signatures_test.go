@@ -15,6 +15,8 @@ var (
 	_ func(string) (AccessList, error) = Access
 	_ func(string) (bool, error)       = KeepsAccessLists
 	_ func(string) (bool, error)       = IsReparsePoint
+	_ func(string) (string, error)     = AccessText
+	_ func(string, string) error       = RestoreAccess
 	_ func(AccessList) bool            = AccessList.OwnerOnly
 	_ func(AccessList) bool            = AccessList.OwnedByTrusted
 	_ func(AccessList) bool            = AccessList.InheritsOwnerOnly

@@ -25,6 +25,8 @@ func TestEveryAccessListCallIsUnsupported(t *testing.T) {
 		"Access":           func() error { _, err := Access(folder); return err },
 		"KeepsAccessLists": func() error { _, err := KeepsAccessLists(folder); return err },
 		"IsReparsePoint":   func() error { _, err := IsReparsePoint(folder); return err },
+		"AccessText":       func() error { _, err := AccessText(folder); return err },
+		"RestoreAccess":    func() error { return RestoreAccess(folder, "D:P") },
 	}
 	for name, call := range calls {
 		if err := call(); !errors.Is(err, ErrUnsupported) {
