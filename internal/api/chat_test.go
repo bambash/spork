@@ -231,3 +231,28 @@ func TestChatRouteRewritesPathAndDropsCredentials(t *testing.T) {
 		t.Fatalf("the service got %+v", got)
 	}
 }
+
+// The route passes the request field of the prompt report unchanged, so the
+// engine sees what the workbench sent.
+func TestChatRouteKeepsReturnProgress(t *testing.T) {
+	const body = `{"model":"m","stream":true,"return_progress":true,"messages":[{"role":"user","content":"hi"}]}`
+	var (
+		mu  sync.Mutex
+		got string
+	)
+	h := newHarness(t, func(o *Options) {
+		o.Services.Chat = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			data, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			got = string(data)
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		})
+	})
+	h.serve(request(http.MethodPost, "/api/v1/chat/completions", withBearer(h.token), withJSON(body)))
+	mu.Lock()
+	defer mu.Unlock()
+	if got != body {
+		t.Errorf("the service got %s, want the body unchanged", got)
+	}
+}

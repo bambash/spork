@@ -101,6 +101,10 @@ type Config struct {
 	// effort that turns it off. The route that renders a prompt then shows
 	// the difference too.
 	Thinking bool
+	// PromptProgress makes the engine report how much of the prompt it has
+	// read, in a stream that asks for it. Without it the engine sends no
+	// report, as before the field existed.
+	PromptProgress bool
 	// Key is the key that a request must carry, on every route but /health.
 	// The engine does not run with no key and with a masked key.
 	Key engine.Secret

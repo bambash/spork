@@ -41,6 +41,23 @@ type ChatRequest struct {
 	// ReasoningEffort is ReasoningLevelNone to turn thinking off. It is left
 	// out when the model decides, and for an instance without ThinkingSwitch.
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+	// ReturnProgress asks for ChatChunk.PromptProgress while the engine reads
+	// the prompt. The workbench sets it only for an instance whose
+	// ReportsPromptProgress is true, and leaves it out otherwise.
+	ReturnProgress bool `json:"return_progress,omitempty"`
+}
+
+// ChatPromptProgress is how much of the prompt the engine has read.
+type ChatPromptProgress struct {
+	// Total is the number of tokens of the prompt.
+	Total int `json:"total"`
+	// Cache is the number of tokens that came from the cache of the engine.
+	Cache int `json:"cache"`
+	// Processed is the number of tokens read so far, Cache included.
+	Processed int `json:"processed"`
+	// TimeMS is the time that the engine has spent on the prompt, in
+	// milliseconds.
+	TimeMS int `json:"time_ms"`
 }
 
 // ChatDelta is the new part of the reply in one ChatChunk.
@@ -106,6 +123,9 @@ type ChatChunk struct {
 	Usage *ChatUsage `json:"usage,omitempty" tstype:"ChatUsage | null"`
 	// Error is set by an engine that fails in the middle of a stream.
 	Error *ChatFault `json:"error,omitempty"`
+	// PromptProgress is set in the chunks before the first token, when
+	// ChatRequest.ReturnProgress asked for it.
+	PromptProgress *ChatPromptProgress `json:"prompt_progress,omitempty"`
 }
 
 // ChatStreamDone is the data of the last event of a streamed chat answer.
