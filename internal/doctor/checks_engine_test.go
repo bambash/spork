@@ -527,3 +527,40 @@ func TestEngineCheckDriverAndUpdateOnlyForCopies(t *testing.T) {
 		}
 	}
 }
+
+// TestEngineCheckDriverOnLinux checks the driver of an engine on Linux with an
+// RTX GPU. Basalt needs the branch R580 there (FN-49), and another engine gets
+// the version alone, because no source names a floor for it.
+func TestEngineCheckDriverOnLinux(t *testing.T) {
+	no := false
+	healthy := engRecord(t, engine.Basalt, "basalt", engine.HealthOK, "0.10.0")
+	llama := engRecord(t, engine.LlamaCpp, "llama", engine.HealthOK, "b5000")
+	src := engSource(map[engine.ID][]enginemgr.Record{engine.Basalt: {healthy}, engine.LlamaCpp: {llama}}, nil)
+	t.Run("Basalt with an old driver", func(t *testing.T) {
+		r := engRunProfile(t, src, fixedProfile(rtxLinuxWith("575.64.03", &no)), engine.Basalt)
+		if r.Status != apitypes.DoctorInfo || !strings.Contains(r.Summary, "older than R580") {
+			t.Errorf("result = %s %q, want info that says the driver is older than R580", r.Status, r.Summary)
+		}
+		if r.FieldNote != "FN-49" {
+			t.Errorf("field note = %q, want FN-49", r.FieldNote)
+		}
+		if v, _ := evidenceOf(r, "driver"); v != "575.64.03, R580 or newer needed" {
+			t.Errorf("driver = %q", v)
+		}
+	})
+	t.Run("Basalt with 580.95.05", func(t *testing.T) {
+		r := engRunProfile(t, src, fixedProfile(rtxLinuxWith("580.95.05", &no)), engine.Basalt)
+		if r.Status != apitypes.DoctorOK {
+			t.Errorf("status = %s (%s), want ok", r.Status, r.Summary)
+		}
+	})
+	t.Run("llama.cpp with an old driver: the version alone", func(t *testing.T) {
+		r := engRunProfile(t, src, fixedProfile(rtxLinuxWith("575.64.03", &no)), engine.LlamaCpp)
+		if r.Status != apitypes.DoctorOK {
+			t.Errorf("status = %s (%s), want ok: no floor for llama.cpp on Linux", r.Status, r.Summary)
+		}
+		if v, _ := evidenceOf(r, "driver"); v != "575.64.03" {
+			t.Errorf("driver = %q, want the version alone", v)
+		}
+	})
+}

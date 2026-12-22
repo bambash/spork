@@ -17,6 +17,8 @@ ones.
 | Check | Finding | What to do |
 |---|---|---|
 | `driver.version` | The driver is older than the branch R616. | Install the newest driver for your device from the NVIDIA app or from the maker of the device, then restart Windows. CUDA does not work on Windows on Arm with an older driver. |
+| `driver.version` | On Linux, the driver is older than the branch R580 or than 580.95.05. | Install a newer driver from your distribution or from NVIDIA, then restart the machine. Under WSL2, update the driver on Windows. |
+| `driver.version` | On Linux, the driver is a 615 driver before 615.71.09. | Update the driver. The [platform guide of Basalt](https://github.com/jesdga95/basalt/blob/v0.10.0/docs/platforms.md#release-archives) says that replies loop with these drivers. |
 | `memory.pagefile` | The page file starts smaller than the GPU share, or Windows chooses its size. | Set the page file. See the steps under the table. |
 | `memory.headroom` | Windows cannot commit more memory now, or Linux cannot with `vm.overcommit_memory` set to 2. | Close programs that use much memory before you load a model. On Windows, check the page file. |
 | `memory.share` | Information: the share of the GPU, and what Windows sees. | A larger share holds larger models and leaves Windows less RAM. Change it in the tool of the maker of the device or in the NVIDIA app, then restart. |
@@ -33,12 +35,14 @@ ones.
 | `stores-readable` | Spork moved a damaged file aside, such as `state\notifications.unreadable-<UTC time>.json`. | Spork started that list again from empty. Delete the file that is named when you do not need it. |
 | `engine-dirs-access` | Another account can change files in a folder of `engines.dirs`. | Change the access rights of the folder, or remove it from `engines.dirs`. Spork does not change it. |
 | `device.wifi` | A network adapter reports a problem. | Restart Windows. On the reference machine the Wi-Fi adapter can stop after many standby cycles. |
-| `machine.identity` | Information: the machine is not an RTX Spark. | Nothing. The checks for an RTX Spark are skipped. |
+| `machine.identity` | Information: a Linux x86-64 machine with an NVIDIA RTX GPU. | Nothing. Basalt needs a Blackwell GPU on this machine. The checks for an RTX Spark are skipped. |
+| `machine.identity` | Warning: the machine is not an RTX Spark, or Spork cannot tell. | On Linux x86-64, check that `nvidia-smi` lists your RTX GPU. On another machine, the checks for an RTX Spark are skipped. |
 | `engine.basalt` | No engine is installed. | Open the **Engines** tab of the **Models** page and install Basalt. |
 | `engine.basalt` | No engine can run. | Open the **Engines** tab and install the engine again. |
 | `engine.basalt`, `engine.llamacpp`, `engine.vllm` | `<Name> <version> cannot run: <file> is missing.` The file is a library, such as `cublas64_13.dll`. | Open the **Engines** tab and install the engine again. The install puts the missing libraries beside the program. |
 | `engine.basalt`, `engine.llamacpp`, `engine.vllm` | `<Name> <version> cannot run.` | Open the **Engines** tab and install the engine again. |
 | `engine.basalt`, `engine.llamacpp`, `engine.vllm` | `<Name> <version> is installed, and the NVIDIA driver <version> is older than R616.` | Install the newest driver for your device from the NVIDIA app or from the maker of the device, then restart Windows. |
+| `engine.basalt` | `<Name> <version> is installed, and the NVIDIA driver <version> is older than R580.` | Install a newer driver from your distribution or from NVIDIA, then restart the machine. Under WSL2, update the driver on Windows. |
 | `engine.basalt`, `engine.llamacpp`, `engine.vllm` | `<Name> <version> can run. Version <version> is available.` | Information. Open the **Engines** tab to install the update. |
 
 On Linux, Doctor leaves out `memory.pagefile`, `env.wsl`, `env.ports`, `device.wifi`, `runtime.vcredist` and `runtime.webview2`.
@@ -152,7 +156,7 @@ Other facts for the rows above:
 - On Windows, the page file finding is `memory.pagefile` in Doctor. The steps to set the page file are under [Doctor reports a problem](#doctor-reports-a-problem).
 - On Linux, the memory finding is `memory.headroom` in Doctor. It shows the commit limit only when the system enforces it.
 - For `out_of_memory` and `gpu_memory`, you can also close programs that use much RAM, check `memory.pagefile` in Doctor on Windows, or choose a smaller variant of the model.
-- The driver check in Doctor is `driver.version`. It runs only on an RTX Spark, so on Linux run `nvidia-smi` instead.
+- The driver check in Doctor is `driver.version`. The oldest branch is R616 on Windows on Arm, and R580 on Linux.
 - For llama.cpp, the CUDA runtime libraries must sit beside `llama-server.exe` ([FN-50](field-notes.md)).
 - On Windows on Arm, the two Basalt libraries are `cublas64_13.dll` and `cublasLt64_13.dll`. For a copy that Spork did not install, copy the two files beside its program yourself.
 - On Linux, the two Basalt libraries are `libcublas.so.13` and `libcublasLt.so.13`. Spork does not download them. The command `ldconfig -p` must list both, because Spork does not pass `LD_LIBRARY_PATH` to Basalt.

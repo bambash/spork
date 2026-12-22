@@ -3,7 +3,13 @@ package machine
 import (
 	"fmt"
 	"strings"
+	"unicode"
+
+	"github.com/bambash/spork/internal/api/apitypes"
 )
+
+// VerdictRTXLinux is apitypes.MachineVerdictRTXLinux.
+const VerdictRTXLinux = apitypes.MachineVerdictRTXLinux
 
 // confirmedDevice names a device on which the field notes were confirmed.
 type confirmedDevice struct {
@@ -58,15 +64,20 @@ const sparkReason = "This machine runs Windows on Arm and has an NVIDIA GPU with
 // memory size.
 //
 // goos is the name of the system. On Linux the reason names Linux and never
-// Windows. The rule is the same on every system: Spork reads no RTX Spark
-// on Linux, so the verdict is that the machine is not one.
-func judge(goos string, profile Profile) Verdict {
+// Windows. Spork reads no RTX Spark on Linux; a Linux machine with an RTX GPU
+// gets VerdictRTXLinux instead.
+func judge(goos string, profile Profile) Verdict { return judgeOn(goos, profile.Architecture, profile) }
+
+// judgeOn is judge with the processor architecture given. The architecture
+// of the profile is the one that the reader saw: runtime.GOARCH on a real
+// system, and the fake architecture of a test.
+func judgeOn(goos, goarch string, profile Profile) Verdict {
 	result := func(kind VerdictKind, format string, args ...any) Verdict {
 		return Verdict{Kind: kind, Reason: fmt.Sprintf(format, args...)}
 	}
 	switch {
 	case goos == "linux" && profile.Windows == nil:
-		return result(VerdictNotSpark, "This system is Linux. Spork does not identify an RTX Spark on Linux.")
+		return judgeLinux(goarch, profile)
 	case profile.Windows == nil && profile.WindowsAbsent != nil && profile.WindowsAbsent.Code == AbsentNotSupported:
 		return result(VerdictNotSpark, "This system is not Windows. An RTX Spark runs Windows on Arm.")
 	case profile.Windows == nil:
@@ -105,6 +116,50 @@ func judge(goos string, profile Profile) Verdict {
 			others+1, gpuName(*profile.GPU))
 	}
 	return verdict
+}
+
+// judgeLinux gives the verdict of a Linux system. Linux on x86-64 with an
+// NVIDIA GPU that has RTX in its name is VerdictRTXLinux. Every other Linux
+// system is VerdictNotSpark.
+func judgeLinux(goarch string, profile Profile) Verdict {
+	const notSpark = "This system is Linux. Spork does not identify an RTX Spark on Linux."
+	switch {
+	case goarch != ArchAMD64:
+		return Verdict{Kind: VerdictNotSpark, Reason: notSpark}
+	case profile.GPU == nil:
+		return Verdict{Kind: VerdictNotSpark, Reason: fmt.Sprintf("This system is Linux. Spork found no NVIDIA RTX GPU. %s", absentMessage(profile.GPUAbsent))}
+	}
+	rtx, ok := rtxGPU(profile)
+	if !ok {
+		return Verdict{Kind: VerdictNotSpark, Reason: fmt.Sprintf("This system is Linux, and its NVIDIA GPU is not an RTX GPU: %s.", gpuName(*profile.GPU))}
+	}
+	verdict := Verdict{Kind: VerdictRTXLinux,
+		Reason: fmt.Sprintf("This system is Linux x86-64 with an NVIDIA RTX GPU: %s.", gpuName(rtx))}
+	if others := len(profile.OtherGPUs); others > 0 {
+		verdict.Reason += fmt.Sprintf(" The NVIDIA tool lists %d GPUs. Spork uses the one with the largest memory share: %s.",
+			others+1, gpuName(*profile.GPU))
+	}
+	return verdict
+}
+
+// rtxGPU returns the GPU of the profile whose name has the word RTX: the GPU
+// that Spork uses first, then the others. It returns false without one. It
+// looks at whole words, so a name that holds the letters inside another word
+// does not count.
+func rtxGPU(profile Profile) (GPU, bool) {
+	candidates := []GPU{}
+	if profile.GPU != nil {
+		candidates = append(candidates, *profile.GPU)
+	}
+	candidates = append(candidates, profile.OtherGPUs...)
+	for _, gpu := range candidates {
+		for word := range strings.FieldsFuncSeq(gpu.Name, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+			if strings.EqualFold(word, "RTX") {
+				return gpu, true
+			}
+		}
+	}
+	return GPU{}, false
 }
 
 // absentMessage returns the message of a reason, and a general sentence for

@@ -159,3 +159,80 @@ func TestJudgeOnLinuxNamesLinux(t *testing.T) {
 	}
 	checkMessage(t, got.Reason)
 }
+
+// TestJudgeOnLinux gives the verdict of a Linux system from its architecture
+// and its GPUs. An RTX GPU on x86-64 gives VerdictRTXLinux, and every other system
+// keeps VerdictNotSpark.
+func TestJudgeOnLinux(t *testing.T) {
+	linux := func(change func(*Profile)) Profile {
+		profile := Profile{
+			WindowsAbsent: &Absent{Code: AbsentNotSupported, Message: "Example."},
+			GPU:           &GPU{Index: 0, Name: "NVIDIA GeForce RTX 5080", DriverVersion: "590.10", MemoryShareBytes: 16 * gib},
+		}
+		if change != nil {
+			change(&profile)
+		}
+		return profile
+	}
+	tests := []struct {
+		name    string
+		goarch  string
+		profile Profile
+		want    VerdictKind
+		reason  []string
+	}{
+		{name: "an RTX GPU on x86-64", goarch: ArchAMD64, want: VerdictRTXLinux,
+			profile: linux(nil), reason: []string{"Linux x86-64", "NVIDIA GeForce RTX 5080"}},
+		{name: "an RTX GPU in the other GPUs", goarch: ArchAMD64, want: VerdictRTXLinux,
+			profile: linux(func(p *Profile) {
+				p.GPU.Name = "NVIDIA Example Card"
+				p.OtherGPUs = []GPU{{Index: 1, Name: "NVIDIA GeForce RTX 4090", MemoryShareBytes: 24 * gib}}
+			}), reason: []string{"NVIDIA GeForce RTX 4090", "lists 2 GPUs"}},
+		{name: "two GPUs, the RTX one is first", goarch: ArchAMD64, want: VerdictRTXLinux,
+			profile: linux(func(p *Profile) {
+				p.OtherGPUs = []GPU{{Index: 1, Name: "NVIDIA Example Card", MemoryShareBytes: 8 * gib}}
+			}), reason: []string{"lists 2 GPUs", "largest memory share"}},
+		{name: "a name that holds RTX inside a word", goarch: ArchAMD64, want: VerdictNotSpark,
+			profile: linux(func(p *Profile) { p.GPU.Name = "NVIDIA Example RTXCard" }), reason: []string{"not an RTX GPU"}},
+		{name: "a GPU that is not RTX", goarch: ArchAMD64, want: VerdictNotSpark,
+			profile: linux(func(p *Profile) { p.GPU.Name = "NVIDIA Example Card" }), reason: []string{"not an RTX GPU", "NVIDIA Example Card"}},
+		{name: "no GPU, the tool is missing", goarch: ArchAMD64, want: VerdictNotSpark,
+			profile: linux(func(p *Profile) {
+				p.GPU = nil
+				p.GPUAbsent = &Absent{Code: AbsentToolMissing, Message: "Example: no NVIDIA tool."}
+			}), reason: []string{"no NVIDIA RTX GPU", "Example: no NVIDIA tool."}},
+		{name: "arm64 with an RTX GPU", goarch: ArchARM64, want: VerdictNotSpark,
+			profile: linux(nil), reason: []string{"does not identify an RTX Spark on Linux"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := judgeOn("linux", tt.goarch, tt.profile)
+			if got.Kind != tt.want {
+				t.Errorf("Kind = %q, want %q (%s)", got.Kind, tt.want, got.Reason)
+			}
+			for _, part := range tt.reason {
+				if !strings.Contains(got.Reason, part) {
+					t.Errorf("Reason = %q, want it to hold %q", got.Reason, part)
+				}
+			}
+			if strings.Contains(got.Reason, "Windows") || strings.Contains(got.Reason, "laptop") {
+				t.Errorf("Reason = %q, want no word about Windows or a laptop", got.Reason)
+			}
+			checkMessage(t, got.Reason)
+		})
+	}
+}
+
+// TestJudgeReadsTheArchitectureOfTheProfile checks the call that Read makes:
+// judge takes the architecture from the profile. A judge that drops it gives
+// VerdictNotSpark here.
+func TestJudgeReadsTheArchitectureOfTheProfile(t *testing.T) {
+	profile := Profile{
+		Architecture:  ArchAMD64,
+		WindowsAbsent: &Absent{Code: AbsentNotSupported, Message: "Example."},
+		GPU:           &GPU{Index: 0, Name: "NVIDIA GeForce RTX 5080", DriverVersion: "590.10", MemoryShareBytes: 16 * gib},
+	}
+	if got := judge("linux", profile); got.Kind != VerdictRTXLinux {
+		t.Errorf("Kind = %q, want %q (%s)", got.Kind, VerdictRTXLinux, got.Reason)
+	}
+}

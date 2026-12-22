@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/machine"
 )
 
 func TestParseDriver(t *testing.T) {
@@ -68,6 +69,97 @@ func TestDriverVersion(t *testing.T) {
 		r := driverVersion(fixedProfile(notSparkProfile())).Run(context.Background())
 		if r.Status != apitypes.DoctorInfo || !strings.Contains(r.Summary, "not one") {
 			t.Errorf("result = %s %q, want info that says it is not one", r.Status, r.Summary)
+		}
+	})
+}
+
+func TestParseLinuxDriver(t *testing.T) {
+	tests := []struct {
+		text string
+		want linuxDriver
+		ok   bool
+	}{
+		{"580.95.05", linuxDriver{580, 95, 5}, true},
+		{"610.88", linuxDriver{610, 88, 0}, true},
+		{" 615.71.09 ", linuxDriver{615, 71, 9}, true},
+		{"580", linuxDriver{}, false},
+		{"580.95.05.1", linuxDriver{}, false},
+		{"580.x", linuxDriver{}, false},
+		{"-1.5", linuxDriver{}, false},
+		{"", linuxDriver{}, false},
+	}
+	for _, tt := range tests {
+		got, ok := parseLinuxDriver(tt.text)
+		if ok != tt.ok || got != tt.want {
+			t.Errorf("parseLinuxDriver(%q) = %v, %t; want %v, %t", tt.text, got, ok, tt.want, tt.ok)
+		}
+	}
+}
+
+// rtxLinuxWith returns a profile of an RTX GPU on Linux with the driver version
+// and the WSL2 mark. A profile without the Linux part is the one for wsl2 nil.
+func rtxLinuxWith(version string, wsl2 *bool) machine.Profile {
+	p := rtxLinuxProfile()
+	p.GPU.DriverVersion = version
+	if wsl2 != nil {
+		p.Linux = &machine.Linux{Kernel: "6.6.0", WSL2: *wsl2}
+	} else {
+		p.Linux = nil
+	}
+	return p
+}
+
+// TestLinuxDriver checks the driver of Linux with an RTX GPU, with and
+// without WSL2. Each row is one rule, or the row that the rule must leave
+// alone.
+func TestLinuxDriver(t *testing.T) {
+	yes, no := true, false
+	tests := []struct {
+		name    string
+		version string
+		wsl2    *bool
+		status  apitypes.DoctorStatus
+		summary string
+		wsl2Ev  string
+	}{
+		{"branch below R580", "575.64.03", &no, apitypes.DoctorFail, "older than the branch R580", "no"},
+		{"580 before 580.95.05", "580.65.06", &no, apitypes.DoctorWarn, "older than 580.95.05", "no"},
+		{"580.95.05 is the minimum", "580.95.05", &no, apitypes.DoctorOK, "new enough for Basalt", "no"},
+		{"a later branch with two fields", "590.10", &no, apitypes.DoctorOK, "new enough for Basalt", "no"},
+		{"a driver of branch 610 with two fields", "610.88", &no, apitypes.DoctorOK, "new enough for Basalt", "no"},
+		{"615 before 615.71.09", "615.71.08", &no, apitypes.DoctorWarn, "makes the replies of Basalt loop", "no"},
+		{"615.71.09 is fixed", "615.71.09", &no, apitypes.DoctorOK, "new enough for Basalt", "no"},
+		{"616 is not in the faulty range", "616.10", &no, apitypes.DoctorOK, "new enough for Basalt", "no"},
+		{"a version that cannot be read", "junk", &no, apitypes.DoctorWarn, "cannot read the version", "no"},
+		{"WSL2: branch below R580", "579.99", &yes, apitypes.DoctorFail, "older than the branch R580", "yes"},
+		{"WSL2: 580 with two fields is not compared", "580.88", &yes, apitypes.DoctorOK, "new enough for Basalt", "yes"},
+		{"WSL2: 615 is not compared", "615.10", &yes, apitypes.DoctorOK, "new enough for Basalt", "yes"},
+		{"no Linux part: WSL2 is not read", "615.71.08", nil, apitypes.DoctorWarn, "makes the replies of Basalt loop", "not read"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := driverVersion(fixedProfile(rtxLinuxWith(tt.version, tt.wsl2))).Run(context.Background())
+			if r.Status != tt.status {
+				t.Errorf("status = %s, want %s (%s)", r.Status, tt.status, r.Summary)
+			}
+			if !strings.Contains(r.Summary, tt.summary) {
+				t.Errorf("summary = %q, want it to hold %q", r.Summary, tt.summary)
+			}
+			if r.FieldNote != "FN-49" {
+				t.Errorf("field note = %q, want FN-49", r.FieldNote)
+			}
+			if v, _ := evidenceOf(r, "WSL2"); v != tt.wsl2Ev {
+				t.Errorf("WSL2 = %q, want %q", v, tt.wsl2Ev)
+			}
+			if v, _ := evidenceOf(r, "oldest branch for Basalt"); v != "R580" {
+				t.Errorf("oldest branch = %q, want R580", v)
+			}
+		})
+	}
+	t.Run("WSL2 tells the host to be updated", func(t *testing.T) {
+		r := driverVersion(fixedProfile(rtxLinuxWith("579.99", &yes))).Run(context.Background())
+		if !strings.Contains(r.Explanation, "on the host") || strings.Contains(r.Explanation, "from your distribution") {
+			t.Errorf("explanation = %q, want the steps for the host under WSL2", r.Explanation)
 		}
 	})
 }
