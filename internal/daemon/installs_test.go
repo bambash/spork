@@ -284,6 +284,88 @@ func TestFoundInstallsSetDirsWhileSearchesRun(t *testing.T) {
 	wg.Wait()
 }
 
+// likelyFinder returns a finder whose engine list has probed every folder in
+// dirs, so each folder has a record or is known to be empty.
+func likelyFinder(t *testing.T, p *probeEngine, dirs []string) *foundInstalls {
+	t.Helper()
+	f := newFoundInstalls([]engine.Engine{p}, dirs, noEnv, testLogger(&syncBuffer{}))
+	if _, err := f.listCopies(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func TestLikely(t *testing.T) {
+	id := engine.Basalt
+	t.Run("the first copy when every folder was probed", func(t *testing.T) {
+		d1, d2 := t.TempDir(), t.TempDir()
+		p := &probeEngine{id: id, copies: map[string]engine.Installation{d1: okCopy(d1)}}
+		f := likelyFinder(t, p, []string{d1, d2})
+		inst, ok := f.Likely(id)
+		if !ok || inst.Root != d1 {
+			t.Fatalf("Likely = %+v, %v; want the copy in %s", inst, ok, d1)
+		}
+	})
+	t.Run("the saved default when a folder was not probed", func(t *testing.T) {
+		d1, d3 := t.TempDir(), t.TempDir()
+		p := &probeEngine{id: id, copies: map[string]engine.Installation{d1: okCopy(d1)}}
+		f := likelyFinder(t, p, []string{d1})
+		f.setDirs([]string{d1, d3})
+		if err := f.records.SetDefault(id, enginemgr.RecordID(id, d1)); err != nil {
+			t.Fatal(err)
+		}
+		if inst, ok := f.Likely(id); !ok || inst.Root != d1 {
+			t.Fatalf("Likely = %+v, %v; want the saved default in %s", inst, ok, d1)
+		}
+	})
+	t.Run("false when a folder was not probed", func(t *testing.T) {
+		d1, d3 := t.TempDir(), t.TempDir()
+		p := &probeEngine{id: id, copies: map[string]engine.Installation{d1: okCopy(d1)}}
+		f := likelyFinder(t, p, []string{d1})
+		f.setDirs([]string{d1, d3})
+		if _, ok := f.Likely(id); ok {
+			t.Error("Likely answered while a folder nobody probed could hold the copy")
+		}
+	})
+	t.Run("false for a broken copy", func(t *testing.T) {
+		d1 := t.TempDir()
+		p := &probeEngine{id: id, copies: map[string]engine.Installation{d1: brokenCopy(id, d1, "copy_broken", "broken")}}
+		f := likelyFinder(t, p, []string{d1})
+		if _, ok := f.Likely(id); ok {
+			t.Error("Likely answered for a copy that cannot run")
+		}
+	})
+	t.Run("false with no record", func(t *testing.T) {
+		d1 := t.TempDir()
+		p := &probeEngine{id: id, copies: map[string]engine.Installation{d1: okCopy(d1)}}
+		f := newFoundInstalls([]engine.Engine{p}, []string{d1}, noEnv, testLogger(&syncBuffer{}))
+		if _, ok := f.Likely(id); ok {
+			t.Error("Likely answered with no record of a copy")
+		}
+	})
+	t.Run("false at once while a list runs", func(t *testing.T) {
+		d1 := t.TempDir()
+		p := &probeEngine{id: id, copies: map[string]engine.Installation{d1: okCopy(d1)}}
+		f := likelyFinder(t, p, []string{d1})
+		f.mu.Lock()
+		_, ok := f.Likely(id)
+		f.mu.Unlock()
+		if ok {
+			t.Error("Likely waited for or answered during a list")
+		}
+	})
+	t.Run("runs no program", func(t *testing.T) {
+		d1, d2 := t.TempDir(), t.TempDir()
+		p := &probeEngine{id: id, copies: map[string]engine.Installation{d1: okCopy(d1)}}
+		f := likelyFinder(t, p, []string{d1, d2})
+		before := len(p.probes())
+		f.Likely(id)
+		if got := len(p.probes()); got != before {
+			t.Errorf("Likely probed %d more folders, want none", got-before)
+		}
+	})
+}
+
 func TestFoundInstallsKnownNeverSearches(t *testing.T) {
 	d1 := t.TempDir()
 	p := &probeEngine{id: engine.Basalt, copies: map[string]engine.Installation{d1: okCopy(d1)}}

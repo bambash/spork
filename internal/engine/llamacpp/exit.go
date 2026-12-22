@@ -10,10 +10,10 @@ import (
 // server prints name the cause better than its exit code, which is 1 for
 // every failure. The class never holds a path or a model name from the log.
 //
-// A model file that cannot be read, a split set that is not whole, and an
-// option that the build refuses are all ExitRefusedSetting: the same start
-// fails again, so it is not retried. The contract has no class of its own for
-// a bad model file.
+// A model file that cannot be read, a split set that is not whole, an
+// option that the build refuses, and a model whose architecture the build does
+// not know are all ExitRefusedSetting: the same start fails again, so it is not
+// retried. The contract has no class of its own for a bad model file.
 //
 // An out of memory error at the load of a model with a large expert cache
 // means that the cache is too large for the memory that is free now (FN-51).
@@ -77,6 +77,7 @@ func causes() []struct {
 			"invalid magic characters", "failed to read magic", "failed to open gguf file",
 			"illegal split file", "invalid split file", "missing split file",
 			"is not within the file bounds", "corrupted or incomplete",
+			"unknown model architecture", "unsupported model architecture",
 		}},
 		{engine.ExitMissingLibrary, []string{"the specified module could not be found"}},
 	}

@@ -1,0 +1,161 @@
+/* The table of models. Above 46rem it is a table. Below it, each row is a card:
+   the name, then the state and the fit, the size, and the actions. The Table
+   stacks under 36rem by itself; the rules here take over from 46rem down, so
+   the card has the same layout at every width under 46rem. */
+
+
+.row > td,
+.row > th {
+  vertical-align: top;
+}
+
+/* Two classes, so these win over the rule of the Table that keeps a cell on one line.
+   A long name or a long engine wraps at every width, and never widens the table.
+   The size is a short number with its unit: it has no rule here and keeps the one line
+   of the Table, so a narrow column never breaks inside the unit. */
+/* The state text is a status: its own element keeps the text on one line, so it is set here, one level down. */
+.row .stateRow > span {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.row > .name,
+.row > .state,
+.row > .fit,
+.row > .engine {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.row > .name {
+  min-width: 0;
+}
+
+.nameText {
+  font-weight: var(--weight-medium);
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  margin-top: var(--space-1);
+  color: var(--ink-2);
+  font: var(--type-small);
+  font-weight: normal;
+}
+
+.separator {
+  color: var(--ink-3);
+}
+
+.answering {
+  color: var(--ink);
+}
+
+
+.note {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--ink-2);
+  font: var(--type-small);
+  font-weight: normal;
+  white-space: normal;
+}
+
+.stateRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.actionRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+/* The loaded row is painted once, on the row: the tint, and a green edge at its left. A card is the row
+   at a narrow width, so the same paint reads as one card. In a contrast theme the tint goes, and an
+   outline keeps the edge. */
+.loaded {
+  background: var(--basil-wash);
+  box-shadow: inset 3px 0 0 var(--basil);
+}
+
+/* The text of the first cell keeps clear of the edge, at every width. */
+.table .row > .name {
+  padding-left: var(--space-3);
+}
+
+@media (forced-colors: active) {
+  .loaded {
+    box-shadow: none;
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
+  }
+}
+
+/* Below 46rem, each row is a card. The engine is still read by a screen
+   reader, and the eye does not see it. The row is a grid of two columns. */
+@container (max-width: 46rem) {
+  /* The Table stacks below 36rem by itself. Between 36rem and 46rem these rules repeat its block layout. */
+  .table table,
+  .table tbody {
+    display: block;
+  }
+
+  .table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .table tr,
+  .table th,
+  .table td {
+    display: block;
+  }
+
+  .table .row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--space-2) var(--space-4);
+    align-items: start;
+  }
+
+  /* The row is the card: its padding keeps the text clear of the edge. */
+  .table .row {
+    padding: var(--space-2) var(--space-3);
+  }
+
+  .table .row > .name {
+    grid-column: 1 / -1;
+    padding-left: 0;
+  }
+
+  .table .row > .engine {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .table .row > .actions {
+    grid-column: 1 / -1;
+  }
+
+  .table .row > td,
+  .table .row > th {
+    padding: 0;
+    text-align: left;
+    white-space: normal;
+  }
+}

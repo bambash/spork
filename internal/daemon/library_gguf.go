@@ -189,10 +189,11 @@ func ggufEntry(path string, info *gguf.Info) fleet.ModelEntry {
 			Extra:         ggufExtra(path, info),
 			ContextLength: contextTokens(info.ContextLength),
 		},
-		Title:     title,
-		SizeBytes: info.DiskBytes,
-		Fit:       ggufFit(info),
-		Kind:      ggufKind(info),
+		Title:        title,
+		SizeBytes:    info.DiskBytes,
+		Fit:          ggufFit(info),
+		Kind:         ggufKind(info),
+		Architecture: validArchitectureOf(info.Architecture),
 	}
 }
 

@@ -22,6 +22,7 @@ import (
 	"github.com/bambash/spork/internal/fit"
 	"github.com/bambash/spork/internal/fleet"
 	"github.com/bambash/spork/internal/models/basaltpack"
+	"github.com/bambash/spork/internal/models/checkpoint"
 )
 
 // writeTestPack writes a version-2, one-file pack and returns its size. With
@@ -525,6 +526,54 @@ func TestPackLibraryGivesAStampThatChangesWithTheFile(t *testing.T) {
 	if err != nil || resolved.Stamp != after {
 		t.Errorf("Resolve = stamp %q, %v; want %q", resolved.Stamp, err, after)
 	}
+}
+
+// TestLibraryEntriesCarryTheArchitecture checks that a model keeps the
+// architecture that its file states, and nothing that the engine package
+// refuses.
+func TestLibraryEntriesCarryTheArchitecture(t *testing.T) {
+	ctx := context.Background()
+	t.Run("pack", func(t *testing.T) {
+		root := t.TempDir()
+		writeTestPack(t, filepath.Join(root, "tern-9b-IQ1_M.basalt"), map[string]any{
+			"name":    "Tern 9B",
+			"gguf_kv": map[string]any{"general.architecture": "tern"},
+		})
+		got, err := newModelLibrary([]string{root}, testLogger(&syncBuffer{})).List(ctx)
+		if err != nil || len(got) != 1 || got[0].Architecture != "tern" {
+			t.Fatalf("List = %+v, %v; want one pack with the architecture tern", got, err)
+		}
+	})
+	t.Run("gguf", func(t *testing.T) {
+		for _, tt := range []struct{ arch, want string }{{"heron", "heron"}, {"bad arch", ""}} {
+			root := t.TempDir()
+			writeGGUF(t, filepath.Join(root, "heron-Q8_0.gguf"), ggufModel("Heron", tt.arch, 4096)...)
+			got, err := newModelLibrary([]string{root}, testLogger(&syncBuffer{})).List(ctx)
+			if err != nil || len(got) != 1 || got[0].Architecture != tt.want {
+				t.Errorf("architecture %q: List = %+v, %v; want %q", tt.arch, got, err, tt.want)
+			}
+		}
+	})
+	t.Run("checkpoint", func(t *testing.T) {
+		tests := []struct {
+			name  string
+			archs []string
+			want  string
+		}{
+			{"one name", []string{"tern"}, "tern"},
+			{"two names", []string{"tern", "heron"}, ""},
+			{"an invalid name", []string{"bad name"}, ""},
+			{"no name", nil, ""},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				entry := checkpointEntry(t.TempDir(), &checkpoint.Info{Architectures: tt.archs})
+				if entry.Architecture != tt.want {
+					t.Errorf("Architecture = %q, want %q", entry.Architecture, tt.want)
+				}
+			})
+		}
+	})
 }
 
 func TestPackEntryFitFacts(t *testing.T) {

@@ -6,7 +6,14 @@ import (
 	"net"
 	"net/http"
 	"time"
+
+	"github.com/bambash/spork/internal/config"
 )
+
+// ReadRunInfoWith is ReadRunInfo with the boot ID of the test.
+func ReadRunInfoWith(layout config.Layout, bootID func() (string, error)) (RunInfo, error) {
+	return readRunInfo(layout, bootID)
+}
 
 // The functions of this file let the tests of package client_test replace
 // the random source and the waits of a client, and look at its transport. A

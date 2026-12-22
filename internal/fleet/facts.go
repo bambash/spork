@@ -95,6 +95,10 @@ type Advertised struct {
 	Entry ModelEntry
 	// Facts are the facts of the model.
 	Facts ModelFacts
+	// Unsupported says that the engine copy does not know the architecture
+	// of the model, so a load of it fails. It is false when the copy knows
+	// it, and when Spork cannot tell.
+	Unsupported bool
 }
 
 // reasoningLevels returns the reasoning levels that the owner can set, in
@@ -108,18 +112,20 @@ func reasoningLevels() []string {
 }
 
 // Advertised returns every model of the model source with its facts. It
-// reads the model source once, as Servable does. The facts come from memory:
-// it probes no engine copy and reads no other file, so the gateway can call
-// it for every request of its model list.
+// reads the model source once, as Servable does. The facts come from memory.
+// For the architecture mark, it reads the program file of an engine copy
+// once, and keeps the answer. It runs no program and probes no copy, so the
+// gateway can call it for every request of its model list.
 func (m *Manager) Advertised(ctx context.Context) ([]Advertised, error) {
 	entries, err := m.models.List(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list the models: %w", err)
 	}
 	contexts := m.instanceContexts()
+	unsupported := m.unsupportedAmong(ctx, entries)
 	out := make([]Advertised, 0, len(entries))
 	for _, e := range entries {
-		out = append(out, Advertised{Entry: e, Facts: m.factsOf(e, contexts)})
+		out = append(out, Advertised{Entry: e, Facts: m.factsOf(e, contexts), Unsupported: unsupported[e.Ref.ID] != nil})
 	}
 	return out, nil
 }

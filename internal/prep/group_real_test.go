@@ -190,16 +190,61 @@ func TestRealWorkerStaysWithoutAGroup(t *testing.T) {
 // manager does not hold the group, so its stop reports ErrGroupNotFound, which counts
 // as ended.
 func TestRealRecoverEndsAConverterAndItsWorker(t *testing.T) {
+	tests := []struct {
+		name  string
+		saved string
+		now   string
+	}{
+		{"no boot ID needed", "", ""},
+		{"equal boot IDs", "boot-a", "boot-a"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := realHarness(t, "hang-worker")
+			_, converter := startConverter(t, h, "hang-worker")
+			worker := workerIdentity(t, h)
+			const jobID = "p-0123456789ab"
+			r := runningFor(h, jobID)
+			r.Process = converter
+			r.Boot = tt.saved
+			saveRunning(t, h, r)
+
+			o := h.opts
+			o.Procs = proc.New(nil)
+			o.BootID = bootOf(tt.now)
+			svc, err := New(o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.Recover(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			waitGone(t, converter)
+			waitGone(t, worker)
+			st := stateOf(t, h)
+			if st.Running != nil || len(st.Pending) != 0 {
+				t.Errorf("state after recovery = running %v, pending %d; want neither", st.Running, len(st.Pending))
+			}
+		})
+	}
+}
+
+// TestRealRecoverLeavesAConverterOfAnotherBootAlone: a converter of an earlier run of
+// the system is a real child of this test. Recover asks and stops nothing, and the
+// converter keeps running. The cleanup of startConverter ends it.
+func TestRealRecoverLeavesAConverterOfAnotherBootAlone(t *testing.T) {
 	h := realHarness(t, "hang-worker")
 	_, converter := startConverter(t, h, "hang-worker")
-	worker := workerIdentity(t, h)
 	const jobID = "p-0123456789ab"
 	r := runningFor(h, jobID)
 	r.Process = converter
+	r.Boot = "boot-a"
 	saveRunning(t, h, r)
 
+	counted := &countingProcs{Procs: proc.New(nil)}
 	o := h.opts
-	o.Procs = proc.New(nil)
+	o.Procs = counted
+	o.BootID = bootOf("boot-b")
 	svc, err := New(o)
 	if err != nil {
 		t.Fatal(err)
@@ -207,10 +252,10 @@ func TestRealRecoverEndsAConverterAndItsWorker(t *testing.T) {
 	if err := svc.Recover(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	waitGone(t, converter)
-	waitGone(t, worker)
-	st := stateOf(t, h)
-	if st.Running != nil || len(st.Pending) != 0 {
-		t.Errorf("state after recovery = running %v, pending %d; want neither", st.Running, len(st.Pending))
+	if n := counted.stopCount(); n != 0 {
+		t.Errorf("Stop was called %d times, want none", n)
+	}
+	if !proc.New(nil).Alive(converter) {
+		t.Fatal("the converter of another boot was stopped")
 	}
 }

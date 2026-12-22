@@ -32,6 +32,22 @@ func TestGatewayModelOfCarriesTheFacts(t *testing.T) {
 	}
 }
 
+// TestGatewayModelOfCarriesTheMark checks that the engine copy's mark reaches
+// the model list of the gateway, and that a model without a mark has none.
+func TestGatewayModelOfCarriesTheMark(t *testing.T) {
+	marked := gatewayModelOf(fleet.Advertised{
+		Entry:       fleet.ModelEntry{Engine: engine.LlamaCpp, Ref: engine.ModelRef{ID: "gguf-osprey-1a2b3c4d", Name: "osprey"}},
+		Unsupported: true,
+	})
+	if !marked.Unsupported {
+		t.Error("the gateway model has no mark for an unsupported model")
+	}
+	plain := gatewayModelOf(fleet.Advertised{Entry: fleet.ModelEntry{Engine: engine.LlamaCpp, Ref: engine.ModelRef{ID: "gguf-osprey-1a2b3c4d"}}})
+	if plain.Unsupported {
+		t.Error("the gateway model has a mark without an unsupported model")
+	}
+}
+
 func TestGatewayModelOfCarriesTheKind(t *testing.T) {
 	base := fleet.Advertised{Entry: fleet.ModelEntry{Engine: engine.Fake, Ref: engine.ModelRef{ID: "demo-tern-3b", Name: "tern-3b"}}}
 	if got := gatewayModelOf(base); got.Draft {

@@ -209,6 +209,18 @@ func (s Sorting) optionClass(long []string) (Class, []string) {
 	return ClassAlias, nil
 }
 
+// ArchitectureTable says where the copy keeps the architecture names that it
+// knows. The server loads its code from its library, and a static build keeps
+// the names in the executable, so all three files are read. The anchors are
+// names that every release of llama.cpp knows.
+func (a *Adapter) ArchitectureTable(inst engine.Installation) engine.ArchitectureTable {
+	dir := filepath.Dir(inst.Executable)
+	return engine.ArchitectureTable{
+		Files:   []string{filepath.Join(dir, "llama.dll"), filepath.Join(dir, serverLibrary), inst.Executable},
+		Anchors: []string{"llama", "qwen2", "gemma2", "phi3"},
+	}
+}
+
 // apis returns the routes that every build of this age has. The embeddings
 // route works only in a server that was started for embeddings, and a build
 // cannot say that per start, so it is not listed.

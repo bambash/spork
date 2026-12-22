@@ -52,6 +52,10 @@ type running struct {
 	WorkDir string `json:"work_dir"`
 	// Process is the converter process. It is zero before the start.
 	Process proc.Identity `json:"process"`
+	// Boot names the run of the system in which Process started. It is left
+	// out on a system that needs none, and a record of an earlier version has
+	// none.
+	Boot string `json:"boot,omitempty"`
 	// left holds the members of the converter's group that still ran after the last
 	// stop. It is not saved: a later daemon cannot prove them.
 	left []proc.Identity
