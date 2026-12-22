@@ -59,6 +59,20 @@ func TestTheStateFileNamesTheProcessAndHoldsNoKey(t *testing.T) {
 			t.Errorf("the state file holds %s, which belongs to a plan:\n%s", name, text)
 		}
 	}
+	// The boot ID is left out on a system that needs none.
+	if strings.Contains(text, `"boot"`) {
+		t.Errorf("the state file holds a boot ID on a system that needs none:\n%s", text)
+	}
+}
+
+// The state file holds the boot ID of the run of the system in which the
+// process started, so a later daemon can tell that run from another one.
+func TestTheStateFileHoldsTheBootID(t *testing.T) {
+	h := newHarness(t, onBoot("boot-a"))
+	h.start(nil)
+	if got := h.savedState().Instances[0].Boot; got != "boot-a" {
+		t.Errorf("the saved boot ID = %q, want %q", got, "boot-a")
+	}
 }
 
 // The state file is written on every change of the state, in the order of

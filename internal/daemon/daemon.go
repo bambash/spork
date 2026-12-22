@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -437,11 +438,28 @@ func controlBindFor(c config.Control, hasPassword bool) controlBind {
 }
 
 // removeStaleTemp removes the temporary files that a crash left in the
-// folders where Spork writes files atomically. It returns the count.
+// folders where Spork writes files atomically. It returns the count. The
+// caller holds the lock of the daemon and has not started the fleet.
 func removeStaleTemp(layout config.Layout) int {
 	total := 0
 	for _, dir := range []string{layout.Home, layout.RunDir(), layout.StateDir(), layout.RecipesDir()} {
 		n, _ := store.RemoveStaleTemp(dir, staleTempAge)
+		total += n
+	}
+	// Only the fleet writes in an instance folder, and it does not run yet.
+	// So a temporary file there is a leftover at any age, and it can hold the
+	// key of an engine that still runs. The command line can write in the
+	// folders above at this moment, so their files need the age.
+	entries, err := os.ReadDir(layout.InstancesDir())
+	if err != nil {
+		return total
+	}
+	for _, entry := range entries {
+		// IsDir is false for a link, so the walk stays in the folder.
+		if !entry.IsDir() {
+			continue
+		}
+		n, _ := store.RemoveStaleTemp(filepath.Join(layout.InstancesDir(), entry.Name()), 0)
 		total += n
 	}
 	return total

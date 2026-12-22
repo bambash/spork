@@ -241,6 +241,7 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 		adapter:      adapter,
 		root:         installation.Root,
 		program:      filepath.Base(plan.Executable),
+		boot:         m.boot,
 		Key:          key,
 		Endpoint:     engine.NewEndpoint(engineHost, port, key),
 		fromStart:    true,

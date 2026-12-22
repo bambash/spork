@@ -1311,7 +1311,7 @@ func TestASessionFileWithoutTheTLSMarkEndsAtLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(first.sessionsPath(), data, sessionsFileMode); err != nil {
+	if err := os.WriteFile(first.sessionsPath(), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1375,7 +1375,7 @@ func TestPlainNetworkSessionsEndAtLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, data, sessionsFileMode); err != nil {
+	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	list, ended, err := readSessions(path, now)

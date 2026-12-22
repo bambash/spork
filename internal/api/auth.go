@@ -28,8 +28,6 @@ const (
 	// tokenBytes is the number of random bytes in the admin token, in a
 	// login code and in a session token.
 	tokenBytes = 32
-	// tokenFileMode lets only the owner read the admin token.
-	tokenFileMode = 0o600
 	// maxTokenFile is more than a token file ever holds.
 	maxTokenFile = 4096
 
@@ -231,7 +229,7 @@ func createToken(path string, random io.Reader) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("make the admin token: %w", err)
 	}
-	if err := store.WriteFileAtomic(path, []byte(token+"\n"), tokenFileMode); err != nil {
+	if err := store.WriteSecretFile(path, []byte(token+"\n")); err != nil {
 		return "", fmt.Errorf("write the admin token file: %w", err)
 	}
 	return token, nil

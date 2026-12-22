@@ -822,7 +822,10 @@ func buildHarness(t *testing.T, layout config.Layout, clock *stepClock, procs *f
 		Clock:    clock,
 		PortFree: func(port int) bool { return !h.busyPorts[port] },
 		Environ:  func() []string { return []string{"PATH=" + filepath.Join(layout.Home, "pretend-bin")} },
-		Logger:   slog.New(slog.NewTextHandler(h.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		// An empty boot ID makes every test take the path of a system that
+		// needs none, on every system. onBoot changes it.
+		BootID: func() (string, error) { return "", nil },
+		Logger: slog.New(slog.NewTextHandler(h.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 	}
 	for _, change := range changes {
 		change(&deps)
@@ -834,6 +837,11 @@ func buildHarness(t *testing.T, layout config.Layout, clock *stepClock, procs *f
 	h.m = m
 	t.Cleanup(h.close)
 	return h
+}
+
+// onBoot makes the fleet see the given run of the system.
+func onBoot(id string) func(*Deps) {
+	return func(d *Deps) { d.BootID = func() (string, error) { return id, nil } }
 }
 
 // close closes the fleet. A fleet can be closed more than once.

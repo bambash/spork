@@ -47,8 +47,6 @@ const (
 	SaltBytes = 16
 	// HashBytes is the size of the key that the record holds.
 	HashBytes = 32
-	// FileMode lets only the owner read and write the password file.
-	FileMode = 0o600
 
 	// fileVersion is the version of the form of the record.
 	fileVersion = 1
@@ -238,7 +236,7 @@ func Write(path string, r Record) error {
 	if _, _, ok := r.decoded(); !ok {
 		return errors.New("write the workbench password file: the record is not valid")
 	}
-	if err := store.WriteJSON(path, r, FileMode); err != nil {
+	if err := store.WriteSecretJSON(path, r); err != nil {
 		return fmt.Errorf("write the workbench password file: %w", err)
 	}
 	return nil
