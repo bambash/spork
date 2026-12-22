@@ -56,6 +56,13 @@ func (s engineUpdateSource) unknownRecords() error {
 	return s.known()
 }
 
+// newEngineUpdateSource returns the source of the engine releases for the
+// wiring. The source asks the records of the copies before it lists the
+// engines, so a record that is not read raises and resolves nothing.
+func newEngineUpdateSource(w *wiring, installs installReleases) engineUpdateSource {
+	return engineUpdateSource{engines: w.engines, installs: installs, now: w.clock.Now, known: w.installs.records.Known}
+}
+
 // Engines returns each engine of the list that has a release channel, with
 // the version of its default copy and of every copy. An engine without a
 // channel is left out. The read is the cache only, so no request leaves. It
@@ -92,10 +99,6 @@ func (s engineUpdateSource) Engines(ctx context.Context) ([]notify.EngineInfo, e
 			info.DefaultVersion = ""
 		}
 		out = append(out, info)
-	}
-	// The records can fail while the list is read. Then the list is partial.
-	if err := s.unknownRecords(); err != nil {
-		return nil, fmt.Errorf("read the engine records: %w", err)
 	}
 	return out, nil
 }

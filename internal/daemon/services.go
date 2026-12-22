@@ -515,7 +515,7 @@ func buildServices(ctx context.Context, w *wiring) error {
 			// has no installs, and a test daemon has the check switched off.
 			if !w.demo && w.checkUpdates && w.engines != nil {
 				w.services.UpdateCheck = startUpdateCheck(ctx, w, notes,
-					engineUpdateSource{engines: w.engines, installs: installer, now: w.clock.Now, known: w.installs.records.Known})
+					newEngineUpdateSource(w, installer))
 			}
 		}
 	}
@@ -1259,9 +1259,6 @@ func newDoctorEngines(adapters []engine.Engine, records *enginemgr.Store, dirs [
 				if r, ok := records.Get(enginemgr.RecordID(id, dir)); ok {
 					out = append(out, r)
 				}
-			}
-			if err := records.Known(); err != nil {
-				return nil, "", err
 			}
 			return out, records.Default(id), nil
 		},
