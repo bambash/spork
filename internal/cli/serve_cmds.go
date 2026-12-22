@@ -696,7 +696,6 @@ func pinnedFlag(ctx context.Context, api fleetAPI, model string) bool {
 // loadFailure is the error of a load that ended without a ready engine. The
 // block names the cause and the next step, and never the log of the engine.
 func loadFailure(in apitypes.Instance) error {
-	name := displayName(in)
 	// The log is the place for the engine's own words, so the block points to it.
 	logLine := "\n  The engine log: spork logs " + plain(in.Model)
 	// A replacement that failed before its process started has no log to name.
@@ -717,7 +716,7 @@ func loadFailure(in apitypes.Instance) error {
 	}
 	f := in.Failure
 	if f == nil {
-		return serveError{exit: exitFailed, code: codeLoadStopped, message: name + " did not load.", detail: logLine + replaced}
+		return serveError{exit: exitFailed, code: codeLoadStopped, message: loadEnd(in), detail: logLine + replaced}
 	}
 	code := plain(f.Code)
 	if code == "" {
@@ -737,7 +736,29 @@ func loadFailure(in apitypes.Instance) error {
 	}
 	b.WriteString(logLine)
 	b.WriteString(replaced)
-	return serveError{exit: exitFailed, code: code, message: name + " did not load.", detail: b.String()}
+	return serveError{exit: exitFailed, code: code, message: loadEnd(in), detail: b.String()}
+}
+
+// loadedThenUnloading is the end of an interrupted wait for a model that had
+// loaded and that Spork was already told to unload. It names no author of the
+// unload: a person, another client, or the idle rule can ask for it.
+func loadedThenUnloading(in apitypes.Instance, exit int, code string) error {
+	return serveError{exit: exit, code: code,
+		message: fmt.Sprintf("Stopped waiting. %s loaded, and Spork then began to unload it. Check it with spork ps.", displayName(in))}
+}
+
+// loadEnd is the first sentence of a load that ended. ReadyAt is null for an
+// instance that never was ready, so it tells a load that failed from a model
+// that loaded and then ended.
+func loadEnd(in apitypes.Instance) string {
+	name := displayName(in)
+	switch {
+	case in.ReadyAt == nil:
+		return name + " did not load."
+	case in.State == apitypes.InstanceStopped && in.Failure == nil:
+		return name + " loaded, and it was then unloaded."
+	}
+	return name + " loaded, but it is no longer ready."
 }
 
 // waitReady polls the daemon until the started instance is ready. It returns
@@ -818,6 +839,13 @@ func waitReady(ctx context.Context, deps *serveDeps, api fleetAPI, seed apitypes
 
 // interruptedLoad is the error of a wait that a Ctrl+C ended.
 func interruptedLoad(last apitypes.Instance) error {
+	if last.State == apitypes.InstanceStopping {
+		if last.ReadyAt != nil {
+			return loadedThenUnloading(last, exitInterrupted, codeInterrupted)
+		}
+		return serveError{exit: exitInterrupted, code: codeInterrupted,
+			message: fmt.Sprintf("Stopped waiting. Spork had begun to stop the load of %s. Check it with spork ps.", displayName(last))}
+	}
 	return serveError{exit: exitInterrupted, code: codeInterrupted,
 		message: fmt.Sprintf("Stopped waiting. Spork goes on loading %s. Stop it with spork unload %s.", displayName(last), plain(last.Model))}
 }
@@ -830,7 +858,7 @@ func loadMissing(last apitypes.Instance) error {
 
 // pastCancel is the end of the wait for a load that a cancel must not claim:
 // it has started, it is ready, or it ended by itself. It returns nil for a
-// load that is queued or stopping.
+// load that is queued, or that is stopping and never was ready.
 func pastCancel(in apitypes.Instance) error {
 	switch in.State {
 	case apitypes.InstanceStarting, apitypes.InstanceLoading:
@@ -840,6 +868,15 @@ func pastCancel(in apitypes.Instance) error {
 			message: fmt.Sprintf("Stopped waiting. %s is ready, and it stays loaded. Unload it with spork unload %s.", displayName(in), plain(in.Model))}
 	case apitypes.InstanceFailed, apitypes.InstanceStopped:
 		return loadFailure(in)
+	case apitypes.InstanceStopping:
+		if in.ReadyAt == nil {
+			return nil
+		}
+		// The exit code is the one of a canceled load with the same unload mark.
+		if r := in.Replaces; r != nil && r.Unload != apitypes.ReplaceUnloadNotStarted {
+			return loadedThenUnloading(in, exitFailed, codeLoadStopped)
+		}
+		return loadedThenUnloading(in, exitInterrupted, codeInterrupted)
 	}
 	return nil
 }
@@ -874,6 +911,11 @@ func cancelFailed(last apitypes.Instance, err error) (apitypes.Instance, error) 
 // one that the command prints.
 func interruptedWait(api fleetAPI, last apitypes.Instance, sentReplace bool) (apitypes.Instance, error) {
 	if !sentReplace || last.State != apitypes.InstanceQueued || last.Replaces == nil {
+		// A load of this command that was ready and is stopping keeps the exit
+		// code of its unload mark, as the fresh read does.
+		if sentReplace && last.State == apitypes.InstanceStopping && last.ReadyAt != nil {
+			return last, pastCancel(last)
+		}
 		return last, interruptedLoad(last)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), pollCallTimeout)
