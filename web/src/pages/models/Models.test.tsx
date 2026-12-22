@@ -8,6 +8,7 @@ import { SESSION_KEY } from "../../api/session";
 import { ApiProvider } from "../../api/provider";
 import {
   FailureStopFailed,
+  type FailureAdvice,
   ModelKindDraft,
   ModelKindOther,
   TopicPrepJob,
@@ -18,7 +19,7 @@ import { PLAIN_SPEECH_KEY, PrefsProvider } from "../../app/prefs";
 import { signedInApi, testApi, type TestApi } from "../../test/api";
 import { FakeDaemon, fakeDownload, fakeEngine, fakeInstance, fakeModel, fakeVitals } from "../../test/fakeDaemon";
 import type { HubDownload } from "../../api/types.gen";
-import { FIT_DEBOUNCE_MS } from "../serve/fit";
+import { FIT_DEBOUNCE_MS, FIT_SETTLING_MS } from "../serve/fit";
 import { settleUntil } from "../../test/sessionEnv";
 import { Page } from "../../shell/Page";
 import { Models } from "./Models";
@@ -1733,5 +1734,336 @@ describe("the running model, the unload rules and the notices of an instance", (
     await user.click(within(await rowOf("Demo Chat 1B")).getByRole("button", { name: "Load settings of Demo Chat 1B" }));
     const again = await openPanel(user, "Demo Chat 1B");
     expect(await within(again).findByRole("button", { name: /^Advanced settings/ })).toHaveAttribute("aria-expanded", "false");
+  });
+});
+
+describe("the fit and the panel of a row, ported from the Serve page", () => {
+  /** The advice of a refused setting, as the daemon sends it. Invented values. */
+  const settingAdvice = {
+    code: "setting_refused", certain: true, cause: "The engine refused the launch setting context.",
+    next_step: "Open the launch settings and load again.", action: "launch_settings", field_note: "FN-37",
+    setting: "context", harmless_lines: [],
+  } as FailureAdvice;
+
+  /** A failed instance of the demo model, with the advice given. */
+  function failedDemoWith(advice: FailureAdvice) {
+    return fakeInstance({
+      id: "i-test0009", state: "failed",
+      failure: { class: "port_in_use", code: "load_failed", message: "The port was in use.", log_tail: [], advice },
+    });
+  }
+
+  test("a late answer for older settings never replaces the answer for the newer settings", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const daemon = libraryDaemon();
+      const sent: string[] = [];
+      let releaseOld: () => void = () => undefined;
+      const oldGate = new Promise<void>((resolve) => {
+        releaseOld = resolve;
+      });
+      const fetch = withFit(daemon, async (input, init) => {
+        if (isListRequest(input, init)) {
+          return json(listOf("will_not_fit"));
+        }
+        if (isVerdictRequest(input, init)) {
+          const options = sentOptions(init);
+          sent.push(JSON.stringify(options));
+          if (options.context === 2048) {
+            // The older settings: the answer arrives only after the newer one has been shown.
+            await oldGate;
+            return json(verdictOf("will_not_fit", "smaller_model", "gpu_memory"));
+          }
+          if (options.context === 4096) {
+            return json(verdictOf("tight", "shorter_context"));
+          }
+          return json(verdictOf("fits", null));
+        }
+        return null;
+      });
+      await renderModels(daemon, fetch);
+      const panel = await openPanel(user, "Demo Chat 1B");
+      await openAdvanced(user, panel);
+      const box = within(panel).getByRole("textbox", { name: "Context length" });
+      await within(panel).findByText("Fits this machine with these settings.");
+
+      await user.clear(box);
+      await user.type(box, "2048");
+      await vi.advanceTimersByTimeAsync(FIT_DEBOUNCE_MS);
+      await waitFor(() => expect(sent).toContain(JSON.stringify({ context: 2048 })));
+      // The request for these settings is on its way: the page shows that it checks, not the old verdict.
+      expect(within(panel).getByText("Checking…")).toBeInTheDocument();
+      expect(await rowOf("Demo Chat 1B")).not.toHaveTextContent("Will not fit");
+
+      await user.clear(box);
+      await user.type(box, "4096");
+      await vi.advanceTimersByTimeAsync(FIT_DEBOUNCE_MS);
+      await within(panel).findByText("This load may fail.");
+
+      releaseOld();
+      await vi.advanceTimersByTimeAsync(FIT_DEBOUNCE_MS);
+      expect(within(panel).getByText("This load may fail.")).toBeInTheDocument();
+      expect(within(panel).queryByText("This load needs more memory than the machine has.")).not.toBeInTheDocument();
+      expect(within(panel).queryByText("Checking…")).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("saving or clearing the settings asks for the verdict and the list again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const daemon = libraryDaemon();
+      // The answer for the form's unchanged settings follows nextLabel, so a new request shows a new answer.
+      let nextLabel = "fits";
+      let listReads = 0;
+      const sent: string[] = [];
+      const fetch = withFit(daemon, (input, init) => {
+        if (isListRequest(input, init)) {
+          listReads += 1;
+          return json(listOf("fits"));
+        }
+        if (isVerdictRequest(input, init)) {
+          const options = sentOptions(init);
+          sent.push(JSON.stringify(options));
+          if (options.context === 4096) {
+            return json(verdictOf("will_not_fit", "smaller_model", "gpu_memory"));
+          }
+          return json(nextLabel === "fits" ? verdictOf("fits", null) : verdictOf("tight", "shorter_context"));
+        }
+        return null;
+      });
+      await renderModels(daemon, fetch);
+      const panel = await openPanel(user, "Demo Chat 1B");
+      await openAdvanced(user, panel);
+      const box = within(panel).getByRole("textbox", { name: "Context length" });
+      await within(panel).findByText("Fits this machine with these settings.");
+
+      await user.clear(box);
+      await user.type(box, "4096");
+      await vi.advanceTimersByTimeAsync(FIT_DEBOUNCE_MS);
+      await within(panel).findByText("This load needs more memory than the machine has.");
+
+      // Save: the form now holds the saved settings, so it sends {} again. Its verdict must be asked again.
+      nextLabel = "tight";
+      const readsBeforeSave = listReads;
+      await user.click(within(panel).getByRole("button", { name: "Save for this model" }));
+      await waitFor(() => expect(sent.filter((options) => options === "{}")).toHaveLength(2));
+      await within(panel).findByText("This load may fail.");
+      expect(listReads).toBeGreaterThan(readsBeforeSave);
+
+      // Clear: the form is back at the defaults, so it sends {} again, and the new verdict is asked again.
+      nextLabel = "fits";
+      const readsBeforeClear = listReads;
+      await user.click(await within(panel).findByRole("button", { name: "Clear saved settings" }));
+      await waitFor(() => expect(sent.filter((options) => options === "{}")).toHaveLength(3));
+      await within(panel).findByText("Fits this machine with these settings.");
+      expect(listReads).toBeGreaterThan(readsBeforeClear);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("a verdict that keeps settling is asked for at most six times", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const daemon = libraryDaemon();
+      let verdictReads = 0;
+      const fetch = withFit(daemon, (input, init) => {
+        if (isListRequest(input, init)) {
+          return json(listOf("fits"));
+        }
+        if (isVerdictRequest(input, init)) {
+          verdictReads += 1;
+          return json({ model: "demo-chat", engine: "fake", basis: null, verdict: null, unavailable: "machine_settling", shown: null });
+        }
+        return null;
+      });
+      await renderModels(daemon, fetch);
+      const panel = await openPanel(user, "Demo Chat 1B");
+      await vi.advanceTimersByTimeAsync(FIT_DEBOUNCE_MS);
+      await waitFor(() => expect(verdictReads).toBe(1));
+      // Each settling answer schedules the next ask, FIT_SETTLING_MS later, until the sixth answer.
+      for (let step = 0; step < 10; step += 1) {
+        await vi.advanceTimersByTimeAsync(FIT_SETTLING_MS);
+      }
+      expect(verdictReads).toBe(6);
+      expect(within(panel).getByText("Spork has no fresh memory reading yet. Open this row again in a moment.")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("a list that is unavailable for the model shows no label and no error", async () => {
+    const daemon = libraryDaemon();
+    const fetch = withFit(daemon, (input, init) =>
+      isListRequest(input, init)
+        ? json({ models: [{ model: "demo-chat", label: null, unavailable: "machine_settling" }], truncated: false, basis: null })
+        : null,
+    );
+    await renderModels(daemon, fetch);
+    const row = await rowOf("Demo Chat 1B");
+    expect(row).not.toHaveTextContent(/Fits|Tight|Will not fit|Streams from disk/);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("one panel is open at a time, and a panel that closes drops its edits", async () => {
+    const user = userEvent.setup();
+    await renderModels(libraryDaemon());
+    const panel = await openPanel(user, "Demo Chat 1B");
+    await openAdvanced(user, panel);
+    await user.type(within(panel).getByRole("textbox", { name: "Context length" }), "2048");
+    await openPanel(user, "Tern 9B");
+    expect(screen.queryByRole("region", { name: "Demo Chat 1B" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Tern 9B" })).toBeVisible();
+
+    const again = await openPanel(user, "Demo Chat 1B");
+    await openAdvanced(user, again);
+    expect(within(again).getByRole("textbox", { name: "Context length" })).toHaveValue("");
+  });
+
+  test("a Load with Advanced settings closed opens them when the daemon refuses a field", async () => {
+    const daemon = libraryDaemon();
+    daemon.refuseStart = {
+      status: 400,
+      code: "option_value_invalid",
+      message: "The engine cannot start with these launch settings.",
+      detail: { key: "context", problems: [{ code: "option_value_invalid", key: "context", message: "Too small for this engine." }] },
+    };
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    const panel = await openPanel(user, "Demo Chat 1B");
+    const advanced = within(panel).getByRole("button", { name: /^Advanced settings/ });
+    expect(advanced).toHaveAttribute("aria-expanded", "false");
+    await user.click(within(panel).getByRole("button", { name: "Load" }));
+    await waitFor(() => expect(advanced).toHaveAttribute("aria-expanded", "true"));
+    expect(advanced).toHaveTextContent("1 to fix");
+    expect(within(panel).getByRole("textbox", { name: "Context length" })).toHaveAttribute("aria-invalid", "true");
+  });
+
+  test("a refusal with advice shows its next step in the panel", async () => {
+    const daemon = libraryDaemon();
+    daemon.refuseStart = {
+      status: 422, code: "launch_refused", message: "The engine refused a launch setting.",
+      detail: { advice: settingAdvice },
+    };
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    const panel = await openPanel(user, "Demo Chat 1B");
+    await user.click(within(panel).getByRole("button", { name: "Load" }));
+    const alert = await within(panel).findByRole("alert");
+    expect(
+      within(alert).getByText("The engine refused the launch setting context. Next step: Open the launch settings and load again."),
+    ).toBeInTheDocument();
+    expect(within(alert).queryByText("The engine refused a launch setting.")).not.toBeInTheDocument();
+  });
+
+  test("a malformed detail.advice gives today's refusal message", async () => {
+    const daemon = libraryDaemon();
+    daemon.refuseStart = {
+      status: 422, code: "launch_refused", message: "The engine refused a launch setting.",
+      detail: { advice: { code: 7 } },
+    };
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    const panel = await openPanel(user, "Demo Chat 1B");
+    await user.click(within(panel).getByRole("button", { name: "Load" }));
+    const alert = await within(panel).findByRole("alert");
+    expect(within(alert).getByText("The engine refused a launch setting.")).toBeInTheDocument();
+  });
+
+  test("Open launch settings of a failed load opens the settings of its row", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [failedDemoWith(settingAdvice)];
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    await user.click(within(await rowOf("Demo Chat 1B")).getByRole("button", { name: "See why Demo Chat 1B did not load" }));
+    const failure = await screen.findByRole("region", { name: "Why Demo Chat 1B did not load" });
+    await user.click(within(failure).getByRole("button", { name: "Open launch settings" }));
+    const settings = await screen.findByRole("region", { name: "Demo Chat 1B" });
+    expect(await within(settings).findByRole("button", { name: /^Advanced settings/ })).toBeInTheDocument();
+  });
+});
+
+describe("the focus of a panel while its settings are read", () => {
+  test("the Load of a panel keeps the focus when its settings arrive", async () => {
+    const daemon = libraryDaemon();
+    const hold = holding(daemon, (input, init) => (init.method ?? "GET") === "GET" && /\/models\/[^/]+\/settings$/.test(input));
+    const user = userEvent.setup();
+    await renderModels(daemon, hold.fetch);
+    await user.click(within(await rowOf("Demo Chat 1B")).getByRole("button", { name: "Load settings of Demo Chat 1B" }));
+    const panel = await screen.findByRole("region", { name: "Demo Chat 1B" });
+    const bare = await within(panel).findByRole("button", { name: "Load" });
+    bare.focus();
+    expect(bare).toHaveFocus();
+
+    hold.release();
+    expect(await within(panel).findByRole("button", { name: /^Advanced settings/ })).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "Load" })).toHaveFocus();
+  });
+});
+
+describe("the notices of the library and of an instance", () => {
+  test("a library of only draft models says so above the table, and lists the drafts", async () => {
+    const daemon = libraryDaemon();
+    daemon.models = [kestrel];
+    await renderModels(daemon);
+    expect(
+      await screen.findByText("Spork found only draft models. A draft model runs only beside another model, so it does not load alone."),
+    ).toBeInTheDocument();
+    expect(await rowOf("Kestrel Draft 0.5B")).toBeInTheDocument();
+  });
+
+  test("a stop that was not ordered and that did not fail says the model is not running", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [
+      fakeInstance({
+        state: "stopped",
+        failure: { class: "engine", code: "engine_exited", message: "The engine stopped by itself.", log_tail: [], advice: null },
+      }),
+    ];
+    await renderModels(daemon);
+    expect(await screen.findByText("The model is not running.")).toBeInTheDocument();
+    expect(screen.getByText("The engine stopped by itself.")).toBeInTheDocument();
+  });
+});
+
+describe("the fit of a row without a verdict route, and the verdict of the open panel", () => {
+  test("a daemon without the fit route shows no label and no error", async () => {
+    await renderModels(libraryDaemon());
+    const row = await rowOf("Demo Chat 1B");
+    expect(row).not.toHaveTextContent(/Fits|Tight|Will not fit|Streams from disk/);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("the open panel asks for its verdict with the form's settings, and Load stays enabled", async () => {
+    const user = userEvent.setup();
+    const daemon = libraryDaemon();
+    const sent: Record<string, unknown>[] = [];
+    const fetch = withFit(daemon, (input, init) => {
+      if (isListRequest(input, init)) {
+        return json(listOf("will_not_fit"));
+      }
+      if (isVerdictRequest(input, init)) {
+        sent.push(sentOptions(init));
+        return json(verdictOf("will_not_fit", "smaller_model", "gpu_memory"));
+      }
+      return null;
+    });
+    await renderModels(daemon, fetch);
+    const panel = await openPanel(user, "Demo Chat 1B");
+    await openAdvanced(user, panel);
+    await within(panel).findByText(/Spork expects this load to fail/);
+    expect(within(panel).getByRole("button", { name: "Load" })).toBeEnabled();
+    expect(sent[0]).toEqual({});
+
+    const box = within(panel).getByRole("textbox", { name: "Context length" });
+    await user.clear(box);
+    await user.type(box, "4096");
+    await waitFor(() => expect(sent.at(-1)).toEqual({ context: 4096 }));
+    expect(within(panel).getByRole("button", { name: "Load" })).toBeEnabled();
   });
 });
