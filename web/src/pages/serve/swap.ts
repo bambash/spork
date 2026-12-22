@@ -106,18 +106,34 @@ export function replacedNoteOf(t: Translate, replaces: InstanceReplaces, instanc
 const PAST_WAIT: readonly string[] = [InstanceStarting, InstanceLoading, InstanceReady];
 
 /**
+ * Reports whether a cancel stopped nothing: the load was past its wait, or the
+ * unload of the replaced model had started. A queued load past its unload is
+ * the answer of a cancel that the daemon did not run.
+ */
+function wentOn(answer: Instance): boolean {
+  if (answer.state === InstanceQueued) {
+    return answer.replaces !== undefined && answer.replaces.unload !== ReplaceUnloadNotStarted;
+  }
+  return PAST_WAIT.includes(answer.state);
+}
+
+/**
  * The note on a cancel, from its answer and from the instance list as it is
- * now, or null when no note is true. An answer past the wait means that the
- * cancel stopped nothing. Any other answer leaves the note on the replaced model.
+ * now, or null when no note is true. An answer in which the cancel stopped
+ * nothing gets a note that says so. Any other answer leaves the note on the
+ * replaced model.
  */
 export function cancelNoteOf(t: Translate, answer: Instance, instances: readonly Instance[]): string | null {
   const live = instances.find((instance) => instance.id === answer.id);
-  if (PAST_WAIT.includes(answer.state)) {
+  if (wentOn(answer)) {
     if (live?.state === InstanceReady) {
       return t("models.load.notCanceled.loaded", { model: live.model_name });
     }
     if (live?.state === InstanceStarting || live?.state === InstanceLoading) {
       return t("models.load.notCanceled.loading", { model: live.model_name });
+    }
+    if (answer.state === InstanceQueued && live?.state === InstanceQueued) {
+      return t("models.load.notCanceled.unloading", { model: live.model_name, replaced: answer.replaces?.model_name ?? "" });
     }
     return null;
   }
@@ -150,8 +166,9 @@ export interface ModelLoad {
   /** Sends the load of the pinned model again, with the confirmation. It runs the same onStarted as the first press. */
   confirmPinned(): void;
   /**
-   * Cancels a load that is still queued. The daemon leaves a load that has started, and a model that is
-   * ready, as they are, and `cancelled` then holds the instance in that state.
+   * Cancels a load that is still queued and whose unload has not started. The daemon leaves a load that
+   * has started, a load whose unload has started, and a model that is ready, as they are. `cancelled`
+   * then holds the instance in that state.
    */
   cancel(id: string): void;
   /** Ends the note of the newest refusal. A refusal that is ended does not come back, also after a remount. */

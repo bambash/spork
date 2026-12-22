@@ -37,7 +37,7 @@ Spork keeps one model loaded. To load another model, select **Load** on its row:
 
 To stop the wait, select **Cancel** on the new model's row. Before the unload starts, the first model stays loaded. If the new model does not load, Spork does not load the first model again.
 
-**Cancel** stops only a load that still waits. If the new model has already started to load, select **Unload** on its row.
+**Cancel** stops only a load that still waits. After Spork starts to unload the first model, the load goes on. When the new model starts to load, its row shows **Unload**.
 
 ## Check the memory fit
 
@@ -107,7 +107,8 @@ Spork keeps one model loaded. To load another one in its place, run `spork load 
 
 - Replies that run end first. Spork cuts none.
 - New requests for the old model get the error `model_busy`. Requests for the new model wait for it.
-- To cancel, run `spork unload MODEL` with the new model, or press Ctrl+C in the `spork load --replace` that sent it. Before the unload starts, the old model stays loaded.
+- To cancel, press Ctrl+C in the `spork load --replace` that sent it, or run `spork unload MODEL` with the new model. Before the unload starts, the old model stays loaded.
+- After the unload starts, Ctrl+C cancels nothing. `spork unload MODEL` still ends the load, and then no model is loaded.
 - To skip the wait, unload the old model. That cuts its replies.
 - After 30 minutes, Spork gives up and unloads nothing.
 - If the new model does not load, Spork does not load the old one again.
