@@ -83,6 +83,18 @@ func TestSetupSaveKeepsAFileThatCannotBeRead(t *testing.T) {
 	}
 }
 
+// A save whose write fails answers 500 on every system. The state folder exists,
+// and the test fails the write.
+func TestSetupSaveAnswersAFailedWrite(t *testing.T) {
+	h := newHarness(t, func(o *Options) {
+		o.seams = storeSeams{beforeWrite: func() error { return errors.New("the write is held") }}
+	})
+	info := wantError(t, putSetup(t, h, `{"replied":true}`), http.StatusInternalServerError, apitypes.CodeInternalError)
+	if !strings.HasPrefix(info.Message, "Spork could not save the setup state.") {
+		t.Errorf("message = %q, want the save failure", info.Message)
+	}
+}
+
 func TestSetupGetWithoutFile(t *testing.T) {
 	h := newHarness(t)
 	rec := h.serve(request(http.MethodGet, setupPath, withBearer(h.token), withRemote(testLocal)))

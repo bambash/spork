@@ -57,7 +57,10 @@ type setupStore struct {
 	// readFile reads the file. Nil means the system. A test gives a function
 	// that fails, to hold the file.
 	readFile func(string) ([]byte, error)
-	mu       sync.Mutex
+	// beforeWrite is called before the write of the file. A test fails the
+	// write here. Nil in use.
+	beforeWrite func() error
+	mu          sync.Mutex
 }
 
 // errSetupNotFile says that the path of the setup state is not a regular file.
@@ -72,8 +75,8 @@ func (st *setupStore) file() *store.File {
 }
 
 // newSetupStore names the setup state file of a layout.
-func newSetupStore(layout config.Layout, now func() time.Time, log *slog.Logger, read func(string) ([]byte, error)) *setupStore {
-	return &setupStore{path: filepath.Join(layout.StateDir(), setupFileName), now: now, log: log, readFile: read}
+func newSetupStore(layout config.Layout, now func() time.Time, log *slog.Logger, seams storeSeams) *setupStore {
+	return &setupStore{path: filepath.Join(layout.StateDir(), setupFileName), now: now, log: log, readFile: seams.read, beforeWrite: seams.beforeWrite}
 }
 
 // get returns the saved choices. A missing file is the empty state. A file
@@ -128,6 +131,11 @@ func (st *setupStore) save(in apitypes.SetupRequest, skipped []apitypes.SetupSte
 		UpdatedAt: &updated,
 	}
 	if err := file.Save(func(path string) error {
+		if st.beforeWrite != nil {
+			if err := st.beforeWrite(); err != nil {
+				return err
+			}
+		}
 		return store.WriteJSON(path, setupFile{Version: setupFileVersion, SetupState: state}, setupFileMode)
 	}); err != nil {
 		return apitypes.SetupState{}, fmt.Errorf("write the setup state file: %w", err)

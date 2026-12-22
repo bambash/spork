@@ -72,27 +72,43 @@ func TestASignOutOfEverySessionEndsTheSessionsOfTheFileWhenTheFileIsRead(t *test
 	h.clock.Advance(2 * time.Second)
 	credential := h.credential(oldToken, h.host)
 
+	// The hook runs inside the read, after the sessions of the file have joined
+	// the list, and while the lock of the file is held. It records what the list
+	// holds and what the flag says at that point.
+	sessions := h.srv.auth.sessions
 	var once atomic.Bool
+	var listHeld, flagSet atomic.Bool
 	entered, release := make(chan struct{}), make(chan struct{})
-	h.srv.auth.sessions.settledHook = func() {
-		if once.CompareAndSwap(false, true) {
-			close(entered)
-			<-release
+	sessions.settledHook = func() {
+		if !once.CompareAndSwap(false, true) {
+			return
 		}
+		sessions.mu.Lock()
+		listHeld.Store(len(sessions.list) == 1)
+		sessions.mu.Unlock()
+		flagSet.Store(sessions.settled.Load())
+		close(entered)
+		<-release
 	}
 	reading := make(chan bool, 1)
 	go func() {
-		_, ok := h.srv.auth.sessions.use(credential, h.host)
+		_, ok := sessions.use(credential, h.host)
 		reading <- ok
 	}()
 	<-entered
 
 	ended := make(chan error, 1)
-	go func() { ended <- h.srv.auth.sessions.endAll() }()
+	go func() { ended <- sessions.endAll() }()
 	close(release)
 	<-reading
 	if err := <-ended; err != nil {
 		t.Fatalf("the sign-out of every session: %v", err)
+	}
+	if !listHeld.Load() {
+		t.Error("the list does not hold the session of the file while the file is read")
+	}
+	if flagSet.Load() {
+		t.Error("the file counts as read before its sessions are in the list")
 	}
 	if _, ok := h.srv.auth.sessions.use(credential, h.host); ok {
 		t.Error("a session that the sign-out ended works after the file was read")
@@ -202,6 +218,48 @@ func TestASessionFileThatChangesBeforeItsReadIsNeverJoined(t *testing.T) {
 			}
 		})
 	})
+}
+
+// A replacement of a session file that the checks do not trust, and that keeps
+// failing, is tried once in the gap between two requests. A request inside the
+// gap makes no try, and a request after the gap makes the next one.
+func TestAReplacementThatKeepsFailingIsTriedOncePerGap(t *testing.T) {
+	first := newHarness(t)
+	oldToken := first.signInToken()
+	path := first.sessionsPath()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	elsewhere := filepath.Join(t.TempDir(), "elsewhere.json")
+	if err := os.WriteFile(elsewhere, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, path); err != nil {
+		t.Skipf("this platform makes no link for the test: %v", err)
+	}
+	var writes atomic.Int32
+	h := newHarnessIn(t, first.layout, func(o *Options) {
+		o.seams = storeSeams{beforeWrite: func() error {
+			writes.Add(1)
+			return errors.New("the replacement is held")
+		}}
+	})
+	credential := h.credential(oldToken, h.host)
+	base := writes.Load()
+	h.srv.auth.sessions.use(credential, h.host)
+	h.srv.auth.sessions.use(credential, h.host)
+	if got := writes.Load() - base; got != 1 {
+		t.Errorf("two requests in one gap made %d tries, want 1", got)
+	}
+	h.clock.Advance(2 * time.Second)
+	h.srv.auth.sessions.use(credential, h.host)
+	if got := writes.Load() - base; got != 2 {
+		t.Errorf("a request after the gap made %d tries in all, want 2", got)
+	}
 }
 
 // checkNotJoinedAfterChange starts a daemon whose read of the session file is

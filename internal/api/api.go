@@ -412,7 +412,7 @@ func New(opts Options) (*Server, error) {
 		origin:                "http://" + host,
 		aliases:               []string{"localhost:" + strconv.Itoa(opts.ControlPort)},
 		auth:                  auth,
-		setup:                 newSetupStore(opts.Layout, now, log, opts.seams.read),
+		setup:                 newSetupStore(opts.Layout, now, log, opts.seams),
 		version:               opts.Version,
 		privateWords:          privateWords,
 		mux:                   http.NewServeMux(),

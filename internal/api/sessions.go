@@ -196,6 +196,9 @@ type sessionList struct {
 	// settledHook is called under the lock of the file, after the sessions of
 	// the file have joined the list. A test holds a request here. Nil in use.
 	settledHook func()
+	// untrustedTried is the time of the last try to replace a file that the
+	// checks do not trust. It is guarded by saveMu.
+	untrustedTried time.Time
 }
 
 // storeSeams are the seams of the session file and of the setup file that a
@@ -390,23 +393,27 @@ func (l *sessionList) readAgain() {
 	if l.settled.Load() {
 		return
 	}
-	// The file is read only when it passes the checks of the start. A file
-	// that does not pass them is replaced instead, and its sessions never
-	// join.
-	if untrustedSessionFile(l.path) != nil {
-		l.replaceUntrusted()
-		return
-	}
+	// The stamp and the clock are read before the check and the read, so both
+	// use one reading.
+	now := l.now()
+	stamp := l.currentStamp()
 	l.saveMu.Lock()
 	if l.file.Unread() == nil {
 		l.settled.Store(true)
 		l.saveMu.Unlock()
 		return
 	}
-	// The stamp is read before the read of the file, so the join and the stamp
-	// check below use one stamp.
-	now := l.now()
-	stamp := l.currentStamp()
+	// The file is read only when it passes the checks of the start. The check
+	// and the read sit under saveMu, with no wait between them. A file that
+	// does not pass is replaced instead, and its sessions never join.
+	if untrustedSessionFile(l.path) != nil {
+		due := l.untrustedRetryDue(now)
+		l.saveMu.Unlock()
+		if due {
+			l.replaceUntrusted()
+		}
+		return
+	}
 	// The sessions of the file join inside the read: the file counts as read
 	// only after they are in the list. The lock order is saveMu, then the
 	// lock of the file, then mu.
@@ -460,11 +467,31 @@ func (l *sessionList) replaceUntrusted() {
 	l.dropFile = true
 	l.mu.Unlock()
 	if err := l.save(true); err != nil {
+		l.log.Warn("Spork could not replace a session file that the checks do not trust, so its sessions do not join; Spork tries again later",
+			slog.String("error", err.Error()))
 		return
 	}
 	l.mu.Lock()
 	l.dropFile = false
 	l.mu.Unlock()
+	l.log.Info("Spork replaced a session file that the checks do not trust, so every workbench signs in again")
+}
+
+// untrustedGap is the least time between two tries to replace a session file
+// that the checks do not trust. A request inside the gap makes no try.
+const untrustedGap = time.Second
+
+// untrustedRetryDue reports whether a replacement of an untrusted file may be
+// tried at the time now, and records the try when it may. The caller holds
+// saveMu. A last try in the future counts as no try, as for store.File.Retry.
+func (l *sessionList) untrustedRetryDue(now time.Time) bool {
+	if !l.untrustedTried.IsZero() {
+		if d := now.Sub(l.untrustedTried); d >= 0 && d < untrustedGap {
+			return false
+		}
+	}
+	l.untrustedTried = now
+	return true
 }
 
 // joinLocked adds the sessions that the list does not hold. The caller holds
