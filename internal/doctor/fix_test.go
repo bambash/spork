@@ -630,7 +630,7 @@ func TestApplyWritesTheRecordAgainAfterTheChange(t *testing.T) {
 	d := newRecordDoctor(t, deps, r)
 	// The change empties the journal, as another process could.
 	r.applyHook = func() {
-		if err := store.WriteJSON(filepath.Join(deps.Layout.Home, "state", "doctor-journal.json"), journalFile{}, journalMode); err != nil {
+		if err := store.WriteSecretJSON(filepath.Join(deps.Layout.Home, "state", "doctor-journal.json"), journalFile{}); err != nil {
 			t.Fatal(err)
 		}
 	}

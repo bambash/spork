@@ -15,9 +15,6 @@ import (
 // journalName is the name of the undo journal in the state folder.
 const journalName = "doctor-journal.json"
 
-// journalMode keeps the journal private to its owner.
-const journalMode = 0o600
-
 // journal is the undo journal: one entry for each applied fix. Every call
 // reads the file again, because the daemon and the command line can both
 // apply a fix.
@@ -86,7 +83,9 @@ func (j journal) save(f journalFile) error {
 	if f.Entries == nil {
 		f.Entries = []journalEntry{}
 	}
-	if err := store.WriteJSON(j.path(), f, journalMode); err != nil {
+	// The journal holds the record of an access list, which holds SIDs. It is
+	// a secret file, so only the owner can open it from the moment it exists.
+	if err := store.WriteSecretJSON(j.path(), f); err != nil {
 		return fmt.Errorf("write the undo journal: %w", err)
 	}
 	return nil
