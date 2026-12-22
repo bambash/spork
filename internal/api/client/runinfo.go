@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/proc"
 	"github.com/bambash/spork/internal/store"
 )
 
@@ -28,6 +29,11 @@ type RunInfo struct {
 	// It is a string in the file. The stamp can be larger than 2^53, and a
 	// reader that holds numbers as floating point would change it.
 	Created int64 `json:"created,string"`
+	// Boot is the boot ID of the system that the daemon ran in, on a system
+	// that has one. A creation stamp counts from the start of the system, so
+	// a reader needs this text to tell a daemon of an earlier run from one of
+	// this run. It is left out where the writer does not know it.
+	Boot string `json:"boot,omitempty"`
 	// StartedAt is the time at which the daemon started, for people.
 	StartedAt time.Time `json:"started_at"`
 	// ControlAddr is the address of the control listener as host:port, such
@@ -54,7 +60,18 @@ func WriteRunInfo(layout config.Layout, info RunInfo) error {
 //
 // A run file can outlive its daemon: a daemon that is stopped by force does
 // not remove it. So a run file alone does not prove that the daemon runs.
+//
+// A run file of an earlier run of the system gives an error that satisfies
+// ErrNotRunning. The content comes back with that error, for a log. A caller
+// must not use the address or the token that such a file names.
 func ReadRunInfo(layout config.Layout) (RunInfo, error) {
+	return readRunInfo(layout, proc.BootID)
+}
+
+// readRunInfo is ReadRunInfo with the boot ID as a parameter, so a test can
+// give the boot ID of the system. A run file without a boot ID, and a boot ID
+// that cannot be read, keep the rule of ReadRunInfo without the boot check.
+func readRunInfo(layout config.Layout, bootID func() (string, error)) (RunInfo, error) {
 	var info RunInfo
 	err := store.ReadJSON(layout.DaemonFile(), &info)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -62,6 +79,13 @@ func ReadRunInfo(layout config.Layout) (RunInfo, error) {
 	}
 	if err != nil {
 		return RunInfo{}, fmt.Errorf("read the run file: %w", err)
+	}
+	if info.Boot == "" {
+		return info, nil
+	}
+	// A boot ID that cannot be read proves nothing, so the rule of today holds.
+	if now, err := bootID(); err == nil && now != "" && now != info.Boot {
+		return info, fmt.Errorf("%w: the run file is of an earlier run of the system", ErrNotRunning)
 	}
 	return info, nil
 }
