@@ -48,7 +48,7 @@ const MIDDLEWARE = join(REPO, "internal", "api", "middleware.go");
 const RESERVED = new Set([7775, 8000, 8001, 8765]);
 
 const PAGES = [
-  "/", "/serve", "/chat", "/models", "/discover", "/doctor", "/bench", "/usage",
+  "/", "/chat", "/models", "/discover", "/doctor", "/bench", "/usage",
   "/engines", "/integrations", "/settings", "/setup", "/about", "/_gallery", "/no-such-page",
 ];
 const THEMES = ["linen", "cast-iron"];

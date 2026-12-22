@@ -63,8 +63,7 @@ that the pages to come will use. A test compares it with the string table
 | Unloaded when idle | 86'd after 15 minutes idle | Status line |
 | This machine, at a glance | The kitchen, at a glance | Home strapline |
 | Memory | The plate | Home section |
-| Loaded models, recipes and the gateway | The line | Serve strapline |
-| Request log | Tickets | Serve section |
+| Request log | Tickets | Usage section |
 | Talk to a loaded model | Table talk | Chat strapline |
 | Models on this machine | The pantry | Models strapline |
 | Catalog | The menu | Discover strapline |

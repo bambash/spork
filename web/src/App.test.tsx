@@ -211,6 +211,13 @@ describe("App", () => {
     expect(pageTitle()).toHaveTextContent("Page not found");
   });
 
+  test("an old address of Serve shows Models, and the address of Serve is not kept in the history", async () => {
+    const { history } = renderAt("/serve");
+    await waitFor(() => expect(pageTitle()).toHaveTextContent("Models"));
+    expect(history).not.toContain("/serve");
+    expect(history.at(-1)).toBe("/models");
+  });
+
   test("keeps the focus where the browser put it on the first load", () => {
     renderAt("/doctor");
     expect(document.body).toHaveFocus();
