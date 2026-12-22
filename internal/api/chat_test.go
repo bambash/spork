@@ -3,6 +3,7 @@ package api
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/engine/fake"
 	"github.com/bambash/spork/internal/gateway"
 	"github.com/bambash/spork/internal/gateway/gatewaytest"
 )
@@ -35,13 +37,18 @@ func chatRequestBody(stream bool) string {
 }
 
 // chatServer serves the whole handler chain of the control API on a real
-// loopback port, with the gateway behind its chat route.
-func chatServer(t *testing.T, e *gatewaytest.Engine, writeTimeout time.Duration) (*harness, string) {
+// loopback port, with the gateway behind its chat route. The change functions
+// set more options of the gateway.
+func chatServer(t *testing.T, e *gatewaytest.Engine, writeTimeout time.Duration, change ...func(*gateway.Options)) (*harness, string) {
 	t.Helper()
-	gw, err := gateway.New(gateway.Options{Logger: slog.New(slog.DiscardHandler), Targets: oneTarget{gateway.Target{
+	opts := gateway.Options{Logger: slog.New(slog.DiscardHandler), Targets: oneTarget{gateway.Target{
 		InstanceID: "inst-1", ModelID: chatModel, Names: []string{chatModel},
 		Endpoint: engine.Endpoint{BaseURL: e.Server.URL, Key: engine.NewSecret(gatewaytest.Key)},
-	}}})
+	}}}
+	for _, c := range change {
+		c(&opts)
+	}
+	gw, err := gateway.New(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,5 +261,83 @@ func TestChatRouteKeepsReturnProgress(t *testing.T) {
 	defer mu.Unlock()
 	if got != body {
 		t.Errorf("the service got %s, want the body unchanged", got)
+	}
+}
+
+// imageChatBody returns a chat body of exactly size bytes. Its one message
+// has an image part whose data URL fills the rest of the body.
+func imageChatBody(size int) string {
+	head := `{"model":"` + chatModel + `","stream":false,"max_tokens":6,"messages":[{"role":"user","content":[{"type":"text","text":"what is in this picture"},{"type":"image_url","image_url":{"url":"data:image/png;base64,`
+	tail := `"}}]}]}`
+	return head + strings.Repeat("A", size-len(head)-len(tail)) + tail
+}
+
+// A chat with an image of 2 MiB reaches the engine whole. The body is read
+// through the handler of the workbench with a recorder, which has no
+// connection: the limit under test is the one of the gateway.
+func TestChatTakesAnImage(t *testing.T) {
+	e := gatewaytest.NewEngine(t, chatModel, gatewaytest.Key, func(c *fake.Config) { c.Vision = true })
+	e.Clock.Free()
+	h, _ := chatServer(t, e, 0, func(o *gateway.Options) { o.BodyLimit = 2 << 20 })
+	body := imageChatBody(2 << 20)
+
+	rec := h.serve(request(http.MethodPost, "/api/v1/chat/completions", withHost(h.host), withBearer(h.token), withJSON(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body)
+	}
+	reqs := e.Requests()
+	if len(reqs) != 1 {
+		t.Fatalf("the engine got %d requests, want 1", len(reqs))
+	}
+	if got := string(reqs[0].Body); got != body {
+		t.Fatalf("the engine got a body of %d bytes, want the whole body of %d bytes", len(got), len(body))
+	}
+}
+
+// A chat body of one byte more than the limit is 413 in the shape of the
+// OpenAI API, with a length and with a chunked body. The engine sees nothing.
+func TestChatBodyOverTheLimitIs413(t *testing.T) {
+	e := gatewaytest.NewEngine(t, chatModel, gatewaytest.Key)
+	e.Clock.Free()
+	h, _ := chatServer(t, e, 0, func(o *gateway.Options) { o.BodyLimit = 2 << 20 })
+	body := imageChatBody(2<<20 + 1)
+
+	for _, chunked := range []bool{false, true} {
+		req := request(http.MethodPost, "/api/v1/chat/completions", withHost(h.host), withBearer(h.token), withJSON(body))
+		if chunked {
+			req.ContentLength = -1
+		}
+		rec := h.serve(req)
+		if rec.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("chunked=%v: status = %d: %s", chunked, rec.Code, rec.Body)
+		}
+		var answer struct {
+			Error struct {
+				Code string `json:"code"`
+				Type string `json:"type"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil {
+			t.Fatalf("chunked=%v: the answer is not JSON: %v", chunked, err)
+		}
+		if answer.Error.Code != "body_too_large" || answer.Error.Type == "" {
+			t.Errorf("chunked=%v: error = %+v, want code body_too_large with a type", chunked, answer.Error)
+		}
+	}
+	if got := len(e.Requests()); got != 0 {
+		t.Fatalf("the engine saw %d requests of a body over the limit", got)
+	}
+}
+
+// A large chat body still needs a session: the control checks run before the
+// gateway reads it.
+func TestALargeChatBodyNeedsASession(t *testing.T) {
+	e := gatewaytest.NewEngine(t, chatModel, gatewaytest.Key)
+	e.Clock.Free()
+	h, _ := chatServer(t, e, 0)
+	rec := h.serve(request(http.MethodPost, "/api/v1/chat/completions", withHost(h.host), withJSON(imageChatBody(2<<20))))
+	wantError(t, rec, http.StatusUnauthorized, apitypes.CodeUnauthorized)
+	if got := len(e.Requests()); got != 0 {
+		t.Fatalf("the engine saw %d refused requests", got)
 	}
 }
