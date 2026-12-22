@@ -393,4 +393,20 @@ describe("pickView with fit labels", () => {
     const view = pickView(picksOf(["a", 100], ["b", 200]), labelsOf({ a: "will_not_fit", b: "fits" }), new Set(["a"]));
     expect(view.primary?.variant.id).toBe("a");
   });
+
+  test("a started second pick takes the first place before any label arrives", () => {
+    const view = pickView(picksOf(["a", 100], ["b", 200]), new Map(), new Set(["b"]));
+    expect(view.primary?.variant.id).toBe("b");
+    expect(view.others.map((pick) => pick.variant.id)).toEqual(["a"]);
+  });
+
+  test("a held pick keeps the first place when the labels change", () => {
+    const view = pickView(picksOf(["a", 100], ["b", 200]), labelsOf({ a: "fits", b: "fits" }), new Set(), "b");
+    expect(view.primary?.variant.id).toBe("b");
+  });
+
+  test("a held pick with no disk room gives its place up", () => {
+    const view = pickView(picksOf(["a", 100], ["b", 900]), new Map(), new Set(), "b");
+    expect(view.primary?.variant.id).toBe("a");
+  });
 });

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useLocation } from "wouter";
 
 import {
@@ -8,6 +8,7 @@ import {
   type Engine,
   type FitListEntry,
   type HubDownload,
+  type HubDownloadRequest,
 } from "../../../api/types.gen";
 import { useT, type Translate } from "../../../strings";
 import { Button } from "../../../ui/Button";
@@ -65,6 +66,8 @@ export function ModelStep({
 }) {
   const t = useT();
   const [, navigate] = useLocation();
+  // The primary pick when the person last pressed Download. It stays primary, so a press never moves a row.
+  const [held, setHeld] = useState<string | null>(null);
   const catalogOn = features.includes(CATALOG_FEATURE);
   const downloadsOn = features.includes(DOWNLOADS_FEATURE);
   const catalog = useCatalog(catalogOn);
@@ -116,7 +119,12 @@ export function ModelStep({
   const picks = catalogPicks(catalog.data, engines, freeBytes);
   const jobs = new Map(picks.map((pick) => [pick.variant.id, jobOf(list.data, catalogRequest(pick.download))] as const));
   const started = new Set([...jobs].filter(([, job]) => job !== null).map(([id]) => id));
-  const view = pickView(picks, labelsOf(fit.data), started);
+  const view = pickView(picks, labelsOf(fit.data), started, held);
+  // A press on any Download keeps the current primary pick in its place.
+  const download = (request: HubDownloadRequest): void => {
+    setHeld(view.primary?.variant.id ?? null);
+    add.mutate(request);
+  };
   const fitOf = (p: CatalogPick) => fit.data?.models.find((entry) => entry.model === p.variant.id);
   const busy = [...jobs.values()].some((job) => job !== null && isActiveJob(job));
   const addError = add.isError ? (
@@ -169,7 +177,7 @@ export function ModelStep({
               variant={willNotFit ? "plain" : "primary"}
               disabled={!downloadsOn || busy}
               busy={add.isPending}
-              onClick={() => add.mutate(catalogRequest(pick.download))}
+              onClick={() => download(catalogRequest(pick.download))}
             >
               {t("setup.model.download", { model: title, size })}
             </Button>
@@ -191,7 +199,7 @@ export function ModelStep({
             enabled={downloadsOn}
             busy={busy}
             pending={add.isPending}
-            onDownload={(p) => add.mutate(catalogRequest(p.download))}
+            onDownload={(p) => download(catalogRequest(p.download))}
             onAction={onAction}
             actionBusy={action.isPending}
           />
@@ -324,7 +332,7 @@ function OtherPicks({
             <span className={styles.quiet}>
               {pick.fits || free === null ? size : t("setup.model.needs", { size, free })}
             </span>
-            <PickLabel entry={fitOf(pick)} />
+            <PickLabel entry={pick.fits ? fitOf(pick) : undefined} />
             {row}
           </li>
         );

@@ -245,13 +245,15 @@ export interface PickView {
 
 /**
  * Splits the picks into the primary one and the others. Only a pick with disk
- * room can be primary. The rule, in order:
+ * room can be primary. The first rule that names a pick wins:
  *
- * 1. The first pick with disk room, when its download is already listed. A
- *    late label then never moves a running download.
- * 2. The first pick with disk room whose label is not will_not_fit.
- * 3. The first pick with disk room.
- * 4. None.
+ * 1. The held pick: the primary when the person last pressed Download. It
+ *    stays primary while it has disk room, so a press never moves a row.
+ * 2. The first pick with disk room whose download is listed. A running
+ *    download then stays primary when the page opens again, and when a
+ *    label arrives.
+ * 3. The first pick with disk room whose label is not will_not_fit.
+ * 4. The first pick with disk room, or none when no pick has room.
  *
  * A pick with no label counts as possible. Tight keeps its place: the order
  * is the owner's order. The labels map holds the label of each pick by
@@ -261,13 +263,15 @@ export function pickView(
   picks: readonly CatalogPick[],
   labels: ReadonlyMap<string, string> = new Map(),
   started: ReadonlySet<string> = new Set(),
+  held: string | null = null,
 ): PickView {
   const room = picks.filter((pick) => pick.fits);
-  const first = room[0] ?? null;
   const primary =
-    first !== null && started.has(first.variant.id)
-      ? first
-      : (room.find((pick) => labels.get(pick.variant.id) !== FitLabelWillNotFit) ?? first);
+    room.find((pick) => pick.variant.id === held) ??
+    room.find((pick) => started.has(pick.variant.id)) ??
+    room.find((pick) => labels.get(pick.variant.id) !== FitLabelWillNotFit) ??
+    room[0] ??
+    null;
   return { primary, others: picks.filter((pick) => pick !== primary).slice(0, OTHER_PICKS) };
 }
 

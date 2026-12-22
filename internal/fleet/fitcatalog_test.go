@@ -10,6 +10,7 @@ import (
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/catalog"
 	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/fit"
 	"github.com/bambash/spork/internal/machine"
 )
 
@@ -29,20 +30,116 @@ func testVariant(id string, eng engine.ID, format string, size int64) apitypes.C
 // TestFitCatalogAgreesWithTheLibrary checks that a variant gets the label that
 // the same model gets in the library, once its files are on the disk.
 func TestFitCatalogAgreesWithTheLibrary(t *testing.T) {
-	entry := fitEntry(engine.Basalt, fitModelName)
-	entry.Ref.Format = engine.FormatBasaltPack
-	entry.Fit.Format = string(engine.FormatBasaltPack)
-	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, []ModelEntry{entry}, keptCopy(t, engine.Basalt))
-	*samples = append(*samples, fitSample(h.clock.Now(), 16*fitGiBTest))
-	variant := testVariant("demo-tarragon-7b-q4", engine.Basalt, "basalt_pack", 4*fitGiBTest)
-	fromCatalog, err := h.m.FitCatalog(t.Context(), []apitypes.CatalogVariant{variant})
-	if err != nil {
-		t.Fatalf("FitCatalog: %v", err)
+	// The 96 GB split and the sample of the official packs. Its Windows RAM
+	// gives the proposed RAM cap of every Basalt pack.
+	split96 := func(d *Deps) {
+		d.MachineKept = func() (machine.Profile, bool) {
+			return machine.Profile{
+				GPU:     &machine.GPU{Name: "Sample GPU", MemoryShareBytes: 96 << 30},
+				Memory:  &machine.Memory{VisibleBytes: 31222 << 20},
+				Verdict: machine.Verdict{Kind: machine.VerdictSpark, Reason: "A sample reason."},
+			}, true
+		}
 	}
-	got, reason := labelOf(t, fromCatalog, variant.ID)
-	want, libraryReason := labelOf(t, listOf(t, h), fitModelName)
-	if got != want || reason != libraryReason {
-		t.Errorf("catalog label = %q (%q), library label = %q (%q), want the same", got, reason, want, libraryReason)
+	split96Sample := func(at time.Time) apitypes.Vitals {
+		s := fitSample(at, 96*fitGiBTest)
+		s.Memory.TotalBytes = ptrInt(31222 << 20)
+		s.Memory.AvailableBytes = ptrInt(12 * fitGiBTest)
+		s.Memory.CommitChargeBytes = ptrInt(35 * fitGiBTest)
+		s.Memory.CommitLimitBytes = ptrInt(129536 << 20)
+		return s
+	}
+	tests := []struct {
+		name    string
+		engine  engine.ID
+		variant apitypes.CatalogVariant
+		// library is the same model as the library lists it: the same facts.
+		library ModelEntry
+		sample  func(at time.Time) apitypes.Vitals
+		change  func(*Deps)
+		want    string
+	}{
+		{
+			name:   "a Qwen4 pack on the 96 GB split, with the proposed RAM cap",
+			engine: engine.Basalt,
+			variant: apitypes.CatalogVariant{
+				ID: "demo-qwen4-nvfp4", Format: "basalt_pack", Quant: "NVFP4", Engine: "basalt",
+				Download: &apitypes.CatalogDownload{SizeBytes: 34384266513},
+				Memory: &apitypes.CatalogMemory{
+					ContextTokens: 1048576, Layers: 40, KVLayers: 10, KVHeads: 2, KeyDim: 256, ValueDim: 256,
+					Provenance: apitypes.CatalogProvenance{Source: "Example notes"},
+				},
+			},
+			library: ModelEntry{
+				Engine: engine.Basalt,
+				Ref:    engine.ModelRef{ID: "demo-qwen4-nvfp4", Name: "demo-qwen4-nvfp4", Format: engine.FormatBasaltPack, ContextLength: 1048576},
+				Title:  "Demo Qwen4", SizeBytes: 34384266513,
+				Fit: fit.Model{
+					Format: string(engine.FormatBasaltPack), SizeBytes: 34384266513, OnDisk: true, Quant: "NVFP4",
+					ContextTokens: 1048576,
+					Geometry:      fit.Geometry{Layers: 40, KVLayers: 10, KVHeads: 2, KeyDim: 256, ValueDim: 256},
+				},
+			},
+			sample: split96Sample,
+			change: split96,
+			want:   "fits",
+		},
+		{
+			name:    "a Basalt pack that is tight on a 16 GiB share",
+			engine:  engine.Basalt,
+			variant: testVariant("demo-tarragon-7b-q4", engine.Basalt, "basalt_pack", 4*fitGiBTest),
+			library: func() ModelEntry {
+				e := fitEntry(engine.Basalt, fitModelName)
+				e.Ref.Format = engine.FormatBasaltPack
+				e.Fit.Format = string(engine.FormatBasaltPack)
+				return e
+			}(),
+			sample: func(at time.Time) apitypes.Vitals { return fitSample(at, 16*fitGiBTest) },
+			want:   "tight",
+		},
+		{
+			name:   "a vLLM checkpoint larger than the share",
+			engine: engine.VLLM,
+			variant: func() apitypes.CatalogVariant {
+				v := testVariant("demo-checkpoint-100b", engine.VLLM, "safetensors", 100*fitGiBTest)
+				v.Quant = ""
+				v.Download.Choice = "checkpoint"
+				return v
+			}(),
+			library: func() ModelEntry {
+				e := fitEntry(engine.VLLM, "demo-checkpoint-100b")
+				e.Ref.Format = engine.FormatSafetensors
+				e.Fit.Format = string(engine.FormatSafetensors)
+				e.Fit.Quant = ""
+				e.SizeBytes = 100 * fitGiBTest
+				e.Fit.SizeBytes = 100 * fitGiBTest
+				return e
+			}(),
+			sample: func(at time.Time) apitypes.Vitals { return fitSample(at, 16*fitGiBTest) },
+			want:   "will_not_fit",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var changes []func(*Deps)
+			if tt.change != nil {
+				changes = append(changes, tt.change)
+			}
+			h, samples := fitHarness(t, []engine.ID{tt.engine}, []ModelEntry{tt.library}, keptCopy(t, tt.engine), changes...)
+			*samples = append(*samples, tt.sample(h.clock.Now()))
+			fromCatalog, err := h.m.FitCatalog(t.Context(), []apitypes.CatalogVariant{tt.variant})
+			if err != nil {
+				t.Fatalf("FitCatalog: %v", err)
+			}
+			got, reason := labelOf(t, fromCatalog, tt.variant.ID)
+			want, libraryReason := labelOf(t, listOf(t, h), tt.library.Ref.ID)
+			if got != tt.want || want != tt.want {
+				t.Errorf("catalog label = %q (%q), library label = %q (%q), want %s", got, reason, want, libraryReason, tt.want)
+			}
+			if got != want || reason != libraryReason {
+				t.Errorf("catalog label = %q (%q), library label = %q (%q), want the same", got, reason, want, libraryReason)
+			}
+		})
 	}
 }
 
