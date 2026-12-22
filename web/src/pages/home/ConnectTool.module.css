@@ -11,3 +11,30 @@
   color: var(--ink-2);
   overflow-wrap: anywhere;
 }
+
+.part {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.title {
+  margin: 0;
+  font: var(--type-heading);
+}
+
+/* The address stays on one line where the card is wide enough. It scrolls in
+   its own box when it cannot fit, and never breaks inside the host or the port.
+   The selector reaches the command line of the part, which keeps its own look. */
+.address {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.address code {
+  display: block;
+  overflow-wrap: normal;
+  white-space: nowrap;
+  overflow-x: auto;
+  min-width: 0;
+}

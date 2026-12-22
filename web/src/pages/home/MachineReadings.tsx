@@ -45,10 +45,12 @@ export function MachineReadings({ samples }: { readonly samples: readonly Vitals
   const latest = samples[samples.length - 1] ?? null;
   return (
     <Disclosure variant="inline" label={t("home.machine.title")} lazy>
-      <MemoryPlate sample={latest} />
-      <Section title={t("home.vitals.title")}>
-        <VitalsReadings samples={samples} />
-      </Section>
+      <div className={styles.body}>
+        <MemoryPlate sample={latest} />
+        <Section title={t("home.vitals.title")}>
+          <VitalsReadings samples={samples} />
+        </Section>
+      </div>
     </Disclosure>
   );
 }

@@ -22,8 +22,11 @@ describe("DayBars", () => {
 
   test("marks today and labels the bars for seven days only", () => {
     const { unmount } = render(<DayBars days={days([1, 2, 3, 4, 5, 6, 7])} />);
-    expect(screen.getByText("Tue")).toBeInTheDocument();
-    expect(screen.queryByText("Today")).not.toBeInTheDocument();
+    // The first bar has its weekday, and the last bar is labelled Today, not its weekday.
+    expect(screen.getByText("Wed")).toBeInTheDocument();
+    expect(screen.getByText("Mon")).toBeInTheDocument();
+    expect(screen.getByText("Today")).toBeInTheDocument();
+    expect(screen.queryByText("Tue")).not.toBeInTheDocument();
     expect(screen.getAllByText("7").length).toBeGreaterThan(0);
     unmount();
 

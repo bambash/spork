@@ -100,4 +100,14 @@ describe("TodayNumbers", () => {
     render(<TodayNumbers today={read([fakeUsageHour()])} />);
     expect(screen.queryByText(/prompt speed/i)).not.toBeInTheDocument();
   });
+
+  test("holds the three numbers in one strip, inside a frame", () => {
+    render(<TodayNumbers today={read([fakeUsageHour()])} />);
+    const strip = screen.getByText("Requests", { selector: "dt" }).closest("dl") as HTMLElement;
+    expect(strip.children).toHaveLength(3);
+    expect(within(strip).getByText("Output tokens", { selector: "dt" })).toBeInTheDocument();
+    expect(within(strip).getByText("Cache hits", { selector: "dt" })).toBeInTheDocument();
+    expect(strip.parentElement?.className).toMatch(/card/);
+  });
+
 });

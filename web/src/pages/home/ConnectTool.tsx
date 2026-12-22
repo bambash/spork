@@ -1,9 +1,9 @@
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 
 import { useT } from "../../strings";
+import { Card } from "../../ui/Card";
 import { Command } from "../../ui/Command";
 import { Link } from "../../ui/Link";
-import { Section } from "../../ui/Section";
 import { useGatewaySettings } from "../settings/gateway";
 import { clientAddress } from "./connectData";
 import styles from "./ConnectTool.module.css";
@@ -16,6 +16,7 @@ import styles from "./ConnectTool.module.css";
 export function ConnectTool({ host = window.location.hostname }: { readonly host?: string }) {
   const t = useT();
   const settings = useGatewaySettings();
+  const headingId = useId();
 
   let body: ReactNode;
   if (settings.isError) {
@@ -33,7 +34,7 @@ export function ConnectTool({ host = window.location.hostname }: { readonly host
       ) : (
         <>
           <p className={styles.hint}>{t("home.connect.body")}</p>
-          <Command command={address.url} label={t("settings.gateway.clientUrl")} />
+          <Command className={styles.address} command={address.url} label={t("settings.gateway.clientUrl")} />
           {address.machineOnly ? <p className={styles.hint}>{t("home.connect.machineOnly")}</p> : null}
           <p className={styles.hint}>{t("home.connect.keys")}</p>
           <Link href="/integrations">{t("home.connect.setup")}</Link>
@@ -42,8 +43,13 @@ export function ConnectTool({ host = window.location.hostname }: { readonly host
   }
 
   return (
-    <Section title={t("home.connect.title")}>
-      <div className={styles.body}>{body}</div>
-    </Section>
+    <Card>
+      <section aria-labelledby={headingId} className={styles.part}>
+        <h2 id={headingId} className={styles.title}>
+          {t("home.connect.title")}
+        </h2>
+        <div className={styles.body}>{body}</div>
+      </section>
+    </Card>
   );
 }

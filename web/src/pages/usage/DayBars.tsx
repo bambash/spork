@@ -68,7 +68,9 @@ export function DayBars({ days }: { readonly days: readonly UsageDay[] }) {
                 ) : null}
               </div>
               {short ? (
-                <span className={styles.name}>{weekday.format(dayDate(day.start))}</span>
+                <span className={styles.name}>
+                  {index === last ? t("home.usage.today") : weekday.format(dayDate(day.start))}
+                </span>
               ) : null}
             </div>
           );

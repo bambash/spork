@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 import { useLocation } from "wouter";
 
 import { ApiError } from "../../api/errors";
@@ -6,12 +6,12 @@ import { CodeInstanceNotFound, type Instance } from "../../api/types.gen";
 import { useT, type StringKey, type Translate } from "../../strings";
 import { Status, type StatusTone } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
+import { Card } from "../../ui/Card";
 import { formatAmount, formatPercent } from "../../ui/format";
 import { IconUnload } from "../../ui/icons";
 import { Link } from "../../ui/Link";
 import { Meter } from "../../ui/Meter";
 import { Notice } from "../../ui/Notice";
-import { Section } from "../../ui/Section";
 import { Spinner } from "../../ui/Spinner";
 import type { UsedOfTotal } from "../../vitals/vitalsData";
 import { useEngines } from "../engines/engineData";
@@ -106,33 +106,39 @@ function LoadedInstance({
             {t("action.unload")}
           </Button>
         ) : null}
-        {ready ? <Link href="/models">{t("home.card.another")}</Link> : null}
+        {ready ? (
+          <Link href="/models" className={styles.another}>
+            {t("home.card.another")}
+          </Link>
+        ) : null}
       </>
     );
   }
 
   return (
-    <div className={styles.card}>
-      <div className={styles.head}>
-        <h3 className={styles.name}>{instance.model_name}</h3>
-        <Status tone={view.tone}>{t(view.text)}</Status>
+    <div className={styles.body}>
+      <div className={styles.info}>
+        <div className={styles.head}>
+          <h3 className={styles.name}>{instance.model_name}</h3>
+          <Status tone={view.tone}>{t(view.text)}</Status>
+        </div>
+        <ul className={styles.facts}>
+          {factsOf(t, instance, version, now).map((fact) => (
+            <li key={fact}>{fact}</li>
+          ))}
+        </ul>
+        {progress !== null ? <p className={styles.note}>{progress}</p> : null}
+        {view.loads && instance.detail !== "" ? <p className={styles.note}>{instance.detail}</p> : null}
+        {cause !== null ? <p className={styles.note}>{cause}</p> : null}
+        {ready ? (
+          <Meter
+            label={t("machine.gpuMemory")}
+            value={memory?.used ?? null}
+            max={memory?.total ?? 0}
+            note={t("home.card.memoryNote")}
+          />
+        ) : null}
       </div>
-      <ul className={styles.facts}>
-        {factsOf(t, instance, version, now).map((fact) => (
-          <li key={fact}>{fact}</li>
-        ))}
-      </ul>
-      {progress !== null ? <p className={styles.note}>{progress}</p> : null}
-      {view.loads && instance.detail !== "" ? <p className={styles.note}>{instance.detail}</p> : null}
-      {cause !== null ? <p className={styles.note}>{cause}</p> : null}
-      {ready ? (
-        <Meter
-          label={t("machine.gpuMemory")}
-          value={memory?.used ?? null}
-          max={memory?.total ?? 0}
-          note={t("home.card.memoryNote")}
-        />
-      ) : null}
       <div className={styles.actions}>{actions}</div>
     </div>
   );
@@ -146,6 +152,7 @@ function LoadedInstance({
  */
 export function LoadedModelCard({ memory, checklist, primary }: LoadedModelCardProps) {
   const t = useT();
+  const headingId = useId();
   const [, navigate] = useLocation();
   const fleet = useFleet();
   const engines = useEngines();
@@ -242,13 +249,18 @@ export function LoadedModelCard({ memory, checklist, primary }: LoadedModelCardP
 
   const unloadFailed = unload.isError && !isGone(unload.error);
   return (
-    <Section title={t("home.serving.title")}>
-      {body}
-      {unloadFailed ? (
-        <Notice kind="failure" live title={t("serve.unloadFailed.title")} onDismiss={() => unload.reset()}>
-          {messageOf(t, unload.error)}
-        </Notice>
-      ) : null}
-    </Section>
+    <Card>
+      <section aria-labelledby={headingId} className={styles.part}>
+        <h2 id={headingId} className={styles.kicker}>
+          {t("home.serving.title")}
+        </h2>
+        {body}
+        {unloadFailed ? (
+          <Notice kind="failure" live title={t("serve.unloadFailed.title")} onDismiss={() => unload.reset()}>
+            {messageOf(t, unload.error)}
+          </Notice>
+        ) : null}
+      </section>
+    </Card>
   );
 }

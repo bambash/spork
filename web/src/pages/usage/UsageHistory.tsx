@@ -81,8 +81,7 @@ export function UsageHistory({ today }: { readonly today: UseQueryResult<TodayUs
       body = (
         <>
           <DayBars days={outputByDay(hours, starts)} />
-          <div className={styles.scroll}>
-            <Table caption={t("home.usage.models")}>
+          <Table caption={t("home.usage.models")}>
               <THead>
                 <TR>
                   <TH>{t("usage.col.model")}</TH>
@@ -101,8 +100,7 @@ export function UsageHistory({ today }: { readonly today: UseQueryResult<TodayUs
                   </TR>
                 ))}
               </TBody>
-            </Table>
-          </div>
+          </Table>
         </>
       );
     }

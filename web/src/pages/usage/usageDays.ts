@@ -3,7 +3,7 @@
 // while the page is shown. The past days do not change, so they are read
 // once for each range and again only after a while.
 
-import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 
 import { useApiClient, useSessionState } from "../../api/provider";
 import { queryKeys } from "../../api/queries";
@@ -15,7 +15,7 @@ import {
 } from "../../api/types.gen";
 import { usePageVisible } from "../../vitals/vitalsData";
 import { isNotAvailable } from "../serve/fleet";
-import { HISTORY_EVERY_MS } from "./usageData";
+import { HISTORY_EVERY_MS, usageClearedKey } from "./usageData";
 
 /** The ranges of Home's usage, in days. Today is the last day of each range. */
 export type UsageRange = "7" | "30" | "90";
@@ -118,7 +118,9 @@ export function useUsageToday(): UseQueryResult<TodayUsage> {
       });
       return { from, answer };
     },
-    enabled: state.kind === "signedIn" && visible,
+    // Not gated on visibility: a tab that shows again reads once, through the
+    // refetch that the stream starts when it resumes. The timer runs only while shown.
+    enabled: state.kind === "signedIn",
     refetchInterval: visible ? HISTORY_EVERY_MS : false,
     staleTime: HISTORY_EVERY_MS,
   });
@@ -133,10 +135,20 @@ export function useUsageToday(): UseQueryResult<TodayUsage> {
 export function useUsagePast(range: UsageRange, todayStart: number | null): UseQueryResult<UsageHistoryResponse> {
   const client = useApiClient();
   const state = useSessionState();
+  const queryClient = useQueryClient();
   const days = Number(range);
+  const key = [...queryKeys.usageHistory, "homePast", range, todayStart];
   return useQuery({
-    queryKey: [...queryKeys.usageHistory, "homePast", range, todayStart],
+    queryKey: key,
     queryFn: ({ signal }) => {
+      // The past is final, so a copy under ten minutes old still holds. The stream
+      // refetches every query when a tab shows again, and that must not read the past
+      // again. A clear after the copy is the one exception: the copy then is no longer true.
+      const copy = queryClient.getQueryState<UsageHistoryResponse>(key);
+      const cleared = queryClient.getQueryData<number>(usageClearedKey) ?? 0;
+      if (copy?.data !== undefined && copy.dataUpdatedAt > cleared && Date.now() - copy.dataUpdatedAt < PAST_STALE_MS) {
+        return copy.data;
+      }
       const noon = new Date((todayStart ?? 0) + 12 * HOUR_MS);
       const from = dayStarts(noon, days)[0] ?? 0;
       return client.request<UsageHistoryResponse>("GET", "/usage/history", {

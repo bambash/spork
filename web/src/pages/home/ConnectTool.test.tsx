@@ -80,4 +80,13 @@ describe("ConnectTool", () => {
     expect(screen.getByText("A tool needs a key when one exists. Keys are in Settings.")).toBeInTheDocument();
     expect(fetchCalls().some((call) => call.url.includes("/gateway/keys") || call.url.includes("/keys"))).toBe(false);
   });
+
+  test("keeps the address in one command line of its own", async () => {
+    await renderTool(new FakeDaemon());
+    const address = await screen.findByText("http://127.0.0.1:7777/v1");
+    const figure = address.closest("figure") as HTMLElement;
+    expect(figure.className).toMatch(/address/);
+    expect(figure.querySelector("code")).toBe(address);
+  });
+
 });

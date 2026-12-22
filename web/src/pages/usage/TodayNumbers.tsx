@@ -2,6 +2,7 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
 import { useT, type Translate } from "../../strings";
+import { Card } from "../../ui/Card";
 import { Command } from "../../ui/Command";
 import { formatAmount, formatPercent } from "../../ui/format";
 import { Notice } from "../../ui/Notice";
@@ -60,6 +61,7 @@ function Tiles({ today }: { readonly today: TodayUsage }) {
   const share = totals.cached > 0 ? cacheShare(totals.cached, totals.prompt) : null;
   return (
     <>
+      <Card>
       <dl className={styles.tiles}>
         <div className={styles.tile}>
           <dt>{t("home.today.requests")}</dt>
@@ -81,6 +83,7 @@ function Tiles({ today }: { readonly today: TodayUsage }) {
           <dd className={styles.note}>{share === null ? t("home.today.cacheNone") : t("home.today.cacheNote")}</dd>
         </div>
       </dl>
+      </Card>
       <p className={styles.hint}>{t("home.today.uncounted")}</p>
     </>
   );

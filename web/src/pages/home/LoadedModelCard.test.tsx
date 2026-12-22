@@ -229,4 +229,21 @@ describe("LoadedModelCard", () => {
     expect(await screen.findByText("Nothing is loaded.")).toBeInTheDocument();
     expect(screen.getByText("Nothing is loaded.")).not.toHaveFocus();
   });
+
+  test("shows the card inside its frame, with the actions in order: Open Chat, Unload, Load another model", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [fakeInstance({ state: "ready" })];
+    await renderCard(daemon);
+    const region = await screen.findByRole("region", { name: "Now serving" });
+    // The part sits in the surface of the card, not on the page.
+    expect(region.parentElement?.className).toMatch(/card/);
+    const chat = await screen.findByRole("button", { name: "Open Chat" });
+    const unload = screen.getByRole("button", { name: "Unload" });
+    const more = screen.getByRole("link", { name: "Load another model" });
+    expect(chat.parentElement).toBe(unload.parentElement);
+    expect(unload.parentElement).toContainElement(more);
+    expect(chat.compareDocumentPosition(unload) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(unload.compareDocumentPosition(more) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
 });

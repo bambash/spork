@@ -104,20 +104,25 @@ describe("UsageHistory", () => {
   });
 
   test("reads nothing while the tab is hidden, and reads today again when it shows", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     const daemon = new FakeDaemon();
     daemon.usageHoursInSpan = true;
     await renderUsage(daemon, "fake");
-    await waitFor(() => expect(reads(daemon).today).toBe(1));
+    await waitFor(() => expect(reads(daemon)).toEqual({ past: 1, today: 1 }));
 
     act(() => setHidden(true));
     await act(async () => {
       vi.advanceTimersByTime(120_000);
       await settle();
     });
-    expect(reads(daemon).today).toBe(1);
+    expect(reads(daemon)).toEqual({ past: 1, today: 1 });
 
+    // Showing the tab resumes the event stream, which refetches the queries once.
     act(() => setHidden(false));
-    await waitFor(() => expect(reads(daemon).today).toBeGreaterThan(1));
+    await act(async () => {
+      await settle();
+    });
+    expect(reads(daemon)).toEqual({ past: 1, today: 2 });
   });
 
   test("counts no hour twice", async () => {
@@ -245,4 +250,17 @@ describe("UsageHistory while another range is read", () => {
     release();
     await screen.findByRole("table", { name: "Output tokens for each day" });
   });
+
+  test("gives the usage table one scroll box, the table's own", async () => {
+    const daemon = new FakeDaemon();
+    daemon.usageHoursInSpan = true;
+    daemon.usageHours = [fakeUsageHour({ hour: new Date(todayStartMs()).toISOString() })];
+    await renderUsage(daemon);
+    const table = await screen.findByRole("table", { name: "Tokens by model in the chosen range" }).catch(() => null);
+    const modelTable = table ?? screen.getByText("Model", { selector: "th" }).closest("table") as HTMLElement;
+    const box = modelTable.parentElement as HTMLElement;
+    expect(box.className).toMatch(/scroll/);
+    expect(box.parentElement?.className ?? "").not.toMatch(/scroll/);
+  });
+
 });

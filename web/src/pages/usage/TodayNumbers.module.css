@@ -1,10 +1,14 @@
 /* The three numbers of today: each tile is a figure with a note under it.
    Two tiles share a row at 360 pixels, and the grid wraps by itself. */
+/* The strip is one frame. Its tiles are split by lines: the gap shows the
+   line colour, and each tile has the surface. The negative margin takes the
+   strip to the edge of its card, where the card's padding is. */
 .tiles {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
-  gap: var(--space-4) var(--space-5);
-  margin: 0;
+  gap: var(--line);
+  margin: calc(-1 * var(--space-4));
+  background: var(--rule);
 }
 
 .tile {
@@ -12,6 +16,8 @@
   align-content: start;
   gap: var(--space-1);
   min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface);
 }
 
 .tile dt {
