@@ -1335,13 +1335,17 @@ func TestAFailedSaveOfTheListIsTriedAgain(t *testing.T) {
 	if err := os.Mkdir(stateDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	sendTick(t, tick)
+	// A tick goes to Run only while Run waits for a try, so the tick is sent
+	// again until the log shows the save. The bound is a failure limit only.
 	deadline := time.Now().Add(10 * time.Second)
 	for !strings.Contains(logs.String(), "the download list is saved again") {
 		if time.Now().After(deadline) {
 			t.Fatalf("the list was not saved again; log: %s", logs.String())
 		}
-		time.Sleep(5 * time.Millisecond)
+		select {
+		case tick <- time.Time{}:
+		case <-time.After(20 * time.Millisecond):
+		}
 	}
 	data, err := os.ReadFile(stateFile)
 	if err != nil {
