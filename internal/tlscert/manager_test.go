@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/config/configtest"
 )
 
 // clock is the time of a test. Its now method is the Now option.
@@ -45,7 +46,7 @@ func (m *machine) read() ([]netip.Addr, error) { return m.addrs, nil }
 // testFiles returns the files of the certificates in a new home folder.
 func testFiles(t *testing.T) Files {
 	t.Helper()
-	l := config.Layout{Home: t.TempDir()}
+	l := config.Layout{Home: configtest.Home(t)}
 	if err := l.Ensure(); err != nil {
 		t.Fatalf("Ensure: %v", err)
 	}
