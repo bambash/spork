@@ -10,6 +10,7 @@ import (
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/config/configtest"
 	"github.com/bambash/spork/internal/engine"
 	"github.com/bambash/spork/internal/events"
 	"github.com/bambash/spork/internal/fetch"
@@ -74,7 +75,7 @@ func newPair(t *testing.T) *pair {
 	}
 	p.modelID = list[0].ID
 
-	w := &wiring{layout: config.Layout{Home: t.TempDir()}, log: log, clock: realClock{}, hub: events.NewHubWithClock(time.Now)}
+	w := &wiring{layout: config.Layout{Home: configtest.Home(t)}, log: log, clock: realClock{}, hub: events.NewHubWithClock(time.Now)}
 	if err := w.layout.Ensure(); err != nil {
 		t.Fatal(err)
 	}

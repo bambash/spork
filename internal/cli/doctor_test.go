@@ -18,6 +18,7 @@ import (
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/api/client"
 	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/config/configtest"
 	"github.com/bambash/spork/internal/doctor"
 	"github.com/bambash/spork/internal/proc"
 )
@@ -270,7 +271,7 @@ func TestDoctorFlagsExcludeEachOther(t *testing.T) {
 }
 
 func TestRunningDaemonPorts(t *testing.T) {
-	layout := config.Layout{Home: t.TempDir()}
+	layout := config.Layout{Home: configtest.Home(t)}
 	if err := layout.Ensure(); err != nil {
 		t.Fatal(err)
 	}

@@ -23,6 +23,7 @@ import (
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/api/client"
 	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/config/configtest"
 	"github.com/bambash/spork/internal/gateway"
 )
 
@@ -69,7 +70,7 @@ func inUseErr() error {
 // scripted, and its first gateway listens on 127.0.0.1:7775 in the record.
 func newTestHost(t *testing.T, s *scriptedListen) *gatewayHost {
 	t.Helper()
-	layout := config.Layout{Home: t.TempDir()}
+	layout := config.Layout{Home: configtest.Home(t)}
 	if err := layout.Ensure(); err != nil {
 		t.Fatal(err)
 	}

@@ -20,6 +20,7 @@ import (
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/config/configtest"
 	"github.com/bambash/spork/internal/gateway"
 )
 
@@ -118,7 +119,7 @@ type testEnv struct {
 // real profile.
 func newTestEnv(t *testing.T, mutate ...func(*Deps)) *testEnv {
 	t.Helper()
-	e := &testEnv{home: t.TempDir(), spork: t.TempDir(), keys: &fakeKeys{live: map[string]apitypes.GatewayKey{}},
+	e := &testEnv{home: t.TempDir(), spork: configtest.Home(t), keys: &fakeKeys{live: map[string]apitypes.GatewayKey{}},
 		models: &fakeModels{list: []apitypes.Instance{readyModel()}}, logs: &bytes.Buffer{}}
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	e.now = &now
