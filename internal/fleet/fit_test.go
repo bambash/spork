@@ -118,8 +118,9 @@ func (p failingProcs) Alive(proc.Identity) bool { return false }
 func (p failingProcs) Processes() ([]proc.Info, error) { return nil, nil }
 
 // fitSample returns a vitals sample of the test machine: 16 GiB of GPU share,
-// 32 GiB of Windows RAM, 20 GiB free, 10 GiB committed of a 64 GiB limit, so the page file is above the share, and
-// 400 GiB free on the home disk. A zero argument leaves its reading nil.
+// 32 GiB of Windows RAM, 20 GiB free, 10 GiB committed of a 64 GiB limit, so the
+// page file is above the share. The home disk and the models disk each have
+// 400 GiB free. A zero argument leaves its reading nil.
 func fitSample(at time.Time, gpuShare int64) apitypes.Vitals {
 	v := apitypes.Vitals{At: at}
 	v.GPU.MemoryTotalBytes = ptrInt(gpuShare)
@@ -127,7 +128,10 @@ func fitSample(at time.Time, gpuShare int64) apitypes.Vitals {
 	v.Memory.AvailableBytes = ptrInt(20 * fitGiBTest)
 	v.Memory.CommitChargeBytes = ptrInt(10 * fitGiBTest)
 	v.Memory.CommitLimitBytes = ptrInt(64 * fitGiBTest)
-	v.Disks = []apitypes.VitalsDisk{{Role: apitypes.MachineFolderHome, FreeBytes: ptrInt(400 * fitGiBTest)}}
+	v.Disks = []apitypes.VitalsDisk{
+		{Role: apitypes.MachineFolderHome, FreeBytes: ptrInt(400 * fitGiBTest)},
+		{Role: apitypes.MachineFolderModels, FreeBytes: ptrInt(400 * fitGiBTest)},
+	}
 	return v
 }
 
@@ -756,5 +760,50 @@ func TestFitBasaltWeightsThatFillTheGPUKeepTheirStep(t *testing.T) {
 	}
 	if step := got.Shown.NextStep; step == nil || *step != apitypes.FitNextStepSmallerModel {
 		t.Errorf("next step %v, want smaller_model", step)
+	}
+}
+
+// TestFitReadsTheDiskOfTheModels checks which disk the disk limit reads. A vLLM
+// pack holds an engine cache of 29 GiB on the disk, so a disk with less free
+// space is over. The limit reads the models disk, and the home disk only when
+// the models disk has no reading in the window.
+func TestFitReadsTheDiskOfTheModels(t *testing.T) {
+	diskOf := func(role apitypes.MachineFolderRole, free int64) apitypes.VitalsDisk {
+		return apitypes.VitalsDisk{Role: role, FreeBytes: ptrInt(free * fitGiBTest)}
+	}
+	nullDisk := func(role apitypes.MachineFolderRole) apitypes.VitalsDisk {
+		return apitypes.VitalsDisk{Role: role}
+	}
+	cases := []struct {
+		name  string
+		disks []apitypes.VitalsDisk
+		over  bool
+	}{
+		{"models disk short, home disk free", []apitypes.VitalsDisk{diskOf(apitypes.MachineFolderHome, 400), diskOf(apitypes.MachineFolderModels, 10)}, true},
+		{"models disk free, home disk short", []apitypes.VitalsDisk{diskOf(apitypes.MachineFolderHome, 10), diskOf(apitypes.MachineFolderModels, 400)}, false},
+		{"no models disk, home disk short", []apitypes.VitalsDisk{diskOf(apitypes.MachineFolderHome, 10)}, true},
+		{"models disk has no reading, home disk free", []apitypes.VitalsDisk{diskOf(apitypes.MachineFolderHome, 400), nullDisk(apitypes.MachineFolderModels)}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			entry := fitEntry(engine.VLLM, fitModelName)
+			h, samples := fitHarness(t, []engine.ID{engine.VLLM}, []ModelEntry{entry}, keptCopy(t, engine.VLLM))
+			sample := fitSample(h.clock.Now(), 16*fitGiBTest)
+			sample.Disks = tc.disks
+			*samples = append(*samples, sample)
+			ans, err := h.m.Fit(t.Context(), fitModelName, map[string]any{})
+			if err != nil || ans.Verdict == nil {
+				t.Fatalf("Fit: %v, %+v", err, ans)
+			}
+			over := false
+			for _, l := range ans.Verdict.Limits {
+				if l.Code == apitypes.FitLimitDisk {
+					over = l.Status == apitypes.FitStatusOver
+				}
+			}
+			if over != tc.over {
+				t.Errorf("disk over %v, want %v; limits %+v", over, tc.over, ans.Verdict.Limits)
+			}
+		})
 	}
 }

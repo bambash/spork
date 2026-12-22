@@ -383,6 +383,23 @@ func (m *Manager) fitReadingOf(st fitState) fitReading {
 	return fitReading{basis: apitypes.FitBasisCurrent, machine: machine}
 }
 
+// fitDiskRole returns the folder whose disk the fit check reads: the models
+// folder, or the home when no sample since the given time holds the free space
+// of the models disk. A machine with no models folder set has only the home.
+func fitDiskRole(samples []apitypes.Vitals, since time.Time) apitypes.MachineFolderRole {
+	for _, s := range samples {
+		if s.At.Before(since) {
+			continue
+		}
+		for _, d := range s.Disks {
+			if d.Role == apitypes.MachineFolderModels && d.FreeBytes != nil {
+				return apitypes.MachineFolderModels
+			}
+		}
+	}
+	return apitypes.MachineFolderHome
+}
+
 // idleReading returns the worst reading of the window that starts at the later
 // of one minute ago and fitSettle after the end of the last instance. It reports
 // false when the window holds no sample, or when the newest sample is older than
@@ -398,7 +415,7 @@ func (m *Manager) idleReading(lastEnd time.Time) (fit.Machine, bool) {
 		since = settled
 	}
 	samples := m.fitSamples()
-	machine, ok := fit.MachineFromSamples(samples, since, apitypes.MachineFolderHome)
+	machine, ok := fit.MachineFromSamples(samples, since, fitDiskRole(samples, since))
 	if !ok {
 		return fit.Machine{}, false
 	}

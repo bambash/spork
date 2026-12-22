@@ -179,3 +179,79 @@ func TestSoftCacheContext(t *testing.T) {
 		})
 	}
 }
+
+// TestUncappedTierHoldsOnlyWhereItWasMeasured checks the measured tier of a load
+// with no cap. The tier holds only in the one case that FN-46 records: the pack
+// is at most 61.9 GB, its weights fit on the GPU, Windows sees 45 to 48 GiB, and
+// the GPU share is at least 78 GiB. One step outside any of these conditions
+// gives an unknown tier and the label tight.
+func TestUncappedTierHoldsOnlyWhereItWasMeasured(t *testing.T) {
+	base := func() Input {
+		pk := fp8Pack()
+		pk.SizeBytes = 59005 * mib
+		return Input{Engine: EngineBasalt, Model: pk, Settings: basaltCap(0), Machine: split80()}
+	}
+
+	t.Run("the recorded case", func(t *testing.T) {
+		v := evalChecked(t, base(), testCoefficients())
+		for _, code := range []LimitCode{LimitWindowsRAM, LimitLockedRAM, LimitCommit} {
+			tier := termOf(t, limitOf(t, v, code), TermRAMTier)
+			if !tier.Known || tier.Bytes != 16384*mib || tier.Source != SourceEstimate || tier.Note != "FN-46" {
+				t.Errorf("%s ram_tier %+v, want 16384 MiB, estimate, FN-46", code, tier)
+			}
+		}
+		if hasReasonOf(v, ReasonRAMTierEngineDecides) {
+			t.Errorf("reasons %v hold ram_tier_engine_decides, want none", v.Reasons)
+		}
+		if v.Label != LabelFits {
+			t.Errorf("label %q, want fits", v.Label)
+		}
+	})
+
+	cases := []struct {
+		name string
+		in   func() Input
+	}{
+		{"pack one byte above the measured size", func() Input {
+			in := base()
+			in.Model.SizeBytes = basaltUncappedPackBytes + 1
+			return in
+		}},
+		{"Windows RAM one byte under 45 GiB", func() Input {
+			in := base()
+			in.Machine.WindowsRAMBytes = 45<<30 - 1
+			return in
+		}},
+		{"Windows RAM one byte over 48 GiB", func() Input {
+			in := base()
+			in.Machine.WindowsRAMBytes = 48<<30 + 1
+			return in
+		}},
+		{"GPU share one byte under 78 GiB", func() Input {
+			in := base()
+			in.Machine.GPUShareBytes = 78<<30 - 1
+			return in
+		}},
+		{"weights not all on the GPU", func() Input {
+			in := base()
+			in.Settings.VRAMReserveBytes = ptr(int64(30 << 30))
+			return in
+		}},
+		{"80 GB split is not the machine: 96 GB split", func() Input {
+			in := base()
+			in.Machine = split96()
+			return in
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			v := evalChecked(t, tc.in(), testCoefficients())
+			if tier := termOf(t, limitOf(t, v, LimitLockedRAM), TermRAMTier); tier.Known {
+				t.Errorf("locked_ram ram_tier %+v, want unknown", tier)
+			}
+			if v.Label != LabelTight {
+				t.Errorf("label %q, want tight: reasons %v", v.Label, v.Reasons)
+			}
+		})
+	}
+}

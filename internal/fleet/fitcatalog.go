@@ -19,7 +19,7 @@ const catalogIDPrefix = "catalog:"
 // memory facts, in the order given. Model holds the variant ID. The label is
 // the one that the model gets in FitList when its files are on the disk and no
 // settings are saved. The caller compares the size with the free space of the
-// models disk, because the reading holds the disk of the home folder.
+// models disk, because the label treats the files as on the disk.
 //
 // For an engine with no kept copy it finds the copy as Settings does, so the
 // first call can take as long as that search. A new machine has no library

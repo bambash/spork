@@ -46,8 +46,12 @@
 //     tight, with setting_not_modeled. The sums and the binding limit do not
 //     change, and will_not_fit stays.
 //
-// One rule makes a label less strict than the arithmetic does:
+// Rules that make a label less strict than the arithmetic does:
 //
+//   - Measured uncapped tier. A Basalt pack with no cap has a RAM tier of the
+//     most RAM that a recorded load locked, in one case only: at the 80 GB split,
+//     a pack of at most 61.9 GB whose weights fit on the GPU (FN-46). Outside
+//     that case the tier is unknown, so the label is at most tight.
 //   - Soft terms. A soft term cannot prove a failure by itself. A limit whose
 //     sum passes its capacity, while the sum of its other known terms does not,
 //     is tight and not over. Only Basalt has soft terms: the cache when the pool
