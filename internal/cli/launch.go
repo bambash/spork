@@ -307,7 +307,7 @@ func ensureModel(ctx context.Context, deps *launchDeps, api launchAPI, model str
 		}
 	}
 	if model == "" {
-		return apitypes.Instance{}, launchError("No model is loaded. Pass --model, or load a model on the Serve page.")
+		return apitypes.Instance{}, launchError("No model is loaded. Pass --model, or load a model on the Models page.")
 	}
 
 	fmt.Fprintf(stderr, "spork: loading %s...\n", model)
@@ -351,11 +351,11 @@ func waitForInstance(ctx context.Context, deps *launchDeps, api launchAPI, id st
 		if found {
 			missing = 0
 		} else if missing++; missing >= missingLimit {
-			return apitypes.Instance{}, launchError("The model is missing from the fleet, so it did not load. Check the Serve page.")
+			return apitypes.Instance{}, launchError("The model is missing from the fleet, so it did not load. Check the Models page.")
 		}
 		select {
 		case <-ctx.Done():
-			return apitypes.Instance{}, launchError("The model did not load in time. Check the Serve page.")
+			return apitypes.Instance{}, launchError("The model did not load in time. Check the Models page.")
 		case <-time.After(deps.poll):
 		}
 	}

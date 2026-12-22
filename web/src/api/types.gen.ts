@@ -6788,7 +6788,7 @@ export const NotifyTargetDiscover = "discover";
  */
 export const NotifyTargetEngines = "engines";
 /**
- * NotifyParamModelName is the name of a model as the Serve page shows
+ * NotifyParamModelName is the name of a model as the Models page shows
  * it.
  */
 export const NotifyParamModelName = "model_name";

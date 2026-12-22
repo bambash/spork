@@ -185,7 +185,7 @@ func errPinned(instanceID, modelID string) *Error {
 	return &Error{
 		Code: apitypes.CodeModelPinned,
 		Message: "The loaded model is pinned, so Spork keeps it loaded and does not load another model in its place. " +
-			"Unpin it or unload it on the Serve page, and ask again.",
+			"Unpin it or unload it on the Models page, and ask again.",
 		Detail: map[string]any{"instance": instanceID, "model": modelID},
 	}
 }
