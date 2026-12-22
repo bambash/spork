@@ -2067,3 +2067,23 @@ describe("the fit of a row without a verdict route, and the verdict of the open 
     expect(within(panel).getByRole("button", { name: "Load" })).toBeEnabled();
   });
 });
+
+describe("an unload that the daemon refuses", () => {
+  test("shows its notice above the table, and the row keeps its Unload", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [fakeInstance({ id: "i-tern", model: tern.id, model_name: tern.name, state: "ready", in_flight: 0 })];
+    const fetch: FetchOf = async (input, init) => {
+      if ((init.method ?? "GET") === "DELETE" && /\/fleet\/instances\//.test(input)) {
+        const body = { error: { code: "internal", message: "The engine did not answer the stop.", detail: {} } };
+        return new Response(JSON.stringify(body), { status: 500, headers: { "Content-Type": "application/json" } });
+      }
+      return daemon.fetch(input, init);
+    };
+    const user = userEvent.setup();
+    await renderModels(daemon, fetch);
+    await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Unload Tern 9B" }));
+    expect(await screen.findByText("The model did not unload.")).toBeInTheDocument();
+    expect(screen.getByText("The engine did not answer the stop.")).toBeInTheDocument();
+    expect(within(await rowOf("Tern 9B")).getByRole("button", { name: "Unload Tern 9B" })).toBeInTheDocument();
+  });
+});
