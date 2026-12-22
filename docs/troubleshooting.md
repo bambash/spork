@@ -26,6 +26,7 @@ ones.
 | `runtime.vcredist` | The Visual C++ runtime for Arm64 is not installed. | Install it from Microsoft, at the address that the finding names, and run Doctor again. |
 | `ports-free` | Another program holds a port of Spork. | See [The port is in use](#the-port-is-in-use). |
 | `env.ports` | Information: other programs hold watched ports. | Nothing, unless Spork cannot start. |
+| `network.wsl2` | Information: under the default network of WSL2, another device needs a forwarded port on Windows. | With the mirrored network of WSL2, nothing. Otherwise, forward the port on Windows, and name the address of Windows in `network.addresses`. See [Reach Spork under WSL2 from another device](guide/install.md#reach-spork-under-wsl2-from-another-device). |
 | `storage.space` | A disk of Spork has little free space. | Free space, or choose a models folder on another disk. |
 | `home-writable` | Spork cannot write to its home folder. | Check the access rights of the folder, or set `SPORK_HOME` to a folder that you can write to. |
 | `home-access` | Another account can change files in the home folder, `engines`, or `tools`. | Spork does not start. Run `spork doctor --fix home-private` to make the home folder private. If the fix refuses, set `SPORK_HOME` to a folder that does not exist yet, and install the engines again in the new home. |
