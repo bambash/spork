@@ -147,17 +147,47 @@ func (m *Manager) requestStop(id, reason string) (in *instance, snap apitypes.In
 	return in, snap, in.done, nil
 }
 
+// errNotProven is the error of a stop of a recorded process that the record
+// does not prove. No process got a signal.
+var errNotProven = errors.New("the record does not prove that the process is the engine")
+
+// stopRecorded stops the first process of a record of an earlier daemon, and
+// its group. It is the only way to stop such a process. It signals nothing
+// unless stampProves holds, and proc.Stop compares the identity again at the
+// moment of the end.
+//
+// The earlier daemon started the process, so this process manager does not
+// know it as its own. FromStart tells it that the identity is a root from
+// Start: without it the engine would be ended at once and never asked to stop.
+func (m *Manager) stopRecorded(ctx context.Context, in *instance) error {
+	if !m.stampProves(in) {
+		return errNotProven
+	}
+	return m.procs.Stop(ctx, in.identity, proc.StopOptions{
+		Grace:     in.stopRule.Grace,
+		Helper:    m.helper,
+		FromStart: in.fromStart,
+	})
+}
+
 // retryStop stops the process of an instance again, after an earlier stop
 // could not confirm its end. It closes done when it is over.
 func (m *Manager) retryStop(in *instance, done chan struct{}) {
 	defer m.work.Done()
 	m.log.Info("the fleet tries again to stop an engine whose end it could not confirm",
 		"instance", in.id, "pid", in.identity.PID)
-	err := m.procs.Stop(m.ctx, in.identity, proc.StopOptions{
-		Grace:     in.stopRule.Grace,
-		Helper:    m.helper,
-		FromStart: in.fromStart,
-	})
+	var err error
+	if in.restored {
+		err = m.stopRecorded(m.ctx, in)
+	} else {
+		// This daemon started the process, or proved it when it took the engine
+		// over, and has watched it since.
+		err = m.procs.Stop(m.ctx, in.identity, proc.StopOptions{
+			Grace:     in.stopRule.Grace,
+			Helper:    m.helper,
+			FromStart: in.fromStart,
+		})
+	}
 	if errors.Is(err, proc.ErrIdentityMismatch) || m.groupNotChecked(in, err) {
 		// The process ID belongs to another process now, so the engine has
 		// ended. Or proc stopped the tree, and no stop can check the group.

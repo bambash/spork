@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/engine"
@@ -138,13 +141,11 @@ func (m *Manager) takeOver(in *instance) bool {
 			attrs = append(attrs, "error", err.Error())
 		}
 		log.Warn("the fleet cannot check the program of an engine of the daemon before this one; it leaves the process alone", attrs...)
-		m.leaveRestored(in, fmt.Sprintf(
-			"Spork could not check that the process %d is the engine that it started, so it left that process running. The process can still hold GPU memory. End it yourself if it is the engine.", in.identity.PID))
+		m.leaveRestored(in, leftUnchecked)
 		return false
 	case !sameProgram(in.program, name) && !m.sameBoot(in):
 		log.Warn("the process with the saved identity runs another program; the fleet leaves it alone", "program", name)
-		m.leaveRestored(in, fmt.Sprintf(
-			"The process %d runs another program than the engine that Spork started, so Spork left it running. The process can still hold GPU memory. End it yourself if it is the engine.", in.identity.PID))
+		m.leaveRestored(in, leftOtherProgram)
 		return false
 	case !sameProgram(in.program, name):
 		// A launcher can replace itself with another program. The process ID
@@ -192,6 +193,12 @@ func (m *Manager) takeOver(in *instance) bool {
 	if readiness.ThinkingOff {
 		in.snap.ThinkingSwitch = true
 	}
+	if !m.stampProves(in) && m.boot != "" {
+		// The process runs in this run of the system, so the next daemon has the
+		// full proof. The recorded children have no such proof: recordTree reads
+		// them again.
+		in.boot, in.tree = m.boot, nil
+	}
 	in.adapter = adapter
 	in.Key = key
 	in.Endpoint = endpoint
@@ -207,20 +214,236 @@ func (m *Manager) takeOver(in *instance) bool {
 	return true
 }
 
-// leaveRestored marks a record of the state file as stopped with the code
-// ended_while_away and the message, and leaves its process alone: nothing
-// proves that the process is the engine of the record. The message says that
-// the process still runs. The files of the record go, because they can hold a
-// key.
-func (m *Manager) leaveRestored(in *instance, message string) {
-	stoppedAt := m.clock.Now().UTC()
-	in.snap.State = apitypes.InstanceStopped
-	in.snap.StoppedAt = &stoppedAt
-	in.snap.Failure = &apitypes.InstanceFailure{
+const (
+	leftUnproven     = "it has no proof that this is the engine that it started"
+	leftUnchecked    = "it could not check which program runs there"
+	leftOtherProgram = "another program than the engine that it started runs there"
+	// leftEndedMessage replaces the message once every left process has ended.
+	leftEndedMessage = "The process that Spork left running has ended."
+	// maxLeftNamed is the largest number of processes that a message names.
+	maxLeftNamed = 8
+)
+
+// leftProcess is a process that the fleet left running. Its identity has no
+// group: a wait on a group would keep the name of the group in use.
+type leftProcess struct {
+	id   proc.Identity
+	name string // "" when the process table does not give it
+}
+
+// leftOf returns the processes of a record that run now: the first process, and
+// the recorded processes that it started. It signals nothing.
+func (m *Manager) leftOf(in *instance) []leftProcess {
+	var ids []proc.Identity
+	for _, id := range append([]proc.Identity{in.identity}, in.tree...) {
+		if m.procs.Alive(id) {
+			// The process table lists no group, so the group is cleared here.
+			id.Group = ""
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	// An error of the table gives empty names. takeOver has logged the error,
+	// or the message shows no name.
+	infos, err := m.procs.Processes()
+	if err != nil {
+		infos = nil
+	}
+	left := make([]leftProcess, 0, len(ids))
+	for _, id := range ids {
+		p := leftProcess{id: id}
+		for _, info := range infos {
+			if info.ID.Same(id) {
+				p.name = printable(info.Name)
+				break
+			}
+		}
+		left = append(left, p)
+	}
+	return left
+}
+
+// printable replaces every rune that is not printable with "?", so that a
+// name from the process table cannot move the cursor of a terminal.
+func printable(name string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return '?'
+	}, name)
+}
+
+// leftMessage returns the message of a failed instance whose engine processes
+// the fleet left running. goos is the system of the daemon, and why says why
+// the fleet does not take them over. It names at most maxLeftNamed processes,
+// and the command ends the process IDs of those only.
+func leftMessage(goos, why string, left []leftProcess) string {
+	shown := left
+	if len(shown) > maxLeftNamed {
+		shown = shown[:maxLeftNamed]
+	}
+	pids := make([]string, 0, len(shown))
+	names := make([]string, 0, len(shown))
+	for _, p := range shown {
+		pid := strconv.Itoa(p.id.PID)
+		pids = append(pids, pid)
+		if p.name != "" {
+			pid += " (" + p.name + ")"
+		}
+		names = append(names, pid)
+	}
+	list := strings.Join(names, ", ")
+	if rest := len(left) - len(shown); rest > 0 {
+		list += fmt.Sprintf(", and %d more", rest)
+	}
+	var b strings.Builder
+	if len(left) == 1 {
+		fmt.Fprintf(&b, "Spork left the process %s running, because %s. It can still hold GPU memory.", list, why)
+	} else {
+		fmt.Fprintf(&b, "Spork left the processes %s running, because %s. They can still hold GPU memory.", list, why)
+	}
+	switch {
+	case goos == "windows" && len(left) == 1:
+		fmt.Fprintf(&b, " If it is the engine, end the process %s in Task Manager.", pids[0])
+	case goos == "windows":
+		b.WriteString(" If they belong to the engine, end them in Task Manager.")
+	case len(left) == 1:
+		fmt.Fprintf(&b, " If it is the engine, end it with this command: kill %s", strings.Join(pids, " "))
+	default:
+		fmt.Fprintf(&b, " If they belong to the engine, end them with this command: kill %s", strings.Join(pids, " "))
+	}
+	return b.String()
+}
+
+// isLeft reports whether the fleet left a process of the instance running. The
+// caller holds the mutex, or is the only goroutine that knows the instance.
+func isLeft(in *instance) bool {
+	return in.snap.State == apitypes.InstanceStopped && in.snap.Failure != nil &&
+		in.snap.Failure.Code == apitypes.FailureLeftRunning
+}
+
+// leaveRestored marks a record of the state file as stopped and leaves its
+// processes alone: nothing proves that they are the engine of the record. The
+// code is left_running and the message names the processes that still run,
+// when there are any. The files of the record go, because they can hold a key.
+//
+// The failure of an earlier stop keeps its log lines, and its code goes to the
+// log. A process that Spork leaves running is never named as the record's
+// process for a stop: in.boot stays as it is, so that an equal boot ID does
+// not read as a proof later.
+func (m *Manager) leaveRestored(in *instance, why string) {
+	left := m.leftOf(in)
+	var logTail []string
+	earlier := ""
+	if f := in.snap.Failure; f != nil {
+		earlier, logTail = f.Code, f.LogTail
+	}
+	if logTail == nil {
+		logTail = []string{}
+	}
+	failure := &apitypes.InstanceFailure{
 		Class:   string(engine.ExitUnknown),
 		Code:    apitypes.FailureEndedWhileAway,
-		Message: message,
-		LogTail: []string{},
+		Message: "The engine ended while the Spork daemon did not run.",
+		LogTail: logTail,
 	}
+	in.tree = nil
+	if len(left) > 0 {
+		failure.Code = apitypes.FailureLeftRunning
+		failure.Message = leftMessage(runtime.GOOS, why, left)
+		for _, p := range left {
+			if !p.id.Same(in.identity) {
+				in.tree = append(in.tree, p.id)
+			}
+		}
+	}
+	if in.snap.StoppedAt == nil {
+		stoppedAt := m.clock.Now().UTC()
+		in.snap.StoppedAt = &stoppedAt
+	}
+	in.snap.State = apitypes.InstanceStopped
+	in.snap.Failure = failure
+	in.stopErr = nil
 	m.removeFiles(in)
+
+	if len(left) == 0 {
+		m.log.Info("an engine of the daemon before this one has ended while no daemon ran", "instance", in.id)
+		return
+	}
+	pids := make([]int, 0, len(left))
+	for _, p := range left {
+		pids = append(pids, p.id.PID)
+	}
+	text := "the fleet leaves the processes of an engine of an earlier daemon running"
+	if why == leftUnproven {
+		text = "the fleet cannot prove the processes of an engine without an equal boot ID; it leaves them running"
+	}
+	attrs := []any{"instance", in.id, "left_pids", pids, "why", why}
+	if earlier != "" {
+		attrs = append(attrs, "earlier_code", earlier)
+	}
+	m.log.Warn(text, attrs...)
+}
+
+// leftEnded removes the warning about a left process: every one has ended. The
+// caller holds the mutex, or is the only goroutine that knows the instance.
+func leftEnded(in *instance) {
+	in.snap.Failure.Code = apitypes.FailureEndedWhileAway
+	in.snap.Failure.Message = leftEndedMessage
+	in.tree = nil
+}
+
+// recheckLeft looks again at the processes of a record that an earlier daemon
+// left running. It signals nothing, also when the record proves them.
+func (m *Manager) recheckLeft(in *instance) {
+	in.stopErr = nil
+	if m.fromEarlierBoot(in) || len(m.leftOf(in)) == 0 {
+		leftEnded(in)
+	}
+}
+
+// watchLeft waits until every process in ids has ended, and then removes the
+// warning of the instance. It signals nothing. The caller counts it in m.work.
+func (m *Manager) watchLeft(in *instance, ids []proc.Identity) {
+	defer m.work.Done()
+	for _, id := range ids {
+		if !m.awaitGone(id) {
+			return // The Manager closes.
+		}
+	}
+	now := m.clock.Now()
+	m.mu.Lock()
+	leftEnded(in)
+	// A newer instance can have pushed this one out of the list.
+	listed := m.findLocked(in.id) == in
+	if listed {
+		m.queueLocked(in, now, true)
+	}
+	m.mu.Unlock()
+	if listed {
+		m.log.Info("a process that the fleet left running has ended", "instance", in.id)
+		m.commit()
+	}
+}
+
+// awaitGone waits until the process has ended. It returns false when the
+// Manager closes first.
+func (m *Manager) awaitGone(id proc.Identity) bool {
+	for {
+		_, _, err := m.procs.Wait(m.ctx, id)
+		switch {
+		case err == nil:
+			return true
+		case m.ctx.Err() != nil:
+			return false
+		case !m.procs.Alive(id):
+			return true
+		}
+		if m.clock.Sleep(m.ctx, maxPause) != nil {
+			return false
+		}
+	}
 }

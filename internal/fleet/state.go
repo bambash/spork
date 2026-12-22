@@ -66,7 +66,8 @@ type savedInstance struct {
 	// Tree holds the identities of the processes that the engine process
 	// started, without that process itself, maxTree at most. A later daemon ends
 	// them when Process has ended. Boot covers them too. It is left out when it
-	// is empty, and a record of an earlier version has none.
+	// is empty, and a record of an earlier version has none. For an instance
+	// with the code left_running, a later daemon only looks whether they still run.
 	Tree []proc.Identity `json:"tree,omitempty"`
 	// Root is the folder of the engine copy that the instance runs from.
 	Root string `json:"root,omitempty"`
@@ -141,9 +142,10 @@ func (in *instance) saved() savedInstance {
 	// daemon starts with none.
 	snap.InFlight = 0
 	// An ended instance keeps no tree: its processes are not the fleet's to
-	// end any more.
+	// end any more. A process that was left running stays named, so that the
+	// next daemon sees its end. It is never named so that a daemon can end it.
 	var tree []proc.Identity
-	if mayRun(in) {
+	if mayRun(in) || isLeft(in) {
 		tree = slices.Clone(in.tree)
 	}
 	return savedInstance{
@@ -216,13 +218,19 @@ func (m *Manager) restore() error {
 		seen[saved.Instance.ID] = true
 		in := m.restored(saved)
 		switch {
+		case isLeft(in):
+			m.recheckLeft(in)
+			changed = changed || !isLeft(in)
 		case (isActive(in.snap.State) || in.stopErr != nil) && m.fromEarlierBoot(in):
 			m.endedBeforeBoot(in)
 			changed = true
 		case isActive(in.snap.State):
+			boot := in.boot
 			if m.takeOver(in) {
 				attached = append(attached, in)
-				changed = m.recordTree(in) || changed
+				// A take-over can save the boot ID of now, also when the tree
+				// stays empty.
+				changed = m.recordTree(in) || in.boot != boot || changed
 			} else {
 				changed = true
 			}
@@ -232,12 +240,27 @@ func (m *Manager) restore() error {
 		}
 		list = append(list, in)
 	}
+	// The left instances come from the list after the trim: the trim changes
+	// the array that list shares.
+	var left []*instance
 	m.mu.Lock()
 	m.list = list
 	m.trimLocked()
 	changed = changed || len(m.list) != len(list)
+	for _, in := range m.list {
+		if isLeft(in) {
+			left = append(left, in)
+		}
+	}
 	m.mu.Unlock()
 	m.sweep(m.list)
+	for _, in := range left {
+		first := in.identity
+		first.Group = "" // A wait on a group would keep its name in use.
+		ids := append([]proc.Identity{first}, in.tree...)
+		m.work.Add(1)
+		go m.watchLeft(in, ids)
+	}
 	// A watcher starts once the list holds its instance: a watcher that sees
 	// its engine end changes the list.
 	for _, in := range attached {
@@ -361,8 +384,15 @@ func (m *Manager) restored(saved savedInstance) *instance {
 //
 // An engine whose first process has ended can have left processes in its
 // group, so the fleet stops the identity also then (D81).
+//
+// A record that does not prove its processes gets no signal: see leaveRestored.
 func (m *Manager) endRestored(in *instance, why string) {
 	log := m.log.With("instance", in.id, "pid", in.identity.PID)
+	proven := m.stampProves(in)
+	if !proven && len(m.leftOf(in)) > 0 {
+		m.leaveRestored(in, leftUnproven)
+		return
+	}
 	failure := &apitypes.InstanceFailure{
 		Class:   string(engine.ExitUnknown),
 		Code:    apitypes.FailureEndedWhileAway,
@@ -370,18 +400,12 @@ func (m *Manager) endRestored(in *instance, why string) {
 		LogTail: []string{},
 	}
 	gone := true
-	unchecked := false
-	alive := m.procs.Alive(in.identity)
-	if alive || in.identity.Group != "" {
-		// The daemon before this one started the process, so this process
-		// manager does not know it as its own. FromStart tells it that the
-		// identity is a root from Start: without it the engine would be
-		// ended at once and never asked to stop.
-		err := m.procs.Stop(context.Background(), in.identity, proc.StopOptions{
-			Grace:     in.stopRule.Grace,
-			Helper:    m.helper,
-			FromStart: in.fromStart,
-		})
+	// Without a proof, no process of the record runs, and nothing can check
+	// the group.
+	unchecked := !proven && in.identity.Group != ""
+	alive := proven && m.procs.Alive(in.identity)
+	if proven && (alive || in.identity.Group != "") {
+		err := m.stopRecorded(context.Background(), in)
 		unchecked = m.groupNotChecked(in, err)
 		switch {
 		case (err == nil || unchecked) && alive:
@@ -487,15 +511,17 @@ var errEarlierStopFailed = errors.New("an earlier daemon could not confirm that 
 // the processes that it left end too (D81).
 func (m *Manager) confirmRestored(in *instance) {
 	log := m.log.With("instance", in.id, "pid", in.identity.PID)
+	proven := m.stampProves(in)
+	if !proven && len(m.leftOf(in)) > 0 {
+		m.leaveRestored(in, leftUnproven)
+		return
+	}
 	code, message := apitypes.FailureEndedWhileAway, "The engine ended while the Spork daemon did not run."
-	unchecked := false
-	alive := m.procs.Alive(in.identity)
-	if alive || in.identity.Group != "" {
-		err := m.procs.Stop(context.Background(), in.identity, proc.StopOptions{
-			Grace:     in.stopRule.Grace,
-			Helper:    m.helper,
-			FromStart: in.fromStart,
-		})
+	// Without a proof, no process of the record gets a signal.
+	unchecked := !proven && in.identity.Group != ""
+	alive := proven && m.procs.Alive(in.identity)
+	if proven && (alive || in.identity.Group != "") {
+		err := m.stopRecorded(context.Background(), in)
 		unchecked = m.groupNotChecked(in, err)
 		switch {
 		case (err == nil || unchecked) && alive:

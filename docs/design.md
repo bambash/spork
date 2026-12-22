@@ -873,9 +873,13 @@ classified reason and the log tail.
   Linux the boot ID must match too, and the program may then differ, because a launcher
   can replace itself with another program (D91). Without a boot ID, as on Windows, the
   program name must match. With another boot ID, the process of the record ended with the earlier run of the system, so Spork asks and stops nothing and shows the instance as stopped (D91). The question to the port comes after the identity check. A
-  process whose identity does not match is left alone. When such a process still runs
-  under the saved identity, the instance says that it was left running. A proven engine
-  that fails a later check is stopped. Idle unload counts from
+  process whose identity does not match is left alone. When a process of the record still
+  runs and is not proven, the instance ends with the code `left_running`. Its message gives
+  the process ID, the program name and the way to end it. On Linux, a stop of a recorded
+  process needs a known and equal boot ID, and Spork signals no process on its ID and start
+  time alone. The fleet waits for the end of a left process and then removes the warning. A
+  left process does not keep the place. A take-over on Linux without a boot ID saves the one
+  of now. A proven engine that fails a later check is stopped. Idle unload counts from
   the take-over at the earliest.
 - **Engine groups** (D81): every engine starts in a group of its own, a job object on
   Windows and the process group of its first process on Linux. When the first process
@@ -886,7 +890,8 @@ classified reason and the log tail.
   ready, at a take-over, and when the daemon closes. When the first process ended while no
   daemon ran, the next daemon ends each recorded process that still runs. It signals a
   process only when the process ID and the creation time match. On Linux the boot ID must
-  also be known and equal. Every other process is left alone, and the log says so.
+  also be known and equal. Every other process is left alone, the instance ends with
+  `left_running`, and the log says so.
 - A failed start is classified (out of memory, missing library, bad setting, port in
   use, crash) and the user gets the next step, not only the log. The fleet stores an advice
   with the failure: the cause, the next step, one action, and the indexes of the log lines
@@ -1212,3 +1217,4 @@ edit old rows; supersede them.
 | D108 | 2026-12-22 | Adds to D98. The record of the rights on Linux holds the group. A file whose group or access list cannot be kept stays owner only, unless the group makes no difference. Spork sets the rights only on the file that it wrote: a link, or a file with other content, is not changed. | The rename gives the file the group of the writer. A change by path can reach another file. |
 | D109 | 2026-12-22 | Adds to D98. Undo gives only the rights that the file had before the setup and still has. A file that is owner only as Spork left it gets the first rights back. Undo gives owner-only rights to a file whose restored content has a value in the key field of the tool, or a gateway key anywhere, whatever the record says. A value that the person had in that field before the setup also keeps the file owner only. | A user or a tool can change the rights after the setup. Too closed is safe, too open is not. |
 | D110 | 2026-12-22 | The daemon refuses to start with `state_unreadable` when the state file of the fleet exists and cannot be read. It moves, removes and saves nothing. A damaged file is moved aside, and that start removes no instance folder. | A held file can name an engine that runs. An empty fleet would forget that engine, start a second one beside it, and overwrite the record. A closed fleet would need an unknown state in every service that asks what is loaded. |
+| D112 | 2026-12-22 | Adds to D91 and D95. A recorded process that Spork cannot prove is left alone, and its instance ends with the code `left_running`. On Linux, every stop of a recorded process needs a known and equal boot ID. A take-over without one saves the boot ID of now. | A record of an earlier build has no boot ID, and a process that goes on is a smaller fault than the end of a process of another program. |
