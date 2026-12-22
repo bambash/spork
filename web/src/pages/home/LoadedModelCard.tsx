@@ -152,14 +152,22 @@ export function LoadedModelCard({ memory, checklist, primary }: LoadedModelCardP
   const unload = useUnloadInstance();
   const now = useMinute();
   const emptyRef = useRef<HTMLParagraphElement>(null);
-  const focusEmpty = useRef(false);
+  // The instance whose unload the focus follows. It is cleared when that unload fails, when
+  // another instance takes the card, or when the focus has moved. A later unload then moves nothing.
+  const focusFor = useRef<string | null>(null);
   const instance = fleet.data ? shownInstance(fleet.data.instances) : null;
 
   // After an unload the button goes away: the focus moves to the empty card's text.
   useEffect(() => {
-    if (focusEmpty.current && instance === null) {
-      focusEmpty.current = false;
+    const target = focusFor.current;
+    if (target === null) {
+      return;
+    }
+    if (instance === null) {
+      focusFor.current = null;
       emptyRef.current?.focus();
+    } else if (instance.id !== target) {
+      focusFor.current = null;
     }
   }, [instance]);
 
@@ -168,8 +176,12 @@ export function LoadedModelCard({ memory, checklist, primary }: LoadedModelCardP
       return;
     }
     unload.reset();
-    focusEmpty.current = true;
-    unload.mutate(current.id);
+    focusFor.current = current.id;
+    unload.mutate(current.id, {
+      onError: () => {
+        focusFor.current = null;
+      },
+    });
   };
 
   let body: ReactNode;

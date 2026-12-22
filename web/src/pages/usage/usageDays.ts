@@ -3,7 +3,7 @@
 // while the page is shown. The past days do not change, so they are read
 // once for each range and again only after a while.
 
-import { keepPreviousData, useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 
 import { useApiClient, useSessionState } from "../../api/provider";
 import { queryKeys } from "../../api/queries";
@@ -148,8 +148,8 @@ export function useUsagePast(range: UsageRange, todayStart: number | null): UseQ
       });
     },
     enabled: state.kind === "signedIn" && todayStart !== null,
+    // No placeholder: a range that is not read yet must not show the hours of another range.
     staleTime: PAST_STALE_MS,
-    placeholderData: keepPreviousData,
   });
 }
 

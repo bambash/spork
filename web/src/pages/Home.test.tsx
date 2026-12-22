@@ -166,6 +166,14 @@ describe("Home", () => {
     expect(screen.queryByText("Now serving")).not.toBeInTheDocument();
   });
 
+  test("names the memory plate Memory in plain speech, inside Machine readings", async () => {
+    window.localStorage.setItem(PLAIN_SPEECH_KEY, "1");
+    renderHome();
+    await openMachine();
+    expect(screen.getByRole("region", { name: "Memory" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "The plate" })).not.toBeInTheDocument();
+  });
+
   test("says what this Spork is, from its meta route and the event stream", async () => {
     const daemon = new FakeDaemon();
     daemon.meta = { ...daemon.meta, version: "0.9.1", control_port: 49152, gateway_port: 49153, home: "/home/sample/spork" };

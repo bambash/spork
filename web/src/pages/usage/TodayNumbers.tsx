@@ -22,6 +22,17 @@ function errorsText(t: Translate, count: number): string {
 }
 
 /**
+ * A share of cache hits. A share above 0 that rounds to 0% shows as under 1%,
+ * never as 0%. No share at all is None.
+ */
+function cacheText(t: Translate, share: number | null): string {
+  if (share === null) {
+    return t("usage.cell.none");
+  }
+  return share > 0 && share < 0.01 ? t("home.today.cacheUnder") : formatPercent(share);
+}
+
+/**
  * A figure of a million or more: the short form for the eye, and the whole
  * number for a screen reader. A smaller figure is the whole number.
  */
@@ -66,7 +77,7 @@ function Tiles({ today }: { readonly today: TodayUsage }) {
         </div>
         <div className={styles.tile}>
           <dt>{t("home.today.cache")}</dt>
-          <dd className={styles.figure}>{share === null ? t("usage.cell.none") : formatPercent(share)}</dd>
+          <dd className={styles.figure}>{cacheText(t, share)}</dd>
           <dd className={styles.note}>{share === null ? t("home.today.cacheNone") : t("home.today.cacheNote")}</dd>
         </div>
       </dl>
@@ -113,17 +124,12 @@ export function TodayNumbers({ today }: { readonly today: UseQueryResult<TodayUs
   } else {
     body = <Tiles today={today.data} />;
   }
-  const since = today.data && !off ? t("home.today.since", { time: formatClockTime(startOfDay()) ?? "" }) : undefined;
+  // The heading shows the true start of the read, so it always agrees with the numbers under it.
+  const start = today.data && !off ? formatClockTime(new Date(today.data.from).toISOString()) : null;
+  const since = start !== null ? t("home.today.since", { time: start }) : undefined;
   return (
     <Section title={t("home.today.title")} aside={since}>
       {body}
     </Section>
   );
-}
-
-/** The local midnight of today, as an RFC 3339 time, for the heading row. */
-function startOfDay(): string {
-  const midnight = new Date();
-  midnight.setHours(0, 0, 0, 0);
-  return midnight.toISOString();
 }

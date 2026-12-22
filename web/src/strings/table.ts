@@ -232,6 +232,7 @@ export const table = {
   "home.today.cache": "Cache hits",
   "home.today.cacheNote": "Of prompt tokens, as the engines report",
   "home.today.cacheNone": "No engine reported a cached token",
+  "home.today.cacheUnder": "Under 1%",
   "home.today.uncounted": "A streamed reply without token counts adds a request and no tokens.",
   "home.today.off": "Spork keeps no hourly totals, so there are no numbers of today. To turn the history on, run this command, then start Spork again.",
   "home.usage.title": "Usage",

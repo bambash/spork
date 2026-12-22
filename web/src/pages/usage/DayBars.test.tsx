@@ -44,6 +44,13 @@ describe("DayBars", () => {
     expect(container.querySelectorAll("[style*='height']")).toHaveLength(0);
   });
 
+  test("hides the table in a wrapper, since a table ignores the hiding class", () => {
+    render(<DayBars days={days([0, 1000, 300, 0, 0, 0, 0])} />);
+    const table = screen.getByRole("table", { name: "Output tokens for each day" });
+    expect(table).not.toHaveClass("visually-hidden");
+    expect(table.parentElement).toHaveClass("visually-hidden");
+  });
+
   test("draws a bar only for a day with tokens", () => {
     const { container } = render(<DayBars days={days([0, 1000, 300, 0, 0, 0, 0])} />);
     expect(container.querySelectorAll("[style*='height']")).toHaveLength(2);

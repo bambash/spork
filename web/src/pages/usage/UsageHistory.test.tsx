@@ -9,7 +9,9 @@ import { PrefsProvider } from "../../app/prefs";
 import { signedInApi, type TestApi } from "../../test/api";
 import { FakeDaemon, fakeUsageHour } from "../../test/fakeDaemon";
 import { settle } from "../../test/sessionEnv";
-import { useUsageToday } from "./usageDays";
+import type { UseQueryResult } from "@tanstack/react-query";
+
+import { useUsageToday, type TodayUsage } from "./usageDays";
 import { dayStarts } from "./usageDays";
 import { UsageHistory } from "./UsageHistory";
 
@@ -161,5 +163,86 @@ describe("UsageHistory", () => {
     const group = await screen.findByRole("group", { name: "Range" });
     expect(within(group).getByRole("radio", { name: "7 days" })).toBeChecked();
     expect(await screen.findByText("No requests yet")).toBeInTheDocument();
+  });
+});
+
+const DAY_MS = 24 * HOUR_MS;
+
+/**
+ * Renders the usage with a day that can be moved back: the shift stands for
+ * a day change, so the read of the past starts a day earlier.
+ */
+async function renderMovable(daemon: FakeDaemon) {
+  current = await signedInApi(daemon);
+  const { hook } = memoryLocation({ path: "/" });
+  function Harness({ shift }: { readonly shift: number }) {
+    const today = useUsageToday();
+    const data = today.data && shift > 0 ? { ...today.data, from: today.data.from - shift * DAY_MS } : today.data;
+    return <UsageHistory today={{ ...today, data } as UseQueryResult<TodayUsage>} />;
+  }
+  const tree = (shift: number) => (
+    <Router hook={hook}>
+      <PrefsProvider>
+        <ApiProvider api={current?.api ?? (() => { throw new Error("no api"); })()}>
+          <Harness shift={shift} />
+        </ApiProvider>
+      </PrefsProvider>
+    </Router>
+  );
+  const view = render(tree(0));
+  return { ...view, move: (shift: number) => view.rerender(tree(shift)) };
+}
+
+/** Holds the reads of the usage history until the returned release is called. */
+function hold(daemon: FakeDaemon): () => void {
+  let release: () => void = () => undefined;
+  daemon.usageHold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return () => {
+    daemon.usageHold = null;
+    release();
+  };
+}
+
+describe("UsageHistory while another range is read", () => {
+  test("shows no bar, no row and no model of another range until the answer arrives", async () => {
+    const daemon = new FakeDaemon();
+    daemon.usageHoursInSpan = true;
+    daemon.usageHours = [
+      fakeUsageHour({ hour: new Date(todayStartMs() - HOUR_MS).toISOString(), output_tokens: 100 }),
+      fakeUsageHour({ hour: new Date(todayStartMs()).toISOString(), output_tokens: 50 }),
+    ];
+    await renderUsage(daemon);
+    await screen.findByRole("cell", { name: "150" });
+    const release = hold(daemon);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("radio", { name: "90 days" }));
+    expect(screen.getByRole("radio", { name: "90 days" })).toBeEnabled();
+    expect(screen.getByText("Reading the usage")).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Output tokens for each day" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("cell", { name: "150" })).not.toBeInTheDocument();
+    release();
+    const table = await screen.findByRole("table", { name: "Output tokens for each day" });
+    expect(within(table).getAllByRole("row").slice(1)).toHaveLength(90);
+    expect(screen.getByRole("cell", { name: "150" })).toBeInTheDocument();
+  });
+
+  test("shows no number of the old day when the day changes, until the new past arrives", async () => {
+    const daemon = new FakeDaemon();
+    daemon.usageHoursInSpan = true;
+    daemon.usageHours = [
+      fakeUsageHour({ hour: new Date(todayStartMs() - HOUR_MS).toISOString(), output_tokens: 100 }),
+      fakeUsageHour({ hour: new Date(todayStartMs()).toISOString(), output_tokens: 7 }),
+    ];
+    const view = await renderMovable(daemon);
+    await waitFor(() => expect(screen.getAllByRole("cell", { name: "100" }).length).toBeGreaterThan(0));
+    const release = hold(daemon);
+    act(() => view.move(1));
+    expect(screen.getByText("Reading the usage")).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Output tokens for each day" })).not.toBeInTheDocument();
+    expect(screen.queryAllByRole("cell", { name: "100" })).toHaveLength(0);
+    release();
+    await screen.findByRole("table", { name: "Output tokens for each day" });
   });
 });

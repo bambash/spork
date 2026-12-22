@@ -81,23 +81,26 @@ export function DayBars({ days }: { readonly days: readonly UsageDay[] }) {
         </div>
       )}
       <p className={styles.summary}>{summary}</p>
-      <table className="visually-hidden">
-        <caption>{t("home.usage.byDay")}</caption>
-        <thead>
-          <tr>
-            <th scope="col">{t("home.usage.day")}</th>
-            <th scope="col">{t("home.today.output")}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {days.map((day, index) => (
-            <tr key={day.start}>
-              <th scope="row">{dayText(index)}</th>
-              <td>{formatAmount(day.output)}</td>
+      {/* The class goes on a wrapper: a table ignores the size and the overflow of the class. */}
+      <div className="visually-hidden">
+        <table>
+          <caption>{t("home.usage.byDay")}</caption>
+          <thead>
+            <tr>
+              <th scope="col">{t("home.usage.day")}</th>
+              <th scope="col">{t("home.today.output")}</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {days.map((day, index) => (
+              <tr key={day.start}>
+                <th scope="row">{dayText(index)}</th>
+                <td>{formatAmount(day.output)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

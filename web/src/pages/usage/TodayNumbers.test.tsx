@@ -38,10 +38,25 @@ describe("TodayNumbers", () => {
     expect(screen.getByText("A streamed reply without token counts adds a request and no tokens.")).toBeInTheDocument();
   });
 
+  test("heads the day with the true start of the read, not with midnight", () => {
+    // A half-hour zone starts the read at 23:30 of the day before. The heading shows that start.
+    const from = new Date(2026, 2, 10, 23, 30).getTime();
+    const hours = [fakeUsageHour({ requests: 1 })];
+    const data = { from, answer: { enabled: true, retention_days: 400, hours } };
+    render(<TodayNumbers today={{ data, isError: false, error: null, isPending: false } as unknown as UseQueryResult<TodayUsage>} />);
+    expect(screen.getByText("Since 23:30, every request through Spork")).toBeInTheDocument();
+  });
+
   test("shows None for cache hits when nothing was cached, never 0%", () => {
     render(<TodayNumbers today={read([fakeUsageHour({ prompt_tokens: 480, cached_tokens: 0 })])} />);
     expect(within(tile("Cache hits")).getByText("None")).toBeInTheDocument();
     expect(within(tile("Cache hits")).getByText("No engine reported a cached token")).toBeInTheDocument();
+    expect(screen.queryByText("0%")).not.toBeInTheDocument();
+  });
+
+  test("shows under 1% for a share that rounds down to 0%, never 0%", () => {
+    render(<TodayNumbers today={read([fakeUsageHour({ prompt_tokens: 100_000, cached_tokens: 400 })])} />);
+    expect(within(tile("Cache hits")).getByText("Under 1%")).toBeInTheDocument();
     expect(screen.queryByText("0%")).not.toBeInTheDocument();
   });
 

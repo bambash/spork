@@ -820,6 +820,8 @@ export class FakeDaemon {
    * two spans, so its tests need it. The default answers every hour.
    */
   usageHoursInSpan = false;
+  /** When set, every read of the usage history waits for it, so a test can hold an answer. */
+  usageHold: Promise<void> | null = null;
   /** The answer of GET /api/v1/settings/gateway. */
   gatewaySettings: GatewaySettings = fakeGatewaySettings();
   /** The answer of DELETE /api/v1/fleet/instances/{id} when it is set: an error of that shape. */
@@ -1206,6 +1208,9 @@ export class FakeDaemon {
       case "GET /api/v1/usage/requests":
         return this.#usage(() => json(200, { requests: this.usageRequests, capacity: 500 }));
       case "GET /api/v1/usage/history":
+        if (this.usageHold !== null) {
+          await this.usageHold;
+        }
         return this.#usage(() => {
           this.usageHistoryQueries.push(url.searchParams);
           const hours = this.usageHoursInSpan ? this.#hoursInSpan(url.searchParams) : this.usageHours;

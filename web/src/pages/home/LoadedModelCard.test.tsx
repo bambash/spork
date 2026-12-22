@@ -8,6 +8,7 @@ import { ApiProvider } from "../../api/provider";
 import { PrefsProvider } from "../../app/prefs";
 import { signedInApi, type TestApi } from "../../test/api";
 import { FakeDaemon, fakeEngine, fakeInstance } from "../../test/fakeDaemon";
+import { TopicFleetInstance } from "../../api/types.gen";
 import { settle } from "../../test/sessionEnv";
 import { LoadedModelCard, type LoadedModelCardProps } from "./LoadedModelCard";
 
@@ -194,5 +195,38 @@ describe("LoadedModelCard", () => {
     daemon.refuseFleetRead = null;
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("heading", { level: 3, name: "Demo Chat 1B" })).toBeInTheDocument();
+  });
+
+  test("does not move the focus on a later idle unload after a failed one", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [fakeInstance({ state: "ready" })];
+    daemon.refuseUnload = { status: 500, code: "internal_error", message: "The engine did not stop." };
+    await renderCard(daemon);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Unload" }));
+    expect(await screen.findByText("The engine did not stop.")).toBeInTheDocument();
+    // The daemon ends the model by itself, later on.
+    daemon.refuseUnload = null;
+    daemon.instances = [fakeInstance({ state: "stopped", failure: null })];
+    daemon.publish(TopicFleetInstance, daemon.instances[0]);
+    expect(await screen.findByText("Nothing is loaded.")).toBeInTheDocument();
+    expect(screen.getByText("Nothing is loaded.")).not.toHaveFocus();
+  });
+
+  test("does not move the focus when another instance takes the card before a later idle unload", async () => {
+    const daemon = new FakeDaemon();
+    daemon.instances = [fakeInstance({ state: "ready" })];
+    daemon.unloadTo = "stopping";
+    await renderCard(daemon);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Unload" }));
+    const next = fakeInstance({ id: "i-next0002", model_name: "Demo Chat 2B", state: "ready" });
+    daemon.instances = [next];
+    daemon.publish(TopicFleetInstance, next);
+    expect(await screen.findByRole("heading", { level: 3, name: "Demo Chat 2B" })).toBeInTheDocument();
+    daemon.instances = [fakeInstance({ id: "i-next0002", state: "stopped", failure: null })];
+    daemon.publish(TopicFleetInstance, daemon.instances[0]);
+    expect(await screen.findByText("Nothing is loaded.")).toBeInTheDocument();
+    expect(screen.getByText("Nothing is loaded.")).not.toHaveFocus();
   });
 });
