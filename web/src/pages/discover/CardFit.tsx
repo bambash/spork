@@ -82,6 +82,9 @@ export function CardFit({
   const answer = useCatalogFitAnswer(variant.id, open && label !== null, fit?.loaded ?? "");
   // The numbers that the section keeps during a read. The state is set in the render, as Disclosure does.
   const [held, setHeld] = useState<FitAnswer | undefined>(undefined);
+  // When the list was read that the open section last showed with its numbers at rest.
+  const [together, setTogether] = useState(0);
+  const readAt = fit?.readAt ?? 0;
   const reading = fit?.reading ?? false;
   const answerData: FitAnswer | undefined = answer.data?.model === variant.id ? answer.data : undefined;
   const current = answerData !== undefined && (!answer.isPlaceholderData || answer.isFetching);
@@ -90,9 +93,14 @@ export function CardFit({
   if (!reading && held !== settled) {
     setHeld(settled);
   }
+  if (open && !reading && settled !== undefined && !answer.isFetching && together !== readAt) {
+    setTogether(readAt);
+  }
   const shown = reading ? held : settled;
-  // The numbers on screen are older than the list: the label waits for the new ones.
-  const renewing = shown !== undefined && answer.isFetching && answer.dataUpdatedAt < (fit?.readAt ?? 0);
+  // The numbers on screen are older than the list, and never stood beside it: the label waits for the new ones.
+  // A second open reads the numbers again, and keeps a label that already stood beside them.
+  const renewing =
+    shown !== undefined && answer.isFetching && answer.dataUpdatedAt < readAt && together !== readAt;
 
   if (fit === null || variant.download === null) {
     return null;

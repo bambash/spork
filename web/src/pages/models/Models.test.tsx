@@ -20,6 +20,7 @@ import { PLAIN_SPEECH_KEY, PrefsProvider } from "../../app/prefs";
 import { signedInApi, testApi, type TestApi } from "../../test/api";
 import { FakeDaemon, fakeDownload, fakeEngine, fakeInstance, fakeModel, fakeVitals } from "../../test/fakeDaemon";
 import { TopicFleetInstance, type HubDownload, type Instance } from "../../api/types.gen";
+import { translate } from "../../strings";
 import { FIT_DEBOUNCE_MS, FIT_SETTLING_MS } from "../serve/fit";
 import { settleUntil } from "../../test/sessionEnv";
 import { Page } from "../../shell/Page";
@@ -699,6 +700,33 @@ describe("Models", () => {
     expect(alert).not.toHaveTextContent("unloaded");
     expect(daemon.stops).toEqual([]);
     expect(await rowOf("Plover 3B")).toHaveTextContent("Loaded");
+  });
+
+  test("a load that an unconfirmed unload refuses says to unload that model", async () => {
+    const daemon = libraryDaemon();
+    daemon.instances = [
+      fakeInstance({
+        id: "i-stuck",
+        state: "stopped",
+        failure: { class: "", code: FailureStopFailed, message: "The engine did not stop.", log_tail: [], advice: null },
+      }),
+    ];
+    daemon.refuseStart = {
+      status: 409,
+      code: "busy",
+      message: "Invented.",
+      detail: { instance: "i-stuck" },
+    };
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" }));
+    // The notice of the unload that is not confirmed is an alert too, so the text is found on its own.
+    expect(
+      await screen.findByText(
+        "Spork could not confirm that Demo Chat 1B was unloaded. Select Unload for it on the Models page, then load this model again.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(translate("serve.oneAtATime", false))).not.toBeInTheDocument();
   });
 
   test("a model that will not fit is refused before anything is unloaded", async () => {

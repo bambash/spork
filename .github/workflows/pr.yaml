@@ -221,6 +221,52 @@ jobs:
           SITE_BROWSER: /usr/bin/google-chrome
         run: bash tools/ci.sh web-csp-daemon
 
+  # One job of release.yaml makes the archives of both systems, so a change that
+  # breaks the Linux archive would stop the Windows release too.
+  linux-archive:
+    name: Linux archive
+    needs: changes
+    if: needs.changes.outputs.go == 'true' || needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: ./.github/actions/setup-go
+      - name: Test the release scripts
+        run: |
+          python3 -m unittest discover -s tools -p 'test_release_files.py'
+          python3 -m unittest discover -s tools -p 'test_winget_manifest.py'
+      # The Web job runs the checks and the tests of the workbench.
+      - name: Build the workbench
+        run: |
+          npm --prefix web ci --no-audit --no-fund
+          npm --prefix web run build
+      - name: Make the Linux archive and start its program
+        run: bash tools/ci.sh linux-archive
+      - name: Check that a second build gives the same archive
+        run: |
+          set -euo pipefail
+          archive=dist/out/spork-linux-amd64.tar.gz
+          cp "$archive" "$RUNNER_TEMP/first.tar.gz"
+          # An empty build cache compiles every package again.
+          GOCACHE="$RUNNER_TEMP/empty-build-cache" bash tools/ci.sh linux-archive
+          cmp "$RUNNER_TEMP/first.tar.gz" "$archive"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-archive
+          path: dist/out/spork-linux-amd64.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
   site:
     name: Site
     needs: changes
@@ -328,7 +374,7 @@ jobs:
   required:
     name: Required checks
     if: always()
-    needs: [changes, go-linux, go-windows-arm64, web, site, docs, workflow-lint, vulncheck, npm-audit]
+    needs: [changes, go-linux, go-windows-arm64, web, linux-archive, site, docs, workflow-lint, vulncheck, npm-audit]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

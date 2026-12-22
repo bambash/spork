@@ -25,6 +25,7 @@ export const LINKS = {
   releases: `${REPO_URL}/releases`,
   guide: `${REPO_URL}/blob/main/docs/guide/README.md`,
   install: `${REPO_URL}/blob/main/docs/guide/install.md`,
+  install_linux: `${REPO_URL}/blob/main/docs/guide/install.md#linux-and-wsl2`,
   cli: `${REPO_URL}/blob/main/docs/guide/cli.md`,
   api: `${REPO_URL}/blob/main/docs/api.md`,
   troubleshooting: `${REPO_URL}/blob/main/docs/troubleshooting.md`,
