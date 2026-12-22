@@ -169,6 +169,41 @@ describe("cancelNoteOf: the note of a cancel", () => {
     expect(cancelNoteOf(t, answerOf(InstanceStopped), [])).toBeNull();
   });
 
+  it("says that the load was not canceled when the answer is queued and the unload has started or is done", () => {
+    for (const unload of [ReplaceUnloadStarted, ReplaceUnloadDone]) {
+      expect(cancelNoteOf(t, answerOf(InstanceQueued, { replaces: replaces(unload) }), [instance("i-new", "next-9b", InstanceQueued, "Next 9B")])).toBe(
+        "Spork unloads Prev 3B, then loads Next 9B. The load was not canceled.",
+      );
+    }
+  });
+
+  it("says that the model is loading when the answer is queued past its unload and the list is loading", () => {
+    expect(
+      cancelNoteOf(t, answerOf(InstanceQueued, { replaces: replaces(ReplaceUnloadStarted) }), [
+        instance("i-new", "next-9b", InstanceLoading, "Next 9B"),
+      ]),
+    ).toBe("Next 9B is loading. The load was not canceled. To stop it, select Unload.");
+  });
+
+  it("says that the model is loaded when the answer is queued past its unload and the list is ready", () => {
+    expect(
+      cancelNoteOf(t, answerOf(InstanceQueued, { replaces: replaces(ReplaceUnloadStarted) }), [
+        instance("i-new", "next-9b", InstanceReady, "Next 9B"),
+      ]),
+    ).toBe("Next 9B is loaded. The load was not canceled.");
+  });
+
+  it("says nothing for a queued answer past its unload when the list no longer shows the load queued", () => {
+    for (const listed of [InstanceFailed, InstanceStopped]) {
+      expect(
+        cancelNoteOf(t, answerOf(InstanceQueued, { replaces: replaces(ReplaceUnloadStarted) }), [
+          instance("i-new", "next-9b", listed, "Next 9B"),
+        ]),
+      ).toBeNull();
+    }
+    expect(cancelNoteOf(t, answerOf(InstanceQueued, { replaces: replaces(ReplaceUnloadDone) }), [])).toBeNull();
+  });
+
   it("reads the replacement from the list before the answer", () => {
     const listed = { ...instance("i-new", "next-9b", InstanceStopped, "Next 9B"), replaces: replaces(ReplaceUnloadDone) };
     expect(

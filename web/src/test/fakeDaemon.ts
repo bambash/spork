@@ -2314,8 +2314,10 @@ export class FakeDaemon {
         const { status, code, message } = this.refuseUnload;
         return error(status, code, message);
       }
-      // The stop limited to a queued load leaves every other state as it is, as the daemon does.
-      if (onlyQueued && instance.state !== "queued") {
+      // The stop limited to a queued load leaves every other state as it is, and a queued load whose unload
+      // has started, as the daemon does.
+      const unloading = instance.replaces?.unload !== undefined && instance.replaces.unload !== "not_started";
+      if (onlyQueued && (instance.state !== "queued" || unloading)) {
         return json(200, instance);
       }
       // A cancel of a queued load: the load ends, and the replaced model is not unloaded.

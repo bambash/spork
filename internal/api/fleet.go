@@ -38,8 +38,9 @@ type Fleet interface {
 	// RequestStop starts the stop of an instance and returns at once. For
 	// an instance that has ended it returns the instance as it is.
 	RequestStop(id string) (apitypes.Instance, error)
-	// CancelLoad stops an instance only while it is still queued. In any other
-	// state it changes nothing and returns the instance as it is.
+	// CancelLoad stops a queued instance only while its unload of the replaced
+	// model has not started. In any other state it changes nothing and returns
+	// the instance as it is.
 	CancelLoad(id string) (apitypes.Instance, error)
 	// LogTail returns the last lines of the engine log of an instance, with
 	// the engine key masked.
@@ -196,7 +197,9 @@ func checkStartOptions(w http.ResponseWriter, options map[string]any) bool {
 // it: the answer is 202 with the instance in the state stopping, and the end
 // arrives as an event. For an instance that has ended already, the answer is
 // 200 with the instance as it is. With the parameter "while" set to "queued",
-// the stop starts only for a queued load, and any other state is left alone.
+// the stop starts only for a queued load whose unload has not started. Any
+// other state is left alone, and so is a queued load past its unload: the
+// answer is 200 with that instance.
 func (s *Server) handleInstanceStop(w http.ResponseWriter, r *http.Request) {
 	service := s.services.Fleet
 	if service == nil {

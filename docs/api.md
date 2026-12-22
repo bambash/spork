@@ -222,9 +222,19 @@ A change that needs the prep state, the engine records, the saved launch setting
 
 A start of a model, and a load of a model on demand, answer the same way while Spork cannot read the saved launch settings of the model. The gateway sends a `Retry-After` with that answer. A read of the launch settings or of the facts of a model answers the same way while its file cannot be read.
 
-`POST /api/v1/fleet/instances` takes `replace`, the ID of the loaded instance. Spork answers 202 with the state `queued`, waits until the replies end, unloads that model, and loads the new one. `DELETE` on the new ID cancels it.
+`POST /api/v1/fleet/instances` takes `replace`, the ID of the loaded instance. Spork answers 202 with the state `queued`, waits until the replies end, unloads that model, and loads the new one.
 
-`DELETE /api/v1/fleet/instances/{id}?while=queued` cancels only a load that is still queued. In any other state it stops nothing and answers with the instance as it is. Any other value of `while`, a repeated parameter, and a query that cannot be read answer 400 `invalid_request` and stop nothing.
+A plain `DELETE` on the new ID ends the load. After the unload has started, the unload still finishes, and no model is loaded.
+
+`DELETE /api/v1/fleet/instances/{id}?while=queued` cancels a queued load only before Spork starts to unload the old model:
+
+| State of the load | Answer | Result |
+|---|---|---|
+| `queued`, and `replaces.unload` is `not_started` | 202, with the state `stopping` | The load is canceled. This load unloads nothing. |
+| `queued`, and `replaces.unload` is `started` or `done` | 200, with the state `queued` | Nothing is canceled. Spork loads the new model. |
+| Any other state | The instance as it is: 202 for `stopping`, 200 for the others | Nothing changes. |
+
+Any other value of `while`, a repeated parameter, and a query that cannot be read answer 400 `invalid_request` and stop nothing.
 
 | Code | Status | Meaning |
 |---|---|---|
