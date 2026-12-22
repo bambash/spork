@@ -414,10 +414,16 @@ describe("the edit of the last message", () => {
   test("another conversation ends the edit, and the box holds the draft", async () => {
     const { daemon, chats } = readyStore();
     const stored = chats.add({ title: "Edit me", model: "Demo Chat 1B", messages: twoExchanges });
+    // Both conversations end in an exchange with the same ID, so only the key of the conversation tells them apart.
     chats.add({
       title: "Other",
       model: "Demo Chat 1B",
-      messages: [{ role: "user", content: "Other message", thinking: "", ended: "" }],
+      messages: [
+        { role: "user", content: "Other first", thinking: "", ended: "" },
+        { role: "assistant", content: "Other first answer", thinking: "", ended: "done" },
+        { role: "user", content: "Other second", thinking: "", ended: "" },
+        { role: "assistant", content: "Other reply", thinking: "", ended: "done" },
+      ],
     });
     await renderAt(daemon, chats, `/chat/${stored.id}`);
     const user = userEvent.setup();
@@ -430,8 +436,12 @@ describe("the edit of the last message", () => {
     const list = await screen.findByRole("navigation", { name: "Conversations" });
     await user.click(within(list).getByRole("link", { name: "Other" }));
 
-    expect(await screen.findByRole("textbox", { name: "Message" })).toHaveValue("Draft");
+    const other = await screen.findByRole("log", { name: "Conversation" });
+    await within(other).findByText("Other reply");
+    expect(within(other).getByText("Other second")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Draft");
     expect(screen.queryByRole("textbox", { name: "Edit your last message" })).not.toBeInTheDocument();
+    expect(daemon.chats).toHaveLength(0);
   });
 
   test("loading the conversation again ends the edit", async () => {

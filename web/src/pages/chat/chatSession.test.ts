@@ -807,17 +807,20 @@ describe("ChatSession replaces the last exchange", () => {
     const chats = new FakeChats(daemon);
     const made = await signedIn(daemon, chats);
     const session = sessionOf(made);
+    // Both prompts have the same text, so the automatic title equals the text of the edited message.
+    // Only the rule that counts the exchanges before it keeps the title here.
     reply(daemon, "One");
-    await session.send("First message", target);
+    await session.send("Same text", target);
     reply(daemon, "Two");
-    await session.send("Second message", target);
+    await session.send("Same text", target);
     await session.close();
+    expect(session.getState().title).toBe("Same text");
     const lastId = session.getState().exchanges.at(-1)?.id;
     reply(daemon, "Three");
 
     await session.send("Changed", target, lastId);
     await session.close();
 
-    expect(session.getState().title).toBe("First message");
+    expect(session.getState().title).toBe("Same text");
   });
 });
