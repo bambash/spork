@@ -619,3 +619,145 @@ func TestHistoryReportsADayThatCannotBeRead(t *testing.T) {
 		t.Errorf("the error names %q, want the day file", unread.File)
 	}
 }
+
+// TestHistoryNamesAHeldDayThatIsNotInMemory proves that a day of an earlier run
+// that another program holds is an error that names the day, and that the rows
+// come back when the day can be read again.
+func TestHistoryNamesAHeldDayThatIsNotInMemory(t *testing.T) {
+	dir := t.TempDir()
+	c := &clock{now: base}
+	first := newRecorder(t, dir, true, 0, c)
+	first.Add(oneRequest(base, "tern-9b"))
+	if err := first.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	held := true
+	second := newRecorderReading(t, dir, c, heldRead(&held))
+	_, err := second.History(base.Add(-time.Hour), base.Add(24*time.Hour))
+	var unread *store.NotReadError
+	if !errors.As(err, &unread) {
+		t.Fatalf("History error = %v, want a *store.NotReadError", err)
+	}
+	if !strings.Contains(err.Error(), "usage-2031-03-04.jsonl") {
+		t.Errorf("the error = %q, want the name of the day file", err)
+	}
+	if strings.Contains(err.Error(), dir) {
+		t.Errorf("the error holds the folder of the test: %q", err)
+	}
+
+	held = false
+	if got := requestsOf(t, second, "tern-9b"); got != 1 {
+		t.Errorf("the requests after the hold = %d, want 1", got)
+	}
+}
+
+// TestHistoryPassesOverADayThatIsGone proves that a listed day which is gone when
+// it is read adds no rows and no error.
+func TestHistoryPassesOverADayThatIsGone(t *testing.T) {
+	dir := t.TempDir()
+	c := &clock{now: base}
+	first := newRecorder(t, dir, true, 0, c)
+	first.Add(oneRequest(base, "tern-9b"))
+	if err := first.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	gone := func(p string) ([]byte, error) {
+		return nil, &fs.PathError{Op: "open", Path: p, Err: fs.ErrNotExist}
+	}
+	second := newRecorderReading(t, dir, c, gone)
+	h, err := second.History(base.Add(-time.Hour), base.Add(24*time.Hour))
+	if err != nil {
+		t.Fatalf("History of a day that is gone: %v", err)
+	}
+	if len(h.Hours) != 0 {
+		t.Errorf("hours of a day that is gone = %+v, want none", h.Hours)
+	}
+}
+
+// TestADamagedDayIsReplacedByTheNextWrite proves that a damaged file of the
+// day in memory is replaced by the next write, and that the log says so.
+func TestADamagedDayIsReplacedByTheNextWrite(t *testing.T) {
+	dir := t.TempDir()
+	c := &clock{now: base}
+	file := filepath.Join(dir, "usage-2031-03-04.jsonl")
+	if err := os.WriteFile(file, []byte("not json\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var logs bytes.Buffer
+	rec, err := usage.New(usage.Options{Dir: dir, Enabled: true, Now: c.Now,
+		Logger: slog.New(slog.NewTextHandler(&logs, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Add(oneRequest(base, "tern-9b"))
+	if err := rec.Close(t.Context()); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.Count(string(data), "\n"); lines != 1 || !strings.Contains(string(data), `"tern-9b"`) {
+		t.Errorf("the file after the write = %q, want the one new row", data)
+	}
+	if !strings.Contains(logs.String(), "damaged") {
+		t.Errorf("the log = %q, want the warning of a damaged file", logs.String())
+	}
+}
+
+// TestADamagedDayThatIsNotInMemoryIsAnError pins the rule for a damaged day that
+// a sum reads: the error is no *store.NotReadError, and the file stays as it is.
+func TestADamagedDayThatIsNotInMemoryIsAnError(t *testing.T) {
+	dir := t.TempDir()
+	c := &clock{now: base}
+	file := filepath.Join(dir, "usage-2031-03-04.jsonl")
+	if err := os.WriteFile(file, []byte("not json\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rec := newRecorder(t, dir, true, 0, c)
+	_, err = rec.History(base.Add(-time.Hour), base.Add(24*time.Hour))
+	var unread *store.NotReadError
+	if err == nil || errors.As(err, &unread) {
+		t.Fatalf("History error = %v, want a general error that is no *store.NotReadError", err)
+	}
+	if got, _ := os.ReadFile(file); !bytes.Equal(got, before) {
+		t.Error("the damaged day file changed when it was read")
+	}
+}
+
+// TestClearDropsADayThatWasNotRead proves that a clear removes a day that was
+// not read, so that its rows do not come back when the day can be read.
+func TestClearDropsADayThatWasNotRead(t *testing.T) {
+	dir := t.TempDir()
+	c := &clock{now: base}
+	first := newRecorder(t, dir, true, 0, c)
+	first.Add(oneRequest(base, "tern-9b"))
+	if err := first.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	held := true
+	second := newRecorderReading(t, dir, c, heldRead(&held))
+	second.Add(oneRequest(base.Add(time.Minute), "tern-9b"))
+	if err := second.Clear(); err != nil {
+		t.Fatalf("Clear of a day that was not read: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "usage-2031-03-04.jsonl")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the day file after Clear: %v, want it gone", err)
+	}
+
+	held = false
+	second.Add(oneRequest(base.Add(2*time.Minute), "tern-9b"))
+	if got := requestsOf(t, second, "tern-9b"); got != 1 {
+		t.Errorf("the requests after Clear = %d, want 1", got)
+	}
+}
