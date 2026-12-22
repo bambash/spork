@@ -74,6 +74,8 @@ export interface OffFacts {
   readonly label: string | null;
   readonly engine: { readonly state: string; readonly name: string } | undefined;
   readonly converting: boolean;
+  /** True when the unload of the model is not confirmed: the daemon refuses every start of it. */
+  readonly notConfirmed: boolean;
 }
 
 /**
@@ -82,6 +84,9 @@ export interface OffFacts {
  * off is never the target either.
  */
 export function offReasonOf(t: Translate, facts: OffFacts): string | null {
+  if (facts.notConfirmed) {
+    return t("models.state.notConfirmed");
+  }
   if (facts.unsupported !== undefined) {
     return facts.unsupported.message;
   }
@@ -148,14 +153,16 @@ export function useDefaultReads(models: readonly Model[] | undefined, enabled: b
     [prep.data],
   );
   return {
+    // A failed conversion read counts as no conversion: a daemon without the route, or one that answers 503 in
+    // demo mode, runs none. Only a read that is out holds the default back. The fit and the engines have no
+    // such fallback, so their failure gives no default.
     ready:
       enabled &&
       models !== undefined &&
       (models.length === 0 || fit.isSuccess) &&
       engines.isSuccess &&
-      (!downloadsOn || hub.isSuccess),
-    // A failed conversion read counts as no conversion: a daemon without the route runs none. The fit and
-    // the engines have no such fallback, so their failure gives no default.
+      (!downloadsOn || hub.isSuccess) &&
+      !prep.isPending,
     labels,
     engines: engineStates,
     jobs,
@@ -232,12 +239,13 @@ function rowOf(t: Translate, candidate: Candidate, input: PickerInput, busy: boo
       ? t("models.load.locked")
       : loaded
         ? null
-        : (offReasonOf(t, {
+        : offReasonOf(t, {
             unsupported: candidate.model?.unsupported,
             label,
             engine,
             converting: input.converting.has(candidate.id),
-          }) ?? (state.kind === "notConfirmed" ? t("models.state.notConfirmed") : null));
+            notConfirmed: state.kind === "notConfirmed",
+          });
   const facts = [
     active || state.kind === "failed" || state.kind === "notConfirmed" ? stateText(t, state) : null,
     sizeText(t, candidate.size),

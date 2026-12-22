@@ -1,18 +1,22 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useLocation, useRoute } from "wouter";
 
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutationState, useQueryClient } from "@tanstack/react-query";
 
 import { useApiClient } from "../../api/provider";
 import { queryKeys } from "../../api/queries";
 import {
   InstanceLoading,
   InstanceQueued,
+  InstanceReady,
   InstanceStarting,
   InstanceStopping,
+  ReplaceUnloadDone,
+  ReplaceUnloadStarted,
   type ConversationSummary,
   type FleetResponse,
   type Instance,
+  type Model,
 } from "../../api/types.gen";
 import { useHoldGenerating } from "../../app/generating";
 import { useT, type Translate } from "../../strings";
@@ -26,7 +30,7 @@ import { Spinner } from "../../ui/Spinner";
 import type { ClipboardWriter } from "../../ui/useCopy";
 import { PageActions } from "../../shell/Page";
 import { readyInstance, loadingInstance, useFleet, useModels, withoutDrafts } from "../serve/fleet";
-import { useModelLoad } from "../serve/swap";
+import { CANCEL_KEY, useModelLoad } from "../serve/swap";
 import { messageOf } from "../serve/Serve";
 import { activeDownloads, rowStateOf, withoutDownloading } from "../models/rows";
 import { PinnedDialog } from "../models/PinnedDialog";
@@ -125,6 +129,21 @@ function cancelableOf(instances: readonly Instance[], model: string): Instance |
 }
 
 /**
+ * Reports whether the answer of a cancel says that the load goes on: nothing was canceled. A load past its wait
+ * answers so, and so does a queued load whose unload has begun: the daemon then keeps the load. A "stopping"
+ * answer is not this case: the page then shows the locked line of the Models page.
+ */
+function cancelLeavesLoad(answer: Instance): boolean {
+  if (answer.state === InstanceStarting || answer.state === InstanceLoading || answer.state === InstanceReady) {
+    return true;
+  }
+  return (
+    answer.state === InstanceQueued &&
+    (answer.replaces?.unload === ReplaceUnloadStarted || answer.replaces?.unload === ReplaceUnloadDone)
+  );
+}
+
+/**
  * The line above the box: what a send does. A load names the model and the
  * model that it unloads first. Empty when a send does nothing new.
  */
@@ -197,6 +216,8 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
   const wait = rawWait !== null && rawWait.key === open.key ? rawWait : null;
   // A Stop that left a load running: the line above the box says that it goes on. The record ends with the next send or choice.
   const [left, setLeft] = useState<{ readonly key: number; readonly model: string; readonly name: string } | null>(null);
+  // A cancel that is out: until its answer, the page says that the load is stopping, and does not say that it keeps loading.
+  const cancelling = useMutationState({ filters: { mutationKey: CANCEL_KEY, status: "pending" } }).length > 0;
   // The text of the filter and the conversation that is being renamed. The page keeps them; they are not stored.
   const [filter, setFilter] = useState("");
   const [renaming, setRenaming] = useState<ConversationSummary | null>(null);
@@ -282,19 +303,22 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
   // With nothing loaded, the default of a send must be a model that the list does not show as off. The
   // reads for that rule run only then, and while they are out or failed there is no default.
   const defaults = useDefaultReads(loadable, idle);
+  // The same off rule as the list decides the default and a model that was chosen: an off model is never the target.
+  const offNow = (model: Model): boolean =>
+    offReasonOf(t, {
+      unsupported: model.unsupported,
+      label: defaults.labels.get(model.id) ?? null,
+      engine: defaults.engines?.get(model.engine),
+      converting: defaults.converting.has(model.id),
+      notConfirmed: rowStateOf(model, instances, null).kind === "notConfirmed",
+    }) !== null;
   const defaultable =
     defaults.ready && loadable !== undefined
-      ? withoutDownloading(loadable, activeDownloads(defaults.jobs)).filter(
-          (model) =>
-            offReasonOf(t, {
-              unsupported: model.unsupported,
-              label: defaults.labels.get(model.id) ?? null,
-              engine: defaults.engines?.get(model.engine),
-              converting: defaults.converting.has(model.id),
-            }) === null,
-        )
+      ? withoutDownloading(loadable, activeDownloads(defaults.jobs)).filter((model) => !offNow(model))
       : undefined;
-  const choice = chooseTarget(instances, open.chosen, state.model, defaultable);
+  const rawChoice = chooseTarget(instances, open.chosen, state.model, defaultable);
+  const choice: ChatChoice =
+    rawChoice.kind === "load" && defaults.ready && offNow(rawChoice.model) ? { kind: "none" } : rawChoice;
   // The box names the model that gets the next message. Its switch shows for a ready model only.
   const boxName = { name: choiceName(choice), loading: choice.kind === "loading" };
   const thinkingOn = choice.kind === "ready" && choice.instance.thinking_switch;
@@ -383,8 +407,10 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
     if (!current.stopped) {
       return;
     }
-    // The cancel rule reads the list as it is now, not the snapshot of the answer. The unload may have started
-    // since the answer. A cancel then would unload the old model and never load the new one.
+    // The cancel rule reads the list as it is now, not the snapshot of the answer, because the unload may have begun
+    // since the answer. A daemon that still stops a queued load then unloads the old model and loads nothing. A daemon
+    // that refuses such a cancel keeps the load. The list read and the cancel are two requests, so the page cannot
+    // close the window alone.
     const key = current.key;
     const name = current.model.name;
     void queryClient
@@ -620,27 +646,57 @@ function ChatPage({ now = defaultNow, frame = animationFrame, scroller = pageScr
   };
 
   // The last item of the log while the message waits, and the line above the box that says what a send does.
+  // While the pinned question is open, nothing loads: the page says what a send will do, and no load runs.
+  const pinAsking = load.pinned !== null && wait !== null && wait.started && !wait.stopped;
   const loadingItem =
-    wait !== null && view !== null ? (
-      <LoadReply wait={wait} view={view} instances={instances} cancelError={load.cancelFailed} cancelled={load.cancelled} />
+    wait !== null && view !== null && !pinAsking ? (
+      <LoadReply
+        wait={wait}
+        view={view}
+        instances={instances}
+        cancelError={load.cancelFailed}
+        cancelled={load.cancelled}
+        cancelling={cancelling}
+      />
     ) : null;
   const readyLoaded = readyInstance(instances);
+  // A cancel that failed, or whose answer says that the load goes on, leaves the load running. The line then says so.
+  // A cancel that is still out does not: until its answer, the load is stopping.
+  const cancelKeepsLoad =
+    wait !== null &&
+    wait.stopped &&
+    wait.started &&
+    (load.cancelFailed !== null ||
+      (load.cancelled !== null && load.cancelled.id === wait.instance?.id && cancelLeavesLoad(load.cancelled)));
   // After a Stop that left a load running, the line says that it goes on, while the list still shows it loading.
+  const goesOnFrom =
+    cancelKeepsLoad && wait !== null
+      ? { model: wait.model.id, name: wait.model.name }
+      : left !== null && left.key === open.key
+        ? left
+        : null;
   const goingOn =
-    left !== null &&
-    left.key === open.key &&
+    goesOnFrom !== null &&
+    !cancelling &&
     instances.some(
       (entry) =>
-        entry.model === left.model &&
+        entry.model === goesOnFrom.model &&
         (entry.state === InstanceQueued || entry.state === InstanceStarting || entry.state === InstanceLoading),
     );
-  const line =
-    busy && wait !== null
-      ? t("chat.load.waits", { model: wait.model.name })
-      : goingOn && left !== null
-        ? t("chat.load.goesOn", { model: left.name })
-        : lineOf(t, choice, readyLoaded, lockedNow);
-  const said = view === null ? "" : saidOf(t, view);
+  // A cancel that stopped the load is answered "stopping": the locked line of the Models page says why nothing is sent.
+  const cancelLocked = load.cancelled?.state === InstanceStopping && wait !== null && wait.stopped;
+  const line = cancelling
+    ? t("chat.load.stopping")
+    : pinAsking
+      ? lineOf(t, choice, readyLoaded, lockedNow)
+      : busy && wait !== null
+        ? t("chat.load.waits", { model: wait.model.name })
+        : cancelLocked
+          ? t("models.load.locked")
+          : goingOn && goesOnFrom !== null
+            ? t("chat.load.goesOn", { model: goesOnFrom.name })
+            : lineOf(t, choice, readyLoaded, lockedNow);
+  const said = view === null || pinAsking ? "" : saidOf(t, view);
 
   // Without the store, a kept conversation cannot open: the page says so, and offers the way on.
   const storeOff = mode === "off" || mode === "unavailable";

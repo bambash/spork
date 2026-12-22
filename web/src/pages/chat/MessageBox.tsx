@@ -66,6 +66,12 @@ export interface MessageBoxProps {
  */
 export const STOP_DOUBLE_CLICK_MS = 500;
 
+/**
+ * The time in milliseconds after a send in which a press on Stop does nothing. It is the time of a double click
+ * on Send, the same value as the Cancel of the Models page.
+ */
+export const STOP_AFTER_SEND_MS = 500;
+
 // The panel that is open above the box. One at a time.
 type OpenPanel = "model" | "settings" | null;
 
@@ -126,6 +132,12 @@ export function MessageBox({
   const settingsButton = useRef<HTMLButtonElement>(null);
   // When the last Stop was pressed, from Date.now(), or null. A Send click soon after it may be a double click.
   const stoppedAt = useRef<number | null>(null);
+  // When the last message was sent, from Date.now(), or null. A Stop soon after it is the second click of a double click on Send.
+  const sentAt = useRef<number | null>(null);
+  const submitNow = (): void => {
+    sentAt.current = Date.now();
+    onSubmit();
+  };
   const [open, setOpen] = useState<OpenPanel>(null);
   // The text that the panel keeps: all fields while it is open, and after a close only the fields that
   // do not read. Every other field shows the settings of the conversation, which can change elsewhere.
@@ -141,10 +153,20 @@ export function MessageBox({
   const { problems } = readDraft(shown, settings);
   const problem = Object.keys(problems).length > 0;
 
-  // The list closes when a reply starts, or while a load runs: the button is then off.
-  if (open === "model" && (busy || named.loading)) {
+  // The list closes when a reply starts, or while a load runs: the button is then off. The focus goes to the
+  // box then, because the button of the model has no focus while it is off.
+  const listEnds = open === "model" && (busy || named.loading);
+  if (listEnds) {
     setOpen(null);
   }
+  // The list was open at the last commit and a load or a reply has now taken its button: the focus goes to the box.
+  const listWasOpen = useRef(false);
+  useEffect(() => {
+    if (listWasOpen.current && (busy || named.loading)) {
+      inputRef.current?.focus({ preventScroll: true });
+    }
+    listWasOpen.current = open === "model";
+  });
 
   // Closes the list. The button gets the focus when the person asked for it, such as with Escape.
   const closeModels = useCallback((returnFocus: boolean): void => {
@@ -214,7 +236,7 @@ export function MessageBox({
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      onSubmit();
+      submitNow();
     }
   };
 
@@ -232,7 +254,7 @@ export function MessageBox({
 
   const onFormSubmit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
-    onSubmit();
+    submitNow();
   };
 
   return (
@@ -334,6 +356,13 @@ export function MessageBox({
                     onClick={(event) => {
                       // The button turns into Send while the state changes, and a default action would submit the form.
                       event.preventDefault();
+                      // The second click of a double click on Send lands here. It does nothing, as the second press of
+                      // a Cancel on the Models page does. Escape is not a press of this button, so it still stops at once.
+                      // The browser counts the presses of a double click: the second one has detail 2. A single press
+                      // after a send is a press of its own, so it still stops.
+                      if (event.detail > 1 && sentAt.current !== null && Date.now() - sentAt.current < STOP_AFTER_SEND_MS) {
+                        return;
+                      }
                       stoppedAt.current = Date.now();
                       onStop();
                     }}

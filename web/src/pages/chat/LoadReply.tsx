@@ -42,6 +42,8 @@ export interface LoadReplyProps {
   readonly cancelError: unknown;
   /** The answer of the newest cancel, or null. Its note says what the cancel did. */
   readonly cancelled: Instance | null;
+  /** True while a cancel of this load is out. Until its answer the load is stopping: it does not keep loading. */
+  readonly cancelling: boolean;
 }
 
 /**
@@ -49,11 +51,22 @@ export interface LoadReplyProps {
  * state of the load, and why the load stopped or failed. It does not announce
  * the state: the hidden status of the page does that.
  */
-export function LoadReply({ wait, view, instances, cancelError, cancelled }: LoadReplyProps) {
+export function LoadReply({ wait, view, instances, cancelError, cancelled, cancelling }: LoadReplyProps) {
   const t = useT();
   // The text is still in the box after a stop or a failure, unless it came from the log.
   const kept = wait.message.from === "draft" || wait.message.from === "edit";
   const keptNote = kept ? <p className={styles.quiet}>{t("chat.load.kept")}</p> : null;
+  // A cancel that is out: the load is stopping, and nothing says that it keeps loading until the answer comes.
+  if (cancelling && wait.started && (view.kind === "stopped" || view.kind === "stopping")) {
+    return (
+      <li className={styles.reply}>
+        <p className={styles.quiet}>
+          <Spinner size={14} /> {t("chat.load.stopping")}
+        </p>
+        {keptNote}
+      </li>
+    );
+  }
   // A cancel that failed says so. The load goes on, and the message is not sent.
   const cancelNotice =
     wait.started && cancelError !== null && cancelError !== undefined ? (

@@ -10,7 +10,7 @@ import { PrefsProvider } from "../../app/prefs";
 import { signedInApi, type TestApi } from "../../test/api";
 import { consoleLines } from "../../test/fetchLog";
 import type { Instance, PrepOverview } from "../../api/types.gen";
-import { ReplaceUnloadStarted } from "../../api/types.gen";
+import { FailureStopFailed, ReplaceUnloadStarted } from "../../api/types.gen";
 import {
   chatEnd,
   chatEvent,
@@ -1712,7 +1712,8 @@ function notLoadedDaemon(extra: Partial<Instance> = {}): FakeDaemon {
 /** Chooses the other model in the list of the box. Nothing loads: a choice is not a send. */
 async function chooseOther(user: ReturnType<typeof userEvent.setup>): Promise<void> {
   await user.click(await screen.findByRole("button", { name: /^Model:|^Choose a model$/ }));
-  await user.click(screen.getByRole("menuitemradio", { name: "Other Chat 3B" }));
+  // The rows come after the read of the models, so the row is waited for.
+  await user.click(await screen.findByRole("menuitemradio", { name: "Other Chat 3B" }));
 }
 
 /** The load instance that the start queued behind the loaded model. */
@@ -1958,6 +1959,9 @@ describe("a model that is not loaded", () => {
 
     await user.click(await screen.findByRole("button", { name: "Stop" }));
     expect(await screen.findByText("The load did not cancel.")).toBeInTheDocument();
+    // The load goes on, so the line says so, and the place of the reply says it too.
+    await waitFor(() => expect(lineText(GOES_ON)).toBeDefined());
+    expect(within(screen.getByRole("log")).getByText(GOES_ON)).toBeInTheDocument();
     expect(daemon.chats).toHaveLength(0);
     expect(await message()).toHaveValue("Hello");
   });
@@ -2227,6 +2231,8 @@ describe("the review of the first pull request", () => {
     await waitFor(() => expect(within(log).getByText("The load was stopped.")).toBeInTheDocument());
     expect(within(log).getByText("Demo Chat 1B is still loaded.")).toBeInTheDocument();
     expect(within(log).queryByText(/keeps loading/)).not.toBeInTheDocument();
+    // The locked line of the Models page: the old model is unloading, so nothing is sent now.
+    await waitFor(() => expect(lineText("Another model is loading or unloading. Wait until it ends.")).toBeDefined());
   });
 
   test("a stop before the answer whose start is refused ends as the load was stopped, not as stopping", async () => {
@@ -2425,6 +2431,205 @@ describe("the review of the first pull request", () => {
       release();
     });
     await waitFor(() => expect(daemon.cancels).toHaveLength(1));
+  });
+});
+
+describe("the second review of the first pull request", () => {
+  beforeEach(() => {
+    // Only the clock of the dates is faked: the presses and the replies run on real timers.
+    vi.useFakeTimers({ toFake: ["Date"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** A conversation with one exchange on the ready model, and the other model on the machine. */
+  async function conversationWithOneExchange(daemon: FakeDaemon, user: ReturnType<typeof userEvent.setup>): Promise<void> {
+    await renderChat(daemon);
+    await user.type(await message(), "First{Enter}");
+    await screen.findByText("Hi.");
+    await chooseOther(user);
+  }
+
+  test("a double click on Send starts one load, the wait goes on, and the message is sent when the model is ready", async () => {
+    const daemon = notLoadedDaemon();
+    daemon.chatHandler = () => quickReply("Hi.");
+    const oldId = daemon.instances[0]?.id ?? "";
+    const user = userEvent.setup({ delay: null });
+    await conversationWithOneExchange(daemon, user);
+    await user.type(await message(), "Second");
+
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    vi.setSystemTime(Date.now() + 100);
+    // The second press of a double click lands on the Stop button that the first press shows.
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }), { detail: 2 });
+
+    await waitFor(() => expect(daemon.starts).toHaveLength(1));
+    expect(await message()).toHaveAttribute("readonly");
+    expect(daemon.stops).toHaveLength(0);
+    const queued = queuedOf(daemon);
+    act(() => {
+      daemon.updateInstance(oldId, { state: "stopped", stop_reason: "swap" });
+      daemon.updateInstance(queued.id, becomesReady);
+    });
+    await waitFor(() => expect(daemon.chats).toHaveLength(2));
+    expect(daemon.chats[1]).toMatchObject({ model: "other-model" });
+    expect(daemon.starts).toHaveLength(1);
+  });
+
+  test("a second press on Stop 600 ms after the send stops the load", async () => {
+    const daemon = notLoadedDaemon();
+    daemon.chatHandler = () => quickReply("Hi.");
+    const user = userEvent.setup({ delay: null });
+    await conversationWithOneExchange(daemon, user);
+    await user.type(await message(), "Second");
+
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    vi.setSystemTime(Date.now() + 600);
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }), { detail: 2 });
+
+    await waitFor(() => expect(daemon.cancels).toHaveLength(1));
+    expect(daemon.chats).toHaveLength(1);
+  });
+
+  test("a press on Stop right after a reply's send does not stop the reply", async () => {
+    const daemon = readyDaemon();
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const user = userEvent.setup({ delay: null });
+    await renderChat(daemon);
+    await user.type(await message(), "Hello{Enter}");
+    stream.send(chatEvent(textChunk("Part")));
+    await screen.findByText("Part");
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }), { detail: 2 });
+    stream.send(chatEvent(textChunk(" two.")));
+    stream.send(chatEnd(2));
+    expect(await screen.findByText("Part two.")).toBeInTheDocument();
+    expect(screen.queryByText("Stopped. The text above is what the model wrote before the stop.")).not.toBeInTheDocument();
+  });
+
+  test("while the pinned question is open, the line and the place of the reply say that no load runs", async () => {
+    const daemon = notLoadedDaemon();
+    daemon.policy = { ...daemon.policy, pinned: ["demo-chat"] };
+    const user = userEvent.setup({ delay: null });
+    await renderChat(daemon);
+    await chooseOther(user);
+    await user.type(await message(), "Hello{Enter}");
+
+    expect(await screen.findByRole("alertdialog", { name: "Replace Demo Chat 1B?" })).toBeInTheDocument();
+    expect(lineText("Your message loads Other Chat 3B. Spork unloads Demo Chat 1B first.")).toBeDefined();
+    expect(screen.queryByText(/is loading/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Starting")).not.toBeInTheDocument();
+    expect(screen.queryByText("On disk")).not.toBeInTheDocument();
+  });
+
+  test("while a Stop's cancel is out, the place of the reply and the line say that the load is stopping, not that it keeps loading", async () => {
+    const daemon = notLoadedDaemon();
+    let release: () => void = () => undefined;
+    daemon.cancelHold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const user = userEvent.setup({ delay: null });
+    await renderChat(daemon);
+    await chooseOther(user);
+    await user.type(await message(), "Hello{Enter}");
+    await waitFor(() => expect(daemon.starts).toHaveLength(1));
+
+    await user.click(await screen.findByRole("button", { name: "Stop" }));
+    // The cancel is held by the daemon, so the page shows the cancel as out, and the daemon has not recorded it yet.
+    const log = await screen.findByRole("log");
+    expect(within(log).getByText("Stopping the load")).toBeInTheDocument();
+    expect(lineText("Stopping the load")).toBeDefined();
+    expect(within(log).queryByText(/keeps loading/)).not.toBeInTheDocument();
+
+    act(() => {
+      release();
+    });
+    await waitFor(() => expect(within(log).getByText("The load was stopped.")).toBeInTheDocument());
+  });
+
+  test.each([
+    ["starting", "starting"],
+    ["queued with its unload started", "queued-started"],
+  ] as const)(
+    "a cancel answered as %s says that the load goes on, in the line and in the log",
+    async (_name, answer) => {
+      const daemon = notLoadedDaemon();
+      daemon.cancelTo = answer;
+      const user = userEvent.setup({ delay: null });
+      await renderChat(daemon);
+      await chooseOther(user);
+      await user.type(await message(), "Hello{Enter}");
+      await waitFor(() => expect(daemon.starts).toHaveLength(1));
+
+      await user.click(await screen.findByRole("button", { name: "Stop" }));
+      await waitFor(() => expect(daemon.cancels).toHaveLength(1));
+      await waitFor(() => expect(lineText(GOES_ON)).toBeDefined());
+      expect(within(screen.getByRole("log")).getByText(GOES_ON)).toBeInTheDocument();
+      expect(daemon.chats).toHaveLength(0);
+      expect(await message()).toHaveValue("Hello");
+    },
+  );
+
+  test("with nothing loaded, a model with 'Unload not confirmed' is never the default", async () => {
+    const daemon = new FakeDaemon();
+    daemon.models = [fakeModel];
+    daemon.fitList = { models: [], truncated: false, basis: null };
+    daemon.instances = [
+      fakeInstance({
+        id: "i-stuck",
+        state: "stopped",
+        model: "demo-chat",
+        model_name: "Demo Chat 1B",
+        served_name: "demo-chat",
+        ready_at: "2026-01-01T00:00:03Z",
+        failure: { class: "stop", code: FailureStopFailed, message: "Invented.", log_tail: [], advice: null },
+      }),
+    ];
+    const user = userEvent.setup({ delay: null });
+    await renderChat(daemon);
+    await settle();
+
+    expect(await screen.findByRole("button", { name: "Choose a model" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Model: Demo Chat 1B" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    await user.type(await message(), "Hello{Enter}");
+    expect(daemon.starts).toHaveLength(0);
+  });
+
+  test("with nothing loaded, a conversions read that fails does not hold the default back", async () => {
+    const daemon = new FakeDaemon();
+    daemon.models = [fakeModel];
+    daemon.fitList = { models: [], truncated: false, basis: null };
+    // The prep route answers 404 here, as a daemon without it: the default is still offered.
+    await renderChat(daemon);
+    await settle();
+    expect(await screen.findByRole("button", { name: "Model: Demo Chat 1B" })).toBeEnabled();
+  });
+
+  test("when another window starts a load while the list is open, the list closes and the focus goes to the box", async () => {
+    const daemon = readyDaemon();
+    daemon.models = [fakeModel, otherModel];
+    const user = userEvent.setup({ delay: null });
+    await renderChat(daemon);
+    await user.click(await screen.findByRole("button", { name: "Model: Demo Chat 1B" }));
+    expect(screen.getByRole("menu", { name: "Model" })).toBeInTheDocument();
+
+    act(() => {
+      const loading = fakeInstance({
+        id: "i-other-window",
+        state: "loading",
+        model: "other-model",
+        served_name: "other-model",
+        model_name: "Other Chat 3B",
+      });
+      daemon.instances = [loading, ...daemon.instances];
+      daemon.publish("fleet.instance", loading);
+    });
+
+    await waitFor(() => expect(screen.queryByRole("menu", { name: "Model" })).not.toBeInTheDocument());
+    expect(await message()).toHaveFocus();
   });
 });
 

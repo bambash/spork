@@ -856,7 +856,12 @@ export class FakeDaemon {
   /** The state that an unload leaves the instance in: "stopping" while the engine ends, "stopped" when it has ended. */
   unloadTo: "stopping" | "stopped" = "stopping";
   /** The state that a cancel of a queued load leaves the instance in: the real route answers "stopping" while the engine ends. */
-  cancelTo: "stopping" | "stopped" = "stopped";
+  cancelTo: "stopping" | "stopped" | "starting" | "queued-started" = "stopped";
+  /**
+   * While set, a request to end an instance waits for this promise before it answers. A test holds a cancel
+   * with it, to see the page while the cancel is out.
+   */
+  cancelHold: Promise<void> | null = null;
   /**
    * When set, a queued replacement answers "not started", and the unload starts at once after the answer: the
    * list then says "started", as a daemon does when the unload has begun before the page reads the list.
@@ -1403,6 +1408,9 @@ export class FakeDaemon {
     const instance = /^(GET|DELETE) \/api\/v1\/fleet\/instances\/([^/]+)(\/log)?$/.exec(route);
     if (instance) {
       const [, method = "", id = "", log] = instance;
+      if (method === "DELETE" && this.cancelHold !== null) {
+        await this.cancelHold;
+      }
       const onlyQueued = url.searchParams.get(InstanceStopWhileParameter) === InstanceQueued;
       return this.#fleet(() => this.#instance(method, id, log !== undefined, onlyQueued));
     }
@@ -2347,6 +2355,11 @@ export class FakeDaemon {
       }
       // A cancel of a queued load: the load ends, and the replaced model is not unloaded.
       if (instance.state === "queued") {
+        // The answer of a daemon whose unload has begun: nothing is canceled, and the load stays queued.
+        if (this.cancelTo === "queued-started") {
+          const replaces = instance.replaces;
+          return json(200, replaces === undefined ? instance : { ...instance, replaces: { ...replaces, unload: "started" } });
+        }
         return json(202, this.updateInstance(id, { state: this.cancelTo, stopped_at: "2026-01-01T00:10:00Z" }));
       }
       if (["starting", "loading", "ready"].includes(instance.state)) {
