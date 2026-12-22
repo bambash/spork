@@ -494,3 +494,36 @@ func TestSameProgram(t *testing.T) {
 		}
 	}
 }
+
+// An engine that an earlier Spork loaded has no switch in its record. The
+// answer of the question at the take-over sets it, and a false answer keeps
+// a switch that was saved.
+func TestAnEngineTakenOverGetsTheThinkingSwitch(t *testing.T) {
+	readyWith := func(thinkingOff bool) *scriptedEngine {
+		return &scriptedEngine{ready: answers(engine.Readiness{State: engine.StateReady, ContextLength: 4096, ThinkingOff: thinkingOff})}
+	}
+	tests := []struct {
+		name  string
+		saved bool // the switch of the record before the take-over
+		now   bool // the answer of the question at the take-over
+		want  bool
+	}{
+		{"the check says yes", false, true, true},
+		{"the check says no and nothing was saved", false, false, false},
+		{"the check says no and the saved switch stays", true, false, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			first := newHarness(t, scripted(t, readyWith(tc.saved)))
+			ready, _ := readyThenClosed(first)
+			if ready.ThinkingSwitch != tc.saved {
+				t.Fatalf("the switch before the restart = %v, want %v", ready.ThinkingSwitch, tc.saved)
+			}
+
+			second := first.restart(scripted(t, readyWith(tc.now)))
+			if got := second.get(ready.ID); got.State != apitypes.InstanceReady || got.ThinkingSwitch != tc.want {
+				t.Errorf("after the take-over: state %s, switch %v; want ready with the switch %v", got.State, got.ThinkingSwitch, tc.want)
+			}
+		})
+	}
+}

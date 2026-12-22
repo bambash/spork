@@ -22,8 +22,36 @@ type replyWriter interface {
 	begin(u usage) error
 	// token is called for each token.
 	token(text string) error
+	// thinking is called for each token of the thinking, before the text.
+	thinking(text string) error
 	// end is called after the last token.
 	end(truncated bool, u usage) error
+}
+
+// step is one token of a reply: a token of the text, or of the thinking.
+type step struct {
+	text     string
+	thinking bool
+}
+
+// replySteps returns the tokens of the reply to a prompt, in the order that
+// they are written: the thinking first, when the prompt asks for it, then the
+// text. The limit counts both. The second result is true when the limit cut
+// the reply.
+func replySteps(p prompt, limit int) ([]step, bool) {
+	var steps []step
+	if p.think {
+		for _, text := range ThinkingTokens() {
+			steps = append(steps, step{text: text, thinking: true})
+		}
+	}
+	for _, text := range NewReply(p.seed, 0).Tokens {
+		steps = append(steps, step{text: text})
+	}
+	if limit > 0 && len(steps) > limit {
+		return steps[:limit], true
+	}
+	return steps, false
 }
 
 // generate runs one request for text: it waits for a slot, reads the prompt
@@ -68,10 +96,10 @@ func (s *Server) generate(w http.ResponseWriter, r *http.Request, route string, 
 	}
 	s.rememberPrompt(p.tokens)
 
-	reply := NewReply(p.seed, limit)
+	steps, truncated := replySteps(p, limit)
 	err := out.begin(u)
 	decodeStart := s.cfg.Clock.Now()
-	for i, token := range reply.Tokens {
+	for i, st := range steps {
 		if err != nil {
 			break
 		}
@@ -86,12 +114,17 @@ func (s *Server) generate(w http.ResponseWriter, r *http.Request, route string, 
 		if s.exited(s.cfg.Clock.Now()) {
 			panic(http.ErrAbortHandler)
 		}
-		if err = out.token(token); err == nil {
+		if st.thinking {
+			err = out.thinking(st.text)
+		} else {
+			err = out.token(st.text)
+		}
+		if err == nil {
 			u.generated++
 		}
 	}
 	if err == nil {
-		err = out.end(reply.Truncated, u)
+		err = out.end(truncated, u)
 	} else if !stream {
 		// Nothing of a whole reply is written before its end.
 		s.abandon(w, r)

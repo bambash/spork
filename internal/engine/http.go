@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -57,6 +58,18 @@ var ErrNoAnswer = errors.New("the engine does not answer")
 // so the request would carry none, and the refusal of the engine would hide
 // the reason.
 func Get(ctx context.Context, d Doer, ep Endpoint, path string, maxBytes int64) (status int, body []byte, err error) {
+	return ask(ctx, d, ep, http.MethodGet, path, nil, maxBytes)
+}
+
+// Post sends a JSON body to a running engine, and returns the status code and
+// the body. It keeps every rule of Get.
+func Post(ctx context.Context, d Doer, ep Endpoint, path string, send []byte, maxBytes int64) (status int, body []byte, err error) {
+	return ask(ctx, d, ep, http.MethodPost, path, send, maxBytes)
+}
+
+// ask sends one request to a running engine. It holds the rules of Get and
+// Post: the loopback address, the masked key and the body limit.
+func ask(ctx context.Context, d Doer, ep Endpoint, method, path string, send []byte, maxBytes int64) (status int, body []byte, err error) {
 	target, err := url.Parse(ep.URL(path))
 	if err != nil {
 		return 0, nil, fmt.Errorf("read the address of the engine: %w", err)
@@ -67,9 +80,16 @@ func Get(ctx context.Context, d Doer, ep Endpoint, path string, maxBytes int64) 
 	if ep.Key.IsMasked() {
 		return 0, nil, errors.New("the key of the engine is masked: a masked secret holds no key")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), http.NoBody)
+	var reader io.Reader = http.NoBody
+	if method == http.MethodPost {
+		reader = bytes.NewReader(send)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target.String(), reader)
 	if err != nil {
 		return 0, nil, fmt.Errorf("build the request for %s: %w", path, err)
+	}
+	if method == http.MethodPost {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	if key := ep.Key.Reveal(); key != "" {
 		req.Header.Set("Authorization", "Bearer "+key)

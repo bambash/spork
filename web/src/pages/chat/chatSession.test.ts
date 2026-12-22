@@ -625,13 +625,13 @@ describe("ChatSession settings", () => {
     reply(daemon, "Hi");
     const session = sessionOf(made);
 
-    session.setSettings({ instructions: "Be brief.", temperature: 0.5, max_tokens: 20 });
+    session.setSettings({ instructions: "Be brief.", temperature: 0.5, max_tokens: 20, thinking_off: false });
     expect(chats.writes()).toEqual([]);
 
     await session.send("Hello", target);
     await session.close();
     expect(chats.writes()[0]?.body).toMatchObject({
-      settings: { instructions: "Be brief.", temperature: 0.5, max_tokens: 20 },
+      settings: { instructions: "Be brief.", temperature: 0.5, max_tokens: 20, thinking_off: false },
     });
   });
 
@@ -643,7 +643,7 @@ describe("ChatSession settings", () => {
     const session = sessionOf(made, stored.id);
     await session.load();
 
-    const next = { instructions: "Two words.", temperature: 0, max_tokens: null };
+    const next = { instructions: "Two words.", temperature: 0, max_tokens: null, thinking_off: false };
     session.setSettings(next);
     await session.close();
     expect(chats.writes()).toHaveLength(1);
@@ -658,7 +658,7 @@ describe("ChatSession settings", () => {
     const daemon = new FakeDaemon();
     const chats = new FakeChats(daemon);
     const made = await signedIn(daemon, chats);
-    const settings = { instructions: "Keep me.", temperature: 1, max_tokens: 9 };
+    const settings = { instructions: "Keep me.", temperature: 1, max_tokens: 9, thinking_off: false };
     const stored = chats.add({ title: "Stored", revision: 1, settings });
     const session = sessionOf(made, stored.id);
     await session.load();
@@ -674,7 +674,7 @@ describe("ChatSession settings", () => {
     const stored = chats.add({
       title: "Stored",
       revision: 1,
-      settings: { instructions: "Stored.", temperature: 0.2, max_tokens: null },
+      settings: { instructions: "Stored.", temperature: 0.2, max_tokens: null, thinking_off: false },
     });
     reply(daemon, "Fine.");
     const session = sessionOf(made, stored.id);
@@ -705,7 +705,7 @@ describe("ChatSession settings during the first write", () => {
     // The reply ends while the first POST waits, so the reply's own save is already counted.
     const sending = session.send("Hello", target);
     await sending;
-    session.setSettings({ instructions: "Be brief.", temperature: null, max_tokens: null });
+    session.setSettings({ instructions: "Be brief.", temperature: null, max_tokens: null, thinking_off: false });
     release();
     await session.close();
 

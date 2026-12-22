@@ -98,7 +98,7 @@ export class FakeChats {
       created_at: STAMP,
       updated_at: STAMP,
       revision: 1,
-      settings: { instructions: "", temperature: null, max_tokens: null },
+      settings: { instructions: "", temperature: null, max_tokens: null, thinking_off: false },
       messages: [],
       ...change,
       id,
@@ -222,7 +222,7 @@ export class FakeChats {
     const conversation = this.add({
       title: request.title,
       model: request.model ?? "",
-      settings: request.settings ?? { instructions: "", temperature: null, max_tokens: null },
+      settings: request.settings ?? { instructions: "", temperature: null, max_tokens: null, thinking_off: false },
       messages: request.messages ?? [],
       created_at: STAMP,
       updated_at: STAMP,

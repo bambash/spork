@@ -171,7 +171,7 @@ export function firstSteps(input: FirstStepsInput): FirstStepsView {
       done: ready !== null,
       doneText: { key: "home.start.load.done", vars: { model: ready?.model_name ?? "" } },
       todoText: { key: "home.start.load.todo" },
-      action: { key: "action.openServe", href: "/serve" },
+      action: { key: "action.openModels", href: "/models" },
     },
     {
       id: "connect",
