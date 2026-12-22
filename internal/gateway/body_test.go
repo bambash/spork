@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -209,6 +211,106 @@ func TestNewRefusesBadBufferLimit(t *testing.T) {
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("New error = %v, want error: %v", err, tt.wantErr)
 			}
+		})
+	}
+}
+
+// slowRig is a rig with one fake engine and the short body grace, for a body
+// that stops.
+func slowRig(t *testing.T) *rig {
+	t.Helper()
+	e := gatewaytest.NewEngine(t, model, gatewaytest.Key)
+	e.Clock.Free()
+	return newRig(t, []gateway.Target{targetOf("inst-1", model, e, gatewaytest.Key)}, func(o *gateway.Options) {
+		o.BodyLimit = 64 << 10
+		o.BufferLimit = 96 << 10
+		o.BodyGrace = slowGrace
+	})
+}
+
+// refusedRig is a rig whose one target listens nowhere: its port was open and
+// is closed, so the engine refuses every connection.
+func refusedRig(t *testing.T) *rig {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	_ = l.Close()
+	return newRig(t, []gateway.Target{{
+		InstanceID: "inst-1",
+		ModelID:    "org/" + model,
+		Names:      []string{model},
+		Endpoint:   engine.Endpoint{BaseURL: "http://127.0.0.1:" + strconv.Itoa(port), Key: engine.NewSecret(gatewaytest.Key)},
+	}})
+}
+
+// TestTheBudgetIsBackAtZeroAfterEachEnd ends a request in each way that
+// reads a body, and checks that the budget holds nothing once the request is
+// over. The wait is the harness wait, not a sleep.
+func TestTheBudgetIsBackAtZeroAfterEachEnd(t *testing.T) {
+	tests := []struct {
+		name string
+		rig  func(t *testing.T) *rig
+		run  func(t *testing.T, r *rig)
+	}{
+		{"a chunked body over the limit is 413", sharedRig, func(t *testing.T, r *rig) {
+			conn := dial(t, r.port)
+			head := "POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1:" + strconv.Itoa(r.port) +
+				"\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n"
+			// One chunk of one byte more than the limit. The gateway stops
+			// reading at the limit, so nothing is left unread.
+			size := 64<<10 + 1
+			if _, err := io.WriteString(conn, head+strconv.FormatInt(int64(size), 16)+"\r\n"+strings.Repeat("a", size)); err != nil {
+				t.Fatal(err)
+			}
+			resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+			if err != nil {
+				t.Fatalf("read the answer: %v", err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusRequestEntityTooLarge {
+				t.Fatalf("status = %d, want 413", resp.StatusCode)
+			}
+		}},
+		{"a body that stops is 408", slowRig, func(t *testing.T, r *rig) {
+			conn := dial(t, r.port)
+			if _, err := io.WriteString(conn, requestHead(r.port, 100)+"0123456789"); err != nil {
+				t.Fatal(err)
+			}
+			resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+			if err != nil {
+				t.Fatalf("read the answer: %v", err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusRequestTimeout {
+				t.Fatalf("status = %d, want 408", resp.StatusCode)
+			}
+		}},
+		{"a client that leaves during the body", sharedRig, func(t *testing.T, r *rig) {
+			conn := dial(t, r.port)
+			if _, err := io.WriteString(conn, requestHeadAt("/v1/chat/completions", r.port, 60<<10)+strings.Repeat("a", 4<<10)); err != nil {
+				t.Fatal(err)
+			}
+			gatewaytest.Eventually(t, "the body holds its first chunk", func() bool {
+				return gateway.HeldBytes(r.gw) > 0
+			})
+			_ = conn.Close()
+		}},
+		{"an engine that refuses the connection is 502", refusedRig, func(t *testing.T, r *rig) {
+			if resp, _ := r.send(http.MethodPost, "/v1/chat/completions", padded(model, 10)); resp.StatusCode != http.StatusBadGateway {
+				t.Fatalf("status = %d, want 502", resp.StatusCode)
+			}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := tt.rig(t)
+			tt.run(t, r)
+			gatewaytest.Eventually(t, "the budget is back at zero", func() bool {
+				return gateway.HeldBytes(r.gw) == 0
+			})
 		})
 	}
 }

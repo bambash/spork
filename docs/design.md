@@ -475,8 +475,10 @@ reads a good state file. See decision D110.
   seconds, plus the time that its received bytes take at 64 KiB per second. Then the
   gateway answers 408 with the code `request_timeout`.
 - The gateway holds a body once, in chunks, and frees each chunk when the engine has
-  read it. All bodies together have at most 256 MiB. Over that, a request gets 503 with
-  the code `gateway_busy`.
+  sent it to the engine. All bodies together have at most 256 MiB. Over that, a request
+  gets 503 with the code `gateway_busy`. A request that waits for a load, or for a
+  replacement of the model, holds its body for the whole wait, and the body counts against
+  the 256 MiB. A replacement can wait up to 30 minutes.
 
 ## 3. Machine layer
 
@@ -1215,4 +1217,4 @@ edit old rows; supersede them.
 | D108 | 2026-12-22 | Adds to D98. The record of the rights on Linux holds the group. A file whose group or access list cannot be kept stays owner only, unless the group makes no difference. Spork sets the rights only on the file that it wrote: a link, or a file with other content, is not changed. | The rename gives the file the group of the writer. A change by path can reach another file. |
 | D109 | 2026-12-22 | Adds to D98. Undo gives only the rights that the file had before the setup and still has. A file that is owner only as Spork left it gets the first rights back. Undo gives owner-only rights to a file whose restored content has a value in the key field of the tool, or a gateway key anywhere, whatever the record says. A value that the person had in that field before the setup also keeps the file owner only. | A user or a tool can change the rights after the setup. Too closed is safe, too open is not. |
 | D110 | 2026-12-22 | The daemon refuses to start with `state_unreadable` when the state file of the fleet exists and cannot be read. It moves, removes and saves nothing. A damaged file is moved aside, and that start removes no instance folder. | A held file can name an engine that runs. An empty fleet would forget that engine, start a second one beside it, and overwrite the record. A closed fleet would need an unknown state in every service that asks what is loaded. |
-| D111 | 2026-12-22 | The gateway holds a request body once, as a list of chunks that one budget of 256 MiB charges for all requests together. The scan reads the `model` and `stream` fields from the chunks and copies no text longer than 4 KiB. A chunk goes back to the budget when the engine has read it, and the rest goes back when the request ends. A request that does not fit gets 503 with `gateway_busy` at once and does not wait. | A body that is read into one buffer and decoded again copies a prompt about three times. A limit for each request does not bound the memory of many requests. A wait for free budget holds connections, and requests can wait for each other. |
+| D111 | 2026-12-22 | The gateway holds a request body once, as a list of chunks that one budget of 256 MiB charges for all requests together. The scan reads the `model` and `stream` fields from the chunks and copies no text longer than 4 KiB. A chunk goes back to the budget when the gateway has sent it to the engine, and the rest goes back when the request ends. A request that does not fit gets 503 with `gateway_busy` at once and does not wait. | A body that is read into one buffer and decoded again copies a prompt about three times. A limit for each request does not bound the memory of many requests. A wait for free budget holds connections, and requests can wait for each other. |

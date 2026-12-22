@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"bytes"
 	"encoding/json"
 )
 
@@ -17,11 +16,11 @@ type bodyFacts struct {
 }
 
 const (
-	// maxRawKey is the longest key that the scan decodes, with its quotes. A
+	// maxRawKey is the longest key that the scan keeps, with its quotes. A
 	// key that decodes to "model" or "stream" is shorter.
 	maxRawKey = 64
 	// maxRawModel is the longest model text that the scan keeps, with its
-	// quotes. A longer text is not copied, so a large body costs no copy.
+	// quotes. A longer text is not kept, so a large body costs no copy.
 	maxRawModel = 4 << 10
 )
 
@@ -31,12 +30,22 @@ const (
 const longModel = "\x00model text longer than the scan keeps"
 
 // scanner reads the bytes of a body across its chunks. It copies none of
-// them.
+// them, except into the two buffers below, which it reuses for every key and
+// every model field. So its memory does not grow with the number of keys.
 type scanner struct {
 	// chunks are the chunks after chunk.
 	chunks [][]byte
 	chunk  []byte
 	at     int
+
+	// key holds the raw text of the last top-level key. scratch holds the
+	// raw text of a nested key, which is never read.
+	key     []byte
+	scratch []byte
+	// model holds the raw text of the last model field, when it is whole.
+	modelRaw []byte
+	// modelWhole says that the last model field fits in model.
+	modelWhole bool
 }
 
 // load moves to the next chunk that has a byte. It returns false at the end
@@ -103,12 +112,25 @@ func scanBody(chunks [][]byte) (bodyFacts, error) {
 	for {
 		c, ok := s.next()
 		if !ok {
-			return f, nil
+			break
 		}
 		if !isSpace(c) {
 			return bodyFacts{}, errNotJSONObject
 		}
 	}
+	// Every model field was checked to be a text. Only the last one is
+	// decoded, once.
+	if f.named {
+		f.model = longModel
+		if s.modelWhole {
+			name, err := decodedText(s.modelRaw)
+			if err != nil {
+				return bodyFacts{}, err
+			}
+			f.model = name
+		}
+	}
+	return f, nil
 }
 
 // object reads the members of an object whose opening brace is read already.
@@ -126,11 +148,11 @@ func (s *scanner) object(depth int, top *bodyFacts) error {
 		if c != '"' {
 			return errNotJSONObject
 		}
-		keep := 0
+		raw, keep := &s.scratch, 0
 		if top != nil {
-			keep = maxRawKey
+			raw, keep = &s.key, maxRawKey
 		}
-		raw, whole, err := s.text(keep)
+		whole, err := s.text(raw, keep)
 		if err != nil {
 			return err
 		}
@@ -144,9 +166,9 @@ func (s *scanner) object(depth int, top *bodyFacts) error {
 			return err
 		}
 		switch {
-		case top != nil && whole && decodedIs(raw, "model"):
+		case top != nil && whole && keyIs(s.key, "model"):
 			err = s.model(c, depth, top)
-		case top != nil && whole && decodedIs(raw, "stream"):
+		case top != nil && whole && keyIs(s.key, "stream"):
 			// Only the literal true starts with a t, so a value that is
 			// valid and starts with t is true.
 			err = s.value(c, depth)
@@ -180,19 +202,12 @@ func (s *scanner) object(depth int, top *bodyFacts) error {
 func (s *scanner) model(c byte, depth int, top *bodyFacts) error {
 	switch c {
 	case '"':
-		raw, whole, err := s.text(maxRawModel)
+		whole, err := s.text(&s.modelRaw, maxRawModel)
 		if err != nil {
 			return err
 		}
 		top.named = true
-		top.model = longModel
-		if whole {
-			name, err := decodedText(raw)
-			if err != nil {
-				return err
-			}
-			top.model = name
-		}
+		s.modelWhole = whole
 		return nil
 	case '{', '[':
 		return errModelNotText
@@ -213,7 +228,7 @@ func (s *scanner) value(c byte, depth int) error {
 		}
 		return s.container(c, depth+1)
 	case c == '"':
-		_, _, err := s.text(0)
+		_, err := s.text(&s.scratch, 0)
 		return err
 	case c == '-' || isDigit(c):
 		return s.number(c)
@@ -279,36 +294,44 @@ func (t *textBuf) add(c byte) {
 }
 
 // text reads a string whose opening quote is read already, and checks it as
-// encoding/json does. It returns the raw bytes with both quotes when they fit
-// in keep, and whole is then true. With keep 0 it keeps nothing and copies
-// nothing.
-func (s *scanner) text(keep int) ([]byte, bool, error) {
-	t := textBuf{keep: keep}
-	if keep > 0 {
-		// One allocation for the kept bytes: growing the buffer would copy it
-		// several times.
-		t.raw = make([]byte, 0, keep)
+// encoding/json does. When the raw text with both quotes fits in keep, it is
+// written into dst, which is reused, and whole is true. With keep 0 it keeps
+// nothing and allocates nothing.
+func (s *scanner) text(dst *[]byte, keep int) (bool, error) {
+	raw := (*dst)[:0]
+	if keep > 0 && cap(raw) < keep {
+		raw = make([]byte, 0, keep)
 	}
+	t := textBuf{raw: raw, keep: keep}
 	t.add('"')
+	err := s.readText(&t)
+	whole := err == nil && t.n <= t.keep
+	if whole {
+		*dst = t.raw
+	} else {
+		*dst = t.raw[:0]
+	}
+	return whole, err
+}
+
+// readText reads the rest of a string and checks each byte of it.
+func (s *scanner) readText(t *textBuf) error {
 	for {
 		c, ok := s.next()
 		if !ok {
-			return nil, false, errNotJSONObject
+			return errNotJSONObject
 		}
 		switch {
 		case c == '"':
 			t.add(c)
-			if t.n > t.keep {
-				return nil, false, nil
-			}
-			return t.raw, true, nil
+			return nil
 		case c < 0x20:
-			return nil, false, errNotJSONObject
+			return errNotJSONObject
 		case c == '\\':
 			t.add(c)
 			e, ok := s.next()
 			if !ok {
-				return nil, false, errNotJSONObject
+				return errNotJSONObject
 			}
 			t.add(e)
 			switch e {
@@ -317,12 +340,12 @@ func (s *scanner) text(keep int) ([]byte, bool, error) {
 				for range 4 {
 					h, ok := s.next()
 					if !ok || !isHex(h) {
-						return nil, false, errNotJSONObject
+						return errNotJSONObject
 					}
 					t.add(h)
 				}
 			default:
-				return nil, false, errNotJSONObject
+				return errNotJSONObject
 			}
 		default:
 			t.add(c)
@@ -391,14 +414,59 @@ func (s *scanner) word(lit string) error {
 	return nil
 }
 
-// decodedIs reports whether the raw text of a string, with its quotes, decodes
-// to name. A text without an escape is compared in place, without a copy.
-func decodedIs(raw []byte, name string) bool {
-	if bytes.IndexByte(raw, '\\') < 0 {
-		return string(raw[1:len(raw)-1]) == name
+// keyIs reports whether the raw text of a key, with its quotes, decodes to
+// name, which is ASCII. It builds no decoded text: a byte or an escape that is
+// not ASCII cannot match, and a control escape never matches a name.
+func keyIs(raw []byte, name string) bool {
+	body := raw[1 : len(raw)-1]
+	n := 0
+	for j := 0; j < len(body); {
+		var c byte
+		switch {
+		case body[j] != '\\':
+			c = body[j]
+			j++
+		case body[j+1] == 'u':
+			v := hexValue(body[j+2 : j+6])
+			j += 6
+			if v >= 0x80 {
+				return false
+			}
+			c = byte(v)
+		default:
+			c = simpleEscape(body[j+1])
+			j += 2
+		}
+		if c >= 0x80 || n >= len(name) || name[n] != c {
+			return false
+		}
+		n++
 	}
-	text, err := decodedText(raw)
-	return err == nil && text == name
+	return n == len(name)
+}
+
+// simpleEscape returns the byte of an escape that is one character, or 0 for
+// a control character, which no name holds.
+func simpleEscape(e byte) byte {
+	switch e {
+	case '"', '\\', '/':
+		return e
+	}
+	return 0
+}
+
+// hexValue returns the value of four hex digits, which the scan checked.
+func hexValue(h []byte) uint32 {
+	var v uint32
+	for _, c := range h {
+		switch {
+		case isDigit(c):
+			v = v<<4 | uint32(c-'0')
+		default:
+			v = v<<4 | uint32((c|0x20)-'a'+10)
+		}
+	}
+	return v
 }
 
 // decodedText returns the text of a raw string that the scan has checked.

@@ -126,7 +126,13 @@ func checkAgainstReference(t *testing.T, body []byte, chunks [][]byte) {
 	if got.named != refNamed {
 		t.Fatalf("body %q: named = %v, reference %v", body, got.named, refNamed)
 	}
-	if got.model != refName && got.model != longModel {
+	if got.model == longModel {
+		// The scan keeps no text longer than maxRawModel, so it can only give
+		// the marker for such a body and such a name.
+		if len(body) <= maxRawModel || len(refName) <= maxRawModel {
+			t.Fatalf("body %q: the scan keeps no model, reference %q", body, refName)
+		}
+	} else if got.model != refName {
 		t.Fatalf("body %q: model = %q, reference %q", body, got.model, refName)
 	}
 	if want := referenceWantsStream(body); got.stream != want {
@@ -190,7 +196,16 @@ var bodyCases = []struct {
 	{name: "a model nested in an array", body: `{"model":["a"]}`, wantErr: true},
 	{name: "depth at the limit", body: `{"x":` + strings.Repeat("[", maxDepth-1) + strings.Repeat("]", maxDepth-1) + `,"model":"a"}`, want: "a", named: true},
 	{name: "depth over the limit", body: `{"x":` + strings.Repeat("[", maxDepth) + strings.Repeat("]", maxDepth) + `,"model":"a"}`, wantErr: true},
-	{name: "an unclosed nest", body: `{"x":` + strings.Repeat("[", 100000), wantErr: true},
+	{name: "a surrogate pair in a value", body: `{"x":"\ud83d\ude00","model":"a"}`, want: "a", named: true},
+	{name: "a surrogate pair in a key", body: `{"\ud83d\ude00":1,"model":"a"}`, want: "a", named: true},
+	{name: "an escaped slash", body: `{"x":"a\/b","model":"a"}`, want: "a", named: true},
+	{name: "a multi-byte character in a key", body: `{"ключ":1,"model":"a"}`, want: "a", named: true},
+	{name: "an escaped key", body: `{"\u006dodel":"a"}`, want: "a", named: true},
+	{name: "a negative number", body: `{"x":-12.5,"model":"a"}`, want: "a", named: true},
+	{name: "a signed exponent", body: `{"x":1.5E-3,"y":2e+2,"model":"a"}`, want: "a", named: true},
+	{name: "a skipped null", body: `{"x":null,"model":"a"}`, want: "a", named: true},
+	{name: "skipped literals", body: `{"x":true,"y":false,"stream":false,"model":"a"}`, want: "a", named: true},
+	{name: "nested arrays and objects", body: `{"x":[[1,{"a":[]}],{}],"model":"a"}`, want: "a", named: true},
 	{name: "a huge number", body: `{"x":1e999,"model":"a"}`, want: "a", named: true},
 	{name: "a stream", body: `{"stream":true}`, stream: true},
 	{name: "a stream with spaces", body: `{"model":"a","stream": true }`, want: "a", named: true, stream: true},
@@ -274,7 +289,7 @@ func TestScanBodySplitsAtEveryBorder(t *testing.T) {
 				chunks = append(chunks, body[cut:])
 			}
 			got, err := scanBody(chunks)
-			if (err == nil) != (wantErr == nil) || got != want {
+			if !sameClass(err, wantErr) || got != want {
 				t.Fatalf("%s cut at %d: facts %+v, err %v; want %+v, err %v", tt.name, cut, got, err, want, wantErr)
 			}
 		}
@@ -301,7 +316,11 @@ func TestScanBodyDoesNotCopyALargeString(t *testing.T) {
 // chunk and in one-byte chunks.
 func FuzzScanBody(f *testing.F) {
 	for _, tt := range bodyCases {
-		f.Add([]byte(tt.body))
+		// The long cases are kept as table tests. The fuzzer minimizes a long
+		// seed slowly, and that stalls the run.
+		if len(tt.body) <= 1000 {
+			f.Add([]byte(tt.body))
+		}
 	}
 	f.Fuzz(func(t *testing.T, body []byte) {
 		checkAgainstReference(t, body, [][]byte{body})
@@ -310,4 +329,41 @@ func FuzzScanBody(f *testing.F) {
 			t.Errorf("the scan accepted a body that is not JSON: %q", body)
 		}
 	})
+}
+
+// TestScanBodyAllocatesNoBufferForEachKey scans a body with 100,000 repeats of
+// one key, and a body with 100,000 other short keys. The scan reuses one buffer
+// for keys and one for the model value, so its allocations stay under a bound
+// that does not grow with the number of keys.
+func TestScanBodyAllocatesNoBufferForEachKey(t *testing.T) {
+	repeated := []byte(`{` + strings.Repeat(`"model":"m",`, 100000) + `"x":1}`)
+	others := []byte(`{` + strings.Repeat(`"k":1,`, 100000) + `"model":"m"}`)
+	for _, tt := range []struct {
+		name string
+		body []byte
+	}{
+		{"a repeated model key", repeated},
+		{"100,000 other short keys", others},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			allocs := testing.AllocsPerRun(3, func() {
+				if got, err := scanBody([][]byte{tt.body}); err != nil || got.model != "m" {
+					t.Fatalf("facts %+v, err %v", got, err)
+				}
+			})
+			if allocs >= 50 {
+				t.Errorf("the scan allocates %.0f times, want fewer than 50", allocs)
+			}
+		})
+	}
+}
+
+// TestScanBodyRefusesAnUnclosedNest checks a body that nests 100,000 levels
+// and never closes them. The depth limit refuses it before the end.
+func TestScanBodyRefusesAnUnclosedNest(t *testing.T) {
+	body := []byte(`{"x":` + strings.Repeat("[", 100000))
+	checkAgainstReference(t, body, [][]byte{body})
+	if _, err := scanBody([][]byte{body}); !errors.Is(err, errTooDeep) {
+		t.Fatalf("err = %v, want errTooDeep", err)
+	}
 }
