@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 
+import { modelsTabs } from "../pages/models/tabs";
 import { table, translate, type StringKey } from "../strings";
 import { nav, navGroups } from "./nav";
 import { routeById, routes } from "./routes";
@@ -10,10 +11,26 @@ describe("the route registry", () => {
     expect(new Set(routes.map((route) => route.path)).size).toBe(routes.length);
   });
 
-  test("starts every path at the root", () => {
+  test("starts every path at the root, with one part more at most for a tab", () => {
     for (const route of routes) {
-      expect(route.path, route.id).toMatch(/^\/[a-z_-]*$/);
+      expect(route.path, route.id).toMatch(/^\/[a-z_-]*(\/[a-z_-]+)?$/);
     }
+  });
+
+  test("gives every tab of the Models page a route with its id and its path", () => {
+    for (const tab of modelsTabs) {
+      expect(routeById(tab.id)?.path, tab.id).toBe(tab.path);
+    }
+  });
+
+  test("keeps the usage page at /usage, out of the navigation", () => {
+    expect(routeById("usage")?.path).toBe("/usage");
+    expect(nav.some((entry) => entry.route === "usage")).toBe(false);
+  });
+
+  test("keeps the tabs of the Models page out of the navigation", () => {
+    expect(nav.some((entry) => entry.route === "discover")).toBe(false);
+    expect(nav.some((entry) => entry.route === "engines")).toBe(false);
   });
 
   test.each(routes.map((route) => [route.id, route] as const))(
@@ -47,23 +64,12 @@ describe("the route registry", () => {
 });
 
 describe("the navigation registry", () => {
-  test("lists the ten pages in order, with literal labels", () => {
+  test("lists the seven pages in order, with literal labels", () => {
     const labels = nav.map((entry) => {
       const route = routeById(entry.route);
       return route ? translate(route.title, false) : `no route for ${entry.route}`;
     });
-    expect(labels).toEqual([
-      "Home",
-      "Chat",
-      "Models",
-      "Discover",
-      "Engines",
-      "Doctor",
-      "Bench",
-      "Usage",
-      "Integrations",
-      "Settings",
-    ]);
+    expect(labels).toEqual(["Home", "Chat", "Models", "Doctor", "Bench", "Integrations", "Settings"]);
   });
 
   test("shows the same labels with plain speech", () => {

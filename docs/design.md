@@ -1033,10 +1033,11 @@ and scripts are in the binary. It is the same in the native window and in a brow
 |---|---|
 | Home | The loaded model, the numbers of today, usage by day and by model, the gateway address, the inspection grade; the machine vitals and the memory plate one step away |
 | Models | The library: families, variants, details, load and unload, launch settings, effective command line, engine log, idle unload rules |
-| Discover | The catalog with the memory fit of each model, Hugging Face search, downloads |
+| Models: tab Discover | The catalog with the memory fit of each model, Hugging Face search, downloads |
+| Models: tab Engines | Installs, versions, updates, rollback |
+| Usage | The totals of a span, the request log, and the clear of both. Outside the rail: Home links to it |
 | Chat | Talk to a loaded model, with reasoning and images. A list opens the kept conversations |
 | Bench | Benchmarks, history, comparisons |
-| Engines | Installs, versions, updates, rollback |
 | Doctor | The health inspection |
 | Settings | Folders, network, updates, power policy, appearance |
 | About | The licence of Spork, the statement on names, the engines with their sources and licences, and the third-party components with their licence texts |
@@ -1211,4 +1212,5 @@ edit old rows; supersede them.
 | D107 | 2026-12-21 | Adds to D88 and D102. On Linux, Doctor leaves out the checks of Windows facts. It warns about the commit limit only when the overcommit mode was read and is 2. | A check that can only say that the system is not Windows helps no one. With the default mode, a charge above the limit is normal. |
 | D108 | 2026-12-22 | Adds to D98. The record of the rights on Linux holds the group. A file whose group or access list cannot be kept stays owner only, unless the group makes no difference. Spork sets the rights only on the file that it wrote: a link, or a file with other content, is not changed. | The rename gives the file the group of the writer. A change by path can reach another file. |
 | D109 | 2026-12-22 | Adds to D98. Undo gives only the rights that the file had before the setup and still has. A file that is owner only as Spork left it gets the first rights back. Undo gives owner-only rights to a file whose restored content has a value in the key field of the tool, or a gateway key anywhere, whatever the record says. A value that the person had in that field before the setup also keeps the file owner only. | A user or a tool can change the rights after the setup. Too closed is safe, too open is not. |
+| D111 | 2026-12-22 | The rail has seven pages. Discover and Engines are tabs of Models, at `/models/discover` and `/models/engines`. The old addresses redirect, with their query and fragment. Usage leaves the rail and stays at `/usage`. | A new owner must see at once which page to open first. Home shows the usage, but only the Usage page has the request log and the clear. |
 | D110 | 2026-12-22 | The daemon refuses to start with `state_unreadable` when the state file of the fleet exists and cannot be read. It moves, removes and saves nothing. A damaged file is moved aside, and that start removes no instance folder. | A held file can name an engine that runs. An empty fleet would forget that engine, start a second one beside it, and overwrite the record. A closed fleet would need an unknown state in every service that asks what is loaded. |

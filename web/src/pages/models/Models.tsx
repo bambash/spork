@@ -577,16 +577,16 @@ export function Models() {
       action={
         noMainFolder ? (
           <div className={styles.actions}>
-            {noEngine ? <Link href="/engines">{t("action.openEngines")}</Link> : null}
+            {noEngine ? <Link href="/models/engines">{t("action.openEngines")}</Link> : null}
             <Button variant="primary" onClick={chooseFolder}>
               {t("action.chooseModelsFolder")}
             </Button>
-            <Link href="/discover">{t("action.findModel")}</Link>
+            <Link href="/models/discover">{t("action.findModel")}</Link>
           </div>
         ) : (
           <div className={styles.actions}>
-            {noEngine ? <Link href="/engines">{t("action.openEngines")}</Link> : null}
-            <Link href="/discover">{t("action.findModel")}</Link>
+            {noEngine ? <Link href="/models/engines">{t("action.openEngines")}</Link> : null}
+            <Link href="/models/discover">{t("action.findModel")}</Link>
             <Button size="small" onClick={() => setFoldersOpen(true)}>
               {t("action.addFolder")}
             </Button>
@@ -843,7 +843,7 @@ export function Models() {
       {/* Plain, not primary: a Load or an Unload of a row is the action of the page. The header does not compete with it. */}
       {all.length > 0 || jobs.length > 0 ? (
         <PageActions>
-          <Button onClick={() => navigate("/discover")}>{t("action.addModel")}</Button>
+          <Button onClick={() => navigate("/models/discover")}>{t("action.addModel")}</Button>
         </PageActions>
       ) : null}
       <Section title={t("models.list.title")}>

@@ -217,6 +217,7 @@ describe("Home", () => {
     renderHome();
     const about = await openAbout();
     expect(within(about).getByRole("link", { name: "Licence and credits" })).toHaveAttribute("href", "/about");
+    expect(within(about).getByRole("link", { name: "Open the request log" })).toHaveAttribute("href", "/usage");
   });
 
   test("says that the live updates reconnect after a break", async () => {

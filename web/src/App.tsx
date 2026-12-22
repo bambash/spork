@@ -12,6 +12,7 @@ import { NotificationsProvider } from "./notify/NotificationsProvider";
 import { PopupRegion } from "./notify/PopupRegion";
 import { useNotificationsEnabled } from "./notify/notifyData";
 import { ChatDraftProvider } from "./pages/chat/chatDraft";
+import { modelsTabOf } from "./pages/models/tabs";
 import { isActive, useFleet } from "./pages/serve/fleet";
 import { InstanceTicket } from "./pages/serve/InstanceTicket";
 import { NotBuiltYet } from "./pages/NotBuiltYet";
@@ -28,19 +29,26 @@ interface TitledPageProps {
   readonly title: StringKey;
   readonly strapline: StringKey;
   readonly bare?: boolean | undefined;
+  /** The open tab of a page with tabs. It names the browser tab and is read after the title. */
+  readonly tab?: StringKey | undefined;
   readonly children: ReactNode;
 }
 
 // Draws the page header and names the browser tab after the page.
-function TitledPage({ title, strapline, bare, children }: TitledPageProps) {
+function TitledPage({ title, strapline, bare, tab, children }: TitledPageProps) {
   const t = useT();
   const pageTitle = t(title);
-  const documentTitle = t("shell.documentTitle", { page: pageTitle });
+  const tabTitle = tab === undefined ? undefined : t(tab);
+  const documentTitle =
+    tabTitle === undefined
+      ? t("shell.documentTitle", { page: pageTitle })
+      : t("shell.documentTitle.tab", { tab: tabTitle, page: pageTitle });
+  const titlePart = tabTitle === undefined ? undefined : t("shell.titlePart", { tab: tabTitle });
   useEffect(() => {
     document.title = documentTitle;
   }, [documentTitle]);
   return (
-    <Page title={pageTitle} strapline={t(strapline)} bare={bare}>
+    <Page title={pageTitle} strapline={t(strapline)} bare={bare} titlePart={titlePart}>
       <PageBoundary>
         {/* A page can load its code on demand. The header shows at once. */}
         <Suspense fallback={null}>{children}</Suspense>
@@ -51,8 +59,15 @@ function TitledPage({ title, strapline, bare, children }: TitledPageProps) {
 
 function RoutePage({ route }: { readonly route: RouteEntry }) {
   const t = useT();
+  // The tabs of the Models page: the part of the title names the open one, except the first.
+  const tab = modelsTabOf(route.id);
   return (
-    <TitledPage title={route.title} strapline={route.strapline} bare={route.bare}>
+    <TitledPage
+      title={route.title}
+      strapline={route.strapline}
+      bare={route.bare}
+      tab={tab !== undefined && tab.id !== "models" ? tab.label : undefined}
+    >
       {route.element ?? <NotBuiltYet summary={t(route.summary)} />}
     </TitledPage>
   );
@@ -64,6 +79,10 @@ function RoutePage({ route }: { readonly route: RouteEntry }) {
  * next Tab goes into the page. The first page load keeps the browser's own
  * focus. A step through the history keeps the scroll position that the
  * browser restores.
+ *
+ * A tab that opened the address keeps the focus, and the page does not move:
+ * the arrow keys go on from it. Back and Forward leave the focus on the
+ * title, because the tab that has the focus is then no longer open.
  */
 function useFocusOnNavigation(): void {
   const [location] = useLocation();
@@ -95,6 +114,12 @@ function useFocusOnNavigation(): void {
     // The chat page changes its own address while a reply streams, when the
     // daemon gives the ID. That is no navigation: the focus stays in the box.
     if (staysOnPage(from, location)) {
+      throughHistory.current = false;
+      return;
+    }
+    // A tab that opened the address keeps the focus: the arrow keys go on from it, and the page does not move.
+    const focused = document.activeElement;
+    if (focused?.getAttribute("role") === "tab" && focused.getAttribute("aria-selected") === "true") {
       throughHistory.current = false;
       return;
     }
@@ -155,7 +180,12 @@ function Workbench() {
         <LiveShell>
           <Switch>
             {routes.map((route) => (
-              <Route key={route.id} path={`${route.path}${route.params ?? ""}`} nest={route.nest ?? false}>
+              // The tabs of the Models page share one key: the tab list stays mounted, so the pressed tab keeps the focus.
+              <Route
+                key={modelsTabOf(route.id) === undefined ? route.id : "models"}
+                path={`${route.path}${route.params ?? ""}`}
+                nest={route.nest ?? false}
+              >
                 <RoutePage route={route} />
               </Route>
             ))}

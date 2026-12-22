@@ -1,0 +1,10 @@
+.tabs {
+  max-width: var(--content-max);
+}
+
+/* A narrow window: a smaller gap keeps the three tabs in one row. */
+@media (max-width: 40rem) {
+  .tabs > [role="tablist"] {
+    column-gap: var(--space-4);
+  }
+}

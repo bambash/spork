@@ -5,6 +5,7 @@ import { useT, type Translate } from "../../strings";
 import { Card } from "../../ui/Card";
 import { Command } from "../../ui/Command";
 import { formatAmount, formatPercent } from "../../ui/format";
+import { Link } from "../../ui/Link";
 import { Notice } from "../../ui/Notice";
 import { Section } from "../../ui/Section";
 import { Spinner } from "../../ui/Spinner";
@@ -144,6 +145,9 @@ export function TodayNumbers({ today }: { readonly today: UseQueryResult<TodayUs
       <Notice kind="info" title={t("usage.history.off.title")}>
         <p>{t("home.today.off")}</p>
         <Command command={HISTORY_ON_COMMAND} label={t("usage.history.off.command")} />
+        <p>
+          <Link href="/usage">{t("home.usage.log")}</Link>
+        </p>
       </Notice>
     );
   } else {
