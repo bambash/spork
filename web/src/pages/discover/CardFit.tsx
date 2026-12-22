@@ -21,6 +21,10 @@ export interface CatalogFitState {
   readonly reading: boolean;
   /** The key of the instances that are active. A change asks for new numbers. */
   readonly loaded: string;
+  /** The read of the list failed. The section stays and says that the fit is not known. */
+  readonly failed: boolean;
+  /** When the list was read, in milliseconds. Numbers from before it belong to an earlier list. */
+  readonly readAt: number;
 }
 
 /**
@@ -53,11 +57,22 @@ export function FitWord({ label }: { readonly label: string | null }) {
  * The memory fit of one catalog variant: a closed section whose button shows the
  * label of the current list. One press opens the numbers, which are read then.
  * The label never comes from the numbers. While a read runs, an open section
- * keeps the numbers of the earlier key, so its height stays. The section shows
- * nothing when the page has no list, when the variant has no download source,
- * or when a truncated list has no entry for the variant.
+ * keeps the numbers from before the read, so its height stays and new numbers
+ * never show beside Checking…. The section shows nothing when the page does not
+ * check the fit, when the variant has no download source, when the route is
+ * missing, or when a truncated list has no entry for the variant. After a failed
+ * read the section stays and reads as not known.
  */
-export function CardFit({ variant, fit }: { readonly variant: CatalogVariant; readonly fit: CatalogFitState | null }) {
+export function CardFit({
+  variant,
+  fit,
+  forModel,
+}: {
+  readonly variant: CatalogVariant;
+  readonly fit: CatalogFitState | null;
+  /** Ends the name of the button: the model of the card. */
+  readonly forModel: string;
+}) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const list = fit?.list;
@@ -65,25 +80,32 @@ export function CardFit({ variant, fit }: { readonly variant: CatalogVariant; re
   const label = entry?.label ?? null;
   const reason = entry?.unavailable ?? null;
   const answer = useCatalogFitAnswer(variant.id, open && label !== null, fit?.loaded ?? "");
+  // The numbers that the section keeps during a read. The state is set in the render, as Disclosure does.
+  const [held, setHeld] = useState<FitAnswer | undefined>(undefined);
+  const reading = fit?.reading ?? false;
+  const answerData: FitAnswer | undefined = answer.data?.model === variant.id ? answer.data : undefined;
+  const current = answerData !== undefined && (!answer.isPlaceholderData || answer.isFetching);
+  const settled = label !== null && !answer.isError && current ? answerData : undefined;
+  // While the list is read, the section keeps the numbers from before the read, so new numbers never show beside Checking….
+  if (!reading && held !== settled) {
+    setHeld(settled);
+  }
+  const shown = reading ? held : settled;
+  // The numbers on screen are older than the list: the label waits for the new ones.
+  const renewing = shown !== undefined && answer.isFetching && answer.dataUpdatedAt < (fit?.readAt ?? 0);
 
   if (fit === null || variant.download === null) {
     return null;
   }
-  if (list === undefined && !fit.checking) {
+  if (list === undefined && !fit.checking && !fit.failed) {
     return null;
   }
   if (list?.truncated === true && entry === undefined) {
     return null;
   }
 
-  // The numbers show only for a label of the list. An earlier answer shows only while a read is under way.
-  // A failed read shows no numbers.
-  const answerData: FitAnswer | undefined = answer.data?.model === variant.id ? answer.data : undefined;
-  const current = answerData !== undefined && (!answer.isPlaceholderData || fit.reading || answer.isFetching);
-  const shown = label !== null && !answer.isError && current ? answerData : undefined;
-
   const status: ReactNode =
-    list === undefined || fit.reading ? (
+    reading || renewing ? (
       <span className={styles.fitWord}>{t("serve.fit.checking")}</span>
     ) : (
       <FitWord label={label} />
@@ -94,7 +116,7 @@ export function CardFit({ variant, fit }: { readonly variant: CatalogVariant; re
 
   let body: ReactNode;
   if (list === undefined) {
-    body = <p className={styles.quiet}>{t("setup.model.fit.checking")}</p>;
+    body = <p className={styles.quiet}>{t(fit.failed ? "catalog.fit.listFailed" : "setup.model.fit.checking")}</p>;
   } else if (label === null) {
     body = <p className={styles.quiet}>{reason === null ? t("catalog.fit.noFacts") : catalogFitReason(t, reason)}</p>;
   } else {
@@ -103,7 +125,7 @@ export function CardFit({ variant, fit }: { readonly variant: CatalogVariant; re
         <p className={styles.quiet}>{t("catalog.fit.basis")}</p>
         {shown?.basis === "before_load" ? <p className={styles.quiet}>{t("serve.fit.basis.before_load")}</p> : null}
         {shown === undefined ? null : <FitTrail answer={shown} limits={limits} />}
-        {answer.isError ? (
+        {answer.isError && !reading ? (
           <Notice kind="failure" live title={t("catalog.fit.failed")}>
             {messageOf(t, answer.error)}
           </Notice>
@@ -115,7 +137,14 @@ export function CardFit({ variant, fit }: { readonly variant: CatalogVariant; re
   }
 
   return (
-    <Disclosure label={t("catalog.fit.title")} status={status} open={open} onOpenChange={setOpen} lazy>
+    <Disclosure
+      label={t("catalog.fit.title")}
+      status={status}
+      nameSuffix={forModel}
+      open={open}
+      onOpenChange={setOpen}
+      lazy
+    >
       <div className={styles.fitBody}>{body}</div>
     </Disclosure>
   );

@@ -51,7 +51,7 @@ async function findCatalog(): Promise<HTMLElement> {
 /** Opens the measured speeds of each variant of the catalog, which sit in closed disclosures. */
 async function openSpeeds(catalog: HTMLElement): Promise<void> {
   const user = userEvent.setup();
-  for (const button of within(catalog).queryAllByRole("button", { name: "Measured speeds" })) {
+  for (const button of within(catalog).queryAllByRole("button", { name: /^Measured speeds/ })) {
     if (button.getAttribute("aria-expanded") === "false") {
       await user.click(button);
     }
@@ -195,7 +195,7 @@ describe("the catalog on the Discover tab", () => {
     await renderDiscover(daemonWith("hub", "catalog"));
     const catalog = await findCatalog();
     const variant = within(catalog).getByRole("article", { name: "Q4_K_M, GGUF" });
-    const button = within(variant).getByRole("button", { name: "Measured speeds" });
+    const button = within(variant).getByRole("button", { name: "Measured speeds for Heron 7B, Q4_K_M, GGUF" });
     expect(button).toHaveAttribute("aria-expanded", "false");
     expect(within(variant).queryByRole("table", { hidden: false })).not.toBeInTheDocument();
     await user.click(button);

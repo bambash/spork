@@ -34,6 +34,12 @@ func (s *Server) handleModelSettings(w http.ResponseWriter, r *http.Request) {
 		writeFleetError(w, err, "Spork could not read the launch settings of the engine.")
 		return
 	}
+	// The panel shows the message, not an empty form, while the saved
+	// settings cannot be read.
+	if settings.SavedUnread != nil {
+		writeFailure(w, settings.SavedUnread, "Spork could not read the launch settings of the engine.")
+		return
+	}
 	WriteJSON(w, http.StatusOK, settingsResponse(settings))
 }
 

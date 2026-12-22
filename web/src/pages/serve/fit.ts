@@ -185,6 +185,11 @@ export function labelWord(t: Translate, label: string): string {
   return wordOf(t, labelWords, label, unknownWord);
 }
 
+/** Reports whether the page has a name for the limit. */
+export function isKnownLimit(code: string): boolean {
+  return Object.prototype.hasOwnProperty.call(limitNameWords, code);
+}
+
 /** The sentence of a limit with its status, or the fallback sentence. */
 export function limitSentence(t: Translate, code: string, status: string): string {
   const byStatus = Object.prototype.hasOwnProperty.call(limitWords, code) ? limitWords[code] : undefined;

@@ -203,6 +203,11 @@ func (m *Manager) CheckLoad(ctx context.Context, modelID string) error {
 	if running {
 		return nil
 	}
+	// A load on demand reads the saved settings of the model. It is refused
+	// before the gateway drains the model that runs.
+	if err := m.saved.known(); err != nil {
+		return err
+	}
 	if prepBusy {
 		return prepLoadError(modelID, m.clock.Now())
 	}

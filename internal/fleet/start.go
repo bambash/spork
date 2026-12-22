@@ -78,6 +78,13 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 	if found.model.Kind.IsDraft() {
 		return apitypes.Instance{}, 0, errModelIsDraft(req.Model)
 	}
+	// A start reads the saved settings of the model. While the file cannot be
+	// read, the start is refused before the place is reserved, so nothing
+	// stops. Explicit settings do not skip the check: the saved ones would be
+	// merged with them or replaced.
+	if err := m.saved.known(); err != nil {
+		return apitypes.Instance{}, 0, err
+	}
 	// A copy that does not know the architecture refuses the start before the
 	// place is reserved, so nothing stops. The request may skip the check.
 	if !req.IgnoreUnsupported {

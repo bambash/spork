@@ -158,7 +158,7 @@ func TestSavedSettingsStayWithinTheSizeOfTheFile(t *testing.T) {
 	}
 }
 
-func TestSavedSettingsFromAFileThatCannotBeRead(t *testing.T) {
+func TestSavedSettingsFromADamagedFileAreMovedAside(t *testing.T) {
 	tests := []struct {
 		name    string
 		content []byte
@@ -178,8 +178,12 @@ func TestSavedSettingsFromAFileThatCannotBeRead(t *testing.T) {
 			if len(s.models) != 0 {
 				t.Errorf("holds %d models, want none", len(s.models))
 			}
-			if !strings.Contains(logs.String(), "cannot be read") {
+			if !strings.Contains(logs.String(), "is damaged") {
 				t.Errorf("log = %q, want the reason", logs.String())
+			}
+			aside, _ := filepath.Glob(filepath.Join(dir, "model-settings.unreadable-*.json"))
+			if len(aside) != 1 {
+				t.Errorf("the files moved aside = %d, want 1", len(aside))
 			}
 			if err := s.set("demo-alder-3b", engine.Options{"context": engine.Int(4096)}); err != nil {
 				t.Fatalf("set: %v", err)

@@ -5,6 +5,7 @@
 
 import { keepPreviousData, useQuery, type UseQueryResult } from "@tanstack/react-query";
 
+import { ApiError } from "../../api/errors";
 import { useApiClient, useSessionState } from "../../api/provider";
 import {
   FitUnavailableEngineNotChecked,
@@ -15,7 +16,7 @@ import {
 } from "../../api/types.gen";
 import { type Translate } from "../../strings";
 import { FIT_SETTLING_MS, unavailableSentence } from "../serve/fit";
-import { isActive } from "../serve/fleet";
+import { isActive, isNotAvailable } from "../serve/fleet";
 
 /** The name of the fit model in the features of the meta. */
 export const FIT_FEATURE = "fit";
@@ -42,18 +43,18 @@ export function loadedKey(instances: readonly Instance[]): string {
 /**
  * Reads GET /api/v1/catalog/fit while signed in and enabled. loaded is part of
  * the key, so the page asks again when the active instances change. A daemon
- * without the route gives an error, and the page shows no label. keepShown
- * keeps the list of the earlier key on screen until the new list answers. The
- * cards use it, so an open section keeps its height. Setup does not use it.
+ * without the route gives an error, and the page shows no label. The list of
+ * the earlier key stays on screen until the new list answers, so an open
+ * section keeps its height and Setup keeps its first pick.
  */
-export function useCatalogFit(enabled: boolean, loaded: string, keepShown: boolean): UseQueryResult<FitListResponse> {
+export function useCatalogFit(enabled: boolean, loaded: string): UseQueryResult<FitListResponse> {
   const client = useApiClient();
   const state = useSessionState();
   return useQuery({
     queryKey: [CATALOG_FIT_KEY, loaded],
     queryFn: ({ signal }) => client.request<FitListResponse>("GET", "/catalog/fit", { signal }),
     enabled: state.kind === "signedIn" && enabled,
-    ...(keepShown ? { placeholderData: keepPreviousData } : {}),
+    placeholderData: keepPreviousData,
     staleTime: Number.POSITIVE_INFINITY,
     // A kept answer of an earlier load would show again when the key returns.
     gcTime: 0,
@@ -86,6 +87,11 @@ export function useCatalogFitAnswer(id: string, enabled: boolean, loaded: string
     refetchOnWindowFocus: false,
     retry: false,
   });
+}
+
+/** Reports whether the daemon does not have the route of the labels. The cards then show no section. */
+export function isFitMissing(error: unknown): boolean {
+  return isNotAvailable(error) || (error instanceof ApiError && error.status === 404);
 }
 
 /** The words of a list entry that has no label: why the page shows no label. */
