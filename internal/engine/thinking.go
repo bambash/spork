@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -51,6 +52,13 @@ type templateReply struct {
 // "low": when "none" renders the same as "low", the model has no switch, only
 // a lower level.
 //
+// A template that only prints the effort as a word, with no rule for "none",
+// does not obey the switch: its three prompts differ in that word alone. The
+// check answers false for it. When the "none" prompt equals the "low" prompt
+// with one word "low" changed to "none", the model has no switch. The change
+// must be at one place only: a block that "none" removes or changes is a
+// switch.
+//
 // Every failure is false: the route is missing, the engine does not answer,
 // or the answer is not a prompt. A refused "low" is true, because the check
 // then has no proof that the two levels are the same. The check never changes
@@ -74,7 +82,34 @@ func TakesThinkingOff(ctx context.Context, d Doer, ep Endpoint) bool {
 	if status != http.StatusOK {
 		return true
 	}
-	return low != off
+	if low == off || printsOnlyTheWord(low, off) {
+		return false
+	}
+	return true
+}
+
+// maxWordOccurrences bounds the search for the word of the effort in a
+// prompt. A prompt of the check is short, so the search stops early.
+const maxWordOccurrences = 64
+
+// printsOnlyTheWord reports whether off is low with one occurrence of the
+// word "low" changed to "none". It tries each occurrence, so a "low" inside
+// another word cannot hide the one that is the effort.
+func printsOnlyTheWord(low, off string) bool {
+	found := 0
+	for start := 0; found < maxWordOccurrences; {
+		at := strings.Index(low[start:], effortLow)
+		if at < 0 {
+			return false
+		}
+		at += start
+		found++
+		if low[:at]+EffortNone+low[at+len(effortLow):] == off {
+			return true
+		}
+		start = at + len(effortLow)
+	}
+	return false
 }
 
 // renderTemplate asks the engine for the prompt of the check with an effort.

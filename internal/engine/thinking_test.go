@@ -6,7 +6,9 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -95,6 +97,38 @@ func TestTakesThinkingOff(t *testing.T) {
 			sent:    []string{wantPlainBody, wantOffBody, wantLowBody},
 		},
 		{
+			name:    "a template that only prints the effort word has no switch",
+			answers: map[string]answer{"": promptAnswer("Reasoning: medium"), "none": promptAnswer("Reasoning: none"), "low": promptAnswer("Reasoning: low")},
+			want:    false,
+			sent:    []string{wantPlainBody, wantOffBody, wantLowBody},
+		},
+		{
+			name: "none changes a block as well as the word: a switch",
+			answers: map[string]answer{"": promptAnswer("Reasoning: medium <think>"), "none": promptAnswer("Reasoning: none"),
+				"low": promptAnswer("Reasoning: low <think>")},
+			want: true,
+			sent: []string{wantPlainBody, wantOffBody, wantLowBody},
+		},
+		{
+			name: "none removes a block as well as the word: a switch",
+			answers: map[string]answer{"": promptAnswer("Reasoning: medium <think>"), "none": promptAnswer("Reasoning: none <think></think>"),
+				"low": promptAnswer("Reasoning: low <think>")},
+			want: true,
+			sent: []string{wantPlainBody, wantOffBody, wantLowBody},
+		},
+		{
+			name:    "letters of low in other words do not hide a word-only template",
+			answers: map[string]answer{"": promptAnswer("follow the flow: medium"), "none": promptAnswer("follow the flow: none"), "low": promptAnswer("follow the flow: low")},
+			want:    false,
+			sent:    []string{wantPlainBody, wantOffBody, wantLowBody},
+		},
+		{
+			name:    "letters of low in other words do not make a switch look like a word-only template",
+			answers: map[string]answer{"": promptAnswer("follow the flow <think>"), "none": promptAnswer("follow the flow"), "low": promptAnswer("follow the flow <think>")},
+			want:    true,
+			sent:    []string{wantPlainBody, wantOffBody, wantLowBody},
+		},
+		{
 			name:    "a refused low is not the same as none",
 			answers: map[string]answer{"": promptAnswer("think"), "none": promptAnswer("off"), "low": {status: http.StatusBadRequest, body: `{}`}},
 			want:    true,
@@ -178,5 +212,32 @@ func TestTakesThinkingOffRefusesWhatPostRefuses(t *testing.T) {
 		if TakesThinkingOff(context.Background(), noCalls{t}, ep) {
 			t.Errorf("the check says yes for %q", ep.BaseURL)
 		}
+	}
+}
+
+// A canceled context ends the check at once. The engine blocks the first
+// request until the test releases it, and cancels the context while the
+// request waits, so the check must send no second request.
+func TestTakesThinkingOffStopsWhenTheContextEnds(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	release := make(chan struct{})
+	var asked atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		cancel()
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+
+	ep := Endpoint{BaseURL: srv.URL, Key: NewSecret(testKey)}
+	if TakesThinkingOff(ctx, srv.Client(), ep) {
+		t.Error("a canceled check gives a switch")
+	}
+	if n := asked.Load(); n != 1 {
+		t.Errorf("the engine got %d requests, want 1", n)
 	}
 }

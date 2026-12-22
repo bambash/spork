@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/bambash/spork/internal/engine"
@@ -195,11 +196,21 @@ func TestReadyReportsTheThinkingSwitch(t *testing.T) {
 // A loading model is not checked. The switch is only known in the answer that
 // says ready.
 func TestReadyDoesNotCheckAModelThatLoads(t *testing.T) {
-	srv := httptest.NewServer(page(http.StatusServiceUnavailable, healthBody(false, true, "40", "")))
+	var templates atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/apply-template" {
+			templates.Add(1)
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(healthBody(false, true, "40", "")))
+	}))
 	defer srv.Close()
 	got, err := New(Options{}).Ready(context.Background(), engine.Endpoint{BaseURL: srv.URL, Key: engine.NewSecret(testKey)})
 	if err != nil || got.State != engine.StateLoading || got.ThinkingOff {
 		t.Errorf("readiness = %+v, error = %v; want loading with no switch", got, err)
+	}
+	if n := templates.Load(); n != 0 {
+		t.Errorf("the check sent %d requests to the template route while the model loads, want none", n)
 	}
 }
 

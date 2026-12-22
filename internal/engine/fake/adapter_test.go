@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -925,7 +926,16 @@ func TestReadyReportsTheThinkingSwitch(t *testing.T) {
 			if tc.ready {
 				clock.Advance(srv.load)
 			}
-			ts := listen(t, srv)
+			// The listener counts the requests to the template route. A model
+			// that loads must get none.
+			var templates atomic.Int32
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == pathTemplate {
+					templates.Add(1)
+				}
+				srv.ServeHTTP(w, r)
+			}))
+			t.Cleanup(ts.Close)
 			ep := engine.NewEndpoint("127.0.0.1", portOf(t, ts), engine.NewSecret(testKey))
 			got, err := New(AdapterOptions{}).Ready(t.Context(), ep)
 			if err != nil {
@@ -937,6 +947,9 @@ func TestReadyReportsTheThinkingSwitch(t *testing.T) {
 			}
 			if got.State != wantState || got.ThinkingOff != tc.want {
 				t.Errorf("readiness = %+v, want state %s and ThinkingOff %v", got, wantState, tc.want)
+			}
+			if !tc.ready && templates.Load() != 0 {
+				t.Errorf("the check sent %d requests to the template route while the model loads, want none", templates.Load())
 			}
 		})
 	}
