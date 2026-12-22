@@ -237,6 +237,9 @@ type Manager struct {
 	cancel context.CancelFunc
 	// work counts the watchers and the starts that are under way.
 	work sync.WaitGroup
+	// copySearch runs one search for an engine copy at a time for the fit of
+	// the catalog. It has its own lock and never takes m.mu.
+	copySearch copySearch
 
 	// saveMu lets one goroutine at a time write the state file, so the file
 	// that is written last holds the newest state. It guards no memory.
