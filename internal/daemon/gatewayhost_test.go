@@ -485,6 +485,7 @@ func TestAPutWithValuesThatTheConfigRefusesSavesNothing(t *testing.T) {
 		{"a host name", "localhost", 7790, "invalid_host", "host"},
 		{"a name of a machine", "gateway.example", 7790, "invalid_host", "host"},
 		{"another loopback address", "127.0.0.2", 7790, "invalid_host", "host"},
+		{"an address with a zone", "fe80::1%eth0", 7790, "invalid_host", "host"},
 		{"port 0", "127.0.0.1", 0, "port_out_of_range", "port"},
 		{"the control port", "127.0.0.1", portOf(r.info.ControlAddr), "ports_equal", "port"},
 		{"port 80", "127.0.0.1", 80, "port_http_default", "port"},

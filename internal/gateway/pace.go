@@ -11,8 +11,10 @@ import (
 const bodyRate = 64 << 10
 
 // readStep is the most that one read asks for. The reader of a chunked body
-// can wait for more bytes inside one read, so a small step keeps the idle
-// limit close to the last byte.
+// waits inside one read until the step is full or a chunk of the client ends.
+// So the idle limit asks such a body for one step and not for one byte. One
+// step in 30 seconds is about 2.2 KiB per second, far below bodyRate. A smaller
+// step would cost every fast body more reads and more deadlines.
 const readStep = 64 << 10
 
 // pacedBody reads a request body and moves the read deadline of the
@@ -27,7 +29,8 @@ type pacedBody struct {
 	now   func() time.Time
 	start time.Time
 	grace time.Duration
-	// idle is how long one read may wait for a byte.
+	// idle is how long one read may take. A body with a length needs one byte
+	// in that time. A chunked body needs a whole step, or the end of a chunk.
 	idle time.Duration
 	got  int64
 }

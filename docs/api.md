@@ -46,8 +46,12 @@ The gateway removes your key before it passes a request on, and adds the key of 
 ### Request rules
 
 - The body is a JSON object, at most 64 MiB. Send `Content-Type: application/json`.
+- The gateway reads a body with `Transfer-Encoding: chunked` in steps of at most 64 KiB, and each
+  step has 30 seconds. A step also ends when a chunk ends. A step that takes longer gets
+  `request_timeout`, even while bytes arrive.
 - The request head has at most 100 header lines.
-- The gateway passes only the query name `beta` to an engine. It drops every other name.
+- The gateway passes only the query name `beta` to an engine. It drops every other name. It also
+  drops a whole pair that holds a `;`, so `?beta=true;x=1` sends no query.
 - A request from a web page is refused: the gateway answers no `OPTIONS` request and refuses a
   foreign `Origin`.
 - The `Host` header must name an address that the gateway holds. On a network address, use the IP

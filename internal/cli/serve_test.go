@@ -20,6 +20,7 @@ func TestServeRefusesSettingsWithProblems(t *testing.T) {
 		"control port 80 in the config":                                {"[control]\nport = 80\n", []string{"--gateway-port=0"}, config.CodePortHTTPDefault},
 		"a port out of range":                                          {"", []string{"--control-port=70000"}, config.CodePortOutOfRange},
 		"a loopback host that the gateway does not hold in the config": {"[gateway]\nhost = \"127.0.0.2\"\n", []string{"--gateway-port=0"}, config.CodeInvalidHost},
+		"a gateway host with a zone in the config":                     {"[gateway]\nhost = \"fe80::1%eth0\"\nlan = true\n", []string{"--gateway-port=0"}, config.CodeInvalidHost},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

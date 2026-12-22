@@ -7,8 +7,10 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -151,6 +153,51 @@ func TestNoReadDeadlineWithoutABody(t *testing.T) {
 	h.ServeHTTP(withBody, req)
 	if len(withBody.deadlines) == 0 {
 		t.Error("a request with a body set no read deadline")
+	}
+}
+
+// TestOneStepOfAChunkedBodyHasOneDeadline: one Read sets one read deadline,
+// and it returns the bytes of one step. The source gives one byte at a time,
+// so a read of a chunked body ends at the end of a chunk or at the step, and
+// not at one byte.
+func TestOneStepOfAChunkedBodyHasOneDeadline(t *testing.T) {
+	tests := []struct {
+		name    string
+		body    string
+		chunked bool
+		want    int
+	}{
+		{"a body with a length", strings.Repeat("x", 100), false, 1},
+		{"chunks of one byte", strings.Repeat("1\r\na\r\n", 100) + "0\r\n\r\n", true, 1},
+		{"one chunk of 100 bytes", "64\r\n" + strings.Repeat("x", 100) + "\r\n0\r\n\r\n", true, 100},
+		{"one chunk of two steps", "20000\r\n" + strings.Repeat("x", 128<<10) + "\r\n0\r\n\r\n", true, readStep},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var r io.Reader = iotest.OneByteReader(strings.NewReader(tt.body))
+			if tt.chunked {
+				r = httputil.NewChunkedReader(r)
+			}
+			w := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+			p := &pacedBody{
+				r:     r,
+				rc:    http.NewResponseController(w),
+				now:   time.Now,
+				start: time.Now(),
+				grace: 30 * time.Second,
+				idle:  30 * time.Second,
+			}
+			n, err := p.Read(make([]byte, 256<<10))
+			if err != nil && !errors.Is(err, io.EOF) {
+				t.Fatal(err)
+			}
+			if n != tt.want {
+				t.Errorf("one read gave %d bytes, want %d", n, tt.want)
+			}
+			if len(w.deadlines) != 1 {
+				t.Errorf("one read set %d deadlines, want 1", len(w.deadlines))
+			}
+		})
 	}
 }
 
