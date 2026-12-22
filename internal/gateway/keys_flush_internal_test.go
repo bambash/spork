@@ -39,8 +39,8 @@ func newFlushKeys(t *testing.T, clock func() time.Time, logw io.Writer) (*Keys, 
 	dir := t.TempDir()
 	h := &heldFile{}
 	k := NewKeys(KeysOptions{Dir: dir, Now: clock, Logger: slog.New(slog.NewTextHandler(logw, nil))})
-	k.usedOpts = store.FileOptions{Damaged: store.ReplaceDamaged, Now: clock, ReadFile: h.read}
-	k.usedFile = store.NewFile(filepath.Join(dir, usedFileName), k.usedOpts)
+	opts := store.FileOptions{Damaged: store.ReplaceDamaged, Now: clock, ReadFile: h.read}
+	k.usedFile = store.NewFile(filepath.Join(dir, usedFileName), opts)
 	return k, h, dir
 }
 
