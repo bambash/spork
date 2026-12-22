@@ -25,7 +25,7 @@ const (
 // them.
 func programFile(t *testing.T, names ...string) string {
 	t.Helper()
-	content := []byte("\x01\x02junk")
+	content := []byte("\x01\x02junk\x00")
 	for _, n := range append([]string{anchorArch, knownArch}, names...) {
 		content = append(content, n...)
 		content = append(content, 0)

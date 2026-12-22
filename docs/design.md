@@ -581,8 +581,10 @@ occurrence wins.
 The same holds for environment variables that an engine reads as flags.
 
 An adapter can name the program files that hold the architecture names of a copy, and names
-that every release holds. Spork reads the files and runs nothing. A name that is absent means
-that the copy cannot load the model. Every other result means that Spork cannot tell.
+that every release holds. Spork reads the files and runs nothing. It trusts the files only when
+one of them holds every one of these names, each as a text of its own. A name that is then absent
+from all files means that the copy cannot load the model. Every other result means that Spork
+cannot tell.
 
 Adapters are held in a registry that the daemon builds. There is no global registry, so
 a test builds its own with the fake engine alone. Every adapter passes one shared
@@ -1241,3 +1243,4 @@ edit old rows; supersede them.
 | D114 | 2026-12-22 | Adds to D110. A file that was not read is unknown, and no store writes over it. The daemon starts without it: a store refuses a change, or keeps new entries in memory and joins them later. This decision adds no other file that stops a start; the state file of the fleet still does. Rejected: a refused start for every store, and a save under a new name. | A held file is a passing state. A usage file must not keep a person out of a model. |
 | D115 | 2026-12-22 | Adds to D101. A load on demand finds its engine copy and checks the architecture before the gateway waits for the replies of the loaded model. Only the copy that the start takes can refuse the load; the copy that the model list assumes cannot. The start checks again. | A drain holds new requests back from the loaded model for up to 30 seconds, and a refusal after it disturbs replies for nothing. A search for a copy can take seconds, so the gateway reads the place again after it. |
 | D116 | 2026-12-22 | Adds to D98. Spork writes a gateway key into a settings file only after it proved that a file in that folder can be owner only. Without the proof, Apply is refused before the key exists. No confirmation goes around it. | A key in a file that other accounts can read is no secret. A list of file systems gets old, and a new file shows what the volume does. `spork launch` needs no key in a file. |
+| D118 | 2026-12-22 | Changes D101. A copy counts as readable only when one program file holds every anchor, each as a text of its own. A name in any file still counts as known. The anchors of llama.cpp do not occur in the tokenizer or chat-template sources of b13595 that were read. | Anchors that are spread over files, or that are the ends of other texts, do not prove that the table is there. If a release moved the table, every real name would read as absent. |
