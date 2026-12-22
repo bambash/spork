@@ -483,7 +483,7 @@ export function Engines() {
   const cardRepo = useEngineRepository(cardId, cardId !== "");
   const cardReleases = useEngineReleases(cardId, cardId !== "");
   const cardInstalls = useEngineInstalls(cardId, cardId !== "");
-  // The features say whether a card reads at all, so nothing is settled before they are known. A failed read counts as settled: it adds no lines to the card.
+  // The features say whether a card reads at all, so nothing is settled before they are known. A failed read counts as settled: nothing more comes from it.
   const answered = (read: { readonly isSuccess: boolean; readonly isError: boolean }): boolean => read.isSuccess || read.isError;
   const cardReads = !installs || card === undefined || (answered(cardRepo) && answered(cardReleases) && answered(cardInstalls));
   const cardSettled = answered(meta) && answered(models) && cardReads;
