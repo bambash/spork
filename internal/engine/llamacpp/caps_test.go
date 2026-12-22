@@ -22,9 +22,15 @@ func TestArchitectureTable(t *testing.T) {
 	if !slices.Equal(table.Files, want) {
 		t.Errorf("files = %v, want %v", table.Files, want)
 	}
-	for _, a := range []string{"llama", "qwen2", "gemma2", "phi3"} {
-		if !slices.Contains(table.Anchors, a) {
-			t.Errorf("anchors %v lack %q", table.Anchors, a)
+	wantAnchors := []string{"gemma2", "qwen2moe", "mamba", "starcoder2", "nomic-bert", "gptneox"}
+	if !slices.Equal(table.Anchors, wantAnchors) {
+		t.Errorf("anchors = %v, want %v", table.Anchors, wantAnchors)
+	}
+	// Names that the tokenizer or a chat template also uses, or that a linker
+	// stores as the end of a longer text, are no anchors.
+	for _, a := range []string{"llama", "qwen2", "phi3", "bert", "gpt2", "falcon"} {
+		if slices.Contains(table.Anchors, a) {
+			t.Errorf("anchors %v hold %q, which is no anchor", table.Anchors, a)
 		}
 	}
 }

@@ -55,8 +55,10 @@ func isArchitectureByte(b byte) bool {
 type ArchitectureTable struct {
 	// Files are absolute paths. A file that does not exist is left out.
 	Files []string
-	// Anchors are names that every release of the engine knows. When one is
-	// not found, the files do not hold the table in a form that Spork reads.
+	// Anchors are names that every release of the engine knows, each shorter
+	// than MaxArchitectureBytes. One file must hold all of them, each as a text
+	// of its own. Without such a file, the copy does not hold the table in a
+	// form that Spork reads.
 	Anchors []string
 }
 
@@ -84,7 +86,9 @@ type architectureCopy struct {
 	stamps []fileStamp
 	// found has every name that a scan has read. The value is true when the
 	// name was found.
-	found      map[string]bool
+	found map[string]bool
+	// unreadable is true when no file holds every anchor. A name that is
+	// absent then gives an unknown answer, and a name that is present is known.
 	unreadable bool
 }
 
@@ -121,6 +125,10 @@ func (r *ArchitectureReader) entry(key string) *architectureCopy {
 // Missing returns the names that the copy does not hold. known is false when
 // the reader cannot tell, and then the list is empty. It runs no program.
 //
+// A name that any file holds is never missing, even when the files do not hold
+// the table. A name that is absent is missing only when one file holds every
+// anchor. Every other absent name gives an unknown answer.
+//
 // Each copy has its own lock for its check and its scan, so a scan of one
 // copy blocks no answer of another. A second caller for the same copy waits
 // for the first and reads its answer. A caller whose context ends while it
@@ -139,7 +147,9 @@ func (r *ArchitectureReader) Missing(ctx context.Context, e Engine, inst Install
 		return nil, false
 	}
 	for _, a := range table.Anchors {
-		if !ValidArchitecture(a) {
+		// A longer anchor cannot be told from the end of a longer text, because
+		// the scan keeps only the last MaxArchitectureBytes bytes of a text.
+		if !ValidArchitecture(a) || len(a) >= MaxArchitectureBytes {
 			return nil, false
 		}
 	}
@@ -156,14 +166,10 @@ func (r *ArchitectureReader) Missing(ctx context.Context, e Engine, inst Install
 	}
 	defer func() { <-c.busy }()
 
-	same := sameStamps(c.stamps, stamps)
-	if same && c.unreadable {
-		return nil, false
-	}
 	// base is what the cache holds for these files. Nothing else is read
 	// from the cache, and nothing is stored before the scan is complete.
 	base := c.found
-	if !same {
+	if !sameStamps(c.stamps, stamps) {
 		base = make(map[string]bool)
 	}
 	var order []string
@@ -176,12 +182,10 @@ func (r *ArchitectureReader) Missing(ctx context.Context, e Engine, inst Install
 			}
 		}
 	}
-	need(table.Anchors)
 	need(wanted)
 	if len(base)+len(order) > maxArchitectureNames {
 		base = make(map[string]bool)
 		seen, order = make(map[string]bool), nil
-		need(table.Anchors)
 		need(wanted)
 	}
 
@@ -190,7 +194,8 @@ func (r *ArchitectureReader) Missing(ctx context.Context, e Engine, inst Install
 		for _, n := range order {
 			want[n] = false
 		}
-		if err := r.scanFiles(ctx, stamps, want); err != nil {
+		trusted, err := r.scanFiles(ctx, stamps, table.Anchors, want)
+		if err != nil {
 			return nil, false
 		}
 		again, ok := statArchitectureFiles(table.Files)
@@ -205,40 +210,42 @@ func (r *ArchitectureReader) Missing(ctx context.Context, e Engine, inst Install
 		for name, v := range want {
 			found[name] = v
 		}
-		unreadable := false
-		for _, a := range table.Anchors {
-			if !found[a] {
-				unreadable = true
-			}
-		}
-		c.stamps, c.found, c.unreadable = stamps, found, unreadable
-		if unreadable {
-			return nil, false
-		}
+		c.stamps, c.found, c.unreadable = stamps, found, !trusted
 	}
 
 	for _, n := range wanted {
-		if !c.found[n] {
-			missing = append(missing, n)
+		if c.found[n] {
+			continue
 		}
+		// An absent name is missing only in a copy whose table Spork reads.
+		if c.unreadable {
+			return nil, false
+		}
+		missing = append(missing, n)
 	}
 	return missing, true
 }
 
-// scanFiles reads every file of the copy into want. It returns an error when
-// a file cannot be opened, when it cannot be read to its end, when it does
-// not have the size of its stamp, and when ctx ends.
-func (r *ArchitectureReader) scanFiles(ctx context.Context, stamps []fileStamp, want map[string]bool) error {
+// scanFiles reads every file of the copy into want. It reports whether one
+// file holds every anchor, each as a text of its own. It returns false and an
+// error when a file cannot be opened, when it cannot be read to its end, when
+// it does not have the size of its stamp, and when ctx ends.
+func (r *ArchitectureReader) scanFiles(ctx context.Context, stamps []fileStamp, anchors []string, want map[string]bool) (bool, error) {
 	open := r.open
 	if open == nil {
 		open = openArchitectureFile
 	}
+	trusted := false
 	for _, s := range stamps {
+		whole := make(map[string]bool, len(anchors))
+		for _, a := range anchors {
+			whole[a] = false
+		}
 		f, err := open(s.path)
 		if err != nil {
-			return err
+			return false, err
 		}
-		n, err := scanNames(ctx, f, want)
+		n, err := scanNames(ctx, f, want, whole)
 		if cerr := f.Close(); err == nil {
 			err = cerr
 		}
@@ -246,10 +253,23 @@ func (r *ArchitectureReader) scanFiles(ctx context.Context, stamps []fileStamp, 
 			err = errShortRead
 		}
 		if err != nil {
-			return err
+			return false, err
+		}
+		if allSet(whole) {
+			trusted = true
 		}
 	}
-	return nil
+	return trusted, nil
+}
+
+// allSet reports whether every value of m is true.
+func allSet(m map[string]bool) bool {
+	for _, v := range m {
+		if !v {
+			return false
+		}
+	}
+	return true
 }
 
 // validArchitectureNames returns the valid names of a list, once each and in
@@ -310,7 +330,10 @@ func sameStamps(a, b []fileStamp) bool {
 // because a linker can store a short text as the end of a longer one. That
 // can only cause silence. A name that is followed by another byte than NUL
 // does not count.
-func scanNames(ctx context.Context, r io.Reader, want map[string]bool) (int64, error) {
+//
+// whole holds the anchors. An anchor counts only when it is a text of its own,
+// because the end of a longer text is no sign of a table. whole may be nil.
+func scanNames(ctx context.Context, r io.Reader, want, whole map[string]bool) (int64, error) {
 	buf := make([]byte, architectureBlock)
 	var tail [MaxArchitectureBytes]byte
 	var total int64
@@ -332,6 +355,9 @@ func scanNames(ctx context.Context, r io.Reader, want map[string]bool) (int64, e
 				n++
 			case b == 0 && n >= 2:
 				run := tail[:n]
+				if _, ok := whole[string(run)]; ok {
+					whole[string(run)] = true
+				}
 				for name, found := range want {
 					if !found && len(name) <= n && string(run[n-len(name):]) == name {
 						want[name] = true
