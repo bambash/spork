@@ -1019,6 +1019,7 @@ func cloneSnapshot(snap apitypes.Instance) apitypes.Instance {
 	snap.SettingSources = maps.Clone(snap.SettingSources)
 	snap.LeftOut = slices.Clone(snap.LeftOut)
 	snap.Replaces = clonePtr(snap.Replaces)
+	snap.StopUnconfirmed = clonePtr(snap.StopUnconfirmed)
 	if snap.Failure != nil {
 		failure := *snap.Failure
 		failure.LogTail = append([]string{}, failure.LogTail...)

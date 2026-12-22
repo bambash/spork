@@ -331,11 +331,7 @@ func (m *Manager) unloadReplaced(ctx context.Context, w *instance, evict string)
 
 	if evict != "" {
 		if err := m.stopFor(ctx, evict, ""); err != nil {
-			m.mu.Lock()
-			old := m.findLocked(evict)
-			stuck := old != nil && old.stopErr != nil
-			m.mu.Unlock()
-			if stuck {
+			if m.stuck(evict) {
 				return errUnconfirmed(evict)
 			}
 			return err

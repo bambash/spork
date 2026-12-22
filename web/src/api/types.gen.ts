@@ -3948,6 +3948,14 @@ export interface Instance {
    * for a load that replaces none.
    */
   replaces?: InstanceReplaces;
+  /**
+   * StopUnconfirmed is set while Spork cannot confirm that the engine of
+   * this instance has ended. The state is then stopped or failed, and Spork
+   * starts no model until a stop of this instance works. It is left out for
+   * every other instance. It does not depend on the code of Failure: an
+   * instance that failed on its own keeps its code.
+   */
+  stop_unconfirmed?: InstanceStopUnconfirmed;
 }
 /**
  * InstanceReplaces is the loaded model that a load replaces.
@@ -3970,6 +3978,28 @@ export interface InstanceReplaces {
    */
   unload: ReplaceUnload;
 }
+/**
+ * InstanceStopUnconfirmed says what is known about an engine whose end Spork
+ * could not confirm.
+ */
+export interface InstanceStopUnconfirmed {
+  /**
+   * Retrying says that a stop of the instance runs again now.
+   */
+  retrying: boolean;
+  /**
+   * Message names the cause, the processes that may still run, how to check
+   * them, and the next step, for people to read.
+   */
+  message: string;
+}
+/**
+ * BusyReasonStopUnconfirmed is the value of the detail "reason" of CodeBusy
+ * when a load is refused because Spork could not confirm that the engine of
+ * the named instance has ended. Every other refusal with CodeBusy has no
+ * reason.
+ */
+export const BusyReasonStopUnconfirmed = "stop_unconfirmed";
 /**
  * ReplaceUnload is how far the unload of the replaced model is: one of the
  * ReplaceUnload constants.
@@ -4129,6 +4159,7 @@ export const FailureEndedWhileAway = "ended_while_away";
  * FailureStopFailed: Spork could not confirm that the engine process
  * ended. The process may still run, and no other model starts until a
  * stop of this instance confirms the end. The state is stopped.
+ * Instance.StopUnconfirmed says whether that is still so.
  */
 export const FailureStopFailed = "stop_failed";
 /**
@@ -4875,7 +4906,8 @@ export interface ModelSettingsRequest {
  * could not confirm the end of the engine of an instance: that engine
  * may still use the memory, and a stop of that instance tries again.
  * The detail names the instance as "instance", unless its start is so
- * new that it has no ID yet. The status is 409.
+ * new that it has no ID yet. The detail "reason" is then
+ * BusyReasonStopUnconfirmed. The status is 409.
  */
 export const CodeBusy = "busy";
 /**

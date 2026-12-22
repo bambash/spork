@@ -396,8 +396,19 @@ func (m *Manager) restored(saved savedInstance) *instance {
 		restored:  true,
 		done:      make(chan struct{}),
 	}
+	// The flag of the state file decides. The message of the wire is kept when
+	// the record has one; a record of an earlier version has only the message
+	// of its failure.
+	message := ""
+	if u := in.snap.StopUnconfirmed; u != nil {
+		message = u.Message
+	} else if f := in.snap.Failure; f != nil {
+		message = f.Message
+	}
 	if saved.StopUnconfirmed {
-		in.stopErr = errEarlierStopFailed
+		in.setUnconfirmed(errEarlierStopFailed, message)
+	} else {
+		in.setUnconfirmed(nil, "")
 	}
 	if in.snap.Failure != nil && in.snap.Failure.LogTail == nil {
 		in.snap.Failure.LogTail = []string{}
@@ -476,7 +487,7 @@ func (m *Manager) endRestored(in *instance, why string) {
 			// then fail, as it does for a group that is not empty. One try
 			// is all: the daemon must start.
 			gone = false
-			in.stopErr = err
+			in.setUnconfirmed(err, m.unconfirmedText(in, err))
 			failure.Code = apitypes.FailureStopFailed
 			failure.Message = stopFailedMessage(in.identity.PID, err)
 			log.Warn("the fleet could not stop an engine of the daemon before this one; the process may still run",
@@ -491,7 +502,7 @@ func (m *Manager) endRestored(in *instance, why string) {
 		ended = end.ended
 		if end.err != nil {
 			gone = false
-			in.stopErr = end.err
+			in.setUnconfirmed(end.err, m.unconfirmedText(in, end.err))
 			failure.Code = apitypes.FailureStopFailed
 			failure.Message = stopFailedMessage(end.pid, end.err)
 		}
@@ -526,7 +537,7 @@ const endedWithEarlierBoot = "The process of the engine ended with the earlier r
 func (m *Manager) endedBeforeBoot(in *instance) {
 	const message = endedAwayMessage
 	if in.stopErr != nil {
-		in.stopErr = nil
+		in.setUnconfirmed(nil, "")
 		if in.snap.Failure != nil && in.snap.Failure.Code != apitypes.FailureStopFailed {
 			// The instance failed on its own, and no stop ran after the restart
 			// of the system. The message says only how the process ended.
@@ -586,7 +597,7 @@ func (m *Manager) confirmRestored(in *instance) {
 		default:
 			// One try is all: the daemon must start. A stop of the instance
 			// tries again.
-			in.stopErr = err
+			in.setUnconfirmed(err, m.unconfirmedText(in, err))
 			log.Warn("the fleet could not stop an engine whose end an earlier daemon could not confirm; the process may still run",
 				"error", err.Error())
 			return
@@ -596,13 +607,13 @@ func (m *Manager) confirmRestored(in *instance) {
 	if !alive {
 		end := m.endTree(context.Background(), in)
 		if end.err != nil {
-			in.stopErr = end.err
+			in.setUnconfirmed(end.err, m.unconfirmedText(in, end.err))
 			return
 		}
 		ended = end.ended
 	}
 	message = withEndNotes(message, ended, unchecked)
-	in.stopErr = nil
+	in.setUnconfirmed(nil, "")
 	confirmEndLocked(in, code, message)
 	m.removeFiles(in)
 	log.Info("an engine whose end an earlier daemon could not confirm has ended")
