@@ -10,7 +10,7 @@ import { engineLicence } from "../../about/notices";
 import { LicenceLine } from "../../engines/LicenceLine";
 import { purposeKey } from "../../engines/engineData";
 import { ReleaseAction, ReleaseDialogs, useReleaseFlow } from "../../engines/ReleaseAction";
-import { hasNoRepository, offersReleases, useEngineRepository } from "../../engines/repoData";
+import { hasNoRepository, offersReleases, useEngineRepository, useReleaseChannel } from "../../engines/repoData";
 import { messageOf } from "../../serve/Serve";
 import { isNotAvailable } from "../../serve/fleet";
 import { SETUP_ENGINE } from "../setupData";
@@ -68,8 +68,7 @@ function ChannelReport({
   readonly engineId: string;
   readonly onAnswer: (engineId: string, channel: boolean) => void;
 }) {
-  const repo = useEngineRepository(engineId);
-  const channel = repo.data?.has_channel === true;
+  const channel = useReleaseChannel(engineId);
   useEffect(() => {
     onAnswer(engineId, channel);
   }, [engineId, channel, onAnswer]);
