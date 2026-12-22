@@ -241,7 +241,7 @@ effect. A change on a page of the workbench takes effect as the page says.
 | `control.host` | `127.0.0.1` | The address of the workbench and the control API: `127.0.0.1` for this machine only, or `0.0.0.0` for every IPv4 address of the machine. `0.0.0.0` serves other devices over HTTPS. It needs `control.lan` and a workbench password. |
 | `control.port` | `8765` | The port of the workbench and the control API. |
 | `control.lan` | `false` | Allows a `control.host` that other machines reach. |
-| `gateway.host` | `127.0.0.1` | The IP address of the gateway: `127.0.0.1`, `::1`, an IP address of this machine, or `0.0.0.0`. An address that other machines reach needs `gateway.lan` and an API key. |
+| `gateway.host` | `127.0.0.1` | The IP address of the gateway: `127.0.0.1`, `::1`, another address of this machine that is not loopback, or `0.0.0.0`. An address that other machines reach needs `gateway.lan` and an API key. |
 | `gateway.port` | `7775` | The port of the gateway. |
 | `gateway.lan` | `false` | Allows a `gateway.host` that other machines reach. |
 | `gateway.load_on_demand` | `true` | Lets a request for a model that is not loaded load it. |
