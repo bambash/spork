@@ -113,6 +113,32 @@ func TestWatchEndMarksTheEndOfTheBody(t *testing.T) {
 	}
 }
 
+// watchEnd removes the CORS headers of the engine, with or without a flow in
+// the context of the request, and keeps the other headers.
+func TestWatchEndRemovesCORSHeaders(t *testing.T) {
+	withFlow := httptest.NewRequest(http.MethodPost, "/", nil).WithContext(context.WithValue(context.Background(), flowKey{}, &flow{}))
+	withoutFlow := httptest.NewRequest(http.MethodPost, "/", nil)
+	for name, req := range map[string]*http.Request{"with a flow": withFlow, "without a flow": withoutFlow} {
+		h := http.Header{}
+		h.Set("Access-Control-Allow-Origin", "*")
+		h.Set("Access-Control-Allow-Credentials", "true")
+		h.Set("Access-Control-Expose-Headers", "X-Engine-Header")
+		h.Set("X-Engine-Header", "stays")
+		res := &http.Response{StatusCode: http.StatusOK, Request: req, Header: h, Body: io.NopCloser(strings.NewReader(""))}
+		if err := watchEnd(res); err != nil {
+			t.Fatalf("%s: watchEnd: %v", name, err)
+		}
+		for key := range res.Header {
+			if strings.HasPrefix(key, "Access-Control-") {
+				t.Errorf("%s: the header %s stayed", name, key)
+			}
+		}
+		if got := res.Header.Get("X-Engine-Header"); got != "stays" {
+			t.Errorf("%s: X-Engine-Header = %q, want it to stay", name, got)
+		}
+	}
+}
+
 func TestTheEndMarkerOfEachAPI(t *testing.T) {
 	tests := []struct {
 		route, event string
