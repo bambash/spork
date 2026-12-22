@@ -16,6 +16,7 @@ import {
   isPinned,
   lastAutoUnload,
   lastComeback,
+  leftRunning,
   loadingInstance,
   readyInstance,
   withoutDrafts,
@@ -95,10 +96,43 @@ describe("canUnload", () => {
     ["stopped", null, false],
     ["stopped", "stop_failed", true],
     ["stopped", "daemon_restarted", false],
+    ["stopped", "left_running", false],
     ["failed", null, false],
   ])("for the state %s with failure %s", (state, code, expected) => {
     const failure = code === null ? null : { class: "unknown", code, message: "", log_tail: [], advice: null };
     expect(canUnload(fakeInstance({ state, failure }))).toBe(expected);
+  });
+});
+
+describe("leftRunning", () => {
+  const left = (id: string) =>
+    fakeInstance({
+      id,
+      state: "stopped",
+      failure: { class: "unknown", code: "left_running", message: "", log_tail: [], advice: null },
+    });
+
+  test("is empty for an empty fleet", () => {
+    expect(leftRunning([])).toEqual([]);
+  });
+
+  test("finds a left process behind a ready instance", () => {
+    const one = left("i-left0001");
+    expect(leftRunning([fakeInstance({ id: "i-ready", state: "ready" }), one])).toEqual([one]);
+  });
+
+  test("finds every left process", () => {
+    const one = left("i-left0001");
+    const two = left("i-left0002");
+    expect(leftRunning([one, two])).toEqual([one, two]);
+  });
+
+  test("ignores an instance that ended while the daemon was away", () => {
+    const ended = fakeInstance({
+      state: "stopped",
+      failure: { class: "unknown", code: "ended_while_away", message: "", log_tail: [], advice: null },
+    });
+    expect(leftRunning([ended])).toEqual([]);
   });
 });
 
