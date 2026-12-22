@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -99,6 +100,49 @@ func TestTheSavedDefaultCountsAgainWhenTheRecordsCanBeRead(t *testing.T) {
 	}
 	if inst.Root != def {
 		t.Errorf("Installation after the records can be read = %q, want the saved default %q", inst.Root, def)
+	}
+}
+
+// probeHook is an engine whose first probe runs once before it probes. The test
+// uses it to make the record file readable during a search.
+type probeHook struct {
+	engine.Engine
+	once func()
+}
+
+func (h *probeHook) Probe(ctx context.Context, dir string) (engine.Installation, error) {
+	if fn := h.once; fn != nil {
+		h.once = nil
+		fn()
+	}
+	return h.Engine.Probe(ctx, dir)
+}
+
+// TestACopyFoundBeforeTheRecordsWereReadIsNotKept: the records are unknown when a
+// search starts, and they become readable during it. The copy that the search
+// found has no saved default, so it is not kept: the next call takes the default.
+func TestACopyFoundBeforeTheRecordsWereReadIsNotKept(t *testing.T) {
+	ctx := t.Context()
+	installs, recordsFile, saved, now, _, def := unreadInstalls(t)
+	installs.engines = []engine.Engine{&probeHook{Engine: installs.engines[0], once: func() {
+		*now = now.Add(2 * time.Second)
+		if err := os.Remove(recordsFile); err != nil {
+			t.Error(err)
+		}
+		if err := os.WriteFile(recordsFile, saved, 0o600); err != nil {
+			t.Error(err)
+		}
+	}}}
+
+	if _, _, err := installs.Installation(ctx, engine.Fake); err != nil {
+		t.Fatalf("Installation while the records become readable: %v", err)
+	}
+	inst, _, err := installs.Installation(ctx, engine.Fake)
+	if err != nil {
+		t.Fatalf("second Installation: %v", err)
+	}
+	if inst.Root != def {
+		t.Errorf("second Installation = %q, want the saved default %q", inst.Root, def)
 	}
 }
 

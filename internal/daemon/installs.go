@@ -138,6 +138,10 @@ func (f *foundInstalls) Installation(ctx context.Context, id engine.ID) (engine.
 	if adapter == nil {
 		return engine.Installation{}, engine.Capabilities{}, fmt.Errorf("find a copy of the engine %q: %w", id, fleet.ErrNotInstalled)
 	}
+	// The search reads the default copy from the records. When the records were
+	// unknown before the search, the copy was found without the default and is
+	// not kept, also when the records are read during the search or after it.
+	unknown := f.records.Known() != nil
 	in, ok, err := f.search(ctx, adapter)
 	if err != nil {
 		return engine.Installation{}, engine.Capabilities{}, fmt.Errorf("find a copy of the engine %q: %w", id, err)
@@ -145,10 +149,7 @@ func (f *foundInstalls) Installation(ctx context.Context, id engine.ID) (engine.
 	if !ok {
 		return engine.Installation{}, engine.Capabilities{}, fmt.Errorf("find a copy of the engine %q: no folder holds a copy that can run: %w", id, fleet.ErrNotInstalled)
 	}
-	// While the records are unknown, the search did not know the default
-	// copy. Such a copy is not kept, so the next start searches again, with
-	// the default, once the records can be read.
-	if f.records.Known() != nil {
+	if unknown {
 		return in.Installation, in.Capabilities, nil
 	}
 	f.found[id] = in
