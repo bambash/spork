@@ -92,7 +92,7 @@ Actions builds the release files.
 | `.release-please-manifest.json` | The version of the last release. `0.0.0` means that there is no release yet. |
 | `CHANGELOG.md` | The changes of each release. release-please writes it. Do not edit it by hand. |
 | `.github/workflows/release-please.yaml` (`Release Please`) | On each push to `main` that changes more than documents: keeps the release pull request up to date. After the merge of that pull request, it makes the tag and the release and starts `Release`. |
-| `.github/workflows/release.yaml` (`Release`) | Checks the tag, builds the release files, attests them, uploads them to the release, and starts `Site`. |
+| `.github/workflows/release.yaml` (`Release`) | Checks the tag, builds the release files, scans them with Microsoft Defender, attests them, uploads them to the release, and starts `Site`. |
 
 ### Version numbers
 
@@ -158,6 +158,7 @@ Do these steps once, before the first release.
 6. Watch `Release` in **Actions**. When it passes, the release holds every file in
    [The release files](#the-release-files), and `Site` runs on `main`, so rtxspork.com
    shows the new version.
+   If `Scan with Microsoft Defender` fails, follow [A flagged build](#a-flagged-build).
 7. [Check the files](#check-the-files-of-a-release).
 
 If the last step of `Release Please` fails, start `Release` yourself:
@@ -182,6 +183,7 @@ The jobs of `Release`:
 | Check the tag | every run | Reads the version from the tag. Refuses a tag that is not `v<major>.<minor>.<patch>` with an optional `-<pre-release>`, and a tag on a commit that is not on `main`. Checks the notices, runs `go vet`, and tests the release scripts. The full checks ran on the pull request that brought the commit to `main`. |
 | Repository visibility | every run | Reads whether the repository is public. |
 | Build the release files | every run | Builds the workbench and `spork.exe`, packs the archive, and writes the winget manifest, the bill of materials and `SHA256SUMS`. Keeps them for 14 days as the workflow artifact `release-files`. |
+| Scan with Microsoft Defender | every run | Updates Microsoft Defender on a Windows 11 on Arm runner, checks that it finds a test file, and scans the archive and `spork.exe`. A detection or a scan error stops the attestation and the upload. |
 | Attest the build provenance | a tag, in a public repository | Attests each release file. |
 | Upload to the release | a tag | Uploads the files to the release of the tag. When a person pushed the tag, it makes the release first, as a pre-release when the version has a pre-release part. |
 | Rebuild the site | a tag without a pre-release part | Starts `Site` on `main`. |
@@ -189,6 +191,65 @@ The jobs of `Release`:
 No job of `Release` uses a cache, because the workflow publishes. The build job has read
 access only. Only the attestation job can get a token that signs, so no npm package that
 the build runs can sign a file.
+
+### The antivirus scan
+
+The job `Scan with Microsoft Defender` runs `MpCmdRun.exe` of the runner image with
+definitions that are at most one day old. It needs no secret and no account.
+
+| Question | Answer |
+|---|---|
+| What a clean scan proves | Defender on the runner, with the definitions of that time, does not flag these bytes when it reads them. |
+| What it does not prove | That Defender on the machine of a user does the same. That machine can have later definitions. It also checks the program while it runs, and asks the cloud about new files. |
+| What leaves the runner | Metadata of the files, such as hashes and sizes, to the cloud service of Defender. The job turns the submission of samples off. |
+
+To scan a build without a release, run `Release` on a branch, as
+[Build the files without a release](#build-the-files-without-a-release) says.
+
+### A flagged build
+
+release-please makes the release before the files exist. When the scan fails, the release is
+visible and has no files. Do these steps in this order:
+
+1. Read the output of the failed step. Exit code 2 means a detection or a scan error. When the
+   output names no threat, run the failed job again:
+
+   ```
+   gh run rerun <run id> --failed --repo bambash/spork
+   ```
+
+2. For a detection, mark the release as a pre-release. The latest release is then the one before
+   it, for the site and for the update check of Spork:
+
+   ```
+   gh release edit v<version> --prerelease --repo bambash/spork
+   ```
+
+3. Find out whether the detection is right. Read the changes since the last release, and look at
+   new dependencies first. If the build holds something that nobody can explain, stop. Treat it as
+   a security problem.
+4. Get the flagged files. The run keeps them for 14 days. Defender on your machine can remove the
+   download. Do not turn the protection off for it: use a Linux machine.
+
+   ```
+   gh run download <run id> --name release-files --repo bambash/spork
+   ```
+
+5. Report the false detection at <https://www.microsoft.com/wdsi/filesubmission> as a software
+   developer. It needs a Microsoft account. Give the detection name and the version of the
+   definitions from the output of the job. Wait for the final determination.
+6. When Microsoft has corrected the detection, run the failed job again, as in step 1. It scans the
+   same bytes with new definitions. After 14 days, start a new run for the tag instead.
+7. When the run passes, make the release the latest one, and build the site again:
+
+   ```
+   gh release edit v<version> --prerelease=false --latest --repo bambash/spork
+   gh workflow run site.yaml --ref main --repo bambash/spork
+   ```
+
+Do not upload the files by hand, and do not change the build only to get another verdict. When the
+next version is ready first, release it, and leave the flagged version as a pre-release without
+files.
 
 ### Check the files of a release
 
