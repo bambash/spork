@@ -241,6 +241,83 @@ machine is busy, most often with the load of a model, which can make Windows pag
 - When `spork start` fails, it prints what the daemon wrote, and the path of the start log,
   `logs\daemon-start.log`. The daemon log is `logs\daemon.log` in the home folder.
 
+## An antivirus program removes `spork.exe`
+
+**Symptoms.**
+
+- `spork.exe` disappears from its folder, or Spork stops with no error.
+- Microsoft Defender shows **Threats found**, and **Protection history** lists `spork.exe`.
+
+**Cause.** Microsoft Defender decided that the file is malware, and moved it to quarantine. The
+release is not signed, and [the Go FAQ](https://go.dev/doc/faq) says that antivirus programs often
+flag Go programs by mistake. A detection name that ends in `!ml` comes from a machine-learning
+model.
+
+Do not turn off the protection, and do not exclude a folder from it. Do these steps in this order.
+
+### Check the download
+
+1. Open **Windows Security**, then **Virus & threat protection**, then **Protection history**.
+   Select the entry, and write down the detection name.
+2. Compare the SHA-256 of `spork-windows-arm64.zip` with its line in `SHA256SUMS`, as
+   [Download a release](guide/install.md#download-a-release) says. If the zip file is gone too,
+   download both files again from the
+   [Releases page](https://github.com/bambash/spork/releases).
+3. Continue only if the checksums match. If they differ, delete the download, and leave the file in
+   quarantine.
+
+| Result | What it means |
+|---|---|
+| The checksums match | You have the file that the release holds. It does not prove that the file is harmless. |
+| The checksums differ | The download is damaged, or it is not the file of the release. |
+| You built `spork.exe` yourself | No published checksum exists for your build. |
+
+To check also that the release workflow of Spork built the zip file, run this command with the
+[GitHub CLI](https://cli.github.com):
+
+```
+gh attestation verify spork-windows-arm64.zip --repo bambash/spork
+```
+
+### Get the program back
+
+1. In **Windows Security**, open **Virus & threat protection**. Under **Virus & threat protection
+   updates**, select **Protection updates**, then **Check for updates**. Newer definitions can
+   correct a false detection.
+2. Unpack the zip file that you checked again:
+
+   ```
+   Expand-Archive .\spork-windows-arm64.zip -DestinationPath spork -Force
+   ```
+
+3. Run `spork start`. Your settings, engines, and models are in other folders, so they are still
+   there.
+
+If Defender removes the file again, [report it](#report-the-detection), and wait for the answer or
+for the next release.
+
+If the checksums match, and you accept the risk that the detection is right, you can restore the
+file before the answer:
+
+1. Open **Protection history**, and select the entry of `spork.exe`.
+2. Check that the entry names the file in the folder where you unpacked the zip file.
+3. Select **Actions**, then **Restore**.
+
+Microsoft describes these steps in
+[Restore quarantined files](https://learn.microsoft.com/en-us/defender-endpoint/restore-quarantined-files-microsoft-defender-antivirus).
+
+### Report the detection
+
+1. Send the zip file to Microsoft at the
+   [file submission page](https://www.microsoft.com/wdsi/filesubmission), as a file that was
+   detected by mistake. The page needs a Microsoft account, and it shows the answer.
+2. [Open an issue](https://github.com/bambash/spork/issues/new/choose) for Spork. Give the version
+   of Spork, the detection name, the SHA-256 of the zip file, and the security intelligence version
+   from **Protection updates**. Leave out folder names and your user name.
+
+Windows SmartScreen is another check. It shows **Windows protected your PC** before the first start,
+and it does not remove the file. See [Install Spork](guide/install.md#download-a-release).
+
 ## The browser warns about the certificate
 
 **Cause.** The device does not trust the authority yet. This is the case on the first visit from a

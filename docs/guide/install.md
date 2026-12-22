@@ -44,6 +44,9 @@ the checksum of each file.
 The program is not signed. Windows SmartScreen can warn you the first time that you run it. Run it
 only after the checksum matches.
 
+If an antivirus program removes `spork.exe`, see
+[Troubleshooting](../troubleshooting.md#an-antivirus-program-removes-sporkexe).
+
 The examples in this guide write `spork`. Run the program by its path, for example
 `.\spork\spork.exe`, or add its folder to your `Path`.
 
