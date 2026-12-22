@@ -11,6 +11,9 @@ export interface TabItem {
   readonly disabled?: boolean;
 }
 
+/** What opened a tab: a press, or an arrow, Home or End key. */
+export type TabChange = "press" | "key";
+
 /** Props of the tabs. */
 export interface TabsProps {
   /** The label names the set of tabs for a screen reader. */
@@ -20,7 +23,11 @@ export interface TabsProps {
   readonly value?: string;
   /** The tab that is open at first, when `value` is not given. */
   readonly defaultValue?: string;
-  readonly onChange?: (id: string) => void;
+  /**
+   * Runs when a tab opens. A caller that keeps a history replaces the entry
+   * for a key: a run of arrow keys then makes one step back, not one per tab.
+   */
+  readonly onChange?: (id: string, by: TabChange) => void;
   readonly className?: string | undefined;
 }
 
@@ -65,9 +72,9 @@ export function Tabs({ label, tabs, value, defaultValue, onChange, className }: 
   // A tab can disappear. The first tab that can open takes its place.
   const active = tabs.some((tab) => tab.id === wanted && !tab.disabled) ? wanted : firstEnabled;
 
-  const select = (id: string): void => {
+  const select = (id: string, by: TabChange): void => {
     setOwn(id);
-    onChange?.(id);
+    onChange?.(id, by);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
@@ -76,7 +83,7 @@ export function Tabs({ label, tabs, value, defaultValue, onChange, className }: 
       return;
     }
     event.preventDefault();
-    select(target.id);
+    select(target.id, "key");
     const buttons = list.current?.querySelectorAll<HTMLElement>('[role="tab"]') ?? [];
     for (const button of buttons) {
       if (button.dataset.tab === target.id) {
@@ -109,7 +116,12 @@ export function Tabs({ label, tabs, value, defaultValue, onChange, className }: 
               tabIndex={selected ? 0 : -1}
               disabled={tab.disabled}
               className={styles.tab}
-              onClick={() => select(tab.id)}
+              onClick={(event) => {
+                // WebKit does not focus a button on a click or a tap. The focus moves here, so the
+                // page keeps the tab, and the scroll rule of the app does not take the change for a navigation.
+                event.currentTarget.focus({ preventScroll: true });
+                select(tab.id, "press");
+              }}
             >
               {tab.label}
             </button>

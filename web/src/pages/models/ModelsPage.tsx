@@ -3,7 +3,7 @@ import { useLocation } from "wouter";
 
 import { useT } from "../../strings";
 import { PageBoundary } from "../../shell/PageBoundary";
-import { Tabs } from "../../ui/Tabs";
+import { Tabs, type TabChange } from "../../ui/Tabs";
 import { Discover } from "../discover/Discover";
 import { Engines } from "../engines/Engines";
 import { Models } from "./Models";
@@ -19,10 +19,11 @@ export function ModelsPage({ tab }: { readonly tab: ModelsTabId }) {
     discover: <Discover />,
     engines: <Engines />,
   };
-  const open = (id: string): void => {
+  // An arrow key replaces the entry: one Back after a run of keys leaves the page.
+  const open = (id: string, by: TabChange): void => {
     const next = modelsTabOf(id);
     if (next !== undefined && next.id !== tab) {
-      navigate(next.path);
+      navigate(next.path, { replace: by === "key" });
     }
   };
   return (

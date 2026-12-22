@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test, vi } from "vitest";
 
@@ -63,10 +63,27 @@ describe("Tabs", () => {
     const onChange = vi.fn();
     render(<Tabs label="Model" tabs={tabs} onChange={onChange} />);
     await user.click(screen.getByRole("tab", { name: "Recipe" }));
-    expect(onChange).toHaveBeenCalledWith("recipe");
+    expect(onChange).toHaveBeenCalledWith("recipe", "press");
     expect(screen.getByRole("tabpanel", { name: "Recipe" })).toHaveTextContent("The recipe");
     expect(screen.getByRole("tab", { name: "Recipe" })).toHaveAttribute("tabindex", "0");
     expect(screen.getByRole("tab", { name: "Details" })).toHaveAttribute("tabindex", "-1");
+  });
+
+  test("says whether a press or a key opened the tab", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(<Tabs label="Model" tabs={tabs} onChange={onChange} />);
+    await user.click(screen.getByRole("tab", { name: "Recipe" }));
+    expect(onChange).toHaveBeenLastCalledWith("recipe", "press");
+
+    await user.keyboard("{ArrowRight}");
+    expect(onChange).toHaveBeenLastCalledWith("bench", "key");
+    await user.keyboard("{Home}");
+    expect(onChange).toHaveBeenLastCalledWith("details", "key");
+    await user.keyboard("{End}");
+    expect(onChange).toHaveBeenLastCalledWith("bench", "key");
+    await user.keyboard("{ArrowLeft}");
+    expect(onChange).toHaveBeenLastCalledWith("recipe", "key");
   });
 
   test("moves with the arrow keys, skips a disabled tab and wraps", async () => {
@@ -120,5 +137,16 @@ describe("Tabs", () => {
   test("falls back to the first tab that can open", () => {
     render(<Tabs label="Model" tabs={tabs} value="logs" />);
     expect(screen.getByRole("tab", { name: "Details" })).toHaveAttribute("aria-selected", "true");
+  });
+});
+
+describe("a tab that a tap opens", () => {
+  test("keeps the focus on the pressed tab when the browser does not focus a click", () => {
+    const onChange = vi.fn();
+    render(<Tabs label="Model" tabs={tabs} onChange={onChange} />);
+    // fireEvent.click sends the click without the focus, as WebKit does for a button.
+    fireEvent.click(screen.getByRole("tab", { name: "Recipe" }));
+    expect(onChange).toHaveBeenCalledWith("recipe", "press");
+    expect(screen.getByRole("tab", { name: "Recipe" })).toHaveFocus();
   });
 });
