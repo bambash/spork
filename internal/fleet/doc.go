@@ -45,6 +45,10 @@
 // not finished its load. Close leaves a ready engine running and stops an
 // engine that is still loading.
 //
+// The record also names the processes that the engine started. When the
+// first process ended while no daemon ran, the fleet ends those that it can
+// prove. See endTree.
+//
 // # Idle unload and pins
 //
 // The policy of the fleet holds one idle time for every model and the list

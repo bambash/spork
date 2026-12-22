@@ -286,6 +286,10 @@ func (m *Manager) awaitReady(in *instance) cause {
 func (m *Manager) record(in *instance, readiness engine.Readiness) engine.State {
 	now := m.clock.Now()
 	detail := maskText(in.Key, readiness.Detail)
+	if readiness.State == engine.StateReady {
+		// The save of the state ready below also writes the tree.
+		m.recordTree(in)
+	}
 
 	m.mu.Lock()
 	if in.stopAsked {
