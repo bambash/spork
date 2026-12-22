@@ -69,22 +69,16 @@ export function RepoView({ repo, onBack, after, noMainFolder = false, folderPend
 
   // The daemon refuses a name that is not a repo ID. The name then stays out of the page: the heading is the fixed word Repo.
   const refused = detail.isError && detail.error instanceof ApiError && detail.error.code === CodeInvalidRequest;
-  const heading = (
-    <Section title={refused ? t("discover.col.repo") : repo} className={styles.repoHeading}>
-      {facts}
-    </Section>
-  );
-  const backButton = (
-    <div>
-      <Button ref={back} onClick={onBack}>
-        {t("action.backToResults")}
-      </Button>
-    </div>
-  );
   return (
     <div className={styles.discover}>
-      {refused ? heading : backButton}
-      {refused ? backButton : heading}
+      <div>
+        <Button ref={back} onClick={onBack}>
+          {t("action.backToResults")}
+        </Button>
+      </div>
+      <Section title={refused ? t("discover.col.repo") : repo} className={styles.repoHeading}>
+        {facts}
+      </Section>
       {detail.isSuccess ? (
         <>
           <Section title={t("discover.choices.title")}>

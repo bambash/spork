@@ -434,9 +434,10 @@ function scrollToFolders(): void {
  * Moves the view to an engine that an address names, and gives it the focus.
  * A row scrolls to its top; the recommended card scrolls only into view, so
  * the title and the tabs stay in sight. The motion stops when the person asks
- * for less motion. jsdom has no scrollIntoView.
+ * for less motion. jsdom has no scrollIntoView. The second move of an address
+ * only scrolls: the focus stays where it is.
  */
-function goToEngine(id: string): void {
+function goToEngine(id: string, focus = true): void {
   const button = document.getElementById(`engine-${id}-button`);
   const target = button ?? document.getElementById(`engine-${id}`);
   if (target === null) {
@@ -446,8 +447,7 @@ function goToEngine(id: string): void {
   if (typeof target.scrollIntoView === "function") {
     target.scrollIntoView({ block: button === null ? "nearest" : "start", behavior: reduce ? "auto" : "smooth" });
   }
-  // A second move finds the focus on the row already: the focus does not move again.
-  if (document.activeElement !== target) {
+  if (focus) {
     target.focus({ preventScroll: true });
   }
 }
@@ -475,14 +475,17 @@ export function Engines() {
   const askedEngine = asked === null ? undefined : engines.data?.engines.find((engine) => engine.id === asked.engine);
   const askedId = askedEngine?.id ?? null;
   const unknownAsked = loaded && asked !== null && askedId === null;
-  // The recommended card sits above the row. Its release lines come with its read, and they push the row down: the page scrolls to the row once more when they have settled.
+  // The recommended card sits above the row. Its release lines need two reads, its repository and its releases, and they push the row down: the page scrolls to the row once more when both have settled.
   const listed = engines.data?.engines;
   const card = listed?.find((engine) => engine.id === DEMO_ENGINE) ?? listed?.find((engine) => engine.id === RECOMMENDED_ENGINE);
-  // The read is asked only for an address. Without one, the observer holds no card's key, so it shares no state with the card.
+  // The reads are asked only for an address. Without one, the observers hold no card's key, so they share no state with the card.
   const cardId = installs && askedId !== null && card !== undefined ? card.id : "";
+  const cardRepo = useEngineRepository(cardId, cardId !== "");
   const cardReleases = useEngineReleases(cardId, cardId !== "");
-  // A failed read counts as settled: it adds no lines to the card.
-  const cardSettled = !installs || card === undefined || cardReleases.isSuccess || cardReleases.isError;
+  // The features say whether a card reads at all, so nothing is settled before they are known. A failed read counts as settled: it adds no lines to the card.
+  const featuresKnown = meta.isSuccess || meta.isError;
+  const readsSettled = (cardRepo.isSuccess || cardRepo.isError) && (cardReleases.isSuccess || cardReleases.isError);
+  const cardSettled = featuresKnown && (!installs || card === undefined || readsSettled);
   const settledRef = useRef(cardSettled);
   // A press, a key, a wheel or a touch after the first move means the person is in control: the page does not scroll again.
   const interacted = useRef(false);
@@ -544,7 +547,7 @@ export function Engines() {
       if (live) {
         interacted.current = false;
         goToEngine(askedId);
-        // A move made while the card still reads its releases is repeated once they have settled. Otherwise nothing waits, and the listeners go.
+        // A move made while the card still reads is repeated once its reads have settled. Otherwise nothing waits, and the listeners go.
         waitingSettle.current = !settledRef.current;
         if (!waitingSettle.current) {
           stopWatching.current();
@@ -556,14 +559,14 @@ export function Engines() {
     };
   }, [askedId, loaded]);
 
-  // The second move: the releases above the row have settled, and the person has not taken over the page.
+  // The second move: the reads of the card above the row have settled, and the person has not taken over the page.
   useEffect(() => {
     if (askedId === null || !cardSettled || !waitingSettle.current) {
       return;
     }
     waitingSettle.current = false;
     if (!interacted.current) {
-      goToEngine(askedId);
+      goToEngine(askedId, false);
     }
     stopWatching.current();
   }, [askedId, cardSettled]);

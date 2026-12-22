@@ -249,7 +249,8 @@ describe("Discover tab", () => {
 
     expect(await screen.findByText("A repo name is an owner and a name, with no spaces.")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Repo", level: 2 })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Back to the results" })).toBeInTheDocument();
+    // The refusal changes the heading only: the way back keeps the focus that it got when the view opened.
+    expect(screen.getByRole("button", { name: "Back to the results" })).toHaveFocus();
     expect(document.body.textContent).not.toContain("a sentence with spaces");
   });
 

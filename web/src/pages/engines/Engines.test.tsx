@@ -110,19 +110,27 @@ function llamaReleases(releases: EngineRelease[]): EngineReleases {
   };
 }
 
-/** A fetch that holds the release reads of one engine until release is called. Invented values. */
-function holdReleases(daemon: FakeDaemon, engine: string): { fetch: (input: string, init: RequestInit) => Promise<Response>; release: () => void } {
+/** A fetch that holds one read of one engine, its releases or its repository, until release is called. Invented values. */
+function holdRead(
+  daemon: FakeDaemon,
+  engine: string,
+  part: "releases" | "repository",
+): { fetch: (input: string, init: RequestInit) => Promise<Response>; release: () => void } {
   let release: () => void = () => undefined;
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
   const fetch = async (input: string, init: RequestInit): Promise<Response> => {
-    if (new URL(input, "http://localhost").pathname === `/api/v1/engines/${engine}/releases`) {
+    if (new URL(input, "http://localhost").pathname === `/api/v1/engines/${engine}/${part}`) {
       await gate;
     }
     return daemon.fetch(input, init);
   };
   return { fetch, release: () => release() };
+}
+
+function holdReleases(daemon: FakeDaemon, engine: string) {
+  return holdRead(daemon, engine, "releases");
 }
 
 /** Renders the page signed in through the given fetch, at the given address. */
@@ -181,6 +189,35 @@ describe("the address moves the view once more when the card above settles", () 
 
     held.release();
     await waitFor(() => expect(scroll).toHaveBeenCalledTimes(2));
+  });
+
+  test("the second move waits for the repository of the card, which the release lines need, and it leaves the focus alone", async () => {
+    element.scrollIntoView = scroll;
+    const daemon = machineDaemon();
+    daemon.meta = { ...fakeMeta, features: [...fakeMeta.features, "engine_install"] };
+    // The badge of the card shows as soon as the releases are read, with the repository still out.
+    const releases = llamaReleases([]);
+    daemon.engineReleases.basalt = {
+      ...releases,
+      engine: "basalt",
+      repository: "example/basalt",
+      checked_at: "2026-01-01T00:00:00Z",
+      install: { ...releases.install, advanced: true },
+    };
+    const held = holdRead(daemon, "basalt", "repository");
+    await renderHeld(daemon, held.fetch, "/models/engines?engine=llamacpp");
+    const row = await screen.findByRole("button", { name: /^llama\.cpp/ });
+    await waitFor(() => expect(row).toHaveFocus());
+    const card = await screen.findByRole("region", { name: "Recommended engine" });
+    await within(card).findByText("Advanced");
+    expect(scroll).toHaveBeenCalledTimes(1);
+
+    // The person's focus is elsewhere when the card settles: the second move scrolls and takes no focus.
+    const folders = screen.getByRole("button", { name: /Engine folders/ });
+    folders.focus();
+    held.release();
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(2));
+    expect(folders).toHaveFocus();
   });
 
   test("it does not scroll again after the person pressed a wheel between the two moves", async () => {
