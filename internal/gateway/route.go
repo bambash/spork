@@ -56,7 +56,11 @@ type call struct {
 	start    time.Time
 	instance string
 	code     string
-	listed   bool
+	// failed is the status of an error that took the place of the reply after a
+	// load on demand, or 0. A stream has sent the status 200 by then, so the log
+	// and the observer read the status here.
+	failed int
+	listed bool
 	// keyID and keyName name the API key of a request that passed the key
 	// check of the public listener. Both are empty for a request without a
 	// key. They never hold the value of the key.
@@ -112,6 +116,9 @@ func (g *Gateway) serve(w http.ResponseWriter, r *http.Request, public bool) {
 				// engine fails in the middle of a reply.
 				status = http.StatusBadGateway
 			}
+		}
+		if c.failed != 0 {
+			status = c.failed
 		}
 		// forward panics when a reply breaks off after its head. The client saw
 		// the status of the head; the log and the observer get the failure. A

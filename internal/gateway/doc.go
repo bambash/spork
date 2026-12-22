@@ -63,7 +63,8 @@
 // while it waits; any other request waits for a set time and then gets 503
 // with Retry-After. A client that goes away does not cancel the load. A
 // load that fails gets 503 with the code model_load_failed and the failure
-// class of the fleet. A load that a model conversion refuses gets the class
+// class of the fleet. A stream has its status by then, so it gets that error
+// as its last event. A load that a model conversion refuses gets the class
 // prep_running and Retry-After of 60 seconds. A load that the pin of the loaded
 // model refuses gets the class model_pinned and no Retry-After. While the fleet
 // remembers that the last load of the model failed and nothing has changed, a request for it

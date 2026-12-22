@@ -1,6 +1,7 @@
 # Spork design
 
-Spork is the local inference workshoppe for RTX Spark laptops. This document defines the
+Spork runs Basalt on RTX Spark and on Linux x86-64 with an RTX Blackwell GPU, and loads the
+model that a request names. This document defines the
 product and architecture. See [decisions/](decisions/README.md) for the decisions and
 their reasons, [roadmap.md](roadmap.md) for the plan,
 [field-notes.md](field-notes.md) for the machine knowledge, and [brand.md](brand.md) for
@@ -13,9 +14,15 @@ or this document is stale.
 
 ### 1.1 Who it is for
 
-Spork targets RTX Spark owners. The laptop runs Windows 11 on Arm with an NVIDIA N1X SoC.
-Firmware gives part of the shared memory pool to the GPU. The owner runs large language
-models locally and connects coding agents and chat clients to them.
+Spork has two targets, in this order (D1460):
+
+1. **RTX Spark.** The laptop runs Windows 11 on Arm with an NVIDIA N1X SoC. Firmware gives
+   part of the shared memory pool to the GPU.
+2. **Linux x86-64 with an RTX Blackwell GPU**, also under WSL2. The GPU has its own memory.
+   Spork runs only Basalt there.
+
+The owner runs large language models locally and connects coding agents and chat clients to
+them. A request names a model, and Spork loads it.
 
 Spork is the first tool an owner installs. It must be useful before any engine or model
 is on the disk.
@@ -66,9 +73,9 @@ tests, demos and screenshots. It needs no GPU.
 
 - Training and fine-tuning.
 - Image, audio and video generation engines.
-- Machines other than RTX Spark, except Basalt on Linux x86-64/WSL2. Spork starts on other
-  machines, says that the machine is not an RTX Spark, and makes no promises about other engines
-  or features.
+- Machines other than the two targets of section 1.1. Linux on Arm64 is one of them. Spork
+  makes no promises there.
+- llama.cpp, vLLM and proposed launch settings on Linux.
 - A cloud account, a remote relay, or multi-machine clustering.
 - Running as a Windows service.
 
@@ -450,6 +457,9 @@ reads a good state file. When the file cannot be moved, the daemon does not star
   for that model gets this answer at once, without `Retry-After`, also when it asks for
   a stream, and nothing is loaded or unloaded.
   A refusal for a pin has the class `model_pinned`, no `failed_at` and no `Retry-After` (D126).
+  A stream that waits has the status 200 already, so it gets the error as its last event. The log
+  hold the status 503 (D1458). The usage record exists when the load had an instance. A load
+  that ends before it has one is in the log only.
 - `/v1/models` lists the loaded model, of any engine, and every model that the gateway
   loads on demand, each with its real context length. A key of the scope `inference`
   cannot list the models.

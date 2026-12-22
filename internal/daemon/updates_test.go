@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"github.com/bambash/spork/internal/events"
 	"github.com/bambash/spork/internal/fetch"
 	"github.com/bambash/spork/internal/notify"
+	"github.com/bambash/spork/internal/store"
 )
 
 // forbiddenReleases fails the test on any call: the check must not read.
@@ -371,6 +373,141 @@ func TestAChangeOfTheRepositoryResolvesItsUpdateNotices(t *testing.T) {
 				t.Errorf("notices left = %v, want basalt %v and llamacpp true", left, tt.keepBasalt)
 			}
 		})
+	}
+}
+
+// errRecordsUnread stands for the error of a record file that is not read.
+var errRecordsUnread = errors.New("the record file is not read")
+
+// copiesByEngine lists the copies of each engine. The test changes them
+// between two checks.
+type copiesByEngine map[engine.ID]*engineCopies
+
+func (m copiesByEngine) listCopies(_ context.Context, adapter engine.Engine) (engineCopies, error) {
+	return *m[adapter.ID()], nil
+}
+
+// noticeOf returns the ID of the update notice of the engine in the list.
+func noticeOf(list []apitypes.NotificationEntry, engineID string) (string, bool) {
+	for _, n := range list {
+		if n.Params[apitypes.NotifyParamEngine] == engineID {
+			return n.ID, true
+		}
+	}
+	return "", false
+}
+
+// TestUnreadRecordsRaiseAndResolveNoNotice: while the records are not read, the
+// check neither raises nor resolves a notice. The notice that the person
+// dismissed stays dismissed, though the default copy would resolve it.
+func TestUnreadRecordsRaiseAndResolveNoNotice(t *testing.T) {
+	ctx := t.Context()
+	basalt, llama := basaltCopies(), engineCopies{
+		found:     true,
+		defaultID: "l1",
+		records:   []enginemgr.Record{{ID: "l1", Engine: engine.LlamaCpp, Dir: "/x/llama", Version: "0.9.0"}},
+	}
+	copies := copiesByEngine{engine.Basalt: &basalt, engine.LlamaCpp: &llama}
+	unread := false
+	releases := channelReleases{versions: map[string][]string{"basalt": {"0.10.0"}, "llamacpp": {"0.10.0"}}}
+	source := engineUpdateSource{
+		engines: newEngineList([]engine.Engine{
+			listed(engine.Basalt, "Basalt", engine.FormatBasaltPack, nil),
+			listed(engine.LlamaCpp, "llama.cpp", engine.FormatGGUF, nil),
+		}, copies),
+		installs: releases,
+		known: func() error {
+			if unread {
+				return errRecordsUnread
+			}
+			return nil
+		},
+	}
+	center := notify.Open(notify.Options{Path: filepath.Join(t.TempDir(), notify.FileName)})
+	checker := notify.NewChecker(notify.CheckerOptions{
+		Center: center, Source: source, Enabled: func() bool { return true },
+		Now: time.Now, Sleep: func(context.Context, time.Duration) error { return nil },
+		Logger: testLogger(&syncBuffer{}),
+	})
+
+	// With the records known, the check raises the notice of 0.10.0 for both
+	// engines. The person dismisses the notice of Basalt. The notice of
+	// llama.cpp stays.
+	checker.Check(ctx)
+	raised := center.List(ctx).Notifications
+	basaltNotice, okB := noticeOf(raised, string(engine.Basalt))
+	llamaNotice, okL := noticeOf(raised, string(engine.LlamaCpp))
+	if len(raised) != 2 || !okB || !okL {
+		t.Fatalf("notices = %+v, want the notices of Basalt and llama.cpp", raised)
+	}
+	if _, err := center.Dismiss(ctx, basaltNotice); err != nil {
+		t.Fatalf("dismiss: %v", err)
+	}
+
+	// The records are not read, and the default copy of Basalt is now 0.10.0,
+	// which would resolve and forget the dismissed notice. The check changes
+	// nothing: the llama.cpp notice stays, and Basalt has no notice.
+	unread = true
+	copies[engine.Basalt].records[0].Version = "0.10.0"
+	checker.Check(ctx)
+	if got := center.List(ctx).Notifications; len(got) != 1 || got[0].ID != llamaNotice {
+		t.Errorf("notices while the records are unread = %+v, want only the llama.cpp notice", got)
+	}
+
+	// The records are read again, and the default copy is 0.9.0 with the
+	// releases unchanged. The dismissed notice stays dismissed, so no notice of
+	// 0.10.0 comes back for Basalt.
+	unread = false
+	copies[engine.Basalt].records[0].Version = "0.9.0"
+	checker.Check(ctx)
+	if got := center.List(ctx).Notifications; len(got) != 1 || got[0].ID != llamaNotice {
+		t.Errorf("notices after the records are read = %+v, want only the llama.cpp notice", got)
+	}
+
+	// A newer release of Basalt is raised as usual.
+	releases.versions["basalt"] = []string{"0.10.0", "0.11.0"}
+	checker.Check(ctx)
+	got := center.List(ctx).Notifications
+	newest, ok := noticeOf(got, string(engine.Basalt))
+	if len(got) != 2 || !ok || newest == basaltNotice {
+		t.Fatalf("notices = %+v, want a new notice of Basalt and the llama.cpp notice", got)
+	}
+	for _, n := range got {
+		if n.ID == newest && n.Params[apitypes.NotifyParamVersion] != "0.11.0" {
+			t.Errorf("Basalt notice version = %q, want 0.11.0", n.Params[apitypes.NotifyParamVersion])
+		}
+	}
+}
+
+// TestUnreadRecordsGiveNoEngines: the records are checked before the list, so
+// an unread record gives an error and no engine, and the list is not read.
+func TestUnreadRecordsGiveNoEngines(t *testing.T) {
+	copies := basaltCopies()
+	source := engineUpdateSource{
+		engines:  newEngineList([]engine.Engine{listed(engine.Basalt, "Basalt", engine.FormatBasaltPack, nil)}, copiesByEngine{engine.Basalt: &copies}),
+		installs: forbiddenReleases{t: t},
+		known:    func() error { return errRecordsUnread },
+	}
+	got, err := source.Engines(t.Context())
+	if !errors.Is(err, errRecordsUnread) {
+		t.Errorf("Engines error = %v, want the unread records", err)
+	}
+	if len(got) != 0 {
+		t.Errorf("engines = %+v, want none", got)
+	}
+}
+
+// TestTheWiringAsksTheRecordsBeforeTheList: the update source that the daemon
+// builds reads the records of the copies, so an unread record gives an error
+// and no list.
+func TestTheWiringAsksTheRecordsBeforeTheList(t *testing.T) {
+	installs, _, _, _, _, _ := unreadInstalls(t)
+	w := &wiring{clock: newFakeClock(), engines: newEngineList(nil, installs), installs: installs}
+	source := newEngineUpdateSource(w, forbiddenReleases{t: t})
+	_, err := source.Engines(t.Context())
+	var unread *store.NotReadError
+	if !errors.As(err, &unread) {
+		t.Fatalf("Engines error = %v, want a *store.NotReadError", err)
 	}
 }
 

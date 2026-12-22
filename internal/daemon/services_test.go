@@ -2,7 +2,9 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"math"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/bambash/spork/internal/engine/basalt"
 	"github.com/bambash/spork/internal/engine/llamacpp"
 	"github.com/bambash/spork/internal/enginemgr"
+	"github.com/bambash/spork/internal/store"
 )
 
 // releaseSpy is an installer that records the engine and the refresh of a
@@ -25,6 +28,27 @@ type releaseSpy struct {
 func (s *releaseSpy) Releases(_ context.Context, engineID string, refresh bool) (apitypes.EngineReleases, error) {
 	s.engineID, s.refresh = engineID, refresh
 	return apitypes.EngineReleases{}, nil
+}
+
+// TestDoctorCopiesNeedTheRecords: a record file that cannot be read gives an
+// error, not a list without copies, so the doctor does not say that no engine
+// is installed.
+func TestDoctorCopiesNeedTheRecords(t *testing.T) {
+	recordsFile := filepath.Join(t.TempDir(), enginemgr.FileName)
+	if err := os.Mkdir(recordsFile, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	records := enginemgr.Open(recordsFile, nil, nil, nil)
+	adapters := []engine.Engine{basalt.New(basalt.Options{GOOS: "windows"})}
+	src := newDoctorEngines(adapters, records, []string{t.TempDir()}, func() api.EngineInstalls { return nil })
+	got, _, err := src.Copies(t.Context(), engine.Basalt)
+	var unread *store.NotReadError
+	if !errors.As(err, &unread) {
+		t.Fatalf("Copies error = %v, want a *store.NotReadError", err)
+	}
+	if len(got) != 0 {
+		t.Errorf("copies = %d, want none", len(got))
+	}
 }
 
 // TestNewDoctorEnginesReadsTheStore checks that the engine checks read the
