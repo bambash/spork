@@ -603,16 +603,32 @@ func TestInstanceStopWhileQueued(t *testing.T) {
 		wantError(t, rec, http.StatusNotFound, apitypes.CodeInstanceNotFound)
 	})
 	t.Run("another value is refused", func(t *testing.T) {
-		for _, query := range []string{"?while=ready", "?while=", "?while=Queued"} {
-			h, stub := newFleetHarness(t)
-			rec := h.serve(request(http.MethodDelete, path+query, withBearer(h.token)))
-			got := wantError(t, rec, http.StatusBadRequest, apitypes.CodeInvalidRequest)
-			if got.Detail["parameter"] != apitypes.InstanceStopWhileParameter {
-				t.Errorf("%s: detail = %v, want the parameter %q", query, got.Detail, apitypes.InstanceStopWhileParameter)
-			}
-			if len(stub.canceled) != 0 || len(stub.stopped) != 0 {
-				t.Errorf("%s: the fleet was called: %d cancels, %d stops", query, len(stub.canceled), len(stub.stopped))
-			}
+		for _, query := range []string{
+			"?while=ready", "?while=", "?while=Queued",
+			// A query that cannot be parsed: url.Query would drop the pair.
+			"?while=%zz", "?while=queued;", "?while=ready;x=1",
+			// A repeated parameter: the first value is not the only one.
+			"?while=queued&while=ready",
+			// A query that cannot be parsed, with no while in it.
+			"?lines=%zz",
+		} {
+			t.Run(query, func(t *testing.T) {
+				h, stub := newFleetHarness(t)
+				rec := h.serve(request(http.MethodDelete, path+query, withBearer(h.token)))
+				wantError(t, rec, http.StatusBadRequest, apitypes.CodeInvalidRequest)
+				if len(stub.canceled) != 0 || len(stub.stopped) != 0 {
+					t.Errorf("the fleet was called: %d cancels, %d stops", len(stub.canceled), len(stub.stopped))
+				}
+			})
+		}
+	})
+	t.Run("a well-formed other parameter is a plain stop", func(t *testing.T) {
+		h, stub := newFleetHarness(t)
+		stub.stopOut = stubInstance(apitypes.InstanceStopping)
+		rec := h.serve(request(http.MethodDelete, path+"?other=1", withBearer(h.token)))
+		wantStatus(t, rec, http.StatusAccepted)
+		if !reflect.DeepEqual(stub.stopped, []string{"i-abcd2345"}) || len(stub.canceled) != 0 {
+			t.Errorf("stopped = %q, canceled = %q, want the stop only", stub.stopped, stub.canceled)
 		}
 	})
 	t.Run("the plain route stops", func(t *testing.T) {

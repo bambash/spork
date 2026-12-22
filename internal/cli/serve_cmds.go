@@ -858,7 +858,7 @@ func cancelFailed(last apitypes.Instance, err error) (apitypes.Instance, error) 
 		exit, code = se.exit, se.code
 	}
 	return stale, serveError{exit: exit, code: code,
-		message: fmt.Sprintf("Could not cancel the load of %s. Check what is loaded with spork ps.", displayName(last))}
+		message: fmt.Sprintf("Could not cancel the load of %s. Spork may go on loading it. Check what is loaded with spork ps.", displayName(last))}
 }
 
 // interruptedWait ends a wait that a Ctrl+C ended. Only a load that this command

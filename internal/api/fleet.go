@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"github.com/bambash/spork/internal/api/apitypes"
@@ -206,10 +207,18 @@ func (s *Server) handleInstanceStop(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// A query that cannot be parsed is refused, so that it cannot turn into a
+	// plain stop. url.Query would drop the pair and hide the error.
+	query, perr := url.ParseQuery(r.URL.RawQuery)
+	if perr != nil {
+		WriteError(w, http.StatusBadRequest, apitypes.CodeInvalidRequest, "The query of the request cannot be read.")
+		return
+	}
 	var instance apitypes.Instance
 	var err error
-	if asked, given := r.URL.Query()[apitypes.InstanceStopWhileParameter]; given {
-		if asked[0] != string(apitypes.InstanceQueued) {
+	asked, given := query[apitypes.InstanceStopWhileParameter]
+	if given {
+		if len(asked) != 1 || asked[0] != string(apitypes.InstanceQueued) {
 			WriteErrorDetail(w, http.StatusBadRequest, apitypes.CodeInvalidRequest,
 				"The parameter \"while\" must be \"queued\".",
 				map[string]any{"parameter": apitypes.InstanceStopWhileParameter})

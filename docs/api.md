@@ -213,7 +213,7 @@ A route of a service that this daemon does not have answers 503 with the code `n
 
 `POST /api/v1/fleet/instances` takes `replace`, the ID of the loaded instance. Spork answers 202 with the state `queued`, waits until the replies end, unloads that model, and loads the new one. `DELETE` on the new ID cancels it.
 
-`DELETE /api/v1/fleet/instances/{id}?while=queued` cancels only a load that is still queued. In any other state it stops nothing and answers with the instance as it is.
+`DELETE /api/v1/fleet/instances/{id}?while=queued` cancels only a load that is still queued. In any other state it stops nothing and answers with the instance as it is. Any other value of `while`, a repeated parameter, and a query that cannot be read answer 400 `invalid_request` and stop nothing.
 
 | Code | Status | Meaning |
 |---|---|---|

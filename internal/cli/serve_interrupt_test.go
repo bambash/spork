@@ -85,7 +85,7 @@ func TestLoadReplaceInterruptWhenTheCancelFails(t *testing.T) {
 	f.stopErrs = map[string]error{"i-2": errors.New("the daemon did not answer")}
 	got := runCmd(t, newLoadCmd(interruptNow(f, false)), "demo-mirepoix-9b", "--replace")
 	got.wantCode(t, exitFailed)
-	want := "Could not cancel the load of Mirepoix 9B. Check what is loaded with spork ps."
+	want := "Could not cancel the load of Mirepoix 9B. Spork may go on loading it. Check what is loaded with spork ps."
 	if !strings.Contains(got.stderr, want) {
 		t.Errorf("stderr = %q, want %q", got.stderr, want)
 	}

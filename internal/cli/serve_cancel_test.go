@@ -17,7 +17,7 @@ func TestLoadReplaceCancelWhenTheDaemonIsStopped(t *testing.T) {
 	f.stopErrs = map[string]error{"i-2": client.ErrNotRunning}
 	got := runCmd(t, newLoadCmd(interruptNow(f, false)), "demo-mirepoix-9b", "--replace")
 	got.wantCode(t, exitNotRunning)
-	want := "Could not cancel the load of Mirepoix 9B. Check what is loaded with spork ps."
+	want := "Could not cancel the load of Mirepoix 9B. Spork may go on loading it. Check what is loaded with spork ps."
 	if !strings.Contains(got.stderr, want) {
 		t.Errorf("stderr = %q, want %q", got.stderr, want)
 	}
@@ -30,7 +30,7 @@ func TestLoadReplaceCancelWithNoAnswer(t *testing.T) {
 	f.stopErrs = map[string]error{"i-2": client.ErrNoAnswer}
 	got := runCmd(t, newLoadCmd(interruptNow(f, false)), "demo-mirepoix-9b", "--replace")
 	got.wantCode(t, exitNoAnswer)
-	want := "Could not cancel the load of Mirepoix 9B. Check what is loaded with spork ps."
+	want := "Could not cancel the load of Mirepoix 9B. Spork may go on loading it. Check what is loaded with spork ps."
 	if !strings.Contains(got.stderr, want) {
 		t.Errorf("stderr = %q, want %q", got.stderr, want)
 	}
@@ -63,7 +63,7 @@ func TestLoadReplaceCancelIsNotSentWithoutAState(t *testing.T) {
 			}
 			got := runCmd(t, newLoadCmd(interruptNow(f, false)), "demo-mirepoix-9b", "--replace")
 			got.wantCode(t, tc.exit)
-			want := "Could not cancel the load of Mirepoix 9B. Check what is loaded with spork ps."
+			want := "Could not cancel the load of Mirepoix 9B. Spork may go on loading it. Check what is loaded with spork ps."
 			if !strings.Contains(got.stderr, want) {
 				t.Errorf("stderr = %q, want %q", got.stderr, want)
 			}
