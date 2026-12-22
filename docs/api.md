@@ -184,6 +184,7 @@ same address and port.
 | `forbidden_host` | 403 | The `Host` header is not `127.0.0.1`, or an IPv4 address of this machine that Spork names. A host name gets this error. |
 | `local_session_required` | 403 | A second line behind `https_required`. A normal request does not get it. |
 | `file_busy` | 503 | Another writer holds the config file. Send the request again. Only `PUT /api/v1/settings/control`, `PUT /api/v1/settings/updates`, and `PUT /api/v1/settings/chat` answer it. |
+| `request_timeout` | 408 | The body did not arrive within 30 seconds. The answer closes the connection. The chat route has the limits of the gateway. |
 
 Every route needs `Authorization: Bearer` with the admin token or the credential of a workbench session, except
 where the table says otherwise. The wire types are in

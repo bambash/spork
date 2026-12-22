@@ -121,8 +121,13 @@ func (c Config) validate(goos string) []Problem {
 			// The host must be an IP address, so that "is it loopback" has
 			// one answer that needs no name lookup. A name such as localhost
 			// resolves to whatever the machine's hosts file says.
+			// A loopback address that the gateway does not hold is refused
+			// here, so that the file cannot hold it. The rule must match the
+			// bind in gateway.Listen.
 			if addr, err := netip.ParseAddr(c.Gateway.Host); err != nil {
 				add(CodeInvalidHost, d.Key, "gateway.host is %s, which is not an IP address. Use 127.0.0.1 to serve this machine only.", quote(c.Gateway.Host))
+			} else if addr.IsLoopback() && !heldLoopback(addr) {
+				add(CodeInvalidHost, d.Key, "gateway.host is %s, a loopback address that the gateway does not hold. Use 127.0.0.1 to serve this machine only.", c.Gateway.Host)
 			} else if !addr.IsLoopback() && !c.Gateway.LAN {
 				add(CodeLANRequiredForHost, d.Key, "gateway.host is %s, which other machines can reach, and gateway.lan is false. Set gateway.lan to true first, or use 127.0.0.1.", c.Gateway.Host)
 			}
@@ -183,4 +188,17 @@ const httpsDefaultPort = 443
 // are the ports on which Spork checks those headers.
 func onHTTPDefaultPort(key string, value int) bool {
 	return value == httpDefaultPort && (key == "control.port" || key == "gateway.port")
+}
+
+// heldLoopback reports whether the gateway holds the loopback address. It
+// holds 127.0.0.1 and ::1 only, and an IPv4 address in its IPv6 form counts
+// as the IPv4 address. A zone is part of the address, so ::1%eth0 is not
+// held. This is the rule of gateway.Listen. The two tables stay apart,
+// because this package does not import the gateway.
+func heldLoopback(addr netip.Addr) bool {
+	if addr.Zone() != "" {
+		return false
+	}
+	a := addr.Unmap()
+	return a == netip.AddrFrom4([4]byte{127, 0, 0, 1}) || a == netip.IPv6Loopback()
 }

@@ -98,8 +98,10 @@ const (
 	// CodeRepeatedEntry: a list with a fixed list of values names one value
 	// twice.
 	CodeRepeatedEntry = "repeated_entry"
-	// CodeInvalidHost: the gateway host is not an IP address, or the control
-	// host is not a loopback IPv4 address or 0.0.0.0.
+	// CodeInvalidHost: the gateway host is not an IP address, or it is a
+	// loopback address that the gateway does not hold (only 127.0.0.1 and
+	// ::1 are held), or the control host is not a loopback IPv4 address or
+	// 0.0.0.0.
 	CodeInvalidHost = "invalid_host"
 	// CodeLANRequiredForHost: the gateway host or the control host is an
 	// address that other machines can reach, and its LAN switch is off.
