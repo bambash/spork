@@ -14,6 +14,7 @@ Read the pages in this order:
 
 Task pages:
 
+- [Chat](chat.md): choose the model, set the instructions and the limits of a conversation, and use the keys.
 - [Use the workbench from another device](network.md): turn on network mode, and trust the certificate of Spork on another device.
 
 Other pages:

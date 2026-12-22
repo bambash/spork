@@ -98,6 +98,7 @@ export class FakeChats {
       created_at: STAMP,
       updated_at: STAMP,
       revision: 1,
+      settings: { instructions: "", temperature: null, max_tokens: null },
       messages: [],
       ...change,
       id,
@@ -217,9 +218,11 @@ export class FakeChats {
     if (typeof request?.title !== "string" || /\p{Cc}/u.test(request.title)) {
       return error(400, "invalid_request", "The title has a control character.");
     }
+    // A create without settings sets none, as the daemon does.
     const conversation = this.add({
       title: request.title,
       model: request.model ?? "",
+      settings: request.settings ?? { instructions: "", temperature: null, max_tokens: null },
       messages: request.messages ?? [],
       created_at: STAMP,
       updated_at: STAMP,
@@ -250,6 +253,8 @@ export class FakeChats {
       ...current,
       title: save.title,
       model: save.model ?? "",
+      // A save without settings keeps the stored ones, as the daemon does.
+      settings: save.settings ?? current.settings,
       messages: save.messages ?? [],
       // A save is a change now, so the list files it under the day of the change.
       updated_at: new Date().toISOString(),

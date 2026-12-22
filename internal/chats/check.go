@@ -58,10 +58,10 @@ func validID(id string) bool {
 	return true
 }
 
-// checkRequest returns the refusal of a title, a model name or messages that
-// break a rule, or nil. The refusal of a rule is a *Error with the code
-// invalid_request, except for the limits.
-func checkRequest(title, model string, messages []apitypes.ConversationMessage) error {
+// checkRequest returns the refusal of a title, a model name, settings or
+// messages that break a rule, or nil. The refusal of a rule is a *Error with
+// the code invalid_request, except for the limits.
+func checkRequest(title, model string, settings *apitypes.ConversationSettings, messages []apitypes.ConversationMessage) error {
 	if strings.TrimSpace(title) == "" || strings.IndexFunc(title, unicode.IsControl) >= 0 {
 		return invalidField("title")
 	}
@@ -74,6 +74,9 @@ func checkRequest(title, model string, messages []apitypes.ConversationMessage) 
 	}
 	if len(model) > maxModelBytes || strings.IndexFunc(model, unicode.IsControl) >= 0 {
 		return invalidField("model")
+	}
+	if err := checkSettings(settings); err != nil {
+		return err
 	}
 	if messages == nil {
 		return invalidField("messages")
@@ -94,7 +97,30 @@ func checkRequest(title, model string, messages []apitypes.ConversationMessage) 
 			}
 		}
 	}
-	return checkSize(title, model, messages)
+	return checkSize(title, model, settings, messages)
+}
+
+// checkSettings returns the refusal of settings that break a limit, or nil.
+// A nil value passes. The detail names the field and never holds its value.
+func checkSettings(settings *apitypes.ConversationSettings) error {
+	if settings == nil {
+		return nil
+	}
+	if n := utf8.RuneCountInString(settings.Instructions); n > apitypes.ConversationInstructionsMax {
+		return &Error{
+			Code:    apitypes.CodeInvalidRequest,
+			Message: msgInvalid,
+			Detail:  map[string]any{"field": "settings.instructions", "limit": apitypes.ConversationInstructionsMax},
+		}
+	}
+	// The negated form also refuses NaN.
+	if t := settings.Temperature; t != nil && !(*t >= 0 && *t <= apitypes.ConversationTemperatureMax) {
+		return invalidField("settings.temperature")
+	}
+	if m := settings.MaxTokens; m != nil && (*m < 1 || *m > apitypes.MaxOutputMost) {
+		return invalidField("settings.max_tokens")
+	}
+	return nil
 }
 
 // validMessage reports whether a message follows the rules of its role. A
@@ -115,16 +141,17 @@ func validMessage(m apitypes.ConversationMessage) bool {
 }
 
 // checkSize returns the refusal of a conversation whose compact JSON is over
-// MaxConversationBytes, or nil.
-func checkSize(title, model string, messages []apitypes.ConversationMessage) error {
+// MaxConversationBytes, or nil. Settings count only when they are given.
+func checkSize(title, model string, settings *apitypes.ConversationSettings, messages []apitypes.ConversationMessage) error {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	body := struct {
 		Title    string                         `json:"title"`
 		Model    string                         `json:"model"`
+		Settings *apitypes.ConversationSettings `json:"settings,omitempty"`
 		Messages []apitypes.ConversationMessage `json:"messages"`
-	}{title, model, messages}
+	}{title, model, settings, messages}
 	if err := enc.Encode(body); err != nil {
 		return fmt.Errorf("measure the conversation: %w", err)
 	}

@@ -5,7 +5,7 @@
 import type { ApiClient } from "../../api/client";
 import { ApiError, isAbort, UnexpectedAnswerError } from "../../api/errors";
 import { SseParser } from "../../api/sse";
-import { ChatStreamDone, type ChatMessage, type ChatRequest } from "../../api/types.gen";
+import { ChatStreamDone, type ChatMessage, type ChatRequest, type ConversationSettings } from "../../api/types.gen";
 
 /** How a reply ended. */
 export type ChatOutcome =
@@ -88,9 +88,19 @@ export function speedOf(tokens: number | null, first: number | null, last: numbe
   return (tokens - 1) / ((last - first) / 1000);
 }
 
-/** Builds the request for the instance with this served name. */
-export function chatRequest(model: string, messages: readonly ChatMessage[]): ChatRequest {
-  return { model, messages: [...messages], stream: true, stream_options: { include_usage: true } };
+/**
+ * Builds the request for the instance with this served name. A setting that
+ * has no value is left out, so the model chooses it. A temperature of 0 is sent.
+ */
+export function chatRequest(model: string, messages: readonly ChatMessage[], settings: ConversationSettings): ChatRequest {
+  return {
+    model,
+    messages: [...messages],
+    stream: true,
+    stream_options: { include_usage: true },
+    ...(settings.temperature === null ? {} : { temperature: settings.temperature }),
+    ...(settings.max_tokens === null ? {} : { max_tokens: settings.max_tokens }),
+  };
 }
 
 const THINK_OPEN = "<think>";

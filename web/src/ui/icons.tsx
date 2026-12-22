@@ -132,6 +132,16 @@ export const IconModel = createIcon(
   <path d="M10 3.25 16 6.5v7l-6 3.25L4 13.5v-7ZM4 6.5l6 3.25 6-3.25M10 9.75v7" />,
 );
 
+/** Two sliders: the settings of a conversation. */
+export const IconSettings = createIcon(
+  "settings",
+  <>
+    <path d="M3 6.25h3.25M10.75 6.25H17M3 13.75h7.25M14.75 13.75H17" />
+    <circle cx="8.25" cy="6.25" r="1.75" />
+    <circle cx="12.75" cy="13.75" r="1.75" />
+  </>,
+);
+
 /** An arrow that points up: send a message. */
 export const IconSend = createIcon("send", <path d="M10 15.5V4.5M5.25 9.25 10 4.5l4.75 4.75" />);
 
