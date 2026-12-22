@@ -1,6 +1,7 @@
 # Spork design
 
-Spork is the local inference workshoppe for RTX Spark laptops. This document defines the
+Spork runs Basalt on RTX Spark and on Linux x86-64 with an RTX Blackwell GPU, and loads the
+model that a request names. This document defines the
 product and architecture. See [decisions/](decisions/README.md) for the decisions and
 their reasons, [roadmap.md](roadmap.md) for the plan,
 [field-notes.md](field-notes.md) for the machine knowledge, and [brand.md](brand.md) for
@@ -13,9 +14,15 @@ or this document is stale.
 
 ### 1.1 Who it is for
 
-Spork targets RTX Spark owners. The laptop runs Windows 11 on Arm with an NVIDIA N1X SoC.
-Firmware gives part of the shared memory pool to the GPU. The owner runs large language
-models locally and connects coding agents and chat clients to them.
+Spork has two targets, in this order (D1460):
+
+1. **RTX Spark.** The laptop runs Windows 11 on Arm with an NVIDIA N1X SoC. Firmware gives
+   part of the shared memory pool to the GPU.
+2. **Linux x86-64 with an RTX Blackwell GPU**, also under WSL2. The GPU has its own memory.
+   Spork runs only Basalt there.
+
+The owner runs large language models locally and connects coding agents and chat clients to
+them. A request names a model, and Spork loads it.
 
 Spork is the first tool an owner installs. It must be useful before any engine or model
 is on the disk.
@@ -66,9 +73,9 @@ tests, demos and screenshots. It needs no GPU.
 
 - Training and fine-tuning.
 - Image, audio and video generation engines.
-- Machines other than RTX Spark, except Basalt on Linux x86-64/WSL2. Spork starts on other
-  machines, says that the machine is not an RTX Spark, and makes no promises about other engines
-  or features.
+- Machines other than the two targets of section 1.1. Linux on Arm64 is one of them. Spork
+  makes no promises there.
+- llama.cpp, vLLM and proposed launch settings on Linux.
 - A cloud account, a remote relay, or multi-machine clustering.
 - Running as a Windows service.
 
