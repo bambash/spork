@@ -87,9 +87,9 @@ func errPrepRunning(job string) *Error {
 func errUnconfirmed(id string) *Error {
 	return &Error{
 		Code: apitypes.CodeBusy,
-		Message: "Spork could not confirm that the engine of an earlier instance has ended, and it may still use the memory. " +
-			"Stop that instance again, or end its process yourself, and start this model again.",
-		Detail: map[string]any{"instance": id},
+		Message: "Spork could not confirm that the engine of an earlier model has ended, and it may still use the memory. " +
+			"Spork starts no model until an unload of that instance works. Unload it again, then start this model again.",
+		Detail: map[string]any{"instance": id, "reason": apitypes.BusyReasonStopUnconfirmed},
 	}
 }
 

@@ -116,9 +116,14 @@ func (m *Manager) requestStop(id, reason string) (in *instance, snap apitypes.In
 			in.retrying = make(chan struct{})
 			m.work.Add(1)
 			go m.retryStop(in, in.retrying)
+			// The page learns at once that a try runs. The event leaves
+			// after the lock is released.
+			in.setRetrying(true)
+			m.queueLocked(in, now, false)
 		}
 		snap, wait = cloneSnapshot(in.snap), in.retrying
 		m.mu.Unlock()
+		m.flush()
 		return in, snap, wait, nil
 	case !isActive(in.snap.State) || in.stopAsked:
 		snap = cloneSnapshot(in.snap)
@@ -201,11 +206,20 @@ func (m *Manager) retryStop(in *instance, done chan struct{}) {
 	if err == nil {
 		m.removeFiles(in)
 	}
+	// The text reads the process table, so it is built with no lock held.
+	text := ""
+	if err != nil {
+		text = m.unconfirmedText(in, err)
+	}
 	// The result is in the instance and in the state file before done
-	// closes, so a caller of Stop reads it.
+	// closes, so a caller of Stop reads it. The try is over in the instance
+	// before its event leaves, so a DELETE that follows the event starts a
+	// new try. A newer try has its own channel, and this one leaves it alone.
 	defer func() {
 		m.mu.Lock()
-		in.retrying = nil
+		if in.retrying == done {
+			in.retrying = nil
+		}
 		close(done)
 		m.mu.Unlock()
 	}()
@@ -213,18 +227,23 @@ func (m *Manager) retryStop(in *instance, done chan struct{}) {
 	m.mu.Lock()
 	if err != nil && m.ctx.Err() != nil {
 		// The Manager closed in the middle of the stop. The reason of the
-		// first failed stop stays.
+		// first failed stop stays. The page reads that the try is over.
+		in.setRetrying(false)
 		m.mu.Unlock()
 		return
 	}
 	if err != nil {
-		in.stopErr = err
+		in.setUnconfirmed(err, text)
+		in.retrying = nil
+		m.queueLocked(in, now, true)
 		m.mu.Unlock()
 		m.log.Warn("the fleet could not stop an engine again; the process may still run",
 			"instance", in.id, "pid", in.identity.PID, "error", maskText(in.Key, err.Error()))
+		m.commit()
 		return
 	}
-	in.stopErr = nil
+	in.setUnconfirmed(nil, "")
+	in.retrying = nil
 	confirmEndLocked(in, "", "")
 	m.trimLocked()
 	m.queueLocked(in, now, true)

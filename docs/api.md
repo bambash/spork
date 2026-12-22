@@ -296,7 +296,7 @@ Any other value of `while`, a repeated parameter, and a query that cannot be rea
 
 | Code | Status | Meaning |
 |---|---|---|
-| `busy` | 409 | Another instance has the place. A replacement is refused with it when the named instance is not the loaded one. The detail `instance` is the ID of the instance. |
+| `busy` | 409 | Another instance has the place, or Spork could not confirm that an earlier engine ended. A replacement is refused with it when the named instance is not the loaded one. The detail `instance` is the ID of the instance. The detail `reason` is `stop_unconfirmed` when Spork could not confirm that an earlier engine ended. A queued replacement that fails later with this code has no detail. |
 | `model_pinned` | 409 | The loaded model is pinned. A replacement needs `replace_pinned`. |
 | `model_wont_fit` | 409 | The model does not fit with these launch settings. The detail `limit` names the binding limit, when there is one. |
 
@@ -318,6 +318,15 @@ An instance in the state `stopped` has a `failure` only with one of these codes:
 | `ended_while_away` | The engine ended while no daemon ran, or a process that Spork left running has ended. |
 | `left_running` | A new daemon found a process that it could not prove to be its engine, and left it running. The process can still hold memory. The message names its process ID. It does not block a load. |
 | `stop_failed` | Spork could not confirm that the engine ended. No other model loads until a stop confirms it. |
+
+An instance in the state `stopped` or `failed` has the field `stop_unconfirmed` while Spork cannot confirm that its engine ended. Spork then starts no model.
+
+| Field | Meaning |
+|---|---|
+| `retrying` | A stop of the instance runs again now. |
+| `message` | The cause, the processes that may still run, how to check them, and the next step. |
+
+`DELETE /api/v1/fleet/instances/{id}` tries the stop again and answers 200. The field is left out once a stop works. Spork ends only a process that it can prove is its own.
 
 After a restart of the daemon, an instance can have the state `starting` with a `ready_at`. Spork then cannot read the key file of the running engine, and `detail` says so. The instance becomes `ready` when the file can be read.
 

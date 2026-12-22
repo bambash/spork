@@ -124,6 +124,7 @@ internal/api/apitypes.Instance.StartReason string
 internal/api/apitypes.Instance.StartedAt time.Time
 internal/api/apitypes.Instance.State InstanceState
 internal/api/apitypes.Instance.StopReason string
+internal/api/apitypes.Instance.StopUnconfirmed *InstanceStopUnconfirmed
 internal/api/apitypes.Instance.StoppedAt *time.Time
 internal/api/apitypes.Instance.ThinkingSwitch bool
 internal/api/apitypes.InstanceFailure.Advice *FailureAdvice
@@ -135,6 +136,8 @@ internal/api/apitypes.InstanceReplaces.Instance string
 internal/api/apitypes.InstanceReplaces.Model string
 internal/api/apitypes.InstanceReplaces.ModelName string
 internal/api/apitypes.InstanceReplaces.Unload ReplaceUnload
+internal/api/apitypes.InstanceStopUnconfirmed.Message string
+internal/api/apitypes.InstanceStopUnconfirmed.Retrying bool
 internal/api/apitypes.LaunchProblem.Code string
 internal/api/apitypes.LaunchProblem.Key string
 internal/api/apitypes.LaunchProblem.Message string

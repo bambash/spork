@@ -471,16 +471,15 @@ func printable(name string) string {
 	}, name)
 }
 
-// leftMessage returns the message of a stopped instance whose engine processes
-// the fleet left running. goos is the system of the daemon, and why says why
-// the fleet does not take them over. It names at most maxLeftNamed processes,
-// and the check line and the command name the process IDs of those only.
-func leftMessage(goos, why string, left []leftProcess) string {
+// leftNames returns the list of the processes for a message: the ID of each one
+// with its name, and the IDs of the shown ones. At most maxLeftNamed processes
+// are shown, and the list says how many more there are.
+func leftNames(left []leftProcess) (list string, pids []string) {
 	shown := left
 	if len(shown) > maxLeftNamed {
 		shown = shown[:maxLeftNamed]
 	}
-	pids := make([]string, 0, len(shown))
+	pids = make([]string, 0, len(shown))
 	names := make([]string, 0, len(shown))
 	for _, p := range shown {
 		pid := strconv.Itoa(p.id.PID)
@@ -490,10 +489,19 @@ func leftMessage(goos, why string, left []leftProcess) string {
 		}
 		names = append(names, pid)
 	}
-	list := strings.Join(names, ", ")
+	list = strings.Join(names, ", ")
 	if rest := len(left) - len(shown); rest > 0 {
 		list += fmt.Sprintf(", and %d more", rest)
 	}
+	return list, pids
+}
+
+// leftMessage returns the message of a stopped instance whose engine processes
+// the fleet left running. goos is the system of the daemon, and why says why
+// the fleet does not take them over. It names at most maxLeftNamed processes,
+// and the check line and the command name the process IDs of those only.
+func leftMessage(goos, why string, left []leftProcess) string {
+	list, pids := leftNames(left)
 	var b strings.Builder
 	if len(left) == 1 {
 		fmt.Fprintf(&b, "Spork left the process %s running, because %s. It can still hold GPU memory.", list, why)
@@ -590,7 +598,7 @@ func (m *Manager) leaveRestored(in *instance, why string) {
 	}
 	in.snap.State = apitypes.InstanceStopped
 	in.snap.Failure = failure
-	in.stopErr = nil
+	in.setUnconfirmed(nil, "")
 	m.removeFiles(in)
 
 	if len(left) == 0 {
@@ -624,7 +632,7 @@ func leftEnded(in *instance) {
 // left running. It signals nothing, also when the record proves them. It reports
 // whether the record changed, and the caller saves it then.
 func (m *Manager) recheckLeft(in *instance) bool {
-	in.stopErr = nil
+	in.setUnconfirmed(nil, "")
 	if m.fromEarlierBoot(in) {
 		leftEnded(in)
 		return true
