@@ -103,6 +103,10 @@ type CatalogMemory struct {
 	// LatentDim is the size of the latent vector of a model with multi-head
 	// latent attention, or 0.
 	LatentDim int64 `json:"latent_dim"`
+	// GPUOnlyBytes is the least size of the weights that the engine always
+	// keeps in the GPU memory, with its default settings. It is 0 when it is
+	// not known. The fit check then assumes that a part can stay in RAM.
+	GPUOnlyBytes int64 `json:"gpu_only_bytes"`
 	// Provenance is the source of the facts.
 	Provenance CatalogProvenance `json:"provenance"`
 }

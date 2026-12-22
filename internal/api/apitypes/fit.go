@@ -256,6 +256,9 @@ const (
 	// FitReasonSettingNotModeled: a launch setting holds memory that the fit
 	// model does not count, so the label is at most tight.
 	FitReasonSettingNotModeled FitReason = "setting_not_modeled"
+	// FitReasonWeightsGPUOnly: the weights that the engine keeps in the GPU
+	// memory are larger than it.
+	FitReasonWeightsGPUOnly FitReason = "weights_gpu_only"
 )
 
 // FitPlanUse says whether the engine's own plan changed a verdict.

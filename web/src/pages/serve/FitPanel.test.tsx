@@ -147,6 +147,30 @@ describe("FitPanel", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  test("weights larger than the GPU memory say why, and the next step is another model", () => {
+    panel(
+      answerOf({
+        verdict: verdictOf("will_not_fit", {
+          binding: "gpu_memory",
+          reasons: ["weights_gpu_only"],
+          limits: [limitOf("gpu_memory", { status: "over" }), ...FIVE.slice(1).map((code) => limitOf(code))],
+        }),
+        shown: {
+          limit: "gpu_memory",
+          reason: "weights_gpu_only",
+          next_step: "choose_model",
+          tokens: null,
+          context_tokens: 8192,
+        },
+      }),
+    );
+    expect(screen.getByText("Will not fit")).toBeInTheDocument();
+    expect(screen.getByText(t("serve.fit.reason.weights_gpu_only"))).toBeInTheDocument();
+    expect(screen.getByText(t("serve.fit.step.choose_model"))).toBeInTheDocument();
+    expect(screen.queryByText(t("serve.fit.limit.gpu_memory.over"))).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
   test.each(Object.keys(unavailableWords))("the unavailable code %s has its line", (code) => {
     panel(answerOf({ verdict: null, unavailable: code, shown: null }));
     expect(screen.getByText(t(unavailableWords[code] as StringKey))).toBeInTheDocument();

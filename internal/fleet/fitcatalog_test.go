@@ -36,9 +36,10 @@ func splitChange(shareGiB, windowsMiB int64) func(*Deps) {
 	return func(d *Deps) {
 		d.MachineKept = func() (machine.Profile, bool) {
 			return machine.Profile{
-				GPU:     &machine.GPU{Name: "Sample GPU", MemoryShareBytes: shareGiB << 30},
-				Memory:  &machine.Memory{VisibleBytes: windowsMiB << 20},
-				Verdict: machine.Verdict{Kind: machine.VerdictSpark, Reason: "A sample reason."},
+				GPU:        &machine.GPU{Name: "Sample GPU", MemoryShareBytes: shareGiB << 30},
+				Memory:     &machine.Memory{VisibleBytes: windowsMiB << 20},
+				MemoryKind: apitypes.MachineMemoryUnified,
+				Verdict:    machine.Verdict{Kind: machine.VerdictSpark, Reason: "A sample reason."},
 			}, true
 		}
 	}
@@ -90,7 +91,13 @@ func checkOfficialLabels(t *testing.T, change func(*Deps), sample func(at time.T
 	if err != nil {
 		t.Fatalf("the embedded catalog: %v", err)
 	}
-	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, nil, keptCopy(t, engine.Basalt), change)
+	// The rule of the GPU-only weights gets the number of the catalog, so a
+	// machine with its own memory would take it. The RTX Spark labels do not change.
+	withNumber := func(d *Deps) {
+		change(d)
+		d.GPUOnlyBytes = cat.GPUOnlyBytes
+	}
+	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, nil, keptCopy(t, engine.Basalt), withNumber)
 	*samples = append(*samples, sample(h.clock.Now()))
 	var variants []apitypes.CatalogVariant
 	for _, family := range cat.Read(t.Context()).Families {
@@ -843,4 +850,147 @@ func TestFitCatalogRatesTheOfficialPacksAtThe80GBSplit(t *testing.T) {
 		"mistral-5-nano-mxfp4":           "tight",
 		"qwen3.8-flash-next-nvfp4-dq6-k": "tight",
 	})
+}
+
+// linuxCardChange returns the change of a Linux machine with a 16 GiB card. The
+// kept profile has the kind of memory that is given.
+func linuxCardChange(kind apitypes.MachineMemoryKind) func(*Deps) {
+	return func(d *Deps) {
+		d.MachineKept = func() (machine.Profile, bool) {
+			return machine.Profile{
+				GPU:        &machine.GPU{Name: "Sample GPU", MemoryShareBytes: 16303 << 20},
+				Memory:     &machine.Memory{VisibleBytes: 32000 << 20},
+				MemoryKind: kind,
+			}, true
+		}
+	}
+}
+
+// linuxCardSample returns a sample of the machine of linuxCardChange on Linux:
+// a 16,303 MiB card, 32,000 MiB of RAM and 24,000 MiB free. Linux enforces no
+// commit limit, so the limit is nil.
+func linuxCardSample(at time.Time) apitypes.Vitals {
+	s := fitSample(at, 16303<<20)
+	s.Memory.System = apitypes.MemorySystemLinux
+	s.Memory.TotalBytes = ptrInt(32000 << 20)
+	s.Memory.AvailableBytes = ptrInt(24000 << 20)
+	s.Memory.CommitLimitBytes = nil
+	return s
+}
+
+// TestFitCatalogRatesTheOfficialPacksOnA16GBGPU checks that the rule marks
+// Muse Glimmer as will not fit on a 16 GiB card with its own memory. The other
+// packs have no number, so they keep their label, which is tight on Linux.
+func TestFitCatalogRatesTheOfficialPacksOnA16GBGPU(t *testing.T) {
+	checkOfficialLabels(t, linuxCardChange(apitypes.MachineMemoryDiscrete), linuxCardSample, map[string]string{
+		"muse-glimmer-1.5-nvfp4":         "will_not_fit",
+		"qwen4-35b-a3b-nvfp4":            "tight",
+		"qwen4-35b-a3b-mxfp8":            "tight",
+		"qwen3.8-flash-next-nvfp4-dq6-k": "tight",
+		"mistral-5-nano-mxfp4":           "tight",
+	})
+}
+
+// TestFitCatalogKeepsTheLabelForAnUnknownMemoryKind checks that the rule does
+// not run when the kind of memory is unknown, or when no profile is kept. Every
+// pack then keeps the label of today.
+func TestFitCatalogKeepsTheLabelForAnUnknownMemoryKind(t *testing.T) {
+	want := map[string]string{
+		"muse-glimmer-1.5-nvfp4":         "tight",
+		"qwen4-35b-a3b-nvfp4":            "tight",
+		"qwen4-35b-a3b-mxfp8":            "tight",
+		"qwen3.8-flash-next-nvfp4-dq6-k": "tight",
+		"mistral-5-nano-mxfp4":           "tight",
+	}
+	t.Run("unknown kind", func(t *testing.T) {
+		checkOfficialLabels(t, linuxCardChange(apitypes.MachineMemoryUnknown), linuxCardSample, want)
+	})
+	t.Run("no kept profile", func(t *testing.T) {
+		noProfile := func(d *Deps) {
+			d.MachineKept = func() (machine.Profile, bool) { return machine.Profile{}, false }
+		}
+		checkOfficialLabels(t, noProfile, linuxCardSample, want)
+	})
+}
+
+// TestLibraryAndCatalogAgreeOnGPUOnlyWeights checks that a library model with the
+// facts of Muse Glimmer gets the label of the catalog variant, before and after
+// its download.
+func TestLibraryAndCatalogAgreeOnGPUOnlyWeights(t *testing.T) {
+	cat, err := catalog.Embedded(catalog.Names{
+		RepoID:   func(string) bool { return true },
+		FilePath: func(string) bool { return true },
+	})
+	if err != nil {
+		t.Fatalf("the embedded catalog: %v", err)
+	}
+	var muse apitypes.CatalogVariant
+	for _, family := range cat.Read(t.Context()).Families {
+		for _, v := range family.Variants {
+			if v.ID == "muse-glimmer-1.5-nvfp4" {
+				muse = v
+			}
+		}
+	}
+	if muse.ID == "" {
+		t.Fatal("the catalog has no Muse Glimmer variant")
+	}
+	geom := fit.Geometry{Layers: 52, KVLayers: 52, KVHeads: 2, KeyDim: 128, ValueDim: 128}
+	_, entry := basaltPackPair("library-muse-glimmer", "NVFP4", 19307681408, 1048576, geom)
+
+	h, samples := fitHarness(t, []engine.ID{engine.Basalt}, []ModelEntry{entry}, keptCopy(t, engine.Basalt),
+		linuxCardChange(apitypes.MachineMemoryDiscrete), func(d *Deps) { d.GPUOnlyBytes = cat.GPUOnlyBytes })
+	*samples = append(*samples, linuxCardSample(h.clock.Now()))
+	list, err := h.m.FitList(t.Context())
+	if err != nil {
+		t.Fatalf("FitList: %v", err)
+	}
+	if got, reason := labelOf(t, list, entry.Ref.ID); got != "will_not_fit" {
+		t.Errorf("library model: label = %q (%q), want will_not_fit", got, reason)
+	}
+	catalogList, err := h.m.FitCatalog(t.Context(), []apitypes.CatalogVariant{muse})
+	if err != nil {
+		t.Fatalf("FitCatalog: %v", err)
+	}
+	if got, reason := labelOf(t, catalogList, muse.ID); got != "will_not_fit" {
+		t.Errorf("catalog variant: label = %q (%q), want will_not_fit", got, reason)
+	}
+}
+
+// TestGPUOnlyPackReplacementIsRefused checks that a swap to a pack whose weights
+// are larger than the GPU memory is refused with model_wont_fit, before any
+// wait, and that the loaded model stays ready (D1459).
+func TestGPUOnlyPackReplacementIsRefused(t *testing.T) {
+	entry := fitEntry(engine.Basalt, fitModelName)
+	entry.Ref.ContextLength = 1048576
+	entry.SizeBytes = 19307681408
+	entry.Fit.SizeBytes = 19307681408
+	entry.Fit.ContextTokens = 1048576
+	entry.Fit.Geometry = fit.Geometry{Layers: 52, KVLayers: 52, KVHeads: 2, KeyDim: 128, ValueDim: 128}
+	rig := newRigCounts()
+	h, samples := mixedHarness(t, []ModelEntry{entry}, func(d *Deps) {
+		d.InFlight = func(string) int { return 0 }
+		d.Hold = func(id string) func() {
+			rig.mu.Lock()
+			rig.holds = append(rig.holds, id)
+			rig.held[id]++
+			rig.mu.Unlock()
+			return func() {}
+		}
+		d.GPUOnlyBytes = func(fit.Model) int64 { return 17541002328 }
+		d.MachineKept = func() (machine.Profile, bool) {
+			return machine.Profile{MemoryKind: apitypes.MachineMemoryDiscrete}, true
+		}
+	})
+	*samples = append(*samples, linuxCardSample(h.clock.Now()))
+	old := h.readyDemo()
+
+	_, err := h.m.Start(t.Context(), StartRequest{Model: fitModelName, Replace: old.ID})
+	wantCode(t, err, apitypes.CodeModelWontFit)
+	if got := h.get(old.ID); got.State != apitypes.InstanceReady {
+		t.Fatalf("the running instance is %s after the refusal, want ready", got.State)
+	}
+	if len(rig.holds) != 0 {
+		t.Fatalf("holds = %v, want none: the refusal came before the wait", rig.holds)
+	}
 }
