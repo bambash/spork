@@ -123,14 +123,45 @@ func pagefileSteps(needMB int64) string {
 		"Choose Set and OK, then restart Windows.", needMB)
 }
 
+// linuxHeadroom reports the free RAM and the swap of a Linux system. It gives
+// information only: Linux does not refuse a load at its commit limit unless the
+// overcommit mode says so, and no note gives a floor for the free RAM there.
+// The commit rows appear only when the system enforces its limit.
+func linuxHeadroom(status winsys.MemoryStatus) Result {
+	available := clampBytes(status.PhysicalAvailableBytes)
+	swapFree := clampBytes(status.Linux.SwapFreeBytes)
+	evidence := []apitypes.DoctorEvidence{
+		{Label: "available RAM", Value: sizeText(available)},
+		{Label: "total RAM", Value: sizeText(clampBytes(status.PhysicalTotalBytes))},
+		{Label: "swap free", Value: sizeText(swapFree)},
+		{Label: "swap size", Value: sizeText(clampBytes(status.Linux.SwapTotalBytes))},
+	}
+	if status.Linux.CommitEnforced {
+		evidence = append(evidence,
+			apitypes.DoctorEvidence{Label: "commit charge", Value: sizeText(clampBytes(status.CommitChargeBytes))},
+			apitypes.DoctorEvidence{Label: "commit limit", Value: sizeText(clampBytes(status.CommitLimitBytes))},
+		)
+	}
+	return Result{
+		Status:  apitypes.DoctorInfo,
+		Summary: fmt.Sprintf("Linux has %s of RAM available and %s of swap free.", sizeText(available), sizeText(swapFree)),
+		Explanation: "An engine needs free RAM even when every weight is on the GPU. " +
+			"Close programs that hold much RAM before a load. " +
+			"Under WSL2 these numbers are those of the virtual machine, and Windows can have less.",
+		Evidence:  evidence,
+		FieldNote: "FN-78",
+	}
+}
+
 // memoryHeadroom reports the free RAM and the free commit of Windows now.
+// On Linux it reports the free RAM and the swap instead: see linuxHeadroom.
 // An engine needs free Windows RAM even when every weight is on the GPU
 // (FN-09). The field notes give no number for that floor, so the check
 // gives the values as information. It warns only when Windows cannot commit
 // more memory at all, because then every load fails.
 func memoryHeadroom(read func() (winsys.MemoryStatus, error)) Check {
 	return Check{
-		ID: "memory.headroom", Title: "Windows has free memory for an engine", Group: GroupMemory,
+		ID: "memory.headroom", Title: "The system has free memory for an engine", Group: GroupMemory,
 		Run: func(context.Context) Result {
 			if read == nil {
 				return Result{Status: apitypes.DoctorWarn, Summary: "Spork has no reader of the memory of Windows, so it cannot tell.",
@@ -144,6 +175,9 @@ func memoryHeadroom(read func() (winsys.MemoryStatus, error)) Check {
 				return Result{Status: apitypes.DoctorWarn, Summary: "Spork could not read the memory of Windows.",
 					Explanation: "Run the doctor again in a moment.",
 					Evidence:    []apitypes.DoctorEvidence{{Label: "error", Value: err.Error()}}}
+			}
+			if status.Linux != nil {
+				return linuxHeadroom(status)
 			}
 			var commitFree uint64
 			if status.CommitLimitBytes > status.CommitChargeBytes {
