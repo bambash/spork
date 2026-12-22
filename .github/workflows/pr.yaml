@@ -79,6 +79,10 @@ jobs:
               - 'NOTICE'
               - 'README.md'
               - 'docs/non-affiliation.txt'
+              - 'internal/api/middleware.go'
+              - 'tools/csp-check/**'
+              - 'tools/site-shots/workbench/seed.ts'
+              - 'site/lib/browser.mjs'
               - '.github/workflows/pr.yaml'
             site:
               - 'site/**'
@@ -100,10 +104,6 @@ jobs:
               - 'tools/test_check_prose.py'
               - 'tools/prose-rules.json'
               - 'docs/non-affiliation.txt'
-              - 'internal/api/middleware.go'
-              - 'tools/csp-check/**'
-              - 'tools/site-shots/workbench/seed.ts'
-              - 'site/lib/browser.mjs'
               - '.github/workflows/pr.yaml'
               # A Markdown file can link to any file. Only a deleted or a
               # renamed file can break such a link.

@@ -69,6 +69,8 @@ step_web() {
 
 step_web_csp() {
     node --version
+    # The decisions of the check run without a browser.
+    node --test "tools/csp-check/*.test.mjs"
     # The self-test must fail when the policy does not hold. A passing check
     # proves nothing until the check has also failed once.
     node tools/csp-check/check.mjs --self-test

@@ -1,14 +1,14 @@
 // Runs every page of the workbench under the content security policy of the
 // API server, in a headless browser. A policy violation, an uncaught error or
-// a console error fails the check.
+// a console error fails the check. The decisions are in classify.mjs.
 //
 //   node tools/csp-check/check.mjs --self-test   proves that the check can fail:
 //                                                an inline script must be blocked
 //   node tools/csp-check/check.mjs               the built workbench, with the fake
 //                                                daemon of the tests
-//   node tools/csp-check/check.mjs --daemon      a running demo daemon. The login
-//                                                address is read from stdin, and it
-//                                                is never printed
+//   node tools/csp-check/check.mjs --daemon      a running daemon. The login address
+//                                                is read from stdin, and it is never
+//                                                printed
 //
 // The default mode needs a build in internal/webui/dist (npm run build in web).
 // It needs no Go and no daemon. The servers listen on 127.0.0.1 on ports that
@@ -27,6 +27,14 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { openBrowser } from "../../site/lib/browser.mjs";
+import {
+  formVerdict,
+  isSignInPhaseFailure,
+  loginRefused,
+  noteLine,
+  reportOrder,
+  splitNotes,
+} from "./classify.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, "..", "..");
@@ -44,6 +52,11 @@ const PAGES = [
 ];
 const THEMES = ["linen", "cast-iron"];
 const READY = `document.readyState === "complete" && document.fonts.status === "loaded"`;
+const HEADING = `document.querySelector("h1") !== null`;
+// The navigation rail of the signed-in workbench. Its label is "Main" in the string table.
+const RAIL = `document.querySelector('nav[aria-label="Main"]') !== null`;
+// Discover shows its search form, or a notice when the daemon has no Hub client.
+const DISCOVER_SETTLED = `document.querySelector('form[role="search"]') !== null || document.body.innerText.includes("Hub search is not available")`;
 // The message id of Log.enable. The browser helper numbers its own messages
 // from 1, so this id never matches one of them.
 const LOG_ID = 1000001;
@@ -224,15 +237,15 @@ function connectRecording(failures) {
         if (message.method === "Log.entryAdded") {
           const entry = params.entry ?? {};
           if (entry.level === "error" || entry.source === "security") {
-            failures.push({ text: entry.text, url: entry.url });
+            failures.push({ kind: "log", source: entry.source, text: entry.text, url: entry.url });
           }
         } else if (message.method === "Runtime.exceptionThrown") {
           const details = params.exceptionDetails ?? {};
-          failures.push({ text: details.exception?.description ?? details.text, url: details.url });
+          failures.push({ kind: "exception", source: undefined, text: details.exception?.description ?? details.text, url: details.url });
         } else if (message.method === "Runtime.consoleAPICalled") {
           if (params.type === "error" || params.type === "assert") {
             const text = (params.args ?? []).map((arg) => arg.value ?? arg.description ?? arg.type).join(" ");
-            failures.push({ text, url: undefined });
+            failures.push({ kind: "console", source: undefined, text, url: undefined });
           }
         }
       });
@@ -248,37 +261,35 @@ function report(page, theme, failures) {
 }
 
 /**
- * The fake daemon answers 404 for the routes that it does not model. The
- * policy is not involved in those, so the default run counts them as notes.
- * A real daemon answers every route, so the daemon run counts them as failures.
+ * Opens each page in both themes. A page that never gets ready is a failure
+ * too, and its report still prints. Returns the number of pages that failed.
  */
-function isFakeGap(failure, fake) {
-  return fake && /status of 404/.test(String(failure.text)) && /\/api\/v1\//.test(String(failure.url ?? ""));
-}
-
-/** Keeps the failures that count, and counts the fake's gaps in the tally. */
-function countable(failures, tally, fake) {
-  return failures.filter((failure) => {
-    if (!isFakeGap(failure, fake)) return true;
-    tally.gaps++;
-    return false;
-  });
-}
-
-/** Opens each page in both themes. Returns the number of pages that failed. */
-async function checkPages(browser, origin, failures, tally, fake) {
+async function checkPages(browser, origin, failures, tally, mode) {
   let bad = 0;
   for (const theme of THEMES) {
     for (const path of PAGES) {
-      await browser.open(`${origin}${path}?theme=${theme}`, { width: 1280, height: 800 });
-      await browser.waitFor(READY);
-      if (path !== "/no-such-page") await browser.waitFor(`document.querySelector("h1") !== null`);
-      await sleep(500);
-      const counted = countable(failures, tally, fake);
-      if (counted.length > 0) {
-        bad++;
-        report(path, theme, counted);
+      const firstPage = theme === THEMES[0] && path === PAGES[0];
+      let problem = null;
+      try {
+        await browser.open(`${origin}${path}?theme=${theme}`, { width: 1280, height: 800 });
+        await browser.waitFor(READY);
+        if (path !== "/no-such-page") await browser.waitFor(HEADING);
+      } catch (error) {
+        problem = `the page did not become ready: ${cut(error.message)}`;
       }
+      // The first page must be the signed-in workbench, not the sign-in screen.
+      if (problem === null && firstPage) {
+        try {
+          await browser.waitFor(RAIL, 20000);
+        } catch {
+          problem = "the page is not signed in: the navigation rail did not appear";
+        }
+      }
+      await sleep(500);
+      const counted = reportOrder(splitNotes(failures, mode, tally));
+      if (problem !== null || counted.length > 0) bad++;
+      if (problem !== null) console.log(`FAIL ${path} [${theme}]: ${problem}`);
+      report(path, theme, counted);
       failures.length = 0;
     }
   }
@@ -286,7 +297,7 @@ async function checkPages(browser, origin, failures, tally, fake) {
 }
 
 /** The probes of the policy. Each one must pass, once per run. Returns the number of failed probes. */
-async function checkProbes(browser, origin, failures, tally, fake) {
+async function checkProbes(browser, origin, failures, tally, mode) {
   let bad = 0;
   const probe = (name, ok) => {
     if (!ok) {
@@ -296,7 +307,7 @@ async function checkProbes(browser, origin, failures, tally, fake) {
   };
   const settle = async (name) => {
     await sleep(800);
-    const counted = countable(failures, tally, fake);
+    const counted = reportOrder(splitNotes(failures, mode, tally));
     if (counted.length > 0) {
       bad++;
       report(name, "probe", counted);
@@ -309,7 +320,7 @@ async function checkProbes(browser, origin, failures, tally, fake) {
   // one in the page of the gallery, and reads it back.
   await browser.open(`${origin}/_gallery?theme=linen`, { width: 1280, height: 800 });
   await browser.waitFor(READY);
-  await browser.waitFor(`document.querySelector("h1") !== null`);
+  await browser.waitFor(HEADING);
   const cssom = await browser.evaluate(`(() => {
     const el = document.createElement("div");
     el.style.background = "rgb(1, 2, 3)";
@@ -335,20 +346,34 @@ async function checkProbes(browser, origin, failures, tally, fake) {
   })()`);
   await settle("blob download");
 
-  // A search form submits to the API. Its page must not navigate.
+  // A search form submits to the API. Its page must not navigate. A demo
+  // daemon has no Hub client, so its Discover page shows a notice and no form.
   await browser.open(`${origin}/discover?theme=linen`, { width: 1280, height: 800 });
   await browser.waitFor(READY);
-  await browser.waitFor(`document.querySelector("h1") !== null`);
-  const submitted = await browser.evaluate(`(() => {
-    const form = document.querySelector("form");
-    const input = form && form.querySelector("input");
-    if (!form || !input) return false;
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "heron");
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    form.requestSubmit();
-    return true;
-  })()`);
-  probe("the search form of /discover is there", submitted === true);
+  await browser.waitFor(HEADING);
+  let settled = true;
+  try {
+    await browser.waitFor(DISCOVER_SETTLED, 20000);
+  } catch {
+    settled = false;
+  }
+  const hasForm = settled && (await browser.evaluate(`document.querySelector('form[role="search"]') !== null`));
+  const verdict = formVerdict(mode, hasForm);
+  if (verdict === "fail") {
+    bad++;
+    console.log("FAIL probe the search form of /discover is there");
+  } else if (verdict === "note") {
+    console.log("note: /discover has no search form: the demo daemon has no Hub client");
+  } else {
+    await browser.evaluate(`(() => {
+      const form = document.querySelector('form[role="search"]');
+      const input = form.querySelector("input");
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "heron");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      form.requestSubmit();
+      return true;
+    })()`);
+  }
   await settle("/discover form");
 
   // The probe that the policy must block. It proves that the listener works:
@@ -364,6 +389,22 @@ async function checkProbes(browser, origin, failures, tally, fake) {
   return bad;
 }
 
+/**
+ * Waits until the page shows the signed-in workbench. Throws when it does not.
+ * The sign-in screen has no navigation rail.
+ */
+async function waitSignedIn(browser) {
+  await browser.waitFor(RAIL, 30000);
+}
+
+/** Counts the failures of the sign-in phase that the policy or the code raised. */
+function signInPhaseFailures(failures) {
+  const early = failures.filter(isSignInPhaseFailure);
+  for (const failure of reportOrder(early)) report("sign-in", "setup", [failure]);
+  failures.length = 0;
+  return early.length;
+}
+
 /** Runs the policy against the built workbench and the fake daemon. */
 async function runDefault() {
   if (!existsSync(join(DIST, "index.html"))) {
@@ -373,24 +414,30 @@ async function runDefault() {
   const policy = readPolicy();
   const bundle = mkdtempSync(join(tmpdir(), "spork-csp-daemon-"));
   const failures = [];
+  const tally = { count: 0, routes: new Set() };
   let server = null;
   let browser = null;
   try {
     const daemon = await bundleDaemon(bundle);
-    const state = { policy, daemon, selfTest: false };
-    server = await startServer(makeAnswer(state));
+    server = await startServer(makeAnswer({ policy, daemon, selfTest: false }));
     const token = daemon.signIn(`127.0.0.1:${server.port}`);
     browser = await openBrowser({ connect: connectRecording(failures) });
     // The fake daemon answers the session with this token. A page that holds it is signed in.
     await browser.open(`${server.origin}/`, { width: 1280, height: 800 });
     await browser.waitFor(READY);
     await browser.evaluate(`localStorage.setItem("spork.session", ${JSON.stringify(token)})`);
-    failures.length = 0;
-    const tally = { gaps: 0 };
-    const bad =
-      (await checkPages(browser, server.origin, failures, tally, true)) +
-      (await checkProbes(browser, server.origin, failures, tally, true));
-    return finish(bad, PAGES.length * THEMES.length, tally);
+    await browser.open(`${server.origin}/`, { width: 1280, height: 800 });
+    await browser.waitFor(READY);
+    try {
+      await waitSignedIn(browser);
+    } catch {
+      signInPhaseFailures(failures);
+      console.log("FAIL sign-in: the navigation rail did not appear after the sign-in");
+      return 1;
+    }
+    let bad = signInPhaseFailures(failures) + (await checkPages(browser, server.origin, failures, tally, "fake"));
+    bad += await checkProbes(browser, server.origin, failures, tally, "fake");
+    return finish(bad, PAGES.length * THEMES.length, tally, "fake");
   } finally {
     await browser?.close();
     await server?.close();
@@ -428,7 +475,11 @@ async function runSelfTest() {
   }
 }
 
-/** Runs the pages against a running demo daemon. The login address comes from stdin. */
+/**
+ * Runs the pages against a running daemon. The login address comes from stdin
+ * and it is never printed. The daemon exchanges the code for a session and
+ * clears the address.
+ */
 async function runDaemon() {
   let input = "";
   for await (const chunk of process.stdin) input += chunk;
@@ -445,28 +496,35 @@ async function runDaemon() {
   }
   const origin = `http://127.0.0.1:${port}`;
   const failures = [];
+  const tally = { count: 0, routes: new Set() };
   let browser = null;
   try {
     browser = await openBrowser({ connect: connectRecording(failures) });
-    // The daemon exchanges the code for a session and clears the address. Wait for that.
     await browser.open(address, { width: 1280, height: 800 });
-    await browser.waitFor(`location.hash === "" && document.querySelector("h1") !== null`, 30000);
-    await browser.waitFor(READY);
-    failures.length = 0;
-    const tally = { gaps: 0 };
-    const bad =
-      (await checkPages(browser, origin, failures, tally, false)) +
-      (await checkProbes(browser, origin, failures, tally, false));
-    return finish(bad, PAGES.length * THEMES.length, tally);
+    try {
+      await browser.waitFor(`location.hash === "" && ${HEADING}`, 30000);
+      await waitSignedIn(browser);
+    } catch {
+      // Read the refusal before the sign-in phase clears the failures.
+      const refused = loginRefused(failures);
+      signInPhaseFailures(failures);
+      if (refused) {
+        console.log("FAIL sign-in: the login address was not accepted. Ask for a new one with spork open.");
+      } else {
+        console.log("FAIL sign-in: the navigation rail did not appear after the sign-in");
+      }
+      return 1;
+    }
+    let bad = signInPhaseFailures(failures) + (await checkPages(browser, origin, failures, tally, "demo"));
+    bad += await checkProbes(browser, origin, failures, tally, "demo");
+    return finish(bad, PAGES.length * THEMES.length, tally, "demo");
   } finally {
     await browser?.close();
   }
 }
 
-function finish(bad, pages, tally) {
-  if (tally.gaps > 0) {
-    console.log(`note: the fake daemon answered 404 for ${tally.gaps} request(s) to routes that it does not model`);
-  }
+function finish(bad, pages, tally, mode) {
+  if (tally.count > 0) console.log(noteLine(tally, mode));
   if (bad > 0) {
     console.log(`csp-check failed: ${bad} check(s) of ${pages} pages and the probes`);
     return 1;
