@@ -216,8 +216,8 @@ Spork keeps each conversation that a client saves through `/api/v1/chats`. This 
 
 - **The daemon log**, `logs\daemon.log`: one line for each gateway request with the method, the
   path, the instance, the status, the time, the size of the answer, and the ID of the key. It holds no header, no query, no body, no prompt, and no reply. The log is rotated at `logs.max_size_mb`.
-- **The engine logs**: what each engine prints. Spork masks the engine key in the lines that it
-  shows. What an engine prints is up to the engine.
+- **The engine logs**: what each engine prints, which is up to the engine. Spork masks the engine key in the lines that it
+  shows. The gateway passes no query name but `beta` to an engine, so a key in a request address stays out of the logs.
 - **The usage history**, in `history\`: for each model and hour, the number of requests, tokens, and timings. It keeps no text. `history.enabled` turns it off, and the **Usage** page, which **Home** links to, clears it.
 
 `spork doctor` and its JSON form show folder paths. Read them before you share them.

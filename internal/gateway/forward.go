@@ -108,6 +108,26 @@ func rewrite(pr *httputil.ProxyRequest) {
 	h.Set("Authorization", "Bearer "+up.key.Reveal())
 }
 
+// queryNames are the names in the query of a request that go on to an engine.
+// Clients of the Anthropic API send beta=true. The gateway drops every other
+// name, because an engine can log the address of a request.
+var queryNames = []string{"beta"}
+
+// engineQuery returns the part of a query that goes to an engine: the values
+// of the names in queryNames, in the order that url.Values.Encode gives. A
+// query that does not parse keeps the pairs that do, so a bad pair leaves an
+// empty query.
+func engineQuery(raw string) string {
+	query, _ := url.ParseQuery(raw)
+	kept := url.Values{}
+	for _, name := range queryNames {
+		if values, ok := query[name]; ok {
+			kept[name] = values
+		}
+	}
+	return kept.Encode()
+}
+
 // refuseUpgrade turns the switch of a protocol into an error. No route of
 // the allow-list takes one.
 func refuseUpgrade(res *http.Response) error {
@@ -144,6 +164,9 @@ func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, c *call, route
 	f := &flow{}
 	out := r.Clone(context.WithValue(context.WithValue(ctx, upstreamKey{}, up), flowKey{}, f))
 	out.URL.Path, out.URL.RawPath = route, ""
+	// Only the names of queryNames reach the engine. ForceQuery stays false, so
+	// an empty query adds no bare "?".
+	out.URL.RawQuery, out.URL.ForceQuery = engineQuery(r.URL.RawQuery), false
 	// The proxy keeps an Upgrade header that it finds after Rewrite. The
 	// engine contract has no upgrade.
 	out.Header.Del("Upgrade")
