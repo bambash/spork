@@ -160,6 +160,11 @@ func (m *Manager) retryStop(in *instance, done chan struct{}) {
 		// ended. Or proc stopped the tree, and no stop can check the group.
 		err = nil
 	}
+	if err == nil && in.restored {
+		// The first process of a restored instance does not lead to the
+		// processes that it left. Only the record names them.
+		err = m.endTree(m.ctx, in).err
+	}
 	if err == nil {
 		m.removeFiles(in)
 	}

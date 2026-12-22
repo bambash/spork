@@ -62,6 +62,11 @@ type savedInstance struct {
 	// left out on a system that needs none, and a record of an earlier
 	// version has none.
 	Boot string `json:"boot,omitempty"`
+	// Tree holds the identities of the processes that the engine process
+	// started, without that process itself, maxTree at most. A later daemon ends
+	// them when Process has ended. Boot covers them too. It is left out when it
+	// is empty, and a record of an earlier version has none.
+	Tree []proc.Identity `json:"tree,omitempty"`
 	// Root is the folder of the engine copy that the instance runs from.
 	Root string `json:"root,omitempty"`
 	// Stop is the stop rule of the plan.
@@ -129,12 +134,19 @@ func (in *instance) saved() savedInstance {
 	// The requests in flight belong to the daemon that runs. The next
 	// daemon starts with none.
 	snap.InFlight = 0
+	// An ended instance keeps no tree: its processes are not the fleet's to
+	// end any more.
+	var tree []proc.Identity
+	if mayRun(in) {
+		tree = slices.Clone(in.tree)
+	}
 	return savedInstance{
 		Instance:  snap,
 		Process:   in.identity,
 		FromStart: in.fromStart,
 		Program:   in.program,
 		Boot:      in.boot,
+		Tree:      tree,
 		Root:      in.root,
 		Stop:      in.stopRule,
 		LogFile:   in.logFile,
@@ -185,6 +197,7 @@ func (m *Manager) restore() {
 		case isActive(in.snap.State):
 			if m.takeOver(in) {
 				attached = append(attached, in)
+				changed = m.recordTree(in) || changed
 			} else {
 				changed = true
 			}
@@ -241,6 +254,7 @@ func (m *Manager) restored(saved savedInstance) *instance {
 		fromStart: saved.FromStart,
 		program:   saved.Program,
 		boot:      saved.Boot,
+		tree:      restoredTree(saved.Tree),
 		root:      saved.Root,
 		stopRule:  saved.Stop,
 		logFile:   saved.LogFile,
@@ -291,6 +305,7 @@ func (m *Manager) endRestored(in *instance, why string) {
 		LogTail: []string{},
 	}
 	gone := true
+	unchecked := false
 	alive := m.procs.Alive(in.identity)
 	if alive || in.identity.Group != "" {
 		// The daemon before this one started the process, so this process
@@ -302,7 +317,7 @@ func (m *Manager) endRestored(in *instance, why string) {
 			Helper:    m.helper,
 			FromStart: in.fromStart,
 		})
-		unchecked := m.groupNotChecked(in, err)
+		unchecked = m.groupNotChecked(in, err)
 		switch {
 		case (err == nil || unchecked) && alive:
 			failure.Code = apitypes.FailureDaemonRestarted
@@ -323,11 +338,22 @@ func (m *Manager) endRestored(in *instance, why string) {
 			log.Warn("the fleet could not stop an engine of the daemon before this one; the process may still run",
 				"error", err.Error())
 		}
-		if unchecked {
-			failure.Message += " " + groupUncheckedNote
-		}
 	} else {
 		log.Info("an engine of the daemon before this one has ended while no daemon ran")
+	}
+	ended := false
+	if gone && !alive {
+		end := m.endTree(context.Background(), in)
+		ended = end.ended
+		if end.err != nil {
+			gone = false
+			in.stopErr = end.err
+			failure.Code = apitypes.FailureStopFailed
+			failure.Message = stopFailedMessage(end.pid, end.err)
+		}
+	}
+	if gone {
+		failure.Message = withEndNotes(failure.Message, ended, unchecked)
 	}
 	stoppedAt := m.clock.Now().UTC()
 	in.snap.State = apitypes.InstanceStopped
@@ -397,6 +423,7 @@ var errEarlierStopFailed = errors.New("an earlier daemon could not confirm that 
 func (m *Manager) confirmRestored(in *instance) {
 	log := m.log.With("instance", in.id, "pid", in.identity.PID)
 	code, message := apitypes.FailureEndedWhileAway, "The engine ended while the Spork daemon did not run."
+	unchecked := false
 	alive := m.procs.Alive(in.identity)
 	if alive || in.identity.Group != "" {
 		err := m.procs.Stop(context.Background(), in.identity, proc.StopOptions{
@@ -404,7 +431,7 @@ func (m *Manager) confirmRestored(in *instance) {
 			Helper:    m.helper,
 			FromStart: in.fromStart,
 		})
-		unchecked := m.groupNotChecked(in, err)
+		unchecked = m.groupNotChecked(in, err)
 		switch {
 		case (err == nil || unchecked) && alive:
 			code = apitypes.FailureDaemonRestarted
@@ -418,10 +445,17 @@ func (m *Manager) confirmRestored(in *instance) {
 				"error", err.Error())
 			return
 		}
-		if unchecked {
-			message += " " + groupUncheckedNote
-		}
 	}
+	ended := false
+	if !alive {
+		end := m.endTree(context.Background(), in)
+		if end.err != nil {
+			in.stopErr = end.err
+			return
+		}
+		ended = end.ended
+	}
+	message = withEndNotes(message, ended, unchecked)
 	in.stopErr = nil
 	confirmEndLocked(in, code, message)
 	m.removeFiles(in)

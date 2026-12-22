@@ -12,13 +12,14 @@ import (
 
 	"github.com/bambash/spork/internal/api/client"
 	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/config/configtest"
 )
 
 // newLayout returns a layout in a new temporary home directory with its
 // folders.
 func newLayout(t *testing.T) config.Layout {
 	t.Helper()
-	layout := config.Layout{Home: t.TempDir()}
+	layout := config.Layout{Home: configtest.Home(t)}
 	if err := layout.Ensure(); err != nil {
 		t.Fatalf("create the home directory: %v", err)
 	}

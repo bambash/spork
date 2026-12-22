@@ -39,6 +39,11 @@ const workerArg = "--worker"
 // flag as an option, and only a test asks for this one.
 const CrashFileArg = "--crash-file"
 
+// EarlyWorkerArg is the first argument of an engine that starts its worker
+// before it is ready. It is not a flag, and only a test asks for it: it comes
+// before the arguments of CrashFileArg.
+const EarlyWorkerArg = "--early-worker"
+
 // crashFilePoll is the pause between two looks for the crash file.
 const crashFilePoll = 10 * time.Millisecond
 
@@ -93,6 +98,9 @@ type ProcessConfig struct {
 	// engine process sets it: when the test binary is killed, the process
 	// that it left behind does not stay for long.
 	MaxLifetime float64
+	// EarlyWorker makes the engine start its worker when it listens, before
+	// it is ready. No flag sets it: see EarlyWorkerArg.
+	EarlyWorker bool
 }
 
 // Bind adds the flags of the fake engine to a flag set. The names are the
@@ -188,6 +196,10 @@ func Main(ctx context.Context, args []string, stderr io.Writer) int {
 	fs := flag.NewFlagSet(Command, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var cfg ProcessConfig
+	if len(args) > 0 && args[0] == EarlyWorkerArg {
+		cfg.EarlyWorker = true
+		args = args[1:]
+	}
 	if len(args) > 0 && args[0] == CrashFileArg {
 		if len(args) < 2 || args[1] == "" {
 			fmt.Fprintf(stderr, "%s needs a path\n", CrashFileArg)
@@ -239,6 +251,12 @@ func Run(ctx context.Context, cfg ProcessConfig, stderr io.Writer) int {
 	log.InfoContext(ctx, "listening", "addr", ln.Addr().String(), "model", conf.Model,
 		"context", conf.ContextLength, "load_time", conf.LoadTime.String(), "fail", string(srv.cfg.Fail),
 		"max_lifetime", seconds(cfg.MaxLifetime).String())
+
+	if cfg.EarlyWorker {
+		if err := startWorker(ctx, cfg, log); err != nil {
+			log.ErrorContext(ctx, "the worker did not start", "error", err.Error())
+		}
+	}
 
 	httpServer := &http.Server{Handler: srv, ReadHeaderTimeout: 10 * time.Second}
 	served := make(chan error, 1)

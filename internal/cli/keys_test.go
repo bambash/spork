@@ -5,13 +5,14 @@ import (
 	"testing"
 
 	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/config/configtest"
 	"github.com/bambash/spork/internal/gateway"
 )
 
 // keysHome points the command line at a temporary home and returns it.
 func keysHome(t *testing.T) string {
 	t.Helper()
-	home := t.TempDir()
+	home := configtest.Home(t)
 	t.Setenv(config.EnvHome, home)
 	return home
 }
