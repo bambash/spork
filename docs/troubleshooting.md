@@ -423,6 +423,8 @@ the error **the certificate of the workbench could not be made or read**.
 The workbench shows **This browser is not signed in**, **Your session ended**, or **This sign-in link
 did not work**. Run `spork open` on the machine that runs Spork. It opens the workbench signed in.
 
+The workbench asks to sign in again once, for a tab that was open during the update to this version.
+
 A session ends:
 
 - 30 days after its last use, and at the latest 90 days after you signed in.

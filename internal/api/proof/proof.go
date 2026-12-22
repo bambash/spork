@@ -52,6 +52,25 @@
 // digest, with the info text "spork session proof v1". The message and the
 // HMAC are the ones of the server proof.
 //
+// The run challenge. Each start of the daemon makes a challenge of its own,
+// the run challenge, in memory only. The ping route gives it, with the
+// session proof, to a caller that names a session the daemon knows.
+//
+// The access key. The key is 32 bytes of HKDF over the 32 bytes of the
+// digest, with the info text "spork session access v1". It is a key of its
+// own, and not the session proof key: the ping route signs any challenge
+// with the session proof key, so a key that signs a run challenge could not
+// stay secret from a caller of the ping route. The workbench holds the access
+// key and never the token.
+//
+// The credential. A workbench sends its session as the credential
+// "<session ID>.<signature>". The signature is the access key over the run
+// challenge and the host, with the message and the HMAC of the proofs. A
+// credential therefore works for one run of the daemon and one host. The
+// session ID is 22 characters and the signature is 43, and the admin token
+// has no dot, so the two forms never meet. The daemon keeps no session
+// token, and a raw session token is no credential.
+//
 // The package imports nothing from Spork.
 package proof
 
@@ -74,11 +93,15 @@ const (
 
 	// The texts below are parts of the constructions. A change of one of
 	// them is a change of the protocol, and the workbench must follow it.
-	messagePrefix    = "spork-proof-v1\n"
-	serverKeyInfo    = "spork server proof v1"
-	sessionKeyInfo   = "spork session proof v1"
-	sessionIDPrefix  = "spork-session-id-v1\n"
-	messageSeparator = "\n"
+	messagePrefix     = "spork-proof-v1\n"
+	serverKeyInfo     = "spork server proof v1"
+	sessionKeyInfo    = "spork session proof v1"
+	sessionIDPrefix   = "spork-session-id-v1\n"
+	sessionAccessInfo = "spork session access v1"
+	messageSeparator  = "\n"
+	// credentialSeparator sits between the session ID and the signature of
+	// a credential.
+	credentialSeparator = "."
 )
 
 // Key makes and checks the proofs under one secret: the admin token, or one
@@ -139,6 +162,48 @@ func SessionKey(digest [sha256.Size]byte) (*Key, error) {
 		return nil, fmt.Errorf("derive the key of the session proof: %w", err)
 	}
 	return key, nil
+}
+
+// AccessKey derives the key with which a workbench shows that it holds its
+// session. The daemon checks the same key over the run challenge.
+func AccessKey(digest [sha256.Size]byte) (*Key, error) {
+	key, err := newKey(digest[:], sessionAccessInfo)
+	if err != nil {
+		return nil, fmt.Errorf("derive the key of the session access: %w", err)
+	}
+	return key, nil
+}
+
+// SessionCredential returns the credential of a session token for one run of
+// the daemon and one host. ok is false when run is not a challenge.
+func SessionCredential(sessionToken, run, host string) (credential string, ok bool) {
+	digest := SessionDigest(sessionToken)
+	key, err := AccessKey(digest)
+	if err != nil {
+		return "", false
+	}
+	signature, ok := key.Prove(run, host)
+	if !ok {
+		return "", false
+	}
+	return SessionID(digest) + credentialSeparator + signature, true
+}
+
+// SplitCredential returns the session ID and the signature of a credential.
+// ok is false for any other text: a credential has one separator, an ID of
+// SessionIDBytes bytes and a signature of the length of a proof.
+func SplitCredential(text string) (sessionID, signature string, ok bool) {
+	sessionID, signature, found := strings.Cut(text, credentialSeparator)
+	if !found || strings.Contains(signature, credentialSeparator) {
+		return "", "", false
+	}
+	if _, ok := decode(sessionID, SessionIDBytes); !ok {
+		return "", "", false
+	}
+	if _, ok := decode(signature, sha256.Size); !ok {
+		return "", "", false
+	}
+	return sessionID, signature, true
 }
 
 // message returns the text that a proof covers. The host goes in lower

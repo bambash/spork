@@ -34,34 +34,39 @@ const (
 )
 
 var vectorProofs = []struct {
-	challenge    string
-	host         string
-	serverProof  string
-	sessionProof string
+	challenge           string
+	host                string
+	serverProof         string
+	sessionProof        string
+	credentialSignature string
 }{
 	{
-		challenge:    "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
-		host:         "127.0.0.1:7776",
-		serverProof:  "oSI7C_Ae5nlfwGCmnlQRsXVps9KER0wZSfSquO25qO8",
-		sessionProof: "qA2IeCV_mU1k42vi5Edf7lCIOLbLWQYHOfEroXAZ_Bo",
+		challenge:           "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+		host:                "127.0.0.1:7776",
+		serverProof:         "oSI7C_Ae5nlfwGCmnlQRsXVps9KER0wZSfSquO25qO8",
+		sessionProof:        "qA2IeCV_mU1k42vi5Edf7lCIOLbLWQYHOfEroXAZ_Bo",
+		credentialSignature: "RRcPrcHThXMZIMA2T5nNLhPEPRXbwUkyf0CEiyrR8t8",
 	},
 	{
-		challenge:    "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
-		host:         "127.0.0.1:49152",
-		serverProof:  "Jo5SZgQ2GNYQPf7d2krwgvxbS9p8c822hh_uu23k7sE",
-		sessionProof: "E4bIRcX6ubTPWoshmxVAAqj3HyosYz6ORZCzwsTm1XI",
+		challenge:           "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+		host:                "127.0.0.1:49152",
+		serverProof:         "Jo5SZgQ2GNYQPf7d2krwgvxbS9p8c822hh_uu23k7sE",
+		sessionProof:        "E4bIRcX6ubTPWoshmxVAAqj3HyosYz6ORZCzwsTm1XI",
+		credentialSignature: "THUDOxSMbsnTsUSDYJMrVfUvpmyHINpaMHx6X4JxS6A",
 	},
 	{
-		challenge:    "YGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn8",
-		host:         "127.0.0.1:7776",
-		serverProof:  "68otrFoxGU_-Wbn94hn6My7GMzFmqKegOEzJqmKEPt0",
-		sessionProof: "XZWKcdX4bB8rzfgxTnr8IC8UpBU3D8agEXhpbULo7oI",
+		challenge:           "YGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn8",
+		host:                "127.0.0.1:7776",
+		serverProof:         "68otrFoxGU_-Wbn94hn6My7GMzFmqKegOEzJqmKEPt0",
+		sessionProof:        "XZWKcdX4bB8rzfgxTnr8IC8UpBU3D8agEXhpbULo7oI",
+		credentialSignature: "O-Uv1pVzovYWToWHCY74YOrOTpfhebCxIWM5zn-o7G0",
 	},
 	{
-		challenge:    "YGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn8",
-		host:         "127.0.0.1:49152",
-		serverProof:  "1dQMlOZmaAOTpfNQlc5qVjrspx9pINWpFw2SQvrogQs",
-		sessionProof: "ctSui9PckZsXNZc8S4tRSxLNPuOdGyDjiIRcSHVay9M",
+		challenge:           "YGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn8",
+		host:                "127.0.0.1:49152",
+		serverProof:         "1dQMlOZmaAOTpfNQlc5qVjrspx9pINWpFw2SQvrogQs",
+		sessionProof:        "ctSui9PckZsXNZc8S4tRSxLNPuOdGyDjiIRcSHVay9M",
+		credentialSignature: "3Qg9PoDn0_iQLZpkoMSOWKfHv9UbM-mtT4RYuWmoBGU",
 	},
 }
 
@@ -89,8 +94,18 @@ func TestVectors(t *testing.T) {
 
 	server := serverKey(t, vectorAdminToken)
 	session := sessionKey(t, vectorSessionToken)
+	access, err := AccessKey(digest)
+	if err != nil {
+		t.Fatalf("AccessKey: %v", err)
+	}
 	for _, v := range vectorProofs {
 		t.Run(v.host+" "+v.challenge[:6], func(t *testing.T) {
+			if got := mustProve(t, access, v.challenge, v.host); got != v.credentialSignature {
+				t.Errorf("credential signature = %s, want %s", got, v.credentialSignature)
+			}
+			if got, ok := SessionCredential(vectorSessionToken, v.challenge, v.host); !ok || got != vectorSessionID+"."+v.credentialSignature {
+				t.Errorf("SessionCredential = %s, want %s.%s", got, vectorSessionID, v.credentialSignature)
+			}
 			if got := mustProve(t, server, v.challenge, v.host); got != v.serverProof {
 				t.Errorf("server proof = %s, want %s", got, v.serverProof)
 			}
@@ -486,6 +501,57 @@ func TestServerKeyNeedsAToken(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "no admin token") {
 		t.Errorf("error = %q, want it to say that there is no admin token", err)
+	}
+}
+
+// The access key and the session proof key come from one digest, and they
+// must differ. The ping route signs any challenge with the session proof key,
+// so a shared key would let a caller of the ping route make a credential.
+func TestAccessKeyIsNotTheProofKey(t *testing.T) {
+	digest := SessionDigest(vectorSessionToken)
+	access, err := AccessKey(digest)
+	if err != nil {
+		t.Fatalf("AccessKey: %v", err)
+	}
+	session := sessionKey(t, vectorSessionToken)
+	challenge := newChallenge(t)
+	if mustProve(t, access, challenge, fixtureHost) == mustProve(t, session, challenge, fixtureHost) {
+		t.Fatal("the access key signs the same as the session proof key")
+	}
+	// The proof of the ping route, for a challenge that the caller picked, is
+	// no credential.
+	proofOfPing := mustProve(t, session, challenge, fixtureHost)
+	if access.Check(challenge, fixtureHost, proofOfPing) {
+		t.Fatal("a session proof passes as the access signature")
+	}
+}
+
+func TestSplitCredential(t *testing.T) {
+	signature := vectorProofs[0].credentialSignature
+	cases := []struct {
+		name string
+		text string
+		ok   bool
+	}{
+		{name: "a credential", text: vectorSessionID + "." + signature, ok: true},
+		{name: "no separator", text: vectorSessionID + signature},
+		{name: "two separators", text: vectorSessionID + "." + signature + "."},
+		{name: "a short ID", text: vectorSessionID[1:] + "." + signature},
+		{name: "a short signature", text: vectorSessionID + "." + signature[1:]},
+		{name: "padding", text: vectorSessionID + "." + signature + "="},
+		{name: "empty", text: ""},
+		{name: "the admin token", text: vectorAdminToken},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			id, sig, ok := SplitCredential(tc.text)
+			if ok != tc.ok {
+				t.Fatalf("SplitCredential ok = %v, want %v", ok, tc.ok)
+			}
+			if ok && (id != vectorSessionID || sig != signature) {
+				t.Errorf("SplitCredential = %q, %q", id, sig)
+			}
+		})
 	}
 }
 

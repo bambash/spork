@@ -100,8 +100,11 @@ reads no token from an address or a cookie.
   browser with the code in the address fragment. Then:
   - The fragment reaches no server log.
   - The code works once, for 60 seconds.
-  - The workbench trades it for a session token and keeps that in the browser storage of its own
-    address.
+  - The workbench trades it for a session token. The workbench turns the token into two keys
+    that the browser keeps without export, and drops the token. The storage of the address holds
+    only the public ID of the session.
+  - A credential of the session works for one run of Spork. A restart of Spork ends the credential,
+    and the workbench asks for a new one without a sign-in.
   - Sessions end after 30 days without use, and at the latest after 90 days.
 - **The workbench password.** It lets a device on the network sign in.
   - Spork allows at most 5 wrong passwords a minute, for all callers together.
@@ -122,15 +125,16 @@ Before the `spork` command sends the admin token on a connection, it asks the se
 it knows the token. A program that took the port of a stopped Spork cannot pass that proof, so it
 never sees the token.
 
-The workbench makes a weaker form of the same check. On a machine that other
-people use, open the workbench with `spork open`, which makes the full check.
+The workbench makes a weaker form of the same check. It asks for the proof before it sends its
+credential. On a machine that other people use, open the workbench with `spork open`, which makes
+the full check.
 
 ## Secrets and how Spork keeps them
 
 | Secret | Where | In what form |
 |---|---|---|
 | Admin token | `run\admin.token` | The token. Only your account can read it. |
-| Workbench sessions | `run\sessions.json` | Digests of the session tokens. |
+| Workbench sessions | `run\sessions.json` | Digests of the session tokens. A digest can make a credential, so the file is as secret as the admin token. |
 | Certificate authority key | `run\ca.key` | The key in PEM. Only your account can read it. Spork never shows it or sends it. |
 | Workbench certificate key | `run\workbench.key` | The key in PEM. Only your account can read it. Spork never shows it or sends it. |
 | Workbench password | `run\password.json` | A PBKDF2-HMAC-SHA-256 hash with a random 16-byte salt and 600,000 iterations. |
@@ -284,6 +288,12 @@ copied or taken with the laptop. They apply to the workbench on the network.
   replies are not encrypted.
 - Anybody who copies the `run` folder. They can show a certificate that a device which trusts the
   authority accepts, for an address in the ranges above. They also hold the admin token.
+- Another user of the machine who takes the port of Spork while Spork is stopped, when your
+  browser then loads the workbench address. The page of that user cannot copy the session, because
+  a credential works for one run of Spork and its key cannot leave the browser. A page of that user
+  that is still in the browser when Spork is back can act with the session.
+  - After another program answered at the address, close the workbench tabs and clear the site
+    data of the address.
 - A proxy or a tunnel on this machine in front of the workbench. Every caller behind it counts as a
   caller on this machine. Do not put one in front of the workbench.
 

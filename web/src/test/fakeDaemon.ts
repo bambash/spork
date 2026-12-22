@@ -5,7 +5,7 @@
 // and it can act as a daemon that is gone or as another program on the port.
 // The fleet and the chat answer with the fake engine: their values are invented.
 
-import { base64url, fromBase64url, sessionDigest, sessionId, sessionKey, signProof } from "../api/proof";
+import { accessKey, base64url, fromBase64url, sessionDigest, sessionId, sessionKey, signProof } from "../api/proof";
 import {
   EngineInstallRunning,
   ContextSourceModel,
@@ -995,9 +995,52 @@ export class FakeDaemon {
   refuseSetupSave: { status: number; code: string; message: string } | null = null;
   /** The tokens of the sessions that the daemon knows. */
   readonly sessions = new Set<string>();
+  /** The run challenge of this run of the daemon. A restart makes a new one. */
+  run: string = randomText();
   readonly #codes = new Set<string>();
   readonly #streams = new Set<ReadableStreamDefaultController<Uint8Array>>();
   readonly #encoder = new TextEncoder();
+
+  /**
+   * Restarts the daemon: the open streams end, and the run changes. The
+   * sessions stay, as they do after a restart of Spork, so the old
+   * credentials stop working.
+   */
+  restart(): void {
+    this.closeStreams();
+    this.run = randomText();
+  }
+
+  /**
+   * Returns the token of the session that a credential names for this run,
+   * or null. A credential is the public ID of a session, a dot, and the
+   * access signature of the run and the host, as the daemon checks it.
+   */
+  sessionOf(credential: string): string | null {
+    const dot = credential.indexOf(".");
+    if (dot < 0) {
+      return null;
+    }
+    const id = credential.slice(0, dot);
+    const signature = credential.slice(dot + 1);
+    for (const token of this.sessions) {
+      const digest = sessionDigest(token);
+      if (sessionId(digest) !== id) {
+        continue;
+      }
+      if (signature === signProof(accessKey(digest), this.run, this.host)) {
+        markSecret(credential);
+        return token;
+      }
+    }
+    return null;
+  }
+
+  /** Makes the credential of a session for this run, as the workbench makes it. */
+  credentialOf(token: string): string {
+    const digest = sessionDigest(token);
+    return `${sessionId(digest)}.${signProof(accessKey(digest), this.run, this.host)}`;
+  }
 
   /** Makes a login code, as `spork open` would. */
   newCode(): string {
@@ -1127,12 +1170,13 @@ export class FakeDaemon {
         return json(200, { token: this.newSession(), expires_at: "2026-04-01T00:00:00Z" });
       }
     }
-    if (bearer === null || !this.sessions.has(bearer)) {
+    const session = bearer === null ? null : this.sessionOf(bearer);
+    if (session === null) {
       return error(401, "unauthorized", "This request has no valid sign-in.");
     }
     switch (route) {
       case "POST /api/v1/auth/logout":
-        this.sessions.delete(bearer);
+        this.sessions.delete(session);
         return new Response(null, { status: 204 });
       case "GET /api/v1/meta":
         return json(200, this.meta);
@@ -2230,6 +2274,7 @@ export class FakeDaemon {
         // Another program cannot make the proof. It sends one for another host.
         const host = this.mode === "impostor" ? "127.0.0.1:1" : this.host;
         answer["session_proof"] = signProof(sessionKey(digest), challenge, host);
+        answer["run"] = this.run;
       }
     }
     return json(200, answer);

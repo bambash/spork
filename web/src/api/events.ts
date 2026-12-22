@@ -1,12 +1,12 @@
 // The event stream of the daemon (docs/design.md 2.4): one connection for the
-// whole workbench, read with fetch so the session token travels in a header.
+// whole workbench, read with fetch so the session credential travels in a header.
 //
 // While the page is shown, the stream stays open: it is how the page sees the
 // daemon end. A page that the browser puts away, or a tab hidden for a while,
 // pauses the stream (pageLife.ts), because a browser allows six connections
 // to one origin for all its tabs together. The stream is not a use of the
 // session, so it does not keep a session alive; a reconnect that the daemon
-// refuses with 401 signs the browser out, through the client.
+// refuses with 401 makes the session prove itself again, through the client.
 
 import { pauseBefore } from "./backoff";
 import type { ApiClient } from "./client";
@@ -238,7 +238,7 @@ export class EventStream {
         return;
       }
       // An answer of the error shape came from a proved daemon: the proof
-      // holds. A 401 has signed the browser out already.
+      // holds. A 401 has made the session prove itself again already.
       refused = error instanceof ApiError || error instanceof NotSignedInError;
     } finally {
       clearTimeout(this.#silenceTimer);

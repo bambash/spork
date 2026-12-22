@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/api/proof"
 	"github.com/bambash/spork/internal/config"
 )
 
@@ -35,6 +36,11 @@ type savedSession struct {
 	CreatedAt  time.Time `json:"created_at"`
 	LastUsedAt time.Time `json:"last_used_at"`
 	ExpiresAt  time.Time `json:"expires_at"`
+	Network    bool      `json:"network,omitempty"`
+	TLS        bool      `json:"tls,omitempty"`
+	// PasswordStamp is the stamp of the workbench password of a session of
+	// the network.
+	PasswordStamp string `json:"password_stamp,omitempty"`
 }
 
 // readSessionFile reads the session file of a home. A field that the form
@@ -83,11 +89,21 @@ func digestOf(sessionToken string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// savedAs returns the entry of the session file for a session token.
+// savedAs returns the entry of the session file for a session token, or for a
+// credential of the session. A credential holds the public ID of its session,
+// and the ID is computed from the digest in the file.
 func savedAs(t *testing.T, layout config.Layout, sessionToken string) (savedSession, bool) {
 	t.Helper()
+	id, _, isCredential := proof.SplitCredential(sessionToken)
 	for _, entry := range readSessionFile(t, layout).Sessions {
-		if entry.Digest == digestOf(sessionToken) {
+		if !isCredential {
+			if entry.Digest == digestOf(sessionToken) {
+				return entry, true
+			}
+			continue
+		}
+		raw, err := hex.DecodeString(entry.Digest)
+		if err == nil && len(raw) == sha256.Size && proof.SessionID([sha256.Size]byte(raw)) == id {
 			return entry, true
 		}
 	}
@@ -171,12 +187,13 @@ func TestSessionTokenWorksAndTheAdminOnlyRouteRefusesIt(t *testing.T) {
 		t.Errorf("expires_at = %v, want 90 days after the sign-in, %v", answer.ExpiresAt, want)
 	}
 
-	wantSignedIn(t, h, withBearer(answer.Token))
-	wantSignedIn(t, h, withBearer(answer.Token), withHeader("Origin", testOrigin), withHeader("Sec-Fetch-Site", "same-origin"))
-	rec := h.serve(request(http.MethodPost, "/api/v1/daemon/stop", withBearer(answer.Token), withHeader("Origin", testOrigin)))
+	credential := h.credential(answer.Token, h.host)
+	wantSignedIn(t, h, withBearer(credential))
+	wantSignedIn(t, h, withBearer(credential), withHeader("Origin", testOrigin), withHeader("Sec-Fetch-Site", "same-origin"))
+	rec := h.serve(request(http.MethodPost, "/api/v1/daemon/stop", withBearer(credential), withHeader("Origin", testOrigin)))
 	wantStatus(t, rec, http.StatusAccepted)
 
-	rec = h.serve(request(http.MethodPost, "/api/v1/auth/nonce", withBearer(answer.Token), withHeader("Origin", testOrigin)))
+	rec = h.serve(request(http.MethodPost, "/api/v1/auth/nonce", withBearer(credential), withHeader("Origin", testOrigin)))
 	info := wantError(t, rec, http.StatusUnauthorized, apitypes.CodeUnauthorized)
 	wantBearerChallenge(t, rec)
 	if !strings.Contains(info.Message, "admin token") {
@@ -207,7 +224,8 @@ func TestEverySignInGetsItsOwnSession(t *testing.T) {
 
 func TestSigningOutEndsThatSessionAndNoOther(t *testing.T) {
 	h := newHarness(t)
-	first, second, third := h.signIn(), h.signIn(), h.signIn()
+	firstToken, secondToken, thirdToken := h.signInToken(), h.signInToken(), h.signInToken()
+	first, second, third := h.credential(firstToken, h.host), h.credential(secondToken, h.host), h.credential(thirdToken, h.host)
 
 	rec := h.serve(logout(second, "", withHeader("Origin", testOrigin), withHeader("Sec-Fetch-Site", "same-origin")))
 	wantStatus(t, rec, http.StatusNoContent)
@@ -230,7 +248,7 @@ func TestSigningOutEndsThatSessionAndNoOther(t *testing.T) {
 	}
 	later := newHarnessIn(t, h.layout)
 	wantSignedOut(t, later, withBearer(second))
-	wantSignedIn(t, later, withBearer(first))
+	wantSignedIn(t, later, withBearer(later.credential(firstToken, later.host)))
 
 	// A token that has signed out cannot sign out again, or do anything.
 	rec = h.serve(logout(second, ""))
@@ -329,11 +347,115 @@ func TestSignOutIsNotForAPageOfAnotherOrigin(t *testing.T) {
 	wantSignedIn(t, h, withBearer(sessionToken))
 }
 
+// A page that another program served while Spork was stopped can read
+// everything that the workbench stored. It can copy the public ID, the
+// credential of the old run, and signatures that it makes with the key that it
+// read, over a guessed run. None of them opens the daemon of the next run. The
+// real workbench asks the ping route for the run and signs in again.
+func TestAPageOfAnotherProgramCannotKeepASession(t *testing.T) {
+	first := newHarness(t)
+	token := first.signInToken()
+	oldCredential := first.credential(token, first.host)
+	id, oldSignature, ok := proof.SplitCredential(oldCredential)
+	if !ok {
+		t.Fatal("the credential of a session does not split")
+	}
+	// The key that the page holds: it is derived from the digest, which is
+	// what the workbench stored in the key store.
+	access, err := proof.AccessKey(proof.SessionDigest(token))
+	if err != nil {
+		t.Fatal(err)
+	}
+	guessed := newChallenge(t)
+	guessedSignature, ok := access.Prove(guessed, first.host)
+	if !ok {
+		t.Fatal("the key refuses a challenge")
+	}
+
+	// The daemon stops and another program takes the port. The next run
+	// makes its own run challenge.
+	second := newHarnessIn(t, first.layout)
+	if second.srv.auth.sessions.run == first.srv.auth.sessions.run {
+		t.Fatal("the new run has the run challenge of the old one")
+	}
+	copied := map[string]string{
+		"the public ID alone":                    id,
+		"the credential of the old run":          oldCredential,
+		"the old signature with the new host":    id + "." + oldSignature,
+		"a signature over a guessed run":         id + "." + guessedSignature,
+		"a signature with an empty signature":    id + ".",
+		"the credential with the admin token":    id + "." + second.token,
+		"the session token as a bearer token":    token,
+		"the ID with the old signature inverted": id + "." + strings.ToLower(oldSignature),
+	}
+	for name, value := range copied {
+		t.Run(name, func(t *testing.T) {
+			rec := second.serve(request(http.MethodGet, "/api/v1/meta", withBearer(value), withHost(second.host)))
+			wantError(t, rec, http.StatusUnauthorized, apitypes.CodeUnauthorized)
+		})
+	}
+
+	// The real workbench asks for the run, and signs in again without a new
+	// sign-in.
+	challenge := newChallenge(t)
+	ping := pingOf(t, second.serve(pingFor(challenge, id, withHost(second.host))))
+	if ping.Run == "" || ping.SessionProof == "" {
+		t.Fatal("the ping of the workbench gives no run")
+	}
+	credential, ok := proof.SessionCredential(token, ping.Run, second.host)
+	if !ok {
+		t.Fatal("the workbench cannot make a credential for the run")
+	}
+	wantSignedIn(t, second, withBearer(credential))
+}
+
+// A stored session token is no credential: the daemon takes the credential
+// only, which is the public ID and the signature.
+func TestARawSessionTokenIsNoCredential(t *testing.T) {
+	h := newHarness(t)
+	token := h.signInToken()
+	wantSignedIn(t, h, withBearer(h.credential(token, h.host)))
+	wantSignedOut(t, h, withBearer(token))
+}
+
+// A credential names its host: the signature covers the host of the request.
+func TestACredentialNamesItsHost(t *testing.T) {
+	h, _ := newNetworkHarness(t)
+	token := h.signInTokenFrom(testRemote)
+	const other = "192.168.1.20:7776"
+	forLoopback := h.credential(token, h.host)
+	forNetwork := h.credential(token, other)
+
+	wantSignedIn(t, h, withBearer(forLoopback))
+	wantSignedIn(t, h, withBearer(forNetwork), withHost(other))
+	rec := h.serve(request(http.MethodGet, "/api/v1/meta", withBearer(forLoopback), withHost(other), withRemote(testLocal)))
+	wantError(t, rec, http.StatusUnauthorized, apitypes.CodeUnauthorized)
+	rec = h.serve(request(http.MethodGet, "/api/v1/meta", withBearer(forNetwork), withHost(h.host), withRemote(testLocal)))
+	wantError(t, rec, http.StatusUnauthorized, apitypes.CodeUnauthorized)
+}
+
+// The ping route signs any challenge with the session proof key. A caller that
+// asks it for the run challenge gets a session proof over the run, and that
+// proof must not make a credential.
+func TestThePingCannotMakeACredential(t *testing.T) {
+	h := newHarness(t)
+	token := h.signInToken()
+	id := publicID(token)
+	run := h.srv.auth.sessions.run
+
+	ping := pingOf(t, h.serve(pingFor(run, id)))
+	if ping.SessionProof == "" {
+		t.Fatal("the ping gives no session proof for the run challenge")
+	}
+	wantError(t, h.serve(request(http.MethodGet, "/api/v1/meta", withBearer(id+"."+ping.SessionProof), withHost(h.host))),
+		http.StatusUnauthorized, apitypes.CodeUnauthorized)
+}
+
 // The daemon restarts for an update or after a change of its settings. A
 // workbench that was signed in stays signed in.
 func TestSessionSurvivesANewServerOnTheSameHome(t *testing.T) {
 	first := newHarness(t)
-	sessionToken := first.signIn()
+	sessionToken := first.signInToken()
 	other := first.signIn()
 	wantStatus(t, first.serve(logout(other, "")), http.StatusNoContent)
 
@@ -344,7 +466,10 @@ func TestSessionSurvivesANewServerOnTheSameHome(t *testing.T) {
 	if got := second.sessionCount(); got != 1 {
 		t.Fatalf("the second server holds %d sessions, want the one that was alive", got)
 	}
-	wantSignedIn(t, second, withBearer(sessionToken))
+	// The second server runs again, so the workbench signs with a credential
+	// of the new run. The token of the session is the same.
+	sessionCredential := second.credential(sessionToken, second.host)
+	wantSignedIn(t, second, withBearer(sessionCredential))
 	wantSignedOut(t, second, withBearer(other))
 	// The session proof works on the second server as well.
 	challenge := newChallenge(t)
@@ -356,9 +481,9 @@ func TestSessionSurvivesANewServerOnTheSameHome(t *testing.T) {
 	}
 
 	// A sign-out on the second server holds for a third one.
-	wantStatus(t, second.serve(logout(sessionToken, "")), http.StatusNoContent)
+	wantStatus(t, second.serve(logout(sessionCredential, "")), http.StatusNoContent)
 	third := newHarnessIn(t, first.layout)
-	wantSignedOut(t, third, withBearer(sessionToken))
+	wantSignedOut(t, third, withBearer(sessionCredential))
 }
 
 // The times of a session survive a restart as well: the daemon that starts
@@ -366,11 +491,11 @@ func TestSessionSurvivesANewServerOnTheSameHome(t *testing.T) {
 func TestSessionKeepsItsLimitsAcrossANewServer(t *testing.T) {
 	first := newHarness(t)
 	made := first.clock.Now()
-	sessionToken := first.signIn()
+	sessionToken := first.signInToken()
 	// The session is used on the days 25, 50 and 75.
 	for range 3 {
 		first.clock.Advance(25 * day)
-		if !first.use(sessionToken) {
+		if !first.use(first.credential(sessionToken, first.host)) {
 			t.Fatal("the session ended although it was used every 25 days")
 		}
 	}
@@ -384,11 +509,11 @@ func TestSessionKeepsItsLimitsAcrossANewServer(t *testing.T) {
 
 	t.Run("the limit of 90 days counts from the sign-in", func(t *testing.T) {
 		later := newHarnessAt(t, first.layout, made.Add(90*day-time.Second))
-		if !later.use(sessionToken) {
+		if !later.use(later.credential(sessionToken, later.host)) {
 			t.Fatal("the session ended before its limit of 90 days")
 		}
 		later.clock.Advance(time.Second)
-		if later.use(sessionToken) {
+		if later.use(later.credential(sessionToken, later.host)) {
 			t.Error("the session works 90 days after the sign-in, on a later server")
 		}
 	})
@@ -397,7 +522,7 @@ func TestSessionKeepsItsLimitsAcrossANewServer(t *testing.T) {
 		if got := later.sessionCount(); got != 0 {
 			t.Errorf("the later server holds %d sessions, want 0", got)
 		}
-		if later.use(sessionToken) {
+		if later.use(later.credential(sessionToken, later.host)) {
 			t.Error("the session works on a server that started after its end")
 		}
 	})
@@ -469,9 +594,9 @@ func TestSessionLimitCountsOnlySessionsThatAreAlive(t *testing.T) {
 func TestSavedListHoldsNoTokenOnlyDigests(t *testing.T) {
 	h := newHarness(t)
 	made := h.clock.Now()
-	first := h.signIn()
+	first := h.signInToken()
 	h.clock.Advance(time.Minute)
-	second := h.signIn()
+	second := h.signInToken()
 
 	path := h.sessionsPath()
 	data, err := os.ReadFile(path)
@@ -540,7 +665,7 @@ func TestSavedListHoldsNoTokenOnlyDigests(t *testing.T) {
 // never equals what the server computes from it.
 func TestDigestOfTheSessionFileDoesNotSignIn(t *testing.T) {
 	h := newHarness(t)
-	sessionToken := h.signIn()
+	sessionToken := h.signInToken()
 
 	// The test takes the digest from the file, as a reader of the file does.
 	before := readSessionFile(t, h.layout)
@@ -586,7 +711,7 @@ func TestDigestOfTheSessionFileDoesNotSignIn(t *testing.T) {
 
 	// No refused value changed the session: its token still works, and the
 	// file holds the same session.
-	if !h.use(sessionToken) {
+	if !h.use(h.credential(sessionToken, h.host)) {
 		t.Error("the session token does not work after the refused requests")
 	}
 	after := readSessionFile(t, h.layout)
@@ -631,16 +756,17 @@ func TestSessionEndsNinetyDaysAfterItWasMade(t *testing.T) {
 	if want := made.Add(90 * day); !answer.ExpiresAt.Equal(want) {
 		t.Fatalf("expires_at = %v, want %v", answer.ExpiresAt, want)
 	}
+	cred := h.credential(answer.Token, h.host)
 
 	// The workbench uses the session every day.
 	for range 89 {
 		h.clock.Advance(day)
-		if !h.use(answer.Token) {
+		if !h.use(cred) {
 			t.Fatalf("the session ended %v after the sign-in, although it was used every day", h.clock.Now().Sub(made))
 		}
 	}
 	h.clock.Advance(day - time.Second)
-	if !h.use(answer.Token) {
+	if !h.use(cred) {
 		t.Fatal("the session ended one second before its limit of 90 days")
 	}
 	// The session file names the limit as the end, not 30 days after the
@@ -650,10 +776,10 @@ func TestSessionEndsNinetyDaysAfterItWasMade(t *testing.T) {
 	}
 
 	h.clock.Advance(time.Second)
-	if h.use(answer.Token) {
+	if h.use(cred) {
 		t.Error("a session works 90 days after it was made")
 	}
-	wantSignedOut(t, h, withBearer(answer.Token))
+	wantSignedOut(t, h, withBearer(cred))
 	if got := h.sessionCount(); got != 0 {
 		t.Errorf("the server holds %d sessions, want 0", got)
 	}
@@ -683,9 +809,9 @@ func TestSessionThatRanOutDoesNotComeBackWhenTheClockIsSetBack(t *testing.T) {
 func TestLastUseNeverMovesBack(t *testing.T) {
 	h := newHarness(t)
 	made := h.clock.Now()
-	sessionToken := h.signIn()
+	sessionToken := h.signInToken()
 	h.clock.Advance(-2 * time.Hour)
-	if !h.use(sessionToken) {
+	if !h.use(h.credential(sessionToken, h.host)) {
 		t.Fatal("the session does not work after the clock was set back")
 	}
 	// Another sign-in saves the whole list.
@@ -702,7 +828,7 @@ func TestLastUseNeverMovesBack(t *testing.T) {
 	if strings.Contains(later.logs.String(), "level=WARN") {
 		t.Errorf("the later server does not take the session file: %s", later.logs.String())
 	}
-	wantSignedIn(t, later, withBearer(sessionToken))
+	wantSignedIn(t, later, withBearer(later.credential(sessionToken, later.host)))
 }
 
 // Every request of a workbench uses its session. The session file is not
@@ -710,7 +836,8 @@ func TestLastUseNeverMovesBack(t *testing.T) {
 func TestLastUseIsSavedAtMostOnceAnHour(t *testing.T) {
 	h := newHarness(t)
 	made := h.clock.Now()
-	sessionToken := h.signIn()
+	sessionToken := h.signInToken()
+	cred := h.credential(sessionToken, h.host)
 	savedLastUse := func() time.Time {
 		t.Helper()
 		entry, saved := savedAs(t, h.layout, sessionToken)
@@ -734,7 +861,7 @@ func TestLastUseIsSavedAtMostOnceAnHour(t *testing.T) {
 	}
 	for _, step := range steps {
 		h.clock.Advance(step.advance)
-		if !h.use(sessionToken) {
+		if !h.use(cred) {
 			t.Fatal("the session does not work")
 		}
 		if got, want := savedLastUse(), made.Add(step.wantSaved); !got.Equal(want) {
@@ -746,11 +873,11 @@ func TestLastUseIsSavedAtMostOnceAnHour(t *testing.T) {
 	// A daemon that stops between two saves loses less than an hour of the
 	// 30 days.
 	h.clock.Advance(59 * time.Minute)
-	if !h.use(sessionToken) {
+	if !h.use(cred) {
 		t.Fatal("the session does not work")
 	}
 	later := newHarnessAt(t, h.layout, made.Add(5*time.Hour+30*day-time.Second))
-	if !later.use(sessionToken) {
+	if !later.use(later.credential(sessionToken, later.host)) {
 		t.Error("the session ended before 30 days after its last saved use")
 	}
 }
@@ -881,7 +1008,7 @@ func TestSessionFileCannotStretchASession(t *testing.T) {
 			writeSessionFile(t, layout, savedSessions{Version: 1, Sessions: []savedSession{tt.entry}})
 
 			h := newHarnessIn(t, layout)
-			if got := h.use(sessionToken); got != tt.wantAlive {
+			if got := h.use(h.credential(sessionToken, h.host)); got != tt.wantAlive {
 				t.Errorf("the session works: %v, want %v", got, tt.wantAlive)
 			}
 			if strings.Contains(h.logs.String(), "level=WARN") {
@@ -932,7 +1059,7 @@ func TestNewAdminTokenEndsEverySession(t *testing.T) {
 	for name, change := range changes {
 		t.Run(name, func(t *testing.T) {
 			first := newHarness(t)
-			sessionToken := first.signIn()
+			sessionToken := first.signInToken()
 			change(t, first.layout)
 
 			second := newHarnessIn(t, first.layout)
@@ -942,7 +1069,7 @@ func TestNewAdminTokenEndsEverySession(t *testing.T) {
 			if got := second.sessionCount(); got != 0 {
 				t.Errorf("the second server holds %d sessions, want 0", got)
 			}
-			wantSignedOut(t, second, withBearer(sessionToken))
+			wantSignedOut(t, second, withBearer(second.credential(sessionToken, second.host)))
 			wantSignedOut(t, second, withBearer(first.token))
 			if got := readSessionFile(t, first.layout).Sessions; len(got) != 0 {
 				t.Errorf("the session file holds %d sessions, want 0", len(got))
@@ -957,13 +1084,13 @@ func TestNewAdminTokenEndsEverySession(t *testing.T) {
 
 			// A third server keeps the new token and the sessions that the
 			// second one made.
-			fresh := second.signIn()
+			freshToken := second.signInToken()
 			third := newHarnessIn(t, first.layout)
 			if third.token != second.token {
 				t.Fatal("the third server made another admin token")
 			}
-			wantSignedIn(t, third, withBearer(fresh))
-			wantSignedOut(t, third, withBearer(sessionToken))
+			wantSignedIn(t, third, withBearer(third.credential(freshToken, third.host)))
+			wantSignedOut(t, third, withBearer(third.credential(sessionToken, third.host)))
 		})
 	}
 }
@@ -984,8 +1111,8 @@ func TestFirstStartMakesAnEmptySessionFile(t *testing.T) {
 // workbench may have sent it a session token.
 func TestEndSessionsStartsWithAnEmptyList(t *testing.T) {
 	first := newHarness(t)
-	sessionToken := first.signIn()
-	other := first.signIn()
+	sessionToken := first.signInToken()
+	other := first.signInToken()
 
 	second := newHarnessIn(t, first.layout, func(o *Options) { o.EndSessions = true })
 	if second.token != first.token {
@@ -995,7 +1122,7 @@ func TestEndSessionsStartsWithAnEmptyList(t *testing.T) {
 		t.Errorf("the second server holds %d sessions, want 0", got)
 	}
 	for _, token := range []string{sessionToken, other} {
-		wantSignedOut(t, second, withBearer(token))
+		wantSignedOut(t, second, withBearer(second.credential(token, second.host)))
 		if got := pingOf(t, second.serve(pingFor(newChallenge(t), publicID(token)))).SessionProof; got != "" {
 			t.Error("a session that ended at the start got a session proof")
 		}
@@ -1010,10 +1137,10 @@ func TestEndSessionsStartsWithAnEmptyList(t *testing.T) {
 		t.Errorf("the log does not say that the sessions ended: %s", second.logs.String())
 	}
 
-	fresh := second.signIn()
+	freshToken := second.signInToken()
 	third := newHarnessIn(t, first.layout)
-	wantSignedOut(t, third, withBearer(sessionToken))
-	wantSignedIn(t, third, withBearer(fresh))
+	wantSignedOut(t, third, withBearer(third.credential(sessionToken, third.host)))
+	wantSignedIn(t, third, withBearer(third.credential(freshToken, third.host)))
 
 	// The option also ends the sessions of a file that cannot be used.
 	if err := os.WriteFile(third.sessionsPath(), []byte("not a session file"), 0o600); err != nil {
@@ -1068,7 +1195,7 @@ func TestNewFailsWhenItCannotEndTheSessions(t *testing.T) {
 	})
 	t.Run("a session file that can be removed is enough", func(t *testing.T) {
 		first := newHarness(t)
-		sessionToken := first.signIn()
+		sessionToken := first.signInToken()
 		// An empty folder in the place of the file cannot be replaced by a
 		// file, and it can be removed.
 		if err := os.Remove(first.sessionsPath()); err != nil {
@@ -1078,7 +1205,7 @@ func TestNewFailsWhenItCannotEndTheSessions(t *testing.T) {
 			t.Fatal(err)
 		}
 		second := newHarnessIn(t, first.layout, func(o *Options) { o.EndSessions = true })
-		wantSignedOut(t, second, withBearer(sessionToken))
+		wantSignedOut(t, second, withBearer(second.credential(sessionToken, second.host)))
 		// The next sign-in writes the file again.
 		fresh := second.signIn()
 		if _, saved := savedAs(t, first.layout, fresh); !saved {
@@ -1135,7 +1262,12 @@ func TestSessionListWorksForManyGoroutines(t *testing.T) {
 					errs <- err
 					return
 				}
-				id, ok := list.use(token)
+				credential, ok := proof.SessionCredential(token, list.run, testHost)
+				if !ok {
+					errs <- errors.New("make a credential")
+					return
+				}
+				id, ok := list.use(credential, testHost)
 				if !ok || !list.alive(id) {
 					errs <- errors.New("a new session is not alive")
 					return
@@ -1148,7 +1280,7 @@ func TestSessionListWorksForManyGoroutines(t *testing.T) {
 					errs <- err
 					return
 				}
-				if _, ok := list.use(token); ok {
+				if _, ok := list.use(credential, testHost); ok {
 					errs <- errors.New("a session that ended is alive")
 					return
 				}
@@ -1255,35 +1387,23 @@ func TestAFullListMakesRoomFromTheNetworkFirst(t *testing.T) {
 func TestTheSessionFileKeepsTheTransport(t *testing.T) {
 	m := newNetworkMachine()
 	h := newHarness(t, onEveryAddress(m))
-	plain := h.plainNetworkSession()
-	secure := h.signInOverTLSFrom(testRemote)
+	plain := h.plainNetworkSessionToken()
+	secure := h.signInTokenOverTLSFrom(testRemote)
 
-	data, err := os.ReadFile(h.sessionsPath())
-	if err != nil {
-		t.Fatal(err)
+	if entry, ok := savedAs(t, h.layout, plain); !ok || entry.TLS {
+		t.Errorf("the session file marks the plain session tls=%v (present %v), want tls false", entry.TLS, ok)
 	}
-	var file sessionFile
-	if err := json.Unmarshal(data, &file); err != nil {
-		t.Fatal(err)
-	}
-	marks := map[string]bool{}
-	for _, record := range file.Sessions {
-		marks[record.Digest] = record.TLS
-	}
-	if tls, ok := marks[digestOf(plain)]; !ok || tls {
-		t.Errorf("the session file marks the plain session tls=%v (present %v), want tls false", tls, ok)
-	}
-	if tls, ok := marks[digestOf(secure)]; !ok || !tls {
-		t.Errorf("the session file marks the TLS session tls=%v (present %v), want tls true", tls, ok)
+	if entry, ok := savedAs(t, h.layout, secure); !ok || !entry.TLS {
+		t.Errorf("the session file marks the TLS session tls=%v (present %v), want tls true", entry.TLS, ok)
 	}
 
 	// A daemon that starts again keeps the session made over HTTPS, and ends
 	// the one made over plain HTTP.
 	later := newHarnessIn(t, h.layout, onEveryAddress(m))
-	if who := later.srv.auth.identify(request(http.MethodGet, "/api/v1/meta", withBearer(plain))); who.how != noCredential {
+	if who := later.srv.auth.identify(request(http.MethodGet, "/api/v1/meta", withBearer(later.credential(plain, later.host)))); who.how != noCredential {
 		t.Errorf("the plain session survived the restart: how %v, want no session", who.how)
 	}
-	who := later.srv.auth.identify(request(http.MethodGet, "/api/v1/meta", withBearer(secure)))
+	who := later.srv.auth.identify(request(http.MethodGet, "/api/v1/meta", withBearer(later.credential(secure, later.host))))
 	if who.how != bySession || !who.network {
 		t.Errorf("the TLS session after a restart: how %v network %v, want a session of the network", who.how, who.network)
 	}

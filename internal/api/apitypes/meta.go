@@ -37,6 +37,9 @@ type Ping struct {
 	// a key that is derived from the session. The workbench checks it
 	// before it sends its session token.
 	SessionProof string `json:"session_proof,omitempty"`
+	// Run is the challenge of this run of the daemon. It is there only with
+	// SessionProof. The workbench signs it with the access key of its session.
+	Run string `json:"run,omitempty"`
 	// PasswordSignIn says that a workbench password is set, so a workbench
 	// can sign in with POST /api/v1/auth/password. The sign-in page shows the
 	// password field only then.
