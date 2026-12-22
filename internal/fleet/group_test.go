@@ -95,6 +95,12 @@ func (g *groupProcs) Alive(id proc.Identity) bool {
 	return g.fakeProcs.Alive(bare(id))
 }
 
+// Tree lists the pretend processes of the tree, without the group of the
+// identity, as the process table lists them.
+func (g *groupProcs) Tree(id proc.Identity) ([]proc.Identity, error) {
+	return g.fakeProcs.Tree(bare(id))
+}
+
 // setGroupErr sets what a stop of a group finds after the tree has ended.
 func (g *groupProcs) setGroupErr(err error) {
 	g.mu.Lock()

@@ -831,6 +831,12 @@ classified reason and the log tail.
   Windows and the process group of its first process on Linux. When the first process
   ends, the fleet ends what the group still holds. A group that is not proven empty keeps
   the place taken until a stop proves it empty.
+- **Recorded processes** (D95): the state file also names the processes that the first
+  process of a ready engine started, 64 at most. The fleet reads them when the model is
+  ready, at a take-over, and when the daemon closes. When the first process ended while no
+  daemon ran, the next daemon ends each recorded process that still runs. It signals a
+  process only when the process ID and the creation time match. On Linux the boot ID must
+  also be known and equal. Every other process is left alone, and the log says so.
 - A failed start is classified (out of memory, missing library, bad setting, port in
   use, crash) and the user gets the next step, not only the log. The fleet stores an advice
   with the failure: the cause, the next step, one action, and the indexes of the log lines
@@ -1125,3 +1131,4 @@ edit old rows; supersede them.
 | D92 | 2026-12-21 | Completes D82. Every secret file is written with `WriteSecretFile` or `WriteSecretJSON`. The guard test holds two lists: the functions that must use the named write, and the functions that write through `store` without it, each with its reason. The daemon removes the temporary files in the instance folders at its start, at any age. | A new write fails the build until somebody says whether it holds a secret. Only the fleet writes in an instance folder, and it does not run at that moment. |
 | D93 | 2026-12-21 | The fleet rates catalog variants before a download, on a route of its own. The call finds the copy of the engine when none is kept. | One set of rules gives the same label before and after a download. A new machine has no library model whose settings read would find the copy. |
 | D94 | 2026-12-21 | Adds to D83 and D84. The Doctor fix `home-private` makes the home folder private after a confirmation, and an undo puts the old access rights back. The journal of Doctor writes to an open home; `Ensure` still refuses it. | An open home refuses every start, and the daemon does not start, so the command line is the only way to fix it. The old rights are recorded before the change, so the undo can put them back exactly. A failed change puts them back at once. |
+| D95 | 2026-12-21 | Adds to D81 and D91. The state file keeps the identities of the processes that an engine started, 64 at most. A new daemon ends them when the first process of the engine ended while no daemon ran. A recorded process needs a matching process ID and creation time, and on Linux a known and equal boot ID. The program name proves nothing. A proven process that cannot be ended keeps the place taken. | A new daemon cannot reach the group of an engine whose first process has ended, and a worker can keep its GPU memory. A process that goes on is a smaller fault than the end of a process of another program. |
