@@ -199,7 +199,13 @@ func (m *Manager) restore() error {
 		return nil
 	})
 	var damaged *store.DamagedError
+	var unread *store.NotReadError
 	switch {
+	// A file that was read and then removed before its move gives a
+	// NotReadError that matches fs.ErrNotExist. The store stays unread, so
+	// this case is checked first: it is a refused start, not a first start.
+	case errors.As(err, &unread):
+		return fmt.Errorf("%w: %w", ErrStateNotRead, err)
 	case errors.Is(err, fs.ErrNotExist):
 		if m.hasSetAside() {
 			m.log.Warn("the fleet has no state file, and an earlier one was moved aside; the folders of the instances stay")
@@ -332,7 +338,9 @@ var ErrStateNotRead = errors.New("the state file of the fleet cannot be read")
 // as in restore.
 func (m *Manager) settleStateFile() error {
 	err := m.stateFile.Read(func([]byte) error { return nil })
-	if err == nil || errors.Is(err, fs.ErrNotExist) {
+	// A NotReadError can match fs.ErrNotExist after a removal: see restore.
+	var unread *store.NotReadError
+	if err == nil || (!errors.As(err, &unread) && errors.Is(err, fs.ErrNotExist)) {
 		return nil
 	}
 	return fmt.Errorf("%w: %w", ErrStateNotRead, err)

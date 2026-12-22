@@ -1,6 +1,8 @@
 package fleet
 
 import (
+	"errors"
+	"os"
 	"slices"
 	"testing"
 )
@@ -40,5 +42,39 @@ func TestNoRestoreLeavesTheSavedFleetAlone(t *testing.T) {
 	}
 	if got := second.instanceFolders(); !slices.Equal(got, folders) {
 		t.Errorf("the folder of the instances holds %q, want %q", got, folders)
+	}
+}
+
+// With NoRestore the content of a state file that can be read is not used, but
+// a change of the fleet saves it: the save is not refused, and the file holds
+// the new state.
+func TestNoRestoreSavesOverAReadableStateFile(t *testing.T) {
+	first := newHarness(t)
+	readyThenClosed(first)
+
+	second := first.restart(func(d *Deps) { d.NoRestore = true })
+	started := second.start(nil)
+	second.close()
+	saved := second.savedState()
+	if len(saved.Instances) != 1 || saved.Instances[0].Instance.ID != started.ID {
+		t.Errorf("the state file holds %+v after the change, want only the new instance %s", saved.Instances, started.ID)
+	}
+}
+
+// With NoRestore a state file that exists and cannot be read still refuses the
+// start, and the file stays as it is. The read is the same as without NoRestore.
+func TestNoRestoreRefusesAStateFileThatCannotBeRead(t *testing.T) {
+	h, deps, before, _ := unreadableFleet(t)
+	deps.NoRestore = true
+
+	m, err := New(deps)
+	if m != nil {
+		t.Error("New returned a fleet for a state file that cannot be read")
+	}
+	if !errors.Is(err, ErrStateNotRead) {
+		t.Fatalf("New error = %v, want ErrStateNotRead", err)
+	}
+	if after, err := os.ReadFile(h.statePath()); err != nil || string(after) != string(before) {
+		t.Errorf("the state file = %q, %v; want it unchanged", after, err)
 	}
 }

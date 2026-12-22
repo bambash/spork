@@ -765,6 +765,40 @@ func takeAsideNames(t *testing.T, dir string) map[string]string {
 	return files
 }
 
+// A damaged state file that something removes between its read and its move
+// is not a missing file: the store stays unread, so the start is refused and
+// the instance folders stay.
+func TestADamagedStateRemovedBeforeItsMoveStopsTheStart(t *testing.T) {
+	h, deps := damagedFleet(t, "this is not a state file\n")
+	folders := h.instanceFolders()
+	deps.ReadFile = func(path string) ([]byte, error) {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		// Something removes the file after the read and before the move.
+		if err := os.Remove(path); err != nil {
+			return nil, err
+		}
+		return data, nil
+	}
+
+	m, err := New(deps)
+	if m != nil {
+		t.Error("New returned a fleet for a state file that was removed before its move")
+	}
+	if !errors.Is(err, ErrStateNotRead) {
+		t.Fatalf("New error = %v, want ErrStateNotRead", err)
+	}
+	var unread *store.NotReadError
+	if !errors.As(err, &unread) {
+		t.Errorf("New error = %v, want a *store.NotReadError", err)
+	}
+	if got := h.instanceFolders(); !slices.Equal(got, folders) {
+		t.Errorf("folders = %q after the refusal, want %q", got, folders)
+	}
+}
+
 // A damaged state file that cannot be moved aside stops the start. The file
 // stays, and no folder of an instance or process is touched.
 func TestADamagedStateThatCannotBeMovedStopsTheStart(t *testing.T) {
