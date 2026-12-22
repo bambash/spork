@@ -37,8 +37,8 @@ const (
 	backdate = time.Hour
 )
 
-// fileMode lets only the owner read a file of this package. On Windows,
-// store.WriteFileAtomic makes such a file owner only.
+// fileMode lets only the owner read a certificate file of this package. A key
+// file is written with store.WriteSecretFile, which takes no mode.
 const fileMode = 0o600
 
 // maxPEMFile is the largest file that this package reads. A certificate or a
@@ -140,7 +140,7 @@ type Authority struct {
 	der  []byte
 	// sign issues a certificate from a template for a public key.
 	sign func(template *x509.Certificate, pub any, random io.Reader) ([]byte, error)
-	// saveKey writes the key to a file, in PEM, with the owner-only mode.
+	// saveKey writes the key to a file, in PEM, that only the owner can open.
 	saveKey func(path string) error
 }
 
@@ -282,7 +282,7 @@ func authorityOf(der []byte, key *ecdsa.PrivateKey) (*Authority, error) {
 				return fmt.Errorf("write the key of the authority: %w", err)
 			}
 			data := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
-			if err := store.WriteFileAtomic(path, data, fileMode); err != nil {
+			if err := store.WriteSecretFile(path, data); err != nil {
 				return fmt.Errorf("write the key of the authority: %w", err)
 			}
 			return nil
@@ -334,7 +334,7 @@ func (a *Authority) issueLeaf(addrs []netip.Addr, keyPath string, now time.Time,
 		return nil, fmt.Errorf("write the key of the workbench certificate: %w", err)
 	}
 	data := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
-	if err := store.WriteFileAtomic(keyPath, data, fileMode); err != nil {
+	if err := store.WriteSecretFile(keyPath, data); err != nil {
 		return nil, fmt.Errorf("write the key of the workbench certificate: %w", err)
 	}
 	return &tls.Certificate{Certificate: [][]byte{der, a.der}, PrivateKey: key, Leaf: leaf}, nil

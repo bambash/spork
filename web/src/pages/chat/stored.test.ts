@@ -3,7 +3,7 @@ import { describe, expect, test } from "vitest";
 import type { Conversation } from "../../api/types.gen";
 import type { ChatOutcome } from "./chatStream";
 import type { Exchange } from "./exchange";
-import { exchangesOf, isConversationId, messagesOf, modelOf, titleOf } from "./stored";
+import { cleanTitle, exchangesOf, isConversationId, messagesOf, modelOf, titleOf, titleProblem } from "./stored";
 
 function exchange(overrides: Partial<Exchange> & Pick<Exchange, "id" | "prompt">): Exchange {
   return { modelName: "Demo Chat", thinking: "", text: "", outcome: { kind: "stopped" }, ...overrides };
@@ -142,5 +142,22 @@ describe("isConversationId", () => {
     expect(isConversationId("c-0123456789ABCDEF")).toBe(false);
     expect(isConversationId("c-123")).toBe(false);
     expect(isConversationId("x-0123456789abcdef")).toBe(false);
+  });
+});
+
+describe("a typed title", () => {
+  test.each<[string, string, string | null]>([
+    ["Soup recipe", "Soup recipe", null],
+    ["  Soup\trecipe\n", "Soup recipe", null],
+    ["Soup\u0007recipe", "Soup recipe", null],
+    ["", "", "empty"],
+    ["   ", "", "empty"],
+    ["a".repeat(200), "a".repeat(200), null],
+    ["a".repeat(201), "a".repeat(201), "tooLong"],
+    ["😀".repeat(200), "😀".repeat(200), null],
+    ["😀".repeat(201), "😀".repeat(201), "tooLong"],
+  ])("%j is cleaned to %j and has the problem %s", (typed, cleaned, problem) => {
+    expect(cleanTitle(typed)).toBe(cleaned);
+    expect(titleProblem(cleanTitle(typed))).toBe(problem);
   });
 });

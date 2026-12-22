@@ -6,6 +6,19 @@
   min-width: 0;
 }
 
+/* The filter field and its clear control take a row together, and the field fills the row. */
+.filter {
+  display: flex;
+  align-items: end;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.filter > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
 .group {
   display: grid;
   gap: var(--space-1);

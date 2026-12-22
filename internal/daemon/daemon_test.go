@@ -620,8 +620,12 @@ func TestLeftoverTemporaryFilesAreRemoved(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := time.Now().Add(-time.Hour)
+	instance := filepath.Join(opts.Layout.InstancesDir(), "invented-instance")
+	if err := os.MkdirAll(instance, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	var leftovers []string
-	for _, dir := range []string{opts.Layout.Home, opts.Layout.RunDir(), opts.Layout.StateDir(), opts.Layout.RecipesDir()} {
+	for _, dir := range []string{opts.Layout.Home, opts.Layout.RunDir(), opts.Layout.StateDir(), opts.Layout.RecipesDir(), instance} {
 		path := filepath.Join(dir, "thing.json.spork-123456.tmp")
 		if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
 			t.Fatal(err)
@@ -647,11 +651,70 @@ func TestLeftoverTemporaryFilesAreRemoved(t *testing.T) {
 	if _, err := os.Stat(fresh); err != nil {
 		t.Errorf("the fresh temporary file is gone: %v", err)
 	}
-	if !strings.Contains(logged.String(), `"count":4`) {
-		t.Errorf("the log does not give the count 4:\n%s", logged.String())
+	if !strings.Contains(logged.String(), `"count":5`) {
+		t.Errorf("the log does not give the count 5:\n%s", logged.String())
 	}
 	if err := d.stop(t); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRemoveStaleTempCleansTheInstanceFolders(t *testing.T) {
+	layout := testOptions(t).Layout
+	if err := layout.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Minute)
+	age := func(path string) string {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("invented"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	instance := filepath.Join(layout.InstancesDir(), "invented-instance")
+	stale := age(filepath.Join(instance, "fleet.key.spork-1.tmp"))
+	kept := []string{
+		filepath.Join(instance, "fleet.key"),
+		filepath.Join(instance, "engine.log"),
+	}
+	for _, path := range kept {
+		if err := os.WriteFile(path, []byte("invented"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sub := age(filepath.Join(instance, "sub", "x.spork-2.tmp"))
+	direct := age(filepath.Join(layout.InstancesDir(), "y.spork-3.tmp"))
+
+	if got := removeStaleTemp(layout); got != 1 {
+		t.Errorf("removeStaleTemp = %d, want 1", got)
+	}
+	if _, err := os.Stat(stale); err == nil {
+		t.Errorf("%s is still there", stale)
+	}
+	for _, path := range append(kept, sub, direct) {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("%s: %v", path, err)
+		}
+	}
+}
+
+func TestRemoveStaleTempWithoutAnInstancesFolder(t *testing.T) {
+	layout := testOptions(t).Layout
+	if err := layout.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(layout.InstancesDir()); err != nil {
+		t.Fatal(err)
+	}
+	if got := removeStaleTemp(layout); got != 0 {
+		t.Errorf("removeStaleTemp = %d, want 0", got)
 	}
 }
 

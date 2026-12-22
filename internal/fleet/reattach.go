@@ -33,7 +33,7 @@ const (
 // owner only, and returns the path of the file.
 func writeFleetKey(dir string, key engine.Secret) (string, error) {
 	path := filepath.Join(dir, fleetKeyFileName)
-	if err := store.WriteFileAtomic(path, []byte(key.Reveal()), 0o600); err != nil {
+	if err := store.WriteSecretFile(path, []byte(key.Reveal())); err != nil {
 		return "", fmt.Errorf("write the key file of the fleet: %w", err)
 	}
 	return path, nil

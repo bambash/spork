@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import type { ConversationSummary } from "../../api/types.gen";
-import { dayGroups } from "./conversations";
+import { dayGroups, filterChats } from "./conversations";
 
 // A conversation changed at the local time. The text is the ISO time of the machine's clock.
 function chat(id: string, at: Date): ConversationSummary {
@@ -48,5 +48,21 @@ describe("dayGroups", () => {
 
   test("gives no groups for no conversation", () => {
     expect(dayGroups([], now)).toEqual([]);
+  });
+});
+
+describe("filterChats", () => {
+  const titled = (id: string, title: string): ConversationSummary => ({ ...chat(id, new Date(now)), title });
+  const chats = [titled("a", "Soup recipe"), titled("b", "Travel PLAN"), titled("c", "Soup for guests")];
+
+  test.each<[string, string[]]>([
+    ["", ["a", "b", "c"]],
+    ["   ", ["a", "b", "c"]],
+    ["soup", ["a", "c"]],
+    ["SOUP", ["a", "c"]],
+    ["  plan ", ["b"]],
+    ["zzz", []],
+  ])("the text %j keeps the titles that hold it, in the order of the list", (text, ids) => {
+    expect(filterChats(chats, text).map((item) => item.id)).toEqual(ids);
   });
 });

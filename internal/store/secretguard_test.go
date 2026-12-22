@@ -28,8 +28,8 @@ import (
 // value of another package. It does not cover os.Rename or os.Link: they
 // move or link an entry and create no content, so the create that made the
 // file is the call that the guard sees. The guard reads the source, so it
-// cannot tell a secret by its content: the review checks that a new secret
-// is written with WriteSecretFile or WriteSecretJSON.
+// cannot tell a secret by its content. TestEverySecretFileUsesTheNamedWrite
+// checks the writes that go through store.
 func TestNoFileIsCreatedOutsideStore(t *testing.T) {
 	root := repoRoot(t)
 	writers, err := productWriters(root)
@@ -76,11 +76,60 @@ var rawWriteAllowed = []allowedWriter{
 	{"internal/fetch/download.go", "transfer.startOver", 1, "the part file of a download holds bytes from the hub, not a secret"},
 	{"internal/fetch/zip.go", "writeEntries", 1, "the archive extractor makes the folders of an archive through an os.Root under the download folder, and a folder holds no secret"},
 	{"internal/fetch/zip.go", "writeEntry", 1, "the archive extractor writes a file of an archive through an os.Root under the download folder, and an archive holds no secret that Spork writes"},
-	{"internal/daemon/gatewayhost.go", "gatewayHost.CreateKey", 1, "calls Create of the gateway key store, which writes through store with an owner-only mode; the name matches the method rule, and the call is not an os.Root write"},
+	{"internal/daemon/gatewayhost.go", "gatewayHost.CreateKey", 1, "calls Create of the gateway key store, which writes through store with the named secret write; the name matches the method rule, and the call is not an os.Root write"},
 	{"internal/prep/service.go", "Service.checkLinks", 1, "the empty marker file of prep has no content"},
 	{"internal/proc/start.go", "openStdio", 1, "opens the null device, and the output log of a started process holds what the program prints"},
 	{"internal/proc/start.go", "openLog", 1, "the output log of a started process holds what the program prints"},
 	{"internal/proc/start.go", "openFresh", 1, "the output file of a started process holds what the program prints"},
+}
+
+// secretWriters lists the functions that write a secret or private text. Each
+// must use WriteSecretFile or WriteSecretJSON.
+var secretWriters = []allowedWriter{
+	{"internal/api/auth.go", "createToken", 1, "the admin token"},
+	{"internal/api/password/password.go", "Write", 1, "the salted hash of the workbench password"},
+	{"internal/api/sessions.go", "sessionList.save", 1, "the digests of the session tokens"},
+	{"internal/chats/chats.go", "Store.writeLocked", 1, "the text of a conversation"},
+	{"internal/engine/launch.go", "writeFile", 1, "the key file of an engine start"},
+	{"internal/fleet/reattach.go", "writeFleetKey", 1, "the engine key that the fleet keeps"},
+	{"internal/gateway/keys.go", "Keys.save", 1, "the salted hashes of the gateway keys"},
+	{"internal/integrations/service.go", "Service.Apply", 1, "the settings of another program, with a gateway key"},
+	{"internal/integrations/service.go", "Service.Undo", 1, "the settings of another program, which can hold a key"},
+	{"internal/integrations/service.go", "Service.putBack", 1, "the settings of another program, which can hold a key"},
+	{"internal/integrations/service.go", "Service.writeBackup", 1, "a copy of the settings of another program, which can hold a key"},
+	{"internal/tlscert/tlscert.go", "Authority.issueLeaf", 1, "the private key of the workbench certificate"},
+	{"internal/tlscert/tlscert.go", "authorityOf", 1, "the private key of the certificate authority"},
+}
+
+// plainStoreWriters lists the functions that write a file through store
+// without the named secret write. Each entry has the reason that its file
+// holds no secret.
+var plainStoreWriters = []allowedWriter{
+	{"internal/api/client/runinfo.go", "WriteRunInfo", 1, "the run file holds the process ID, the addresses and the version of the daemon"},
+	{"internal/api/client/stoprecord.go", "WriteStopRecord", 1, "the stop record says how a stop went"},
+	{"internal/api/setup.go", "setupStore.save", 1, "the setup file holds the choices of the setup page"},
+	{"internal/bench/store.go", "Service.save", 1, "a benchmark holds numbers and names, and no prompt or reply"},
+	{"internal/cli/cert.go", "runCertExport", 1, "the exported certificate is public"},
+	{"internal/config/file.go", "write", 1, "the config file holds settings and no secret"},
+	{"internal/doctor/journal.go", "journal.save", 1, "the undo journal holds system settings"},
+	{"internal/engine/launch.go", "writeFile", 1, "a plain file of a plan holds no secret: WriteFiles sends a secret to the named write"},
+	{"internal/enginemgr/store.go", "Store.writeLocked", 1, "the engine records hold folders, versions and checksums"},
+	{"internal/enginemgr/uv.go", "Installer.ensureUV", 1, "the record of uv holds a version and checksums"},
+	{"internal/fetch/download.go", "transfer.saveState", 1, "the state of a download holds the address without its query, and a digest of the full address"},
+	{"internal/fetch/feed.go", "Client.writeFeedCache", 1, "the feed cache holds public release data"},
+	{"internal/fleet/factsfile.go", "openSavedFacts", 1, "the facts of a model hold no secret"},
+	{"internal/fleet/saved.go", "openSavedSettings", 1, "the saved launch settings hold option values, and an adapter manages its key option itself"},
+	{"internal/fleet/state.go", "Manager.save", 1, "the state of the fleet holds paths of key files and masked command lines, and no key"},
+	{"internal/gateway/keys.go", "Keys.touch", 1, "the last uses hold key IDs and times"},
+	{"internal/hub/download.go", "Downloads.downloadFile", 1, "an empty file of a model has no content"},
+	{"internal/hub/download.go", "Downloads.saveLocked", 1, "the download jobs hold repositories and progress, and no token"},
+	{"internal/hub/download_folder.go", "writeRecord", 1, "the record of a download holds file names and checksums"},
+	{"internal/integrations/journal.go", "journal.save", 1, "the integrations journal holds the ID and the name of a key, and never its value"},
+	{"internal/models/storage_use.go", "UseLog.writeLocked", 1, "the use log holds model IDs and times"},
+	{"internal/notify/notify.go", "Center.saveLocked", 1, "a notification holds no path, secret or prompt"},
+	{"internal/prep/state.go", "saveState", 1, "the state of prep holds jobs and file names"},
+	{"internal/tlscert/manager.go", "writeCert", 1, "a certificate is public"},
+	{"internal/usage/history.go", "writeDay", 1, "the usage history holds numbers for each model and hour"},
 }
 
 // repoRoot returns the root of the repository: the folder that holds go.mod,
@@ -97,10 +146,10 @@ func repoRoot(t *testing.T) string {
 	return root
 }
 
-// productWriters scans the non-test Go files of cmd and internal, except the
-// folders internal/store and internal/winsys, and returns each raw write.
-func productWriters(root string) ([]rawWriter, error) {
-	var writers []rawWriter
+// walkProduct parses each non-test Go file of cmd and internal, except the
+// folders internal/store and internal/winsys, and calls visit with it. rel is
+// relative to root, with slashes.
+func walkProduct(root string, visit func(rel string, fset *token.FileSet, file *ast.File) error) error {
 	fset := token.NewFileSet()
 	for _, top := range []string{"cmd", "internal"} {
 		err := filepath.WalkDir(filepath.Join(root, top), func(path string, d fs.DirEntry, err error) error {
@@ -125,21 +174,55 @@ func productWriters(root string) ([]rawWriter, error) {
 			if err != nil {
 				return err
 			}
-			found, err := rawWritesIn(fset, file)
-			if err != nil {
-				return fmt.Errorf("%s: %w", rel, err)
-			}
-			for _, w := range found {
-				w.file = rel
-				writers = append(writers, w)
-			}
-			return nil
+			return visit(rel, fset, file)
 		})
 		if err != nil {
-			return nil, err
+			return err
 		}
 	}
+	return nil
+}
+
+// productWriters scans the non-test Go files of cmd and internal, except the
+// folders internal/store and internal/winsys, and returns each raw write.
+func productWriters(root string) ([]rawWriter, error) {
+	var writers []rawWriter
+	err := walkProduct(root, func(rel string, fset *token.FileSet, file *ast.File) error {
+		found, err := rawWritesIn(fset, file)
+		if err != nil {
+			return fmt.Errorf("%s: %w", rel, err)
+		}
+		for _, w := range found {
+			w.file = rel
+			writers = append(writers, w)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
 	return writers, nil
+}
+
+// productStoreWriters returns the uses of the plain writes and of the named
+// secret writes of store in the product code.
+func productStoreWriters(root string) (plain, secret []rawWriter, err error) {
+	err = walkProduct(root, func(rel string, fset *token.FileSet, file *ast.File) error {
+		p, s, err := storeWritesIn(fset, file)
+		if err != nil {
+			return fmt.Errorf("%s: %w", rel, err)
+		}
+		for _, w := range p {
+			w.file = rel
+			plain = append(plain, w)
+		}
+		for _, w := range s {
+			w.file = rel
+			secret = append(secret, w)
+		}
+		return nil
+	})
+	return plain, secret, err
 }
 
 func mustRel(root, path string) string {
@@ -163,25 +246,9 @@ var rootWrites = map[string]bool{"OpenFile": true, "Create": true, "WriteFile": 
 // error, because it hides the names that the guard looks for. An os import
 // may have any name, and a file may import os more than once.
 func rawWritesIn(fset *token.FileSet, file *ast.File) ([]rawWriter, error) {
-	importsOS := false
-	osNames := map[string]bool{}
-	for _, imp := range file.Imports {
-		p, err := strconv.Unquote(imp.Path.Value)
-		if err != nil || p != "os" {
-			continue
-		}
-		importsOS = true
-		name := "os"
-		if imp.Name != nil {
-			switch imp.Name.Name {
-			case ".":
-				return nil, fmt.Errorf("line %d: a dot import of os hides the file calls that the guard checks", fset.Position(imp.Pos()).Line)
-			case "_":
-				continue
-			}
-			name = imp.Name.Name
-		}
-		osNames[name] = true
+	osNames, importsOS, err := importNames(fset, file, "os", "os", "file calls")
+	if err != nil {
+		return nil, err
 	}
 	if !importsOS {
 		return nil, nil
@@ -234,6 +301,82 @@ func rawWritesIn(fset *token.FileSet, file *ast.File) ([]rawWriter, error) {
 	return out, nil
 }
 
+// importNames returns the names under which file imports the package at path,
+// with base as the name of an import that has no alias. imported reports
+// whether file imports the package with any name, including _. A dot import
+// is an error: it hides the names that the guard checks, and hides says which
+// ones.
+func importNames(fset *token.FileSet, file *ast.File, path, base, hides string) (names map[string]bool, imported bool, err error) {
+	names = map[string]bool{}
+	for _, imp := range file.Imports {
+		p, perr := strconv.Unquote(imp.Path.Value)
+		if perr != nil || p != path {
+			continue
+		}
+		imported = true
+		name := base
+		if imp.Name != nil {
+			switch imp.Name.Name {
+			case ".":
+				return nil, true, fmt.Errorf("line %d: a dot import of %s hides the %s that the guard checks", fset.Position(imp.Pos()).Line, base, hides)
+			case "_":
+				continue
+			}
+			name = imp.Name.Name
+		}
+		names[name] = true
+	}
+	return names, imported, nil
+}
+
+// storeImport is the import path of the store package.
+const storeImport = "github.com/bambash/spork/internal/store"
+
+// plainStoreWrites are the functions of store that write a file without the
+// named secret write.
+var plainStoreWrites = map[string]bool{"WriteFileAtomic": true, "WriteJSON": true}
+
+// secretStoreWrites are the functions of store that write a secret file.
+var secretStoreWrites = map[string]bool{"WriteSecretFile": true, "WriteSecretJSON": true}
+
+// storeWritesIn returns the uses in file of the plain writes and of the named
+// secret writes of store. A use counts as a value too. A file without the
+// store import has no use. A dot import of store is an error.
+func storeWritesIn(fset *token.FileSet, file *ast.File) (plain, secret []rawWriter, err error) {
+	names, imported, err := importNames(fset, file, storeImport, "store", "writes")
+	if err != nil {
+		return nil, nil, err
+	}
+	if !imported {
+		return nil, nil, nil
+	}
+	for _, decl := range file.Decls {
+		fn := ""
+		if f, ok := decl.(*ast.FuncDecl); ok {
+			fn = funcName(f)
+		}
+		ast.Inspect(decl, func(n ast.Node) bool {
+			sel, ok := n.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			x, ok := sel.X.(*ast.Ident)
+			if !ok || !names[x.Name] {
+				return true
+			}
+			w := rawWriter{fn: fn, call: x.Name + "." + sel.Sel.Name, line: fset.Position(sel.Pos()).Line}
+			switch {
+			case plainStoreWrites[sel.Sel.Name]:
+				plain = append(plain, w)
+			case secretStoreWrites[sel.Sel.Name]:
+				secret = append(secret, w)
+			}
+			return true
+		})
+	}
+	return plain, secret, nil
+}
+
 // funcName names a function, or a method as Type.method.
 func funcName(f *ast.FuncDecl) string {
 	if f.Recv == nil || len(f.Recv.List) == 0 {
@@ -272,6 +415,31 @@ func flagWrites(flag ast.Expr, osNames map[string]bool) bool {
 // writes that the list does not give, or gives another count for, fails. An
 // entry with no write in its function fails too, so the list stays current.
 func checkRawWriters(writers []rawWriter, allowed []allowedWriter) []string {
+	return checkWriters(writers, allowed, writerTexts{
+		unlisted: func(w rawWriter, count int) string {
+			return fmt.Sprintf("raw file write outside the store: %s %s has %d (first: %s at line %d). Write a secret with store.WriteSecretFile or store.WriteSecretJSON. Any other file needs an entry in rawWriteAllowed, with its reason.", w.file, w.fn, count, w.call, w.line)
+		},
+		count: func(w rawWriter, count, want int) string {
+			return fmt.Sprintf("raw file writes in %s %s: %d, the list says %d (first: %s at line %d). Change the count in rawWriteAllowed after review.", w.file, w.fn, count, want, w.call, w.line)
+		},
+		stale: func(a allowedWriter) string {
+			return fmt.Sprintf("rawWriteAllowed entry has no raw write: %s %s. Remove the entry.", a.file, a.fn)
+		},
+	})
+}
+
+// writerTexts are the three messages of checkWriters.
+type writerTexts struct {
+	unlisted func(w rawWriter, count int) string
+	count    func(w rawWriter, count, want int) string
+	stale    func(a allowedWriter) string
+}
+
+// checkWriters compares the writes with a list. A function with writes that
+// the list does not give, or gives another count for, fails. An entry with no
+// write in its function fails too, so the list stays current. w in each
+// message is the first write of its function.
+func checkWriters(writers []rawWriter, allowed []allowedWriter, texts writerTexts) []string {
 	type key struct{ file, fn string }
 	counts := map[key]int{}
 	first := map[key]rawWriter{}
@@ -289,18 +457,47 @@ func checkRawWriters(writers []rawWriter, allowed []allowedWriter) []string {
 		w := first[k]
 		i := slices.IndexFunc(allowed, func(a allowedWriter) bool { return a.file == k.file && a.fn == k.fn })
 		if i < 0 {
-			msgs = append(msgs, fmt.Sprintf("raw file write outside the store: %s %s has %d (first: %s at line %d). Write a secret with store.WriteSecretFile or store.WriteSecretJSON. Any other file needs an entry in rawWriteAllowed, with its reason.", k.file, k.fn, counts[k], w.call, w.line))
+			msgs = append(msgs, texts.unlisted(w, counts[k]))
 			continue
 		}
 		if want := allowed[i].count; counts[k] != want {
-			msgs = append(msgs, fmt.Sprintf("raw file writes in %s %s: %d, the list says %d (first: %s at line %d). Change the count in rawWriteAllowed after review.", k.file, k.fn, counts[k], want, w.call, w.line))
+			msgs = append(msgs, texts.count(w, counts[k], want))
 		}
 	}
 	for _, a := range allowed {
 		if _, ok := counts[key{a.file, a.fn}]; !ok {
-			msgs = append(msgs, fmt.Sprintf("rawWriteAllowed entry has no raw write: %s %s. Remove the entry.", a.file, a.fn))
+			msgs = append(msgs, texts.stale(a))
 		}
 	}
+	return msgs
+}
+
+// checkStoreWriters compares the uses of store with the two lists. A plain
+// write needs an entry in plainAllowed. A named secret write needs an entry in
+// secretWanted, and each entry in secretWanted needs one.
+func checkStoreWriters(plain, secret []rawWriter, plainAllowed, secretWanted []allowedWriter) []string {
+	msgs := checkWriters(plain, plainAllowed, writerTexts{
+		unlisted: func(w rawWriter, count int) string {
+			return fmt.Sprintf("plain store write: %s %s has %d (first: %s at line %d). Write a secret with store.WriteSecretFile or store.WriteSecretJSON. Any other file needs an entry in plainStoreWriters, with its reason.", w.file, w.fn, count, w.call, w.line)
+		},
+		count: func(w rawWriter, count, want int) string {
+			return fmt.Sprintf("plain store writes in %s %s: %d, the list says %d (first: %s at line %d). Change the count in plainStoreWriters after review.", w.file, w.fn, count, want, w.call, w.line)
+		},
+		stale: func(a allowedWriter) string {
+			return fmt.Sprintf("plainStoreWriters entry has no plain store write: %s %s. Remove the entry.", a.file, a.fn)
+		},
+	})
+	msgs = append(msgs, checkWriters(secret, secretWanted, writerTexts{
+		unlisted: func(w rawWriter, count int) string {
+			return fmt.Sprintf("named secret write outside the list: %s %s has %d (first: %s at line %d). Add an entry to secretWriters.", w.file, w.fn, count, w.call, w.line)
+		},
+		count: func(w rawWriter, count, want int) string {
+			return fmt.Sprintf("named secret writes in %s %s: %d, the list says %d (first: %s at line %d). A secret file is written with the named write only.", w.file, w.fn, count, want, w.call, w.line)
+		},
+		stale: func(a allowedWriter) string {
+			return fmt.Sprintf("the secret file of %s %s is not written with store.WriteSecretFile or store.WriteSecretJSON. Use the named write. Remove the entry from secretWriters only when the file is gone.", a.file, a.fn)
+		},
+	})...)
 	return msgs
 }
 
@@ -420,6 +617,123 @@ func TestDotImportOfOsFails(t *testing.T) {
 	}
 	if _, err := rawWritesIn(token.NewFileSet(), file); err == nil {
 		t.Fatal("a dot import of os was accepted")
+	}
+}
+
+// TestEverySecretFileUsesTheNamedWrite checks the writes through store in the
+// product code. A secret file is written with WriteSecretFile or
+// WriteSecretJSON, and any other write through store has an entry with its
+// reason.
+func TestEverySecretFileUsesTheNamedWrite(t *testing.T) {
+	plain, secret, err := productStoreWriters(repoRoot(t))
+	if err != nil {
+		t.Fatalf("scan the product code: %v", err)
+	}
+	if len(plain) == 0 || len(secret) == 0 {
+		t.Fatal("the scan found no store write of one kind: the guard looks at the wrong folder")
+	}
+	for _, msg := range checkStoreWriters(plain, secret, plainStoreWriters, secretWriters) {
+		t.Error(msg)
+	}
+}
+
+// TestStoreWriteDetection checks the store scanner with planted sources. Each
+// case names the plain and the secret writes that the scanner must find, as
+// function:call.
+func TestStoreWriteDetection(t *testing.T) {
+	const header = "package p\n\nimport \"github.com/bambash/spork/internal/store\"\n\n"
+	tests := []struct {
+		name          string
+		src           string
+		plain, secret []string
+	}{
+		{"WriteFileAtomic", header + "func key() { _ = store.WriteFileAtomic(\"k\", nil, 0o600) }\n", []string{"key:store.WriteFileAtomic"}, nil},
+		{"WriteJSON", header + "func key() { _ = store.WriteJSON(\"k\", nil, 0o600) }\n", []string{"key:store.WriteJSON"}, nil},
+		{"WriteSecretFile", header + "func key() { _ = store.WriteSecretFile(\"k\", nil) }\n", nil, []string{"key:store.WriteSecretFile"}},
+		{"WriteSecretJSON", header + "func key() { _ = store.WriteSecretJSON(\"k\", nil) }\n", nil, []string{"key:store.WriteSecretJSON"}},
+		{"aliased import", "package p\n\nimport st \"github.com/bambash/spork/internal/store\"\n\nfunc key() { _ = st.WriteSecretJSON(\"k\", nil) }\n", nil, []string{"key:st.WriteSecretJSON"}},
+		{"function value in a struct field", header + "type s struct{ write func(string, []byte) error }\n\nfunc key() s { return s{write: store.WriteSecretFile} }\n", nil, []string{"key:store.WriteSecretFile"}},
+		{"closure", header + "func key() { f := func() { _ = store.WriteJSON(\"k\", nil, 0o600) }; f() }\n", []string{"key:store.WriteJSON"}, nil},
+		{"method", header + "type s struct{}\n\nfunc (s *s) key() { _ = store.WriteSecretJSON(\"k\", nil) }\n", nil, []string{"s.key:store.WriteSecretJSON"}},
+		{"read is not a write", header + "func key() { _, _ = store.ReadJSON(\"k\", nil) }\n", nil, nil},
+		{"same package without the import", "package p\n\nfunc WriteJSON(string, any) error { return nil }\n\nfunc key() { _ = WriteJSON(\"k\", nil) }\n", nil, nil},
+		{"other package beside the import", "package p\n\nimport (\n\t\"github.com/bambash/spork/internal/store\"\n\tother \"example.com/other\"\n)\n\nfunc key() { _ = other.WriteJSON(\"k\", nil); _ = store.ReadJSON }\n", nil, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			file, err := parser.ParseFile(token.NewFileSet(), "p.go", tt.src, 0)
+			if err != nil {
+				t.Fatalf("parse the fixture: %v", err)
+			}
+			plain, secret, err := storeWritesIn(token.NewFileSet(), file)
+			if err != nil {
+				t.Fatalf("storeWritesIn: %v", err)
+			}
+			keys := func(ws []rawWriter) []string {
+				var out []string
+				for _, w := range ws {
+					out = append(out, w.fn+":"+w.call)
+				}
+				return out
+			}
+			if got := keys(plain); !slices.Equal(got, tt.plain) {
+				t.Errorf("plain writes = %q, want %q", got, tt.plain)
+			}
+			if got := keys(secret); !slices.Equal(got, tt.secret) {
+				t.Errorf("secret writes = %q, want %q", got, tt.secret)
+			}
+		})
+	}
+}
+
+// TestStoreGuardRejectsAnotherWrite runs the store check on planted uses of
+// one function that has one entry in secretWriters.
+func TestStoreGuardRejectsAnotherWrite(t *testing.T) {
+	const file, fn = "internal/newfeature/save.go", "saveToken"
+	named := rawWriter{file: file, fn: fn, call: "store.WriteSecretJSON", line: 9}
+	plainWrite := rawWriter{file: file, fn: fn, call: "store.WriteJSON", line: 10}
+	secretWanted := []allowedWriter{{file, fn, 1, "test fixture"}}
+	tests := []struct {
+		name         string
+		plain        []rawWriter
+		secret       []rawWriter
+		plainAllowed []allowedWriter
+		want         int
+	}{
+		{"named write", nil, []rawWriter{named}, nil, 0},
+		{"plain write instead of the named write", []rawWriter{plainWrite}, nil, nil, 2},
+		{"no store write at all", nil, nil, nil, 1},
+		{"a named write and a plain write in one function", []rawWriter{plainWrite}, []rawWriter{named}, nil, 1},
+		{"a named write in an unlisted function", nil, []rawWriter{{file: file, fn: "other", call: "store.WriteSecretJSON", line: 12}}, nil, 2},
+		{"a stale plain entry", nil, []rawWriter{named}, []allowedWriter{{file, fn, 1, "test fixture"}}, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			msgs := checkStoreWriters(tt.plain, tt.secret, tt.plainAllowed, secretWanted)
+			if len(msgs) != tt.want {
+				t.Fatalf("messages = %d, want %d: %q", len(msgs), tt.want, msgs)
+			}
+			if tt.name == "plain write instead of the named write" {
+				for _, msg := range msgs {
+					if !strings.Contains(msg, file+" "+fn) {
+						t.Errorf("the message does not name the function: %q", msg)
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestDotImportOfStoreFails checks that a file with a dot import of store
+// fails the scan: the names of store would be hidden from the guard.
+func TestDotImportOfStoreFails(t *testing.T) {
+	src := "package p\n\nimport . \"github.com/bambash/spork/internal/store\"\n\nfunc key() { _ = WriteSecretJSON(\"k\", nil) }\n"
+	file, err := parser.ParseFile(token.NewFileSet(), "p.go", src, 0)
+	if err != nil {
+		t.Fatalf("parse the fixture: %v", err)
+	}
+	if _, _, err := storeWritesIn(token.NewFileSet(), file); err == nil {
+		t.Fatal("a dot import of store was accepted")
 	}
 }
 
