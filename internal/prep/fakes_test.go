@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -114,6 +115,16 @@ type fakeProcs struct {
 	forceAlive bool
 	started    chan struct{}
 
+	// group is the group that Start gives a process. Empty gives a process without a
+	// group, as before.
+	group string
+	// groupErr is returned by Stop for an identity with a group, after the first
+	// process has ended, and for an unknown identity with a group.
+	groupErr error
+	// members are processes of the group that the fake reports. The value says whether
+	// the member runs. Alive answers from it first, and Tree lists the running ones.
+	members map[proc.Identity]bool
+
 	mu    sync.Mutex
 	next  int
 	specs []proc.Spec
@@ -136,7 +147,12 @@ type fakeProc struct {
 }
 
 func newFakeProcs(run func(ctx context.Context, spec proc.Spec) int) *fakeProcs {
-	return &fakeProcs{run: run, started: make(chan struct{}, 16), procs: map[proc.Identity]*fakeProc{}}
+	return &fakeProcs{
+		run:     run,
+		started: make(chan struct{}, 16),
+		procs:   map[proc.Identity]*fakeProc{},
+		members: map[proc.Identity]bool{},
+	}
 }
 
 func (f *fakeProcs) Start(_ context.Context, spec proc.Spec) (proc.Identity, error) {
@@ -149,7 +165,7 @@ func (f *fakeProcs) Start(_ context.Context, spec proc.Spec) (proc.Identity, err
 		return proc.Identity{}, err
 	}
 	f.next++
-	id := proc.Identity{PID: 1000 + f.next, Created: int64(f.next)}
+	id := proc.Identity{PID: 1000 + f.next, Created: int64(f.next), Group: f.group}
 	pctx, cancel := context.WithCancel(context.Background())
 	p := &fakeProc{cancel: cancel, done: make(chan struct{})}
 	f.procs[id] = p
@@ -187,8 +203,12 @@ func (f *fakeProcs) Stop(ctx context.Context, id proc.Identity, opts proc.StopOp
 	if p != nil {
 		p.stopped = true
 	}
+	groupErr := f.groupErrFor(id)
 	f.mu.Unlock()
-	if p == nil || f.ignoreStop {
+	if p == nil {
+		return groupErr
+	}
+	if f.ignoreStop {
 		return nil
 	}
 	p.cancel()
@@ -197,14 +217,54 @@ func (f *fakeProcs) Stop(ctx context.Context, id proc.Identity, opts proc.StopOp
 	}
 	select {
 	case <-p.done:
-		return nil
+		return groupErr
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 }
 
+// groupErrFor returns groupErr for an identity with a group, and nil otherwise. The
+// caller holds mu.
+func (f *fakeProcs) groupErrFor(id proc.Identity) error {
+	if id.Group == "" {
+		return nil
+	}
+	return f.groupErr
+}
+
+// Tree returns id and the members that run, sorted by PID. It returns nil when the
+// process is unknown or has ended.
+func (f *fakeProcs) Tree(id proc.Identity) ([]proc.Identity, error) {
+	f.mu.Lock()
+	p := f.procs[id]
+	f.mu.Unlock()
+	if p == nil {
+		return nil, nil
+	}
+	select {
+	case <-p.done:
+		return nil, nil
+	default:
+	}
+	out := []proc.Identity{id}
+	var members []proc.Identity
+	f.mu.Lock()
+	for m, run := range f.members {
+		if run {
+			members = append(members, m)
+		}
+	}
+	f.mu.Unlock()
+	sort.Slice(members, func(i, j int) bool { return members[i].PID < members[j].PID })
+	return append(out, members...), nil
+}
+
 func (f *fakeProcs) Alive(id proc.Identity) bool {
 	f.mu.Lock()
+	if run, ok := f.members[id]; ok {
+		f.mu.Unlock()
+		return run
+	}
 	p := f.procs[id]
 	forced := f.forceAlive && p != nil && p.stopped
 	f.mu.Unlock()
