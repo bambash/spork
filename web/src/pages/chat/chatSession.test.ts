@@ -4,7 +4,7 @@ import { ApiError } from "../../api/errors";
 import { SESSION_KEY } from "../../api/session";
 import { testApi, type TestApi } from "../../test/api";
 import { FakeChats } from "../../test/fakeChats";
-import { chatEnd, chatEvent, FakeDaemon, textChunk } from "../../test/fakeDaemon";
+import { chatEnd, chatEvent, ChatStream, FakeDaemon, textChunk } from "../../test/fakeDaemon";
 import { settleUntil } from "../../test/sessionEnv";
 import { ChatSession, troubleOf, type ChatSessionState } from "./chatSession";
 
@@ -711,5 +711,116 @@ describe("ChatSession settings during the first write", () => {
 
     expect(chats.writes().map((request) => request.method)).toEqual(["POST", "PUT"]);
     expect(chats.writes().at(-1)?.body).toMatchObject({ settings: { instructions: "Be brief." } });
+  });
+});
+
+describe("ChatSession replaces the last exchange", () => {
+  test("a replaced last exchange leaves the new one in the store, and the earlier ones", async () => {
+    const daemon = new FakeDaemon();
+    const chats = new FakeChats(daemon);
+    const made = await signedIn(daemon, chats);
+    const session = sessionOf(made);
+    reply(daemon, "First answer");
+    await session.send("First", target);
+    reply(daemon, "Second answer");
+    await session.send("Second", target);
+    const lastId = session.getState().exchanges.at(-1)?.id;
+    reply(daemon, "Edited answer");
+
+    await session.send("Edited", target, lastId);
+    await session.close();
+
+    expect(session.getState().exchanges.map((exchange) => exchange.prompt)).toEqual(["First", "Edited"]);
+    expect(written(chats).at(-1)?.messages.map((message) => message.content)).toEqual([
+      "First",
+      "First answer",
+      "Edited",
+      "Edited answer",
+    ]);
+    const id = session.getState().id ?? "";
+    expect(chats.conversations.get(id)?.messages).toHaveLength(4);
+  });
+
+  test("the store keeps the old exchange until the new reply ends", async () => {
+    const daemon = new FakeDaemon();
+    const chats = new FakeChats(daemon);
+    const made = await signedIn(daemon, chats);
+    const session = sessionOf(made);
+    reply(daemon, "Old answer");
+    await session.send("Old", target);
+    await session.close();
+    const oldId = session.getState().exchanges.at(-1)?.id;
+    const stream = new ChatStream();
+    daemon.chatHandler = () => stream.response;
+    const before = chats.writes().length;
+
+    const pending = session.send("New", target, oldId);
+    await settleUntil(() => session.getState().streaming);
+    stream.send(chatEvent(textChunk("New answer")));
+    await settleUntil(() => session.getState().exchanges.some((exchange) => exchange.text === "New answer"));
+    expect(chats.writes()).toHaveLength(before);
+
+    stream.send(chatEnd(1));
+    await pending;
+    await session.close();
+    expect(chats.writes()).toHaveLength(before + 1);
+    expect(written(chats).at(-1)?.messages.map((message) => message.content)).toEqual(["New", "New answer"]);
+  });
+
+  test("an edit of the only message changes a title that the page made", async () => {
+    const daemon = new FakeDaemon();
+    const chats = new FakeChats(daemon);
+    const made = await signedIn(daemon, chats);
+    const session = sessionOf(made);
+    reply(daemon, "Hi");
+    await session.send("Hello there", target);
+    await session.close();
+    const id = session.getState().exchanges[0]?.id;
+    reply(daemon, "Hi again");
+
+    await session.send("Goodbye", target, id);
+    await session.close();
+
+    expect(session.getState().title).toBe("Goodbye");
+  });
+
+  test("an edit of the only message keeps a title that the person gave", async () => {
+    const daemon = new FakeDaemon();
+    const chats = new FakeChats(daemon);
+    const made = await signedIn(daemon, chats);
+    const session = sessionOf(made);
+    reply(daemon, "Hi");
+    await session.send("Hello there", target);
+    await session.close();
+    await session.rename("My chat");
+    const id = session.getState().exchanges[0]?.id;
+    reply(daemon, "Hi again");
+
+    await session.send("Goodbye", target, id);
+    await session.close();
+
+    expect(session.getState().title).toBe("My chat");
+  });
+
+  test("an edit of a later message keeps the title", async () => {
+    const daemon = new FakeDaemon();
+    const chats = new FakeChats(daemon);
+    const made = await signedIn(daemon, chats);
+    const session = sessionOf(made);
+    // Both prompts have the same text, so the automatic title equals the text of the edited message.
+    // Only the rule that counts the exchanges before it keeps the title here.
+    reply(daemon, "One");
+    await session.send("Same text", target);
+    reply(daemon, "Two");
+    await session.send("Same text", target);
+    await session.close();
+    expect(session.getState().title).toBe("Same text");
+    const lastId = session.getState().exchanges.at(-1)?.id;
+    reply(daemon, "Three");
+
+    await session.send("Changed", target, lastId);
+    await session.close();
+
+    expect(session.getState().title).toBe("Same text");
   });
 });
