@@ -82,8 +82,7 @@ func TestLiveVLLMServesAChat(t *testing.T) {
 // and no reply text.
 func liveChat(t *testing.T, opts Options, modelID string, readyLimit time.Duration) {
 	t.Helper()
-	port := freePort(t)
-	opts.Config.Engines.PortMin, opts.Config.Engines.PortMax = port, port
+	opts.Config.Engines.PortMin, opts.Config.Engines.PortMax = engineRange(t)
 	r := start(t, opts)
 
 	a := &control{t: t, base: "http://" + r.info.ControlAddr, host: r.info.ControlAddr, http: &http.Client{Transport: &http.Transport{Proxy: nil}}}

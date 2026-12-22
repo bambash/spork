@@ -65,6 +65,7 @@ const (
 	codeUpstreamUnreach    = "upstream_unreachable"
 	codeBodyTooLarge       = "body_too_large"
 	codeRequestTimeout     = "request_timeout"
+	codeGatewayBusy        = "gateway_busy"
 	codeInvalidRequest     = "invalid_request"
 	codeForbiddenOrigin    = "forbidden_origin"
 	codeForbiddenHost      = "forbidden_host"
@@ -183,7 +184,7 @@ func writeProblemWith(w http.ResponseWriter, r *http.Request, p problem, f *Load
 	h.Set("Content-Type", "application/json")
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
-	if p.status == http.StatusRequestEntityTooLarge || p.status == http.StatusRequestTimeout {
+	if p.status == http.StatusRequestEntityTooLarge || p.status == http.StatusRequestTimeout || p.code == codeGatewayBusy {
 		// The rest of the body is not read, so the connection cannot serve
 		// another request.
 		h.Set("Connection", "close")
@@ -229,8 +230,14 @@ func writeStreamProblemWith(w http.ResponseWriter, r *http.Request, p problem, f
 // retryable reports whether a problem goes away once a load, a swap or a
 // stop is over, so the client may send the request again.
 func retryable(code string) bool {
-	return code == codeModelLoading || code == codeModelBusy || code == codeLoadFailed || code == codeGatewayStopping
+	return code == codeModelLoading || code == codeModelBusy || code == codeLoadFailed || code == codeGatewayStopping ||
+		code == codeGatewayBusy
 }
+
+// gatewayBusy answers a request that the budget for request bodies cannot
+// take now. The request does not wait for the budget.
+var gatewayBusy = problem{http.StatusServiceUnavailable, codeGatewayBusy,
+	"Spork holds too many large requests at this moment. Send the request again in a moment."}
 
 func openAIType(status int) string {
 	if status >= 500 {

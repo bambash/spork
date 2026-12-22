@@ -97,8 +97,8 @@ func TestReadBodyMovesTheDeadlineAndClearsIt(t *testing.T) {
 	if p != nil {
 		t.Fatalf("readBody refused the body: %s", p.message)
 	}
-	if len(body) != size {
-		t.Fatalf("readBody returned %d bytes, want %d", len(body), size)
+	if body.size != size {
+		t.Fatalf("readBody returned %d bytes, want %d", body.size, size)
 	}
 	d := w.deadlines
 	if len(d) < 3 {

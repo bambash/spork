@@ -40,27 +40,6 @@ func TestPickModel(t *testing.T) {
 	}
 }
 
-func TestWantsStream(t *testing.T) {
-	tests := []struct {
-		body string
-		want bool
-	}{
-		{`{"stream":true}`, true},
-		{`{"model":"a","stream": true }`, true},
-		{`{"stream":false,"stream":true}`, true},
-		{`{"stream":false}`, false},
-		{`{"stream":"true"}`, false},
-		{`{"Stream":true}`, false},
-		{`{"a":{"stream":true}}`, false},
-		{`{}`, false},
-	}
-	for _, tt := range tests {
-		if got := wantsStream([]byte(tt.body)); got != tt.want {
-			t.Errorf("wantsStream(%s) = %v, want %v", tt.body, got, tt.want)
-		}
-	}
-}
-
 func TestJoinNames(t *testing.T) {
 	tests := []struct {
 		in   []string
