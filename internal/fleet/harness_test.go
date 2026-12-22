@@ -24,6 +24,7 @@ import (
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/config"
+	"github.com/bambash/spork/internal/config/configtest"
 	"github.com/bambash/spork/internal/engine"
 	"github.com/bambash/spork/internal/engine/fake"
 	"github.com/bambash/spork/internal/proc"
@@ -821,7 +822,7 @@ type harness struct {
 // folders.
 func newLayout(t *testing.T) config.Layout {
 	t.Helper()
-	layout := config.Layout{Home: t.TempDir()}
+	layout := config.Layout{Home: configtest.Home(t)}
 	if err := layout.Ensure(); err != nil {
 		t.Fatalf("create the home directory: %v", err)
 	}
