@@ -810,11 +810,15 @@ classified reason and the log tail.
   `gateway.on_demand_engines`, Basalt by default. It unloads the model that runs, of any
   engine, by the eviction rule above, so a pin protects a model that must stay.
 - **Idle unload**: one idle time for every model, off until the user sets it on the Serve page. A request in flight counts as a use. A pinned model is never unloaded for idleness and never evicted; a person can still unload it. The fleet names the reason of a stop that it made by itself.
-- **Re-attach** after a daemon restart: a ready engine is taken over when its process ID,
-  creation time and program name match the state file, its adapter exists, the fleet's
-  own key file reads, and the engine answers as ready on its port. The question to the
-  port comes after the identity check. A process whose identity does not match is left
-  alone; a proven engine that fails a later check is stopped. Idle unload counts from
+- **Re-attach** after a daemon restart: a ready engine is taken over when its identity is
+  proven, its adapter exists, the fleet's own key file reads, and the engine answers as
+  ready on its port. The process ID and the creation time must match the state file. On
+  Linux the boot ID must match too, and the program may then differ, because a launcher
+  can replace itself with another program (D91). Without a boot ID, as on Windows, the
+  program name must match. The question to the port comes after the identity check. A
+  process whose identity does not match is left alone. When such a process still runs
+  under the saved identity, the instance says that it was left running. A proven engine
+  that fails a later check is stopped. Idle unload counts from
   the take-over at the earliest.
 - **Engine groups** (D81): every engine starts in a group of its own, a job object on
   Windows and the process group of its first process on Linux. When the first process
@@ -1108,3 +1112,4 @@ edit old rows; supersede them.
 | D88 | 2026-12-21 | Basalt supports Linux x86-64/WSL2 from source builds. The RTX Spark product target and the API schema stay unchanged. | Upstream publishes Linux x86-64 archives and WSL2 guidance (FN-49). Spork's adapter and installer were Windows-only. No release of Spork is built for Linux, and nothing is measured there yet. |
 | D89 | 2026-12-21 | The daemon keeps the conversations of the workbench Chat, one JSON file each, and a full store refuses. The browser keeps none. | Several browsers share one daemon. A browser store shows another list in each. Deleting an old conversation without a question loses text that the owner wrote. |
 | D90 | 2026-12-21 | Adds to D75 and D85. The window of samples starts 6 seconds after the last instance ended, or 60 seconds back when that is later. A start that finds no usable sample within 16 seconds of that end keeps the reading from before the load of the ended instance. Without such a reading, as after a daemon restart, it keeps none, and the labels say `no_idle_reading`. With no instance, the kept reading is dropped 16 seconds after the last end. The commit charge of a Basalt load stays a soft term. | The memory of a pack of 55 GiB was free within 3 s of the stop (FN-21). The 6 s assume that the time grows with the size, up to a share of 96 GiB. A start does not wait for a sample, because a label must not hold up a load. A hard commit charge would refuse a pack larger than the share that loaded with a cap of 8 GiB (FN-46): with the 35.2 GiB charge of the idle machine, its sum passes the commit limit of 126.5 GiB. |
+| D91 | 2026-12-21 | Adds to D39. The state file keeps the boot ID of Linux with each instance. With an equal boot ID, the process ID and the start time prove the first process of an engine, whatever program it runs. With another boot ID, the process has ended, and Spork asks and stops nothing. With no boot ID, the program name must match as before. | `basalt serve` on Linux replaces itself with Python, so the program name changes while the process stays (FN-49). A start time on Linux counts from the start of the system, so it needs the boot ID to name one process. |
