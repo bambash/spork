@@ -354,14 +354,21 @@ export function MessageBox({
                     variant="primary"
                     type="button"
                     hideTooltip
+                    onKeyDown={(event) => {
+                      // A held Enter repeats for as long as it is down, past any time limit. The key that sent the
+                      // message is still down then, so its repeats are not a press of Stop.
+                      if (event.repeat && event.key === "Enter") {
+                        event.preventDefault();
+                      }
+                    }}
                     onClick={(event) => {
                       // The button turns into Send while the state changes, and a default action would submit the form.
                       event.preventDefault();
                       // The second press of a fast pair on Send lands here. It does nothing, as the second press of
                       // a Cancel on the Models page does. Escape is not a press of this button, so it still stops at once.
                       // The browser counts the presses of a pointer: the second click of a double click has detail 2, and
-                      // a press of Enter or Space has detail 0, also when the key repeats. Only a single pointer press
-                      // (detail 1) is a press of its own, so only that one stops within the time.
+                      // a press of Enter or Space has detail 0. Only a single pointer press (detail 1) is a press of its
+                      // own, so only that one stops within the time.
                       if (event.detail !== 1 && sentAt.current !== null && Date.now() - sentAt.current < STOP_AFTER_SEND_MS) {
                         return;
                       }

@@ -2512,6 +2512,25 @@ describe("the second review of the first pull request", () => {
     expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
   });
 
+  test("a held Enter on the Send button does not press Stop, however long it is held", async () => {
+    const daemon = notLoadedDaemon();
+    daemon.chatHandler = () => quickReply("Hi.");
+    const user = userEvent.setup({ delay: null });
+    await conversationWithOneExchange(daemon, user);
+    await user.type(await message(), "Second");
+
+    const send = screen.getByRole("button", { name: "Send" });
+    send.focus();
+    await user.keyboard("{Enter}");
+    vi.setSystemTime(Date.now() + 2000);
+    const stop = screen.getByRole("button", { name: "Stop" });
+    // The browser makes a click from a keydown of Enter unless the default is prevented.
+    expect(fireEvent.keyDown(stop, { key: "Enter", repeat: true })).toBe(false);
+    // A new press of Enter is a press of Stop.
+    expect(fireEvent.keyDown(stop, { key: "Enter", repeat: false })).toBe(true);
+    expect(daemon.stops).toHaveLength(0);
+  });
+
   test("a press of a key on Stop 600 ms after the send stops the load", async () => {
     const daemon = notLoadedDaemon();
     daemon.chatHandler = () => quickReply("Hi.");
