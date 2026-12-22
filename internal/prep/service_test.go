@@ -66,6 +66,7 @@ func TestPlanListsEveryBlocker(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h := newHarness(t, nil, nil)
+			settleMissingState(t, h)
 			tt.edit(h)
 			plan, err := h.svc.Plan(context.Background(), h.request())
 			if err != nil {
@@ -358,6 +359,7 @@ func TestPublishNeverReplacesAPack(t *testing.T) {
 
 func TestEstimateSecondsComesFromHistory(t *testing.T) {
 	h := newHarness(t, nil, nil)
+	settleMissingState(t, h)
 	h.svc.st.History = []Record{
 		{RecipeID: "gguf-deepseek41", State: apitypes.PrepJobDone, SourceBytes: 1000, Seconds: 10},
 		{RecipeID: "gguf-deepseek41", State: apitypes.PrepJobDone, SourceBytes: 3000, Seconds: 30},

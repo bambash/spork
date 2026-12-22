@@ -217,8 +217,9 @@ Content-Type: application/json
               <div><dt>Disk</dt><dd>32 GB for models, 10 GB for engines</dd></div>
               <div><dt>Browser</dt><dd>Edge 123+, Chrome 123+, Firefox 121+</dd></div>
               <div><dt>Account</dt><dd>None</dd></div>
+              <div><dt>Linux</dt><dd>x86-64 and WSL2, source build only</dd></div>
             </dl>
-            <p class="fineprint"><a class="link" href="{{link_install}}">Install guide</a> · <a class="link" href="{{link_licence}}">MIT license</a></p>
+            <p class="fineprint"><a class="link" href="{{link_install}}">Install guide</a> · <a class="link" href="{{link_install_linux}}">Linux and WSL2</a> · <a class="link" href="{{link_licence}}">MIT license</a></p>
           </div>
         </div>
       </section>
@@ -240,10 +241,15 @@ Content-Type: application/json
                 <td>128 GB, 96 GB for the GPU</td>
                 <td>NVIDIA 621.12</td>
               </tr>
+              <tr>
+                <th scope="row">NVIDIA GeForce RTX 5080, under WSL2 (source build)</th>
+                <td>16 GB of GPU memory</td>
+                <td>NVIDIA 610.88</td>
+              </tr>
             </tbody>
           </table>
         </div>
-        <p class="report">Other RTX Spark laptops are untested. <a class="link" href="{{link_device_report}}">Send a device report</a></p>
+        <p class="report">Other devices are untested. <a class="link" href="{{link_device_report}}">Send a device report</a></p>
       </section>
 
       <section class="section wrap" id="docs" aria-labelledby="docs-title">

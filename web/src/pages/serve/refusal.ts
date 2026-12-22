@@ -1,11 +1,20 @@
 import { ApiError } from "../../api/errors";
-import { CodeBusy, InstanceLoading, InstanceQueued, InstanceStarting, type Instance } from "../../api/types.gen";
+import {
+  CodeBusy,
+  FailureStopFailed,
+  InstanceLoading,
+  InstanceQueued,
+  InstanceStarting,
+  InstanceStopped,
+  type Instance,
+} from "../../api/types.gen";
 import type { Translate } from "../../strings";
 import { refusalAdvice } from "./advice";
+import { isActive } from "./fleet";
 import { messageOf } from "./messages";
 import type { LoadFailure } from "./swap";
 
-/** A load that the daemon refused because another instance runs. */
+/** A load that the daemon refused because another instance runs, or because the end of one is not confirmed. */
 export function isBusy(error: unknown): boolean {
   return error instanceof ApiError && error.code === CodeBusy;
 }
@@ -47,6 +56,14 @@ export function failureText(
     const other = instances.find((instance) => instance.id === id);
     if (other !== undefined && HOLDING_STATES.includes(other.state)) {
       return { title: t("serve.busy.title"), body: t("models.load.busyLoading", { model: other.model_name }) };
+    }
+    // The daemon also answers busy while the end of an earlier engine is not confirmed. No model runs then.
+    if (other !== undefined && other.state === InstanceStopped && other.failure?.code === FailureStopFailed) {
+      return { title: t("serve.stopFailed.title"), body: t("models.load.unloadFirst", { model: other.model_name }) };
+    }
+    // The named instance has ended. The list alone cannot say more, so the reason of the daemon stands.
+    if (other !== undefined && !isActive(other)) {
+      return { title: t("serve.failed.load"), body: messageOf(t, failed.error) };
     }
   }
   const busy = isBusy(failed.error);

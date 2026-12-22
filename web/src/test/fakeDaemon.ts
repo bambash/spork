@@ -762,6 +762,8 @@ export class FakeDaemon {
   deleteHold: Promise<void> | null = null;
   /** While set, a start waits for this promise before it answers. A test releases it to get the answer. */
   startHold: Promise<void> | null = null;
+  /** While set, each read of the fleet waits until the test calls the function that it gets. The answer holds the list as it is then. */
+  fleetHold: ((release: () => void) => void) | null = null;
   /** The number of delete previews. */
   deletePreviews = 0;
   /** The download that the next delete previews name, or null. */
@@ -1297,12 +1299,17 @@ export class FakeDaemon {
         return this.#service(this.engineFolderService, "engine_folders", () => json(200, this.engineFolders));
       case "PUT /api/v1/settings/engines":
         return this.#service(this.engineFolderService, "engine_folders", () => this.#saveEngineFolders(init.body));
-      case "GET /api/v1/fleet":
+      case "GET /api/v1/fleet": {
+        const hold = this.fleetHold;
+        if (hold !== null) {
+          await new Promise<void>((resolve) => hold(resolve));
+        }
         if (this.refuseFleetRead !== null) {
           const { status, code, message } = this.refuseFleetRead;
           return error(status, code, message);
         }
         return this.#fleet(() => json(200, { instances: this.instances }));
+      }
       case "GET /api/v1/fleet/policy":
         return this.#fleet(() => json(200, this.policy));
       case "PUT /api/v1/fleet/policy":
