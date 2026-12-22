@@ -214,9 +214,10 @@ and only after the user applies a previewed change on the Integrations page.
 State files are JSON written atomically. Histories are append-only JSON lines with
 retention. There is no database (decision D7).
 
-A read of a held file is tried again for about one second. A file that still cannot be read
-is not an empty file: the daemon does not start without the state of the fleet
-(`state_unreadable`). A state file of the fleet that was read and is damaged is moved aside
+The daemon tries a read of the state file of the fleet again for about one second while
+another program holds the file. If it still cannot read the file, it does not treat the
+fleet as empty, and it does not start (`state_unreadable`). Other stores do not follow this
+rule yet. A state file of the fleet that was read and is damaged is moved aside
 as `state\fleet.unreadable-<UTC time>.json`, and the instance folders stay until a start
 reads a good state file. See decision D110.
 

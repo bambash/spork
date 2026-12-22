@@ -206,6 +206,11 @@ func (m *Manager) restore() error {
 	for _, saved := range state.Instances {
 		if saved.Instance.ID == "" || seen[saved.Instance.ID] {
 			changed = true
+			reason := "the ID repeats another record"
+			if saved.Instance.ID == "" {
+				reason = "the ID is empty"
+			}
+			m.log.Warn("the fleet drops a record of the state file", "reason", reason, "id", saved.Instance.ID)
 			continue
 		}
 		seen[saved.Instance.ID] = true

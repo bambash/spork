@@ -775,6 +775,13 @@ func TestANewFleetDropsRecordsItCannotUse(t *testing.T) {
 	if saved := h.savedState().Instances; len(saved) != 1 {
 		t.Errorf("the state file holds %d records, want 1", len(saved))
 	}
+	// Each dropped record is logged with its reason.
+	logs := h.logs.String()
+	for _, want := range []string{"the ID repeats another record", "the ID is empty"} {
+		if !strings.Contains(logs, want) {
+			t.Errorf("the log holds no line for a dropped record (%q):\n%s", want, logs)
+		}
+	}
 }
 
 func TestANewFleetKeepsTenEndedInstancesOfTheStateFile(t *testing.T) {

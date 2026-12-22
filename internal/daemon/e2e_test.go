@@ -475,6 +475,84 @@ func TestDemoKeepsTheModelServingAcrossARestart(t *testing.T) {
 	}
 }
 
+// A start that cannot read the state file is refused, and the engine that runs
+// stays. When the file can be read again, the next start takes the engine over
+// and reports the instance ready. The file is made unreadable with a folder in
+// its place, because the read fails on every system.
+func TestAnUnreadableStateKeepsTheEngineForTheNextStart(t *testing.T) {
+	opts := testOptions(t)
+	opts.Demo = true
+	opts.StopEngines = false
+	opts.Config.Gateway.LoadOnDemand = false
+	port := freePort(t)
+	opts.Config.Engines.PortMin, opts.Config.Engines.PortMax = port, port
+	sys := realSystem()
+	sys.checkUpdates = false
+	sys.demoTakesOver = true
+
+	first := startWith(t, opts, sys)
+	ready := startReady(t, newControl(t, first))
+	if err := first.stop(t); err != nil {
+		t.Fatalf("the first daemon: Run returned %v", err)
+	}
+	identity := processIdentity(t, ready.PID)
+
+	statePath := filepath.Join(opts.Layout.StateDir(), "fleet.json")
+	saved, err := os.ReadFile(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyFile := filepath.Join(opts.Layout.InstancesDir(), ready.ID, "fleet.key")
+	kept := statePath + ".kept"
+	if err := os.Rename(statePath, kept); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(statePath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	err = run(callContext(t), opts, sys)
+	wantCode(t, err, CodeStateUnreadable)
+	wantNoRunFile(t, opts.Layout)
+	if got, err := os.ReadFile(kept); err != nil || string(got) != string(saved) {
+		t.Errorf("the state file changed during the refused start: %v", err)
+	}
+	if _, err := os.Stat(keyFile); err != nil {
+		t.Errorf("the key file of the instance is gone after the refused start: %v", err)
+	}
+	if !processExists(ready.PID) {
+		t.Fatal("the engine ended with the refused start")
+	}
+
+	// The file can be read again: the folder goes, and the file comes back.
+	if err := os.Remove(statePath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(kept, statePath); err != nil {
+		t.Fatal(err)
+	}
+
+	second := startWith(t, opts, sys)
+	b := newControl(t, second)
+	var list apitypes.FleetResponse
+	b.json(http.MethodGet, "/api/v1/fleet", "", http.StatusOK, &list)
+	if len(list.Instances) != 1 || list.Instances[0].ID != ready.ID ||
+		list.Instances[0].State != apitypes.InstanceReady || list.Instances[0].PID != ready.PID {
+		t.Fatalf("the fleet of the next start = %+v, want the instance %s ready", list.Instances, ready.ID)
+	}
+
+	// Stop the engine, as the restart test does, and wait for its end.
+	procs := proc.New(nil)
+	b.json(http.MethodDelete, "/api/v1/fleet/instances/"+ready.ID, "", http.StatusAccepted, nil)
+	deadline := time.Now().Add(30 * time.Second)
+	for procs.Alive(identity) {
+		if time.Now().After(deadline) {
+			t.Fatal("the engine still runs after the stop of the instance")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
 // The saved launch settings of a model outlive the daemon, and the settings
 // route reports them and what a start with no settings sends.
 func TestDemoKeepsTheSavedSettingsOfAModelAcrossARestart(t *testing.T) {

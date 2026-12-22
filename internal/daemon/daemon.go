@@ -152,8 +152,8 @@ func realSystem() system {
 // shuts it down. It returns nil after a clean shutdown.
 //
 // An error that the user must act on is an *Error with a stable code
-// (CodeAlreadyRunning, CodePortInUse, CodeInvalidConfig) or a
-// config.Problem.
+// (CodeAlreadyRunning, CodePortInUse, CodeInvalidConfig, CodeStateUnreadable)
+// or a config.Problem.
 func Run(ctx context.Context, opts Options) error {
 	return run(ctx, opts, realSystem())
 }
