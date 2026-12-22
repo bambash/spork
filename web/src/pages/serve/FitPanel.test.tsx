@@ -168,6 +168,13 @@ describe("FitPanel", () => {
     expect(screen.queryByText("mystery_fit")).not.toBeInTheDocument();
   });
 
+  test("a limit that the page does not know shows a sentence, and no status", () => {
+    panel(answerOf({ verdict: verdictOf("fits", { limits: [limitOf("mystery_limit" as FitLimit["code"], { status: "tight" })] }) }));
+    fireEvent.click(screen.getByRole("button", { name: "How Spork checked" }));
+    expect(screen.getByText(t("serve.fit.unknown.line"))).toBeInTheDocument();
+    expect(screen.queryByText(/Not known: Tight/)).not.toBeInTheDocument();
+  });
+
   test("a before_load verdict shows its note, and a current one does not", () => {
     const note = t("serve.fit.basis.before_load");
     const { unmount } = panel(answerOf({ basis: "before_load" }));

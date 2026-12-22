@@ -14,7 +14,7 @@ import { Table, TBody, TD, TH, THead, TR } from "../../ui/Table";
 import { isNotAvailable, useFleet } from "../serve/fleet";
 import { messageOf } from "../serve/Serve";
 import { CardFit, type CatalogFitState } from "./CardFit";
-import { FIT_FEATURE, loadedKey, useCatalogFit } from "./catalogFit";
+import { FIT_FEATURE, isFitMissing, loadedKey, useCatalogFit } from "./catalogFit";
 import {
   CATALOG_FEATURE,
   catalogRequest,
@@ -76,7 +76,7 @@ export function CatalogView({
   // The labels are read only once both are known, so the open does not read twice.
   const waiting = fitFeature && (engineWorking === undefined || fleet.isPending);
   const working = engineWorking === true;
-  const fit = useCatalogFit(fitFeature && working && !fleet.isPending, loaded, true);
+  const fit = useCatalogFit(fitFeature && working && !fleet.isPending, loaded);
 
   if (!enabled || (catalog.isError && isNotAvailable(catalog.error))) {
     return null;
@@ -99,12 +99,20 @@ export function CatalogView({
       </Notice>
     );
   } else {
-    // No section when the feature is off, or when no engine works. A failed list leaves no section either.
+    // No section when the feature is off, when no engine works, or when the daemon has no route for the labels.
+    // Another failed read keeps the section, which then reads as not known.
     let fitState: CatalogFitState | null = null;
     if (waiting) {
-      fitState = { list: undefined, checking: true, reading: true, loaded };
-    } else if (fitFeature && working) {
-      fitState = { list: fit.data, checking: fit.isLoading, reading: fit.isFetching, loaded };
+      fitState = { list: undefined, checking: true, reading: true, failed: false, readAt: 0, loaded };
+    } else if (fitFeature && working && !(fit.isError && isFitMissing(fit.error))) {
+      fitState = {
+        list: fit.data,
+        checking: fit.isLoading,
+        reading: fit.isFetching,
+        failed: fit.isError,
+        readAt: fit.dataUpdatedAt,
+        loaded,
+      };
     }
     const context: CardContext = { downloads, list: list.data, noMainFolder, folderPending, fit: fitState };
     body = (
@@ -163,6 +171,7 @@ function Variant({ family, variant, context }: VariantProps) {
   const t = useT();
   const headingId = useId();
   const title = variantTitle(t, variant);
+  const forModel = t("catalog.card.forModel", { family: family.name, variant: title });
   return (
     <article className={styles.variant} aria-labelledby={headingId}>
       <h4 id={headingId} className={styles.variantName}>
@@ -178,9 +187,9 @@ function Variant({ family, variant, context }: VariantProps) {
           {variant.note_provenance === null ? null : <Source text={sourceText(t, variant.note_provenance)} />}
         </p>
       )}
-      <CardFit variant={variant} fit={context.fit} />
+      <CardFit variant={variant} fit={context.fit} forModel={forModel} />
       {variant.measurements.length === 0 ? null : (
-        <Disclosure label={t("catalog.speeds.title")}>
+        <Disclosure label={t("catalog.speeds.title")} nameSuffix={forModel}>
           <Speeds
             caption={t("catalog.speeds.caption", { family: family.name, variant: title })}
             measurements={variant.measurements}

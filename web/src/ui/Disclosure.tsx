@@ -28,6 +28,8 @@ export interface DisclosureProps {
   readonly id?: string | undefined;
   /** Shown inside the button, after the name, so it is part of the accessible name: for example, a status word. */
   readonly status?: ReactNode;
+  /** Ends the accessible name of the button, for a screen reader only: for example, the model of a card. The visible words come first. */
+  readonly nameSuffix?: string | undefined;
   /** Shown beside the button, outside its name: for example, how many values changed. */
   readonly aside?: ReactNode;
   readonly children?: ReactNode;
@@ -51,6 +53,7 @@ export function Disclosure({
   headingLevel = 2,
   id,
   status,
+  nameSuffix,
   aside,
   children,
 }: DisclosureProps) {
@@ -106,6 +109,7 @@ export function Disclosure({
           <span>{t("disclosure.problems", { count: formatAmount(problems) })}</span>
         </span>
       ) : null}
+      {nameSuffix === undefined ? null : <span className="visually-hidden">{` ${nameSuffix}`}</span>}
     </button>
   );
 
