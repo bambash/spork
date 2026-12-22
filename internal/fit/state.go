@@ -78,8 +78,19 @@ func (st *evalState) missingEngine() Verdict {
 	if knownEngine(st.in.Engine) {
 		st.reasons.add(ReasonCoefficientMissing)
 	}
-	limits := make([]Limit, 0, 5)
-	for _, code := range []LimitCode{LimitGPUMemory, LimitWindowsRAM, LimitLockedRAM, LimitCommit, LimitDisk} {
+	// On Linux the locked-RAM limit is left out: without coefficients Spork
+	// cannot tell whether a load locks RAM. The commit limit is left out when
+	// the system does not enforce it, which a nil reading shows.
+	order := []LimitCode{LimitGPUMemory, LimitWindowsRAM, LimitLockedRAM, LimitCommit, LimitDisk}
+	if st.in.Machine.System == SystemLinux {
+		order = []LimitCode{LimitGPUMemory, LimitWindowsRAM}
+		if cleanReading(st.in.Machine.CommitLimitBytes) != nil {
+			order = append(order, LimitCommit)
+		}
+		order = append(order, LimitDisk)
+	}
+	limits := make([]Limit, 0, len(order))
+	for _, code := range order {
 		limits = append(limits, Limit{Code: code, Status: StatusUnknown})
 	}
 	return Verdict{

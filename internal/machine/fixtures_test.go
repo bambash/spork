@@ -202,13 +202,15 @@ func (f *fakeTool) Query(ctx context.Context) ([]byte, error) {
 }
 
 // newTestReader returns a Reader that reads the recorded values, with the
-// fake clock.
+// fake clock. The system is Windows, so the words and the rules of the
+// profile are the Windows ones on every test system.
 func newTestReader(facts Facts, tool Tool, folders Folders) *Reader {
 	return New(Deps{
 		Facts:   facts,
 		Tool:    tool,
 		Folders: func() Folders { return folders },
 		Now:     func() time.Time { return readTime },
+		GOOS:    "windows",
 	})
 }
 

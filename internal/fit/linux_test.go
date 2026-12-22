@@ -281,6 +281,65 @@ func TestLinuxCardIsNotSystemMemory(t *testing.T) {
 	if small.Label != big.Label && a.Status == b.Status {
 		t.Errorf("label %q and %q differ, but gpu_memory is %q in both", small.Label, big.Label, a.Status)
 	}
+
+	// The commit limit is the same for both cards on Linux. A commit limit of
+	// 52000 MiB with 32000 MiB of RAM is a page file of 20000 MiB: above the
+	// share of the small card and below the share of the big one. The page-file
+	// rule of Windows would tell the two cards apart, and Linux does not run it.
+	withCommit := func(m Machine) Machine {
+		m.CommitLimitBytes = ptr(int64(52000 * mib))
+		m.CommitChargeBytes = ptr(int64(5000 * mib))
+		return m
+	}
+	smallCommit := limitOf(t, evalLinux(t, llamaInput(withCommit(smallCard))), LimitCommit)
+	bigCommit := limitOf(t, evalLinux(t, llamaInput(withCommit(bigCard))), LimitCommit)
+	if smallCommit.Status != bigCommit.Status || smallCommit.CapacityBytes != bigCommit.CapacityBytes ||
+		smallCommit.PageFileBelowShare != bigCommit.PageFileBelowShare {
+		t.Errorf("commit_limit differs with the card on Linux: %+v and %+v", smallCommit, bigCommit)
+	}
+	if smallCommit.PageFileBelowShare || bigCommit.PageFileBelowShare {
+		t.Errorf("commit_limit on Linux says the page file is below the share: %+v and %+v", smallCommit, bigCommit)
+	}
+
+	// The same numbers on Windows tell the two cards apart. That proves the
+	// test above can fail.
+	windowsSmall, windowsBig := withCommit(smallCard), withCommit(bigCard)
+	windowsSmall.System, windowsBig.System = SystemWindows, SystemWindows
+	onWindowsSmall := limitOf(t, Evaluate(llamaInput(windowsSmall), testCoefficients()), LimitCommit)
+	onWindowsBig := limitOf(t, Evaluate(llamaInput(windowsBig), testCoefficients()), LimitCommit)
+	if onWindowsSmall.PageFileBelowShare == onWindowsBig.PageFileBelowShare {
+		t.Errorf("on Windows the page file rule does not tell the cards apart: %v and %v",
+			onWindowsSmall.PageFileBelowShare, onWindowsBig.PageFileBelowShare)
+	}
+}
+
+// TestLinuxMissingCoefficients checks the limits of a verdict without
+// coefficients. On Linux the locked-RAM limit is left out, and the commit limit
+// comes only when the system enforces it. Windows keeps its five limits.
+func TestLinuxMissingCoefficients(t *testing.T) {
+	missing := func(in Input) Verdict { return Evaluate(in, Coefficients{}) }
+
+	got := missing(llamaInput(linuxCard()))
+	if want := []LimitCode{LimitGPUMemory, LimitWindowsRAM, LimitDisk}; !reflect.DeepEqual(codes(got), want) {
+		t.Errorf("limits = %v, want %v", codes(got), want)
+	}
+	if got.Label != LabelTight {
+		t.Errorf("label = %q, want %q", got.Label, LabelTight)
+	}
+
+	withLimit := linuxCard()
+	withLimit.CommitLimitBytes = ptr(int64(52000 * mib))
+	got = missing(llamaInput(withLimit))
+	if want := []LimitCode{LimitGPUMemory, LimitWindowsRAM, LimitCommit, LimitDisk}; !reflect.DeepEqual(codes(got), want) {
+		t.Errorf("limits with a commit limit = %v, want %v", codes(got), want)
+	}
+
+	windows := llamaInput(linuxCard())
+	windows.Machine.System = SystemWindows
+	want := []LimitCode{LimitGPUMemory, LimitWindowsRAM, LimitLockedRAM, LimitCommit, LimitDisk}
+	if got := codes(missing(windows)); !reflect.DeepEqual(got, want) {
+		t.Errorf("Windows limits = %v, want %v", got, want)
+	}
 }
 
 // TestLinuxCommitReadingIsNotMissing checks the reason of an enforced commit

@@ -235,6 +235,29 @@ func TestRenderReportSaysWhatIsMissing(t *testing.T) {
 	}
 }
 
+// TestReportOnLinux checks the system row of a report made on Linux. The
+// report names no Windows fact, and the form keeps its field "windows" with
+// the same value.
+func TestReportOnLinux(t *testing.T) {
+	linux := version.Info{Version: "0.4.0", Commit: "1a2b3c4d5e6f", OS: "linux", Arch: "amd64"}
+	profile := reportProfile()
+	profile.Windows = nil
+	got := RenderReport(ReportInput{Now: reportNow, Profile: profile, Version: linux, Engines: reportEngines(), Private: privateTest})
+	for _, part := range []string{"| System | Linux, amd64 |", "visible to Linux"} {
+		wantContains(t, got.Markdown, part)
+	}
+	if strings.Contains(got.Markdown, "Windows") {
+		t.Errorf("the report on Linux names Windows:\n%s", got.Markdown)
+	}
+	form, err := url.Parse(got.FormURL)
+	if err != nil {
+		t.Fatalf("FormURL: %v", err)
+	}
+	if v := form.Query().Get("windows"); v != "Linux, amd64" {
+		t.Errorf("the form field windows = %q, want %q", v, "Linux, amd64")
+	}
+}
+
 func TestRenderReportUsesTheRunMachineWhenTheProfileHasNoDevice(t *testing.T) {
 	run := reportRun()
 	run.Machine.Maker = "Example Maker"
