@@ -67,6 +67,16 @@ describe("the fleet topic", () => {
   });
 });
 
+describe("the chats topic", () => {
+  test("marks the conversations and the chat setting stale on chats, and no other query", () => {
+    const stream = fakeStream();
+    const invalidateQueries = vi.fn(() => Promise.resolve());
+    linkTopics(stream, { invalidateQueries });
+    stream.emit("chats");
+    expect(invalidateQueries.mock.calls).toEqual([[{ queryKey: ["chats"] }], [{ queryKey: ["settings.chat"] }]]);
+  });
+});
+
 describe("the query client", () => {
   test("sends no request twice and does not wait for the browser to be online", () => {
     const options = createQueryClient().getDefaultOptions();
