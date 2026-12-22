@@ -37,11 +37,11 @@ export interface ConversationViewProps {
   readonly onCancelEdit: () => void;
   readonly onSendAgain: (exchange: Exchange) => void;
   readonly onTryAgain: (exchange: Exchange) => void;
-  /** The rows of the model list. The chosen one names the model on the box. */
-  readonly models: readonly ModelRow[];
-  /** The model that gets the next message, named on the button, or null. See MessageBox. */
-  readonly named: { readonly name: string; readonly loading: boolean } | null;
-  readonly onChooseModel: (id: string) => void;
+  /** Draws the model list in the box's panel. See MessageBox. */
+  readonly picker: (onChoose: (row: ModelRow) => void) => ReactNode;
+  /** The model that gets the next message, named on the button. See MessageBox. */
+  readonly named: { readonly name: string | null; readonly loading: boolean };
+  readonly onChooseModel: (row: ModelRow) => void;
   /** The settings of the conversation, and the function that sets them. */
   readonly settings: ConversationSettings;
   readonly onSettings: (settings: ConversationSettings) => void;
@@ -80,7 +80,7 @@ export function ConversationView({
   onCancelEdit,
   onSendAgain,
   onTryAgain,
-  models,
+  picker,
   named,
   onChooseModel,
   settings,
@@ -247,7 +247,7 @@ export function ConversationView({
           waiting={waiting}
           onSubmit={submit}
           onStop={onStop}
-          models={models}
+          picker={picker}
           named={named}
           lineId={lineId}
           onChooseModel={onChooseModel}

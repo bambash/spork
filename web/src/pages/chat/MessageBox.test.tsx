@@ -5,16 +5,20 @@ import { describe, expect, test, vi } from "vitest";
 
 import { NO_SETTINGS } from "./chatSettings";
 import { MessageBox, type MessageBoxProps } from "./MessageBox";
-import type { ModelRow } from "./ModelChoice";
+import { ModelList, type ModelRow } from "./ModelChoice";
 
-const alpha: ModelRow = { id: "alpha", name: "Alpha 1B", chosen: true };
-const bravo: ModelRow = { id: "bravo", name: "Bravo 3B", chosen: false };
+// A row of the list, with no facts and no reason. The list itself is drawn by the test, not by the page.
+function row(id: string, name: string, chosen: boolean): ModelRow {
+  return { id, name, chosen, badge: null, facts: [], blocked: null, locked: false, load: null };
+}
+const alpha = row("alpha", "Alpha 1B", true);
+const bravo = row("bravo", "Bravo 3B", false);
 
 // The props of the box with the rows given. The callbacks are fresh mocks.
 function props(models: readonly ModelRow[]): MessageBoxProps {
-  const chosen = models.find((row) => row.chosen);
+  const chosen = models.find((entry) => entry.chosen);
   return {
-    named: chosen === undefined ? null : { name: chosen.name, loading: false },
+    named: { name: chosen === undefined ? null : chosen.name, loading: false },
     lineId: "line-test",
     inputRef: createRef<HTMLTextAreaElement>(),
     draft: "",
@@ -24,7 +28,7 @@ function props(models: readonly ModelRow[]): MessageBoxProps {
     waiting: false,
     onSubmit: vi.fn(),
     onStop: vi.fn(),
-    models,
+    picker: (onChoose) => <ModelList rows={models} line={null} onChoose={onChoose} />,
     onChooseModel: vi.fn(),
     settings: NO_SETTINGS,
     onSettings: vi.fn(),
@@ -35,19 +39,15 @@ function props(models: readonly ModelRow[]): MessageBoxProps {
 }
 
 describe("MessageBox", () => {
-  test("when the focused row goes while the list is open, the focus goes to the checked row", async () => {
+  test("a press on a row that is chosen gives the row to the page, and closes the list", async () => {
     const user = userEvent.setup();
-    const { rerender } = render(<MessageBox {...props([alpha, bravo])} />);
+    const onChooseModel = vi.fn();
+    render(<MessageBox {...props([alpha, bravo])} onChooseModel={onChooseModel} />);
     await user.click(screen.getByRole("button", { name: "Model: Alpha 1B" }));
-    await user.keyboard("{ArrowDown}");
-    expect(screen.getByRole("menuitemradio", { name: "Bravo 3B" })).toHaveFocus();
+    await user.click(screen.getByRole("menuitemradio", { name: "Bravo 3B" }));
 
-    // Bravo unloads, and Alpha stays ready: the row with the focus is gone.
-    rerender(<MessageBox {...props([alpha])} />);
-
-    expect(screen.queryByRole("menuitemradio", { name: "Bravo 3B" })).not.toBeInTheDocument();
-    expect(screen.getByRole("menuitemradio", { name: "Alpha 1B" })).toHaveFocus();
-    expect(screen.getByRole("menu", { name: "Model" })).toBeInTheDocument();
+    expect(onChooseModel).toHaveBeenCalledWith(bravo);
+    expect(screen.queryByRole("menu", { name: "Model" })).not.toBeInTheDocument();
   });
 });
 
@@ -318,8 +318,8 @@ describe("MessageBox thinking", () => {
     expect(button).toBeDisabled();
     unmount();
 
-    render(<MessageBox {...props([])} named={null} />);
-    expect(screen.queryByRole("button", { name: /^Model:/ })).not.toBeInTheDocument();
+    render(<MessageBox {...props([])} named={{ name: null, loading: false }} />);
+    expect(screen.getByRole("button", { name: "Choose a model" })).toBeEnabled();
   });
 
   test("a waiting box is described by the line above it, not by the key hint", () => {

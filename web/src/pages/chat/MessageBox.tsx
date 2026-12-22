@@ -7,6 +7,7 @@ import {
   useState,
   type FormEvent,
   type KeyboardEvent,
+  type ReactNode,
   type RefObject,
 } from "react";
 
@@ -18,7 +19,7 @@ import { TextArea } from "../../ui/TextArea";
 import type { ConversationSettings } from "../../api/types.gen";
 import { BoxPanel } from "./BoxPanel";
 import { draftOf, readDraft, type SettingsDraft, type SettingsProblems } from "./chatSettings";
-import { ModelList, type ModelRow } from "./ModelChoice";
+import type { ModelRow } from "./ModelChoice";
 import { SettingsPanel } from "./SettingsPanel";
 import styles from "./MessageBox.module.css";
 
@@ -36,16 +37,16 @@ export interface MessageBoxProps {
   /** Sends the draft. Enter and the send button call it. */
   readonly onSubmit: () => void;
   readonly onStop: () => void;
-  /** The rows of the model list. The one that is chosen is the model of the ready state. */
-  readonly models: readonly ModelRow[];
+  /** Draws the model list in the panel. The page mounts it only while the panel is open, and gives it the choice. */
+  readonly picker: (onChoose: (row: ModelRow) => void) => ReactNode;
   /**
-   * The model that gets the next message, named on the button, or null for no button. True in
-   * `loading` while a load is that model: the button then shows the name and is off.
+   * The model that gets the next message, named on the button. A null name shows the button that asks for a
+   * choice. True in `loading` while a load is that model: the button then shows the name and is off.
    */
-  readonly named: { readonly name: string; readonly loading: boolean } | null;
+  readonly named: { readonly name: string | null; readonly loading: boolean };
   /** The ID of the line above the box. A waiting box describes itself by it. */
   readonly lineId: string;
-  readonly onChooseModel: (id: string) => void;
+  readonly onChooseModel: (row: ModelRow) => void;
   /** The settings of the conversation, as the daemon holds them. */
   readonly settings: ConversationSettings;
   /** Gets the settings when the panel closes with values that read. */
@@ -65,6 +66,13 @@ export interface MessageBoxProps {
  */
 export const STOP_DOUBLE_CLICK_MS = 500;
 
+/**
+ * The time in milliseconds after a send in which the second press of a fast pair does nothing on Stop: the second
+ * click of a double click, or a second Enter or Space on the button. A single pointer press still stops. It is the
+ * time of a double click on Send, the same value as the Cancel of the Models page.
+ */
+export const STOP_AFTER_SEND_MS = 500;
+
 // The panel that is open above the box. One at a time.
 type OpenPanel = "model" | "settings" | null;
 
@@ -76,6 +84,20 @@ function badText(draft: SettingsDraft, problems: SettingsProblems): Partial<Sett
     ...(problems.maxTokens ? { maxTokens: draft.maxTokens } : {}),
   };
   return Object.keys(kept).length > 0 ? kept : null;
+}
+
+/**
+ * The list of the panel. The page draws it with the choice it is given. A component, so the choice is a
+ * prop, and the box's render calls no function that reads its refs.
+ */
+function PanelList({
+  draw,
+  onChoose,
+}: {
+  readonly draw: (onChoose: (row: ModelRow) => void) => ReactNode;
+  readonly onChoose: (row: ModelRow) => void;
+}) {
+  return <>{draw(onChoose)}</>;
 }
 
 /**
@@ -92,7 +114,7 @@ export function MessageBox({
   waiting,
   onSubmit,
   onStop,
-  models,
+  picker,
   named,
   lineId,
   onChooseModel,
@@ -111,6 +133,12 @@ export function MessageBox({
   const settingsButton = useRef<HTMLButtonElement>(null);
   // When the last Stop was pressed, from Date.now(), or null. A Send click soon after it may be a double click.
   const stoppedAt = useRef<number | null>(null);
+  // When the last message was sent, from Date.now(), or null. A Stop soon after it is the second click of a double click on Send.
+  const sentAt = useRef<number | null>(null);
+  const submitNow = (): void => {
+    sentAt.current = Date.now();
+    onSubmit();
+  };
   const [open, setOpen] = useState<OpenPanel>(null);
   // The text that the panel keeps: all fields while it is open, and after a close only the fields that
   // do not read. Every other field shows the settings of the conversation, which can change elsewhere.
@@ -126,10 +154,20 @@ export function MessageBox({
   const { problems } = readDraft(shown, settings);
   const problem = Object.keys(problems).length > 0;
 
-  // The list closes when a reply starts, or when no model can be chosen: the button is then off or gone.
-  if (open === "model" && (busy || named === null || named.loading)) {
+  // The list closes when a reply starts, or while a load runs: the button is then off. The focus goes to the
+  // box then, because the button of the model has no focus while it is off.
+  const listEnds = open === "model" && (busy || named.loading);
+  if (listEnds) {
     setOpen(null);
   }
+  // The list was open at the last commit and a load or a reply has now taken its button: the focus goes to the box.
+  const listWasOpen = useRef(false);
+  useEffect(() => {
+    if (listWasOpen.current && (busy || named.loading)) {
+      inputRef.current?.focus({ preventScroll: true });
+    }
+    listWasOpen.current = open === "model";
+  });
 
   // Closes the list. The button gets the focus when the person asked for it, such as with Escape.
   const closeModels = useCallback((returnFocus: boolean): void => {
@@ -172,22 +210,6 @@ export function MessageBox({
     return apply;
   }, [settingsOpen, apply]);
 
-  // A row that had the focus can go while the list is open, such as when its model unloads. The focus
-  // then falls to the page, so it goes to the checked row, else to the first row.
-  useEffect(() => {
-    if (open !== "model") {
-      return;
-    }
-    const list = document.getElementById(panelId);
-    const active = document.activeElement;
-    if (list === null || list.contains(active) || (active !== null && active !== document.body)) {
-      return;
-    }
-    (list.querySelector<HTMLElement>('[aria-checked="true"]') ?? list.querySelector<HTMLElement>('[role="menuitemradio"]'))?.focus({
-      preventScroll: true,
-    });
-  }, [models, open, panelId]);
-
   const toggleModels = (): void => {
     if (open === "model") {
       closeModels(true);
@@ -205,9 +227,9 @@ export function MessageBox({
   };
 
   // A choice closes the list and gives the focus back to the button. The page then changes the model.
-  const chooseModel = (id: string): void => {
+  const chooseModel = (row: ModelRow): void => {
     closeModels(true);
-    onChooseModel(id);
+    onChooseModel(row);
   };
 
   // Enter sends, and Shift+Enter makes a new line. An Enter that ends the
@@ -215,7 +237,7 @@ export function MessageBox({
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      onSubmit();
+      submitNow();
     }
   };
 
@@ -233,7 +255,7 @@ export function MessageBox({
 
   const onFormSubmit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
-    onSubmit();
+    submitNow();
   };
 
   return (
@@ -241,7 +263,7 @@ export function MessageBox({
       {/* The panels come before the form, so Tab from their last control goes to the box. Enter in them sends nothing. */}
       {open === "model" ? (
         <BoxPanel id={panelId} label={t("chat.model.label")} role="menu" side="end" trigger={modelButton} onClose={closeModels}>
-          <ModelList rows={models} onChoose={chooseModel} />
+          <PanelList draw={picker} onChoose={chooseModel} />
         </BoxPanel>
       ) : null}
       {settingsOpen ? (
@@ -307,25 +329,23 @@ export function MessageBox({
                   </span>
                 </>
               ) : null}
-              {named === null ? null : (
-                <Button
-                  ref={modelButton}
-                  size="small"
-                  variant="quiet"
-                  className={styles.model}
-                  disabled={busy || named.loading}
-                  icon={<IconModel size={16} className={styles.modelIcon} />}
-                  title={named.name}
-                  aria-label={t("chat.model.button", { name: named.name })}
-                  aria-haspopup="menu"
-                  aria-expanded={open === "model"}
-                  aria-controls={open === "model" ? panelId : undefined}
-                  onClick={toggleModels}
-                >
-                  <span className={styles.name}>{named.name}</span>
-                  <IconChevronDown size={16} />
-                </Button>
-              )}
+              <Button
+                ref={modelButton}
+                size="small"
+                variant="quiet"
+                className={styles.model}
+                disabled={busy || named.loading}
+                icon={<IconModel size={16} className={styles.modelIcon} />}
+                title={named.name ?? t("chat.model.none")}
+                aria-label={named.name === null ? t("chat.model.none") : t("chat.model.button", { name: named.name })}
+                aria-haspopup="menu"
+                aria-expanded={open === "model"}
+                aria-controls={open === "model" ? panelId : undefined}
+                onClick={toggleModels}
+              >
+                <span className={styles.name}>{named.name ?? t("chat.model.none")}</span>
+                <IconChevronDown size={16} />
+              </Button>
               <div className={styles.send}>
                 {/* One button for both: the focus stays on it from Send to Stop and back. */}
                 {busy ? (
@@ -334,9 +354,29 @@ export function MessageBox({
                     variant="primary"
                     type="button"
                     hideTooltip
+                    onKeyDown={(event) => {
+                      // A held Enter repeats for as long as it is down, past any time limit. The key that sent the
+                      // message is still down then, so its repeats are not a press of Stop.
+                      if (event.repeat && event.key === "Enter") {
+                        event.preventDefault();
+                      }
+                    }}
                     onClick={(event) => {
                       // The button turns into Send while the state changes, and a default action would submit the form.
                       event.preventDefault();
+                      // The second press of a fast pair on Send lands here. It does nothing, as the second press of
+                      // a Cancel on the Models page does. Escape is not a press of this button, so it still stops at once.
+                      // The browser counts the presses of a pointer: the second click of a double click has detail 2, and
+                      // a press of Enter or Space has detail 0. Only a single pointer press (detail 1) is a press of its
+                      // own, so only that one stops within the time.
+                      if (event.detail !== 1 && sentAt.current !== null && Date.now() - sentAt.current < STOP_AFTER_SEND_MS) {
+                        // A third click of the same run of clicks comes later than the time allows. The time
+                        // starts again at each click of the run, so the whole run does nothing.
+                        if (event.detail > 1) {
+                          sentAt.current = Date.now();
+                        }
+                        return;
+                      }
                       stoppedAt.current = Date.now();
                       onStop();
                     }}

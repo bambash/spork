@@ -28,7 +28,7 @@ export interface BoxPanelProps {
 export function BoxPanel({ id, label, role, side, trigger, onClose, children }: BoxPanelProps) {
   const panel = useRef<HTMLDivElement>(null);
 
-  // The focus goes in when the panel opens.
+  // The focus goes in when the panel opens. A menu with no row yet takes the focus itself: its rows come later.
   useLayoutEffect(() => {
     const node = panel.current;
     if (node === null) {
@@ -39,7 +39,9 @@ export function BoxPanel({ id, label, role, side, trigger, onClose, children }: 
       return;
     }
     const checked = node.querySelector<HTMLElement>('[aria-checked="true"]');
-    (checked ?? node.querySelector<HTMLElement>('[role="menuitemradio"]'))?.focus({ preventScroll: true });
+    // A link is no row: with no row yet, the panel keeps the focus, and the picker moves it to the first row.
+    const first = checked ?? node.querySelector<HTMLElement>('[role="menuitemradio"]');
+    (first ?? node).focus({ preventScroll: true });
   }, [role]);
 
   // The room above the box decides how tall the panel may be. The box moves on scroll, so the
