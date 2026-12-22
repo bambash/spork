@@ -66,12 +66,15 @@ type rawWriter struct {
 	text  string // the source of the call on one line; for a value, the selector
 	value bool   // the function is used as a value and not called
 	line  int
-	// guarded is set for a store write that is inside a function literal
-	// that is an argument of a call of Save of a File. Save calls its write
-	// only when the content is settled. A write in Replace is not guarded:
-	// Replace runs whatever the state, so its caller needs an unguardedWriters
-	// entry with its reason.
+	// guarded is set for a store write that is a call with the first parameter
+	// of a function literal that is an argument of a call of Save of a File.
+	// Save calls its write only when the content is settled. A write in Replace
+	// is not guarded: Replace runs whatever the state, so its caller needs an
+	// unguardedWriters entry with its reason.
 	guarded bool
+	// pathParam is set when the first argument of the write is a parameter of
+	// the function that holds it. The callers of that function then need a list.
+	pathParam bool
 }
 
 // allowedWriter is one entry of a list of writers. calls holds the text of
@@ -277,6 +280,7 @@ func productStoreWriters(root string) (plain, secret []rawWriter, problems []str
 	// The first pass finds the fields that hold a write, per folder, so that
 	// the second pass can find their uses in any file of the folder.
 	folderFields := map[string]map[string]string{}
+	folderTypes := map[string]fileTypes{}
 	err = walkProduct(root, func(rel string, fset *token.FileSet, file *ast.File) error {
 		fields, probs, err := storeFieldsIn(fset, file)
 		if err != nil {
@@ -292,17 +296,25 @@ func productStoreWriters(root string) (plain, secret []rawWriter, problems []str
 		for name, fn := range fields {
 			mergeField(folderFields[folder], name, fn)
 		}
+		types, err := fileTypesIn(fset, file)
+		if err != nil {
+			return fmt.Errorf("%s: %w", rel, err)
+		}
+		if _, ok := folderTypes[folder]; !ok {
+			folderTypes[folder] = newFileTypes()
+		}
+		folderTypes[folder].merge(types)
 		return nil
 	})
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	err = walkProduct(root, func(rel string, fset *token.FileSet, file *ast.File) error {
-		p, s, err := storeWritesIn(fset, file)
+		p, s, err := storeWritesIn(fset, file, folderTypes[path.Dir(rel)])
 		if err != nil {
 			return fmt.Errorf("%s: %w", rel, err)
 		}
-		fp, fsec := fieldWritesIn(fset, file, folderFields[path.Dir(rel)])
+		fp, fsec := fieldWritesIn(fset, file, folderFields[path.Dir(rel)], folderTypes[path.Dir(rel)])
 		p = append(p, fp...)
 		s = append(s, fsec...)
 		for _, w := range p {
@@ -469,47 +481,332 @@ var storeNoWrites = map[string]bool{
 	"ReadFile": true, "ReadFileContext": true, "ReadJSON": true, "ReadJSONOnce": true,
 	"DecodeError.Error": true, "DecodeError.Unwrap": true,
 	"RemoveStaleTemp": true,
-	"NewFile":         true, "File.Path": true, "File.Name": true, "File.Read": true, "File.Retry": true,
+	"NewFile":         true, "Cause": true, "File.ReadNow": true, "File.Path": true, "File.Name": true, "File.Read": true, "File.Retry": true,
 	"File.Unread": true, "File.Save": true, "File.Replace": true,
 	"NotReadError.Error": true, "NotReadError.Unwrap": true,
 	"DamagedError.Error": true, "DamagedError.Unwrap": true,
 }
 
-// guardedSpans returns the position spans of the function literals that are
-// an argument of a call of Save. A write in such a span is guarded: File calls
-// the write only when the content is settled. The match is by the method name
-// only. The guard does not type-check the file, so a method named Save of
-// another type counts too; such a call needs an unguardedWriters entry or a
-// rename. A call of Replace is not a guard.
-func guardedSpans(file *ast.File) [][2]token.Pos {
-	var spans [][2]token.Pos
-	ast.Inspect(file, func(n ast.Node) bool {
+// fileTypes is what the guard needs from a folder to find a *store.File by its
+// syntax. fields maps a struct field name to true when every field of that name
+// is a *store.File. funcs maps a function or method name to true when every one
+// of them returns a *store.File first. A name with two types is false, which is
+// the safe side.
+type fileTypes struct {
+	fields map[string]bool
+	funcs  map[string]bool
+}
+
+// newFileTypes returns an empty fileTypes.
+func newFileTypes() fileTypes {
+	return fileTypes{fields: map[string]bool{}, funcs: map[string]bool{}}
+}
+
+// merge adds the names of other to t.
+func (t fileTypes) merge(other fileTypes) {
+	for n, v := range other.fields {
+		addType(t.fields, n, v)
+	}
+	for n, v := range other.funcs {
+		addType(t.funcs, n, v)
+	}
+}
+
+// addType records one declaration of a name. A name with a type that is not a
+// File in any declaration is not a File.
+func addType(into map[string]bool, name string, isFile bool) {
+	if old, ok := into[name]; ok {
+		isFile = isFile && old
+	}
+	into[name] = isFile
+}
+
+// fileTypesIn returns the struct fields and the functions of file that hold or
+// return a *store.File.
+func fileTypesIn(fset *token.FileSet, file *ast.File) (fileTypes, error) {
+	t := newFileTypes()
+	names, _, err := importNames(fset, file, storeImport, "store", "writes")
+	if err != nil {
+		return t, err
+	}
+	for _, decl := range file.Decls {
+		switch d := decl.(type) {
+		case *ast.GenDecl:
+			if d.Tok != token.TYPE {
+				continue
+			}
+			for _, spec := range d.Specs {
+				ts := spec.(*ast.TypeSpec)
+				st, ok := ts.Type.(*ast.StructType)
+				if !ok {
+					continue
+				}
+				for _, field := range st.Fields.List {
+					isFile := isFileType(field.Type, names)
+					for _, id := range field.Names {
+						addType(t.fields, id.Name, isFile)
+					}
+				}
+			}
+		case *ast.FuncDecl:
+			isFile := false
+			if res := d.Type.Results; res != nil && len(res.List) > 0 {
+				isFile = isFileType(res.List[0].Type, names)
+			}
+			addType(t.funcs, d.Name.Name, isFile)
+		}
+	}
+	return t, nil
+}
+
+// isFileType reports whether expr is *store.File, with the store import under
+// one of names.
+func isFileType(expr ast.Expr, names map[string]bool) bool {
+	star, ok := expr.(*ast.StarExpr)
+	if !ok {
+		return false
+	}
+	sel, ok := star.X.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "File" {
+		return false
+	}
+	x, ok := sel.X.(*ast.Ident)
+	return ok && names[x.Name]
+}
+
+// storeNames returns the names under which file imports the store package.
+func storeNames(file *ast.File) map[string]bool {
+	names := map[string]bool{}
+	for _, imp := range file.Imports {
+		p, err := strconv.Unquote(imp.Path.Value)
+		if err != nil || p != storeImport {
+			continue
+		}
+		name := "store"
+		if imp.Name != nil {
+			name = imp.Name.Name
+		}
+		if name != "_" && name != "." {
+			names[name] = true
+		}
+	}
+	return names
+}
+
+// guardedCalls returns the calls that File.Save guards, keyed by the position of
+// the selector of the call. A call is guarded when all of these hold:
+//   - it is in a function literal that is an argument of a call X.Save(...);
+//   - X is a *store.File by its syntax (receiverIsFile);
+//   - its first argument is the first parameter of that literal;
+//   - no statement of the literal assigns or declares that name again.
+//
+// The match is by the method name Save. A Save of another type fails the rule
+// for X, so it needs an unguardedWriters entry or a rename. A call of Replace is
+// not a guard.
+func guardedCalls(file *ast.File, types fileTypes) map[token.Pos]bool {
+	names := storeNames(file)
+	guarded := map[token.Pos]bool{}
+	for _, decl := range file.Decls {
+		fd, ok := decl.(*ast.FuncDecl)
+		if !ok || fd.Body == nil {
+			continue
+		}
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			c, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := c.Fun.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "Save" || !receiverIsFile(sel.X, fd, names, types) {
+				return true
+			}
+			for _, arg := range c.Args {
+				if lit, ok := arg.(*ast.FuncLit); ok {
+					markGuarded(lit, guarded)
+				}
+			}
+			return true
+		})
+	}
+	return guarded
+}
+
+// markGuarded marks the calls in lit whose first argument is the first
+// parameter of lit, unless a statement of lit assigns or declares that name.
+func markGuarded(lit *ast.FuncLit, guarded map[token.Pos]bool) {
+	p := firstParam(lit.Type)
+	if p == "" || p == "_" || redeclares(lit.Body, p) {
+		return
+	}
+	ast.Inspect(lit.Body, func(n ast.Node) bool {
 		c, ok := n.(*ast.CallExpr)
 		if !ok {
 			return true
 		}
 		sel, ok := c.Fun.(*ast.SelectorExpr)
-		if !ok || sel.Sel.Name != "Save" {
+		if !ok || len(c.Args) == 0 {
 			return true
 		}
-		for _, arg := range c.Args {
-			if lit, ok := arg.(*ast.FuncLit); ok {
-				spans = append(spans, [2]token.Pos{lit.Pos(), lit.End()})
+		if id, ok := c.Args[0].(*ast.Ident); ok && id.Name == p {
+			guarded[sel.Sel.Pos()] = true
+		}
+		return true
+	})
+}
+
+// firstParam returns the name of the first parameter of t, or "".
+func firstParam(t *ast.FuncType) string {
+	if t.Params == nil || len(t.Params.List) == 0 || len(t.Params.List[0].Names) == 0 {
+		return ""
+	}
+	return t.Params.List[0].Names[0].Name
+}
+
+// redeclares reports whether a statement of body assigns name, declares it with
+// :=, var, or range, or names it as a parameter or result of a function literal
+// in body.
+func redeclares(body ast.Node, name string) bool {
+	found := false
+	is := func(e ast.Expr) bool {
+		id, ok := e.(*ast.Ident)
+		return ok && id.Name == name
+	}
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.AssignStmt:
+			for _, l := range n.Lhs {
+				if is(l) {
+					found = true
+				}
+			}
+		case *ast.ValueSpec:
+			for _, id := range n.Names {
+				if id.Name == name {
+					found = true
+				}
+			}
+		case *ast.RangeStmt:
+			if (n.Key != nil && is(n.Key)) || (n.Value != nil && is(n.Value)) {
+				found = true
+			}
+		case *ast.FuncLit:
+			if fieldListHas(n.Type.Params, name) || fieldListHas(n.Type.Results, name) {
+				found = true
+			}
+		}
+		return !found
+	})
+	return found
+}
+
+// fieldListHas reports whether a name is in list.
+func fieldListHas(list *ast.FieldList, name string) bool {
+	if list == nil {
+		return false
+	}
+	for _, f := range list.List {
+		for _, id := range f.Names {
+			if id.Name == name {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// receiverIsFile reports whether x is a *store.File: a parameter of fd of that
+// type, a field of that type in the folder, a local that every assignment
+// gives from store.NewFile or from a function of the folder that returns one, or
+// such a call itself.
+func receiverIsFile(x ast.Expr, fd *ast.FuncDecl, names map[string]bool, types fileTypes) bool {
+	switch x := x.(type) {
+	case *ast.ParenExpr:
+		return receiverIsFile(x.X, fd, names, types)
+	case *ast.SelectorExpr:
+		return types.fields[x.Sel.Name]
+	case *ast.CallExpr:
+		return producesFile(x, names, types)
+	case *ast.Ident:
+		return paramIsFile(fd, x.Name, names) || localIsFile(fd, x.Name, names, types)
+	}
+	return false
+}
+
+// paramIsFile reports whether name is a parameter of fd of type *store.File.
+func paramIsFile(fd *ast.FuncDecl, name string, names map[string]bool) bool {
+	for _, f := range fd.Type.Params.List {
+		for _, id := range f.Names {
+			if id.Name == name {
+				return isFileType(f.Type, names)
+			}
+		}
+	}
+	return false
+}
+
+// localIsFile reports whether name is assigned in fd, and every assignment to
+// it gives a *store.File.
+func localIsFile(fd *ast.FuncDecl, name string, names map[string]bool, types fileTypes) bool {
+	assigned, all := false, true
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		as, ok := n.(*ast.AssignStmt)
+		if !ok {
+			return true
+		}
+		for i, l := range as.Lhs {
+			id, ok := l.(*ast.Ident)
+			if !ok || id.Name != name {
+				continue
+			}
+			assigned = true
+			if e := rhsOf(as, i); e == nil || !producesFile(e, names, types) {
+				all = false
 			}
 		}
 		return true
 	})
-	return spans
+	return assigned && all
 }
 
-// inSpans reports whether pos lies in one of the spans.
-func inSpans(pos token.Pos, spans [][2]token.Pos) bool {
-	for _, s := range spans {
-		if pos >= s[0] && pos < s[1] {
+// rhsOf returns the expression that gives the i-th left side of as, or nil. In a
+// multiple assignment only the first left side has the first result of the call.
+func rhsOf(as *ast.AssignStmt, i int) ast.Expr {
+	switch {
+	case len(as.Rhs) == len(as.Lhs):
+		return as.Rhs[i]
+	case len(as.Rhs) == 1 && i == 0:
+		return as.Rhs[0]
+	}
+	return nil
+}
+
+// producesFile reports whether e is a call of store.NewFile, or of a function or
+// method of the folder that returns a *store.File first.
+func producesFile(e ast.Expr, names map[string]bool, types fileTypes) bool {
+	c, ok := e.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	switch fn := c.Fun.(type) {
+	case *ast.Ident:
+		return types.funcs[fn.Name]
+	case *ast.SelectorExpr:
+		if x, ok := fn.X.(*ast.Ident); ok && names[x.Name] && fn.Sel.Name == "NewFile" {
 			return true
 		}
+		return types.funcs[fn.Sel.Name]
 	}
 	return false
+}
+
+// pathIsParam reports whether the first argument of call is a parameter of the
+// plain function fd. A method has no caller search, so it is never one.
+func pathIsParam(call *ast.CallExpr, fd *ast.FuncDecl) bool {
+	if call == nil || fd == nil || fd.Recv != nil || len(call.Args) == 0 {
+		return false
+	}
+	id, ok := call.Args[0].(*ast.Ident)
+	return ok && fieldListHas(fd.Type.Params, id.Name)
 }
 
 // unguardedWriters lists the store writes that do not go through File.Save or
@@ -517,51 +814,67 @@ func inSpans(pos token.Pos, spans [][2]token.Pos) bool {
 // between them, as the lists above name them. The value is the reason. A
 // store that moves to File removes its entries. An entry whose write is
 // guarded, or gone, fails the guard.
-var unguardedWriters = map[string]string{
-	"internal/api/client/runinfo.go WriteRunInfo":          "written new for one run",
-	"internal/api/client/stoprecord.go WriteStopRecord":    "written new for one run",
-	"internal/api/password/password.go Write":              "a person sets the password, and the new record replaces the old one on purpose",
-	"internal/api/sessions.go sessionList.save":            "a request that ends every session replaces the file: File.Replace writes whatever its state",
-	"internal/bench/store.go Service.save":                 "one file per item",
-	"internal/chats/chats.go Store.writeLocked":            "reads before each write and refuses when the read fails",
-	"internal/cli/cert.go runCertExport":                   "written new for one run",
-	"internal/config/file.go write":                        "reads before each write and refuses when the read fails",
-	"internal/doctor/journal.go journal.save":              "reads before each write and refuses when the read fails",
-	"internal/engine/launch.go writeFile":                  "a plan writes its files new, and a key file of a start is made once",
-	"internal/enginemgr/uv.go Installer.ensureUV":          "a cache",
-	"internal/fetch/download.go transfer.saveState":        "one file per item; a side file that cannot be read stops the download",
-	"internal/fetch/feed.go Client.writeFeedCache":         "a cache",
-	"internal/fleet/reattach.go writeFleetKey":             "a key file that is made once",
-	"internal/gateway/keys.go Keys.save":                   "reads before each write and refuses when the read fails",
-	"internal/hub/download.go Downloads.downloadFile":      "one file per item",
-	"internal/hub/download_folder.go writeRecord":          "one file per item",
-	"internal/integrations/journal.go journal.save":        "reads before each write and refuses when the read fails",
-	"internal/integrations/service.go Service.Apply":       "the settings of another program, with a backup",
-	"internal/integrations/service.go Service.Undo":        "the settings of another program, with a backup",
-	"internal/integrations/service.go Service.putBack":     "the settings of another program, with a backup",
-	"internal/integrations/service.go Service.writeBackup": "the settings of another program, with a backup",
-	"internal/tlscert/manager.go writeCert":                "reads before each write and refuses when the read fails",
-	"internal/tlscert/tlscert.go Authority.issueLeaf":      "a key file that is made once",
-	"internal/tlscert/tlscert.go authorityOf":              "a key file that is made once",
+var unguardedWriters = map[string]unguardedWriter{
+	"internal/api/client/runinfo.go WriteRunInfo":          {reason: "written new for one run", callers: []string{"internal/daemon/daemon.go run", "internal/daemon/gatewayhost.go gatewayHost.updateRunFile"}},
+	"internal/api/client/stoprecord.go WriteStopRecord":    {reason: "written new for one run", callers: []string{"internal/daemon/drain.go wiring.writeStopRecord"}},
+	"internal/api/password/password.go Write":              {reason: "a person sets the password, and the new record replaces the old one on purpose", callers: []string{"internal/api/password_signin.go passwordGate.set", "internal/cli/password.go runPasswordSet"}},
+	"internal/api/sessions.go sessionList.save":            {reason: "a request that ends every session replaces the file: File.Replace writes whatever its state"},
+	"internal/bench/store.go Service.save":                 {reason: "one file per item"},
+	"internal/chats/chats.go Store.writeLocked":            {reason: "reads before each write and refuses when the read fails"},
+	"internal/cli/cert.go runCertExport":                   {reason: "written new for one run", callers: []string{"internal/cli/cert.go newCertExportCmd"}},
+	"internal/config/file.go write":                        {reason: "reads before each write and refuses when the read fails", callers: []string{"internal/config/update.go fileLock.save", "internal/config/update.go fileLock.update"}},
+	"internal/doctor/journal.go journal.save":              {reason: "reads before each write and refuses when the read fails"},
+	"internal/engine/launch.go writeFile":                  {reason: "a plan writes its files new, and a key file of a start is made once", callers: []string{"internal/engine/launch.go LaunchPlan.WriteFiles"}},
+	"internal/enginemgr/uv.go Installer.ensureUV":          {reason: "a cache"},
+	"internal/fetch/download.go transfer.saveState":        {reason: "one file per item; a side file that cannot be read stops the download"},
+	"internal/fetch/feed.go Client.writeFeedCache":         {reason: "a cache"},
+	"internal/fleet/reattach.go writeFleetKey":             {reason: "a key file that is made once", callers: []string{"internal/fleet/start.go Manager.start"}},
+	"internal/gateway/keys.go Keys.save":                   {reason: "reads before each write and refuses when the read fails"},
+	"internal/hub/download.go Downloads.downloadFile":      {reason: "one file per item"},
+	"internal/hub/download_folder.go writeRecord":          {reason: "one file per item", callers: []string{"internal/hub/download.go Downloads.Add", "internal/hub/download.go Downloads.download", "internal/hub/download_folder.go claimFolder"}},
+	"internal/integrations/journal.go journal.save":        {reason: "reads before each write and refuses when the read fails"},
+	"internal/integrations/service.go Service.Apply":       {reason: "the settings of another program, with a backup"},
+	"internal/integrations/service.go Service.Undo":        {reason: "the settings of another program, with a backup"},
+	"internal/integrations/service.go Service.putBack":     {reason: "the settings of another program, with a backup"},
+	"internal/integrations/service.go Service.writeBackup": {reason: "the settings of another program, with a backup"},
+	"internal/tlscert/manager.go writeCert":                {reason: "reads before each write and refuses when the read fails", callers: []string{"internal/tlscert/manager.go Manager.issue", "internal/tlscert/manager.go Manager.loadOrMakeAuthority"}},
+	"internal/tlscert/tlscert.go Authority.issueLeaf":      {reason: "a key file that is made once"},
+	"internal/tlscert/tlscert.go authorityOf":              {reason: "a key file that is made once", callers: []string{"internal/tlscert/manager.go loadAuthority", "internal/tlscert/tlscert.go newAuthority"}},
+}
+
+// unguardedWriter is one entry of unguardedWriters. callers are the functions
+// that call the writer, as "file owner", one for each call. The list is required
+// when the path of the write is a parameter of the writer, and it is checked
+// whenever it is set. A plain function gets its callers in its folder and, when
+// it is exported, in the other packages. A method has no caller search.
+type unguardedWriter struct {
+	reason  string
+	callers []string
 }
 
 // TestEveryStoreFileIsGuarded fails when a store write of the product code is
-// neither inside File.Save or File.Replace nor listed in unguardedWriters, and
-// when a listed write is guarded or gone.
+// neither inside File.Save or File.Replace nor listed in unguardedWriters, when
+// a listed write is guarded or gone, and when the callers of a listed writer
+// differ from its list.
 func TestEveryStoreFileIsGuarded(t *testing.T) {
 	root := repoRoot(t)
 	plain, secret, _, err := productStoreWriters(root)
 	if err != nil {
 		t.Fatalf("scan the product code: %v", err)
 	}
-	for _, msg := range checkGuard(append(plain, secret...), unguardedWriters) {
+	writes := slices.Concat(plain, secret)
+	for _, msg := range checkGuard(writes, unguardedWriters) {
+		t.Error(msg)
+	}
+	for _, msg := range checkCallers(root, writes, unguardedWriters) {
 		t.Error(msg)
 	}
 }
 
 // checkGuard compares the store writes with the unguarded entries. A write
-// that is not guarded needs an entry. An entry needs an unguarded write.
-func checkGuard(writes []rawWriter, unguarded map[string]string) []string {
+// that is not guarded needs an entry. An entry needs an unguarded write. A
+// writer whose path is a parameter needs its callers in its entry.
+func checkGuard(writes []rawWriter, unguarded map[string]unguardedWriter) []string {
 	var msgs []string
 	found := map[string]bool{}
 	for _, w := range writes {
@@ -569,11 +882,15 @@ func checkGuard(writes []rawWriter, unguarded map[string]string) []string {
 			continue
 		}
 		key := w.file + " " + w.fn
-		if _, ok := unguarded[key]; !ok {
+		entry, ok := unguarded[key]
+		if !ok {
 			msgs = append(msgs, fmt.Sprintf("store write outside File.Save and File.Replace: %s %s has %s at line %d. Move the write into a File, or add an entry to unguardedWriters with its reason.", w.file, w.fn, w.call, w.line))
 			continue
 		}
 		found[key] = true
+		if w.pathParam && len(entry.callers) == 0 {
+			msgs = append(msgs, fmt.Sprintf("the path of the store write in %s %s is a parameter, so the callers of %s must be listed in unguardedWriters.", w.file, w.fn, w.fn))
+		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(unguarded)) {
 		if !found[key] {
@@ -581,6 +898,100 @@ func checkGuard(writes []rawWriter, unguarded map[string]string) []string {
 		}
 	}
 	return msgs
+}
+
+// checkCallers compares the callers of each writer that is found in writes and
+// has a list in unguarded. A caller that is new or gone fails.
+func checkCallers(root string, writes []rawWriter, unguarded map[string]unguardedWriter) []string {
+	present := map[string]bool{}
+	for _, w := range writes {
+		present[w.file+" "+w.fn] = true
+	}
+	var msgs []string
+	for _, key := range slices.Sorted(maps.Keys(unguarded)) {
+		entry := unguarded[key]
+		if len(entry.callers) == 0 || !present[key] {
+			continue
+		}
+		file, fn, _ := strings.Cut(key, " ")
+		found, err := writerCallers(root, file, fn)
+		if err != nil {
+			msgs = append(msgs, fmt.Sprintf("callers of %s: %v", key, err))
+			continue
+		}
+		want := slices.Clone(entry.callers)
+		slices.Sort(want)
+		if !slices.Equal(found, want) {
+			msgs = append(msgs, fmt.Sprintf("callers of %s differ from the list.\n\tfound: %q\n\tlist:  %q\nReview each caller, then change the entry in unguardedWriters.", key, found, want))
+		}
+	}
+	return msgs
+}
+
+// writerCallers returns the callers of the plain function fn of file, as "file
+// owner", sorted. The folder of file is searched, and for an exported function
+// the other packages too. A method is not supported.
+func writerCallers(root, file, fn string) ([]string, error) {
+	if strings.Contains(fn, ".") {
+		return nil, fmt.Errorf("the callers of a method are not searched")
+	}
+	local, err := callersOf(root, file, fn)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, c := range local {
+		head, _, _ := strings.Cut(c, ": ")
+		out = append(out, head)
+	}
+	if ast.IsExported(fn) {
+		across, err := callersAcross(root, modulePrefix+path.Dir(file), fn)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, across...)
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// TestGuardPinsTheCallersOfAListedWriter plants an exported writer with a path
+// parameter, two callers in its folder and one caller in another package. The
+// list must name each caller. A new caller in the folder, a new caller in
+// another package and a listed caller that is gone each fail.
+func TestGuardPinsTheCallersOfAListedWriter(t *testing.T) {
+	const writer = "package tlscert\n\nimport \"github.com/bambash/spork/internal/store\"\n\n" +
+		"func WriteCert(path string, data []byte) error { return store.WriteFileAtomic(path, data, 0o600) }\n\n" +
+		"func issue(p string) error { return WriteCert(p, nil) }\n\n" +
+		"func renew(p string) error { return WriteCert(p, nil) }\n"
+	const other = "package cli\n\nimport \"github.com/bambash/spork/internal/tlscert\"\n\n" +
+		"func export(p string) error { return tlscert.WriteCert(p, nil) }\n"
+	const key = "internal/tlscert/manager.go WriteCert"
+	root := plantRepo(t, map[string]string{"internal/tlscert/manager.go": writer, "internal/cli/export.go": other})
+	plain, secret, _, err := productStoreWriters(root)
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	writes := slices.Concat(plain, secret)
+	tests := []struct {
+		name    string
+		callers []string
+		want    int
+	}{
+		{"the listed callers", []string{"internal/tlscert/manager.go issue", "internal/tlscert/manager.go renew", "internal/cli/export.go export"}, 0},
+		{"a new caller in the folder", []string{"internal/tlscert/manager.go issue", "internal/cli/export.go export"}, 1},
+		{"a new caller in another package", []string{"internal/tlscert/manager.go issue", "internal/tlscert/manager.go renew"}, 1},
+		{"a listed caller that is gone", []string{"internal/tlscert/manager.go issue", "internal/tlscert/manager.go renew", "internal/cli/export.go export", "internal/cli/gone.go gone"}, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			unguarded := map[string]unguardedWriter{key: {reason: "test fixture", callers: tt.callers}}
+			msgs := append(checkGuard(writes, unguarded), checkCallers(root, writes, unguarded)...)
+			if len(msgs) != tt.want {
+				t.Errorf("messages = %d, want %d: %q", len(msgs), tt.want, msgs)
+			}
+		})
+	}
 }
 
 // TestGuardSeesAnUnguardedWrite plants a store write inside a Save closure and
@@ -595,8 +1006,8 @@ func save(file *store.File, v int) error {
 	return file.Save(func(path string) error { return store.WriteJSON(path, v, 0o600) })
 }
 
-func leak(path string, v int) error {
-	return store.WriteJSON(path, v, 0o600)
+func leak(v int) error {
+	return store.WriteJSON("state/prep.json", v, 0o600)
 }
 
 func drop(file *store.File) error {
@@ -612,19 +1023,98 @@ func drop(file *store.File) error {
 	writes := slices.Concat(plain, secret)
 	tests := []struct {
 		name     string
-		unguards map[string]string
+		unguards map[string]unguardedWriter
 		want     int
 	}{
-		{"no entry", map[string]string{}, 2},
-		{"an entry for the unguarded write", map[string]string{file + " leak": "test fixture"}, 1},
-		{"entries for both unguarded writes", map[string]string{file + " leak": "test fixture", file + " drop": "test fixture"}, 0},
-		{"an entry for the guarded write", map[string]string{file + " save": "test fixture", file + " leak": "test fixture", file + " drop": "test fixture"}, 1},
+		{"no entry", map[string]unguardedWriter{}, 2},
+		{"an entry for the unguarded write", map[string]unguardedWriter{file + " leak": {reason: "test fixture"}}, 1},
+		{"entries for both unguarded writes", map[string]unguardedWriter{file + " leak": {reason: "test fixture"}, file + " drop": {reason: "test fixture"}}, 0},
+		{"an entry for the guarded write", map[string]unguardedWriter{file + " save": {reason: "test fixture"}, file + " leak": {reason: "test fixture"}, file + " drop": {reason: "test fixture"}}, 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			msgs := checkGuard(writes, tt.unguards)
 			if len(msgs) != tt.want {
 				t.Errorf("messages = %d, want %d: %q", len(msgs), tt.want, msgs)
+			}
+		})
+	}
+}
+
+// TestGuardChecksTheReceiverAndThePath plants a Save with a closure that writes
+// in each form that the guard must refuse, and in each form that it must
+// accept. A refused form gives a message with no entry in unguardedWriters.
+func TestGuardChecksTheReceiverAndThePath(t *testing.T) {
+	const head = "package prep\n\nimport \"github.com/bambash/spork/internal/store\"\n\n"
+	tests := []struct {
+		name  string
+		body  string
+		fails bool
+	}{
+		{"Save of a type that is not a File", `type notFile struct{}
+
+func (notFile) Save(write func(string) error) error { return nil }
+
+func save(other notFile) error {
+	return other.Save(func(path string) error { return store.WriteJSON(path, 1, 0o600) })
+}
+`, true},
+		{"Save closure that writes to another path", `func save(file *store.File, other string) error {
+	return file.Save(func(path string) error { return store.WriteJSON(other, 1, 0o600) })
+}
+`, true},
+		{"Save closure that writes to path + .bak", `func save(file *store.File) error {
+	return file.Save(func(path string) error { return store.WriteJSON(path+".bak", 1, 0o600) })
+}
+`, true},
+		{"Save closure that assigns path first", `func save(file *store.File) error {
+	return file.Save(func(path string) error {
+		path = path + "x"
+		return store.WriteJSON(path, 1, 0o600)
+	})
+}
+`, true},
+		{"Save closure in a closure that shadows path", `func save(file *store.File) error {
+	return file.Save(func(path string) error {
+		return func(path string) error { return store.WriteJSON(path, 1, 0o600) }("other")
+	})
+}
+`, true},
+		{"File as a parameter", `func save(file *store.File) error {
+	return file.Save(func(path string) error { return store.WriteJSON(path, 1, 0o600) })
+}
+`, false},
+		{"File as a field", `type holder struct{ file *store.File }
+
+func (h *holder) save() error {
+	return h.file.Save(func(path string) error { return store.WriteJSON(path, 1, 0o600) })
+}
+`, false},
+		{"File as a local of NewFile", `func save() error {
+	file := store.NewFile("state/prep.json", store.FileOptions{})
+	return file.Save(func(path string) error { return store.WriteJSON(path, 1, 0o600) })
+}
+`, false},
+		{"File as the result of a method", `type holder struct{}
+
+func (h *holder) open() (*store.File, error) { return nil, nil }
+
+func save(h *holder) error {
+	file, _ := h.open()
+	return file.Save(func(path string) error { return store.WriteJSON(path, 1, 0o600) })
+}
+`, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := plantRepo(t, map[string]string{"internal/prep/state.go": head + tt.body})
+			plain, secret, _, err := productStoreWriters(root)
+			if err != nil {
+				t.Fatalf("scan: %v", err)
+			}
+			msgs := checkGuard(slices.Concat(plain, secret), nil)
+			if (len(msgs) > 0) != tt.fails {
+				t.Errorf("messages = %q, want a refusal: %v", msgs, tt.fails)
 			}
 		})
 	}
@@ -730,14 +1220,15 @@ func storeFieldsIn(fset *token.FileSet, file *ast.File) (fields map[string]strin
 // the field's name, called or not. A use of a field that holds a plain write
 // is a plain write, and a use of a secret field is a secret write. The
 // function that holds the use names it.
-func fieldWritesIn(fset *token.FileSet, file *ast.File, fields map[string]string) (plain, secret []rawWriter) {
+func fieldWritesIn(fset *token.FileSet, file *ast.File, fields map[string]string, types fileTypes) (plain, secret []rawWriter) {
 	if len(fields) == 0 {
 		return nil, nil
 	}
 	calls := callsOf(file)
-	spans := guardedSpans(file)
+	guarded := guardedCalls(file, types)
 	for _, decl := range file.Decls {
 		fn := declName(decl)
+		fd, _ := decl.(*ast.FuncDecl)
 		ast.Inspect(decl, func(n ast.Node) bool {
 			sel, ok := n.(*ast.SelectorExpr)
 			if !ok {
@@ -748,7 +1239,8 @@ func fieldWritesIn(fset *token.FileSet, file *ast.File, fields map[string]string
 				return true
 			}
 			w := useOf(fset, calls, sel, fn, callText(fset, sel))
-			w.guarded = inSpans(sel.Pos(), spans)
+			w.guarded = guarded[sel.Sel.Pos()]
+			w.pathParam = pathIsParam(calls[sel], fd)
 			if secretStoreWrites[holds] {
 				secret = append(secret, w)
 			} else {
@@ -763,7 +1255,7 @@ func fieldWritesIn(fset *token.FileSet, file *ast.File, fields map[string]string
 // storeWritesIn returns the uses in file of the plain writes and of the named
 // secret writes of store. A use counts as a value too. A file without the
 // store import has no use. A dot import of store is an error.
-func storeWritesIn(fset *token.FileSet, file *ast.File) (plain, secret []rawWriter, err error) {
+func storeWritesIn(fset *token.FileSet, file *ast.File, types fileTypes) (plain, secret []rawWriter, err error) {
 	names, imported, err := importNames(fset, file, storeImport, "store", "writes")
 	if err != nil {
 		return nil, nil, err
@@ -772,9 +1264,10 @@ func storeWritesIn(fset *token.FileSet, file *ast.File) (plain, secret []rawWrit
 		return nil, nil, nil
 	}
 	calls := callsOf(file)
-	spans := guardedSpans(file)
+	guarded := guardedCalls(file, types)
 	for _, decl := range file.Decls {
 		fn := declName(decl)
+		fd, _ := decl.(*ast.FuncDecl)
 		ast.Inspect(decl, func(n ast.Node) bool {
 			sel, ok := n.(*ast.SelectorExpr)
 			if !ok {
@@ -785,7 +1278,8 @@ func storeWritesIn(fset *token.FileSet, file *ast.File) (plain, secret []rawWrit
 				return true
 			}
 			w := useOf(fset, calls, sel, fn, x.Name+"."+sel.Sel.Name)
-			w.guarded = inSpans(sel.Pos(), spans)
+			w.guarded = guarded[sel.Sel.Pos()]
+			w.pathParam = pathIsParam(calls[sel], fd)
 			switch {
 			case plainStoreWrites[sel.Sel.Name]:
 				plain = append(plain, w)
@@ -1147,7 +1641,7 @@ func TestStoreWriteDetection(t *testing.T) {
 			if err != nil {
 				t.Fatalf("parse the fixture: %v", err)
 			}
-			plain, secret, err := storeWritesIn(fset, file)
+			plain, secret, err := storeWritesIn(fset, file, fileTypes{})
 			if err != nil {
 				t.Fatalf("storeWritesIn: %v", err)
 			}

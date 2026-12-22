@@ -140,8 +140,6 @@ type Keys struct {
 	// usedFile is the file of the last uses. It is replaced when it is damaged,
 	// and it is never written while it cannot be read.
 	usedFile *store.File
-	// usedOpts are the options of usedFile. readUsedOnce makes a File with them.
-	usedOpts store.FileOptions
 	// usedWarned says that the log has the warning of a file that cannot be
 	// read, so the warning comes once for each time that the file is not read.
 	usedWarned bool
@@ -172,8 +170,7 @@ func NewKeys(opts KeysOptions) *Keys {
 	if k.log == nil {
 		k.log = slog.Default()
 	}
-	k.usedOpts = store.FileOptions{Damaged: store.ReplaceDamaged, Now: k.now}
-	k.usedFile = store.NewFile(filepath.Join(opts.Dir, usedFileName), k.usedOpts)
+	k.usedFile = store.NewFile(filepath.Join(opts.Dir, usedFileName), store.FileOptions{Damaged: store.ReplaceDamaged, Now: k.now})
 	return k
 }
 
@@ -384,7 +381,7 @@ func (k *Keys) loadUsed() {
 	if settled && k.usedDirty {
 		if err := k.saveUsed(); usedSaveFailed(err) {
 			k.log.Warn("the last use of the API keys could not be saved",
-				"file", k.usedFile.Name(), "error", pathless(err).Error())
+				"file", k.usedFile.Name(), "error", err)
 		}
 	}
 }
@@ -410,18 +407,6 @@ func (k *Keys) logUsedRead(err error) {
 	}
 }
 
-// readUsedOnce makes one read of the file of the last uses, with no wait. Retry
-// would skip the read when its last try is under a second old, so Flush uses a
-// new File for it: that File has made no try, so the read happens. The new File
-// replaces usedFile, and its content is joined or its error is kept, as the
-// read of usedFile would keep them. mu is held.
-func (k *Keys) readUsedOnce() error {
-	f := store.NewFile(k.usedFile.Path(), k.usedOpts)
-	_, err := f.Retry(k.joinUsed)
-	k.usedFile = f
-	return err
-}
-
 // saveUsed writes the last uses of the keys that exist. A file that is not
 // read is not written, and the uses keep waiting. mu is held.
 func (k *Keys) saveUsed() error {
@@ -444,19 +429,6 @@ func (k *Keys) saveUsed() error {
 func usedSaveFailed(err error) bool {
 	var unread *store.NotReadError
 	return err != nil && !errors.As(err, &unread)
-}
-
-// pathless returns the innermost cause of a failed write. The wrapping errors of
-// the store name the path of the file, so a log line or an error that keeps
-// them would hold the folder of the home.
-func pathless(err error) error {
-	for {
-		next := errors.Unwrap(err)
-		if next == nil {
-			return err
-		}
-		err = next
-	}
 }
 
 // joinUsed adds the last uses of the file to the memory: each key keeps the
@@ -488,7 +460,7 @@ func (k *Keys) touch(id string) {
 	k.used[id] = now
 	k.usedDirty = true
 	if err := k.saveUsed(); usedSaveFailed(err) {
-		k.log.Warn("the last use of an API key could not be saved", "key", id, "error", pathless(err).Error())
+		k.log.Warn("the last use of an API key could not be saved", "key", id, "error", err)
 	}
 }
 
@@ -509,7 +481,7 @@ func (k *Keys) Flush(ctx context.Context) error {
 		if ctx.Err() == nil {
 			err = k.usedFile.Read(k.joinUsed)
 		} else {
-			err = k.readUsedOnce()
+			err = k.usedFile.ReadNow(k.joinUsed)
 		}
 		k.logUsedRead(err)
 	}
@@ -521,7 +493,7 @@ func (k *Keys) Flush(ctx context.Context) error {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("save the last use of the API keys: %w", pathless(err))
+		return fmt.Errorf("save the last use of the API keys: %w", err)
 	}
 	return nil
 }

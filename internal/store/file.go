@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -88,6 +89,10 @@ func (e *NotReadError) Unwrap() error { return e.Err }
 // DamagedError says that the file was read and does not decode, or is too
 // large, or has another version. MovedTo is the base name of the file that it
 // was moved to, or "". File is the name in the home folder. Err holds no path.
+//
+// Err is the error of the decode function, and it can quote a part of the
+// content. A store whose file holds a secret must give a decode function whose
+// errors quote nothing, or it must not log or return Err.
 type DamagedError struct {
 	File    string
 	MovedTo string
@@ -115,9 +120,52 @@ func NewFile(path string, opts FileOptions) *File {
 	if opts.ReadFile != nil {
 		ops.readFile = opts.ReadFile
 	}
+	if opts.ReadFile == nil && opts.MaxBytes > 0 {
+		ops.readFile = readUpTo(opts.MaxBytes)
+	}
 	f := &File{path: path, opts: opts, ops: ops}
 	f.unread = &NotReadError{File: f.Name(), Err: errNoRead}
 	return f
+}
+
+// readUpTo returns a reader that reads at most limit+1 bytes of a file. A file
+// that holds more than limit bytes gives more than limit, so load reports it as
+// too large, even when it grew after its size check.
+func readUpTo(limit int64) func(path string) ([]byte, error) {
+	return func(path string) ([]byte, error) {
+		file, err := os.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		defer file.Close()
+		return io.ReadAll(io.LimitReader(file, limit+1))
+	}
+}
+
+// Cause returns the cause of a failed file operation without a path, which a
+// log or an error must not hold. A file error keeps its operation and its
+// cause. Any other error gives its innermost cause. errors.Is still finds the
+// cause of the system.
+func Cause(err error) error {
+	if err == nil {
+		return nil
+	}
+	var path *fs.PathError
+	if errors.As(err, &path) {
+		return fmt.Errorf("%s: %w", path.Op, path.Err)
+	}
+	var link *os.LinkError
+	if errors.As(err, &link) {
+		return fmt.Errorf("%s: %w", link.Op, link.Err)
+	}
+	inner := err
+	for {
+		next := errors.Unwrap(inner)
+		if next == nil {
+			return inner
+		}
+		inner = next
+	}
 }
 
 // Path returns the full path of the file. Do not put it in an error or a log.
@@ -171,26 +219,45 @@ func (f *File) Unread() error {
 	return f.unread
 }
 
+// ReadNow makes one try to read a file that was not read. It does not wait for
+// a file that another program holds, and it does not skip a try that follows
+// another one at once. It returns nil and reads nothing when the content is
+// settled. Otherwise its result is the result of Read. Use it at a stop.
+func (f *File) ReadNow(decode func(data []byte) error) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.unread == nil {
+		return nil
+	}
+	_, err := f.settle(false, decode)
+	return err
+}
+
 // Save calls write with the path of the file, unless the content is not
 // settled. Then it returns the *NotReadError and does not call write. The
-// store that calls Save must have read the content first.
+// store that calls Save must have read the content first. An error of write
+// comes back with the name of the file and without its path.
 func (f *File) Save(write func(path string) error) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.unread != nil {
 		return f.unread
 	}
-	return write(f.path)
+	if err := write(f.path); err != nil {
+		return fmt.Errorf("%s cannot be written: %w", f.Name(), Cause(err))
+	}
+	return nil
 }
 
 // Replace calls write whatever the state of the content, and settles the file
 // when write succeeds. Use it only for a request that asks to drop the
-// content, such as ending every session.
+// content, such as ending every session. An error of write comes back with the
+// name of the file and without its path.
 func (f *File) Replace(write func(path string) error) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := write(f.path); err != nil {
-		return err
+		return fmt.Errorf("%s cannot be written: %w", f.Name(), Cause(err))
 	}
 	f.unread = nil
 	return nil
