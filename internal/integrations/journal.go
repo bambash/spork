@@ -15,9 +15,6 @@ import (
 // journalName is the name of the integrations journal in the state folder.
 const journalName = "integrations-journal.json"
 
-// journalMode keeps the journal private to its owner.
-const journalMode = 0o600
-
 // journal is the integrations journal: one entry for each applied tool.
 // Every call reads the file again, because the daemon and a later run can
 // both change it.
@@ -43,6 +40,9 @@ type journalEntry struct {
 	Created bool `json:"created"`
 	// CreatedDirs are the folders that the apply made, outermost first.
 	CreatedDirs []string `json:"created_dirs"`
+	// Access is the record of the access rights that the file had before
+	// Spork wrote a key into it, or "" when there is nothing to put back.
+	Access string `json:"access,omitempty"`
 	// Written is the SHA-256 of what the apply wrote, in hex.
 	Written string `json:"written_sha256"`
 	// KeyID and KeyName name the API key that the apply created, or are
@@ -70,8 +70,10 @@ func (j journal) load() (journalFile, error) {
 	return f, nil
 }
 
-// save writes the journal in one step. It makes the folders of the home
-// directory first, because the journal may be the first thing written.
+// save writes the journal in one step, owner only. The journal holds the
+// record of the access rights of a settings file, which can hold SIDs. It
+// makes the folders of the home directory first, because the journal may be
+// the first thing written.
 func (j journal) save(f journalFile) error {
 	if err := j.layout.Ensure(); err != nil {
 		return fmt.Errorf("make the folders of the home directory: %w", err)
@@ -79,7 +81,7 @@ func (j journal) save(f journalFile) error {
 	if f.Entries == nil {
 		f.Entries = []journalEntry{}
 	}
-	if err := store.WriteJSON(j.path(), f, journalMode); err != nil {
+	if err := store.WriteSecretJSON(j.path(), f); err != nil {
 		return fmt.Errorf("write the integrations journal: %w", err)
 	}
 	return nil
