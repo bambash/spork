@@ -21,33 +21,39 @@ The gateway also answers on `localhost` and `[::1]` with the same port. `spork s
 
 ## Load a model
 
-1. Open the **Serve** page.
-2. In **Models to serve**, select the model. Its row opens. It shows a summary of the settings that Spork uses, and **Load**.
-3. Optional: to change a launch setting, select **Advanced settings** in the row. To keep the changes for later loads, select **Save for this model** in that section.
-4. Select **Load**. The model shows under **Running model** with its state and its load progress.
-5. Wait until the state is **Ready**.
+1. Open the **Models** page.
+2. In the row of the model, select **Load**. The row shows **Starting**, then **Loaded** when the model is ready.
+3. Optional: to change a launch setting, select the settings button of the row. The panel under the table shows the settings of the model.
+4. Optional: to keep the changes for later loads, select **Save for this model** in **Advanced settings**.
+5. Select **Load** in the panel to load the model with the changed settings.
 
-If you change no setting, **Load** sends no settings. Spork then uses the saved settings of the model, the proposal, or the engine defaults, as [Proposed settings](#proposed-settings) explains.
+If you change no setting, **Load** in the row sends no settings. Spork then uses the saved settings of the model, the proposal, or the engine defaults, as [Proposed settings](#proposed-settings) explains.
 
-If a setting that you changed is refused, **Advanced settings** opens in the row and shows how many settings to fix.
+If a setting that you changed is refused, **Advanced settings** opens in the panel and shows how many settings to fix.
 
-To close a row without loading, select the model again. You can also press Esc when the focus is on the model or on a button of the row. Changes that you did not save are dropped.
+To close the panel, select **Close**. You can also press Escape when the focus is on the heading of the panel or on **Close**. Changes that you did not save are dropped.
 
-With more than eight models, the **Filter models** field narrows the list by name, engine, or format.
+Spork keeps one model loaded. When you select **Load** on another model:
 
-Spork loads one model at a time. Other loads wait in a queue.
+1. Spork waits until the loaded model has no running reply.
+2. Spork unloads it.
+3. Spork loads the other model.
+
+To stop the wait, select **Cancel**. Keep the browser window open until the load starts.
+
+If the other model does not load, Spork does not load the first model again. The page says that it was unloaded.
 
 ## Check the memory fit
 
-The **Serve** page shows a fit label for each model. The label says whether the model fits this
+The **Models** page shows a fit label for each model. The label says whether the model fits this
 machine with its launch settings. The check starts no engine.
 
 | Label | Meaning | What to do |
 |---|---|---|
 | **Fits** | Every memory limit passes. | Select **Load**. |
 | **Streams from disk** | Every limit passes, and part of the model is read from the disk while it runs. Replies are slower. | Select **Load**. To keep the model in memory, close other programs or choose a smaller quantization. |
-| **Tight** | A limit is close to full, or Spork cannot check a value. The load may fail. | Select the model to open its row. Follow the next step. |
-| **Will not fit** | A limit is over. The load is expected to fail. | Select the model to open its row. Follow the next step. You can still select **Load**. |
+| **Tight** | A limit is close to full, or Spork cannot check a value. The load may fail. | Select the settings button of the model. Follow the next step. |
+| **Will not fit** | A limit is over. The load is expected to fail. | Select the settings button of the model. Follow the next step. You can still select **Load**. |
 
 Spork checks five limits: GPU memory, free RAM of Windows, locked RAM, the commit limit of Windows,
 and free disk space. The open row shows the limit that binds and one next step. To see the numbers,
