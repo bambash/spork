@@ -133,6 +133,10 @@ func TestScanNamesCountsAnAnchorOnlyAsATextOfItsOwn(t *testing.T) {
 		{"at the start of the file", join([]byte("tern"), []byte{0}), true},
 		{"after another byte", []byte("\x01tern\x00"), true},
 		{"across two blocks", join(pad(block-2), []byte("tern"), []byte{0}), true},
+		// A neighbour byte in the other block counts as a neighbour.
+		{"neighbour byte at the end of a block", join(pad(block-7), []byte("arctic-"), []byte("tern"), []byte{0}), false},
+		{"neighbour byte at the start of a block", join(pad(block-5), []byte("\x00tern"), []byte("ary"), []byte{0}), false},
+		{"UTF-16 text", []byte("t\x00e\x00r\x00n\x00"), false},
 		{"end of a longer text", []byte("arctic-tern\x00"), false},
 		{"after a name byte", []byte("-tern\x00"), false},
 		{"start of a longer text", []byte("ternary\x00"), false},

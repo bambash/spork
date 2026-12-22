@@ -217,10 +217,10 @@ func (s Sorting) optionClass(long []string) (Class, []string) {
 // ArchitectureTable says where the copy keeps the architecture names that it
 // knows. The server loads its code from its library, and a static build keeps
 // the names in the executable, so all three files are read. The anchors are
-// names that every release of llama.cpp knows and that its tokenizer and its
-// chat templates do not use, so they are in a file only with the table. A name
-// that a linker can store as the end of a longer one, such as qwen2, is no
-// anchor.
+// names that every release of llama.cpp knows. In the tokenizer and chat-template
+// sources of b13595, which were read, they do not occur, while many other
+// architecture names do. A name that a linker can store as the end of a longer
+// one, such as qwen2, is no anchor.
 func (a *Adapter) ArchitectureTable(inst engine.Installation) engine.ArchitectureTable {
 	dir := filepath.Dir(inst.Executable)
 	return engine.ArchitectureTable{
