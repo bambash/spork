@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import { ModelKindDraft, ModelKindOther, type Instance, type InstanceState, type Model } from "../../api/types.gen";
 import { translate, type Translate } from "../../strings";
-import { fakeInstance } from "../../test/fakeDaemon";
+import { fakeDownload, fakeInstance } from "../../test/fakeDaemon";
 import type { LoadInput } from "../serve/swap";
-import { orderRows, rowFacts, rowStateOf } from "./rows";
+import { activeDownloads, orderRows, rowFacts, rowStateOf, withoutDownloading } from "./rows";
 
 const t: Translate = (key, vars) => translate(key, false, vars);
 
@@ -131,5 +131,33 @@ describe("orderRows", () => {
     const rows = orderRows([tern, plover], new Set());
     expect(rows.map((row) => row.name)).toEqual(["Tern 9B", "Plover 3B"]);
     expect(rowStateOf(plover, [instance(plover, "ready")], null).kind).toBe("loaded");
+  });
+});
+
+describe("the downloads in the table", () => {
+  it("shows the queued, running, paused and failed downloads, and no finished or cancelled one", () => {
+    const jobs = ["queued", "running", "paused", "failed", "done", "cancelled"].map((state, i) =>
+      fakeDownload({ id: `d-${i}`, state }),
+    );
+    expect(activeDownloads(jobs).map((job) => job.state)).toEqual(["queued", "running", "paused", "failed"]);
+  });
+
+  it("leaves out a model inside the folder of a download that shows, and keeps a folder with a similar prefix", () => {
+    const folder = "/models/main/mapleworks--heron-7b-gguf--Q4_K_M";
+    const job = fakeDownload({ folder, state: "running" });
+    const inside = model({ id: "gguf-inside", path: `${folder}/heron.gguf` });
+    const similar = model({ id: "gguf-similar", path: `${folder}-2/heron.gguf` });
+    const windows = model({ id: "gguf-windows", path: `${folder}\\heron.gguf` });
+    expect(withoutDownloading([tern, inside, similar, windows], [job]).map((entry) => entry.id)).toEqual([
+      tern.id,
+      similar.id,
+    ]);
+  });
+
+  it("keeps a model in the folder of a cancelled download, which stays on Discover", () => {
+    const folder = "/models/main/heron";
+    const job = fakeDownload({ folder, state: "cancelled" });
+    const inside = model({ id: "gguf-inside", path: `${folder}/heron.gguf` });
+    expect(withoutDownloading([inside], [job])).toEqual([inside]);
   });
 });

@@ -1590,6 +1590,14 @@ export const table = {
   "models.unload.body.one": "It answers 1 request now. An unload cuts the reply.",
   "models.unload.body.other": "It answers {count} requests now. An unload cuts the replies.",
   "models.unload.keep": "Keep it loaded",
+  // The favorites, the download rows and the header of the Models page.
+  "action.addModel": "Add a model",
+  "models.col.favorite": "Favorite",
+  "models.favorite.named": "Favorite: {model}",
+  "models.disk.used": "{size} of models.",
+  "models.disk.usedFree": "{size} of models. {free} free.",
+  "models.download.from": "Download from Hugging Face",
+  "models.download.actions": "More actions for {name}",
 
   // The catalog on the Discover page.
   "catalog.title": "Verified models",

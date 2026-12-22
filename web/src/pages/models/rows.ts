@@ -1,7 +1,7 @@
 // The rows of the Models page as code: what a row shows and which button it
 // has, the facts of a row, and the order of the rows.
 
-import { FailureStopFailed, InstanceFailed, InstanceQueued, InstanceReady, InstanceStarting, InstanceLoading, InstanceStopped, InstanceStopping, type Instance, type Model } from "../../api/types.gen";
+import { FailureStopFailed, HubDownloadFailed, HubDownloadPaused, HubDownloadQueued, HubDownloadRunning, InstanceFailed, InstanceQueued, InstanceReady, InstanceStarting, InstanceLoading, InstanceStopped, InstanceStopping, type HubDownload, type Instance, type Model } from "../../api/types.gen";
 import type { Translate } from "../../strings";
 import { formatAmount } from "../../ui/format";
 import { canLoad, isActive, isDraft, isOther } from "../serve/fleet";
@@ -139,4 +139,33 @@ export function orderRows(models: readonly Model[], favorites: ReadonlySet<strin
     ...models.filter((model) => isDraft(model)),
     ...models.filter((model) => isOther(model)),
   ];
+}
+
+/** The download states that show as rows: the ones that are not finished. A finished download is a model. */
+const SHOWN_STATES: readonly string[] = [HubDownloadRunning, HubDownloadQueued, HubDownloadPaused, HubDownloadFailed];
+
+/**
+ * Returns the downloads that show as rows of the table: queued, running, paused
+ * and failed ones. A finished download is a model by then. A cancelled one stays
+ * on Discover.
+ */
+export function activeDownloads(jobs: readonly HubDownload[]): HubDownload[] {
+  return jobs.filter((job) => SHOWN_STATES.includes(job.state));
+}
+
+/** Reports whether a path is inside a folder. The separators of Windows and of other systems both count. */
+function insideFolder(path: string, folder: string): boolean {
+  if (folder === "") {
+    return false;
+  }
+  return path === folder || path.startsWith(`${folder}/`) || path.startsWith(`${folder}\\`);
+}
+
+/**
+ * Returns the models that are not in the folder of a download that shows as a row.
+ * The row shows the download, so the model is left out and nothing shows twice.
+ */
+export function withoutDownloading(models: readonly Model[], jobs: readonly HubDownload[]): Model[] {
+  const folders = activeDownloads(jobs).map((job) => job.folder);
+  return models.filter((model) => !folders.some((folder) => insideFolder(model.path, folder)));
 }

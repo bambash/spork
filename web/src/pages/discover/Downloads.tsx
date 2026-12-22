@@ -1,18 +1,17 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { useMeta } from "../../api/provider";
 import { HubDownloadFailed, type HubDownload } from "../../api/types.gen";
 import { useT } from "../../strings";
 import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
-import { Checkbox } from "../../ui/Checkbox";
-import { Dialog } from "../../ui/Dialog";
 import { EmptyState } from "../../ui/EmptyState";
 import { Notice } from "../../ui/Notice";
 import { Section } from "../../ui/Section";
 import { Spinner } from "../../ui/Spinner";
 import { Table, TBody, TD, TH, THead, TR } from "../../ui/Table";
 import { messageOf } from "../serve/Serve";
+import { CancelDownload } from "./CancelDownload";
 import {
   actionKey,
   actionNamedKey,
@@ -43,8 +42,6 @@ export function Downloads() {
   const list = useHubDownloads(enabled);
   const action = useDownloadAction();
   const [cancelling, setCancelling] = useState<HubDownload | null>(null);
-  const [removeFiles, setRemoveFiles] = useState(false);
-  const keep = useRef<HTMLButtonElement>(null);
 
   if (!enabled) {
     return null;
@@ -105,7 +102,6 @@ export function Downloads() {
                         busy={action.isPending && action.variables?.id === job.id && action.variables.action === name}
                         onClick={() => {
                           if (name === "cancel") {
-                            setRemoveFiles(false);
                             setCancelling(job);
                           } else {
                             action.mutate({ id: job.id, action: name });
@@ -133,38 +129,11 @@ export function Downloads() {
         </Notice>
       ) : null}
       {body}
-      <Dialog
-        open={cancelling !== null}
+      <CancelDownload
+        job={cancelling}
         onClose={() => setCancelling(null)}
-        kind="confirm"
-        title={t("downloads.cancel.title")}
-        initialFocus={keep}
-        actions={
-          <>
-            <Button ref={keep} onClick={() => setCancelling(null)}>
-              {t("action.keepDownload")}
-            </Button>
-            <Button
-              variant="destructive"
-              onClick={() => {
-                if (cancelling !== null) {
-                  action.mutate({ id: cancelling.id, action: "cancel", removeFiles });
-                }
-                setCancelling(null);
-              }}
-            >
-              {t("action.cancelDownload")}
-            </Button>
-          </>
-        }
-      >
-        <p>{t("downloads.cancel.body", { name: cancelling === null ? "" : nameOf(t, cancelling) })}</p>
-        <Checkbox
-          label={t("downloads.cancel.remove")}
-          checked={removeFiles}
-          onChange={(event) => setRemoveFiles(event.target.checked)}
-        />
-      </Dialog>
+        onCancel={(job, removeFiles) => action.mutate({ id: job.id, action: "cancel", removeFiles })}
+      />
     </Section>
   );
 }

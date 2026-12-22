@@ -1,4 +1,5 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useLocation } from "wouter";
 
 import {
   CodeInstanceNotFound,
@@ -8,12 +9,15 @@ import {
   InstanceQueued,
   InstanceReady,
   InstanceStarting,
+  MachineFolderModels,
   PrepJobFailed,
   PrepJobRunning,
+  type HubDownload,
   type Instance,
   type Model,
   type ModelDeleteResult,
 } from "../../api/types.gen";
+import { useMeta } from "../../api/provider";
 import { ApiError } from "../../api/errors";
 import { useT } from "../../strings";
 import { Button } from "../../ui/Button";
@@ -26,6 +30,9 @@ import { Section } from "../../ui/Section";
 import { Spinner } from "../../ui/Spinner";
 import { Table, TBody, TD, TH, THead, TR } from "../../ui/Table";
 import { TextField } from "../../ui/TextField";
+import { PageActions } from "../../shell/Page";
+import { useVitals } from "../../vitals/vitalsData";
+import { DOWNLOADS_FEATURE, useHubDownloads } from "../discover/downloadData";
 import { useEngines } from "../engines/engineData";
 import { FIT_DEBOUNCE_MS, labelsOf, optionsKeyOf, useDebounced, useEngineChecks, useFitList, useModelFit } from "../serve/fit";
 import { canLoad, isActive, isNotAvailable, useFleet, useModelSettings, useModels, useUnloadInstance, withoutDrafts } from "../serve/fleet";
@@ -52,7 +59,8 @@ import {
   useModelFolders,
 
 } from "./library";
-import { orderRows, rowStateOf } from "./rows";
+import { useFavorites } from "./favorites";
+import { activeDownloads, orderRows, rowStateOf, withoutDownloading } from "./rows";
 import styles from "./Models.module.css";
 
 /** The number of models and their size on the disk, for each format. */
@@ -112,6 +120,12 @@ function focusRow(id: string): void {
   const rows = Array.from(document.querySelectorAll<HTMLTableRowElement>("tr[data-model]"));
   const row = rows.find((element) => element.dataset["model"] === id);
   row?.querySelector<HTMLButtonElement>(":scope > td:last-child button")?.focus();
+}
+
+/** Reports whether a download matches the search: its repo or its choice, without regard to case. */
+function matchesJob(job: HubDownload, search: string): boolean {
+  const text = `${job.repo} ${job.label}`.toLowerCase();
+  return text.includes(search.trim().toLowerCase());
 }
 
 /** The settings whose fit the page asks for: the model, and the options as text (see optionsKeyOf). */
@@ -177,7 +191,33 @@ export function Models() {
 
   const all = useMemo(() => list ?? [], [list]);
   const servable = useMemo(() => (list === undefined ? undefined : withoutDrafts(list)), [list]);
-  const shown = useMemo(() => filterModels(all, search, engineName), [all, search, engineName]);
+  // The downloads that show as rows. The query is the one of Discover, so both pages read the same list.
+  const meta = useMeta();
+  const downloadsOn = meta.data?.features.includes(DOWNLOADS_FEATURE) ?? false;
+  const hub = useHubDownloads(downloadsOn);
+  const jobs = useMemo(() => activeDownloads(hub.data?.downloads ?? []), [hub.data]);
+  // A model in the folder of a download that shows as a row is left out: the row is the one place for it.
+  const rowModels = useMemo(() => withoutDownloading(all, jobs), [all, jobs]);
+  // The favorites are read against the models of the library: an ID that no longer exists is dropped on the next write.
+  const knownIds = useMemo(() => (list === undefined ? undefined : list.map((model) => model.id)), [list]);
+  const favorites = useFavorites(knownIds);
+  const shown = useMemo(() => filterModels(rowModels, search, engineName), [rowModels, search, engineName]);
+  const searching = search.trim() !== "";
+  const shownJobs = useMemo(
+    () => (searching ? jobs.filter((job) => matchesJob(job, search)) : jobs),
+    [jobs, search, searching],
+  );
+  const [, navigate] = useLocation();
+  // The disk line: the size of the models, and the free space of the disk of the models folder from the newest sample.
+  const vitals = useVitals();
+  const newestVitals = vitals.length > 0 ? vitals[vitals.length - 1] : undefined;
+  const modelsDisk = newestVitals?.disks.find((disk) => disk.role === MachineFolderModels);
+  const freeBytes = modelsDisk?.free_bytes ?? null;
+  const usedText = sizeText(t, storageByFormat(all).bytes) ?? t("reading.none");
+  const diskText =
+    freeBytes === null
+      ? t("models.disk.used", { size: usedText })
+      : t("models.disk.usedFree", { size: usedText, free: sizeText(t, freeBytes) ?? t("reading.none") });
   // A panel of a model that leaves the list closes with it: it shows only while its model is listed.
   const shownPanel = panel !== null && all.some((model) => model.id === panel.id) ? panel : null;
   const anyActive = fleet.data?.instances.some(isActive) ?? false;
@@ -449,10 +489,10 @@ export function Models() {
   // The open row stays in the list while the search does not match it, so
   // typing in the search never drops the open panel.
   const listed = useMemo(
-    () => all.filter((model) => model.id === openId || shown.includes(model)),
-    [all, openId, shown],
+    () => rowModels.filter((model) => model.id === openId || shown.includes(model)),
+    [rowModels, openId, shown],
   );
-  const rows = useMemo(() => orderRows(listed, new Set()), [listed]);
+  const rows = useMemo(() => orderRows(listed, favorites.ids), [listed, favorites.ids]);
   const deletable = (model: Model): boolean => folders.data !== undefined && !model.demo && model.path !== "";
 
   // The failure of the last load, when the panel of its model does not show it.
@@ -504,7 +544,7 @@ export function Models() {
         {messageOf(t, models.error)}
       </Notice>
     );
-  } else if (all.length === 0) {
+  } else if (all.length === 0 && jobs.length === 0) {
     body = (
       <EmptyState
         title={t("models.empty")}
@@ -556,8 +596,9 @@ export function Models() {
             autoComplete="off"
             spellCheck={false}
           />
+          {all.length > 0 ? <p className={styles.disk}>{diskText}</p> : null}
         </div>
-        {search.trim() !== "" ? (
+        {searching ? (
           <p className={styles.quiet} aria-live="polite">
             {t("models.count", { shown: formatAmount(listed.length), total: formatAmount(all.length) })}
           </p>
@@ -583,7 +624,7 @@ export function Models() {
             {messageOf(t, unload.error)}
           </Notice>
         ) : null}
-        {listed.length === 0 ? (
+        {listed.length === 0 && shownJobs.length === 0 ? (
           <EmptyState
             title={t("models.noMatch")}
             action={
@@ -614,6 +655,9 @@ export function Models() {
             onUnload={onUnload}
             onPanel={onPanel}
             onDelete={onOpenDelete}
+            favorites={favorites.ids}
+            onFavorite={favorites.toggle}
+            downloads={shownJobs}
           />
         )}
         {openModel !== undefined && shownPanel !== null ? (
@@ -648,6 +692,12 @@ export function Models() {
 
   return (
     <div className={styles.models}>
+      {/* Plain, not primary: a Load or an Unload of a row is the action of the page. The header does not compete with it. */}
+      {all.length > 0 ? (
+        <PageActions>
+          <Button onClick={() => navigate("/discover")}>{t("action.addModel")}</Button>
+        </PageActions>
+      ) : null}
       <Section title={t("models.list.title")}>
         <div ref={resultRef} tabIndex={-1} className={styles.result}>
           {resultModel !== null && remove.data !== undefined ? (
