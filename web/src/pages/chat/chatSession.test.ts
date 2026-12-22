@@ -689,3 +689,27 @@ describe("ChatSession settings", () => {
     expect(daemon.chats.at(-1)).not.toHaveProperty("max_tokens");
   });
 });
+
+describe("ChatSession settings during the first write", () => {
+  test("a change made while the first POST is in flight is saved once that POST ends", async () => {
+    const daemon = new FakeDaemon();
+    const chats = new FakeChats(daemon);
+    const made = await signedIn(daemon, chats);
+    reply(daemon, "Hi");
+    const session = sessionOf(made);
+    let release = (): void => undefined;
+    chats.writeHold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    // The reply ends while the first POST waits, so the reply's own save is already counted.
+    const sending = session.send("Hello", target);
+    await sending;
+    session.setSettings({ instructions: "Be brief.", temperature: null, max_tokens: null });
+    release();
+    await session.close();
+
+    expect(chats.writes().map((request) => request.method)).toEqual(["POST", "PUT"]);
+    expect(chats.writes().at(-1)?.body).toMatchObject({ settings: { instructions: "Be brief." } });
+  });
+});

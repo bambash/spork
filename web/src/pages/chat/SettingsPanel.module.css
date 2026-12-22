@@ -1,8 +1,11 @@
 /* The fields of the settings panel. Two numbers sit side by side, and each
    one may shrink to the width of the panel. */
+/* The inner padding keeps the labels and the focus rings off the edge of the
+   panel, which scrolls. */
 .panel {
   display: grid;
   gap: var(--space-3);
+  padding: var(--space-3);
 }
 
 .pair {

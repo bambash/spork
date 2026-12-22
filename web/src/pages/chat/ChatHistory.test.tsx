@@ -1076,6 +1076,22 @@ describe("the chat page with the store", () => {
     await user.keyboard("{Escape}");
     await screen.findByRole("button", { name: "Send" });
   });
+
+  test("a panel open when the conversation changes sends its values to the conversation it belonged to", async () => {
+    const user = userEvent.setup();
+    const { daemon, chats } = readyStore();
+    const first = chats.add({ title: "First", revision: 1 });
+    const second = chats.add({ title: "Second", revision: 1 });
+    const { location } = await renderAt(daemon, chats, `/chat/${first.id}`);
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    await user.type(screen.getByRole("textbox", { name: "Temperature" }), "0.5");
+
+    act(() => location.navigate(`/chat/${second.id}`));
+    await settleUntil(() => writesTo(chats, first.id, "PUT").length === 1);
+    expect(chats.conversations.get(first.id)?.settings).toMatchObject({ temperature: 0.5 });
+    expect(chats.conversations.get(second.id)?.settings).toMatchObject({ temperature: null });
+    expect(writesTo(chats, second.id, "PUT")).toHaveLength(0);
+  });
 });
 
 // The path of a request address, without its query.

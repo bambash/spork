@@ -63,6 +63,17 @@ describe("draftOf", () => {
     expect(readDraft(draftOf(settings), NO_SETTINGS).settings).toEqual(settings);
   });
 
+  test("a very small temperature is plain decimal text that reads back", () => {
+    expect(draftOf({ ...NO_SETTINGS, temperature: 0.0000001 }).temperature).toBe("0.0000001");
+    expect(draftOf({ ...NO_SETTINGS, temperature: 0.00000015 }).temperature).toBe("0.00000015");
+    const small = readDraft(draftOf({ ...NO_SETTINGS, temperature: 0.0000001 }), NO_SETTINGS);
+    expect(small.problems).toEqual({});
+    expect(small.settings.temperature).toBe(0.0000001);
+    const zero = readDraft(draftOf({ ...NO_SETTINGS, temperature: 0 }), NO_SETTINGS);
+    expect(zero.problems).toEqual({});
+    expect(zero.settings.temperature).toBe(0);
+  });
+
   test("no value is an empty field", () => {
     expect(draftOf(NO_SETTINGS)).toEqual(empty);
     expect(readDraft(draftOf(NO_SETTINGS), NO_SETTINGS).settings).toEqual(NO_SETTINGS);

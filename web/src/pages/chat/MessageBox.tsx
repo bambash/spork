@@ -16,7 +16,7 @@ import { IconChevronDown, IconFailure, IconModel, IconSend, IconSettings, IconSt
 import { TextArea } from "../../ui/TextArea";
 import type { ConversationSettings } from "../../api/types.gen";
 import { BoxPanel } from "./BoxPanel";
-import { draftOf, readDraft, type SettingsDraft } from "./chatSettings";
+import { draftOf, readDraft, type SettingsDraft, type SettingsProblems } from "./chatSettings";
 import { ModelList, type ModelRow } from "./ModelChoice";
 import { SettingsPanel } from "./SettingsPanel";
 import styles from "./MessageBox.module.css";
@@ -45,6 +45,16 @@ export interface MessageBoxProps {
 // The panel that is open above the box. One at a time.
 type OpenPanel = "model" | "settings" | null;
 
+// The text of the fields that do not read. The other fields are left out, so they follow the settings.
+function badText(draft: SettingsDraft, problems: SettingsProblems): Partial<SettingsDraft> | null {
+  const kept: Partial<SettingsDraft> = {
+    ...(problems.instructions ? { instructions: draft.instructions } : {}),
+    ...(problems.temperature ? { temperature: draft.temperature } : {}),
+    ...(problems.maxTokens ? { maxTokens: draft.maxTokens } : {}),
+  };
+  return Object.keys(kept).length > 0 ? kept : null;
+}
+
 /**
  * The message box: the text, and a row under it with the settings, the model
  * and the send button. A panel opens above the box, so the box keeps its place
@@ -70,11 +80,16 @@ export function MessageBox({
   const modelButton = useRef<HTMLButtonElement>(null);
   const settingsButton = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState<OpenPanel>(null);
-  // The text of the settings fields, while the panel holds a text that does not read as a value, or
-  // while it is open. Null shows the settings of the conversation.
-  const [edit, setEdit] = useState<SettingsDraft | null>(null);
+  // The text that the panel keeps: all fields while it is open, and after a close only the fields that
+  // do not read. Every other field shows the settings of the conversation, which can change elsewhere.
+  const [edit, setEdit] = useState<Partial<SettingsDraft> | null>(null);
   const current = models.find((row) => row.chosen);
-  const shown = edit ?? draftOf(settings);
+  const base = draftOf(settings);
+  const shown: SettingsDraft = {
+    instructions: edit?.instructions ?? base.instructions,
+    temperature: edit?.temperature ?? base.temperature,
+    maxTokens: edit?.maxTokens ?? base.maxTokens,
+  };
   const { problems } = readDraft(shown, settings);
   const problem = Object.keys(problems).length > 0;
 
@@ -106,12 +121,12 @@ export function MessageBox({
   });
 
   // Every close of the settings panel comes here. The values that read apply. A field that does not read
-  // keeps the value in force, and its text stays in the panel for the next opening.
+  // keeps the value in force, and only its text stays in the panel for the next opening.
   const apply = useCallback((): void => {
     const { shown: text, settings: inForce, onSettings: send } = latest.current;
     const result = readDraft(text, inForce);
     send(result.settings);
-    setEdit(Object.keys(result.problems).length > 0 ? text : null);
+    setEdit(badText(text, result.problems));
   }, []);
 
   const settingsOpen = open === "settings";

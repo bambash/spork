@@ -23,8 +23,9 @@ The list holds the loaded models. The button is off while a reply runs.
 | **Temperature** | Sets how varied the replies are. | A number from 0 to 2 |
 | **Longest reply** | Sets the longest reply, in tokens. The thinking counts too. | A whole number from 1 to 4194304 |
 
-Spork applies the values when the panel closes. A value that Spork does not accept shows an error,
-and Spork does not send it. The **Settings** button shows a mark until you fix the value.
+Spork applies the values when the panel closes. A value that Spork does not accept shows an error and is not used. The field keeps its earlier value, and the other fields still apply.
+
+The **Settings** button shows a mark until you fix the value.
 
 Spork saves the settings with the conversation. A reply that reaches the longest reply shows the
 note "The reply reached its length limit."
@@ -35,4 +36,4 @@ note "The reply reached its length limit."
 |---|---|
 | Enter | Sends the message. |
 | Shift+Enter | Starts a new line. |
-| Escape | Closes an open panel. With no panel open, stops a reply that runs. |
+| Escape | Closes an open panel. With no panel open, and the focus in the message box, stops a reply that runs. |

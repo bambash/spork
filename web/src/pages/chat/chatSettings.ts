@@ -26,11 +26,23 @@ export type SettingsProblems = Readonly<Partial<Record<keyof SettingsDraft, true
 const DECIMAL = /^(\d+([.,]\d*)?|[.,]\d+)$/;
 const WHOLE = /^\d+$/;
 
+// A number as plain decimal text. String() writes a very small number with an exponent, such as 1e-7,
+// and the pattern of the field refuses that text.
+function plainNumber(value: number): string {
+  const text = String(value);
+  const match = /^(\d)(?:\.(\d+))?e-(\d+)$/.exec(text);
+  if (match === null) {
+    return text;
+  }
+  const [, lead = "0", digits = "", exponent = "0"] = match;
+  return `0.${"0".repeat(Number(exponent) - 1)}${lead}${digits}`;
+}
+
 /** The text of each field of the settings. */
 export function draftOf(settings: ConversationSettings): SettingsDraft {
   return {
     instructions: settings.instructions,
-    temperature: settings.temperature === null ? "" : String(settings.temperature),
+    temperature: settings.temperature === null ? "" : plainNumber(settings.temperature),
     maxTokens: settings.max_tokens === null ? "" : String(settings.max_tokens),
   };
 }

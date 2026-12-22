@@ -185,7 +185,9 @@ export class ChatSession {
       return;
     }
     this.#set({ settings });
-    if (this.#state.id !== null) {
+    // A write that runs may be the first POST, which has no ID yet. The save counts the change for the write
+    // after it, so the newest values are sent once that write ends.
+    if (this.#state.id !== null || this.#writing !== null) {
       this.#save();
     }
   }

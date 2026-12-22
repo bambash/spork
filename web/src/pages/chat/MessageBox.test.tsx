@@ -126,4 +126,23 @@ describe("MessageBox settings", () => {
     expect(screen.queryByRole("dialog", { name: "Settings of this conversation" })).not.toBeInTheDocument();
     expect(screen.getByRole("menu", { name: "Model" })).toBeInTheDocument();
   });
+
+  test("after a close with a bad value, a loaded instruction is not replaced by the old text", async () => {
+    const user = userEvent.setup();
+    const p = props([alpha]);
+    const { rerender } = render(<MessageBox {...p} />);
+    await user.click(settingsButton());
+    await user.type(screen.getByRole("textbox", { name: "Instructions for this conversation" }), "Old text.");
+    await user.type(temperature(), "9");
+    await user.click(screen.getByRole("button", { name: /^Settings/ }));
+
+    // Another window saves new instructions, and the page loads them.
+    rerender(<MessageBox {...p} settings={{ instructions: "Loaded text.", temperature: null, max_tokens: null }} />);
+    await user.click(screen.getByRole("button", { name: /^Settings/ }));
+    expect(screen.getByRole("textbox", { name: "Instructions for this conversation" })).toHaveValue("Loaded text.");
+    expect(temperature()).toHaveValue("9");
+
+    await user.click(screen.getByRole("button", { name: /^Settings/ }));
+    expect(p.onSettings).toHaveBeenLastCalledWith({ instructions: "Loaded text.", temperature: null, max_tokens: null });
+  });
 });
