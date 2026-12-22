@@ -1,11 +1,11 @@
 name: Device report
-description: How Spork runs on your RTX Spark laptop.
+description: How Spork runs on your RTX Spark or your machine with an RTX Blackwell GPU.
 labels: ["device-report"]
 body:
   - type: markdown
     attributes:
       value: |
-        Spork is tested on one RTX Spark laptop. A report from another device shows what works there and what does not. A report where everything works helps as much as a report of a problem.
+        Spork is tested on one RTX Spark laptop and on one WSL2 machine with an RTX 5080. A report from another device shows what works there and what does not. A report where everything works helps as much as a report of a problem.
 
         Spork can write most of this form for you. Run `spork report`, or open the **Bench** page and click **Make the report**. On the **Bench** page, **Open the device report form** opens this form with the fields filled in.
 
@@ -13,8 +13,8 @@ body:
   - type: input
     id: device
     attributes:
-      label: Laptop model
-      description: The maker, the model and the model number, as the label or the settings of the laptop show them.
+      label: Device or GPU
+      description: The maker and the model of the device, as the label or the settings of the device show them. For a machine without a model name, or under WSL2, give the name of the GPU.
       placeholder: Example Book 16 (AB1234)
     validations:
       required: true
@@ -22,8 +22,8 @@ body:
     id: memory
     attributes:
       label: Memory
-      description: The total memory, and how much of it the GPU gets. The Doctor check `memory.share` shows the share of the GPU.
-      placeholder: 64 GB, with 48 GB given to the GPU
+      description: On an RTX Spark, the memory that Windows sees, and how much of it the GPU gets. On another machine, the RAM, and the memory of the GPU.
+      placeholder: 64 GB RAM, 16 GB GPU memory
     validations:
       required: true
   - type: input
@@ -37,9 +37,9 @@ body:
   - type: input
     id: windows
     attributes:
-      label: Windows version
-      description: The edition and the build, as `winver` shows them.
-      placeholder: Windows 11 Home, build 26200
+      label: System version
+      description: On Windows, the edition and the build, as `winver` shows them. On Linux, the distribution and its version, and whether it runs under WSL2.
+      placeholder: Windows 11 Pro, build 28000, arm64, or Linux under WSL2, Ubuntu 24.04, x86-64
   - type: input
     id: version
     attributes:
