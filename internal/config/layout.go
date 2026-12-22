@@ -118,12 +118,44 @@ func (l Layout) ChatsDir() string { return filepath.Join(l.HistoryDir(), "chats"
 // code CodeHomeUnprotected.
 func (l Layout) Ensure() error { return l.ensure(systemFolderOps()) }
 
-func (l Layout) ensure(ops folderOps) error {
-	if !filepath.IsAbs(l.Home) {
-		return Problem{
-			Code:    CodeHomeNotResolved,
-			Message: fmt.Sprintf("The home directory %s is not a full path, so Spork cannot create its folders. Give the folder with its drive or its root.", quote(l.Home)),
+// EnsureState makes the home folder and its state folder, and nothing else.
+// It does not refuse an open home. The undo journal of Doctor needs that: the
+// fix that makes an open home private records the old rights before it
+// changes them. Use Ensure for everything else.
+func (l Layout) EnsureState() error { return l.ensureState(systemFolderOps()) }
+
+// ensureState is EnsureState with the steps of the system given.
+func (l Layout) ensureState(ops folderOps) error {
+	if err := l.checkFullPath(); err != nil {
+		return err
+	}
+	if err := l.makeHome(ops); err != nil {
+		var p Problem
+		if errors.As(err, &p) {
+			return err
 		}
+		return uncreatable(l.Home, err)
+	}
+	if err := ops.mkdirAll(l.StateDir(), 0o700); err != nil {
+		return uncreatable(l.StateDir(), err)
+	}
+	return nil
+}
+
+// checkFullPath returns the Problem of a home that is not a full path.
+func (l Layout) checkFullPath() error {
+	if filepath.IsAbs(l.Home) {
+		return nil
+	}
+	return Problem{
+		Code:    CodeHomeNotResolved,
+		Message: fmt.Sprintf("The home directory %s is not a full path, so Spork cannot create its folders. Give the folder with its drive or its root.", quote(l.Home)),
+	}
+}
+
+func (l Layout) ensure(ops folderOps) error {
+	if err := l.checkFullPath(); err != nil {
+		return err
 	}
 	if err := l.makeHome(ops); err != nil {
 		var p Problem
