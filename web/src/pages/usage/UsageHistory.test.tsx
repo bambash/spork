@@ -118,7 +118,11 @@ describe("UsageHistory", () => {
     expect(reads(daemon)).toEqual({ past: 1, today: 1 });
 
     // Showing the tab resumes the event stream, which refetches the queries once.
+    // The session proves itself first, and that takes real Web Crypto calls,
+    // so the test waits for the read instead of a fixed number of turns.
     act(() => setHidden(false));
+    await waitFor(() => expect(reads(daemon)).toEqual({ past: 1, today: 2 }));
+    // Once it has read, it reads no more.
     await act(async () => {
       await settle();
     });
