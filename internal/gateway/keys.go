@@ -140,6 +140,8 @@ type Keys struct {
 	// usedFile is the file of the last uses. It is replaced when it is damaged,
 	// and it is never written while it cannot be read.
 	usedFile *store.File
+	// usedOpts are the options of usedFile. readUsedOnce makes a File with them.
+	usedOpts store.FileOptions
 	// usedWarned says that the log has the warning of a file that cannot be
 	// read, so the warning comes once for each time that the file is not read.
 	usedWarned bool
@@ -170,8 +172,8 @@ func NewKeys(opts KeysOptions) *Keys {
 	if k.log == nil {
 		k.log = slog.Default()
 	}
-	k.usedFile = store.NewFile(filepath.Join(opts.Dir, usedFileName),
-		store.FileOptions{Damaged: store.ReplaceDamaged, Now: k.now})
+	k.usedOpts = store.FileOptions{Damaged: store.ReplaceDamaged, Now: k.now}
+	k.usedFile = store.NewFile(filepath.Join(opts.Dir, usedFileName), k.usedOpts)
 	return k
 }
 
@@ -408,6 +410,18 @@ func (k *Keys) logUsedRead(err error) {
 	}
 }
 
+// readUsedOnce makes one read of the file of the last uses, with no wait. Retry
+// would skip the read when its last try is under a second old, so Flush uses a
+// new File for it: that File has made no try, so the read happens. The new File
+// replaces usedFile, and its content is joined or its error is kept, as the
+// read of usedFile would keep them. mu is held.
+func (k *Keys) readUsedOnce() error {
+	f := store.NewFile(k.usedFile.Path(), k.usedOpts)
+	_, err := f.Retry(k.joinUsed)
+	k.usedFile = f
+	return err
+}
+
 // saveUsed writes the last uses of the keys that exist. A file that is not
 // read is not written, and the uses keep waiting. mu is held.
 func (k *Keys) saveUsed() error {
@@ -495,7 +509,7 @@ func (k *Keys) Flush(ctx context.Context) error {
 		if ctx.Err() == nil {
 			err = k.usedFile.Read(k.joinUsed)
 		} else {
-			_, err = k.usedFile.Retry(k.joinUsed)
+			err = k.readUsedOnce()
 		}
 		k.logUsedRead(err)
 	}

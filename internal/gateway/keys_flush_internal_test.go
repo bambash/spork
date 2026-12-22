@@ -39,8 +39,8 @@ func newFlushKeys(t *testing.T, clock func() time.Time, logw io.Writer) (*Keys, 
 	dir := t.TempDir()
 	h := &heldFile{}
 	k := NewKeys(KeysOptions{Dir: dir, Now: clock, Logger: slog.New(slog.NewTextHandler(logw, nil))})
-	k.usedFile = store.NewFile(filepath.Join(dir, usedFileName),
-		store.FileOptions{Damaged: store.ReplaceDamaged, Now: clock, ReadFile: h.read})
+	k.usedOpts = store.FileOptions{Damaged: store.ReplaceDamaged, Now: clock, ReadFile: h.read}
+	k.usedFile = store.NewFile(filepath.Join(dir, usedFileName), k.usedOpts)
 	return k, h, dir
 }
 
@@ -165,7 +165,8 @@ func TestFlushReadsNothingWithoutAWaitingUse(t *testing.T) {
 }
 
 // TestFlushMakesOneTryWhenTheContextHasEnded proves that a stop with an ended
-// context makes one try to read the file, and then writes the use.
+// context makes one real read of the file, with no wait, even when the last
+// try failed less than a second before. Retry would skip that read.
 func TestFlushMakesOneTryWhenTheContextHasEnded(t *testing.T) {
 	t0 := time.Date(2031, 3, 4, 5, 6, 7, 0, time.UTC)
 	now := t0
@@ -180,17 +181,18 @@ func TestFlushMakesOneTryWhenTheContextHasEnded(t *testing.T) {
 		t.Fatalf("Check during the hold = %v, %v; want the key to match", verdict, err)
 	}
 
-	// The last try was at t0. The clock moves past the gap of a retry.
-	now = t0.Add(2 * time.Second)
+	// The last try failed at t0. The file reads now, and the gap of a retry
+	// has not passed.
+	now = t0.Add(500 * time.Millisecond)
 	h.held = false
-	h.reads = 0
+	before := h.reads
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if err := k.Flush(ctx); err != nil {
 		t.Fatalf("Flush = %v", err)
 	}
-	if h.reads != 1 {
-		t.Errorf("Flush with an ended context read the file %d times, want 1", h.reads)
+	if n := h.reads - before; n != 1 {
+		t.Errorf("Flush with an ended context read the file %d times, want 1", n)
 	}
 	if got := readUsed(t, dir); !got[first.ID].Equal(t0) {
 		t.Errorf("the file holds %v for the first key, want %v", got[first.ID], t0)
