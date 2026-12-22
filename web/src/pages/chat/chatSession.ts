@@ -66,7 +66,7 @@ export interface ChatSessionState {
 }
 
 /** The model that gets a message. */
-export type ChatTarget = Pick<Instance, "served_name" | "model_name" | "reports_prompt_progress">;
+export type ChatTarget = Pick<Instance, "served_name" | "model_name" | "reports_prompt_progress" | "thinking_switch">;
 
 /** The options of a session. */
 export interface ChatSessionOptions {
@@ -242,7 +242,7 @@ export class ChatSession {
     }
     const outcome: ChatOutcome = await streamChat({
       client: this.#client,
-      request: chatRequest(target.served_name, messages, settings, target.reports_prompt_progress),
+      request: chatRequest(target.served_name, messages, settings, target.reports_prompt_progress, target.thinking_switch),
       signal: controller.signal,
       now: this.#now,
       onText: (piece) => this.#receive(id, "text", piece),
