@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  InstanceFailed,
   InstanceLoading,
   InstanceQueued,
   InstanceReady,
@@ -152,6 +153,20 @@ describe("cancelNoteOf: the note of a cancel", () => {
         instance("i-old", "prev-3b", InstanceReady),
       ]),
     ).toBe("Prev 3B is still loaded.");
+  });
+
+  it("reads the note of a failed or stopped answer from the replaced model", () => {
+    expect(
+      cancelNoteOf(t, answerOf(InstanceFailed, { replaces: replaces(ReplaceUnloadNotStarted) }), [
+        instance("i-old", "prev-3b", InstanceReady),
+      ]),
+    ).toBe("Prev 3B is still loaded.");
+    expect(
+      cancelNoteOf(t, answerOf(InstanceStopped, { replaces: replaces(ReplaceUnloadDone) }), [
+        instance("i-old", "prev-3b", InstanceStopped),
+      ]),
+    ).toBe("Prev 3B was unloaded for this load, so no model is loaded.");
+    expect(cancelNoteOf(t, answerOf(InstanceStopped), [])).toBeNull();
   });
 
   it("reads the replacement from the list before the answer", () => {
