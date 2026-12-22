@@ -39,7 +39,7 @@ import {
   type EngineRepository,
 } from "../../api/types.gen";
 import type { StringKey } from "../../strings";
-import { notInstalledHere } from "./repoData";
+import { notInstalledHere, useEngineRepository } from "./repoData";
 
 /** The name of the install routes in the features of the meta. */
 export const ENGINE_INSTALL_FEATURE = "engine_install";
@@ -53,16 +53,26 @@ function enginePath(engineId: string): string {
 }
 
 /**
+ * Reports whether the repository answer says that the daemon has a channel for the engine. Without the answer, nothing is asked:
+ * a daemon without a channel answers 404 to the releases and the installs.
+ */
+function hasChannel(repo: EngineRepository | undefined): boolean {
+  return repo?.has_channel === true;
+}
+
+/**
  * Reads GET /api/v1/engines/{engine}/releases while signed in. The daemon answers from its cache and asks nobody.
- * A caller that shows no releases passes false, so the page does not ask for them.
+ * A caller that shows no releases passes false, so the page does not ask for them. The read waits until the
+ * repository answers that the engine has a channel: an engine without one has no releases to read.
  */
 export function useEngineReleases(engineId: string, enabled = true): UseQueryResult<EngineReleases> {
   const client = useApiClient();
   const state = useSessionState();
+  const repo = useEngineRepository(engineId, enabled);
   return useQuery({
     queryKey: [...queryKeys.engineReleases, engineId],
     queryFn: ({ signal }) => client.request<EngineReleases>("GET", `${enginePath(engineId)}/releases`, { signal }),
-    enabled: enabled && state.kind === "signedIn",
+    enabled: enabled && state.kind === "signedIn" && hasChannel(repo.data),
     // A window that gets focus reads the cache again: the repository may have changed elsewhere.
     refetchOnWindowFocus: "always",
   });
@@ -81,27 +91,28 @@ export function useCheckReleases(engineId: string): UseMutationResult<EngineRele
   });
 }
 
-/** Reads GET /api/v1/engines/{engine}/installs while signed in. The event stream says when it changes. */
+/** Reads GET /api/v1/engines/{engine}/installs while signed in. The event stream says when it changes. The read waits for the repository answer that the engine has a channel. */
 export function useEngineInstalls(engineId: string, enabled = true): UseQueryResult<EngineInstallList> {
   const client = useApiClient();
   const state = useSessionState();
+  const repo = useEngineRepository(engineId, enabled);
   return useQuery({
     queryKey: [...queryKeys.engineInstalls, engineId],
     queryFn: ({ signal }) => client.request<EngineInstallList>("GET", `${enginePath(engineId)}/installs`, { signal }),
-    enabled: enabled && state.kind === "signedIn",
+    enabled: enabled && state.kind === "signedIn" && hasChannel(repo.data),
   });
 }
 
 /**
  * Reports whether the repository, the releases and the installs of every
  * given engine have answered or failed. It only looks at the cache and asks
- * for nothing: the rows and the card make the reads. A read that is absent,
- * pending or disabled holds the report, so nothing settles before it was asked
- * and answered. An engine whose repository says that Spork cannot install it
- * here holds the report by its repository alone. For an engine without a
- * channel, nothing that the releases and installs reads answer changes the
- * height of the page, so the repository settles it. An engine with a copy
- * that was found keeps its row and its reads.
+ * for nothing: the rows and the card make the reads. A read that is absent or
+ * pending holds the report, so nothing settles before it was asked and
+ * answered. The releases and the installs of an engine are read only after its
+ * repository answers that it has a channel. So an engine whose repository
+ * answers no channel, or whose repository read failed, has no read of those
+ * two kinds to wait for: the repository answer settles it. A found copy
+ * without a channel keeps its row, and its row makes no such read.
  */
 export function useEngineReadsAnswered(engineIds: readonly string[]): boolean {
   const queryClient = useQueryClient();
@@ -110,12 +121,21 @@ export function useEngineReadsAnswered(engineIds: readonly string[]): boolean {
   const subscribe = useCallback((onChange: () => void) => cache.subscribe(notifyManager.batchCalls(onChange)), [cache]);
   return useSyncExternalStore(subscribe, () =>
     engineIds.every((id) => {
+      const status = (key: readonly string[]): string | undefined => queryClient.getQueryState([...key, id])?.status;
+      // A read that answered once counts as answered, also while a new read of it is out: its status goes back to pending.
       const answered = (key: readonly string[]): boolean => {
-        const status = queryClient.getQueryState([...key, id])?.status;
-        return status === "success" || status === "error";
+        const state = queryClient.getQueryState([...key, id]);
+        return (
+          state !== undefined &&
+          (state.status === "success" || state.status === "error" || state.dataUpdatedAt > 0 || state.errorUpdatedAt > 0)
+        );
       };
       if (!answered(queryKeys.engineRepository)) {
         return false;
+      }
+      // A disabled read of the releases and the installs never answers: it is not waited for.
+      if (status(queryKeys.engineRepository) === "error") {
+        return true;
       }
       return (
         notInstalledHere(queryClient.getQueryData<EngineRepository>([...queryKeys.engineRepository, id])) ||
