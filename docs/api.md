@@ -95,6 +95,15 @@ model and waits:
 - A request that waits for a load, or for a replacement of the model, holds its body for the whole
   wait. The body counts against the 256 MiB of request bodies. A replacement can wait up to 30 minutes.
 
+When the load fails:
+
+- A stream has its status 200 already. Its last event holds the error with the code
+  `model_load_failed`: a `data:` line in the OpenAI API, and an `event: error` in the Anthropic API.
+  No `[DONE]` follows, so read the events of a stream, not its status alone, to find a failure.
+- Another request gets the status 503 with the same error.
+- Each request that waits for the same load gets the same error.
+- Spork loads the earlier model again, and that model does not answer the request.
+
 A client that goes away does not stop the load.
 
 ### Streaming
@@ -112,7 +121,8 @@ a `data:` line in the OpenAI API, and an `event: error` in the Anthropic API.
 ### Errors
 
 The gateway writes its own errors in the shape of the API of the path. An error of the engine passes
-through unchanged.
+through unchanged. After a load on demand, a stream gets an error of the engine as its last
+event.
 
 OpenAI paths:
 
