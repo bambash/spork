@@ -212,6 +212,35 @@ func writeProc(t *testing.T, root, meminfo, mode string) {
 	}
 }
 
+// TestMemoryFromProcCommitStrict checks that only the mode 2 sets CommitStrict,
+// and that a mode that cannot be read does not.
+func TestMemoryFromProcCommitStrict(t *testing.T) {
+	tests := []struct {
+		name string
+		mode string
+		want bool
+	}{
+		{"mode 2", "2\n", true},
+		{"mode 0", "0\n", false},
+		{"mode 1", "1\n", false},
+		{"mode 7", "7\n", false},
+		{"no mode file", "", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeProc(t, root, meminfoFixture, tt.mode)
+			got, err := memoryFromProc(root)
+			if err != nil {
+				t.Fatalf("memoryFromProc: %v", err)
+			}
+			if got.Linux == nil || got.Linux.CommitStrict != tt.want {
+				t.Errorf("CommitStrict = %v, want %v", got.Linux != nil && got.Linux.CommitStrict, tt.want)
+			}
+		})
+	}
+}
+
 func TestMemoryFromProc(t *testing.T) {
 	t.Run("the mode says not enforced", func(t *testing.T) {
 		root := t.TempDir()

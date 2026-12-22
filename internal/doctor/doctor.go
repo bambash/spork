@@ -20,6 +20,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"time"
@@ -95,7 +96,11 @@ type Deps struct {
 	// runtime checks share one read per run. Nil means that these checks
 	// cannot tell.
 	Profile func(ctx context.Context) (machine.Profile, error)
-	// Memory reads the memory counters of Windows as they are now. Nil
+	// GOOS is the name of the system, as runtime.GOOS gives it. Empty means
+	// runtime.GOOS. Registry leaves out the checks of Windows facts on
+	// Linux, and the checks name the system in their words.
+	GOOS string
+	// Memory reads the memory counters of the system as they are now. Nil
 	// means that the headroom check cannot tell.
 	Memory func() (winsys.MemoryStatus, error)
 	// VCRuntime reads what the installer of the Visual C++ runtime for
@@ -238,26 +243,43 @@ func (e *Error) Error() string { return e.Message }
 
 // Registry returns every built-in check, in the order of the report. Add a
 // new check here, and the source that it needs to Deps.
+//
+// On Linux the checks that read a fact of Windows are left out: the page
+// file, the network adapters, the Visual C++ and WebView2 runtimes, the
+// memory limit of WSL, and the table of ports of other programs. Spork reads
+// those facts only on Windows, and on Linux a check of them could only say
+// that the system is not Windows. The checks that stay work on both systems.
 func Registry(deps Deps) []Check {
+	goos := deps.GOOS
+	if goos == "" {
+		goos = runtime.GOOS
+	}
+	linux := goos == "linux"
 	profile := newProfileSource(deps.Profile, deps.Now)
 	checks := []Check{
-		machineIdentity(profile),
+		machineIdentity(profile, linux),
 		driverVersion(profile),
-		deviceWifi(deps.NetAdapters),
-		memoryShare(profile),
-		memoryPagefile(profile),
-		memoryHeadroom(deps.Memory),
-		runtimeVCRedist(profile, deps.VCRuntime),
-		runtimeWebView2(deps.WebView2),
+	}
+	if !linux {
+		checks = append(checks, deviceWifi(deps.NetAdapters))
+	}
+	checks = append(checks, memoryShare(profile))
+	if !linux {
+		checks = append(checks, memoryPagefile(profile))
+	}
+	checks = append(checks, memoryHeadroom(deps.Memory, linux))
+	if !linux {
+		checks = append(checks, runtimeVCRedist(profile, deps.VCRuntime), runtimeWebView2(deps.WebView2))
 	}
 	checks = append(checks, engineChecks(deps.Engines, profile)...)
 	if len(cleanFolders(deps.Config.Engines.Dirs)) > 0 {
 		checks = append(checks, engineDirsAccess(deps.Config.Engines.Dirs, config.CheckFolderAccess))
 	}
+	checks = append(checks, storageSpace(profile))
+	if !linux {
+		checks = append(checks, envWSL(deps.Env, deps.Memory), envPorts(deps.Env, deps.Config, deps.DaemonPorts, deps.EnginePorts))
+	}
 	return append(checks,
-		storageSpace(profile),
-		envWSL(deps.Env, deps.Memory),
-		envPorts(deps.Env, deps.Config, deps.DaemonPorts, deps.EnginePorts),
 		envHF(deps.Env, deps.Now),
 		homeWritable(deps.Layout),
 		homeAccess(deps.Layout, config.CheckHomeAccess, config.NewHomePrivacy(deps.Layout)),

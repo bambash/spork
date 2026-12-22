@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useLocation } from "wouter";
 
 import { ApiError } from "../../api/errors";
@@ -15,6 +15,7 @@ import { Notice } from "../../ui/Notice";
 import { Spinner } from "../../ui/Spinner";
 import type { UsedOfTotal } from "../../vitals/vitalsData";
 import { useEngines } from "../engines/engineData";
+import { UnloadDialog } from "../models/UnloadDialog";
 import { adviceOf } from "../serve/advice";
 import { canUnload, isNotAvailable, useFleet, useUnloadInstance } from "../serve/fleet";
 import { messageOf } from "../serve/messages";
@@ -67,6 +68,7 @@ function LoadedInstance({
   now,
   unloading,
   onUnload,
+  unloadRef,
 }: {
   readonly instance: Instance;
   readonly version: string;
@@ -75,6 +77,8 @@ function LoadedInstance({
   readonly now: number;
   readonly unloading: boolean;
   readonly onUnload: (instance: Instance) => void;
+  /** The focus returns to Unload when the person keeps the model. */
+  readonly unloadRef: RefObject<HTMLButtonElement | null>;
 }) {
   const t = useT();
   const [, navigate] = useLocation();
@@ -102,7 +106,7 @@ function LoadedInstance({
           </Button>
         ) : null}
         {canUnload(instance) ? (
-          <Button icon={<IconUnload />} busy={busyUnload} onClick={() => onUnload(instance)}>
+          <Button ref={unloadRef} icon={<IconUnload />} busy={busyUnload} onClick={() => onUnload(instance)}>
             {t("action.unload")}
           </Button>
         ) : null}
@@ -148,7 +152,8 @@ function LoadedInstance({
  * The model that Home serves: its name, its state, its engine and version,
  * its context, and how long ago it loaded. A ready model shows the GPU memory
  * of the machine, which includes every program, and says so. Unload takes one
- * press, as Serve does. After it, the focus goes to the empty card's text.
+ * press when no reply runs. While a reply runs, the question of Models comes first.
+ * After an unload, the focus goes to the empty card's text.
  */
 export function LoadedModelCard({ memory, checklist, primary }: LoadedModelCardProps) {
   const t = useT();
@@ -162,6 +167,12 @@ export function LoadedModelCard({ memory, checklist, primary }: LoadedModelCardP
   // The instance whose unload the focus follows. It is cleared when that unload fails, when
   // another instance takes the card, or when the focus has moved. A later unload then moves nothing.
   const focusFor = useRef<string | null>(null);
+  // The instance whose unload the question asks about. A reply in flight is cut by an unload,
+  // so the question comes first. The unload runs at once otherwise.
+  const [asking, setAsking] = useState<Instance | null>(null);
+  const unloadRef = useRef<HTMLButtonElement>(null);
+  // Set when the person keeps the model: the focus then goes back to Unload.
+  const keptRef = useRef(false);
   const instance = fleet.data ? shownInstance(fleet.data.instances) : null;
 
   // After an unload the button goes away: the focus moves to the empty card's text.
@@ -178,7 +189,23 @@ export function LoadedModelCard({ memory, checklist, primary }: LoadedModelCardP
     }
   }, [instance]);
 
+  // After "Keep it loaded" the question closes, and the focus returns to Unload.
+  useEffect(() => {
+    if (asking === null && keptRef.current) {
+      keptRef.current = false;
+      unloadRef.current?.focus();
+    }
+  }, [asking]);
+
   const onUnload = (current: Instance): void => {
+    if (current.in_flight > 0) {
+      setAsking(current);
+      return;
+    }
+    doUnload(current);
+  };
+
+  const doUnload = (current: Instance): void => {
     if (unload.isPending) {
       return;
     }
@@ -243,11 +270,27 @@ export function LoadedModelCard({ memory, checklist, primary }: LoadedModelCardP
         now={now}
         unloading={unload.isPending && unload.variables === instance.id}
         onUnload={onUnload}
+        unloadRef={unloadRef}
       />
     );
   }
 
   const unloadFailed = unload.isError && !isGone(unload.error);
+  const question =
+    asking !== null ? (
+      <UnloadDialog
+        instance={asking}
+        onUnload={() => {
+          const current = asking;
+          setAsking(null);
+          doUnload(current);
+        }}
+        onClose={() => {
+          keptRef.current = true;
+          setAsking(null);
+        }}
+      />
+    ) : null;
   return (
     <Card>
       <section aria-labelledby={headingId} className={styles.part}>
@@ -255,6 +298,7 @@ export function LoadedModelCard({ memory, checklist, primary }: LoadedModelCardP
           {t("home.serving.title")}
         </h2>
         {body}
+        {question}
         {unloadFailed ? (
           <Notice kind="failure" live title={t("serve.unloadFailed.title")} onDismiss={() => unload.reset()}>
             {messageOf(t, unload.error)}

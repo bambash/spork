@@ -11,7 +11,8 @@ import { Spinner } from "../../ui/Spinner";
 import { formatClockTime } from "../serve/fleet";
 import { messageOf } from "../serve/messages";
 import { cacheShare, HISTORY_ON_COMMAND, totalsOf } from "./usageData";
-import { formatCompact, historyOff, type TodayUsage } from "./usageDays";
+import { ReplySpeed } from "./ReplySpeed";
+import { formatCompact, historyOff, replySpeed, uncountedOf, type TodayUsage } from "./usageDays";
 import styles from "./TodayNumbers.module.css";
 
 /** A count with its words: "No errors", "1 error", "3 errors". */
@@ -49,44 +50,63 @@ function Figure({ value }: { readonly value: number }) {
   );
 }
 
+/** The note under the reply speed: how many streamed replies the speed is made of. */
+function speedNote(t: Translate, replies: number): string {
+  return replies === 1 ? t("home.today.speedNoteOne") : t("home.today.speedNote", { count: formatAmount(replies) });
+}
+
 /**
- * The three numbers of today: the requests, the output tokens and the cache
- * hits, each with a note. The day starts at local midnight. A share of cache
- * hits with no cached token is None, never 0%. A measured zero is a number.
+ * The four numbers of today: the requests, the output tokens, the cache hits
+ * and the reply speed, each with a note. The day starts at local midnight. A
+ * share of cache hits with no cached token is None, never 0%. A speed with no
+ * streamed reply that has a time is None. A measured zero is a number.
  */
 function Tiles({ today }: { readonly today: TodayUsage }) {
   const t = useT();
   const totals = totalsOf(today.answer.hours);
   // No prompt token, or no cached token, is no share: the engines gave no hit to count.
   const share = totals.cached > 0 ? cacheShare(totals.cached, totals.prompt) : null;
+  const speed = replySpeed(today.answer.hours);
+  const uncounted = uncountedOf(today.answer.hours);
   return (
     <>
       <Card>
-      <div className={styles.strip}>
-      <dl className={styles.tiles}>
-        <div className={styles.tile}>
-          <dt>{t("home.today.requests")}</dt>
-          <dd className={styles.figure}>
-            <Figure value={totals.requests} />
-          </dd>
-          <dd className={styles.note}>{errorsText(t, totals.errors)}</dd>
+        <div className={styles.strip}>
+          <dl className={styles.tiles}>
+            <div className={styles.tile}>
+              <dt>{t("home.today.requests")}</dt>
+              <dd className={styles.figure}>
+                <Figure value={totals.requests} />
+              </dd>
+              <dd className={styles.note}>{errorsText(t, totals.errors)}</dd>
+            </div>
+            <div className={styles.tile}>
+              <dt>{t("home.today.output")}</dt>
+              <dd className={styles.figure}>
+                <Figure value={totals.output} />
+              </dd>
+              <dd className={styles.note}>{t("home.today.prompt", { count: formatAmount(totals.prompt) })}</dd>
+            </div>
+            <div className={styles.tile}>
+              <dt>{t("home.today.cache")}</dt>
+              <dd className={styles.figure}>{cacheText(t, share)}</dd>
+              <dd className={styles.note}>{share === null ? t("home.today.cacheNone") : t("home.today.cacheNote")}</dd>
+            </div>
+            <div className={styles.tile}>
+              <dt>{t("home.today.speed")}</dt>
+              <dd className={styles.figure}>
+                <ReplySpeed speed={speed?.speed ?? null} />
+              </dd>
+              <dd className={styles.note}>{speed === null ? t("home.today.speedNone") : speedNote(t, speed.replies)}</dd>
+            </div>
+          </dl>
         </div>
-        <div className={styles.tile}>
-          <dt>{t("home.today.output")}</dt>
-          <dd className={styles.figure}>
-            <Figure value={totals.output} />
-          </dd>
-          <dd className={styles.note}>{t("home.today.prompt", { count: formatAmount(totals.prompt) })}</dd>
-        </div>
-        <div className={styles.tile}>
-          <dt>{t("home.today.cache")}</dt>
-          <dd className={styles.figure}>{cacheText(t, share)}</dd>
-          <dd className={styles.note}>{share === null ? t("home.today.cacheNone") : t("home.today.cacheNote")}</dd>
-        </div>
-      </dl>
-      </div>
       </Card>
-      <p className={styles.hint}>{t("home.today.uncounted")}</p>
+      {uncounted > 0 ? (
+        <p className={styles.hint}>
+          {uncounted === 1 ? t("home.today.uncountedOne") : t("home.today.uncountedOther", { count: formatAmount(uncounted) })}
+        </p>
+      ) : null}
     </>
   );
 }

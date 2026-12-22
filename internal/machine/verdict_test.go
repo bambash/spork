@@ -65,7 +65,7 @@ func TestJudge(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := judge(tt.profile)
+			got := judge("windows", tt.profile)
 			if got.Kind != tt.want {
 				t.Errorf("Kind = %q, want %q (%s)", got.Kind, tt.want, got.Reason)
 			}
@@ -86,14 +86,14 @@ func TestJudgeNamesTheFirstMissingThing(t *testing.T) {
 		WindowsAbsent: &Absent{Code: AbsentNotSupported},
 		GPUAbsent:     &Absent{Code: AbsentToolMissing},
 	}
-	if got := judge(profile); !strings.Contains(got.Reason, "not Windows") {
+	if got := judge("windows", profile); !strings.Contains(got.Reason, "not Windows") {
 		t.Errorf("Reason = %q, want the reason about Windows", got.Reason)
 	}
 	profile = Profile{
 		Windows:   &Windows{Architecture: ArchAMD64},
 		GPUAbsent: &Absent{Code: AbsentToolMissing},
 	}
-	if got := judge(profile); !strings.Contains(got.Reason, "architecture") {
+	if got := judge("windows", profile); !strings.Contains(got.Reason, "architecture") {
 		t.Errorf("Reason = %q, want the reason about the architecture", got.Reason)
 	}
 }
@@ -137,8 +137,25 @@ func TestJudgeSeparatesUnknownFromNo(t *testing.T) {
 			Windows:   &Windows{Architecture: ArchARM64},
 			GPUAbsent: &Absent{Code: code, Message: "Example."},
 		}
-		if got := judge(profile); got.Kind != want {
+		if got := judge("windows", profile); got.Kind != want {
 			t.Errorf("a GPU that is missing with the code %q gives %q, want %q", code, got.Kind, want)
 		}
 	}
+}
+
+// On Linux a profile without Windows gets the reason about Linux, and the
+// kind of the reason about Windows.
+func TestJudgeOnLinuxNamesLinux(t *testing.T) {
+	profile := Profile{
+		WindowsAbsent: &Absent{Code: AbsentNotSupported, Message: "Spork does not read this part of the profile on Linux."},
+		GPUAbsent:     &Absent{Code: AbsentToolMissing},
+	}
+	got := judge("linux", profile)
+	if got.Kind != VerdictNotSpark {
+		t.Errorf("Kind = %q, want %q", got.Kind, VerdictNotSpark)
+	}
+	if !strings.Contains(got.Reason, "Linux") || strings.Contains(got.Reason, "Windows") {
+		t.Errorf("Reason = %q, want the reason about Linux and no word about Windows", got.Reason)
+	}
+	checkMessage(t, got.Reason)
 }

@@ -11,8 +11,9 @@ import (
 // folder that exists.
 //
 // A path that does not exist gives an error that is fs.ErrNotExist. A statfs
-// call on a network share that has gone can wait for a long time. Callers
-// read the space in a goroutine with a time limit.
+// call on a network share that has gone can wait for a long time, and this
+// function sets no time limit. A caller that must not wait reads the space in
+// a goroutine.
 func DiskFreeSpace(path string) (DiskSpace, error) {
 	var stat syscall.Statfs_t
 	if err := syscall.Statfs(path, &stat); err != nil {

@@ -129,6 +129,32 @@ describe("UsageHistory", () => {
     expect(reads(daemon)).toEqual({ past: 1, today: 2 });
   });
 
+  test("reads today again when the page opens again, not after the next poll", async () => {
+    const daemon = new FakeDaemon();
+    daemon.usageHoursInSpan = true;
+    daemon.usageHours = [fakeUsageHour({ hour: new Date(todayStartMs()).toISOString() })];
+    const view = await renderUsage(daemon, "fake");
+    await waitFor(() => expect(reads(daemon)).toEqual({ past: 1, today: 1 }));
+
+    // Leaving Home and coming back shows the numbers of now, before the 30-second poll.
+    view.unmount();
+    const { hook } = memoryLocation({ path: "/" });
+    function Harness() {
+      return <UsageHistory today={useUsageToday()} />;
+    }
+    render(
+      <Router hook={hook}>
+        <PrefsProvider>
+          <ApiProvider api={current?.api ?? (() => { throw new Error("no api"); })()}>
+            <Harness />
+          </ApiProvider>
+        </PrefsProvider>
+      </Router>,
+    );
+    await waitFor(() => expect(reads(daemon).today).toBe(2));
+    expect(reads(daemon).past).toBe(1);
+  });
+
   test("counts no hour twice", async () => {
     const daemon = new FakeDaemon();
     daemon.usageHoursInSpan = true;
@@ -265,6 +291,20 @@ describe("UsageHistory while another range is read", () => {
     const box = modelTable.parentElement as HTMLElement;
     expect(box.className).toMatch(/scroll/);
     expect(box.parentElement?.className ?? "").not.toMatch(/scroll/);
+  });
+
+  test("shows the reply speed of each model in the table, and a dash with no streamed reply", async () => {
+    const daemon = new FakeDaemon();
+    daemon.usageHoursInSpan = true;
+    daemon.usageHours = [
+      fakeUsageHour({ hour: new Date(todayStartMs()).toISOString(), model: "fast", decode_requests: 1, decode_tokens: 90, decode_seconds: 3 }),
+      fakeUsageHour({ hour: new Date(todayStartMs()).toISOString(), model: "plain", decode_requests: 0, decode_tokens: 0, decode_seconds: 0 }),
+    ];
+    await renderUsage(daemon);
+    const table = (await screen.findByText("Model", { selector: "th" })).closest("table") as HTMLElement;
+    const row = (name: string) => within(table).getByRole("row", { name: new RegExp(`^${name}\\b`) });
+    expect(within(row("fast")).getByRole("cell", { name: /^30\s+tok\/s$/ })).toBeInTheDocument();
+    expect(within(row("plain")).getByRole("cell", { name: "None" })).toBeInTheDocument();
   });
 
 });

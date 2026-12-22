@@ -128,6 +128,7 @@ func memoryFromProc(root string) (MemoryStatus, error) {
 	}
 	if mode, err := os.ReadFile(filepath.Join(root, overcommitFile)); err == nil {
 		status.Linux.CommitEnforced = commitEnforced(string(mode))
+		status.Linux.CommitStrict = strings.TrimSpace(string(mode)) == "2"
 	}
 	return status, nil
 }
