@@ -1,6 +1,7 @@
 package doctor
 
 import (
+	"debug/elf"
 	"errors"
 	"fmt"
 	"io"
@@ -35,6 +36,15 @@ type EnvFacts interface {
 	// HubToken reports whether a Hugging Face token is present in one of
 	// the places of the Hub tools. It never returns the token.
 	HubToken() bool
+	// LoaderCache returns /etc/ld.so.cache, the list of libraries that
+	// ldconfig makes for the loader of Linux. A system without the file
+	// gives an error.
+	LoaderCache() ([]byte, error)
+	// FileExists reports whether path is a regular file. It follows links.
+	FileExists(path string) bool
+	// LibraryVersions returns the version names that a shared library
+	// defines, such as "GLIBC_2.38". It reads the file and runs nothing.
+	LibraryVersions(path string) ([]string, error)
 }
 
 // SystemEnv returns the EnvFacts of this machine. On a system other than
@@ -69,6 +79,40 @@ func (systemEnv) UserHomeDir() (string, error) { return os.UserHomeDir() }
 // HubToken reports whether a Hugging Face token is present. The token stays
 // in this function.
 func (systemEnv) HubToken() bool { return hub.SystemToken() != "" }
+
+// ldCacheMaxBytes is the largest loader cache that Spork reads. The file is
+// read whole, so the limit keeps a damaged path from using much memory.
+const ldCacheMaxBytes = 16 << 20
+
+// LoaderCache reads /etc/ld.so.cache. It reads the file; no program runs.
+func (systemEnv) LoaderCache() ([]byte, error) {
+	return readLimitedFile("/etc/ld.so.cache", ldCacheMaxBytes)
+}
+
+// FileExists reports whether path is a regular file, following links.
+func (systemEnv) FileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
+// LibraryVersions returns the version names that a shared library defines.
+// It reads the ELF file with the standard library only.
+func (systemEnv) LibraryVersions(path string) ([]string, error) {
+	f, err := elf.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open the library: %w", err)
+	}
+	defer f.Close()
+	defs, err := f.DynamicVersions()
+	if err != nil {
+		return nil, fmt.Errorf("read the versions that the library defines: %w", err)
+	}
+	names := make([]string, 0, len(defs))
+	for _, d := range defs {
+		names = append(names, d.Name)
+	}
+	return names, nil
+}
 
 // readLimitedFile returns the content of a regular file of at most limit
 // bytes. It refuses anything else, so a pipe in the place of the file

@@ -38,6 +38,9 @@ ones.
 | `device.wifi` | A network adapter reports a problem. | Restart Windows. On the reference machine the Wi-Fi adapter can stop after many standby cycles. |
 | `machine.identity` | Information: a Linux x86-64 machine with an NVIDIA RTX GPU. | Nothing. Basalt needs a Blackwell GPU on this machine. The checks for an RTX Spark are skipped. |
 | `machine.identity` | Warning: the machine is not an RTX Spark, or Spork cannot tell. | On Linux x86-64, check that `nvidia-smi` lists your RTX GPU. On another machine, the checks for an RTX Spark are skipped. |
+| `runtime.basalt` | On Linux, the system lacks something that Basalt needs: a cuBLAS library, glibc 2.38, `GLIBCXX_3.4.32`, or a Blackwell GPU. | Install the cuBLAS package of CUDA 13 and run `sudo ldconfig`. For glibc or `GLIBCXX`, use a newer release of your distribution. For the GPU, `Basalt for Linux x86-64 runs on Blackwell GPUs only.` Use a machine with a Blackwell GPU. See [Linux and WSL2](guide/install.md#linux-and-wsl2). |
+| `runtime.basalt` | `Spork could not read everything that Basalt needs from this system.` | Check that `/etc/ld.so.cache` exists and that you can read it. Run `sudo ldconfig`, then run Doctor again. If the warning stays, compare the output of `ldconfig -p` with the needs in [Linux and WSL2](guide/install.md#linux-and-wsl2). |
+| `runtime.basalt` | Information: WSL2 limits the RAM that CUDA can pin. | Nothing, unless a load fails. See the [platform guide of Basalt](https://github.com/jesdga95/basalt/blob/v0.10.0/docs/platforms.md#wsl2). |
 | `engine.basalt` | No engine is installed. | Open the **Engines** tab of the **Models** page and install Basalt. |
 | `engine.basalt` | No engine can run. | Open the **Engines** tab and install the engine again. |
 | `engine.basalt`, `engine.llamacpp`, `engine.vllm` | `<Name> <version> cannot run: <file> is missing.` The file is a library, such as `cublas64_13.dll`. | Open the **Engines** tab and install the engine again. The install puts the missing libraries beside the program. |
@@ -46,7 +49,7 @@ ones.
 | `engine.basalt` | `<Name> <version> is installed, and the NVIDIA driver <version> is older than R580.` | Install a newer driver from your distribution or from NVIDIA, then restart the machine. Under WSL2, update the driver on Windows. |
 | `engine.basalt`, `engine.llamacpp`, `engine.vllm` | `<Name> <version> can run. Version <version> is available.` | Information. Open the **Engines** tab to install the update. |
 
-On Linux, Doctor leaves out `memory.pagefile`, `env.wsl`, `env.ports`, `device.wifi`, `runtime.vcredist` and `runtime.webview2`.
+On Linux, Doctor leaves out `memory.pagefile`, `env.wsl`, `env.ports`, `device.wifi`, `runtime.vcredist` and `runtime.webview2`. Doctor runs `runtime.basalt` on Linux only.
 
 To set the page file, follow these steps:
 
