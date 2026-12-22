@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bambash/spork/internal/store"
 	"github.com/bambash/spork/internal/winsys"
 )
 
@@ -124,6 +125,9 @@ type Client struct {
 	stallTimeout time.Duration
 	syncEvery    time.Duration
 
+	// readSide reads the side file of a download. Tests replace it.
+	readSide func(path string, v any) error
+
 	// plainHTTP lets a request go to a loopback IP address over http. No
 	// option sets it: only the tests of the package do, because their
 	// servers have no certificate.
@@ -159,6 +163,7 @@ func New(opts Options) *Client {
 		jitter:       rand.Float64,
 		stallTimeout: stallTimeout,
 		syncEvery:    syncEvery,
+		readSide:     store.ReadJSON,
 		active:       make(map[string]struct{}),
 	}
 	if c.userAgent == "" {

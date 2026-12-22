@@ -330,6 +330,16 @@ func TestDownloadInterruptedByADaemonRestartResumesFromTheSameByte(t *testing.T)
 	}
 }
 
+// An unread side file answers hub_failed with its own text, and no other
+// code. The end-to-end run is in download_windows_test.go, because a file
+// that cannot be read needs a holder that other systems do not offer here.
+func TestFailureOfAnUnreadSideFileIsHubFailed(t *testing.T) {
+	got := failureOf(fmt.Errorf("download the file: %w", fetch.ErrResumeUnknown))
+	if got.Code != apitypes.HubFailureHubFailed || got.Message != msgResumeUnknown {
+		t.Errorf("failure = %+v, want %s with the text of an unread side file", got, apitypes.HubFailureHubFailed)
+	}
+}
+
 func TestDownloadHashMismatchFailsTheFileAndKeepsTheOthers(t *testing.T) {
 	config := []byte(`{"model_type":"heron"}`)
 	shard := bytes.Repeat([]byte("a"), 3000)

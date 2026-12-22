@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"log/slog"
 	"math"
 	"net/http"
 	"os"
@@ -2446,6 +2448,161 @@ func TestDownloadDoesNotTrustABrokenSideFile(t *testing.T) {
 				t.Errorf("the last request has the Range %q", reqs[len(reqs)-1].Header.Get("Range"))
 			}
 		})
+	}
+}
+
+// unreadSide returns a side-file reader that fails as a file does when another
+// program holds it. The error names the path, as the reader of the store does.
+func unreadSide(path string) func(string, any) error {
+	return func(string, any) error {
+		return fmt.Errorf("read JSON file: %w", &fs.PathError{Op: "open", Path: path, Err: errors.New("the file is held by another program")})
+	}
+}
+
+// readBytes returns the bytes of the file at path.
+func readBytes(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	return data
+}
+
+// An unread side file keeps the part file. The call stops before it changes
+// anything, and a later call goes on from the same byte.
+func TestAnUnreadSideFileKeepsThePartFile(t *testing.T) {
+	data := testData(120_000, 41)
+	srv := newFileServer(t, data, `"v1"`)
+	dest := filepath.Join(t.TempDir(), "pear.gguf")
+	req := DownloadRequest{URL: srv.URL + "/pear.gguf", Dest: dest, SHA256: sumOf(data), MaxSize: testMaxSize}
+	interrupt(t, req, 40_000)
+	wantOffset := readSide(t, dest).Synced
+	wantPart, wantSide := readBytes(t, dest+partSuffix), readBytes(t, dest+sideSuffix)
+	before := len(srv.seen())
+
+	env := newTestEnv(t)
+	realRead := env.client.readSide
+	env.client.readSide = unreadSide(dest + sideSuffix)
+	_, err := env.client.Download(context.Background(), req)
+	if !errors.Is(err, ErrResumeUnknown) {
+		t.Fatalf("Download = %v, want ErrResumeUnknown", err)
+	}
+	if n := len(srv.seen()) - before; n != 0 {
+		t.Errorf("the server got %d requests, want none", n)
+	}
+	if got := readBytes(t, dest+partSuffix); !bytes.Equal(got, wantPart) {
+		t.Errorf("the part file changed: %d bytes, want the %d bytes of before", len(got), len(wantPart))
+	}
+	if got := readBytes(t, dest+sideSuffix); !bytes.Equal(got, wantSide) {
+		t.Errorf("the side file changed: %q, want %q", got, wantSide)
+	}
+
+	// The side file can be read again: the call goes on from the same byte.
+	env.client.readSide = realRead
+	if _, err := env.client.Download(context.Background(), req); err != nil {
+		t.Fatalf("Download after the read works: %v", err)
+	}
+	mustHold(t, dest, data)
+	reqs := srv.seen()
+	if got, want := reqs[len(reqs)-1].Header.Get("Range"), fmt.Sprintf("bytes=%d-", wantOffset); got != want {
+		t.Errorf("Range of the last request = %q, want %q", got, want)
+	}
+}
+
+// Without part bytes there is nothing to keep, so an unread side file does
+// not stop the download: it starts from zero.
+func TestAnUnreadSideFileWithoutPartBytesStartsFromZero(t *testing.T) {
+	data := testData(120_000, 42)
+	tests := []struct {
+		name string
+		// empty makes the part file of the interrupted call.
+		empty func(part string)
+	}{
+		{"no part file", func(part string) { _ = os.Remove(part) }},
+		{"an empty part file", func(part string) {
+			if err := os.WriteFile(part, nil, 0o600); err != nil {
+				panic(err)
+			}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := newFileServer(t, data, `"v1"`)
+			dest := filepath.Join(t.TempDir(), "pear.gguf")
+			req := DownloadRequest{URL: srv.URL + "/pear.gguf", Dest: dest, SHA256: sumOf(data), MaxSize: testMaxSize}
+			interrupt(t, req, 40_000)
+			tt.empty(dest + partSuffix)
+
+			env := newTestEnv(t)
+			env.client.readSide = unreadSide(dest + sideSuffix)
+			if _, err := env.client.Download(context.Background(), req); err != nil {
+				t.Fatalf("Download: %v", err)
+			}
+			mustHold(t, dest, data)
+			reqs := srv.seen()
+			if got := reqs[len(reqs)-1].Header.Get("Range"); got != "" {
+				t.Errorf("Range of the last request = %q, want none", got)
+			}
+		})
+	}
+}
+
+// The error and the log of an unread side file name no folder.
+func TestTheErrorOfAnUnreadSideFileHoldsNoPath(t *testing.T) {
+	data := testData(120_000, 43)
+	srv := newFileServer(t, data, `"v1"`)
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "pear.gguf")
+	req := DownloadRequest{URL: srv.URL + "/pear.gguf", Dest: dest, SHA256: sumOf(data), MaxSize: testMaxSize}
+	interrupt(t, req, 40_000)
+
+	var logs bytes.Buffer
+	env := newTestEnv(t, func(o *Options) { o.Logger = slog.New(slog.NewTextHandler(&logs, nil)) })
+	env.client.readSide = unreadSide(dest + sideSuffix)
+	_, err := env.client.Download(context.Background(), req)
+	if !errors.Is(err, ErrResumeUnknown) {
+		t.Fatalf("Download = %v, want ErrResumeUnknown", err)
+	}
+	if strings.Contains(err.Error(), dir) {
+		t.Errorf("the error holds the folder: %q", err)
+	}
+	if logs.Len() == 0 {
+		t.Error("no log record says that the side file cannot be read")
+	}
+	if strings.Contains(logs.String(), dir) {
+		t.Errorf("the log holds the folder: %q", logs.String())
+	}
+}
+
+// A folder in the place of the side file cannot be read by the real reader.
+// The call stops with ErrResumeUnknown, asks the server for nothing, and
+// leaves the part file as it was.
+func TestASideFolderKeepsThePartFile(t *testing.T) {
+	data := testData(120_000, 45)
+	srv := newFileServer(t, data, `"v1"`)
+	dest := filepath.Join(t.TempDir(), "pear.gguf")
+	req := DownloadRequest{URL: srv.URL + "/pear.gguf", Dest: dest, SHA256: sumOf(data), MaxSize: testMaxSize}
+	interrupt(t, req, 40_000)
+	side := dest + sideSuffix
+	if err := os.Remove(side); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(side, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	wantPart := readBytes(t, dest+partSuffix)
+	before := len(srv.seen())
+
+	_, err := newTestEnv(t).client.Download(context.Background(), req)
+	if !errors.Is(err, ErrResumeUnknown) {
+		t.Fatalf("Download = %v, want ErrResumeUnknown", err)
+	}
+	if n := len(srv.seen()) - before; n != 0 {
+		t.Errorf("the server got %d requests, want none", n)
+	}
+	if got := readBytes(t, dest+partSuffix); !bytes.Equal(got, wantPart) {
+		t.Errorf("the part file changed: %d bytes, want the %d bytes of before", len(got), len(wantPart))
 	}
 }
 

@@ -215,6 +215,7 @@ folder, says why. Every warning gives `path`, the file that Spork read.
 | `hub_no_space` or `no_space` | The disk of the models folder has too little space. Spork keeps 2 GB free. | Make room, then select **Retry**. The files that arrived stay. |
 | `hash_mismatch` | A file did not have the size or the SHA-256 that the Hub states. Spork deleted it. | Select **Retry**. It downloads the deleted file again. |
 | `hub_failed`, `hub_offline` | The network or the Hub failed. | Select **Retry** when the network works. The download goes on where it stopped. |
+| `hub_failed` | Spork could not read its record of the part that arrived. Another program may hold the record. The files stay. | Wait a minute, then select **Retry**. The download goes on where it stopped. |
 | `hub_gated` | The repo needs an account that accepted its terms. | Accept the terms on the Hugging Face website, and sign in with the Hugging Face command-line tool. |
 | `hub_rate_limited` | The Hub asks Spork to wait. | Wait, then try again. |
 | `hub_folder_refused` | The folder of the download exists already, or is not one that Spork made. | Retry the download that made the folder, or move the folder away. |
