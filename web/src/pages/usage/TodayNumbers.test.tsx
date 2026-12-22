@@ -36,7 +36,7 @@ describe("TodayNumbers", () => {
     expect(within(tile("Cache hits")).getByText("50%")).toBeInTheDocument();
     expect(within(tile("Cache hits")).getByText("Of prompt tokens, as the engines report")).toBeInTheDocument();
     // 98 tokens over 2.45 seconds, from the fixture.
-    expect(within(tile("Reply speed")).getByText("40 tok/s")).toBeInTheDocument();
+    expect(tile("Reply speed").querySelector("dd")?.textContent).toBe("40 tok/s");
     expect(within(tile("Reply speed")).getByText("Average of 2 streamed replies")).toBeInTheDocument();
     expect(screen.getByText(/^Since \d\d:\d\d, every request through Spork$/)).toBeInTheDocument();
     // No reply had no token counts, so no line about them shows.
@@ -48,6 +48,18 @@ describe("TodayNumbers", () => {
     expect(within(tile("Reply speed")).getByText("None")).toBeInTheDocument();
     expect(within(tile("Reply speed")).getByText("No streamed reply yet")).toBeInTheDocument();
     expect(screen.queryByText(/NaN|Infinity/)).not.toBeInTheDocument();
+  });
+
+  test("shows None, never NaN, for an hour without the decode fields", () => {
+    const old = { ...fakeUsageHour({ output_tokens: 500 }) } as Partial<UsageHour>;
+    delete old.decode_requests;
+    delete old.decode_tokens;
+    delete old.decode_seconds;
+    delete old.uncounted_requests;
+    render(<TodayNumbers today={read([old as UsageHour])} />);
+    expect(within(tile("Reply speed")).getByText("None")).toBeInTheDocument();
+    expect(within(tile("Reply speed")).getByText("No streamed reply yet")).toBeInTheDocument();
+    expect(screen.queryByText(/NaN/)).not.toBeInTheDocument();
   });
 
   test("notes one streamed reply in the singular", () => {

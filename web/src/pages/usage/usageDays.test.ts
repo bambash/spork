@@ -107,6 +107,28 @@ describe("replySpeed", () => {
   });
 });
 
+describe("replySpeed with fields that are missing or not numbers", () => {
+  test("an hour with the decode fields missing is not measured", () => {
+    const old = { ...fakeUsageHour({ output_tokens: 500 }) } as Partial<ReturnType<typeof fakeUsageHour>>;
+    delete old.decode_requests;
+    delete old.decode_tokens;
+    delete old.decode_seconds;
+    expect(replySpeed([old as ReturnType<typeof fakeUsageHour>])).toBeNull();
+  });
+
+  test("an hour with a null decode field is not measured, and the others still count", () => {
+    const broken = fakeUsageHour({ decode_seconds: null as unknown as number });
+    const good = fakeUsageHour({ decode_requests: 1, decode_tokens: 30, decode_seconds: 3 });
+    expect(replySpeed([broken])).toBeNull();
+    expect(replySpeed([broken, good])).toEqual({ speed: 10, replies: 1 });
+  });
+
+  test("a missing uncounted field counts as nothing", () => {
+    const old = fakeUsageHour({ uncounted_requests: undefined as unknown as number });
+    expect(uncountedOf([old, fakeUsageHour({ uncounted_requests: 2 })])).toBe(2);
+  });
+});
+
 describe("uncountedOf", () => {
   test("counts the replies with no token counts, and an older hour counts none", () => {
     expect(uncountedOf([])).toBe(0);

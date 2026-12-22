@@ -27,7 +27,8 @@ import {
   useUsageRequests,
   type Span,
 } from "./usageData";
-import { replySpeed, replySpeedText } from "./usageDays";
+import { ReplySpeed } from "./ReplySpeed";
+import { replySpeed } from "./usageDays";
 import styles from "./Usage.module.css";
 
 /** A count of tokens, or "None" when the reply had no usage object. */
@@ -42,26 +43,19 @@ function secondsText(t: Translate, seconds: number | null): string {
     : t("amount.unit", { amount: formatAmount(seconds), unit: t("unit.seconds") });
 }
 
-/** A speed in tokens per second with its unit, or "None". */
-function speedText(t: Translate, speed: number | null): string {
-  return speed === null
-    ? t("usage.cell.none")
-    : t("amount.unit", { amount: formatAmount(speed), unit: t("unit.tokensPerSecond") });
-}
-
 /** The totals of the span, with the cache efficiency. */
 function Totals({ hours }: { readonly hours: readonly UsageHour[] }) {
   const t = useT();
   const totals = totalsOf(hours);
   const share = cacheShare(totals.cached, totals.prompt);
-  const rows: readonly (readonly [StringKey, string])[] = [
+  const rows: readonly (readonly [StringKey, ReactNode])[] = [
     ["usage.totals.requests", formatAmount(totals.requests)],
     ["usage.totals.errors", formatAmount(totals.errors)],
     ["usage.totals.prompt", formatAmount(totals.prompt)],
     ["usage.totals.cached", formatAmount(totals.cached)],
     ["usage.totals.output", formatAmount(totals.output)],
     ["usage.totals.cache", share === null ? t("usage.cell.none") : formatPercent(share)],
-    ["usage.totals.speed", replySpeedText(t, replySpeed(hours)?.speed ?? null)],
+    ["usage.totals.speed", <ReplySpeed key="speed" speed={replySpeed(hours)?.speed ?? null} />],
   ];
   return (
     <>
@@ -112,7 +106,9 @@ function ByModel({ hours }: { readonly hours: readonly UsageHour[] }) {
                 <TD numeric>{formatAmount(row.prompt)}</TD>
                 <TD numeric>{formatAmount(row.output)}</TD>
                 <TD numeric>{cache === null ? t("usage.cell.none") : formatPercent(cache)}</TD>
-                <TD numeric>{replySpeedText(t, speed)}</TD>
+                <TD numeric>
+                  <ReplySpeed speed={speed} />
+                </TD>
                 <TD>
                   <div className={styles.share}>
                     <div className={styles.track} aria-hidden="true">
@@ -167,7 +163,7 @@ function RequestLog({ requests, capacity }: { readonly requests: readonly UsageR
               <TD numeric>{secondsText(t, request.load_wait_seconds)}</TD>
               <TD numeric>{secondsText(t, request.first_token_seconds)}</TD>
               <TD numeric>{secondsText(t, request.total_seconds)}</TD>
-              <TD numeric>{speedText(t, request.decode_tokens_per_second)}</TD>
+              <TD numeric><ReplySpeed speed={request.decode_tokens_per_second} /></TD>
               <TD>{request.key_name || t("usage.cell.none")}</TD>
             </TR>
           ))}

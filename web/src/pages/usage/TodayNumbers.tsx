@@ -11,7 +11,8 @@ import { Spinner } from "../../ui/Spinner";
 import { formatClockTime } from "../serve/fleet";
 import { messageOf } from "../serve/messages";
 import { cacheShare, HISTORY_ON_COMMAND, totalsOf } from "./usageData";
-import { formatCompact, historyOff, replySpeed, replySpeedText, uncountedOf, type TodayUsage } from "./usageDays";
+import { ReplySpeed } from "./ReplySpeed";
+import { formatCompact, historyOff, replySpeed, uncountedOf, type TodayUsage } from "./usageDays";
 import styles from "./TodayNumbers.module.css";
 
 /** A count with its words: "No errors", "1 error", "3 errors". */
@@ -93,7 +94,9 @@ function Tiles({ today }: { readonly today: TodayUsage }) {
             </div>
             <div className={styles.tile}>
               <dt>{t("home.today.speed")}</dt>
-              <dd className={styles.figure}>{replySpeedText(t, speed?.speed ?? null)}</dd>
+              <dd className={styles.figure}>
+                <ReplySpeed speed={speed?.speed ?? null} />
+              </dd>
               <dd className={styles.note}>{speed === null ? t("home.today.speedNone") : speedNote(t, speed.replies)}</dd>
             </div>
           </dl>

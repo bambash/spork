@@ -79,7 +79,7 @@ describe("Usage page", () => {
     expect(cellsOf(rows[2] as HTMLElement)).toContain("None");
 
     const log = screen.getByRole("table", { name: "The request log keeps the last 500 requests. Newest first." });
-    expect(log).toHaveTextContent("12.5 tok/s");
+    expect(log).toHaveTextContent("13 tok/s");
     expect(log).toHaveTextContent("12.5 s");
     expect(log).toHaveTextContent("team-key");
     expect(within(log).getAllByText("OpenAI chat")).toHaveLength(2);

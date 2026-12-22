@@ -125,6 +125,32 @@ describe("UsageHistory", () => {
     expect(reads(daemon)).toEqual({ past: 1, today: 2 });
   });
 
+  test("reads today again when the page opens again, not after the next poll", async () => {
+    const daemon = new FakeDaemon();
+    daemon.usageHoursInSpan = true;
+    daemon.usageHours = [fakeUsageHour({ hour: new Date(todayStartMs()).toISOString() })];
+    const view = await renderUsage(daemon, "fake");
+    await waitFor(() => expect(reads(daemon)).toEqual({ past: 1, today: 1 }));
+
+    // Leaving Home and coming back shows the numbers of now, before the 30-second poll.
+    view.unmount();
+    const { hook } = memoryLocation({ path: "/" });
+    function Harness() {
+      return <UsageHistory today={useUsageToday()} />;
+    }
+    render(
+      <Router hook={hook}>
+        <PrefsProvider>
+          <ApiProvider api={current?.api ?? (() => { throw new Error("no api"); })()}>
+            <Harness />
+          </ApiProvider>
+        </PrefsProvider>
+      </Router>,
+    );
+    await waitFor(() => expect(reads(daemon).today).toBe(2));
+    expect(reads(daemon).past).toBe(1);
+  });
+
   test("counts no hour twice", async () => {
     const daemon = new FakeDaemon();
     daemon.usageHoursInSpan = true;

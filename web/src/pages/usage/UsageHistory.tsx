@@ -13,12 +13,12 @@ import { Table, TBody, TD, TH, THead, TR } from "../../ui/Table";
 import { messageOf } from "../serve/messages";
 import { byModel, totalsOf } from "./usageData";
 import { DayBars } from "./DayBars";
+import { ReplySpeed } from "./ReplySpeed";
 import {
   dayStarts,
   historyOff,
   outputByDay,
   replySpeed,
-  replySpeedText,
   useUsagePast,
   type TodayUsage,
   type UsageRange,
@@ -101,7 +101,7 @@ export function UsageHistory({ today }: { readonly today: UseQueryResult<TodayUs
                     <TD numeric>{formatAmount(row.prompt)}</TD>
                     <TD numeric>{formatAmount(row.output)}</TD>
                     <TD numeric>
-                      {replySpeedText(t, replySpeed(hours.filter((hour) => hour.model === row.model))?.speed ?? null)}
+                      <ReplySpeed speed={replySpeed(hours.filter((hour) => hour.model === row.model))?.speed ?? null} />
                     </TD>
                   </TR>
                 ))}
