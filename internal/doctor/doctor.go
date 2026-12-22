@@ -283,6 +283,7 @@ func Registry(deps Deps) []Check {
 		envHF(deps.Env, deps.Now),
 		homeWritable(deps.Layout),
 		homeAccess(deps.Layout, config.CheckHomeAccess, config.NewHomePrivacy(deps.Layout)),
+		fleetState(deps.Layout),
 		portsFree(deps.Config, deps.DaemonPorts),
 	)
 }
