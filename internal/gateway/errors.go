@@ -64,6 +64,7 @@ const (
 	codeModelNotFound      = "model_not_found"
 	codeUpstreamUnreach    = "upstream_unreachable"
 	codeBodyTooLarge       = "body_too_large"
+	codeRequestTimeout     = "request_timeout"
 	codeInvalidRequest     = "invalid_request"
 	codeForbiddenOrigin    = "forbidden_origin"
 	codeForbiddenHost      = "forbidden_host"
@@ -182,7 +183,7 @@ func writeProblemWith(w http.ResponseWriter, r *http.Request, p problem, f *Load
 	h.Set("Content-Type", "application/json")
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
-	if p.status == http.StatusRequestEntityTooLarge {
+	if p.status == http.StatusRequestEntityTooLarge || p.status == http.StatusRequestTimeout {
 		// The rest of the body is not read, so the connection cannot serve
 		// another request.
 		h.Set("Connection", "close")

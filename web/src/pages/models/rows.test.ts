@@ -31,8 +31,15 @@ function pendingFor(target: Model, replaced: Instance | null): LoadInput {
     model: target.id,
     name: target.name,
     replaces: replaced === null ? null : { id: replaced.id, name: replaced.model_name },
-    cancel: new AbortController(),
+    replacePinned: false,
   };
+}
+
+/** A queued load of the model that replaces the given instance, with the state of its unload. */
+function queuedFor(target: Model, replaced: Instance, unload: "not_started" | "started"): Instance {
+  return instance(target, "queued", 0, {
+    replaces: { instance: replaced.id, model: replaced.model, model_name: replaced.model_name, unload },
+  });
 }
 
 describe("rowStateOf", () => {
@@ -72,19 +79,35 @@ describe("rowStateOf", () => {
     expect(rowStateOf(tern, [failed], null)).toMatchObject({ kind: "failed", action: "load" });
   });
 
-  it("a load that waits for the replies of the loaded model shows the count and Cancel", () => {
+  it("a queued load that waits for the replies of the loaded model shows the count and Cancel", () => {
     const old = instance(plover, "ready", 2);
-    const row = rowStateOf(tern, [old], pendingFor(tern, old));
-    expect(row).toMatchObject({ kind: "waiting", action: "cancel", replies: 2, replaces: "Plover 3B" });
+    const row = rowStateOf(tern, [old, queuedFor(tern, old, "not_started")], null);
+    expect(row).toMatchObject({ kind: "waiting", action: "cancel", replies: 2, replaces: "Plover 3B", locked: false });
+    expect(row.instance?.id).toBe(`i-${tern.id}`);
   });
 
-  it("a load that waits with no reply left unloads the model first, with no button", () => {
+  it("a queued load with no reply left unloads the model first, and Cancel still works", () => {
     const old = instance(plover, "ready", 0);
-    expect(rowStateOf(tern, [old], pendingFor(tern, old))).toMatchObject({
+    expect(rowStateOf(tern, [old, queuedFor(tern, old, "not_started")], null)).toMatchObject({
       kind: "unloadingFirst",
-      action: "wait",
+      action: "cancel",
       replaces: "Plover 3B",
     });
+  });
+
+  it("a queued load whose unload started shows Unloads first, and no Cancel", () => {
+    const old = instance(plover, "stopping", 0);
+    expect(rowStateOf(tern, [old, queuedFor(tern, old, "started")], null)).toMatchObject({
+      kind: "unloadingFirst",
+      action: "wait",
+      busy: true,
+      replaces: "Plover 3B",
+    });
+  });
+
+  it("a queued load after a reload shows the same wait: the count comes from the list, not from the page", () => {
+    const old = instance(plover, "ready", 3);
+    expect(rowStateOf(tern, [old, queuedFor(tern, old, "not_started")], null)).toMatchObject({ kind: "waiting", replies: 3 });
   });
 
   it("a load that is sent shows Starting, busy", () => {

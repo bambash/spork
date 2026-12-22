@@ -116,7 +116,8 @@ interface ModelRowProps {
   readonly onUnload: (instance: Instance) => void;
   readonly onPanel: (model: Model, view: PanelView) => void;
   readonly onDelete: (model: Model) => void;
-  readonly onCancel: () => void;
+  /** Cancels the queued load with this instance ID. */
+  readonly onCancel: (id: string) => void;
   readonly favorite: boolean;
   /** Toggles the favorite. focused says whether the star had the focus when it was pressed. */
   readonly onFavorite: (id: string, focused: boolean) => void;
@@ -187,7 +188,14 @@ function ModelRow({
     );
   } else if (state.action === "cancel") {
     main = (
-      <Button aria-label={t("models.row.cancel", { model: model.name })} onClick={onCancel}>
+      <Button
+        aria-label={t("models.row.cancel", { model: model.name })}
+        onClick={() => {
+          if (instance !== null) {
+            onCancel(instance.id);
+          }
+        }}
+      >
         {t("action.cancel")}
       </Button>
     );
@@ -225,7 +233,7 @@ function ModelRow({
               <span>{part}</span>
             </Fragment>
           ))}
-          {instance !== null && state.replies > 0 ? (
+          {instance !== null && (state.kind === "loaded" || state.kind === "progress") && state.replies > 0 ? (
             <span className={styles.answering}>{answeringText(t, state.replies)}</span>
           ) : null}
           {/* The badges share the line of the facts, and wrap with them only when the row is narrow. */}

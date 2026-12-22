@@ -26,7 +26,18 @@ const unknown = model({ id: "gguf-invented-stats", name: "invented-stats.gguf", 
 
 /** A load with nothing running. */
 function idleLoad(): ModelLoad {
-  return { pending: null, failed: null, start: vi.fn(), cancel: vi.fn(), dismiss: vi.fn() };
+  return {
+    pending: null,
+    failed: null,
+    pinned: null,
+    cancelled: null,
+    cancelFailed: null,
+    start: vi.fn(),
+    confirmPinned: vi.fn(),
+    cancel: vi.fn(),
+    dismiss: vi.fn(),
+    dismissCancel: vi.fn(),
+  };
 }
 
 function setup(overrides: Partial<ModelTableProps> = {}) {

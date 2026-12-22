@@ -1,11 +1,11 @@
 // The rows of the Models page as code: what a row shows and which button it
 // has, the facts of a row, and the order of the rows.
 
-import { FailureStopFailed, HubDownloadFailed, HubDownloadPaused, HubDownloadQueued, HubDownloadRunning, InstanceFailed, InstanceQueued, InstanceReady, InstanceStarting, InstanceLoading, InstanceStopped, InstanceStopping, type HubDownload, type Instance, type Model } from "../../api/types.gen";
+import { FailureStopFailed, HubDownloadFailed, HubDownloadPaused, HubDownloadQueued, HubDownloadRunning, InstanceFailed, InstanceQueued, InstanceReady, InstanceStarting, InstanceLoading, InstanceStopped, InstanceStopping, ReplaceUnloadNotStarted, type HubDownload, type Instance, type Model } from "../../api/types.gen";
 import type { Translate } from "../../strings";
 import { formatAmount } from "../../ui/format";
 import { canLoad, isActive, isDraft, isOther } from "../serve/fleet";
-import { phaseOf, type LoadInput } from "../serve/swap";
+import type { LoadInput } from "../serve/swap";
 
 /** The states of a row. Each one has its own text and button. */
 export type RowKind =
@@ -60,20 +60,25 @@ export function rowStateOf(model: Model, instances: readonly Instance[], pending
   const locked = otherBusy(model.id, instances, pending);
   const base = { instance: null, replies: 0, replaces: null, locked, busy: false } as const;
 
+  // The request on its way: the daemon has not answered yet.
   if (pending !== null && pending.model === model.id) {
-    const phase = phaseOf(pending, instances);
-    if (phase === "waiting") {
-      const replaced = instances.find((instance) => instance.id === pending.replaces?.id);
-      const replies = replaced?.in_flight ?? 0;
-      if (replies > 0) {
-        return { ...base, kind: "waiting", action: "cancel", replies, replaces: pending.replaces?.name ?? null, locked: false };
-      }
-      return { ...base, kind: "unloadingFirst", action: "wait", replaces: pending.replaces?.name ?? null, locked: false, busy: true };
-    }
-    if (phase === "unloading") {
-      return { ...base, kind: "unloadingFirst", action: "wait", replaces: pending.replaces?.name ?? null, locked: false, busy: true };
-    }
     return { ...base, kind: "starting", action: "load", busy: true, locked: false };
+  }
+
+  // A queued load: the daemon waits for the replies, unloads the replaced model, and loads this one.
+  const queued = instances.find((instance) => instance.model === model.id && instance.state === InstanceQueued) ?? null;
+  if (queued !== null) {
+    const replaces = queued.replaces ?? null;
+    const name = replaces?.model_name ?? null;
+    // Cancel works until the unload starts. After that the unload runs to its end.
+    if (replaces !== null && replaces.unload === ReplaceUnloadNotStarted) {
+      const replies = instances.find((instance) => instance.id === replaces.instance)?.in_flight ?? 0;
+      if (replies > 0) {
+        return { ...base, kind: "waiting", action: "cancel", instance: queued, replies, replaces: name, locked: false };
+      }
+      return { ...base, kind: "unloadingFirst", action: "cancel", instance: queued, replaces: name, locked: false };
+    }
+    return { ...base, kind: "unloadingFirst", action: "wait", instance: queued, replaces: name, locked: false, busy: true };
   }
 
   const active = instances.find((instance) => instance.model === model.id && isActive(instance)) ?? null;

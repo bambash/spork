@@ -17,7 +17,8 @@
 //   - A stream is passed on as it arrives, one whole event at a time. It
 //     ends when either side ends, or when the stop of Spork cuts it: then
 //     its last event is an error with the code gateway_stopping.
-//   - A request body has a size limit, and a reply is never held whole.
+//   - A request body has a size limit and a time limit that grows with its
+//     size. A reply has no time limit, and it is never held whole.
 //   - No prompt and no reply is logged.
 //
 // Loopback is not private. The public handler checks the Host and Origin
