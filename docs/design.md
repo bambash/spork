@@ -401,9 +401,11 @@ reads a good state file. See decision D110.
   waits. Streaming requests get keep-alive comments while they wait. The load unloads
   the model that runs, of any engine, unless it is pinned or answers a request: pin a
   model that must stay. Before the gateway waits for the replies of that model, the
-  fleet finds the engine copy and checks that it can load the new model (section 6.2).
+  fleet checks its pin, finds the engine copy, and checks that the copy can load the
+  new model (section 6.2).
   A load that this check refuses waits for no reply, and the model that runs takes
-  requests all the time.
+  requests all the time. While that model drains, a key of the scope `inference` gets
+  503 `model_busy` for it.
 - A request for a model of another engine that is not loaded starts, unloads, drains
   and waits for nothing, unless a load of that model runs already, such as one from the
   workbench: then it waits for it. Otherwise it gets 409 with the code
@@ -882,7 +884,8 @@ classified reason and the log tail.
   request in flight.
 - **Load on demand** of the gateway loads only models of the engines in
   `gateway.on_demand_engines`, Basalt by default. It unloads the model that runs, of any
-  engine, by the eviction rule above, so a pin protects a model that must stay.
+  engine, by the eviction rule above, so a pin protects a model that must stay. The pin
+  is checked before the gateway waits for replies, and again in the swap.
 - **Idle unload**: one idle time for every model, off until the user sets it on the Models page. A request in flight counts as a use. A pinned model is never unloaded for idleness and never evicted; a person can still unload it. The fleet names the reason of a stop that it made by itself.
 - **Re-attach** after a daemon restart: a ready engine is taken over when its identity is
   proven, its adapter exists, the fleet's own key file reads, and the engine answers as
@@ -1246,3 +1249,4 @@ edit old rows; supersede them.
 | D115 | 2026-12-22 | Adds to D101. A load on demand finds its engine copy and checks the architecture before the gateway waits for the replies of the loaded model. Only the copy that the start takes can refuse the load; the copy that the model list assumes cannot. The start checks again. | A drain holds new requests back from the loaded model for up to 30 seconds, and a refusal after it disturbs replies for nothing. A search for a copy can take seconds, so the gateway reads the place again after it. |
 | D116 | 2026-12-22 | Adds to D98. Spork writes a gateway key into a settings file only after it proved that a file in that folder can be owner only. Without the proof, Apply is refused before the key exists. No confirmation goes around it. | A key in a file that other accounts can read is no secret. A list of file systems gets old, and a new file shows what the volume does. `spork launch` needs no key in a file. |
 | D118 | 2026-12-22 | Changes D101. A copy counts as readable only when one program file holds every anchor, each as a text of its own. A name in any file still counts as known. The anchors of llama.cpp do not occur in the tokenizer or chat-template sources of b13595 that were read. | Anchors that are spread over files, or that are the ends of other texts, do not prove that the table is there. If a release moved the table, every real name would read as absent. |
+| D119 | 2026-12-22 | Adds to D115. The pin of the loaded model is checked first in the preparation of a load on demand, before the search for an engine copy and before the gateway waits for replies. The swap checks it again. A model that drains is loaded, so a key of the scope `inference` gets `model_busy` for it, not `key_scope`. | Each request for another model held new requests back from a pinned model for up to 30 seconds, and then failed. The pin needs no search, and no engine copy changes its answer. |

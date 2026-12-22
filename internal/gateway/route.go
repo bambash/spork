@@ -409,8 +409,13 @@ func (g *Gateway) serveProxy(w http.ResponseWriter, r *http.Request, c *call, ro
 		}
 	}
 	// A load can stop the model that runs, which a key of the scope
-	// inference may not do.
+	// inference may not do. A model that a swap is about to stop is still
+	// loaded, so the answer for it is that it is busy.
 	if c.scope == ScopeInference {
+		if retiring {
+			refuse(w, r, c, swapping)
+			return
+		}
 		refuse(w, r, c, refusedLoadScope)
 		return
 	}

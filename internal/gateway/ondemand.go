@@ -121,10 +121,11 @@ type Fleet interface {
 	// the load is tried, and another error when the fleet cannot tell. It
 	// starts and stops nothing.
 	CheckLoad(ctx context.Context, modelID string) error
-	// PrepareLoad finds the engine copy that a load of the model takes and
-	// checks that the copy can load the model. It can take seconds, and it
-	// starts and stops no engine. It returns a *LoadFailure when the copy
-	// cannot load the model, another error when the load cannot start, and nil
+	// PrepareLoad checks that a load of the model may unload the model that
+	// runs, finds the engine copy that the load takes, and checks that the copy
+	// can load the model. It can take seconds, and it starts and stops no
+	// engine. It returns a *LoadFailure when the copy cannot load the model,
+	// another error when the load cannot start or a pin refuses it, and nil
 	// when the fleet cannot tell. Swap checks again.
 	PrepareLoad(ctx context.Context, modelID string) error
 }
@@ -649,9 +650,9 @@ func (d *Demand) swap(modelID string) error {
 	if err := d.fleet.CheckLoad(ctx, modelID); err != nil {
 		return err
 	}
-	// Only a load beside a ready model drains. The engine copy and the
+	// Only a load beside a ready model drains. The pin, the engine copy and the
 	// architecture are checked before the drain, so a load that they refuse
-	// drains nothing. The pin is not checked yet.
+	// drains nothing.
 	replace := d.otherReady(modelID)
 	if replace != "" {
 		if err := d.fleet.PrepareLoad(ctx, modelID); err != nil {
