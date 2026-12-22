@@ -1,10 +1,48 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import type { NotificationEntry } from "../api/types.gen";
 import { PrefsProvider } from "../app/prefs";
 import { fakeNotification } from "../test/fakeDaemon";
 import { INFO_MS, PopupStack } from "./PopupRegion";
+
+/** The region with a button outside it, as the page has it, and the popups that it shows. */
+function regionWith(popups: NotificationEntry[]) {
+  return (
+    <PrefsProvider>
+      <button type="button">Outside</button>
+      <PopupStack popups={popups} latest={popups[0] ?? null} onClose={vi.fn()} onExpire={vi.fn()} onOpenList={vi.fn()} />
+    </PrefsProvider>
+  );
+}
+
+/** The region with a button outside it, and the popups in a state, as the page holds them: a popup that closes leaves. */
+function Host({ start }: { readonly start: NotificationEntry[] }) {
+  const [popups, setPopups] = useState(start);
+  return (
+    <PrefsProvider>
+      <button type="button">Outside</button>
+      <PopupStack
+        popups={popups}
+        latest={popups[0] ?? null}
+        onClose={(id) => setPopups((list) => list.filter((entry) => entry.id !== id))}
+        onExpire={vi.fn()}
+        onOpenList={vi.fn()}
+      />
+    </PrefsProvider>
+  );
+}
+
+/** The list item that holds a given title. */
+function itemOf(title: string): HTMLElement {
+  const item = screen.getByText(title).closest("li");
+  if (!item) {
+    throw new Error(`no item holds ${title}`);
+  }
+  return item;
+}
 
 function renderStack(popups: NotificationEntry[], latest: NotificationEntry | null = popups[0] ?? null) {
   const onClose = vi.fn();
@@ -102,7 +140,7 @@ describe("PopupStack", () => {
     expect(onClose).toHaveBeenCalledWith("n-1a2b3c4d");
   });
 
-  test("Escape closes the newest card while the focus is in the region", () => {
+  test("Escape closes the card that has the focus", () => {
     const newer = fakeNotification({ id: "n-newer", params: { model_name: "Heron 4B", class: "crash" } });
     const { onClose } = renderStack([newer, fakeNotification()]);
     const buttons = screen.getAllByRole("button", { name: "Close" });
@@ -112,7 +150,78 @@ describe("PopupStack", () => {
     }
     fireEvent.keyDown(second, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
-    expect(onClose).toHaveBeenCalledWith("n-newer");
+    expect(onClose).toHaveBeenCalledWith("n-1a2b3c4d");
+  });
+
+  test("without focus, the newest popup is the shown one", () => {
+    const newer = fakeNotification({ id: "n-newer", params: { model_name: "Heron 4B", class: "crash" } });
+    renderStack([newer, fakeNotification()]);
+    expect(itemOf("Heron 4B did not load").hasAttribute("data-shown")).toBe(true);
+    expect(itemOf("Mirepoix 9B did not load").hasAttribute("data-shown")).toBe(false);
+  });
+
+  test("a newer popup does not hide the one that has the focus", () => {
+    const first = fakeNotification({ id: "n-first" });
+    const second = fakeNotification({ id: "n-second", params: { model_name: "Heron 4B", class: "crash" } });
+    const { rerender } = render(regionWith([first]));
+    const close = screen.getByRole("button", { name: "Close" });
+    act(() => close.focus());
+
+    rerender(regionWith([second, first]));
+    expect(itemOf("Mirepoix 9B did not load").hasAttribute("data-shown")).toBe(true);
+    expect(itemOf("Heron 4B did not load").hasAttribute("data-shown")).toBe(false);
+    expect(close).toHaveFocus();
+
+    act(() => screen.getByRole("button", { name: "Outside" }).focus());
+    expect(itemOf("Heron 4B did not load").hasAttribute("data-shown")).toBe(true);
+    expect(itemOf("Mirepoix 9B did not load").hasAttribute("data-shown")).toBe(false);
+  });
+
+  test("a card that leaves by a click gives the focus back to the element before it", async () => {
+    // user-event waits on a real timer, which a fake one does not fire. The card has no timer of its own.
+    vi.useRealTimers();
+    const user = userEvent.setup();
+    render(<Host start={[fakeNotification()]} />);
+    const outside = screen.getByRole("button", { name: "Outside" });
+    act(() => outside.focus());
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(outside).toHaveFocus();
+  });
+
+  test("a card that leaves by Enter gives the focus back to the element before it", async () => {
+    // user-event waits on a real timer, which a fake one does not fire. The card has no timer of its own.
+    vi.useRealTimers();
+    const user = userEvent.setup();
+    render(<Host start={[fakeNotification()]} />);
+    const outside = screen.getByRole("button", { name: "Outside" });
+    act(() => outside.focus());
+    act(() => screen.getByRole("button", { name: "Close" }).focus());
+    await user.keyboard("{Enter}");
+    expect(outside).toHaveFocus();
+  });
+
+  test("a card that leaves by Escape gives the focus back to the element before it", async () => {
+    // user-event waits on a real timer, which a fake one does not fire. The card has no timer of its own.
+    vi.useRealTimers();
+    const user = userEvent.setup();
+    render(<Host start={[fakeNotification()]} />);
+    const outside = screen.getByRole("button", { name: "Outside" });
+    act(() => outside.focus());
+    act(() => screen.getByRole("button", { name: "Close" }).focus());
+    // The tooltip of Close takes the first Escape, as it does everywhere. The second closes the card.
+    await user.keyboard("{Escape}");
+    expect(screen.getByText("Mirepoix 9B did not load")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(outside).toHaveFocus();
+  });
+
+  test("a card that leaves while the focus is elsewhere moves nothing", () => {
+    const { rerender } = render(regionWith([fakeNotification()]));
+    const outside = screen.getByRole("button", { name: "Outside" });
+    act(() => screen.getByRole("button", { name: "Close" }).focus());
+    act(() => outside.focus());
+    rerender(regionWith([]));
+    expect(outside).toHaveFocus();
   });
 
   test("the region is named and the focus stays where it was", () => {

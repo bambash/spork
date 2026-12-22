@@ -1,6 +1,7 @@
-import { useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
 
 import { NotifySeverityInfo, NotifySeverityProblem, type NotificationEntry } from "../api/types.gen";
+import { PAGE_TITLE_ID } from "../shell/Page";
 import { useT } from "../strings";
 import { IconButton } from "../ui/Button";
 import { cx } from "../ui/cx";
@@ -102,31 +103,94 @@ export interface PopupStackProps {
  * The popups at the bottom right of the window, and two live regions that
  * read the newest one: polite, or assertive for a problem. The live regions
  * stay in the page, so a screen reader hears a text that arrives in them.
- * The focus never moves to a popup. Escape closes the newest popup while the
- * focus is inside the region.
+ *
+ * One popup shows in a narrow window or on the Chat page. It is the newest,
+ * unless the focus is in another one: that one stays shown until the focus
+ * leaves it. Escape closes the popup that has the focus.
+ *
+ * The focus never moves into a popup. When the popup with the focus leaves,
+ * the focus goes back to the element that had it before the region, else to
+ * the page title. If the focus is elsewhere by then, it stays there (D1431).
  */
 export function PopupStack({ popups, latest, onClose, onExpire, onOpenList }: PopupStackProps) {
   const t = useT();
+  // The card that has the focus, for the choice of the shown card.
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+  // The same card, until its focus has been given back.
+  const focusIn = useRef<string | null>(null);
+  // The element that had the focus before it came into the region.
+  const before = useRef<HTMLElement | null>(null);
   const newest = popups[0];
+  const shownId = popups.some((entry) => entry.id === focusedId) ? focusedId : (newest?.id ?? null);
   // The live regions read the newest notification only while its popup is shown. Once it leaves, the text is gone.
   const shown = latest && popups.some((entry) => entry.id === latest.id) ? latest : null;
   const announced = shown ? textOf(t, shown) : null;
   const text = announced ? t("notify.announce", { title: announced.title, body: announced.body }) : "";
   const urgent = shown?.severity === NotifySeverityProblem;
-  const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
-    if (event.key === "Escape" && newest) {
-      event.preventDefault();
-      event.stopPropagation();
-      onClose(newest.id);
+
+  // A card that leaves takes the focus with it. The focus goes back to where it was before the region.
+  useLayoutEffect(() => {
+    if (focusIn.current === null || popups.some((entry) => entry.id === focusIn.current)) {
+      return;
+    }
+    focusIn.current = null;
+    const target = before.current;
+    before.current = null;
+    const free = (): boolean => document.activeElement === null || document.activeElement === document.body;
+    if (!free()) {
+      return;
+    }
+    if (target?.isConnected) {
+      target.focus({ preventScroll: true });
+    }
+    if (free()) {
+      document.getElementById(PAGE_TITLE_ID)?.focus({ preventScroll: true });
+    }
+  }, [popups]);
+
+  const onFocusCard = (id: string, event: FocusEvent<HTMLElement>): void => {
+    focusIn.current = id;
+    setFocusedId(id);
+    const from = event.relatedTarget;
+    const region = event.currentTarget.closest("[data-popups]");
+    if (from instanceof HTMLElement && !region?.contains(from)) {
+      before.current = from;
     }
   };
+
+  // The focus left the region. A focus that moves between cards, or a window that loses the focus, keeps the choice.
+  const onBlurRegion = (event: FocusEvent<HTMLElement>): void => {
+    const next = event.relatedTarget;
+    if (next instanceof Node && event.currentTarget.contains(next)) {
+      return;
+    }
+    if (event.currentTarget.contains(document.activeElement)) {
+      return;
+    }
+    focusIn.current = null;
+    setFocusedId(null);
+  };
+
+  const onKeyDownCard = (id: string, event: KeyboardEvent<HTMLElement>): void => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      onClose(id);
+    }
+  };
+
   return (
     <>
       {popups.length > 0 ? (
-        <section aria-label={t("notify.region")} className={styles.region} data-popups="" onKeyDown={onKeyDown}>
+        <section aria-label={t("notify.region")} className={styles.region} data-popups="" onBlur={onBlurRegion}>
           <ol role="list" className={styles.stack}>
             {popups.map((entry) => (
-              <li key={entry.id}>
+              <li
+                key={entry.id}
+                data-shown={entry.id === shownId ? "" : undefined}
+                onFocus={(event) => onFocusCard(entry.id, event)}
+                onKeyDown={(event) => onKeyDownCard(entry.id, event)}
+              >
                 <PopupCard entry={entry} onClose={onClose} onExpire={onExpire} onOpenList={onOpenList} />
               </li>
             ))}
