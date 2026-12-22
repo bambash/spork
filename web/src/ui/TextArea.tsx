@@ -17,8 +17,8 @@ import { cx } from "./cx";
 export interface TextAreaProps extends FieldProps, TextareaHTMLAttributes<HTMLTextAreaElement> {
   /** Gives the caller the element, to move the focus to it. */
   readonly ref?: Ref<HTMLTextAreaElement> | undefined;
-  /** A control inside the box, after the text, such as a send button. */
-  readonly action?: ReactNode;
+  /** A row of controls inside the box, under the text. The row does not wrap. */
+  readonly bar?: ReactNode;
 }
 
 /**
@@ -37,7 +37,7 @@ export function TextArea({
   ref,
   value,
   rows = 1,
-  action,
+  bar,
   "aria-describedby": describedByOther,
   ...rest
 }: TextAreaProps) {
@@ -80,7 +80,7 @@ export function TextArea({
       errorId={errorId}
       className={className}
     >
-      <div className={cx(fieldStyles.control, action ? styles.boxed : undefined)}>
+      <div className={cx(fieldStyles.control, bar ? styles.boxed : undefined)}>
         <textarea
           {...rest}
           ref={area}
@@ -91,7 +91,7 @@ export function TextArea({
           aria-invalid={error ? true : undefined}
           aria-describedby={describedBy({ hint, error }, hintId, errorId, joinIds(describedByOther, code ? codeIdOf(controlId) : undefined))}
         />
-        {action ? <div className={styles.action}>{action}</div> : null}
+        {bar ? <div className={styles.bar}>{bar}</div> : null}
       </div>
     </FieldShell>
   );

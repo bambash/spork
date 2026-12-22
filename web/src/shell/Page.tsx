@@ -15,6 +15,8 @@ export interface PageProps {
   readonly title: string;
   /** The line beside the title. It may be flavoured. */
   readonly strapline: string;
+  /** Keeps the title for a screen reader only and leaves the strapline out. */
+  readonly bare?: boolean | undefined;
   readonly children: ReactNode;
 }
 
@@ -23,17 +25,25 @@ export interface PageProps {
  * The shell builds the header from the route registry, so every page has the
  * same one. A page adds its own controls to the header with PageActions.
  */
-export function Page({ title, strapline, children }: PageProps) {
+export function Page({ title, strapline, bare = false, children }: PageProps) {
   const [actions, setActions] = useState<HTMLElement | null>(null);
   return (
     <ActionsContext.Provider value={actions}>
-      <div className={styles.page}>
+      <div className={bare ? `${styles.page} ${styles.bare}` : styles.page}>
         <div className={styles.header}>
           <div className={styles.titles}>
-            <h1 id={PAGE_TITLE_ID} tabIndex={-1} className={styles.title}>
-              {title}
-            </h1>
-            <p className={styles.strapline}>{strapline}</p>
+            {bare ? (
+              <h1 id={PAGE_TITLE_ID} tabIndex={-1} className="visually-hidden">
+                {title}
+              </h1>
+            ) : (
+              <>
+                <h1 id={PAGE_TITLE_ID} tabIndex={-1} className={styles.title}>
+                  {title}
+                </h1>
+                <p className={styles.strapline}>{strapline}</p>
+              </>
+            )}
           </div>
           <div ref={setActions} className={styles.actions} />
         </div>

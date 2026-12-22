@@ -47,7 +47,7 @@ main:has(.page) > div:has(.page) {
   top: calc(var(--pass-height) + var(--line-strong) + var(--line) + var(--space-3));
   align-self: start;
   contain: size;
-  height: min(calc(100% + var(--space-8)), max(12rem, calc(100dvh - 12rem)));
+  height: min(calc(100% + var(--space-8)), max(12rem, calc(100dvh - var(--pass-height) - var(--line-strong) - var(--line) - var(--space-6))));
   margin-bottom: calc(-1 * var(--space-8));
   overflow-y: auto;
   scrollbar-width: thin;

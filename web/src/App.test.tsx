@@ -359,6 +359,24 @@ describe("the gallery", () => {
   });
 });
 
+describe("the chat page and its title", () => {
+  test("has a hidden title, and the tab is named after it", () => {
+    renderAt("/chat");
+    expect(pageTitle()).toHaveTextContent("Chat");
+    expect(pageTitle()).toHaveClass("visually-hidden");
+    expect(document.title).toBe("Chat · Spork");
+    expect(screen.queryByText("Talk to a loaded model")).not.toBeInTheDocument();
+  });
+
+  test("a navigation to the chat page gives its hidden title the focus", async () => {
+    const user = userEvent.setup();
+    renderAt("/");
+    await user.click(screen.getByRole("link", { name: "Chat" }));
+    expect(pageTitle()).toHaveTextContent("Chat");
+    expect(pageTitle()).toHaveFocus();
+  });
+});
+
 describe("the chat page and its address", () => {
   test("says that an address with two parameters after the page has no page", () => {
     renderAt("/chat/c-0123456789abcdef/extra");
