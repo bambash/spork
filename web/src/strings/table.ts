@@ -728,6 +728,7 @@ export const table = {
   "models.other.note": "Spork does not know this type of GGUF file, so it does not load it.",
   "models.other.type": "Type in the file",
   "models.loadStarted": "{model} is loading.",
+  "models.load.done": "{model} is loaded.",
   "models.storage.title": "Disk space",
   "models.storage.description": "The size of the models by format and by folder, and the duplicates.",
   "models.storage.caption": "Models and their size on the disk, by format",

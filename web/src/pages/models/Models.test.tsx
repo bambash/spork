@@ -433,7 +433,7 @@ describe("Models", () => {
     await renderModels(daemon);
     await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" }));
     await waitFor(() => expect(daemon.starts).toEqual([{ model: "gguf-tern-9b-0a1b2c3d" }]));
-    expect(await screen.findByRole("status")).toHaveTextContent("Tern 9B is loading.");
+    expect(await screen.findByText("Tern 9B is loading.")).toBeInTheDocument();
     const row = await rowOf("Tern 9B");
     expect(row).toHaveTextContent("Starting");
     expect(within(row).getByRole("button", { name: "Unload Tern 9B" })).toBeInTheDocument();
@@ -442,9 +442,55 @@ describe("Models", () => {
       daemon.updateInstance(id, { state: "ready" });
     });
     await waitFor(() => expect(screen.getByText("Loaded")).toBeInTheDocument());
+    // The one line of the load says that the model is loaded, and the line of the start is gone.
+    expect(screen.getByText("Tern 9B is loaded.")).toBeInTheDocument();
+    expect(screen.queryByText("Tern 9B is loading.")).not.toBeInTheDocument();
   });
 
-  test("the panel's Load sends the changed settings, and closes the panel", async () => {
+  test("the Load of a row sends the changes of its open panel", async () => {
+    const daemon = libraryDaemon();
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    const panel = await openPanel(user, "Tern 9B");
+    await openAdvanced(user, panel);
+    await user.type(within(panel).getByRole("textbox", { name: "Context length" }), "4096");
+    await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" }));
+    await waitFor(() =>
+      expect(daemon.starts).toEqual([{ model: "gguf-tern-9b-0a1b2c3d", options: { context: 4096 } }]),
+    );
+  });
+
+  test("the Load of a row sends nothing for a field that is no number, and moves the focus to the panel", async () => {
+    const daemon = libraryDaemon();
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    const panel = await openPanel(user, "Tern 9B");
+    await openAdvanced(user, panel);
+    await user.type(within(panel).getByRole("textbox", { name: "Context length" }), "abc");
+    await user.click(within(await rowOf("Tern 9B")).getByRole("button", { name: "Load Tern 9B" }));
+    await waitFor(() => expect(within(panel).getByRole("heading", { name: "Tern 9B" })).toHaveFocus());
+    expect(daemon.starts).toEqual([]);
+    expect(screen.getByRole("region", { name: "Tern 9B" })).toBeInTheDocument();
+  });
+
+  test("a refused setting from the panel keeps the panel open with its edits and the field problem", async () => {
+    const daemon = libraryDaemon();
+    daemon.refuseStart = {
+      status: 422, code: "invalid_settings", message: "A setting is refused.",
+      detail: { problems: [{ key: "context", message: "The context is too long." }] },
+    };
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    const panel = await openPanel(user, "Tern 9B");
+    await openAdvanced(user, panel);
+    await user.type(within(panel).getByRole("textbox", { name: "Context length" }), "4096");
+    await user.click(within(panel).getByRole("button", { name: "Load" }));
+    expect(await within(panel).findByText("The context is too long.")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Tern 9B" })).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Tern 9B" })).getByRole("textbox", { name: "Context length" })).toHaveValue("4096");
+  });
+
+  test("the Load of the panel sends the changed settings, and closes the panel", async () => {
     const daemon = libraryDaemon();
     const user = userEvent.setup();
     await renderModels(daemon);
@@ -508,7 +554,7 @@ describe("Models", () => {
     await waitFor(() => expect(within(screen.getByRole("table", { name: LIST })).getByRole("button", { name: "Load Plover 3B" })).toBeDisabled());
     expect(screen.getByText("Another model is loading or unloading. Wait until it ends.")).toBeInTheDocument();
     hold.release();
-    expect(await screen.findByRole("status")).toHaveTextContent("Tern 9B is loading.");
+    expect(await screen.findByText("Tern 9B is loading.")).toBeInTheDocument();
   });
 
   test("Unload with a reply in flight asks first, and Keep it loaded has the focus", async () => {
@@ -682,6 +728,35 @@ describe("Models", () => {
       daemon.updateInstance("i-other", { in_flight: 0 });
     });
     await waitFor(() => expect(daemon.starts).toEqual([{ model: tern.id }]), { timeout: 5000 });
+  });
+
+  test("the row button keeps the focus through a swap with no reply in flight", async () => {
+    const daemon = libraryDaemon();
+    daemon.endStops = true;
+    daemon.instances = [fakeInstance({ id: "i-other", model: plover.id, model_name: plover.name, state: "ready", in_flight: 0 })];
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    const row = await rowOf("Tern 9B");
+    await user.click(within(row).getByRole("button", { name: "Load Tern 9B" }));
+    await waitFor(() => expect(daemon.starts).toEqual([{ model: tern.id }]), { timeout: 5000 });
+    expect(within(await rowOf("Tern 9B")).getAllByRole("button")[0]).toHaveFocus();
+  });
+
+  test("the row button keeps the focus through a swap that waits for a reply", async () => {
+    const daemon = libraryDaemon();
+    daemon.endStops = true;
+    daemon.instances = [fakeInstance({ id: "i-other", model: plover.id, model_name: plover.name, state: "ready", in_flight: 1 })];
+    const user = userEvent.setup();
+    await renderModels(daemon);
+    const row = await rowOf("Tern 9B");
+    await user.click(within(row).getByRole("button", { name: "Load Tern 9B" }));
+    // The first click makes the Load a Cancel, on the same button: the focus stays on it.
+    await waitFor(() => expect(within(row).getByRole("button", { name: "Cancel the load of Tern 9B" })).toHaveFocus());
+    act(() => {
+      daemon.updateInstance("i-other", { in_flight: 0 });
+    });
+    await waitFor(() => expect(daemon.starts).toEqual([{ model: tern.id }]), { timeout: 5000 });
+    expect(within(await rowOf("Tern 9B")).getAllByRole("button")[0]).toHaveFocus();
   });
 
   test("the search keeps an open panel, and the count includes it", async () => {

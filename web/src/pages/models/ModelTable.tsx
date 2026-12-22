@@ -157,6 +157,19 @@ function ModelRow({
         {t("action.unload")}
       </Button>
     );
+  } else if (state.action === "wait") {
+    // The same button as the load, busy and not off: it keeps the focus while the unload runs.
+    main = (
+      <Button
+        variant={loadVariant(fit)}
+        icon={<IconLoad />}
+        busy
+        aria-disabled="true"
+        aria-label={t("models.row.load", { model: model.name })}
+      >
+        {t("action.load")}
+      </Button>
+    );
   } else if (state.action === "cancel") {
     main = (
       <Button aria-label={t("models.row.cancel", { model: model.name })} onClick={onCancel}>

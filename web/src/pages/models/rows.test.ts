@@ -82,7 +82,7 @@ describe("rowStateOf", () => {
     const old = instance(plover, "ready", 0);
     expect(rowStateOf(tern, [old], pendingFor(tern, old))).toMatchObject({
       kind: "unloadingFirst",
-      action: "none",
+      action: "wait",
       replaces: "Plover 3B",
     });
   });

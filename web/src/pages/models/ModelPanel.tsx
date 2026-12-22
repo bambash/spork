@@ -183,6 +183,7 @@ export function ModelPanel({
 
   return (
     <section
+      data-model-panel={model.id}
       className={styles.panel}
       aria-labelledby={headingId}
       onKeyDown={onKeyDown}

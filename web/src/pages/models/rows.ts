@@ -19,7 +19,7 @@ export type RowKind =
   | "onDisk";
 
 /** The button of a row: Load, Unload, Cancel, or none. */
-export type RowAction = "load" | "unload" | "cancel" | "none";
+export type RowAction = "load" | "unload" | "cancel" | "wait" | "none";
 
 /** What a row shows, and what its one button does. */
 export interface RowState {
@@ -68,10 +68,10 @@ export function rowStateOf(model: Model, instances: readonly Instance[], pending
       if (replies > 0) {
         return { ...base, kind: "waiting", action: "cancel", replies, replaces: pending.replaces?.name ?? null, locked: false };
       }
-      return { ...base, kind: "unloadingFirst", action: "none", replaces: pending.replaces?.name ?? null, locked: false };
+      return { ...base, kind: "unloadingFirst", action: "wait", replaces: pending.replaces?.name ?? null, locked: false, busy: true };
     }
     if (phase === "unloading") {
-      return { ...base, kind: "unloadingFirst", action: "none", replaces: pending.replaces?.name ?? null, locked: false };
+      return { ...base, kind: "unloadingFirst", action: "wait", replaces: pending.replaces?.name ?? null, locked: false, busy: true };
     }
     return { ...base, kind: "starting", action: "load", busy: true, locked: false };
   }

@@ -4,6 +4,11 @@ import {
   CodeInstanceNotFound,
   EngineStateWorking,
   InstanceFailed,
+  InstanceLoading,
+  InstanceQueued,
+  InstanceStopped,
+  InstanceReady,
+  InstanceStarting,
   PrepJobFailed,
   PrepJobRunning,
   type Instance,
@@ -93,6 +98,12 @@ function scrollToFolders(): void {
   section.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
 }
 
+/** Moves the focus to the heading of the panel of a model. */
+function focusPanel(id: string): void {
+  const panels = Array.from(document.querySelectorAll<HTMLElement>("[data-model-panel]"));
+  panels.find((element) => element.dataset["modelPanel"] === id)?.querySelector<HTMLElement>("h2")?.focus();
+}
+
 /** The button of the actions of a row: its main button, else its settings button. Focus goes there. */
 function focusRow(id: string): void {
   const rows = Array.from(document.querySelectorAll<HTMLTableRowElement>("tr[data-model]"));
@@ -142,8 +153,10 @@ export function Models() {
   const [panel, setPanel] = useState<Panel | null>(null);
   /** The instance whose unload waits for the answer of the question. */
   const [asking, setAsking] = useState<Instance | null>(null);
-  /** The model that a load of this page started: its notice says that it loads. */
-  const [started, setStarted] = useState<string | null>(null);
+  /** The load that this page started: its model and its instance. Its state is announced. */
+  const [started, setStarted] = useState<{ readonly name: string; readonly id: string } | null>(null);
+  /** What the form of the open panel holds: the options it would send, and whether a field changed. */
+  const [form, setForm] = useState<{ readonly id: string; readonly options: StartOptions | null; readonly changed: boolean } | null>(null);
   /** The model whose load stopped because its engine does not work while another model is loaded, or null. */
   const [engineNotice, setEngineNotice] = useState<{ readonly key: "models.load.engineDown" | "models.load.engineUnknown"; readonly model: string } | null>(null);
   /** The model whose delete dialog is open. */
@@ -284,12 +297,30 @@ export function Models() {
     unload.reset();
     setStarted(null);
     setEngineNotice(null);
-    // A load that starts from the panel closes it. The focus goes to the row of the model first.
-    if (openId === model.id) {
-      focusRow(model.id);
-      setPanel(null);
+    // The panel of the model closes once the daemon has accepted the load: a refusal keeps the edits.
+    const panelOpen = openId === model.id;
+    load.start(model, options, instances, (instance) => {
+      setStarted({ name: model.name, id: instance.id });
+      if (panelOpen) {
+        focusRow(model.id);
+        setPanel(null);
+      }
+    });
+  };
+
+  /** The Load of a row. With the panel of the model open and changed, it sends the same options as the panel. */
+  const onRowLoad = (model: Model): void => {
+    const changes = form !== null && form.id === model.id && openId === model.id ? form : null;
+    if (changes === null || !changes.changed) {
+      startLoad(model, undefined);
+      return;
     }
-    load.start(model, options, instances, () => setStarted(model.name));
+    if (changes.options === null) {
+      // A field holds text that is no number: nothing is sent, and the focus goes to the panel.
+      focusPanel(model.id);
+      return;
+    }
+    startLoad(model, changes.options);
   };
 
   const doUnload = (instance: Instance): void => {
@@ -400,6 +431,18 @@ export function Models() {
   const deletable = (model: Model): boolean => folders.data !== undefined && !model.demo && model.path !== "";
 
   // The failure of the last load, when the panel of its model does not show it.
+  // One line, from the state of the load: it changes only when the state changes, so it is read once.
+  const startedInstance = started === null ? undefined : instances.find((instance) => instance.id === started.id);
+  let announcement = "";
+  if (started !== null) {
+    if (startedInstance === undefined || startedInstance.state === InstanceStarting || startedInstance.state === InstanceQueued || startedInstance.state === InstanceLoading) {
+      announcement = t("models.loadStarted", { model: started.name });
+    } else if (startedInstance.state === InstanceReady) {
+      announcement = t("models.load.done", { model: started.name });
+    } else if (startedInstance.state === InstanceFailed || startedInstance.state === InstanceStopped) {
+      announcement = t("serve.failed.load");
+    }
+  }
   const failureHere = load.failed !== null && openId === load.failed.model;
 
   let body: ReactNode;
@@ -500,9 +543,9 @@ export function Models() {
         {anyActive ? <p className={styles.quiet}>{t("models.load.one")}</p> : null}
         {lockedAny ? <p className={styles.quiet}>{t("models.load.locked")}</p> : null}
         {load.pending !== null ? <p className={styles.quiet}>{t("models.load.keepOpen")}</p> : null}
-        {started !== null ? (
-          <Notice kind="success" live title={t("models.loadStarted", { model: started })} onDismiss={() => setStarted(null)} />
-        ) : null}
+        <p className="visually-hidden" aria-live="polite">
+          {announcement}
+        </p>
         {engineNotice !== null ? (
           <Notice
             kind="caution"
@@ -538,7 +581,7 @@ export function Models() {
             engineName={engineName}
             openId={openId}
             deletable={deletable}
-            onLoad={(model) => startLoad(model, undefined)}
+            onLoad={onRowLoad}
             onUnload={onUnload}
             onPanel={onPanel}
             onDelete={onOpenDelete}
@@ -558,7 +601,10 @@ export function Models() {
             fit={fitModel.data}
             fitBusy={fitModel.isFetching || fitModel.isPlaceholderData}
             fitChecking={fitModel.isPlaceholderData}
-            onDraftChange={(options, changed) => reportFit(openModel.id, options, changed)}
+            onDraftChange={(options, changed) => {
+              setForm({ id: openModel.id, options, changed });
+              reportFit(openModel.id, options, changed);
+            }}
           />
         ) : null}
       </>
