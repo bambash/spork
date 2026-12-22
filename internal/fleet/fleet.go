@@ -274,6 +274,10 @@ type Manager struct {
 	// is not saved yet. It is in the state file and in no list.
 	pending *instance
 	closed  bool
+	// refusingReplace is set when a stop begins: CancelQueued sets it under mu.
+	// From then on no replacement starts, so the stop ends with the loaded
+	// model in place.
+	refusingReplace bool
 	// closeBy is when the context of Close ends. A stop that the watcher
 	// begins while the Manager closes must be over by then. It is zero when
 	// that context has no deadline.

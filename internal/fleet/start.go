@@ -309,7 +309,7 @@ func (m *Manager) start(ctx context.Context, req StartRequest, note startNote) (
 		Group:   true,
 	})
 	if err != nil {
-		return apitypes.Instance{}, seq, fmt.Errorf("start the engine process: %w", err)
+		return apitypes.Instance{}, seq, maskedError{doing: "start the engine process", err: err, key: key}
 	}
 
 	in.snap = apitypes.Instance{
@@ -414,6 +414,11 @@ func (m *Manager) reserve(expectSeq uint64, evict string, queued *instance) (uin
 	case m.closed:
 		return 0, ErrClosed
 	case m.reserved:
+		// A queued load that has the place names itself, so a second load can
+		// say which load is under way.
+		if w := m.queuedLoadLocked(); w != nil && w != queued {
+			return 0, errBusy(w.id)
+		}
 		return 0, errBusy("")
 	case expectSeq != 0 && m.startSeq != expectSeq:
 		// Another start took the place after the start that this one

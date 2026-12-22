@@ -128,7 +128,9 @@ type fakeFleet struct {
 	started     []apitypes.StartInstanceRequest
 
 	stopErrs map[string]error
-	stopped  []string
+	// stopAnswers, when set for an ID, is the answer of a stop of that ID.
+	stopAnswers map[string]apitypes.Instance
+	stopped     []string
 
 	// hungFrom is the first call of Fleet that blocks until its context ends;
 	// hung receives one value when such a call starts.
@@ -204,6 +206,9 @@ func (f *fakeFleet) StopInstance(_ context.Context, id string) (apitypes.Instanc
 	f.stopped = append(f.stopped, id)
 	if err := f.stopErrs[id]; err != nil {
 		return apitypes.Instance{}, err
+	}
+	if ans, ok := f.stopAnswers[id]; ok {
+		return ans, nil
 	}
 	return apitypes.Instance{ID: id, State: apitypes.InstanceStopping}, nil
 }

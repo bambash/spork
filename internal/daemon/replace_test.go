@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/gateway/gatewaytest"
 )
 
 // freePortRange returns the first port of n ports in a row that are all free
@@ -75,18 +75,15 @@ func TestDemoReplaceCutsNoReply(t *testing.T) {
 		}
 	}
 
-	deadline := time.Now().Add(60 * time.Second)
-	for {
-		got := fleetInstance(a, queued.ID)
-		if got.State == apitypes.InstanceReady {
-			if got.Replaces == nil || got.Replaces.Unload != apitypes.ReplaceUnloadDone {
-				t.Fatalf("replaces = %+v, want the unload done", got.Replaces)
-			}
-			return
-		}
-		if got.State == apitypes.InstanceFailed || time.Now().After(deadline) {
-			t.Fatalf("the replacement did not get ready: state %s failure %+v", got.State, got.Failure)
-		}
-		time.Sleep(50 * time.Millisecond)
+	var got apitypes.Instance
+	gatewaytest.Eventually(t, "the replacement is ready or failed", func() bool {
+		got = fleetInstance(a, queued.ID)
+		return got.State == apitypes.InstanceReady || got.State == apitypes.InstanceFailed
+	})
+	if got.State != apitypes.InstanceReady {
+		t.Fatalf("the replacement did not get ready: state %s failure %+v", got.State, got.Failure)
+	}
+	if got.Replaces == nil || got.Replaces.Unload != apitypes.ReplaceUnloadDone {
+		t.Fatalf("replaces = %+v, want the unload done", got.Replaces)
 	}
 }

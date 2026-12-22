@@ -174,17 +174,21 @@ func (m *Manager) checkReplaceOptions(ctx context.Context, found launchTarget, r
 // The order of the checks is the order of the answers. A queued load that
 // waits is busy for every other request, and it has the place first.
 func (m *Manager) replaceableLocked(req StartRequest) (*instance, error) {
-	switch {
-	case m.closed:
+	// A stop has begun: no replacement starts after it, so the stop ends with
+	// the loaded model still in place.
+	if m.closed || m.refusingReplace {
 		return nil, ErrClosed
-	case m.reserved:
+	}
+	// A queued load under way names itself: the reservation it holds is that
+	// load's, so the answer carries its ID.
+	if w := m.queuedLoadLocked(); w != nil {
+		return nil, errBusy(w.id)
+	}
+	if m.reserved {
 		return nil, errBusy("")
 	}
 	if job, busy := m.prepRunningLocked(); busy {
 		return nil, errPrepRunning(job)
-	}
-	if w := m.queuedLoadLocked(); w != nil {
-		return nil, errBusy(w.id)
 	}
 	for _, in := range m.list {
 		if in.stopErr != nil {
@@ -368,13 +372,25 @@ func (m *Manager) endQueued(w *instance, cause error) {
 	}
 	w.snap.StoppedAt = &stoppedAt
 	w.snap.State = apitypes.InstanceStopped
-	if !endedByCancel(cause, w) {
+	failed := !endedByCancel(cause, w)
+	var unload apitypes.ReplaceUnload
+	if w.snap.Replaces != nil {
+		unload = w.snap.Replaces.Unload
+	}
+	if failed {
 		w.snap.State = apitypes.InstanceFailed
 		w.snap.Failure = queuedFailure(cause)
 	}
 	m.queueLocked(w, now, true)
 	m.trimLocked()
 	m.mu.Unlock()
+	// The cause goes to the log, because the answer of the failure names it
+	// only in words for people. The cause holds no key: the errors of a start
+	// are masked where they are made.
+	if failed {
+		m.log.Warn("a queued load failed; the answer of the instance names the cause",
+			"instance", w.id, "model", w.snap.Model, "unload", string(unload), "error", cause.Error())
+	}
 	m.commit()
 }
 
@@ -421,6 +437,8 @@ func queuedFailure(cause error) *apitypes.InstanceFailure {
 // the last reply does not start a load while the daemon ends.
 func (m *Manager) CancelQueued() {
 	m.mu.Lock()
+	// Every replacement after this point is refused: see replaceableLocked.
+	m.refusingReplace = true
 	w := m.queuedLoadLocked()
 	m.mu.Unlock()
 	if w == nil {

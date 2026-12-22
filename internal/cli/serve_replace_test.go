@@ -146,7 +146,7 @@ func TestLoadReplaceInterruptCancelsTheQueuedLoad(t *testing.T) {
 	if _, stopped, _ := f.calls(); len(stopped) != 1 || stopped[0] != "i-2" {
 		t.Errorf("stops = %v, want the queued load i-2 only", stopped)
 	}
-	want := "Canceled the load of Mirepoix 9B. Brioche 27B stays loaded."
+	want := "Stopped waiting. Canceled the load of Mirepoix 9B. Spork did not unload Brioche 27B."
 	if !strings.Contains(got.stderr, want) {
 		t.Errorf("stderr = %q, want %q", got.stderr, want)
 	}

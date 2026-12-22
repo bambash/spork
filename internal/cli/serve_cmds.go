@@ -182,6 +182,10 @@ type psEntry struct {
 	Pinned     bool       `json:"pinned"`
 	InFlight   int        `json:"in_flight"`
 	Failure    *psFailure `json:"failure"` // null unless the instance failed
+	// ReplacedUnload is how far the unload of the model that this load
+	// replaces is: not_started, started, or done. It is left out for a load
+	// that replaces none.
+	ReplacedUnload string `json:"replaced_unload,omitempty"`
 }
 
 // psFailure is why an instance failed, with the advice of the daemon.
@@ -208,6 +212,9 @@ func entryOf(in apitypes.Instance, pinned bool) psEntry {
 		ReadyAt:    in.ReadyAt,
 		Pinned:     pinned,
 		InFlight:   in.InFlight,
+	}
+	if in.Replaces != nil {
+		e.ReplacedUnload = string(in.Replaces.Unload)
 	}
 	if f := in.Failure; f != nil {
 		e.Failure = &psFailure{Code: f.Code, Message: f.Message}
@@ -481,7 +488,9 @@ func newLoadCmd(deps *serveDeps) *cobra.Command {
 			"ID, and Spork refuses to load it alone. The command waits until the model is\n" +
 			"ready, and shows the progress on standard error. Spork loads one model at a\n" +
 			"time: pass --replace to unload the loaded model first, after its replies end.\n\n" +
-			"Ctrl+C ends the wait only. Spork goes on loading the model.",
+			"Ctrl+C ends the wait only, and Spork goes on loading the model. The one exception: " +
+			"Ctrl+C during the wait of a load that this command sent with --replace cancels that " +
+			"load, before Spork unloads the loaded model.",
 		Args:              usageArgs(1, 1),
 		ValidArgsFunction: completeModels(deps, libraryRefs),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -700,6 +709,9 @@ func loadFailure(in apitypes.Instance) error {
 			replaced = "\n  Spork unloaded " + plain(r.ModelName) + " for this load and did not load it again."
 		case apitypes.ReplaceUnloadNotStarted:
 			replaced = "\n  " + plain(r.ModelName) + " was not unloaded by this load."
+		case apitypes.ReplaceUnloadStarted:
+			// The end of the unload is not confirmed, so the old engine may run.
+			replaced = "\n  " + plain(r.ModelName) + " may still run: Spork could not confirm that it ended. Check it with spork ps."
 		}
 	}
 	f := in.Failure
@@ -732,7 +744,7 @@ func loadFailure(in apitypes.Instance) error {
 // ready. The seed is the instance that the start answered: it names the model
 // even when the first look at the fleet fails. Ctrl+C cancels the look in
 // flight, and ends the wait; the load goes on in the daemon.
-func waitReady(ctx context.Context, deps *serveDeps, api fleetAPI, seed apitypes.Instance, progress io.Writer) (apitypes.Instance, error) {
+func waitReady(ctx context.Context, deps *serveDeps, api fleetAPI, seed apitypes.Instance, progress io.Writer, sentReplace bool) (apitypes.Instance, error) {
 	ictx, done := interruptible(ctx, deps)
 	defer done()
 	show := &progressWriter{w: progress, terminal: deps.isTerminal(progress)}
@@ -748,7 +760,7 @@ func waitReady(ctx context.Context, deps *serveDeps, api fleetAPI, seed apitypes
 		fleet, err := api.Fleet(callCtx)
 		cancel()
 		if ictx.Err() != nil {
-			return last, interruptedWait(api, last)
+			return interruptedWait(api, last, sentReplace)
 		}
 		switch {
 		case err == nil:
@@ -798,7 +810,7 @@ func waitReady(ctx context.Context, deps *serveDeps, api fleetAPI, seed apitypes
 		select {
 		case <-ictx.Done():
 			timer.Stop()
-			return last, interruptedWait(api, last)
+			return interruptedWait(api, last, sentReplace)
 		case <-timer.C:
 		}
 	}
@@ -810,21 +822,37 @@ func interruptedLoad(last apitypes.Instance) error {
 		message: fmt.Sprintf("Stopped waiting. Spork goes on loading %s. Stop it with spork unload %s.", displayName(last), plain(last.Model))}
 }
 
-// interruptedWait ends a wait that a Ctrl+C ended. A replacement that still
-// waits for its replies is canceled, so the loaded model stays. Any other load
-// goes on in the daemon, as before. Once the unload has begun nothing can be
-// canceled, and the load goes on.
-func interruptedWait(api fleetAPI, last apitypes.Instance) error {
-	if last.State != apitypes.InstanceQueued || last.Replaces == nil || last.Replaces.Unload != apitypes.ReplaceUnloadNotStarted {
-		return interruptedLoad(last)
+// interruptedWait ends a wait that a Ctrl+C ended. Only a load that this command
+// sent with --replace is canceled, and only while it still waits for its
+// replies. Any other load goes on in the daemon. The answer of the cancel says
+// how far the unload of the replaced model is, and the message and the JSON
+// field take that answer. The instance it returns is the one that the command
+// prints.
+func interruptedWait(api fleetAPI, last apitypes.Instance, sentReplace bool) (apitypes.Instance, error) {
+	if !sentReplace || last.State != apitypes.InstanceQueued || last.Replaces == nil {
+		return last, interruptedLoad(last)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), pollCallTimeout)
 	defer cancel()
-	if _, err := api.StopInstance(ctx, last.ID); err != nil {
-		return apiError(err)
+	answer, err := api.StopInstance(ctx, last.ID)
+	if err != nil {
+		// The cancel may not have reached Spork, so no claim about the models
+		// is made.
+		return last, serveError{exit: exitFailed, code: codeNoAnswer,
+			message: fmt.Sprintf("Could not cancel the load of %s. Check what is loaded with spork ps.", displayName(last))}
 	}
-	return serveError{exit: exitInterrupted, code: codeInterrupted,
-		message: fmt.Sprintf("Stopped waiting. Canceled the load of %s. %s stays loaded.", displayName(last), plain(last.Replaces.ModelName))}
+	if answer.ID == "" {
+		answer = last
+	}
+	name := plain(last.Replaces.ModelName)
+	if answer.Replaces != nil && answer.Replaces.Unload != apitypes.ReplaceUnloadNotStarted {
+		// The unload began before the cancel. A cancel does not undo it, so no
+		// model is loaded: the old one is gone and the new one does not load.
+		return answer, serveError{exit: exitFailed, code: codeLoadStopped,
+			message: fmt.Sprintf("Canceled the load of %s. Spork unloaded %s, and no model is loaded.", displayName(last), name)}
+	}
+	return answer, serveError{exit: exitInterrupted, code: codeInterrupted,
+		message: fmt.Sprintf("Stopped waiting. Canceled the load of %s. Spork did not unload %s.", displayName(last), name)}
 }
 
 // replaceTarget returns the ID of the instance that a load with --replace
@@ -925,12 +953,17 @@ func loadModel(ctx context.Context, deps *serveDeps, api fleetAPI, model modelRe
 	if attached && cur.State == apitypes.InstanceReady {
 		fmt.Fprintf(result, "%s is already loaded.\n", plain(model.Name))
 	}
+	// Ctrl+C cancels a queued load only when this command sent its request with
+	// --replace. A command that attached to a load that another one sent ends
+	// its own wait only.
+	sentReplace := false
 	if !attached {
 		req := apitypes.StartInstanceRequest{Model: model.ID, IgnoreUnsupported: o.ignoreUnsupported}
 		if o.replace || o.replacePinned {
 			req.Replace = replaceTarget(fleet, model.ID)
 			req.ReplacePinned = o.replacePinned
 		}
+		sentReplace = req.Replace != ""
 		started, err := bounded(ctx, func(c context.Context) (apitypes.Instance, error) {
 			return api.StartInstance(c, req)
 		})
@@ -969,7 +1002,7 @@ func loadModel(ctx context.Context, deps *serveDeps, api fleetAPI, model modelRe
 		return nil
 	default:
 		var got apitypes.Instance
-		got, waitErr = waitReady(ctx, deps, api, final, stderr)
+		got, waitErr = waitReady(ctx, deps, api, final, stderr, sentReplace)
 		if got.ID != "" {
 			final = got
 		}

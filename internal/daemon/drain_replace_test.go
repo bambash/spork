@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
+	"github.com/bambash/spork/internal/gateway/gatewaytest"
 )
 
 // TestDrainCancelsAQueuedLoadFirst: the drain of a stop cancels the queued
@@ -79,18 +80,32 @@ func TestDemoStopDuringAReplaceCancelsIt(t *testing.T) {
 		t.Fatalf("first stop = %+v, want 1 in flight and a wait of 600", first)
 	}
 
-	deadline := time.Now().Add(30 * time.Second)
-	for fleetInstance(a, queued.ID).State != apitypes.InstanceStopped {
-		if time.Now().After(deadline) {
-			t.Fatalf("the queued load was not canceled by the stop: %+v", fleetInstance(a, queued.ID))
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+	gatewaytest.Eventually(t, "the stop cancels the queued load", func() bool {
+		return fleetInstance(a, queued.ID).State == apitypes.InstanceStopped
+	})
 	if got := fleetInstance(a, queued.ID); got.Failure != nil {
 		t.Errorf("the canceled load has a failure %+v, want none", got.Failure)
 	}
 	if old := fleetInstance(a, in.ID); old.State != apitypes.InstanceReady || old.StopReason != "" {
 		t.Errorf("the loaded model is %s (stop reason %q) after the cancel, want ready and no reason: nothing was unloaded for the load", old.State, old.StopReason)
+	}
+
+	// The control API still answers during the drain wait. A replacement that
+	// arrives now is refused, so the stop ends with the loaded model in place.
+	status, data := a.do(http.MethodPost, "/api/v1/fleet/instances",
+		fmt.Sprintf(`{"model":%q,"replace":%q}`, models.Models[1].ID, in.ID), a.token)
+	if status == http.StatusAccepted || status < 400 {
+		t.Fatalf("a replacement during the stop: status %d %s, want a refusal", status, data)
+	}
+	var list apitypes.FleetResponse
+	a.json(http.MethodGet, "/api/v1/fleet", "", http.StatusOK, &list)
+	for _, in2 := range list.Instances {
+		if in2.State == apitypes.InstanceQueued {
+			t.Fatalf("instance %s is queued after the refused replacement", in2.ID)
+		}
+	}
+	if old := fleetInstance(a, in.ID); old.State != apitypes.InstanceReady {
+		t.Fatalf("the loaded model is %s after the refused replacement, want ready", old.State)
 	}
 
 	var second apitypes.DaemonStopAnswer

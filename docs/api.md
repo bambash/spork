@@ -212,6 +212,14 @@ A route of a service that this daemon does not have answers 503 with the code `n
 | `model_pinned` | 409 | The loaded model is pinned. A replacement needs `replace_pinned`. |
 | `model_wont_fit` | 409 | The model does not fit with these launch settings. The detail `limit` names the binding limit, when there is one. |
 
+A queued load that waits longer than 30 minutes fails with the failure code `replies_running`. Spork unloads nothing for it. The field `replaces.unload` says how far the unload of the replaced model is:
+
+| Value | Meaning |
+|---|---|
+| `not_started` | This load did not unload the model. The model may have ended by itself, or a person unloaded it. |
+| `started` | The unload runs. A cancel does not undo it. |
+| `done` | Spork unloaded the model for this load. |
+
 ### Errors of the device report route
 
 `POST /api/v1/bench/report` takes `{"runs": [...]}`, a list of saved benchmark IDs. These are the errors of this route:
