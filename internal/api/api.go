@@ -110,6 +110,9 @@ type Options struct {
 	// not stop cleanly: a program that took the port in between may hold a
 	// session token.
 	EndSessions bool
+	// readStoreFile reads the session file and the setup state file. Nil
+	// means the system. A test gives a function that fails, to hold a file.
+	readStoreFile func(path string) ([]byte, error)
 	// GatewayPort is the TCP port of the gateway at the start. The API only
 	// reports it. When Services.GatewaySettings is set, the meta route
 	// reports the port that it gives instead, because the gateway can bind
@@ -374,7 +377,7 @@ func New(opts Options) (*Server, error) {
 		privateWords = bench.SystemPrivateWords
 	}
 
-	auth, err := newAuthenticator(opts.Layout, opts.EndSessions, now, random, log)
+	auth, err := newAuthenticator(opts.Layout, opts.EndSessions, now, random, log, opts.readStoreFile)
 	if err != nil {
 		return nil, fmt.Errorf("build the admin API: %w", err)
 	}
@@ -409,7 +412,7 @@ func New(opts Options) (*Server, error) {
 		origin:                "http://" + host,
 		aliases:               []string{"localhost:" + strconv.Itoa(opts.ControlPort)},
 		auth:                  auth,
-		setup:                 newSetupStore(opts.Layout, now, log),
+		setup:                 newSetupStore(opts.Layout, now, log, opts.readStoreFile),
 		version:               opts.Version,
 		privateWords:          privateWords,
 		mux:                   http.NewServeMux(),

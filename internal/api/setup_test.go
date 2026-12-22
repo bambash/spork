@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -8,7 +9,9 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/bambash/spork/internal/api/apitypes"
 )
@@ -42,6 +45,40 @@ func decodeSetup(t *testing.T, rec *httptest.ResponseRecorder) apitypes.SetupSta
 // setupFileOf returns the path of the setup state file of a harness.
 func setupFileOf(h *harness) string {
 	return filepath.Join(h.layout.StateDir(), setupFileName)
+}
+
+// A setup file that cannot be read keeps its bytes. Setup shows no choice, and
+// a save answers 503 with the file's name. The save goes through when the file
+// can be read.
+func TestSetupSaveKeepsAFileThatCannotBeRead(t *testing.T) {
+	first := newHarness(t)
+	wantStatus(t, putSetup(t, first, `{"finished":true}`), http.StatusOK)
+	path := setupFileOf(first)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var held atomic.Bool
+	held.Store(true)
+	h := newHarnessIn(t, first.layout, func(o *Options) { o.readStoreFile = heldStoreReads(&held) })
+	if got := getSetup(t, h); got.Finished {
+		t.Error("setup shows a choice from a file that cannot be read")
+	}
+	info := wantError(t, putSetup(t, h, `{"replied":true}`), http.StatusServiceUnavailable, apitypes.CodeStateUnreadable)
+	if got := info.Detail["file"]; got != filepath.Join("state", "setup.json") {
+		t.Errorf("detail.file = %v, want the file in the home folder", got)
+	}
+	if got, _ := os.ReadFile(path); !bytes.Equal(got, before) {
+		t.Error("a save changed the setup file while it cannot be read")
+	}
+
+	held.Store(false)
+	h.clock.Advance(2 * time.Second)
+	wantStatus(t, putSetup(t, h, `{"replied":true}`), http.StatusOK)
+	if got, _ := os.ReadFile(path); bytes.Equal(got, before) {
+		t.Error("the save did not write the file when it can be read")
+	}
 }
 
 func TestSetupGetWithoutFile(t *testing.T) {

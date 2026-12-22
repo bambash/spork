@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -53,12 +54,26 @@ type setupStore struct {
 	path string
 	now  func() time.Time
 	log  *slog.Logger
-	mu   sync.Mutex
+	// readFile reads the file. Nil means the system. A test gives a function
+	// that fails, to hold the file.
+	readFile func(string) ([]byte, error)
+	mu       sync.Mutex
+}
+
+// errSetupNotFile says that the path of the setup state is not a regular file.
+// Spork does not read or replace such a path.
+var errSetupNotFile = errors.New("the setup state path is not a file")
+
+// file returns the setup state file as a store file. Each call makes its own,
+// so each get and each save reads the file, as before. A damaged file is
+// replaced by the next save.
+func (st *setupStore) file() *store.File {
+	return store.NewFile(st.path, store.FileOptions{Damaged: store.ReplaceDamaged, MaxBytes: maxSetupFile, Now: st.now, ReadFile: st.readFile})
 }
 
 // newSetupStore names the setup state file of a layout.
-func newSetupStore(layout config.Layout, now func() time.Time, log *slog.Logger) *setupStore {
-	return &setupStore{path: filepath.Join(layout.StateDir(), setupFileName), now: now, log: log}
+func newSetupStore(layout config.Layout, now func() time.Time, log *slog.Logger, read func(string) ([]byte, error)) *setupStore {
+	return &setupStore{path: filepath.Join(layout.StateDir(), setupFileName), now: now, log: log, readFile: read}
 }
 
 // get returns the saved choices. A missing file is the empty state. A file
@@ -68,16 +83,20 @@ func newSetupStore(layout config.Layout, now func() time.Time, log *slog.Logger)
 func (st *setupStore) get() apitypes.SetupState {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	state, err := st.load()
-	if errors.Is(err, fs.ErrNotExist) {
+	state, err := st.read(st.file())
+	switch {
+	case err == nil:
+		return state
+	case errors.Is(err, fs.ErrNotExist):
 		return emptySetupState()
-	}
-	if err != nil {
-		st.log.Warn("the setup state file is not usable, so setup starts with no choice made; the next save replaces it",
+	case isUnread(err):
+		st.log.Warn("the setup state file cannot be read, so setup starts with no choice made; the next save does not change the file until it can be read",
 			slog.String("error", err.Error()))
 		return emptySetupState()
 	}
-	return state
+	st.log.Warn("the setup state file is not usable, so setup starts with no choice made; the next save replaces it",
+		slog.String("error", err.Error()))
+	return emptySetupState()
 }
 
 // save replaces the choices with the ones of the request. The steps must
@@ -86,6 +105,16 @@ func (st *setupStore) get() apitypes.SetupState {
 func (st *setupStore) save(in apitypes.SetupRequest, skipped []apitypes.SetupStep) (apitypes.SetupState, error) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	// A file that cannot be read is not replaced: the save is refused. A
+	// missing file and a damaged one are replaced.
+	file := st.file()
+	_, err := st.read(file)
+	switch {
+	case isUnread(err):
+		return apitypes.SetupState{}, err
+	case errors.Is(err, errSetupNotFile):
+		return apitypes.SetupState{}, fmt.Errorf("write the setup state file: %w", err)
+	}
 	updated := st.now().UTC().Format(time.RFC3339)
 	state := apitypes.SetupState{
 		Dismissed: in.Dismissed,
@@ -94,27 +123,36 @@ func (st *setupStore) save(in apitypes.SetupRequest, skipped []apitypes.SetupSte
 		Skipped:   skipped,
 		UpdatedAt: &updated,
 	}
-	if err := store.WriteJSON(st.path, setupFile{Version: setupFileVersion, SetupState: state}, setupFileMode); err != nil {
+	if err := file.Save(func(path string) error {
+		return store.WriteJSON(path, setupFile{Version: setupFileVersion, SetupState: state}, setupFileMode)
+	}); err != nil {
 		return apitypes.SetupState{}, fmt.Errorf("write the setup state file: %w", err)
 	}
 	return state, nil
 }
 
-// load reads the file. It returns an error that wraps fs.ErrNotExist when
-// there is no file. Any other error means that the file is not usable.
-func (st *setupStore) load() (apitypes.SetupState, error) {
-	info, err := os.Lstat(st.path)
-	if err != nil {
-		return apitypes.SetupState{}, fmt.Errorf("read the setup state file: %w", err)
+// read reads the file through file. A path that is not a regular file is not
+// read. A missing file gives an error that wraps fs.ErrNotExist. A file that
+// does not decode, or that is too large, gives a *store.DamagedError, and a
+// file that cannot be read gives a *store.NotReadError.
+func (st *setupStore) read(file *store.File) (apitypes.SetupState, error) {
+	if info, err := os.Lstat(st.path); err == nil && !info.Mode().IsRegular() {
+		return apitypes.SetupState{}, errSetupNotFile
 	}
-	if !info.Mode().IsRegular() {
-		return apitypes.SetupState{}, fmt.Errorf("read the setup state file: %s is not a file", st.path)
-	}
-	if info.Size() > maxSetupFile {
-		return apitypes.SetupState{}, errors.New("read the setup state file: it is larger than a setup state")
-	}
+	var state apitypes.SetupState
+	err := file.Read(func(data []byte) error {
+		var err error
+		state, err = parseSetup(data)
+		return err
+	})
+	return state, err
+}
+
+// parseSetup decodes the setup state file. A file of another version, or one
+// that names a step this Spork does not know, or a step twice, has no state.
+func parseSetup(data []byte) (apitypes.SetupState, error) {
 	var file setupFile
-	if err := store.ReadJSON(st.path, &file); err != nil {
+	if err := json.Unmarshal(data, &file); err != nil {
 		return apitypes.SetupState{}, fmt.Errorf("read the setup state file: %w", err)
 	}
 	if file.Version != setupFileVersion {

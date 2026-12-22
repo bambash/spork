@@ -3,10 +3,7 @@ package fleet
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
-	"io/fs"
 	"log/slog"
 	"maps"
 	"os"
@@ -50,10 +47,12 @@ type factsFileBody struct {
 // every request of its model list, so they live in memory, and a save
 // writes the whole file at once. It is safe for use by several goroutines.
 type savedFacts struct {
-	path string
+	// file is the file of the facts. It refuses a change while the file was
+	// not read, and a read asks it first (known).
+	file *store.File
 	now  func() time.Time
 	log  *slog.Logger
-	// write writes the file. It is store.WriteFileAtomic, and a test replaces
+	// write writes the file. Nil means store.WriteFileAtomic. A test replaces
 	// it to hold a write.
 	write func(path string, data []byte, perm os.FileMode) error
 
@@ -68,22 +67,55 @@ type savedFacts struct {
 	models map[string]factsEntry
 }
 
-// openSavedFacts reads the file at path. A missing file gives no facts. A
-// file that cannot be read, is larger than factsMaxBytes, is not JSON or has
-// another version is logged, Spork starts with no facts, and the next save
-// replaces the file. An entry with no model ID, with no fact, or with a fact
-// that checkOwnerFacts refuses is dropped, and so is every entry beyond
-// factsMax, the oldest first; the log gives the number.
+// factsSubject names the facts in the log.
+const factsSubject = "the facts of the models"
+
+// openSavedFacts reads the file at path. See openSavedFactsWith.
 func openSavedFacts(path string, now func() time.Time, log *slog.Logger) *savedFacts {
-	s := &savedFacts{path: path, now: now, log: log, write: store.WriteFileAtomic, models: make(map[string]factsEntry)}
+	file := store.NewFile(path, store.FileOptions{Damaged: store.MoveDamagedAside, MaxBytes: factsMaxBytes, Now: now})
+	return openSavedFactsWith(file, now, log)
+}
+
+// openSavedFactsWith reads the file once. A missing file gives no facts. A
+// damaged file is moved aside, and Spork starts with no facts. A file that
+// cannot be read keeps the facts unknown: a change is refused until a read
+// settles the file (known). An entry with no model ID, with no fact, or with
+// a fact that checkOwnerFacts refuses is dropped, and so is every entry
+// beyond factsMax, the oldest first.
+func openSavedFactsWith(file *store.File, now func() time.Time, log *slog.Logger) *savedFacts {
+	s := &savedFacts{file: file, now: now, log: log}
 	var f factsFileBody
-	if err := readFactsFile(path, &f); err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
-			log.Warn("the facts of the models cannot be read, so Spork starts with none; the next save replaces the file",
-				"file", path, "error", err.Error())
-		}
-		return s
+	err := file.Read(func(data []byte) error {
+		var err error
+		f, err = decodeFacts(data)
+		return err
+	})
+	// A file that was not read gives an empty f, so the models are empty.
+	models, dropped := loadFacts(f)
+	s.models = models
+	s.logDropped(dropped)
+	logRead(log, factsSubject, file, err, false)
+	return s
+}
+
+// decodeFacts decodes the file. A file that is not JSON, or has another
+// version, is an error, and its content is not returned.
+func decodeFacts(data []byte) (factsFileBody, error) {
+	var f factsFileBody
+	if err := json.Unmarshal(data, &f); err != nil {
+		return factsFileBody{}, fmt.Errorf("read the facts of the models: %w", err)
 	}
+	if f.Version != factsVersion {
+		return factsFileBody{}, fmt.Errorf("read the facts of the models: the file has the version %d, and this Spork reads the version %d",
+			f.Version, factsVersion)
+	}
+	return f, nil
+}
+
+// loadFacts keeps the entries that the facts rules accept. It returns the
+// models and how many entries it dropped.
+func loadFacts(f factsFileBody) (map[string]factsEntry, int) {
+	models := make(map[string]factsEntry, len(f.Models))
 	dropped := 0
 	for id, entry := range f.Models {
 		checked, err := checkOwnerFacts(entry.Facts, 0)
@@ -92,20 +124,62 @@ func openSavedFacts(path string, now func() time.Time, log *slog.Logger) *savedF
 			continue
 		}
 		entry.Facts = checked
-		s.models[id] = entry
+		models[id] = entry
 	}
-	for len(s.models) > factsMax {
-		delete(s.models, oldestFacts(s.models, ""))
+	for len(models) > factsMax {
+		delete(models, oldestFacts(models, ""))
 		dropped++
 	}
+	return models, dropped
+}
+
+// logDropped warns about the entries that loadFacts dropped.
+func (s *savedFacts) logDropped(dropped int) {
 	if dropped > 0 {
-		log.Warn("the facts of the models hold entries that Spork does not use", "file", path, "dropped", dropped)
+		s.log.Warn("the facts of the models hold entries that Spork does not use", "file", s.file.Name(), "dropped", dropped)
 	}
-	return s
+}
+
+// known returns nil when the facts are read. Otherwise it tries to read the
+// file again, once, and returns the error of the last try. It does not wait:
+// see store.File.Retry.
+func (s *savedFacts) known() error {
+	if s.file.Unread() == nil {
+		return nil
+	}
+	if !s.writeMu.TryLock() {
+		return s.file.Unread()
+	}
+	defer s.writeMu.Unlock()
+	return s.settleLocked()
+}
+
+// settleLocked tries to read the file again when it was not read. It returns
+// nil when the facts are settled. The caller holds writeMu.
+func (s *savedFacts) settleLocked() error {
+	if s.file.Unread() == nil {
+		return nil
+	}
+	var f factsFileBody
+	settled, err := s.file.Retry(func(data []byte) error {
+		var err error
+		f, err = decodeFacts(data)
+		return err
+	})
+	if settled {
+		models, dropped := loadFacts(f)
+		s.mu.Lock()
+		s.models = models
+		s.mu.Unlock()
+		s.logDropped(dropped)
+		logRead(s.log, factsSubject, s.file, err, true)
+	}
+	return s.file.Unread()
 }
 
 // get returns a copy of the facts that the owner set for the model. Nothing
-// is set when none are saved.
+// is set when none are saved. It reads memory only, as the model list of the
+// gateway needs it without a wait for the file.
 func (s *savedFacts) get(modelID string) OwnerFacts {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -122,6 +196,10 @@ func (s *savedFacts) get(modelID string) OwnerFacts {
 func (s *savedFacts) set(modelID string, facts OwnerFacts) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	// A file that was not read is not changed: the change is refused first.
+	if err := s.settleLocked(); err != nil {
+		return err
+	}
 	s.mu.RLock()
 	next := maps.Clone(s.models)
 	s.mu.RUnlock()
@@ -144,7 +222,13 @@ func (s *savedFacts) set(modelID string, facts OwnerFacts) error {
 	if len(data) > factsMaxBytes {
 		return fmt.Errorf("save the facts of the model: they are larger than %d bytes", factsMaxBytes)
 	}
-	if err := s.write(s.path, data, 0o600); err != nil {
+	err = s.file.Save(func(path string) error {
+		if s.write != nil {
+			return s.write(path, data, 0o600)
+		}
+		return store.WriteFileAtomic(path, data, 0o600)
+	})
+	if err != nil {
 		return fmt.Errorf("write the facts of the models: %w", err)
 	}
 	s.mu.Lock()
@@ -186,30 +270,4 @@ func oldestFacts(models map[string]factsEntry, keep string) string {
 		}
 	}
 	return oldest
-}
-
-// readFactsFile reads the file into f. A file larger than factsMaxBytes or
-// with another version is an error. A missing file gives an error that
-// satisfies errors.Is(err, fs.ErrNotExist).
-func readFactsFile(path string, f *factsFileBody) error {
-	file, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, factsMaxBytes+1))
-	if err != nil {
-		return fmt.Errorf("read the facts of the models: %w", err)
-	}
-	if len(data) > factsMaxBytes {
-		return fmt.Errorf("read the facts of the models: the file is larger than %d bytes", factsMaxBytes)
-	}
-	if err := json.Unmarshal(data, f); err != nil {
-		return fmt.Errorf("read the facts of the models: %w", err)
-	}
-	if f.Version != factsVersion {
-		return fmt.Errorf("read the facts of the models: the file has the version %d, and this Spork reads the version %d",
-			f.Version, factsVersion)
-	}
-	return nil
 }

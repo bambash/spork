@@ -10,12 +10,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1523,11 +1525,118 @@ func TestPlainNetworkSessionsEndAtLoad(t *testing.T) {
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	list, ended, err := readSessions(path, now)
+	read, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, ended, err := decodeSessions(read, now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(list) != 2 || ended != 1 {
-		t.Errorf("readSessions kept %d and ended %d, want 2 kept and 1 ended", len(list), ended)
+		t.Errorf("decodeSessions kept %d and ended %d, want 2 kept and 1 ended", len(list), ended)
 	}
+}
+
+// heldStoreReads fails the reads of a store file while held is set, as a file
+// that another program holds does. Otherwise it reads the file.
+func heldStoreReads(held *atomic.Bool) func(string) ([]byte, error) {
+	return func(path string) ([]byte, error) {
+		if held.Load() {
+			return nil, &fs.PathError{Op: "open", Path: path, Err: errors.New("held by another program")}
+		}
+		return os.ReadFile(path)
+	}
+}
+
+// A session file that cannot be read keeps its bytes. A new sign-in works, and
+// the sessions of the file join the list when the file can be read.
+func TestASessionFileThatCannotBeReadIsKept(t *testing.T) {
+	first := newHarness(t)
+	oldToken := first.signInToken()
+	path := first.sessionsPath()
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var held atomic.Bool
+	held.Store(true)
+	h := newHarnessIn(t, first.layout, func(o *Options) { o.readStoreFile = heldStoreReads(&held) })
+	old := h.credential(oldToken, h.host)
+	if h.use(old) {
+		t.Error("a session of the file works while the file cannot be read")
+	}
+	fresh := h.signIn()
+	if !h.use(fresh) {
+		t.Error("a new sign-in does not work while the file cannot be read")
+	}
+	if got, _ := os.ReadFile(path); !bytes.Equal(got, before) {
+		t.Error("the session file changed while it cannot be read")
+	}
+
+	held.Store(false)
+	h.clock.Advance(2 * time.Second)
+	if !h.use(old) {
+		t.Error("the session of the file does not work when the file can be read")
+	}
+	if !h.use(fresh) {
+		t.Error("the new session does not work when the file can be read")
+	}
+	if got := len(readSessionFile(t, first.layout).Sessions); got != 2 {
+		t.Errorf("the session file holds %d sessions, want both", got)
+	}
+}
+
+// A request that ends every session, while the file cannot be read, replaces
+// the file. When the replacement fails, the sessions of the file stay out
+// of the list when the file can be read.
+func TestEndAllWhileTheFileIsUnknownEndsTheOldSessions(t *testing.T) {
+	t.Run("the replacement works", func(t *testing.T) {
+		first := newHarness(t)
+		oldToken := first.signInToken()
+		var held atomic.Bool
+		held.Store(true)
+		h := newHarnessIn(t, first.layout, func(o *Options) { o.readStoreFile = heldStoreReads(&held) })
+		rec := h.serve(logout(h.token, `{"all":true}`))
+		wantStatus(t, rec, http.StatusNoContent)
+		if got := len(readSessionFile(t, first.layout).Sessions); got != 0 {
+			t.Errorf("the session file holds %d sessions, want none", got)
+		}
+		held.Store(false)
+		h.clock.Advance(2 * time.Second)
+		if h.use(h.credential(oldToken, h.host)) {
+			t.Error("an ended session works when the file can be read")
+		}
+	})
+	t.Run("the replacement fails", func(t *testing.T) {
+		first := newHarness(t)
+		oldToken := first.signInToken()
+		path := first.sessionsPath()
+		before, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var held atomic.Bool
+		held.Store(true)
+		h := newHarnessIn(t, first.layout, func(o *Options) { o.readStoreFile = heldStoreReads(&held) })
+		// A folder in the place of the file: the replacement cannot write it.
+		blockSessionFile(t, first.layout)
+		rec := h.serve(logout(h.token, `{"all":true}`))
+		wantError(t, rec, http.StatusInternalServerError, apitypes.CodeInternalError)
+		if err := os.RemoveAll(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, before, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		held.Store(false)
+		h.clock.Advance(2 * time.Second)
+		if h.use(h.credential(oldToken, h.host)) {
+			t.Error("a session that was ended works when the file can be read")
+		}
+		if got := len(readSessionFile(t, first.layout).Sessions); got != 0 {
+			t.Errorf("the session file holds %d sessions, want none", got)
+		}
+	})
 }

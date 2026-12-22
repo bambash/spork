@@ -13,6 +13,7 @@ import (
 
 	"github.com/bambash/spork/internal/api/apitypes"
 	"github.com/bambash/spork/internal/engine"
+	"github.com/bambash/spork/internal/store"
 )
 
 // heldWrite replaces the write of a store with one that reports when it
@@ -53,7 +54,7 @@ func TestAFactsReadPassesAWriteThatIsStillOnDisk(t *testing.T) {
 		t.Fatalf("set: %v", err)
 	}
 	entered, release := make(chan struct{}), make(chan struct{})
-	s.write = heldWrite(s.write, entered, release)
+	s.write = heldWrite(store.WriteFileAtomic, entered, release)
 	done := make(chan error, 1)
 	go func() { done <- s.set("model-b", OwnerFacts{Vision: factBool(true)}) }()
 	readWhileWriting(t, func() bool { return !s.get("model-a").isEmpty() }, entered, release, done)
@@ -69,7 +70,7 @@ func TestASavedSettingsReadPassesAWriteThatIsStillOnDisk(t *testing.T) {
 		t.Fatalf("set: %v", err)
 	}
 	entered, release := make(chan struct{}), make(chan struct{})
-	s.write = heldWrite(s.write, entered, release)
+	s.write = heldWrite(store.WriteFileAtomic, entered, release)
 	done := make(chan error, 1)
 	go func() { done <- s.set("demo-brook-1b", engine.Options{"context": engine.Int(2048)}) }()
 	readWhileWriting(t, func() bool { return s.get("demo-alder-3b") != nil }, entered, release, done)
@@ -222,7 +223,7 @@ func TestASaveForAnUnknownModelWritesNoFile(t *testing.T) {
 	}
 }
 
-func TestADamagedFactsFileStaysOnDiskUntilTheNextSave(t *testing.T) {
+func TestADamagedFactsFileIsMovedAsideAndTheNextSaveWritesANewOne(t *testing.T) {
 	layout := newLayout(t)
 	path := filepath.Join(layout.StateDir(), factsFile)
 	damaged := []byte("{ not the facts")
@@ -231,12 +232,20 @@ func TestADamagedFactsFileStaysOnDiskUntilTheNextSave(t *testing.T) {
 	}
 	h := newHarnessIn(t, layout)
 	h.facts(demoModel)
-	if got, _ := os.ReadFile(path); !bytes.Equal(got, damaged) {
-		t.Errorf("a read changed the damaged file to %q", got)
+	// The damaged file is moved aside with its bytes, and the place is free.
+	aside, err := filepath.Glob(filepath.Join(layout.StateDir(), "model-facts.unreadable-*.json"))
+	if err != nil || len(aside) != 1 {
+		t.Fatalf("the files moved aside = %v (%v), want one", aside, err)
+	}
+	if got, _ := os.ReadFile(aside[0]); !bytes.Equal(got, damaged) {
+		t.Errorf("the file moved aside holds %q, want the damaged bytes", got)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the damaged file is still in place: %v", err)
 	}
 	h.saveFacts(demoModel, OwnerFacts{Vision: factBool(true)})
-	if got, _ := os.ReadFile(path); bytes.Equal(got, damaged) {
-		t.Error("the next save did not replace the damaged file")
+	if got, _ := os.ReadFile(path); bytes.Equal(got, damaged) || len(got) == 0 {
+		t.Error("the next save did not write a new file")
 	}
 }
 

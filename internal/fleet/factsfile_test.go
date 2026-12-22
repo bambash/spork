@@ -111,7 +111,7 @@ func TestADamagedFactsFileLoadsAsEmpty(t *testing.T) {
 			if len(s.models) != 0 {
 				t.Errorf("models = %v, want none", s.models)
 			}
-			if !strings.Contains(logs.String(), "the facts of the models cannot be read") {
+			if !strings.Contains(logs.String(), "the facts of the models is damaged") {
 				t.Errorf("log = %q, want the warning", logs.String())
 			}
 			if err := s.set("model-a", OwnerFacts{Vision: factBool(true)}); err != nil {

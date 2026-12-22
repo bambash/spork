@@ -139,6 +139,11 @@ func (m *Manager) Facts(ctx context.Context, modelID string) (ModelFacts, error)
 	if err != nil {
 		return ModelFacts{}, err
 	}
+	// The facts are not shown while the file cannot be read: an empty list
+	// would look like a loss. A start does not read them.
+	if err := m.facts.known(); err != nil {
+		return ModelFacts{}, err
+	}
 	return m.factsOf(entry, m.instanceContexts()), nil
 }
 

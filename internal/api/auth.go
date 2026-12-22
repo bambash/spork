@@ -113,7 +113,7 @@ type nonce struct {
 // The sessions of an earlier daemon end when endSessions is true, and when
 // this daemon makes a new admin token: the holder of a session got it from a
 // holder of the old token.
-func newAuthenticator(layout config.Layout, endSessions bool, now func() time.Time, random io.Reader, log *slog.Logger) (*authenticator, error) {
+func newAuthenticator(layout config.Layout, endSessions bool, now func() time.Time, random io.Reader, log *slog.Logger, read func(string) ([]byte, error)) (*authenticator, error) {
 	tokenFile := layout.AdminTokenFile()
 	token, err := loadToken(tokenFile)
 	newToken := false
@@ -146,7 +146,7 @@ func newAuthenticator(layout config.Layout, endSessions bool, now func() time.Ti
 	// The sessions end before the new token is written. A daemon that
 	// stops between the two steps starts again without a token file, and
 	// ends the sessions again.
-	sessions, err := loadSessions(layout.SessionsFile(), endAll, wall, random, log)
+	sessions, err := loadSessions(layout.SessionsFile(), endAll, wall, random, log, read)
 	if err != nil {
 		return nil, err
 	}

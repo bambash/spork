@@ -3,6 +3,7 @@ package api
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -159,7 +160,12 @@ type sessionRecord struct {
 // the same access rules, and whoever can read the admin token can do
 // everything.
 type sessionList struct {
+	// path is the session file. The checks of the file read its Lstat.
 	path string
+	// file is the session file as a store file. It replaces a damaged file,
+	// and it refuses a save while the file was not read: the sessions then
+	// stay in memory, and they join the file when it can be read.
+	file *store.File
 	now  func() time.Time
 	rand io.Reader
 	log  *slog.Logger
@@ -170,11 +176,16 @@ type sessionList struct {
 	// an empty text. Nil means that no password is set.
 	stamp func() string
 
-	// saveMu puts the writes of the session file in one order. A goroutine
-	// takes it before mu, and never the other way round.
+	// saveMu puts the writes of the session file in one order, and the read
+	// of it that readAgain makes. A goroutine takes it before mu, and never
+	// the other way round.
 	saveMu sync.Mutex
 	mu     sync.Mutex
 	list   []sessionEntry
+	// dropFile says that an endAll could not replace the file while it was
+	// not read. The sessions of the file then do not join the list when the
+	// file can be read: the request asked to end them. It is guarded by mu.
+	dropFile bool
 }
 
 // loadSessions reads the session file, or starts an empty list.
@@ -188,20 +199,40 @@ type sessionList struct {
 // workbench has to sign in again. That is the case for a file that is not
 // readable JSON of the known version, and for a file that other users of
 // the machine can read or write.
-func loadSessions(path, endAll string, now func() time.Time, random io.Reader, log *slog.Logger) (*sessionList, error) {
+func loadSessions(path, endAll string, now func() time.Time, random io.Reader, log *slog.Logger, read func(string) ([]byte, error)) (*sessionList, error) {
 	l := &sessionList{path: path, now: now, rand: random, log: log}
+	l.file = store.NewFile(path, store.FileOptions{Damaged: store.ReplaceDamaged, MaxBytes: maxSessionsFile, Now: now, ReadFile: read})
 	if endAll != "" {
 		// A home without a session file has no session to end.
 		if _, err := os.Lstat(path); err == nil {
 			log.Info("Spork ends every session of the workbench", slog.String("reason", endAll))
 		}
-		if err := l.replaceFile(); err != nil {
+		if err := l.replaceFile(true); err != nil {
 			return nil, err
 		}
 		return l, nil
 	}
 
-	list, ended, err := readSessions(path, now())
+	// A file that is not a regular file, that other users can read or write,
+	// or that is too large is not trusted. It is replaced without a read.
+	if reason := untrustedSessionFile(path); reason != nil {
+		log.Warn("the session file is not usable, so Spork starts an empty list of sessions; every workbench has to sign in again",
+			slog.String("reason", reason.Error()))
+		// The file stays as it is when the save fails. It is not usable
+		// then either.
+		if err := l.save(true); err != nil {
+			log.Warn("the empty list of sessions could not be saved", slog.String("error", err.Error()))
+		}
+		return l, nil
+	}
+
+	var list []sessionEntry
+	var ended int
+	err := l.file.Read(func(data []byte) error {
+		var err error
+		list, ended, err = decodeSessions(data, now())
+		return err
+	})
 	switch {
 	case err == nil:
 		l.list = list
@@ -212,54 +243,93 @@ func loadSessions(path, endAll string, now func() time.Time, random io.Reader, l
 		}
 	case errors.Is(err, fs.ErrNotExist):
 		// A daemon that had no session yet has no session file.
+	case isUnread(err):
+		// The file is kept. New sign-ins work, and the sessions of the file
+		// join the list when the file can be read.
+		log.Warn("the session file cannot be read, so Spork starts with no sessions; new sign-ins work, and the sessions of the file return when it can be read",
+			slog.String("reason", err.Error()))
 	default:
 		log.Warn("the session file is not usable, so Spork starts an empty list of sessions; every workbench has to sign in again",
 			slog.String("reason", err.Error()))
 		// The file stays as it is when the save fails. It is not usable
 		// then either.
-		if err := l.save(); err != nil {
+		if err := l.save(false); err != nil {
 			log.Warn("the empty list of sessions could not be saved", slog.String("error", err.Error()))
 		}
 	}
 	return l, nil
 }
 
-// replaceFile writes the list over the session file. When that fails, it
-// removes the file: a daemon without a session file has no session.
-func (l *sessionList) replaceFile() error {
-	saveErr := l.save()
+// isUnread reports whether err says that a file exists and was not read.
+func isUnread(err error) bool {
+	var unread *store.NotReadError
+	return errors.As(err, &unread)
+}
+
+// ignoreUnread returns nil for the error of a save that the file refused
+// because it was not read. Such a save changes nothing, and the start logged
+// the file. Any other error is returned as it is.
+func ignoreUnread(err error) error {
+	if isUnread(err) {
+		return nil
+	}
+	return err
+}
+
+// replaceFile writes the list over the session file, whatever the state of the
+// file. When that fails and removeOK is true, it removes the file: a daemon
+// without a session file has no session.
+func (l *sessionList) replaceFile(removeOK bool) error {
+	saveErr := l.save(true)
 	if saveErr == nil {
 		return nil
 	}
-	if err := os.Remove(l.path); err == nil || errors.Is(err, fs.ErrNotExist) {
-		return nil
+	if removeOK {
+		if err := os.Remove(l.path); err == nil || errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 	}
 	return fmt.Errorf("end every session: %w", saveErr)
 }
 
-// readSessions reads the sessions of the session file that are still valid
-// at the time now. It also returns how many sessions of other machines made
-// over plain HTTP it ended. The error is fs.ErrNotExist when there is no file.
-func readSessions(path string, now time.Time) (list []sessionEntry, ended int, err error) {
-	// Lstat does not follow a link: a link in the place of the file is not a
-	// file of this daemon.
-	info, err := os.Lstat(path)
-	if err != nil {
-		return nil, 0, fmt.Errorf("read the session file: %w", err)
+// untrustedSessionFile returns why the session file must not be read, or nil.
+// A file that is not regular, that other users of the machine can read or
+// change, or that is larger than a list of sessions is not trusted. A missing
+// file, and an Lstat error of another kind, are left to the read.
+func untrustedSessionFile(path string) error {
+	info, ok := lstatSessionFile(path)
+	if !ok {
+		return nil
 	}
 	if !info.Mode().IsRegular() {
-		return nil, 0, fmt.Errorf("read the session file: %s is not a file", path)
+		return fmt.Errorf("read the session file: %s is not a file", path)
 	}
 	// Windows has no file modes. There the file has the access rules of its
 	// folder.
 	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
-		return nil, 0, fmt.Errorf("read the session file: other users of the machine can read or change it (mode %o)", info.Mode().Perm())
+		return fmt.Errorf("read the session file: other users of the machine can read or change it (mode %o)", info.Mode().Perm())
 	}
 	if info.Size() > maxSessionsFile {
-		return nil, 0, errors.New("read the session file: it is larger than a list of sessions")
+		return errors.New("read the session file: it is larger than a list of sessions")
 	}
+	return nil
+}
+
+// lstatSessionFile returns the Lstat of the session file, and false when the
+// Lstat fails. Lstat does not follow a link: a link in the place of the file
+// is not a file of this daemon.
+func lstatSessionFile(path string) (fs.FileInfo, bool) {
+	info, err := os.Lstat(path)
+	return info, err == nil
+}
+
+// decodeSessions decodes the content of the session file. It returns the
+// sessions that are still valid at the time now, and how many sessions of
+// other machines made over plain HTTP it ended. The errors name no digest and
+// no token.
+func decodeSessions(data []byte, now time.Time) (list []sessionEntry, ended int, err error) {
 	var file sessionFile
-	if err := store.ReadJSON(path, &file); err != nil {
+	if err := json.Unmarshal(data, &file); err != nil {
 		return nil, 0, fmt.Errorf("read the session file: %w", err)
 	}
 	if file.Version != sessionsFileVersion {
@@ -288,6 +358,76 @@ func readSessions(path string, now time.Time) (list []sessionEntry, ended int, e
 		list = dropLeastRecentlyUsed(list)
 	}
 	return list, ended, nil
+}
+
+// readAgain tries again to read a session file that was not read. It never
+// waits: store.File.Retry tries at most once a second. When the read settles,
+// the sessions of the file join the list, unless an endAll is pending. Then
+// the list is saved. A request calls it before it uses the list.
+func (l *sessionList) readAgain() {
+	if l.file.Unread() == nil {
+		return
+	}
+	l.saveMu.Lock()
+	var list []sessionEntry
+	settled, err := l.file.Retry(func(data []byte) error {
+		var err error
+		list, _, err = decodeSessions(data, l.now())
+		return err
+	})
+	if !settled {
+		l.saveMu.Unlock()
+		return
+	}
+	now := l.now()
+	stamp := l.currentStamp()
+	l.mu.Lock()
+	if l.dropFile {
+		l.dropFile = false
+	} else {
+		l.joinLocked(list)
+	}
+	// The stamp check ends the sessions of the network that an old password
+	// made, as it does for every session.
+	l.dropEndedLocked(now, stamp)
+	l.trimLocked()
+	l.mu.Unlock()
+	l.saveMu.Unlock()
+
+	switch {
+	case err == nil:
+		l.log.Info("the session file can be read now, so its sessions join the list", slog.String("file", l.file.Name()))
+	case errors.Is(err, fs.ErrNotExist):
+	default:
+		l.log.Warn("the session file is not usable, so Spork replaces it with the sessions of this daemon",
+			slog.String("reason", err.Error()))
+	}
+	if err := l.save(false); err != nil {
+		l.log.Warn("the session file could not be saved", slog.String("error", err.Error()))
+	}
+}
+
+// joinLocked adds the sessions that the list does not hold. The caller holds
+// mu.
+func (l *sessionList) joinLocked(sessions []sessionEntry) {
+	for _, entry := range sessions {
+		if !slices.ContainsFunc(l.list, func(held sessionEntry) bool { return held.id == entry.id }) {
+			l.list = append(l.list, entry)
+		}
+	}
+}
+
+// trimLocked takes out the least recently used sessions until the list holds
+// at most maxNetworkSessions sessions of the network and maxSessions in all.
+// The caller holds mu.
+func (l *sessionList) trimLocked() {
+	isNetwork := func(e *sessionEntry) bool { return e.network }
+	for countWhere(l.list, isNetwork) > maxNetworkSessions {
+		l.list = dropLeastRecentlyUsedWhere(l.list, isNetwork)
+	}
+	for len(l.list) > maxSessions {
+		l.list = dropLeastRecentlyUsed(l.list)
+	}
 }
 
 // entry turns a record of the session file into a session. It returns false
@@ -387,6 +527,7 @@ func (l *sessionList) create() (token string, limit time.Time, err error) {
 // for a session of the network only when the list holds no session of the
 // network.
 func (l *sessionList) createFor(network, overTLS bool, stamp string) (token string, limit time.Time, err error) {
+	l.readAgain()
 	token, err = randomText(l.rand)
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("make a session token: %w", err)
@@ -420,7 +561,7 @@ func (l *sessionList) createFor(network, overTLS bool, stamp string) (token stri
 	l.list = append(l.list, entry)
 	l.mu.Unlock()
 
-	if err := l.save(); err != nil {
+	if err := ignoreUnread(l.save(false)); err != nil {
 		// The session works until the daemon stops.
 		l.log.Warn("the session file could not be saved, so a restart of the daemon ends the sessions of the workbench",
 			slog.String("error", err.Error()))
@@ -438,6 +579,7 @@ func (l *sessionList) createFor(network, overTLS bool, stamp string) (token stri
 // access key. A credential that names no session, or that does not split,
 // is refused.
 func (l *sessionList) use(credential, host string) (sessionID, bool) {
+	l.readAgain()
 	idText, signature, ok := proof.SplitCredential(credential)
 	if !ok {
 		return "", false
@@ -468,7 +610,7 @@ func (l *sessionList) use(credential, host string) (sessionID, bool) {
 	l.mu.Unlock()
 
 	if saveIsDue {
-		if err := l.save(); err != nil {
+		if err := ignoreUnread(l.save(false)); err != nil {
 			l.log.Warn("the session file could not be saved, so a restart of the daemon can end a session early",
 				slog.String("error", err.Error()))
 		}
@@ -496,6 +638,7 @@ func (l *sessionList) alive(id sessionID) bool {
 // ID, and when the challenge is not a challenge. It does not count as a use:
 // the caller has shown no token.
 func (l *sessionList) prove(id sessionID, challenge, host string) (string, bool) {
+	l.readAgain()
 	now := l.now()
 	stamp := l.currentStamp()
 	l.mu.Lock()
@@ -516,19 +659,38 @@ func (l *sessionList) prove(id sessionID, challenge, host string) (string, bool)
 // end ends one session. The error is not nil when the session file could
 // not be saved: the session is over in this daemon, and the file still holds
 // it.
+//
+// While the file was not read, the session is in memory only: a session that
+// the file does not hold was made after the start. So the answer is nil.
 func (l *sessionList) end(id sessionID) error {
 	l.mu.Lock()
 	l.list = slices.DeleteFunc(l.list, func(entry sessionEntry) bool { return entry.id == id })
 	l.mu.Unlock()
-	return l.save()
+	return ignoreUnread(l.save(false))
 }
 
-// endAll ends every session. The error is as for end.
+// endAll ends every session. The error is as for end, and a file that cannot
+// be written is an error too. While the file was not read, the request asks
+// to drop every session, so the file is replaced. When that fails, the
+// sessions of the file stay out of the list when the file can be read.
 func (l *sessionList) endAll() error {
+	if l.file.Unread() == nil {
+		l.mu.Lock()
+		l.list = nil
+		l.mu.Unlock()
+		return l.save(false)
+	}
 	l.mu.Lock()
 	l.list = nil
+	l.dropFile = true
 	l.mu.Unlock()
-	return l.save()
+	if err := l.save(true); err != nil {
+		return err
+	}
+	l.mu.Lock()
+	l.dropFile = false
+	l.mu.Unlock()
+	return nil
 }
 
 // madeBy reports how the session with the ID was made: from another
@@ -557,7 +719,7 @@ func (l *sessionList) endNetwork() error {
 	if !changed {
 		return nil
 	}
-	return l.save()
+	return ignoreUnread(l.save(false))
 }
 
 // save writes the list to the session file, through a temporary file, so a
@@ -566,7 +728,11 @@ func (l *sessionList) endNetwork() error {
 // Two saves write in the order in which they read the list. So the file
 // never goes back to an older list, and no request waits for the disk while
 // it only checks a token.
-func (l *sessionList) save() error {
+//
+// A file that was not read is written only when replace is true: the caller
+// then asks to end the sessions of the file. Otherwise the save is refused,
+// and the error is a *store.NotReadError.
+func (l *sessionList) save(replace bool) error {
 	l.saveMu.Lock()
 	defer l.saveMu.Unlock()
 	stamp := l.currentStamp()
@@ -596,7 +762,13 @@ func (l *sessionList) save() error {
 	l.mu.Unlock()
 
 	// Whoever can write the file can add a session.
-	if err := store.WriteSecretJSON(l.path, file); err != nil {
+	var err error
+	if replace {
+		err = l.file.Replace(func(path string) error { return store.WriteSecretJSON(path, file) })
+	} else {
+		err = l.file.Save(func(path string) error { return store.WriteSecretJSON(path, file) })
+	}
+	if err != nil {
 		return fmt.Errorf("save the session file: %w", err)
 	}
 	return nil
