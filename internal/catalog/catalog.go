@@ -53,6 +53,10 @@ const (
 	// maxSizeBytes is 1 PiB. It is typed, so it is an int64 on every
 	// system.
 	maxSizeBytes int64 = 1 << 50
+	// maxContextTokens is the largest context length that a memory fact may state.
+	maxContextTokens int64 = 1 << 30
+	// maxMemoryValue is the largest layer, head or dimension count of a memory fact.
+	maxMemoryValue int64 = 1 << 20
 )
 
 var (
@@ -193,6 +197,9 @@ func (k *checker) variant(path string, v *apitypes.CatalogVariant) {
 	if v.Download != nil {
 		k.download(path+".download", *v.Download, v.Format)
 	}
+	if v.Memory != nil {
+		k.memory(path+".memory", *v.Memory)
+	}
 	if v.Measurements == nil {
 		v.Measurements = []apitypes.CatalogMeasurement{}
 	}
@@ -227,6 +234,31 @@ func (k *checker) download(path string, d apitypes.CatalogDownload, format strin
 		k.fail(path+".size_bytes", "is %d, want 1 to %d", d.SizeBytes, maxSizeBytes)
 	}
 	k.provenance(path+".provenance", d.Provenance)
+}
+
+// memory checks the facts for the fit check. A shape with a gap is refused:
+// the catalog leaves the facts out when it does not know all of them.
+func (k *checker) memory(path string, m apitypes.CatalogMemory) {
+	if m.ContextTokens < 1 || m.ContextTokens > maxContextTokens {
+		k.fail(path+".context_tokens", "is %d, want 1 to %d", m.ContextTokens, maxContextTokens)
+	}
+	fields := []struct {
+		name  string
+		value int64
+		least int64
+	}{
+		{"layers", m.Layers, 1}, {"kv_layers", m.KVLayers, 1}, {"kv_heads", m.KVHeads, 1},
+		{"key_dim", m.KeyDim, 1}, {"value_dim", m.ValueDim, 1}, {"latent_dim", m.LatentDim, 0},
+	}
+	for _, f := range fields {
+		if f.value < f.least || f.value > maxMemoryValue {
+			k.fail(path+"."+f.name, "is %d, want %d to %d", f.value, f.least, maxMemoryValue)
+		}
+	}
+	if m.KVLayers > m.Layers {
+		k.fail(path+".kv_layers", "is %d, more than the %d layers", m.KVLayers, m.Layers)
+	}
+	k.provenance(path+".provenance", m.Provenance)
 }
 
 func (k *checker) measurement(path string, m *apitypes.CatalogMeasurement, format string) {

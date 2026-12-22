@@ -352,3 +352,61 @@ describe("catalogPicks", () => {
     expect(catalogPicks(undefined, [working], null)).toEqual([]);
   });
 });
+
+describe("pickView with fit labels", () => {
+  const picksOf = (...sizes: [string, number][]) =>
+    catalogPicks(
+      { ...fakeCatalog, families: sizes.map(([id, size]) => familyOf(id, variant(id, "basalt", size))) },
+      [working],
+      500,
+    );
+  const labelsOf = (entries: Record<string, string>) => new Map(Object.entries(entries));
+
+  test("a pick that will not fit loses its place to the next one", () => {
+    const view = pickView(picksOf(["a", 100], ["b", 200]), labelsOf({ a: "will_not_fit", b: "fits" }));
+    expect(view.primary?.variant.id).toBe("b");
+    expect(view.others.map((pick) => pick.variant.id)).toEqual(["a"]);
+  });
+
+  test("a tight pick keeps its place", () => {
+    const view = pickView(picksOf(["a", 100], ["b", 200]), labelsOf({ a: "tight", b: "fits" }));
+    expect(view.primary?.variant.id).toBe("a");
+  });
+
+  test("a pick with no label keeps its place", () => {
+    const view = pickView(picksOf(["a", 100], ["b", 200]), labelsOf({ b: "will_not_fit" }));
+    expect(view.primary?.variant.id).toBe("a");
+  });
+
+  test("when every pick will not fit, the first pick with disk room is primary", () => {
+    const view = pickView(picksOf(["a", 100], ["b", 200]), labelsOf({ a: "will_not_fit", b: "will_not_fit" }));
+    expect(view.primary?.variant.id).toBe("a");
+    expect(view.others.map((pick) => pick.variant.id)).toEqual(["b"]);
+  });
+
+  test("a pick with no disk room is never primary", () => {
+    const view = pickView(picksOf(["a", 900], ["b", 100]), labelsOf({ b: "will_not_fit" }));
+    expect(view.primary?.variant.id).toBe("b");
+  });
+
+  test("a started first pick keeps its place, even when it will not fit", () => {
+    const view = pickView(picksOf(["a", 100], ["b", 200]), labelsOf({ a: "will_not_fit", b: "fits" }), new Set(["a"]));
+    expect(view.primary?.variant.id).toBe("a");
+  });
+
+  test("a started second pick takes the first place before any label arrives", () => {
+    const view = pickView(picksOf(["a", 100], ["b", 200]), new Map(), new Set(["b"]));
+    expect(view.primary?.variant.id).toBe("b");
+    expect(view.others.map((pick) => pick.variant.id)).toEqual(["a"]);
+  });
+
+  test("a held pick keeps the first place when the labels change", () => {
+    const view = pickView(picksOf(["a", 100], ["b", 200]), labelsOf({ a: "fits", b: "fits" }), new Set(), "b");
+    expect(view.primary?.variant.id).toBe("b");
+  });
+
+  test("a held pick with no disk room gives its place up", () => {
+    const view = pickView(picksOf(["a", 100], ["b", 900]), new Map(), new Set(), "b");
+    expect(view.primary?.variant.id).toBe("a");
+  });
+});

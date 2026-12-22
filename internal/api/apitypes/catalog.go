@@ -52,6 +52,10 @@ type CatalogVariant struct {
 	// HubDownloadRequest. It is null when the catalog records no source:
 	// the workbench then offers no download.
 	Download *CatalogDownload `json:"download" tstype:"CatalogDownload | null,required"`
+	// Memory holds the facts that the fit check needs before the files are on
+	// the disk. It is null when the catalog does not know them: the variant
+	// then gets no fit label before a download.
+	Memory *CatalogMemory `json:"memory" tstype:"CatalogMemory | null,required"`
 	// Measurements are the speeds that were measured, each on one machine
 	// with one engine. At most 8.
 	Measurements []CatalogMeasurement `json:"measurements"`
@@ -77,6 +81,29 @@ type CatalogDownload struct {
 	SizeBytes int64 `json:"size_bytes"`
 	// Provenance is the source of the claim that this choice is the
 	// variant.
+	Provenance CatalogProvenance `json:"provenance"`
+}
+
+// CatalogMemory holds the context length and the cache shape of a variant, as
+// the library reads them from its files. A label before a download then agrees
+// with the label after it.
+type CatalogMemory struct {
+	// ContextTokens is the context length that the model states.
+	ContextTokens int64 `json:"context_tokens"`
+	// Layers is the number of transformer layers.
+	Layers int64 `json:"layers"`
+	// KVLayers is the number of layers that keep a cache.
+	KVLayers int64 `json:"kv_layers"`
+	// KVHeads is the number of key and value heads.
+	KVHeads int64 `json:"kv_heads"`
+	// KeyDim is the size of one key head.
+	KeyDim int64 `json:"key_dim"`
+	// ValueDim is the size of one value head.
+	ValueDim int64 `json:"value_dim"`
+	// LatentDim is the size of the latent vector of a model with multi-head
+	// latent attention, or 0.
+	LatentDim int64 `json:"latent_dim"`
+	// Provenance is the source of the facts.
 	Provenance CatalogProvenance `json:"provenance"`
 }
 

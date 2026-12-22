@@ -68,13 +68,40 @@
   margin: 0;
   padding: 0;
   display: grid;
-  gap: var(--space-2, 0.5rem);
+  gap: var(--space-3, 0.75rem);
 }
 
+/* A pick is three lines at every width: the name, the size with its fit
+   label, and the action. Each line starts at the left edge, so the rows
+   line up. */
 .pick {
   display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1, 0.25rem);
+  min-width: 0;
+}
+
+.pickMeta {
+  display: flex;
   flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1, 0.25rem) var(--space-3, 0.75rem);
+  min-width: 0;
+}
+
+.pickAct {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
   gap: var(--space-2, 0.5rem);
-  align-items: center;
-  justify-content: space-between;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* At phone width the action of a pick takes the full row, as the primary button does. */
+@media (max-width: 40rem) {
+  .pickAct > button {
+    width: 100%;
+  }
 }
